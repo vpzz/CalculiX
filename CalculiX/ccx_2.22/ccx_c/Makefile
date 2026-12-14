@@ -1,0 +1,65 @@
+# 阶段1独立 C 实现构建与测试入口
+
+CC ?= cc
+CFLAGS ?= -O2 -g
+CFLAGS += -std=c11 -Wall -Wextra -Wpedantic -Werror
+
+SPOOLES_DIR ?= ../../../SPOOLES.2.2
+SPOOLES_LIB = $(SPOOLES_DIR)/spooles.a
+
+CPPFLAGS += -Iinclude -isystem $(SPOOLES_DIR)
+LDLIBS = $(SPOOLES_LIB) -lm
+
+BIN = ccx_c
+BUILD_DIR = build
+OBJ_DIR = $(BUILD_DIR)/obj
+TEST_DIR = $(BUILD_DIR)/tests
+
+COMMON_SOURCES = \
+	src/common.c \
+	src/model.c \
+	src/material.c \
+	src/element.c \
+	src/solver_spooles.c \
+	src/analysis.c \
+	src/input.c \
+	src/output.c
+
+LIB_OBJECTS = $(patsubst src/%.c,$(OBJ_DIR)/%.o,$(COMMON_SOURCES))
+MAIN_OBJECT = $(OBJ_DIR)/main.o
+DEPENDENCIES = $(LIB_OBJECTS:.o=.d) $(MAIN_OBJECT:.o=.d)
+
+TEST_SOURCE = tests/test_core.c
+TEST_BIN = $(TEST_DIR)/test_core
+
+.PHONY: all test clean
+
+all: $(BIN)
+
+$(SPOOLES_LIB):
+	$(MAKE) -C $(SPOOLES_DIR) lib
+
+$(OBJ_DIR):
+	mkdir -p $@
+
+$(TEST_DIR):
+	mkdir -p $@
+
+$(OBJ_DIR)/%.o: src/%.c | $(OBJ_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
+
+$(BIN): $(LIB_OBJECTS) $(MAIN_OBJECT) $(SPOOLES_LIB)
+	$(CC) $(CFLAGS) -o $@ $(LIB_OBJECTS) $(MAIN_OBJECT) $(LDLIBS)
+
+$(TEST_BIN): $(TEST_SOURCE) $(LIB_OBJECTS) $(SPOOLES_LIB) | $(TEST_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(TEST_SOURCE) $(LIB_OBJECTS) $(LDLIBS)
+
+test: $(BIN) $(TEST_BIN)
+	mkdir -p $(BUILD_DIR)/test-work
+	./$(TEST_BIN) $(BUILD_DIR)/test-work
+	CCX_C="$(CURDIR)/$(BIN)" sh tests/run_official_truss.sh
+
+clean:
+	rm -rf $(BUILD_DIR) $(BIN) tests/output
+
+-include $(DEPENDENCIES)
