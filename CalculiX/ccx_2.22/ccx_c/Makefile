@@ -30,6 +30,7 @@ COMMON_SOURCES = \
 	src/solver_spooles.c \
 	src/solver_arpack.c \
 	src/analysis.c \
+	src/nlgeom.c \
 	src/input.c \
 	src/output.c
 
@@ -45,6 +46,8 @@ STRUCT_TEST_SOURCE = tests/test_structures.c
 STRUCT_TEST_BIN = $(TEST_DIR)/test_structures
 EIGEN_TEST_SOURCE = tests/test_eigen.c
 EIGEN_TEST_BIN = $(TEST_DIR)/test_eigen
+NLGEOM_TEST_SOURCE = tests/test_nlgeom.c
+NLGEOM_TEST_BIN = $(TEST_DIR)/test_nlgeom
 
 .PHONY: all test clean
 
@@ -77,16 +80,21 @@ $(STRUCT_TEST_BIN): $(STRUCT_TEST_SOURCE) $(LIB_OBJECTS) $(SPOOLES_LIB) $(ARPACK
 $(EIGEN_TEST_BIN): $(EIGEN_TEST_SOURCE) $(LIB_OBJECTS) $(SPOOLES_LIB) $(ARPACK_LIB) | $(TEST_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(EIGEN_TEST_SOURCE) $(LIB_OBJECTS) $(LDLIBS)
 
-test: $(BIN) $(TEST_BIN) $(SOLID_TEST_BIN) $(STRUCT_TEST_BIN) $(EIGEN_TEST_BIN)
+$(NLGEOM_TEST_BIN): $(NLGEOM_TEST_SOURCE) $(LIB_OBJECTS) $(SPOOLES_LIB) $(ARPACK_LIB) | $(TEST_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(NLGEOM_TEST_SOURCE) $(LIB_OBJECTS) $(LDLIBS)
+
+test: $(BIN) $(TEST_BIN) $(SOLID_TEST_BIN) $(STRUCT_TEST_BIN) $(EIGEN_TEST_BIN) $(NLGEOM_TEST_BIN)
 	mkdir -p $(BUILD_DIR)/test-work
 	./$(TEST_BIN) $(BUILD_DIR)/test-work
 	./$(SOLID_TEST_BIN) $(BUILD_DIR)/test-work
 	./$(STRUCT_TEST_BIN) $(BUILD_DIR)/test-work
 	./$(EIGEN_TEST_BIN) $(BUILD_DIR)/test-work
+	./$(NLGEOM_TEST_BIN) $(BUILD_DIR)/test-work
 	CCX_C="$(CURDIR)/$(BIN)" sh tests/run_official_truss.sh
 	CCX_C="$(CURDIR)/$(BIN)" sh tests/run_official_solids.sh
 	CCX_C="$(CURDIR)/$(BIN)" sh tests/run_official_structures.sh
 	CCX_C="$(CURDIR)/$(BIN)" sh tests/run_official_eigen.sh
+	CCX_C="$(CURDIR)/$(BIN)" sh tests/run_official_nlgeom.sh
 
 clean:
 	rm -rf $(BUILD_DIR) $(BIN) tests/output

@@ -44,6 +44,11 @@ typedef struct CcxAnalysisSpec {
 
     int has_frequency;                          /* 当前步是否读取 *FREQUENCY。 */
     int has_buckle;                             /* 当前步是否读取 *BUCKLE。 */
+    int nlgeom;                                 /* 当前静力步是否启用几何非线性。 */
+    double static_initial_increment;            /* *STATIC 初始增量比例。 */
+    double static_time_period;                  /* *STATIC 分析步总时间。 */
+    double static_min_increment;                /* *STATIC 允许的最小增量。 */
+    double static_max_increment;                /* *STATIC 允许的最大增量。 */
     ccx_int eigen_count;                        /* 请求的模态或屈曲因子数量。 */
     double frequency_lower;                     /* 模态频率下界，单位 cycles/time。 */
     double frequency_upper;                     /* 模态频率上界，0 表示无上界。 */
@@ -83,6 +88,10 @@ typedef struct CcxStaticResult {
 
     ccx_int free_dof_count;             /* 自由方程数量。 */
     double max_free_residual;           /* 自由自由度最大平衡残差绝对值。 */
+    int is_nonlinear;                   /* 是否来自几何非线性静力分析。 */
+    ccx_int increment_count;            /* 几何非线性完成的载荷增量数。 */
+    ccx_int iteration_count;            /* 几何非线性累计平衡迭代次数。 */
+    double final_load_factor;           /* 最终载荷比例，线性静力为 1。 */
 } CcxStaticResult;
 
 void ccx_analysis_spec_init(CcxAnalysisSpec *spec);
@@ -94,6 +103,17 @@ void ccx_static_result_free(CcxStaticResult *result);
 
 int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
                        CcxStaticResult *result, CcxError *error);
+
+int ccx_analyze_geometric_static(const CcxModel *model,
+                                 const CcxAnalysisSpec *spec,
+                                 CcxStaticResult *result, CcxError *error);
+
+int ccx_analysis_validate_model(const CcxModel *model,
+                                const CcxAnalysisSpec *spec,
+                                CcxError *error);
+int ccx_analysis_build_active_mask(const CcxModel *model,
+                                   unsigned char **active,
+                                   CcxError *error);
 
 /*
  * 模态或屈曲结果。

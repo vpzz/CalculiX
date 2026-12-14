@@ -1,4 +1,4 @@
-# 阶段1至阶段4功能与模块对应表
+# 阶段1至阶段5功能与模块对应表
 
 ## 已实现功能
 
@@ -31,6 +31,26 @@
 | 线性屈曲分析 | `src/analysis.c`、`src/input.c` | `*BUCKLE`、`ccx_analyze_eigen` | B31 悬臂屈曲解析解、官方 beam8b 前两阶 |
 | 静力预载与后续模态/屈曲步 | `src/input.c`、`src/analysis.c` | 两步解析、预载载荷/温度快照、切向刚度 | 预载屈曲因子按比例下降、拉伸预载提高频率 |
 | 模态/屈曲结果文件 | `src/output.c`、`include/output.h` | `ccx_output_write_eigen_results` | `.dat` 特征值/屈曲表、可选 `.frd` 振型、`.sta`、`.cvg` |
+| 几何非线性静力输入 | `src/input.c`、`include/analysis.h` | `*STEP,NLGEOM`、`*STATIC` 可选数据行、`CcxAnalysisSpec.nlgeom` 和增量控制字段 | `test_nlgeom` 解析、错误和增量测试 |
+| 三维实体几何非线性 | `src/nlgeom.c` | `nl_solid_internal`，总拉格朗日 Green-Lagrange 应变、第二 Piola-Kirchhoff 应力、材料切线和几何切线 | 小载荷与线性一致、大变形收敛和反力平衡测试 |
+| 桁架几何非线性 | `src/nlgeom.c` | `nl_truss_internal`，按当前长度计算 Green-Lagrange 应变、轴力和一致切线 | 单轴大变形精确解、小载荷线性一致测试 |
+| 梁几何非线性 | `src/nlgeom.c` | `nl_beam_local_deformation`、`nl_beam_current_local_stiffness`、`nl_beam_internal`，共旋局部坐标、当前弦长弯曲刚度和数值切线 | B31/B32 小载荷线性一致、B31 大转动平衡测试 |
+| 壳几何非线性 | `src/nlgeom.c` | `nl_shell_local_deformation`、`nl_shell_internal`，按当前几何建立共旋局部坐标和数值切线 | S4 小载荷线性一致、大变形和反力平衡测试 |
+| 弹簧几何非线性 | `src/nlgeom.c` | `nl_connection_internal`，SPRINGA 按当前长度计算轴向力，SPRING1/2 保持固定方向线性刚度 | SPRINGA 大位移精确解、SPRING1 固定方向位移测试 |
+| 几何非线性载荷增量和平衡迭代 | `src/nlgeom.c` | `nl_run_load_steps`、`nl_solve_increment`、`nl_line_search`、`nl_dense_solve` | 自适应增量、Newton 残差和切线矩阵测试 |
+| 几何非线性结果 | `src/nlgeom.c`、`include/analysis.h` | `ccx_analyze_geometric_static`、`CcxStaticResult.is_nonlinear/increment_count/iteration_count/final_load_factor` | 位移、反力、积分点应力应变、结果文件和最终残差检查 |
+
+## 阶段5暂不支持与限制
+
+- 只支持单个几何非线性静力分析步；几何非线性静力步后暂不支持模态、屈曲、预载或第二个分析步。
+- 几何非线性静力暂不支持二维实体单元（CPS/CPE）、`*EQUATION`、`*COUPLING`/`*KINEMATIC`、非零指定位移和温度载荷；只支持固定零位移和集中/分布机械载荷。
+- 所有机械载荷按参考构型装配为死载荷，增量过程中按载荷比例缩放；压力不随当前表面法向和面积更新，重力不按当前体积更新。
+- 三维实体采用 St. Venant-Kirchhoff 总拉格朗日格式，积分点输出为 Cauchy 应力和工程 Green-Lagrange 应变；该格式适合有限转动和中等应变，未实现有限应变塑性或超弹性。
+- 梁、壳和桁架使用共旋或当前构型运动学：梁/壳局部本构仍为小应变线弹性，梁弯曲刚度按当前弦长计算、轴向刚度按参考长度缩放；未计入梁轴向有限应变强化、截面翘曲和壳厚度方向几何非线性。
+- 梁/壳切线由中心差分得到；自由方程数不超过 800 时用稠密非对称高斯消元保留非对称切线，超过 800 时回退到对称化切线和 SPOOLES。大自由度数下的共旋梁/壳切线不是完整非对称切线，收敛速度会受影响。
+- 弹簧/阻尼器方向、非线性弹簧、材料非线性和接触仍未实现；SPRING1/SPRING2 在几何非线性步中保持固定方向线性关系，DASHPOT 静态贡献零刚度。
+- 几何非线性结果只写出最终收敛状态，`.sta`/`.cvg` 仍写单个汇总条目，尚未输出逐增量历史；模态/屈曲输出限制和阶段3梁壳应力输出限制继续有效。
+- 单元类型 `*STATIC,DIRECT` 尚未支持；`*STATIC` 只接受一行最多四个增量控制字段。
 
 ## 阶段4暂不支持与限制
 
@@ -54,6 +74,6 @@
 - 梁/壳/连接单元上的温度载荷；温度载荷仍只用于实体单元。
 - 梁截面弯曲/剪切应力分布输出、壳弯曲应力和厚度方向应力输出；梁当前输出中点轴向应力，壳当前输出中面各面内积分点的膜应力与膜应变。
 - 节点转角写入 `.dat`/`.frd`；转角保存在 `CcxStaticResult.rotations` 和 `reaction_moments` 中，文本文件仍只输出三个平移分量。
-- 阶段2已列出的其他限制仍然有效：温度相关材料、非零平面偏移、离心力、非均匀压力、几何非线性、材料非线性、接触、绑定、动力学和频响等。
+- 阶段2已列出的其他限制仍然有效：温度相关材料、非零平面偏移、离心力、非均匀压力、材料非线性、接触、绑定、动力学和频响等。
 
 遇到未列出的关键字、选项、单元类型、截面类型、载荷类别或自由度时，解析器或模型校验返回错误并停止，不忽略后继续计算。

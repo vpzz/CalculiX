@@ -1,4 +1,4 @@
-# 阶段1至阶段4关键字登记表
+# 阶段1至阶段5关键字登记表
 
 手册位置统一指 CalculiX 2.22 User's Manual 的 "Input deck format" 章节中同名关键字条目。
 
@@ -23,14 +23,14 @@
 | `*COUPLING` | `REF NODE`、`SURFACE`、`CONSTRAINT NAME` | 无 | `handle_coupling` | 运动耦合算例 |
 | `*KINEMATIC` | 无选项 | 起始自由度[,终止自由度]，仅 1 到 3 | `handle_kinematic`、`parse_kinematic_data` | 运动耦合算例 |
 | `*INITIAL CONDITIONS` | `TYPE=TEMPERATURE` | 节点或节点集名,初始温度 | `handle_initial_conditions`、`parse_initial_temperature_data` | C3D8 温度输入 |
-| `*STEP` | 无选项 | 无 | `handle_step` | 全部算例；阶段4支持最多两个分析步 |
-| `*STATIC` | 无选项 | 无 | `handle_static` | 全部算例 |
+| `*STEP` | 静力步可选 `NLGEOM` | 无 | `handle_step` | 全部算例；阶段4支持最多两个分析步，阶段5几何非线性为单个静力步 |
+| `*STATIC` | 无选项 | 可为空；一行最多四个字段：初始增量、总时间、最小增量、最大增量 | `handle_static`、`parse_static_data` | 全部静力算例；几何非线性增量控制测试 |
 | `*FREQUENCY` | 无选项 | 特征值数量[,频率下界[,频率上界]]，频率单位为 cycles/time | `handle_frequency`、`parse_frequency_data` | 桁架解析频率、B31 悬臂模态、官方 beam8f |
 | `*BUCKLE` | 无选项 | 屈曲因子数量[,相对容差] | `handle_buckle`、`parse_buckle_data` | B31 悬臂屈曲、预载屈曲、官方 beam8b |
 | `*CLOAD` | 无选项 | 节点号或节点集名,自由度 1 到 6,集中力或弯矩；静力或屈曲步 | `handle_cload`、`parse_cload_data` | 单杆、梁扭转/弯曲、壳拉伸、屈曲参考载荷 |
 | `*DLOAD` | 无选项 | 实体 `P1..P6`；壳 `P`；梁 `P1/P2`；实体/梁/壳 `GRAV`；静力或屈曲步 | `handle_dload`、`parse_dload_data` | 实体压力/重力、楔形压力、壳压力、梁分布载荷 |
 | `*TEMPERATURE` | 无选项 | 节点或节点集名,温度 | `handle_temperature`、`parse_temperature_data` | C3D8 温度输入 |
-| `*EL PRINT` | `ELSET`、`FREQUENCY`（可为 0） | 输出分量 `S`、`E`；模态/屈曲步只接受 `FREQUENCY=0` 空块 | `handle_el_print`、`parse_el_print_data` | 官方算例、beam8f |
+| `*EL PRINT` | `ELSET`、`FREQUENCY`（可为 0）、`GLOBAL=YES` | 输出分量 `S`、`E`；模态/屈曲步只接受 `FREQUENCY=0` 空块 | `handle_el_print`、`parse_el_print_data` | 官方算例、beam8f、shell2 手工运行 |
 | `*NODE PRINT` | `NSET`、`FREQUENCY`（可为 0） | 输出分量 `U`、`RF`；模态/屈曲步只接受 `FREQUENCY=0` 空块 | `handle_node_print`、`parse_node_print_data` | 阶段1-3 算例、beam8f |
 | `*NODE FILE` | `OUTPUT=3D`（可省略） | 输出分量 `U`、`RF` | `handle_node_file`、`parse_node_file_data` | 官方 truss、planestrain、b31 |
 | `*EL FILE` | `OUTPUT=3D`（可省略） | 输出分量 `S`、`E`、`NOE` | `handle_el_file`、`parse_el_file_data` | 官方 truss、planestrain、b31 |
@@ -38,6 +38,6 @@
 
 ## 关键字登记检查
 
-- 表中每个关键字和列出的选项都在 `tests/test_core.c`、`tests/test_solids.c`、`tests/test_structures.c` 或官方算例测试中至少出现一次。
+- 表中每个关键字和列出的选项都在 `tests/test_core.c`、`tests/test_solids.c`、`tests/test_structures.c`、`tests/test_eigen.c`、`tests/test_nlgeom.c` 或官方算例测试中至少出现一次。
 - 测试输入中出现的关键字均在表中登记。
 - 未登记的关键字、选项、单元类型、截面类型、输出分量和载荷标签会返回未支持错误。

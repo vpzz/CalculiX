@@ -225,17 +225,22 @@ static int parse_keyword_line(char *line, CcxKeyword *keyword,
             }
             equal = strchr(piece, '=');
             if (equal == NULL) {
-                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                              "未支持的关键字选项：%s", piece);
-                return state->error->code;
-            }
-            *equal = '\0';
-            key = trim_whitespace(piece);
-            value = trim_whitespace(equal + 1);
-            if (*key == '\0' || *value == '\0') {
-                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                              "关键字选项必须为 名称=值 形式");
-                return state->error->code;
+                key = trim_whitespace(piece);
+                if (*key == '\0') {
+                    ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                                  "关键字选项名称不能为空");
+                    return state->error->code;
+                }
+                value = key + strlen(key);
+            } else {
+                *equal = '\0';
+                key = trim_whitespace(piece);
+                value = trim_whitespace(equal + 1);
+                if (*key == '\0' || *value == '\0') {
+                    ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                                  "关键字选项必须为 名称=值 形式");
+                    return state->error->code;
+                }
             }
             if (keyword->option_count >= CCX_OPTION_MAX) {
                 ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
@@ -1438,12 +1443,19 @@ static int parse_beam_section_data(CcxParserState *state, char *fields[],
                                    int count)
 {
     if (!state->beam_dims_read) {
-        if (count != 2 ||
+        if ((count != 1 && count != 2) ||
             !ccx_parse_double(fields[0], &state->beam_dim1) ||
-            !ccx_parse_double(fields[1], &state->beam_dim2) ||
-            !(state->beam_dim1 > 0.0) || !(state->beam_dim2 > 0.0)) {
+            !(state->beam_dim1 > 0.0)) {
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                          "*BEAM SECTION 需要两个正的截面尺寸");
+                          "*BEAM SECTION 需要一个或两个正的截面尺寸");
+            return state->error->code;
+        }
+        if (count == 1) {
+            state->beam_dim2 = state->beam_dim1;
+        } else if (!ccx_parse_double(fields[1], &state->beam_dim2) ||
+                   !(state->beam_dim2 > 0.0)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*BEAM SECTION 需要一个或两个正的截面尺寸");
             return state->error->code;
         }
         state->beam_dims_read = 1;
@@ -1917,6 +1929,63 @@ static int parse_buckle_data(CcxParserState *state, char *fields[], int count)
 }
 
 /*
+ * 解析 *STATIC 数据行：初始增量、总时间、最小增量和最大增量。
+ * state：解析器状态；fields：字段数组；count：字段数量。
+ * 返回值：成功返回 CCX_OK，格式或范围错误返回相应错误码。
+ */
+static int parse_static_data(CcxParserState *state, char *fields[], int count)
+{
+    double initial = 1.0;
+    double period = 1.0;
+    double minimum = 1.0e-6;
+    double maximum = 1.0;
+
+    if (state->block_data_count >= 1) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*STATIC 最多允许一行数据");
+        return state->error->code;
+    }
+    if (count < 1 || count > 4) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*STATIC 数据行需要 1 到 4 个字段");
+        return state->error->code;
+    }
+    if (!ccx_parse_double(fields[0], &initial) || !(initial > 0.0)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*STATIC 初始增量必须为正数");
+        return state->error->code;
+    }
+    if (count >= 2 &&
+        (!ccx_parse_double(fields[1], &period) || !(period > 0.0))) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*STATIC 分析步总时间必须为正数");
+        return state->error->code;
+    }
+    if (count >= 3 &&
+        (!ccx_parse_double(fields[2], &minimum) || !(minimum > 0.0))) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*STATIC 最小增量必须为正数");
+        return state->error->code;
+    }
+    if (count >= 4 &&
+        (!ccx_parse_double(fields[3], &maximum) || !(maximum > 0.0))) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*STATIC 最大增量必须为正数");
+        return state->error->code;
+    }
+    if (maximum < minimum || initial < minimum || initial > maximum) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*STATIC 初始增量必须位于最小和最大增量之间");
+        return state->error->code;
+    }
+    state->spec->static_initial_increment = initial;
+    state->spec->static_time_period = period;
+    state->spec->static_min_increment = minimum;
+    state->spec->static_max_increment = maximum;
+    return CCX_OK;
+}
+
+/*
  * 根据当前数据块类型分派一行普通数据。
  * state：解析器状态；line：数据行文本。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
@@ -1930,7 +1999,7 @@ static int process_data_line(CcxParserState *state, char *line)
     size_t line_length;
 
     if (state->block == BLOCK_NONE || state->block == BLOCK_MATERIAL ||
-        state->block == BLOCK_STEP || state->block == BLOCK_STATIC ||
+        state->block == BLOCK_STEP ||
         state->block == BLOCK_COUPLING) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "关键字 %s 不接受数据行", state->last_keyword);
@@ -1975,6 +2044,9 @@ static int process_data_line(CcxParserState *state, char *line)
         break;
     case BLOCK_BUCKLE:
         status = parse_buckle_data(state, fields, count);
+        break;
+    case BLOCK_STATIC:
+        status = parse_static_data(state, fields, count);
         break;
     case BLOCK_CLOAD:
         status = parse_cload_data(state, fields, count);
@@ -2939,9 +3011,11 @@ static int snapshot_preload(CcxParserState *state)
  */
 static int handle_step(CcxParserState *state, const CcxKeyword *keyword)
 {
+    static const char *const allowed[] = {"NLGEOM"};
     int status;
 
-    status = validate_options(keyword, NULL, 0, state);
+    status = validate_options(keyword, allowed,
+                              sizeof(allowed) / sizeof(allowed[0]), state);
     if (status != CCX_OK) {
         return status;
     }
@@ -2959,6 +3033,16 @@ static int handle_step(CcxParserState *state, const CcxKeyword *keyword)
         if (!state->spec->has_static) {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                           "只有静力分析步后可以继续第二个分析步");
+            return state->error->code;
+        }
+        if (find_option(keyword, "NLGEOM") != NULL) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "第二分析步暂不支持几何非线性");
+            return state->error->code;
+        }
+        if (state->spec->nlgeom) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "几何非线性静力步后暂不支持继续第二个分析步");
             return state->error->code;
         }
         status = snapshot_preload(state);
@@ -2989,13 +3073,18 @@ static int handle_step(CcxParserState *state, const CcxKeyword *keyword)
     state->spec->has_static = 0;
     state->spec->has_frequency = 0;
     state->spec->has_buckle = 0;
+    state->spec->nlgeom = (find_option(keyword, "NLGEOM") != NULL) ? 1 : 0;
+    state->spec->static_initial_increment = 1.0;
+    state->spec->static_time_period = 1.0;
+    state->spec->static_min_increment = 1.0e-6;
+    state->spec->static_max_increment = 1.0;
     state->spec->step_time = 1.0;
     begin_block(state, BLOCK_STEP);
     return CCX_OK;
 }
 
 /*
- * 处理 *STATIC 关键字：标记当前分析步为线性静力，不接受选项。
+ * 处理 *STATIC 关键字：标记当前分析步为静力，并初始化增量控制默认值。
  * state：解析器状态；keyword：关键字结构。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
@@ -3023,6 +3112,10 @@ static int handle_static(CcxParserState *state, const CcxKeyword *keyword)
         return state->error->code;
     }
     state->spec->has_static = 1;
+    state->spec->static_initial_increment = 1.0;
+    state->spec->static_time_period = 1.0;
+    state->spec->static_min_increment = 1.0e-6;
+    state->spec->static_max_increment = 1.0;
     begin_block(state, BLOCK_STATIC);
     return CCX_OK;
 }
@@ -3140,9 +3233,10 @@ static int parse_frequency_option(const char *text, double *value,
  */
 static int handle_el_print(CcxParserState *state, const CcxKeyword *keyword)
 {
-    static const char *const allowed[] = {"ELSET", "FREQUENCY"};
+    static const char *const allowed[] = {"ELSET", "FREQUENCY", "GLOBAL"};
     const char *elset;
     const char *frequency;
+    const char *global;
     int status;
 
     if (!state->spec->has_step ||
@@ -3162,6 +3256,12 @@ static int handle_el_print(CcxParserState *state, const CcxKeyword *keyword)
                               sizeof(allowed) / sizeof(allowed[0]), state);
     if (status != CCX_OK) {
         return status;
+    }
+    global = find_option(keyword, "GLOBAL");
+    if (global != NULL && !ccx_names_equal(global, "YES")) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*EL PRINT 只支持 GLOBAL=YES");
+        return state->error->code;
     }
     elset = find_option(keyword, "ELSET");
     if (elset != NULL) {

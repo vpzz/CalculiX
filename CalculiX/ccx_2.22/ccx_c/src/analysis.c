@@ -41,6 +41,10 @@ void ccx_analysis_spec_init(CcxAnalysisSpec *spec)
     }
     memset(spec, 0, sizeof(*spec));
     spec->step_time = 1.0;
+    spec->static_initial_increment = 1.0;
+    spec->static_time_period = 1.0;
+    spec->static_min_increment = 1.0e-6;
+    spec->static_max_increment = 1.0;
     spec->el_print_frequency = 1.0;
     spec->node_print_frequency = 1.0;
 }
@@ -303,8 +307,9 @@ static void element_coordinates(const CcxModel *model, const CcxElement *element
  * model：模型；spec：分析请求；error：错误对象。
  * 返回值：模型有效返回 CCX_OK，否则返回相应错误码。
  */
-static int validate_model(const CcxModel *model, const CcxAnalysisSpec *spec,
-                          CcxError *error)
+int ccx_analysis_validate_model(const CcxModel *model,
+                                const CcxAnalysisSpec *spec,
+                                CcxError *error)
 {
     size_t i;
     CcxTrussGeometry truss_geometry;
@@ -510,8 +515,9 @@ static int validate_model(const CcxModel *model, const CcxAnalysisSpec *spec,
  * model：模型；active：输出长度 6*node_count 的掩码数组；error：错误对象。
  * 返回值：成功返回 CCX_OK，内存不足返回 CCX_ERR_MEMORY。
  */
-static int build_active_mask(const CcxModel *model, unsigned char **active,
-                             CcxError *error)
+int ccx_analysis_build_active_mask(const CcxModel *model,
+                                   unsigned char **active,
+                                   CcxError *error)
 {
     size_t global_dof = (size_t)model->node_count * 6;
     unsigned char *mask;
@@ -936,13 +942,16 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
     double stress[6];
     double strain[6];
 
-    status = validate_model(model, spec, error);
+    if (spec->nlgeom) {
+        return ccx_analyze_geometric_static(model, spec, result, error);
+    }
+    status = ccx_analysis_validate_model(model, spec, error);
     if (status != CCX_OK) {
         return status;
     }
     node_dof_count = (size_t)model->node_count * 3;
     global_dof_count = (size_t)model->node_count * 6;
-    status = build_active_mask(model, &active, error);
+    status = ccx_analysis_build_active_mask(model, &active, error);
     if (status != CCX_OK) {
         goto cleanup;
     }
@@ -1709,6 +1718,10 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
         }
     }
     result->max_free_residual = 0.0;
+    result->is_nonlinear = 0;
+    result->increment_count = 1;
+    result->iteration_count = 0;
+    result->final_load_factor = 1.0;
     for (i = 0; i < free_count; ++i) {
         double residual = free_internal[i] - rhs[i];
         if (fabs(residual) > result->max_free_residual) {
@@ -1861,13 +1874,13 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
                       "阶段4只支持模态振型的节点位移 FRD 输出");
         return error->code;
     }
-    status = validate_model(model, spec, error);
+    status = ccx_analysis_validate_model(model, spec, error);
     if (status != CCX_OK) {
         return status;
     }
     node_dof_count = (size_t)model->node_count * 3;
     global_dof_count = (size_t)model->node_count * 6;
-    status = build_active_mask(model, &active, error);
+    status = ccx_analysis_build_active_mask(model, &active, error);
     if (status != CCX_OK) {
         goto cleanup;
     }

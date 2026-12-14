@@ -1,4 +1,4 @@
-# 阶段1至阶段4测试登记与运行状态
+# 阶段1至阶段5测试登记与运行状态
 
 当前阶段状态、未提交改动和下一次会话的接续入口见 `records/status.md`。
 
@@ -8,14 +8,14 @@
 make -C CalculiX/ccx_2.22/ccx_c test
 ```
 
-`make test` 先构建 `ccx_c`、`build/tests/test_core`、`build/tests/test_solids`、`build/tests/test_structures` 和 `build/tests/test_eigen`，运行自建模块和整体测试，再只读调用原 `CalculiX/ccx_2.22/test/` 中的 `truss.inp`、`planestrain.inp`、`planestrain2.inp`、`beam8p.inp`、`beam10p.inp`、`b31.inp`、`beam8f.inp` 和 `beam8b.inp`。运行结果写入 `CalculiX/ccx_2.22/ccx_c/tests/output/`，不修改旧 `src/` 和 `test/`。
+`make test` 先构建 `ccx_c`、`build/tests/test_core`、`build/tests/test_solids`、`build/tests/test_structures`、`build/tests/test_eigen` 和 `build/tests/test_nlgeom`，运行自建模块和整体测试，再只读调用原 `CalculiX/ccx_2.22/test/` 中的 `truss.inp`、`planestrain.inp`、`planestrain2.inp`、`beam8p.inp`、`beam10p.inp`、`b31.inp`、`beam8f.inp`、`beam8b.inp`、`spring1.inp` 和 `spring6.inp`。运行结果写入 `CalculiX/ccx_2.22/ccx_c/tests/output/`，不修改旧 `src/` 和 `test/`。
 
 ## 测试计数口径
 
-- 测试程序输出的“X 项检查”是 `test_core.c`、`test_solids.c`、`test_structures.c`、`test_eigen.c` 中 `CHECK`/`REQUIRE` 宏实际执行的断言次数，不是测试算例数量，也不是官方算例数量。
+- 测试程序输出的“X 项检查”是 `test_core.c`、`test_solids.c`、`test_structures.c`、`test_eigen.c`、`test_nlgeom.c` 中 `CHECK`/`REQUIRE` 宏实际执行的断言次数，不是测试算例数量，也不是官方算例数量。
 - 很多检查位于单元、节点、自由度或积分点循环内部，因此一次测试函数会累计大量检查。例如 `test_structures.c` 有 8 个测试函数，但当前累计 8082 次断言检查。
-- 当前干净构建后自建测试的断言次数为：`test_core` 116、`test_solids` 2755、`test_structures` 8082、`test_eigen` 1236，合计 12189 次。
-- 官方算例由 `tests/run_official_truss.sh`、`tests/run_official_solids.sh`、`tests/run_official_structures.sh` 和 `tests/run_official_eigen.sh` 单独运行，每个比较项输出独立 `PASS`，不计入上述自建断言次数。
+- 当前干净构建后自建测试的断言次数为：`test_core` 116、`test_solids` 2755、`test_structures` 8082、`test_eigen` 1236、`test_nlgeom` 75，合计 12264 次。
+- 官方算例由 `tests/run_official_truss.sh`、`tests/run_official_solids.sh`、`tests/run_official_structures.sh`、`tests/run_official_eigen.sh` 和 `tests/run_official_nlgeom.sh` 单独运行，每个比较项输出独立 `PASS`，不计入上述自建断言次数。
 
 ## 阶段1自建测试
 
@@ -71,6 +71,23 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | 特征值结果文件 | 模态和屈曲 `.dat` 输出 | 包含模态特征值表和屈曲因子表 | 通过 |
 | 阶段4错误输入 | 缺少密度、屈曲无参考载荷、频率步 `*CLOAD`、未支持 `*FREQUENCY` 选项 | 均返回明确错误并停止 | 通过 |
 
+## 阶段5自建测试
+
+| 测试 | 覆盖范围 | 参考结果 | 状态 |
+| --- | --- | --- | --- |
+| 几何非线性关键字 | `*STEP,NLGEOM`、`*STATIC` 增量字段、默认值、非法初增量和 NLGEOM 后第二分析步 | 正确解析并拒绝非法组合 | 通过 |
+| 桁架大变形 | 单轴 T3D2，E=1、A=1、L=1、F=0.5，最大增量 0.2 | 端部伸长 `0.324718`，轴力 0.5，完成 5 个以上增量 | 通过 |
+| 桁架小载荷 | 同一桁架 F=1e-6，线性和几何非线性各运行一次 | 位移相对差小于 1e-5 | 通过 |
+| 梁小载荷 | B31、B32 悬臂梁 F=1e-4，线性和几何非线性各运行一次 | 位移相对差小于 1e-4 | 通过 |
+| B31 大转动 | 8 单元悬臂梁端部 F=50，最大增量 0.1 | 端部产生大位移，根部反力 `-50`，反力矩满足当前力臂平衡 | 通过 |
+| 实体小载荷 | 4 单元 C3D8 悬臂，F=1e-4，线性和几何非线性各运行一次 | 位移相对差小于 1e-4 | 通过 |
+| 实体大变形 | 同一 C3D8 悬臂，F=20 | 端部竖向位移小于 -1，固定端反力总和约 20，最终残差小于 1e-4 | 通过 |
+| 壳小载荷 | 8 单元 S4 悬臂，F=1e-6，线性和几何非线性各运行一次 | 位移相对差小于 1e-4 | 通过 |
+| 壳大变形 | 同一 S4 悬臂，F=0.1 | 端部法向位移大于 2，固定边反力总和约 -0.1，最终残差小于 1e-4 | 通过 |
+| 弹簧大变形 | SPRINGA，k=10、L0=1、F=10；SPRING1，k=10、F=1 | SPRINGA 位移 1.0，SPRING1 位移 0.1 | 通过 |
+| 几何非线性错误输入 | 二维实体、`*EQUATION`、温度载荷 | 返回明确未支持错误 | 通过 |
+| 几何非线性结果文件 | 桁架大变形写出 `.dat`、`.frd`、`.sta`、`.cvg` | 文件存在且 DAT/FRD 包含位移结果 | 通过 |
+
 ## 官方算例比较
 
 | 算例 | 比较量 | 参考资料 | 状态 |
@@ -83,6 +100,8 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | `test/b31.inp` | B31 最大节点位移，并检查 `.dat` 写出应力块 | `b31.frd.ref` | 通过（相对误差约 0.3%） |
 | `test/beam8f.inp` | 前 10 阶模态特征值 | `beam8f.dat.ref` | 通过（相对误差小于 1e-4） |
 | `test/beam8b.inp` | 前 2 阶屈曲因子 | `beam8b.dat.ref` | 通过（相对误差小于 1e-4） |
+| `test/spring1.inp` | `SPRINGA` 非线性位移 | `spring1.dat.ref` | 通过 |
+| `test/spring6.inp` | `SPRING1` 非线性位移 | `spring6.dat.ref` | 通过 |
 
 ## 已运行但未作为通过标准的官方算例
 
@@ -90,6 +109,8 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | --- | --- | --- |
 | `test/planestress3.inp` | 可完整运行并写出结果；节点 5 位移为 5.412659E-02、1.724138E-02 | 直接平面应力 Q4 解与平面应力理论一致；CalculiX 参考值来自 CPS4 内部扩展为单层 C3D8 的三维离散行为。阶段2采用独立二维平面应力格式，因此该参考值仅作差异记录。 |
 | `test/b31.inp` 的积分点应力 | 最大位移与官方 FRD 一致；梁应力输出为本实现中点轴向应力，不等同官方扩张 C3D20 的 8 个积分点三维应力 | 本实现梁应力输出范围见 `features.md`，因此 `.dat` 应力只检查块存在，不与官方 8 点数据逐项比较。 |
+| `test/section4.inp` | 可完整运行并写出结果；端部节点 40 位移为 `1.212609E+00` | 官方参考为 `7.511702E-01`。官方 B32 内部扩张为三维实体，位移和 8 积分点应力语义与本实现的共旋梁不同，因此只作手工差异记录。 |
+| `test/shell2.inp` | 可完整运行并写出结果；节点 1 位移为 `-4.146107E-07、-2.348507E-08、-3.150356E-08` | 官方参考节点 1 位移为 `+3.138574E-07、+2.283920E-08、+2.192834E-08`。去掉 `NLGEOM` 的线性运行也给出相同量级的本实现结果，差异来自阶段3 S8 壳离散/结果定义，未纳入阶段5自动比较。 |
 
 ## 旧程序对照记录
 
