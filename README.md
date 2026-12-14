@@ -18,6 +18,15 @@
 | `SPOOLES.2.2/` | 稀疏直接求解器（C） | `spooles.a` |
 | `CalculiX/ccx_2.22/src/` | 主程序源码，按功能分类到子目录 | `ccx_2.22` |
 | `CalculiX/ccx_2.22/test/` | 官方测试套件（来自 `ccx_2.22.test.tar.bz2`） | — |
+| `ccx_2.22.doc.tar.bz2` | 官方文档源码包（LaTeX + EPS，解压后约 86 MB） | `CalculiX/ccx_2.22/doc/` |
+
+官方文档包保持压缩状态随仓库提供，需要时在仓库根目录解压：
+
+```sh
+tar -xjf ccx_2.22.doc.tar.bz2
+```
+
+解压后得到 `CalculiX/ccx_2.22/doc/ccx.tex` 及配套的 EPS 插图。
 
 ## 2. 环境要求
 
@@ -293,6 +302,16 @@ not need to be installed separately.
 | `SPOOLES.2.2/` | Sparse direct solver (C) | `spooles.a` |
 | `CalculiX/ccx_2.22/src/` | Main program sources, grouped into sub-directories | `ccx_2.22` |
 | `CalculiX/ccx_2.22/test/` | Official test suite (from `ccx_2.22.test.tar.bz2`) | — |
+| `ccx_2.22.doc.tar.bz2` | Official documentation sources (LaTeX + EPS, about 86 MB unpacked) | `CalculiX/ccx_2.22/doc/` |
+
+The official documentation is kept compressed in the repository. To unpack it,
+run the following from the repository root:
+
+```sh
+tar -xjf ccx_2.22.doc.tar.bz2
+```
+
+This creates `CalculiX/ccx_2.22/doc/ccx.tex` together with the EPS figures.
 
 ### 2. Requirements
 
