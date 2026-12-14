@@ -1,8 +1,8 @@
-# 阶段1至阶段6分析、单元、材料与截面登记表
+# 阶段1至阶段8分析、单元、材料与截面登记表
 
 | 类别 | 已实现内容 | 实现位置 | 测试 |
 | --- | --- | --- | --- |
-| 分析类型 | 线性静力、几何非线性静力、模态和线性屈曲；支持静力预载步后接一个模态或屈曲步 | `src/analysis.c`、`src/nlgeom.c`、`src/input.c` | 静力阶段1-5、桁架和 B31 模态、B31 屈曲、官方 beam8f/beam8b/spring1/spring6 |
+| 分析类型 | 线性静力、几何非线性静力、材料非线性静力、接触/绑定非线性静力、模态、线性屈曲、隐式结构动力学和显式结构动力学；支持一个线性静力预载步后接模态、屈曲或动力步 | `src/analysis.c`、`src/nlgeom.c`、`src/dynamics.c`、`src/input.c` | 静力阶段1-7、桁架和 B31 模态、B31 屈曲、官方 beam8f/beam8b/spring1/spring6、阶段8单自由度动力和官方 dyncube/dyncubeexp |
 | 桁架单元 | 两节点三维桁架 `T3D2` | `src/element.c` | 刚度、刚体、单杆、官方 truss |
 | 平面应力单元 | `CPS3`、`CPS4`、`CPS6`、`CPS8` | `src/solid.c` | 全部类型常应变、刚体、压力、体力、温度测试 |
 | 平面应变单元 | `CPE3`、`CPE4`、`CPE6`、`CPE8` | `src/solid.c` | 全部类型单元测试、官方 planestrain、planestrain2 |
@@ -25,7 +25,13 @@
 | 体力载荷 | `GRAV` 重力加速度乘以材料密度，支持实体、梁和壳 | `src/solid.c`、`src/beam.c`、`src/shell.c` | C3D8 重力、楔形重力和载荷合力测试 |
 | 温度载荷 | 实体常膨胀系数、初始温度和当前步节点温度 | `src/material.c`、`src/solid.c`、`src/analysis.c` | C3D8 温度输入、楔形热载荷测试 |
 | 结果 | 静力积分点应力/应变、节点平均/外推应力/应变、位移、转角、反力/反力矩；几何/材料非线性最终载荷状态和积分点塑性应变/等效塑性应变；模态/屈曲特征值表、模态振型和屈曲因子 | `src/analysis.c`、`src/nlgeom.c`、`src/output.c` | 文件检查、官方参考、特征值输出表测试、几何/材料非线性结果测试 |
-| 接触形式 | 阶段3无 | 无 | 无 |
+| 接触形式 | 节点到主面罚函数接触：线性压力-过盈、从节点面积加权、粘着/库仑滑动摩擦、参考/当前构型搜索与状态提交 | `include/contact.h`、`src/contact.c`、`src/nlgeom.c` | 投影与间隙、单节点法向/摩擦状态、双立方体压缩、接触+NLGEOM、接触+NLGEOM+J2 塑性 |
+| 绑定约束 | `*TIE` 节点面/单元面从节点向主面参考构型投影，形函数权重罚函数约束平动位移 | `include/contact.h`、`src/contact.c`、`src/nlgeom.c` | 绑定双立方体解析基线、位置容差与错误输入 |
+| 隐式结构动力学 | HHT-α/Newmark 时间积分，`*DYNAMIC`、`ALPHA`、`DIRECT`、一致质量、SPOOLES 有效刚度求解 | `src/dynamics.c`、`include/dynamics.h`、`src/input.c` | 单自由度阶跃响应、阻尼/初始条件、预载动力、官方 dyncube |
+| 显式结构动力学 | 集中质量行和、中心差分/速度 Verlet、Gershgorin 临界步长、`*DYNAMIC,EXPLICIT`、`*STEP,INC` | `src/dynamics.c`、`src/input.c` | 单自由度显式自由振动、稳定步长截断、官方 dyncubeexp |
+| 阻尼 | 全局 Rayleigh `*DAMPING,ALPHA/BETA`；DASHPOTA/DASHPOT1/DASHPOT2 阻尼器矩阵 | `src/input.c`、`src/dynamics.c`、`src/connection.c` | 质量/刚度比例阻尼解析解、DASHPOT1 动力测试 |
+| 动力初始条件 | `*INITIAL CONDITIONS,TYPE=DISPLACEMENT/VELOCITY`、节点/节点集、自由度 1 到 6 | `src/input.c`、`include/analysis.h`、`src/dynamics.c` | 初始位移/速度自由振动和错误输入测试 |
+| 动力结果 | 隐/显式标记、时间步、临界步长、增量数、时间快照（位移/速度/加速度/动态残差/节点应变能） | `include/analysis.h`、`src/dynamics.c`、`src/output.c` | 单自由度结果、动态文件检查、官方 dyncube/dyncubeexp |
 
 ## 物理量约定
 
@@ -55,3 +61,28 @@
 - 含 `NLGEOM` 的 J2 塑性沿用阶段5总拉格朗日几何框架：总应变为工程 Green-Lagrange 应变 `E`，弹塑性分解为 `E = E_e + E_p`，应力为第二 Piola-Kirchhoff 应力 `S = D:(E-E_p)`，屈服和回映在 `S` 空间进行，切线为 `dS/dE`；积分点输出转换为 Cauchy 应力 `J^{-1} F S F^T`。该格式不是乘法有限应变塑性，屈服应力基于第二 Piola-Kirchhoff 应力而非 Cauchy 应力。
 - 可压缩 Neo-Hooke 超弹性应变能为 `U = C10*(I1_bar - 3) + (1/D1)*(J - 1)^2`，其中 `C = F^T F`、`J = sqrt(det C)`、`I1_bar = J^{-2/3} tr(C)`；第二 Piola-Kirchhoff 应力为 `S = 2 C10 J^{-2/3}[I - (tr C/3) C^{-1}] + 2J(J-1)/D1 C^{-1}`。材料切线由 `S` 对 Green-Lagrange 工程应变 `E` 的中心差分得到并对称化；要求 `NLGEOM` 且 `C10>0`、`D1>0`。
 - 材料积分点历史仅在增量收敛后提交：`history` 保存已提交塑性应变和等效塑性应变，`trial_history` 保存由当前试验位移和已提交历史重新计算的试验历史；线搜索、不收敛增量以及材料更新失败的尝试不修改已提交历史。
+- 接触法向间隙定义为 `g = (x_s - x_m)·n`，其中 `n` 为主面朝外单位法向，`x_m = Σ N_i x_mi` 为从节点在主面上的投影点；`g>0` 表示分离，`g<=0` 表示闭合或过盈。线性压力-过盈关系为 `p = -k_n min(g,0)`，法向压力为零时不产生切向摩擦容量。
+- 接触力按从节点代表面积 `A_s` 积分：从节点广义残差力为 `A_s(k_n g n + t_res)`，主面节点按形函数权重 `-N_i` 分配；单节点法向切线为 `A_s k_n n⊗n`，粘着切向切线为 `A_s k_t(I-n⊗n)`，单位与压力/长度和压力一致。
+- `*FRICTION` 采用库仑罚摩擦：状态保存物理切向接触应力 `traction` 和上一提交的相对位移；本增量相对切向位移 `Δu_t` 产生的试验残差切向应力为 `-traction_old + k_t Δu_t`。当模长不超过 `μ p` 时粘着并保留该应力，超过时返回 `t_res = μ p t_res_trial/|t_res_trial|`，物理切向应力取 `-t_res`，累计滑移增加 `(|t_res_trial|-μ p)/k_t`。滑动切线包含法向-切向耦合项，大自由度 SPOOLES 路径将其对称化。
+- 从节点代表面积：单元从面按面面积在面节点间均分；节点从面优先累加与主面初始投影法向相对一侧（点积小于 -0.5）的相邻实体/壳单元面面积并按面节点均分，找不到时按主面总面积在从节点间均分。
+- 开启 `*STEP,NLGEOM` 时接触主面取当前构型节点位置进行投影、取当前法向和有限滑动几何；未启用 `NLGEOM` 时接触/绑定只允许三维实体单元，主面投影和法向取参考构型，从节点位置包含当前位移，主面点位移按参考投影形函数插值，属于小滑动几何。
+- 每个收敛增量后同时提交材料试验历史和接触试验状态；线搜索、不收敛增量及失败装配只更新试验状态，不修改已提交接触状态和材料历史。接触状态结果包括激活、粘着、间隙、压力、物理切向应力、滑移、主面投影坐标。
+- `*TIE` 在参考构型把每个从节点投影到主面并固定自然坐标和形函数权重，对平动相对位移 `u_s - Σ N_i u_mi` 施加罚函数；罚刚度为结构零位移初始单元切线最大对角值的 `1e4` 倍，不修改模型坐标，当前只接受 `ADJUST=NO`。
+- 接触/绑定与几何或材料非线性共用增量 Newton 框架和振幅转折点控制；接触和绑定模型自动进入非线性静力路径，模态/屈曲和第二分析步明确拒绝。
+
+## 阶段8结构动力学物理约定
+
+- 动力学方程采用 `M*a + C*v + K*u = F(t)`。隐式路径使用一致质量矩阵；显式路径使用一致质量矩阵按单元行和得到的集中质量对角线。单元质量来自既有桁架、实体、梁和壳质量实现，弹簧和阻尼器无质量。
+- 隐式 HHT-α 取 `gamma=1/2-alpha`、`beta=(1-alpha)^2/4`，默认 `alpha=-0.05`，`alpha` 取值范围为 `[-1/3,0]`；`alpha=0` 为 Newmark 平均加速度。记第 n 步已知 `u_n, v_n, a_n`，步长 `h`，预测 `u_pred=u_n+h*v_n+h^2*(1/2-beta)*a_n`、`v_pred=v_n+h*(1-gamma)*a_n`，则：
+  `K_eff = M/(beta*h^2) + (1+alpha)*gamma*C/(beta*h) + (1+alpha)*K`；
+  `K_eff*u_{n+1} = (1+alpha)*F_{n+1} - alpha*F_n + M*u_pred/(beta*h^2) + C*((1+alpha)*(gamma*u_pred/(beta*h)-v_pred)+alpha*v_n) + alpha*K*u_n`；
+  再由 Newmark 更新得到 `a_{n+1}=(u_{n+1}-u_pred)/(beta*h^2)`、`v_{n+1}=v_pred+gamma*h*a_{n+1}`。
+- 隐式动力每个时间步由 SPOOLES 求解 `K_eff` 线性方程；初始加速度由 `M*a_0 = F_0 - C*v_0 - K*u_0` 求得。末步不足一个目标步长时压缩该步命中分析步总时间。
+- 显式中心差分采用速度 Verlet 形式：每步先由当前整数速度构造半步速度 `v_half=v_n+h*a_n/2`，再推进 `u_{n+1}=u_n+h*v_half`，用该半步速度计算 `a_{n+1}=M^{-1}(F_{n+1}-C*v_half-K*u_{n+1})`，最后 `v_{n+1}=v_half+h*a_{n+1}/2`。该形式在变步长末尾重新由 `v_n` 构造半步速度。
+- 显式临界步长由自由刚度矩阵和集中质量用 Gershgorin 界估算：`omega_max^2 <= max_i (sum_j |K_ij| / M_i)`，`dt_crit=2/omega_max`；实际步长取 `min(用户初始增量, 0.8*dt_crit)`（若用户未给出更小值则取 `0.8*dt_crit`），无刚度限制时取用户初始增量，否则取 `period/1000`；是否使用用户步长还受 `dynamic_max_increment` 限制。
+- Rayleigh 阻尼矩阵为 `C = alpha*M + beta*K + C_dashpot`，其中 `*DAMPING` 的 `ALPHA`、`BETA` 为全局系数，`C_dashpot` 由 `DASHPOTA`（沿节点连线）、`DASHPOT1`（单节点指定自由度）和 `DASHPOT2`（两节点指定自由度）组成。显式路径使用集中质量，但阻尼矩阵仍含一致质量、刚度和阻尼器贡献。
+- 动力步初始位移/速度来自 `*INITIAL CONDITIONS` 的 `TYPE=DISPLACEMENT`/`TYPE=VELOCITY`（节点或节点集，自由度 1 到 6）；固定自由度和不活动自由度必须为零，依赖自由度初始值需满足 `*EQUATION` 展开关系。存在静力预载步时，动力初始位移取预载静力结果，初始速度仍取速度初始条件（默认零），非零初始位移记录会被拒绝。
+- 动力步中无 `AMPLITUDE` 选项的集中/分布载荷在整步保持全额常值；带 `*AMPLITUDE` 的载荷按该曲线在当前分析步时间处的比例缩放。载荷在参考构型上线性装配，压力、重力和接触几何不随动力变形更新。
+- 动力节点残差定义为 `R = M*a + C*v + K*u - F_ext`，用于 `.frd`/`.dat` 的节点力输出和 `CcxStaticResult.reactions`；约束节点上的残差因此包含一致质量惯性耦合和阻尼力。
+- 动态 `ENER` 输出按单元应变能 `E_e = 0.5*u_e^T*K_e*u_e` 计算，再将 `E_e/node_count` 平均分配到该单元节点；它不是官方程序的单元内能/能量密度输出。
+- 动态结果保存快照的增量号、分析步时间、整体位移/速度/加速度、整体动态残差和可选节点应变能；保存间隔由节点文件、单元文件和节点打印输出频率的正频率最大公约数确定，末端必存。动态 `.sta` 按快照列出增量、时间和时间增量。

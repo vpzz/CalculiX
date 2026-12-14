@@ -1,4 +1,4 @@
-# 阶段1至阶段6功能与模块对应表
+# 阶段1至阶段8功能与模块对应表
 
 ## 已实现功能
 
@@ -44,6 +44,46 @@
 | 可压缩 Neo-Hooke 超弹性 | `include/material_nl.h`、`src/material_nl.c`、`include/model.h`、`src/model.c`、`src/input.c` | `*HYPERELASTIC,NEO HOOKE`、`ccx_neo_hooke_stress_tangent` | 单位变形切线极限、有限变形立方体、旧程序基线 |
 | 载荷振幅与加载历史 | `include/model.h`、`src/model.c`、`src/input.c`、`src/nlgeom.c` | `*AMPLITUDE`、`ccx_model_amplitude_value`、`*CLOAD/AMPLITUDE`、`*DLOAD/AMPLITUDE` | 加载、卸载、再加载立方体测试；振幅插值和错误输入 |
 | 材料非线性增量静力 | `src/analysis.c`、`src/nlgeom.c` | 自动进入增量求解、`CcxStaticResult.is_material_nonlinear`、`element_plastic_strain`、`element_equivalent_plastic_strain` | J2 小应变/大变形立方体、Neo-Hooke 立方体、结果文件 |
+| 单元面与节点面展开 | `include/model.h`、`src/model.c`、`src/input.c` | `CcxSurface`、`CcxSurfaceFace`、`*SURFACE,TYPE=ELEMENT/NODE`、`ccx_model_add_surface_face` | 接触/绑定输入解析、耦合和接触模块测试 |
+| 接触对与相互作用解析 | `include/model.h`、`src/model.c`、`src/input.c` | `*CONTACT PAIR`、`*SURFACE INTERACTION`、`*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR`、`*FRICTION` | 阶段7输入解析和错误输入测试 |
+| 接触搜索与间隙 | `include/contact.h`、`src/contact.c` | `ccx_contact_project_point`、`contact_closest_face_candidate`、三角形/四边形线性与二次面投影 | 投影、间隙、法向、权重测试 |
+| 节点到主面罚接触 | `include/contact.h`、`src/contact.c`、`src/nlgeom.c` | `ccx_contact_evaluate_node`、`ccx_contact_assemble`、法向压力-过盈公式、从节点面积加权 | 单节点公式、双立方体压力/位移/反力测试 |
+| 库仑摩擦与接触状态 | `src/contact.c`、`src/nlgeom.c` | `CcxContactNodeState`、粘着/滑动返回、切向应力上限、滑移和增量提交/回滚 | 单节点摩擦状态序列、粘着摩擦双立方体测试 |
+| 绑定约束 | `src/contact.c`、`src/nlgeom.c` | `*TIE`、`CcxTieAnchor`、投影权重罚函数绑定、`CcxContactWorkspace.tie_stiffness` | 绑定双立方体位移连续性和反力测试 |
+| 接触/绑定非线性静力 | `src/analysis.c`、`src/nlgeom.c` | 自动进入增量求解、`CcxStaticResult.is_contact_nonlinear`、接触状态数组和 `.dat` 状态表 | 接触+NLGEOM、接触+NLGEOM+J2 塑性测试 |
+| 隐式结构动力学 | `src/dynamics.c`、`include/dynamics.h`、`include/analysis.h` | `*DYNAMIC`、`ALPHA`、`DIRECT`、`ccx_analyze_dynamic`、HHT-α 时间积分 | 单自由度阶跃响应、Rayleigh 阻尼、初始位移/速度、斜坡振幅、静力预载后动力、官方 dyncube |
+| 显式结构动力学 | `src/dynamics.c`、`src/connection.c` | `*DYNAMIC,EXPLICIT`、集中质量行和、Gershgorin 稳定步长估算、速度 Verlet/中心差分 | 单自由度显式自由振动、稳定步长截断、官方 dyncubeexp |
+| 全局 Rayleigh 阻尼与阻尼器 | `include/analysis.h`、`src/input.c`、`src/dynamics.c`、`src/connection.c` | `*DAMPING,ALPHA/BETA`、`C=alpha*M+beta*K`、`ccx_connection_damping`、DASHPOTA/DASHPOT1/DASHPOT2 阻尼矩阵 | 质量/刚度比例阻尼解析解、DASHPOT1 阻尼测试 |
+| 动力初始条件 | `include/analysis.h`、`src/input.c`、`src/dynamics.c` | `*INITIAL CONDITIONS,TYPE=DISPLACEMENT/VELOCITY`、节点/节点集展开、自由度和多点约束一致性检查 | 初始位移自由振动、初始速度自由振动与错误输入测试 |
+| 时间载荷与振幅 | `src/input.c`、`src/dynamics.c` | 动力步 `*CLOAD`/`*DLOAD` 常值或按 `*AMPLITUDE` 分析步时间求值 | 线性斜坡振幅解析解测试 |
+| 静力预载后接动力步 | `src/input.c`、`src/analysis.c`、`src/dynamics.c` | 一个线性静力预载步后接一个动力步，预载位移作为动力初始位移 | 单自由度预载自由振动解析解测试 |
+| 动力学时间步与稳定控制 | `src/input.c`、`src/dynamics.c` | `*STEP,INC`、`*DYNAMIC` 数据行、显式临界步长和 `0.8` 安全系数 | 隐式固定步长、显式稳定界与步长截断测试 |
+| 动力学结果与输出 | `include/analysis.h`、`src/dynamics.c`、`src/output.c` | `CcxStaticResult` 动态快照、步骤/时间/位移/速度/加速度/动态残差/能量数组、`.frd` 的 DISP/VELO/FORC/ENER、`.dat` 的 U/V/RF、`.sta` 快照摘要 | 动态输出文件检查、官方 dyncube/dyncubeexp |
+
+## 阶段8暂不支持与限制
+
+- 阶段8只支持线性弹性结构动力学；动力步中带 `*STEP,NLGEOM`、`*PLASTIC`、`*HYPERELASTIC`、接触对、绑定约束或 `*TEMPERATURE` 时在动力学入口明确报错。
+- 只支持单个动力分析步，或一个线性静力预载步后接一个动力步；动力步后不能继续第二个分析步。未实现模态叠加动力、模态动力、稳态/谐响应、频响、谱分析、复特征值和屈曲后动力。
+- 隐式动力学采用 HHT-α/Newmark 固定目标步长，末端自动压缩最后一步命中总时间；没有基于平衡残差的自动增量回退或自适应步长控制。`DIRECT` 将步长固定为初始增量，末端不足一个步长时仍压缩命中总时间。
+- 显式动力学采用行和集中质量和速度 Verlet/中心差分；要求多点约束变换后的集中质量保持对角，存在跨自由自由度质量耦合时明确报错。显式阻尼使用半步速度，精度低于隐式路径；不支持质量缩放、单元特征长度自动稳定步长、能量平衡检查和自适应稳定步长。
+- 显式稳定步长用自由刚度矩阵的 Gershgorin 行和界除以自由对角质量估算 `omega_max`，并乘安全系数 `0.8`；该界偏保守，可能产生较多增量。刚度全为零的刚体模型使用用户步长；没有自动选择用户步长时使用 `period/1000`。
+- `*DAMPING` 只支持位于 `*STEP` 之前的全局 `ALPHA`/`BETA` Rayleigh 阻尼；`STRUCTURAL`、材料相关阻尼、接触阻尼、模态阻尼和频变阻尼尚未实现。
+- 初始条件仅支持节点或节点集的 `TYPE=DISPLACEMENT`/`TYPE=VELOCITY` 数据行，自由度 1 到 6；固定自由度必须为零，不活动自由度和多点约束一致性会被检查。静力预载步后不允许再给出非零初始位移。
+- 动力步载荷没有振幅时在整个动力步保持全额常值（不作静力式时间比例斜坡）；带振幅时按振幅曲线在分析步时间处求值。压力、重力和接触几何不随时间更新。
+- 动力学输出支持 `*NODE FILE` 的 `U`、`V`、`RF` 和 `*EL FILE` 的 `ENER`，以及 `*NODE PRINT` 的 `U`、`V`、`RF`；动力步中的 `S`、`E` 输出明确报错。`ENER` 为单元应变能 `0.5*u^T*K*u` 在单元节点间的均分结果，不等同于官方程序的单元内能/能量密度语义。
+- 动力学结果快照保存位移、速度、加速度、整体动态残差和可选节点应变能；`CcxStaticResult` 的最终节点位移、转角、反力和反力矩来自末快照，应力/应变数组在动力路径为空。
+- 弹簧和阻尼器单元本身无质量，所连接的自由方程必须由实体、桁架、梁或壳单元提供非零质量；缺少质量的动力自由方程明确报错。动力路径不包含材料/接触状态历史，也不支持非线性动力。
+
+## 阶段7暂不支持与限制
+
+- 接触只实现 `*CONTACT PAIR,TYPE=NODE TO SURFACE` 的节点到主面罚函数法；不支持 `TYPE=SURFACE TO SURFACE`、`MORTAR`、`MASSLESS`、`TIED` 压力-过盈接触、`*MODEL CHANGE`、`*CLEARANCE`、`*CONTACT PRINT`、`*CONTACT FILE` 和自适应接触控制。面面接触、实体面-面绑定和接触单元形式均未纳入。
+- `*SURFACE BEHAVIOR` 只接受显式的 `PRESSURE-OVERCLOSURE=LINEAR`，数据行只允许一个正法向罚刚度字段；压强-过盈关系为 `p = -k_n g`（仅 `g<0` 时激活），不支持 `HARD`、`EXPONENTIAL`、`TIED`、默认硬接触和第二个张拉截断参数。`*FRICTION` 数据行支持摩擦系数和可选切向罚刚度，未实现防滑衰减、温度/压力相关摩擦、接触阻尼和切向松弛。
+- 接触主面只支持实体或壳单元展开得到的 3、4、6、8 节点面；节点面从面按与主面相对一侧的相邻单元面面积（按面节点均分）确定代表面积，找不到时按主面总面积在从节点间均分。高度不规则网格上的从节点面积是近似分配，不是 CalculiX 的精确从面积积分。
+- 接触几何在 `*STEP,NLGEOM` 下按当前构型搜索并允许有限滑动；未启用 `NLGEOM` 的接触或绑定只支持三维实体单元，并使用参考主面法向和参考面内投影的小滑动几何。接触主面与从面不能相同；任意二维实体面、梁面、非平面壳精确几何和接触表面偏移尚未验证或实现。
+- `*TIE` 只支持平动自由度罚函数绑定和 `ADJUST=NO`，不支持 `ADJUST=YES`、循环对称绑定、转动自由度绑定、用户给定绑定罚刚度和基于面的精确多点约束消元。绑定罚刚度取结构初始切线最大对角值的 `1e4` 倍，可能影响病态条件。
+- 接触/绑定模型只支持单个增量静力分析步；步后不能接模态、屈曲或第二分析步。模态/屈曲明确拒绝带接触或绑定的模型；线弹性静力遇到接触/绑定会自动进入增量非线性求解。
+- 接触与几何/材料非线性组合路径允许接触+NLGEOM+J2 塑性，阶段7自建测试覆盖该组合；超弹性+接触、二维实体/壳接触、面面接触、滑移全模型位移控制算例和接触能量输出尚未单独验证。
+- 阶段5/6的其余限制继续有效：非线性静力不支持温度载荷、`*EQUATION`、`*COUPLING`/`*KINEMATIC`、非零指定位移、重启和非线性后接模态/屈曲。接触状态结果目前只在 `CcxStaticResult` 和 `.dat` 状态表中给出，尚无 `*CONTACT PRINT/FILE` 等兼容输出。
 
 ## 阶段6暂不支持与限制
 
@@ -52,12 +92,12 @@
 - 小应变塑性（无 `NLGEOM`）只在所有单元均为三维实体时启用，采用小应变运动学；与桁架、梁、壳、弹簧或二维实体混用会明确报错。未启用 `NLGEOM` 的材料非线性路径不装配几何刚度。
 - 启用 `NLGEOM` 的 J2 塑性采用总拉格朗日 Green-Lagrange 应变与第二 Piola-Kirchhoff 应力下的加法弹塑性分解；屈服判断在第二 Piola-Kirchhoff 应力空间进行，不等同于 CalculiX 的乘法有限应变塑性或基于 Cauchy 应力的屈服条件。大变形结果可能与官方程序明显不同；适合小到中等应变的单轴/多轴塑性验证。
 - 超弹性只支持 `*HYPERELASTIC,NEO HOOKE`，参数 C10>0、D1>0，应变能为 `C10*(I1_bar-3)+(1/D1)*(J-1)^2`；不支持不可压缩/混合单元、D1=0、Ogden、Mooney-Rivlin、Arruda-Boyce、多项式、Yeoh 或其他超弹性模型。超弹性必须与 `*STEP,NLGEOM` 一起使用。
-- 材料非线性静力仍不支持温度载荷、`*TEMPERATURE`、`*EQUATION`、`*COUPLING`/`*KINEMATIC`、非零指定位移、接触、绑定、预载后接材料非线性、模态/屈曲或第二分析步；材料非线性模型用于模态/屈曲会明确报错。
+- 材料非线性静力仍不支持温度载荷、`*TEMPERATURE`、`*EQUATION`、`*COUPLING`/`*KINEMATIC`、非零指定位移、预载后接材料非线性、模态/屈曲或第二分析步；材料非线性模型用于模态/屈曲会明确报错。阶段7已加入接触和绑定，接触+NLGEOM+J2 塑性组合通过自建测试，超弹性+接触尚未单独测试。
 - `*AMPLITUDE` 必须位于 `*STEP` 之前，只支持 `TIME=STEP TIME` 或 `TIME=TOTAL TIME`（当前单步下等价）；载荷在给定的时间-比例点之间线性插值，超出首/末数据点时取端点值。振幅仅用于几何/材料非线性增量静力，线性静力和模态/屈曲明确拒绝；增量目标时间被限制在振幅转折点，转折点不会被跳过。
 - J2 一致切线为解析切线，包含流动方向和工程剪应变度量；Neo-Hooke 材料切线由第二 Piola-Kirchhoff 应力对 Green-Lagrange 工程应变的中心差分求得并对称化，每个积分点每次切线装配额外计算 12 次应力。
 - 塑性/超弹性最终结果写入 `.dat`、`.frd`、`.sta`、`.cvg`，但只输出最终收敛状态；`CcxStaticResult` 提供积分点工程塑性应变和等效塑性应变数组，尚未增加 `*EL PRINT`/`*EL FILE` 的 `SDV`/`PEEQ` 文本输出。
 - 几何非线性既有限制继续有效：二维实体、多点约束、运动耦合、温度载荷、非零指定位移、参考构型死载荷、梁/壳数值切线和结果输出限制不变。
-- 阶段5记录中“材料非线性尚未实现”的限制已由阶段6补充；接触仍未实现。
+- 阶段5记录中“材料非线性尚未实现”的限制已由阶段6补充；接触与绑定在阶段7按上述受限范围实现。
 
 ## 阶段5暂不支持与限制
 
@@ -67,7 +107,7 @@
 - 阶段5几何非线性路径中三维线弹性实体采用 St. Venant-Kirchhoff 总拉格朗日格式，积分点输出为 Cauchy 应力和工程 Green-Lagrange 应变；该格式适合有限转动和中等应变。阶段6在同一几何框架中补充了总拉格朗日 J2 塑性和 Neo-Hooke 超弹性，但未实现乘法有限应变塑性。
 - 梁、壳和桁架使用共旋或当前构型运动学：梁/壳局部本构仍为小应变线弹性，梁弯曲刚度按当前弦长计算、轴向刚度按参考长度缩放；未计入梁轴向有限应变强化、截面翘曲和壳厚度方向几何非线性。
 - 梁/壳切线由中心差分得到；自由方程数不超过 800 时用稠密非对称高斯消元保留非对称切线，超过 800 时回退到对称化切线和 SPOOLES。大自由度数下的共旋梁/壳切线不是完整非对称切线，收敛速度会受影响。
-- 弹簧/阻尼器方向、非线性弹簧和接触仍未实现；材料非线性在阶段6仅补充三维实体。SPRING1/SPRING2 在几何非线性步中保持固定方向线性关系，DASHPOT 静态贡献零刚度。
+- 弹簧/阻尼器方向和非线性弹簧在阶段5尚未实现（接触与绑定已在阶段7按受限范围加入）；材料非线性在阶段6仅补充三维实体。SPRING1/SPRING2 在几何非线性步中保持固定方向线性关系，DASHPOT 静态贡献零刚度。
 - 几何非线性结果只写出最终收敛状态，`.sta`/`.cvg` 仍写单个汇总条目，尚未输出逐增量历史；模态/屈曲输出限制和阶段3梁壳应力输出限制继续有效。
 - 单元类型 `*STATIC,DIRECT` 尚未支持；`*STATIC` 只接受一行最多四个增量控制字段。
 

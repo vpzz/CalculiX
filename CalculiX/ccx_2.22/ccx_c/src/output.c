@@ -431,6 +431,225 @@ static int write_frd_file(const CcxModel *model, const CcxAnalysisSpec *spec,
 }
 
 /*
+ * 写出动力学时间快照对应的 FRD 步长记录头。
+ * model：模型；increment：增量序号；time：分析步时间；file：输出文件；
+ * error：错误对象。返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+static int write_frd_dynamic_step_header(const CcxModel *model,
+                                         ccx_int increment, double time,
+                                         FILE *file, CcxError *error)
+{
+    if (write_text(file, "    1PSTEP                         1%12" PRId64
+                         "           1          \n", increment) == EOF ||
+        write_text(file, "  100CL  101 %11.9f%12zu                     1"
+                         "%12" PRId64 "           1\n",
+                   time, (size_t)model->node_count, increment) == EOF) {
+        ccx_error_set(error, CCX_ERR_IO, 0, "写入动力学 FRD 步长头失败");
+        return error->code;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 写出动力学快照的平移位移或速度 FRD 结果块。
+ * model：模型；values：按 6 自由度连续存放的快照状态；velocity：1 写速度，
+ * 0 写位移；file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+static int write_frd_dynamic_translation(const CcxModel *model,
+                                         const double *values, int velocity,
+                                         FILE *file, CcxError *error)
+{
+    size_t i;
+    const char *block = velocity ? "VELO" : "DISP";
+    const char *prefix = velocity ? "V" : "D";
+
+    if (write_text(file,
+                   " -4  %-8s    4    1\n"
+                   " -5  %s1          1    2    1    0\n"
+                   " -5  %s2          1    2    2    0\n"
+                   " -5  %s3          1    2    3    0\n"
+                   " -5  ALL         1    2    0    0    1ALL\n",
+                   block, prefix, prefix, prefix) == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < (size_t)model->node_count; ++i) {
+        if (write_text(file, " -1%10" PRId64 "%12.5E%12.5E%12.5E\n",
+                       model->nodes[i].id, values[i * 6],
+                       values[i * 6 + 1], values[i * 6 + 2]) == EOF) {
+            goto failure;
+        }
+    }
+    if (write_text(file, " -3\n") == EOF) {
+        goto failure;
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入动力学 FRD 位移/速度块失败");
+    return error->code;
+}
+
+/*
+ * 写出动力学快照的节点残差力 FRD 结果块。
+ * model：模型；reactions：按 6 自由度连续存放的残差；file：输出文件；
+ * error：错误对象。返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+static int write_frd_dynamic_reaction(const CcxModel *model,
+                                      const double *reactions, FILE *file,
+                                      CcxError *error)
+{
+    size_t i;
+
+    if (write_text(file, " -4  FORC        4    1\n"
+                         " -5  F1          1    2    1    0\n"
+                         " -5  F2          1    2    2    0\n"
+                         " -5  F3          1    2    3    0\n"
+                         " -5  ALL         1    2    0    0    1ALL\n") == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < (size_t)model->node_count; ++i) {
+        if (write_text(file, " -1%10" PRId64 "%12.5E%12.5E%12.5E\n",
+                       model->nodes[i].id, reactions[i * 6],
+                       reactions[i * 6 + 1], reactions[i * 6 + 2]) == EOF) {
+            goto failure;
+        }
+    }
+    if (write_text(file, " -3\n") == EOF) {
+        goto failure;
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入动力学 FRD 反力块失败");
+    return error->code;
+}
+
+/*
+ * 写出动力学快照的节点分配单元应变能 FRD 结果块。
+ * model：模型；energies：每个节点的应变能；file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+static int write_frd_dynamic_energy(const CcxModel *model,
+                                    const double *energies, FILE *file,
+                                    CcxError *error)
+{
+    size_t i;
+
+    if (write_text(file, " -4  ENER        1    1\n"
+                         " -5  ALL         1    2    0    0    1ALL\n") == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < (size_t)model->node_count; ++i) {
+        if (write_text(file, " -1%10" PRId64 "%12.5E\n",
+                       model->nodes[i].id, energies[i]) == EOF) {
+            goto failure;
+        }
+    }
+    if (write_text(file, " -3\n") == EOF) {
+        goto failure;
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入动力学 FRD 能量块失败");
+    return error->code;
+}
+
+/*
+ * 判断某增量是否达到指定输出频率；频率为 0 时只在最终增量输出。
+ * increment：当前增量；final_increment：最终增量；frequency：输出频率。
+ * 返回值：需要输出返回 1，否则返回 0。
+ */
+static int dynamic_output_due(ccx_int increment, ccx_int final_increment,
+                              int frequency)
+{
+    if (frequency <= 0) {
+        return increment == final_increment;
+    }
+    return increment == final_increment || (increment % frequency) == 0;
+}
+
+/*
+ * 写出完整动态 FRD 文件，按输出频率遍历快照和节点/单元输出项。
+ * model：模型；spec：分析请求；result：动态结果；file：输出文件；
+ * error：错误对象。返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+static int write_frd_dynamic_file(const CcxModel *model,
+                                  const CcxAnalysisSpec *spec,
+                                  const CcxStaticResult *result, FILE *file,
+                                  CcxError *error)
+{
+    ccx_int snapshot;
+    ccx_int final_increment = result->dynamic_increment_count;
+    int status;
+    int node_file = spec->node_file_u || spec->node_file_v ||
+                    spec->node_file_rf;
+
+    status = write_frd_mesh(model, file, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    for (snapshot = 0; snapshot < result->dynamic_output_count; ++snapshot) {
+        ccx_int increment = result->dynamic_increments[snapshot];
+        double time = result->dynamic_times[snapshot];
+        size_t base = (size_t)snapshot * (size_t)model->node_count * 6;
+        const double *u = &result->dynamic_displacements[base];
+        const double *v = &result->dynamic_velocities[base];
+        const double *r = &result->dynamic_reactions[base];
+
+        if (node_file && dynamic_output_due(increment, final_increment,
+                                            spec->node_file_frequency)) {
+            status = write_frd_dynamic_step_header(model, increment, time,
+                                                   file, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            if (spec->node_file_u) {
+                status = write_frd_dynamic_translation(model, u, 0, file,
+                                                       error);
+                if (status != CCX_OK) {
+                    return status;
+                }
+            }
+            if (spec->node_file_v) {
+                status = write_frd_dynamic_translation(model, v, 1, file,
+                                                       error);
+                if (status != CCX_OK) {
+                    return status;
+                }
+            }
+            if (spec->node_file_rf) {
+                status = write_frd_dynamic_reaction(model, r, file, error);
+                if (status != CCX_OK) {
+                    return status;
+                }
+            }
+        }
+        if (spec->el_file_ener &&
+            dynamic_output_due(increment, final_increment,
+                               spec->el_file_frequency)) {
+            const double *energies = &result->dynamic_energies[
+                (size_t)snapshot * (size_t)model->node_count];
+            status = write_frd_dynamic_step_header(model, increment, time,
+                                                   file, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            status = write_frd_dynamic_energy(model, energies, file, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+        }
+    }
+    if (write_text(file, " 9999\n") == EOF) {
+        ccx_error_set(error, CCX_ERR_IO, 0, "写入动力学 FRD 结束标记失败");
+        return error->code;
+    }
+    return CCX_OK;
+}
+
+/*
  * 遍历节点打印的节点范围，返回指定序号对应的节点索引。
  * model：模型；spec：分析请求；position：范围内序号；node_index：输出节点索引；
  * error：错误对象。
@@ -730,6 +949,44 @@ failure:
 }
 
 /*
+ * 把接触从节点最终状态写入 .dat 文件。
+ * model：模型；result：静力结果；file：输出文件；error：错误对象。
+ * 每条记录包含从节点号、激活/粘着标志、间隙、压力、物理切向应力和滑移。
+ * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+static int write_dat_contact(const CcxModel *model,
+                             const CcxStaticResult *result, FILE *file,
+                             CcxError *error)
+{
+    ccx_int i;
+
+    if (write_text(file,
+                   "\n contact status (slave node, active, stick, gap, "
+                   "pressure, tx, ty, tz, slip)\n"
+                   "     slave active stick          gap     pressure"
+                   "            tx            ty            tz        slip\n")
+        == EOF) {
+        ccx_error_set(error, CCX_ERR_IO, 0, "写入接触状态表失败");
+        return error->code;
+    }
+    for (i = 0; i < result->contact_status_count; ++i) {
+        const CcxContactStatus *status = &result->contact_statuses[i];
+        ccx_int node_id = model->nodes[status->slave_node_index].id;
+        if (write_text(file,
+                       "%10" PRId64 " %6d %5d %12.6E %12.6E"
+                       " %12.6E %12.6E %12.6E %12.6E\n",
+                       node_id, status->active, status->stick,
+                       status->gap, status->pressure, status->traction[0],
+                       status->traction[1], status->traction[2],
+                       status->slip) == EOF) {
+            ccx_error_set(error, CCX_ERR_IO, 0, "写入接触状态失败");
+            return error->code;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
  * 写出 .dat 文件，按请求包含节点位移、节点反力、单元应变和单元应力打印块。
  * model：模型；spec：分析请求；result：静力结果；file：输出文件；
  * error：错误对象。
@@ -774,6 +1031,12 @@ static int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
             return status;
         }
     }
+    if (result->contact_status_count > 0) {
+        status = write_dat_contact(model, result, file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
     return CCX_OK;
 }
 
@@ -794,6 +1057,161 @@ static int write_sta_file(const CcxAnalysisSpec *spec, FILE *file,
                    time, time, time) == EOF) {
         ccx_error_set(error, CCX_ERR_IO, 0, "写入 .sta 文件失败");
         return error->code;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 写出动态结果中某个时间快照的节点位移、速度或反力 DAT 块。
+ * model：模型；spec：分析请求；values：6 自由度连续存放的快照值；
+ * time：分析步时间；title：块标题；columns：列标题；file：输出文件；
+ * error：错误对象。返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+static int write_dat_dynamic_nodal_block(const CcxModel *model,
+                                         const CcxAnalysisSpec *spec,
+                                         const double *values, double time,
+                                         const char *title,
+                                         const char *columns, FILE *file,
+                                         CcxError *error)
+{
+    size_t count = 0;
+    size_t i;
+    ccx_int node_index;
+    const char *set_name;
+    int status;
+
+    status = printed_node_count(model, spec, &count, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    set_name = (spec->node_print_nset[0] != '\0') ? spec->node_print_nset
+                                                  : "ALL";
+    if (write_text(file, "\n %s for set %s and time"
+                         " %14.7E\n\n%s\n",
+                   title, set_name, time, columns) == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < count; ++i) {
+        status = printed_node_at(model, spec, i, &node_index, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        if (write_text(file, "%12" PRId64 "%14.6E%14.6E%14.6E\n",
+                       model->nodes[node_index].id,
+                       values[(size_t)node_index * 6],
+                       values[(size_t)node_index * 6 + 1],
+                       values[(size_t)node_index * 6 + 2]) == EOF) {
+            goto failure;
+        }
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入动态 .dat 节点结果块失败");
+    return error->code;
+}
+
+/*
+ * 写出动态分析的 DAT 文件，按节点打印频率输出位移、速度和反力块。
+ * model：模型；spec：分析请求；result：动态结果；file：输出文件；
+ * error：错误对象。返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+static int write_dat_dynamic_file(const CcxModel *model,
+                                  const CcxAnalysisSpec *spec,
+                                  const CcxStaticResult *result, FILE *file,
+                                  CcxError *error)
+{
+    ccx_int snapshot;
+    ccx_int final_increment = result->dynamic_increment_count;
+    int frequency = (int)spec->node_print_frequency;
+    int node_print = spec->node_print_u || spec->node_print_v ||
+                     spec->node_print_rf;
+
+    if (!node_print) {
+        return CCX_OK;
+    }
+    for (snapshot = 0; snapshot < result->dynamic_output_count; ++snapshot) {
+        ccx_int increment = result->dynamic_increments[snapshot];
+        double time = result->dynamic_times[snapshot];
+        size_t base = (size_t)snapshot * (size_t)model->node_count * 6;
+        const double *u = &result->dynamic_displacements[base];
+        const double *v = &result->dynamic_velocities[base];
+        const double *r = &result->dynamic_reactions[base];
+        int status;
+
+        if (!dynamic_output_due(increment, final_increment, frequency)) {
+            continue;
+        }
+        if (write_text(file,
+                       "\n                        S T E P       1\n\n\n"
+                       "                                INCREMENT %" PRId64 "\n",
+                       increment) == EOF) {
+            ccx_error_set(error, CCX_ERR_IO, 0, "写入动态 .dat 步长头失败");
+            return error->code;
+        }
+        if (spec->node_print_u) {
+            status = write_dat_dynamic_nodal_block(
+                model, spec, u, time,
+                "displacements (vx,vy,vz)",
+                "        node            vx            vy            vz",
+                file, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+        }
+        if (spec->node_print_v) {
+            status = write_dat_dynamic_nodal_block(
+                model, spec, v, time,
+                "velocities (vx,vy,vz)",
+                "        node            vx            vy            vz",
+                file, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+        }
+        if (spec->node_print_rf) {
+            status = write_dat_dynamic_nodal_block(
+                model, spec, r, time,
+                "forces (fx,fy,fz)",
+                "        node            fx            fy            fz",
+                file, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 写出动态分析的 STA 摘要文件，每个保存的输出时刻对应一行记录。
+ * result：动态结果；file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+static int write_sta_dynamic_file(const CcxStaticResult *result, FILE *file,
+                                  CcxError *error)
+{
+    ccx_int snapshot;
+    double previous_time = 0.0;
+
+    if (write_text(file, "SUMMARY OF JOB INFORMATION\n"
+                         "  STEP      INC     ATT  ITRS     TOT TIME"
+                         "     STEP TIME      INC TIME\n") == EOF) {
+        ccx_error_set(error, CCX_ERR_IO, 0, "写入动态 .sta 文件失败");
+        return error->code;
+    }
+    for (snapshot = 0; snapshot < result->dynamic_output_count; ++snapshot) {
+        double time = result->dynamic_times[snapshot];
+        double increment_time = time - previous_time;
+
+        if (write_text(file,
+                       "     1%11" PRId64 "     1     1%14.6E%14.6E%14.6E\n",
+                       result->dynamic_increments[snapshot], time, time,
+                       increment_time) == EOF) {
+            ccx_error_set(error, CCX_ERR_IO, 0, "写入动态 .sta 文件失败");
+            return error->code;
+        }
+        previous_time = time;
     }
     return CCX_OK;
 }
@@ -836,7 +1254,11 @@ int ccx_output_write_results(const CcxModel *model, const CcxAnalysisSpec *spec,
     if (status != CCX_OK) {
         return status;
     }
-    status = write_dat_file(model, spec, result, file, error);
+    if (result->is_dynamic) {
+        status = write_dat_dynamic_file(model, spec, result, file, error);
+    } else {
+        status = write_dat_file(model, spec, result, file, error);
+    }
     if (status == CCX_OK) {
         status = close_output_file(file, "dat", error);
     } else {
@@ -850,7 +1272,11 @@ int ccx_output_write_results(const CcxModel *model, const CcxAnalysisSpec *spec,
     if (status != CCX_OK) {
         return status;
     }
-    status = write_frd_file(model, spec, result, file, error);
+    if (result->is_dynamic) {
+        status = write_frd_dynamic_file(model, spec, result, file, error);
+    } else {
+        status = write_frd_file(model, spec, result, file, error);
+    }
     if (status == CCX_OK) {
         status = close_output_file(file, "frd", error);
     } else {
@@ -864,7 +1290,11 @@ int ccx_output_write_results(const CcxModel *model, const CcxAnalysisSpec *spec,
     if (status != CCX_OK) {
         return status;
     }
-    status = write_sta_file(spec, file, error);
+    if (result->is_dynamic) {
+        status = write_sta_dynamic_file(result, file, error);
+    } else {
+        status = write_sta_file(spec, file, error);
+    }
     if (status == CCX_OK) {
         status = close_output_file(file, "sta", error);
     } else {

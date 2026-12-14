@@ -1,4 +1,4 @@
-# 阶段1至阶段6测试登记与运行状态
+# 阶段1至阶段8测试登记与运行状态
 
 当前阶段状态、未提交改动和下一次会话的接续入口见 `records/status.md`。
 
@@ -8,14 +8,14 @@
 make -C CalculiX/ccx_2.22/ccx_c test
 ```
 
-`make test` 先构建 `ccx_c`、`build/tests/test_core`、`build/tests/test_solids`、`build/tests/test_structures`、`build/tests/test_eigen`、`build/tests/test_nlgeom` 和 `build/tests/test_material`，运行自建模块和整体测试，再只读调用原 `CalculiX/ccx_2.22/test/` 中的既有官方算例。运行结果写入 `CalculiX/ccx_2.22/ccx_c/tests/output/`，不修改旧 `src/` 和 `test/`。
+`make test` 先构建 `ccx_c`、`build/tests/test_core`、`build/tests/test_solids`、`build/tests/test_structures`、`build/tests/test_eigen`、`build/tests/test_nlgeom`、`build/tests/test_material`、`build/tests/test_contact` 和 `build/tests/test_dynamics`，运行自建模块和整体测试，再只读调用原 `CalculiX/ccx_2.22/test/` 中的既有官方算例。运行结果写入 `CalculiX/ccx_2.22/ccx_c/tests/output/`，不修改旧 `src/` 和 `test/`。
 
 ## 测试计数口径
 
-- 测试程序输出的“X 项检查”是 `test_core.c`、`test_solids.c`、`test_structures.c`、`test_eigen.c`、`test_nlgeom.c`、`test_material.c` 中 `CHECK`/`REQUIRE` 宏实际执行的断言次数，不是测试算例数量，也不是官方算例数量。
+- 测试程序输出的“X 项检查”是 `test_core.c`、`test_solids.c`、`test_structures.c`、`test_eigen.c`、`test_nlgeom.c`、`test_material.c`、`test_contact.c`、`test_dynamics.c` 中 `CHECK`/`REQUIRE` 宏实际执行的断言次数，不是测试算例数量，也不是官方算例数量。
 - 很多检查位于单元、节点、自由度或积分点循环内部，因此一次测试函数会累计大量检查。例如 `test_structures.c` 有 8 个测试函数，但当前累计 8082 次断言检查。
-- 当前干净构建后自建测试的断言次数为：`test_core` 116、`test_solids` 2755、`test_structures` 8082、`test_eigen` 1236、`test_nlgeom` 75、`test_material` 382，合计 12646 次。
-- 官方算例由 `tests/run_official_truss.sh`、`tests/run_official_solids.sh`、`tests/run_official_structures.sh`、`tests/run_official_eigen.sh` 和 `tests/run_official_nlgeom.sh` 单独运行，每个比较项输出独立 `PASS`，不计入上述自建断言次数。
+- 当前干净构建后自建测试的断言次数为：`test_core` 116、`test_solids` 2755、`test_structures` 8082、`test_eigen` 1236、`test_nlgeom` 75、`test_material` 382、`test_contact` 151、`test_dynamics` 71，合计 12868 次。
+- 官方算例由 `tests/run_official_truss.sh`、`tests/run_official_solids.sh`、`tests/run_official_structures.sh`、`tests/run_official_eigen.sh`、`tests/run_official_nlgeom.sh` 和 `tests/run_official_dynamics.sh` 单独运行，每个比较项输出独立 `PASS`，不计入上述自建断言次数。
 
 ## 阶段1自建测试
 
@@ -110,6 +110,42 @@ make -C CalculiX/ccx_2.22/ccx_c test
 
 阶段6自建测试中，小载荷 Neo-Hooke 线弹性极限按 `G=2*C10`、`K=2/D1` 换算等效 `E=9KG/(3K+G)`、`ν=(3K-2G)/(2(3K+G))` 计算；J2 解析值按单轴应力 `σ=σ_y(ε_p)`、`ε=σ/E+ε_p`、横向总应变 `-νσ/E-0.5ε_p` 计算。J2 一致的解析切线包含流动方向和工程剪应变度量；Neo-Hooke 材料切线由应力对 Green-Lagrange 工程应变的中心差分得到并对称化。
 
+## 阶段7自建测试
+
+测试程序为 `tests/test_contact.c`，新增 151 次断言检查。
+
+| 测试 | 覆盖范围 | 参考结果 | 状态 |
+| --- | --- | --- | --- |
+| 接触与绑定输入解析 | `*SURFACE,TYPE=NODE`、单元面记录、`*CONTACT PAIR`、`*SURFACE INTERACTION`、`*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR`、`*FRICTION`、`*TIE` | 面类型、面节点/面连接、相互作用参数、摩擦参数和绑定容差解析正确 | 通过 |
+| 阶段7错误输入 | 节点面多字段、未知面类型、缺少相互作用、HARD、线性行为多字段、非正摩擦系数、面面接触、节点主面、未定义相互作用、`*TIE,ADJUST=YES`、超位置容差绑定、缺少 `*SURFACE BEHAVIOR`、接触后第二分析步、接触模型模态分析 | 返回明确错误并停止，不忽略卡片后继续计算 | 通过 |
+| 接触投影与间隙 | 单元顶面线性/二次投影、面内点、面外点、面上方/下方点 | 投影点、自然坐标、外法向、距离和权重和正确 | 通过 |
+| 接触法向罚公式 | 单从节点面积 0.25，过盈 -0.01，法向刚度 1e5 | 压力 1000，从节点残差力 -250，局部切线法向/切向分别为 25000/2500，节点力合力为零 | 通过 |
+| 摩擦状态更新 | 法向压缩后切向位移 0.002→0.2→0.195，间隙转正分离 | 粘着切向应力 -20、滑动极限 -500、滑移量 0.15、反向卸载回到粘着、分离后接触力清零且滑移历史保留 | 通过 |
+| 无摩擦双立方体压缩 | 两个 C3D8 立方体，法向罚接触，顶面总压力 10，固定横向 | 四个从节点均激活，间隙 -1e-5、压力 10，从节点位移 -0.007438571，顶部位移 -0.014867142，底部反力 10 | 通过 |
+| 粘着摩擦双立方体 | 底部全固定，顶部受总竖向 10、水平 1 载荷，`*FRICTION 0.5,1e4` | 四个从节点粘着无滑移，压力合力 10，切向应力合力 -1，固定底面反力平衡，残差收敛 | 通过 |
+| 绑定双立方体 | `*TIE` 绑定节点面到主面，顶面总压力 10 | 从节点位移 -0.007429635（解析 -0.007428571），主从竖向连续，顶部位移和反力平衡 | 通过 |
+| 接触与几何非线性组合 | `*STEP,NLGEOM`，总压力 100，最大增量 0.05 | 接触保持激活，压力 100、间隙 -1e-4，从节点位移 -0.08485687，顶部位移 -0.1696137，明显偏离小变形线性解 | 通过 |
+| 接触与几何非线性、材料非线性组合 | 顶部 C3D8 J2 塑性，底部弹性，`*STEP,NLGEOM`，总压力 500 | 同时标记材料/几何/接触非线性，四个接触节点压力 500，接触状态激活，塑性单元等效塑性应变大于零，反力和残差平衡 | 通过 |
+| 接触结果文件 | 接触状态表写出 | `.dat` 包含 `contact status` 和压力表 | 通过 |
+
+## 阶段8自建测试
+
+测试程序为 `tests/test_dynamics.c`，新增 71 次断言检查。
+
+| 测试 | 覆盖范围 | 参考结果 | 状态 |
+| --- | --- | --- | --- |
+| 动力学输入解析 | 隐式 `*DYNAMIC,ALPHA`、显式 `*DYNAMIC,EXPLICIT`、`*DYNAMIC,DIRECT`、数据行时间增量、`*DAMPING,ALPHA/BETA`、`*INITIAL CONDITIONS,TYPE=DISPLACEMENT/VELOCITY`、`*STEP,INC`、`*NODE FILE,V`、`*EL FILE,ENER`、输出 `FREQUENCY` | 选项、参数、初值记录和输出标记解析正确 | 通过 |
+| 阶段8错误输入 | `*DYNAMIC` 位于步外或重复、ALPHA 越界、EXPLICIT+ALPHA、数据行缺字段、周期为零、`*DAMPING,STRUCTURAL`、阻尼在步后、负阻尼、初始条件自由度越界或位于步后、INC=0、未知 SOLVER 选项、静态步使用阻尼或速度输出 | 均返回明确错误并停止 | 通过 |
+| 隐式无阻尼阶跃响应 | 单自由度 T3D2，E=1000、A=1、ρ=3、L=1，自由一致质量 1、刚度 1000，`*DYNAMIC,ALPHA=0` dt=0.001、T=0.05，阶跃力 1 | 50 个增量，节点 2 位移 1.010211e-3，速度 3.162113e-2，与解析解相对误差小于 5e-4；固定端反力包含一致质量惯性耦合 | 通过 |
+| 隐式 Rayleigh 阻尼与初始速度 | 同一单自由度，α=2 或 β=0.001，初始速度 1，无外载 | 位移和速度与有阻尼自由振动解析解一致 | 通过 |
+| 初始位移自由振动 | 同一单自由度，初始位移 0.1、初始速度 0、无外载 | 终态位移与 `0.1*cos(ωt)` 一致 | 通过 |
+| 动力振幅载荷 | 同一单自由度，`*AMPLITUDE` 线性斜坡 0→1、`*CLOAD,AMPLITUDE` | 位移与线性斜坡阶跃响应解析解一致 | 通过 |
+| DASHPOT1 阻尼 | 同一单自由度并联 DASHPOT1，c=2，初始速度 1 | 位移和速度与 ζ=0.03162 的自由振动解析解一致 | 通过 |
+| 静力预载后接动力步 | 单自由度先静力加载 1 后接无载动力步 | 动力步从静力预载位移开始自由振动，结果与解析解一致 | 通过 |
+| 显式自由振动 | 单自由度集中质量 1.5、初始速度 1、`*DYNAMIC,EXPLICIT` dt=0.0025、T=0.05 | 20 个增量，临界步长 0.0774597，位移和速度与解析解相对误差小于 2e-3 | 通过 |
+| 显式稳定步长截断 | 单自由度给定用户步长 0.1、总时间 0.1，超过稳定临界步长 | 实际步长被压缩到 `0.8*critical`，最终时间命中 0.1 | 通过 |
+| 动力学输出文件 | 隐式单自由度请求 `U,V`、`ENER`、`*NODE PRINT U,V` | `.frd` 包含 DISP、VELO、ENER 块，`.dat` 包含位移和速度块 | 通过 |
+
 ## 官方算例比较
 
 | 算例 | 比较量 | 参考资料 | 状态 |
@@ -124,6 +160,24 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | `test/beam8b.inp` | 前 2 阶屈曲因子 | `beam8b.dat.ref` | 通过（相对误差小于 1e-4） |
 | `test/spring1.inp` | `SPRINGA` 非线性位移 | `spring1.dat.ref` | 通过 |
 | `test/spring6.inp` | `SPRING1` 非线性位移 | `spring6.dat.ref` | 通过 |
+| `test/dyncube.inp` | 隐式动力末态节点位移和速度 | `dyncube.frd.ref` | 通过 |
+| `test/dyncubeexp.inp` | 显式动力末态节点位移和速度 | `dyncubeexp.frd.ref` | 通过 |
+
+阶段8继续运行上表全部官方算例，加上 `dyncube` 与 `dyncubeexp` 各 2 项末态比较，当前为 12 个官方算例、27 项比较全部通过。
+
+## 阶段8官方算例兼容性与说明
+
+- `dyncube` 是 C3D8 刚体平移的隐式动力算例，通过 `*EQUATION` 把全部节点自由度绑定到节点 1，`*DYNAMIC,DIRECT` 数据为 `1.,3.`，等价于总质量 1、恒定力 1 的刚体加速。末态 t=3 位移 4.5、速度 3.0，官方参考和本实现一致。
+- `dyncubeexp` 是同一模型的显式动力算例，`*STEP,INC=1100`、`*DYNAMIC,EXPLICIT` 数据为 `1.,1.`；本实现用 910 个满足稳定界的增量完成，末态 t=1 位移 0.5、速度 1.0，官方参考和本实现一致。
+- 两个官方算例的 `ENER` 参考值在纯刚体运动下为接近机器零的单元内能；本实现写出单元应变能节点分配值，数值同样接近零但语义不同，自动比较只使用末态 `DISP`/`VELO` 的 x 分量。
+- 其余官方动力算例依赖本阶段未纳入的功能，例如 `beamdynamic*` 使用 C3D20R 或 NLGEOM 预载与多分析步，`impdyn` 使用非线性/多步，`contact*` 使用接触和显式组合，`beamfstrucdamp` 使用结构阻尼与模态动力。以上算例未作为阶段8通过标准。
+
+## 阶段7官方算例兼容性与旧程序基线
+
+- 阶段7未新增从原 `test/` 直接运行的官方接触/绑定自动比较项。现有官方接触/绑定算例依赖本阶段未纳入的特性：`contact1/contact3/contact6` 使用 `*EQUATION`，`contact2/contact13/contact14` 使用多分析步、`*MODEL CHANGE`、温度、面面接触或 C3D20，`contact4/contact5/contact10/contact12` 使用面面接触或高阶单元，`contact7/contact8/contact9` 使用热传导/耦合温度-位移分析，`contact18` 使用多分析步、动力学和面面/摩擦组合，`beamptied*` 使用 C3D20R 或循环对称绑定，`cubef2f3` 使用 `PRESSURE-OVERCLOSURE=TIED`、面面接触和组合单元。以上算例未作为阶段7通过标准。
+- 自建双立方体绑定算例用旧 CalculiX 2.22 手工核对：旧程序最终从节点竖向位移为 -7.428571E-03，本实现为 -7.429635E-03，相对差约 0.014%，来自本实现的绑定罚函数近似。
+- 自建无摩擦双立方体接触算例用旧 CalculiX 2.22 手工核对：旧程序最终从节点竖向位移为 -7.431936E-03，本实现为 -7.438571E-03，相对差约 0.089%；本实现按解析线性压力-过盈关系给出过盈 1e-5 和压力 10。旧程序的 `*SURFACE BEHAVIOR,LINEAR` 还带有默认张拉截断参数，因此这里只作量级与趋势核对，不作逐位通过标准。
+- 旧程序只用于上述比较基线，新程序构建和运行不依赖旧程序，也不依赖旧 `Lib/` 或 `Solver/` 封装。
 
 ## 阶段6官方算例兼容性与旧程序基线
 

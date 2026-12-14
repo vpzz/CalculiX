@@ -1,0 +1,164 @@
+#ifndef CCX_C_CONTACT_H
+#define CCX_C_CONTACT_H
+
+#include "model.h"
+
+#define CCX_CONTACT_MAX_FACE_NODES 8
+#define CCX_CONTACT_MAX_LOCAL_NODES (CCX_CONTACT_MAX_FACE_NODES + 1)
+#define CCX_CONTACT_LOCAL_DOFS (CCX_CONTACT_MAX_LOCAL_NODES * 3)
+
+struct CcxStaticResult;
+
+/*
+ * 空间点到主面的最近投影结果。
+ * point 为投影点，normal 为朝外单位法向，distance 为点到投影点距离；
+ * weights 为主面各节点插值权重，face_index 为主面内部面记录索引。
+ */
+typedef struct CcxContactProjection {
+    ccx_int face_index;                 /* 主面内部单元面记录索引。 */
+    double xi;                          /* 面自然坐标 xi。 */
+    double eta;                         /* 面自然坐标 eta。 */
+    double point[3];                    /* 最近投影点整体坐标。 */
+    double normal[3];                   /* 主面朝外单位法向。 */
+    double distance;                    /* 点与投影点之间的距离。 */
+    int master_node_count;              /* 主面节点数量。 */
+    ccx_int master_nodes[CCX_CONTACT_MAX_FACE_NODES]; /* 主面节点索引。 */
+    double weights[CCX_CONTACT_MAX_FACE_NODES];       /* 形函数权重。 */
+} CcxContactProjection;
+
+/*
+ * 单个从节点的接触状态。
+ * traction 为从节点处的物理切向接触应力；relative_displacement 为
+ * 上一提交状态的从节点相对主面插值位移，用于增量摩擦更新。
+ */
+typedef struct CcxContactNodeState {
+    int active;                         /* 1 表示从节点接触激活。 */
+    int stick;                          /* 1 表示粘着或无摩擦。 */
+    ccx_int face_index;                 /* 最近主面内部面记录索引。 */
+    double xi;                          /* 主面投影自然坐标 xi。 */
+    double eta;                         /* 主面投影自然坐标 eta。 */
+    double gap;                         /* 当前法向间隙，负值为过盈。 */
+    double normal[3];                   /* 接触主面朝外单位法向。 */
+    double pressure;                    /* 法向接触压力。 */
+    double traction[3];                 /* 物理切向接触应力向量。 */
+    double slip;                        /* 累计滑移量。 */
+    double relative_displacement[3];    /* 已提交相对位移向量。 */
+} CcxContactNodeState;
+
+/*
+ * 接触对求解缓存。
+ * 拥有从节点列表、已提交与试验状态数组；面与相互作用参数只读引用模型。
+ */
+typedef struct CcxContactPairCache {
+    const CcxContactPair *pair;         /* 模型中的接触对，只读引用。 */
+    const CcxSurface *slave_surface;    /* 从面，只读引用。 */
+    const CcxSurface *master_surface;   /* 主面，只读引用。 */
+    const CcxSurfaceInteraction *interaction; /* 相互作用，只读引用。 */
+    ccx_int slave_count;                /* 从节点数量。 */
+    ccx_int *slave_nodes;               /* 从节点数组索引。 */
+    double *slave_areas;                /* 每个从节点的代表面积。 */
+    int friction_enabled;               /* 是否启用摩擦。 */
+    double normal_stiffness;            /* 法向罚刚度。 */
+    double friction_coefficient;        /* 摩擦系数。 */
+    double friction_stiffness;          /* 切向罚刚度。 */
+    CcxContactNodeState *committed;     /* 已提交接触状态数组。 */
+    CcxContactNodeState *trial;         /* 当前试验接触状态数组。 */
+} CcxContactPairCache;
+
+/*
+ * 绑定从节点在主面上的固定投影关系。
+ * 权重由参考构型投影确定，后续每个迭代按该投影施加罚函数绑定。
+ */
+typedef struct CcxTieAnchor {
+    ccx_int slave_node;                 /* 从节点数组索引。 */
+    int master_node_count;              /* 主面节点数量。 */
+    ccx_int master_nodes[CCX_CONTACT_MAX_FACE_NODES]; /* 主面节点索引。 */
+    double weights[CCX_CONTACT_MAX_FACE_NODES];       /* 形函数权重。 */
+} CcxTieAnchor;
+
+/*
+ * 单个绑定的求解缓存。
+ * 锚点数组由缓存拥有，从面和主面只读引用模型。
+ */
+typedef struct CcxTieCache {
+    const CcxTie *tie;                  /* 模型中的绑定，只读引用。 */
+    const CcxSurface *slave_surface;    /* 从面，只读引用。 */
+    const CcxSurface *master_surface;   /* 主面，只读引用。 */
+    ccx_int anchor_count;               /* 成功投影的从节点数量。 */
+    CcxTieAnchor *anchors;              /* 绑定锚点数组。 */
+} CcxTieCache;
+
+/*
+ * 接触与绑定求解工作区。
+ * 拥有接触对和绑定缓存；通过力与矩阵条目回调向装配层输出贡献。
+ */
+typedef struct CcxContactWorkspace {
+    const CcxModel *model;              /* 模型，只读引用。 */
+    int finite_sliding;                 /* 1 表示按当前位置更新主面几何。 */
+    int symmetric_tangent;              /* 1 表示对称化接触局部切线。 */
+    int pair_count;                     /* 接触对缓存数量。 */
+    CcxContactPairCache *pairs;         /* 接触对缓存数组。 */
+    int tie_count;                      /* 绑定缓存数量。 */
+    CcxTieCache *ties;                  /* 绑定缓存数组。 */
+    double tie_stiffness;               /* 绑定罚刚度。 */
+} CcxContactWorkspace;
+
+/*
+ * 向整体内力向量累加一个节点平移自由度的接触或绑定贡献。
+ * context：装配层上下文；global_dof：整体平移自由度索引 node*6+component；
+ * value：残差内力增量。
+ */
+typedef void (*CcxContactForceSink)(void *context, ccx_int global_dof,
+                                    double value);
+
+/*
+ * 向整体切线矩阵累加一个平移自由度条目。
+ * context：装配层上下文；row_dof、col_dof：整体平移自由度索引；
+ * value：切线刚度增量。
+ */
+typedef void (*CcxContactEntrySink)(void *context, ccx_int row_dof,
+                                    ccx_int col_dof, double value);
+
+void ccx_contact_workspace_init(CcxContactWorkspace *workspace);
+int ccx_contact_workspace_build(CcxContactWorkspace *workspace,
+                                const CcxModel *model, int finite_sliding,
+                                double tie_stiffness, CcxError *error);
+void ccx_contact_workspace_free(CcxContactWorkspace *workspace);
+
+int ccx_contact_project_point(const CcxSurface *surface,
+                              const CcxModel *model,
+                              const double *u_global,
+                              const double point[3],
+                              CcxContactProjection *projection,
+                              CcxError *error);
+
+int ccx_contact_evaluate_node(const CcxModel *model,
+                              const CcxSurface *master_surface,
+                              ccx_int slave_node,
+                              const double *u_global,
+                              const CcxContactNodeState *committed,
+                              int finite_sliding,
+                              double slave_area,
+                              double normal_stiffness,
+                              int friction_enabled,
+                              double friction_coefficient,
+                              double friction_stiffness,
+                              int symmetric_tangent,
+                              CcxContactNodeState *trial,
+                              ccx_int *local_node_count,
+                              ccx_int local_nodes[CCX_CONTACT_MAX_LOCAL_NODES],
+                              double force[CCX_CONTACT_MAX_LOCAL_NODES][3],
+                              double tangent[CCX_CONTACT_LOCAL_DOFS]
+                                             [CCX_CONTACT_LOCAL_DOFS],
+                              CcxError *error);
+
+int ccx_contact_assemble(CcxContactWorkspace *workspace,
+                         const double *u_global, int tangent_needed,
+                         CcxContactForceSink force_sink,
+                         CcxContactEntrySink entry_sink, void *sink_context,
+                         CcxError *error);
+void ccx_contact_commit(CcxContactWorkspace *workspace);
+int ccx_contact_fill_result(const CcxContactWorkspace *workspace,
+                            struct CcxStaticResult *result, CcxError *error);
+
+#endif

@@ -28,6 +28,8 @@ COMMON_SOURCES = \
 	src/beam.c \
 	src/shell.c \
 	src/connection.c \
+	src/contact.c \
+	src/dynamics.c \
 	src/solver_spooles.c \
 	src/solver_arpack.c \
 	src/analysis.c \
@@ -51,6 +53,10 @@ NLGEOM_TEST_SOURCE = tests/test_nlgeom.c
 NLGEOM_TEST_BIN = $(TEST_DIR)/test_nlgeom
 MATERIAL_TEST_SOURCE = tests/test_material.c
 MATERIAL_TEST_BIN = $(TEST_DIR)/test_material
+CONTACT_TEST_SOURCE = tests/test_contact.c
+CONTACT_TEST_BIN = $(TEST_DIR)/test_contact
+DYNAMICS_TEST_SOURCE = tests/test_dynamics.c
+DYNAMICS_TEST_BIN = $(TEST_DIR)/test_dynamics
 
 .PHONY: all test clean
 
@@ -89,7 +95,13 @@ $(NLGEOM_TEST_BIN): $(NLGEOM_TEST_SOURCE) $(LIB_OBJECTS) $(SPOOLES_LIB) $(ARPACK
 $(MATERIAL_TEST_BIN): $(MATERIAL_TEST_SOURCE) $(LIB_OBJECTS) $(SPOOLES_LIB) $(ARPACK_LIB) | $(TEST_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(MATERIAL_TEST_SOURCE) $(LIB_OBJECTS) $(LDLIBS)
 
-test: $(BIN) $(TEST_BIN) $(SOLID_TEST_BIN) $(STRUCT_TEST_BIN) $(EIGEN_TEST_BIN) $(NLGEOM_TEST_BIN) $(MATERIAL_TEST_BIN)
+$(CONTACT_TEST_BIN): $(CONTACT_TEST_SOURCE) $(LIB_OBJECTS) $(SPOOLES_LIB) $(ARPACK_LIB) | $(TEST_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(CONTACT_TEST_SOURCE) $(LIB_OBJECTS) $(LDLIBS)
+
+$(DYNAMICS_TEST_BIN): $(DYNAMICS_TEST_SOURCE) $(LIB_OBJECTS) $(SPOOLES_LIB) $(ARPACK_LIB) | $(TEST_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(DYNAMICS_TEST_SOURCE) $(LIB_OBJECTS) $(LDLIBS)
+
+test: $(BIN) $(TEST_BIN) $(SOLID_TEST_BIN) $(STRUCT_TEST_BIN) $(EIGEN_TEST_BIN) $(NLGEOM_TEST_BIN) $(MATERIAL_TEST_BIN) $(CONTACT_TEST_BIN) $(DYNAMICS_TEST_BIN)
 	mkdir -p $(BUILD_DIR)/test-work
 	./$(TEST_BIN) $(BUILD_DIR)/test-work
 	./$(SOLID_TEST_BIN) $(BUILD_DIR)/test-work
@@ -97,11 +109,14 @@ test: $(BIN) $(TEST_BIN) $(SOLID_TEST_BIN) $(STRUCT_TEST_BIN) $(EIGEN_TEST_BIN) 
 	./$(EIGEN_TEST_BIN) $(BUILD_DIR)/test-work
 	./$(NLGEOM_TEST_BIN) $(BUILD_DIR)/test-work
 	./$(MATERIAL_TEST_BIN) $(BUILD_DIR)/test-work
+	./$(CONTACT_TEST_BIN) $(BUILD_DIR)/test-work
+	./$(DYNAMICS_TEST_BIN) $(BUILD_DIR)/test-work
 	CCX_C="$(CURDIR)/$(BIN)" sh tests/run_official_truss.sh
 	CCX_C="$(CURDIR)/$(BIN)" sh tests/run_official_solids.sh
 	CCX_C="$(CURDIR)/$(BIN)" sh tests/run_official_structures.sh
 	CCX_C="$(CURDIR)/$(BIN)" sh tests/run_official_eigen.sh
 	CCX_C="$(CURDIR)/$(BIN)" sh tests/run_official_nlgeom.sh
+	CCX_C="$(CURDIR)/$(BIN)" sh tests/run_official_dynamics.sh
 
 clean:
 	rm -rf $(BUILD_DIR) $(BIN) tests/output

@@ -1,0 +1,1064 @@
+#include "analysis.h"
+#include "contact.h"
+#include "input.h"
+#include "model.h"
+#include "output.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* 当前测试累计检查数和失败数。 */
+static int g_ct_checks = 0;
+static int g_ct_failures = 0;
+static const char *g_ct_workdir = ".";
+
+#define CT_REQUIRE(condition, message)                                       \
+    do {                                                                      \
+        ++g_ct_checks;                                                        \
+        if (!(condition)) {                                                   \
+            ++g_ct_failures;                                                  \
+            fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, message); \
+            return;                                                           \
+        }                                                                     \
+    } while (0)
+
+#define CT_CHECK(condition, message)                                         \
+    do {                                                                      \
+        ++g_ct_checks;                                                        \
+        if (!(condition)) {                                                   \
+            ++g_ct_failures;                                                  \
+            fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, message); \
+        }                                                                     \
+    } while (0)
+
+/* 两个共面立方体算例的节点和公共集合。 */
+static const char *const CT_STACK_PREFIX =
+    "*NODE\n"
+    "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+    "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+    "9,0,0,1\n10,1,0,1\n11,1,1,1\n12,0,1,1\n"
+    "13,0,0,2\n14,1,0,2\n15,1,1,2\n16,0,1,2\n"
+    "*NSET,NSET=NBASE\n1,2,3,4\n"
+    "*NSET,NSET=NSLAV\n9,10,11,12\n"
+    "*NSET,NSET=NSIDE\n5,6,7,8,9,10,11,12,13,14,15,16\n"
+    "*NSET,NSET=NTOP\n13,14,15,16\n"
+    "*NSET,NSET=NBOTALL\n1,2,3,4,5,6,7,8\n"
+    "*NSET,NSET=NTOPCUBE\n9,10,11,12,13,14,15,16\n";
+
+/* 单材料两单元公共连接块。 */
+static const char *const CT_ELEMENTS =
+    "*ELEMENT,TYPE=C3D8,ELSET=EALL\n"
+    "1,1,2,3,4,5,6,7,8\n"
+    "2,9,10,11,12,13,14,15,16\n";
+static const char *const CT_PROPERTIES =
+    "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+    "*SOLID SECTION,ELSET=EALL,MATERIAL=M\n";
+static const char *const CT_BOUNDARY_STACK =
+    "*BOUNDARY\nNBASE,1,3\nNSIDE,1,2\n";
+static const char *const CT_CONTACT_NORMAL =
+    "*SURFACE,NAME=SMAST\n1,S2\n"
+    "*SURFACE,NAME=SSLAV,TYPE=NODE\nNSLAV\n"
+    "*CONTACT PAIR,INTERACTION=SI1,TYPE=NODE TO SURFACE\nSSLAV,SMAST\n"
+    "*SURFACE INTERACTION,NAME=SI1\n"
+    "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR\n1000000.\n";
+
+/*
+ * 构造两个叠放立方体的完整输入文本。
+ * buffer、size：输出缓冲区和容量；elements：单元块；boundary：边界块；
+ * properties：材料和截面块；contact：接触或绑定块；step_options：*STEP 选项；
+ * increment：*STATIC 数据行；loads：*CLOAD 数据行。
+ * 返回值：成功返回 1，缓冲区不足返回 0。
+ */
+static int build_stack_case(char *buffer, size_t size, const char *elements,
+                            const char *boundary, const char *properties,
+                            const char *contact, const char *step_options,
+                            const char *increment, const char *loads)
+{
+    int length = snprintf(
+        buffer, size,
+        "%s%s%s%s%s*STEP%s\n*STATIC\n%s*CLOAD\n%s"
+        "*NODE PRINT,NSET=NSLAV\nU\n*END STEP\n",
+        CT_STACK_PREFIX, elements, boundary, properties, contact, step_options,
+        increment, loads);
+    return length >= 0 && (size_t)length < size;
+}
+
+/*
+ * 判断文本文件是否包含指定子串。
+ * path：文件路径；needle：目标子串。返回值：包含返回 1，否则返回 0。
+ */
+static int file_contains(const char *path, const char *needle)
+{
+    FILE *file = fopen(path, "r");
+    char line[1024];
+    int found = 0;
+
+    if (file == NULL) {
+        return 0;
+    }
+    while (fgets(line, sizeof(line), file) != NULL) {
+        if (strstr(line, needle) != NULL) {
+            found = 1;
+            break;
+        }
+    }
+    fclose(file);
+    return found;
+}
+
+/*
+ * 把测试输入文本写入工作目录并解析。
+ * name：文件名；text：输入文本；model、spec：输出对象；error：错误对象。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+static int parse_contact_case(const char *name, const char *text,
+                              CcxModel *model, CcxAnalysisSpec *spec,
+                              CcxError *error)
+{
+    char path[1024];
+    FILE *file;
+    int length = snprintf(path, sizeof(path), "%s/%s", g_ct_workdir, name);
+
+    if (length < 0 || (size_t)length >= sizeof(path)) {
+        ccx_error_set(error, CCX_ERR_IO, 0, "测试输入路径过长");
+        return error->code;
+    }
+    file = fopen(path, "w");
+    if (file == NULL) {
+        ccx_error_set(error, CCX_ERR_IO, 0, "测试输入文件写入失败");
+        return error->code;
+    }
+    if (fputs(text, file) == EOF || fclose(file) != 0) {
+        ccx_error_set(error, CCX_ERR_IO, 0, "测试输入文件写入失败");
+        return error->code;
+    }
+    return ccx_input_parse_file(path, model, spec, error);
+}
+
+/*
+ * 解析并运行一个静力接触测试输入。
+ * name：文件名；text：输入文本；model、spec、result：输出对象；error：错误对象。
+ * 返回值：成功返回 CCX_OK，解析或求解失败返回相应错误码。
+ */
+static int run_contact_case(const char *name, const char *text,
+                            CcxModel *model, CcxAnalysisSpec *spec,
+                            CcxStaticResult *result, CcxError *error)
+{
+    int status = parse_contact_case(name, text, model, spec, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    return ccx_analyze_static(model, spec, result, error);
+}
+
+/*
+ * 期望输入解析失败并检查错误信息包含指定关键字。
+ * name：文件名；text：输入文本；token：期望错误子串；message：断言说明。
+ */
+static void expect_parse_error(const char *name, const char *text,
+                               const char *token, const char *message)
+{
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxError error;
+    int status;
+
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_error_init(&error);
+    status = parse_contact_case(name, text, &model, &spec, &error);
+    CT_CHECK(status != CCX_OK && strstr(error.message, token) != NULL,
+             message);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 期望输入解析成功但分析失败并检查错误信息包含指定关键字。
+ * name：文件名；text：输入文本；token：期望错误子串；message：断言说明。
+ */
+static void expect_analysis_error(const char *name, const char *text,
+                                  const char *token, const char *message)
+{
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    int status;
+
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&result);
+    ccx_error_init(&error);
+    status = run_contact_case(name, text, &model, &spec, &result, &error);
+    CT_CHECK(status != CCX_OK && strstr(error.message, token) != NULL,
+             message);
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 测试接触、绑定关键字解析以及未支持选项错误。
+ */
+static void test_contact_parser(void)
+{
+    char text[16384];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxError error;
+    ccx_int interaction;
+    ccx_int smast;
+    ccx_int sslav;
+    ccx_int sslavelem;
+    int status;
+    const char *valid_contact =
+        "*SURFACE,NAME=SMAST\n1,S2\n"
+        "*SURFACE,NAME=SSLAV,TYPE=NODE\nNSLAV\n"
+        "*SURFACE,NAME=SSLAVELEM\n2,S6\n"
+        "*CONTACT PAIR,INTERACTION=SI1,TYPE=NODE TO SURFACE\n"
+        "SSLAV,SMAST\n"
+        "*SURFACE INTERACTION,NAME=SI1\n"
+        "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR\n"
+        "100000.\n"
+        "*FRICTION\n0.5,10000.\n"
+        "*TIE,NAME=T1,POSITION TOLERANCE=0.01,ADJUST=NO\nSSLAV,SMAST\n";
+
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_error_init(&error);
+    CT_REQUIRE(build_stack_case(text, sizeof(text), CT_ELEMENTS,
+                                CT_BOUNDARY_STACK, CT_PROPERTIES,
+                                valid_contact, "", "0.1,1.,1e-6,0.1\n",
+                                "NTOP,3,-2.5\n"),
+               "构造接触解析输入失败");
+    status = parse_contact_case("ct_parser_valid.inp", text, &model, &spec,
+                                &error);
+    CT_REQUIRE(status == CCX_OK, "有效接触和绑定输入应解析成功");
+    CT_CHECK(model.surface_count == 3 && model.contact_pair_count == 1 &&
+                 model.tie_count == 1 && model.interaction_count == 1,
+             "接触和绑定模型对象数量应正确");
+    smast = ccx_model_find_surface(&model, "SMAST");
+    sslav = ccx_model_find_surface(&model, "SSLAV");
+    sslavelem = ccx_model_find_surface(&model, "SSLAVELEM");
+    CT_CHECK(smast != CCX_INDEX_NONE && sslav != CCX_INDEX_NONE &&
+                 sslavelem != CCX_INDEX_NONE,
+             "应按名称找到三个面");
+    if (smast != CCX_INDEX_NONE && sslav != CCX_INDEX_NONE &&
+        sslavelem != CCX_INDEX_NONE) {
+        CT_CHECK(model.surfaces[smast].type == CCX_SURFACE_ELEMENT &&
+                     model.surfaces[smast].face_count == 1 &&
+                     model.surfaces[smast].faces[0].node_count == 4,
+                 "主单元面应保存一个四节点面记录");
+        CT_CHECK(model.surfaces[sslav].type == CCX_SURFACE_NODE &&
+                     model.surfaces[sslav].node_count == 4 &&
+                     model.surfaces[sslav].face_count == 0,
+                 "节点从面应保存四个节点且无单元面");
+        CT_CHECK(model.surfaces[sslavelem].type == CCX_SURFACE_ELEMENT &&
+                     model.surfaces[sslavelem].face_count == 1 &&
+                     model.surfaces[sslavelem].faces[0].node_count == 4,
+                 "单元从面应保存面记录");
+    }
+    interaction = ccx_model_find_interaction(&model, "SI1");
+    CT_CHECK(interaction != CCX_INDEX_NONE &&
+                 model.interactions[interaction].behavior_defined == 1 &&
+                 model.interactions[interaction].behavior_linear == 1 &&
+                 fabs(model.interactions[interaction].normal_stiffness -
+                      100000.0) < 1.0e-9,
+             "线性接触相互作用法向刚度应正确");
+    CT_CHECK(interaction != CCX_INDEX_NONE &&
+                 model.interactions[interaction].friction_defined == 1 &&
+                 fabs(model.interactions[interaction].friction_coefficient -
+                      0.5) < 1.0e-12 &&
+                 fabs(model.interactions[interaction].friction_stiffness -
+                      10000.0) < 1.0e-9,
+             "摩擦系数和切向罚刚度应正确");
+    CT_CHECK(fabs(model.ties[0].position_tolerance - 0.01) < 1.0e-12,
+             "绑定位置容差应正确解析");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    {
+        const char *bad =
+            "*SURFACE,NAME=SMAST\n1,S2\n"
+            "*SURFACE,NAME=SSLAV,TYPE=NODE\nNSLAV,S2\n";
+        CT_REQUIRE(build_stack_case(text, sizeof(text), CT_ELEMENTS,
+                                    CT_BOUNDARY_STACK, CT_PROPERTIES, bad, "",
+                                    "0.1,1.,1e-6,0.1\n", "NTOP,3,-2.5\n"),
+                   "构造节点面错误输入失败");
+        expect_parse_error("ct_err_node_fields.inp", text, "节点面",
+                           "节点面每行应只接受一个节点号或节点集合名");
+    }
+    {
+        const char *bad =
+            "*SURFACE,NAME=SMAST,TYPE=FOO\n1,S2\n";
+        CT_REQUIRE(build_stack_case(
+                       text, sizeof(text),
+                       CT_ELEMENTS, CT_BOUNDARY_STACK, CT_PROPERTIES, bad, "",
+                       "0.1,1.,1e-6,0.1\n", "NTOP,3,-2.5\n"),
+                   "构造未知面类型输入失败");
+        expect_parse_error(
+            "ct_err_surface_type.inp", text, "TYPE=ELEMENT",
+            "未知 *SURFACE TYPE 应明确报错");
+    }
+    {
+        const char *bad = "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR\n1000.\n";
+        CT_REQUIRE(build_stack_case(text, sizeof(text), CT_ELEMENTS,
+                                    CT_BOUNDARY_STACK, CT_PROPERTIES, bad, "",
+                                    "0.1,1.,1e-6,0.1\n", "NTOP,3,-2.5\n"),
+                   "构造缺少相互作用行为输入失败");
+        expect_parse_error("ct_err_behavior_no_interaction.inp", text,
+                           "SURFACE INTERACTION",
+                           "未定义相互作用时 *SURFACE BEHAVIOR 应报错");
+    }
+    {
+        const char *bad =
+            "*SURFACE INTERACTION,NAME=SI1\n"
+            "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=HARD\n";
+        CT_REQUIRE(build_stack_case(text, sizeof(text), CT_ELEMENTS,
+                                    CT_BOUNDARY_STACK, CT_PROPERTIES, bad, "",
+                                    "0.1,1.,1e-6,0.1\n", "NTOP,3,-2.5\n"),
+                   "构造 HARD 接触行为输入失败");
+        expect_parse_error("ct_err_hard.inp", text, "LINEAR",
+                           "HARD 压力-过盈关系应明确报错");
+    }
+    {
+        const char *bad =
+            "*SURFACE INTERACTION,NAME=SI1\n"
+            "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR\n1000.,0.1\n";
+        CT_REQUIRE(build_stack_case(text, sizeof(text), CT_ELEMENTS,
+                                    CT_BOUNDARY_STACK, CT_PROPERTIES, bad, "",
+                                    "0.1,1.,1e-6,0.1\n", "NTOP,3,-2.5\n"),
+                   "构造多余线性行为字段输入失败");
+        expect_parse_error("ct_err_behavior_fields.inp", text, "正法向刚度",
+                           "线性行为多余字段应明确报错");
+    }
+    {
+        const char *bad =
+            "*SURFACE INTERACTION,NAME=SI1\n*FRICTION\n0.,0.1\n";
+        CT_REQUIRE(build_stack_case(text, sizeof(text), CT_ELEMENTS,
+                                    CT_BOUNDARY_STACK, CT_PROPERTIES, bad, "",
+                                    "0.1,1.,1e-6,0.1\n", "NTOP,3,-2.5\n"),
+                   "构造零摩擦系数输入失败");
+        expect_parse_error("ct_err_friction_zero.inp", text, "摩擦系数",
+                           "非正摩擦系数应明确报错");
+    }
+    {
+        const char *bad =
+            "*SURFACE,NAME=SMAST\n1,S2\n"
+            "*SURFACE,NAME=SSLAV,TYPE=NODE\nNSLAV\n"
+            "*CONTACT PAIR,INTERACTION=SI1,TYPE=SURFACE TO SURFACE\n"
+            "SSLAV,SMAST\n";
+        CT_REQUIRE(build_stack_case(text, sizeof(text), CT_ELEMENTS,
+                                    CT_BOUNDARY_STACK, CT_PROPERTIES, bad, "",
+                                    "0.1,1.,1e-6,0.1\n", "NTOP,3,-2.5\n"),
+                   "构造面面接触输入失败");
+        expect_parse_error(
+            "ct_err_surface_to_surface.inp", text, "NODE TO SURFACE",
+            "SURFACE TO SURFACE 接触类型应明确报错");
+    }
+    {
+        const char *bad =
+            "*SURFACE,NAME=SMAST,TYPE=NODE\nNSLAV\n"
+            "*SURFACE,NAME=SSLAV,TYPE=NODE\nNSLAV\n"
+            "*CONTACT PAIR,INTERACTION=SI1,TYPE=NODE TO SURFACE\n"
+            "SSLAV,SMAST\n";
+        CT_REQUIRE(build_stack_case(text, sizeof(text), CT_ELEMENTS,
+                                    CT_BOUNDARY_STACK, CT_PROPERTIES, bad, "",
+                                    "0.1,1.,1e-6,0.1\n", "NTOP,3,-2.5\n"),
+                   "构造节点主面输入失败");
+        expect_parse_error("ct_err_master_node.inp", text, "主面",
+                           "节点面作为接触主面应明确报错");
+    }
+    {
+        const char *bad =
+            "*SURFACE,NAME=SMAST\n1,S2\n"
+            "*SURFACE,NAME=SSLAV,TYPE=NODE\nNSLAV\n"
+            "*CONTACT PAIR,INTERACTION=MISSING,TYPE=NODE TO SURFACE\n"
+            "SSLAV,SMAST\n"
+            "*SURFACE INTERACTION,NAME=SI1\n"
+            "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR\n1000.\n";
+        CT_REQUIRE(build_stack_case(text, sizeof(text), CT_ELEMENTS,
+                                    CT_BOUNDARY_STACK, CT_PROPERTIES, bad, "",
+                                    "0.1,1.,1e-6,0.1\n", "NTOP,3,-2.5\n"),
+                   "构造缺失相互作用输入失败");
+        expect_parse_error("ct_err_missing_interaction.inp", text, "相互作用",
+                           "接触对引用未定义相互作用应报错");
+    }
+    {
+        const char *bad = "*TIE,NAME=T1,ADJUST=YES\nNSLAV,SMAST\n";
+        const char *surfaces = "*SURFACE,NAME=SMAST\n1,S2\n";
+        char combined[1024];
+        snprintf(combined, sizeof(combined), "%s%s", surfaces, bad);
+        CT_REQUIRE(build_stack_case(text, sizeof(text), CT_ELEMENTS,
+                                    CT_BOUNDARY_STACK, CT_PROPERTIES, combined,
+                                    "", "0.1,1.,1e-6,0.1\n",
+                                    "NTOP,3,-2.5\n"),
+                   "构造绑定 ADJUST 输入失败");
+        expect_parse_error("ct_err_tie_adjust.inp", text, "ADJUST",
+                           "*TIE ADJUST=YES 应明确报错");
+    }
+    {
+        const char *bad =
+            "*SURFACE,NAME=SMAST,TYPE=NODE\nNSLAV\n"
+            "*SURFACE,NAME=SSLAV,TYPE=NODE\nNSLAV\n"
+            "*TIE,NAME=T1,ADJUST=NO\nSSLAV,SMAST\n";
+        CT_REQUIRE(build_stack_case(text, sizeof(text), CT_ELEMENTS,
+                                    CT_BOUNDARY_STACK, CT_PROPERTIES, bad, "",
+                                    "0.1,1.,1e-6,0.1\n", "NTOP,3,-2.5\n"),
+                   "构造节点主面绑定输入失败");
+        expect_parse_error("ct_err_tie_master_node.inp", text, "主面",
+                           "*TIE 使用节点面作为主面应报错");
+    }
+    {
+        char custom[8192];
+        snprintf(custom, sizeof(custom),
+                 "%s%s%s%s"
+                 "*STEP\n*STATIC\n0.1,1.,1e-6,0.1\n"
+                 "%s*END STEP\n",
+                 CT_STACK_PREFIX, CT_ELEMENTS, CT_BOUNDARY_STACK,
+                 CT_PROPERTIES, CT_CONTACT_NORMAL);
+        expect_parse_error("ct_err_surface_after_step.inp", custom, "STEP 之前",
+                           "*STEP 之后定义接触面应报错");
+    }
+    {
+        char custom[8192];
+        snprintf(custom, sizeof(custom),
+                 "%s%s%s%s%s"
+                 "*STEP\n*STATIC\n0.1,1.,1e-6,0.1\n"
+                 "*CLOAD\nNTOP,3,-2.5\n*END STEP\n"
+                 "*STEP\n*STATIC\n*END STEP\n",
+                 CT_STACK_PREFIX, CT_ELEMENTS, CT_BOUNDARY_STACK,
+                 CT_PROPERTIES, CT_CONTACT_NORMAL);
+        expect_parse_error("ct_err_second_step.inp", custom, "第二个分析步",
+                           "接触静力步后第二分析步应报错");
+    }
+    {
+        const char *bad_surfaces =
+            "*SURFACE,NAME=SMAST\n1,S1\n"
+            "*SURFACE,NAME=SSLAV,TYPE=NODE\nNSLAV\n"
+            "*TIE,NAME=T1,POSITION TOLERANCE=0.01,ADJUST=NO\n"
+            "SSLAV,SMAST\n";
+        CT_REQUIRE(build_stack_case(text, sizeof(text), CT_ELEMENTS,
+                                    CT_BOUNDARY_STACK, CT_PROPERTIES,
+                                    bad_surfaces, "",
+                                    "0.1,1.,1e-6,0.1\n",
+                                    "NTOP,3,-2.5\n"),
+                   "构造超容差绑定输入失败");
+        expect_analysis_error("ct_err_tie_tolerance.inp", text, "位置容差",
+                              "绑定从节点超出位置容差应报错");
+    }
+    {
+        const char *bad =
+            "*SURFACE,NAME=SMAST\n1,S2\n"
+            "*SURFACE,NAME=SSLAV,TYPE=NODE\nNSLAV\n"
+            "*CONTACT PAIR,INTERACTION=SI1,TYPE=NODE TO SURFACE\n"
+            "SSLAV,SMAST\n"
+            "*SURFACE INTERACTION,NAME=SI1\n";
+        CT_REQUIRE(build_stack_case(text, sizeof(text), CT_ELEMENTS,
+                                    CT_BOUNDARY_STACK, CT_PROPERTIES, bad, "",
+                                    "0.1,1.,1e-6,0.1\n", "NTOP,3,-2.5\n"),
+                   "构造缺少接触行为输入失败");
+        /* 当前输入无行为定义但语法有效，求解前应明确拒绝。 */
+        {
+            CcxStaticResult result;
+            CcxError local_error;
+            int local_status;
+            ccx_model_init(&model);
+            ccx_analysis_spec_init(&spec);
+            ccx_static_result_init(&result);
+            ccx_error_init(&local_error);
+            local_status = run_contact_case(
+                "ct_err_missing_behavior.inp", text, &model, &spec, &result,
+                &local_error);
+            CT_CHECK(local_status != CCX_OK &&
+                         strstr(local_error.message, "SURFACE BEHAVIOR") !=
+                             NULL,
+                     "接触相互作用缺少线性行为应明确报错");
+            ccx_static_result_free(&result);
+            ccx_analysis_spec_free(&spec);
+            ccx_model_free(&model);
+        }
+    }
+    {
+        char custom[8192];
+        CcxEigenResult eigen_result;
+        snprintf(custom, sizeof(custom),
+                 "%s%s%s%s%s"
+                 "*STEP\n*FREQUENCY\n1\n*END STEP\n",
+                 CT_STACK_PREFIX, CT_ELEMENTS, CT_BOUNDARY_STACK,
+                 CT_PROPERTIES, CT_CONTACT_NORMAL);
+        ccx_model_init(&model);
+        ccx_analysis_spec_init(&spec);
+        ccx_eigen_result_init(&eigen_result);
+        ccx_error_init(&error);
+        status = parse_contact_case("ct_err_eigen_contact.inp", custom, &model,
+                                    &spec, &error);
+        CT_CHECK(status == CCX_OK, "带接触的频率输入应能解析");
+        if (status == CCX_OK) {
+            status = ccx_analyze_eigen(&model, &spec, &eigen_result, &error);
+            CT_CHECK(status != CCX_OK && strstr(error.message, "接触") != NULL,
+                     "模态或屈曲应拒绝接触模型");
+        }
+        ccx_eigen_result_free(&eigen_result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+}
+
+/*
+ * 检查三维向量长度。
+ * vector：三维向量。返回值：欧氏范数。
+ */
+static double vector_length(const double vector[3])
+{
+    return sqrt(vector[0] * vector[0] + vector[1] * vector[1] +
+                vector[2] * vector[2]);
+}
+
+/*
+ * 测试主面投影、法向间隙、面积加权罚接触和摩擦增量状态。
+ */
+static void test_contact_projection_and_friction(void)
+{
+    char text[16384];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxError error;
+    CcxSurface *master;
+    ccx_int slave_node;
+    double *u_global;
+    CcxContactProjection projection;
+    double point[3];
+    double force[CCX_CONTACT_MAX_LOCAL_NODES][3];
+    double tangent[CCX_CONTACT_LOCAL_DOFS][CCX_CONTACT_LOCAL_DOFS];
+    ccx_int local_nodes[CCX_CONTACT_MAX_LOCAL_NODES];
+    ccx_int local_count;
+    CcxContactNodeState committed;
+    CcxContactNodeState trial;
+    ccx_int i;
+    int a;
+    int status;
+
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_error_init(&error);
+    CT_REQUIRE(build_stack_case(text, sizeof(text), CT_ELEMENTS,
+                                CT_BOUNDARY_STACK, CT_PROPERTIES,
+                                CT_CONTACT_NORMAL, "", "0.1,1.,1e-6,0.1\n",
+                                "NTOP,3,-2.5\n"),
+               "构造投影测试输入失败");
+    status = parse_contact_case("ct_projection.inp", text, &model, &spec,
+                                &error);
+    CT_REQUIRE(status == CCX_OK, "投影测试模型应解析成功");
+    master = &model.surfaces[ccx_model_find_surface(&model, "SMAST")];
+    slave_node = ccx_model_find_node(&model, 9);
+    CT_REQUIRE(slave_node != CCX_INDEX_NONE && master->face_count == 1,
+               "应找到主面和从节点");
+    u_global = (double *)calloc((size_t)model.node_count * 6,
+                                sizeof(*u_global));
+    CT_REQUIRE(u_global != NULL, "分配投影位移数组失败");
+
+    point[0] = 0.25;
+    point[1] = 0.75;
+    point[2] = 1.5;
+    status = ccx_contact_project_point(master, &model, u_global, point,
+                                       &projection, &error);
+    CT_CHECK(status == CCX_OK, "面上方点投影应成功");
+    CT_CHECK(fabs(projection.distance - 0.5) < 1.0e-10,
+             "面上方 0.5 距离投影距离应为 0.5");
+    CT_CHECK(fabs(projection.point[0] - 0.25) < 1.0e-10 &&
+                 fabs(projection.point[1] - 0.75) < 1.0e-10 &&
+                 fabs(projection.point[2] - 1.0) < 1.0e-10,
+             "投影点应落在主面内部");
+    CT_CHECK(fabs(projection.normal[0]) < 1.0e-12 &&
+                 fabs(projection.normal[1]) < 1.0e-12 &&
+                 fabs(projection.normal[2] - 1.0) < 1.0e-12,
+             "主面朝外法向应为 +z");
+    CT_CHECK(fabs(projection.xi + 0.5) < 1.0e-8 &&
+                 fabs(projection.eta - 0.5) < 1.0e-8,
+             "面自然坐标应为 (-0.5,0.5)");
+    {
+        double weight_sum = 0.0;
+        for (i = 0; i < projection.master_node_count; ++i) {
+            weight_sum += projection.weights[i];
+        }
+        CT_CHECK(fabs(weight_sum - 1.0) < 1.0e-12,
+                 "主面形函数权重和应为 1");
+    }
+
+    point[0] = 1.5;
+    point[1] = 0.5;
+    point[2] = 1.25;
+    status = ccx_contact_project_point(master, &model, u_global, point,
+                                       &projection, &error);
+    CT_CHECK(status == CCX_OK && fabs(projection.point[0] - 1.0) < 1.0e-8 &&
+                 fabs(projection.point[1] - 0.5) < 1.0e-8 &&
+                 fabs(projection.distance - sqrt(0.3125)) < 1.0e-8,
+             "面外点应投影到主面边界");
+    point[0] = 0.5;
+    point[1] = 0.5;
+    point[2] = 0.9;
+    status = ccx_contact_project_point(master, &model, NULL, point,
+                                       &projection, &error);
+    CT_CHECK(status == CCX_OK && fabs(projection.distance - 0.1) < 1.0e-10 &&
+                 fabs(projection.normal[2] - 1.0) < 1.0e-12,
+             "参考构型投影应给出正确法向和距离");
+
+    memset(&committed, 0, sizeof(committed));
+    committed.face_index = CCX_INDEX_NONE;
+    for (a = 0; a < 3; ++a) {
+        u_global[slave_node * 6 + a] = 0.0;
+    }
+    u_global[slave_node * 6 + 2] = -0.01;
+    status = ccx_contact_evaluate_node(
+        &model, master, slave_node, u_global, &committed, 0, 0.25, 100000.0,
+        1, 0.5, 10000.0, 0, &trial, &local_count, local_nodes, force, tangent,
+        &error);
+    CT_CHECK(status == CCX_OK && trial.active == 1 && local_count == 5,
+             "法向过盈应从节点接触激活");
+    CT_CHECK(fabs(trial.gap + 0.01) < 1.0e-12 &&
+                 fabs(trial.pressure - 1000.0) < 1.0e-8,
+             "法向间隙 -0.01 应对应 1000 压力");
+    CT_CHECK(fabs(force[0][2] + 250.0) < 1.0e-8 &&
+                 fabs(force[0][0]) < 1.0e-10,
+             "面积 0.25 的从节点法向残差力应为 -250");
+    CT_CHECK(fabs(tangent[2][2] - 25000.0) < 1.0e-6 &&
+                 fabs(tangent[0][0] - 2500.0) < 1.0e-6,
+             "法向和粘着切向局部切线应按面积加权");
+    {
+        double sum[3] = {0.0, 0.0, 0.0};
+        for (i = 0; i < local_count; ++i) {
+            for (a = 0; a < 3; ++a) {
+                sum[a] += force[i][a];
+            }
+        }
+        CT_CHECK(vector_length(sum) < 1.0e-8,
+                 "接触局部节点残差力合力应为零");
+    }
+    committed = trial;
+
+    u_global[slave_node * 6 + 0] = 0.002;
+    u_global[slave_node * 6 + 2] = -0.01;
+    status = ccx_contact_evaluate_node(
+        &model, master, slave_node, u_global, &committed, 0, 0.25, 100000.0,
+        1, 0.5, 10000.0, 0, &trial, &local_count, local_nodes, force, tangent,
+        &error);
+    CT_CHECK(status == CCX_OK && trial.active == 1 && trial.stick == 1 &&
+                 trial.slip == 0.0,
+             "切向位移 0.002 时应保持粘着");
+    CT_CHECK(fabs(trial.traction[0] + 20.0) < 1.0e-8 &&
+                 fabs(force[0][0] - 5.0) < 1.0e-8 &&
+                 fabs(trial.pressure - 1000.0) < 1.0e-8,
+             "粘着切向应力 -20 对应从节点残差力 +5");
+    committed = trial;
+
+    u_global[slave_node * 6 + 0] = 0.2;
+    u_global[slave_node * 6 + 2] = -0.01;
+    status = ccx_contact_evaluate_node(
+        &model, master, slave_node, u_global, &committed, 0, 0.25, 100000.0,
+        1, 0.5, 10000.0, 0, &trial, &local_count, local_nodes, force, tangent,
+        &error);
+    CT_CHECK(status == CCX_OK && trial.active == 1 && trial.stick == 0,
+             "超过摩擦容量后应进入滑动状态");
+    CT_CHECK(fabs(trial.traction[0] + 500.0) < 1.0e-8 &&
+                 fabs(force[0][0] - 125.0) < 1.0e-8,
+             "滑动切向应力应限制为 -mu*p=-500");
+    CT_CHECK(fabs(trial.slip - 0.15) < 1.0e-9,
+             "滑动累计滑移量应为 0.15");
+    committed = trial;
+
+    u_global[slave_node * 6 + 0] = 0.195;
+    u_global[slave_node * 6 + 2] = -0.01;
+    status = ccx_contact_evaluate_node(
+        &model, master, slave_node, u_global, &committed, 0, 0.25, 100000.0,
+        1, 0.5, 10000.0, 0, &trial, &local_count, local_nodes, force, tangent,
+        &error);
+    CT_CHECK(status == CCX_OK && trial.stick == 1 &&
+                 fabs(trial.slip - 0.15) < 1.0e-9,
+             "反向小幅卸载应回到粘着且滑移不变");
+    CT_CHECK(fabs(trial.traction[0] + 450.0) < 1.0e-8 &&
+                 fabs(force[0][0] - 112.5) < 1.0e-8,
+             "反向卸载后切向应力应为 -450");
+    committed = trial;
+
+    u_global[slave_node * 6 + 0] = 0.195;
+    u_global[slave_node * 6 + 2] = 0.01;
+    status = ccx_contact_evaluate_node(
+        &model, master, slave_node, u_global, &committed, 0, 0.25, 100000.0,
+        1, 0.5, 10000.0, 0, &trial, &local_count, local_nodes, force, tangent,
+        &error);
+    CT_CHECK(status == CCX_OK && trial.active == 0 && local_count == 0 &&
+                 trial.pressure == 0.0 && trial.traction[0] == 0.0,
+             "间隙为正时应分离并清除接触力");
+    CT_CHECK(fabs(trial.slip - 0.15) < 1.0e-9,
+             "分离后累计滑移历史应保留");
+
+    free(u_global);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 检查接触状态数组中所有记录均激活且压力为正。
+ * result：静力结果；message：断言说明。
+ */
+static void check_all_contact_active(const CcxStaticResult *result,
+                                     const char *message)
+{
+    ccx_int i;
+    for (i = 0; i < result->contact_status_count; ++i) {
+        CT_CHECK(result->contact_statuses[i].active == 1 &&
+                     result->contact_statuses[i].pressure > 0.0,
+                 message);
+    }
+}
+
+/*
+ * 测试无摩擦双立方体压缩接触的位移、间隙、压力和反力。
+ */
+static void test_contact_normal_block(void)
+{
+    char text[16384];
+    char path[1200];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double reaction_sum = 0.0;
+    ccx_int i;
+    int status;
+
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&result);
+    ccx_error_init(&error);
+    CT_REQUIRE(build_stack_case(text, sizeof(text), CT_ELEMENTS,
+                                CT_BOUNDARY_STACK, CT_PROPERTIES,
+                                CT_CONTACT_NORMAL, "", "0.1,1.,1e-6,0.1\n",
+                                "NTOP,3,-2.5\n"),
+               "构造法向接触块输入失败");
+    status = run_contact_case("ct_normal_block.inp", text, &model, &spec,
+                              &result, &error);
+    CT_REQUIRE(status == CCX_OK, "法向接触块应求解成功");
+    CT_CHECK(result.is_nonlinear == 1 && result.is_contact_nonlinear == 1 &&
+                 result.is_material_nonlinear == 0,
+             "法向接触结果应标记接触非线性");
+    CT_CHECK(result.contact_status_count == 4,
+             "四个从节点应写出四条接触状态");
+    check_all_contact_active(&result, "全部从节点应保持激活接触");
+    for (i = 0; i < result.contact_status_count; ++i) {
+        const CcxContactStatus *state = &result.contact_statuses[i];
+        CT_CHECK(fabs(state->gap + 1.0e-5) < 1.0e-9 &&
+                     fabs(state->pressure - 10.0) < 1.0e-6,
+                 "接触间隙应为 -1e-5 且压力应为 10");
+        CT_CHECK(vector_length(state->traction) < 1.0e-8,
+                 "无摩擦接触切向应力应为零");
+        CT_CHECK(state->stick == 1 && state->slip == 0.0,
+                 "无摩擦接触应标记粘着且无滑移");
+    }
+    CT_CHECK(fabs(result.displacements[8 * 3 + 2] + 0.007438571) < 1.0e-7,
+             "从节点竖向位移应为 -0.00743857");
+    CT_CHECK(fabs(result.displacements[12 * 3 + 2] + 0.014867142) < 1.0e-7,
+             "顶部节点竖向位移应为 -0.01486714");
+    for (i = 0; i < 4; ++i) {
+        reaction_sum += result.reactions[i * 3 + 2];
+    }
+    CT_CHECK(fabs(reaction_sum - 10.0) < 1.0e-5,
+             "底部固定面竖向反力总和应为 10");
+    CT_CHECK(result.max_free_residual < 1.0e-6 &&
+                 result.increment_count >= 10 && result.iteration_count > 0,
+             "接触增量求解应满足残差并完成多个增量");
+    CT_CHECK(fabs(result.reactions[4 * 3 + 2]) < 1.0e-7,
+             "无摩擦接触主面自由节点的竖向反力应为零");
+    snprintf(path, sizeof(path), "%s/ct_normal_out", g_ct_workdir);
+    status = ccx_output_write_results(&model, &spec, &result, path, &error);
+    CT_CHECK(status == CCX_OK, "接触结果文件应能写出");
+    snprintf(path, sizeof(path), "%s/ct_normal_out.dat", g_ct_workdir);
+    CT_CHECK(file_contains(path, "contact status") &&
+                 file_contains(path, "pressure"),
+             "接触 DAT 应包含接触状态表");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 测试粘着摩擦接触块的压力分布、切向应力和整体反力。
+ */
+static void test_contact_friction_block(void)
+{
+    char text[16384];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    const char *boundary =
+        "*BOUNDARY\nNBOTALL,1,3\nNYFIX,2,2\n";
+    const char *contact =
+        "*SURFACE,NAME=SMAST\n1,S2\n"
+        "*SURFACE,NAME=SSLAV,TYPE=NODE\nNSLAV\n"
+        "*CONTACT PAIR,INTERACTION=SI1,TYPE=NODE TO SURFACE\n"
+        "SSLAV,SMAST\n"
+        "*SURFACE INTERACTION,NAME=SI1\n"
+        "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR\n100000.\n"
+        "*FRICTION\n0.5,10000.\n";
+    double pressure_sum = 0.0;
+    double traction_sum = 0.0;
+    double reaction_x = 0.0;
+    double reaction_z = 0.0;
+    ccx_int i;
+    int status;
+
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&result);
+    ccx_error_init(&error);
+    {
+        char custom[16384];
+        snprintf(custom, sizeof(custom),
+                 "%s%s*NSET,NSET=NYFIX\n9,10,11,12,13,14,15,16\n%s%s%s"
+                 "*STEP\n*STATIC\n0.1,1.,1e-6,0.1\n"
+                 "*CLOAD\nNTOP,3,-2.5\nNTOP,1,0.25\n"
+                 "*NODE PRINT,NSET=NSLAV\nU\n*END STEP\n",
+                 CT_STACK_PREFIX, CT_ELEMENTS, boundary, CT_PROPERTIES,
+                 contact);
+        CT_REQUIRE(strlen(custom) < sizeof(text), "摩擦接触输入过长");
+        memcpy(text, custom, strlen(custom) + 1);
+    }
+    status = run_contact_case("ct_friction_block.inp", text, &model, &spec,
+                              &result, &error);
+    CT_REQUIRE(status == CCX_OK, "粘着摩擦接触块应求解成功");
+    CT_CHECK(result.contact_status_count == 4 &&
+                 result.is_contact_nonlinear == 1,
+             "摩擦接触应产生四条状态");
+    check_all_contact_active(&result, "摩擦接触从节点应全部激活");
+    for (i = 0; i < result.contact_status_count; ++i) {
+        const CcxContactStatus *state = &result.contact_statuses[i];
+        CT_CHECK(state->stick == 1 && fabs(state->slip) < 1.0e-12,
+                 "未超过摩擦容量时应粘着且滑移为零");
+        CT_CHECK(state->pressure > 0.0 &&
+                     fabs(state->pressure * 0.01 -
+                          -state->gap * 100000.0 * 0.01) < 1.0e-7,
+                 "接触压力应满足线性压力-过盈关系");
+        pressure_sum += state->pressure * 0.25;
+        traction_sum += state->traction[0] * 0.25;
+    }
+    CT_CHECK(fabs(pressure_sum - 10.0) < 1.0e-5,
+             "四个从节点压力合力应为 10");
+    CT_CHECK(fabs(traction_sum + 1.0) < 1.0e-5,
+             "物理切向接触应力合力应平衡 1 的水平载荷");
+    for (i = 0; i < 8; ++i) {
+        reaction_x += result.reactions[i * 3 + 0];
+        reaction_z += result.reactions[i * 3 + 2];
+    }
+    CT_CHECK(fabs(reaction_x + 1.0) < 1.0e-5 &&
+                 fabs(reaction_z - 10.0) < 1.0e-5,
+             "固定底面反力应平衡水平和竖向载荷");
+    CT_CHECK(result.max_free_residual < 1.0e-5,
+             "摩擦接触求解应满足残差要求");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 测试绑定双立方体压缩的位移连续性和反力平衡。
+ */
+static void test_tie_block(void)
+{
+    char text[16384];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    const char *tie =
+        "*SURFACE,NAME=SMAST\n1,S2\n"
+        "*SURFACE,NAME=SSLAV,TYPE=NODE\nNSLAV\n"
+        "*TIE,NAME=T1,ADJUST=NO\nSSLAV,SMAST\n";
+    double reaction_sum = 0.0;
+    ccx_int i;
+    int status;
+
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&result);
+    ccx_error_init(&error);
+    CT_REQUIRE(build_stack_case(text, sizeof(text), CT_ELEMENTS,
+                                CT_BOUNDARY_STACK, CT_PROPERTIES, tie, "",
+                                "0.1,1.,1e-6,0.1\n", "NTOP,3,-2.5\n"),
+               "构造绑定块输入失败");
+    status = run_contact_case("ct_tie_block.inp", text, &model, &spec, &result,
+                              &error);
+    CT_REQUIRE(status == CCX_OK, "绑定双立方体应求解成功");
+    CT_CHECK(result.is_nonlinear == 1 && result.is_contact_nonlinear == 1 &&
+                 result.contact_status_count == 0,
+             "绑定结果应标记接触非线性且没有接触对状态");
+    CT_CHECK(fabs(result.displacements[8 * 3 + 2] + 0.007428571) < 1.0e-5,
+             "绑定从节点竖向位移应接近整体压缩解析值");
+    CT_CHECK(fabs(result.displacements[12 * 3 + 2] + 0.014857142) < 1.0e-5,
+             "绑定顶部节点位移应接近总高度压缩解析值");
+    CT_CHECK(fabs(result.displacements[8 * 3 + 2] -
+                  result.displacements[4 * 3 + 2]) < 1.0e-5,
+             "绑定从节点与主面节点竖向位移应连续");
+    for (i = 0; i < 4; ++i) {
+        reaction_sum += result.reactions[i * 3 + 2];
+    }
+    CT_CHECK(fabs(reaction_sum - 10.0) < 1.0e-5 &&
+                 result.max_free_residual < 1.0e-5,
+             "绑定块反力应平衡且残差收敛");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 测试接触与几何非线性组合的大变形压缩。
+ */
+static void test_contact_nlgeom_block(void)
+{
+    char text[16384];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double linear_top = -2.0 * 100.0 / 1346.153846153846 - 1.0e-4;
+    ccx_int i;
+    int status;
+
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&result);
+    ccx_error_init(&error);
+    CT_REQUIRE(build_stack_case(text, sizeof(text), CT_ELEMENTS,
+                                CT_BOUNDARY_STACK, CT_PROPERTIES,
+                                CT_CONTACT_NORMAL, ",NLGEOM",
+                                "0.05,1.,1e-6,0.05\n", "NTOP,3,-25.\n"),
+               "构造几何非线性接触输入失败");
+    status = run_contact_case("ct_nlgeom_block.inp", text, &model, &spec,
+                              &result, &error);
+    CT_REQUIRE(status == CCX_OK, "几何非线性接触块应求解成功");
+    CT_CHECK(result.is_nonlinear == 1 && result.is_contact_nonlinear == 1 &&
+                 result.increment_count >= 20,
+             "几何非线性接触应完成多个增量");
+    CT_CHECK(result.contact_status_count == 4,
+             "几何非线性接触应有四条状态");
+    check_all_contact_active(&result, "大变形压缩下接触应保持激活");
+    for (i = 0; i < result.contact_status_count; ++i) {
+        const CcxContactStatus *state = &result.contact_statuses[i];
+        CT_CHECK(fabs(state->pressure - 100.0) < 1.0e-4 &&
+                     fabs(state->gap + 1.0e-4) < 1.0e-7,
+                 "大变形接触压力和过盈应满足线性罚关系");
+    }
+    CT_CHECK(fabs(result.displacements[8 * 3 + 2] + 0.08485687) < 1.0e-5,
+             "大变形接触从节点位移应与试算基线一致");
+    CT_CHECK(fabs(result.displacements[12 * 3 + 2] - linear_top) >
+                 0.05 * fabs(linear_top),
+             "大变形接触顶部位移应明显偏离小变形线性解");
+    CT_CHECK(fabs(result.displacements[12 * 3 + 2] + 0.1696137) < 1.0e-5,
+             "大变形接触顶部节点位移应与试算基线一致");
+    CT_CHECK(result.max_free_residual < 1.0e-5,
+             "大变形接触求解应满足残差要求");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 测试接触与几何非线性、J2 塑性材料组合的压缩。
+ */
+static void test_contact_plastic_block(void)
+{
+    char text[16384];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    const char *elements =
+        "*ELEMENT,TYPE=C3D8,ELSET=EBOT\n1,1,2,3,4,5,6,7,8\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=ETOP\n2,9,10,11,12,13,14,15,16\n";
+    const char *properties =
+        "*MATERIAL,NAME=ELASTIC\n*ELASTIC\n200000.,0.3\n"
+        "*MATERIAL,NAME=PLASTIC\n*ELASTIC\n200000.,0.3\n"
+        "*PLASTIC\n200.,0.\n300.,0.1\n"
+        "*SOLID SECTION,ELSET=EBOT,MATERIAL=ELASTIC\n"
+        "*SOLID SECTION,ELSET=ETOP,MATERIAL=PLASTIC\n";
+    double reaction_sum = 0.0;
+    double pressure_sum = 0.0;
+    double maximum_plastic = 0.0;
+    ccx_int ip;
+    ccx_int i;
+    int status;
+
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&result);
+    ccx_error_init(&error);
+    CT_REQUIRE(build_stack_case(text, sizeof(text), elements,
+                                CT_BOUNDARY_STACK, properties,
+                                CT_CONTACT_NORMAL, ",NLGEOM",
+                                "0.05,1.,1e-6,0.05\n", "NTOP,3,-125.0\n"),
+               "构造接触塑性组合输入失败");
+    status = run_contact_case("ct_plastic_block.inp", text, &model, &spec,
+                              &result, &error);
+    CT_REQUIRE(status == CCX_OK, "接触塑性组合块应求解成功");
+    CT_CHECK(result.is_nonlinear == 1 && result.is_material_nonlinear == 1 &&
+                 result.is_contact_nonlinear == 1,
+             "组合算例应同时标记材料、几何和接触非线性");
+    CT_CHECK(result.contact_status_count == 4,
+             "组合算例应有四条接触状态");
+    check_all_contact_active(&result, "组合算例接触应保持激活");
+    for (i = 0; i < result.contact_status_count; ++i) {
+        CT_CHECK(fabs(result.contact_statuses[i].pressure - 500.0) < 1.0e-3,
+                 "组合算例接触压力应为 500");
+        pressure_sum += result.contact_statuses[i].pressure * 0.25;
+    }
+    CT_CHECK(fabs(pressure_sum - 500.0) < 1.0e-3,
+             "组合算例接触压力合力应为 500");
+    for (i = 0; i < 4; ++i) {
+        reaction_sum += result.reactions[i * 3 + 2];
+    }
+    CT_CHECK(fabs(reaction_sum - 500.0) < 1.0e-4,
+             "组合算例底面反力总和应为 500");
+    for (ip = result.element_ip_offset[1];
+         ip < result.element_ip_offset[1] + result.element_ip_count[1]; ++ip) {
+        if (result.element_equivalent_plastic_strain[ip] > maximum_plastic) {
+            maximum_plastic = result.element_equivalent_plastic_strain[ip];
+        }
+    }
+    CT_CHECK(maximum_plastic > 1.0e-5,
+             "顶部塑性单元应产生非零等效塑性应变");
+    CT_CHECK(result.max_free_residual < 1.0e-5,
+             "接触塑性组合求解应满足残差要求");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 运行全部阶段7接触与绑定测试。
+ * argc、argv：命令行参数，可选第一个参数为测试工作目录。
+ * 返回值：全部通过返回 0，否则返回 1。
+ */
+int main(int argc, char *argv[])
+{
+    if (argc > 1) {
+        g_ct_workdir = argv[1];
+    }
+    test_contact_parser();
+    test_contact_projection_and_friction();
+    test_contact_normal_block();
+    test_contact_friction_block();
+    test_tie_block();
+    test_contact_nlgeom_block();
+    test_contact_plastic_block();
+    if (g_ct_failures == 0) {
+        printf("接触非线性测试通过：%d 项检查\n", g_ct_checks);
+    } else {
+        printf("接触非线性测试失败：%d/%d 项检查未通过\n",
+               g_ct_failures, g_ct_checks);
+    }
+    return g_ct_failures == 0 ? 0 : 1;
+}

@@ -2,6 +2,7 @@
 
 #include "beam.h"
 #include "connection.h"
+#include "contact.h"
 #include "element.h"
 #include "material.h"
 #include "material_nl.h"
@@ -75,7 +76,18 @@ typedef struct CcxNlWorkspace {
     CcxMaterialHistory *history;            /* 已提交的积分点材料历史。 */
     CcxMaterialHistory *trial_history;      /* 当前试验位移下的积分点材料历史。 */
     size_t state_count;                     /* 实体积分点历史总数。 */
+    CcxContactWorkspace contact;            /* 接触与绑定求解工作区。 */
 } CcxNlWorkspace;
+
+/*
+ * 接触装配回调上下文。
+ * 保存求解工作区、错误对象和稀疏条目追加失败标志。
+ */
+typedef struct CcxNlContactSink {
+    CcxNlWorkspace *workspace;              /* 目标求解工作区。 */
+    CcxError *error;                        /* 矩阵条目分配错误对象。 */
+    int failed;                             /* 稀疏条目追加失败时为 1。 */
+} CcxNlContactSink;
 
 /*
  * 在稀疏矩阵条目数组中追加一个非零条目并按需扩容。
@@ -115,6 +127,61 @@ static int nl_append_entry(CcxNlWorkspace *workspace, ccx_int row, ccx_int col,
     workspace->entries[workspace->entry_count].value = value;
     ++workspace->entry_count;
     return CCX_OK;
+}
+
+/*
+ * 把接触或绑定的整体平移节点力累加到整体与自由方程内力向量。
+ * context：CcxNlContactSink 上下文；global_dof：整体平移自由度索引；
+ * value：残差内力增量。函数修改工作区的 internal_global 和 internal_free。
+ */
+static void nl_contact_force_sink(void *context, ccx_int global_dof,
+                                  double value)
+{
+    CcxNlContactSink *sink = (CcxNlContactSink *)context;
+    CcxNlWorkspace *workspace = sink->workspace;
+    ccx_int free_dof;
+
+    if (global_dof < 0 ||
+        (size_t)global_dof >= workspace->global_dof_count) {
+        return;
+    }
+    workspace->internal_global[global_dof] += value;
+    free_dof = workspace->free_index[global_dof];
+    if (free_dof != CCX_INDEX_NONE) {
+        workspace->internal_free[free_dof] += value;
+    }
+}
+
+/*
+ * 把接触或绑定的整体平动切线条目映射到自由方程并追加到稀疏矩阵。
+ * context：CcxNlContactSink 上下文；row_dof、col_dof：整体平移自由度索引；
+ * value：切线刚度增量。函数修改工作区稀疏条目数组、对角线和失败标志。
+ */
+static void nl_contact_entry_sink(void *context, ccx_int row_dof,
+                                  ccx_int col_dof, double value)
+{
+    CcxNlContactSink *sink = (CcxNlContactSink *)context;
+    CcxNlWorkspace *workspace = sink->workspace;
+    ccx_int row;
+    ccx_int col;
+
+    if (sink->failed || value == 0.0 ||
+        row_dof < 0 || (size_t)row_dof >= workspace->global_dof_count ||
+        col_dof < 0 || (size_t)col_dof >= workspace->global_dof_count) {
+        return;
+    }
+    row = workspace->free_index[row_dof];
+    col = workspace->free_index[col_dof];
+    if (row == CCX_INDEX_NONE || col == CCX_INDEX_NONE) {
+        return;
+    }
+    if (nl_append_entry(workspace, row, col, value, sink->error) != CCX_OK) {
+        sink->failed = 1;
+        return;
+    }
+    if (row == col) {
+        workspace->diagonal[row] += value;
+    }
 }
 
 /*
@@ -1636,6 +1703,15 @@ static int nl_validate_geometry(const CcxModel *model,
                           element->id);
             return error->code;
         }
+        if (!spec->nlgeom &&
+            (model->contact_pair_count > 0 || model->tie_count > 0) &&
+            (info->category != CCX_CATEGORY_SOLID ||
+             info->dimension != 3)) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "未启用 NLGEOM 的接触或绑定只支持三维实体单元：%" PRId64,
+                          element->id);
+            return error->code;
+        }
         if (material_nonlinear &&
             (info->category != CCX_CATEGORY_SOLID ||
              info->dimension != 3)) {
@@ -1699,6 +1775,7 @@ static void nl_workspace_free(CcxNlWorkspace *workspace)
     free(workspace->diagonal);
     free(workspace->history);
     free(workspace->trial_history);
+    ccx_contact_workspace_free(&workspace->contact);
     memset(workspace, 0, sizeof(*workspace));
 }
 
@@ -1819,6 +1896,52 @@ static int nl_assemble_external_loads(CcxNlWorkspace *workspace,
                 workspace->external_global[g];
         }
     }
+    return CCX_OK;
+}
+
+/*
+ * 在零位移参考构型下估算结构单元切线刚度最大对角值。
+ * workspace：已建立单元缓存与材料历史数组的工作区；scale：输出最大对角值；
+ * error：错误对象。函数调用单元内力/切线计算，不修改已提交材料历史。
+ * 返回值：成功返回 CCX_OK，单元计算失败返回相应错误码。
+ */
+static int nl_estimate_stiffness_scale(CcxNlWorkspace *workspace,
+                                       double *scale, CcxError *error)
+{
+    double zero_u[CCX_MAX_ELEMENT_DOFS];
+    double maximum = 0.0;
+    size_t element_index;
+
+    memset(zero_u, 0, sizeof(zero_u));
+    for (element_index = 0;
+         element_index < (size_t)workspace->element_count; ++element_index) {
+        CcxNlElementCache *cache = &workspace->elements[element_index];
+        const CcxMaterialHistory *history = NULL;
+        int local_dof_count = cache->local_dof_count;
+        int status;
+        int dof;
+
+        if (cache->integration_point_count > 0) {
+            history = &workspace->history[cache->state_offset];
+        }
+        status = nl_element_internal(cache, zero_u, workspace->local_f,
+                                     workspace->local_k, history, NULL,
+                                     error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        for (dof = 0; dof < local_dof_count; ++dof) {
+            double value = fabs(workspace->local_k[
+                (size_t)dof * (size_t)local_dof_count + (size_t)dof]);
+            if (value > maximum) {
+                maximum = value;
+            }
+        }
+    }
+    if (!(maximum > 0.0) || !isfinite(maximum)) {
+        maximum = 1.0;
+    }
+    *scale = maximum;
     return CCX_OK;
 }
 
@@ -1956,6 +2079,24 @@ static int nl_workspace_init(CcxNlWorkspace *workspace, const CcxModel *model,
                       "分配积分点材料历史数组失败");
         return error->code;
     }
+    {
+        double tie_stiffness = 1.0;
+        if (model->tie_count > 0) {
+            double scale = 1.0;
+            status = nl_estimate_stiffness_scale(workspace, &scale, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            tie_stiffness = 1.0e4 * scale;
+        }
+        status = ccx_contact_workspace_build(
+            &workspace->contact, model, spec->nlgeom, tie_stiffness, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        workspace->contact.symmetric_tangent =
+            workspace->use_dense ? 0 : 1;
+    }
     status = nl_assemble_external_loads(workspace, 0.0, error);
     if (status != CCX_OK) {
         return status;
@@ -2058,6 +2199,22 @@ static int nl_assemble_system(CcxNlWorkspace *workspace,
                     }
                 }
             }
+        }
+    }
+    {
+        CcxNlContactSink sink;
+        sink.workspace = workspace;
+        sink.error = error;
+        sink.failed = 0;
+        status = ccx_contact_assemble(
+            &workspace->contact, workspace->u_global, tangent_needed,
+            nl_contact_force_sink,
+            tangent_needed ? nl_contact_entry_sink : NULL, &sink, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        if (sink.failed) {
+            return error->code;
         }
     }
     for (i = 0; i < workspace->free_count; ++i) {
@@ -2402,6 +2559,9 @@ static int nl_commit_trial_history(CcxNlWorkspace *workspace,
     if (status == CCX_OK && workspace->state_count > 0) {
         memcpy(workspace->history, workspace->trial_history,
                workspace->state_count * sizeof(*workspace->history));
+    }
+    if (status == CCX_OK) {
+        ccx_contact_commit(&workspace->contact);
     }
     return status;
 }
@@ -2916,10 +3076,15 @@ int ccx_analyze_geometric_static(const CcxModel *model,
         status = nl_collect_element_results(&workspace, result, error);
     }
     if (status == CCX_OK) {
+        status = ccx_contact_fill_result(&workspace.contact, result, error);
+    }
+    if (status == CCX_OK) {
         result->max_free_residual = residual_norm;
         result->is_nonlinear = 1;
         result->is_material_nonlinear =
             ccx_model_has_material_nonlinearity(model);
+        result->is_contact_nonlinear =
+            (model->contact_pair_count > 0 || model->tie_count > 0) ? 1 : 0;
         result->increment_count = increments;
         result->iteration_count = iterations;
         result->final_load_factor = 1.0;

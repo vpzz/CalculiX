@@ -13,6 +13,17 @@ typedef struct CcxTemperatureEntry {
 } CcxTemperatureEntry;
 
 /*
+ * 动力学初始条件中的单个节点自由度记录。
+ * node_index 为从 0 开始的节点索引，dof 为 1 到 6 的整体自由度，
+ * value 为初始位移或初始速度值。
+ */
+typedef struct CcxInitialCondition {
+    ccx_int node_index;               /* 节点数组索引。 */
+    int dof;                          /* 整体自由度 1 到 6。 */
+    double value;                     /* 初始位移或初始速度。 */
+} CcxInitialCondition;
+
+/*
  * 分析请求和求解控制信息。
  * 包含分析步标记、输出请求、打印频率以及当前步的节点温度覆盖值。
  */
@@ -44,11 +55,23 @@ typedef struct CcxAnalysisSpec {
 
     int has_frequency;                          /* 当前步是否读取 *FREQUENCY。 */
     int has_buckle;                             /* 当前步是否读取 *BUCKLE。 */
+    int has_dynamic;                            /* 当前步是否读取 *DYNAMIC。 */
     int nlgeom;                                 /* 当前静力步是否启用几何非线性。 */
     double static_initial_increment;            /* *STATIC 初始增量比例。 */
     double static_time_period;                  /* *STATIC 分析步总时间。 */
     double static_min_increment;                /* *STATIC 允许的最小增量。 */
     double static_max_increment;                /* *STATIC 允许的最大增量。 */
+    int dynamic_explicit;                       /* 1 表示显式中心差分，0 表示隐式 HHT。 */
+    int dynamic_direct;                         /* *DYNAMIC 是否使用 DIRECT 固定步长。 */
+    double dynamic_alpha;                       /* 隐式 HHT-α 参数，默认 -0.05。 */
+    double dynamic_initial_increment;           /* 初始时间增量。 */
+    double dynamic_time_period;                 /* 分析步总时间。 */
+    double dynamic_min_increment;               /* 允许的最小时间增量。 */
+    double dynamic_max_increment;               /* 允许的最大时间增量。 */
+    int rayleigh_damping_defined;               /* 是否读取了全局 Rayleigh *DAMPING。 */
+    double rayleigh_alpha;                      /* Rayleigh 质量比例阻尼系数。 */
+    double rayleigh_beta;                       /* Rayleigh 刚度比例阻尼系数。 */
+    ccx_int step_max_increments;                /* *STEP,INC 的增量上限，0 表示默认。 */
     ccx_int eigen_count;                        /* 请求的模态或屈曲因子数量。 */
     double frequency_lower;                     /* 模态频率下界，单位 cycles/time。 */
     double frequency_upper;                     /* 模态频率上界，0 表示无上界。 */
@@ -65,7 +88,39 @@ typedef struct CcxAnalysisSpec {
     CcxTemperatureEntry *preload_temperatures;  /* 预载静力步的温度覆盖。 */
     ccx_int preload_temperature_count;          /* 预载温度记录数量。 */
     size_t preload_temperature_capacity;        /* 预载温度容量。 */
+
+    CcxInitialCondition *initial_displacements; /* 动力学初始位移记录。 */
+    ccx_int initial_displacement_count;         /* 初始位移记录数量。 */
+    size_t initial_displacement_capacity;       /* 初始位移记录容量。 */
+    CcxInitialCondition *initial_velocities;    /* 动力学初始速度记录。 */
+    ccx_int initial_velocity_count;             /* 初始速度记录数量。 */
+    size_t initial_velocity_capacity;           /* 初始速度记录容量。 */
+
+    int node_file_v;                            /* 是否输出节点速度到 FRD。 */
+    int node_file_frequency;                    /* 节点文件输出间隔，0 表示仅末端。 */
+    int node_print_v;                           /* 是否在 DAT 打印节点速度。 */
+    int el_file_ener;                           /* 是否输出单元应变能到 FRD。 */
+    int el_file_frequency;                      /* 单元文件输出间隔，0 表示仅末端。 */
 } CcxAnalysisSpec;
+
+/*
+ * 接触从节点的最终状态。
+ * gap 为正表示分离、为负表示过盈；traction 为从节点处物理切向接触应力；
+ * xi、eta 为从节点在主面单元面上的投影自然坐标。
+ */
+typedef struct CcxContactStatus {
+    ccx_int pair_index;                /* 接触对索引。 */
+    ccx_int slave_node_index;          /* 从节点数组索引。 */
+    int active;                        /* 1 表示接触激活。 */
+    int stick;                         /* 1 表示粘着或无摩擦，0 表示滑动。 */
+    double gap;                        /* 当前法向间隙。 */
+    double pressure;                   /* 法向接触压力。 */
+    double traction[3];                /* 从节点处物理切向接触应力向量。 */
+    double slip;                       /* 累计滑移量。 */
+    double xi;                         /* 主面投影自然坐标 xi。 */
+    double eta;                        /* 主面投影自然坐标 eta。 */
+    ccx_int master_face_index;         /* 主面内部单元面记录索引。 */
+} CcxContactStatus;
 
 /*
  * 静力求解结果。
@@ -85,22 +140,46 @@ typedef struct CcxStaticResult {
     double *element_axial_force;        /* 桁架轴向力，长度 element_count。 */
     double *nodal_stress;               /* 节点平均应力，长度 6*node_count。 */
     double *nodal_strain;               /* 节点平均总应变，长度 6*node_count。 */
+    CcxContactStatus *contact_statuses; /* 全部接触对从节点最终状态。 */
     ccx_int *element_ip_offset;         /* 每个单元在积分点数组中的起始偏移。 */
     int *element_ip_count;              /* 每个单元的积分点数量。 */
+    ccx_int contact_status_count;       /* 接触状态记录数量。 */
 
     ccx_int free_dof_count;             /* 自由方程数量。 */
     double max_free_residual;           /* 自由自由度最大平衡残差绝对值。 */
     int is_nonlinear;                   /* 是否来自增量非线性静力分析。 */
     int is_material_nonlinear;          /* 模型是否含塑性或超弹性材料。 */
+    int is_contact_nonlinear;           /* 模型是否含接触对或绑定。 */
     ccx_int increment_count;            /* 几何非线性完成的载荷增量数。 */
     ccx_int iteration_count;            /* 几何非线性累计平衡迭代次数。 */
     double final_load_factor;           /* 最终分析步时间比例，完成整步为 1。 */
+
+    int is_dynamic;                     /* 是否来自结构动力学分析。 */
+    int is_explicit;                    /* 动力学是否使用显式中心差分。 */
+    ccx_int dynamic_increment_count;    /* 实际完成的时间增量数。 */
+    ccx_int dynamic_output_count;       /* 保存的时间结果快照数量。 */
+    ccx_int *dynamic_increments;        /* 每个快照对应的增量序号，长度快照数。 */
+    double *dynamic_times;              /* 每个快照的分析步时间，长度快照数。 */
+    double *dynamic_displacements;      /* 快照位移，每个快照 6*node_count 分量。 */
+    double *dynamic_velocities;         /* 快照速度，每个快照 6*node_count 分量。 */
+    double *dynamic_accelerations;      /* 快照加速度，每个快照 6*node_count 分量。 */
+    double *dynamic_reactions;          /* 快照节点残差力，每个快照 6*node_count 分量。 */
+    double *dynamic_energies;           /* 快照节点分配应变能，每个快照 node_count 分量。 */
+    double dynamic_critical_time_step;  /* 显式计算稳定临界时间步，0 表示无刚度限制。 */
+    double dynamic_min_time_step;       /* 实际使用的最小时间增量。 */
+    double dynamic_max_time_step;       /* 实际使用的最大时间增量。 */
 } CcxStaticResult;
 
 void ccx_analysis_spec_init(CcxAnalysisSpec *spec);
 void ccx_analysis_spec_free(CcxAnalysisSpec *spec);
 int ccx_analysis_spec_add_temperature(CcxAnalysisSpec *spec, ccx_int node_index,
                                       double value, CcxError *error);
+int ccx_analysis_spec_add_initial_displacement(CcxAnalysisSpec *spec,
+                                               ccx_int node_index, int dof,
+                                               double value, CcxError *error);
+int ccx_analysis_spec_add_initial_velocity(CcxAnalysisSpec *spec,
+                                           ccx_int node_index, int dof,
+                                           double value, CcxError *error);
 void ccx_static_result_init(CcxStaticResult *result);
 void ccx_static_result_free(CcxStaticResult *result);
 
@@ -110,6 +189,9 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
 int ccx_analyze_geometric_static(const CcxModel *model,
                                  const CcxAnalysisSpec *spec,
                                  CcxStaticResult *result, CcxError *error);
+
+int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
+                        CcxStaticResult *result, CcxError *error);
 
 int ccx_analysis_validate_model(const CcxModel *model,
                                 const CcxAnalysisSpec *spec,

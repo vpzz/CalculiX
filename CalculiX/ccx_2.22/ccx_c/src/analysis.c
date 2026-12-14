@@ -46,8 +46,15 @@ void ccx_analysis_spec_init(CcxAnalysisSpec *spec)
     spec->static_time_period = 1.0;
     spec->static_min_increment = 1.0e-6;
     spec->static_max_increment = 1.0;
+    spec->dynamic_alpha = -0.05;
+    spec->dynamic_initial_increment = 1.0;
+    spec->dynamic_time_period = 1.0;
+    spec->dynamic_min_increment = 1.0e-10;
+    spec->dynamic_max_increment = 1.0;
     spec->el_print_frequency = 1.0;
     spec->node_print_frequency = 1.0;
+    spec->node_file_frequency = 1;
+    spec->el_file_frequency = 1;
 }
 
 /*
@@ -63,6 +70,8 @@ void ccx_analysis_spec_free(CcxAnalysisSpec *spec)
     free(spec->preload_loads);
     free(spec->preload_dloads);
     free(spec->preload_temperatures);
+    free(spec->initial_displacements);
+    free(spec->initial_velocities);
     ccx_analysis_spec_init(spec);
 }
 
@@ -101,6 +110,81 @@ int ccx_analysis_spec_add_temperature(CcxAnalysisSpec *spec, ccx_int node_index,
 }
 
 /*
+ * 向分析请求追加一条动力学初始位移或初始速度记录。
+ * spec：分析请求；node_index：节点索引；dof：1 到 6 的整体自由度；
+ * value：初始值；velocity：1 表示初始速度，0 表示初始位移；error：错误对象。
+ * 返回值：成功返回 CCX_OK，输入无效或内存不足返回相应错误码。
+ */
+static int analysis_spec_add_initial_condition(CcxAnalysisSpec *spec,
+                                               ccx_int node_index, int dof,
+                                               double value, int velocity,
+                                               CcxError *error)
+{
+    CcxInitialCondition **entries;
+    ccx_int *count;
+    size_t *capacity;
+    CcxInitialCondition *new_entries;
+    size_t new_capacity;
+
+    if (node_index < 0 || dof < 1 || dof > 6 || !isfinite(value)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "初始条件记录无效");
+        return error->code;
+    }
+    if (velocity) {
+        entries = &spec->initial_velocities;
+        count = &spec->initial_velocity_count;
+        capacity = &spec->initial_velocity_capacity;
+    } else {
+        entries = &spec->initial_displacements;
+        count = &spec->initial_displacement_count;
+        capacity = &spec->initial_displacement_capacity;
+    }
+    if ((size_t)*count == *capacity) {
+        new_capacity = (*capacity == 0) ? 16 : *capacity * 2;
+        new_entries = (CcxInitialCondition *)realloc(
+            *entries, new_capacity * sizeof(*new_entries));
+        if (new_entries == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配动力学初始条件数组失败");
+            return error->code;
+        }
+        *entries = new_entries;
+        *capacity = new_capacity;
+    }
+    (*entries)[*count].node_index = node_index;
+    (*entries)[*count].dof = dof;
+    (*entries)[*count].value = value;
+    ++*count;
+    return CCX_OK;
+}
+
+/*
+ * 向分析请求追加一条初始位移记录。
+ * spec：分析请求；node_index：节点索引；dof：整体自由度；value：初始位移；
+ * error：错误对象。返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int ccx_analysis_spec_add_initial_displacement(CcxAnalysisSpec *spec,
+                                               ccx_int node_index, int dof,
+                                               double value, CcxError *error)
+{
+    return analysis_spec_add_initial_condition(spec, node_index, dof, value, 0,
+                                               error);
+}
+
+/*
+ * 向分析请求追加一条初始速度记录。
+ * spec：分析请求；node_index：节点索引；dof：整体自由度；value：初始速度；
+ * error：错误对象。返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int ccx_analysis_spec_add_initial_velocity(CcxAnalysisSpec *spec,
+                                           ccx_int node_index, int dof,
+                                           double value, CcxError *error)
+{
+    return analysis_spec_add_initial_condition(spec, node_index, dof, value, 1,
+                                               error);
+}
+
+/*
  * 初始化静力结果结构，所有指针置空。
  * result：待初始化的结果结构。
  */
@@ -132,8 +216,16 @@ void ccx_static_result_free(CcxStaticResult *result)
     free(result->element_axial_force);
     free(result->nodal_stress);
     free(result->nodal_strain);
+    free(result->contact_statuses);
     free(result->element_ip_offset);
     free(result->element_ip_count);
+    free(result->dynamic_increments);
+    free(result->dynamic_times);
+    free(result->dynamic_displacements);
+    free(result->dynamic_velocities);
+    free(result->dynamic_accelerations);
+    free(result->dynamic_reactions);
+    free(result->dynamic_energies);
     ccx_static_result_init(result);
 }
 
@@ -947,7 +1039,8 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
     double stress[6];
     double strain[6];
 
-    if (spec->nlgeom || ccx_model_has_material_nonlinearity(model)) {
+    if (spec->nlgeom || ccx_model_has_material_nonlinearity(model) ||
+        model->contact_pair_count > 0 || model->tie_count > 0) {
         return ccx_analyze_geometric_static(model, spec, result, error);
     }
     if (model->amplitude_count > 0) {
@@ -1864,6 +1957,11 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
     if (ccx_model_has_material_nonlinearity(model)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "模态或屈曲暂不支持材料非线性模型");
+        return error->code;
+    }
+    if (model->contact_pair_count > 0 || model->tie_count > 0) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "模态或屈曲暂不支持接触或绑定模型");
         return error->code;
     }
     if (model->amplitude_count > 0) {

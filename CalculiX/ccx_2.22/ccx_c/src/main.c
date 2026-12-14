@@ -1,4 +1,5 @@
 #include "analysis.h"
+#include "dynamics.h"
 #include "input.h"
 #include "model.h"
 #include "output.h"
@@ -188,6 +189,22 @@ int main(int argc, char *argv[])
                "，自由方程 %" PRId64 "\n",
                model.node_count, model.element_count, model.material_count,
                result.free_dof_count);
+    } else if (spec.has_dynamic) {
+        status = ccx_analyze_dynamic(&model, &spec, &result, &error);
+        if (status != CCX_OK) {
+            goto failed;
+        }
+        status = ccx_output_write_results(&model, &spec, &result, output_base,
+                                          &error);
+        if (status != CCX_OK) {
+            goto failed;
+        }
+        printf("ccx_c: 节点 %" PRId64 "，单元 %" PRId64 "，材料 %" PRId64
+               "，自由方程 %" PRId64 "，%s动力学增量 %" PRId64 "\n",
+               model.node_count, model.element_count, model.material_count,
+               result.free_dof_count,
+               result.is_explicit ? "显式" : "隐式",
+               result.dynamic_increment_count);
     } else {
         status = ccx_analyze_eigen(&model, &spec, &eigen_result, &error);
         if (status != CCX_OK) {

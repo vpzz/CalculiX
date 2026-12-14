@@ -181,15 +181,78 @@ typedef struct CcxMpcEquation {
 } CcxMpcEquation;
 
 /*
- * 由 *SURFACE 展开得到的节点面。
- * 名称用于 *COUPLING 引用，节点列表包含去重后的节点索引。
+ * 面类型。
+ * ELEMENT 面由单元面展开并保留面连接；NODE 面由节点或节点集合展开。
+ */
+typedef enum CcxSurfaceType {
+    CCX_SURFACE_ELEMENT = 0,
+    CCX_SURFACE_NODE = 1
+} CcxSurfaceType;
+
+/*
+ * 单元面记录。
+ * 保存面所属单元、面编号、有序面节点和参考构型外法向符号。
+ * orientation 为 +1 表示面节点顺序法向朝外，-1 表示需反向。
+ */
+typedef struct CcxSurfaceFace {
+    ccx_int element_index;                          /* 所属单元数组索引。 */
+    int face;                                       /* 单元面编号，从 1 开始。 */
+    int node_count;                                 /* 面节点数量，3、4、6 或 8。 */
+    ccx_int node_indices[CCX_MAX_ELEMENT_NODES];    /* 有序面节点数组索引。 */
+    int orientation;                                /* 外法向相对面节点顺序的符号。 */
+} CcxSurfaceFace;
+
+/*
+ * 由 *SURFACE 展开得到的面。
+ * 名称用于耦合、接触和绑定引用；节点列表包含去重后的节点索引；
+ * 单元面同时保存有序面记录，节点面没有面记录。
  */
 typedef struct CcxSurface {
     char name[CCX_NAME_MAX];          /* 面名称。 */
+    CcxSurfaceType type;              /* 单元面或节点面。 */
     ccx_int *node_indices;            /* 节点数组索引列表。 */
     ccx_int node_count;               /* 节点数量。 */
     size_t node_capacity;             /* 节点列表容量。 */
+    CcxSurfaceFace *faces;            /* 单元面记录数组。 */
+    ccx_int face_count;               /* 单元面记录数量。 */
+    size_t face_capacity;             /* 单元面记录容量。 */
 } CcxSurface;
+
+/*
+ * 接触面相互作用定义。
+ * 当前只实现线性压力-过盈关系和可选库仑摩擦。
+ */
+typedef struct CcxSurfaceInteraction {
+    char name[CCX_NAME_MAX];          /* 相互作用名称。 */
+    int behavior_defined;             /* 是否已定义 *SURFACE BEHAVIOR。 */
+    int behavior_linear;              /* 1 表示线性压力-过盈关系。 */
+    double normal_stiffness;          /* 法向罚刚度，单位压力/长度。 */
+    int friction_defined;             /* 是否已定义 *FRICTION。 */
+    double friction_coefficient;      /* 库仑摩擦系数。 */
+    double friction_stiffness;        /* 切向罚刚度，0 表示取法向刚度。 */
+} CcxSurfaceInteraction;
+
+/*
+ * 接触对。
+ * 从面节点投影到主面后施加法向和切向接触贡献。
+ */
+typedef struct CcxContactPair {
+    ccx_int slave_surface;            /* 从面索引。 */
+    ccx_int master_surface;           /* 主面索引。 */
+    char interaction[CCX_NAME_MAX];   /* 引用的相互作用名称。 */
+    int type;                         /* 1 表示 NODE TO SURFACE。 */
+} CcxContactPair;
+
+/*
+ * 绑定定义。
+ * 从面节点与主面初始投影位置建立罚函数绑定，当前支持 ADJUST=NO。
+ */
+typedef struct CcxTie {
+    char name[CCX_NAME_MAX];          /* 绑定名称。 */
+    ccx_int slave_surface;            /* 从面索引。 */
+    ccx_int master_surface;           /* 主面索引。 */
+    double position_tolerance;        /* 允许的初始投影距离，0 表示自动取值。 */
+} CcxTie;
 
 /*
  * 编号集合，用于 NSET 和 ELSET。
@@ -250,6 +313,18 @@ typedef struct CcxModel {
     CcxSurface *surfaces;             /* *SURFACE 定义的面数组。 */
     ccx_int surface_count;            /* 面数量。 */
     size_t surface_capacity;          /* 面数组容量。 */
+
+    CcxSurfaceInteraction *interactions; /* *SURFACE INTERACTION 定义的相互作用数组。 */
+    ccx_int interaction_count;        /* 相互作用数量。 */
+    size_t interaction_capacity;      /* 相互作用数组容量。 */
+
+    CcxContactPair *contact_pairs;    /* *CONTACT PAIR 定义的接触对数组。 */
+    ccx_int contact_pair_count;       /* 接触对数量。 */
+    size_t contact_pair_capacity;     /* 接触对数组容量。 */
+
+    CcxTie *ties;                     /* *TIE 定义的绑定数组。 */
+    ccx_int tie_count;                /* 绑定数量。 */
+    size_t tie_capacity;              /* 绑定数组容量。 */
 
     CcxAmplitude *amplitudes;         /* *AMPLITUDE 定义的振幅曲线数组。 */
     ccx_int amplitude_count;          /* 振幅曲线数量。 */
@@ -340,12 +415,37 @@ int ccx_model_add_equation(CcxModel *model, const CcxMpcTerm *terms,
                            int term_count, CcxError *error);
 int ccx_model_add_surface(CcxModel *model, const char *name,
                           ccx_int *surface_index, CcxError *error);
+int ccx_model_set_surface_type(CcxModel *model, ccx_int surface_index,
+                               CcxSurfaceType type, CcxError *error);
 int ccx_model_add_surface_node(CcxModel *model, ccx_int surface_index,
                                ccx_int node_index, CcxError *error);
+int ccx_model_add_surface_face(CcxModel *model, ccx_int surface_index,
+                               ccx_int element_index, int face,
+                               const ccx_int *node_indices, int node_count,
+                               CcxError *error);
 ccx_int ccx_model_find_surface(const CcxModel *model, const char *name);
 int ccx_model_element_face_nodes(const CcxModel *model, const CcxElement *element,
                                  int face, ccx_int *node_indices,
                                  int *node_count, CcxError *error);
+
+int ccx_model_add_interaction(CcxModel *model, const char *name,
+                              ccx_int *interaction_index, CcxError *error);
+ccx_int ccx_model_find_interaction(const CcxModel *model, const char *name);
+int ccx_model_set_surface_behavior_linear(CcxModel *model,
+                                          ccx_int interaction_index,
+                                          double normal_stiffness,
+                                          CcxError *error);
+int ccx_model_set_friction(CcxModel *model, ccx_int interaction_index,
+                           double friction_coefficient,
+                           double friction_stiffness, CcxError *error);
+int ccx_model_add_contact_pair(CcxModel *model, ccx_int slave_surface,
+                               ccx_int master_surface,
+                               const char *interaction_name,
+                               CcxError *error);
+int ccx_model_add_tie(CcxModel *model, const char *name,
+                      ccx_int slave_surface, ccx_int master_surface,
+                      double position_tolerance, CcxError *error);
+ccx_int ccx_model_find_tie(const CcxModel *model, const char *name);
 
 int ccx_model_constrained(const CcxModel *model, ccx_int node_index, int dof);
 
