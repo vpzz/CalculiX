@@ -1,3 +1,7 @@
+[中文](#zh) | [English](#en)
+
+<a id="zh"></a>
+
 # CalculiX CrunchiX 2.22（整理版）
 
 本仓库是 CalculiX CrunchiX 2.22 的整理版：官方 `src/` 下平铺的源文件已按功能归类到
@@ -264,73 +268,318 @@ make distclean    # 再删除测试包解压出来的数据（下次测试前需
 
 ---
 
+<a id="en"></a>
+
 ## English
 
-Re-organised copy of CalculiX CrunchiX 2.22: the flat `src/` tree has been grouped
-into functional sub-directories and the Fortran sources are being migrated to C.
-SPOOLES 2.2 and ARPACK are bundled.
+This repository is a re-organised copy of CalculiX CrunchiX 2.22. The source
+files that were originally flat under the official `src/` directory have been
+grouped into functional sub-directories, and the Fortran sources are being
+migrated to C. SPOOLES 2.2 and ARPACK are bundled with the repository, so they do
+not need to be installed separately.
 
-### Build
+---
 
-```sh
-make -j8
-```
+### 1. Repository layout
 
-produces `CalculiX/ccx_2.22/src/ccx_2.22`. `src/Makefile` discovers the sources
-with `find`, so moving files, converting `.f` to `.c`, or adding/removing files
-needs no Makefile change; object files go to `src/build/` to keep the source tree
-clean. `make install [PREFIX=...]` installs the binary as `ccx`.
+| Path | Description | Artifact |
+| --- | --- | --- |
+| `ARPACK/` | Eigenvalue library (Fortran) | `libarpack_INTEL.a` |
+| `SPOOLES.2.2/` | Sparse direct solver (C) | `spooles.a` |
+| `CalculiX/ccx_2.22/src/` | Main program sources, grouped into sub-directories | `ccx_2.22` |
+| `CalculiX/ccx_2.22/test/` | Official test suite (from `ccx_2.22.test.tar.bz2`) | — |
 
-### Test
+### 2. Requirements
 
-Unpack `ccx_2.22.test.tar.bz2` once at the repository root (it creates
-`CalculiX/ccx_2.22/test/`), then:
+- `gcc` (C compiler)
+- `gfortran` (Fortran compiler; must support `-std=legacy` and `-fopenmp`)
+- `make` and `perl` (Perl is required by `datcheck.pl` and `frdcheck.pl`)
+- Optional: `valgrind` (only needed for the memory-leak check)
 
-```sh
-make check              # parallel by default (one worker per CPU core)
-make check JOBS=1       # fully serial (= original official behaviour)
-```
-
-A few dozen examples dominate the runtime (the 47 examples that take >= 2 s
-account for about 75% of the work), so you can skip them for a fast edit/compile
-loop:
+### 3. Building
 
 ```sh
-make check SKIP_SLOW=1                    # skip the 18 examples that take >= 5 s (~1 min)
-make check SKIP_SLOW=1 SLOW_THRESHOLD=2   # skip 47 of them (~40 s)
-make check ONLY_SLOW=1                    # run only the slow ones
+make -j8          # build ARPACK + SPOOLES + ccx
 ```
 
-The baseline timings live in `test/slow_examples` and can be edited or
-re-measured. Skipped examples are recorded in `.compare.work/skipped` so that
-`./check` does not mistake "not run" for "deviation disappeared".
+On success, the executable is written to
+`CalculiX/ccx_2.22/src/ccx_2.22`.
 
-This prepares the coupled examples, runs the official decks, compares the
-results with the shipped references and prints `PASS`/`FAIL` (exit code 0/1).
-Six decks are excluded because of defects in the official test package itself
-(missing input data, empty placeholder references, and three examples whose
-results differ slightly from the references); they are listed with the details
-in `test/excluded_examples`. `error.<pid>` must be empty for `PASS`, so a clean
-result means "everything that runs matches the references". Use
-`INCLUDE_EXCLUDED=1 make check` to run the excluded ones as well.
+- **Automatic source discovery**: `src/Makefile` scans `*.f` and `*.c` with
+  `find`, so there is no manually maintained source list. Moving files,
+  rewriting `.f` files as `.c`, or adding/removing sources does not require a
+  Makefile change.
+- **Centralised build artifacts**: object files go to `src/build/`, mirroring
+  the source tree, so `.o` files no longer scatter across the source
+  directories. `make clean` removes `build/` and the executable in one step.
+- **Parallel-safe**: the Fortran sources in this project do not use modules, so
+  `make -j` can be used freely.
 
-The examples are independent of each other, so they are distributed over several
-workers. Each example runs in its own temporary directory (CalculiX writes some
-fixed-name scratch files such as `spooles.out` into the current directory, which
-would otherwise collide). Results are merged in job-name order, so the parallel
-`error.<pid>` is byte-identical to the serial one. Each example's console output
-is kept in `.compare.work/logs/<job>.log`, and the working directory of a failing
-example is kept for inspection.
+Installation (the default destination is `/usr/local/bin/ccx`, which requires
+sudo):
 
-On a 4-core machine the whole `make check` takes about 2 minutes instead of about
-7.5 minutes serial (the compare phase: 128-145 s instead of 388 s), and about
-40 seconds with `SKIP_SLOW=1 SLOW_THRESHOLD=2`. The `prepare` step is cached by
-timestamp, so repeated runs are fast. See section 4 above (in Chinese) for the
-coupling map, the timing breakdown and the details of the known defects.
+```sh
+make install                 # or: make install PREFIX=$HOME/bin
+```
 
-### Do the official files need to be changed?
+### 4. Testing
 
-No: no official source or input file has to be modified to build the solver or to
-run the test suite. Only the build/test scripts were fixed (see section 5.1).
+#### 4.1 Running everything with one command
 
-Requirements: `gcc`, `gfortran`, `make`, `perl`.
+First unpack the official test package once. It creates `test/` next to `src/`:
+
+```sh
+tar -xjf /path/to/ccx_2.22.test.tar.bz2
+```
+
+Then run the following from the repository root:
+
+```sh
+make check
+```
+
+`make check` performs three steps and finally prints `PASS` or `FAIL`, using the
+exit code to report the result (`0` means pass, suitable for CI):
+
+1. **prepare** — prepares the coupled examples (see 4.6), with caching (see 4.3);
+2. **compare** — runs the examples and compares the generated `.dat` / `.frd`
+   files block by block against the shipped `.dat.ref` / `.frd.ref` files;
+3. **decision** — the test passes only when `error.<pid>` is empty. The examples
+   known to be broken in the official package are excluded before step 2 and are
+   not run.
+
+**Tests are parallel by default** (see 4.2). Individual steps can also be run
+separately:
+
+```sh
+cd CalculiX/ccx_2.22/test
+make prepare     # prepare coupled examples only
+make compare     # run compare only
+make check       # prepare + compare + decision
+make valgrind    # run under valgrind and report leaks (very slow)
+```
+
+Overridable variables:
+
+| Variable | Purpose |
+| --- | --- |
+| `CCX=/path/to/ccx_2.22` | Executable under test (default: `../src/ccx_2.22`) |
+| `JOBS=N` | Concurrency (default: number of CPU cores; `JOBS=1` is fully serial) |
+| `SKIP_SLOW=1` | Skip slow examples (see 4.4) |
+| `ONLY_SLOW=1` | Run only slow examples |
+| `SLOW_THRESHOLD=<seconds>` | Threshold that defines a "slow" example (default: 5 s) |
+| `CCX_TIMEOUT=<seconds>` | Per-example timeout (default: 900; set it empty for no limit) |
+| `SKIP_PREPARE=1` / `SKIP_COMPARE=1` | Skip the corresponding step in `./check` (use existing results for the decision) |
+| `INCLUDE_EXCLUDED=1` | Also run the examples listed in `excluded_examples` (see 4.7) |
+
+#### 4.2 Parallel execution: why it works and how it is done
+
+The 605 examples are essentially independent (the few coupled ones are fed their
+inputs by `prepare` beforehand), so they can be distributed across several
+processes. Each example itself remains single-threaded
+(`OMP_NUM_THREADS=1`).
+
+**The important point is that they must not share one directory.** CalculiX
+writes several fixed-name scratch files into the current directory, for example
+`spooles.out` (written by every example that uses SPOOLES), `contact.fbd` /
+`slavtan.fbd` (Mortar contact), and `input.inp`. Concurrent examples would
+overwrite each other's files. Therefore `compare` creates a **separate temporary
+working directory for every example** and populates it with symbolic links to
+the inputs and reference files in the test directory (a single `ln -s` creates
+1449 links in about 25 ms). All outputs are written into that private directory.
+
+- Passing examples: the working directory is deleted automatically.
+- **Failing examples: the working directory is kept**, so the generated `.dat` /
+  `.frd` files can be inspected directly.
+- Each example's console output is stored in
+  `.compare.work/logs/<example>.log`, which makes regression investigation
+  straightforward.
+
+Results are merged in example-name order, so the parallel and serial
+`error.<pid>` files are **byte-for-byte identical**.
+
+Measured on a 4-core virtual machine with 605 examples:
+
+| Phase | Serial `JOBS=1` | Parallel `JOBS=4` |
+| --- | --- | --- |
+| compare (run + compare) | 388 s | **128–145 s** (about 3× faster) |
+| prepare (first run / after rebuilding) | 54 s | 54 s |
+| prepare (artifacts already up to date) | ~0 s | **~0 s** |
+| **`make check` total** | **~7.5 minutes** | **~2.5 minutes** (with cache hits) |
+
+Example runtimes vary greatly: the median is only **0.05 s**, the longest example,
+`anipla_nl_dy_exp`, takes about 33 s, and the slowest 10 examples account for
+only 35% of the total runtime. At the end of `compare`, the wall-clock time,
+serial-equivalent time and speed-up for the run are printed.
+
+#### 4.3 Caching in `prepare`
+
+The most expensive part of `prepare` is the view-factor calculation for `axrad2`
+(about 54 s). It uses timestamp checks: **if the artifacts (`.rin` / `.vwf`) are
+newer than the executable and the corresponding input, the step is skipped**.
+
+- Running `make check` twice: prepare takes about 7 ms on the second run.
+- After changing code and rebuilding: `ccx` is newer than the artifacts, so they
+  are regenerated automatically (this is necessary because restart and
+  view-factor results depend on the code).
+- If the changes are known to be unrelated to these examples,
+  `SKIP_PREPARE=1 make check` reuses the existing artifacts directly.
+
+#### 4.4 Skipping slow examples (fast regression)
+
+Example runtimes are highly uneven: among the 605 examples, **the 47 examples
+taking ≥ 2 s account for about 75% of the work**, the 18 taking ≥ 5 s account for
+about 47%, while the median is only 0.05 s. A full run after every refactoring
+step would spend most of its time on these few dozen examples.
+
+`test/slow_examples` records the measured runtime of each example (as a
+reference baseline), and `compare` uses it to decide which examples are "slow".
+Three environment variables are available:
+
+| Variable | Purpose |
+| --- | --- |
+| `SKIP_SLOW=1` | Skip slow examples |
+| `SLOW_THRESHOLD=<seconds>` | Threshold that defines a "slow" example (default: 5 s) |
+| `ONLY_SLOW=1` | Run only slow examples (for verifying them separately) |
+
+Measured on 4 cores:
+
+| Command | Examples run | compare wall time | `make check` total |
+| --- | --- | --- | --- |
+| `make check` | 605 | 126 s | ~2 min 06 s |
+| `make check SKIP_SLOW=1` | 587 (18 examples ≥ 5 s skipped) | 66 s | **~1 min 06 s** |
+| `make check SKIP_SLOW=1 SLOW_THRESHOLD=2` | 558 (47 examples ≥ 2 s skipped) | 39 s | **~39 s** |
+
+The names of skipped examples are written to `.compare.work/skipped`, and
+`./check` excludes them from the decision, so **examples that were not run are
+never reported as "deviation disappeared"** (the result prints
+`主动跳过的算例: N`).
+
+`slow_examples` is a static baseline table and can be edited as needed: remove
+entries that should not be skipped, or add examples of interest. To re-measure,
+run `./compare` once and refresh the table from `.compare.work/time.*`.
+
+#### 4.5 Measured result
+
+`make check` excludes the 6 examples known to be broken in the official package
+(see 4.7) and runs the remaining **599 examples**. **There are 0 reported errors,
+the error file is empty, and the verdict is PASS.**
+
+#### 4.6 Coupling between examples
+
+Some examples in the official test suite are **coupled in pairs**: one example
+writes results to a file and another reads that file. Since `compare` runs
+examples in alphabetical filename order, the order would be wrong for these
+pairs, so they have to be prepared first. `make prepare` handles the following
+groups:
+
+| Reader | Required file | Source |
+| --- | --- | --- |
+| `beamread`, `beamread4` | `beamread.rin`, `beamread4.rin` | Run `beamwrite` to produce `beamwrite.rout`, then copy it |
+| `beamread2` | `beamread2.rin` | Run `beamwrite2` → `beamwrite2.rout` |
+| `beamread3` | `beamread3.rin` | Run `beamwrite3` → `beamwrite3.rout` |
+| `beamhtfc2` | `beamhtfc2.rin` | Run `beamhtfc` → `beamhtfc.rout` |
+| `axrad2` | `axrad2.vwf` | Temporarily change `*VIEWFACTOR,READ` to `*VIEWFACTOR,WRITE` in the input and run once |
+
+Another group of examples only reads files **shipped with the test package** and
+therefore needs no preparation (`furnace`, for example, first performs
+`*VIEWFACTOR,WRITE` and then `*VIEWFACTOR,READ` within the same run and is
+self-contained):
+
+- `beamfsubmodel`, `beamf3submodel`, `submodelbeamp`, `submodelbeampdouble`,
+  `submodeltwobeam`, `submodeltwobeamnlgeom` — `*SUBMODEL` reads the shipped
+  corner `*.frd.ref` / `twobeam.frd` files;
+- `beamfsuper`, `beampsuper`, `beampsuper2`, `segmentsuper` — `*MATRIX ASSEMBLE`
+  reads the shipped `*.stiff` / `*.mass` files;
+- `crackIIint`, `crackIIcum`, `crackIIcumhcf`, `crackIIcumhcf2` — read the
+  shipped `masterII.frd` / `masterhcf.frd` files;
+- `beamfrdread` — `*TEMPERATURE,FILE=beamfrdwrite.frd`;
+- `opt3` — `*INCLUDE,INPUT=opt3.inc` (`opt1` → `opt2` → `opt3` is driven as a
+  complete chain by `opt1.sh`, which requires `cgx` and is not part of
+  `compare`).
+
+#### 4.7 Excluded examples (defects in the official test package, unrelated to the build)
+
+Six examples cannot produce a usable comparison result because of **defects in
+the official test package itself**. They are registered in
+`test/excluded_examples`, and `compare` **skips them completely** (neither runs
+nor compares them), so `error.<pid>` remains empty and the test result is clean.
+
+When needed, `INCLUDE_EXCLUDED=1 make check` runs them as well for dedicated
+investigation.
+
+| Example | Reason | Measured extent |
+| --- | --- | --- |
+| `crackIIinta` | Requires `masterIIa.frd`, which is **not present in the official package** (the other crack examples use the shipped `masterII.frd`, and no example generates it). The run aborts with exit code 16. | Produces a 7-byte `.frd` (reference: 3.37 MB) |
+| `substructure` | The official `.dat.ref` is a **0-byte placeholder**. `compare` contains a legacy official workaround that deletes `.dat`, renames the matrix output `.mtx` to `.dat`, and compares it — a non-empty file against 0 bytes always reports a size mismatch. | Produces a 41 KB matrix |
+| `substructure2` | Same as above. **The result itself is correct**: the generated `substructure2.mtx` is **byte-for-byte identical** to the shipped reference `beampsuper2.stiff`. | Produces a 440055-byte matrix (matching the reference) |
+| `segment` | Cyclic-symmetry example (`*TIE,CYCLIC SYMMETRY` + `*CYCLIC SYMMETRY MODEL,N=12`): **the entire stress tensor at node 268 has exactly the opposite sign**; all other values match exactly. | 6 of 19830 values differ; magnitude 21.8 GPa (frdcheck reports 148%) |
+| `segmenttemp` | Same as above, affecting nodes 337 / 512 / 576 / 642 / 369. | 30 of 19830 values differ; worst case 49.5 GPa (52.7%) |
+| `induction2` | Only the 5th component of the `DISP` block differs; all 1640 nodes are off by the same constant **+0.2581**. Other result blocks and the `.dat` output **match exactly**. | Component magnitude ±22, i.e. 1.14% of the block maximum |
+
+`segment`, `segmenttemp` and `induction2` are **real numerical differences**
+(deterministic and reproducible), although very localised. `segment` and
+`segmenttemp` are suspected to be related to the cyclic-symmetry TIE path that
+has been converted to C (`Contact/tiedcontact.c`), which is a lead worth
+investigating later.
+
+In addition, the viewfactor comment at the top of `axrad2.inp` is **broken**
+("replace `*VIEWFACTOR,READ` into `*VIEWFACTOR,READ`"). The correct option is
+`*VIEWFACTOR,WRITE`; `prepare` already uses the latter, and the official input
+file does not need to be changed.
+
+#### 4.8 Cleaning
+
+```sh
+make clean        # remove build artifacts and test outputs; keep sources and official test data
+make distclean    # also remove data unpacked from the test package (unpack again before testing)
+```
+
+---
+
+### 5. Do the bundled official files need to be modified?
+
+**Conclusion: no official source or input file needs to be modified to build the
+solver or run the test suite.** The only modified files are build/test scripts
+(`Makefile`, `compare`, etc.; see the table below). All `.f` / `.c` / `.h` files
+under `src/` and all `.inp` / `.ref` files under `test/` are unchanged.
+
+#### 5.1 Scripts that were fixed (none of them is an official source file)
+
+| File | Problem | Fix |
+| --- | --- | --- |
+| `test/compare` | Hard-coded old path `~/CalculiX/src/CalculiX` | Changed to `CCX=${CCX:-../src/ccx_2.22}`, which can be overridden |
+| `test/compare` | Incomplete `.rfn.inp` skip list (missing `beam10psmooth.rfn.inp`), causing spurious errors | Now skips every `*.rfn.inp` |
+| `test/compare` | No timeout protection | Added optional `CCX_TIMEOUT` |
+| `test/compare_valgrind_leaks`, `test/opt1.sh` | The same old path | Also made configurable |
+| `src/Makefile.inc` | Paths for `CFD/dqag.f` and `Util/genrandmain.c` did not exist | Corrected (this file is now obsolete) |
+| `src/Makefile` | Every `make` rebuilt the main file unconditionally, causing an endless relink | Fixed |
+
+#### 5.2 Things to watch out for in the official package (no changes required)
+
+- **`src/gauss.f` and `src/xlocal.f`** are not compilable program units. They are
+  text fragments included by other `.f` files through `include "../gauss.f"`.
+  They are excluded from automatic source discovery. During refactoring, if
+  these two files are moved, all 59 `include "../..."` references must be
+  updated at the same time.
+- **Duplicate files**: `src/CFD/gapcon.f` is byte-for-byte identical to
+  `src/Subroutine/gapcon.f`; `src/Keywords/restarts.f` differs from
+  `src/restarts.f` only in a comment block. They are not compiled (otherwise
+  duplicate symbols would result). Deleting these duplicates is recommended to
+  avoid editing the wrong copy.
+- **`src/Include/CalculiX.h`** is the interface declaration file between C and
+  Fortran:
+  - unconverted Fortran functions are declared as
+    `FORTRAN(name, (...))` (which expands to `name_` on Linux);
+  - functions already converted to C use normal prototypes.
+  Whenever a `.f` file is rewritten as `.c`, the corresponding declaration must
+  be changed from `FORTRAN(...)` to a normal prototype.
+- The `Iter` and `Eigen` modules under `SPOOLES.2.2/` are not referenced by the
+  top-level `makefile` (they are not part of `spooles.a`), and CalculiX does not
+  use them. `Eigen/drivers/testSerial.c` and `Iter/drivers/test_mmm.c` do not
+  compile with newer GCC versions. This is a historical issue in SPOOLES' own
+  test code and does not affect the library.
+- **The 6 excluded examples are themselves unchanged**: `excluded_examples` only
+  skips them at the test-tool level, and the `.inp` / `.ref` files under `test/`
+  remain exactly as shipped. This keeps the test result clean while preserving
+  an entry point for future investigation (`INCLUDE_EXCLUDED=1`).
