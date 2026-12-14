@@ -1,3 +1,32 @@
+# =============================================================================
+#  已废弃（DEPRECATED）—— Makefile 不再引用本文件
+# =============================================================================
+#
+#  现在 src/Makefile 用 find 自动扫描 *.f / *.c，不再需要手工维护文件清单，
+#  重构（移动文件、.f 改写为 .c、新增/删除文件）之后也不用同步这里。
+#
+#  保留本文件仅作为“当前文件清单”的参考；如果确认不再需要，可以直接删除。
+#  自动发现时要排除的文件（原因）同样记录在 src/Makefile 的 EXCLUDE_F 里。
+#
+# =============================================================================
+#  Source lists for the CalculiX build (historical, no longer included).
+#
+#   SCCXF - Fortran sources to compile
+#   SCCXC - C sources to compile
+#
+# Deliberately NOT listed:
+#   gauss.f, xlocal.f              - text fragments pulled in with
+#                                    "include ../gauss.f" / "../xlocal.f",
+#                                    they contain no program unit and cannot
+#                                    be compiled on their own.
+#   CFD/gapcon.f                   - byte-identical duplicate of
+#                                    Subroutine/gapcon.f (only one may be
+#                                    linked).
+#   Keywords/restarts.f            - duplicate of restarts.f (same routine,
+#                                    only a comment block differs).
+#   ccx_2.22.c                     - main(), built separately by the Makefile.
+#
+# =============================================================================
 SCCXF = \
 allocation.f \
 calinput.f \
@@ -56,7 +85,7 @@ CFD/dKdm.f \
 CFD/dKdp.f \
 CFD/dKdt.f \
 CFD/dKdX.f \
-CFD/dqag.f \
+Lib/dqag.f \
 CFD/envtemp.f \
 CFD/equationcheck.f \
 CFD/findslavcfd.f \
@@ -972,7 +1001,6 @@ Util/swap.f \
 Util/turningdirection.f
 
 SCCXC = \
-ccx_2.22.c \
 checkconvergence.c \
 checkinclength.c \
 complexfreq.c \
@@ -1137,7 +1165,7 @@ Subroutine/call_external_umat.c \
 Subroutine/call_external_umat_user.c \
 Util/compare.c \
 Util/frecord.c \
-Util/genrandmain.c \
+Lib/genrandmain.c \
 Util/getSystemCPUs.c \
 Util/setpardou.c \
 Util/setparitg.c \

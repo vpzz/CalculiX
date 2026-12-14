@@ -29,12 +29,12 @@ IP    **heads ;
 */
 if ( solvemap == NULL ) {
    fprintf(stderr, "\n fatal error in SolveMap_forwardSetup(%p,%d)"
-           "\n solvemap is NULL\n") ;
+           "\n solvemap is NULL\n", solvemap, myid) ;
    exit(-1) ;
 }
 if ( myid < 0 || myid >= solvemap->nproc ) {
    fprintf(stderr, "\n fatal error in SolveMap_forwardSetup(%p,%d)"
-           "\n myid %d, solvemap->nproc %d\n", myid, solvemap->nproc) ;
+           "\n myid %d, solvemap->nproc %d\n", solvemap, myid, myid, solvemap->nproc) ;
    exit(-1) ;
 }
 if ( solvemap == NULL || myid < 0 || myid >= solvemap->nproc ) {

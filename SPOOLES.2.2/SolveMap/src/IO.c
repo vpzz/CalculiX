@@ -4,7 +4,7 @@
 
 static const char *suffixb = ".solvemapb" ;
 static const char *suffixf = ".solvemapf" ;
-
+static int retfromfread = 0;
 /*--------------------------------------------------------------------*/
 /*
    -----------------------------------------------------
@@ -290,7 +290,7 @@ SolveMap_init(solvemap, symmetryflag, nfront, nproc,
    read in the owners[] vector
    ---------------------------
 */
-fread((void *) solvemap->owners, sizeof(int), nfront, fp) ;
+retfromfread = fread((void *) solvemap->owners, sizeof(int), nfront, fp) ;
 if ( rc != nfront ) {
    fprintf(stderr, "\n error in SolveMap_readFromBinaryFile(%p,%p)"
            "\n %d items of %d read\n", solvemap, fp, rc, nfront) ;
@@ -302,7 +302,7 @@ if ( nblockUpper > 0 ) {
    read in the rowidsUpper[] vector
    --------------------------------
 */
-   fread((void *) solvemap->rowidsUpper, sizeof(int), nblockUpper, fp) ;
+   retfromfread = fread((void *) solvemap->rowidsUpper, sizeof(int), nblockUpper, fp) ;
    if ( rc != nblockUpper ) {
       fprintf(stderr, 
               "\n error in SolveMap_readFromBinaryFile(%p,%p)"
@@ -315,7 +315,7 @@ if ( nblockUpper > 0 ) {
    read in the colidsUpper[] vector
    --------------------------------
 */
-   fread((void *) solvemap->colidsUpper, sizeof(int), nblockUpper, fp) ;
+   retfromfread = fread((void *) solvemap->colidsUpper, sizeof(int), nblockUpper, fp) ;
    if ( rc != nblockUpper ) {
       fprintf(stderr, 
               "\n error in SolveMap_readFromBinaryFile(%p,%p)"
@@ -328,7 +328,7 @@ if ( nblockUpper > 0 ) {
    read in the mapUpper[] vector
    -----------------------------
 */
-   fread((void *) solvemap->mapUpper, sizeof(int), nblockUpper, fp) ;
+   retfromfread = fread((void *) solvemap->mapUpper, sizeof(int), nblockUpper, fp) ;
    if ( rc != nblockUpper ) {
       fprintf(stderr, 
               "\n error in SolveMap_readFromBinaryFile(%p,%p)"
@@ -343,7 +343,7 @@ if ( symmetryflag == 2 && nblockLower > 0 ) {
    read in the rowidsLower[] vector
    --------------------------------
 */
-   fread((void *) solvemap->rowidsLower, sizeof(int), nblockLower, fp) ;
+   retfromfread = fread((void *) solvemap->rowidsLower, sizeof(int), nblockLower, fp) ;
    if ( rc != nblockLower ) {
       fprintf(stderr, 
               "\n error in SolveMap_readFromBinaryFile(%p,%p)"
@@ -356,7 +356,7 @@ if ( symmetryflag == 2 && nblockLower > 0 ) {
    read in the colidsLower[] vector
    --------------------------------
 */
-   fread((void *) solvemap->colidsLower, sizeof(int), nblockLower, fp) ;
+   retfromfread = fread((void *) solvemap->colidsLower, sizeof(int), nblockLower, fp) ;
    if ( rc != nblockLower ) {
       fprintf(stderr, 
               "\n error in SolveMap_readFromBinaryFile(%p,%p)"
@@ -369,7 +369,7 @@ if ( symmetryflag == 2 && nblockLower > 0 ) {
    read in the mapLower[] vector
    -----------------------------
 */
-   fread((void *) solvemap->mapLower, sizeof(int), nblockLower, fp) ;
+   retfromfread = fread((void *) solvemap->mapLower, sizeof(int), nblockLower, fp) ;
    if ( rc != nblockLower ) {
       fprintf(stderr, 
               "\n error in SolveMap_readFromBinaryFile(%p,%p)"

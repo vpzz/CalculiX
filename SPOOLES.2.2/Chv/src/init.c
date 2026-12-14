@@ -59,7 +59,7 @@ case SPOOLES_REAL :
       fprintf(stderr, 
               "\n fatal error in Chv_nbytesNeeded()"
               "\n sizeof(int) = %d, sizeof(double) = %d",
-              sizeof(int), sizeof(double)) ;
+              (int)sizeof(int), (int)sizeof(double)) ;
       exit(-1) ;
    }
    break ;
@@ -91,7 +91,7 @@ case SPOOLES_COMPLEX :
       fprintf(stderr, 
               "\n fatal error in Chv_nbytesNeeded()"
               "\n sizeof(int) = %d, sizeof(double) = %d",
-              sizeof(int), sizeof(double)) ;
+              (int)sizeof(int), (int)sizeof(double)) ;
       exit(-1) ;
    }
    break ;

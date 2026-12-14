@@ -23,8 +23,8 @@
 # | home if ARPACK is built some place   | 
 # | other than your home directory.      |
 # %--------------------------------------%
-# 项目的根目录
-home = /home/zj/CCX/ARPACK
+# 本文件所在目录（仓库内的 ARPACK/），不依赖机器的当前路径
+home := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
 #
 #  %--------------------------------------%
 #  | The platform identifier to suffix to |
@@ -124,8 +124,22 @@ AR = ar
 ARFLAGS = rv
 #RANLIB  = touch
 RANLIB   = ranlib
-#为了避免多线程构建时，同时对libarpack_INTEL.a更新造成冲突。
-.NOTPARALLEL: $(ARPACKLIB)
+# 关闭本工程内部的并行构建。
+#
+# 原因：BLAS/LAPACK/SRC/UTIL 四个子目录的 Makefile 里，single / double /
+# complex / complex16 这几个目标都是各自执行
+#     $(AR) $(ARFLAGS) $(ARPACKLIB) <objects>
+# 也就是并发地往同一个 libarpack_INTEL.a 里追加成员。在 `make -j` 下它们会
+# 同时运行，导致 ar 读到被截断的成员而报
+#     "ar: ... error reading xxx.o: file truncated"
+# 库因此不完整，最终链接 CalculiX 时出现 lsame_ / xerbla_ 之类的未定义符号。
+#
+# 这里用不带前提的 .NOTPARALLEL 让整个 make 串行执行（ARPACK 体量不大，
+# 串行构建的代价可以忽略），从而保证库一定被正确、完整地生成。
+#
+# 注意：只写 ".NOTPARALLEL: $(ARPACKLIB)" 是无效的，因为那些 ar 目标并没有把
+# $(ARPACKLIB) 声明为前提。
+.NOTPARALLEL:
 #
 # %----------------------------------%
 # | This is the general help target. |

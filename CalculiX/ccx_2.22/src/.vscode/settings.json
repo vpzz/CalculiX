@@ -1,0 +1,7 @@
+{
+    "files.associations": {
+        "*.inc": "makefile",
+        "*.f": "FortranFixedForm",
+        "*.f90": "FortranFreeForm"
+    }
+}

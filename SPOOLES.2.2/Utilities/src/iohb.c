@@ -223,6 +223,8 @@ static char* substr(const char* S, const int pos, const int len);
 static void upcase(char* S);
 static void IOHBTerminate(char* message);
 
+static char* retfromfgets = NULL;
+
 int readHB_info(const char* filename, int* M, int* N, int* nz, char** Type, 
                                                       int* Nrhs)
 {
@@ -266,7 +268,7 @@ int readHB_info(const char* filename, int* M, int* N, int* nz, char** Type,
                   &Ptrcrd, &Indcrd, &Valcrd, &Rhscrd, Rhstype);
     fclose(in_file);
     *Type = mat_type;
-    *(*Type+3) = (char) NULL;
+    *(*Type+3) = (char) 0;
     *M    = Nrow;
     *N    = Ncol;
     *nz   = Nnzero;
@@ -304,15 +306,15 @@ int readHB_header(FILE* in_file, char* Title, char* Key, char* Type,
     char line[BUFSIZ];
 
 /*  First line:   */
-    fgets(line, BUFSIZ, in_file);
+    retfromfgets = fgets(line, BUFSIZ, in_file);
     if ( sscanf(line,"%*s") < 0 ) 
         IOHBTerminate("iohb.c: Null (or blank) first line of HB file.\n");
     (void) sscanf(line, "%72c%8[^\n]", Title, Key);
-    *(Key+8) = (char) NULL;
-    *(Title+72) = (char) NULL;
+    *(Key+8) = (char) 0;
+    *(Title+72) = (char) 0;
 
 /*  Second line:  */
-    fgets(line, BUFSIZ, in_file);
+    retfromfgets = fgets(line, BUFSIZ, in_file);
     if ( sscanf(line,"%*s") < 0 ) 
         IOHBTerminate("iohb.c: Null (or blank) second line of HB file.\n");
     if ( sscanf(line,"%i",&Totcrd) != 1) Totcrd = 0;
@@ -322,7 +324,7 @@ int readHB_header(FILE* in_file, char* Title, char* Key, char* Type,
     if ( sscanf(line,"%*i%*i%*i%*i%i",Rhscrd) != 1) *Rhscrd = 0;
 
 /*  Third line:   */
-    fgets(line, BUFSIZ, in_file);
+    retfromfgets = fgets(line, BUFSIZ, in_file);
     if ( sscanf(line,"%*s") < 0 ) 
         IOHBTerminate("iohb.c: Null (or blank) third line of HB file.\n");
     if ( sscanf(line, "%3c", Type) != 1) 
@@ -334,7 +336,7 @@ int readHB_header(FILE* in_file, char* Title, char* Key, char* Type,
     if ( sscanf(line,"%*3c%*i%*i%*i%i",&Neltvl) != 1) Neltvl = 0 ;
 
 /*  Fourth line:  */
-    fgets(line, BUFSIZ, in_file);
+    retfromfgets = fgets(line, BUFSIZ, in_file);
     if ( sscanf(line,"%*s") < 0 ) 
         IOHBTerminate("iohb.c: Null (or blank) fourth line of HB file.\n");
     if ( sscanf(line, "%16c",Ptrfmt) != 1)
@@ -344,15 +346,15 @@ int readHB_header(FILE* in_file, char* Title, char* Key, char* Type,
     if ( sscanf(line, "%*16c%*16c%20c",Valfmt) != 1) 
         IOHBTerminate("iohb.c: Invalid format info, line 4 of Harwell-Boeing file.\n"); 
     sscanf(line, "%*16c%*16c%*20c%20c",Rhsfmt);
-    *(Ptrfmt+16) = (char) NULL;
-    *(Indfmt+16) = (char) NULL;
-    *(Valfmt+20) = (char) NULL;
-    *(Rhsfmt+20) = (char) NULL;
+    *(Ptrfmt+16) = (char) 0;
+    *(Indfmt+16) = (char) 0;
+    *(Valfmt+20) = (char) 0;
+    *(Rhsfmt+20) = (char) 0;
    
 /*  (Optional) Fifth line: */
     if (*Rhscrd != 0 )
     { 
-       fgets(line, BUFSIZ, in_file);
+       retfromfgets = fgets(line, BUFSIZ, in_file);
        if ( sscanf(line,"%*s") < 0 ) 
            IOHBTerminate("iohb.c: Null (or blank) fifth line of HB file.\n");
        if ( sscanf(line, "%3c", Rhstype) != 1) 
@@ -454,11 +456,11 @@ int readHB_mat_double(const char* filename, int colptr[], int rowind[],
 
     ThisElement = (char *) malloc(Ptrwidth+1);
     if ( ThisElement == NULL ) IOHBTerminate("Insufficient memory for ThisElement.");
-    *(ThisElement+Ptrwidth) = (char) NULL;
+    *(ThisElement+Ptrwidth) = (char) 0;
     count=0;
     for (i=0;i<Ptrcrd;i++)
     {
-       fgets(line, BUFSIZ, in_file);
+       retfromfgets = fgets(line, BUFSIZ, in_file);
        if ( sscanf(line,"%*s") < 0 ) 
          IOHBTerminate("iohb.c: Null (or blank) line in pointer data region of HB file.\n");
        col =  0;
@@ -477,11 +479,11 @@ int readHB_mat_double(const char* filename, int colptr[], int rowind[],
 
     ThisElement = (char *) malloc(Indwidth+1);
     if ( ThisElement == NULL ) IOHBTerminate("Insufficient memory for ThisElement.");
-    *(ThisElement+Indwidth) = (char) NULL;
+    *(ThisElement+Indwidth) = (char) 0;
     count = 0;
     for (i=0;i<Indcrd;i++)
     {
-       fgets(line, BUFSIZ, in_file);
+       retfromfgets = fgets(line, BUFSIZ, in_file);
        if ( sscanf(line,"%*s") < 0 ) 
          IOHBTerminate("iohb.c: Null (or blank) line in index data region of HB file.\n");
        col =  0;
@@ -505,11 +507,11 @@ int readHB_mat_double(const char* filename, int colptr[], int rowind[],
 
     ThisElement = (char *) malloc(Valwidth+1);
     if ( ThisElement == NULL ) IOHBTerminate("Insufficient memory for ThisElement.");
-    *(ThisElement+Valwidth) = (char) NULL;
+    *(ThisElement+Valwidth) = (char) 0;
     count = 0;
     for (i=0;i<Valcrd;i++)
     {
-       fgets(line, BUFSIZ, in_file);
+       retfromfgets = fgets(line, BUFSIZ, in_file);
        if ( sscanf(line,"%*s") < 0 ) 
          IOHBTerminate("iohb.c: Null (or blank) line in value data region of HB file.\n");
        if (Valflag == 'D')  {
@@ -672,7 +674,7 @@ int readHB_aux_double(const char* filename, const char AuxType, double b[])
     n = Ptrcrd + Indcrd + Valcrd;
 
     for (i = 0; i < n; i++)
-      fgets(line, BUFSIZ, in_file);
+      retfromfgets = fgets(line, BUFSIZ, in_file);
 
 /*  start  - number of initial aux vector entries to skip   */
 /*           to reach first  vector requested               */
@@ -683,14 +685,14 @@ int readHB_aux_double(const char* filename, const char AuxType, double b[])
     else start = (nvecs-1)*Nentries;
     stride = (nvecs-1)*Nentries;
 
-    fgets(line, BUFSIZ, in_file);
+    retfromfgets = fgets(line, BUFSIZ, in_file);
     linel= strchr(line,'\n')-line;
     col = 0;
 /*  Skip to initial offset */
 
     for (i=0;i<start;i++) {
        if ( col >=  ( maxcol<linel?maxcol:linel ) ) {
-           fgets(line, BUFSIZ, in_file);
+           retfromfgets = fgets(line, BUFSIZ, in_file);
            linel= strchr(line,'\n')-line;
            col = 0;
        }
@@ -705,12 +707,12 @@ int readHB_aux_double(const char* filename, const char AuxType, double b[])
 
   ThisElement = (char *) malloc(Rhswidth+1);
   if ( ThisElement == NULL ) IOHBTerminate("Insufficient memory for ThisElement.");
-  *(ThisElement+Rhswidth) = (char) NULL;
+  *(ThisElement+Rhswidth) = (char) 0;
   for (rhsi=0;rhsi<Nrhs;rhsi++) {
 
     for (i=0;i<Nentries;i++) {
        if ( col >= ( maxcol<linel?maxcol:linel ) ) {
-           fgets(line, BUFSIZ, in_file);
+           retfromfgets = fgets(line, BUFSIZ, in_file);
            linel= strchr(line,'\n')-line;
            if (Rhsflag == 'D')  {
               while( strchr(line,'D') ) *strchr(line,'D') = 'E';
@@ -738,7 +740,7 @@ int readHB_aux_double(const char* filename, const char AuxType, double b[])
 
     for (i=0;i<stride;i++) {
        if ( col >= ( maxcol<linel?maxcol:linel ) ) {
-           fgets(line, BUFSIZ, in_file);
+           retfromfgets = fgets(line, BUFSIZ, in_file);
            linel= strchr(line,'\n')-line;
            col = 0;
        }
@@ -1018,11 +1020,11 @@ int readHB_mat_char(const char* filename, int colptr[], int rowind[],
 
     ThisElement = (char *) malloc(Ptrwidth+1);
     if ( ThisElement == NULL ) IOHBTerminate("Insufficient memory for ThisElement.");
-    *(ThisElement+Ptrwidth) = (char) NULL;
+    *(ThisElement+Ptrwidth) = (char) 0;
     count=0; 
     for (i=0;i<Ptrcrd;i++)
     {
-       fgets(line, BUFSIZ, in_file);
+       retfromfgets = fgets(line, BUFSIZ, in_file);
        if ( sscanf(line,"%*s") < 0 ) 
          IOHBTerminate("iohb.c: Null (or blank) line in pointer data region of HB file.\n");
        col =  0;
@@ -1041,11 +1043,11 @@ int readHB_mat_char(const char* filename, int colptr[], int rowind[],
 
     ThisElement = (char *) malloc(Indwidth+1);
     if ( ThisElement == NULL ) IOHBTerminate("Insufficient memory for ThisElement.");
-    *(ThisElement+Indwidth) = (char) NULL;
+    *(ThisElement+Indwidth) = (char) 0;
     count = 0;
     for (i=0;i<Indcrd;i++)
     {
-       fgets(line, BUFSIZ, in_file);
+       retfromfgets = fgets(line, BUFSIZ, in_file);
        if ( sscanf(line,"%*s") < 0 ) 
          IOHBTerminate("iohb.c: Null (or blank) line in index data region of HB file.\n");
        col =  0;
@@ -1069,11 +1071,11 @@ int readHB_mat_char(const char* filename, int colptr[], int rowind[],
 
     ThisElement = (char *) malloc(Valwidth+1);
     if ( ThisElement == NULL ) IOHBTerminate("Insufficient memory for ThisElement.");
-    *(ThisElement+Valwidth) = (char) NULL;
+    *(ThisElement+Valwidth) = (char) 0;
     count = 0;
     for (i=0;i<Valcrd;i++)
     {
-       fgets(line, BUFSIZ, in_file);
+       retfromfgets = fgets(line, BUFSIZ, in_file);
        if ( sscanf(line,"%*s") < 0 ) 
          IOHBTerminate("iohb.c: Null (or blank) line in value data region of HB file.\n");
        if (Valflag == 'D') {
@@ -1235,7 +1237,7 @@ int readHB_aux_char(const char* filename, const char AuxType, char b[])
     n = Ptrcrd + Indcrd + Valcrd;
 
     for (i = 0; i < n; i++)
-      fgets(line, BUFSIZ, in_file);
+      retfromfgets = fgets(line, BUFSIZ, in_file);
 
 /*  start  - number of initial aux vector entries to skip   */
 /*           to reach first  vector requested               */
@@ -1246,7 +1248,7 @@ int readHB_aux_char(const char* filename, const char AuxType, char b[])
     else start = (nvecs-1)*Nentries;
     stride = (nvecs-1)*Nentries;
 
-    fgets(line, BUFSIZ, in_file);
+    retfromfgets = fgets(line, BUFSIZ, in_file);
     linel= strchr(line,'\n')-line;
     if ( sscanf(line,"%*s") < 0 ) 
        IOHBTerminate("iohb.c: Null (or blank) line in auxillary vector data region of HB file.\n");
@@ -1256,7 +1258,7 @@ int readHB_aux_char(const char* filename, const char AuxType, char b[])
     for (i=0;i<start;i++) {
        col += Rhswidth;
        if ( col >= ( maxcol<linel?maxcol:linel ) ) {
-           fgets(line, BUFSIZ, in_file);
+           retfromfgets = fgets(line, BUFSIZ, in_file);
            linel= strchr(line,'\n')-line;
        if ( sscanf(line,"%*s") < 0 ) 
        IOHBTerminate("iohb.c: Null (or blank) line in auxillary vector data region of HB file.\n");
@@ -1274,7 +1276,7 @@ int readHB_aux_char(const char* filename, const char AuxType, char b[])
 
     for (i=0;i<Nentries;i++) {
        if ( col >= ( maxcol<linel?maxcol:linel ) ) {
-           fgets(line, BUFSIZ, in_file);
+           retfromfgets = fgets(line, BUFSIZ, in_file);
            linel= strchr(line,'\n')-line;
        if ( sscanf(line,"%*s") < 0 ) 
        IOHBTerminate("iohb.c: Null (or blank) line in auxillary vector data region of HB file.\n");
@@ -1305,7 +1307,7 @@ int readHB_aux_char(const char* filename, const char AuxType, char b[])
     for (i=0;i<stride;i++) {
        col += Rhswidth;
        if ( col >= ( maxcol<linel?maxcol:linel ) ) {
-           fgets(line, BUFSIZ, in_file);
+           retfromfgets = fgets(line, BUFSIZ, in_file);
            linel= strchr(line,'\n')-line;
        if ( sscanf(line,"%*s") < 0 ) 
        IOHBTerminate("iohb.c: Null (or blank) line in auxillary vector data region of HB file.\n");
@@ -1629,7 +1631,7 @@ static int ParseRfmt(char* fmt, int* perline, int* width, int* prec, int* flag)
        while ( strchr(tmp2+1,')') != NULL ) {
           tmp2 = strchr(tmp2+1,')');
        }
-       *(tmp2+1) = (int) NULL;
+       *(tmp2+1) = (int) 0;
     }
     if (strchr(fmt,'P') != NULL)  /* Remove any scaling factor, which */
     {                             /* affects output only, not input */
@@ -1639,11 +1641,11 @@ static int ParseRfmt(char* fmt, int* perline, int* width, int* prec, int* flag)
         tmp3 = strchr(fmt,'(')+1;
         len = tmp-tmp3;
         tmp2 = tmp3;
-        while ( *(tmp2+len) != (int) NULL ) {
+        while ( *(tmp2+len) != (int) 0 ) {
            *tmp2=*(tmp2+len);
            tmp2++; 
         }
-        *(strchr(fmt,')')+1) = (int) NULL;
+        *(strchr(fmt,')')+1) = (int) 0;
       }
     }
     if (strchr(fmt,'E') != NULL) { 
@@ -1706,7 +1708,7 @@ static char* substr(const char* S, const int pos, const int len)
     SubS = (char *)malloc(len+1);
     if ( SubS == NULL ) IOHBTerminate("Insufficient memory for SubS.");
     for (i=0;i<len;i++) SubS[i] = S[pos+i];
-    SubS[len] = (char) NULL;
+    SubS[len] = (char) 0;
     } else {
       SubS = NULL;
     }
@@ -1725,7 +1727,7 @@ static void upcase(char* S)
 
 static void IOHBTerminate(char* message) 
 {
-   fprintf(stderr,message);
+   fprintf(stderr,"%s",message);
    exit(1);
 }
 

@@ -1,7 +1,33 @@
-CalculiX/ccx_2.22/test/**
-!CalculiX/ccx_2.22/test/compare
-!CalculiX/ccx_2.22/test/Makefile
+# --- build artefacts -------------------------------------------------------
+# 目标文件统一生成在 src/build/ 下（目录结构镜像源码树）
+CalculiX/ccx_2.22/src/build/
 *.o
 *.a
-ccx_2.22
+*.expand
+*.mod
+/ccx_2.22
+CalculiX/ccx_2.22/src/ccx_2.22
 CalculiX/ccx_2.22/src/tags
+callgrind.out.*
+*.png
+*.pdf
+
+# --- official test suite ---------------------------------------------------
+# The .inp / .dat.ref / .frd.ref data sets come from ccx_2.22.test.tar.bz2 and
+# are not tracked; the driver scripts that belong to this repository are.
+CalculiX/ccx_2.22/test/**
+!CalculiX/ccx_2.22/test/Makefile
+!CalculiX/ccx_2.22/test/compare
+!CalculiX/ccx_2.22/test/compare_valgrind_leaks
+!CalculiX/ccx_2.22/test/prepare
+!CalculiX/ccx_2.22/test/check
+!CalculiX/ccx_2.22/test/excluded_examples
+!CalculiX/ccx_2.22/test/slow_examples
+!CalculiX/ccx_2.22/test/update_times
+!CalculiX/ccx_2.22/test/datcheck.pl
+!CalculiX/ccx_2.22/test/frdcheck.pl
+!CalculiX/ccx_2.22/test/opt1.sh
+!CalculiX/ccx_2.22/test/valgrind.awk
+
+# --- local verification scratch (never committed) --------------------------
+.verify/

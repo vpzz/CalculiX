@@ -1,0 +1,141 @@
+#!/bin/sh
+
+# =============================================================================
+#  CalculiX 官方测试套件 —— 耦合算例的准备工作
+# =============================================================================
+#
+#  有些算例是成对耦合的：一个算例把结果写到文件，另一个再读进去。compare 按
+#  文件名字母序执行，对这些算例来说是错的顺序，所以必须先准备。
+#
+#  本脚本处理的耦合组（依据各 .inp 顶部注释里写明的步骤）：
+#
+#     restart / 读入部分            需要写入部分的 .rout
+#     -------------------------     ------------------------------------
+#     beamread                      beamwrite.rout  -> beamread.rin
+#     beamread4                     beamwrite.rout  -> beamread4.rin
+#     beamread2                     beamwrite2.rout -> beamread2.rin
+#     beamread3                     beamwrite3.rout -> beamread3.rin
+#     beamhtfc2                     beamhtfc.rout   -> beamhtfc2.rin
+#
+#     axrad2                        需要 axrad2.vwf；随包的输入里只有
+#                                   *VIEWFACTOR,READ，所以要先把它临时改成
+#                                   *VIEWFACTOR,WRITE 跑一次（算出并写出视角
+#                                   因子），跑完再把输入恢复原样。
+#
+#  另外这些算例只读“随包提供”的文件，不需要准备（也不会出现在这里）：
+#    beamfsubmodel / beamf3submodel / submodelbeamp / submodelbeampdouble /
+#    submodeltwobeam / submodeltwobeamnlgeom   （*SUBMODEL 读 *.frd.ref）
+#    beamfsuper / beamsuper... / segmentsuper   （*MATRIX ASSEMBLE 读 *.stiff）
+#    crackII*                                   （读 masterII.frd / masterhcf.frd）
+#    beamfrdread                                （读 beamfrdwrite.frd）
+#    opt3                                       （*INCLUDE 读 opt3.inc）
+#    furnace                                    （同一次运行里先 WRITE 再 READ）
+#
+#  缓存
+#  ----
+#  准备工作里的 axrad2 视角因子计算大约要 1 分钟，每次改代码都重跑太浪费。
+#  因此这里做了时间戳判断：产物比可执行文件和输入都新时直接跳过。
+#  重新编译过 ccx（或改了对应的 .inp）之后会自动重新生成。
+#  想强制重做，删掉对应的 .rin / .vwf，或者先 make clean。
+#
+#  用法（在本目录）：  ./prepare        或  make prepare
+#  指定求解器：        CCX=/path/to/ccx_2.22 ./prepare
+#
+# =============================================================================
+
+CCX=${CCX:-../src/ccx_2.22}
+
+if [ ! -x "$CCX" ]; then
+	echo "错误：找不到可执行文件 $CCX"
+	echo "      请先在仓库根目录执行 make，或用 CCX=/path/to/ccx_2.22 指定。"
+	exit 1
+fi
+
+case "$CCX" in
+	/*) ;;
+	*) CCX="$(pwd)/$CCX" ;;
+esac
+
+cd "$(dirname "$0")" || exit 1
+
+echo "using CalculiX executable: $CCX"
+echo
+
+# -----------------------------------------------------------------------------
+#  needs_update <产物> [输入...]
+#     产物不存在、或可执行文件/任一输入比产物新  -> 需要重新生成（返回 0）
+#     否则                                       -> 可以跳过（返回 1）
+# -----------------------------------------------------------------------------
+needs_update() {
+	target=$1
+	shift
+	[ ! -f "$target" ] && return 0        # 产物不存在
+	[ "$CCX" -nt "$target" ] && return 0  # 重新编译过求解器
+	for src in "$@"; do
+		[ -f "$src" ] && [ "$src" -nt "$target" ] && return 0
+	done
+	return 1
+}
+
+run() {
+	echo "--- running ${1}"
+	"$CCX" "$1" > /dev/null 2>&1
+}
+
+# --- restart 链 --------------------------------------------------------------
+# 同一组里的多个读入算例共用一次写入产物，所以先跑 writer，再分发给各 reader。
+prepare_restart() {
+	writer=$1
+	shift
+	if needs_update "$writer.rout" "$writer.inp"; then
+		run "$writer" || { echo "    ! $writer 失败"; return 1; }
+	fi
+	if [ ! -f "$writer.rout" ]; then
+		echo "    ! $writer.rout 不存在"
+		return 1
+	fi
+	for reader in "$@"; do
+		if needs_update "$reader.rin" "$writer.inp" "$writer.rout"; then
+			cp -f "$writer.rout" "$reader.rin"
+			echo "    $writer.rout -> $reader.rin"
+		else
+			echo "    跳过 $reader.rin（已是最新）"
+		fi
+	done
+}
+
+prepare_restart beamwrite  beamread beamread4
+prepare_restart beamwrite2 beamread2
+prepare_restart beamwrite3 beamread3
+prepare_restart beamhtfc   beamhtfc2
+
+# --- axrad2：生成视角因子文件 ------------------------------------------------
+echo
+if needs_update axrad2.vwf axrad2.inp; then
+	echo "--- preparing axrad2.vwf（需要把 *VIEWFACTOR,READ 临时改成 WRITE）"
+
+	BACKUP=axrad2.inp.prepare-backup
+	# -p：连同 mtime 一起保留。否则“恢复 axrad2.inp”这一步会把它的时间戳
+	#     刷新到现在，下一轮 needs_update 就会误判“输入比产物新”而反复重算。
+	cp -p axrad2.inp "$BACKUP"
+	sed -i 's/^\*VIEWFACTOR,READ/*VIEWFACTOR,WRITE/' axrad2.inp
+
+	if run axrad2; then
+		if [ -f axrad2.vwf ]; then
+			echo "    axrad2.vwf 已生成（$(wc -c < axrad2.vwf) 字节）"
+		else
+			echo "    ! axrad2.vwf 未生成"
+		fi
+	else
+		echo "    ! axrad2（WRITE）运行失败"
+	fi
+
+	cp -p "$BACKUP" axrad2.inp
+	rm -f "$BACKUP"
+	echo "    axrad2.inp 已恢复为 *VIEWFACTOR,READ"
+else
+	echo "--- 跳过 axrad2.vwf（已是最新）"
+fi
+
+echo
+echo "preparation finished; now run ./compare (or make compare / make check)"

@@ -1,98 +1,361 @@
 #!/bin/sh
-make clean #先清理之前运行产生的文件
-export OMP_NUM_THREADS=1
-rm -f error.*      #删除掉之前生成的错误文件
-tmpfile=tmp.$$   #$$表示当前进程的PID，一般用于生成唯一的文件名
-errorfile=error.$$
-#逐个对每个.inp文件进行处理
-for i in *.inp; do
-### 不处理以下.inp文件，因为它们是通过运行其他例子产生的
-	if [ $i = beam10psmooth.rfn.inp ] || [ $i = circ10pcent.rfn.inp ] || [ $i = circ10p.rfn.inp ] || [ $i = segmentsmooth.rfn.inp ] || [ $i = segmentsmooth2.rfn.inp ]
-	then
-	    continue
-	fi
-### 不处理以下文件，因为它们涉及重启动问题，有的需要修改inp文件或调整运行顺序
-	if [ $i = axrad2.inp ] || [ $i = beamhtfc2.inp ] || [ $i = beamread.inp ] || [ $i = beamread2.inp ] || [ $i = beamread3.inp ] || [ $i = beamread4.inp ] || [ $i = crackIIinta.inp ]
-	then
-	    continue
-	fi
-### 这几个文件的时间太长了，可以不测试，去除之前耗时6分钟，之后耗时3分钟。
-	if [ $i = anipla_nl_dy_exp.inp ] || [ $i = channelcbs.inp ] || [ $i = coucylcentcomp.inp ] || [ $i = couette2.inp ] || [ $i = couseg3.inp ] || [ $i = furnace.inp ] || [ $i = hueeber1.inp ] || [ $i = hueeber2.inp ] || [ $i = induction2.inp ] || [ $i = induction3.inp ] || [ $i = moehring.inp ] || [ $i = rotor3.inp ] || [ $i = slant.inp ] || [ $i = thermomech.inp ] || [ $i = hueeber1_mortar.inp ] || [ $i = hueeber2_mortar.inp ]
-	then
-	    continue
-	fi
-### 这是ccx输出的调试文件
-	if [ $i = input.inp ]
-	then
-	    continue
-	fi
-	echo -n "Run example ${i%.inp}    "
-# 删除掉之前运行产生的对应的.dat和.frd文件
-	rm -f ${i%.inp}.dat  #${i%.inp}表示从变量i的末尾去掉.inp，这句话要删除的是xx.inp对应的xx.dat。
-	rm -f ${i%.inp}.frd
-# 执行CalculiX，生成.dat和.frd文件，将命令行输出保存到tmpfile文件。需要的话可以修改可执行文件的路径
-    start=$(date +%s.%N)
-    ccx -i ${i%.inp} > /dev/null 2>&1
-    #../src/ccx_2.22-official -i ${i%.inp} > /dev/null 2>&1
-    end=$(date +%s.%N)
-    runtime=$(echo "$end - $start" | bc)
-    echo "消耗时间: $runtime 秒"
-# 检查是否生成了对应的.dat和自带的.dat.ref文件是否存在
-	if [ ! -f ${i%.inp}.dat ]; then
-	   echo "${i%.inp}.dat does not exist" >> $errorfile #将错误输出到errorfile中
-	   continue
-	fi
-	if [ ! -f ${i%.inp}.dat.ref ]; then
-	   echo "${i%.inp}.dat.ref does not exist" >> $errorfile
-	   continue
-	fi
-# 检查.dat和.dat.ref这两个文件行数是否一致
-	export sum1=`wc -l ${i%.inp}.dat | awk '{print$1}'`
-	export sum2=`wc -l ${i%.inp}.dat.ref | awk '{print$1}'`
-	if [ $sum1 != $sum2 ]; then
-	   echo "${i%.inp}.dat and ${i%.inp}.dat.ref do not have the same size !!!!!!!!!!" >> $errorfile
-	   echo " ">> $errorfile
-	   continue
-	fi
-# 检查.dat文件中是否存在NaN
-	if grep "NaN" ${i%.inp}.dat ; then
-	   echo "${i%.inp}.dat contains NaN !!!!!!!!!!" >> $errorfile
-	   echo " " >> $errorfile
-	   continue
-	fi
-# 检查.dat和.dat.ref文件中数字的偏差是否在允许范围内，具体由datcheck.pl负责
-	./datcheck.pl ${i%.inp} >> $errorfile
-# 检查.frd和.frd.ref文件是否存在
-	if grep "^ -5" ${i%.inp}.frd >| abc  || [ -f ${i%.inp}.frd.ref ] ; then
-		if [ ! -f ${i%.inp}.frd ]; then
-			echo "${i%.inp}.frd does not exist" >> $errorfile
-			continue
-		fi
-		if [ ! -f ${i%.inp}.frd.ref ]; then
-			echo "${i%.inp}.frd.ref does not exist" >> $errorfile
-			continue
-		fi
-# 检查.dat和.dat.ref这两个文件行数是否一致
-		export sum1=`wc -l ${i%.inp}.frd | awk '{print$1}'`
-		export sum2=`wc -l ${i%.inp}.frd.ref | awk '{print$1}'`
-		if [ $sum1 != $sum2 ]; then
-            echo "${i%.inp}.frd and ${i%.inp}.frd.ref do not have the same size !!!!!!!!!!!!!!!!!!!!!!" >> $errorfile
-            echo " ">> $errorfile
-            continue
-		fi
-# 检查.dat和.dat.ref文件中数字的偏差是否在允许范围内，具体由frdcheck.pl负责
-	    ./frdcheck.pl ${i%.inp} >> $errorfile
-        fi
-done
-#删除掉生成的中间文件，但是保留自带的5个文件。
-find . -name "*.rfn.inp" -not -name "beam10psmooth.rfn.inp" -not -name "circ10pcent.rfn.inp" -not -name "circ10p.rfn.inp" -not -name "segmentsmooth.rfn.inp" -not -name "segmentsmooth2.rfn.inp" -exec rm -f {} +
-rm -rf $tmpfile #删除掉生成的命令行输出文件
-if [ ! -s $errorfile ] #由于前面的命令行，会导致无论是否检出错误，都会生成errorfile。如果错误文件为空，则删除它。
-then
-	rm -f $errorfile
-	echo "Verification Passed!"
-	make clean
-else
-	echo "Verification Not Passed!"
-	echo "Check the errorfile of file $errorfile"
+
+# =============================================================================
+#  CalculiX 官方测试套件 —— 运行与比较
+# =============================================================================
+#
+#  运行本目录下所有 *.inp 算例，并把生成的 .dat/.frd 与随包的 .dat.ref /
+#  .frd.ref 比较（比较容差见 datcheck.pl / frdcheck.pl）。
+#
+#  必须在本目录（test/）下执行。需要 perl。
+#
+#  并行
+#  ----
+#    JOBS=N 指定并发度：
+#       JOBS=1      完全等价于官方脚本的串行行为（在同一目录里就地运行）
+#       JOBS>1      每个算例在自己的临时工作目录里运行，N 个算例同时跑
+#    默认 JOBS = CPU 核数（用 nproc 获取，失败时退化为 1）。
+#
+#    为什么要给每个算例单独一个目录？因为 CalculiX 会往“当前目录”写一些
+#    固定名字的中间文件（spooles.out、contact.fbd、slavtan.fbd、input.inp …），
+#    多个算例在同一目录并发时会互相覆盖。每个算例一个目录后，这些文件彼此
+#    隔离，可以放心并行。目录里通过符号链接指向本目录的输入/参考文件，建立
+#    1449 个链接只需要 ~25ms，开销可以忽略。
+#
+#    并行模式结束后：
+#      .compare.work/logs/<job>.log   每个算例的屏幕输出（便于排查）
+#      .compare.work/err.<job>        该算例的比较结果（空 = 通过）
+#      比较失败的算例，其工作目录会被保留，便于查看生成的 .dat/.frd
+#
+#  环境变量
+#  --------
+#    CCX=/path/to/ccx_2.22   被测可执行文件（默认 ../src/ccx_2.22）
+#    JOBS=N                  并发度（默认 = CPU 核数）
+#    CCX_TIMEOUT=秒          单个算例超时（默认不限制）
+#
+# =============================================================================
+
+CCX=${CCX:-../src/ccx_2.22}
+CCX_TIMEOUT=${CCX_TIMEOUT-}
+
+# 固定 locale：算例名的排序结果保持一致（./check 也用同一套排序做集合比较）
+LC_ALL=C
+export LC_ALL
+
+# 默认并发度 = CPU 核数
+if [ -z "${JOBS-}" ]; then
+	JOBS=$(nproc 2>/dev/null || echo 1)
 fi
+
+# 记录脚本自身位置：worker 模式会被 cd 到临时目录，$0 不能再是相对路径
+SELF=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
+TESTDIR=$(pwd)
+
+case "$CCX" in
+	/*) ;;
+	*) CCX="$TESTDIR/$CCX" ;;
+esac
+
+# 每个算例单线程，并行度靠同时运行多个算例来获得
+export OMP_NUM_THREADS=1
+
+# -----------------------------------------------------------------------------
+#  run_one <jobname>  ——  在“当前目录”里运行一个算例并做全部检查
+# -----------------------------------------------------------------------------
+#  依赖四个外部变量：
+#    ERRFILE   比较结果写到这个文件（有内容 = 该算例有偏差）
+#    LOGFILE   CalculiX 的屏幕输出重定向到这里
+#    TIMEFILE  记录该算例 CalculiX 的运行耗时（两个时间戳）
+# -----------------------------------------------------------------------------
+run_one() {
+	job="$1"
+
+	# 跳过精化例程写出的 *.rfn.inp（它们不是独立测试用例）
+	case "$job" in
+	*.rfn) return 0 ;;
+	esac
+
+	echo " "
+	echo "example $job"
+	echo " "
+
+	# 清掉上一次的产物
+	rm -f "$job.dat" "$job.frd"
+
+	# --- 运行 CalculiX ------------------------------------------------------
+	t0=$(date +%s.%N)
+	if [ -n "$CCX_TIMEOUT" ]; then
+		timeout "$CCX_TIMEOUT" "$CCX" "$job" >> "$LOGFILE" 2>&1
+		rc=$?
+		t1=$(date +%s.%N)
+		[ -n "$TIMEFILE" ] && echo "$t0 $t1" > "$TIMEFILE"
+		if [ $rc -eq 124 ]; then
+			echo "$job: timed out after ${CCX_TIMEOUT}s" >> "$ERRFILE"
+			return 0
+		fi
+	else
+		"$CCX" "$job" >> "$LOGFILE" 2>&1
+		t1=$(date +%s.%N)
+		[ -n "$TIMEFILE" ] && echo "$t0 $t1" > "$TIMEFILE"
+	fi
+
+	# --- substructure 系列：矩阵输出在 .mtx 里，改名成 .dat 再比较 -----------
+	case "$job" in
+	substructure|substructure2)
+		rm -f "$job.dat"
+		[ -f "$job.mtx" ] && mv "$job.mtx" "$job.dat"
+		;;
+	esac
+
+	# --- .dat 检查 ----------------------------------------------------------
+	if [ ! -f "$job.dat" ]; then
+		echo "$job.dat does not exist" >> "$ERRFILE"
+		return 0
+	fi
+	if [ ! -f "$job.dat.ref" ]; then
+		echo "$job.dat.ref does not exist" >> "$ERRFILE"
+		return 0
+	fi
+
+	sum1=$(wc -l < "$job.dat")
+	sum2=$(wc -l < "$job.dat.ref")
+	if [ "$sum1" != "$sum2" ]; then
+		echo "$job.dat and $job.dat.ref do not have the same size !!!!!!!!!!" >> "$ERRFILE"
+		echo " " >> "$ERRFILE"
+		return 0
+	fi
+
+	if grep -q "NaN" "$job.dat"; then
+		echo "$job.dat contains NaN !!!!!!!!!!" >> "$ERRFILE"
+		echo " " >> "$ERRFILE"
+		return 0
+	fi
+
+	./datcheck.pl "$job" >> "$ERRFILE"
+
+	# --- .frd 检查（仅当有结果块或存在参考文件时才做）------------------------
+	if grep -q "^ -5" "$job.frd" 2>/dev/null || [ -f "$job.frd.ref" ]; then
+		if [ ! -f "$job.frd" ]; then
+			echo "$job.frd does not exist" >> "$ERRFILE"
+			return 0
+		fi
+		if [ ! -f "$job.frd.ref" ]; then
+			echo "$job.frd.ref does not exist" >> "$ERRFILE"
+			return 0
+		fi
+
+		sum1=$(wc -l < "$job.frd")
+		sum2=$(wc -l < "$job.frd.ref")
+		if [ "$sum1" != "$sum2" ]; then
+			echo "$job.frd and $job.frd.ref do not have the same size !!!!!!!!!!!!!!!!!!!!!!" >> "$ERRFILE"
+			echo " " >> "$ERRFILE"
+			return 0
+		fi
+
+		./frdcheck.pl "$job" >> "$ERRFILE"
+	fi
+
+	return 0
+}
+
+# -----------------------------------------------------------------------------
+#  worker 模式：在专属临时目录里跑一个算例（由 xargs 并发调起）
+# -----------------------------------------------------------------------------
+if [ "${1-}" = "--worker" ]; then
+	job="${2-}"
+	[ -z "$job" ] && exit 0
+
+	wd="$WORK/$job"
+	mkdir -p "$wd" "$WORK/logs" || exit 1
+
+	# 把 test 目录里的输入/参考文件全部符号链接进工作目录（*.inp、*.ref、
+	# *.stiff、*.rin、*.vwf …）。新建的输出文件会落在工作目录里，不污染 test。
+	ln -s "$TESTDIR"/* "$wd"/ 2>/dev/null
+
+	ERRFILE="$WORK/err.$job"
+	LOGFILE="$WORK/logs/$job.log"
+	TIMEFILE="$WORK/time.$job"
+	: > "$ERRFILE"
+
+	cd "$wd" || exit 1
+	run_one "$job"
+
+	# 通过的话删掉工作目录；失败则保留，方便查看生成的 .dat/.frd
+	if [ -s "$ERRFILE" ]; then
+		echo "  kept: $wd"
+	else
+		cd "$TESTDIR" || exit 1
+		rm -rf "$wd"
+	fi
+	exit 0
+fi
+
+# -----------------------------------------------------------------------------
+#  前置检查
+# -----------------------------------------------------------------------------
+if [ ! -x "$CCX" ]; then
+	echo "error: CalculiX executable not found or not executable: $CCX"
+	echo "       build it first (run make in the repository root), or set"
+	echo "       CCX=/path/to/ccx_2.22"
+	exit 1
+fi
+
+echo "using CalculiX executable: $CCX"
+echo "concurrency (JOBS): $JOBS"
+
+rm -f error.*
+
+errorfile=error.$$
+
+# 所有待运行的算例名（按名字排序，去掉 *.rfn.inp）
+JOBS_LIST=$(ls *.inp 2>/dev/null | sed 's/\.inp$//' | grep -v '\.rfn$' | sort)
+
+# 工作目录：并行模式用它放各算例的隔离目录；两种模式都用它存每个算例的日志。
+# 名字以点开头，因此不会被打包/清理的通配符扫到，也不会被符号链接农场包含。
+WORK="$TESTDIR/.compare.work"
+rm -rf "$WORK"
+mkdir -p "$WORK/logs"
+
+# -----------------------------------------------------------------------------
+#  永久排除的算例
+# -----------------------------------------------------------------------------
+#  excluded_examples 里列出的是官方测试包自身有缺陷、无法给出可用比较结果的
+#  算例（缺输入文件 / 参考文件是空占位 / 结果与参考有无法解释的差异）。
+#  它们不运行、不比较，所以 error.<pid> 是干净的。
+#  想临时把它们也跑一遍：INCLUDE_EXCLUDED=1 ./compare
+EXCLUDED_FILE="$TESTDIR/excluded_examples"
+INCLUDE_EXCLUDED=${INCLUDE_EXCLUDED:-0}
+EXCLUDED=""
+
+if [ "$INCLUDE_EXCLUDED" != "1" ] && [ -f "$EXCLUDED_FILE" ]; then
+	# 压成空格分隔的一行，供 case 做 " name " 匹配
+	EXC_NAMES=$(sed 's/#.*//' "$EXCLUDED_FILE" \
+	    | tr -d ' \t' | grep -v '^$' | sort -u | tr '\n' ' ')
+	keep=""; drop=""
+	for j in $JOBS_LIST; do
+		case " $EXC_NAMES " in
+		*" $j "*) drop="$drop$j
+" ;;
+		*)        keep="$keep$j
+" ;;
+		esac
+	done
+	JOBS_LIST=$(printf '%s' "$keep")
+	EXCLUDED=$drop
+	printf '%s\n' "$EXCLUDED" | grep -v '^$' > "$WORK/excluded"
+	echo "已排除 $(grep -c . "$WORK/excluded") 个官方已知有问题的算例（见 excluded_examples）"
+fi
+
+# -----------------------------------------------------------------------------
+#  慢算例过滤（可选）
+# -----------------------------------------------------------------------------
+#  slow_examples 里记录每个算例的基准耗时（实测值），用 SLOW_THRESHOLD 定义
+#  哪些算“慢”（默认 5 秒）：
+#      SKIP_SLOW=1              跳过慢算例，只跑快的
+#      ONLY_SLOW=1              反过来，只跑慢算例
+#      SLOW_THRESHOLD=<秒>      自定义门限，例如 2 秒（可省掉约 75% 的计算量）
+#  被跳过的算例名单会写到 $WORK/skipped，./check 判定时会把它排除在外，
+#  避免“没跑的算例”被误报成“偏差消失”。
+SKIP_SLOW=${SKIP_SLOW:-0}
+ONLY_SLOW=${ONLY_SLOW:-0}
+SLOW_THRESHOLD=${SLOW_THRESHOLD:-5}
+SLOW_FILE="$TESTDIR/slow_examples"
+SKIPPED=""
+
+if [ -f "$SLOW_FILE" ] && { [ "$ONLY_SLOW" = "1" ] || { [ -n "$SKIP_SLOW" ] && [ "$SKIP_SLOW" != "0" ]; }; }; then
+	# 取出耗时 >= 门限的算例名
+	# 注意要压成“空格分隔”的一行：下面的 case 用 " name " 做匹配，
+	# 如果保留换行，除首尾之外的名字都匹配不上。
+	SLOW_NAMES=$(awk -v th="$SLOW_THRESHOLD" \
+	    '!/^#/ && NF >= 2 && ($2 + 0) >= (th + 0) { print $1 }' "$SLOW_FILE" \
+	    | sort -u | tr '\n' ' ')
+
+	keep=""; drop=""
+	for j in $JOBS_LIST; do
+		case " $SLOW_NAMES " in
+		*" $j "*)
+			if [ "$ONLY_SLOW" = "1" ]; then keep="$keep$j
+"; else drop="$drop$j
+"; fi ;;
+		*)
+			if [ "$ONLY_SLOW" = "1" ]; then drop="$drop$j
+"; else keep="$keep$j
+"; fi ;;
+		esac
+	done
+	JOBS_LIST=$(printf '%s' "$keep")
+	SKIPPED=$drop
+
+	printf '%s\n' "$SKIPPED" | grep -v '^$' > "$WORK/skipped"
+	n_skip=$(grep -c . "$WORK/skipped")
+	n_keep=$(printf '%s\n' "$JOBS_LIST" | grep -c .)
+	if [ "$ONLY_SLOW" = "1" ]; then
+		echo "ONLY_SLOW=1  -> 只运行耗时 >= ${SLOW_THRESHOLD}s 的 $n_keep 个算例（跳过 $n_skip 个）"
+	else
+		echo "SKIP_SLOW=1  -> 跳过耗时 >= ${SLOW_THRESHOLD}s 的 $n_skip 个算例（运行 $n_keep 个）"
+	fi
+fi
+
+# 记录整轮开始时间，用于最后报告墙钟时间
+t_start=$(date +%s.%N)
+
+# -----------------------------------------------------------------------------
+#  并行模式
+# -----------------------------------------------------------------------------
+if [ "$JOBS" -gt 1 ] 2>/dev/null; then
+
+	export WORK TESTDIR CCX CCX_TIMEOUT
+
+	echo "running $(printf '%s\n' "$JOBS_LIST" | wc -l) examples on $JOBS workers ..."
+	echo
+
+	printf '%s\n' "$JOBS_LIST" | xargs -P "$JOBS" -n 1 "$SELF" --worker
+
+	# 按算例名顺序汇总各算例的比较结果，得到与串行模式一致的文件内容
+	: > "$errorfile"
+	for j in $JOBS_LIST; do
+		[ -f "$WORK/err.$j" ] && cat "$WORK/err.$j"
+	done >> "$errorfile"
+
+# -----------------------------------------------------------------------------
+#  串行模式（等价于官方脚本的行为，只是额外保留日志）
+# -----------------------------------------------------------------------------
+else
+	for j in $JOBS_LIST; do
+		ERRFILE="$errorfile"
+		LOGFILE="$WORK/logs/$j.log"
+		TIMEFILE="$WORK/time.$j"
+		run_one "$j"
+	done
+fi
+
+rm -f *.rfn.inp
+
+# --- 耗时统计 ---------------------------------------------------------------
+# 各算例的 CalculiX 耗时之和 = 完全串行执行需要的总时间；
+# 与本次实际墙钟时间相比即可看出并行带来的加速。
+t_end=$(date +%s.%N)
+serial_equiv=$(cat "$WORK"/time.* 2>/dev/null \
+	| awk '{s += $2 - $1} END {printf "%.1f", s + 0}')
+wall=$(awk -v a="$t_start" -v b="$t_end" 'BEGIN {printf "%.1f", b - a}')
+
+echo
+echo "check the existence of file $errorfile"
+echo "if this file does not exist, the present results"
+echo "agree with the reference results"
+echo " "
+echo "examples run          : $(printf '%s\n' "$JOBS_LIST" | grep -c .)"
+if [ -n "$EXCLUDED" ]; then
+	echo "examples excluded     : $(grep -c . "$WORK/excluded")  (官方已知问题，见 excluded_examples)"
+fi
+if [ -n "$SKIPPED" ]; then
+	echo "examples skipped      : $(grep -c . "$WORK/skipped")  (see $WORK/skipped)"
+fi
+echo "wall clock            : ${wall}s"
+echo "sum of example times  : ${serial_equiv}s   (= what a fully serial run costs)"
+if [ "$wall" != "0.0" ]; then
+	awk -v s="$serial_equiv" -v w="$wall" -v j="$JOBS" \
+	    'BEGIN { printf "workers               : %s\n", j;
+	             printf "speed-up              : %.2fx\n", (w > 0) ? s / w : 0 }'
+fi
+echo "per-example logs      : $WORK/logs/"

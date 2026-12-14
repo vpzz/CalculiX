@@ -2,13 +2,13 @@
     "tasks": [
         {
             "type": "cppbuild",
-            "label": "构建ccx_2.22",
+            "label": "构建ccx",
             "command": "make", //调用make
             "args": [
                 "-j" //并行构建
             ],
             "options": {
-                "cwd": "/home/zj/CCX/CalculiX/ccx_2.22/src"
+                "cwd": "${workspaceFolder}"
             },
             "presentation": {
                 "revealProblems": "onProblem", //只有在构建遇到问题时才会显示问题

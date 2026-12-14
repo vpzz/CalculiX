@@ -1,0 +1,58 @@
+#!/bin/sh
+
+# =============================================================================
+#  刷新 slow_examples 里的实测耗时
+# =============================================================================
+#
+#  数据来自最近一次 ./compare 产生的 .compare.work/time.*（每个算例一条）。
+#  运行本脚本会：
+#    - 保留 slow_examples 顶部的注释说明；
+#    - 用新测到的耗时覆盖同名算例，没测到的算例保留原值；
+#    - 按耗时从大到小重新排序。
+#
+#  典型用法：
+#      ./compare            # 或 make compare（全量跑一次）
+#      ./update_times       # 或 make times
+#
+# =============================================================================
+
+set -u
+
+cd "$(dirname "$0")" || exit 1
+
+W=.compare.work
+
+if [ ! -d "$W" ] || ! ls "$W"/time.* > /dev/null 2>&1; then
+	echo "错误：找不到 $W/time.* 的计时数据"
+	echo "      请先完整跑一次 ./compare（建议不带 SKIP_SLOW/ONLY_SLOW）。"
+	exit 1
+fi
+
+n_measured=$(ls "$W"/time.* 2>/dev/null | wc -l)
+n_table=$(grep -vcE '^[[:space:]]*#|^[[:space:]]*$' slow_examples 2>/dev/null || echo 0)
+
+if [ "$n_measured" -lt "$n_table" ]; then
+	echo "提示：本次只有 $n_measured 个算例有计时数据（表里有 $n_table 条），"
+	echo "      未测到的算例会保留原有数值。想完整刷新请先跑一次全量 ./compare。"
+fi
+
+tmp=$(mktemp) || exit 1
+
+# 第 1 步：保留 slow_examples 的注释头
+awk '/^[[:space:]]*#/ || /^[[:space:]]*$/ { print; next } { exit }' slow_examples > "$tmp"
+
+# 第 2 步：旧数据 + 新数据合并（后面的覆盖前面的），按耗时降序输出
+{
+	awk '!/^[[:space:]]*#/ && NF >= 2 { print $1, $2 }' slow_examples
+	for f in "$W"/time.*; do
+		[ -e "$f" ] || continue
+		awk -v n="$(basename "$f" | sed 's/^time\.//')" \
+		    '{ printf "%s %.1f\n", n, $2 - $1 }' "$f"
+	done
+} | awk '{ t[$1] = $2 }
+         END { for (k in t) printf "%-24s %.1f\n", k, t[k] }' \
+  | sort -k2,2 -rn >> "$tmp"
+
+mv "$tmp" slow_examples
+
+echo "已更新 slow_examples：$(grep -vcE '^[[:space:]]*#|^[[:space:]]*$' slow_examples) 条记录"

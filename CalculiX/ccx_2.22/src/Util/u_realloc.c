@@ -39,6 +39,7 @@ void *u_realloc(void *ptr, size_t size, const char *file, const int line,
     printf(" *ERROR in u_realloc: error allocating memory\n");
     printf("variable=%s, file=%s, line=%d, size(bytes)=%ld, oldaddress=%ld\n",
            ptr_name, file, line, size, (long int)ptr);
+           u_free(a, file, line, ptr_name);
     exit(16);
   } else {
     if (log_realloc == -1) {

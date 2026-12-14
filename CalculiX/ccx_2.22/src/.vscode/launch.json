@@ -5,14 +5,14 @@
             "name": "(gdb) 启动",
             "type": "cppdbg",
             "request": "launch",
-            "program": "${workspaceFolder}/ccx_2.22", //设置可执行文件的完整路径
+            "program": "${workspaceFolder}/ccx_2.22", //可执行文件的完整路径，${workspaceFolder} 即 ccx_2.22/src
             "args": [ //命令行参数
                 "-i",
-                "../test/acou2"
+                "../test/beamp"
             ],
             "preLaunchTask": "${defaultBuildTask}", //在debug启动之前，先执行构建的task，这样可以保证在每次修改完代码后，再调试时，行号能够对应的上。
             "stopAtEntry": false,
-            "cwd": "/home/zj/CCX/CalculiX/ccx_2.22/src",
+            "cwd": "${workspaceFolder}",
             "environment": [],
             "externalConsole": false,
             "MIMode": "gdb",

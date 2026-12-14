@@ -4,7 +4,7 @@
 
 static const char *suffixb = ".frontmtxb" ;
 static const char *suffixf = ".frontmtxf" ;
-
+static int retfromscanf = 0;
 #define MYDEBUG 0
 
 /*--------------------------------------------------------------------*/
@@ -281,7 +281,7 @@ if ( FRONTMTX_IS_1D_MODE(frontmtx) ) {
       read in the lower matrices
       -----------------------------
 */
-      fscanf(fp, " %d", &nmtx) ;
+      retfromscanf = fscanf(fp, " %d", &nmtx) ;
       for ( imtx = 0 ; imtx < nmtx ; imtx++ ) {
          mtx = SubMtx_new() ;
          rc  = SubMtx_readFromFormattedFile(mtx, fp) ;
@@ -294,7 +294,7 @@ if ( FRONTMTX_IS_1D_MODE(frontmtx) ) {
          }
          frontmtx->p_mtxLJJ[mtx->colid] = mtx ;
       }
-      fscanf(fp, " %d", &nmtx) ;
+      retfromscanf = fscanf(fp, " %d", &nmtx) ;
       for ( imtx = 0 ; imtx < nmtx ; imtx++ ) {
          mtx = SubMtx_new() ;
          rc  = SubMtx_readFromFormattedFile(mtx, fp) ;
@@ -313,7 +313,7 @@ if ( FRONTMTX_IS_1D_MODE(frontmtx) ) {
    read in the diagonal matrices
    -----------------------------
 */
-   fscanf(fp, " %d", &nmtx) ;
+   retfromscanf = fscanf(fp, " %d", &nmtx) ;
    for ( imtx = 0 ; imtx < nmtx ; imtx++ ) {
       mtx = SubMtx_new() ;
       rc = SubMtx_readFromFormattedFile(mtx, fp) ;
@@ -331,7 +331,7 @@ if ( FRONTMTX_IS_1D_MODE(frontmtx) ) {
    read in the upper matrices
    --------------------------
 */
-   fscanf(fp, " %d", &nmtx) ;
+   retfromscanf = fscanf(fp, " %d", &nmtx) ;
    for ( imtx = 0 ; imtx < nmtx ; imtx++ ) {
       mtx = SubMtx_new() ;
       rc  = SubMtx_readFromFormattedFile(mtx, fp) ;
@@ -344,7 +344,7 @@ if ( FRONTMTX_IS_1D_MODE(frontmtx) ) {
       }
       frontmtx->p_mtxUJJ[mtx->rowid] = mtx ;
    }
-   fscanf(fp, " %d", &nmtx) ;
+   retfromscanf = fscanf(fp, " %d", &nmtx) ;
    for ( imtx = 0 ; imtx < nmtx ; imtx++ ) {
       mtx = SubMtx_new() ;
       rc  = SubMtx_readFromFormattedFile(mtx, fp) ;
@@ -392,7 +392,7 @@ if ( FRONTMTX_IS_1D_MODE(frontmtx) ) {
       --------------------------------------------------------------
 */
       frontmtx->lowerhash = I2Ohash_new() ;
-      fscanf(fp, " %d", &nmtx) ;
+      retfromscanf = fscanf(fp, " %d", &nmtx) ;
       I2Ohash_init(frontmtx->lowerhash, nfront - 1, nmtx, 0) ;
       for ( KJ = 0 ; KJ < nmtx ; KJ++ ) {
          mtx = SubMtx_new() ;
@@ -417,7 +417,7 @@ if ( FRONTMTX_IS_1D_MODE(frontmtx) ) {
    for ( J = 0 ; J < nfront ; J++ ) {
       frontmtx->p_mtxDJJ[J] = NULL ;
    }
-   fscanf(fp, " %d", &nmtx) ;
+   retfromscanf = fscanf(fp, " %d", &nmtx) ;
    for ( J = 0 ; J < nmtx ; J++ ) {
       mtx = SubMtx_new() ;
       rc = SubMtx_readFromFormattedFile(mtx, fp) ;
@@ -436,7 +436,7 @@ if ( FRONTMTX_IS_1D_MODE(frontmtx) ) {
    --------------------------------------------------------------
 */
    frontmtx->upperhash = I2Ohash_new() ;
-   fscanf(fp, " %d", &nmtx) ;
+   retfromscanf = fscanf(fp, " %d", &nmtx) ;
    I2Ohash_init(frontmtx->upperhash, nfront-1, nmtx, 0) ;
    for ( JK = 0 ; JK < nmtx ; JK++ ) {
       mtx = SubMtx_new() ;
