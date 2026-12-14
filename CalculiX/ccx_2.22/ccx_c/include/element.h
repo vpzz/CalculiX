@@ -3,10 +3,100 @@
 
 #include "model.h"
 
+/*
+ * 两节点桁架单元几何量。
+ * length 为当前长度，direction 为从节点 1 指向节点 2 的单位向量。
+ */
 typedef struct CcxTrussGeometry {
-    double length;
-    double direction[3];
+    double length;                    /* 桁架单元长度。 */
+    double direction[3];              /* 轴向单位方向向量。 */
 } CcxTrussGeometry;
+
+/*
+ * 实体单元数值积分点。
+ * natural 为自然坐标，weight 为积分权重（二维含厚度，三维为体积权重）。
+ */
+typedef struct CcxQuadraturePoint {
+    double natural[3];                /* 二维使用前两项，三维使用三项。 */
+    double weight;                    /* 积分权重。 */
+} CcxQuadraturePoint;
+
+/*
+ * 单元类型对应的积分规则只读视图。
+ * points 指向静态积分表，调用方不释放。
+ */
+typedef struct CcxQuadratureRule {
+    int point_count;                  /* 积分点数量。 */
+    const CcxQuadraturePoint *points; /* 积分点数组。 */
+} CcxQuadratureRule;
+
+/*
+ * 实体单元几何与截面信息。
+ * 仅复制当前单元的节点坐标和厚度，不引用整个模型。
+ */
+typedef struct CcxSolidGeometry {
+    CcxElementType type;                    /* 单元类型。 */
+    const CcxElementTypeInfo *info;         /* 单元类型静态信息视图。 */
+    int node_count;                         /* 单元节点数。 */
+    int dimension;                          /* 单元空间维数。 */
+    int dof_per_node;                       /* 每节点自由度数。 */
+    double thickness;                       /* 二维单元厚度，三维单元为 1。 */
+    double node_coordinates[CCX_MAX_ELEMENT_NODES][3]; /* 节点整体坐标。 */
+} CcxSolidGeometry;
+
+/*
+ * 某一自然坐标点处的等参形状函数及导数。
+ * jacobian_det 为自然坐标到整体坐标的雅可比行列式绝对值。
+ */
+typedef struct CcxSolidShape {
+    double shape[CCX_MAX_ELEMENT_NODES];                 /* 节点形状函数值。 */
+    double derivative_natural[CCX_MAX_ELEMENT_NODES][3]; /* 对自然坐标的偏导。 */
+    double derivative_global[CCX_MAX_ELEMENT_NODES][3];  /* 对整体坐标的偏导。 */
+    double jacobian_det;                                  /* 雅可比行列式。 */
+} CcxSolidShape;
+
+/*
+ * 一个积分点上的应变和应力结果。
+ * strain 为总应变，stress 为扣除热应变后的机械应力；
+ * 六分量顺序均为 xx、yy、zz、xy、xz、yz。
+ */
+typedef struct CcxSolidPointResult {
+    double natural[3];                /* 该结果对应的自然坐标。 */
+    double weight;                    /* 该积分点当前积分权重。 */
+    double strain[6];                 /* 总应变分量。 */
+    double stress[6];                 /* 应力分量。 */
+} CcxSolidPointResult;
+
+const CcxQuadratureRule *ccx_solid_quadrature(CcxElementType type);
+int ccx_solid_geometry_init(CcxElementType type,
+                            const double node_coordinates[][3], int node_count,
+                            double thickness, CcxSolidGeometry *geometry,
+                            CcxError *error);
+int ccx_solid_shape_evaluate(const CcxSolidGeometry *geometry,
+                             const CcxQuadraturePoint *point,
+                             CcxSolidShape *shape, CcxError *error);
+int ccx_solid_stiffness(const CcxSolidGeometry *geometry,
+                        const CcxMaterial *material, double *stiffness,
+                        CcxError *error);
+int ccx_solid_pressure_load(const CcxSolidGeometry *geometry, int face,
+                            double pressure, double *load, CcxError *error);
+int ccx_solid_body_load(const CcxSolidGeometry *geometry, double density,
+                        const double acceleration[3], double *load,
+                        CcxError *error);
+int ccx_solid_thermal_load(const CcxSolidGeometry *geometry,
+                           const CcxMaterial *material,
+                           const double nodal_temperature_change[],
+                           double *load, CcxError *error);
+int ccx_solid_integration_results(const CcxSolidGeometry *geometry,
+                                  const CcxMaterial *material,
+                                  const double nodal_displacement[],
+                                  const double nodal_temperature_change[],
+                                  CcxSolidPointResult *points, int point_capacity,
+                                  int *point_count, CcxError *error);
+int ccx_solid_extrapolate_to_nodes(const CcxSolidGeometry *geometry,
+                                   const double *point_values, int point_count,
+                                   double *nodal_results, int component_count,
+                                   CcxError *error);
 
 int ccx_truss_geometry(const double node1[3], const double node2[3],
                        CcxTrussGeometry *geometry, CcxError *error);

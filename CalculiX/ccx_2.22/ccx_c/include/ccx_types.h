@@ -25,9 +25,9 @@ enum {
 };
 
 typedef struct CcxError {
-    int code;
-    size_t line;
-    char message[512];
+    int code;                 /* 错误码，CCX_OK 表示没有错误。 */
+    size_t line;              /* 出错输入行号，0 表示不涉及具体输入行。 */
+    char message[512];        /* 面向用户的中文错误说明。 */
 } CcxError;
 
 void ccx_error_init(CcxError *error);

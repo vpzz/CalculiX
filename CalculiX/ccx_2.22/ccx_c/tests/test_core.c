@@ -198,11 +198,11 @@ static void test_single_bar(void)
         "2,1,1000\n"
         "*EL PRINT,ELSET=ROD,FREQUENCY=1\n"
         "S\n"
-        "*NODE PRINT,NSET=ALL\n"
+        "*NODE PRINT,NSET=ALL,FREQUENCY=1\n"
         "U,RF\n"
         "*NODE FILE,OUTPUT=3D\n"
         "U,RF\n"
-        "*EL FILE\n"
+        "*EL FILE,OUTPUT=3D\n"
         "S,NOE\n"
         "*END STEP\n";
     CcxModel model;
@@ -264,6 +264,7 @@ static void test_single_bar(void)
 
 cleanup:
     ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
 }
 
@@ -334,6 +335,7 @@ static void test_two_bar_truss(void)
 
 cleanup:
     ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
 }
 
@@ -361,6 +363,7 @@ static void expect_parse_failure(const char *name, const char *text,
         }
         CHECK(strstr(error.message, needle) != NULL, "错误信息未指出具体问题");
     }
+    ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
 }
 
@@ -417,7 +420,7 @@ static void test_input_errors(void)
         "*MATERIAL,NAME=STEEL\n*ELASTIC\n1000,0.3\n"
         "*SOLID SECTION,ELSET=ROD,MATERIAL=STEEL\n1\n"
         "*BOUNDARY\n1,1,3\n2,2,3\n"
-        "*STEP\n*STATIC\n*DLOAD\n*END STEP\n";
+        "*STEP\n*STATIC\n*BUCKLE\n*END STEP\n";
     static const char *const unsupported_element =
         "*NODE\n1,0,0,0\n2,1,0,0\n"
         "*ELEMENT,TYPE=B31,ELSET=BEAM\n1,1,2\n"
@@ -488,6 +491,7 @@ static void test_dangling_dof(void)
         }
     }
     ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
 }
 
@@ -547,6 +551,7 @@ static void test_singular_system(void)
         }
     }
     ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
 }
 

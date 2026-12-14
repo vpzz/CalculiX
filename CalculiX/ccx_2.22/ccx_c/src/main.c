@@ -190,6 +190,7 @@ int main(int argc, char *argv[])
     free(output_base);
     free(input_path);
     ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
     return 0;
 
@@ -211,6 +212,7 @@ failed:
     free(output_base);
     free(input_path);
     ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
     return (error.code != CCX_OK) ? error.code : 1;
 }

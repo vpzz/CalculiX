@@ -4,6 +4,10 @@
 #include "analysis.h"
 #include "model.h"
 
+/*
+ * 根据基础输出路径写出 .dat、.frd、.sta 和 .cvg 结果文件。
+ * output_base 不含扩展名。
+ */
 int ccx_output_write_results(const CcxModel *model, const CcxAnalysisSpec *spec,
                              const CcxStaticResult *result, const char *output_base,
                              CcxError *error);

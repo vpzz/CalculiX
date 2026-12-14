@@ -79,6 +79,7 @@ void ccx_model_free(CcxModel *model)
     free(model->sections);
     free(model->constraints);
     free(model->loads);
+    free(model->dloads);
     ccx_model_init(model);
 }
 
@@ -199,21 +200,32 @@ int ccx_model_add_node(CcxModel *model, ccx_int id, const double xyz[3], CcxErro
     node->xyz[0] = xyz[0];
     node->xyz[1] = xyz[1];
     node->xyz[2] = xyz[2];
+    node->initial_temperature = 0.0;
+    node->initial_temperature_defined = 0;
     return CCX_OK;
 }
 
 /*
- * 向模型加入一个两节点桁架单元，校验单元号唯一性、节点索引和重复节点。
- * model：模型；id：用户单元号；node1_index、node2_index：两端节点的 0 基索引；
- * error：错误对象。
+ * 向模型加入一个指定类型的单元并校验单元号、节点数量、节点索引和重复节点。
+ * model：模型；id：用户单元号；type：单元类型；node_indices：节点索引数组；
+ * node_count：数组长度；error：错误对象。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
  */
-int ccx_model_add_element(CcxModel *model, ccx_int id, ccx_int node1_index,
-                          ccx_int node2_index, CcxError *error)
+int ccx_model_add_element_typed(CcxModel *model, ccx_int id, CcxElementType type,
+                                const ccx_int *node_indices, int node_count,
+                                CcxError *error)
 {
     int status;
+    int i;
+    int j;
+    const CcxElementTypeInfo *info;
     CcxElement *element;
 
+    info = ccx_element_type_info(type);
+    if (info == NULL) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "未支持的单元类型");
+        return error->code;
+    }
     if (id <= 0) {
         ccx_error_set(error, CCX_ERR_INPUT, 0, "单元号必须为正整数：%" PRId64, id);
         return error->code;
@@ -222,15 +234,25 @@ int ccx_model_add_element(CcxModel *model, ccx_int id, ccx_int node1_index,
         ccx_error_set(error, CCX_ERR_INPUT, 0, "单元重复定义：%" PRId64, id);
         return error->code;
     }
-    if (node1_index < 0 || node2_index < 0 ||
-        node1_index >= model->node_count ||
-        node2_index >= model->node_count) {
-        ccx_error_set(error, CCX_ERR_MODEL, 0, "单元引用了不存在的节点：%" PRId64, id);
+    if (node_count != info->node_count || node_indices == NULL) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "单元 %" PRId64 " 的节点数量与类型 %s 不符",
+                      id, info->name);
         return error->code;
     }
-    if (node1_index == node2_index) {
-        ccx_error_set(error, CCX_ERR_INPUT, 0, "单元两端不能是同一节点：%" PRId64, id);
-        return error->code;
+    for (i = 0; i < node_count; ++i) {
+        if (node_indices[i] < 0 || node_indices[i] >= model->node_count) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "单元引用了不存在的节点：%" PRId64, id);
+            return error->code;
+        }
+        for (j = 0; j < i; ++j) {
+            if (node_indices[j] == node_indices[i]) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "单元节点重复：%" PRId64, id);
+                return error->code;
+            }
+        }
     }
     status = reserve_array((void **)&model->elements, &model->element_capacity,
                            model->element_count + 1, sizeof(*model->elements),
@@ -240,10 +262,32 @@ int ccx_model_add_element(CcxModel *model, ccx_int id, ccx_int node1_index,
     }
     element = &model->elements[model->element_count++];
     element->id = id;
-    element->node_index[0] = node1_index;
-    element->node_index[1] = node2_index;
+    element->type = type;
+    element->node_count = node_count;
+    for (i = 0; i < node_count; ++i) {
+        element->node_index[i] = node_indices[i];
+    }
+    for (i = node_count; i < CCX_MAX_ELEMENT_NODES; ++i) {
+        element->node_index[i] = CCX_INDEX_NONE;
+    }
     element->section_index = CCX_INDEX_NONE;
     return CCX_OK;
+}
+
+/*
+ * 向模型加入一个两节点桁架单元，是通用单元添加接口的 T3D2 便捷封装。
+ * model：模型；id：单元号；node1_index、node2_index：节点索引；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_model_add_element(CcxModel *model, ccx_int id, ccx_int node1_index,
+                          ccx_int node2_index, CcxError *error)
+{
+    ccx_int nodes[2];
+
+    nodes[0] = node1_index;
+    nodes[1] = node2_index;
+    return ccx_model_add_element_typed(model, id, CCX_ELEMENT_T3D2, nodes, 2,
+                                       error);
 }
 
 /*
@@ -319,23 +363,94 @@ int ccx_model_set_elastic(CcxModel *model, ccx_int material_index, double young,
 }
 
 /*
- * 为单元集合创建截面并把集合内所有单元绑定到同一材料和面积。
- * model：模型；elset_name：单元集合名称；material_name：材料名称；
- * area：截面面积；error：错误对象。
+ * 为材料设置质量密度，校验正值和重复定义。
+ * model：模型；material_index：材料索引；density：质量密度；error：错误对象。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
  */
-int ccx_model_add_section(CcxModel *model, const char *elset_name,
-                          const char *material_name, double area, CcxError *error)
+int ccx_model_set_density(CcxModel *model, ccx_int material_index, double density,
+                          CcxError *error)
+{
+    CcxMaterial *material;
+
+    if (material_index < 0 || material_index >= model->material_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "密度引用了不存在的材料");
+        return error->code;
+    }
+    material = &model->materials[material_index];
+    if (material->density_defined) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "材料密度重复定义：%s",
+                      material->name);
+        return error->code;
+    }
+    if (!(density > 0.0) || !isfinite(density)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "材料密度必须为正的有限数：%s",
+                      material->name);
+        return error->code;
+    }
+    material->density = density;
+    material->density_defined = 1;
+    return CCX_OK;
+}
+
+/*
+ * 为材料设置常热膨胀系数和参考温度，校验重复定义和数值有限性。
+ * model：模型；material_index：材料索引；expansion：热膨胀系数；
+ * zero_temperature：*EXPANSION 的 ZERO 参考温度；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_model_set_expansion(CcxModel *model, ccx_int material_index,
+                            double expansion, double zero_temperature,
+                            CcxError *error)
+{
+    CcxMaterial *material;
+
+    if (material_index < 0 || material_index >= model->material_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "热膨胀引用了不存在的材料");
+        return error->code;
+    }
+    material = &model->materials[material_index];
+    if (material->expansion_defined) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "材料热膨胀重复定义：%s",
+                      material->name);
+        return error->code;
+    }
+    if (!isfinite(expansion) || !isfinite(zero_temperature)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "热膨胀参数必须为有限数：%s",
+                      material->name);
+        return error->code;
+    }
+    material->expansion = expansion;
+    material->expansion_zero = zero_temperature;
+    material->expansion_defined = 1;
+    return CCX_OK;
+}
+
+/*
+ * 为单元集合创建截面并绑定材料；二维截面使用厚度，三维截面不需要面积数据。
+ * model：模型；elset_name：单元集合名称；material_name：材料名称；
+ * area：桁架截面积或二维厚度；offset：平面截面偏移；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_model_add_section_full(CcxModel *model, const char *elset_name,
+                               const char *material_name, double area, double offset,
+                               CcxError *error)
 {
     ccx_int set_index;
     ccx_int material_index;
     ccx_int element_index;
+    const CcxElementTypeInfo *info;
+    int dimension = 0;
     int status;
     size_t i;
     CcxSection *section;
 
-    if (!(area > 0.0) || !isfinite(area)) {
-        ccx_error_set(error, CCX_ERR_INPUT, 0, "截面面积必须为正的有限数");
+    if (!isfinite(area) || !isfinite(offset)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "截面参数必须为有限数");
+        return error->code;
+    }
+    if (fabs(offset) > 1.0e-14) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "阶段2只支持 OFFSET=0 的平面截面");
         return error->code;
     }
     set_index = ccx_model_find_element_set(model, elset_name);
@@ -367,11 +482,27 @@ int ccx_model_add_section(CcxModel *model, const char *elset_name,
             ccx_error_set(error, CCX_ERR_MODEL, 0, "单元集合引用了不存在的单元");
             return error->code;
         }
+        info = ccx_element_type_info(model->elements[element_index].type);
+        if (info == NULL) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "单元类型无效");
+            return error->code;
+        }
+        if (dimension == 0) {
+            dimension = info->dimension;
+        } else if (dimension != info->dimension) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "同一截面的单元集合混用了不同维数的单元");
+            return error->code;
+        }
         if (model->elements[element_index].section_index != CCX_INDEX_NONE) {
             ccx_error_set(error, CCX_ERR_INPUT, 0, "单元截面重复定义：%" PRId64,
                           model->elements[element_index].id);
             return error->code;
         }
+    }
+    if (dimension != 3 && (!(area > 0.0) || !isfinite(area))) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "截面面积或厚度必须为正的有限数");
+        return error->code;
     }
     status = reserve_array((void **)&model->sections, &model->section_capacity,
                            model->section_count + 1, sizeof(*model->sections),
@@ -382,7 +513,9 @@ int ccx_model_add_section(CcxModel *model, const char *elset_name,
     section = &model->sections[model->section_count];
     memset(section, 0, sizeof(*section));
     section->material_index = material_index;
-    section->area = area;
+    section->dimension = dimension;
+    section->area = (dimension == 3) ? 1.0 : area;
+    section->offset = offset;
     snprintf(section->elset, sizeof(section->elset), "%s", elset_name);
     for (i = 0; i < (size_t)model->element_sets[set_index].count; ++i) {
         element_index = ccx_model_find_element(model,
@@ -391,6 +524,19 @@ int ccx_model_add_section(CcxModel *model, const char *elset_name,
     }
     ++model->section_count;
     return CCX_OK;
+}
+
+/*
+ * 为单元集合创建无偏移截面，是通用截面接口的便捷封装。
+ * model：模型；elset_name：单元集合名称；material_name：材料名称；
+ * area：截面积或二维厚度；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_model_add_section(CcxModel *model, const char *elset_name,
+                          const char *material_name, double area, CcxError *error)
+{
+    return ccx_model_add_section_full(model, elset_name, material_name, area,
+                                      0.0, error);
 }
 
 /*
@@ -476,6 +622,143 @@ int ccx_model_add_load(CcxModel *model, ccx_int node_index, int dof, double valu
     load->node_index = node_index;
     load->dof = dof;
     load->value = value;
+    return CCX_OK;
+}
+
+/*
+ * 为指定实体单元添加一个边或面压力载荷记录。
+ * model：模型；element：模型内单元指针；face：边或面编号，从 1 开始；
+ * pressure：压力值；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_model_add_pressure(CcxModel *model, const CcxElement *element,
+                           int face, double pressure, CcxError *error)
+{
+    const CcxElementTypeInfo *info;
+    ccx_int element_index;
+    int status;
+    CcxDistributedLoad *load;
+
+    if (element == NULL || model->element_count == 0 ||
+        element < model->elements ||
+        element >= model->elements + model->element_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "压力载荷引用了不属于当前模型的单元");
+        return error->code;
+    }
+    element_index = (ccx_int)(element - model->elements);
+    info = ccx_element_type_info(element->type);
+    if (info == NULL || info->dimension < 2) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "阶段2只对二维和三维实体施加压力");
+        return error->code;
+    }
+    if (face < 1 || face > info->face_count) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "单元 %" PRId64 " 的压力面编号超出范围：%d",
+                      element->id, face);
+        return error->code;
+    }
+    if (!isfinite(pressure)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "压力值必须为有限数");
+        return error->code;
+    }
+    status = reserve_array((void **)&model->dloads, &model->dload_capacity,
+                           model->dload_count + 1, sizeof(*model->dloads),
+                           "分布载荷数组", error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    load = &model->dloads[model->dload_count++];
+    memset(load, 0, sizeof(*load));
+    load->kind = CCX_DLOAD_PRESSURE;
+    load->element_index = element_index;
+    load->face = face;
+    load->magnitude = pressure;
+    return CCX_OK;
+}
+
+/*
+ * 为指定实体单元添加重力体力记录，方向向量会被归一化。
+ * model：模型；element：模型内单元指针；magnitude：重力加速度幅值；
+ * direction：三个方向分量；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_model_add_gravity(CcxModel *model, const CcxElement *element,
+                          double magnitude, const double direction[3],
+                          CcxError *error)
+{
+    const CcxElementTypeInfo *info;
+    ccx_int element_index;
+    double norm;
+    int status;
+    int i;
+    CcxDistributedLoad *load;
+
+    if (element == NULL || model->element_count == 0 ||
+        element < model->elements ||
+        element >= model->elements + model->element_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "重力载荷引用了不属于当前模型的单元");
+        return error->code;
+    }
+    element_index = (ccx_int)(element - model->elements);
+    info = ccx_element_type_info(element->type);
+    if (info == NULL || info->dimension < 2) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "阶段2只对二维和三维实体施加 GRAV 体力");
+        return error->code;
+    }
+    if (!isfinite(magnitude)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "重力幅值必须为有限数");
+        return error->code;
+    }
+    norm = 0.0;
+    for (i = 0; i < 3; ++i) {
+        if (!isfinite(direction[i])) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0, "重力方向分量必须为有限数");
+            return error->code;
+        }
+        norm += direction[i] * direction[i];
+    }
+    norm = sqrt(norm);
+    if (!(norm > 0.0)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "重力方向向量长度必须为正");
+        return error->code;
+    }
+    status = reserve_array((void **)&model->dloads, &model->dload_capacity,
+                           model->dload_count + 1, sizeof(*model->dloads),
+                           "分布载荷数组", error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    load = &model->dloads[model->dload_count++];
+    memset(load, 0, sizeof(*load));
+    load->kind = CCX_DLOAD_GRAVITY;
+    load->element_index = element_index;
+    load->magnitude = magnitude;
+    for (i = 0; i < 3; ++i) {
+        load->direction[i] = direction[i] / norm;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 为节点设置初始温度，供温度载荷计算温差使用。
+ * model：模型；node_index：节点索引；temperature：初始温度；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_model_set_initial_temperature(CcxModel *model, ccx_int node_index,
+                                      double temperature, CcxError *error)
+{
+    if (node_index < 0 || node_index >= model->node_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "初始温度引用了不存在的节点");
+        return error->code;
+    }
+    if (!isfinite(temperature)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "初始温度必须为有限数");
+        return error->code;
+    }
+    model->nodes[node_index].initial_temperature = temperature;
+    model->nodes[node_index].initial_temperature_defined = 1;
     return CCX_OK;
 }
 

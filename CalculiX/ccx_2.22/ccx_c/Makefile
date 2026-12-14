@@ -18,8 +18,10 @@ TEST_DIR = $(BUILD_DIR)/tests
 COMMON_SOURCES = \
 	src/common.c \
 	src/model.c \
+	src/element_types.c \
 	src/material.c \
 	src/element.c \
+	src/solid.c \
 	src/solver_spooles.c \
 	src/analysis.c \
 	src/input.c \
@@ -31,6 +33,8 @@ DEPENDENCIES = $(LIB_OBJECTS:.o=.d) $(MAIN_OBJECT:.o=.d)
 
 TEST_SOURCE = tests/test_core.c
 TEST_BIN = $(TEST_DIR)/test_core
+SOLID_TEST_SOURCE = tests/test_solids.c
+SOLID_TEST_BIN = $(TEST_DIR)/test_solids
 
 .PHONY: all test clean
 
@@ -54,10 +58,15 @@ $(BIN): $(LIB_OBJECTS) $(MAIN_OBJECT) $(SPOOLES_LIB)
 $(TEST_BIN): $(TEST_SOURCE) $(LIB_OBJECTS) $(SPOOLES_LIB) | $(TEST_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(TEST_SOURCE) $(LIB_OBJECTS) $(LDLIBS)
 
-test: $(BIN) $(TEST_BIN)
+$(SOLID_TEST_BIN): $(SOLID_TEST_SOURCE) $(LIB_OBJECTS) $(SPOOLES_LIB) | $(TEST_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(SOLID_TEST_SOURCE) $(LIB_OBJECTS) $(LDLIBS)
+
+test: $(BIN) $(TEST_BIN) $(SOLID_TEST_BIN)
 	mkdir -p $(BUILD_DIR)/test-work
 	./$(TEST_BIN) $(BUILD_DIR)/test-work
+	./$(SOLID_TEST_BIN) $(BUILD_DIR)/test-work
 	CCX_C="$(CURDIR)/$(BIN)" sh tests/run_official_truss.sh
+	CCX_C="$(CURDIR)/$(BIN)" sh tests/run_official_solids.sh
 
 clean:
 	rm -rf $(BUILD_DIR) $(BIN) tests/output

@@ -3,40 +3,71 @@
 
 #include "model.h"
 
+/*
+ * 分析步中的节点温度记录。
+ * node_index 为从 0 开始的节点数组索引，value 为该节点在当前步的温度。
+ */
+typedef struct CcxTemperatureEntry {
+    ccx_int node_index;               /* 节点数组索引。 */
+    double value;                     /* 当前分析步温度值。 */
+} CcxTemperatureEntry;
+
+/*
+ * 分析请求和求解控制信息。
+ * 包含分析步标记、输出请求、打印频率以及当前步的节点温度覆盖值。
+ */
 typedef struct CcxAnalysisSpec {
-    int has_step;
-    int has_static;
-    int step_closed;
-    double step_time;
+    int has_step;                               /* 是否已读取 *STEP。 */
+    int has_static;                             /* 是否已读取 *STATIC。 */
+    int step_closed;                            /* 是否已读取 *END STEP。 */
+    double step_time;                           /* 分析步时间，阶段2固定为 1。 */
 
-    int node_file_u;
-    int node_file_rf;
-    int el_file_s;
-    int el_file_noe;
+    int node_file_u;                            /* 是否输出节点位移到 FRD。 */
+    int node_file_rf;                           /* 是否输出节点反力到 FRD。 */
+    int el_file_s;                              /* 是否输出节点平均应力到 FRD。 */
+    int el_file_e;                              /* 是否输出节点平均总应变到 FRD。 */
+    int el_file_noe;                            /* *EL FILE 是否请求节点外推。 */
 
-    int el_print_s;
-    double el_print_frequency;
-    char el_print_elset[CCX_NAME_MAX];
+    int el_print_s;                             /* 是否在 DAT 打印积分点应力。 */
+    int el_print_e;                             /* 是否在 DAT 打印积分点总应变。 */
+    double el_print_frequency;                  /* 单元打印频率。 */
+    char el_print_elset[CCX_NAME_MAX];          /* 单元打印集合，空串表示全部。 */
 
-    int node_print_u;
-    int node_print_rf;
-    double node_print_frequency;
-    char node_print_nset[CCX_NAME_MAX];
+    int node_print_u;                           /* 是否在 DAT 打印节点位移。 */
+    int node_print_rf;                          /* 是否在 DAT 打印节点反力。 */
+    double node_print_frequency;                /* 节点打印频率。 */
+    char node_print_nset[CCX_NAME_MAX];         /* 节点打印集合，空串表示全部。 */
+
+    CcxTemperatureEntry *temperatures;          /* 当前分析步的温度覆盖数组。 */
+    ccx_int temperature_count;                  /* 温度记录数量。 */
+    size_t temperature_capacity;                /* 温度数组容量。 */
 } CcxAnalysisSpec;
 
+/*
+ * 线性静力求解结果。
+ * element_ip_offset 长度为 element_count+1，用于定位每个单元的积分点结果；
+ * 每个积分点的应力和应变均按 xx、yy、zz、xy、xz、yz 六个分量存储。
+ */
 typedef struct CcxStaticResult {
-    double *displacements;
-    double *reactions;
-    double *element_stress;
-    double *element_axial_stress;
-    double *element_axial_force;
-    double *nodal_stress;
+    double *displacements;              /* 全部节点位移，长度 3*node_count。 */
+    double *reactions;                  /* 全部节点反力，长度 3*node_count。 */
+    double *element_stress;             /* 全部积分点应力，长度 6*总积分点数。 */
+    double *element_strain;             /* 全部积分点总应变，长度 6*总积分点数。 */
+    double *element_axial_stress;       /* 桁架轴向应力，长度 element_count。 */
+    double *element_axial_force;        /* 桁架轴向力，长度 element_count。 */
+    double *nodal_stress;               /* 节点平均应力，长度 6*node_count。 */
+    double *nodal_strain;               /* 节点平均总应变，长度 6*node_count。 */
+    ccx_int *element_ip_offset;         /* 每个单元在积分点数组中的起始偏移。 */
+    int *element_ip_count;              /* 每个单元的积分点数量。 */
 
-    ccx_int free_dof_count;
-    double max_free_residual;
+    ccx_int free_dof_count;             /* 自由方程数量。 */
+    double max_free_residual;           /* 自由自由度最大平衡残差绝对值。 */
 } CcxStaticResult;
 
 void ccx_analysis_spec_init(CcxAnalysisSpec *spec);
+void ccx_analysis_spec_free(CcxAnalysisSpec *spec);
+int ccx_analysis_spec_add_temperature(CcxAnalysisSpec *spec, ccx_int node_index,
+                                      double value, CcxError *error);
 void ccx_static_result_init(CcxStaticResult *result);
 void ccx_static_result_free(CcxStaticResult *result);
 

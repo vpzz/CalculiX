@@ -258,6 +258,45 @@ failure:
 }
 
 /*
+ * 写出 FRD 节点总应变结果块，分量顺序转换为 EXX、EYY、EZZ、EXY、EYZ、EZX。
+ * model：模型；result：静力结果；file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+static int write_frd_strain(const CcxModel *model, const CcxStaticResult *result,
+                            FILE *file, CcxError *error)
+{
+    size_t i;
+    const double *strain;
+
+    if (write_text(file, " -4  TOSTRAIN    6    1\n"
+                         " -5  EXX         1    4    1    1\n"
+                         " -5  EYY         1    4    2    2\n"
+                         " -5  EZZ         1    4    3    3\n"
+                         " -5  EXY         1    4    1    2\n"
+                         " -5  EYZ         1    4    2    3\n"
+                         " -5  EZX         1    4    3    1\n") == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < (size_t)model->node_count; ++i) {
+        strain = &result->nodal_strain[i * 6];
+        if (write_text(file, " -1%10" PRId64 "%12.5E%12.5E%12.5E%12.5E"
+                             "%12.5E%12.5E\n",
+                       model->nodes[i].id, strain[0], strain[1], strain[2],
+                       strain[3], strain[5], strain[4]) == EOF) {
+            goto failure;
+        }
+    }
+    if (write_text(file, " -3\n") == EOF) {
+        goto failure;
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入 FRD 应变结果失败");
+    return error->code;
+}
+
+/*
  * 写出完整 FRD 文件：网格、步长记录以及请求的位移、反力和应力块。
  * model：模型；spec：分析请求；result：静力结果；file：输出文件；
  * error：错误对象。
@@ -273,7 +312,8 @@ static int write_frd_file(const CcxModel *model, const CcxAnalysisSpec *spec,
     if (status != CCX_OK) {
         return status;
     }
-    if (spec->node_file_u || spec->node_file_rf || spec->el_file_s) {
+    if (spec->node_file_u || spec->node_file_rf || spec->el_file_s ||
+        spec->el_file_e) {
         status = write_frd_step_header(model, spec, file, error);
         if (status != CCX_OK) {
             return status;
@@ -287,6 +327,12 @@ static int write_frd_file(const CcxModel *model, const CcxAnalysisSpec *spec,
     }
     if (spec->el_file_s) {
         status = write_frd_stress(model, result, file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (spec->el_file_e) {
+        status = write_frd_strain(model, result, file, error);
         if (status != CCX_OK) {
             return status;
         }
@@ -498,7 +544,7 @@ static int element_in_print_set(const CcxModel *model,
 }
 
 /*
- * 在 .dat 文件中写出单元积分点应力块，每个 T3D2 单元一行。
+ * 在 .dat 文件中写出单元积分点应力块，按单元和积分点逐行输出。
  * model：模型；spec：分析请求；result：静力结果；file：输出文件；
  * error：错误对象。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
@@ -509,15 +555,15 @@ static int write_dat_stress(const CcxModel *model,
                             CcxError *error)
 {
     size_t i;
+    size_t point;
+    ccx_int offset;
     int include = 0;
     int status;
     const char *set_name = (spec->el_print_elset[0] != '\0')
                                ? spec->el_print_elset
                                : "ALL";
 
-    if (write_text(file, "\n                        S T E P       1\n\n\n"
-                         "                                INCREMENT     1\n\n\n"
-                         " stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz)"
+    if (write_text(file, "\n stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz)"
                          " for set %s and time %14.7E\n\n",
                    set_name, spec->step_time) == EOF) {
         goto failure;
@@ -530,16 +576,17 @@ static int write_dat_stress(const CcxModel *model,
         if (!include) {
             continue;
         }
-        if (write_text(file, "%10" PRId64 " %3d%14.6E%14.6E%14.6E"
-                             "%14.6E%14.6E%14.6E\n",
-                       model->elements[i].id, 1,
-                       result->element_stress[i * 6],
-                       result->element_stress[i * 6 + 1],
-                       result->element_stress[i * 6 + 2],
-                       result->element_stress[i * 6 + 3],
-                       result->element_stress[i * 6 + 4],
-                       result->element_stress[i * 6 + 5]) == EOF) {
-            goto failure;
+        offset = result->element_ip_offset[i];
+        for (point = 0; point < (size_t)result->element_ip_count[i]; ++point) {
+            const double *value =
+                &result->element_stress[((size_t)offset + point) * 6];
+            if (write_text(file, "%10" PRId64 " %3zu%14.6E%14.6E%14.6E"
+                                 "%14.6E%14.6E%14.6E\n",
+                           model->elements[i].id, point + 1,
+                           value[0], value[1], value[2], value[3], value[4],
+                           value[5]) == EOF) {
+                goto failure;
+            }
         }
     }
     return CCX_OK;
@@ -550,7 +597,60 @@ failure:
 }
 
 /*
- * 写出 .dat 文件，按请求包含节点位移、节点反力和单元应力打印块。
+ * 在 .dat 文件中写出单元积分点总应变块，按单元和积分点逐行输出。
+ * model：模型；spec：分析请求；result：静力结果；file：输出文件；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+static int write_dat_strain(const CcxModel *model,
+                            const CcxAnalysisSpec *spec,
+                            const CcxStaticResult *result, FILE *file,
+                            CcxError *error)
+{
+    size_t i;
+    size_t point;
+    ccx_int offset;
+    int include = 0;
+    int status;
+    const char *set_name = (spec->el_print_elset[0] != '\0')
+                               ? spec->el_print_elset
+                               : "ALL";
+
+    if (write_text(file, "\n strains (elem, integ.pnt.,exx,eyy,ezz,exy,exz,eyz)"
+                         " for set %s and time %14.7E\n\n",
+                   set_name, spec->step_time) == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        status = element_in_print_set(model, spec, (ccx_int)i, &include, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        if (!include) {
+            continue;
+        }
+        offset = result->element_ip_offset[i];
+        for (point = 0; point < (size_t)result->element_ip_count[i]; ++point) {
+            const double *value =
+                &result->element_strain[((size_t)offset + point) * 6];
+            if (write_text(file, "%10" PRId64 " %3zu%14.6E%14.6E%14.6E"
+                                 "%14.6E%14.6E%14.6E\n",
+                           model->elements[i].id, point + 1,
+                           value[0], value[1], value[2], value[3], value[4],
+                           value[5]) == EOF) {
+                goto failure;
+            }
+        }
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入 .dat 应变块失败");
+    return error->code;
+}
+
+/*
+ * 写出 .dat 文件，按请求包含节点位移、节点反力、单元应变和单元应力打印块。
  * model：模型；spec：分析请求；result：静力结果；file：输出文件；
  * error：错误对象。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
@@ -561,6 +661,15 @@ static int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
 {
     int status;
 
+    if (spec->node_print_u || spec->node_print_rf || spec->el_print_s ||
+        spec->el_print_e) {
+        if (write_text(file, "\n                        S T E P       1\n\n\n"
+                             "                                INCREMENT     1\n")
+                == EOF) {
+            ccx_error_set(error, CCX_ERR_IO, 0, "写入 .dat 步长头失败");
+            return error->code;
+        }
+    }
     if (spec->node_print_u) {
         status = write_dat_displacement(model, spec, result, file, error);
         if (status != CCX_OK) {
@@ -569,6 +678,12 @@ static int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
     }
     if (spec->node_print_rf) {
         status = write_dat_reaction(model, spec, result, file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (spec->el_print_e) {
+        status = write_dat_strain(model, spec, result, file, error);
         if (status != CCX_OK) {
             return status;
         }
