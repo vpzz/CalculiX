@@ -1,33 +1,43 @@
-# 阶段1至阶段2关键字登记表
+# 阶段1至阶段4关键字登记表
 
 手册位置统一指 CalculiX 2.22 User's Manual 的 "Input deck format" 章节中同名关键字条目。
 
 | 关键字 | 支持的选项和取值 | 数据行 | 处理位置 | 测试 |
 | --- | --- | --- | --- | --- |
-| `*NODE` | `NSET` | 节点号[,x[,y[,z]]] | `handle_node`、`parse_node_data` | 单杆、C3D8 压力输入、官方 truss |
-| `*ELEMENT` | `TYPE=T3D2/CPS3/CPE3/CPS4/CPE4/CPS6/CPE6/CPS8/CPE8/C3D4/C3D8/C3D10/C3D20`、`ELSET` | 单元号,节点连接，允许逗号续行 | `handle_element`、`parse_element_data` | 全部类型单元测试、beam10p 续行、官方算例 |
-| `*NSET` | `NSET` | 节点号列表 | `handle_nset`、`parse_nset_data` | 单杆、C3D8 压力/重力输入 |
-| `*ELSET` | `ELSET` | 单元号列表 | `handle_elset`、`parse_elset_data` | 单杆输入 |
-| `*BOUNDARY` | 无选项 | 节点号或节点集名,起始自由度[,终止自由度] | `handle_boundary`、`parse_boundary_data` | 单杆、全部实体输入、官方算例 |
+| `*NODE` | `NSET` | 节点号[,x[,y[,z]]] | `handle_node`、`parse_node_data` | 单杆、实体、梁壳、官方 b31 |
+| `*ELEMENT` | `TYPE=T3D2/CPS3/CPE3/CPS4/CPE4/CPS6/CPE6/CPS8/CPE8/C3D4/C3D6/C3D8/C3D10/C3D15/C3D20/B31/B32/S3/S4/S4R/S6/S8/S8R/SPRINGA/SPRING1/SPRING2/DASHPOTA/DASHPOT1/DASHPOT2`、`ELSET` | 单元号,节点连接，允许逗号续行 | `handle_element`、`parse_element_data` | 全部类型测试、官方算例 |
+| `*NSET` | `NSET` | 节点号列表 | `handle_nset`、`parse_nset_data` | 单杆、实体、梁壳输入 |
+| `*ELSET` | `ELSET` | 单元号列表 | `handle_elset`、`parse_elset_data` | 单杆、梁壳输入 |
+| `*BOUNDARY` | 无选项 | 节点号或节点集名,起始自由度[,终止自由度[,零数值]]，自由度 1 到 6 | `handle_boundary`、`parse_boundary_data` | 单杆、实体、梁扭转、壳弯曲、耦合 |
 | `*MATERIAL` | `NAME` | 无 | `handle_material` | 全部算例 |
-| `*ELASTIC` | `TYPE=ISO` 或 `ISOTROPIC` | 弹性模量,泊松比 | `handle_elastic`、`parse_elastic_data` | 单杆、C3D8 压力/温度输入、官方算例 |
-| `*DENSITY` | 无选项 | 正的常密度值 | `handle_density`、`parse_density_data` | C3D8 重力输入 |
-| `*EXPANSION` | `TYPE=ISO/ISOTROPIC`、`ZERO` | 一个常热膨胀系数 | `handle_expansion`、`parse_expansion_data` | C3D8 温度输入 |
+| `*ELASTIC` | `TYPE=ISO` 或 `ISOTROPIC` | 弹性模量,泊松比 | `handle_elastic`、`parse_elastic_data` | 全部算例 |
+| `*DENSITY` | 无选项 | 正的常密度值 | `handle_density`、`parse_density_data` | C3D8 重力、梁/壳重力 |
+| `*EXPANSION` | `TYPE=ISO/ISOTROPIC`、`ZERO` | 一个常热膨胀系数 | `handle_expansion`、`parse_expansion_data` | 实体温度测试 |
 | `*SOLID SECTION` | `ELSET`、`MATERIAL`、`OFFSET=0` | 桁架面积或二维厚度；三维实体无数据行 | `handle_solid_section`、`parse_section_data` | 单杆、全部实体、官方 planestrain |
+| `*BEAM SECTION` | `ELSET`、`MATERIAL`、`SECTION=RECT/CIRC` | 两个截面尺寸行、可选局部 1 方向行 | `handle_beam_section`、`parse_beam_section_data` | B31/B32、官方 b31、错误截面 |
+| `*SHELL SECTION` | `ELSET`、`MATERIAL`、`OFFSET=0` | 一个正的厚度 | `handle_shell_section`、`parse_shell_section_data` | S4 拉伸、压力和弯曲 |
+| `*SPRING` | `ELSET` | SPRING1/2 的方向行（整数）和线性刚度行 | `handle_spring`、`parse_spring_data` | SPRINGA/SPRING1/SPRING2 算例 |
+| `*DASHPOT` | `ELSET` | DASHPOTA 的系数行；DASHPOT1/2 的方向行和系数行 | `handle_dashpot`、`parse_dashpot_data` | 阻尼器静态零刚度算例 |
+| `*EQUATION` | 无选项 | 第一行为项数，后续为 节点,自由度,系数 三元组 | `handle_equation`、`parse_equation_data` | 方程约束算例、错误输入 |
+| `*SURFACE` | `NAME`、`TYPE=ELEMENT` | 单元或集合,面标签 `S1..Sn` | `handle_surface`、`parse_surface_data` | 耦合算例 |
+| `*COUPLING` | `REF NODE`、`SURFACE`、`CONSTRAINT NAME` | 无 | `handle_coupling` | 运动耦合算例 |
+| `*KINEMATIC` | 无选项 | 起始自由度[,终止自由度]，仅 1 到 3 | `handle_kinematic`、`parse_kinematic_data` | 运动耦合算例 |
 | `*INITIAL CONDITIONS` | `TYPE=TEMPERATURE` | 节点或节点集名,初始温度 | `handle_initial_conditions`、`parse_initial_temperature_data` | C3D8 温度输入 |
-| `*STEP` | 无选项 | 无 | `handle_step` | 全部算例 |
+| `*STEP` | 无选项 | 无 | `handle_step` | 全部算例；阶段4支持最多两个分析步 |
 | `*STATIC` | 无选项 | 无 | `handle_static` | 全部算例 |
-| `*CLOAD` | 无选项 | 节点号或节点集名,自由度,集中力 | `handle_cload`、`parse_cload_data` | 单杆、两杆、beam8p、beam10p |
-| `*DLOAD` | 无选项 | 单元或集合,`P1..P6`,压力；或 单元或集合,`GRAV`,幅值,dx,dy,dz | `handle_dload`、`parse_dload_data` | C3D8 压力/重力输入、全部类型载荷力测试 |
+| `*FREQUENCY` | 无选项 | 特征值数量[,频率下界[,频率上界]]，频率单位为 cycles/time | `handle_frequency`、`parse_frequency_data` | 桁架解析频率、B31 悬臂模态、官方 beam8f |
+| `*BUCKLE` | 无选项 | 屈曲因子数量[,相对容差] | `handle_buckle`、`parse_buckle_data` | B31 悬臂屈曲、预载屈曲、官方 beam8b |
+| `*CLOAD` | 无选项 | 节点号或节点集名,自由度 1 到 6,集中力或弯矩；静力或屈曲步 | `handle_cload`、`parse_cload_data` | 单杆、梁扭转/弯曲、壳拉伸、屈曲参考载荷 |
+| `*DLOAD` | 无选项 | 实体 `P1..P6`；壳 `P`；梁 `P1/P2`；实体/梁/壳 `GRAV`；静力或屈曲步 | `handle_dload`、`parse_dload_data` | 实体压力/重力、楔形压力、壳压力、梁分布载荷 |
 | `*TEMPERATURE` | 无选项 | 节点或节点集名,温度 | `handle_temperature`、`parse_temperature_data` | C3D8 温度输入 |
-| `*EL PRINT` | `ELSET`、`FREQUENCY` | 输出分量 `S`、`E` | `handle_el_print`、`parse_el_print_data` | 官方 truss、planestrain、planestrain2、beam8p、beam10p |
-| `*NODE PRINT` | `NSET`、`FREQUENCY` | 输出分量 `U`、`RF` | `handle_node_print`、`parse_node_print_data` | 单杆、C3D8、官方算例 |
-| `*NODE FILE` | `OUTPUT=3D`（可省略） | 输出分量 `U`、`RF` | `handle_node_file`、`parse_node_file_data` | 官方 truss、planestrain、planestrain2 |
-| `*EL FILE` | `OUTPUT=3D`（可省略） | 输出分量 `S`、`E`、`NOE` | `handle_el_file`、`parse_el_file_data` | 官方 truss、planestrain、planestrain2 |
+| `*EL PRINT` | `ELSET`、`FREQUENCY`（可为 0） | 输出分量 `S`、`E`；模态/屈曲步只接受 `FREQUENCY=0` 空块 | `handle_el_print`、`parse_el_print_data` | 官方算例、beam8f |
+| `*NODE PRINT` | `NSET`、`FREQUENCY`（可为 0） | 输出分量 `U`、`RF`；模态/屈曲步只接受 `FREQUENCY=0` 空块 | `handle_node_print`、`parse_node_print_data` | 阶段1-3 算例、beam8f |
+| `*NODE FILE` | `OUTPUT=3D`（可省略） | 输出分量 `U`、`RF` | `handle_node_file`、`parse_node_file_data` | 官方 truss、planestrain、b31 |
+| `*EL FILE` | `OUTPUT=3D`（可省略） | 输出分量 `S`、`E`、`NOE` | `handle_el_file`、`parse_el_file_data` | 官方 truss、planestrain、b31 |
 | `*END STEP` | 无选项 | 无 | `handle_end_step` | 全部算例 |
 
 ## 关键字登记检查
 
-- 表中每个关键字和列出的选项都在 `tests/test_core.c`、`tests/test_solids.c` 或官方算例测试中至少出现一次。
+- 表中每个关键字和列出的选项都在 `tests/test_core.c`、`tests/test_solids.c`、`tests/test_structures.c` 或官方算例测试中至少出现一次。
 - 测试输入中出现的关键字均在表中登记。
-- 未登记的关键字、选项、单元类型、输出分量和载荷标签会返回未支持错误。
+- 未登记的关键字、选项、单元类型、截面类型、输出分量和载荷标签会返回未支持错误。

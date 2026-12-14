@@ -11,5 +11,9 @@
 int ccx_output_write_results(const CcxModel *model, const CcxAnalysisSpec *spec,
                              const CcxStaticResult *result, const char *output_base,
                              CcxError *error);
+int ccx_output_write_eigen_results(const CcxModel *model,
+                                   const CcxAnalysisSpec *spec,
+                                   const CcxEigenResult *result,
+                                   const char *output_base, CcxError *error);
 
 #endif

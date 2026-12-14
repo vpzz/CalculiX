@@ -6,9 +6,11 @@ CFLAGS += -std=c11 -Wall -Wextra -Wpedantic -Werror
 
 SPOOLES_DIR ?= ../../../SPOOLES.2.2
 SPOOLES_LIB = $(SPOOLES_DIR)/spooles.a
+ARPACK_DIR ?= ../../../ARPACK
+ARPACK_LIB = $(ARPACK_DIR)/libarpack_INTEL.a
 
 CPPFLAGS += -Iinclude -isystem $(SPOOLES_DIR)
-LDLIBS = $(SPOOLES_LIB) -lm
+LDLIBS = $(SPOOLES_LIB) $(ARPACK_LIB) -lgfortran -lpthread -lm
 
 BIN = ccx_c
 BUILD_DIR = build
@@ -22,7 +24,11 @@ COMMON_SOURCES = \
 	src/material.c \
 	src/element.c \
 	src/solid.c \
+	src/beam.c \
+	src/shell.c \
+	src/connection.c \
 	src/solver_spooles.c \
+	src/solver_arpack.c \
 	src/analysis.c \
 	src/input.c \
 	src/output.c
@@ -35,6 +41,10 @@ TEST_SOURCE = tests/test_core.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_SOURCE = tests/test_solids.c
 SOLID_TEST_BIN = $(TEST_DIR)/test_solids
+STRUCT_TEST_SOURCE = tests/test_structures.c
+STRUCT_TEST_BIN = $(TEST_DIR)/test_structures
+EIGEN_TEST_SOURCE = tests/test_eigen.c
+EIGEN_TEST_BIN = $(TEST_DIR)/test_eigen
 
 .PHONY: all test clean
 
@@ -52,21 +62,31 @@ $(TEST_DIR):
 $(OBJ_DIR)/%.o: src/%.c | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
 
-$(BIN): $(LIB_OBJECTS) $(MAIN_OBJECT) $(SPOOLES_LIB)
+$(BIN): $(LIB_OBJECTS) $(MAIN_OBJECT) $(SPOOLES_LIB) $(ARPACK_LIB)
 	$(CC) $(CFLAGS) -o $@ $(LIB_OBJECTS) $(MAIN_OBJECT) $(LDLIBS)
 
-$(TEST_BIN): $(TEST_SOURCE) $(LIB_OBJECTS) $(SPOOLES_LIB) | $(TEST_DIR)
+$(TEST_BIN): $(TEST_SOURCE) $(LIB_OBJECTS) $(SPOOLES_LIB) $(ARPACK_LIB) | $(TEST_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(TEST_SOURCE) $(LIB_OBJECTS) $(LDLIBS)
 
-$(SOLID_TEST_BIN): $(SOLID_TEST_SOURCE) $(LIB_OBJECTS) $(SPOOLES_LIB) | $(TEST_DIR)
+$(SOLID_TEST_BIN): $(SOLID_TEST_SOURCE) $(LIB_OBJECTS) $(SPOOLES_LIB) $(ARPACK_LIB) | $(TEST_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(SOLID_TEST_SOURCE) $(LIB_OBJECTS) $(LDLIBS)
 
-test: $(BIN) $(TEST_BIN) $(SOLID_TEST_BIN)
+$(STRUCT_TEST_BIN): $(STRUCT_TEST_SOURCE) $(LIB_OBJECTS) $(SPOOLES_LIB) $(ARPACK_LIB) | $(TEST_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(STRUCT_TEST_SOURCE) $(LIB_OBJECTS) $(LDLIBS)
+
+$(EIGEN_TEST_BIN): $(EIGEN_TEST_SOURCE) $(LIB_OBJECTS) $(SPOOLES_LIB) $(ARPACK_LIB) | $(TEST_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(EIGEN_TEST_SOURCE) $(LIB_OBJECTS) $(LDLIBS)
+
+test: $(BIN) $(TEST_BIN) $(SOLID_TEST_BIN) $(STRUCT_TEST_BIN) $(EIGEN_TEST_BIN)
 	mkdir -p $(BUILD_DIR)/test-work
 	./$(TEST_BIN) $(BUILD_DIR)/test-work
 	./$(SOLID_TEST_BIN) $(BUILD_DIR)/test-work
+	./$(STRUCT_TEST_BIN) $(BUILD_DIR)/test-work
+	./$(EIGEN_TEST_BIN) $(BUILD_DIR)/test-work
 	CCX_C="$(CURDIR)/$(BIN)" sh tests/run_official_truss.sh
 	CCX_C="$(CURDIR)/$(BIN)" sh tests/run_official_solids.sh
+	CCX_C="$(CURDIR)/$(BIN)" sh tests/run_official_structures.sh
+	CCX_C="$(CURDIR)/$(BIN)" sh tests/run_official_eigen.sh
 
 clean:
 	rm -rf $(BUILD_DIR) $(BIN) tests/output

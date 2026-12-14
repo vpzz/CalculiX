@@ -75,15 +75,70 @@ static int write_text(FILE *stream, const char *format, ...)
  * model：模型；file：输出文件；error：错误对象。
  * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
  */
+/*
+ * 返回单元对应的 FRD 单元类型码；弹簧和阻尼器没有几何单元。
+ * type：单元类型。
+ * 返回值：FRD 类型码，无几何单元返回 0。
+ */
+static int frd_element_type(CcxElementType type)
+{
+    switch (type) {
+    case CCX_ELEMENT_T3D2:
+    case CCX_ELEMENT_B31:
+        return 11;
+    case CCX_ELEMENT_B32:
+        return 12;
+    case CCX_ELEMENT_CPS3:
+    case CCX_ELEMENT_CPE3:
+    case CCX_ELEMENT_S3:
+        return 8;
+    case CCX_ELEMENT_CPS4:
+    case CCX_ELEMENT_CPE4:
+    case CCX_ELEMENT_S4:
+    case CCX_ELEMENT_S4R:
+        return 7;
+    case CCX_ELEMENT_CPS6:
+    case CCX_ELEMENT_CPE6:
+    case CCX_ELEMENT_S6:
+        return 10;
+    case CCX_ELEMENT_CPS8:
+    case CCX_ELEMENT_CPE8:
+    case CCX_ELEMENT_S8:
+    case CCX_ELEMENT_S8R:
+        return 9;
+    case CCX_ELEMENT_C3D4:
+        return 3;
+    case CCX_ELEMENT_C3D8:
+        return 1;
+    case CCX_ELEMENT_C3D10:
+        return 6;
+    case CCX_ELEMENT_C3D20:
+        return 4;
+    case CCX_ELEMENT_C3D6:
+        return 2;
+    case CCX_ELEMENT_C3D15:
+        return 5;
+    default:
+        return 0;
+    }
+}
+
+/*
+ * 写出 FRD 网格节点块、单元块和材料表头。
+ * model：模型；file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
 static int write_frd_mesh(const CcxModel *model, FILE *file, CcxError *error)
 {
     size_t i;
+    size_t j;
+    size_t written_elements = 0;
 
     if (write_text(file, "    1C\n") == EOF) {
         goto failure;
     }
     if (write_text(file, "    1UPGM               CCX-C\n") == EOF ||
-        write_text(file, "    1UVERSION           PHASE 1\n") == EOF) {
+        write_text(file, "    1UVERSION           PHASE 3\n") == EOF) {
         goto failure;
     }
     for (i = 0; i < (size_t)model->material_count; ++i) {
@@ -102,18 +157,43 @@ static int write_frd_mesh(const CcxModel *model, FILE *file, CcxError *error)
             goto failure;
         }
     }
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        if (frd_element_type(model->elements[i].type) != 0) {
+            ++written_elements;
+        }
+    }
     if (write_text(file, " -3\n") == EOF ||
-        write_text(file, "    3C%30zu%38d\n", (size_t)model->element_count, 1) == EOF) {
+        write_text(file, "    3C%30zu%38d\n", written_elements, 1) == EOF) {
         goto failure;
     }
     for (i = 0; i < (size_t)model->element_count; ++i) {
         const CcxElement *element = &model->elements[i];
+        int frd_type = frd_element_type(element->type);
+        if (frd_type == 0) {
+            continue;
+        }
         if (write_text(file, " -1%10" PRId64 "%5d%5d%5d\n",
-                       element->id, 11, 0, 1) == EOF ||
-            write_text(file, " -2%10" PRId64 "%10" PRId64 "\n",
-                       model->nodes[element->node_index[0]].id,
-                       model->nodes[element->node_index[1]].id) == EOF) {
+                       element->id, frd_type, 0, 1) == EOF) {
             goto failure;
+        }
+        for (j = 0; j < (size_t)element->node_count; j += 10) {
+            size_t k;
+            size_t limit = j + 10;
+            if (write_text(file, " -2") == EOF) {
+                goto failure;
+            }
+            if (limit > (size_t)element->node_count) {
+                limit = (size_t)element->node_count;
+            }
+            for (k = j; k < limit; ++k) {
+                if (write_text(file, "%10" PRId64,
+                               model->nodes[element->node_index[k]].id) == EOF) {
+                    goto failure;
+                }
+            }
+            if (write_text(file, "\n") == EOF) {
+                goto failure;
+            }
         }
     }
     if (write_text(file, " -3\n") == EOF) {
@@ -771,6 +851,185 @@ int ccx_output_write_results(const CcxModel *model, const CcxAnalysisSpec *spec,
         return status;
     }
     status = write_frd_file(model, spec, result, file, error);
+    if (status == CCX_OK) {
+        status = close_output_file(file, "frd", error);
+    } else {
+        fclose(file);
+    }
+    if (status != CCX_OK) {
+        return status;
+    }
+
+    status = open_output_file(output_base, ".sta", &file, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = write_sta_file(spec, file, error);
+    if (status == CCX_OK) {
+        status = close_output_file(file, "sta", error);
+    } else {
+        fclose(file);
+    }
+    if (status != CCX_OK) {
+        return status;
+    }
+
+    status = open_output_file(output_base, ".cvg", &file, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = write_cvg_file(file, error);
+    if (status == CCX_OK) {
+        status = close_output_file(file, "cvg", error);
+    } else {
+        fclose(file);
+    }
+    return status;
+}
+
+/*
+ * 写出模态特征值或屈曲因子表到 .dat 文件。
+ * model：模型；spec：分析请求；result：特征值结果；file：输出文件；
+ * error：错误对象。返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+static int write_dat_eigen_file(const CcxModel *model,
+                                const CcxAnalysisSpec *spec,
+                                const CcxEigenResult *result, FILE *file,
+                                CcxError *error)
+{
+    ccx_int mode;
+
+    (void)model;
+    (void)spec;
+    if (result->is_buckling) {
+        if (write_text(file,
+                       "\n                        S T E P       1\n\n\n"
+                       "     B U C K L I N G   F A C T O R   O U T P U T\n\n"
+                       " MODE NO       BUCKLING\n"
+                       "                FACTOR\n\n") == EOF) {
+            ccx_error_set(error, CCX_ERR_IO, 0, "写入屈曲输出表头失败");
+            return error->code;
+        }
+        for (mode = 0; mode < result->mode_count; ++mode) {
+            if (write_text(file, "%7" PRId64 "   %12.7E\n",
+                           mode + 1, result->eigenvalues[mode]) == EOF) {
+                ccx_error_set(error, CCX_ERR_IO, 0, "写入屈曲因子失败");
+                return error->code;
+            }
+        }
+    } else {
+        if (write_text(file,
+                       "\n                        S T E P       1\n\n\n"
+                       "     E I G E N V A L U E   O U T P U T\n\n"
+                       " MODE NO    EIGENVALUE                       FREQUENCY\n"
+                       "                                     REAL PART"
+                       "            IMAGINARY PART\n"
+                       "                           (RAD/TIME)      "
+                       "(CYCLES/TIME     (RAD/TIME)\n\n") == EOF) {
+            ccx_error_set(error, CCX_ERR_IO, 0, "写入模态输出表头失败");
+            return error->code;
+        }
+        for (mode = 0; mode < result->mode_count; ++mode) {
+            if (write_text(file,
+                           "%7" PRId64 "   %12.7E   %12.7E   %12.7E"
+                           "   0.0000000E+00\n",
+                           mode + 1, result->eigenvalues[mode],
+                           result->omegas[mode],
+                           result->frequencies[mode]) == EOF) {
+                ccx_error_set(error, CCX_ERR_IO, 0, "写入模态特征值失败");
+                return error->code;
+            }
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 写出一个模态振型的 FRD 节点位移块。
+ * model：模型；result：特征值结果；mode：模态索引；file：输出文件；
+ * error：错误对象。返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+static int write_frd_mode_displacement(const CcxModel *model,
+                                       const CcxEigenResult *result,
+                                       ccx_int mode, FILE *file,
+                                       CcxError *error)
+{
+    size_t i;
+    size_t global_dof_count = (size_t)model->node_count * 6;
+    const double *mode_shape =
+        &result->mode_shapes[(size_t)mode * global_dof_count];
+
+    if (write_text(file, " -4  DISP        4    1\n"
+                         " -5  D1          1    2    1    0\n"
+                         " -5  D2          1    2    2    0\n"
+                         " -5  D3          1    2    3    0\n"
+                         " -5  ALL         1    2    0    0    1ALL\n") == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < (size_t)model->node_count; ++i) {
+        if (write_text(file, " -1%10" PRId64 "%12.5E%12.5E%12.5E\n",
+                       model->nodes[i].id, mode_shape[i * 6],
+                       mode_shape[i * 6 + 1], mode_shape[i * 6 + 2]) == EOF) {
+            goto failure;
+        }
+    }
+    if (write_text(file, " -3\n") == EOF) {
+        goto failure;
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入模态振型失败");
+    return error->code;
+}
+
+/*
+ * 生成模态或屈曲结果文件：.dat 因子表、.frd 网格与可选振型、.sta 和 .cvg。
+ * model：模型；spec：分析请求；result：特征值结果；output_base：不含扩展名的输出路径；
+ * error：错误对象。返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int ccx_output_write_eigen_results(const CcxModel *model,
+                                   const CcxAnalysisSpec *spec,
+                                   const CcxEigenResult *result,
+                                   const char *output_base, CcxError *error)
+{
+    FILE *file = NULL;
+    int status;
+    ccx_int mode;
+
+    status = open_output_file(output_base, ".dat", &file, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = write_dat_eigen_file(model, spec, result, file, error);
+    if (status == CCX_OK) {
+        status = close_output_file(file, "dat", error);
+    } else {
+        fclose(file);
+    }
+    if (status != CCX_OK) {
+        return status;
+    }
+
+    status = open_output_file(output_base, ".frd", &file, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = write_frd_mesh(model, file, error);
+    if (status == CCX_OK && spec->node_file_u) {
+        for (mode = 0; mode < result->mode_count && status == CCX_OK; ++mode) {
+            status = write_frd_step_header(model, spec, file, error);
+            if (status == CCX_OK) {
+                status = write_frd_mode_displacement(model, result, mode,
+                                                     file, error);
+            }
+        }
+    }
+    if (status == CCX_OK &&
+        write_text(file, " 9999\n") == EOF) {
+        ccx_error_set(error, CCX_ERR_IO, 0, "写入 FRD 结束标记失败");
+        status = error->code;
+    }
     if (status == CCX_OK) {
         status = close_output_file(file, "frd", error);
     } else {

@@ -32,6 +32,30 @@ static const CcxQuadraturePoint tri3_rule_points[] = {
     {{1.0 / 6.0, 2.0 / 3.0, 0.0}, 1.0 / 6.0}
 };
 
+static const CcxQuadraturePoint wedge6_rule_points[] = {
+    {{1.0 / 6.0, 1.0 / 6.0, -0.5773502691896258}, 1.0 / 6.0},
+    {{2.0 / 3.0, 1.0 / 6.0, -0.5773502691896258}, 1.0 / 6.0},
+    {{1.0 / 6.0, 2.0 / 3.0, -0.5773502691896258}, 1.0 / 6.0},
+    {{1.0 / 6.0, 1.0 / 6.0, 0.5773502691896258}, 1.0 / 6.0},
+    {{2.0 / 3.0, 1.0 / 6.0, 0.5773502691896258}, 1.0 / 6.0},
+    {{1.0 / 6.0, 2.0 / 3.0, 0.5773502691896258}, 1.0 / 6.0}
+};
+
+static const CcxQuadraturePoint wedge15_rule_points[] = {
+    {{0.091576213509771, 0.091576213509771, -0.5773502691896258}, 0.054975871827661},
+    {{0.816847572980459, 0.091576213509771, -0.5773502691896258}, 0.054975871827661},
+    {{0.091576213509771, 0.816847572980459, -0.5773502691896258}, 0.054975871827661},
+    {{0.445948490915965, 0.445948490915965, -0.5773502691896258}, 0.111690794839005},
+    {{0.108103018168070, 0.445948490915965, -0.5773502691896258}, 0.111690794839005},
+    {{0.445948490915965, 0.108103018168070, -0.5773502691896258}, 0.111690794839005},
+    {{0.091576213509771, 0.091576213509771, 0.5773502691896258}, 0.054975871827661},
+    {{0.816847572980459, 0.091576213509771, 0.5773502691896258}, 0.054975871827661},
+    {{0.091576213509771, 0.816847572980459, 0.5773502691896258}, 0.054975871827661},
+    {{0.445948490915965, 0.445948490915965, 0.5773502691896258}, 0.111690794839005},
+    {{0.108103018168070, 0.445948490915965, 0.5773502691896258}, 0.111690794839005},
+    {{0.445948490915965, 0.108103018168070, 0.5773502691896258}, 0.111690794839005}
+};
+
 static const CcxQuadraturePoint quad4_rule_points[] = {
     {{-ccx_inv_sqrt3, -ccx_inv_sqrt3, 0.0}, 1.0},
     {{ccx_inv_sqrt3, -ccx_inv_sqrt3, 0.0}, 1.0},
@@ -200,6 +224,17 @@ static const double hex20_node_natural[20][3] = {
     {0.0, -1.0, 1.0}, {1.0, 0.0, 1.0}, {0.0, 1.0, 1.0}, {-1.0, 0.0, 1.0},
     {-1.0, -1.0, 0.0}, {1.0, -1.0, 0.0}, {1.0, 1.0, 0.0}, {-1.0, 1.0, 0.0}
 };
+static const double wedge6_node_natural[6][3] = {
+    {0.0, 0.0, -1.0}, {1.0, 0.0, -1.0}, {0.0, 1.0, -1.0},
+    {0.0, 0.0, 1.0}, {1.0, 0.0, 1.0}, {0.0, 1.0, 1.0}
+};
+static const double wedge15_node_natural[15][3] = {
+    {0.0, 0.0, -1.0}, {1.0, 0.0, -1.0}, {0.0, 1.0, -1.0},
+    {0.0, 0.0, 1.0}, {1.0, 0.0, 1.0}, {0.0, 1.0, 1.0},
+    {0.5, 0.0, -1.0}, {0.5, 0.5, -1.0}, {0.0, 0.5, -1.0},
+    {0.5, 0.0, 1.0}, {0.5, 0.5, 1.0}, {0.0, 0.5, 1.0},
+    {0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}
+};
 
 /*
  * 返回单元类型对应的静态积分规则。
@@ -243,6 +278,14 @@ const CcxQuadratureRule *ccx_solid_quadrature(CcxElementType type)
         (int)(sizeof(hex20_rule_points) / sizeof(hex20_rule_points[0])),
         hex20_rule_points
     };
+    static const CcxQuadratureRule wedge6_rule = {
+        (int)(sizeof(wedge6_rule_points) / sizeof(wedge6_rule_points[0])),
+        wedge6_rule_points
+    };
+    static const CcxQuadratureRule wedge15_rule = {
+        (int)(sizeof(wedge15_rule_points) / sizeof(wedge15_rule_points[0])),
+        wedge15_rule_points
+    };
 
     switch (type) {
     case CCX_ELEMENT_T3D2:
@@ -267,8 +310,13 @@ const CcxQuadratureRule *ccx_solid_quadrature(CcxElementType type)
         return &hex8_rule;
     case CCX_ELEMENT_C3D20:
         return &hex20_rule;
+    case CCX_ELEMENT_C3D6:
+        return &wedge6_rule;
+    case CCX_ELEMENT_C3D15:
+        return &wedge15_rule;
+    default:
+        return NULL;
     }
-    return NULL;
 }
 
 /*
@@ -500,6 +548,94 @@ static void shape_function_3d(CcxShapeFamily family, int node_count,
                     hex20_node_natural[i][other[1]];
             }
         }
+    } else if (family == CCX_SHAPE_WEDGE6) {
+        double l[3];
+        double bottom;
+        double top;
+        double dl[3][2];
+        int j;
+        l[0] = 1.0 - r - s;
+        l[1] = r;
+        l[2] = s;
+        dl[0][0] = -1.0; dl[0][1] = -1.0;
+        dl[1][0] = 1.0;  dl[1][1] = 0.0;
+        dl[2][0] = 0.0;  dl[2][1] = 1.0;
+        bottom = 0.5 * (1.0 - t);
+        top = 0.5 * (1.0 + t);
+        for (i = 0; i < 3; ++i) {
+            shape[i] = l[i] * bottom;
+            shape[i + 3] = l[i] * top;
+            dshape[i][0] = dl[i][0] * bottom;
+            dshape[i][1] = dl[i][1] * bottom;
+            dshape[i][2] = -0.5 * l[i];
+            dshape[i + 3][0] = dl[i][0] * top;
+            dshape[i + 3][1] = dl[i][1] * top;
+            dshape[i + 3][2] = 0.5 * l[i];
+            for (j = 0; j < 2; ++j) {
+                dshape[i + 3][j] = dl[i][j] * top;
+            }
+        }
+    } else if (family == CCX_SHAPE_WEDGE15) {
+        double l[3];
+        double tri[6];
+        double dtri[6][2];
+        double mb = 0.5 * t * (t - 1.0);
+        double mt = 0.5 * t * (t + 1.0);
+        double mm = 1.0 - t * t;
+        double dmb = t - 0.5;
+        double dmt = t + 0.5;
+        double dmm = -2.0 * t;
+        double nb = 0.5 * (1.0 - t);
+        double nt = 0.5 * (1.0 + t);
+        int j;
+        l[0] = 1.0 - r - s;
+        l[1] = r;
+        l[2] = s;
+        tri[0] = l[0] * (2.0 * l[0] - 1.0);
+        tri[1] = l[1] * (2.0 * l[1] - 1.0);
+        tri[2] = l[2] * (2.0 * l[2] - 1.0);
+        tri[3] = 4.0 * l[0] * l[1];
+        tri[4] = 4.0 * l[1] * l[2];
+        tri[5] = 4.0 * l[2] * l[0];
+        dtri[0][0] = -(4.0 * l[0] - 1.0);
+        dtri[0][1] = -(4.0 * l[0] - 1.0);
+        dtri[1][0] = 4.0 * l[1] - 1.0;
+        dtri[1][1] = 0.0;
+        dtri[2][0] = 0.0;
+        dtri[2][1] = 4.0 * l[2] - 1.0;
+        dtri[3][0] = 4.0 * (l[0] - l[1]);
+        dtri[3][1] = -4.0 * l[1];
+        dtri[4][0] = 4.0 * l[2];
+        dtri[4][1] = 4.0 * l[1];
+        dtri[5][0] = -4.0 * l[2];
+        dtri[5][1] = 4.0 * (l[0] - l[2]);
+        for (i = 0; i < 3; ++i) {
+            shape[i] = tri[i] * mb;
+            shape[i + 3] = tri[i] * mt;
+            dshape[i][0] = dtri[i][0] * mb;
+            dshape[i][1] = dtri[i][1] * mb;
+            dshape[i][2] = tri[i] * dmb;
+            dshape[i + 3][0] = dtri[i][0] * mt;
+            dshape[i + 3][1] = dtri[i][1] * mt;
+            dshape[i + 3][2] = tri[i] * dmt;
+        }
+        for (i = 0; i < 3; ++i) {
+            shape[i + 6] = tri[i + 3] * nb;
+            shape[i + 9] = tri[i + 3] * nt;
+            dshape[i + 6][0] = dtri[i + 3][0] * nb;
+            dshape[i + 6][1] = dtri[i + 3][1] * nb;
+            dshape[i + 6][2] = -0.5 * tri[i + 3];
+            dshape[i + 9][0] = dtri[i + 3][0] * nt;
+            dshape[i + 9][1] = dtri[i + 3][1] * nt;
+            dshape[i + 9][2] = 0.5 * tri[i + 3];
+        }
+        for (i = 0; i < 3; ++i) {
+            shape[i + 12] = tri[i] * mm;
+            dshape[i + 12][0] = dtri[i][0] * mm;
+            dshape[i + 12][1] = dtri[i][1] * mm;
+            dshape[i + 12][2] = tri[i] * dmm;
+        }
+        (void)j;
     }
 }
 
@@ -575,7 +711,7 @@ int ccx_solid_geometry_init(CcxElementType type,
 
     info = ccx_element_type_info(type);
     if (info == NULL || info->dimension < 2) {
-        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "不是阶段2支持的实体单元类型");
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "不是支持的实体单元类型");
         return error->code;
     }
     if (node_count != info->node_count || node_coordinates == NULL) {
@@ -817,6 +953,157 @@ int ccx_solid_stiffness(const CcxSolidGeometry *geometry,
 }
 
 /*
+ * 计算实体单元的一致质量矩阵。
+ * geometry：实体几何；material：含密度的材料；mass：输出 dof*dof 扁平矩阵；
+ * error：错误对象。返回值：成功返回 CCX_OK，缺少密度或积分失败返回错误码。
+ */
+int ccx_solid_mass(const CcxSolidGeometry *geometry,
+                   const CcxMaterial *material, double *mass,
+                   CcxError *error)
+{
+    const CcxQuadratureRule *rule;
+    CcxSolidShape shape;
+    double weight;
+    int dof_count;
+    int point;
+    int i;
+    int j;
+    int component;
+    int status;
+
+    if (geometry == NULL || material == NULL || mass == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "实体质量矩阵输入为空");
+        return error->code;
+    }
+    if (!material->density_defined || !(material->density > 0.0) ||
+        !isfinite(material->density)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "质量矩阵需要材料定义正的 *DENSITY：%s",
+                      material->name);
+        return error->code;
+    }
+    rule = ccx_solid_quadrature(geometry->type);
+    if (rule == NULL) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "实体单元没有积分规则");
+        return error->code;
+    }
+    dof_count = geometry->node_count * geometry->dof_per_node;
+    memset(mass, 0, (size_t)dof_count * (size_t)dof_count * sizeof(*mass));
+    for (point = 0; point < rule->point_count; ++point) {
+        status = ccx_solid_shape_evaluate(geometry, &rule->points[point],
+                                          &shape, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        weight = material->density * rule->points[point].weight *
+                 shape.jacobian_det;
+        if (geometry->dimension == 2) {
+            weight *= geometry->thickness;
+        }
+        for (i = 0; i < geometry->node_count; ++i) {
+            for (j = 0; j < geometry->node_count; ++j) {
+                for (component = 0; component < geometry->dof_per_node;
+                     ++component) {
+                    mass[(size_t)(i * geometry->dof_per_node + component) *
+                             (size_t)dof_count +
+                         (size_t)(j * geometry->dof_per_node + component)] +=
+                        weight * shape.shape[i] * shape.shape[j];
+                }
+            }
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 计算实体单元由当前应力产生的初始应力刚度矩阵。
+ * geometry：实体几何；point_stresses：按积分点顺序排列的六分量整体应力；
+ * point_count：应力积分点数量；stiffness：输出 dof*dof 扁平矩阵；
+ * error：错误对象。返回值：成功返回 CCX_OK，输入或积分失败返回错误码。
+ */
+int ccx_solid_geometric_stiffness(const CcxSolidGeometry *geometry,
+                                  const double *point_stresses,
+                                  int point_count, double *stiffness,
+                                  CcxError *error)
+{
+    const CcxQuadratureRule *rule;
+    CcxSolidShape shape;
+    double stress_matrix[3][3];
+    double value;
+    double weight;
+    int dof_count;
+    int point;
+    int i;
+    int j;
+    int p;
+    int q;
+    int a;
+    int b;
+    int status;
+
+    if (geometry == NULL || point_stresses == NULL || stiffness == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "实体几何刚度输入为空");
+        return error->code;
+    }
+    rule = ccx_solid_quadrature(geometry->type);
+    if (rule == NULL) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "实体单元没有积分规则");
+        return error->code;
+    }
+    if (point_count != rule->point_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "实体应力积分点数量与单元不符");
+        return error->code;
+    }
+    dof_count = geometry->node_count * geometry->dof_per_node;
+    memset(stiffness, 0,
+           (size_t)dof_count * (size_t)dof_count * sizeof(*stiffness));
+    for (point = 0; point < point_count; ++point) {
+        const double *stress = &point_stresses[(size_t)point * 6];
+        status = ccx_solid_shape_evaluate(geometry, &rule->points[point],
+                                          &shape, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        stress_matrix[0][0] = stress[0];
+        stress_matrix[1][1] = stress[1];
+        stress_matrix[2][2] = stress[2];
+        stress_matrix[0][1] = stress[3];
+        stress_matrix[1][0] = stress[3];
+        stress_matrix[0][2] = stress[4];
+        stress_matrix[2][0] = stress[4];
+        stress_matrix[1][2] = stress[5];
+        stress_matrix[2][1] = stress[5];
+        weight = rule->points[point].weight * shape.jacobian_det;
+        if (geometry->dimension == 2) {
+            weight *= geometry->thickness;
+        }
+        for (a = 0; a < geometry->node_count; ++a) {
+            for (b = 0; b < geometry->node_count; ++b) {
+                value = 0.0;
+                for (p = 0; p < geometry->dimension; ++p) {
+                    for (q = 0; q < geometry->dimension; ++q) {
+                        value += shape.derivative_global[a][p] *
+                                 stress_matrix[p][q] *
+                                 shape.derivative_global[b][q];
+                    }
+                }
+                for (i = 0; i < geometry->dof_per_node; ++i) {
+                    for (j = 0; j < geometry->dof_per_node; ++j) {
+                        if (i == j) {
+                            stiffness[(size_t)(a * geometry->dof_per_node + i) *
+                                          (size_t)dof_count +
+                                      (size_t)(b * geometry->dof_per_node + j)] +=
+                                value * weight;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return CCX_OK;
+}
+
+/*
  * 返回指定类型指定面的局部节点索引表。
  * info：单元类型信息；face：从 1 开始的边或面编号；indices：输出节点索引；
  * count：输出节点数；error：错误对象。
@@ -847,6 +1134,15 @@ static int face_node_indices(const CcxElementTypeInfo *info, int face,
         {1, 2, 6, 5, 9, 18, 13, 17},
         {2, 3, 7, 6, 10, 19, 14, 18},
         {3, 0, 4, 7, 11, 16, 15, 19}
+    };
+    static const int wedge6_faces[5][4] = {
+        {0, 2, 1, -1}, {3, 4, 5, -1}, {0, 1, 4, 3},
+        {1, 2, 5, 4}, {2, 0, 3, 5}
+    };
+    static const int wedge15_faces[5][8] = {
+        {0, 2, 1, 8, 7, 6, -1, -1}, {3, 4, 5, 9, 10, 11, -1, -1},
+        {0, 1, 4, 3, 6, 13, 9, 12}, {1, 2, 5, 4, 7, 14, 10, 13},
+        {2, 0, 3, 5, 8, 12, 11, 14}
     };
     int i;
 
@@ -894,6 +1190,18 @@ static int face_node_indices(const CcxElementTypeInfo *info, int face,
     case CCX_SHAPE_HEX20:
         for (i = 0; i < *count; ++i) {
             indices[i] = hex20_faces[face - 1][i];
+        }
+        break;
+    case CCX_SHAPE_WEDGE6:
+        *count = (face <= 2) ? 3 : 4;
+        for (i = 0; i < *count; ++i) {
+            indices[i] = wedge6_faces[face - 1][i];
+        }
+        break;
+    case CCX_SHAPE_WEDGE15:
+        *count = (face <= 2) ? 6 : 8;
+        for (i = 0; i < *count; ++i) {
+            indices[i] = wedge15_faces[face - 1][i];
         }
         break;
     default:
@@ -1365,6 +1673,14 @@ static int node_natural_coordinates(CcxShapeFamily family, int node,
         table = hex20_node_natural;
         count = 20;
         break;
+    case CCX_SHAPE_WEDGE6:
+        table = wedge6_node_natural;
+        count = 6;
+        break;
+    case CCX_SHAPE_WEDGE15:
+        table = wedge15_node_natural;
+        count = 15;
+        break;
     default:
         return 0;
     }
@@ -1447,6 +1763,25 @@ static int polynomial_basis(CcxShapeFamily family, const double natural[3],
             }
         }
         return count;
+    }
+    if (family == CCX_SHAPE_WEDGE6) {
+        basis[0] = 1.0;
+        basis[1] = r;
+        basis[2] = s;
+        basis[3] = t;
+        return 4;
+    }
+    if (family == CCX_SHAPE_WEDGE15) {
+        basis[0] = 1.0;
+        basis[1] = r;
+        basis[2] = s;
+        basis[3] = r * r;
+        basis[4] = s * s;
+        basis[5] = r * s;
+        basis[6] = t;
+        basis[7] = r * t;
+        basis[8] = s * t;
+        return 9;
     }
     return 0;
 }
@@ -1547,16 +1882,18 @@ int ccx_solid_extrapolate_to_nodes(const CcxSolidGeometry *geometry,
 {
     const CcxQuadratureRule *rule;
     double *vandermonde = NULL;
+    double *normal = NULL;
     double *inverse = NULL;
+    double *tmp = NULL;
     double *weights = NULL;
     double basis[27];
     double node_basis[27];
     double natural[3];
     int basis_count;
-    int size;
     int i;
     int j;
     int k;
+    int l;
     int component;
     int status;
 
@@ -1574,32 +1911,49 @@ int ccx_solid_extrapolate_to_nodes(const CcxSolidGeometry *geometry,
     natural[1] = 0.0;
     natural[2] = 0.0;
     basis_count = polynomial_basis(geometry->info->family, natural, basis);
-    if (basis_count != point_count) {
+    if (basis_count <= 0 || basis_count > point_count) {
         ccx_error_set(error, CCX_ERR_MODEL, 0, "节点外推基函数数量不符");
         return error->code;
     }
-    size = point_count;
-    vandermonde = (double *)calloc((size_t)size * (size_t)size,
+    vandermonde = (double *)calloc((size_t)point_count * (size_t)basis_count,
                                    sizeof(*vandermonde));
-    inverse = (double *)calloc((size_t)size * (size_t)size, sizeof(*inverse));
-    weights = (double *)calloc((size_t)size, sizeof(*weights));
-    if (vandermonde == NULL || inverse == NULL || weights == NULL) {
+    normal = (double *)calloc((size_t)basis_count * (size_t)basis_count,
+                              sizeof(*normal));
+    inverse = (double *)calloc((size_t)basis_count * (size_t)basis_count,
+                               sizeof(*inverse));
+    tmp = (double *)calloc((size_t)basis_count, sizeof(*tmp));
+    weights = (double *)calloc((size_t)point_count, sizeof(*weights));
+    if (vandermonde == NULL || normal == NULL || inverse == NULL ||
+        tmp == NULL || weights == NULL) {
         free(vandermonde);
+        free(normal);
         free(inverse);
+        free(tmp);
         free(weights);
         ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配节点外推数组失败");
         return error->code;
     }
-    for (i = 0; i < size; ++i) {
+    for (i = 0; i < point_count; ++i) {
         polynomial_basis(geometry->info->family, rule->points[i].natural, basis);
-        for (j = 0; j < size; ++j) {
-            vandermonde[i * size + j] = basis[j];
+        for (j = 0; j < basis_count; ++j) {
+            vandermonde[i * basis_count + j] = basis[j];
         }
     }
-    status = invert_square(vandermonde, size, inverse, error);
+    for (i = 0; i < point_count; ++i) {
+        for (j = 0; j < basis_count; ++j) {
+            for (k = 0; k < basis_count; ++k) {
+                normal[j * basis_count + k] +=
+                    vandermonde[i * basis_count + j] *
+                    vandermonde[i * basis_count + k];
+            }
+        }
+    }
+    status = invert_square(normal, basis_count, inverse, error);
     if (status != CCX_OK) {
         free(vandermonde);
+        free(normal);
         free(inverse);
+        free(tmp);
         free(weights);
         return status;
     }
@@ -1609,27 +1963,37 @@ int ccx_solid_extrapolate_to_nodes(const CcxSolidGeometry *geometry,
     for (i = 0; i < geometry->node_count; ++i) {
         if (!node_natural_coordinates(geometry->info->family, i, natural)) {
             free(vandermonde);
+            free(normal);
             free(inverse);
+            free(tmp);
             free(weights);
             ccx_error_set(error, CCX_ERR_MODEL, 0, "节点自然坐标表无效");
             return error->code;
         }
         polynomial_basis(geometry->info->family, natural, node_basis);
-        for (j = 0; j < size; ++j) {
+        for (l = 0; l < basis_count; ++l) {
+            tmp[l] = 0.0;
+            for (k = 0; k < basis_count; ++k) {
+                tmp[l] += node_basis[k] * inverse[k * basis_count + l];
+            }
+        }
+        for (j = 0; j < point_count; ++j) {
             weights[j] = 0.0;
-            for (k = 0; k < size; ++k) {
-                weights[j] += node_basis[k] * inverse[k * size + j];
+            for (l = 0; l < basis_count; ++l) {
+                weights[j] += tmp[l] * vandermonde[j * basis_count + l];
             }
         }
         for (component = 0; component < component_count; ++component) {
-            for (j = 0; j < size; ++j) {
+            for (j = 0; j < point_count; ++j) {
                 nodal_results[i * component_count + component] +=
                     weights[j] * point_values[j * component_count + component];
             }
         }
     }
     free(vandermonde);
+    free(normal);
     free(inverse);
+    free(tmp);
     free(weights);
     return CCX_OK;
 }

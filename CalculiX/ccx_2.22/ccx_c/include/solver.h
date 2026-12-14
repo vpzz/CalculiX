@@ -27,4 +27,10 @@ int ccx_solver_spooles_solve(ccx_int equation_count, const CcxSolverEntry *entri
                              size_t entry_count, const double *rhs, double *solution,
                              CcxSolverInfo *info, CcxError *error);
 
+int ccx_solver_arpack_generalized(
+    ccx_int equation_count, const CcxSolverEntry *a_entries, size_t a_entry_count,
+    const CcxSolverEntry *b_entries, size_t b_entry_count, ccx_int requested_count,
+    double tolerance, double *eigenvalues, double *eigenvectors,
+    ccx_int *mode_count, CcxError *error);
+
 #endif

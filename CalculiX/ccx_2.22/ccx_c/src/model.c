@@ -71,6 +71,14 @@ void ccx_model_free(CcxModel *model)
     for (i = 0; i < (size_t)model->element_set_count; ++i) {
         free(model->element_sets[i].ids);
     }
+    for (i = 0; i < (size_t)model->equation_count; ++i) {
+        free(model->equations[i].terms);
+    }
+    for (i = 0; i < (size_t)model->surface_count; ++i) {
+        free(model->surfaces[i].node_indices);
+    }
+    free(model->equations);
+    free(model->surfaces);
     free(model->node_sets);
     free(model->element_sets);
     free(model->nodes);
@@ -271,6 +279,14 @@ int ccx_model_add_element_typed(CcxModel *model, ccx_int id, CcxElementType type
         element->node_index[i] = CCX_INDEX_NONE;
     }
     element->section_index = CCX_INDEX_NONE;
+    element->spring_defined = 0;
+    element->spring_stiffness = 0.0;
+    element->spring_dof1 = 0;
+    element->spring_dof2 = 0;
+    element->dashpot_defined = 0;
+    element->dashpot_coefficient = 0.0;
+    element->dashpot_dof1 = 0;
+    element->dashpot_dof2 = 0;
     return CCX_OK;
 }
 
@@ -450,7 +466,7 @@ int ccx_model_add_section_full(CcxModel *model, const char *elset_name,
     }
     if (fabs(offset) > 1.0e-14) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "阶段2只支持 OFFSET=0 的平面截面");
+                      "当前实现只支持 OFFSET=0 的平面截面");
         return error->code;
     }
     set_index = ccx_model_find_element_set(model, elset_name);
@@ -513,6 +529,7 @@ int ccx_model_add_section_full(CcxModel *model, const char *elset_name,
     section = &model->sections[model->section_count];
     memset(section, 0, sizeof(*section));
     section->material_index = material_index;
+    section->kind = CCX_SECTION_SOLID;
     section->dimension = dimension;
     section->area = (dimension == 3) ? 1.0 : area;
     section->offset = offset;
@@ -558,8 +575,8 @@ int ccx_model_add_constraint(CcxModel *model, ccx_int node_index, int first_dof,
         ccx_error_set(error, CCX_ERR_MODEL, 0, "约束引用了不存在的节点");
         return error->code;
     }
-    if (first_dof < 1 || first_dof > 3 || last_dof < first_dof || last_dof > 3) {
-        ccx_error_set(error, CCX_ERR_INPUT, 0, "约束自由度范围必须位于 1 到 3");
+    if (first_dof < 1 || first_dof > 6 || last_dof < first_dof || last_dof > 6) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "约束自由度范围必须位于 1 到 6");
         return error->code;
     }
     for (dof = first_dof; dof <= last_dof; ++dof) {
@@ -604,8 +621,8 @@ int ccx_model_add_load(CcxModel *model, ccx_int node_index, int dof, double valu
         ccx_error_set(error, CCX_ERR_MODEL, 0, "集中力引用了不存在的节点");
         return error->code;
     }
-    if (dof < 1 || dof > 3) {
-        ccx_error_set(error, CCX_ERR_INPUT, 0, "集中力自由度必须为 1、2 或 3");
+    if (dof < 1 || dof > 6) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "集中载荷自由度必须为 1 到 6");
         return error->code;
     }
     if (!isfinite(value)) {
@@ -649,7 +666,7 @@ int ccx_model_add_pressure(CcxModel *model, const CcxElement *element,
     info = ccx_element_type_info(element->type);
     if (info == NULL || info->dimension < 2) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "阶段2只对二维和三维实体施加压力");
+                      "压力标签施加到了非实体单元");
         return error->code;
     }
     if (face < 1 || face > info->face_count) {
@@ -702,9 +719,11 @@ int ccx_model_add_gravity(CcxModel *model, const CcxElement *element,
     }
     element_index = (ccx_int)(element - model->elements);
     info = ccx_element_type_info(element->type);
-    if (info == NULL || info->dimension < 2) {
+    if (info == NULL || (info->category != CCX_CATEGORY_SOLID &&
+                         info->category != CCX_CATEGORY_BEAM &&
+                         info->category != CCX_CATEGORY_SHELL)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "阶段2只对二维和三维实体施加 GRAV 体力");
+                      "GRAV 体力只作用于实体、梁和壳单元");
         return error->code;
     }
     if (!isfinite(magnitude)) {
@@ -738,6 +757,98 @@ int ccx_model_add_gravity(CcxModel *model, const CcxElement *element,
     for (i = 0; i < 3; ++i) {
         load->direction[i] = direction[i] / norm;
     }
+    return CCX_OK;
+}
+
+/*
+ * 为壳单元添加法向压力载荷记录。
+ * model：模型；element：壳单元；pressure：压力值；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_model_add_shell_pressure(CcxModel *model, const CcxElement *element,
+                                 double pressure, CcxError *error)
+{
+    const CcxElementTypeInfo *info;
+    ccx_int element_index;
+    int status;
+    CcxDistributedLoad *load;
+
+    if (element == NULL || model->element_count == 0 ||
+        element < model->elements ||
+        element >= model->elements + model->element_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "壳压力引用了不属于当前模型的单元");
+        return error->code;
+    }
+    element_index = (ccx_int)(element - model->elements);
+    info = ccx_element_type_info(element->type);
+    if (info == NULL || info->category != CCX_CATEGORY_SHELL) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "壳压力只能作用于壳单元");
+        return error->code;
+    }
+    if (!isfinite(pressure)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "壳压力必须为有限数");
+        return error->code;
+    }
+    status = reserve_array((void **)&model->dloads, &model->dload_capacity,
+                           model->dload_count + 1, sizeof(*model->dloads),
+                           "分布载荷数组", error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    load = &model->dloads[model->dload_count++];
+    memset(load, 0, sizeof(*load));
+    load->kind = CCX_DLOAD_SHELL_PRESSURE;
+    load->element_index = element_index;
+    load->magnitude = pressure;
+    return CCX_OK;
+}
+
+/*
+ * 为梁单元添加局部 1 或 2 方向的均布载荷记录。
+ * model：模型；element：梁单元；local_axis：1 或 2；magnitude：单位长度载荷；
+ * error：错误对象。返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_model_add_beam_pressure(CcxModel *model, const CcxElement *element,
+                                int local_axis, double magnitude,
+                                CcxError *error)
+{
+    const CcxElementTypeInfo *info;
+    ccx_int element_index;
+    int status;
+    CcxDistributedLoad *load;
+
+    if (element == NULL || model->element_count == 0 ||
+        element < model->elements ||
+        element >= model->elements + model->element_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "梁分布载荷引用了不属于当前模型的单元");
+        return error->code;
+    }
+    element_index = (ccx_int)(element - model->elements);
+    info = ccx_element_type_info(element->type);
+    if (info == NULL || info->category != CCX_CATEGORY_BEAM) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "梁分布载荷只能作用于梁单元");
+        return error->code;
+    }
+    if (local_axis != 1 && local_axis != 2) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "梁分布载荷方向必须为 P1 或 P2");
+        return error->code;
+    }
+    if (!isfinite(magnitude)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "梁分布载荷必须为有限数");
+        return error->code;
+    }
+    status = reserve_array((void **)&model->dloads, &model->dload_capacity,
+                           model->dload_count + 1, sizeof(*model->dloads),
+                           "分布载荷数组", error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    load = &model->dloads[model->dload_count++];
+    memset(load, 0, sizeof(*load));
+    load->kind = CCX_DLOAD_BEAM_PRESSURE;
+    load->element_index = element_index;
+    load->face = local_axis;
+    load->magnitude = magnitude;
     return CCX_OK;
 }
 
@@ -923,7 +1034,7 @@ int ccx_model_constrained(const CcxModel *model, ccx_int node_index, int dof)
 {
     size_t i;
 
-    if (dof < 1 || dof > 3) {
+    if (dof < 1 || dof > 6) {
         return 0;
     }
     for (i = 0; i < (size_t)model->constraint_count; ++i) {
@@ -933,4 +1044,573 @@ int ccx_model_constrained(const CcxModel *model, ccx_int node_index, int dof)
         }
     }
     return 0;
+}
+
+
+/*
+ * 向模型加入梁截面并绑定单元集合。
+ * model：模型；elset_name：梁单元集合名称；material_name：材料名称；
+ * shape：1 为矩形，2 为椭圆/圆形；dim1、dim2：局部 1、2 方向尺寸或直径；
+ * axis：梁局部 1 方向参考向量；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_model_add_beam_section(CcxModel *model, const char *elset_name,
+                               const char *material_name, int shape,
+                               double dim1, double dim2, const double axis[3],
+                               CcxError *error)
+{
+    ccx_int set_index;
+    ccx_int material_index;
+    ccx_int element_index;
+    const CcxElementTypeInfo *info;
+    double norm;
+    size_t i;
+    int status;
+    CcxSection *section;
+
+    if (shape != 1 && shape != 2) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "梁截面形状必须为矩形或圆形");
+        return error->code;
+    }
+    if (!(dim1 > 0.0) || !(dim2 > 0.0) || !isfinite(dim1) || !isfinite(dim2)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "梁截面尺寸必须为正的有限数");
+        return error->code;
+    }
+    norm = 0.0;
+    for (i = 0; i < 3; ++i) {
+        if (!isfinite(axis[i])) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0, "梁截面方向向量必须为有限数");
+            return error->code;
+        }
+        norm += axis[i] * axis[i];
+    }
+    if (!(norm > 0.0)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "梁截面方向向量长度必须为正");
+        return error->code;
+    }
+    set_index = ccx_model_find_element_set(model, elset_name);
+    if (set_index == CCX_INDEX_NONE ||
+        model->element_sets[set_index].count == 0) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "梁截面引用了不存在或为空的单元集合：%s", elset_name);
+        return error->code;
+    }
+    material_index = ccx_model_find_material(model, material_name);
+    if (material_index == CCX_INDEX_NONE) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "梁截面引用了不存在的材料：%s",
+                      material_name);
+        return error->code;
+    }
+    for (i = 0; i < (size_t)model->element_sets[set_index].count; ++i) {
+        element_index = ccx_model_find_element(
+            model, model->element_sets[set_index].ids[i]);
+        if (element_index == CCX_INDEX_NONE) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "单元集合引用了不存在的单元");
+            return error->code;
+        }
+        info = ccx_element_type_info(model->elements[element_index].type);
+        if (info == NULL || info->category != CCX_CATEGORY_BEAM) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "梁截面只能赋予梁单元：%" PRId64,
+                          model->elements[element_index].id);
+            return error->code;
+        }
+        if (model->elements[element_index].section_index != CCX_INDEX_NONE) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0, "单元截面重复定义：%" PRId64,
+                          model->elements[element_index].id);
+            return error->code;
+        }
+    }
+    status = reserve_array((void **)&model->sections, &model->section_capacity,
+                           model->section_count + 1, sizeof(*model->sections),
+                           "截面数组", error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    section = &model->sections[model->section_count];
+    memset(section, 0, sizeof(*section));
+    section->material_index = material_index;
+    section->kind = CCX_SECTION_BEAM;
+    section->dimension = 1;
+    section->area = dim1 * dim2;
+    section->offset = 0.0;
+    section->beam_shape = shape;
+    section->beam_dim1 = dim1;
+    section->beam_dim2 = dim2;
+    for (i = 0; i < 3; ++i) {
+        section->beam_axis[i] = axis[i] / sqrt(norm);
+    }
+    snprintf(section->elset, sizeof(section->elset), "%s", elset_name);
+    for (i = 0; i < (size_t)model->element_sets[set_index].count; ++i) {
+        element_index = ccx_model_find_element(
+            model, model->element_sets[set_index].ids[i]);
+        model->elements[element_index].section_index = (ccx_int)model->section_count;
+    }
+    ++model->section_count;
+    return CCX_OK;
+}
+
+/*
+ * 向模型加入等厚度壳截面并绑定壳单元集合。
+ * model：模型；elset_name：壳单元集合名称；material_name：材料名称；
+ * thickness：壳厚度；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_model_add_shell_section(CcxModel *model, const char *elset_name,
+                                const char *material_name, double thickness,
+                                CcxError *error)
+{
+    ccx_int set_index;
+    ccx_int material_index;
+    ccx_int element_index;
+    const CcxElementTypeInfo *info;
+    size_t i;
+    int status;
+    CcxSection *section;
+
+    if (!(thickness > 0.0) || !isfinite(thickness)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "壳厚度必须为正的有限数");
+        return error->code;
+    }
+    set_index = ccx_model_find_element_set(model, elset_name);
+    if (set_index == CCX_INDEX_NONE ||
+        model->element_sets[set_index].count == 0) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "壳截面引用了不存在或为空的单元集合：%s", elset_name);
+        return error->code;
+    }
+    material_index = ccx_model_find_material(model, material_name);
+    if (material_index == CCX_INDEX_NONE) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "壳截面引用了不存在的材料：%s",
+                      material_name);
+        return error->code;
+    }
+    for (i = 0; i < (size_t)model->element_sets[set_index].count; ++i) {
+        element_index = ccx_model_find_element(
+            model, model->element_sets[set_index].ids[i]);
+        if (element_index == CCX_INDEX_NONE) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "单元集合引用了不存在的单元");
+            return error->code;
+        }
+        info = ccx_element_type_info(model->elements[element_index].type);
+        if (info == NULL || info->category != CCX_CATEGORY_SHELL) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "壳截面只能赋予壳单元：%" PRId64,
+                          model->elements[element_index].id);
+            return error->code;
+        }
+        if (model->elements[element_index].section_index != CCX_INDEX_NONE) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0, "单元截面重复定义：%" PRId64,
+                          model->elements[element_index].id);
+            return error->code;
+        }
+    }
+    status = reserve_array((void **)&model->sections, &model->section_capacity,
+                           model->section_count + 1, sizeof(*model->sections),
+                           "截面数组", error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    section = &model->sections[model->section_count];
+    memset(section, 0, sizeof(*section));
+    section->material_index = material_index;
+    section->kind = CCX_SECTION_SHELL;
+    section->dimension = 2;
+    section->area = thickness;
+    section->offset = 0.0;
+    snprintf(section->elset, sizeof(section->elset), "%s", elset_name);
+    for (i = 0; i < (size_t)model->element_sets[set_index].count; ++i) {
+        element_index = ccx_model_find_element(
+            model, model->element_sets[set_index].ids[i]);
+        model->elements[element_index].section_index = (ccx_int)model->section_count;
+    }
+    ++model->section_count;
+    return CCX_OK;
+}
+
+/*
+ * 为单元集合中的弹簧单元设置线性刚度与方向自由度。
+ * model：模型；elset_name：弹簧单元集合；dof1、dof2：SPRING1/2 的自由度编号，
+ * SPRINGA 传 0；stiffness：弹簧刚度；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_model_set_spring(CcxModel *model, const char *elset_name,
+                         int dof1, int dof2, double stiffness, CcxError *error)
+{
+    ccx_int set_index;
+    ccx_int element_index;
+    const CcxElementTypeInfo *info;
+    size_t i;
+    int status;
+
+    if (!(stiffness > 0.0) || !isfinite(stiffness)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "弹簧刚度必须为正的有限数");
+        return error->code;
+    }
+    set_index = ccx_model_find_element_set(model, elset_name);
+    if (set_index == CCX_INDEX_NONE ||
+        model->element_sets[set_index].count == 0) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "弹簧定义引用了不存在或为空的单元集合：%s", elset_name);
+        return error->code;
+    }
+    for (i = 0; i < (size_t)model->element_sets[set_index].count; ++i) {
+        element_index = ccx_model_find_element(
+            model, model->element_sets[set_index].ids[i]);
+        info = ccx_element_type_info(model->elements[element_index].type);
+        if (info == NULL || info->category != CCX_CATEGORY_SPRING) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "弹簧定义只能赋予弹簧单元：%" PRId64,
+                          model->elements[element_index].id);
+            return error->code;
+        }
+        if (info->type == CCX_ELEMENT_SPRINGA) {
+            if (dof1 != 0 || dof2 != 0) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "SPRINGA 不接受方向自由度行");
+                return error->code;
+            }
+        } else if (info->type == CCX_ELEMENT_SPRING1) {
+            if (dof1 < 1 || dof1 > 6 || dof2 != 0) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "SPRING1 需要一个 1 到 6 的方向自由度");
+                return error->code;
+            }
+        } else if (dof1 < 1 || dof1 > 6 || dof2 < 1 || dof2 > 6) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "SPRING2 需要两个 1 到 6 的方向自由度");
+            return error->code;
+        }
+        status = model->elements[element_index].spring_defined;
+        if (status) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0, "弹簧定义重复：%" PRId64,
+                          model->elements[element_index].id);
+            return error->code;
+        }
+        model->elements[element_index].spring_defined = 1;
+        model->elements[element_index].spring_stiffness = stiffness;
+        model->elements[element_index].spring_dof1 = dof1;
+        model->elements[element_index].spring_dof2 = dof2;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 为单元集合中的阻尼器单元设置线性阻尼系数。
+ * model：模型；elset_name：阻尼器单元集合；dof1、dof2：方向自由度；
+ * coefficient：阻尼系数；error：错误对象。静态分析中阻尼器不产生刚度。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_model_set_dashpot(CcxModel *model, const char *elset_name,
+                          int dof1, int dof2, double coefficient,
+                          CcxError *error)
+{
+    ccx_int set_index;
+    ccx_int element_index;
+    const CcxElementTypeInfo *info;
+    size_t i;
+
+    if (!(coefficient > 0.0) || !isfinite(coefficient)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "阻尼系数必须为正的有限数");
+        return error->code;
+    }
+    set_index = ccx_model_find_element_set(model, elset_name);
+    if (set_index == CCX_INDEX_NONE ||
+        model->element_sets[set_index].count == 0) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "阻尼器定义引用了不存在或为空的单元集合：%s", elset_name);
+        return error->code;
+    }
+    for (i = 0; i < (size_t)model->element_sets[set_index].count; ++i) {
+        element_index = ccx_model_find_element(
+            model, model->element_sets[set_index].ids[i]);
+        info = ccx_element_type_info(model->elements[element_index].type);
+        if (info == NULL || info->category != CCX_CATEGORY_DASHPOT) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "阻尼器定义只能赋予阻尼器单元：%" PRId64,
+                          model->elements[element_index].id);
+            return error->code;
+        }
+        if (info->type == CCX_ELEMENT_DASHPOTA) {
+            if (dof1 != 0 || dof2 != 0) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "DASHPOTA 不接受方向自由度行");
+                return error->code;
+            }
+        } else if (info->type == CCX_ELEMENT_DASHPOT1) {
+            if (dof1 < 1 || dof1 > 6 || dof2 != 0) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "DASHPOT1 需要一个 1 到 6 的方向自由度");
+                return error->code;
+            }
+        } else if (dof1 < 1 || dof1 > 6 || dof2 < 1 || dof2 > 6) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "DASHPOT2 需要两个 1 到 6 的方向自由度");
+            return error->code;
+        }
+        if (model->elements[element_index].dashpot_defined) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0, "阻尼器定义重复：%" PRId64,
+                          model->elements[element_index].id);
+            return error->code;
+        }
+        model->elements[element_index].dashpot_defined = 1;
+        model->elements[element_index].dashpot_coefficient = coefficient;
+        model->elements[element_index].dashpot_dof1 = dof1;
+        model->elements[element_index].dashpot_dof2 = dof2;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 加入一条多点约束方程并复制方程项。
+ * model：模型；terms：方程项数组，node_index 为节点索引，dof 为 1 到 6；
+ * term_count：方程项数；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_model_add_equation(CcxModel *model, const CcxMpcTerm *terms,
+                           int term_count, CcxError *error)
+{
+    int status;
+    int i;
+    int j;
+    CcxMpcEquation *equation;
+
+    if (terms == NULL || term_count < 2) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "多点约束方程至少需要两项");
+        return error->code;
+    }
+    for (i = 0; i < term_count; ++i) {
+        if (terms[i].node_index < 0 || terms[i].node_index >= model->node_count) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "多点约束引用了不存在的节点");
+            return error->code;
+        }
+        if (terms[i].dof < 1 || terms[i].dof > 6 ||
+            !isfinite(terms[i].coefficient)) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0, "多点约束项的自由度或系数无效");
+            return error->code;
+        }
+        for (j = 0; j < i; ++j) {
+            if (terms[j].node_index == terms[i].node_index &&
+                terms[j].dof == terms[i].dof) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "多点约束同一方程中自由度重复");
+                return error->code;
+            }
+        }
+    }
+    if (fabs(terms[0].coefficient) <= 1.0e-300) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "多点约束依赖自由度系数为零");
+        return error->code;
+    }
+    status = reserve_array((void **)&model->equations, &model->equation_capacity,
+                           model->equation_count + 1, sizeof(*model->equations),
+                           "多点约束方程数组", error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    equation = &model->equations[model->equation_count];
+    equation->terms = (CcxMpcTerm *)calloc((size_t)term_count,
+                                           sizeof(*equation->terms));
+    if (equation->terms == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配多点约束项失败");
+        return error->code;
+    }
+    equation->term_count = term_count;
+    for (i = 0; i < term_count; ++i) {
+        equation->terms[i] = terms[i];
+    }
+    ++model->equation_count;
+    return CCX_OK;
+}
+
+/*
+ * 创建节点面；名称已存在时直接返回其索引。
+ * model：模型；name：面名称；surface_index：输出面索引；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_model_add_surface(CcxModel *model, const char *name,
+                          ccx_int *surface_index, CcxError *error)
+{
+    ccx_int existing;
+    int status;
+    CcxSurface *surface;
+    size_t length;
+
+    length = strlen(name);
+    if (length == 0 || length >= CCX_NAME_MAX) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "面名称长度无效");
+        return error->code;
+    }
+    existing = ccx_model_find_surface(model, name);
+    if (existing != CCX_INDEX_NONE) {
+        if (surface_index != NULL) {
+            *surface_index = existing;
+        }
+        return CCX_OK;
+    }
+    status = reserve_array((void **)&model->surfaces, &model->surface_capacity,
+                           model->surface_count + 1, sizeof(*model->surfaces),
+                           "面数组", error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    surface = &model->surfaces[model->surface_count];
+    memset(surface, 0, sizeof(*surface));
+    snprintf(surface->name, sizeof(surface->name), "%s", name);
+    if (surface_index != NULL) {
+        *surface_index = (ccx_int)model->surface_count;
+    }
+    ++model->surface_count;
+    return CCX_OK;
+}
+
+/*
+ * 按名称查找面定义。
+ * model：模型；name：面名称。
+ * 返回值：找到返回面索引，找不到返回 CCX_INDEX_NONE。
+ */
+ccx_int ccx_model_find_surface(const CcxModel *model, const char *name)
+{
+    size_t i;
+
+    for (i = 0; i < (size_t)model->surface_count; ++i) {
+        if (ccx_names_equal(model->surfaces[i].name, name)) {
+            return (ccx_int)i;
+        }
+    }
+    return CCX_INDEX_NONE;
+}
+
+/*
+ * 向面加入一个节点索引，重复节点忽略。
+ * model：模型；surface_index：面索引；node_index：节点索引；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_model_add_surface_node(CcxModel *model, ccx_int surface_index,
+                               ccx_int node_index, CcxError *error)
+{
+    int status;
+    CcxSurface *surface;
+    size_t i;
+
+    if (surface_index < 0 || surface_index >= model->surface_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "面索引无效");
+        return error->code;
+    }
+    if (node_index < 0 || node_index >= model->node_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "面引用了不存在的节点");
+        return error->code;
+    }
+    surface = &model->surfaces[surface_index];
+    for (i = 0; i < (size_t)surface->node_count; ++i) {
+        if (surface->node_indices[i] == node_index) {
+            return CCX_OK;
+        }
+    }
+    status = reserve_array((void **)&surface->node_indices,
+                           &surface->node_capacity, surface->node_count + 1,
+                           sizeof(*surface->node_indices), "面节点数组", error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    surface->node_indices[surface->node_count++] = node_index;
+    return CCX_OK;
+}
+
+/*
+ * 返回实体或壳单元某个面的节点索引。
+ * model：模型；element：模型内单元；face：从 1 开始的面编号；
+ * node_indices：输出节点索引数组，容量至少为 20；node_count：输出节点数量；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，面无效或单元类别不支持返回相应错误码。
+ */
+int ccx_model_element_face_nodes(const CcxModel *model, const CcxElement *element,
+                                 int face, ccx_int *node_indices,
+                                 int *node_count, CcxError *error)
+{
+    static const int tri3[3][2] = {{0, 1}, {1, 2}, {2, 0}};
+    static const int tri6[3][3] = {{0, 1, 3}, {1, 2, 4}, {2, 0, 5}};
+    static const int quad4[4][2] = {{0, 1}, {1, 2}, {2, 3}, {3, 0}};
+    static const int quad8[4][3] = {{0, 1, 4}, {1, 2, 5}, {2, 3, 6}, {3, 0, 7}};
+    static const int tet4[4][3] = {{0, 1, 2}, {0, 3, 1}, {1, 3, 2}, {2, 3, 0}};
+    static const int tet10[4][6] = {
+        {0, 1, 2, 4, 5, 6}, {0, 3, 1, 7, 8, 4},
+        {1, 3, 2, 8, 9, 5}, {2, 3, 0, 9, 7, 6}};
+    static const int hex8[6][4] = {
+        {0, 3, 2, 1}, {4, 5, 6, 7}, {0, 1, 5, 4},
+        {1, 2, 6, 5}, {2, 3, 7, 6}, {3, 0, 4, 7}};
+    static const int hex20[6][8] = {
+        {0, 3, 2, 1, 11, 10, 9, 8}, {4, 5, 6, 7, 12, 13, 14, 15},
+        {0, 1, 5, 4, 8, 17, 12, 16}, {1, 2, 6, 5, 9, 18, 13, 17},
+        {2, 3, 7, 6, 10, 19, 14, 18}, {3, 0, 4, 7, 11, 16, 15, 19}};
+    static const int wedge6[5][4] = {
+        {0, 2, 1, -1}, {3, 4, 5, -1}, {0, 1, 4, 3},
+        {1, 2, 5, 4}, {2, 0, 3, 5}};
+    static const int wedge15[5][8] = {
+        {0, 2, 1, 8, 7, 6, -1, -1}, {3, 4, 5, 9, 10, 11, -1, -1},
+        {0, 1, 4, 3, 6, 13, 9, 12}, {1, 2, 5, 4, 7, 14, 10, 13},
+        {2, 0, 3, 5, 8, 12, 11, 14}};
+    static const int shell_tri3[2][3] = {{0, 1, 2}, {0, 2, 1}};
+    static const int shell_quad4[2][4] = {{0, 1, 2, 3}, {0, 3, 2, 1}};
+    static const int shell_tri6[2][6] = {{0, 1, 2, 3, 4, 5}, {0, 2, 1, 5, 4, 3}};
+    static const int shell_quad8[2][8] = {
+        {0, 1, 2, 3, 4, 5, 6, 7}, {0, 3, 2, 1, 7, 6, 5, 4}};
+    const CcxElementTypeInfo *info = ccx_element_type_info(element->type);
+    const int *mapping = NULL;
+    int count = 0;
+    int i;
+
+    (void)model;
+    if (info == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "单元类型无效");
+        return error->code;
+    }
+    if (info->category == CCX_CATEGORY_SHELL) {
+        if (face < 1 || face > 2) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0, "壳单元面编号无效：%d", face);
+            return error->code;
+        }
+        switch (info->family) {
+        case CCX_SHAPE_TRI3: mapping = shell_tri3[face - 1]; count = 3; break;
+        case CCX_SHAPE_QUAD4: mapping = shell_quad4[face - 1]; count = 4; break;
+        case CCX_SHAPE_TRI6: mapping = shell_tri6[face - 1]; count = 6; break;
+        case CCX_SHAPE_QUAD8: mapping = shell_quad8[face - 1]; count = 8; break;
+        default: break;
+        }
+    } else if (info->category == CCX_CATEGORY_SOLID) {
+        if (face < 1 || face > info->face_count) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0, "实体单元面编号无效：%d", face);
+            return error->code;
+        }
+        switch (info->family) {
+        case CCX_SHAPE_TRI3: mapping = tri3[face - 1]; count = 2; break;
+        case CCX_SHAPE_TRI6: mapping = tri6[face - 1]; count = 3; break;
+        case CCX_SHAPE_QUAD4: mapping = quad4[face - 1]; count = 2; break;
+        case CCX_SHAPE_QUAD8: mapping = quad8[face - 1]; count = 3; break;
+        case CCX_SHAPE_TET4: mapping = tet4[face - 1]; count = 3; break;
+        case CCX_SHAPE_TET10: mapping = tet10[face - 1]; count = 6; break;
+        case CCX_SHAPE_HEX8: mapping = hex8[face - 1]; count = 4; break;
+        case CCX_SHAPE_HEX20: mapping = hex20[face - 1]; count = 8; break;
+        case CCX_SHAPE_WEDGE6: mapping = wedge6[face - 1]; count = 3;
+            if (face > 2) { count = 4; }
+            break;
+        case CCX_SHAPE_WEDGE15: mapping = wedge15[face - 1]; count = 6;
+            if (face > 2) { count = 8; }
+            break;
+        default: break;
+        }
+    }
+    if (mapping == NULL || count == 0) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "单元类别不支持面定义");
+        return error->code;
+    }
+    for (i = 0; i < count; ++i) {
+        if (mapping[i] < 0 || mapping[i] >= element->node_count) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "单元面节点映射无效");
+            return error->code;
+        }
+        node_indices[i] = element->node_index[mapping[i]];
+    }
+    *node_count = count;
+    return CCX_OK;
 }

@@ -10,6 +10,7 @@
 #define CCX_FIELD_MAX 256
 #define CCX_OPTION_MAX 16
 #define CCX_OPTION_NAME_MAX 64
+#define CCX_EQUATION_TERM_MAX 512
 
 /*
  * 一行关键字的解析结果。
@@ -38,6 +39,8 @@ typedef enum CcxBlock {
     BLOCK_SOLID_SECTION,
     BLOCK_STEP,
     BLOCK_STATIC,
+    BLOCK_FREQUENCY,
+    BLOCK_BUCKLE,
     BLOCK_CLOAD,
     BLOCK_EL_PRINT,
     BLOCK_NODE_PRINT,
@@ -47,7 +50,15 @@ typedef enum CcxBlock {
     BLOCK_TEMPERATURE,
     BLOCK_INITIAL_CONDITIONS,
     BLOCK_EXPANSION,
-    BLOCK_DENSITY
+    BLOCK_DENSITY,
+    BLOCK_BEAM_SECTION,
+    BLOCK_SHELL_SECTION,
+    BLOCK_EQUATION,
+    BLOCK_SURFACE,
+    BLOCK_COUPLING,
+    BLOCK_KINEMATIC,
+    BLOCK_SPRING,
+    BLOCK_DASHPOT
 } CcxBlock;
 
 /*
@@ -78,6 +89,26 @@ typedef struct CcxParserState {
     int el_file_seen;                                     /* 是否已出现 *EL FILE。 */
     int node_print_seen;                                  /* 是否已出现 *NODE PRINT。 */
     int el_print_seen;                                    /* 是否已出现 *EL PRINT。 */
+    ccx_int equation_expected;                            /* 当前方程期待的总项数，0 表示等待下一方程。 */
+    ccx_int equation_collected;                           /* 当前方程已读取的项数。 */
+    CcxMpcTerm equation_terms[CCX_EQUATION_TERM_MAX];     /* 当前方程项缓存。 */
+    ccx_int equation_in_block;                            /* 当前 *EQUATION 块完成的方程数。 */
+    ccx_int active_surface;                               /* 当前 *SURFACE 索引，无则为 -1。 */
+    ccx_int coupling_ref_node;                            /* *COUPLING 参考节点索引。 */
+    ccx_int coupling_surface;                             /* *COUPLING 引用的面索引。 */
+    int coupling_pending;                                 /* 是否等待紧随的 *KINEMATIC。 */
+    int kinematic_dofs[3];                                /* *KINEMATIC 选择的行进方向自由度。 */
+    char coupling_name[CCX_NAME_MAX];                     /* *COUPLING 约束名。 */
+    char property_elset[CCX_NAME_MAX];                    /* 当前 SPRING 或 DASHPOT 属性的单元集合名。 */
+    int connection_has_dofs;                              /* SPRING1/2、DASHPOT1/2 是否已读自由度行。 */
+    int connection_dof1;                                  /* 当前连接单元第一方向自由度。 */
+    int connection_dof2;                                  /* 当前连接单元第二方向自由度。 */
+    int connection_completed;                             /* 当前连接属性是否已写入模型。 */
+    int beam_dims_read;                                   /* 梁截面尺寸行是否已读。 */
+    int beam_shape;                                       /* 当前梁截面形状：1 矩形，2 圆形。 */
+    double beam_dim1;                                     /* 梁截面局部 1 方向尺寸。 */
+    double beam_dim2;                                     /* 梁截面局部 2 方向尺寸。 */
+    double beam_axis[3];                                  /* 梁截面局部 1 方向参考向量。 */
 } CcxParserState;
 
 /*
@@ -372,22 +403,40 @@ static int finish_block(CcxParserState *state)
     case BLOCK_ELSET:
     case BLOCK_BOUNDARY:
     case BLOCK_CLOAD:
-    case BLOCK_EL_PRINT:
-    case BLOCK_NODE_PRINT:
     case BLOCK_NODE_FILE:
     case BLOCK_EL_FILE:
     case BLOCK_DLOAD:
     case BLOCK_TEMPERATURE:
     case BLOCK_INITIAL_CONDITIONS:
+    case BLOCK_SURFACE:
+    case BLOCK_KINEMATIC:
         if (state->block_data_count == 0) {
             ccx_error_set(state->error, CCX_ERR_INPUT, line,
                           "关键字 %s 缺少数据行", state->last_keyword);
             status = state->error->code;
         }
         break;
+    case BLOCK_EL_PRINT:
+        if (state->block_data_count == 0 &&
+            state->spec->el_print_frequency != 0.0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "*EL PRINT 缺少输出分量行");
+            status = state->error->code;
+        }
+        break;
+    case BLOCK_NODE_PRINT:
+        if (state->block_data_count == 0 &&
+            state->spec->node_print_frequency != 0.0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "*NODE PRINT 缺少输出分量行");
+            status = state->error->code;
+        }
+        break;
     case BLOCK_ELASTIC:
     case BLOCK_EXPANSION:
     case BLOCK_DENSITY:
+    case BLOCK_FREQUENCY:
+    case BLOCK_BUCKLE:
         if (state->block_data_count != 1) {
             ccx_error_set(state->error, CCX_ERR_INPUT, line,
                           "关键字 %s 需要且只能有一行数据",
@@ -402,6 +451,51 @@ static int finish_block(CcxParserState *state)
                           "关键字 %s 的数据行数量与单元维数不符",
                           state->last_keyword);
             status = state->error->code;
+        }
+        break;
+    case BLOCK_BEAM_SECTION:
+        if (state->block_data_count < 1 || state->block_data_count > 2) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "*BEAM SECTION 需要 1 或 2 行数据");
+            status = state->error->code;
+        } else if (!state->beam_dims_read) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "*BEAM SECTION 缺少截面尺寸行");
+            status = state->error->code;
+        } else {
+            status = ccx_model_add_beam_section(
+                state->model, state->section_elset, state->section_material,
+                state->beam_shape, state->beam_dim1, state->beam_dim2,
+                state->beam_axis, state->error);
+            if (status != CCX_OK) {
+                stamp_error_line(state);
+            }
+        }
+        break;
+    case BLOCK_SHELL_SECTION:
+        if (state->block_data_count != 1) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "*SHELL SECTION 需要且只能有一行厚度数据");
+            status = state->error->code;
+        }
+        break;
+    case BLOCK_EQUATION:
+        if (state->equation_expected != 0 || state->equation_in_block == 0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "*EQUATION 数据不完整或没有方程");
+            status = state->error->code;
+        }
+        break;
+    case BLOCK_COUPLING:
+    case BLOCK_SPRING:
+    case BLOCK_DASHPOT:
+        if (state->block == BLOCK_SPRING || state->block == BLOCK_DASHPOT) {
+            if (!state->connection_completed) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                              "关键字 %s 缺少完整的属性数据",
+                              state->last_keyword);
+                status = state->error->code;
+            }
         }
         break;
     case BLOCK_MATERIAL:
@@ -429,10 +523,95 @@ static int finish_block(CcxParserState *state)
         status = state->error->code;
     }
     if (status == CCX_OK && state->block == BLOCK_NODE_PRINT &&
+        state->spec->node_print_frequency != 0.0 &&
         !state->spec->node_print_u && !state->spec->node_print_rf) {
         ccx_error_set(state->error, CCX_ERR_INPUT, line,
                       "*NODE PRINT 的输出项必须包含 U 或 RF");
         status = state->error->code;
+    }
+    if (status == CCX_OK && state->block == BLOCK_KINEMATIC) {
+        const CcxSurface *surface;
+        const CcxNode *ref_node;
+        int d;
+        int node_pos;
+        surface = &state->model->surfaces[state->coupling_surface];
+        ref_node = &state->model->nodes[state->coupling_ref_node];
+        for (node_pos = 0;
+             node_pos < (int)surface->node_count && status == CCX_OK;
+             ++node_pos) {
+            ccx_int node_index = surface->node_indices[node_pos];
+            const CcxNode *node;
+            double r[3];
+            if (node_index == state->coupling_ref_node) {
+                continue;
+            }
+            node = &state->model->nodes[node_index];
+            for (d = 0; d < 3; ++d) {
+                r[d] = node->xyz[d] - ref_node->xyz[d];
+            }
+            for (d = 0; d < 3 && status == CCX_OK; ++d) {
+                CcxMpcTerm terms[5];
+                int term_count = 0;
+                if (!state->kinematic_dofs[d]) {
+                    continue;
+                }
+                terms[term_count].node_index = node_index;
+                terms[term_count].dof = d + 1;
+                terms[term_count].coefficient = 1.0;
+                ++term_count;
+                terms[term_count].node_index = state->coupling_ref_node;
+                terms[term_count].dof = d + 1;
+                terms[term_count].coefficient = -1.0;
+                ++term_count;
+                if (d == 0) {
+                    if (r[2] != 0.0) {
+                        terms[term_count].node_index = state->coupling_ref_node;
+                        terms[term_count].dof = 5;
+                        terms[term_count].coefficient = -r[2];
+                        ++term_count;
+                    }
+                    if (r[1] != 0.0) {
+                        terms[term_count].node_index = state->coupling_ref_node;
+                        terms[term_count].dof = 6;
+                        terms[term_count].coefficient = r[1];
+                        ++term_count;
+                    }
+                } else if (d == 1) {
+                    if (r[0] != 0.0) {
+                        terms[term_count].node_index = state->coupling_ref_node;
+                        terms[term_count].dof = 6;
+                        terms[term_count].coefficient = -r[0];
+                        ++term_count;
+                    }
+                    if (r[2] != 0.0) {
+                        terms[term_count].node_index = state->coupling_ref_node;
+                        terms[term_count].dof = 4;
+                        terms[term_count].coefficient = r[2];
+                        ++term_count;
+                    }
+                } else {
+                    if (r[1] != 0.0) {
+                        terms[term_count].node_index = state->coupling_ref_node;
+                        terms[term_count].dof = 4;
+                        terms[term_count].coefficient = -r[1];
+                        ++term_count;
+                    }
+                    if (r[0] != 0.0) {
+                        terms[term_count].node_index = state->coupling_ref_node;
+                        terms[term_count].dof = 5;
+                        terms[term_count].coefficient = r[0];
+                        ++term_count;
+                    }
+                }
+                if (term_count >= 2) {
+                    status = ccx_model_add_equation(state->model, terms,
+                                                    term_count, state->error);
+                    if (status != CCX_OK) {
+                        stamp_error_line(state);
+                    }
+                }
+            }
+        }
     }
     state->block = BLOCK_NONE;
     state->block_line = 0;
@@ -666,13 +845,26 @@ static int parse_boundary_data(CcxParserState *state, char *fields[], int count)
     int last_dof;
     int status;
 
-    if (count < 2 || count > 3) {
+    if (count < 2 || count > 4) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*BOUNDARY 数据行需要 节点或集合,起始自由度[,终止自由度]");
+                      "*BOUNDARY 数据行需要 节点或集合,起始自由度[,终止自由度[,数值]]");
         return state->error->code;
     }
+    if (count == 4) {
+        double prescribed = 0.0;
+        if (!ccx_parse_double(fields[3], &prescribed)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*BOUNDARY 指定位移数值无效");
+            return state->error->code;
+        }
+        if (prescribed != 0.0) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "阶段3只支持零位移固定约束");
+            return state->error->code;
+        }
+    }
     if (!ccx_parse_int64(fields[1], &first_value) ||
-        (count == 3 && !ccx_parse_int64(fields[2], &last_value))) {
+        (count >= 3 && !ccx_parse_int64(fields[2], &last_value))) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*BOUNDARY 自由度编号无效");
         return state->error->code;
@@ -680,10 +872,10 @@ static int parse_boundary_data(CcxParserState *state, char *fields[], int count)
     if (count == 2) {
         last_value = first_value;
     }
-    if (first_value < 1 || first_value > 3 ||
-        last_value < first_value || last_value > 3) {
+    if (first_value < 1 || first_value > 6 ||
+        last_value < first_value || last_value > 6) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*BOUNDARY 自由度范围必须位于 1 到 3");
+                      "*BOUNDARY 自由度范围必须位于 1 到 6");
         return state->error->code;
     }
     first_dof = (int)first_value;
@@ -732,7 +924,7 @@ static int parse_elastic_data(CcxParserState *state, char *fields[], int count)
 
     if (count > 2) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "阶段2只支持无温度依赖的 *ELASTIC 数据");
+                      "当前实现只支持无温度依赖的 *ELASTIC 数据");
         return state->error->code;
     }
     if (count != 2 || !ccx_parse_double(fields[0], &young) ||
@@ -791,9 +983,9 @@ static int parse_cload_data(CcxParserState *state, char *fields[], int count)
                       "*CLOAD 数据行需要 节点号或集合,自由度,集中力值");
         return state->error->code;
     }
-    if (dof_value < 1 || dof_value > 3) {
+    if (dof_value < 1 || dof_value > 6) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*CLOAD 自由度必须为 1、2 或 3");
+                      "*CLOAD 自由度必须为 1 到 6");
         return state->error->code;
     }
     if (ccx_parse_int64(fields[0], &token_id)) {
@@ -976,6 +1168,76 @@ static int parse_initial_temperature_data(CcxParserState *state,
  * state：解析器状态；fields：数据字段；count：字段数量。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
  */
+/*
+ * 为一个具体单元添加 *DLOAD 记录，按单元类别解释载荷标签。
+ * state：解析器状态；element：目标单元；label：载荷标签；face：P1..P6 中的面号，
+ * P 为 0；magnitude：载荷幅值；direction：GRAV 方向；gravity：是否为重力；
+ * error：错误对象。返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+static int add_dload_for_element(CcxParserState *state, const CcxElement *element,
+                                 const char *label, int face, double magnitude,
+                                 const double direction[3], int gravity,
+                                 CcxError *error)
+{
+    const CcxElementTypeInfo *info = ccx_element_type_info(element->type);
+    int status;
+
+    if (info == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "分布载荷目标单元类型无效");
+        return error->code;
+    }
+    if (gravity) {
+        status = ccx_model_add_gravity(state->model, element, magnitude,
+                                       direction, error);
+        if (status != CCX_OK) {
+            stamp_error_line(state);
+        }
+        return status;
+    }
+    if (ccx_names_equal(label, "P")) {
+        if (info->category != CCX_CATEGORY_SHELL) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, state->line,
+                          "标签 P 只用于壳单元");
+            return error->code;
+        }
+        status = ccx_model_add_shell_pressure(state->model, element, magnitude,
+                                              error);
+        if (status != CCX_OK) {
+            stamp_error_line(state);
+        }
+        return status;
+    }
+    if (info->category == CCX_CATEGORY_BEAM) {
+        if (face != 1 && face != 2) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, state->line,
+                          "梁单元只支持 P1 和 P2 分布载荷");
+            return error->code;
+        }
+        status = ccx_model_add_beam_pressure(state->model, element, face,
+                                             magnitude, error);
+        if (status != CCX_OK) {
+            stamp_error_line(state);
+        }
+        return status;
+    }
+    if (info->category != CCX_CATEGORY_SOLID) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, state->line,
+                      "该单元类别不支持 *DLOAD 标签 %s", label);
+        return error->code;
+    }
+    status = ccx_model_add_pressure(state->model, element, face, magnitude,
+                                    error);
+    if (status != CCX_OK) {
+        stamp_error_line(state);
+    }
+    return status;
+}
+
+/*
+ * 解析 *DLOAD 一行数据，支持实体 P1..P6、壳 P、梁 P1/P2 和 GRAV 体力。
+ * state：解析器状态；fields：数据字段；count：字段数量。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
 static int parse_dload_data(CcxParserState *state, char *fields[], int count)
 {
     const char *label;
@@ -988,6 +1250,7 @@ static int parse_dload_data(CcxParserState *state, char *fields[], int count)
     int face = 0;
     int status;
     size_t i;
+    int is_shell_pressure;
     const CcxElement *element;
 
     if (count < 3 || !ccx_parse_double(fields[2], &magnitude)) {
@@ -997,6 +1260,7 @@ static int parse_dload_data(CcxParserState *state, char *fields[], int count)
     }
     label = fields[1];
     gravity = ccx_names_equal(label, "GRAV");
+    is_shell_pressure = ccx_names_equal(label, "P");
     if (gravity) {
         if (count != 6 ||
             !ccx_parse_double(fields[3], &direction[0]) ||
@@ -1009,7 +1273,7 @@ static int parse_dload_data(CcxParserState *state, char *fields[], int count)
     } else if (count == 3 && (label[0] == 'P' || label[0] == 'p') &&
                label[1] >= '1' && label[1] <= '6' && label[2] == '\0') {
         face = label[1] - '0';
-    } else {
+    } else if (!(is_shell_pressure && count == 3)) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                       "*DLOAD 不支持载荷类型：%s", label);
         return state->error->code;
@@ -1022,15 +1286,8 @@ static int parse_dload_data(CcxParserState *state, char *fields[], int count)
             return state->error->code;
         }
         element = &state->model->elements[element_index];
-        if (gravity) {
-            status = ccx_model_add_gravity(state->model, element, magnitude,
-                                           direction, state->error);
-        } else {
-            status = ccx_model_add_pressure(state->model, element, face,
-                                            magnitude, state->error);
-        }
-        stamp_error_line(state);
-        return status;
+        return add_dload_for_element(state, element, label, face, magnitude,
+                                     direction, gravity, state->error);
     }
     set_index = ccx_model_find_element_set(state->model, fields[0]);
     if (set_index == CCX_INDEX_NONE) {
@@ -1047,14 +1304,8 @@ static int parse_dload_data(CcxParserState *state, char *fields[], int count)
         element_index = ccx_model_find_element(
             state->model, state->model->element_sets[set_index].ids[i]);
         element = &state->model->elements[element_index];
-        if (gravity) {
-            status = ccx_model_add_gravity(state->model, element, magnitude,
-                                           direction, state->error);
-        } else {
-            status = ccx_model_add_pressure(state->model, element, face,
-                                            magnitude, state->error);
-        }
-        stamp_error_line(state);
+        status = add_dload_for_element(state, element, label, face, magnitude,
+                                       direction, gravity, state->error);
         if (status != CCX_OK) {
             return status;
         }
@@ -1179,6 +1430,493 @@ static int parse_el_file_data(CcxParserState *state, char *fields[], int count)
 }
 
 /*
+ * 解析 *BEAM SECTION 的截面尺寸行或方向向量行。
+ * state：解析器状态；fields：数据字段；count：字段数量。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+static int parse_beam_section_data(CcxParserState *state, char *fields[],
+                                   int count)
+{
+    if (!state->beam_dims_read) {
+        if (count != 2 ||
+            !ccx_parse_double(fields[0], &state->beam_dim1) ||
+            !ccx_parse_double(fields[1], &state->beam_dim2) ||
+            !(state->beam_dim1 > 0.0) || !(state->beam_dim2 > 0.0)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*BEAM SECTION 需要两个正的截面尺寸");
+            return state->error->code;
+        }
+        state->beam_dims_read = 1;
+        return CCX_OK;
+    }
+    if (count != 3 ||
+        !ccx_parse_double(fields[0], &state->beam_axis[0]) ||
+        !ccx_parse_double(fields[1], &state->beam_axis[1]) ||
+        !ccx_parse_double(fields[2], &state->beam_axis[2])) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*BEAM SECTION 方向行需要三个有限数");
+        return state->error->code;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 解析 *SHELL SECTION 的厚度行并立即建立壳截面。
+ * state：解析器状态；fields：数据字段；count：字段数量。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+static int parse_shell_section_data(CcxParserState *state, char *fields[],
+                                    int count)
+{
+    double thickness;
+    int status;
+
+    if (count != 1 || !ccx_parse_double(fields[0], &thickness) ||
+        !(thickness > 0.0)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*SHELL SECTION 需要且只能给出正的厚度");
+        return state->error->code;
+    }
+    status = ccx_model_add_shell_section(state->model, state->section_elset,
+                                         state->section_material, thickness,
+                                         state->error);
+    stamp_error_line(state);
+    return status;
+}
+
+/*
+ * 解析 *EQUATION 的项数行和方程项数据行。
+ * state：解析器状态；fields：数据字段；count：字段数量。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+static int parse_equation_data(CcxParserState *state, char *fields[],
+                               int count)
+{
+    int i;
+    ccx_int value;
+    ccx_int node_index;
+    ccx_int dof_value;
+    double coefficient;
+    int status;
+
+    if (state->equation_expected == 0) {
+        if (count != 1 || !ccx_parse_int64(fields[0], &value) ||
+            value < 2 || value > CCX_EQUATION_TERM_MAX) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*EQUATION 项数必须为 2 到 %d 的整数",
+                          CCX_EQUATION_TERM_MAX);
+            return state->error->code;
+        }
+        state->equation_expected = value;
+        state->equation_collected = 0;
+        return CCX_OK;
+    }
+    if (count == 0 || count % 3 != 0) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*EQUATION 方程项需要 节点,自由度,系数 三元组");
+        return state->error->code;
+    }
+    for (i = 0; i < count; i += 3) {
+        if (!ccx_parse_int64(fields[i], &node_index) ||
+            !ccx_parse_int64(fields[i + 1], &dof_value) ||
+            !ccx_parse_double(fields[i + 2], &coefficient)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*EQUATION 方程项格式无效");
+            return state->error->code;
+        }
+        if (dof_value < 1 || dof_value > 6) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*EQUATION 自由度必须为 1 到 6");
+            return state->error->code;
+        }
+        if (state->equation_collected >= state->equation_expected) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*EQUATION 方程项多于声明数量");
+            return state->error->code;
+        }
+        node_index = ccx_model_find_node(state->model, node_index);
+        if (node_index == CCX_INDEX_NONE) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*EQUATION 引用了不存在的节点");
+            return state->error->code;
+        }
+        state->equation_terms[state->equation_collected].node_index = node_index;
+        state->equation_terms[state->equation_collected].dof = (int)dof_value;
+        state->equation_terms[state->equation_collected].coefficient = coefficient;
+        ++state->equation_collected;
+    }
+    if (state->equation_collected == state->equation_expected) {
+        status = ccx_model_add_equation(state->model, state->equation_terms,
+                                        (int)state->equation_expected,
+                                        state->error);
+        stamp_error_line(state);
+        if (status != CCX_OK) {
+            return status;
+        }
+        state->equation_expected = 0;
+        state->equation_collected = 0;
+        ++state->equation_in_block;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 解析 *SURFACE 一行元素面定义并把展开节点加入当前面。
+ * state：解析器状态；fields：数据字段；count：字段数量。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+static int parse_surface_data(CcxParserState *state, char *fields[], int count)
+{
+    ccx_int token_id;
+    ccx_int element_index;
+    ccx_int set_index;
+    ccx_int face_value;
+    ccx_int node_indices[CCX_MAX_ELEMENT_NODES];
+    int face;
+    int face_node_count;
+    int status;
+    size_t i;
+    size_t j;
+    const char *label;
+    const CcxElement *element;
+
+    if (count != 2) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*SURFACE 需要 单元或集合,面标签");
+        return state->error->code;
+    }
+    label = fields[1];
+    if ((label[0] != 'S' && label[0] != 's') ||
+        !ccx_parse_int64(label + 1, &face_value) ||
+        face_value < 1 || face_value > 100) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*SURFACE 面标签必须为 S1、S2 等格式");
+        return state->error->code;
+    }
+    face = (int)face_value;
+    if (ccx_parse_int64(fields[0], &token_id)) {
+        element_index = ccx_model_find_element(state->model, token_id);
+        if (element_index == CCX_INDEX_NONE) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*SURFACE 引用了不存在的单元：%" PRId64, token_id);
+            return state->error->code;
+        }
+        element = &state->model->elements[element_index];
+        status = ccx_model_element_face_nodes(state->model, element, face,
+                                              node_indices, &face_node_count,
+                                              state->error);
+        stamp_error_line(state);
+        if (status != CCX_OK) {
+            return status;
+        }
+        for (i = 0; i < (size_t)face_node_count; ++i) {
+            status = ccx_model_add_surface_node(state->model,
+                                                state->active_surface,
+                                                node_indices[i], state->error);
+            if (status != CCX_OK) {
+                stamp_error_line(state);
+                return status;
+            }
+        }
+        return CCX_OK;
+    }
+    set_index = ccx_model_find_element_set(state->model, fields[0]);
+    if (set_index == CCX_INDEX_NONE) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*SURFACE 引用了不存在的单元集合：%s", fields[0]);
+        return state->error->code;
+    }
+    for (i = 0; i < (size_t)state->model->element_sets[set_index].count; ++i) {
+        element_index = ccx_model_find_element(
+            state->model, state->model->element_sets[set_index].ids[i]);
+        element = &state->model->elements[element_index];
+        status = ccx_model_element_face_nodes(state->model, element, face,
+                                              node_indices, &face_node_count,
+                                              state->error);
+        stamp_error_line(state);
+        if (status != CCX_OK) {
+            return status;
+        }
+        for (j = 0; j < (size_t)face_node_count; ++j) {
+            status = ccx_model_add_surface_node(state->model,
+                                                state->active_surface,
+                                                node_indices[j], state->error);
+            if (status != CCX_OK) {
+                stamp_error_line(state);
+                return status;
+            }
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 解析 *KINEMATIC 的自由度范围数据行。
+ * state：解析器状态；fields：数据字段；count：字段数量。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+static int parse_kinematic_data(CcxParserState *state, char *fields[],
+                                int count)
+{
+    ccx_int first;
+    ccx_int last;
+    int d;
+
+    if (count < 1 || count > 2 ||
+        !ccx_parse_int64(fields[0], &first) ||
+        (count == 2 && !ccx_parse_int64(fields[1], &last))) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*KINEMATIC 数据行需要 起始自由度[,终止自由度]");
+        return state->error->code;
+    }
+    if (count == 1) {
+        last = first;
+    }
+    if (first < 1 || first > 3 || last < first || last > 3) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*KINEMATIC 自由度范围必须位于 1 到 3");
+        return state->error->code;
+    }
+    for (d = (int)first; d <= (int)last; ++d) {
+        state->kinematic_dofs[d - 1] = 1;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 返回一个单元集合首元素的单元类型信息，用于区分线性弹簧/阻尼器的数据格式。
+ * state：解析器状态；elset：单元集合名。
+ * 返回值：找到返回类型信息指针，失败返回 NULL 并记录错误。
+ */
+static const CcxElementTypeInfo *property_element_info(CcxParserState *state,
+                                                       const char *elset)
+{
+    ccx_int set_index;
+    ccx_int element_index;
+    const CcxElement *element;
+
+    set_index = ccx_model_find_element_set(state->model, elset);
+    if (set_index == CCX_INDEX_NONE ||
+        state->model->element_sets[set_index].count == 0) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "属性定义引用了不存在或为空的单元集合：%s", elset);
+        return NULL;
+    }
+    element_index = ccx_model_find_element(
+        state->model, state->model->element_sets[set_index].ids[0]);
+    element = &state->model->elements[element_index];
+    return ccx_element_type_info(element->type);
+}
+
+/*
+ * 解析 *SPRING 的自由度行和刚度行，完成后写入对应弹簧单元。
+ * state：解析器状态；fields：数据字段；count：字段数量。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+static int parse_spring_data(CcxParserState *state, char *fields[], int count)
+{
+    const CcxElementTypeInfo *info;
+    ccx_int dof_value;
+    double stiffness;
+    int status;
+    int needs_dofs;
+
+    info = property_element_info(state, state->property_elset);
+    if (info == NULL) {
+        stamp_error_line(state);
+        return state->error->code;
+    }
+    if (info->category != CCX_CATEGORY_SPRING) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*SPRING 只能赋予弹簧单元");
+        return state->error->code;
+    }
+    needs_dofs = (info->type == CCX_ELEMENT_SPRING1 ||
+                  info->type == CCX_ELEMENT_SPRING2);
+    if (needs_dofs && !state->connection_has_dofs) {
+        if (count < 1 || count > 2 ||
+            !ccx_parse_int64(fields[0], &dof_value)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*SPRING 的 SPRING1/2 需要整数自由度行");
+            return state->error->code;
+        }
+        if (dof_value < 1 || dof_value > 6) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*SPRING 自由度必须为 1 到 6");
+            return state->error->code;
+        }
+        state->connection_dof1 = (int)dof_value;
+        if (info->type == CCX_ELEMENT_SPRING2) {
+            if (count != 2 || !ccx_parse_int64(fields[1], &dof_value) ||
+                dof_value < 1 || dof_value > 6) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "SPRING2 需要两个 1 到 6 的自由度");
+                return state->error->code;
+            }
+            state->connection_dof2 = (int)dof_value;
+        } else {
+            state->connection_dof2 = 0;
+        }
+        state->connection_has_dofs = 1;
+        return CCX_OK;
+    }
+    if (count != 1 || !ccx_parse_double(fields[0], &stiffness)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*SPRING 需要且只能给出一个线性刚度");
+        return state->error->code;
+    }
+    status = ccx_model_set_spring(state->model, state->property_elset,
+                                  state->connection_dof1,
+                                  state->connection_dof2, stiffness,
+                                  state->error);
+    stamp_error_line(state);
+    if (status == CCX_OK) {
+        state->connection_completed = 1;
+    }
+    return status;
+}
+
+/*
+ * 解析 *DASHPOT 的自由度行和阻尼系数行，完成后写入对应阻尼器单元。
+ * state：解析器状态；fields：数据字段；count：字段数量。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+static int parse_dashpot_data(CcxParserState *state, char *fields[], int count)
+{
+    const CcxElementTypeInfo *info;
+    ccx_int dof_value;
+    double coefficient;
+    int status;
+    int needs_dofs;
+
+    info = property_element_info(state, state->property_elset);
+    if (info == NULL) {
+        stamp_error_line(state);
+        return state->error->code;
+    }
+    if (info->category != CCX_CATEGORY_DASHPOT) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*DASHPOT 只能赋予阻尼器单元");
+        return state->error->code;
+    }
+    needs_dofs = (info->type == CCX_ELEMENT_DASHPOT1 ||
+                  info->type == CCX_ELEMENT_DASHPOT2);
+    if (needs_dofs && !state->connection_has_dofs) {
+        if (count < 1 || count > 2 ||
+            !ccx_parse_int64(fields[0], &dof_value) ||
+            dof_value < 1 || dof_value > 6) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*DASHPOT 自由度行无效");
+            return state->error->code;
+        }
+        state->connection_dof1 = (int)dof_value;
+        if (info->type == CCX_ELEMENT_DASHPOT2) {
+            if (count != 2 || !ccx_parse_int64(fields[1], &dof_value) ||
+                dof_value < 1 || dof_value > 6) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "DASHPOT2 需要两个 1 到 6 的自由度");
+                return state->error->code;
+            }
+            state->connection_dof2 = (int)dof_value;
+        } else {
+            state->connection_dof2 = 0;
+        }
+        state->connection_has_dofs = 1;
+        return CCX_OK;
+    }
+    if (count != 1 || !ccx_parse_double(fields[0], &coefficient)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*DASHPOT 需要且只能给出一个常阻尼系数");
+        return state->error->code;
+    }
+    status = ccx_model_set_dashpot(state->model, state->property_elset,
+                                   state->connection_dof1,
+                                   state->connection_dof2, coefficient,
+                                   state->error);
+    stamp_error_line(state);
+    if (status == CCX_OK) {
+        state->connection_completed = 1;
+    }
+    return status;
+}
+
+/*
+ * 解析 *FREQUENCY 的数据行：特征值数量、可选频率下界和上界。
+ * state：解析器状态；fields：字段数组；count：字段数量。
+ * 返回值：成功返回 CCX_OK，格式或范围错误返回相应错误码。
+ */
+static int parse_frequency_data(CcxParserState *state, char *fields[], int count)
+{
+    ccx_int eigen_count;
+    double lower = 0.0;
+    double upper = 0.0;
+
+    if (count < 1 || count > 3) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*FREQUENCY 数据行需要 1 到 3 个字段");
+        return state->error->code;
+    }
+    if (!ccx_parse_int64(fields[0], &eigen_count) || eigen_count <= 0) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*FREQUENCY 特征值数量必须为正整数");
+        return state->error->code;
+    }
+    if (count >= 2) {
+        if (!ccx_parse_double(fields[1], &lower) || !isfinite(lower) ||
+            lower < 0.0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*FREQUENCY 频率下界必须为非负有限数");
+            return state->error->code;
+        }
+    }
+    if (count >= 3) {
+        if (!ccx_parse_double(fields[2], &upper) || !isfinite(upper) ||
+            upper < 0.0 || (upper > 0.0 && upper < lower)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*FREQUENCY 频率上界必须为非负且不小于下界");
+            return state->error->code;
+        }
+    }
+    state->spec->eigen_count = eigen_count;
+    state->spec->frequency_lower = lower;
+    state->spec->frequency_upper = upper;
+    return CCX_OK;
+}
+
+/*
+ * 解析 *BUCKLE 的数据行：屈曲因子数量和可选求解容差。
+ * state：解析器状态；fields：字段数组；count：字段数量。
+ * 返回值：成功返回 CCX_OK，格式或范围错误返回相应错误码。
+ */
+static int parse_buckle_data(CcxParserState *state, char *fields[], int count)
+{
+    ccx_int eigen_count;
+    double tolerance = 1.0e-8;
+
+    if (count < 1 || count > 2) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*BUCKLE 数据行需要 1 到 2 个字段");
+        return state->error->code;
+    }
+    if (!ccx_parse_int64(fields[0], &eigen_count) || eigen_count <= 0) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*BUCKLE 屈曲因子数量必须为正整数");
+        return state->error->code;
+    }
+    if (count >= 2) {
+        if (!ccx_parse_double(fields[1], &tolerance) ||
+            !(tolerance > 0.0) || !(tolerance < 1.0)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*BUCKLE 容差必须位于 0 和 1 之间");
+            return state->error->code;
+        }
+    }
+    state->spec->eigen_count = eigen_count;
+    state->spec->buckle_tolerance = tolerance;
+    return CCX_OK;
+}
+
+/*
  * 根据当前数据块类型分派一行普通数据。
  * state：解析器状态；line：数据行文本。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
@@ -1192,7 +1930,8 @@ static int process_data_line(CcxParserState *state, char *line)
     size_t line_length;
 
     if (state->block == BLOCK_NONE || state->block == BLOCK_MATERIAL ||
-        state->block == BLOCK_STEP || state->block == BLOCK_STATIC) {
+        state->block == BLOCK_STEP || state->block == BLOCK_STATIC ||
+        state->block == BLOCK_COUPLING) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "关键字 %s 不接受数据行", state->last_keyword);
         return state->error->code;
@@ -1231,6 +1970,12 @@ static int process_data_line(CcxParserState *state, char *line)
             status = parse_section_data(state, fields, count);
         }
         break;
+    case BLOCK_FREQUENCY:
+        status = parse_frequency_data(state, fields, count);
+        break;
+    case BLOCK_BUCKLE:
+        status = parse_buckle_data(state, fields, count);
+        break;
     case BLOCK_CLOAD:
         status = parse_cload_data(state, fields, count);
         break;
@@ -1260,6 +2005,27 @@ static int process_data_line(CcxParserState *state, char *line)
         break;
     case BLOCK_DENSITY:
         status = parse_density_data(state, fields, count);
+        break;
+    case BLOCK_BEAM_SECTION:
+        status = parse_beam_section_data(state, fields, count);
+        break;
+    case BLOCK_SHELL_SECTION:
+        status = parse_shell_section_data(state, fields, count);
+        break;
+    case BLOCK_EQUATION:
+        status = parse_equation_data(state, fields, count);
+        break;
+    case BLOCK_SURFACE:
+        status = parse_surface_data(state, fields, count);
+        break;
+    case BLOCK_KINEMATIC:
+        status = parse_kinematic_data(state, fields, count);
+        break;
+    case BLOCK_SPRING:
+        status = parse_spring_data(state, fields, count);
+        break;
+    case BLOCK_DASHPOT:
+        status = parse_dashpot_data(state, fields, count);
         break;
     default:
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
@@ -1340,7 +2106,7 @@ static int handle_element(CcxParserState *state, const CcxKeyword *keyword)
     }
     if (!ccx_element_type_from_name(type, &state->active_element_type)) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "阶段2不支持单元类型：%s", type);
+                      "不支持单元类型：%s", type);
         return state->error->code;
     }
     elset = find_option(keyword, "ELSET");
@@ -1437,7 +2203,7 @@ static int handle_elset(CcxParserState *state, const CcxKeyword *keyword)
 }
 
 /*
- * 处理 *BOUNDARY 关键字：阶段2只接受固定约束，并开始约束数据块。
+ * 处理 *BOUNDARY 关键字：只接受固定约束，并开始约束数据块。
  * state：解析器状态；keyword：关键字结构。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
@@ -1517,7 +2283,7 @@ static int handle_elastic(CcxParserState *state, const CcxKeyword *keyword)
     if (type != NULL && !ccx_names_equal(type, "ISO") &&
         !ccx_names_equal(type, "ISOTROPIC")) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "阶段2只支持各向同性线弹性：%s", type);
+                      "当前实现只支持各向同性线弹性：%s", type);
         return state->error->code;
     }
     if (!in_material_context(state)) {
@@ -1583,7 +2349,7 @@ static int handle_expansion(CcxParserState *state, const CcxKeyword *keyword)
     if (type != NULL && !ccx_names_equal(type, "ISO") &&
         !ccx_names_equal(type, "ISOTROPIC")) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "阶段2只支持各向同性热膨胀：%s", type);
+                      "当前实现只支持各向同性热膨胀：%s", type);
         return state->error->code;
     }
     if (!in_material_context(state)) {
@@ -1603,7 +2369,7 @@ static int handle_expansion(CcxParserState *state, const CcxKeyword *keyword)
 }
 
 /*
- * 处理 *INITIAL CONDITIONS 关键字：阶段2只支持 TYPE=TEMPERATURE。
+ * 处理 *INITIAL CONDITIONS 关键字：当前只支持 TYPE=TEMPERATURE。
  * state：解析器状态；keyword：关键字结构。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
@@ -1627,7 +2393,7 @@ static int handle_initial_conditions(CcxParserState *state,
     type = find_option(keyword, "TYPE");
     if (type == NULL || !ccx_names_equal(type, "TEMPERATURE")) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "阶段2只支持 *INITIAL CONDITIONS,TYPE=TEMPERATURE");
+                      "当前实现只支持 *INITIAL CONDITIONS,TYPE=TEMPERATURE");
         return state->error->code;
     }
     begin_block(state, BLOCK_INITIAL_CONDITIONS);
@@ -1659,7 +2425,7 @@ static int handle_temperature(CcxParserState *state,
 }
 
 /*
- * 处理 *DLOAD 关键字：要求位于未结束的静力步内。
+ * 处理 *DLOAD 关键字：要求位于未结束的静力或屈曲步内。
  * state：解析器状态；keyword：关键字结构。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
@@ -1667,10 +2433,11 @@ static int handle_dload(CcxParserState *state, const CcxKeyword *keyword)
 {
     int status;
 
-    if (!state->spec->has_step || !state->spec->has_static ||
+    if (!state->spec->has_step ||
+        !(state->spec->has_static || state->spec->has_buckle) ||
         state->spec->step_closed) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*DLOAD 必须位于未结束的 *STATIC 分析步内");
+                      "*DLOAD 必须位于未结束的 *STATIC 或 *BUCKLE 分析步内");
         return state->error->code;
     }
     status = validate_options(keyword, NULL, 0, state);
@@ -1741,6 +2508,12 @@ static int handle_solid_section(CcxParserState *state,
         ccx_error_set(state->error, CCX_ERR_MODEL, state->line, "单元类型无效");
         return state->error->code;
     }
+    if (info->category != CCX_CATEGORY_SOLID &&
+        info->category != CCX_CATEGORY_TRUSS) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "梁、壳和连接单元需要使用对应的截面或属性关键字");
+        return state->error->code;
+    }
     snprintf(state->section_elset, sizeof(state->section_elset), "%s", elset);
     snprintf(state->section_material, sizeof(state->section_material), "%s",
              material);
@@ -1759,7 +2532,408 @@ static int handle_solid_section(CcxParserState *state,
 }
 
 /*
- * 处理 *STEP 关键字：阶段2只允许一个分析步。
+ * 处理 *BEAM SECTION 关键字：支持 RECT/CIRC 截面并开始尺寸/方向数据块。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+static int handle_beam_section(CcxParserState *state, const CcxKeyword *keyword)
+{
+    static const char *const allowed[] = {"ELSET", "MATERIAL", "SECTION"};
+    const char *elset;
+    const char *material;
+    const char *section;
+    int status;
+
+    if (state->spec->has_step) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*BEAM SECTION 必须位于 *STEP 之前");
+        return state->error->code;
+    }
+    status = validate_options(keyword, allowed,
+                              sizeof(allowed) / sizeof(allowed[0]), state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    elset = find_option(keyword, "ELSET");
+    material = find_option(keyword, "MATERIAL");
+    section = find_option(keyword, "SECTION");
+    if (elset == NULL || material == NULL || section == NULL) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*BEAM SECTION 需要 ELSET、MATERIAL 和 SECTION 选项");
+        return state->error->code;
+    }
+    if (ccx_names_equal(section, "RECT")) {
+        state->beam_shape = 1;
+    } else if (ccx_names_equal(section, "CIRC")) {
+        state->beam_shape = 2;
+    } else {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "不支持梁截面 SECTION=%s；阶段3只支持 RECT 或 CIRC", section);
+        return state->error->code;
+    }
+    if (strlen(elset) >= sizeof(state->section_elset) ||
+        strlen(material) >= sizeof(state->section_material)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*BEAM SECTION 名称过长");
+        return state->error->code;
+    }
+    snprintf(state->section_elset, sizeof(state->section_elset), "%s", elset);
+    snprintf(state->section_material, sizeof(state->section_material), "%s",
+             material);
+    state->beam_dims_read = 0;
+    state->beam_dim1 = 0.0;
+    state->beam_dim2 = 0.0;
+    state->beam_axis[0] = 0.0;
+    state->beam_axis[1] = 0.0;
+    state->beam_axis[2] = -1.0;
+    begin_block(state, BLOCK_BEAM_SECTION);
+    return CCX_OK;
+}
+
+/*
+ * 处理 *SHELL SECTION 关键字：支持等厚度各向同性壳截面，OFFSET 只接受 0。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+static int handle_shell_section(CcxParserState *state, const CcxKeyword *keyword)
+{
+    static const char *const allowed[] = {"ELSET", "MATERIAL", "OFFSET"};
+    const char *elset;
+    const char *material;
+    const char *offset;
+    double offset_value = 0.0;
+    int status;
+
+    if (state->spec->has_step) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*SHELL SECTION 必须位于 *STEP 之前");
+        return state->error->code;
+    }
+    status = validate_options(keyword, allowed,
+                              sizeof(allowed) / sizeof(allowed[0]), state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    elset = find_option(keyword, "ELSET");
+    material = find_option(keyword, "MATERIAL");
+    if (elset == NULL || material == NULL) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*SHELL SECTION 需要 ELSET 和 MATERIAL 选项");
+        return state->error->code;
+    }
+    offset = find_option(keyword, "OFFSET");
+    if (offset != NULL &&
+        (!ccx_parse_double(offset, &offset_value) || offset_value != 0.0)) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "阶段3壳截面只支持 OFFSET=0");
+        return state->error->code;
+    }
+    if (strlen(elset) >= sizeof(state->section_elset) ||
+        strlen(material) >= sizeof(state->section_material)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*SHELL SECTION 名称过长");
+        return state->error->code;
+    }
+    snprintf(state->section_elset, sizeof(state->section_elset), "%s", elset);
+    snprintf(state->section_material, sizeof(state->section_material), "%s",
+             material);
+    begin_block(state, BLOCK_SHELL_SECTION);
+    return CCX_OK;
+}
+
+/*
+ * 处理 *EQUATION 关键字：开始读取一组齐次线性多点约束方程。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+static int handle_equation(CcxParserState *state, const CcxKeyword *keyword)
+{
+    int status;
+
+    if (state->spec->has_step) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*EQUATION 必须位于 *STEP 之前");
+        return state->error->code;
+    }
+    status = validate_options(keyword, NULL, 0, state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    state->equation_expected = 0;
+    state->equation_collected = 0;
+    state->equation_in_block = 0;
+    begin_block(state, BLOCK_EQUATION);
+    return CCX_OK;
+}
+
+/*
+ * 处理 *SURFACE 关键字：支持 TYPE=ELEMENT 的单元面展开。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+static int handle_surface(CcxParserState *state, const CcxKeyword *keyword)
+{
+    static const char *const allowed[] = {"NAME", "TYPE"};
+    const char *name;
+    const char *type;
+    ccx_int surface_index;
+    int status;
+
+    if (state->spec->has_step) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*SURFACE 必须位于 *STEP 之前");
+        return state->error->code;
+    }
+    status = validate_options(keyword, allowed,
+                              sizeof(allowed) / sizeof(allowed[0]), state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    name = find_option(keyword, "NAME");
+    if (name == NULL) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*SURFACE 缺少 NAME 选项");
+        return state->error->code;
+    }
+    type = find_option(keyword, "TYPE");
+    if (type != NULL && !ccx_names_equal(type, "ELEMENT")) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "阶段3 *SURFACE 只支持 TYPE=ELEMENT");
+        return state->error->code;
+    }
+    status = ccx_model_add_surface(state->model, name, &surface_index,
+                                   state->error);
+    stamp_error_line(state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    state->active_surface = surface_index;
+    begin_block(state, BLOCK_SURFACE);
+    return CCX_OK;
+}
+
+/*
+ * 处理 *COUPLING 关键字：保存参考节点和表面，等待紧随的 *KINEMATIC。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+static int handle_coupling(CcxParserState *state, const CcxKeyword *keyword)
+{
+    static const char *const allowed[] = {"REF NODE", "SURFACE",
+                                          "CONSTRAINT NAME"};
+    const char *ref;
+    const char *surface;
+    const char *name;
+    ccx_int ref_id;
+    ccx_int ref_index;
+    ccx_int surface_index;
+    int status;
+
+    if (state->spec->has_step) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*COUPLING 必须位于 *STEP 之前");
+        return state->error->code;
+    }
+    status = validate_options(keyword, allowed,
+                              sizeof(allowed) / sizeof(allowed[0]), state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    ref = find_option(keyword, "REF NODE");
+    surface = find_option(keyword, "SURFACE");
+    if (ref == NULL || surface == NULL) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*COUPLING 需要 REF NODE 和 SURFACE 选项");
+        return state->error->code;
+    }
+    if (!ccx_parse_int64(ref, &ref_id)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*COUPLING 参考节点号无效");
+        return state->error->code;
+    }
+    ref_index = ccx_model_find_node(state->model, ref_id);
+    if (ref_index == CCX_INDEX_NONE) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*COUPLING 引用了不存在的参考节点：%" PRId64, ref_id);
+        return state->error->code;
+    }
+    surface_index = ccx_model_find_surface(state->model, surface);
+    if (surface_index == CCX_INDEX_NONE) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*COUPLING 引用了不存在的面：%s", surface);
+        return state->error->code;
+    }
+    state->coupling_ref_node = ref_index;
+    state->coupling_surface = surface_index;
+    name = find_option(keyword, "CONSTRAINT NAME");
+    if (name != NULL) {
+        snprintf(state->coupling_name, sizeof(state->coupling_name), "%s", name);
+    } else {
+        state->coupling_name[0] = '\0';
+    }
+    state->coupling_pending = 1;
+    begin_block(state, BLOCK_COUPLING);
+    return CCX_OK;
+}
+
+/*
+ * 处理 *KINEMATIC 关键字：校验其紧跟 *COUPLING 并开始读取自由度范围。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+static int handle_kinematic(CcxParserState *state, const CcxKeyword *keyword)
+{
+    int status;
+
+    status = validate_options(keyword, NULL, 0, state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (!state->coupling_pending) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*KINEMATIC 必须紧跟在 *COUPLING 之后");
+        return state->error->code;
+    }
+    state->coupling_pending = 0;
+    state->kinematic_dofs[0] = 0;
+    state->kinematic_dofs[1] = 0;
+    state->kinematic_dofs[2] = 0;
+    begin_block(state, BLOCK_KINEMATIC);
+    return CCX_OK;
+}
+
+/*
+ * 处理 *SPRING 关键字：保存弹簧单元集合并开始读取刚度和方向数据。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+static int handle_spring(CcxParserState *state, const CcxKeyword *keyword)
+{
+    static const char *const allowed[] = {"ELSET"};
+    const char *elset;
+    int status;
+
+    if (state->spec->has_step) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*SPRING 必须位于 *STEP 之前");
+        return state->error->code;
+    }
+    status = validate_options(keyword, allowed,
+                              sizeof(allowed) / sizeof(allowed[0]), state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    elset = find_option(keyword, "ELSET");
+    if (elset == NULL) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*SPRING 缺少 ELSET 选项");
+        return state->error->code;
+    }
+    snprintf(state->property_elset, sizeof(state->property_elset), "%s", elset);
+    state->connection_has_dofs = 0;
+    state->connection_dof1 = 0;
+    state->connection_dof2 = 0;
+    state->connection_completed = 0;
+    begin_block(state, BLOCK_SPRING);
+    return CCX_OK;
+}
+
+/*
+ * 处理 *DASHPOT 关键字：保存阻尼器单元集合并开始读取阻尼系数行。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+static int handle_dashpot(CcxParserState *state, const CcxKeyword *keyword)
+{
+    static const char *const allowed[] = {"ELSET"};
+    const char *elset;
+    int status;
+
+    if (state->spec->has_step) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*DASHPOT 必须位于 *STEP 之前");
+        return state->error->code;
+    }
+    status = validate_options(keyword, allowed,
+                              sizeof(allowed) / sizeof(allowed[0]), state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    elset = find_option(keyword, "ELSET");
+    if (elset == NULL) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*DASHPOT 缺少 ELSET 选项");
+        return state->error->code;
+    }
+    snprintf(state->property_elset, sizeof(state->property_elset), "%s", elset);
+    state->connection_has_dofs = 0;
+    state->connection_dof1 = 0;
+    state->connection_dof2 = 0;
+    state->connection_completed = 0;
+    begin_block(state, BLOCK_DASHPOT);
+    return CCX_OK;
+}
+
+/*
+ * 把第一静力步的载荷和温度复制为预载快照，并清空当前步容器。
+ * state：解析器状态。
+ * 返回值：成功返回 CCX_OK，内存不足返回 CCX_ERR_MEMORY。
+ */
+static int snapshot_preload(CcxParserState *state)
+{
+    CcxAnalysisSpec *spec = state->spec;
+    CcxModel *model = state->model;
+
+    if (model->load_count > 0) {
+        spec->preload_loads = (CcxLoad *)malloc(
+            (size_t)model->load_count * sizeof(*spec->preload_loads));
+        if (spec->preload_loads == NULL) {
+            ccx_error_set(state->error, CCX_ERR_MEMORY, state->line,
+                          "分配预载集中力快照失败");
+            return state->error->code;
+        }
+        memcpy(spec->preload_loads, model->loads,
+               (size_t)model->load_count * sizeof(*spec->preload_loads));
+        spec->preload_load_count = model->load_count;
+        spec->preload_load_capacity = (size_t)model->load_count;
+        model->load_count = 0;
+    }
+    if (model->dload_count > 0) {
+        spec->preload_dloads = (CcxDistributedLoad *)malloc(
+            (size_t)model->dload_count * sizeof(*spec->preload_dloads));
+        if (spec->preload_dloads == NULL) {
+            ccx_error_set(state->error, CCX_ERR_MEMORY, state->line,
+                          "分配预载分布载荷快照失败");
+            return state->error->code;
+        }
+        memcpy(spec->preload_dloads, model->dloads,
+               (size_t)model->dload_count * sizeof(*spec->preload_dloads));
+        spec->preload_dload_count = model->dload_count;
+        spec->preload_dload_capacity = (size_t)model->dload_count;
+        model->dload_count = 0;
+    }
+    if (spec->temperature_count > 0) {
+        spec->preload_temperatures = (CcxTemperatureEntry *)malloc(
+            (size_t)spec->temperature_count *
+            sizeof(*spec->preload_temperatures));
+        if (spec->preload_temperatures == NULL) {
+            ccx_error_set(state->error, CCX_ERR_MEMORY, state->line,
+                          "分配预载温度快照失败");
+            return state->error->code;
+        }
+        memcpy(spec->preload_temperatures, spec->temperatures,
+               (size_t)spec->temperature_count *
+                   sizeof(*spec->preload_temperatures));
+        spec->preload_temperature_count = spec->temperature_count;
+        spec->preload_temperature_capacity = (size_t)spec->temperature_count;
+        spec->temperature_count = 0;
+    }
+    spec->has_preload = 1;
+    return CCX_OK;
+}
+
+/*
+ * 处理 *STEP 关键字：允许一个静力步，或静力步后接一个模态/屈曲步。
  * state：解析器状态；keyword：关键字结构。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
@@ -1771,12 +2945,50 @@ static int handle_step(CcxParserState *state, const CcxKeyword *keyword)
     if (status != CCX_OK) {
         return status;
     }
-    if (state->spec->has_step) {
-        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "阶段2只支持一个 *STEP");
+    if (state->spec->has_step && !state->spec->step_closed) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "嵌套的 *STEP 无效");
         return state->error->code;
     }
+    if (state->spec->step_count >= 2) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "当前实现只支持一个静力预载步和一个后续分析步");
+        return state->error->code;
+    }
+    if (state->spec->step_count == 1) {
+        if (!state->spec->has_static) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "只有静力分析步后可以继续第二个分析步");
+            return state->error->code;
+        }
+        status = snapshot_preload(state);
+        if (status != CCX_OK) {
+            return status;
+        }
+        state->spec->node_file_u = 0;
+        state->spec->node_file_rf = 0;
+        state->spec->el_file_s = 0;
+        state->spec->el_file_e = 0;
+        state->spec->el_file_noe = 0;
+        state->spec->node_print_u = 0;
+        state->spec->node_print_rf = 0;
+        state->spec->el_print_s = 0;
+        state->spec->el_print_e = 0;
+        state->spec->el_print_frequency = 1.0;
+        state->spec->node_print_frequency = 1.0;
+        state->spec->el_print_elset[0] = '\0';
+        state->spec->node_print_nset[0] = '\0';
+        state->node_print_seen = 0;
+        state->el_print_seen = 0;
+        state->node_file_seen = 0;
+        state->el_file_seen = 0;
+    }
+    ++state->spec->step_count;
     state->spec->has_step = 1;
+    state->spec->step_closed = 0;
+    state->spec->has_static = 0;
+    state->spec->has_frequency = 0;
+    state->spec->has_buckle = 0;
     state->spec->step_time = 1.0;
     begin_block(state, BLOCK_STEP);
     return CCX_OK;
@@ -1805,8 +3017,76 @@ static int handle_static(CcxParserState *state, const CcxKeyword *keyword)
                       "同一分析步中 *STATIC 重复定义");
         return state->error->code;
     }
+    if (state->spec->has_preload) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "第二分析步不支持再次定义 *STATIC");
+        return state->error->code;
+    }
     state->spec->has_static = 1;
     begin_block(state, BLOCK_STATIC);
+    return CCX_OK;
+}
+
+/*
+ * 处理 *FREQUENCY 关键字：标记当前分析步为模态分析。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+static int handle_frequency(CcxParserState *state, const CcxKeyword *keyword)
+{
+    int status;
+
+    status = validate_options(keyword, NULL, 0, state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (!state->spec->has_step || state->spec->step_closed) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*FREQUENCY 必须位于未结束的 *STEP 内");
+        return state->error->code;
+    }
+    if (state->spec->has_static || state->spec->has_frequency ||
+        state->spec->has_buckle) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "同一分析步中分析类型重复定义");
+        return state->error->code;
+    }
+    state->spec->has_frequency = 1;
+    state->spec->eigen_count = 1;
+    state->spec->frequency_lower = 0.0;
+    state->spec->frequency_upper = 0.0;
+    begin_block(state, BLOCK_FREQUENCY);
+    return CCX_OK;
+}
+
+/*
+ * 处理 *BUCKLE 关键字：标记当前分析步为线性屈曲分析。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+static int handle_buckle(CcxParserState *state, const CcxKeyword *keyword)
+{
+    int status;
+
+    status = validate_options(keyword, NULL, 0, state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (!state->spec->has_step || state->spec->step_closed) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*BUCKLE 必须位于未结束的 *STEP 内");
+        return state->error->code;
+    }
+    if (state->spec->has_static || state->spec->has_frequency ||
+        state->spec->has_buckle) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "同一分析步中分析类型重复定义");
+        return state->error->code;
+    }
+    state->spec->has_buckle = 1;
+    state->spec->eigen_count = 1;
+    state->spec->buckle_tolerance = 1.0e-8;
+    begin_block(state, BLOCK_BUCKLE);
     return CCX_OK;
 }
 
@@ -1823,10 +3103,11 @@ static int handle_cload(CcxParserState *state, const CcxKeyword *keyword)
     if (status != CCX_OK) {
         return status;
     }
-    if (!state->spec->has_step || !state->spec->has_static ||
+    if (!state->spec->has_step ||
+        !(state->spec->has_static || state->spec->has_buckle) ||
         state->spec->step_closed) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*CLOAD 必须位于未结束的 *STATIC 分析步内");
+                      "*CLOAD 必须位于未结束的 *STATIC 或 *BUCKLE 分析步内");
         return state->error->code;
     }
     begin_block(state, BLOCK_CLOAD);
@@ -1834,7 +3115,7 @@ static int handle_cload(CcxParserState *state, const CcxKeyword *keyword)
 }
 
 /*
- * 解析频率选项文本为正整数；缺省时保留默认值 1。
+ * 解析频率选项文本为非负整数；缺省时保留默认值 1，0 表示关闭该打印。
  * text：选项文本；value：输出频率；state：解析器状态。
  * 返回值：成功返回 CCX_OK，否则返回 CCX_ERR_INPUT。
  */
@@ -1843,9 +3124,9 @@ static int parse_frequency_option(const char *text, double *value,
 {
     ccx_int frequency;
 
-    if (!ccx_parse_int64(text, &frequency) || frequency <= 0) {
+    if (!ccx_parse_int64(text, &frequency) || frequency < 0) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "FREQUENCY 必须为正整数");
+                      "FREQUENCY 必须为非负整数");
         return state->error->code;
     }
     *value = (double)frequency;
@@ -1864,10 +3145,12 @@ static int handle_el_print(CcxParserState *state, const CcxKeyword *keyword)
     const char *frequency;
     int status;
 
-    if (!state->spec->has_step || !state->spec->has_static ||
+    if (!state->spec->has_step ||
+        !(state->spec->has_static || state->spec->has_frequency ||
+          state->spec->has_buckle) ||
         state->spec->step_closed) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*EL PRINT 必须位于未结束的 *STATIC 分析步内");
+                      "*EL PRINT 必须位于未结束的分析步内");
         return state->error->code;
     }
     if (state->el_print_seen) {
@@ -1923,10 +3206,12 @@ static int handle_node_print(CcxParserState *state, const CcxKeyword *keyword)
     const char *frequency;
     int status;
 
-    if (!state->spec->has_step || !state->spec->has_static ||
+    if (!state->spec->has_step ||
+        !(state->spec->has_static || state->spec->has_frequency ||
+          state->spec->has_buckle) ||
         state->spec->step_closed) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*NODE PRINT 必须位于未结束的 *STATIC 分析步内");
+                      "*NODE PRINT 必须位于未结束的分析步内");
         return state->error->code;
     }
     if (state->node_print_seen) {
@@ -1981,10 +3266,12 @@ static int handle_node_file(CcxParserState *state, const CcxKeyword *keyword)
     const char *output;
     int status;
 
-    if (!state->spec->has_step || !state->spec->has_static ||
+    if (!state->spec->has_step ||
+        !(state->spec->has_static || state->spec->has_frequency ||
+          state->spec->has_buckle) ||
         state->spec->step_closed) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*NODE FILE 必须位于未结束的 *STATIC 分析步内");
+                      "*NODE FILE 必须位于未结束的分析步内");
         return state->error->code;
     }
     if (state->node_file_seen) {
@@ -2000,7 +3287,7 @@ static int handle_node_file(CcxParserState *state, const CcxKeyword *keyword)
     output = find_option(keyword, "OUTPUT");
     if (output != NULL && !ccx_names_equal(output, "3D")) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "阶段2只支持 *NODE FILE,OUTPUT=3D");
+                      "当前实现只支持 *NODE FILE,OUTPUT=3D");
         return state->error->code;
     }
     state->node_file_seen = 1;
@@ -2019,10 +3306,12 @@ static int handle_el_file(CcxParserState *state, const CcxKeyword *keyword)
     const char *output;
     int status;
 
-    if (!state->spec->has_step || !state->spec->has_static ||
+    if (!state->spec->has_step ||
+        !(state->spec->has_static || state->spec->has_frequency ||
+          state->spec->has_buckle) ||
         state->spec->step_closed) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*EL FILE 必须位于未结束的 *STATIC 分析步内");
+                      "*EL FILE 必须位于未结束的分析步内");
         return state->error->code;
     }
     if (state->el_file_seen) {
@@ -2038,7 +3327,7 @@ static int handle_el_file(CcxParserState *state, const CcxKeyword *keyword)
     output = find_option(keyword, "OUTPUT");
     if (output != NULL && !ccx_names_equal(output, "3D")) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "阶段2只支持 *EL FILE,OUTPUT=3D");
+                      "当前实现只支持 *EL FILE,OUTPUT=3D");
         return state->error->code;
     }
     state->el_file_seen = 1;
@@ -2059,9 +3348,11 @@ static int handle_end_step(CcxParserState *state, const CcxKeyword *keyword)
     if (status != CCX_OK) {
         return status;
     }
-    if (!state->spec->has_step || !state->spec->has_static) {
+    if (!state->spec->has_step ||
+        !(state->spec->has_static || state->spec->has_frequency ||
+          state->spec->has_buckle)) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*END STEP 前缺少 *STEP 或 *STATIC");
+                      "*END STEP 前缺少 *STEP 或分析类型");
         return state->error->code;
     }
     if (state->spec->step_closed) {
@@ -2090,7 +3381,8 @@ static int process_keyword_line(CcxParserState *state, char *line)
     if (status != CCX_OK) {
         return status;
     }
-    if (state->spec->step_closed) {
+    if (state->spec->step_closed &&
+        !ccx_names_equal(keyword.keyword, "*STEP")) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                       "分析步结束后出现未支持的关键字：%s", keyword.keyword);
         return state->error->code;
@@ -2098,6 +3390,12 @@ static int process_keyword_line(CcxParserState *state, char *line)
     status = finish_block(state);
     if (status != CCX_OK) {
         return status;
+    }
+    if (state->coupling_pending &&
+        !ccx_names_equal(keyword.keyword, "*KINEMATIC")) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*COUPLING 之后必须紧跟 *KINEMATIC");
+        return state->error->code;
     }
     if (!ccx_names_equal(keyword.keyword, "*MATERIAL") &&
         !ccx_names_equal(keyword.keyword, "*ELASTIC") &&
@@ -2131,6 +3429,10 @@ static int process_keyword_line(CcxParserState *state, char *line)
         status = handle_step(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*STATIC")) {
         status = handle_static(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*FREQUENCY")) {
+        status = handle_frequency(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*BUCKLE")) {
+        status = handle_buckle(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*CLOAD")) {
         status = handle_cload(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*DLOAD")) {
@@ -2145,6 +3447,22 @@ static int process_keyword_line(CcxParserState *state, char *line)
         status = handle_node_file(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*EL FILE")) {
         status = handle_el_file(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*BEAM SECTION")) {
+        status = handle_beam_section(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*SHELL SECTION")) {
+        status = handle_shell_section(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*EQUATION")) {
+        status = handle_equation(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*SURFACE")) {
+        status = handle_surface(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*COUPLING")) {
+        status = handle_coupling(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*KINEMATIC")) {
+        status = handle_kinematic(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*SPRING")) {
+        status = handle_spring(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*DASHPOT")) {
+        status = handle_dashpot(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*END STEP")) {
         status = handle_end_step(state, &keyword);
     } else {
@@ -2160,7 +3478,7 @@ static int process_keyword_line(CcxParserState *state, char *line)
 }
 
 /*
- * 在输入结束时检查模型语义和阶段2必需的分析步结构。
+ * 在输入结束时检查模型语义和当前实现必需的分析步结构。
  * state：解析器状态。
  * 返回值：完整有效返回 CCX_OK，否则返回相应错误码。
  */
@@ -2173,9 +3491,10 @@ static int validate_final_state(CcxParserState *state)
                       "输入缺少 *STEP");
         return state->error->code;
     }
-    if (!state->spec->has_static) {
+    if (!state->spec->has_static && !state->spec->has_frequency &&
+        !state->spec->has_buckle) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "阶段2只支持 *STATIC 静力分析");
+                      "分析步缺少 *STATIC、*FREQUENCY 或 *BUCKLE");
         return state->error->code;
     }
     if (!state->spec->step_closed) {
@@ -2202,12 +3521,28 @@ static int validate_final_state(CcxParserState *state)
         }
     }
     for (i = 0; i < (size_t)state->model->element_count; ++i) {
+        const CcxElementTypeInfo *info =
+            ccx_element_type_info(state->model->elements[i].type);
+        if (info == NULL) {
+            ccx_error_set(state->error, CCX_ERR_MODEL, state->line,
+                          "单元类型无效");
+            return state->error->code;
+        }
+        if (info->category == CCX_CATEGORY_SPRING ||
+            info->category == CCX_CATEGORY_DASHPOT) {
+            continue;
+        }
         if (state->model->elements[i].section_index == CCX_INDEX_NONE) {
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                           "单元缺少截面：%" PRId64,
                           state->model->elements[i].id);
             return state->error->code;
         }
+    }
+    if (state->coupling_pending) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*COUPLING 之后缺少 *KINEMATIC");
+        return state->error->code;
     }
     return CCX_OK;
 }
@@ -2245,6 +3580,9 @@ int ccx_input_parse_file(const char *path, CcxModel *model, CcxAnalysisSpec *spe
     state.active_material = CCX_INDEX_NONE;
     state.active_node_set = CCX_INDEX_NONE;
     state.active_element_set = CCX_INDEX_NONE;
+    state.active_surface = CCX_INDEX_NONE;
+    state.coupling_ref_node = CCX_INDEX_NONE;
+    state.coupling_surface = CCX_INDEX_NONE;
 
     while (fgets(buffer, sizeof(buffer), file) != NULL) {
         int next_char;

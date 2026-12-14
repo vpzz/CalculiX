@@ -20,7 +20,7 @@ typedef struct CcxAnalysisSpec {
     int has_step;                               /* 是否已读取 *STEP。 */
     int has_static;                             /* 是否已读取 *STATIC。 */
     int step_closed;                            /* 是否已读取 *END STEP。 */
-    double step_time;                           /* 分析步时间，阶段2固定为 1。 */
+    double step_time;                           /* 分析步时间，阶段3固定为 1。 */
 
     int node_file_u;                            /* 是否输出节点位移到 FRD。 */
     int node_file_rf;                           /* 是否输出节点反力到 FRD。 */
@@ -41,6 +41,25 @@ typedef struct CcxAnalysisSpec {
     CcxTemperatureEntry *temperatures;          /* 当前分析步的温度覆盖数组。 */
     ccx_int temperature_count;                  /* 温度记录数量。 */
     size_t temperature_capacity;                /* 温度数组容量。 */
+
+    int has_frequency;                          /* 当前步是否读取 *FREQUENCY。 */
+    int has_buckle;                             /* 当前步是否读取 *BUCKLE。 */
+    ccx_int eigen_count;                        /* 请求的模态或屈曲因子数量。 */
+    double frequency_lower;                     /* 模态频率下界，单位 cycles/time。 */
+    double frequency_upper;                     /* 模态频率上界，0 表示无上界。 */
+    double buckle_tolerance;                    /* 屈曲特征值求解容差。 */
+
+    int step_count;                             /* 已开始的 *STEP 数量。 */
+    int has_preload;                            /* 第二分析步前是否保存了静力预载。 */
+    CcxLoad *preload_loads;                     /* 预载静力步的集中力。 */
+    ccx_int preload_load_count;                 /* 预载集中力数量。 */
+    size_t preload_load_capacity;               /* 预载集中力容量。 */
+    CcxDistributedLoad *preload_dloads;         /* 预载静力步的分布载荷。 */
+    ccx_int preload_dload_count;                /* 预载分布载荷数量。 */
+    size_t preload_dload_capacity;              /* 预载分布载荷容量。 */
+    CcxTemperatureEntry *preload_temperatures;  /* 预载静力步的温度覆盖。 */
+    ccx_int preload_temperature_count;          /* 预载温度记录数量。 */
+    size_t preload_temperature_capacity;        /* 预载温度容量。 */
 } CcxAnalysisSpec;
 
 /*
@@ -49,8 +68,10 @@ typedef struct CcxAnalysisSpec {
  * 每个积分点的应力和应变均按 xx、yy、zz、xy、xz、yz 六个分量存储。
  */
 typedef struct CcxStaticResult {
-    double *displacements;              /* 全部节点位移，长度 3*node_count。 */
-    double *reactions;                  /* 全部节点反力，长度 3*node_count。 */
+    double *displacements;              /* 全部节点平移位移，长度 3*node_count。 */
+    double *rotations;                  /* 全部节点转角，长度 3*node_count。 */
+    double *reactions;                  /* 全部节点力反力，长度 3*node_count。 */
+    double *reaction_moments;           /* 全部节点力矩反力，长度 3*node_count。 */
     double *element_stress;             /* 全部积分点应力，长度 6*总积分点数。 */
     double *element_strain;             /* 全部积分点总应变，长度 6*总积分点数。 */
     double *element_axial_stress;       /* 桁架轴向应力，长度 element_count。 */
@@ -73,5 +94,26 @@ void ccx_static_result_free(CcxStaticResult *result);
 
 int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
                        CcxStaticResult *result, CcxError *error);
+
+/*
+ * 模态或屈曲结果。
+ * eigenvalues 保存模态分析的特征值（角频率平方）或屈曲因子；
+ * mode_shapes 按模态连续存放全部节点的 6 个整体自由度。
+ */
+typedef struct CcxEigenResult {
+    int is_buckling;                    /* 1 表示屈曲，0 表示模态。 */
+    ccx_int mode_count;                 /* 实际返回的模态或屈曲因子数量。 */
+    ccx_int free_dof_count;             /* 参与特征值求解的自由方程数。 */
+    double *eigenvalues;                /* 特征值或屈曲因子。 */
+    double *omegas;                     /* 模态角频率 rad/time。 */
+    double *frequencies;                /* 模态频率 cycles/time。 */
+    double *mode_shapes;                /* mode_count*6*node_count 整体振型。 */
+} CcxEigenResult;
+
+void ccx_eigen_result_init(CcxEigenResult *result);
+void ccx_eigen_result_free(CcxEigenResult *result);
+
+int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
+                      CcxEigenResult *result, CcxError *error);
 
 #endif

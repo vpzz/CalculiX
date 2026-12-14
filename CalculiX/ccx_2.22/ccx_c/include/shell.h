@@ -1,0 +1,51 @@
+#ifndef CCX_C_SHELL_H
+#define CCX_C_SHELL_H
+
+#include "element.h"
+#include "model.h"
+
+/*
+ * 平壳单元几何。
+ * axes 三行为局部 x、y、z 轴在整体坐标中的分量，局部 z 轴为壳法向；
+ * node_xy 保存节点在壳中面局部坐标系中的两个平面坐标。
+ */
+typedef struct CcxShellGeometry {
+    CcxElementType type;                    /* S3、S4、S4R、S6、S8 或 S8R。 */
+    const CcxElementTypeInfo *info;         /* 单元类型静态信息。 */
+    int node_count;                         /* 壳节点数。 */
+    double thickness;                       /* 壳厚度。 */
+    double axes[3][3];                      /* 局部坐标轴。 */
+    double node_xy[CCX_MAX_ELEMENT_NODES][2]; /* 节点局部平面坐标。 */
+} CcxShellGeometry;
+
+int ccx_shell_geometry_init(CcxElementType type,
+                            const double coordinates[][3], int node_count,
+                            double thickness, CcxShellGeometry *geometry,
+                            CcxError *error);
+int ccx_shell_stiffness(const CcxShellGeometry *geometry,
+                        const CcxMaterial *material, double *stiffness,
+                        CcxError *error);
+int ccx_shell_mass(const CcxShellGeometry *geometry,
+                   const CcxMaterial *material, double *mass,
+                   CcxError *error);
+int ccx_shell_geometric_stiffness(const CcxShellGeometry *geometry,
+                                  const CcxMaterial *material,
+                                  const double *point_stresses,
+                                  int point_count, double *stiffness,
+                                  CcxError *error);
+int ccx_shell_pressure_load(const CcxShellGeometry *geometry, double pressure,
+                            double *load, CcxError *error);
+int ccx_shell_gravity_load(const CcxShellGeometry *geometry, double density,
+                           const double acceleration[3], double *load,
+                           CcxError *error);
+void ccx_shell_global_to_local(const CcxShellGeometry *geometry,
+                               const double *global_values, double *local_values);
+void ccx_shell_local_to_global(const CcxShellGeometry *geometry,
+                               const double *local_values, double *global_values);
+int ccx_shell_integration_results(const CcxShellGeometry *geometry,
+                                  const CcxMaterial *material,
+                                  const double *local_displacement,
+                                  CcxSolidPointResult *points, int point_capacity,
+                                  int *point_count, CcxError *error);
+
+#endif

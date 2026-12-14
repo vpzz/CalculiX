@@ -25,11 +25,19 @@ typedef struct CcxElement {
     int node_count;                               /* 实际使用的节点数量。 */
     ccx_int node_index[CCX_MAX_ELEMENT_NODES];    /* 节点数组索引。 */
     ccx_int section_index;                        /* 截面数组索引，未定义为 -1。 */
+    int spring_defined;                           /* 是否已由 *SPRING 定义刚度。 */
+    double spring_stiffness;                      /* 线性弹簧刚度。 */
+    int spring_dof1;                              /* SPRING1/2 第一节点或方向自由度。 */
+    int spring_dof2;                              /* SPRING2 第二节点自由度。 */
+    int dashpot_defined;                          /* 是否已由 *DASHPOT 定义系数。 */
+    double dashpot_coefficient;                   /* 阻尼系数，静态分析不产生刚度。 */
+    int dashpot_dof1;                             /* DASHPOT1/2 第一节点或方向自由度。 */
+    int dashpot_dof2;                             /* DASHPOT2 第二节点自由度。 */
 } CcxElement;
 
 /*
  * 材料参数。
- * 阶段2保存各向同性线弹性、密度和常热膨胀系数。
+ * 阶段3保存各向同性线弹性、密度和常热膨胀系数。
  */
 typedef struct CcxMaterial {
     ccx_int id;                       /* 材料内部顺序号，从 1 开始。 */
@@ -45,15 +53,31 @@ typedef struct CcxMaterial {
 } CcxMaterial;
 
 /*
+ * 截面类别。
+ * SOLID 覆盖桁架、平面和三维实体；BEAM 为梁截面；SHELL 为壳截面。
+ */
+typedef enum CcxSectionKind {
+    CCX_SECTION_SOLID = 0,
+    CCX_SECTION_BEAM = 1,
+    CCX_SECTION_SHELL = 2
+} CcxSectionKind;
+
+/*
  * 截面记录。
- * 桁架解释 area 为截面积，二维实体解释 area 为厚度，三维实体固定为 1。
+ * 实体桁架解释 area 为截面积，平面实体解释 area 为厚度，三维实体固定为 1；
+ * 壳截面把 area 当作厚度；梁截面保存形状、两个方向尺寸和局部 1 方向。
  */
 typedef struct CcxSection {
     ccx_int material_index;           /* 材料数组索引。 */
-    int dimension;                    /* 1 为桁架，2 为平面实体，3 为三维实体。 */
+    CcxSectionKind kind;              /* 截面类别。 */
+    int dimension;                    /* 1 为桁架/梁，2 为平面/壳，3 为三维实体。 */
     double area;                      /* 截面积、厚度或三维占位值。 */
-    double offset;                    /* 平面实体的 OFFSET，阶段2只接受 0。 */
+    double offset;                    /* 平面/壳截面偏移，只接受 0。 */
     char elset[CCX_NAME_MAX];         /* 所属单元集合名称。 */
+    int beam_shape;                   /* 1 为矩形，2 为椭圆/圆形。 */
+    double beam_dim1;                 /* 梁局部 1 方向尺寸或椭圆第一直径。 */
+    double beam_dim2;                 /* 梁局部 2 方向尺寸或椭圆第二直径。 */
+    double beam_axis[3];              /* 梁截面局部 1 方向参考向量。 */
 } CcxSection;
 
 /*
@@ -81,7 +105,9 @@ typedef struct CcxLoad {
  */
 typedef enum CcxDistributedLoadKind {
     CCX_DLOAD_PRESSURE = 1,
-    CCX_DLOAD_GRAVITY = 2
+    CCX_DLOAD_GRAVITY = 2,
+    CCX_DLOAD_SHELL_PRESSURE = 3,
+    CCX_DLOAD_BEAM_PRESSURE = 4
 } CcxDistributedLoadKind;
 
 /*
@@ -95,6 +121,35 @@ typedef struct CcxDistributedLoad {
     double magnitude;                 /* 压力值或重力加速度幅值。 */
     double direction[3];              /* 重力方向单位向量。 */
 } CcxDistributedLoad;
+
+/*
+ * 多点约束方程中的一项。
+ * node_index 为节点数组索引；dof 为 1 到 6 的全局自由度；coefficient 为系数。
+ */
+typedef struct CcxMpcTerm {
+    ccx_int node_index;               /* 节点数组索引。 */
+    int dof;                          /* 全局自由度编号 1 到 6。 */
+    double coefficient;               /* 方程系数。 */
+} CcxMpcTerm;
+
+/*
+ * 齐次线性多点约束方程，第一项为被消去的依赖自由度。
+ */
+typedef struct CcxMpcEquation {
+    int term_count;                   /* 方程项数。 */
+    CcxMpcTerm *terms;                /* 方程项数组，由模型拥有。 */
+} CcxMpcEquation;
+
+/*
+ * 由 *SURFACE 展开得到的节点面。
+ * 名称用于 *COUPLING 引用，节点列表包含去重后的节点索引。
+ */
+typedef struct CcxSurface {
+    char name[CCX_NAME_MAX];          /* 面名称。 */
+    ccx_int *node_indices;            /* 节点数组索引列表。 */
+    ccx_int node_count;               /* 节点数量。 */
+    size_t node_capacity;             /* 节点列表容量。 */
+} CcxSurface;
 
 /*
  * 编号集合，用于 NSET 和 ELSET。
@@ -147,6 +202,14 @@ typedef struct CcxModel {
     CcxIdSet *element_sets;           /* 单元集合数组。 */
     ccx_int element_set_count;        /* 单元集合数量。 */
     size_t element_set_capacity;      /* 单元集合数组容量。 */
+
+    CcxMpcEquation *equations;        /* 多点约束方程数组。 */
+    ccx_int equation_count;           /* 方程数量。 */
+    size_t equation_capacity;         /* 方程数组容量。 */
+
+    CcxSurface *surfaces;             /* *SURFACE 定义的面数组。 */
+    ccx_int surface_count;            /* 面数量。 */
+    size_t surface_capacity;          /* 面数组容量。 */
 } CcxModel;
 
 void ccx_model_init(CcxModel *model);
@@ -170,6 +233,18 @@ int ccx_model_add_section(CcxModel *model, const char *elset_name,
 int ccx_model_add_section_full(CcxModel *model, const char *elset_name,
                                const char *material_name, double area, double offset,
                                CcxError *error);
+int ccx_model_add_beam_section(CcxModel *model, const char *elset_name,
+                               const char *material_name, int shape,
+                               double dim1, double dim2, const double axis[3],
+                               CcxError *error);
+int ccx_model_add_shell_section(CcxModel *model, const char *elset_name,
+                                const char *material_name, double thickness,
+                                CcxError *error);
+int ccx_model_set_spring(CcxModel *model, const char *elset_name,
+                         int dof1, int dof2, double stiffness, CcxError *error);
+int ccx_model_set_dashpot(CcxModel *model, const char *elset_name,
+                          int dof1, int dof2, double coefficient,
+                          CcxError *error);
 int ccx_model_add_constraint(CcxModel *model, ccx_int node_index, int first_dof,
                              int last_dof, CcxError *error);
 int ccx_model_add_load(CcxModel *model, ccx_int node_index, int dof, double value,
@@ -179,6 +254,11 @@ int ccx_model_add_pressure(CcxModel *model, const CcxElement *element,
 int ccx_model_add_gravity(CcxModel *model, const CcxElement *element,
                           double magnitude, const double direction[3],
                           CcxError *error);
+int ccx_model_add_shell_pressure(CcxModel *model, const CcxElement *element,
+                                 double pressure, CcxError *error);
+int ccx_model_add_beam_pressure(CcxModel *model, const CcxElement *element,
+                                int local_axis, double magnitude,
+                                CcxError *error);
 int ccx_model_set_initial_temperature(CcxModel *model, ccx_int node_index,
                                       double temperature, CcxError *error);
 
@@ -196,6 +276,17 @@ int ccx_model_add_node_to_set(CcxModel *model, ccx_int set_index, ccx_int node_i
                               CcxError *error);
 int ccx_model_add_element_to_set(CcxModel *model, ccx_int set_index, ccx_int element_id,
                                  CcxError *error);
+
+int ccx_model_add_equation(CcxModel *model, const CcxMpcTerm *terms,
+                           int term_count, CcxError *error);
+int ccx_model_add_surface(CcxModel *model, const char *name,
+                          ccx_int *surface_index, CcxError *error);
+int ccx_model_add_surface_node(CcxModel *model, ccx_int surface_index,
+                               ccx_int node_index, CcxError *error);
+ccx_int ccx_model_find_surface(const CcxModel *model, const char *name);
+int ccx_model_element_face_nodes(const CcxModel *model, const CcxElement *element,
+                                 int face, ccx_int *node_indices,
+                                 int *node_count, CcxError *error);
 
 int ccx_model_constrained(const CcxModel *model, ccx_int node_index, int dof);
 

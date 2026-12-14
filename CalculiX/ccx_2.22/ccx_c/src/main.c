@@ -124,6 +124,7 @@ int main(int argc, char *argv[])
     CcxModel model;
     CcxAnalysisSpec spec;
     CcxStaticResult result;
+    CcxEigenResult eigen_result;
     CcxError error;
     int status;
     int i;
@@ -132,6 +133,7 @@ int main(int argc, char *argv[])
     ccx_model_init(&model);
     ccx_analysis_spec_init(&spec);
     ccx_static_result_init(&result);
+    ccx_eigen_result_init(&eigen_result);
 
     for (i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
@@ -172,23 +174,41 @@ int main(int argc, char *argv[])
     if (status != CCX_OK) {
         goto failed;
     }
-    status = ccx_analyze_static(&model, &spec, &result, &error);
-    if (status != CCX_OK) {
-        goto failed;
+    if (spec.has_static) {
+        status = ccx_analyze_static(&model, &spec, &result, &error);
+        if (status != CCX_OK) {
+            goto failed;
+        }
+        status = ccx_output_write_results(&model, &spec, &result, output_base,
+                                          &error);
+        if (status != CCX_OK) {
+            goto failed;
+        }
+        printf("ccx_c: 节点 %" PRId64 "，单元 %" PRId64 "，材料 %" PRId64
+               "，自由方程 %" PRId64 "\n",
+               model.node_count, model.element_count, model.material_count,
+               result.free_dof_count);
+    } else {
+        status = ccx_analyze_eigen(&model, &spec, &eigen_result, &error);
+        if (status != CCX_OK) {
+            goto failed;
+        }
+        status = ccx_output_write_eigen_results(&model, &spec, &eigen_result,
+                                                output_base, &error);
+        if (status != CCX_OK) {
+            goto failed;
+        }
+        printf("ccx_c: 节点 %" PRId64 "，单元 %" PRId64 "，材料 %" PRId64
+               "，自由方程 %" PRId64 "，输出 %" PRId64 " 个%s\n",
+               model.node_count, model.element_count, model.material_count,
+               eigen_result.free_dof_count, eigen_result.mode_count,
+               eigen_result.is_buckling ? "屈曲因子" : "模态");
     }
-    status = ccx_output_write_results(&model, &spec, &result, output_base,
-                                      &error);
-    if (status != CCX_OK) {
-        goto failed;
-    }
-    printf("ccx_c: 节点 %" PRId64 "，单元 %" PRId64 "，材料 %" PRId64
-           "，自由方程 %" PRId64 "\n",
-           model.node_count, model.element_count, model.material_count,
-           result.free_dof_count);
     printf("ccx_c: 已写出 %s.dat、%s.frd、%s.sta、%s.cvg\n",
            output_base, output_base, output_base, output_base);
     free(output_base);
     free(input_path);
+    ccx_eigen_result_free(&eigen_result);
     ccx_static_result_free(&result);
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
@@ -211,6 +231,7 @@ failed:
     }
     free(output_base);
     free(input_path);
+    ccx_eigen_result_free(&eigen_result);
     ccx_static_result_free(&result);
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);

@@ -95,15 +95,28 @@ int ccx_parse_int64(const char *text, ccx_int *value)
  */
 int ccx_parse_double(const char *text, double *value)
 {
+    char buffer[128];
     char *end = NULL;
     double parsed;
+    size_t i;
+    size_t length;
 
     if (text == NULL || value == NULL || *text == '\0') {
         return 0;
     }
+    length = strlen(text);
+    if (length >= sizeof(buffer)) {
+        return 0;
+    }
+    for (i = 0; i <= length; ++i) {
+        buffer[i] = text[i];
+        if (buffer[i] == 'd' || buffer[i] == 'D') {
+            buffer[i] = 'e';
+        }
+    }
     errno = 0;
-    parsed = strtod(text, &end);
-    if (errno == ERANGE || end == text || *end != '\0' || !isfinite(parsed)) {
+    parsed = strtod(buffer, &end);
+    if (errno == ERANGE || end == buffer || *end != '\0' || !isfinite(parsed)) {
         return 0;
     }
     *value = parsed;

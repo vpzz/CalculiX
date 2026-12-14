@@ -1,0 +1,1041 @@
+#include "shell.h"
+
+#include "material.h"
+
+#include <math.h>
+#include <string.h>
+
+#define CCX_SHELL_INV_SQRT3 0.57735026918962576451
+#define CCX_SHELL_GAUSS3 0.77459666924148337704
+#define CCX_SHELL_W3_OUTER 0.55555555555555555556
+#define CCX_SHELL_W3_CENTER 0.88888888888888888889
+
+static const CcxQuadraturePoint shell_tri1_points[] = {
+    {{1.0 / 3.0, 1.0 / 3.0, 0.0}, 0.5}
+};
+static const CcxQuadraturePoint shell_tri3_points[] = {
+    {{1.0 / 6.0, 1.0 / 6.0, 0.0}, 1.0 / 6.0},
+    {{2.0 / 3.0, 1.0 / 6.0, 0.0}, 1.0 / 6.0},
+    {{1.0 / 6.0, 2.0 / 3.0, 0.0}, 1.0 / 6.0}
+};
+static const CcxQuadraturePoint shell_quad2_points[] = {
+    {{-CCX_SHELL_INV_SQRT3, -CCX_SHELL_INV_SQRT3, 0.0}, 1.0},
+    {{CCX_SHELL_INV_SQRT3, -CCX_SHELL_INV_SQRT3, 0.0}, 1.0},
+    {{CCX_SHELL_INV_SQRT3, CCX_SHELL_INV_SQRT3, 0.0}, 1.0},
+    {{-CCX_SHELL_INV_SQRT3, CCX_SHELL_INV_SQRT3, 0.0}, 1.0}
+};
+static const CcxQuadraturePoint shell_quad_center_points[] = {
+    {{0.0, 0.0, 0.0}, 4.0}
+};
+static const CcxQuadraturePoint shell_quad3_points[] = {
+    {{-CCX_SHELL_GAUSS3, -CCX_SHELL_GAUSS3, 0.0},
+     CCX_SHELL_W3_OUTER * CCX_SHELL_W3_OUTER},
+    {{0.0, -CCX_SHELL_GAUSS3, 0.0},
+     CCX_SHELL_W3_CENTER * CCX_SHELL_W3_OUTER},
+    {{CCX_SHELL_GAUSS3, -CCX_SHELL_GAUSS3, 0.0},
+     CCX_SHELL_W3_OUTER * CCX_SHELL_W3_OUTER},
+    {{-CCX_SHELL_GAUSS3, 0.0, 0.0},
+     CCX_SHELL_W3_OUTER * CCX_SHELL_W3_CENTER},
+    {{0.0, 0.0, 0.0},
+     CCX_SHELL_W3_CENTER * CCX_SHELL_W3_CENTER},
+    {{CCX_SHELL_GAUSS3, 0.0, 0.0},
+     CCX_SHELL_W3_OUTER * CCX_SHELL_W3_CENTER},
+    {{-CCX_SHELL_GAUSS3, CCX_SHELL_GAUSS3, 0.0},
+     CCX_SHELL_W3_OUTER * CCX_SHELL_W3_OUTER},
+    {{0.0, CCX_SHELL_GAUSS3, 0.0},
+     CCX_SHELL_W3_CENTER * CCX_SHELL_W3_OUTER},
+    {{CCX_SHELL_GAUSS3, CCX_SHELL_GAUSS3, 0.0},
+     CCX_SHELL_W3_OUTER * CCX_SHELL_W3_OUTER}
+};
+
+/*
+ * 返回壳单元的面内积分规则；shear 为 1 时返回抗剪用的减缩规则。
+ * type：壳单元类型；shear：是否选择剪切积分规则；points：输出积分点视图；
+ * count：输出积分点数量。返回值：支持的类型返回 1，否则返回 0。
+ */
+static int shell_rule(CcxElementType type, int shear,
+                      const CcxQuadraturePoint **points, int *count)
+{
+    switch (type) {
+    case CCX_ELEMENT_S3:
+        *points = shell_tri1_points;
+        *count = 1;
+        return 1;
+    case CCX_ELEMENT_S6:
+        if (shear) {
+            *points = shell_tri1_points;
+            *count = 1;
+        } else {
+            *points = shell_tri3_points;
+            *count = 3;
+        }
+        return 1;
+    case CCX_ELEMENT_S4:
+    case CCX_ELEMENT_S4R:
+        if (shear) {
+            *points = shell_quad_center_points;
+            *count = 1;
+        } else {
+            *points = shell_quad2_points;
+            *count = 4;
+        }
+        return 1;
+    case CCX_ELEMENT_S8:
+        if (shear) {
+            *points = shell_quad2_points;
+            *count = 4;
+        } else {
+            *points = shell_quad3_points;
+            *count = 9;
+        }
+        return 1;
+    case CCX_ELEMENT_S8R:
+        *points = shell_quad2_points;
+        *count = 4;
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+/*
+ * 计算二维壳形状函数及其对自然坐标的导数。
+ * family：TRI3、TRI6、QUAD4 或 QUAD8；node_count：节点数；
+ * r、s：自然坐标；shape：输出形状函数；dshape：输出导数。
+ */
+static void shell_shape_values(CcxShapeFamily family, int node_count,
+                               double r, double s, double *shape,
+                               double dshape[][2])
+{
+    static const double corner_r[4] = {-1.0, 1.0, 1.0, -1.0};
+    static const double corner_s[4] = {-1.0, -1.0, 1.0, 1.0};
+    double l1;
+    double l2;
+    double l3;
+    int i;
+
+    memset(shape, 0, CCX_MAX_ELEMENT_NODES * sizeof(*shape));
+    memset(dshape, 0, CCX_MAX_ELEMENT_NODES * 2 * sizeof(**dshape));
+    if (family == CCX_SHAPE_TRI3) {
+        shape[0] = 1.0 - r - s;
+        shape[1] = r;
+        shape[2] = s;
+        dshape[0][0] = -1.0; dshape[0][1] = -1.0;
+        dshape[1][0] = 1.0;
+        dshape[2][1] = 1.0;
+    } else if (family == CCX_SHAPE_QUAD4) {
+        for (i = 0; i < node_count; ++i) {
+            shape[i] = 0.25 * (1.0 + r * corner_r[i]) *
+                       (1.0 + s * corner_s[i]);
+            dshape[i][0] = 0.25 * corner_r[i] * (1.0 + s * corner_s[i]);
+            dshape[i][1] = 0.25 * corner_s[i] * (1.0 + r * corner_r[i]);
+        }
+    } else if (family == CCX_SHAPE_TRI6) {
+        l1 = 1.0 - r - s;
+        l2 = r;
+        l3 = s;
+        shape[0] = l1 * (2.0 * l1 - 1.0);
+        shape[1] = l2 * (2.0 * l2 - 1.0);
+        shape[2] = l3 * (2.0 * l3 - 1.0);
+        shape[3] = 4.0 * l1 * l2;
+        shape[4] = 4.0 * l2 * l3;
+        shape[5] = 4.0 * l3 * l1;
+        dshape[0][0] = -(4.0 * l1 - 1.0);
+        dshape[0][1] = -(4.0 * l1 - 1.0);
+        dshape[1][0] = 4.0 * l2 - 1.0;
+        dshape[2][1] = 4.0 * l3 - 1.0;
+        dshape[3][0] = 4.0 * (l1 - l2);
+        dshape[3][1] = -4.0 * l2;
+        dshape[4][0] = 4.0 * l3;
+        dshape[4][1] = 4.0 * l2;
+        dshape[5][0] = -4.0 * l3;
+        dshape[5][1] = 4.0 * (l1 - l3);
+    } else if (family == CCX_SHAPE_QUAD8) {
+        for (i = 0; i < 4; ++i) {
+            shape[i] = 0.25 * (1.0 + r * corner_r[i]) *
+                       (1.0 + s * corner_s[i]) *
+                       (r * corner_r[i] + s * corner_s[i] - 1.0);
+            dshape[i][0] = 0.25 * corner_r[i] *
+                           (1.0 + s * corner_s[i]) *
+                           (2.0 * r * corner_r[i] + s * corner_s[i]);
+            dshape[i][1] = 0.25 * corner_s[i] *
+                           (1.0 + r * corner_r[i]) *
+                           (r * corner_r[i] + 2.0 * s * corner_s[i]);
+        }
+        shape[4] = 0.5 * (1.0 - r * r) * (1.0 - s);
+        dshape[4][0] = -r * (1.0 - s);
+        dshape[4][1] = -0.5 * (1.0 - r * r);
+        shape[5] = 0.5 * (1.0 + r) * (1.0 - s * s);
+        dshape[5][0] = 0.5 * (1.0 - s * s);
+        dshape[5][1] = -s * (1.0 + r);
+        shape[6] = 0.5 * (1.0 - r * r) * (1.0 + s);
+        dshape[6][0] = -r * (1.0 + s);
+        dshape[6][1] = 0.5 * (1.0 - r * r);
+        shape[7] = 0.5 * (1.0 - r) * (1.0 - s * s);
+        dshape[7][0] = -0.5 * (1.0 - s * s);
+        dshape[7][1] = -s * (1.0 - r);
+    }
+}
+
+/*
+ * 计算壳单元某个自然坐标点处的形状函数、整体导数和面积雅可比。
+ * geometry：壳几何；r、s：自然坐标；shape：输出形状函数；dshape：输出对局部 x、y
+ * 的导数；jacobian：输出局部平面雅可比行列式；error：错误对象。
+ * 返回值：成功返回 CCX_OK，雅可比非正返回 CCX_ERR_MODEL。
+ */
+static int shell_point_basis(const CcxShellGeometry *geometry, double r, double s,
+                             double *shape, double dshape[][2],
+                             double *jacobian, CcxError *error)
+{
+    double dnatural[CCX_MAX_ELEMENT_NODES][2];
+    double j11 = 0.0;
+    double j12 = 0.0;
+    double j21 = 0.0;
+    double j22 = 0.0;
+    double det;
+    int i;
+
+    shell_shape_values(geometry->info->family, geometry->node_count, r, s,
+                       shape, dnatural);
+    for (i = 0; i < geometry->node_count; ++i) {
+        j11 += dnatural[i][0] * geometry->node_xy[i][0];
+        j12 += dnatural[i][0] * geometry->node_xy[i][1];
+        j21 += dnatural[i][1] * geometry->node_xy[i][0];
+        j22 += dnatural[i][1] * geometry->node_xy[i][1];
+    }
+    det = j11 * j22 - j12 * j21;
+    if (!(det > 1.0e-13)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "壳单元面内雅可比行列式非正");
+        return error->code;
+    }
+    *jacobian = det;
+    for (i = 0; i < geometry->node_count; ++i) {
+        dshape[i][0] = (j22 * dnatural[i][0] - j12 * dnatural[i][1]) / det;
+        dshape[i][1] = (-j21 * dnatural[i][0] + j11 * dnatural[i][1]) / det;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 初始化平壳单元几何并计算局部坐标轴与节点平面坐标。
+ * type：壳单元类型；coordinates：节点整体坐标；node_count：节点数；
+ * thickness：壳厚度；geometry：输出几何；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_shell_geometry_init(CcxElementType type,
+                            const double coordinates[][3], int node_count,
+                            double thickness, CcxShellGeometry *geometry,
+                            CcxError *error)
+{
+    const CcxElementTypeInfo *info;
+    double e1[3] = {0.0, 0.0, 0.0};
+    double e3[3] = {0.0, 0.0, 0.0};
+    double e2[3] = {0.0, 0.0, 0.0};
+    double a[3];
+    double b[3];
+    double norm;
+    double max_edge = 0.0;
+    double max_offset = 0.0;
+    int corner_second;
+    int corner_third;
+    int i;
+    int j;
+
+    info = ccx_element_type_info(type);
+    if (info == NULL || info->category != CCX_CATEGORY_SHELL) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "不是支持的壳单元类型");
+        return error->code;
+    }
+    if (node_count != info->node_count || coordinates == NULL) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "壳单元节点数量与类型不符");
+        return error->code;
+    }
+    if (!(thickness > 0.0) || !isfinite(thickness)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "壳厚度必须为正的有限数");
+        return error->code;
+    }
+    memset(geometry, 0, sizeof(*geometry));
+    geometry->type = type;
+    geometry->info = info;
+    geometry->node_count = node_count;
+    geometry->thickness = thickness;
+    if (info->family == CCX_SHAPE_TRI3 || info->family == CCX_SHAPE_TRI6) {
+        corner_second = 1;
+        corner_third = 2;
+    } else {
+        corner_second = 1;
+        corner_third = 3;
+    }
+    for (i = 0; i < 3; ++i) {
+        a[i] = coordinates[corner_second][i] - coordinates[0][i];
+        b[i] = coordinates[corner_third][i] - coordinates[0][i];
+    }
+    e3[0] = a[1] * b[2] - a[2] * b[1];
+    e3[1] = a[2] * b[0] - a[0] * b[2];
+    e3[2] = a[0] * b[1] - a[1] * b[0];
+    norm = sqrt(e3[0] * e3[0] + e3[1] * e3[1] + e3[2] * e3[2]);
+    if (!(norm > 1.0e-14)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "壳单元节点共线或面积为零");
+        return error->code;
+    }
+    for (i = 0; i < 3; ++i) {
+        e3[i] /= norm;
+        e1[i] = a[i];
+    }
+    norm = sqrt(e1[0] * e1[0] + e1[1] * e1[1] + e1[2] * e1[2]);
+    if (!(norm > 1.0e-14)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "壳单元第一条边长度为零");
+        return error->code;
+    }
+    for (i = 0; i < 3; ++i) {
+        e1[i] /= norm;
+        e2[i] = e3[(i + 1) % 3] * e1[(i + 2) % 3] -
+                e3[(i + 2) % 3] * e1[(i + 1) % 3];
+    }
+    for (i = 0; i < 3; ++i) {
+        geometry->axes[0][i] = e1[i];
+        geometry->axes[1][i] = e2[i];
+        geometry->axes[2][i] = e3[i];
+    }
+    for (i = 0; i < node_count; ++i) {
+        double dx[3];
+        double local_z = 0.0;
+        for (j = 0; j < 3; ++j) {
+            dx[j] = coordinates[i][j] - coordinates[0][j];
+            local_z += dx[j] * e3[j];
+            max_edge = fmax(max_edge,
+                            sqrt(dx[0] * dx[0] + dx[1] * dx[1] +
+                                 dx[2] * dx[2]));
+        }
+        geometry->node_xy[i][0] = dx[0] * e1[0] + dx[1] * e1[1] + dx[2] * e1[2];
+        geometry->node_xy[i][1] = dx[0] * e2[0] + dx[1] * e2[1] + dx[2] * e2[2];
+        max_offset = fmax(max_offset, fabs(local_z));
+    }
+    if (max_offset > 1.0e-4 * fmax(max_edge, 1.0e-30)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "阶段3壳单元只支持平面壳");
+        return error->code;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 把壳节点整体自由度向量转换为局部自由度向量。
+ * geometry：壳几何；global_values：长度 6*node_count 的整体向量；
+ * local_values：输出同长度局部向量。
+ */
+void ccx_shell_global_to_local(const CcxShellGeometry *geometry,
+                               const double *global_values, double *local_values)
+{
+    int node;
+    int block;
+    int j;
+    int k;
+
+    for (node = 0; node < geometry->node_count; ++node) {
+        for (block = 0; block < 2; ++block) {
+            for (j = 0; j < 3; ++j) {
+                double value = 0.0;
+                for (k = 0; k < 3; ++k) {
+                    value += geometry->axes[j][k] *
+                             global_values[node * 6 + block * 3 + k];
+                }
+                local_values[node * 6 + block * 3 + j] = value;
+            }
+        }
+    }
+}
+
+/*
+ * 把壳节点局部自由度向量转换为整体自由度向量。
+ * geometry：壳几何；local_values：长度 6*node_count 的局部向量；
+ * global_values：输出同长度整体向量。
+ */
+void ccx_shell_local_to_global(const CcxShellGeometry *geometry,
+                               const double *local_values, double *global_values)
+{
+    int node;
+    int block;
+    int j;
+    int k;
+
+    for (node = 0; node < geometry->node_count; ++node) {
+        for (block = 0; block < 2; ++block) {
+            for (j = 0; j < 3; ++j) {
+                double value = 0.0;
+                for (k = 0; k < 3; ++k) {
+                    value += geometry->axes[k][j] *
+                             local_values[node * 6 + block * 3 + k];
+                }
+                global_values[node * 6 + block * 3 + j] = value;
+            }
+        }
+    }
+}
+
+/*
+ * 形成平面应力 3x3 材料矩阵。
+ * material：线弹性材料；matrix：输出 xx、yy、xy 顺序的 3x3 矩阵；
+ * error：错误对象。返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+static int shell_plane_stress_matrix(const CcxMaterial *material,
+                                     double matrix[3][3], CcxError *error)
+{
+    double full[36];
+    int status;
+
+    status = ccx_elastic_solid_matrix(material, 2, 0, full, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    matrix[0][0] = full[0];
+    matrix[0][1] = full[1];
+    matrix[0][2] = full[2];
+    matrix[1][0] = full[6];
+    matrix[1][1] = full[7];
+    matrix[1][2] = full[8];
+    matrix[2][0] = full[18];
+    matrix[2][1] = full[19];
+    matrix[2][2] = full[21];
+    return CCX_OK;
+}
+
+/*
+ * 在给定壳积分点上形成膜、弯曲和横向剪切位移-应变矩阵。
+ * geometry：壳几何；r、s：自然坐标；bm：输出 3x(6n) 膜矩阵；
+ * bb：输出 3x(6n) 弯曲矩阵；bs：输出 2x(6n) 剪切矩阵；jacobian：输出面内雅可比；
+ * error：错误对象。返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+static int shell_strain_matrices(const CcxShellGeometry *geometry,
+                                 double r, double s,
+                                 double bm[3][CCX_MAX_ELEMENT_DOFS],
+                                 double bb[3][CCX_MAX_ELEMENT_DOFS],
+                                 double bs[2][CCX_MAX_ELEMENT_DOFS],
+                                 double *jacobian, CcxError *error)
+{
+    double shape[CCX_MAX_ELEMENT_NODES];
+    double dshape[CCX_MAX_ELEMENT_NODES][2];
+    int i;
+    int col;
+    int status;
+
+    status = shell_point_basis(geometry, r, s, shape, dshape, jacobian, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    memset(bm, 0, 3 * CCX_MAX_ELEMENT_DOFS * sizeof(**bm));
+    memset(bb, 0, 3 * CCX_MAX_ELEMENT_DOFS * sizeof(**bb));
+    memset(bs, 0, 2 * CCX_MAX_ELEMENT_DOFS * sizeof(**bs));
+    for (i = 0; i < geometry->node_count; ++i) {
+        col = i * 6;
+        bm[0][col + 0] = dshape[i][0];
+        bm[1][col + 1] = dshape[i][1];
+        bm[2][col + 0] = dshape[i][1];
+        bm[2][col + 1] = dshape[i][0];
+        bb[0][col + 4] = dshape[i][0];
+        bb[1][col + 3] = -dshape[i][1];
+        bb[2][col + 4] = dshape[i][1];
+        bb[2][col + 3] = -dshape[i][0];
+        bs[0][col + 2] = dshape[i][0];
+        bs[0][col + 4] = shape[i];
+        bs[1][col + 2] = dshape[i][1];
+        bs[1][col + 3] = -shape[i];
+    }
+    return CCX_OK;
+}
+
+/*
+ * 计算壳单元整体坐标下的线性静力刚度矩阵。
+ * geometry：壳几何；material：线弹性材料；stiffness：输出 6*node_count 阶扁平矩阵；
+ * error：错误对象。返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_shell_stiffness(const CcxShellGeometry *geometry,
+                        const CcxMaterial *material, double *stiffness,
+                        CcxError *error)
+{
+    const CcxQuadraturePoint *points = NULL;
+    double dm[3][3];
+    double db[3][3];
+    double ds[3][3];
+    double bm[3][CCX_MAX_ELEMENT_DOFS];
+    double bb[3][CCX_MAX_ELEMENT_DOFS];
+    double bs[2][CCX_MAX_ELEMENT_DOFS];
+    double local[CCX_MAX_ELEMENT_DOFS * CCX_MAX_ELEMENT_DOFS];
+    double transform[CCX_MAX_ELEMENT_DOFS * CCX_MAX_ELEMENT_DOFS];
+    double middle[CCX_MAX_ELEMENT_DOFS * CCX_MAX_ELEMENT_DOFS];
+    double shear_modulus;
+    double drill_basis[CCX_MAX_ELEMENT_DOFS];
+    double jacobian;
+    int dof_count;
+    int count = 0;
+    int shear_count = 0;
+    int status;
+    int p;
+    int i;
+    int j;
+    int k;
+    int l;
+
+    if (geometry == NULL || material == NULL || stiffness == NULL ||
+        !material->elastic_defined) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "壳单元刚度输入无效");
+        return error->code;
+    }
+    status = shell_plane_stress_matrix(material, dm, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    for (i = 0; i < 3; ++i) {
+        for (j = 0; j < 3; ++j) {
+            db[i][j] = dm[i][j] * geometry->thickness *
+                       geometry->thickness * geometry->thickness / 12.0;
+            ds[i][j] = 0.0;
+        }
+    }
+    shear_modulus = material->young / (2.0 * (1.0 + material->poisson));
+    ds[0][0] = (5.0 / 6.0) * shear_modulus * geometry->thickness;
+    ds[1][1] = ds[0][0];
+    dof_count = geometry->node_count * 6;
+    memset(local, 0, sizeof(local));
+    if (!shell_rule(geometry->type, 0, &points, &count)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "壳单元类型不支持");
+        return error->code;
+    }
+    for (p = 0; p < count; ++p) {
+        double weight;
+        status = shell_strain_matrices(geometry, points[p].natural[0],
+                                       points[p].natural[1], bm, bb, bs,
+                                       &jacobian, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        weight = points[p].weight * jacobian;
+        {
+            double shape[CCX_MAX_ELEMENT_NODES];
+            double dshape[CCX_MAX_ELEMENT_NODES][2];
+            double jacobian_check = 0.0;
+            status = shell_point_basis(geometry, points[p].natural[0],
+                                       points[p].natural[1], shape, dshape,
+                                       &jacobian_check, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            memset(drill_basis, 0, sizeof(drill_basis));
+            for (i = 0; i < geometry->node_count; ++i) {
+                drill_basis[i * 6 + 0] = 0.5 * dshape[i][1];
+                drill_basis[i * 6 + 1] = -0.5 * dshape[i][0];
+                drill_basis[i * 6 + 5] = shape[i];
+            }
+        }
+        for (i = 0; i < dof_count; ++i) {
+            for (j = 0; j < dof_count; ++j) {
+                double value = 0.0;
+                for (k = 0; k < 3; ++k) {
+                    for (l = 0; l < 3; ++l) {
+                        value += bm[k][i] * dm[k][l] * bm[l][j] *
+                                 geometry->thickness;
+                        value += bb[k][i] * db[k][l] * bb[l][j];
+                    }
+                }
+                value += 1.0e-3 * shear_modulus * geometry->thickness *
+                         drill_basis[i] * drill_basis[j];
+                local[i * dof_count + j] += value * weight;
+            }
+        }
+    }
+    if (!shell_rule(geometry->type, 1, &points, &shear_count)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "壳单元类型不支持");
+        return error->code;
+    }
+    for (p = 0; p < shear_count; ++p) {
+        double weight;
+        status = shell_strain_matrices(geometry, points[p].natural[0],
+                                       points[p].natural[1], bm, bb, bs,
+                                       &jacobian, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        weight = points[p].weight * jacobian;
+        for (i = 0; i < dof_count; ++i) {
+            for (j = 0; j < dof_count; ++j) {
+                double value = bs[0][i] * ds[0][0] * bs[0][j] +
+                               bs[1][i] * ds[1][1] * bs[1][j];
+                local[i * dof_count + j] += value * weight;
+            }
+        }
+    }
+    memset(transform, 0,
+           (size_t)dof_count * (size_t)dof_count * sizeof(*transform));
+    for (i = 0; i < geometry->node_count; ++i) {
+        for (k = 0; k < 3; ++k) {
+            for (j = 0; j < 3; ++j) {
+                transform[(i * 6 + k) * dof_count + (i * 6 + j)] =
+                    geometry->axes[k][j];
+                transform[(i * 6 + 3 + k) * dof_count + (i * 6 + 3 + j)] =
+                    geometry->axes[k][j];
+            }
+        }
+    }
+    memset(middle, 0, sizeof(middle));
+    for (i = 0; i < dof_count; ++i) {
+        for (j = 0; j < dof_count; ++j) {
+            double value = 0.0;
+            for (k = 0; k < dof_count; ++k) {
+                value += local[i * dof_count + k] *
+                         transform[k * dof_count + j];
+            }
+            middle[i * dof_count + j] = value;
+        }
+    }
+    memset(stiffness, 0,
+           (size_t)dof_count * (size_t)dof_count * sizeof(*stiffness));
+    for (i = 0; i < dof_count; ++i) {
+        for (j = 0; j < dof_count; ++j) {
+            double value = 0.0;
+            for (k = 0; k < dof_count; ++k) {
+                value += transform[k * dof_count + i] *
+                         middle[k * dof_count + j];
+            }
+            stiffness[i * dof_count + j] = value;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 把壳单元局部矩阵按局部坐标轴变换到整体坐标。
+ * geometry：壳几何；dof_count：局部自由度数；local：局部矩阵；
+ * global：输出同阶整体矩阵。
+ */
+static void shell_transform_matrix(const CcxShellGeometry *geometry,
+                                   int dof_count, const double *local,
+                                   double *global)
+{
+    double transform[CCX_MAX_ELEMENT_DOFS * CCX_MAX_ELEMENT_DOFS];
+    double middle[CCX_MAX_ELEMENT_DOFS * CCX_MAX_ELEMENT_DOFS];
+    int i;
+    int j;
+    int k;
+
+    memset(transform, 0,
+           (size_t)dof_count * (size_t)dof_count * sizeof(*transform));
+    for (i = 0; i < geometry->node_count; ++i) {
+        for (k = 0; k < 3; ++k) {
+            for (j = 0; j < 3; ++j) {
+                transform[(i * 6 + k) * dof_count + (i * 6 + j)] =
+                    geometry->axes[k][j];
+                transform[(i * 6 + 3 + k) * dof_count + (i * 6 + 3 + j)] =
+                    geometry->axes[k][j];
+            }
+        }
+    }
+    for (i = 0; i < dof_count; ++i) {
+        for (j = 0; j < dof_count; ++j) {
+            double value = 0.0;
+            for (k = 0; k < dof_count; ++k) {
+                value += local[i * dof_count + k] *
+                         transform[k * dof_count + j];
+            }
+            middle[i * dof_count + j] = value;
+        }
+    }
+    memset(global, 0,
+           (size_t)dof_count * (size_t)dof_count * sizeof(*global));
+    for (i = 0; i < dof_count; ++i) {
+        for (j = 0; j < dof_count; ++j) {
+            double value = 0.0;
+            for (k = 0; k < dof_count; ++k) {
+                value += transform[k * dof_count + i] *
+                         middle[k * dof_count + j];
+            }
+            global[i * dof_count + j] = value;
+        }
+    }
+}
+
+/*
+ * 计算平壳单元的一致质量矩阵，包括平动质量与转动惯量。
+ * geometry：壳几何；material：含密度材料；mass：输出 6*node_count 阶整体矩阵；
+ * error：错误对象。返回值：成功返回 CCX_OK，输入无效返回相应错误码。
+ */
+int ccx_shell_mass(const CcxShellGeometry *geometry,
+                   const CcxMaterial *material, double *mass,
+                   CcxError *error)
+{
+    const CcxQuadraturePoint *points = NULL;
+    double local[CCX_MAX_ELEMENT_DOFS * CCX_MAX_ELEMENT_DOFS];
+    double shape[CCX_MAX_ELEMENT_NODES];
+    double dshape[CCX_MAX_ELEMENT_NODES][2];
+    double jacobian;
+    double rho_h;
+    double rho_h3;
+    double weight;
+    int count = 0;
+    int dof_count;
+    int p;
+    int i;
+    int j;
+    int component;
+    int status;
+
+    if (geometry == NULL || material == NULL || mass == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "壳质量矩阵输入为空");
+        return error->code;
+    }
+    if (!material->density_defined || !(material->density > 0.0) ||
+        !isfinite(material->density)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "质量矩阵需要材料定义正的 *DENSITY：%s",
+                      material->name);
+        return error->code;
+    }
+    if (!shell_rule(geometry->type, 0, &points, &count)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "壳单元类型不支持");
+        return error->code;
+    }
+    dof_count = geometry->node_count * 6;
+    memset(local, 0, (size_t)dof_count * (size_t)dof_count * sizeof(*local));
+    rho_h = material->density * geometry->thickness;
+    rho_h3 = material->density * geometry->thickness *
+             geometry->thickness * geometry->thickness / 12.0;
+    for (p = 0; p < count; ++p) {
+        status = shell_point_basis(geometry, points[p].natural[0],
+                                   points[p].natural[1], shape, dshape,
+                                   &jacobian, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        weight = points[p].weight * jacobian;
+        for (i = 0; i < geometry->node_count; ++i) {
+            for (j = 0; j < geometry->node_count; ++j) {
+                double product = shape[i] * shape[j] * weight;
+                for (component = 0; component < 3; ++component) {
+                    local[(i * 6 + component) * dof_count +
+                          (j * 6 + component)] += rho_h * product;
+                }
+                for (component = 3; component < 6; ++component) {
+                    local[(i * 6 + component) * dof_count +
+                          (j * 6 + component)] += rho_h3 * product;
+                }
+            }
+        }
+    }
+    shell_transform_matrix(geometry, dof_count, local, mass);
+    return CCX_OK;
+}
+
+/*
+ * 计算平壳单元由面内预应力产生的几何刚度矩阵。
+ * geometry：壳几何；material：材料；point_stresses：按完整面内积分点顺序排列的
+ * 六分量整体应力；point_count：应力点数量；stiffness：输出整体几何刚度；
+ * error：错误对象。返回值：成功返回 CCX_OK，输入无效返回相应错误码。
+ */
+int ccx_shell_geometric_stiffness(const CcxShellGeometry *geometry,
+                                  const CcxMaterial *material,
+                                  const double *point_stresses,
+                                  int point_count, double *stiffness,
+                                  CcxError *error)
+{
+    const CcxQuadraturePoint *points = NULL;
+    double local[CCX_MAX_ELEMENT_DOFS * CCX_MAX_ELEMENT_DOFS];
+    double shape[CCX_MAX_ELEMENT_NODES];
+    double dshape[CCX_MAX_ELEMENT_NODES][2];
+    double stress_global[3][3];
+    double stress_local[3][3];
+    double jacobian;
+    double weight;
+    int count = 0;
+    int dof_count;
+    int p;
+    int i;
+    int j;
+    int a;
+    int b;
+    int status;
+
+    if (geometry == NULL || material == NULL || point_stresses == NULL ||
+        stiffness == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "壳几何刚度输入为空");
+        return error->code;
+    }
+    if (!shell_rule(geometry->type, 0, &points, &count)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "壳单元类型不支持");
+        return error->code;
+    }
+    if (point_count != count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "壳应力积分点数量与单元不符");
+        return error->code;
+    }
+    dof_count = geometry->node_count * 6;
+    memset(local, 0, (size_t)dof_count * (size_t)dof_count * sizeof(*local));
+    for (p = 0; p < count; ++p) {
+        const double *stress = &point_stresses[(size_t)p * 6];
+        status = shell_point_basis(geometry, points[p].natural[0],
+                                   points[p].natural[1], shape, dshape,
+                                   &jacobian, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        stress_global[0][0] = stress[0];
+        stress_global[1][1] = stress[1];
+        stress_global[2][2] = stress[2];
+        stress_global[0][1] = stress[3];
+        stress_global[1][0] = stress[3];
+        stress_global[0][2] = stress[4];
+        stress_global[2][0] = stress[4];
+        stress_global[1][2] = stress[5];
+        stress_global[2][1] = stress[5];
+        memset(stress_local, 0, sizeof(stress_local));
+        for (a = 0; a < 3; ++a) {
+            for (b = 0; b < 3; ++b) {
+                for (i = 0; i < 3; ++i) {
+                    for (j = 0; j < 3; ++j) {
+                        stress_local[a][b] += geometry->axes[a][i] *
+                                              stress_global[i][j] *
+                                              geometry->axes[b][j];
+                    }
+                }
+            }
+        }
+        weight = points[p].weight * jacobian * geometry->thickness;
+        for (i = 0; i < geometry->node_count; ++i) {
+            for (j = 0; j < geometry->node_count; ++j) {
+                double value =
+                    dshape[i][0] * (stress_local[0][0] * dshape[j][0] +
+                                    stress_local[0][1] * dshape[j][1]) +
+                    dshape[i][1] * (stress_local[1][0] * dshape[j][0] +
+                                    stress_local[1][1] * dshape[j][1]);
+                local[(i * 6 + 2) * dof_count + (j * 6 + 2)] +=
+                    value * weight;
+            }
+        }
+    }
+    (void)material;
+    shell_transform_matrix(geometry, dof_count, local, stiffness);
+    return CCX_OK;
+}
+
+/*
+ * 计算壳单元法向均布压力的等效节点力。
+ * geometry：壳几何；pressure：压力，正号沿壳法向反方向；load：输出整体节点载荷；
+ * error：错误对象。返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_shell_pressure_load(const CcxShellGeometry *geometry, double pressure,
+                            double *load, CcxError *error)
+{
+    const CcxQuadraturePoint *points = NULL;
+    double shape[CCX_MAX_ELEMENT_NODES];
+    double dshape[CCX_MAX_ELEMENT_NODES][2];
+    double local[CCX_MAX_ELEMENT_DOFS];
+    double global[CCX_MAX_ELEMENT_DOFS];
+    double jacobian;
+    int count = 0;
+    int p;
+    int i;
+    int status;
+
+    if (!isfinite(pressure)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "壳压力必须为有限数");
+        return error->code;
+    }
+    memset(local, 0, sizeof(local));
+    if (!shell_rule(geometry->type, 0, &points, &count)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "壳单元类型不支持");
+        return error->code;
+    }
+    for (p = 0; p < count; ++p) {
+        status = shell_point_basis(geometry, points[p].natural[0],
+                                   points[p].natural[1], shape, dshape,
+                                   &jacobian, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        for (i = 0; i < geometry->node_count; ++i) {
+            local[i * 6 + 2] += -pressure * shape[i] *
+                                points[p].weight * jacobian;
+        }
+    }
+    ccx_shell_local_to_global(geometry, local, global);
+    for (i = 0; i < geometry->node_count * 6; ++i) {
+        load[i] += global[i];
+    }
+    return CCX_OK;
+}
+
+/*
+ * 计算壳单元重力等效节点力。
+ * geometry：壳几何；density：材料密度；acceleration：整体加速度向量（含幅值）；
+ * load：输出整体节点载荷；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_shell_gravity_load(const CcxShellGeometry *geometry, double density,
+                           const double acceleration[3], double *load,
+                           CcxError *error)
+{
+    const CcxQuadraturePoint *points = NULL;
+    double shape[CCX_MAX_ELEMENT_NODES];
+    double dshape[CCX_MAX_ELEMENT_NODES][2];
+    double local_acceleration[3] = {0.0, 0.0, 0.0};
+    double local[CCX_MAX_ELEMENT_DOFS];
+    double global[CCX_MAX_ELEMENT_DOFS];
+    double jacobian;
+    int count = 0;
+    int p;
+    int i;
+    int k;
+    int status;
+
+    if (!(density > 0.0) || !isfinite(density)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "壳重力需要正的有限密度");
+        return error->code;
+    }
+    for (k = 0; k < 3; ++k) {
+        local_acceleration[k] =
+            geometry->axes[k][0] * acceleration[0] +
+            geometry->axes[k][1] * acceleration[1] +
+            geometry->axes[k][2] * acceleration[2];
+    }
+    memset(local, 0, sizeof(local));
+    if (!shell_rule(geometry->type, 0, &points, &count)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "壳单元类型不支持");
+        return error->code;
+    }
+    for (p = 0; p < count; ++p) {
+        status = shell_point_basis(geometry, points[p].natural[0],
+                                   points[p].natural[1], shape, dshape,
+                                   &jacobian, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        for (i = 0; i < geometry->node_count; ++i) {
+            for (k = 0; k < 3; ++k) {
+                local[i * 6 + k] += density * geometry->thickness *
+                                    local_acceleration[k] * shape[i] *
+                                    points[p].weight * jacobian;
+            }
+        }
+    }
+    ccx_shell_local_to_global(geometry, local, global);
+    for (i = 0; i < geometry->node_count * 6; ++i) {
+        load[i] += global[i];
+    }
+    return CCX_OK;
+}
+
+/*
+ * 把局部对称六分量应力/应变转换到整体坐标。
+ * axes：局部坐标轴；local：局部六分量；global：输出整体六分量；
+ * is_strain：非零表示应变换算，对剪切分量取半张量分量后恢复工程剪应变。
+ */
+static void shell_transform_result(const double axes[3][3],
+                                   const double local[6], double global[6],
+                                   int is_strain)
+{
+    double tensor[3][3] = {{0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}};
+    double result[3][3] = {{0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}};
+    double shear_scale = is_strain ? 0.5 : 1.0;
+    int i;
+    int j;
+    int k;
+    int l;
+
+    tensor[0][0] = local[0];
+    tensor[1][1] = local[1];
+    tensor[2][2] = local[2];
+    tensor[0][1] = tensor[1][0] = local[3] * shear_scale;
+    tensor[0][2] = tensor[2][0] = local[4] * shear_scale;
+    tensor[1][2] = tensor[2][1] = local[5] * shear_scale;
+    for (i = 0; i < 3; ++i) {
+        for (j = 0; j < 3; ++j) {
+            for (k = 0; k < 3; ++k) {
+                for (l = 0; l < 3; ++l) {
+                    result[i][j] += axes[k][i] * axes[l][j] *
+                                    tensor[k][l];
+                }
+            }
+        }
+    }
+    global[0] = result[0][0];
+    global[1] = result[1][1];
+    global[2] = result[2][2];
+    global[3] = result[0][1] / shear_scale;
+    global[4] = result[0][2] / shear_scale;
+    global[5] = result[1][2] / shear_scale;
+}
+
+/*
+ * 计算壳单元各面内积分点的中面膜应变和膜应力，并转换到整体坐标。
+ * geometry：壳几何；material：材料；local_displacement：局部节点位移；
+ * points：输出积分点结果数组；point_capacity：数组容量；point_count：输出积分点数；
+ * error：错误对象。返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_shell_integration_results(const CcxShellGeometry *geometry,
+                                  const CcxMaterial *material,
+                                  const double *local_displacement,
+                                  CcxSolidPointResult *points, int point_capacity,
+                                  int *point_count, CcxError *error)
+{
+    const CcxQuadraturePoint *rule_points = NULL;
+    double dm[3][3];
+    double bm[3][CCX_MAX_ELEMENT_DOFS];
+    double bb[3][CCX_MAX_ELEMENT_DOFS];
+    double bs[2][CCX_MAX_ELEMENT_DOFS];
+    double local_strain[6];
+    double local_stress[6];
+    double jacobian;
+    int rule_count = 0;
+    int p;
+    int i;
+    int j;
+    int status;
+
+    if (!shell_rule(geometry->type, 0, &rule_points, &rule_count)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "壳单元类型不支持");
+        return error->code;
+    }
+    if (point_capacity < rule_count) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0, "壳积分点结果容量不足");
+        return error->code;
+    }
+    status = shell_plane_stress_matrix(material, dm, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    for (p = 0; p < rule_count; ++p) {
+        status = shell_strain_matrices(geometry,
+                                       rule_points[p].natural[0],
+                                       rule_points[p].natural[1],
+                                       bm, bb, bs, &jacobian, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        memset(local_strain, 0, sizeof(local_strain));
+        for (i = 0; i < 3; ++i) {
+            for (j = 0; j < geometry->node_count * 6; ++j) {
+                local_strain[i] += bm[i][j] * local_displacement[j];
+            }
+        }
+        memset(local_stress, 0, sizeof(local_stress));
+        for (i = 0; i < 3; ++i) {
+            for (j = 0; j < 3; ++j) {
+                local_stress[i] += dm[i][j] * local_strain[j];
+            }
+        }
+        local_strain[3] = local_strain[2];
+        local_strain[2] = 0.0;
+        local_stress[3] = local_stress[2];
+        local_stress[2] = 0.0;
+        local_strain[4] = 0.0;
+        local_strain[5] = 0.0;
+        local_stress[4] = 0.0;
+        local_stress[5] = 0.0;
+        memset(&points[p], 0, sizeof(points[p]));
+        points[p].natural[0] = rule_points[p].natural[0];
+        points[p].natural[1] = rule_points[p].natural[1];
+        points[p].weight = rule_points[p].weight * jacobian;
+        shell_transform_result(geometry->axes, local_strain, points[p].strain, 1);
+        shell_transform_result(geometry->axes, local_stress, points[p].stress, 0);
+    }
+    *point_count = rule_count;
+    return CCX_OK;
+}

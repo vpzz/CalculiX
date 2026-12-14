@@ -1,0 +1,547 @@
+#include "analysis.h"
+#include "element.h"
+#include "input.h"
+#include "material.h"
+#include "model.h"
+#include "output.h"
+#include "shell.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* 当前阶段4测试累计检查数和失败数。 */
+static int g_eigen_checks = 0;
+static int g_eigen_failures = 0;
+static const char *g_eigen_workdir = ".";
+
+#define EIGEN_REQUIRE(condition, message)                                    \
+    do {                                                                      \
+        ++g_eigen_checks;                                                     \
+        if (!(condition)) {                                                   \
+            ++g_eigen_failures;                                               \
+            fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, message); \
+            return;                                                           \
+        }                                                                     \
+    } while (0)
+
+#define EIGEN_CHECK(condition, message)                                      \
+    do {                                                                      \
+        ++g_eigen_checks;                                                     \
+        if (!(condition)) {                                                   \
+            ++g_eigen_failures;                                               \
+            fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, message); \
+        }                                                                     \
+    } while (0)
+
+/*
+ * 在测试工作目录写入输入文本并解析。
+ * name：文件名；text：输入文本；model、spec：输出对象；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+static int parse_eigen_case(const char *name, const char *text,
+                            CcxModel *model, CcxAnalysisSpec *spec,
+                            CcxError *error)
+{
+    char path[1024];
+    FILE *file;
+    int length;
+
+    length = snprintf(path, sizeof(path), "%s/%s", g_eigen_workdir, name);
+    if (length < 0 || (size_t)length >= sizeof(path)) {
+        ccx_error_set(error, CCX_ERR_IO, 0, "测试输入路径过长");
+        return error->code;
+    }
+    file = fopen(path, "w");
+    if (file == NULL) {
+        ccx_error_set(error, CCX_ERR_IO, 0, "测试输入文件写入失败");
+        return error->code;
+    }
+    if (fputs(text, file) == EOF || fclose(file) != 0) {
+        ccx_error_set(error, CCX_ERR_IO, 0, "测试输入文件写入失败");
+        return error->code;
+    }
+    return ccx_input_parse_file(path, model, spec, error);
+}
+
+/*
+ * 初始化并运行一个完整模态或屈曲输入文本算例。
+ * name：文件名；text：输入文本；model、spec、result：输出对象；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+static int run_eigen_case(const char *name, const char *text,
+                          CcxModel *model, CcxAnalysisSpec *spec,
+                          CcxEigenResult *result, CcxError *error)
+{
+    int status;
+
+    ccx_error_init(error);
+    ccx_model_init(model);
+    ccx_analysis_spec_init(spec);
+    ccx_eigen_result_init(result);
+    status = parse_eigen_case(name, text, model, spec, error);
+    if (status == CCX_OK) {
+        status = ccx_analyze_eigen(model, spec, result, error);
+    }
+    return status;
+}
+
+/*
+ * 写出 B31 悬臂梁输入文件，包含 8 个等长单元和给定分析步文本。
+ * name：文件名；step_block：分析步文本；model、spec：输出对象；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+static int parse_beam_case(const char *name, const char *step_block,
+                           CcxModel *model, CcxAnalysisSpec *spec,
+                           CcxError *error)
+{
+    char path[1024];
+    FILE *file;
+    int length;
+    int i;
+
+    length = snprintf(path, sizeof(path), "%s/%s", g_eigen_workdir, name);
+    if (length < 0 || (size_t)length >= sizeof(path)) {
+        ccx_error_set(error, CCX_ERR_IO, 0, "梁测试输入路径过长");
+        return error->code;
+    }
+    file = fopen(path, "w");
+    if (file == NULL) {
+        ccx_error_set(error, CCX_ERR_IO, 0, "梁测试输入文件写入失败");
+        return error->code;
+    }
+    fprintf(file, "*NODE\n");
+    for (i = 0; i < 9; ++i) {
+        fprintf(file, "%d, %.10f, 0.0, 0.0\n", i + 1, i * 0.125);
+    }
+    fprintf(file, "*ELEMENT, TYPE=B31, ELSET=EALL\n");
+    for (i = 0; i < 8; ++i) {
+        fprintf(file, "%d, %d, %d\n", i + 1, i + 1, i + 2);
+    }
+    fprintf(file,
+            "*MATERIAL, NAME=MAT\n*ELASTIC\n1000.0, 0.3\n"
+            "*DENSITY\n1.0\n"
+            "*BEAM SECTION, ELSET=EALL, MATERIAL=MAT, SECTION=RECT\n"
+            "0.1, 0.1\n0.0, 1.0, 0.0\n"
+            "*BOUNDARY\n1, 1, 6\n%s",
+            step_block);
+    if (ferror(file) || fclose(file) != 0) {
+        ccx_error_set(error, CCX_ERR_IO, 0, "梁测试输入文件写入失败");
+        return error->code;
+    }
+    return ccx_input_parse_file(path, model, spec, error);
+}
+
+/*
+ * 初始化并运行一个 B31 悬臂梁模态或屈曲算例。
+ * name：文件名；step_block：分析步文本；model、spec、result：输出对象；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+static int run_beam_case(const char *name, const char *step_block,
+                         CcxModel *model, CcxAnalysisSpec *spec,
+                         CcxEigenResult *result, CcxError *error)
+{
+    int status;
+
+    ccx_error_init(error);
+    ccx_model_init(model);
+    ccx_analysis_spec_init(spec);
+    ccx_eigen_result_init(result);
+    status = parse_beam_case(name, step_block, model, spec, error);
+    if (status == CCX_OK) {
+        status = ccx_analyze_eigen(model, spec, result, error);
+    }
+    return status;
+}
+
+/*
+ * 检查桁架、实体和壳的一致质量矩阵总量及桁架几何刚度。
+ */
+static void test_element_matrices(void)
+{
+    CcxMaterial material;
+    CcxTrussGeometry truss;
+    CcxSolidGeometry solid;
+    CcxShellGeometry shell;
+    CcxError error;
+    double node1[3] = {0.0, 0.0, 0.0};
+    double node2[3] = {2.0, 0.0, 0.0};
+    double solid_coords[8][3] = {
+        {0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}, {1.0, 1.0, 0.0}, {0.0, 1.0, 0.0},
+        {0.0, 0.0, 1.0}, {1.0, 0.0, 1.0}, {1.0, 1.0, 1.0}, {0.0, 1.0, 1.0}
+    };
+    double shell_coords[4][3] = {
+        {0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}, {1.0, 1.0, 0.0}, {0.0, 1.0, 0.0}
+    };
+    double mass[36];
+    double geometric[36];
+    double solid_mass[24 * 24];
+    double solid_geometric[24 * 24];
+    double solid_stress[8 * 6];
+    double shell_mass[24 * 24];
+    double shell_geometric[24 * 24];
+    double shell_stress[4 * 6];
+    double sum;
+    double trace;
+    int i;
+    int j;
+    int status;
+
+    memset(&material, 0, sizeof(material));
+    material.young = 1000.0;
+    material.poisson = 0.3;
+    material.elastic_defined = 1;
+    material.density = 2.0;
+    material.density_defined = 1;
+    ccx_error_init(&error);
+    status = ccx_truss_geometry(node1, node2, &truss, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    status = ccx_truss_mass(&truss, &material, 1.0, mass, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_CHECK(fabs(mass[0] - 4.0 / 3.0) < 1.0e-12,
+                "桁架质量矩阵对角项错误");
+    EIGEN_CHECK(fabs(mass[0] + mass[3] - 2.0) < 1.0e-12,
+                "桁架质量矩阵行和应等于总质量一半");
+    for (i = 0; i < 6; ++i) {
+        for (j = 0; j < 6; ++j) {
+            EIGEN_CHECK(fabs(mass[i * 6 + j] - mass[j * 6 + i]) < 1.0e-12,
+                        "桁架质量矩阵不对称");
+        }
+    }
+    status = ccx_truss_geometric_stiffness(&truss, 2.0, geometric, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_CHECK(fabs(geometric[0]) < 1.0e-14,
+                "桁架轴力不产生轴向几何刚度");
+    EIGEN_CHECK(fabs(geometric[1 * 6 + 1] - 1.0) < 1.0e-12 &&
+                    fabs(geometric[1 * 6 + 4] + 1.0) < 1.0e-12,
+                "桁架横向几何刚度符号或数值错误");
+
+    status = ccx_solid_geometry_init(
+        CCX_ELEMENT_C3D8, (const double (*)[3])solid_coords, 8, 1.0,
+        &solid, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    status = ccx_solid_mass(&solid, &material, solid_mass, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    sum = 0.0;
+    for (i = 0; i < 24 * 24; ++i) {
+        sum += solid_mass[i];
+    }
+    EIGEN_CHECK(fabs(sum / 3.0 - 2.0) < 1.0e-10,
+                "C3D8 一致质量矩阵总质量应为密度乘体积");
+    for (i = 0; i < 8; ++i) {
+        memset(&solid_stress[i * 6], 0, 6 * sizeof(*solid_stress));
+        solid_stress[i * 6] = -1.0;
+    }
+    status = ccx_solid_geometric_stiffness(&solid, solid_stress, 8,
+                                           solid_geometric, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    trace = 0.0;
+    for (i = 0; i < 24; ++i) {
+        trace += solid_geometric[i * 24 + i];
+        for (j = 0; j < 24; ++j) {
+            EIGEN_CHECK(
+                fabs(solid_geometric[i * 24 + j] -
+                     solid_geometric[j * 24 + i]) < 1.0e-10,
+                "C3D8 几何刚度矩阵不对称");
+        }
+    }
+    EIGEN_CHECK(trace < 0.0, "C3D8 压应力应产生负的几何刚度贡献");
+
+    status = ccx_shell_geometry_init(
+        CCX_ELEMENT_S4, (const double (*)[3])shell_coords, 4, 0.1,
+        &shell, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    status = ccx_shell_mass(&shell, &material, shell_mass, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    sum = 0.0;
+    for (i = 0; i < 4; ++i) {
+        for (j = 0; j < 4; ++j) {
+            int component;
+            for (component = 0; component < 3; ++component) {
+                sum += shell_mass[(i * 6 + component) * 24 +
+                                  (j * 6 + component)];
+            }
+        }
+    }
+    EIGEN_CHECK(fabs(sum - 0.6) < 1.0e-12,
+                "S4 平动一致质量总量应为三倍密度乘面积乘厚度");
+    for (i = 0; i < 4; ++i) {
+        memset(&shell_stress[i * 6], 0, 6 * sizeof(*shell_stress));
+        shell_stress[i * 6] = -1.0;
+    }
+    status = ccx_shell_geometric_stiffness(&shell, &material, shell_stress, 4,
+                                           shell_geometric, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    trace = 0.0;
+    for (i = 0; i < 24; ++i) {
+        for (j = 0; j < 24; ++j) {
+            EIGEN_CHECK(
+                fabs(shell_geometric[i * 24 + j] -
+                     shell_geometric[j * 24 + i]) < 1.0e-10,
+                "S4 几何刚度矩阵不对称");
+        }
+    }
+    for (i = 0; i < 4; ++i) {
+        trace += shell_geometric[(i * 6 + 2) * 24 + (i * 6 + 2)];
+    }
+    EIGEN_CHECK(trace < 0.0, "S4 面内压应力应产生负的横向几何刚度");
+}
+
+/*
+ * 检查一自由度解析频率、四节点桁架链两阶模态以及 .dat 结果文件。
+ */
+static void test_truss_frequency(void)
+{
+    static const char *const single =
+        "*NODE\n1,0,0,0\n2,2,0,0\n"
+        "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=MAT\n*ELASTIC\n1000.,0.3\n*DENSITY\n1.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=MAT\n1.\n"
+        "*BOUNDARY\n1,1,3\n2,2,3\n*STEP\n*FREQUENCY\n1\n*END STEP\n";
+    static const char *const chain =
+        "*NODE\n1,0,0,0\n2,1,0,0\n3,2,0,0\n4,3,0,0\n"
+        "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,2\n2,2,3\n3,3,4\n"
+        "*MATERIAL,NAME=MAT\n*ELASTIC\n1000.,0.3\n*DENSITY\n1.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=MAT\n1.\n"
+        "*BOUNDARY\n1,1,3\n2,2,3\n3,2,3\n4,2,3\n"
+        "*STEP\n*FREQUENCY\n2\n*END STEP\n";
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxEigenResult result;
+    CcxError error;
+    char base[1024];
+    char dat_path[1100];
+    char line[256];
+    FILE *file;
+    int found_table = 0;
+    int status;
+
+    status = run_eigen_case("eigen_truss.inp", single, &model, &spec, &result,
+                            &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1, "单自由度桁架应返回一个模态");
+    EIGEN_CHECK(fabs(result.eigenvalues[0] - 750.0) < 1.0e-8,
+                "单杆固定-自由端一致质量特征值应为 750");
+    EIGEN_CHECK(fabs(result.omegas[0] - sqrt(750.0)) < 1.0e-8,
+                "单杆角频率错误");
+    EIGEN_CHECK(fabs(result.mode_shapes[6]) > 1.0e-6 &&
+                    fabs(result.mode_shapes[0]) < 1.0e-14,
+                "模态振型应满足固定端约束");
+    snprintf(base, sizeof(base), "%s/eigen_truss_output", g_eigen_workdir);
+    status = ccx_output_write_eigen_results(&model, &spec, &result, base,
+                                            &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    snprintf(dat_path, sizeof(dat_path), "%s.dat", base);
+    file = fopen(dat_path, "r");
+    EIGEN_REQUIRE(file != NULL, "模态 .dat 文件未生成");
+    while (fgets(line, sizeof(line), file) != NULL) {
+        if (strstr(line, "E I G E N V A L U E") != NULL) {
+            found_table = 1;
+        }
+    }
+    fclose(file);
+    EIGEN_CHECK(found_table, "模态 .dat 缺少特征值输出表");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_eigen_case("eigen_truss_chain.inp", chain, &model, &spec,
+                            &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 2, "三自由度桁架链应返回两个模态");
+    EIGEN_CHECK(fabs(result.eigenvalues[0] - 280.47468673233993) <
+                    1.0e-6 * 280.47468673233993,
+                "桁架链第一阶特征值错误");
+    EIGEN_CHECK(fabs(result.eigenvalues[1] - 3000.0) < 1.0e-6,
+                "桁架链第二阶特征值错误");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 检查 B31 悬臂模态、屈曲因子、静力预载效应及 .dat 表格。
+ */
+static void test_beam_eigen(void)
+{
+    static const char *const frequency_step =
+        "*STEP\n*FREQUENCY\n1\n*END STEP\n";
+    static const char *const buckle_step =
+        "*STEP\n*BUCKLE\n1,1.e-8\n*CLOAD\n9, 1, -0.05\n*END STEP\n";
+    static const char *const preload_buckle =
+        "*STEP\n*STATIC\n*CLOAD\n9, 1, -0.01\n*END STEP\n"
+        "*STEP\n*BUCKLE\n1,1.e-8\n*CLOAD\n9, 1, -0.05\n*END STEP\n";
+    static const char *const preload_frequency =
+        "*STEP\n*STATIC\n*CLOAD\n9, 1, 100.0\n*END STEP\n"
+        "*STEP\n*FREQUENCY\n1\n*END STEP\n";
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxEigenResult result;
+    CcxError error;
+    char base[1024];
+    char dat_path[1100];
+    char line[256];
+    FILE *file;
+    int found_table = 0;
+    double no_preload_omega;
+    double single_factor;
+    double expected_frequency;
+    double expected_buckling;
+    int status;
+
+    expected_frequency = 3.2096681251501926;
+    expected_buckling = 0.020561675835602835 / 0.05;
+    status = run_beam_case("eigen_beam_freq.inp", frequency_step, &model,
+                           &spec, &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1, "B31 模态数量错误");
+    EIGEN_CHECK(fabs(result.omegas[0] - expected_frequency) /
+                    expected_frequency < 0.01,
+                "B31 悬臂一阶角频率应接近 Euler-Bernoulli 解析解");
+    no_preload_omega = result.omegas[0];
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_beam_case("buckle_beam.inp", buckle_step, &model, &spec,
+                           &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1 && result.is_buckling,
+                  "B31 屈曲结果标志或数量错误");
+    EIGEN_CHECK(fabs(result.eigenvalues[0] - expected_buckling) /
+                    expected_buckling < 0.01,
+                "B31 悬臂屈曲因子应接近 Euler 压杆解析解");
+    single_factor = result.eigenvalues[0];
+    snprintf(base, sizeof(base), "%s/buckle_beam_output", g_eigen_workdir);
+    status = ccx_output_write_eigen_results(&model, &spec, &result, base,
+                                            &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    snprintf(dat_path, sizeof(dat_path), "%s.dat", base);
+    file = fopen(dat_path, "r");
+    EIGEN_REQUIRE(file != NULL, "屈曲 .dat 文件未生成");
+    while (fgets(line, sizeof(line), file) != NULL) {
+        if (strstr(line, "B U C K L I N G   F A C T O R") != NULL) {
+            found_table = 1;
+        }
+    }
+    fclose(file);
+    EIGEN_CHECK(found_table, "屈曲 .dat 缺少屈曲因子输出表");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_beam_case("buckle_beam_preload.inp", preload_buckle, &model,
+                           &spec, &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1, "预载屈曲数量错误");
+    EIGEN_CHECK(fabs(result.eigenvalues[0] - (single_factor - 0.2)) <
+                    1.0e-6,
+                "预载为参考载荷 20% 时增量屈曲因子应减少 0.2");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_beam_case("eigen_beam_preload.inp", preload_frequency, &model,
+                           &spec, &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1, "预载模态数量错误");
+    EIGEN_CHECK(result.omegas[0] > 2.0 * no_preload_omega,
+                "轴向拉伸预载应提高横向模态频率");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 检查阶段4错误输入：缺少密度、屈曲无载荷、频率步载荷和未支持选项。
+ */
+static void test_eigen_errors(void)
+{
+    static const char *const missing_density =
+        "*NODE\n1,0,0,0\n2,1,0,0\n"
+        "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=MAT\n*ELASTIC\n1000.,0.3\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=MAT\n1.\n"
+        "*BOUNDARY\n1,1,3\n2,2,3\n*STEP\n*FREQUENCY\n1\n*END STEP\n";
+    static const char *const buckle_no_load =
+        "*NODE\n1,0,0,0\n2,1,0,0\n"
+        "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=MAT\n*ELASTIC\n1000.,0.3\n*DENSITY\n1.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=MAT\n1.\n"
+        "*BOUNDARY\n1,1,3\n2,2,3\n*STEP\n*BUCKLE\n1\n*END STEP\n";
+    static const char *const frequency_load =
+        "*NODE\n1,0,0,0\n2,1,0,0\n"
+        "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=MAT\n*ELASTIC\n1000.,0.3\n*DENSITY\n1.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=MAT\n1.\n"
+        "*BOUNDARY\n1,1,3\n2,2,3\n*STEP\n*FREQUENCY\n1\n"
+        "*CLOAD\n2,1,1.\n*END STEP\n";
+    static const char *const unsupported_option =
+        "*NODE\n1,0,0,0\n2,1,0,0\n"
+        "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=MAT\n*ELASTIC\n1000.,0.3\n*DENSITY\n1.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=MAT\n1.\n"
+        "*BOUNDARY\n1,1,3\n2,2,3\n*STEP\n"
+        "*FREQUENCY,STORAGE=YES\n1\n*END STEP\n";
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxEigenResult result;
+    CcxError error;
+    int status;
+
+    status = run_eigen_case("eigen_missing_density.inp", missing_density,
+                            &model, &spec, &result, &error);
+    EIGEN_CHECK(status != CCX_OK && strstr(error.message, "DENSITY") != NULL,
+                "频率分析缺少密度应明确报错");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_eigen_case("eigen_buckle_no_load.inp", buckle_no_load,
+                            &model, &spec, &result, &error);
+    EIGEN_CHECK(status != CCX_OK && strstr(error.message, "参考载荷") != NULL,
+                "无载荷屈曲应明确报错");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_eigen_case("eigen_frequency_load.inp", frequency_load,
+                            &model, &spec, &result, &error);
+    EIGEN_CHECK(status != CCX_OK && strstr(error.message, "CLOAD") != NULL,
+                "频率步中的 *CLOAD 应显式拒绝");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_eigen_case("eigen_unsupported_option.inp", unsupported_option,
+                            &model, &spec, &result, &error);
+    EIGEN_CHECK(status != CCX_OK && strstr(error.message, "不支持") != NULL,
+                "*FREQUENCY 未支持选项应显式拒绝");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 运行阶段4全部单元和整体算例测试。
+ * argc、argv：命令行参数，可选第一个参数为测试工作目录。
+ * 返回值：全部通过返回 0，否则返回 1。
+ */
+int main(int argc, char *argv[])
+{
+    if (argc > 1) {
+        g_eigen_workdir = argv[1];
+    }
+    test_element_matrices();
+    test_truss_frequency();
+    test_beam_eigen();
+    test_eigen_errors();
+    if (g_eigen_failures == 0) {
+        printf("模态与屈曲测试通过：%d 项检查\n", g_eigen_checks);
+    } else {
+        printf("模态与屈曲测试失败：%d/%d 项检查未通过\n",
+               g_eigen_failures, g_eigen_checks);
+    }
+    return g_eigen_failures == 0 ? 0 : 1;
+}

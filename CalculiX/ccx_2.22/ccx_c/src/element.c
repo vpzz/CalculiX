@@ -104,6 +104,82 @@ int ccx_truss_stiffness(const CcxTrussGeometry *geometry,
 }
 
 /*
+ * 计算两节点桁架的一致质量矩阵，包含三个平移方向。
+ * geometry：桁架几何；material：含密度的材料；area：截面面积；
+ * mass：输出 6x6 整体质量矩阵；error：错误对象。
+ * 返回值：成功返回 CCX_OK，缺少密度或输入无效返回相应错误码。
+ */
+int ccx_truss_mass(const CcxTrussGeometry *geometry, const CcxMaterial *material,
+                   double area, double mass[36], CcxError *error)
+{
+    double factor;
+    int i;
+
+    if (geometry == NULL || material == NULL || mass == NULL ||
+        !(geometry->length > 0.0) || !(area > 0.0)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "桁架质量矩阵输入无效");
+        return error->code;
+    }
+    if (!material->density_defined || !(material->density > 0.0) ||
+        !isfinite(material->density)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "质量矩阵需要材料定义正的 *DENSITY：%s",
+                      material->name);
+        return error->code;
+    }
+    memset(mass, 0, 36 * sizeof(*mass));
+    factor = material->density * area * geometry->length / 6.0;
+    for (i = 0; i < 3; ++i) {
+        mass[i * 6 + i] = 2.0 * factor;
+        mass[i * 6 + (3 + i)] = factor;
+        mass[(3 + i) * 6 + i] = factor;
+        mass[(3 + i) * 6 + (3 + i)] = 2.0 * factor;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 计算桁架单元由轴力产生的几何刚度矩阵。
+ * geometry：桁架几何；axial_force：轴向力，拉为正、压为负；
+ * stiffness：输出 6x6 整体几何刚度；error：错误对象。
+ * 返回值：成功返回 CCX_OK，输入无效返回相应错误码。
+ */
+int ccx_truss_geometric_stiffness(const CcxTrussGeometry *geometry,
+                                  double axial_force, double stiffness[36],
+                                  CcxError *error)
+{
+    double factor;
+    double projector[3][3];
+    int i;
+    int j;
+
+    if (geometry == NULL || stiffness == NULL ||
+        !(geometry->length > 0.0) || !isfinite(axial_force)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "桁架几何刚度输入无效");
+        return error->code;
+    }
+    factor = axial_force / geometry->length;
+    for (i = 0; i < 3; ++i) {
+        for (j = 0; j < 3; ++j) {
+            projector[i][j] = (i == j ? 1.0 : 0.0) -
+                              geometry->direction[i] *
+                                  geometry->direction[j];
+        }
+    }
+    memset(stiffness, 0, 36 * sizeof(*stiffness));
+    for (i = 0; i < 3; ++i) {
+        for (j = 0; j < 3; ++j) {
+            double value = factor * projector[i][j];
+            stiffness[i * 6 + j] += value;
+            stiffness[i * 6 + (3 + j)] -= value;
+            stiffness[(3 + i) * 6 + j] -= value;
+            stiffness[(3 + i) * 6 + (3 + j)] += value;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
  * 由轴向应变计算桁架轴向应力和整体坐标下的对称应力张量。
  * geometry：单元几何量；material：线弹性材料；axial_strain：轴向应变；
  * stress：输出六个分量，顺序为 xx、yy、zz、xy、xz、yz；

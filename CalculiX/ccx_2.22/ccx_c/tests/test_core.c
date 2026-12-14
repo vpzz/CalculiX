@@ -420,10 +420,10 @@ static void test_input_errors(void)
         "*MATERIAL,NAME=STEEL\n*ELASTIC\n1000,0.3\n"
         "*SOLID SECTION,ELSET=ROD,MATERIAL=STEEL\n1\n"
         "*BOUNDARY\n1,1,3\n2,2,3\n"
-        "*STEP\n*STATIC\n*BUCKLE\n*END STEP\n";
+        "*STEP\n*STATIC\n*MODAL DYNAMIC\n*END STEP\n";
     static const char *const unsupported_element =
         "*NODE\n1,0,0,0\n2,1,0,0\n"
-        "*ELEMENT,TYPE=B31,ELSET=BEAM\n1,1,2\n"
+        "*ELEMENT,TYPE=C3D8R,ELSET=SOLID\n1,1,2\n"
         "*STEP\n*STATIC\n*END STEP\n";
     static const char *const unsupported_option =
         "*NODE,NSET=ALL,FOO=1\n1,0,0,0\n"

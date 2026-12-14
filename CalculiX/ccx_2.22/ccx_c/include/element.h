@@ -78,6 +78,13 @@ int ccx_solid_shape_evaluate(const CcxSolidGeometry *geometry,
 int ccx_solid_stiffness(const CcxSolidGeometry *geometry,
                         const CcxMaterial *material, double *stiffness,
                         CcxError *error);
+int ccx_solid_mass(const CcxSolidGeometry *geometry,
+                   const CcxMaterial *material, double *mass,
+                   CcxError *error);
+int ccx_solid_geometric_stiffness(const CcxSolidGeometry *geometry,
+                                  const double *point_stresses,
+                                  int point_count, double *stiffness,
+                                  CcxError *error);
 int ccx_solid_pressure_load(const CcxSolidGeometry *geometry, int face,
                             double pressure, double *load, CcxError *error);
 int ccx_solid_body_load(const CcxSolidGeometry *geometry, double density,
@@ -106,6 +113,11 @@ int ccx_truss_local_stiffness(const CcxTrussGeometry *geometry,
 int ccx_truss_stiffness(const CcxTrussGeometry *geometry,
                         const CcxMaterial *material, double area,
                         double stiffness[36], CcxError *error);
+int ccx_truss_mass(const CcxTrussGeometry *geometry, const CcxMaterial *material,
+                   double area, double mass[36], CcxError *error);
+int ccx_truss_geometric_stiffness(const CcxTrussGeometry *geometry,
+                                  double axial_force, double stiffness[36],
+                                  CcxError *error);
 int ccx_truss_stress(const CcxTrussGeometry *geometry, const CcxMaterial *material,
                      double axial_strain, double stress[6], double *axial_stress,
                      CcxError *error);
