@@ -4,6 +4,7 @@
 #include "connection.h"
 #include "element.h"
 #include "material.h"
+#include "material_nl.h"
 #include "shell.h"
 #include "solver.h"
 
@@ -33,6 +34,9 @@ typedef struct CcxNlElementCache {
     CcxShellGeometry shell;                 /* 壳参考几何。 */
     double *local_stiffness;                /* 梁/壳参考局部刚度，行主序存储。 */
     int symmetrize_tangent;                 /* 是否把数值切线对称化。 */
+    int integration_point_count;            /* 实体单元积分点数量，非实体为 0。 */
+    ccx_int state_offset;                   /* 该单元在积分点历史数组中的起始偏移。 */
+    int small_strain;                       /* 是否采用小应变材料非线性运动学。 */
 } CcxNlElementCache;
 
 /*
@@ -68,6 +72,9 @@ typedef struct CcxNlWorkspace {
     size_t entry_capacity;                  /* 稀疏条目数组容量。 */
     double *diagonal;                       /* 自由方程切线对角线。 */
     int use_dense;                          /* 是否使用稠密非对称线性求解器。 */
+    CcxMaterialHistory *history;            /* 已提交的积分点材料历史。 */
+    CcxMaterialHistory *trial_history;      /* 当前试验位移下的积分点材料历史。 */
+    size_t state_count;                     /* 实体积分点历史总数。 */
 } CcxNlWorkspace;
 
 /*
@@ -587,19 +594,27 @@ static int nl_build_element_cache(const CcxModel *model, ccx_int element_index,
 }
 
 /*
- * 用总拉格朗日格式计算三维实体单元的当前位置内力和切线刚度。
+ * 计算三维实体单元的当前位置内力和切线刚度，并更新积分点试验材料状态。
  * cache：单元缓存；u_local：单元局部自由度总位移；f_local：输出局部内力；
  * k_local：输出局部切线矩阵，传 NULL 时跳过；points：可选积分点结果数组；
- * point_count：可选输出积分点数量；error：错误对象。
- * 返回值：成功返回 CCX_OK，变形梯度非正或积分失败返回相应错误码。
+ * point_count：可选输出积分点数量；history：增量开始时已提交的积分点材料历史；
+ * trial_history：输出当前试验位移下的材料历史，传 NULL 时跳过；error：错误对象。
+ * 返回值：成功返回 CCX_OK，变形梯度非正或材料更新失败返回相应错误码。
+ * 小应变模式下应变取位移梯度的对称部分且不装配几何刚度；大变形模式采用
+ * 总拉格朗日 Green-Lagrange 应变和第二 Piola-Kirchhoff 应力。
  */
 static int nl_solid_internal(const CcxNlElementCache *cache,
                              const double *u_local, double *f_local,
                              double *k_local, CcxSolidPointResult *points,
-                             int *point_count, CcxError *error)
+                             int *point_count,
+                             const CcxMaterialHistory *history,
+                             CcxMaterialHistory *trial_history,
+                             CcxError *error)
 {
     const CcxQuadratureRule *rule;
     CcxSolidShape shape;
+    CcxMaterialHistory zero_history;
+    CcxMaterialPointResult material_result;
     double d_matrix[36];
     double deformation[3][3];
     double right_cauchy[3][3];
@@ -612,6 +627,8 @@ static int nl_solid_internal(const CcxNlElementCache *cache,
     double determinant;
     double value;
     int dof_count;
+    int small_strain = cache->small_strain;
+    int hyperelastic = cache->material->hyperelastic_defined;
     int point;
     int a;
     int b;
@@ -623,18 +640,15 @@ static int nl_solid_internal(const CcxNlElementCache *cache,
     if (cache->info->category != CCX_CATEGORY_SOLID ||
         cache->solid.dimension != 3) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "几何非线性实体单元只支持三维实体");
+                      "非线性实体单元只支持三维实体");
         return error->code;
-    }
-    status = ccx_elastic_solid_matrix(cache->material, 3, 1, d_matrix, error);
-    if (status != CCX_OK) {
-        return status;
     }
     rule = ccx_solid_quadrature(cache->element->type);
     if (rule == NULL) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "实体单元没有积分规则");
         return error->code;
     }
+    ccx_material_history_init(&zero_history);
     dof_count = cache->node_count * 3;
     memset(f_local, 0, (size_t)dof_count * sizeof(*f_local));
     if (k_local != NULL) {
@@ -667,45 +681,97 @@ static int nl_solid_internal(const CcxNlElementCache *cache,
                           cache->element->id);
             return error->code;
         }
-        for (i = 0; i < 3; ++i) {
-            for (j = 0; j < 3; ++j) {
-                right_cauchy[i][j] = 0.0;
-                for (k = 0; k < 3; ++k) {
-                    right_cauchy[i][j] += deformation[k][i] *
-                                          deformation[k][j];
-                }
-            }
-        }
-        strain[0] = 0.5 * (right_cauchy[0][0] - 1.0);
-        strain[1] = 0.5 * (right_cauchy[1][1] - 1.0);
-        strain[2] = 0.5 * (right_cauchy[2][2] - 1.0);
-        strain[3] = right_cauchy[0][1];
-        strain[4] = right_cauchy[0][2];
-        strain[5] = right_cauchy[1][2];
-        memset(stress, 0, sizeof(stress));
-        for (i = 0; i < CCX_SOLID_COMPONENTS; ++i) {
-            for (j = 0; j < CCX_SOLID_COMPONENTS; ++j) {
-                stress[i] += d_matrix[i * CCX_SOLID_COMPONENTS + j] * strain[j];
-            }
-        }
         memset(b_matrix, 0, sizeof(b_matrix));
-        for (a = 0; a < cache->node_count; ++a) {
-            for (i = 0; i < 3; ++i) {
-                int col = a * 3 + i;
+        if (small_strain) {
+            strain[0] = deformation[0][0] - 1.0;
+            strain[1] = deformation[1][1] - 1.0;
+            strain[2] = deformation[2][2] - 1.0;
+            strain[3] = deformation[0][1] + deformation[1][0];
+            strain[4] = deformation[0][2] + deformation[2][0];
+            strain[5] = deformation[1][2] + deformation[2][1];
+            for (a = 0; a < cache->node_count; ++a) {
+                int col_x = a * 3;
+                int col_y = a * 3 + 1;
+                int col_z = a * 3 + 2;
                 double n0 = shape.derivative_global[a][0];
                 double n1 = shape.derivative_global[a][1];
                 double n2 = shape.derivative_global[a][2];
-                b_matrix[0][col] = deformation[i][0] * n0;
-                b_matrix[1][col] = deformation[i][1] * n1;
-                b_matrix[2][col] = deformation[i][2] * n2;
-                b_matrix[3][col] = deformation[i][0] * n1 +
-                                   deformation[i][1] * n0;
-                b_matrix[4][col] = deformation[i][0] * n2 +
-                                   deformation[i][2] * n0;
-                b_matrix[5][col] = deformation[i][1] * n2 +
-                                   deformation[i][2] * n1;
+                b_matrix[0][col_x] = n0;
+                b_matrix[1][col_y] = n1;
+                b_matrix[2][col_z] = n2;
+                b_matrix[3][col_x] = n1;
+                b_matrix[3][col_y] = n0;
+                b_matrix[4][col_x] = n2;
+                b_matrix[4][col_z] = n0;
+                b_matrix[5][col_y] = n2;
+                b_matrix[5][col_z] = n1;
+            }
+        } else {
+            for (i = 0; i < 3; ++i) {
+                for (j = 0; j < 3; ++j) {
+                    right_cauchy[i][j] = 0.0;
+                    for (k = 0; k < 3; ++k) {
+                        right_cauchy[i][j] += deformation[k][i] *
+                                              deformation[k][j];
+                    }
+                }
+            }
+            strain[0] = 0.5 * (right_cauchy[0][0] - 1.0);
+            strain[1] = 0.5 * (right_cauchy[1][1] - 1.0);
+            strain[2] = 0.5 * (right_cauchy[2][2] - 1.0);
+            strain[3] = right_cauchy[0][1];
+            strain[4] = right_cauchy[0][2];
+            strain[5] = right_cauchy[1][2];
+            for (a = 0; a < cache->node_count; ++a) {
+                for (i = 0; i < 3; ++i) {
+                    int col = a * 3 + i;
+                    double n0 = shape.derivative_global[a][0];
+                    double n1 = shape.derivative_global[a][1];
+                    double n2 = shape.derivative_global[a][2];
+                    b_matrix[0][col] = deformation[i][0] * n0;
+                    b_matrix[1][col] = deformation[i][1] * n1;
+                    b_matrix[2][col] = deformation[i][2] * n2;
+                    b_matrix[3][col] = deformation[i][0] * n1 +
+                                       deformation[i][1] * n0;
+                    b_matrix[4][col] = deformation[i][0] * n2 +
+                                       deformation[i][2] * n0;
+                    b_matrix[5][col] = deformation[i][1] * n2 +
+                                       deformation[i][2] * n1;
+                }
             }
         }
+        if (hyperelastic) {
+            status = ccx_neo_hooke_stress_tangent(
+                cache->material, deformation, stress, d_matrix, error);
+            if (status == CCX_OK && trial_history != NULL) {
+                trial_history[point] = (history != NULL) ? history[point]
+                                                         : zero_history;
+            }
+        } else {
+            const CcxMaterialHistory *old =
+                (history != NULL) ? &history[point] : &zero_history;
+            status = ccx_material_solid_update(
+                cache->material, strain, old, &material_result, error);
+            if (status == CCX_OK) {
+                memcpy(stress, material_result.stress, sizeof(stress));
+                memcpy(d_matrix, material_result.tangent, sizeof(d_matrix));
+                if (trial_history != NULL) {
+                    trial_history[point] = material_result.history;
+                }
+            }
+        }
+        if (status != CCX_OK) {
+            return status;
+        }
+        stress_matrix[0][0] = stress[0];
+        stress_matrix[1][1] = stress[1];
+        stress_matrix[2][2] = stress[2];
+        stress_matrix[0][1] = stress[3];
+        stress_matrix[1][0] = stress[3];
+        stress_matrix[0][2] = stress[4];
+        stress_matrix[2][0] = stress[4];
+        stress_matrix[1][2] = stress[5];
+        stress_matrix[2][1] = stress[5];
         volume_weight = rule->points[point].weight * shape.jacobian_det;
         for (i = 0; i < CCX_SOLID_COMPONENTS; ++i) {
             for (j = 0; j < dof_count; ++j) {
@@ -735,29 +801,22 @@ static int nl_solid_internal(const CcxNlElementCache *cache,
                         value * volume_weight;
                 }
             }
-            stress_matrix[0][0] = stress[0];
-            stress_matrix[1][1] = stress[1];
-            stress_matrix[2][2] = stress[2];
-            stress_matrix[0][1] = stress[3];
-            stress_matrix[1][0] = stress[3];
-            stress_matrix[0][2] = stress[4];
-            stress_matrix[2][0] = stress[4];
-            stress_matrix[1][2] = stress[5];
-            stress_matrix[2][1] = stress[5];
-            for (a = 0; a < cache->node_count; ++a) {
-                for (b = 0; b < cache->node_count; ++b) {
-                    value = 0.0;
-                    for (i = 0; i < 3; ++i) {
-                        for (j = 0; j < 3; ++j) {
-                            value += shape.derivative_global[a][i] *
-                                     stress_matrix[i][j] *
-                                     shape.derivative_global[b][j];
+            if (!small_strain) {
+                for (a = 0; a < cache->node_count; ++a) {
+                    for (b = 0; b < cache->node_count; ++b) {
+                        value = 0.0;
+                        for (i = 0; i < 3; ++i) {
+                            for (j = 0; j < 3; ++j) {
+                                value += shape.derivative_global[a][i] *
+                                         stress_matrix[i][j] *
+                                         shape.derivative_global[b][j];
+                            }
                         }
-                    }
-                    for (i = 0; i < 3; ++i) {
-                        k_local[(size_t)(a * 3 + i) * (size_t)dof_count +
-                                (size_t)(b * 3 + i)] +=
-                            value * volume_weight;
+                        for (i = 0; i < 3; ++i) {
+                            k_local[(size_t)(a * 3 + i) * (size_t)dof_count +
+                                    (size_t)(b * 3 + i)] +=
+                                value * volume_weight;
+                        }
                     }
                 }
             }
@@ -771,25 +830,31 @@ static int nl_solid_internal(const CcxNlElementCache *cache,
             for (i = 0; i < CCX_SOLID_COMPONENTS; ++i) {
                 points[point].strain[i] = strain[i];
             }
-            for (i = 0; i < 3; ++i) {
-                for (j = 0; j < 3; ++j) {
-                    cauchy[i][j] = 0.0;
-                    for (a = 0; a < 3; ++a) {
-                        for (b = 0; b < 3; ++b) {
-                            cauchy[i][j] += deformation[i][a] *
-                                             stress_matrix[a][b] *
-                                             deformation[j][b];
-                        }
-                    }
-                    cauchy[i][j] /= determinant;
+            if (small_strain) {
+                for (i = 0; i < CCX_SOLID_COMPONENTS; ++i) {
+                    points[point].stress[i] = stress[i];
                 }
+            } else {
+                for (i = 0; i < 3; ++i) {
+                    for (j = 0; j < 3; ++j) {
+                        cauchy[i][j] = 0.0;
+                        for (a = 0; a < 3; ++a) {
+                            for (b = 0; b < 3; ++b) {
+                                cauchy[i][j] += deformation[i][a] *
+                                                 stress_matrix[a][b] *
+                                                 deformation[j][b];
+                            }
+                        }
+                        cauchy[i][j] /= determinant;
+                    }
+                }
+                points[point].stress[0] = cauchy[0][0];
+                points[point].stress[1] = cauchy[1][1];
+                points[point].stress[2] = cauchy[2][2];
+                points[point].stress[3] = cauchy[0][1];
+                points[point].stress[4] = cauchy[0][2];
+                points[point].stress[5] = cauchy[1][2];
             }
-            points[point].stress[0] = cauchy[0][0];
-            points[point].stress[1] = cauchy[1][1];
-            points[point].stress[2] = cauchy[2][2];
-            points[point].stress[3] = cauchy[0][1];
-            points[point].stress[4] = cauchy[0][2];
-            points[point].stress[5] = cauchy[1][2];
         }
     }
     if (point_count != NULL) {
@@ -1461,18 +1526,22 @@ static int nl_shell_internal(const CcxNlElementCache *cache,
 /*
  * 按单元类别分派并计算当前位置内力和切线刚度。
  * cache：单元缓存；u_local：局部自由度向量；f_local：输出内力；
- * k_local：输出切线，传 NULL 时跳过；error：错误对象。
+ * k_local：输出切线，传 NULL 时跳过；history：已提交的积分点材料历史；
+ * trial_history：输出试验材料历史，传 NULL 时跳过；error：错误对象。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
  */
 static int nl_element_internal(const CcxNlElementCache *cache,
                                const double *u_local, double *f_local,
-                               double *k_local, CcxError *error)
+                               double *k_local,
+                               const CcxMaterialHistory *history,
+                               CcxMaterialHistory *trial_history,
+                               CcxError *error)
 {
     const CcxElementCategory category = cache->info->category;
 
     if (category == CCX_CATEGORY_SOLID) {
         return nl_solid_internal(cache, u_local, f_local, k_local, NULL,
-                                 NULL, error);
+                                 NULL, history, trial_history, error);
     }
     if (category == CCX_CATEGORY_TRUSS) {
         return nl_truss_internal(cache, u_local, f_local, k_local, error);
@@ -1492,7 +1561,7 @@ static int nl_element_internal(const CcxNlElementCache *cache,
 }
 
 /*
- * 检查模型在几何非线性静力分析下的适用条件。
+ * 检查模型在几何或材料非线性增量静力分析下的适用条件。
  * model：模型；spec：分析请求；error：错误对象。
  * 返回值：适用返回 CCX_OK，否则返回相应错误码。
  */
@@ -1502,6 +1571,8 @@ static int nl_validate_geometry(const CcxModel *model,
 {
     ccx_int i;
     int status;
+    int has_material_nonlinear = ccx_model_has_material_nonlinearity(model);
+    int small_strain_material = (!spec->nlgeom && has_material_nonlinear);
 
     status = ccx_analysis_validate_model(model, spec, error);
     if (status != CCX_OK) {
@@ -1509,24 +1580,80 @@ static int nl_validate_geometry(const CcxModel *model,
     }
     if (spec->temperature_count > 0) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "几何非线性静力暂不支持温度载荷");
+                      "非线性静力暂不支持温度载荷");
         return error->code;
     }
     if (model->equation_count > 0) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "几何非线性静力暂不支持多点约束或运动耦合");
+                      "非线性静力暂不支持多点约束或运动耦合");
         return error->code;
+    }
+    for (i = 0; i < model->amplitude_count; ++i) {
+        if (model->amplitudes[i].point_count <= 0 ||
+            model->amplitudes[i].points == NULL) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "振幅曲线没有数据点");
+            return error->code;
+        }
+    }
+    for (i = 0; i < model->load_count; ++i) {
+        if (model->loads[i].amplitude_index < -1 ||
+            model->loads[i].amplitude_index >= model->amplitude_count) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "集中载荷振幅索引无效");
+            return error->code;
+        }
+    }
+    for (i = 0; i < model->dload_count; ++i) {
+        if (model->dloads[i].amplitude_index < -1 ||
+            model->dloads[i].amplitude_index >= model->amplitude_count) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "分布载荷振幅索引无效");
+            return error->code;
+        }
     }
     for (i = 0; i < model->element_count; ++i) {
         const CcxElement *element = &model->elements[i];
         const CcxElementTypeInfo *info = ccx_element_type_info(element->type);
+        const CcxMaterial *material = NULL;
+        int material_nonlinear = 0;
+
         if (info == NULL) {
             ccx_error_set(error, CCX_ERR_MODEL, 0, "单元类型无效");
             return error->code;
         }
+        if (info->category != CCX_CATEGORY_SPRING &&
+            info->category != CCX_CATEGORY_DASHPOT &&
+            element->section_index >= 0 &&
+            element->section_index < model->section_count) {
+            const CcxSection *section = &model->sections[element->section_index];
+            if (section->material_index >= 0 &&
+                section->material_index < model->material_count) {
+                material = &model->materials[section->material_index];
+                material_nonlinear = ccx_material_is_nonlinear(material);
+            }
+        }
         if (info->category == CCX_CATEGORY_SOLID && info->dimension != 3) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "几何非线性静力暂不支持二维实体单元：%" PRId64,
+                          "非线性静力暂不支持二维实体单元：%" PRId64,
+                          element->id);
+            return error->code;
+        }
+        if (material_nonlinear &&
+            (info->category != CCX_CATEGORY_SOLID ||
+             info->dimension != 3)) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "塑性或超弹性材料只支持三维实体单元：%" PRId64,
+                          element->id);
+            return error->code;
+        }
+        if (material != NULL && material->hyperelastic_defined &&
+            !spec->nlgeom) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "*HYPERELASTIC 需要与 *STEP,NLGEOM 一起使用");
+            return error->code;
+        }
+        if (small_strain_material &&
+            info->category != CCX_CATEGORY_SOLID) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "材料非线性静力未启用 *NLGEOM 时只支持三维实体单元：%" PRId64,
                           element->id);
             return error->code;
         }
@@ -1570,38 +1697,44 @@ static void nl_workspace_free(CcxNlWorkspace *workspace)
     free(workspace->global_dof);
     free(workspace->entries);
     free(workspace->diagonal);
+    free(workspace->history);
+    free(workspace->trial_history);
     memset(workspace, 0, sizeof(*workspace));
 }
 
 /*
- * 把一组单元局部载荷散射到整体外载荷向量。
+ * 把一组单元局部载荷按比例散射到整体外载荷向量。
  * workspace：求解工作区；local_load：局部载荷；global_dof：局部到整体映射；
- * local_dof_count：局部自由度数。
+ * local_dof_count：局部自由度数；scale：当前时间的载荷比例。
  */
 static void nl_scatter_external_load(CcxNlWorkspace *workspace,
                                      const double *local_load,
                                      const ccx_int *global_dof,
-                                     int local_dof_count)
+                                     int local_dof_count, double scale)
 {
     int i;
 
     for (i = 0; i < local_dof_count; ++i) {
-        workspace->external_global[global_dof[i]] += local_load[i];
+        workspace->external_global[global_dof[i]] += scale * local_load[i];
     }
 }
 
 /*
- * 按参考构型装配当前步全部机械外载荷。
- * workspace：已初始化工作区；error：错误对象。
+ * 按给定分析步时间装配当前步全部机械外载荷。
+ * workspace：已初始化工作区；time：当前分析步时间；
+ * error：错误对象。无振幅载荷按时间占分析步总时间的比例线性加载，
+ * 带振幅载荷按振幅曲线在 time 处的值缩放。
  * 返回值：成功返回 CCX_OK，载荷或内存错误返回相应错误码。
  */
 static int nl_assemble_external_loads(CcxNlWorkspace *workspace,
-                                      CcxError *error)
+                                      double time, CcxError *error)
 {
     const CcxModel *model = workspace->model;
+    double period = workspace->spec->static_time_period;
     ccx_int i;
     int a;
     int status;
+    double scale;
     double local_load[CCX_MAX_ELEMENT_DOFS];
     ccx_int global_dof[CCX_MAX_ELEMENT_DOFS];
 
@@ -1617,7 +1750,13 @@ static int nl_assemble_external_loads(CcxNlWorkspace *workspace,
                           "集中载荷作用在非活动的自由度上");
             return error->code;
         }
-        workspace->external_global[g] += model->loads[i].value;
+        if (model->loads[i].amplitude_index >= 0) {
+            scale = ccx_model_amplitude_value(
+                model, model->loads[i].amplitude_index, time);
+        } else {
+            scale = time / period;
+        }
+        workspace->external_global[g] += scale * model->loads[i].value;
     }
     for (i = 0; i < model->dload_count; ++i) {
         const CcxDistributedLoad *dload = &model->dloads[i];
@@ -1665,8 +1804,14 @@ static int nl_assemble_external_loads(CcxNlWorkspace *workspace,
         if (status != CCX_OK) {
             return status;
         }
+        if (dload->amplitude_index >= 0) {
+            scale = ccx_model_amplitude_value(
+                model, dload->amplitude_index, time);
+        } else {
+            scale = time / period;
+        }
         nl_scatter_external_load(workspace, local_load, global_dof,
-                                 local_dof_count);
+                                 local_dof_count, scale);
     }
     for (size_t g = 0; g < workspace->global_dof_count; ++g) {
         if (workspace->free_index[g] != CCX_INDEX_NONE) {
@@ -1690,6 +1835,7 @@ static int nl_workspace_init(CcxNlWorkspace *workspace, const CcxModel *model,
     int status;
     size_t free_alloc;
     size_t global_alloc;
+    size_t total_state = 0;
 
     memset(workspace, 0, sizeof(*workspace));
     workspace->model = model;
@@ -1781,6 +1927,7 @@ static int nl_workspace_init(CcxNlWorkspace *workspace, const CcxModel *model,
         return error->code;
     }
     for (i = 0; i < (size_t)model->element_count; ++i) {
+        const CcxElementTypeInfo *info;
         status = nl_build_element_cache(model, (ccx_int)i,
                                         &workspace->elements[i], error);
         if (status != CCX_OK) {
@@ -1788,8 +1935,28 @@ static int nl_workspace_init(CcxNlWorkspace *workspace, const CcxModel *model,
         }
         workspace->elements[i].symmetrize_tangent =
             workspace->use_dense ? 0 : 1;
+        workspace->elements[i].small_strain = spec->nlgeom ? 0 : 1;
+        info = workspace->elements[i].info;
+        if (info != NULL && info->category == CCX_CATEGORY_SOLID) {
+            const CcxQuadratureRule *rule =
+                ccx_solid_quadrature(workspace->elements[i].element->type);
+            workspace->elements[i].integration_point_count =
+                (rule != NULL) ? rule->point_count : 0;
+            workspace->elements[i].state_offset = (ccx_int)total_state;
+            total_state += (size_t)workspace->elements[i].integration_point_count;
+        }
     }
-    status = nl_assemble_external_loads(workspace, error);
+    workspace->state_count = total_state;
+    workspace->history = (CcxMaterialHistory *)calloc(
+        total_state > 0 ? total_state : 1, sizeof(*workspace->history));
+    workspace->trial_history = (CcxMaterialHistory *)calloc(
+        total_state > 0 ? total_state : 1, sizeof(*workspace->trial_history));
+    if (workspace->history == NULL || workspace->trial_history == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "分配积分点材料历史数组失败");
+        return error->code;
+    }
+    status = nl_assemble_external_loads(workspace, 0.0, error);
     if (status != CCX_OK) {
         return status;
     }
@@ -1797,13 +1964,14 @@ static int nl_workspace_init(CcxNlWorkspace *workspace, const CcxModel *model,
 }
 
 /*
- * 由自由方程位移展开整体自由度向量，并装配当前位置内力与可选切线。
- * workspace：工作区；u_free：自由方程位移；load_factor：当前载荷比例；
- * tangent_needed：是否装配切线；residual_norm：输出自由方程最大残差；error：错误对象。
+ * 由自由方程位移展开整体自由度向量，按给定时间装配当前位置内力与可选切线。
+ * workspace：工作区；u_free：自由方程位移；time：当前分析步时间；
+ * tangent_needed：是否装配切线；residual_norm：输出自由方程最大残差；
+ * error：错误对象。所有积分点试验历史都由已提交历史重新计算，不修改已提交状态。
  * 返回值：成功返回 CCX_OK，单元或矩阵装配失败返回相应错误码。
  */
 static int nl_assemble_system(CcxNlWorkspace *workspace,
-                              const double *u_free, double load_factor,
+                              const double *u_free, double time,
                               int tangent_needed, double *residual_norm,
                               CcxError *error)
 {
@@ -1815,6 +1983,10 @@ static int nl_assemble_system(CcxNlWorkspace *workspace,
     double norm = 0.0;
     ccx_int global_dof[CCX_MAX_ELEMENT_DOFS];
 
+    status = nl_assemble_external_loads(workspace, time, error);
+    if (status != CCX_OK) {
+        return status;
+    }
     memset(workspace->u_global, 0,
            workspace->global_dof_count * sizeof(*workspace->u_global));
     for (i = 0; i < workspace->global_dof_count; ++i) {
@@ -1835,13 +2007,20 @@ static int nl_assemble_system(CcxNlWorkspace *workspace,
     for (i = 0; i < (size_t)model->element_count; ++i) {
         CcxNlElementCache *cache = &workspace->elements[i];
         int local_dof_count = cache->local_dof_count;
+        const CcxMaterialHistory *history = NULL;
+        CcxMaterialHistory *trial_history = NULL;
+        if (cache->integration_point_count > 0) {
+            history = &workspace->history[cache->state_offset];
+            trial_history = &workspace->trial_history[cache->state_offset];
+        }
         nl_element_global_dofs(cache->element, global_dof);
         for (a = 0; a < local_dof_count; ++a) {
             workspace->local_u[a] = workspace->u_global[global_dof[a]];
         }
         status = nl_element_internal(
             cache, workspace->local_u, workspace->local_f,
-            tangent_needed ? workspace->local_k : NULL, error);
+            tangent_needed ? workspace->local_k : NULL, history,
+            trial_history, error);
         if (status != CCX_OK) {
             return status;
         }
@@ -1883,7 +2062,7 @@ static int nl_assemble_system(CcxNlWorkspace *workspace,
     }
     for (i = 0; i < workspace->free_count; ++i) {
         double value = workspace->internal_free[i] -
-                       load_factor * workspace->external_free[i];
+                       workspace->external_free[i];
         workspace->residual[i] = value;
         if (fabs(value) > norm) {
             norm = fabs(value);
@@ -2036,13 +2215,13 @@ cleanup:
 /*
  * 用回溯线搜索寻找使残差下降的 Newton 步长。
  * workspace：工作区；u_free：当前自由方程位移；direction：Newton 修正方向；
- * residual_norm：当前残差范数；load_factor：当前载荷比例；
+ * residual_norm：当前残差范数；time：当前分析步时间；
  * error：错误对象。成功时把接受位移写入 workspace->trial_u。
  * 返回值：成功返回 CCX_OK，找不到下降步返回 CCX_ERR_SOLVER。
  */
 static int nl_line_search(CcxNlWorkspace *workspace,
                           const double *u_free, const double *direction,
-                          double residual_norm, double load_factor,
+                          double residual_norm, double time,
                           CcxError *error)
 {
     double alpha = 1.0;
@@ -2057,7 +2236,7 @@ static int nl_line_search(CcxNlWorkspace *workspace,
                 u_free[i] + alpha * direction[i];
         }
         status = nl_assemble_system(workspace, workspace->trial_u,
-                                    load_factor, 0, &trial_norm, error);
+                                    time, 0, &trial_norm, error);
         if (status == CCX_OK &&
             trial_norm < residual_norm * (1.0 - 1.0e-4 * alpha)) {
             if (error->code != CCX_OK) {
@@ -2068,18 +2247,18 @@ static int nl_line_search(CcxNlWorkspace *workspace,
         alpha *= 0.5;
     }
     ccx_error_set(error, CCX_ERR_SOLVER, 0,
-                  "几何非线性线搜索未找到残差下降步");
+                  "非线性静力线搜索未找到残差下降步");
     return error->code;
 }
 
 /*
- * 用全 Newton 迭代求解一个固定载荷增量。
- * workspace：工作区；target_lambda：目标载荷比例；start_u：增量起始位移；
+ * 用全 Newton 迭代求解一个固定时间的增量。
+ * workspace：工作区；target_time：目标分析步时间；start_u：增量起始位移；
  * out_u：成功时输出收敛位移；iteration_count：输出本次迭代次数；error：错误对象。
  * 返回值：成功返回 CCX_OK，不收敛或矩阵奇异返回相应错误码。
  */
 static int nl_solve_increment(CcxNlWorkspace *workspace,
-                              double target_lambda, const double *start_u,
+                              double target_time, const double *start_u,
                               double *out_u, int *iteration_count,
                               CcxError *error)
 {
@@ -2096,7 +2275,7 @@ static int nl_solve_increment(CcxNlWorkspace *workspace,
            workspace->free_count * sizeof(*workspace->work_u));
     for (iteration = 0;; ++iteration) {
         status = nl_assemble_system(workspace, workspace->work_u,
-                                    target_lambda, 1, &residual_norm, error);
+                                    target_time, 1, &residual_norm, error);
         if (status != CCX_OK) {
             return status;
         }
@@ -2105,7 +2284,7 @@ static int nl_solve_increment(CcxNlWorkspace *workspace,
         {
             double external_norm = nl_vector_norm(
                 workspace->external_free, workspace->free_count);
-            force_norm = fmax(force_norm, fabs(target_lambda) * external_norm);
+            force_norm = fmax(force_norm, external_norm);
         }
         force_norm = fmax(force_norm, 1.0e-12);
         tolerance = 1.0e-8 * force_norm + 1.0e-12;
@@ -2117,7 +2296,7 @@ static int nl_solve_increment(CcxNlWorkspace *workspace,
         }
         if (iteration >= max_iterations) {
             ccx_error_set(error, CCX_ERR_SOLVER, 0,
-                          "几何非线性 Newton 迭代超过 %d 次仍未收敛",
+                          "非线性静力 Newton 迭代超过 %d 次仍未收敛",
                           max_iterations);
             return error->code;
         }
@@ -2154,7 +2333,7 @@ static int nl_solve_increment(CcxNlWorkspace *workspace,
         }
         status = nl_line_search(workspace, workspace->work_u,
                                 workspace->correction, residual_norm,
-                                target_lambda, error);
+                                target_time, error);
         if (status != CCX_OK) {
             if (residual_norm <= 5.0 * tolerance) {
                 memcpy(out_u, workspace->work_u,
@@ -2171,43 +2350,106 @@ static int nl_solve_increment(CcxNlWorkspace *workspace,
 }
 
 /*
- * 按自适应载荷增量运行完整几何非线性静力分析。
+ * 查找当前增量区间内最近的振幅曲线转折时间。
+ * workspace：已初始化工作区；time：当前分析步时间；target：原定目标时间。
+ * 返回值：不越过原定目标且晚于当前时间的最近振幅数据点时间；
+ * 没有更近转折点时返回原定目标时间。
+ */
+static double nl_next_amplitude_breakpoint(const CcxNlWorkspace *workspace,
+                                           double time, double target)
+{
+    const CcxModel *model = workspace->model;
+    double period = workspace->spec->static_time_period;
+    double tolerance = 1.0e-12 * period;
+    double next = target;
+    ccx_int i;
+    ccx_int j;
+
+    for (i = 0; i < model->amplitude_count; ++i) {
+        const CcxAmplitude *amplitude = &model->amplitudes[i];
+        for (j = 0; j < amplitude->point_count; ++j) {
+            double point_time = amplitude->points[j].time;
+            if (point_time <= time + tolerance) {
+                continue;
+            }
+            if (point_time > period + tolerance) {
+                break;
+            }
+            if (point_time < next - tolerance) {
+                next = point_time;
+            }
+            break;
+        }
+    }
+    return next;
+}
+
+/*
+ * 在增量收敛位移处重新计算试验材料历史并提交为已提交历史。
+ * workspace：工作区；u_free：收敛位移；time：当前分析步时间；error：错误对象。
+ * 返回值：成功返回 CCX_OK，材料更新或装配失败返回相应错误码。
+ * 只有完整装配成功后才复制历史数组，失败时保留增量前的已提交状态。
+ */
+static int nl_commit_trial_history(CcxNlWorkspace *workspace,
+                                   const double *u_free, double time,
+                                   CcxError *error)
+{
+    double residual_norm = 0.0;
+    int status;
+
+    status = nl_assemble_system(workspace, u_free, time, 0, &residual_norm,
+                                error);
+    if (status == CCX_OK && workspace->state_count > 0) {
+        memcpy(workspace->history, workspace->trial_history,
+               workspace->state_count * sizeof(*workspace->history));
+    }
+    return status;
+}
+
+/*
+ * 按自适应时间增量运行完整非线性静力分析，并提交每个收敛增量的材料状态。
  * workspace：已初始化工作区；residual_norm：输出最终自由方程残差范数；
  * increment_count：输出完成增量数；iteration_count：输出累计迭代次数；
  * error：错误对象。返回值：成功返回 CCX_OK，不收敛返回相应错误码。
+ * 增量目标时间会被限制在振幅曲线转折点上，保证卸载和再加载拐点不被跳过。
  */
 static int nl_run_load_steps(CcxNlWorkspace *workspace, double *residual_norm,
                              ccx_int *increment_count,
                              ccx_int *iteration_count, CcxError *error)
 {
     const CcxAnalysisSpec *spec = workspace->spec;
+    double period = spec->static_time_period;
     double min_delta;
     double max_delta;
     double delta;
-    double lambda = 0.0;
+    double time = 0.0;
     double target;
     int used_iterations = 0;
     char saved_message[512];
     int status;
 
-    min_delta = spec->static_min_increment / spec->static_time_period;
-    max_delta = spec->static_max_increment / spec->static_time_period;
+    if (!(period > 0.0) || !isfinite(period)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "分析步总时间必须为正");
+        return error->code;
+    }
+    min_delta = spec->static_min_increment;
+    max_delta = spec->static_max_increment;
     if (!(min_delta > 0.0) || !isfinite(min_delta)) {
         min_delta = 1.0e-6;
     }
-    if (min_delta > 1.0) {
-        min_delta = 1.0;
-    }
     if (!(max_delta > 0.0) || !isfinite(max_delta)) {
-        max_delta = 1.0;
+        max_delta = period;
     }
-    if (max_delta > 1.0) {
-        max_delta = 1.0;
+    if (min_delta > period) {
+        min_delta = period;
+    }
+    if (max_delta > period) {
+        max_delta = period;
     }
     if (max_delta < min_delta) {
         max_delta = min_delta;
     }
-    delta = spec->static_initial_increment / spec->static_time_period;
+    delta = spec->static_initial_increment;
     if (!(delta > 0.0) || !isfinite(delta)) {
         delta = max_delta;
     }
@@ -2219,17 +2461,25 @@ static int nl_run_load_steps(CcxNlWorkspace *workspace, double *residual_norm,
     }
     *increment_count = 0;
     *iteration_count = 0;
-    while (lambda < 1.0 - 1.0e-12) {
-        target = lambda + delta;
-        if (target > 1.0) {
-            target = 1.0;
+    while (time < period - 1.0e-12 * period) {
+        target = time + delta;
+        if (target > period) {
+            target = period;
+        }
+        target = nl_next_amplitude_breakpoint(workspace, time, target);
+        if (!(target > time + 1.0e-14 * period)) {
+            target = fmin(period, time + delta);
         }
         status = nl_solve_increment(workspace, target, workspace->u_free,
                                     workspace->work_u, &used_iterations, error);
         if (status == CCX_OK) {
+            status = nl_commit_trial_history(workspace, workspace->work_u,
+                                             target, error);
+        }
+        if (status == CCX_OK) {
             memcpy(workspace->u_free, workspace->work_u,
                    workspace->free_count * sizeof(*workspace->u_free));
-            lambda = target;
+            time = target;
             ++*increment_count;
             *iteration_count += used_iterations;
             if (used_iterations <= 12) {
@@ -2248,27 +2498,27 @@ static int nl_run_load_steps(CcxNlWorkspace *workspace, double *residual_norm,
                 continue;
             }
             ccx_error_set(error, status, 0,
-                          "几何非线性求解在最小增量下未收敛：%s",
+                          "非线性静力求解在最小增量下未收敛：%s",
                           saved_message);
             return status;
         }
         if (*increment_count > 20000) {
             ccx_error_set(error, CCX_ERR_SOLVER, 0,
-                          "几何非线性载荷增量数量超过上限");
+                          "非线性静力载荷增量数量超过上限");
             return error->code;
         }
     }
-    status = nl_assemble_system(workspace, workspace->u_free, 1.0, 0,
+    status = nl_assemble_system(workspace, workspace->u_free, period, 0,
                                 residual_norm, error);
     return status;
 }
 
 /*
- * 为几何非线性静力结果分配数组并写入位移和反力。
- * workspace：工作区；load_factor：最终载荷比例；result：输出结果结构；error：错误对象。
+ * 为非线性静力结果分配数组并写入位移和反力。
+ * workspace：工作区；result：输出结果结构；error：错误对象。
  * 返回值：成功返回 CCX_OK，内存不足返回 CCX_ERR_MEMORY。
  */
-static int nl_prepare_result(CcxNlWorkspace *workspace, double load_factor,
+static int nl_prepare_result(CcxNlWorkspace *workspace,
                              CcxStaticResult *result, CcxError *error)
 {
     const CcxModel *model = workspace->model;
@@ -2333,9 +2583,17 @@ static int nl_prepare_result(CcxNlWorkspace *workspace, double load_factor,
         (total_ip > 0 ? total_ip : 1) * 6, sizeof(*result->element_stress));
     result->element_strain = (double *)calloc(
         (total_ip > 0 ? total_ip : 1) * 6, sizeof(*result->element_strain));
-    if (result->element_stress == NULL || result->element_strain == NULL) {
+    result->element_plastic_strain = (double *)calloc(
+        (total_ip > 0 ? total_ip : 1) * 6,
+        sizeof(*result->element_plastic_strain));
+    result->element_equivalent_plastic_strain = (double *)calloc(
+        total_ip > 0 ? total_ip : 1,
+        sizeof(*result->element_equivalent_plastic_strain));
+    if (result->element_stress == NULL || result->element_strain == NULL ||
+        result->element_plastic_strain == NULL ||
+        result->element_equivalent_plastic_strain == NULL) {
         ccx_error_set(error, CCX_ERR_MEMORY, 0,
-                      "分配几何非线性积分点结果数组失败");
+                      "分配非线性积分点结果数组失败");
         return error->code;
     }
     result->free_dof_count = (ccx_int)workspace->free_count;
@@ -2351,7 +2609,7 @@ static int nl_prepare_result(CcxNlWorkspace *workspace, double load_factor,
         size_t node = i / 6;
         size_t component = i % 6;
         double reaction = workspace->internal_global[i] -
-                          load_factor * workspace->external_global[i];
+                          workspace->external_global[i];
         if (component < 3) {
             result->reactions[node * 3 + component] = reaction;
         } else {
@@ -2410,9 +2668,15 @@ static int nl_collect_element_results(CcxNlWorkspace *workspace,
             local_displacement[a] = workspace->u_global[global_dof[a]];
         }
         if (info->category == CCX_CATEGORY_SOLID) {
+            const CcxMaterialHistory *history = NULL;
+            CcxMaterialHistory *trial_history = NULL;
+            if (cache->integration_point_count > 0) {
+                history = &workspace->history[cache->state_offset];
+                trial_history = &workspace->trial_history[cache->state_offset];
+            }
             status = nl_solid_internal(
                 cache, local_displacement, workspace->local_f, NULL, points,
-                &ip_count, error);
+                &ip_count, history, trial_history, error);
             if (status != CCX_OK) {
                 free(node_weights);
                 return status;
@@ -2427,6 +2691,16 @@ static int nl_collect_element_results(CcxNlWorkspace *workspace,
                     result->element_strain[
                         ((size_t)offset + (size_t)b) * 6 + (size_t)c] =
                         points[b].strain[c];
+                }
+                if (history != NULL) {
+                    for (c = 0; c < 6; ++c) {
+                        result->element_plastic_strain[
+                            ((size_t)offset + (size_t)b) * 6 + (size_t)c] =
+                            history[b].plastic_strain[c];
+                    }
+                    result->element_equivalent_plastic_strain[
+                        (size_t)offset + (size_t)b] =
+                        history[b].equivalent_plastic_strain;
                 }
             }
             status = ccx_solid_extrapolate_to_nodes(
@@ -2610,9 +2884,9 @@ static int nl_collect_element_results(CcxNlWorkspace *workspace,
 }
 
 /*
- * 执行几何非线性线弹性静力分析并返回最终收敛状态结果。
- * model：已解析模型；spec：分析请求，必须设置 nlgeom；result：调用前已初始化、
- * 调用后拥有结果数组的结果结构；error：错误对象。
+ * 执行几何或材料非线性增量静力分析并返回最终收敛状态结果。
+ * model：已解析模型；spec：分析请求；result：调用前已初始化、调用后拥有结果
+ * 数组的结果结构；error：错误对象。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
  */
 int ccx_analyze_geometric_static(const CcxModel *model,
@@ -2637,13 +2911,15 @@ int ccx_analyze_geometric_static(const CcxModel *model,
         nl_workspace_free(&workspace);
         return status;
     }
-    status = nl_prepare_result(&workspace, 1.0, result, error);
+    status = nl_prepare_result(&workspace, result, error);
     if (status == CCX_OK) {
         status = nl_collect_element_results(&workspace, result, error);
     }
     if (status == CCX_OK) {
         result->max_free_residual = residual_norm;
         result->is_nonlinear = 1;
+        result->is_material_nonlinear =
+            ccx_model_has_material_nonlinearity(model);
         result->increment_count = increments;
         result->iteration_count = iterations;
         result->final_load_factor = 1.0;

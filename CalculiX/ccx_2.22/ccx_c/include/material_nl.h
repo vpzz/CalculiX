@@ -1,0 +1,45 @@
+#ifndef CCX_C_MATERIAL_NL_H
+#define CCX_C_MATERIAL_NL_H
+
+#include "model.h"
+
+/*
+ * 积分点材料历史变量。
+ * 塑性应变按 xx、yy、zz、xy、xz、yz 顺序保存，其中剪切分量为工程塑性应变；
+ * equivalent_plastic_strain 为累积等效塑性应变。
+ */
+typedef struct CcxMaterialHistory {
+    double plastic_strain[6];         /* 工程应变形式的塑性应变。 */
+    double equivalent_plastic_strain; /* 累积等效塑性应变。 */
+} CcxMaterialHistory;
+
+/*
+ * 单个积分点材料更新的返回数据。
+ * stress 与 tangent 对应输入的总应变；history 为更新后的试验历史，
+ * 只有增量被接受后才写回已提交历史。
+ */
+typedef struct CcxMaterialPointResult {
+    double stress[6];                 /* 应力六分量。 */
+    double tangent[36];               /* 6x6 一致材料切线，行主序。 */
+    CcxMaterialHistory history;       /* 更新后的塑性历史。 */
+    int plastic;                      /* 本次更新是否发生塑性流动。 */
+} CcxMaterialPointResult;
+
+void ccx_material_history_init(CcxMaterialHistory *history);
+int ccx_material_is_nonlinear(const CcxMaterial *material);
+int ccx_model_has_material_nonlinearity(const CcxModel *model);
+int ccx_material_yield_stress(const CcxMaterial *material,
+                              double equivalent_plastic_strain,
+                              double *yield_stress, double *hardening_slope,
+                              CcxError *error);
+int ccx_material_solid_update(const CcxMaterial *material,
+                              const double strain[6],
+                              const CcxMaterialHistory *old_history,
+                              CcxMaterialPointResult *result,
+                              CcxError *error);
+int ccx_neo_hooke_stress_tangent(const CcxMaterial *material,
+                                 double deformation[3][3],
+                                 double stress[6], double tangent[36],
+                                 CcxError *error);
+
+#endif

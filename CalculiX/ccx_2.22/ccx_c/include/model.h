@@ -36,8 +36,18 @@ typedef struct CcxElement {
 } CcxElement;
 
 /*
+ * 塑性硬化曲线数据点。
+ * yield_stress 为 von Mises 屈服应力；plastic_strain 为对应的等效塑性应变。
+ */
+typedef struct CcxPlasticPoint {
+    double yield_stress;              /* 屈服应力。 */
+    double plastic_strain;            /* 等效塑性应变。 */
+} CcxPlasticPoint;
+
+/*
  * 材料参数。
- * 阶段3保存各向同性线弹性、密度和常热膨胀系数。
+ * 保存各向同性线弹性、密度、常热膨胀系数、J2 塑性硬化曲线和
+ * 可压缩 Neo-Hooke 超弹性参数。
  */
 typedef struct CcxMaterial {
     ccx_int id;                       /* 材料内部顺序号，从 1 开始。 */
@@ -50,7 +60,35 @@ typedef struct CcxMaterial {
     int elastic_defined;              /* 是否已定义 *ELASTIC。 */
     int density_defined;              /* 是否已定义 *DENSITY。 */
     int expansion_defined;            /* 是否已定义 *EXPANSION。 */
+    int plastic_defined;              /* 是否已定义 *PLASTIC。 */
+    CcxPlasticPoint *plastic_points;  /* 屈服应力-等效塑性应变表，由模型拥有。 */
+    ccx_int plastic_point_count;      /* 硬化曲线数据点数量。 */
+    size_t plastic_point_capacity;    /* 硬化曲线数组容量。 */
+    int hyperelastic_defined;         /* 是否已定义 *HYPERELASTIC。 */
+    int hyperelastic_model;           /* 超弹性模型编号，1 表示 Neo-Hooke。 */
+    double hyperelastic_c10;          /* Neo-Hooke 参数 C10。 */
+    double hyperelastic_d1;           /* Neo-Hooke 可压缩性参数 D1。 */
 } CcxMaterial;
+
+/*
+ * 振幅曲线数据点。
+ * time 为分析步时间；value 为该时刻的载荷比例因子。
+ */
+typedef struct CcxAmplitudePoint {
+    double time;                      /* 分析步时间。 */
+    double value;                     /* 载荷比例因子。 */
+} CcxAmplitudePoint;
+
+/*
+ * 载荷振幅曲线。
+ * 名称用于 *CLOAD 和 *DLOAD 的 AMPLITUDE 选项；数据点按时间递增保存。
+ */
+typedef struct CcxAmplitude {
+    char name[CCX_NAME_MAX];          /* 振幅名称，比较时不区分大小写。 */
+    CcxAmplitudePoint *points;        /* 时间-比例数据点数组，由模型拥有。 */
+    ccx_int point_count;              /* 数据点数量。 */
+    size_t point_capacity;            /* 数据点数组容量。 */
+} CcxAmplitude;
 
 /*
  * 截面类别。
@@ -97,6 +135,7 @@ typedef struct CcxLoad {
     ccx_int node_index;               /* 受力节点的数组索引。 */
     int dof;                          /* 自由度方向 1、2 或 3。 */
     double value;                     /* 集中力值。 */
+    ccx_int amplitude_index;          /* 振幅曲线索引，-1 表示线性按步时间加载。 */
 } CcxLoad;
 
 /*
@@ -120,6 +159,7 @@ typedef struct CcxDistributedLoad {
     int face;                         /* 压力作用的边或面编号，从 1 开始。 */
     double magnitude;                 /* 压力值或重力加速度幅值。 */
     double direction[3];              /* 重力方向单位向量。 */
+    ccx_int amplitude_index;          /* 振幅曲线索引，-1 表示线性按步时间加载。 */
 } CcxDistributedLoad;
 
 /*
@@ -210,6 +250,10 @@ typedef struct CcxModel {
     CcxSurface *surfaces;             /* *SURFACE 定义的面数组。 */
     ccx_int surface_count;            /* 面数量。 */
     size_t surface_capacity;          /* 面数组容量。 */
+
+    CcxAmplitude *amplitudes;         /* *AMPLITUDE 定义的振幅曲线数组。 */
+    ccx_int amplitude_count;          /* 振幅曲线数量。 */
+    size_t amplitude_capacity;        /* 振幅曲线数组容量。 */
 } CcxModel;
 
 void ccx_model_init(CcxModel *model);
@@ -228,6 +272,12 @@ int ccx_model_set_density(CcxModel *model, ccx_int material_index, double densit
                           CcxError *error);
 int ccx_model_set_expansion(CcxModel *model, ccx_int material_index, double expansion,
                             double zero_temperature, CcxError *error);
+int ccx_model_add_plastic_point(CcxModel *model, ccx_int material_index,
+                                double yield_stress, double plastic_strain,
+                                CcxError *error);
+int ccx_model_set_hyperelastic_neo_hooke(CcxModel *model,
+                                         ccx_int material_index, double c10,
+                                         double d1, CcxError *error);
 int ccx_model_add_section(CcxModel *model, const char *elset_name,
                           const char *material_name, double area, CcxError *error);
 int ccx_model_add_section_full(CcxModel *model, const char *elset_name,
@@ -261,6 +311,15 @@ int ccx_model_add_beam_pressure(CcxModel *model, const CcxElement *element,
                                 CcxError *error);
 int ccx_model_set_initial_temperature(CcxModel *model, ccx_int node_index,
                                       double temperature, CcxError *error);
+
+int ccx_model_add_amplitude(CcxModel *model, const char *name,
+                            ccx_int *amplitude_index, CcxError *error);
+int ccx_model_add_amplitude_point(CcxModel *model, ccx_int amplitude_index,
+                                  double time, double value,
+                                  CcxError *error);
+ccx_int ccx_model_find_amplitude(const CcxModel *model, const char *name);
+double ccx_model_amplitude_value(const CcxModel *model,
+                                 ccx_int amplitude_index, double time);
 
 ccx_int ccx_model_find_node(const CcxModel *model, ccx_int id);
 ccx_int ccx_model_find_element(const CcxModel *model, ccx_int id);

@@ -1,4 +1,4 @@
-# 阶段1至阶段5测试登记与运行状态
+# 阶段1至阶段6测试登记与运行状态
 
 当前阶段状态、未提交改动和下一次会话的接续入口见 `records/status.md`。
 
@@ -8,13 +8,13 @@
 make -C CalculiX/ccx_2.22/ccx_c test
 ```
 
-`make test` 先构建 `ccx_c`、`build/tests/test_core`、`build/tests/test_solids`、`build/tests/test_structures`、`build/tests/test_eigen` 和 `build/tests/test_nlgeom`，运行自建模块和整体测试，再只读调用原 `CalculiX/ccx_2.22/test/` 中的 `truss.inp`、`planestrain.inp`、`planestrain2.inp`、`beam8p.inp`、`beam10p.inp`、`b31.inp`、`beam8f.inp`、`beam8b.inp`、`spring1.inp` 和 `spring6.inp`。运行结果写入 `CalculiX/ccx_2.22/ccx_c/tests/output/`，不修改旧 `src/` 和 `test/`。
+`make test` 先构建 `ccx_c`、`build/tests/test_core`、`build/tests/test_solids`、`build/tests/test_structures`、`build/tests/test_eigen`、`build/tests/test_nlgeom` 和 `build/tests/test_material`，运行自建模块和整体测试，再只读调用原 `CalculiX/ccx_2.22/test/` 中的既有官方算例。运行结果写入 `CalculiX/ccx_2.22/ccx_c/tests/output/`，不修改旧 `src/` 和 `test/`。
 
 ## 测试计数口径
 
-- 测试程序输出的“X 项检查”是 `test_core.c`、`test_solids.c`、`test_structures.c`、`test_eigen.c`、`test_nlgeom.c` 中 `CHECK`/`REQUIRE` 宏实际执行的断言次数，不是测试算例数量，也不是官方算例数量。
+- 测试程序输出的“X 项检查”是 `test_core.c`、`test_solids.c`、`test_structures.c`、`test_eigen.c`、`test_nlgeom.c`、`test_material.c` 中 `CHECK`/`REQUIRE` 宏实际执行的断言次数，不是测试算例数量，也不是官方算例数量。
 - 很多检查位于单元、节点、自由度或积分点循环内部，因此一次测试函数会累计大量检查。例如 `test_structures.c` 有 8 个测试函数，但当前累计 8082 次断言检查。
-- 当前干净构建后自建测试的断言次数为：`test_core` 116、`test_solids` 2755、`test_structures` 8082、`test_eigen` 1236、`test_nlgeom` 75，合计 12264 次。
+- 当前干净构建后自建测试的断言次数为：`test_core` 116、`test_solids` 2755、`test_structures` 8082、`test_eigen` 1236、`test_nlgeom` 75、`test_material` 382，合计 12646 次。
 - 官方算例由 `tests/run_official_truss.sh`、`tests/run_official_solids.sh`、`tests/run_official_structures.sh`、`tests/run_official_eigen.sh` 和 `tests/run_official_nlgeom.sh` 单独运行，每个比较项输出独立 `PASS`，不计入上述自建断言次数。
 
 ## 阶段1自建测试
@@ -88,6 +88,28 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | 几何非线性错误输入 | 二维实体、`*EQUATION`、温度载荷 | 返回明确未支持错误 | 通过 |
 | 几何非线性结果文件 | 桁架大变形写出 `.dat`、`.frd`、`.sta`、`.cvg` | 文件存在且 DAT/FRD 包含位移结果 | 通过 |
 
+## 阶段6自建测试
+
+测试程序为 `tests/test_material.c`，新增 382 次断言检查。
+
+| 测试 | 覆盖范围 | 参考结果 | 状态 |
+| --- | --- | --- | --- |
+| J2 硬化曲线 | `*PLASTIC` 两点曲线线性插值、末点后线性外推、单点理想塑性 | 250/1000 插值、400/1000 外推、150/0 理想塑性 | 通过 |
+| J2 单轴加载-卸载-再加载 | 材料点总应变 0.04→0.06→弹性卸载到 100 MPa→零应力→再加载弹性段→超过峰值到 0.07 | 应力、等效塑性应变、不可压缩塑性应变和塑性历史保持不变/继续累积均符合解析解 | 通过 |
+| J2 一致切线 | 非比例三维应变状态的解析切线与应力中心差分比较 | 36 个切线分量一致且切线对称 | 通过 |
+| Neo-Hooke 材料点 | 单位变形切线、有限变形应力和切线对称性 | 单位变形切线等于等效小应变各向同性弹性矩阵；有限变形应力有限 | 通过 |
+| 材料非线性输入解析 | `*PLASTIC`、`*HYPERELASTIC,NEO HOOKE`、`*AMPLITUDE`、`*CLOAD,AMPLITUDE` | 数据点、振幅插值、载荷关联解析正确 | 通过 |
+| 材料非线性输入错误 | 无 `*ELASTIC` 的塑性、`HARDENING=KINEMATIC`、温度相关塑性/超弹性、非零首点塑性应变、非递增/软化曲线、Ogden、D1≤0、弹性和超弹性混用、非递增振幅、未知振幅 | 均返回明确错误并停止 | 通过 |
+| 材料非线性组合限制 | 线弹性静力使用 `*AMPLITUDE`、超弹性未启用 `NLGEOM`、塑性用于桁架、塑性用于二维实体 | 均返回明确未支持错误 | 通过 |
+| 小应变 J2 单轴立方体 | 单 C3D8，E=200000、ν=0.3、屈服 200→300、总拉力 260，`*STATIC` 增量 0.05 | 端部位移 0.0613、横向位移 -0.03039、反力 -260、各积分点应力 260、等效塑性应变 0.06、不可压缩塑性应变 | 通过 |
+| 小应变 J2 卸载 | 振幅 `(0,0)-(0.4,1)-(0.7,0)-(1,0)` 加载后卸载到零载荷 | 保留轴向 0.06、横向 -0.03 的塑性变形；反力和应力约为零，等效塑性应变保持 0.06 | 通过 |
+| 小应变 J2 加载-卸载-再加载 | 振幅 `(0,0)-(0.4,1)-(0.7,0)-(1,1)` | 最终位移、应力、等效塑性应变与单调加载峰值一致；经过振幅转折点且残差收敛 | 通过 |
+| 小应变 J2 结果文件 | 塑性立方体写出 `.dat`、`.frd`、`.sta`、`.cvg` | 文件存在，DAT 包含位移表，FRD 包含位移结果 | 通过 |
+| 大变形 J2 塑性立方体 | `*STEP,NLGEOM`，同单轴立方体加载到 260 | 端部位移约 0.04814，反力 -260，各积分点应力为单轴 Cauchy 状态且产生塑性应变，残差收敛 | 通过 |
+| Neo-Hooke 超弹性立方体 | C10=50、D1=0.001，小载荷 0.001 与有限载荷 20 | 小载荷位移符合等效线弹性（E≈295.08、ν≈0.4754）；有限载荷端部位移 0.07266893、横向位移 -0.03274844、Cauchy 应力 21.37721、反力 -20 | 通过 |
+
+阶段6自建测试中，小载荷 Neo-Hooke 线弹性极限按 `G=2*C10`、`K=2/D1` 换算等效 `E=9KG/(3K+G)`、`ν=(3K-2G)/(2(3K+G))` 计算；J2 解析值按单轴应力 `σ=σ_y(ε_p)`、`ε=σ/E+ε_p`、横向总应变 `-νσ/E-0.5ε_p` 计算。J2 一致的解析切线包含流动方向和工程剪应变度量；Neo-Hooke 材料切线由应力对 Green-Lagrange 工程应变的中心差分得到并对称化。
+
 ## 官方算例比较
 
 | 算例 | 比较量 | 参考资料 | 状态 |
@@ -102,6 +124,12 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | `test/beam8b.inp` | 前 2 阶屈曲因子 | `beam8b.dat.ref` | 通过（相对误差小于 1e-4） |
 | `test/spring1.inp` | `SPRINGA` 非线性位移 | `spring1.dat.ref` | 通过 |
 | `test/spring6.inp` | `SPRING1` 非线性位移 | `spring6.dat.ref` | 通过 |
+
+## 阶段6官方算例兼容性与旧程序基线
+
+- 阶段6未新增直接从原 `test/` 运行的官方 `*PLASTIC`/`*HYPERELASTIC` 自动比较项。现有官方材料非线性算例依赖本阶段未纳入的特性，例如 `beampiso.inp`、`beamnh.inp` 使用 C3D20R，`anipla2/3/4.inp` 使用正交弹性和载荷振幅，`beamheatplas.inp`/`beampt.inp` 使用温度，`beampd.inp`/`beampik.inp` 使用多分析步和 `*STATIC,DIRECT`，`beam8pjc.inp`/`scheibejc.inp` 使用显式动力学和 Johnson-Cook 硬化。以上算例未作为阶段6的通过标准。
+- 使用旧 CalculiX 2.22 对自建单轴立方体进行手工基线核对：小应变 J2 单调加载到总拉力 260 的最终端部位移为 0.0613、横向位移为 -0.03039、应力为 260，与本实现一致；Neo-Hooke（C10=50、D1=0.001、NLGEOM、总拉力 20）的端部位移为 0.07266893、横向位移为 -0.03274844、Cauchy 应力为 21.37721，与本实现一致。
+- 含 NLGEOM 的 J2 大变形自建立方体与旧程序存在已知差异：总拉力 260 时本实现端部位移约 0.04814，旧程序约 0.08652。该差异来源于本实现采用总拉格朗日 Green-Lagrange 应变/第二 Piola-Kirchhoff 应力下的加法塑性分解，而旧程序采用乘法有限应变塑性；该限制已登记在 `features.md` 与 `physics.md`。
 
 ## 已运行但未作为通过标准的官方算例
 

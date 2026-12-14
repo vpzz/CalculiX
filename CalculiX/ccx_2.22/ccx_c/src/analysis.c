@@ -4,6 +4,7 @@
 #include "connection.h"
 #include "element.h"
 #include "material.h"
+#include "material_nl.h"
 #include "shell.h"
 #include "solver.h"
 
@@ -125,6 +126,8 @@ void ccx_static_result_free(CcxStaticResult *result)
     free(result->reaction_moments);
     free(result->element_stress);
     free(result->element_strain);
+    free(result->element_plastic_strain);
+    free(result->element_equivalent_plastic_strain);
     free(result->element_axial_stress);
     free(result->element_axial_force);
     free(result->nodal_stress);
@@ -330,8 +333,10 @@ int ccx_analysis_validate_model(const CcxModel *model,
         return error->code;
     }
     for (i = 0; i < (size_t)model->material_count; ++i) {
-        if (!model->materials[i].elastic_defined) {
-            ccx_error_set(error, CCX_ERR_INPUT, 0, "材料缺少 *ELASTIC：%s",
+        if (!model->materials[i].elastic_defined &&
+            !model->materials[i].hyperelastic_defined) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "材料缺少 *ELASTIC 或 *HYPERELASTIC：%s",
                           model->materials[i].name);
             return error->code;
         }
@@ -384,7 +389,7 @@ int ccx_analysis_validate_model(const CcxModel *model,
             return error->code;
         }
         material = &model->materials[section->material_index];
-        if (!material->elastic_defined) {
+        if (!material->elastic_defined && !material->hyperelastic_defined) {
             ccx_error_set(error, CCX_ERR_MODEL, 0, "单元材料无效：%" PRId64,
                           element->id);
             return error->code;
@@ -942,8 +947,13 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
     double stress[6];
     double strain[6];
 
-    if (spec->nlgeom) {
+    if (spec->nlgeom || ccx_model_has_material_nonlinearity(model)) {
         return ccx_analyze_geometric_static(model, spec, result, error);
+    }
+    if (model->amplitude_count > 0) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "*AMPLITUDE 仅支持几何/材料非线性增量静力分析");
+        return error->code;
     }
     status = ccx_analysis_validate_model(model, spec, error);
     if (status != CCX_OK) {
@@ -1851,6 +1861,16 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
     ccx_static_result_init(&pre_result);
     ccx_static_result_init(&ref_result);
     is_buckling = spec->has_buckle;
+    if (ccx_model_has_material_nonlinearity(model)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "模态或屈曲暂不支持材料非线性模型");
+        return error->code;
+    }
+    if (model->amplitude_count > 0) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "模态或屈曲暂不支持 *AMPLITUDE");
+        return error->code;
+    }
     if (!spec->has_frequency && !spec->has_buckle) {
         ccx_error_set(error, CCX_ERR_INPUT, 0, "缺少模态或屈曲分析请求");
         return error->code;

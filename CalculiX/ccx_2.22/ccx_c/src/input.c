@@ -1,5 +1,7 @@
 #include "input.h"
 
+#include "material_nl.h"
+
 #include <ctype.h>
 #include <math.h>
 #include <stdio.h>
@@ -36,6 +38,9 @@ typedef enum CcxBlock {
     BLOCK_BOUNDARY,
     BLOCK_MATERIAL,
     BLOCK_ELASTIC,
+    BLOCK_PLASTIC,
+    BLOCK_HYPERELASTIC,
+    BLOCK_AMPLITUDE,
     BLOCK_SOLID_SECTION,
     BLOCK_STEP,
     BLOCK_STATIC,
@@ -109,6 +114,8 @@ typedef struct CcxParserState {
     double beam_dim1;                                     /* 梁截面局部 1 方向尺寸。 */
     double beam_dim2;                                     /* 梁截面局部 2 方向尺寸。 */
     double beam_axis[3];                                  /* 梁截面局部 1 方向参考向量。 */
+    ccx_int active_amplitude;                             /* 当前振幅索引，无则为 -1。 */
+    ccx_int load_amplitude;                               /* 当前载荷块的振幅索引，无则为 -1。 */
 } CcxParserState;
 
 /*
@@ -308,7 +315,9 @@ static int in_material_context(const CcxParserState *state)
     return ccx_names_equal(state->last_keyword, "*MATERIAL") ||
            ccx_names_equal(state->last_keyword, "*ELASTIC") ||
            ccx_names_equal(state->last_keyword, "*EXPANSION") ||
-           ccx_names_equal(state->last_keyword, "*DENSITY");
+           ccx_names_equal(state->last_keyword, "*DENSITY") ||
+           ccx_names_equal(state->last_keyword, "*PLASTIC") ||
+           ccx_names_equal(state->last_keyword, "*HYPERELASTIC");
 }
 
 /*
@@ -442,10 +451,19 @@ static int finish_block(CcxParserState *state)
     case BLOCK_DENSITY:
     case BLOCK_FREQUENCY:
     case BLOCK_BUCKLE:
+    case BLOCK_HYPERELASTIC:
         if (state->block_data_count != 1) {
             ccx_error_set(state->error, CCX_ERR_INPUT, line,
                           "关键字 %s 需要且只能有一行数据",
                           state->last_keyword);
+            status = state->error->code;
+        }
+        break;
+    case BLOCK_PLASTIC:
+    case BLOCK_AMPLITUDE:
+        if (state->block_data_count == 0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "关键字 %s 缺少数据行", state->last_keyword);
             status = state->error->code;
         }
         break;
@@ -945,6 +963,100 @@ static int parse_elastic_data(CcxParserState *state, char *fields[], int count)
 }
 
 /*
+ * 解析一行 *PLASTIC 数据：屈服应力和等效塑性应变。
+ * state：解析器状态；fields：数据字段；count：字段数量。
+ * 返回值：成功返回 CCX_OK，格式、温度依赖或数值无效返回相应错误码。
+ */
+static int parse_plastic_data(CcxParserState *state, char *fields[], int count)
+{
+    double yield_stress;
+    double plastic_strain;
+    int status;
+
+    if (count > 2) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "当前实现只支持无温度依赖的 *PLASTIC 数据");
+        return state->error->code;
+    }
+    if (count != 2 || !ccx_parse_double(fields[0], &yield_stress) ||
+        !ccx_parse_double(fields[1], &plastic_strain)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*PLASTIC 需要屈服应力和等效塑性应变两个有限数");
+        return state->error->code;
+    }
+    status = ccx_model_add_plastic_point(state->model, state->active_material,
+                                         yield_stress, plastic_strain,
+                                         state->error);
+    stamp_error_line(state);
+    return status;
+}
+
+/*
+ * 解析一行 *HYPERELASTIC,NEO HOOKE 数据：C10 和 D1。
+ * state：解析器状态；fields：数据字段；count：字段数量。
+ * 返回值：成功返回 CCX_OK，格式、温度依赖或数值无效返回相应错误码。
+ */
+static int parse_hyperelastic_data(CcxParserState *state, char *fields[],
+                                   int count)
+{
+    double c10;
+    double d1;
+    int status;
+
+    if (count > 2) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "当前实现只支持无温度依赖的 *HYPERELASTIC 数据");
+        return state->error->code;
+    }
+    if (count != 2 || !ccx_parse_double(fields[0], &c10) ||
+        !ccx_parse_double(fields[1], &d1)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*HYPERELASTIC,NEO HOOKE 需要 C10 和 D1 两个有限数");
+        return state->error->code;
+    }
+    status = ccx_model_set_hyperelastic_neo_hooke(
+        state->model, state->active_material, c10, d1, state->error);
+    stamp_error_line(state);
+    return status;
+}
+
+/*
+ * 解析一行 *AMPLITUDE 数据：由一个或多个时间-比例数据对组成。
+ * state：解析器状态；fields：数据字段；count：字段数量。
+ * 返回值：成功返回 CCX_OK，字段数、时间顺序或数值无效返回相应错误码。
+ */
+static int parse_amplitude_data(CcxParserState *state, char *fields[],
+                                int count)
+{
+    double time;
+    double value;
+    int i;
+    int status;
+
+    if (count < 2 || count % 2 != 0) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*AMPLITUDE 数据行需要成对的时间、比例值");
+        return state->error->code;
+    }
+    for (i = 0; i < count; i += 2) {
+        if (!ccx_parse_double(fields[i], &time) ||
+            !ccx_parse_double(fields[i + 1], &value)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*AMPLITUDE 数据必须为有限数");
+            return state->error->code;
+        }
+        status = ccx_model_add_amplitude_point(
+            state->model, state->active_amplitude, time, value,
+            state->error);
+        stamp_error_line(state);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
  * 解析一行 *SOLID SECTION 数据：桁架截面面积。
  * state：解析器状态；fields：数据字段；count：字段数量。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
@@ -1003,6 +1115,10 @@ static int parse_cload_data(CcxParserState *state, char *fields[], int count)
         status = ccx_model_add_load(state->model, node_index, (int)dof_value,
                                     value, state->error);
         stamp_error_line(state);
+        if (status == CCX_OK) {
+            state->model->loads[state->model->load_count - 1].amplitude_index =
+                state->load_amplitude;
+        }
         return status;
     }
     set_index = ccx_model_find_node_set(state->model, fields[0]);
@@ -1022,6 +1138,10 @@ static int parse_cload_data(CcxParserState *state, char *fields[], int count)
         status = ccx_model_add_load(state->model, node_index, (int)dof_value,
                                     value, state->error);
         stamp_error_line(state);
+        if (status == CCX_OK) {
+            state->model->loads[state->model->load_count - 1].amplitude_index =
+                state->load_amplitude;
+        }
         if (status != CCX_OK) {
             return status;
         }
@@ -1291,8 +1411,13 @@ static int parse_dload_data(CcxParserState *state, char *fields[], int count)
             return state->error->code;
         }
         element = &state->model->elements[element_index];
-        return add_dload_for_element(state, element, label, face, magnitude,
-                                     direction, gravity, state->error);
+        status = add_dload_for_element(state, element, label, face, magnitude,
+                                       direction, gravity, state->error);
+        if (status == CCX_OK) {
+            state->model->dloads[state->model->dload_count - 1].amplitude_index =
+                state->load_amplitude;
+        }
+        return status;
     }
     set_index = ccx_model_find_element_set(state->model, fields[0]);
     if (set_index == CCX_INDEX_NONE) {
@@ -1314,6 +1439,8 @@ static int parse_dload_data(CcxParserState *state, char *fields[], int count)
         if (status != CCX_OK) {
             return status;
         }
+        state->model->dloads[state->model->dload_count - 1].amplitude_index =
+            state->load_amplitude;
     }
     return CCX_OK;
 }
@@ -2030,6 +2157,15 @@ static int process_data_line(CcxParserState *state, char *line)
     case BLOCK_ELASTIC:
         status = parse_elastic_data(state, fields, count);
         break;
+    case BLOCK_PLASTIC:
+        status = parse_plastic_data(state, fields, count);
+        break;
+    case BLOCK_HYPERELASTIC:
+        status = parse_hyperelastic_data(state, fields, count);
+        break;
+    case BLOCK_AMPLITUDE:
+        status = parse_amplitude_data(state, fields, count);
+        break;
     case BLOCK_SOLID_SECTION:
         if (!state->section_needs_data) {
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
@@ -2339,6 +2475,7 @@ static int handle_elastic(CcxParserState *state, const CcxKeyword *keyword)
 {
     static const char *const allowed[] = {"TYPE"};
     const char *type;
+    const CcxMaterial *material;
     int status;
 
     if (state->spec->has_step) {
@@ -2363,7 +2500,180 @@ static int handle_elastic(CcxParserState *state, const CcxKeyword *keyword)
                       "*ELASTIC 必须紧跟在 *MATERIAL 之后");
         return state->error->code;
     }
+    material = &state->model->materials[state->active_material];
+    if (material->hyperelastic_defined) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "材料不能同时定义 *ELASTIC 和 *HYPERELASTIC：%s",
+                      material->name);
+        return state->error->code;
+    }
+    if (material->plastic_defined) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*ELASTIC 必须定义在 *PLASTIC 之前：%s",
+                      material->name);
+        return state->error->code;
+    }
     begin_block(state, BLOCK_ELASTIC);
+    return CCX_OK;
+}
+
+/*
+ * 处理 *PLASTIC 关键字：只接受 HARDENING=ISOTROPIC 的增量 J2 塑性。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，位置、选项或材料状态无效返回相应错误码。
+ */
+static int handle_plastic(CcxParserState *state, const CcxKeyword *keyword)
+{
+    static const char *const allowed[] = {"HARDENING"};
+    const char *hardening;
+    const CcxMaterial *material;
+    int status;
+
+    if (state->spec->has_step) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*PLASTIC 必须位于 *STEP 之前");
+        return state->error->code;
+    }
+    status = validate_options(keyword, allowed,
+                              sizeof(allowed) / sizeof(allowed[0]), state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    hardening = find_option(keyword, "HARDENING");
+    if (hardening != NULL && !ccx_names_equal(hardening, "ISOTROPIC")) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "当前实现只支持 *PLASTIC,HARDENING=ISOTROPIC：%s",
+                      hardening);
+        return state->error->code;
+    }
+    if (!in_material_context(state)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*PLASTIC 必须位于同一材料的属性定义序列内");
+        return state->error->code;
+    }
+    material = &state->model->materials[state->active_material];
+    if (material->hyperelastic_defined) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "材料不能同时定义 *PLASTIC 和 *HYPERELASTIC：%s",
+                      material->name);
+        return state->error->code;
+    }
+    if (!material->elastic_defined) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*PLASTIC 前必须定义 *ELASTIC：%s", material->name);
+        return state->error->code;
+    }
+    if (material->plastic_defined) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "材料塑性定义重复：%s", material->name);
+        return state->error->code;
+    }
+    begin_block(state, BLOCK_PLASTIC);
+    return CCX_OK;
+}
+
+/*
+ * 处理 *HYPERELASTIC 关键字：当前只支持 NEO HOOKE 模型。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，位置、模型选项或材料状态无效返回相应错误码。
+ */
+static int handle_hyperelastic(CcxParserState *state,
+                               const CcxKeyword *keyword)
+{
+    const CcxMaterial *material;
+    int selected = 0;
+    int i;
+
+    if (state->spec->has_step) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*HYPERELASTIC 必须位于 *STEP 之前");
+        return state->error->code;
+    }
+    if (!in_material_context(state)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*HYPERELASTIC 必须位于同一材料的属性定义序列内");
+        return state->error->code;
+    }
+    material = &state->model->materials[state->active_material];
+    if (material->elastic_defined || material->plastic_defined) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "材料不能同时定义 *HYPERELASTIC 与 *ELASTIC/*PLASTIC：%s",
+                      material->name);
+        return state->error->code;
+    }
+    if (material->hyperelastic_defined) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "材料超弹性定义重复：%s", material->name);
+        return state->error->code;
+    }
+    for (i = 0; i < keyword->option_count; ++i) {
+        const char *name = keyword->option_name[i];
+        const char *value = keyword->option_value[i];
+        if ((ccx_names_equal(name, "NEO HOOKE") && value[0] == '\0') ||
+            (ccx_names_equal(name, "MODEL") &&
+             ccx_names_equal(value, "NEO HOOKE"))) {
+            selected = 1;
+        } else {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "当前实现只支持 *HYPERELASTIC,NEO HOOKE");
+            return state->error->code;
+        }
+    }
+    if (!selected) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "当前实现只支持 *HYPERELASTIC,NEO HOOKE");
+        return state->error->code;
+    }
+    begin_block(state, BLOCK_HYPERELASTIC);
+    return CCX_OK;
+}
+
+/*
+ * 处理 *AMPLITUDE 关键字：建立按分析步时间插值的载荷振幅曲线。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，位置、名称、振幅重复或 TIME 选项无效返回
+ * 相应错误码。
+ */
+static int handle_amplitude(CcxParserState *state, const CcxKeyword *keyword)
+{
+    static const char *const allowed[] = {"NAME", "TIME"};
+    const char *name;
+    const char *time_option;
+    ccx_int amplitude_index;
+    int status;
+
+    if (state->spec->has_step) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*AMPLITUDE 必须位于 *STEP 之前");
+        return state->error->code;
+    }
+    status = validate_options(keyword, allowed,
+                              sizeof(allowed) / sizeof(allowed[0]), state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    name = find_option(keyword, "NAME");
+    if (name == NULL) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*AMPLITUDE 缺少 NAME 选项");
+        return state->error->code;
+    }
+    time_option = find_option(keyword, "TIME");
+    if (time_option != NULL &&
+        !ccx_names_equal(time_option, "STEP TIME") &&
+        !ccx_names_equal(time_option, "TOTAL TIME")) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*AMPLITUDE,TIME 只支持 STEP TIME 或 TOTAL TIME");
+        return state->error->code;
+    }
+    status = ccx_model_add_amplitude(state->model, name, &amplitude_index,
+                                     state->error);
+    stamp_error_line(state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    state->active_amplitude = amplitude_index;
+    begin_block(state, BLOCK_AMPLITUDE);
     return CCX_OK;
 }
 
@@ -2503,6 +2813,9 @@ static int handle_temperature(CcxParserState *state,
  */
 static int handle_dload(CcxParserState *state, const CcxKeyword *keyword)
 {
+    static const char *const allowed[] = {"AMPLITUDE"};
+    const char *amplitude_name;
+    ccx_int amplitude_index;
     int status;
 
     if (!state->spec->has_step ||
@@ -2512,9 +2825,22 @@ static int handle_dload(CcxParserState *state, const CcxKeyword *keyword)
                       "*DLOAD 必须位于未结束的 *STATIC 或 *BUCKLE 分析步内");
         return state->error->code;
     }
-    status = validate_options(keyword, NULL, 0, state);
+    status = validate_options(keyword, allowed,
+                              sizeof(allowed) / sizeof(allowed[0]), state);
     if (status != CCX_OK) {
         return status;
+    }
+    state->load_amplitude = CCX_INDEX_NONE;
+    amplitude_name = find_option(keyword, "AMPLITUDE");
+    if (amplitude_name != NULL) {
+        amplitude_index = ccx_model_find_amplitude(state->model,
+                                                   amplitude_name);
+        if (amplitude_index == CCX_INDEX_NONE) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*DLOAD 引用了不存在的振幅：%s", amplitude_name);
+            return state->error->code;
+        }
+        state->load_amplitude = amplitude_index;
     }
     begin_block(state, BLOCK_DLOAD);
     return CCX_OK;
@@ -3045,6 +3371,16 @@ static int handle_step(CcxParserState *state, const CcxKeyword *keyword)
                           "几何非线性静力步后暂不支持继续第二个分析步");
             return state->error->code;
         }
+        if (ccx_model_has_material_nonlinearity(state->model)) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "材料非线性静力步后暂不支持继续第二个分析步");
+            return state->error->code;
+        }
+        if (state->model->amplitude_count > 0) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "使用 *AMPLITUDE 的静力步后暂不支持继续第二个分析步");
+            return state->error->code;
+        }
         status = snapshot_preload(state);
         if (status != CCX_OK) {
             return status;
@@ -3190,9 +3526,13 @@ static int handle_buckle(CcxParserState *state, const CcxKeyword *keyword)
  */
 static int handle_cload(CcxParserState *state, const CcxKeyword *keyword)
 {
+    static const char *const allowed[] = {"AMPLITUDE"};
+    const char *amplitude_name;
+    ccx_int amplitude_index;
     int status;
 
-    status = validate_options(keyword, NULL, 0, state);
+    status = validate_options(keyword, allowed,
+                              sizeof(allowed) / sizeof(allowed[0]), state);
     if (status != CCX_OK) {
         return status;
     }
@@ -3202,6 +3542,18 @@ static int handle_cload(CcxParserState *state, const CcxKeyword *keyword)
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*CLOAD 必须位于未结束的 *STATIC 或 *BUCKLE 分析步内");
         return state->error->code;
+    }
+    state->load_amplitude = CCX_INDEX_NONE;
+    amplitude_name = find_option(keyword, "AMPLITUDE");
+    if (amplitude_name != NULL) {
+        amplitude_index = ccx_model_find_amplitude(state->model,
+                                                   amplitude_name);
+        if (amplitude_index == CCX_INDEX_NONE) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*CLOAD 引用了不存在的振幅：%s", amplitude_name);
+            return state->error->code;
+        }
+        state->load_amplitude = amplitude_index;
     }
     begin_block(state, BLOCK_CLOAD);
     return CCX_OK;
@@ -3500,8 +3852,13 @@ static int process_keyword_line(CcxParserState *state, char *line)
     if (!ccx_names_equal(keyword.keyword, "*MATERIAL") &&
         !ccx_names_equal(keyword.keyword, "*ELASTIC") &&
         !ccx_names_equal(keyword.keyword, "*DENSITY") &&
-        !ccx_names_equal(keyword.keyword, "*EXPANSION")) {
+        !ccx_names_equal(keyword.keyword, "*EXPANSION") &&
+        !ccx_names_equal(keyword.keyword, "*PLASTIC") &&
+        !ccx_names_equal(keyword.keyword, "*HYPERELASTIC")) {
         state->active_material = CCX_INDEX_NONE;
+    }
+    if (!ccx_names_equal(keyword.keyword, "*AMPLITUDE")) {
+        state->active_amplitude = CCX_INDEX_NONE;
     }
     if (ccx_names_equal(keyword.keyword, "*NODE")) {
         status = handle_node(state, &keyword);
@@ -3517,6 +3874,12 @@ static int process_keyword_line(CcxParserState *state, char *line)
         status = handle_material(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*ELASTIC")) {
         status = handle_elastic(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*PLASTIC")) {
+        status = handle_plastic(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*HYPERELASTIC")) {
+        status = handle_hyperelastic(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*AMPLITUDE")) {
+        status = handle_amplitude(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*DENSITY")) {
         status = handle_density(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*EXPANSION")) {
@@ -3613,9 +3976,17 @@ static int validate_final_state(CcxParserState *state)
         return state->error->code;
     }
     for (i = 0; i < (size_t)state->model->material_count; ++i) {
-        if (!state->model->materials[i].elastic_defined) {
+        if (!state->model->materials[i].elastic_defined &&
+            !state->model->materials[i].hyperelastic_defined) {
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                          "材料缺少 *ELASTIC：%s",
+                          "材料缺少 *ELASTIC 或 *HYPERELASTIC：%s",
+                          state->model->materials[i].name);
+            return state->error->code;
+        }
+        if (state->model->materials[i].plastic_defined &&
+            state->model->materials[i].plastic_point_count == 0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "材料 *PLASTIC 缺少硬化曲线数据：%s",
                           state->model->materials[i].name);
             return state->error->code;
         }
@@ -3683,6 +4054,8 @@ int ccx_input_parse_file(const char *path, CcxModel *model, CcxAnalysisSpec *spe
     state.active_surface = CCX_INDEX_NONE;
     state.coupling_ref_node = CCX_INDEX_NONE;
     state.coupling_surface = CCX_INDEX_NONE;
+    state.active_amplitude = CCX_INDEX_NONE;
+    state.load_amplitude = CCX_INDEX_NONE;
 
     while (fgets(buffer, sizeof(buffer), file) != NULL) {
         int next_char;

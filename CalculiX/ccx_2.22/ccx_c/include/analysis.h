@@ -68,7 +68,7 @@ typedef struct CcxAnalysisSpec {
 } CcxAnalysisSpec;
 
 /*
- * 线性静力求解结果。
+ * 静力求解结果。
  * element_ip_offset 长度为 element_count+1，用于定位每个单元的积分点结果；
  * 每个积分点的应力和应变均按 xx、yy、zz、xy、xz、yz 六个分量存储。
  */
@@ -79,6 +79,8 @@ typedef struct CcxStaticResult {
     double *reaction_moments;           /* 全部节点力矩反力，长度 3*node_count。 */
     double *element_stress;             /* 全部积分点应力，长度 6*总积分点数。 */
     double *element_strain;             /* 全部积分点总应变，长度 6*总积分点数。 */
+    double *element_plastic_strain;     /* 全部积分点工程塑性应变，长度 6*总积分点数。 */
+    double *element_equivalent_plastic_strain; /* 每个积分点等效塑性应变，长度总积分点数。 */
     double *element_axial_stress;       /* 桁架轴向应力，长度 element_count。 */
     double *element_axial_force;        /* 桁架轴向力，长度 element_count。 */
     double *nodal_stress;               /* 节点平均应力，长度 6*node_count。 */
@@ -88,10 +90,11 @@ typedef struct CcxStaticResult {
 
     ccx_int free_dof_count;             /* 自由方程数量。 */
     double max_free_residual;           /* 自由自由度最大平衡残差绝对值。 */
-    int is_nonlinear;                   /* 是否来自几何非线性静力分析。 */
+    int is_nonlinear;                   /* 是否来自增量非线性静力分析。 */
+    int is_material_nonlinear;          /* 模型是否含塑性或超弹性材料。 */
     ccx_int increment_count;            /* 几何非线性完成的载荷增量数。 */
     ccx_int iteration_count;            /* 几何非线性累计平衡迭代次数。 */
-    double final_load_factor;           /* 最终载荷比例，线性静力为 1。 */
+    double final_load_factor;           /* 最终分析步时间比例，完成整步为 1。 */
 } CcxStaticResult;
 
 void ccx_analysis_spec_init(CcxAnalysisSpec *spec);

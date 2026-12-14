@@ -22,6 +22,7 @@ COMMON_SOURCES = \
 	src/model.c \
 	src/element_types.c \
 	src/material.c \
+	src/material_nl.c \
 	src/element.c \
 	src/solid.c \
 	src/beam.c \
@@ -48,6 +49,8 @@ EIGEN_TEST_SOURCE = tests/test_eigen.c
 EIGEN_TEST_BIN = $(TEST_DIR)/test_eigen
 NLGEOM_TEST_SOURCE = tests/test_nlgeom.c
 NLGEOM_TEST_BIN = $(TEST_DIR)/test_nlgeom
+MATERIAL_TEST_SOURCE = tests/test_material.c
+MATERIAL_TEST_BIN = $(TEST_DIR)/test_material
 
 .PHONY: all test clean
 
@@ -83,13 +86,17 @@ $(EIGEN_TEST_BIN): $(EIGEN_TEST_SOURCE) $(LIB_OBJECTS) $(SPOOLES_LIB) $(ARPACK_L
 $(NLGEOM_TEST_BIN): $(NLGEOM_TEST_SOURCE) $(LIB_OBJECTS) $(SPOOLES_LIB) $(ARPACK_LIB) | $(TEST_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(NLGEOM_TEST_SOURCE) $(LIB_OBJECTS) $(LDLIBS)
 
-test: $(BIN) $(TEST_BIN) $(SOLID_TEST_BIN) $(STRUCT_TEST_BIN) $(EIGEN_TEST_BIN) $(NLGEOM_TEST_BIN)
+$(MATERIAL_TEST_BIN): $(MATERIAL_TEST_SOURCE) $(LIB_OBJECTS) $(SPOOLES_LIB) $(ARPACK_LIB) | $(TEST_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(MATERIAL_TEST_SOURCE) $(LIB_OBJECTS) $(LDLIBS)
+
+test: $(BIN) $(TEST_BIN) $(SOLID_TEST_BIN) $(STRUCT_TEST_BIN) $(EIGEN_TEST_BIN) $(NLGEOM_TEST_BIN) $(MATERIAL_TEST_BIN)
 	mkdir -p $(BUILD_DIR)/test-work
 	./$(TEST_BIN) $(BUILD_DIR)/test-work
 	./$(SOLID_TEST_BIN) $(BUILD_DIR)/test-work
 	./$(STRUCT_TEST_BIN) $(BUILD_DIR)/test-work
 	./$(EIGEN_TEST_BIN) $(BUILD_DIR)/test-work
 	./$(NLGEOM_TEST_BIN) $(BUILD_DIR)/test-work
+	./$(MATERIAL_TEST_BIN) $(BUILD_DIR)/test-work
 	CCX_C="$(CURDIR)/$(BIN)" sh tests/run_official_truss.sh
 	CCX_C="$(CURDIR)/$(BIN)" sh tests/run_official_solids.sh
 	CCX_C="$(CURDIR)/$(BIN)" sh tests/run_official_structures.sh
