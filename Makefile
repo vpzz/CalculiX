@@ -4,7 +4,7 @@
 #
 #  一条命令跑通（构建 + 官方测试 + PASS/FAIL 结论）：
 #
-#      make check              # 并行跑测试，默认用满所有 CPU 核
+#      make check              # 并行跑测试，默认最多 8 个 CPU 核
 #      make check JOBS=1       # 完全串行（与官方脚本行为逐字节一致）
 #
 #  如果嫌慢，可以跳过耗时长的算例（名单与实测耗时见 test/slow_examples）：
@@ -41,6 +41,10 @@
 # =============================================================================
 
 PREFIX ?= /usr/local/bin
+
+# 构建/测试默认并发上限（避免占满全部 CPU 线程）
+JOBS ?= 8
+export JOBS
 
 ARPACK_LIB  = ARPACK/libarpack_INTEL.a
 SPOOLES_LIB = SPOOLES.2.2/spooles.a

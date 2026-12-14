@@ -14,7 +14,7 @@
 #    JOBS=N 指定并发度：
 #       JOBS=1      完全等价于官方脚本的串行行为（在同一目录里就地运行）
 #       JOBS>1      每个算例在自己的临时工作目录里运行，N 个算例同时跑
-#    默认 JOBS = CPU 核数（用 nproc 获取，失败时退化为 1）。
+#    默认 JOBS = min(CPU 核数, MAX_JOBS)，MAX_JOBS 默认 8。
 #
 #    为什么要给每个算例单独一个目录？因为 CalculiX 会往“当前目录”写一些
 #    固定名字的中间文件（spooles.out、contact.fbd、slavtan.fbd、input.inp …），
@@ -30,7 +30,8 @@
 #  环境变量
 #  --------
 #    CCX=/path/to/ccx_2.22   被测可执行文件（默认 ../src/ccx_2.22）
-#    JOBS=N                  并发度（默认 = CPU 核数）
+#    JOBS=N                  并发度（默认 = min(CPU 核数, 8)）
+#    MAX_JOBS=N              并发上限（默认 8；显式 JOBS 超过它时会被压到上限）
 #    CCX_TIMEOUT=秒          单个算例超时（默认不限制）
 #
 # =============================================================================
@@ -42,9 +43,15 @@ CCX_TIMEOUT=${CCX_TIMEOUT-}
 LC_ALL=C
 export LC_ALL
 
-# 默认并发度 = CPU 核数
+# 默认并发度 = min(CPU 核数, MAX_JOBS)；显式 JOBS 同样受 MAX_JOBS 限制
+MAX_JOBS=${MAX_JOBS:-8}
 if [ -z "${JOBS-}" ]; then
 	JOBS=$(nproc 2>/dev/null || echo 1)
+fi
+case "$JOBS" in ''|*[!0-9]*|0) JOBS=1 ;; esac
+if [ "$JOBS" -gt "$MAX_JOBS" ]; then
+	echo "JOBS=$JOBS exceeds MAX_JOBS=$MAX_JOBS; limiting concurrency to $MAX_JOBS"
+	JOBS=$MAX_JOBS
 fi
 
 # 记录脚本自身位置：worker 模式会被 cd 到临时目录，$0 不能再是相对路径

@@ -19,7 +19,7 @@
 #
 #  环境变量：
 #    CCX           被测可执行文件（默认 ../src/ccx_2.22）
-#    JOBS          并发度（默认 = CPU 核数；JOBS=1 为完全串行的官方行为）
+#    JOBS          并发度（默认 = min(CPU 核数, 8)；JOBS=1 为完全串行的官方行为）
 #    SKIP_SLOW=1   跳过耗时长的算例（门限见 SLOW_THRESHOLD，默认 5 秒）
 #    ONLY_SLOW=1   只跑耗时长的算例（用于单独验证它们）
 #    SLOW_THRESHOLD=<秒>  自定义“慢”的门限，例如 2 秒可省掉约 75% 的计算量
@@ -31,7 +31,7 @@
 #  排除名单见 excluded_examples，慢算例表见 slow_examples。
 #
 #  典型用法（从本目录）：
-#    ./check                                 # 全量回归（并行，默认用满所有核）
+#    ./check                                 # 全量回归（并行，默认最多 8 核）
 #    SKIP_SLOW=1 ./check                     # 快速回归：跳过 >5s 的算例
 #    SKIP_SLOW=1 SLOW_THRESHOLD=2 ./check    # 更快：跳过 >2s 的算例
 #    ONLY_SLOW=1 ./check                     # 只跑慢算例
@@ -84,7 +84,7 @@ if [ "$SKIP_COMPARE" = "1" ]; then
 	echo "[2/3] 跳过 compare（SKIP_COMPARE=1）"
 else
 	echo "[2/3] compare —— 运行算例并与参考结果比较"
-	echo "      并发度 JOBS = ${JOBS:-<自动：CPU 核数>}"
+	echo "      并发度 JOBS = ${JOBS:-<自动：CPU 核数，最多 8>}"
 	if [ "${ONLY_SLOW:-0}" = "1" ]; then
 		echo "      只运行慢算例（SLOW_THRESHOLD=${SLOW_THRESHOLD:-5}s）"
 	elif [ -n "${SKIP_SLOW:-}" ] && [ "${SKIP_SLOW}" != "0" ]; then

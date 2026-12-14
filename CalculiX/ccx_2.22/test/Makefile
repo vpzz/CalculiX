@@ -21,7 +21,7 @@
 #  可覆盖的变量
 #  ------------
 #    CCX=/path/to/ccx_2.22     被测可执行文件（默认 ../src/ccx_2.22）
-#    JOBS=N                    并发度（默认 = CPU 核数；JOBS=1 完全串行）
+#    JOBS=N                    并发度（默认 = min(CPU 核数, 8)；JOBS=1 完全串行）
 #    SKIP_SLOW=1               跳过耗时长的算例（名单见 slow_examples）
 #    ONLY_SLOW=1               只跑耗时长的算例
 #    SLOW_THRESHOLD=<秒>       定义“慢”的门限（默认 5 秒）
@@ -137,5 +137,5 @@ help:
 	@echo "make distclean  删除官方测试数据（需重新解压测试包）"
 	@echo ""
 	@echo "被测可执行文件 (CCX): $(CCX)"
-	@echo "并发度        (JOBS): ${JOBS:-<自动 = CPU 核数>}"
+	@echo "并发度        (JOBS): ${JOBS:-<自动 = CPU 核数，最多 8>}"
 	@echo "慢算例门限 (SLOW_THRESHOLD): $(SLOW_THRESHOLD)s"

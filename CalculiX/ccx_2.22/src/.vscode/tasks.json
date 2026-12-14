@@ -5,7 +5,7 @@
             "label": "构建ccx",
             "command": "make", //调用make
             "args": [
-                "-j" //并行构建
+                "-j8" //最多 8 个并发，避免占满 CPU 线程
             ],
             "options": {
                 "cwd": "${workspaceFolder}"

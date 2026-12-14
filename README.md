@@ -34,6 +34,10 @@ make -j8          # 构建 ARPACK + SPOOLES + ccx
 
 成功后得到 `CalculiX/ccx_2.22/src/ccx_2.22`。
 
+构建和测试默认最多使用 8 个 CPU 核；需要更低负载时用
+`make -j4` / `make check JOBS=4`。测试并发度由 `JOBS` 控制，显式传入的值超过
+8 时也会被压到 8。
+
 - **源文件自动发现**：`src/Makefile` 用 `find` 扫描 `*.f` / `*.c`，不需要维护文件清单。
   重构时移动文件、把 `.f` 改写成 `.c`、增删文件都不必改 Makefile。
 - **产物集中存放**：目标文件统一放在 `src/build/`（目录结构镜像源码树），源码目录里
@@ -86,7 +90,7 @@ make valgrind    # 用 valgrind 跑一遍并统计泄漏（很慢）
 | 变量 | 作用 |
 | --- | --- |
 | `CCX=/path/to/ccx_2.22` | 指定被测可执行文件（默认 `../src/ccx_2.22`） |
-| `JOBS=N` | 并发度（默认 = CPU 核数；`JOBS=1` 完全串行） |
+| `JOBS=N` | 并发度（默认 = `min(CPU 核数, 8)`；`JOBS=1` 完全串行） |
 | `SKIP_SLOW=1` | 跳过耗时长的算例（见 4.4） |
 | `ONLY_SLOW=1` | 只跑耗时长的算例 |
 | `SLOW_THRESHOLD=<秒>` | 定义“慢”的门限（默认 5 秒） |
@@ -98,6 +102,7 @@ make valgrind    # 用 valgrind 跑一遍并统计泄漏（很慢）
 
 605 个算例彼此基本独立（少数耦合的由 `prepare` 事先喂好输入），所以可以把它们
 分发到多个进程同时跑，每个算例内部仍然是单线程（`OMP_NUM_THREADS=1`）。
+默认并发度为 `min(CPU 核数, 8)`，最多 8 个 worker。
 
 **关键点是不能让它们挤在同一个目录里。** CalculiX 会往"当前目录"写一些**固定名字**
 的中间文件，例如 `spooles.out`（每个用 SPOOLES 的算例都写）、`contact.fbd` /
@@ -305,6 +310,10 @@ make -j8          # build ARPACK + SPOOLES + ccx
 On success, the executable is written to
 `CalculiX/ccx_2.22/src/ccx_2.22`.
 
+Builds and tests use at most 8 CPU cores by default. For a lower load, use
+`make -j4` / `make check JOBS=4`. The test concurrency is controlled by `JOBS`;
+values above 8 are clamped to 8 even when passed explicitly.
+
 - **Automatic source discovery**: `src/Makefile` scans `*.f` and `*.c` with
   `find`, so there is no manually maintained source list. Moving files,
   rewriting `.f` files as `.c`, or adding/removing sources does not require a
@@ -364,7 +373,7 @@ Overridable variables:
 | Variable | Purpose |
 | --- | --- |
 | `CCX=/path/to/ccx_2.22` | Executable under test (default: `../src/ccx_2.22`) |
-| `JOBS=N` | Concurrency (default: number of CPU cores; `JOBS=1` is fully serial) |
+| `JOBS=N` | Concurrency (default: `min(number of CPU cores, 8)`; `JOBS=1` is fully serial) |
 | `SKIP_SLOW=1` | Skip slow examples (see 4.4) |
 | `ONLY_SLOW=1` | Run only slow examples |
 | `SLOW_THRESHOLD=<seconds>` | Threshold that defines a "slow" example (default: 5 s) |
@@ -377,7 +386,8 @@ Overridable variables:
 The 605 examples are essentially independent (the few coupled ones are fed their
 inputs by `prepare` beforehand), so they can be distributed across several
 processes. Each example itself remains single-threaded
-(`OMP_NUM_THREADS=1`).
+(`OMP_NUM_THREADS=1`). The default concurrency is `min(CPU cores, 8)`, i.e. at
+most 8 workers.
 
 **The important point is that they must not share one directory.** CalculiX
 writes several fixed-name scratch files into the current directory, for example
