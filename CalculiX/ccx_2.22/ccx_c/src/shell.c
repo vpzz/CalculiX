@@ -351,8 +351,9 @@ void ccx_shell_global_to_local(const CcxShellGeometry *geometry,
  * geometry：壳几何；local_values：长度 6*node_count 的局部向量；
  * global_values：输出同长度整体向量。
  */
-void ccx_shell_local_to_global(const CcxShellGeometry *geometry,
-                               const double *local_values, double *global_values)
+static void ccx_shell_local_to_global(const CcxShellGeometry *geometry,
+                                      const double *local_values,
+                                      double *global_values)
 {
     int node;
     int block;
@@ -923,6 +924,105 @@ int ccx_shell_gravity_load(const CcxShellGeometry *geometry, double density,
 }
 
 /*
+ * 计算壳单元由节点温度变化产生的等效膜热载荷。
+ * geometry：壳几何；material：含热膨胀系数的材料；
+ * nodal_temperature_change：各节点温差；load：输出整体节点载荷；
+ * error：错误对象。返回值：成功返回 CCX_OK，输入或材料无效返回错误码。
+ * 热应变只作用于膜分量，等效载荷为积分点膜矩阵转置乘热应力再乘厚度。
+ */
+int ccx_shell_thermal_load(const CcxShellGeometry *geometry,
+                           const CcxMaterial *material,
+                           const double nodal_temperature_change[],
+                           double *load, CcxError *error)
+{
+    const CcxQuadraturePoint *points = NULL;
+    double dm[3][3];
+    double bm[3][CCX_MAX_ELEMENT_DOFS];
+    double bb[3][CCX_MAX_ELEMENT_DOFS];
+    double bs[2][CCX_MAX_ELEMENT_DOFS];
+    double shape[CCX_MAX_ELEMENT_NODES];
+    double dshape[CCX_MAX_ELEMENT_NODES][2];
+    double thermal_strain[6];
+    double thermal_membrane[3];
+    double thermal_stress[3] = {0.0, 0.0, 0.0};
+    double local[CCX_MAX_ELEMENT_DOFS];
+    double global[CCX_MAX_ELEMENT_DOFS];
+    double delta_temperature;
+    double jacobian;
+    int dof_count;
+    int count = 0;
+    int p;
+    int i;
+    int j;
+    int status;
+
+    if (geometry == NULL || material == NULL ||
+        nodal_temperature_change == NULL || load == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "壳温度载荷输入为空");
+        return error->code;
+    }
+    status = shell_plane_stress_matrix(material, dm, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (!shell_rule(geometry->type, 0, &points, &count)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "壳单元类型不支持");
+        return error->code;
+    }
+    dof_count = geometry->node_count * 6;
+    memset(local, 0, (size_t)dof_count * sizeof(*local));
+    for (p = 0; p < count; ++p) {
+        double weight;
+        double jacobian_check = 0.0;
+
+        status = shell_strain_matrices(geometry, points[p].natural[0],
+                                       points[p].natural[1], bm, bb, bs,
+                                       &jacobian, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        status = shell_point_basis(geometry, points[p].natural[0],
+                                   points[p].natural[1], shape, dshape,
+                                   &jacobian_check, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        (void)jacobian_check;
+        delta_temperature = 0.0;
+        for (i = 0; i < geometry->node_count; ++i) {
+            delta_temperature += shape[i] * nodal_temperature_change[i];
+        }
+        status = ccx_elastic_thermal_strain(material, delta_temperature,
+                                            thermal_strain, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        thermal_membrane[0] = thermal_strain[0];
+        thermal_membrane[1] = thermal_strain[1];
+        thermal_membrane[2] = 0.0;
+        thermal_stress[0] = 0.0;
+        thermal_stress[1] = 0.0;
+        thermal_stress[2] = 0.0;
+        for (i = 0; i < 3; ++i) {
+            for (j = 0; j < 3; ++j) {
+                thermal_stress[i] += dm[i][j] * thermal_membrane[j];
+            }
+        }
+        weight = points[p].weight * jacobian * geometry->thickness;
+        for (j = 0; j < dof_count; ++j) {
+            for (i = 0; i < 3; ++i) {
+                local[j] += bm[i][j] * thermal_stress[i] * weight;
+            }
+        }
+    }
+    ccx_shell_local_to_global(geometry, local, global);
+    for (i = 0; i < dof_count; ++i) {
+        load[i] += global[i];
+    }
+    return CCX_OK;
+}
+
+/*
  * 把局部对称六分量应力/应变转换到整体坐标。
  * axes：局部坐标轴；local：局部六分量；global：输出整体六分量；
  * is_strain：非零表示应变换算，对剪切分量取半张量分量后恢复工程剪应变。
@@ -972,6 +1072,7 @@ static void shell_transform_result(const double axes[3][3],
 int ccx_shell_integration_results(const CcxShellGeometry *geometry,
                                   const CcxMaterial *material,
                                   const double *local_displacement,
+                                  const double nodal_temperature_change[],
                                   CcxSolidPointResult *points, int point_capacity,
                                   int *point_count, CcxError *error)
 {
@@ -982,6 +1083,11 @@ int ccx_shell_integration_results(const CcxShellGeometry *geometry,
     double bs[2][CCX_MAX_ELEMENT_DOFS];
     double local_strain[6];
     double local_stress[6];
+    double mechanical_strain[3];
+    double thermal_strain[6];
+    double shape[CCX_MAX_ELEMENT_NODES];
+    double dshape[CCX_MAX_ELEMENT_NODES][2];
+    double delta_temperature;
     double jacobian;
     int rule_count = 0;
     int p;
@@ -1015,10 +1121,38 @@ int ccx_shell_integration_results(const CcxShellGeometry *geometry,
                 local_strain[i] += bm[i][j] * local_displacement[j];
             }
         }
+        for (i = 0; i < 3; ++i) {
+            mechanical_strain[i] = local_strain[i];
+            thermal_strain[i] = 0.0;
+        }
+        if (nodal_temperature_change != NULL) {
+            double jacobian_check = 0.0;
+            status = shell_point_basis(geometry,
+                                       rule_points[p].natural[0],
+                                       rule_points[p].natural[1], shape,
+                                       dshape, &jacobian_check, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            (void)jacobian_check;
+            delta_temperature = 0.0;
+            for (i = 0; i < geometry->node_count; ++i) {
+                delta_temperature +=
+                    shape[i] * nodal_temperature_change[i];
+            }
+            status = ccx_elastic_thermal_strain(material, delta_temperature,
+                                                thermal_strain, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            for (i = 0; i < 2; ++i) {
+                mechanical_strain[i] -= thermal_strain[i];
+            }
+        }
         memset(local_stress, 0, sizeof(local_stress));
         for (i = 0; i < 3; ++i) {
             for (j = 0; j < 3; ++j) {
-                local_stress[i] += dm[i][j] * local_strain[j];
+                local_stress[i] += dm[i][j] * mechanical_strain[j];
             }
         }
         local_strain[3] = local_strain[2];

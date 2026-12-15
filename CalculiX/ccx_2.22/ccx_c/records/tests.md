@@ -1,4 +1,4 @@
-# 阶段1至阶段8测试登记与运行状态
+# 阶段1至阶段9及阶段10/11扩展测试登记与运行状态
 
 当前阶段状态、未提交改动和下一次会话的接续入口见 `records/status.md`。
 
@@ -8,14 +8,15 @@
 make -C CalculiX/ccx_2.22/ccx_c test
 ```
 
-`make test` 先构建 `ccx_c`、`build/tests/test_core`、`build/tests/test_solids`、`build/tests/test_structures`、`build/tests/test_eigen`、`build/tests/test_nlgeom`、`build/tests/test_material`、`build/tests/test_contact` 和 `build/tests/test_dynamics`，运行自建模块和整体测试，再只读调用原 `CalculiX/ccx_2.22/test/` 中的既有官方算例。运行结果写入 `CalculiX/ccx_2.22/ccx_c/tests/output/`，不修改旧 `src/` 和 `test/`。
+`make test` 先构建 `ccx_c`、`build/tests/test_core`、`build/tests/test_solids`、`build/tests/test_structures`、`build/tests/test_eigen`、`build/tests/test_nlgeom`、`build/tests/test_material`、`build/tests/test_contact`、`build/tests/test_dynamics`、`build/tests/test_beam_section` 和 `build/tests/test_hyperelastic`，运行自建模块和整体测试，再只读调用原 `CalculiX/ccx_2.22/test/` 中的既有官方算例，最后运行阶段9集成检查脚本 `tests/check_phase9_integration.py`。运行结果写入 `CalculiX/ccx_2.22/ccx_c/tests/output/`，不修改旧 `src/` 和 `test/`。
 
 ## 测试计数口径
 
-- 测试程序输出的“X 项检查”是 `test_core.c`、`test_solids.c`、`test_structures.c`、`test_eigen.c`、`test_nlgeom.c`、`test_material.c`、`test_contact.c`、`test_dynamics.c` 中 `CHECK`/`REQUIRE` 宏实际执行的断言次数，不是测试算例数量，也不是官方算例数量。
-- 很多检查位于单元、节点、自由度或积分点循环内部，因此一次测试函数会累计大量检查。例如 `test_structures.c` 有 8 个测试函数，但当前累计 8082 次断言检查。
-- 当前干净构建后自建测试的断言次数为：`test_core` 116、`test_solids` 2755、`test_structures` 8082、`test_eigen` 1236、`test_nlgeom` 75、`test_material` 382、`test_contact` 151、`test_dynamics` 71，合计 12868 次。
-- 官方算例由 `tests/run_official_truss.sh`、`tests/run_official_solids.sh`、`tests/run_official_structures.sh`、`tests/run_official_eigen.sh`、`tests/run_official_nlgeom.sh` 和 `tests/run_official_dynamics.sh` 单独运行，每个比较项输出独立 `PASS`，不计入上述自建断言次数。
+- 测试程序输出的“X 项检查”是 `test_core.c`、`test_solids.c`、`test_structures.c`、`test_eigen.c`、`test_nlgeom.c`、`test_material.c`、`test_contact.c`、`test_dynamics.c` 中 `CHECK`/`REQUIRE` 宏实际执行的断言次数，以及 `test_beam_section.c` 和 `test_hyperelastic.c` 自身的检查次数；不是测试算例数量，也不是官方算例数量。
+- 很多检查位于单元、节点、自由度或积分点循环内部，因此一次测试函数会累计大量检查。例如 `test_structures.c` 有多个测试函数，当前累计 8125 次断言检查。
+- 当前干净构建后自建测试的断言次数为：`test_core` 116、`test_solids` 3215、`test_structures` 8125、`test_eigen` 1239、`test_nlgeom` 164、`test_material` 1107、`test_contact` 198、`test_dynamics` 75、`test_beam_section` 78、`test_hyperelastic` 1604，合计 15921 次。
+- 官方算例由 `tests/run_official_truss.sh`、`tests/run_official_solids.sh`、`tests/run_official_structures.sh`、`tests/run_official_eigen.sh`、`tests/run_official_nlgeom.sh`、`tests/run_official_dynamics.sh` 和 `tests/run_official_pipe.sh` 单独运行，每个比较项输出独立 `PASS`，不计入上述自建断言次数。
+- 阶段9集成检查由 `tests/check_phase9_integration.py` 运行，输出 4 组 `PASS`，不计入上述 C 断言次数，也不计入官方算例比较项。
 
 ## 阶段1自建测试
 
@@ -56,7 +57,7 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | 多点约束 | `*EQUATION` 两杆约束 | 依赖自由度与主自由度相等，消元后自由方程数为 1 | 通过 |
 | 运动耦合 | `*SURFACE` + `*COUPLING` + `*KINEMATIC` C3D8 表面耦合 | 表面节点满足相对参考节点的刚体平移和转动关系 | 通过 |
 | 楔形压力整体 | C3D15 顶面 `P2=200`、E=1000、ν=0 | 全部顶面 z=-0.2，竖向中节点 z=-0.1 | 通过 |
-| 阶段3错误输入 | PIPE 梁截面、缺少 `*KINEMATIC`、非平面壳、缺少 `*SPRING`、梁温度载荷、非零指定位移 | 均返回明确错误并停止 | 通过 |
+| 阶段3错误输入 | 非法 PIPE 梁截面尺寸、缺少 `*KINEMATIC`、非平面壳、缺少 `*SPRING`；梁温度载荷和非零指定位移已改为正向求解测试 | 均返回明确错误并停止 | 通过 |
 
 ## 阶段4自建测试
 
@@ -85,12 +86,12 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | 壳小载荷 | 8 单元 S4 悬臂，F=1e-6，线性和几何非线性各运行一次 | 位移相对差小于 1e-4 | 通过 |
 | 壳大变形 | 同一 S4 悬臂，F=0.1 | 端部法向位移大于 2，固定边反力总和约 -0.1，最终残差小于 1e-4 | 通过 |
 | 弹簧大变形 | SPRINGA，k=10、L0=1、F=10；SPRING1，k=10、F=1 | SPRINGA 位移 1.0，SPRING1 位移 0.1 | 通过 |
-| 几何非线性错误输入 | 二维实体、`*EQUATION`、温度载荷 | 返回明确未支持错误 | 通过 |
+| 几何非线性错误输入 | 二维实体、桁架温度载荷；`*EQUATION` 已改为正向求解测试 | 返回明确未支持错误 | 通过 |
 | 几何非线性结果文件 | 桁架大变形写出 `.dat`、`.frd`、`.sta`、`.cvg` | 文件存在且 DAT/FRD 包含位移结果 | 通过 |
 
 ## 阶段6自建测试
 
-测试程序为 `tests/test_material.c`，新增 382 次断言检查。
+测试程序为 `tests/test_material.c`，阶段10扩展后为 679 次断言检查，阶段11材料扩展后当前为 1107 次断言检查（阶段6原始 382 次）。
 
 | 测试 | 覆盖范围 | 参考结果 | 状态 |
 | --- | --- | --- | --- |
@@ -99,7 +100,7 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | J2 一致切线 | 非比例三维应变状态的解析切线与应力中心差分比较 | 36 个切线分量一致且切线对称 | 通过 |
 | Neo-Hooke 材料点 | 单位变形切线、有限变形应力和切线对称性 | 单位变形切线等于等效小应变各向同性弹性矩阵；有限变形应力有限 | 通过 |
 | 材料非线性输入解析 | `*PLASTIC`、`*HYPERELASTIC,NEO HOOKE`、`*AMPLITUDE`、`*CLOAD,AMPLITUDE` | 数据点、振幅插值、载荷关联解析正确 | 通过 |
-| 材料非线性输入错误 | 无 `*ELASTIC` 的塑性、`HARDENING=KINEMATIC`、温度相关塑性/超弹性、非零首点塑性应变、非递增/软化曲线、Ogden、D1≤0、弹性和超弹性混用、非递增振幅、未知振幅 | 均返回明确错误并停止 | 通过 |
+| 材料非线性输入错误 | 无 `*ELASTIC` 的塑性、`HARDENING=KINEMATIC`、温度相关塑性/超弹性、非零首点塑性应变、非递增/软化曲线、Ogden、高阶 POLYNOMIAL、D1≤0、弹性和超弹性混用、非递增振幅、未知振幅 | 均返回明确错误并停止 | 通过 |
 | 材料非线性组合限制 | 线弹性静力使用 `*AMPLITUDE`、超弹性未启用 `NLGEOM`、塑性用于桁架、塑性用于二维实体 | 均返回明确未支持错误 | 通过 |
 | 小应变 J2 单轴立方体 | 单 C3D8，E=200000、ν=0.3、屈服 200→300、总拉力 260，`*STATIC` 增量 0.05 | 端部位移 0.0613、横向位移 -0.03039、反力 -260、各积分点应力 260、等效塑性应变 0.06、不可压缩塑性应变 | 通过 |
 | 小应变 J2 卸载 | 振幅 `(0,0)-(0.4,1)-(0.7,0)-(1,0)` 加载后卸载到零载荷 | 保留轴向 0.06、横向 -0.03 的塑性变形；反力和应力约为零，等效塑性应变保持 0.06 | 通过 |
@@ -112,12 +113,12 @@ make -C CalculiX/ccx_2.22/ccx_c test
 
 ## 阶段7自建测试
 
-测试程序为 `tests/test_contact.c`，新增 151 次断言检查。
+测试程序为 `tests/test_contact.c`，阶段10扩展后当前为 198 次断言检查（阶段7原始 151 次）。
 
 | 测试 | 覆盖范围 | 参考结果 | 状态 |
 | --- | --- | --- | --- |
 | 接触与绑定输入解析 | `*SURFACE,TYPE=NODE`、单元面记录、`*CONTACT PAIR`、`*SURFACE INTERACTION`、`*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR`、`*FRICTION`、`*TIE` | 面类型、面节点/面连接、相互作用参数、摩擦参数和绑定容差解析正确 | 通过 |
-| 阶段7错误输入 | 节点面多字段、未知面类型、缺少相互作用、HARD、线性行为多字段、非正摩擦系数、面面接触、节点主面、未定义相互作用、`*TIE,ADJUST=YES`、超位置容差绑定、缺少 `*SURFACE BEHAVIOR`、接触后第二分析步、接触模型模态分析 | 返回明确错误并停止，不忽略卡片后继续计算 | 通过 |
+| 阶段7错误输入 | 节点面多字段、未知面类型、缺少相互作用、线性行为多字段、HARD 带数据行、EXPONENTIAL 非正参数、非法 `*TIE` ADJUST 取值、非正摩擦系数、面面接触、节点主面、未定义相互作用、超位置容差绑定、缺少 `*SURFACE BEHAVIOR`、接触后第二分析步、接触模型模态分析 | 返回明确错误并停止，不忽略卡片后继续计算 | 通过 |
 | 接触投影与间隙 | 单元顶面线性/二次投影、面内点、面外点、面上方/下方点 | 投影点、自然坐标、外法向、距离和权重和正确 | 通过 |
 | 接触法向罚公式 | 单从节点面积 0.25，过盈 -0.01，法向刚度 1e5 | 压力 1000，从节点残差力 -250，局部切线法向/切向分别为 25000/2500，节点力合力为零 | 通过 |
 | 摩擦状态更新 | 法向压缩后切向位移 0.002→0.2→0.195，间隙转正分离 | 粘着切向应力 -20、滑动极限 -500、滑移量 0.15、反向卸载回到粘着、分离后接触力清零且滑移历史保留 | 通过 |
@@ -130,7 +131,7 @@ make -C CalculiX/ccx_2.22/ccx_c test
 
 ## 阶段8自建测试
 
-测试程序为 `tests/test_dynamics.c`，新增 71 次断言检查。
+测试程序为 `tests/test_dynamics.c`，阶段8初始新增 71 次断言检查，阶段9补充 5 次后为 76 次；阶段10移除静态 `*STEP,INC=5` 拒绝用例后为 75 次。
 
 | 测试 | 覆盖范围 | 参考结果 | 状态 |
 | --- | --- | --- | --- |
@@ -145,6 +146,51 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | 显式自由振动 | 单自由度集中质量 1.5、初始速度 1、`*DYNAMIC,EXPLICIT` dt=0.0025、T=0.05 | 20 个增量，临界步长 0.0774597，位移和速度与解析解相对误差小于 2e-3 | 通过 |
 | 显式稳定步长截断 | 单自由度给定用户步长 0.1、总时间 0.1，超过稳定临界步长 | 实际步长被压缩到 `0.8*critical`，最终时间命中 0.1 | 通过 |
 | 动力学输出文件 | 隐式单自由度请求 `U,V`、`ENER`、`*NODE PRINT U,V` | `.frd` 包含 DISP、VELO、ENER 块，`.dat` 包含位移和速度块 | 通过 |
+
+## 阶段9自建与集成检查
+
+阶段9未新建 C 测试程序，在既有测试中新增 8 次断言检查：`test_eigen` 从 1236 增至 1239，`test_dynamics` 从 71 增至 76。
+
+| 测试 | 覆盖范围 | 参考结果 | 状态 |
+| --- | --- | --- | --- |
+| 模态/屈曲步拒绝 `*STEP,INC` | 模态和屈曲分析步使用 `*STEP,INC`；静态和非线性静力现已支持 | 解析阶段明确报错并指出 `INC` | 通过 |
+| 输出频率范围 | `*NODE FILE`、`*EL FILE`、`*NODE PRINT`、`*EL PRINT` 使用 `FREQUENCY=2147483648` | 解析阶段明确报错并指出 `INT_MAX` | 通过 |
+| 超大模态请求数量 | 单自由度模型请求 `9223372036854775807` 阶模态 | 请求数按实际自由方程数限制后求得 1 阶模态 | 通过 |
+
+集成脚本 `tests/check_phase9_integration.py` 检查结果：
+
+| 集成检查 | 内容 | 结果 |
+| --- | --- | --- |
+| 命令行错误输入与失败无结果文件 | 不支持的 `*STATIC` 选项、非法 `*STEP,INC=0`、超范围输出频率、缺失输入文件；检查返回非零、错误信息和四个结果文件均未生成 | 通过 |
+| 静态结果文件一致性 | `.dat` 位移与 `.frd` 位移节点集合和各分量一致，节点 2 的 x 位移符合解析值 `0.001`，四个结果文件非空 | 通过 |
+| 动力结果文件一致性 | 隐式单自由度算例末态 `.dat` 与 `.frd` 的位移、速度一致，末态位移和速度符合解析解，`.sta` 末态时间正确 | 通过 |
+| 重复运行结果一致 | 静态和动力算例各运行两次，`.dat`、`.frd`、`.sta`、`.cvg` 逐字节一致 | 通过 |
+
+## 阶段10扩展自建测试
+
+阶段10新增独立测试程序 `tests/test_beam_section.c`、`tests/test_hyperelastic.c`，并在既有测试中补充跨模块检查；自建断言总数由阶段9的 12876 增至 14554。
+
+| 测试程序 | 新增覆盖 | 结果或关键检查 |
+| --- | --- | --- |
+| `test_beam_section`（78 项） | RECT/CIRC 与既有公式一致、PIPE 解析值、BOX 非对称壁厚面积/惯性矩/闭口薄壁扭转常数、未知形状、零/非正尺寸、PIPE 壁厚越界、BOX 壁厚退化、空指针 | 全部通过 |
+| `test_hyperelastic`（665 项） | 4 种模型能量中心差分与应力一致性、小应变初始剪切模量、转动客观性、体积响应、切线对称和有限差分、非法参数/奇异 C/F | 全部通过 |
+| `test_solids`（3215 项） | C3D20R 类型表、8 个积分点坐标/权重、单轴拉伸能量、面/体力/热/面压力、三线性外推常值/线性场 | 全部通过 |
+| `test_structures`（8125 项） | 非零指定位移线性求解；PIPE/BOX 与 B31R/B32R 解析位移；桁架/B31/B32/S4 线性热膨胀；非法 BOX 截面；梁温度正向求解 | 全部通过 |
+| `test_nlgeom`（164 项） | 非零指定边界与 AMPLITUDE 缩放、三维实体自由热膨胀、`*STATIC,DIRECT` 固定增量、`*STEP,INC` 上限与恰好到达上限、增量历史、齐次多点约束精确平衡方程 | 全部通过 |
+| `test_material`（679 项） | Mooney-Rivlin/Yeoh/Arruda-Boyce 材料点切线、解析参数、一阶 POLYNOMIAL 映射、高阶 N 拒绝、扩展超弹性小载荷立方体、PEEQ 打印块 | 全部通过 |
+| `test_contact`（198 项） | HARD 默认 50E 罚刚度、HARD 数据行拒绝、EXPONENTIAL 压力-过盈曲线与解析间隙、非法指数参数、`*TIE,ADJUST=YES` 初始间隙闭合 | 全部通过 |
+| `test_dynamics`（75 项） | 移除静态步 `*STEP,INC=5` 拒绝用例（阶段10允许静态 INC），其余动力学检查保持 | 全部通过 |
+| 官方 pipe 比较 | `simplebeampipe1/2` 节点 1 vx、`simplebeampipe3` 6 阶模态频率，2% 容差 | 3 个算例、8 项比较通过 |
+
+## 阶段11材料非线性扩展自建测试
+
+阶段11未新建独立测试程序，在 `tests/test_material.c` 和 `tests/test_hyperelastic.c` 中扩展测试；自建断言总数由阶段10的 14554 增至 15921（`test_material` 由 679 增至 1107，`test_hyperelastic` 由 665 增至 1604）。
+
+| 测试程序 | 新增覆盖 | 结果或关键检查 |
+| --- | --- | --- |
+| `test_material`（1107 项） | J2 随动/混合硬化材料点单轴循环解析状态、背应力张量分量、累积等效塑性应变、塑性标志、切线对称和中心差分一致性；立方体随动反向加载（最终位移、反力、-260 应力、累积塑性应变 0.18）和立方体混合单调加载（塑性应变 0.02）；`*PLASTIC,HARDENING=KINEMATIC/COMBINED`、`*CYCLIC HARDENING` 解析；`USER`/`JOHNSON COOK`、缺少/重复循环曲线、非混合硬化循环曲线、温度依赖循环数据、软化循环曲线错误；Ogden N=1/2/3（含 N=3 两行）、二阶多项式和二阶减缩多项式解析；N=4、零 α、温度多项式、数据不足、负 D2 错误；新增 Ogden/多项式/减缩多项式小载荷立方体线弹性极限 | 全部通过 |
+| `test_hyperelastic`（1604 项） | 新增 6 个模型算例：Ogden N=1/2/3、POLYNOMIAL N=2/3、REDUCED POLYNOMIAL N=2；能量-应力中心差分一致性、小应变剪切模量（Ogden 使用 Σμ_i）、转动客观性与对称 C、纯体积响应、切线对称与差分、非法阶数/系数/α/D 参数、Ogden α=2 与 Neo-Hooke 等价、N=1 多项式与 Mooney-Rivlin 等价、减缩多项式 N=1 与 Neo-Hooke 等价 | 全部通过 |
+| 官方算例 | 阶段11未新增官方算例；既有 15 个官方算例、35 项比较全部回归通过 | `beamog.inp` 使用 Ogden N=1 且 `D1=0`（本实现要求 `D_i>0`），`beampd/beampik` 使用多分析步和 C3D20 等阶段11未扩展的组合，故不作为自动通过标准，已在限制中登记 |
 
 ## 官方算例比较
 
@@ -162,8 +208,11 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | `test/spring6.inp` | `SPRING1` 非线性位移 | `spring6.dat.ref` | 通过 |
 | `test/dyncube.inp` | 隐式动力末态节点位移和速度 | `dyncube.frd.ref` | 通过 |
 | `test/dyncubeexp.inp` | 显式动力末态节点位移和速度 | `dyncubeexp.frd.ref` | 通过 |
+| `test/simplebeampipe1.inp` | PIPE 截面 B32R 悬臂节点 1 vx | `simplebeampipe1.dat.ref` | 通过（容差 2%，实际约 1.2%） |
+| `test/simplebeampipe2.inp` | 截面旋转 45° 的 PIPE 悬臂节点 1 vx | `simplebeampipe2.dat.ref` | 通过（容差 2%，实际约 1.2%） |
+| `test/simplebeampipe3.inp` | PIPE 截面 B32R 悬臂前 6 阶模态频率 | `simplebeampipe3.dat.ref` | 通过（容差 2%，实际约 0.8%~1.3%） |
 
-阶段8继续运行上表全部官方算例，加上 `dyncube` 与 `dyncubeexp` 各 2 项末态比较，当前为 12 个官方算例、27 项比较全部通过。
+阶段10后继续运行上表全部官方算例，并新增 `simplebeampipe1`、`simplebeampipe2`、`simplebeampipe3` 三个 PIPE/B32R 官方算例（静力节点 1 vx 各 1 项、简单梁模态 6 阶频率 6 项），当前为 15 个官方算例、35 项比较全部通过，PIPE 比较容差 2%。阶段11未增加官方算例，完整回归仍保持 15 个官方算例、35 项比较全部通过。
 
 ## 阶段8官方算例兼容性与说明
 

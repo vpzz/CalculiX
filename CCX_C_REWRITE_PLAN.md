@@ -158,8 +158,8 @@ ccx_c/
 
 ## 10. 当前进度与交接
 
-- 阶段1至阶段8已完成并通过当前工作区测试，阶段8等待检查；阶段9尚未开始。
-- 阶段3和阶段4已提交为基线；阶段5几何非线性基线提交为 `68f0027`；阶段6材料非线性基线提交为 `48c0893` 且已与 `origin/main` 同步；阶段7接触非线性和阶段8结构动力学改动均位于工作区，尚未提交或推送。
+- 阶段1至阶段8功能已完成，阶段9“总体验证”已完成；阶段10扩展功能（非零指定位移、非线性温度、`*STATIC,DIRECT`/静态 `*STEP,INC`、非线性齐次多点约束/运动耦合、`PIPE`/`BOX` 梁截面、`B31R`/`B32R`、`C3D20R`、扩展超弹性模型、HARD/EXPONENTIAL 接触、`*TIE,ADJUST=YES`、线性桁架/梁/壳温度、增量历史和 `*EL PRINT,PEEQ`）已实现并通过当前工作区完整测试；阶段11材料非线性扩展（J2 `HARDENING=KINEMATIC/COMBINED` 与 `*CYCLIC HARDENING`、高阶 `POLYNOMIAL`/`REDUCED POLYNOMIAL` N=1 到 3 和 `OGDEN` N=1 到 3）已实现并通过完整测试，等待检查。
+- 阶段3和阶段4已提交为基线；阶段5几何非线性基线提交为 `68f0027`；阶段6材料非线性基线提交为 `48c0893`；阶段7接触非线性和阶段8结构动力学提交为 `145397d`，已与 `origin/main` 同步；阶段9总体验证和阶段10扩展的代码、测试和记录改动位于工作区，尚未提交或推送。
 - 最近一次验证命令为：
 
 ```sh
@@ -167,4 +167,5 @@ make -C CalculiX/ccx_2.22/ccx_c clean
 make -C CalculiX/ccx_2.22/ccx_c test
 ```
 
-- 测试计数口径、阶段7接触/绑定和阶段8隐式/显式结构动力学实现范围、已知限制、官方算例兼容性和下一次会话的接续步骤见 `CalculiX/ccx_2.22/ccx_c/records/status.md` 与 `records/tests.md`。
+- 当前自建测试合计 15921 项断言（`test_core` 116、`test_solids` 3215、`test_structures` 8125、`test_eigen` 1239、`test_nlgeom` 164、`test_material` 1107、`test_contact` 198、`test_dynamics` 75、`test_beam_section` 78、`test_hyperelastic` 1604）；官方算例 15 个、35 项比较全部通过；阶段9集成检查 4 组通过；ASan/UBSan 完整测试通过。
+- 测试计数口径、阶段7接触/绑定、阶段8隐式/显式结构动力学、阶段10扩展和阶段11材料扩展实现范围、已知限制、官方算例兼容性和下一次会话的接续步骤见 `CalculiX/ccx_2.22/ccx_c/records/status.md`、`records/limitations.md` 与 `records/tests.md`。

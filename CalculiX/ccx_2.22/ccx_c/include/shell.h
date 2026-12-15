@@ -38,13 +38,16 @@ int ccx_shell_pressure_load(const CcxShellGeometry *geometry, double pressure,
 int ccx_shell_gravity_load(const CcxShellGeometry *geometry, double density,
                            const double acceleration[3], double *load,
                            CcxError *error);
+int ccx_shell_thermal_load(const CcxShellGeometry *geometry,
+                           const CcxMaterial *material,
+                           const double nodal_temperature_change[],
+                           double *load, CcxError *error);
 void ccx_shell_global_to_local(const CcxShellGeometry *geometry,
                                const double *global_values, double *local_values);
-void ccx_shell_local_to_global(const CcxShellGeometry *geometry,
-                               const double *local_values, double *global_values);
 int ccx_shell_integration_results(const CcxShellGeometry *geometry,
                                   const CcxMaterial *material,
                                   const double *local_displacement,
+                                  const double nodal_temperature_change[],
                                   CcxSolidPointResult *points, int point_capacity,
                                   int *point_count, CcxError *error);
 

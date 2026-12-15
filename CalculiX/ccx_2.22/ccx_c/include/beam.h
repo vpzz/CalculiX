@@ -31,8 +31,6 @@ int ccx_beam_geometric_stiffness(CcxElementType type,
                                  CcxError *error);
 void ccx_beam_global_to_local(const CcxBeamGeometry *geometry,
                               const double *global_values, double *local_values);
-void ccx_beam_local_to_global(const CcxBeamGeometry *geometry,
-                              const double *local_values, double *global_values);
 int ccx_beam_distributed_load(CcxElementType type,
                               const CcxBeamGeometry *geometry, int local_axis,
                               double magnitude, double *load, CcxError *error);
@@ -40,10 +38,17 @@ int ccx_beam_gravity_load(CcxElementType type, const CcxBeamGeometry *geometry,
                           const CcxSection *section, double density,
                           const double acceleration[3], double *load,
                           CcxError *error);
+int ccx_beam_thermal_load(CcxElementType type,
+                          const CcxBeamGeometry *geometry,
+                          const CcxSection *section,
+                          const CcxMaterial *material,
+                          const double nodal_temperature_change[],
+                          double *load, CcxError *error);
 int ccx_beam_axial_results(CcxElementType type, const CcxBeamGeometry *geometry,
                            const CcxSection *section,
                            const CcxMaterial *material,
                            const double *local_displacement,
+                           double thermal_strain,
                            double stress[6], double strain[6],
                            CcxError *error);
 

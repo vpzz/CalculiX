@@ -1,5 +1,8 @@
 #include "beam.h"
 
+#include "beam_section.h"
+#include "material.h"
+
 #include <math.h>
 #include <string.h>
 
@@ -18,44 +21,35 @@ static int beam_section_properties(const CcxSection *section,
                                    double *inertia2, double *torsion,
                                    double *shear_area, CcxError *error)
 {
-    double d1;
-    double d2;
-    double a;
-    double b;
-    double kappa;
+    CcxBeamSectionProperties properties;
+    double parameters[6];
+    int i;
+    int status;
 
     if (section == NULL || section->kind != CCX_SECTION_BEAM) {
         ccx_error_set(error, CCX_ERR_MODEL, 0, "梁单元缺少有效的梁截面");
         return error->code;
     }
-    d1 = section->beam_dim1;
-    d2 = section->beam_dim2;
-    if (!(d1 > 0.0) || !(d2 > 0.0)) {
-        ccx_error_set(error, CCX_ERR_MODEL, 0, "梁截面尺寸无效");
-        return error->code;
+    for (i = 0; i < 6; ++i) {
+        parameters[i] = section->beam_params[i];
     }
-    if (section->beam_shape == 1) {
-        *area = d1 * d2;
-        *inertia1 = d1 * d2 * d2 * d2 / 12.0;
-        *inertia2 = d2 * d1 * d1 * d1 / 12.0;
-        a = (d1 > d2) ? d1 : d2;
-        b = (d1 > d2) ? d2 : d1;
-        *torsion = a * b * b * b *
-                   (1.0 / 3.0 - 0.21 * (b / a) *
-                    (1.0 - (b * b * b * b) / (12.0 * a * a * a * a)));
-        kappa = 5.0 / 6.0;
-    } else if (section->beam_shape == 2) {
-        *area = 0.25 * 3.14159265358979323846 * d1 * d2;
-        *inertia1 = 3.14159265358979323846 * d1 * d1 * d1 * d2 / 64.0;
-        *inertia2 = 3.14159265358979323846 * d2 * d2 * d2 * d1 / 64.0;
-        *torsion = *inertia1 + *inertia2;
-        kappa = 0.9;
-    } else {
-        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "梁截面形状不支持");
+    if (section->beam_shape == CCX_BEAM_SECTION_RECT ||
+        section->beam_shape == CCX_BEAM_SECTION_CIRC) {
+        parameters[0] = section->beam_dim1;
+        parameters[1] = section->beam_dim2;
+    }
+    status = ccx_beam_section_properties(
+        (CcxBeamSectionShape)section->beam_shape, parameters, &properties,
+        error);
+    if (status != CCX_OK) {
         return error->code;
     }
     (void)material;
-    *shear_area = kappa * (*area);
+    *area = properties.area;
+    *inertia1 = properties.inertia1;
+    *inertia2 = properties.inertia2;
+    *torsion = properties.torsion;
+    *shear_area = properties.shear_area;
     return CCX_OK;
 }
 
@@ -159,8 +153,9 @@ int ccx_beam_geometry(CcxElementType type, const double coordinates[][3],
  * geometry：梁几何；local_values：长度 6*node_count 的局部向量；
  * global_values：输出同长度整体向量，按 ux、uy、uz、rx、ry、rz 排列。
  */
-void ccx_beam_local_to_global(const CcxBeamGeometry *geometry,
-                              const double *local_values, double *global_values)
+static void ccx_beam_local_to_global(const CcxBeamGeometry *geometry,
+                                     const double *local_values,
+                                     double *global_values)
 {
     int node;
     int j;
@@ -588,7 +583,7 @@ int ccx_beam_mass(CcxElementType type, const CcxBeamGeometry *geometry,
             {2.0, 16.0, 2.0},
             {-1.0, 2.0, 4.0}
         };
-        double rotational[3];
+        double rotational[4];
         int node_i;
         int node_j;
         int component;
@@ -844,15 +839,87 @@ int ccx_beam_gravity_load(CcxElementType type, const CcxBeamGeometry *geometry,
 }
 
 /*
+ * 计算梁单元由节点温度变化产生的等效轴向热载荷。
+ * type：B31/B32/B31R/B32R；geometry：梁几何；section：梁截面；
+ * material：含热膨胀系数的材料；nodal_temperature_change：节点温差；
+ * load：输出整体节点载荷；error：错误对象。
+ * 返回值：成功返回 CCX_OK，输入或材料无效返回相应错误码。
+ * 温度沿单元按形函数加权平均；只有轴向热膨胀产生等效节点力。
+ */
+int ccx_beam_thermal_load(CcxElementType type,
+                          const CcxBeamGeometry *geometry,
+                          const CcxSection *section,
+                          const CcxMaterial *material,
+                          const double nodal_temperature_change[],
+                          double *load, CcxError *error)
+{
+    double delta_temperature;
+    double thermal_strain[6];
+    double local[18];
+    double area = 0.0;
+    double inertia1 = 0.0;
+    double inertia2 = 0.0;
+    double torsion = 0.0;
+    double shear_area = 0.0;
+    double axial_force;
+    int n;
+    int status;
+
+    (void)type;
+    if (geometry == NULL || section == NULL || material == NULL ||
+        nodal_temperature_change == NULL || load == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "梁温度载荷输入为空");
+        return error->code;
+    }
+    status = beam_section_properties(section, material, &area, &inertia1,
+                                     &inertia2, &torsion, &shear_area, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    (void)inertia1;
+    (void)inertia2;
+    (void)torsion;
+    (void)shear_area;
+    n = geometry->node_count;
+    if (n == 2) {
+        delta_temperature = 0.5 * (nodal_temperature_change[0] +
+                                   nodal_temperature_change[1]);
+    } else {
+        delta_temperature = (nodal_temperature_change[0] +
+                             4.0 * nodal_temperature_change[1] +
+                             nodal_temperature_change[2]) / 6.0;
+    }
+    status = ccx_elastic_thermal_strain(material, delta_temperature,
+                                        thermal_strain, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    axial_force = material->young * area * thermal_strain[0];
+    memset(local, 0, sizeof(local));
+    if (n == 2) {
+        local[0] = -axial_force;
+        local[6] = axial_force;
+    } else {
+        local[0] = -axial_force;
+        local[6] = 0.0;
+        local[12] = axial_force;
+    }
+    ccx_beam_local_to_global(geometry, local, load);
+    return CCX_OK;
+}
+
+/*
  * 计算梁单元中点轴向应力与应变并转换到整体六分量格式。
  * type：B31/B32；geometry：梁几何；section：梁截面；material：材料；
- * local_displacement：局部节点位移；stress、strain：输出整体应力、应变六分量；
- * error：错误对象。返回值：成功返回 CCX_OK，失败返回相应错误码。
+ * local_displacement：局部节点位移；thermal_strain：轴向热应变；
+ * stress、strain：输出整体应力、应变六分量；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
  */
 int ccx_beam_axial_results(CcxElementType type, const CcxBeamGeometry *geometry,
                            const CcxSection *section,
                            const CcxMaterial *material,
                            const double *local_displacement,
+                           double thermal_strain,
                            double stress[6], double strain[6],
                            CcxError *error)
 {
@@ -881,7 +948,7 @@ int ccx_beam_axial_results(CcxElementType type, const CcxBeamGeometry *geometry,
     for (i = 0; i < n; ++i) {
         axial_strain += dshape[i] * local_displacement[i * 6];
     }
-    axial_stress = material->young * axial_strain;
+    axial_stress = material->young * (axial_strain - thermal_strain);
     memset(stress, 0, 6 * sizeof(*stress));
     memset(strain, 0, 6 * sizeof(*strain));
     for (j = 0; j < 3; ++j) {

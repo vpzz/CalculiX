@@ -1,4 +1,6 @@
-# 阶段1至阶段8功能与模块对应表
+# 阶段1至阶段9功能与模块对应表（含阶段10/11扩展）
+
+阶段1至阶段9各会话完成报告中的限制已合并去重到 `records/limitations.md`；本文件保留按功能模块和阶段的原始登记。
 
 ## 已实现功能
 
@@ -59,6 +61,46 @@
 | 静力预载后接动力步 | `src/input.c`、`src/analysis.c`、`src/dynamics.c` | 一个线性静力预载步后接一个动力步，预载位移作为动力初始位移 | 单自由度预载自由振动解析解测试 |
 | 动力学时间步与稳定控制 | `src/input.c`、`src/dynamics.c` | `*STEP,INC`、`*DYNAMIC` 数据行、显式临界步长和 `0.8` 安全系数 | 隐式固定步长、显式稳定界与步长截断测试 |
 | 动力学结果与输出 | `include/analysis.h`、`src/dynamics.c`、`src/output.c` | `CcxStaticResult` 动态快照、步骤/时间/位移/速度/加速度/动态残差/能量数组、`.frd` 的 DISP/VELO/FORC/ENER、`.dat` 的 U/V/RF、`.sta` 快照摘要 | 动态输出文件检查、官方 dyncube/dyncubeexp |
+
+## 阶段10扩展功能（阶段9之后）
+
+以下功能在阶段9总体验证之后新增，当前有效限制以 `records/limitations.md` 的阶段10节为准。
+
+| 功能 | 新模块/接口 | 验证 |
+| --- | --- | --- |
+| 非零指定位移及边界振幅 | `include/model.h` 的 `CcxConstraint.prescribed/amplitude_index`、`ccx_model_add_constraint`；`src/input.c` 的 `*BOUNDARY,AMPLITUDE`；`src/analysis.c` 线性静力指定值右端项；`src/nlgeom.c` 非线性增量指定位移 | 线性桁架非零边界、非线性链式桁架精确位移/反力、边界振幅缩放、动态/模态拒绝和错误输入测试 |
+| 非线性静力温度载荷 | `src/nlgeom.c` 的工作区温度目标/温差数组、`nl_solid_internal` 热应变扣除；`src/input.c` 保持既有 `*TEMPERATURE` | 自由热膨胀三维实体精确解、热应力/反力近零、超弹性和非实体单元拒绝测试 |
+| `*STATIC,DIRECT`、静态 `*STEP,INC` 和增量历史 | `CcxAnalysisSpec.static_direct`、`nl_run_load_steps` 固定增量/增量上限；`CcxStaticResult.history_*`；`src/output.c` 的逐增量 `.sta`/`.cvg` | 固定增量 4 个增量历史、增量上限失败与恰好到达上限成功、`.sta`/`.cvg` 文件检查 |
+| 非线性静力齐次多点约束/运动耦合 | `src/nlgeom.c` 的 `NlDofExpansion`、依赖自由度消元、外力/内力/切线/接触投影 | 非线性桁架多点约束精确平衡方程、反力平衡和残差测试 |
+| `PIPE`/`BOX` 梁截面与 `B31R`/`B32R` | `include/beam_section.h`、`src/beam_section.c`、`src/beam.c`、`src/model.c`、`src/input.c`、`src/element_types.c`；`src/beam.c` 修正 B32 旋转惯量数组越界 | PIPE/BOX 截面单元测试、B31/B32/B31R/B32R Timoshenko 解析位移、非法截面错误、官方 `simplebeampipe1/2/3` 比较 |
+| `C3D20R` 减缩积分六面体 | `include/element_types.h`、`src/element_types.c`、`src/solid.c` 的 2x2x2 积分规则和三线性外推基；`src/output.c` FRD 类型映射 | 形状函数/刚体/常应变/压力/重力/热/外推模块测试、单轴拉伸和混合常应变测试 |
+| 扩展超弹性模型 | `include/hyperelastic.h`、`src/hyperelastic.c`；`src/model.c` 的 `ccx_model_set_hyperelastic`；`src/material_nl.c` 和 `src/input.c` | Neo-Hooke/Mooney-Rivlin/Yeoh/Arruda-Boyce 能量-应力一致性、初始模量、转动客观性、切线对称、解析/小载荷立方体测试；一阶多项式别名和非法参数测试 |
+| `HARD`/`EXPONENTIAL` 压力-过盈与 `*TIE,ADJUST=YES` | `include/model.h` 的相互作用/绑定字段、`src/model.c`、`src/input.c`、`src/contact.c`；`include/contact.h` 的 `CcxTieAnchor.offset` 和法向规律参数 | HARD 50E 线性罚刚度测试、指数压力-过盈曲线测试、非法数据行/参数测试、ADJUST=YES 初始间隙闭合测试和解析测试 |
+| 线性静力桁架/梁/壳温度载荷 | `src/element.c` 的 `ccx_truss_thermal_load`、`src/beam.c` 的 `ccx_beam_thermal_load`、`src/shell.c` 的 `ccx_shell_thermal_load` 和结果热应变扣除；`src/analysis.c` 热载荷分派 | 桁架/B31/B32/S4 自由热膨胀精确解和应力零测试 |
+| `*EL PRINT,PEEQ` 输出 | `CcxAnalysisSpec.el_print_peeq`、`src/input.c`、`src/output.c` 的 `write_dat_peeq` | 塑性立方体 PEEQ 解析和 DAT 块测试 |
+| B32 质量矩阵修复 | `src/beam.c` 把 B32 局部旋转质量临时数组从 3 项改为 4 项 | B32/B32R 模态回归和官方 pipe 频率比较 |
+
+## 阶段11材料非线性扩展
+
+以下功能在阶段10之后新增，当前有效限制以 `records/limitations.md` 的阶段10/11节为准。
+
+| 功能 | 新模块/接口 | 验证 |
+| --- | --- | --- |
+| J2 随动和混合硬化 | `include/model.h` 的 `CcxPlasticHardening`、`CcxMaterial.plastic_hardening`；`src/model.c` 的 `ccx_model_set_plastic_hardening`；`src/material_nl.c` 的 `material_j2_evaluate_hardening`、`material_j2_update_hardening`；`include/material_nl.h` 的 `CcxMaterialHistory.back_stress` | 单轴循环加载解析状态、KINEMATIC 和 COMBINED 应力/背应力/塑性应变/累计塑性应变、切线对称和中心差分一致性、立方体整体求解测试 |
+| `*CYCLIC HARDENING` 各向同性曲线 | `include/model.h` 的 `cyclic_points` 和 `ccx_model_add_cyclic_point`；`src/input.c` 的 `BLOCK_CYCLIC_HARDENING`、`handle_cyclic_hardening`、`parse_cyclic_data` | 混合硬化解析、缺失/重复/非混合硬化/温度依赖/软化曲线错误测试 |
+| 含随动/混合硬化的输入解析与错误边界 | `src/input.c` 的 `*PLASTIC,HARDENING=ISOTROPIC/KINEMATIC/COMBINED` 解析与 `USER`/`JOHNSON COOK` 拒绝；`src/analysis.c` 的混合硬化曲线完整性校验 | 关键字解析测试、错误输入测试、立方体随动反向加载和混合单调加载 |
+| 高阶多项式和减缩多项式超弹性 | `include/hyperelastic.h` 的 `CcxHyperelasticModel`、`CcxHyperelasticParameters.order/poly_c/d`；`src/hyperelastic.c` 的 `hyperelastic_poly_derivatives`、通用能量/应力路径；`src/model.c` 的 `ccx_model_set_hyperelastic_polynomial`；`src/input.c` 的多行数据累计解析；`src/material_nl.c` 的超弹性参数映射 | 能量-应力一致性、小应变剪切模量、体积响应、转动客观性、切线对称与差分、N=2/3 能量、N=1 与 Mooney/Neo-Hooke 等价、N=3 两行输入及错误测试 |
+| Ogden 超弹性 | `include/hyperelastic.h` 的 `CCX_HYPERELASTIC_OGDEN`、`order/ogden_mu/ogden_alpha/d`；`src/hyperelastic.c` 的 `hyperelastic_eigen_symmetric`、`hyperelastic_ogden_kinematics`、`hyperelastic_ogden_stress`；`src/model.c` 的 `ccx_model_set_hyperelastic_ogden`；`src/input.c` 的 `OGDEN,N=1..3` 解析 | Ogden N=1/2/3 能量-应力一致性、α=2 与 Neo-Hooke 等价、小应变剪切模量 `Σμ_i`、转动客观性、切线一致性、参数与阶数错误测试 |
+| 超弹性多行输入与高阶别名校验 | `src/input.c` 的 `CcxParserState.hyperelastic_order/required/pending_count/pending` 和 `parse_hyperelastic_data`；`src/model.c` 的 N=1 映射保持 | N=4/N=0 拒绝、温度依赖字段拒绝、数据不足拒绝、N=3 Ogden/多项式两行解析测试 |
+
+## 阶段9总体验证与接口清理
+
+- 删除未使用公开接口 `ccx_model_add_element`、`ccx_model_add_section` 和 `ccx_model_constrained`；把仅在文件内部使用的 `ccx_beam_local_to_global`、`ccx_shell_local_to_global`、`ccx_contact_workspace_init` 改为静态函数并移出公共头文件。
+- `*STEP,INC` 只允许用于 `*DYNAMIC` 分析步；用于 `*STATIC`、`*FREQUENCY` 或 `*BUCKLE` 时在解析阶段明确报错。`*NODE FILE`、`*EL FILE`、`*NODE PRINT`、`*EL PRINT` 的 `FREQUENCY` 限制在 `0` 到 `INT_MAX`，超出范围明确报错。
+- 模态和屈曲分析在分配特征值工作数组前把请求模态数限制到实际自由方程数以内；ARPACK 仍把方程数大于 1 时的请求数限制到自由方程数减 1，避免超大请求引起无效的大规模分配或整数范围问题。
+- 删除动力学入口中未使用的求解信息和工作数组变量，未改变时间积分方程、阻尼、初始条件和结果文件内容。
+- 新增 `tests/check_phase9_integration.py` 并接入 `make test`，覆盖命令行错误输入无结果文件遗留、静态和动力 `.dat`/`.frd`/`.sta` 结果一致性、重复运行结果逐字节一致。
+- 阶段9未新增物理功能，阶段8及此前各阶段的已知限制继续按本文件后续章节有效。
 
 ## 阶段8暂不支持与限制
 

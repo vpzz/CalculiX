@@ -831,7 +831,7 @@ static void test_wedge_solver_and_errors(void)
         "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,2\n"
         "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
         "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n1.\n"
-        "*STEP\n*STATIC\n*BOUNDARY\n1,1,1,0.5\n*END STEP\n";
+        "*STEP\n*STATIC\n*BOUNDARY\n1,1,1,0.5\n1,2,3\n2,2,3\n*END STEP\n";
     CcxModel model;
     CcxAnalysisSpec spec;
     CcxStaticResult result;
@@ -859,8 +859,8 @@ static void test_wedge_solver_and_errors(void)
 
     status = run_structure_case("s3_bad_section.inp", bad_section, &model,
                                 &spec, &result, &error);
-    STRUCT_CHECK(status != CCX_OK && strstr(error.message, "不支持") != NULL,
-                 "PIPE 梁截面应被显式拒绝");
+    STRUCT_CHECK(status != CCX_OK && strstr(error.message, "壁厚") != NULL,
+                 "非法 PIPE 梁截面尺寸应被显式拒绝");
     ccx_static_result_free(&result);
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
@@ -891,16 +891,240 @@ static void test_wedge_solver_and_errors(void)
 
     status = run_structure_case("s3_beam_temperature.inp", beam_temperature,
                                 &model, &spec, &result, &error);
-    STRUCT_CHECK(status != CCX_OK && strstr(error.message, "温度") != NULL,
-                 "梁温度载荷应显式报告未支持");
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(fabs(result.displacements[5] - 0.001) < 1.0e-12 &&
+                     fabs(result.element_stress[0]) < 1.0e-10,
+                 "梁温度载荷应产生自由热膨胀位移且应力为零");
     ccx_static_result_free(&result);
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
 
     status = run_structure_case("s3_nonzero_boundary.inp", nonzero_boundary,
                                 &model, &spec, &result, &error);
-    STRUCT_CHECK(status != CCX_OK && strstr(error.message, "零位移") != NULL,
-                 "非零指定位移应被显式拒绝");
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(fabs(result.displacements[0] - 0.5) < 1.0e-10 &&
+                     fabs(result.displacements[3] - 0.5) < 1.0e-10,
+                 "非零指定位移应带动自由节点并求解");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 测试 PIPE/BOX 梁截面以及 B31R/B32R 单元别名。
+ */
+static void test_beam_section_extended(void)
+{
+    static const char *const pipe_b31 =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0,0,1\n"
+        "*ELEMENT,TYPE=B31,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1.e7,0.3\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=PIPE\n"
+        "0.11,0.01\n1.,0.,0.\n"
+        "*BOUNDARY\n1,1,6\n*STEP\n*STATIC\n*CLOAD\n2,1,1.\n"
+        "*NODE PRINT,NSET=NALL\nU\n*END STEP\n";
+    static const char *const pipe_b31r =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0,0,1\n"
+        "*ELEMENT,TYPE=B31R,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1.e7,0.3\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=PIPE\n"
+        "0.11,0.01\n1.,0.,0.\n"
+        "*BOUNDARY\n1,1,6\n*STEP\n*STATIC\n*CLOAD\n2,1,1.\n"
+        "*NODE PRINT,NSET=NALL\nU\n*END STEP\n";
+    static const char *const pipe_b32r =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0,0,0.5\n3,0,0,1\n"
+        "*ELEMENT,TYPE=B32R,ELSET=EALL\n1,1,2,3\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1.e7,0.3\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=PIPE\n"
+        "0.11,0.01\n1.,0.,0.\n"
+        "*BOUNDARY\n1,1,6\n*STEP\n*STATIC\n*CLOAD\n3,1,1.\n"
+        "*NODE PRINT,NSET=NALL\nU\n*END STEP\n";
+    static const char *const box_b31 =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0,0,1\n"
+        "*ELEMENT,TYPE=B31,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1.e7,0.3\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=BOX\n"
+        "0.2,0.1,0.01,0.02,0.015,0.008\n1.,0.,0.\n"
+        "*BOUNDARY\n1,1,6\n*STEP\n*STATIC\n*CLOAD\n2,1,1.\n"
+        "*NODE PRINT,NSET=NALL\nU\n*END STEP\n";
+    static const char *const box_bad =
+        "*NODE\n1,0,0,0\n2,0,0,1\n"
+        "*ELEMENT,TYPE=B31,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1.e7,0.3\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=BOX\n"
+        "0.2,0.1,0.1,0.02,0.15,0.008\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    const double pi = 3.14159265358979323846;
+    double young = 1.0e7;
+    double shear_modulus = young / (2.0 * 1.3);
+    double pipe_outer = 0.11;
+    double pipe_inner = 0.10;
+    double pipe_area = pi * (pipe_outer * pipe_outer -
+                             pipe_inner * pipe_inner);
+    double pipe_inertia = pi *
+                          (pow(pipe_outer, 4.0) - pow(pipe_inner, 4.0)) / 4.0;
+    double expected_pipe = 1.0 / (3.0 * young * pipe_inertia) +
+                           1.0 / (shear_modulus * 0.5 * pipe_area);
+    double a = 0.2;
+    double b = 0.1;
+    double t1 = 0.01;
+    double t2 = 0.02;
+    double t3 = 0.015;
+    double t4 = 0.008;
+    double inner_a = a - t1 - t3;
+    double inner_b = b - t2 - t4;
+    double box_area = a * b - inner_a * inner_b;
+    double box_inertia2 = b * a * a * a / 12.0 -
+                          inner_b * inner_a * inner_a * inner_a / 12.0;
+    double expected_box = 1.0 / (3.0 * young * box_inertia2) +
+                          1.0 / (shear_modulus * 0.5 * box_area);
+    int status;
+
+    status = run_structure_case("s3_pipe_b31.inp", pipe_b31, &model, &spec,
+                                &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(fabs(result.displacements[3] - expected_pipe) <
+                     1.0e-8 * expected_pipe,
+                 "PIPE 截面 B31 弯曲位移应等于 Timoshenko 解析解");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_structure_case("s3_pipe_b31r.inp", pipe_b31r, &model, &spec,
+                                &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(fabs(result.displacements[3] - expected_pipe) <
+                     1.0e-8 * expected_pipe,
+                 "B31R 别名应与 B31 给出一致的 PIPE 梁位移");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_structure_case("s3_pipe_b32r.inp", pipe_b32r, &model, &spec,
+                                &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(fabs(result.displacements[6] - expected_pipe) <
+                     1.0e-8 * expected_pipe,
+                 "B32R 别名应与 PIPE 梁解析解一致");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_structure_case("s3_box_b31.inp", box_b31, &model, &spec,
+                                &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(fabs(result.displacements[3] - expected_box) <
+                     1.0e-8 * expected_box,
+                 "BOX 截面 B31 弯曲位移应等于薄壁截面 Timoshenko 解析解");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_structure_case("s3_box_bad.inp", box_bad, &model, &spec,
+                                &result, &error);
+    STRUCT_CHECK(status != CCX_OK && strstr(error.message, "壁厚") != NULL,
+                 "退化的 BOX 截面壁厚应被显式拒绝");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 测试桁架、梁和壳在均匀温度变化下的自由热膨胀解析解。
+ */
+static void test_thermal_extended(void)
+{
+    static const char *const truss_thermal =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n"
+        "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n*EXPANSION\n1.e-5\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n1.\n"
+        "*INITIAL CONDITIONS,TYPE=TEMPERATURE\nNALL,0.\n"
+        "*BOUNDARY\n1,1,3\n2,2,3\n*STEP\n*STATIC\n"
+        "*TEMPERATURE\nNALL,100.\n*END STEP\n";
+    static const char *const beam31_thermal =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0,0,1\n"
+        "*ELEMENT,TYPE=B31,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n*EXPANSION\n1.e-5\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=RECT\n"
+        "0.1,0.05\n1.,0.,0.\n"
+        "*INITIAL CONDITIONS,TYPE=TEMPERATURE\nNALL,0.\n"
+        "*BOUNDARY\n1,1,6\n*STEP\n*STATIC\n"
+        "*TEMPERATURE\nNALL,100.\n*END STEP\n";
+    static const char *const beam32_thermal =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0,0,0.5\n3,0,0,1\n"
+        "*ELEMENT,TYPE=B32,ELSET=EALL\n1,1,2,3\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n*EXPANSION\n1.e-5\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=RECT\n"
+        "0.1,0.05\n1.,0.,0.\n"
+        "*INITIAL CONDITIONS,TYPE=TEMPERATURE\nNALL,0.\n"
+        "*BOUNDARY\n1,1,6\n*STEP\n*STATIC\n"
+        "*TEMPERATURE\nNALL,100.\n*END STEP\n";
+    static const char *const shell_thermal =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,2,3,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n*EXPANSION\n1.e-5\n"
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=EL\n0.1\n"
+        "*INITIAL CONDITIONS,TYPE=TEMPERATURE\nNALL,0.\n"
+        "*BOUNDARY\n1,1,2\n2,2,2\n4,1,1\nNALL,3,6\n"
+        "*STEP\n*STATIC\n*TEMPERATURE\nNALL,100.\n*END STEP\n";
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double thermal_strain = 1.0e-5 * 100.0;
+    int status;
+    int i;
+
+    status = run_structure_case("s3_truss_thermal.inp", truss_thermal,
+                                &model, &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(fabs(result.displacements[3] - thermal_strain) < 1.0e-12 &&
+                     fabs(result.element_stress[0]) < 1.0e-10,
+                 "桁架自由热膨胀位移应等于 alpha*T*L 且应力为零");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_structure_case("s3_beam31_thermal.inp", beam31_thermal,
+                                &model, &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(fabs(result.displacements[5] - thermal_strain) < 1.0e-12 &&
+                     fabs(result.element_stress[0]) < 1.0e-10,
+                 "B31 轴向自由热膨胀位移应等于 alpha*T*L 且应力为零");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_structure_case("s3_beam32_thermal.inp", beam32_thermal,
+                                &model, &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(fabs(result.displacements[8] - thermal_strain) < 1.0e-12 &&
+                     fabs(result.displacements[5] -
+                          0.5 * thermal_strain) < 1.0e-12 &&
+                     fabs(result.element_stress[0]) < 1.0e-10,
+                 "B32 自由热膨胀位移应为线性分布且应力为零");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_structure_case("s3_shell_thermal.inp", shell_thermal,
+                                &model, &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(fabs(result.displacements[0]) < 1.0e-12 &&
+                     fabs(result.displacements[3] - thermal_strain) < 1.0e-12 &&
+                     fabs(result.displacements[6] - thermal_strain) < 1.0e-12 &&
+                     fabs(result.displacements[7] - thermal_strain) < 1.0e-12 &&
+                     fabs(result.displacements[10] - thermal_strain) < 1.0e-12,
+                 "S4 壳自由热膨胀位移应为均匀面内膨胀");
+    for (i = 0; i < 4 * 6; ++i) {
+        STRUCT_CHECK(fabs(result.element_stress[i]) < 1.0e-10,
+                     "S4 壳自由热膨胀应力应接近零");
+    }
     ccx_static_result_free(&result);
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
@@ -924,6 +1148,8 @@ int main(int argc, char *argv[])
     test_constraints_solver();
     test_shell_solver();
     test_wedge_solver_and_errors();
+    test_beam_section_extended();
+    test_thermal_extended();
     if (g_struct_failures == 0) {
         printf("结构单元测试通过：%d 项检查\n", g_struct_checks);
     } else {

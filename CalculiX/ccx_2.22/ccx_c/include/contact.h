@@ -59,6 +59,10 @@ typedef struct CcxContactPairCache {
     double *slave_areas;                /* 每个从节点的代表面积。 */
     int friction_enabled;               /* 是否启用摩擦。 */
     double normal_stiffness;            /* 法向罚刚度。 */
+    int pressure_law;                   /* 0 线性，1 指数压力-过盈关系。 */
+    double exponential_c0;              /* 指数关系 c0。 */
+    double exponential_p0;              /* 指数关系 p0。 */
+    double exponential_beta;            /* 指数关系衰减系数 ln(100)/c0。 */
     double friction_coefficient;        /* 摩擦系数。 */
     double friction_stiffness;          /* 切向罚刚度。 */
     CcxContactNodeState *committed;     /* 已提交接触状态数组。 */
@@ -74,6 +78,7 @@ typedef struct CcxTieAnchor {
     int master_node_count;              /* 主面节点数量。 */
     ccx_int master_nodes[CCX_CONTACT_MAX_FACE_NODES]; /* 主面节点索引。 */
     double weights[CCX_CONTACT_MAX_FACE_NODES];       /* 形函数权重。 */
+    double offset[3];                   /* ADJUST=YES 时主面投影点减从节点参考坐标。 */
 } CcxTieAnchor;
 
 /*
@@ -119,7 +124,6 @@ typedef void (*CcxContactForceSink)(void *context, ccx_int global_dof,
 typedef void (*CcxContactEntrySink)(void *context, ccx_int row_dof,
                                     ccx_int col_dof, double value);
 
-void ccx_contact_workspace_init(CcxContactWorkspace *workspace);
 int ccx_contact_workspace_build(CcxContactWorkspace *workspace,
                                 const CcxModel *model, int finite_sliding,
                                 double tie_stiffness, CcxError *error);

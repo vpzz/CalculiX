@@ -1,5 +1,6 @@
 #include "material_nl.h"
 
+#include "hyperelastic.h"
 #include "material.h"
 
 #include <math.h>
@@ -104,11 +105,11 @@ int ccx_material_yield_stress(const CcxMaterial *material,
  * 是否发生塑性流动；error：错误对象。
  * 返回值：成功返回 CCX_OK，材料或迭代无效返回相应错误码。
  */
-static int material_j2_update(const CcxMaterial *material,
-                              const double strain[6],
-                              const CcxMaterialHistory *old_history,
-                              CcxMaterialPointResult *result,
-                              CcxError *error)
+static int material_j2_update_isotropic(const CcxMaterial *material,
+                                        const double strain[6],
+                                        const CcxMaterialHistory *old_history,
+                                        CcxMaterialPointResult *result,
+                                        CcxError *error)
 {
     double d_matrix[36];
     double elastic_strain[6];
@@ -268,6 +269,350 @@ static int material_j2_update(const CcxMaterial *material,
 }
 
 /*
+ * 在分段线性硬化曲线上插值屈服应力与切线斜率。
+ * points：硬化曲线数据点数组；count：数据点数量；name：用于错误信息的曲线名；
+ * x：等效塑性应变，负值按 0 处理；value：输出插值得到的应力；
+ * slope：输出当前段斜率；error：错误对象。
+ * 返回值：成功返回 CCX_OK，曲线缺失或插值失败返回 CCX_ERR_MODEL。
+ * 超过最后一点后按最后一段斜率线性外推。
+ */
+static int material_hardening_curve_value(const CcxPlasticPoint *points,
+                                          ccx_int count, const char *name,
+                                          double x, double *value,
+                                          double *slope, CcxError *error)
+{
+    ccx_int i;
+    ccx_int segment_count;
+    const CcxPlasticPoint *left;
+    const CcxPlasticPoint *right;
+
+    if (points == NULL || count <= 0) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "材料缺少%s硬化曲线", name);
+        return error->code;
+    }
+    if (x < 0.0) {
+        x = 0.0;
+    }
+    if (count == 1) {
+        *value = points[0].yield_stress;
+        *slope = 0.0;
+        return CCX_OK;
+    }
+    segment_count = count - 1;
+    for (i = 0; i < segment_count; ++i) {
+        left = &points[i];
+        right = &points[i + 1];
+        if (i == segment_count - 1 || x <= right->plastic_strain) {
+            double dx = right->plastic_strain - left->plastic_strain;
+            double local_slope =
+                (right->yield_stress - left->yield_stress) / dx;
+            *value = left->yield_stress +
+                     local_slope * (x - left->plastic_strain);
+            *slope = local_slope;
+            return CCX_OK;
+        }
+    }
+    ccx_error_set(error, CCX_ERR_MODEL, 0, "%s硬化曲线插值失败", name);
+    return error->code;
+}
+
+/*
+ * 计算单个材料点的 J2 随动或混合硬化弹塑性应力与历史更新结果。
+ * material：含 *ELASTIC 与 *PLASTIC 的材料，硬化类型为 KINEMATIC 或 COMBINED；
+ * strain：总应变工程六分量；old_history：增量开始时的历史变量；
+ * stress：输出更新后的应力六分量；new_history：输出试验历史；
+ * plastic：输出本次是否发生塑性流动；error：错误对象。
+ * 返回值：成功返回 CCX_OK，材料或曲线无效返回相应错误码。
+ * 屈服条件为 q(dev(σ)-X)=R(εp)，背应力增量满足
+ * ΔX=(2/3)(h2(εp_new)-h2(εp_old))n，其中 KINEMATIC 的 R 为 h2(0)，
+ * COMBINED 的 R 取 *CYCLIC HARDENING 曲线，等效塑性应变以径向回映求解。
+ */
+static int material_j2_evaluate_hardening(
+    const CcxMaterial *material, const double strain[6],
+    const CcxMaterialHistory *old_history, double stress[6],
+    CcxMaterialHistory *new_history, int *plastic, CcxError *error)
+{
+    double d_matrix[36];
+    double elastic_strain[6];
+    double trial_stress[6];
+    double deviator[6];
+    double relative[6];
+    double normal[6];
+    double d_normal[6];
+    double mean;
+    double q_trial;
+    double h2_zero;
+    double h2_old;
+    double h2_new;
+    double h2_mid;
+    double h1_old = 0.0;
+    double h1_new = 0.0;
+    double h1_mid = 0.0;
+    double radius_old;
+    double radius_new;
+    double radius_mid;
+    double delta_backstress;
+    double shear_modulus;
+    double lo = 0.0;
+    double hi;
+    double mid;
+    double delta;
+    double residual;
+    double slope;
+    double ep_old;
+    int i;
+    int j;
+    int k;
+    int status;
+
+    if (material->plastic_hardening != CCX_PLASTIC_HARDENING_KINEMATIC &&
+        material->plastic_hardening != CCX_PLASTIC_HARDENING_COMBINED) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "材料不是随动或混合硬化类型：%s", material->name);
+        return error->code;
+    }
+    status = ccx_elastic_solid_matrix(material, 3, 1, d_matrix, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    ep_old = old_history->equivalent_plastic_strain;
+    for (i = 0; i < 6; ++i) {
+        elastic_strain[i] = strain[i] - old_history->plastic_strain[i];
+    }
+    for (i = 0; i < 6; ++i) {
+        trial_stress[i] = 0.0;
+        for (j = 0; j < 6; ++j) {
+            trial_stress[i] += d_matrix[i * 6 + j] * elastic_strain[j];
+        }
+    }
+    mean = (trial_stress[0] + trial_stress[1] + trial_stress[2]) / 3.0;
+    for (i = 0; i < 3; ++i) {
+        deviator[i] = trial_stress[i] - mean;
+    }
+    for (i = 3; i < 6; ++i) {
+        deviator[i] = trial_stress[i];
+    }
+    for (i = 0; i < 6; ++i) {
+        relative[i] = deviator[i] - old_history->back_stress[i];
+    }
+    q_trial = sqrt(1.5 * (relative[0] * relative[0] +
+                          relative[1] * relative[1] +
+                          relative[2] * relative[2] +
+                          2.0 * (relative[3] * relative[3] +
+                                 relative[4] * relative[4] +
+                                 relative[5] * relative[5])));
+    status = material_hardening_curve_value(
+        material->plastic_points, material->plastic_point_count, "*PLASTIC", 0.0,
+        &h2_zero, &slope, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = material_hardening_curve_value(
+        material->plastic_points, material->plastic_point_count, "*PLASTIC",
+        ep_old, &h2_old, &slope, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (material->plastic_hardening == CCX_PLASTIC_HARDENING_COMBINED) {
+        status = material_hardening_curve_value(
+            material->cyclic_points, material->cyclic_point_count,
+            "*CYCLIC HARDENING", ep_old, &h1_old, &slope, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        radius_old = h1_old;
+    } else {
+        radius_old = h2_zero;
+    }
+    if (!isfinite(q_trial) || !isfinite(radius_old)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "塑性等效应力计算出现非有限数");
+        return error->code;
+    }
+    if (!(q_trial > radius_old +
+                      1.0e-12 * fmax(1.0, fabs(radius_old)))) {
+        memcpy(stress, trial_stress, sizeof(trial_stress));
+        *new_history = *old_history;
+        *plastic = 0;
+        return CCX_OK;
+    }
+    shear_modulus = material->young / (2.0 * (1.0 + material->poisson));
+    hi = q_trial / (3.0 * shear_modulus);
+    if (!(hi > 0.0) || !isfinite(hi)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "塑性一致性参数上界无效");
+        return error->code;
+    }
+    for (k = 0; k < 100; ++k) {
+        mid = 0.5 * (lo + hi);
+        status = material_hardening_curve_value(
+            material->plastic_points, material->plastic_point_count,
+            "*PLASTIC", ep_old + mid, &h2_mid, &slope, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        if (material->plastic_hardening == CCX_PLASTIC_HARDENING_COMBINED) {
+            status = material_hardening_curve_value(
+                material->cyclic_points, material->cyclic_point_count,
+                "*CYCLIC HARDENING", ep_old + mid, &h1_mid, &slope, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            radius_mid = h1_mid;
+        } else {
+            radius_mid = h2_zero;
+        }
+        residual = q_trial - 3.0 * shear_modulus * mid -
+                   (h2_mid - h2_old) - radius_mid;
+        if (residual > 0.0) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+        if (hi - lo <= 1.0e-14 * fmax(1.0, hi)) {
+            break;
+        }
+    }
+    delta = 0.5 * (lo + hi);
+    status = material_hardening_curve_value(
+        material->plastic_points, material->plastic_point_count, "*PLASTIC",
+        ep_old + delta, &h2_new, &slope, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (material->plastic_hardening == CCX_PLASTIC_HARDENING_COMBINED) {
+        status = material_hardening_curve_value(
+            material->cyclic_points, material->cyclic_point_count,
+            "*CYCLIC HARDENING", ep_old + delta, &h1_new, &slope, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        radius_new = h1_new;
+    } else {
+        radius_new = h2_zero;
+    }
+    (void)radius_new;
+    delta_backstress = h2_new - h2_old;
+    for (i = 0; i < 3; ++i) {
+        normal[i] = 1.5 * relative[i] / q_trial;
+    }
+    for (i = 3; i < 6; ++i) {
+        normal[i] = 3.0 * relative[i] / q_trial;
+    }
+    for (i = 0; i < 6; ++i) {
+        d_normal[i] = 0.0;
+        for (j = 0; j < 6; ++j) {
+            d_normal[i] += d_matrix[i * 6 + j] * normal[j];
+        }
+        stress[i] = trial_stress[i] - delta * d_normal[i];
+        if (!isfinite(stress[i])) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "随动硬化应力更新出现非有限数");
+            return error->code;
+        }
+    }
+    *new_history = *old_history;
+    for (i = 0; i < 6; ++i) {
+        new_history->plastic_strain[i] =
+            old_history->plastic_strain[i] + delta * normal[i];
+        new_history->back_stress[i] =
+            old_history->back_stress[i] +
+            (delta_backstress / q_trial) * relative[i];
+    }
+    new_history->equivalent_plastic_strain =
+        old_history->equivalent_plastic_strain + delta;
+    *plastic = 1;
+    return CCX_OK;
+}
+
+/*
+ * 完成 J2 随动或混合硬化材料点更新并生成一致切线。
+ * material：含 *ELASTIC 与 *PLASTIC 的材料；strain：总应变工程六分量；
+ * old_history：增量开始时的历史变量；result：输出应力、切线、试验历史及
+ * 是否发生塑性流动；error：错误对象。
+ * 返回值：成功返回 CCX_OK，材料或曲线无效返回相应错误码。
+ * 弹性状态直接使用线弹性矩阵；塑性状态的切线由应力对总应变中心差分得到
+ * 并对称化。
+ */
+static int material_j2_update_hardening(
+    const CcxMaterial *material, const double strain[6],
+    const CcxMaterialHistory *old_history, CcxMaterialPointResult *result,
+    CcxError *error)
+{
+    double d_matrix[36];
+    double plus_strain[6];
+    double minus_strain[6];
+    double plus_stress[6];
+    double minus_stress[6];
+    CcxMaterialHistory plus_history;
+    CcxMaterialHistory minus_history;
+    int plus_plastic;
+    int minus_plastic;
+    double scale = 1.0;
+    double step;
+    double value;
+    int i;
+    int j;
+    int status;
+
+    status = material_j2_evaluate_hardening(
+        material, strain, old_history, result->stress, &result->history,
+        &result->plastic, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (!result->plastic) {
+        status = ccx_elastic_solid_matrix(material, 3, 1, d_matrix, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        memcpy(result->tangent, d_matrix, sizeof(result->tangent));
+        return CCX_OK;
+    }
+    for (i = 0; i < 6; ++i) {
+        scale = fmax(scale, fabs(strain[i]));
+    }
+    step = 1.0e-7 * scale;
+    for (j = 0; j < 6; ++j) {
+        memcpy(plus_strain, strain, sizeof(plus_strain));
+        memcpy(minus_strain, strain, sizeof(minus_strain));
+        plus_strain[j] += step;
+        minus_strain[j] -= step;
+        status = material_j2_evaluate_hardening(
+            material, plus_strain, old_history, plus_stress, &plus_history,
+            &plus_plastic, error);
+        if (status == CCX_OK) {
+            status = material_j2_evaluate_hardening(
+                material, minus_strain, old_history, minus_stress,
+                &minus_history, &minus_plastic, error);
+        }
+        if (status != CCX_OK) {
+            return status;
+        }
+        for (i = 0; i < 6; ++i) {
+            result->tangent[i * 6 + j] =
+                (plus_stress[i] - minus_stress[i]) / (2.0 * step);
+        }
+    }
+    for (i = 0; i < 6; ++i) {
+        for (j = i + 1; j < 6; ++j) {
+            value = 0.5 * (result->tangent[i * 6 + j] +
+                           result->tangent[j * 6 + i]);
+            result->tangent[i * 6 + j] = value;
+            result->tangent[j * 6 + i] = value;
+        }
+    }
+    for (i = 0; i < 6; ++i) {
+        for (j = 0; j < 6; ++j) {
+            if (!isfinite(result->tangent[i * 6 + j])) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "随动硬化材料切线包含非有限数");
+                return error->code;
+            }
+        }
+    }
+    return CCX_OK;
+}
+
+/*
  * 更新单个三维实体积分点的弹性或 J2 塑性材料状态。
  * material：材料对象；strain：总应变工程六分量；old_history：增量开始时的
  * 塑性历史，允许为 NULL 表示零历史；result：输出试验应力和材料更新结果；
@@ -300,7 +645,12 @@ int ccx_material_solid_update(const CcxMaterial *material,
     ccx_material_history_init(&zero_history);
     history = (old_history != NULL) ? old_history : &zero_history;
     if (material->plastic_defined) {
-        return material_j2_update(material, strain, history, result, error);
+        if (material->plastic_hardening == CCX_PLASTIC_HARDENING_ISOTROPIC) {
+            return material_j2_update_isotropic(material, strain, history,
+                                                result, error);
+        }
+        return material_j2_update_hardening(material, strain, history, result,
+                                            error);
     }
     if (!material->elastic_defined) {
         ccx_error_set(error, CCX_ERR_MODEL, 0, "材料缺少线弹性定义：%s",
@@ -324,80 +674,86 @@ int ccx_material_solid_update(const CcxMaterial *material,
 }
 
 /*
- * 由右 Cauchy-Green 张量计算可压缩 Neo-Hooke 的第二 Piola-Kirchhoff 应力。
- * material：含 Neo-Hooke 参数的材料；right_cauchy：对称右 Cauchy-Green 张量；
- * stress：输出 xx、yy、zz、xy、xz、yz 六分量第二 Piola-Kirchhoff 应力；
- * error：错误对象。返回值：成功返回 CCX_OK，参数或张量无效返回相应错误码。
+ * 由材料记录提取通用超弹性模型参数。
+ * material：含 *HYPERELASTIC 定义的材料；
+ * parameters：输出通用超弹性参数；error：错误对象。
+ * 返回值：成功返回 CCX_OK，模型或参数无效返回相应错误码。
  */
-static int neo_hooke_stress_from_c(const CcxMaterial *material,
-                                   double right_cauchy[3][3],
-                                   double stress[6], CcxError *error)
+static int material_hyperelastic_parameters(
+    const CcxMaterial *material, CcxHyperelasticParameters *parameters,
+    CcxError *error)
 {
-    double c00 = right_cauchy[0][0];
-    double c01 = right_cauchy[0][1];
-    double c02 = right_cauchy[0][2];
-    double c11 = right_cauchy[1][1];
-    double c12 = right_cauchy[1][2];
-    double c22 = right_cauchy[2][2];
-    double det;
-    double inverse[3][3];
-    double jacobian;
-    double trace;
-    double iso_factor;
-    double vol_factor;
-    double tensor[3][3];
-    int i;
-    int j;
+    if (material == NULL || !material->hyperelastic_defined) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "材料缺少超弹性定义");
+        return error->code;
+    }
+    memset(parameters, 0, sizeof(*parameters));
+    switch (material->hyperelastic_model) {
+    case 1:
+        parameters->model = CCX_HYPERELASTIC_NEO_HOOKE;
+        parameters->c10 = material->hyperelastic_c10;
+        parameters->d1 = material->hyperelastic_d1;
+        break;
+    case 2:
+        parameters->model = CCX_HYPERELASTIC_MOONEY_RIVLIN;
+        parameters->c10 = material->hyperelastic_c10;
+        parameters->c01 = material->hyperelastic_c01;
+        parameters->d1 = material->hyperelastic_d1;
+        break;
+    case 3:
+        parameters->model = CCX_HYPERELASTIC_YEOH;
+        parameters->c10 = material->hyperelastic_c10;
+        parameters->c20 = material->hyperelastic_c20;
+        parameters->c30 = material->hyperelastic_c30;
+        parameters->d1 = material->hyperelastic_d1;
+        parameters->d2 = material->hyperelastic_d2;
+        parameters->d3 = material->hyperelastic_d3;
+        break;
+    case 4:
+        parameters->model = CCX_HYPERELASTIC_ARRUDA_BOYCE;
+        parameters->mu = material->hyperelastic_mu;
+        parameters->lambda_m = material->hyperelastic_lambda_m;
+        parameters->d1 = material->hyperelastic_d1;
+        break;
+    case 5: {
+        int k;
 
-    if (material == NULL || !material->hyperelastic_defined ||
-        material->hyperelastic_model != 1 ||
-        !(material->hyperelastic_c10 > 0.0) ||
-        !(material->hyperelastic_d1 > 0.0)) {
-        ccx_error_set(error, CCX_ERR_MODEL, 0, "Neo-Hooke 材料参数无效");
-        return error->code;
-    }
-    det = c00 * (c11 * c22 - c12 * c12) -
-          c01 * (c01 * c22 - c12 * c02) +
-          c02 * (c01 * c12 - c11 * c02);
-    if (!(det > 1.0e-14) || !isfinite(det)) {
-        ccx_error_set(error, CCX_ERR_MODEL, 0,
-                      "Neo-Hooke 右 Cauchy-Green 张量行列式非正");
-        return error->code;
-    }
-    inverse[0][0] = (c11 * c22 - c12 * c12) / det;
-    inverse[0][1] = (c02 * c12 - c01 * c22) / det;
-    inverse[0][2] = (c01 * c12 - c02 * c11) / det;
-    inverse[1][0] = inverse[0][1];
-    inverse[1][1] = (c00 * c22 - c02 * c02) / det;
-    inverse[1][2] = (c01 * c02 - c00 * c12) / det;
-    inverse[2][0] = inverse[0][2];
-    inverse[2][1] = inverse[1][2];
-    inverse[2][2] = (c00 * c11 - c01 * c01) / det;
-    jacobian = sqrt(det);
-    trace = c00 + c11 + c22;
-    iso_factor = 2.0 * material->hyperelastic_c10 *
-                 pow(jacobian, -2.0 / 3.0);
-    vol_factor = 2.0 * jacobian * (jacobian - 1.0) /
-                 material->hyperelastic_d1;
-    for (i = 0; i < 3; ++i) {
-        for (j = 0; j < 3; ++j) {
-            tensor[i][j] = iso_factor *
-                               (((i == j) ? 1.0 : 0.0) -
-                                (trace / 3.0) * inverse[i][j]) +
-                           vol_factor * inverse[i][j];
+        parameters->model = CCX_HYPERELASTIC_OGDEN;
+        parameters->order = material->hyperelastic_order;
+        for (k = 0; k < 3; ++k) {
+            parameters->ogden_mu[k] = material->hyperelastic_ogden_mu[k];
+            parameters->ogden_alpha[k] =
+                material->hyperelastic_ogden_alpha[k];
+            parameters->d[k] = material->hyperelastic_d[k];
         }
+        break;
     }
-    stress[0] = tensor[0][0];
-    stress[1] = tensor[1][1];
-    stress[2] = tensor[2][2];
-    stress[3] = tensor[0][1];
-    stress[4] = tensor[0][2];
-    stress[5] = tensor[1][2];
+    case 6:
+    case 7: {
+        int k;
+
+        parameters->model = (material->hyperelastic_model == 6)
+                                ? CCX_HYPERELASTIC_POLYNOMIAL
+                                : CCX_HYPERELASTIC_REDUCED_POLYNOMIAL;
+        parameters->order = material->hyperelastic_order;
+        for (k = 0; k < 9; ++k) {
+            parameters->poly_c[k] = material->hyperelastic_poly_c[k];
+        }
+        for (k = 0; k < 3; ++k) {
+            parameters->d[k] = material->hyperelastic_d[k];
+        }
+        break;
+    }
+    default:
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "超弹性模型编号无效：%s",
+                      material->name);
+        return error->code;
+    }
     return CCX_OK;
 }
 
 /*
- * 计算可压缩 Neo-Hooke 材料在当前变形梯度下的第二 Piola-Kirchhoff 应力
+ * 计算超弹性材料在当前变形梯度下的第二 Piola-Kirchhoff 应力
  * 和关于 Green-Lagrange 工程应变的一致材料切线。
  * material：材料对象；deformation：变形梯度 F，行 i 列 j 表示 dx_i/dX_j；
  * stress：输出六分量第二 Piola-Kirchhoff 应力；tangent：输出 6x6 材料切线，
@@ -409,91 +765,13 @@ int ccx_neo_hooke_stress_tangent(const CcxMaterial *material,
                                  double stress[6], double tangent[36],
                                  CcxError *error)
 {
-    double right_cauchy[3][3];
-    double plus[3][3];
-    double minus[3][3];
-    double stress_plus[6];
-    double stress_minus[6];
-    double scale;
-    double step;
-    double value;
-    int i;
-    int j;
-    int k;
-    int a;
-    int b;
+    CcxHyperelasticParameters parameters;
     int status;
 
-    memset(right_cauchy, 0, sizeof(right_cauchy));
-    for (i = 0; i < 3; ++i) {
-        for (j = 0; j < 3; ++j) {
-            for (k = 0; k < 3; ++k) {
-                right_cauchy[i][j] += deformation[k][i] *
-                                      deformation[k][j];
-            }
-        }
-    }
-    status = neo_hooke_stress_from_c(material, right_cauchy, stress, error);
+    status = material_hyperelastic_parameters(material, &parameters, error);
     if (status != CCX_OK) {
         return status;
     }
-    scale = fmax(1.0, sqrt(fabs(right_cauchy[0][0]) +
-                           fabs(right_cauchy[1][1]) +
-                           fabs(right_cauchy[2][2]) +
-                           2.0 * (fabs(right_cauchy[0][1]) +
-                                  fabs(right_cauchy[0][2]) +
-                                  fabs(right_cauchy[1][2]))));
-    step = 1.0e-7 * scale;
-    for (j = 0; j < 6; ++j) {
-        memcpy(plus, right_cauchy, sizeof(plus));
-        memcpy(minus, right_cauchy, sizeof(minus));
-        if (j < 3) {
-            plus[j][j] += 2.0 * step;
-            minus[j][j] -= 2.0 * step;
-        } else if (j == 3) {
-            plus[0][1] += step;
-            plus[1][0] += step;
-            minus[0][1] -= step;
-            minus[1][0] -= step;
-        } else if (j == 4) {
-            plus[0][2] += step;
-            plus[2][0] += step;
-            minus[0][2] -= step;
-            minus[2][0] -= step;
-        } else {
-            plus[1][2] += step;
-            plus[2][1] += step;
-            minus[1][2] -= step;
-            minus[2][1] -= step;
-        }
-        status = neo_hooke_stress_from_c(material, plus, stress_plus, error);
-        if (status == CCX_OK) {
-            status = neo_hooke_stress_from_c(material, minus, stress_minus,
-                                             error);
-        }
-        if (status != CCX_OK) {
-            return status;
-        }
-        for (i = 0; i < 6; ++i) {
-            tangent[i * 6 + j] =
-                (stress_plus[i] - stress_minus[i]) / (2.0 * step);
-        }
-    }
-    for (i = 0; i < 6; ++i) {
-        for (j = i + 1; j < 6; ++j) {
-            value = 0.5 * (tangent[i * 6 + j] + tangent[j * 6 + i]);
-            tangent[i * 6 + j] = value;
-            tangent[j * 6 + i] = value;
-        }
-    }
-    for (a = 0; a < 6; ++a) {
-        for (b = 0; b < 6; ++b) {
-            if (!isfinite(tangent[a * 6 + b])) {
-                ccx_error_set(error, CCX_ERR_MODEL, 0,
-                              "Neo-Hooke 材料切线包含非有限数");
-                return error->code;
-            }
-        }
-    }
-    return CCX_OK;
+    return ccx_hyperelastic_stress_tangent(&parameters, deformation, stress,
+                                           tangent, error);
 }

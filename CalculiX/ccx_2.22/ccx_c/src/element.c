@@ -220,3 +220,45 @@ int ccx_truss_stress(const CcxTrussGeometry *geometry, const CcxMaterial *materi
     }
     return CCX_OK;
 }
+
+/*
+ * 计算两节点桁架由节点温度变化产生的等效节点热载荷。
+ * geometry：桁架几何；material：含热膨胀系数的材料；area：截面积；
+ * nodal_temperature_change：两个节点的温差；load：输出 6 分量整体节点载荷；
+ * error：错误对象。返回值：成功返回 CCX_OK，材料或温度无效返回错误码。
+ */
+int ccx_truss_thermal_load(const CcxTrussGeometry *geometry,
+                           const CcxMaterial *material, double area,
+                           const double nodal_temperature_change[],
+                           double *load, CcxError *error)
+{
+    double delta_temperature;
+    double thermal_strain[6];
+    double axial_force;
+    int i;
+    int status;
+
+    if (geometry == NULL || material == NULL ||
+        nodal_temperature_change == NULL || load == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "桁架温度载荷输入为空");
+        return error->code;
+    }
+    if (!(area > 0.0) || !isfinite(area)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "桁架截面面积无效");
+        return error->code;
+    }
+    delta_temperature = 0.5 * (nodal_temperature_change[0] +
+                               nodal_temperature_change[1]);
+    status = ccx_elastic_thermal_strain(material, delta_temperature,
+                                        thermal_strain, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    axial_force = material->young * area * thermal_strain[0];
+    memset(load, 0, 6 * sizeof(*load));
+    for (i = 0; i < 3; ++i) {
+        load[i] = -axial_force * geometry->direction[i];
+        load[3 + i] = axial_force * geometry->direction[i];
+    }
+    return CCX_OK;
+}

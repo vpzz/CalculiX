@@ -466,7 +466,7 @@ int ccx_contact_project_point(const CcxSurface *surface,
  * 初始化空的接触求解工作区。
  * workspace：待初始化工作区。
  */
-void ccx_contact_workspace_init(CcxContactWorkspace *workspace)
+static void ccx_contact_workspace_init(CcxContactWorkspace *workspace)
 {
     if (workspace != NULL) {
         memset(workspace, 0, sizeof(*workspace));
@@ -939,13 +939,50 @@ int ccx_contact_workspace_build(CcxContactWorkspace *workspace,
         }
         cache->interaction = &model->interactions[interaction_index];
         if (!cache->interaction->behavior_defined ||
-            !cache->interaction->behavior_linear) {
+            (!cache->interaction->behavior_linear &&
+             !cache->interaction->behavior_hard &&
+             !cache->interaction->behavior_exponential)) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "接触相互作用缺少线性 *SURFACE BEHAVIOR：%s",
+                          "接触相互作用缺少 *SURFACE BEHAVIOR：%s",
                           pair->interaction);
             goto failed;
         }
         cache->normal_stiffness = cache->interaction->normal_stiffness;
+        cache->pressure_law = 0;
+        cache->exponential_c0 = 0.0;
+        cache->exponential_p0 = 0.0;
+        cache->exponential_beta = 0.0;
+        if (cache->interaction->behavior_hard &&
+            !(cache->normal_stiffness > 0.0)) {
+            ccx_int material_index;
+            for (material_index = 0;
+                 material_index < model->material_count; ++material_index) {
+                const CcxMaterial *material =
+                    &model->materials[material_index];
+                if (material->elastic_defined &&
+                    material->young > 0.0 &&
+                    isfinite(material->young)) {
+                    cache->normal_stiffness = 50.0 * material->young;
+                    break;
+                }
+            }
+            if (!(cache->normal_stiffness > 0.0)) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "HARD 接触无法从弹性材料确定默认法向刚度");
+                goto failed;
+            }
+        }
+        if (cache->interaction->behavior_exponential) {
+            cache->pressure_law = 1;
+            cache->exponential_c0 =
+                cache->interaction->exponential_c0;
+            cache->exponential_p0 =
+                cache->interaction->exponential_p0;
+            cache->exponential_beta =
+                log(100.0) / cache->exponential_c0;
+            cache->normal_stiffness =
+                cache->exponential_beta * cache->exponential_p0;
+        }
         cache->friction_enabled =
             cache->interaction->friction_defined ? 1 : 0;
         cache->friction_coefficient =
@@ -1051,6 +1088,26 @@ int ccx_contact_workspace_build(CcxContactWorkspace *workspace,
                 anchor->master_nodes[scan] = projection.master_nodes[scan];
                 anchor->weights[scan] = weights[scan];
             }
+            for (scan = 0; scan < 3; ++scan) {
+                anchor->offset[scan] = 0.0;
+            }
+            if (tie->adjust) {
+                double projected[3] = {0.0, 0.0, 0.0};
+                int component;
+                for (scan = 0; scan < projection.master_node_count; ++scan) {
+                    for (component = 0; component < 3; ++component) {
+                        projected[component] +=
+                            weights[scan] *
+                            model->nodes[anchor->master_nodes[scan]]
+                                .xyz[component];
+                    }
+                }
+                for (component = 0; component < 3; ++component) {
+                    anchor->offset[component] =
+                        projected[component] -
+                        model->nodes[slave_node].xyz[component];
+                }
+            }
         }
     }
     return CCX_OK;
@@ -1061,35 +1118,43 @@ failed:
 }
 
 /*
- * 计算单个从节点的法向罚接触与库仑摩擦贡献。
+ * 计算单个从节点在指定法向压力-过盈规律下的接触与库仑摩擦贡献。
  * model：模型；master_surface：主面；slave_node：从节点索引；
  * u_global：整体位移向量；committed：已提交接触状态；finite_sliding：
- * 是否按当前构型搜索主面；slave_area：从节点代表面积；normal_stiffness：法向罚刚度；friction_enabled：
+ * 是否按当前构型搜索主面；slave_area：从节点代表面积；normal_stiffness：
+ * 线性法向罚刚度；pressure_law：0 线性，1 指数；exponential_beta：
+ * 指数衰减系数 ln(100)/c0；exponential_p0：零间隙压力；exponential_c0：
+ * 指数关系作用距离；friction_enabled：
  * 是否启用摩擦；friction_coefficient：摩擦系数；friction_stiffness：切向罚刚度；
  * symmetric_tangent：是否把局部切线对称化；trial：输出试验状态；
  * local_node_count：输出局部节点数；local_nodes：输出从节点加主面节点索引；
  * force：输出各局部节点的三个残差内力分量；tangent：输出局部切线矩阵；
  * error：错误对象。返回值：成功返回 CCX_OK，主面投影失败返回相应错误码。
  */
-int ccx_contact_evaluate_node(const CcxModel *model,
-                              const CcxSurface *master_surface,
-                              ccx_int slave_node,
-                              const double *u_global,
-                              const CcxContactNodeState *committed,
-                              int finite_sliding,
-                              double slave_area,
-                              double normal_stiffness,
-                              int friction_enabled,
-                              double friction_coefficient,
-                              double friction_stiffness,
-                              int symmetric_tangent,
-                              CcxContactNodeState *trial,
-                              ccx_int *local_node_count,
-                              ccx_int local_nodes[CCX_CONTACT_MAX_LOCAL_NODES],
-                              double force[CCX_CONTACT_MAX_LOCAL_NODES][3],
-                              double tangent[CCX_CONTACT_LOCAL_DOFS]
-                                             [CCX_CONTACT_LOCAL_DOFS],
-                              CcxError *error)
+static int contact_evaluate_node_law(
+    const CcxModel *model,
+    const CcxSurface *master_surface,
+    ccx_int slave_node,
+    const double *u_global,
+    const CcxContactNodeState *committed,
+    int finite_sliding,
+    double slave_area,
+    double normal_stiffness,
+    int pressure_law,
+    double exponential_beta,
+    double exponential_p0,
+    double exponential_c0,
+    int friction_enabled,
+    double friction_coefficient,
+    double friction_stiffness,
+    int symmetric_tangent,
+    CcxContactNodeState *trial,
+    ccx_int *local_node_count,
+    ccx_int local_nodes[CCX_CONTACT_MAX_LOCAL_NODES],
+    double force[CCX_CONTACT_MAX_LOCAL_NODES][3],
+    double tangent[CCX_CONTACT_LOCAL_DOFS]
+                   [CCX_CONTACT_LOCAL_DOFS],
+    CcxError *error)
 {
     CcxContactProjection projection;
     double slave_position[3];
@@ -1168,6 +1233,9 @@ int ccx_contact_evaluate_node(const CcxModel *model,
     {
         double activation_tolerance =
             1.0e-10 * (1.0 + contact_norm3(slave_position));
+        if (pressure_law == 1) {
+            activation_tolerance = exponential_c0;
+        }
         if (gap > activation_tolerance) {
         trial->active = 0;
         trial->stick = 0;
@@ -1183,11 +1251,21 @@ int ccx_contact_evaluate_node(const CcxModel *model,
     }
     {
         double active_gap = gap < 0.0 ? gap : 0.0;
-        double pressure = -normal_stiffness * active_gap;
+        double pressure;
+        double tangent_stiffness;
         double residual_traction[3] = {0.0, 0.0, 0.0};
         double tangent_relative[3][3] = {{0.0}};
         double projection_tangent[3][3] = {{0.0}};
         int stick = 1;
+
+        if (pressure_law == 1) {
+            pressure = exponential_p0 *
+                       exp(-exponential_beta * gap);
+            tangent_stiffness = exponential_beta * pressure;
+        } else {
+            pressure = -normal_stiffness * active_gap;
+            tangent_stiffness = normal_stiffness;
+        }
 
         for (a = 0; a < 3; ++a) {
             for (b = 0; b < 3; ++b) {
@@ -1236,10 +1314,10 @@ int ccx_contact_evaluate_node(const CcxModel *model,
                             (projection_tangent[a][b] -
                              direction[a] * direction[b]);
                         double coupling =
-                            -friction_coefficient * normal_stiffness *
+                            -friction_coefficient * tangent_stiffness *
                             direction[a] * projection.normal[b];
                         tangent_relative[a][b] =
-                            normal_stiffness * projection.normal[a] *
+                            tangent_stiffness * projection.normal[a] *
                                 projection.normal[b] +
                             tangent_part + coupling;
                     }
@@ -1251,7 +1329,7 @@ int ccx_contact_evaluate_node(const CcxModel *model,
                 for (a = 0; a < 3; ++a) {
                     for (b = 0; b < 3; ++b) {
                         tangent_relative[a][b] =
-                            normal_stiffness * projection.normal[a] *
+                            tangent_stiffness * projection.normal[a] *
                                 projection.normal[b] +
                             friction_stiffness *
                                 projection_tangent[a][b];
@@ -1262,7 +1340,7 @@ int ccx_contact_evaluate_node(const CcxModel *model,
             for (a = 0; a < 3; ++a) {
                 for (b = 0; b < 3; ++b) {
                     tangent_relative[a][b] =
-                        normal_stiffness * projection.normal[a] *
+                        tangent_stiffness * projection.normal[a] *
                             projection.normal[b];
                 }
             }
@@ -1295,7 +1373,7 @@ int ccx_contact_evaluate_node(const CcxModel *model,
             double signs[CCX_CONTACT_MAX_LOCAL_NODES];
             for (a = 0; a < 3; ++a) {
                 residual[a] =
-                    normal_stiffness * active_gap * projection.normal[a] +
+                    -pressure * projection.normal[a] +
                     residual_traction[a];
             }
             signs[0] = 1.0;
@@ -1323,6 +1401,39 @@ int ccx_contact_evaluate_node(const CcxModel *model,
         }
     }
     return CCX_OK;
+}
+
+/*
+ * 计算单个从节点的线性法向罚接触与库仑摩擦贡献。
+ * 参数含义与 contact_evaluate_node_law 相同，压力-过盈关系固定为线性。
+ * 返回值：成功返回 CCX_OK，主面投影失败返回相应错误码。
+ */
+int ccx_contact_evaluate_node(const CcxModel *model,
+                              const CcxSurface *master_surface,
+                              ccx_int slave_node,
+                              const double *u_global,
+                              const CcxContactNodeState *committed,
+                              int finite_sliding,
+                              double slave_area,
+                              double normal_stiffness,
+                              int friction_enabled,
+                              double friction_coefficient,
+                              double friction_stiffness,
+                              int symmetric_tangent,
+                              CcxContactNodeState *trial,
+                              ccx_int *local_node_count,
+                              ccx_int local_nodes[CCX_CONTACT_MAX_LOCAL_NODES],
+                              double force[CCX_CONTACT_MAX_LOCAL_NODES][3],
+                              double tangent[CCX_CONTACT_LOCAL_DOFS]
+                                             [CCX_CONTACT_LOCAL_DOFS],
+                              CcxError *error)
+{
+    return contact_evaluate_node_law(
+        model, master_surface, slave_node, u_global, committed,
+        finite_sliding, slave_area, normal_stiffness, 0, 0.0, 0.0, 0.0,
+        friction_enabled, friction_coefficient, friction_stiffness,
+        symmetric_tangent, trial, local_node_count, local_nodes, force,
+        tangent, error);
 }
 
 /*
@@ -1355,7 +1466,8 @@ static int contact_assemble_tie_anchor(const CcxContactWorkspace *workspace,
     local_nodes[0] = anchor->slave_node;
     signs[0] = 1.0;
     for (a = 0; a < 3; ++a) {
-        difference[a] = u_global[anchor->slave_node * 6 + a];
+        difference[a] = u_global[anchor->slave_node * 6 + a] -
+                        anchor->offset[a];
     }
     for (i = 0; i < (ccx_int)anchor->master_node_count; ++i) {
         local_nodes[i + 1] = anchor->master_nodes[i];
@@ -1420,12 +1532,14 @@ int ccx_contact_assemble(CcxContactWorkspace *workspace,
             int status;
             ccx_int i;
 
-            status = ccx_contact_evaluate_node(
+            status = contact_evaluate_node_law(
                 workspace->model, cache->master_surface,
                 cache->slave_nodes[slave_index], u_global,
                 &cache->committed[slave_index],
                 workspace->finite_sliding, cache->slave_areas[slave_index],
                 cache->normal_stiffness,
+                cache->pressure_law, cache->exponential_beta,
+                cache->exponential_p0, cache->exponential_c0,
                 cache->friction_enabled, cache->friction_coefficient,
                 cache->friction_stiffness,
                 workspace->symmetric_tangent,

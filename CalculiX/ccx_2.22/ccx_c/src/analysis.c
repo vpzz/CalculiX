@@ -219,6 +219,10 @@ void ccx_static_result_free(CcxStaticResult *result)
     free(result->contact_statuses);
     free(result->element_ip_offset);
     free(result->element_ip_count);
+    free(result->history_increments);
+    free(result->history_times);
+    free(result->history_iterations);
+    free(result->history_residuals);
     free(result->dynamic_increments);
     free(result->dynamic_times);
     free(result->dynamic_displacements);
@@ -429,6 +433,16 @@ int ccx_analysis_validate_model(const CcxModel *model,
             !model->materials[i].hyperelastic_defined) {
             ccx_error_set(error, CCX_ERR_INPUT, 0,
                           "材料缺少 *ELASTIC 或 *HYPERELASTIC：%s",
+                          model->materials[i].name);
+            return error->code;
+        }
+        if (model->materials[i].plastic_defined &&
+            model->materials[i].plastic_hardening ==
+                CCX_PLASTIC_HARDENING_COMBINED &&
+            (model->materials[i].cyclic_point_count == 0 ||
+             model->materials[i].cyclic_points == NULL)) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "HARDENING=COMBINED 需要 *CYCLIC HARDENING 曲线：%s",
                           model->materials[i].name);
             return error->code;
         }
@@ -992,9 +1006,11 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
     unsigned char *fixed = NULL;
     double *diagonal = NULL;
     double *rhs = NULL;
+    double *rhs_mechanical = NULL;
     double *free_size_solution = NULL;
     double *global_solution = NULL;
     double *external = NULL;
+    double *prescribed_value = NULL;
     double *free_internal = NULL;
     double *reaction_global = NULL;
     double *temperature_change = NULL;
@@ -1038,6 +1054,7 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
     double axial_force;
     double stress[6];
     double strain[6];
+    double thermal_strain[6];
 
     if (spec->nlgeom || ccx_model_has_material_nonlinearity(model) ||
         model->contact_pair_count > 0 || model->tie_count > 0) {
@@ -1052,6 +1069,11 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
     if (status != CCX_OK) {
         return status;
     }
+    if (model->equation_count > 0 && ccx_model_has_nonzero_constraint(model)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "非零指定位移暂不支持与多点约束或运动耦合同时使用");
+        return error->code;
+    }
     node_dof_count = (size_t)model->node_count * 3;
     global_dof_count = (size_t)model->node_count * 6;
     status = ccx_analysis_build_active_mask(model, &active, error);
@@ -1060,6 +1082,8 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
     }
     fixed = (unsigned char *)calloc(global_dof_count > 0 ? global_dof_count : 1,
                                     sizeof(*fixed));
+    prescribed_value = (double *)calloc(
+        global_dof_count > 0 ? global_dof_count : 1, sizeof(*prescribed_value));
     free_index = (ccx_int *)malloc((global_dof_count > 0 ? global_dof_count : 1) *
                                    sizeof(*free_index));
     dep_equation = (ccx_int *)malloc((global_dof_count > 0 ? global_dof_count : 1) *
@@ -1068,7 +1092,8 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
         global_dof_count > 0 ? global_dof_count : 1, sizeof(*expansions));
     state = (unsigned char *)calloc(global_dof_count > 0 ? global_dof_count : 1,
                                     sizeof(*state));
-    if (fixed == NULL || free_index == NULL || dep_equation == NULL ||
+    if (fixed == NULL || prescribed_value == NULL || free_index == NULL ||
+        dep_equation == NULL ||
         expansions == NULL || state == NULL) {
         ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配自由度映射数组失败");
         status = error->code;
@@ -1078,7 +1103,19 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
         ccx_int node = model->constraints[i].node_index;
         for (a = 0; a < 6; ++a) {
             if ((model->constraints[i].dof_mask & (1U << (unsigned int)a)) != 0) {
+                size_t global = (size_t)node * 6 + (size_t)a;
                 fixed[(size_t)node * 6 + (size_t)a] = 1;
+                prescribed_value[global] =
+                    model->constraints[i].prescribed[a];
+                if (!active[global] &&
+                    model->constraints[i].prescribed[a] != 0.0) {
+                    ccx_error_set(error, CCX_ERR_INPUT, 0,
+                                  "非零指定位移作用在非活动的自由度：节点 %" PRId64
+                                  " 第 %d 自由度",
+                                  model->nodes[node].id, a + 1);
+                    status = error->code;
+                    goto cleanup;
+                }
             }
         }
     }
@@ -1154,6 +1191,8 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
     diagonal = (double *)calloc(free_count > 0 ? free_count : 1,
                                 sizeof(*diagonal));
     rhs = (double *)calloc(free_count > 0 ? free_count : 1, sizeof(*rhs));
+    rhs_mechanical = (double *)calloc(free_count > 0 ? free_count : 1,
+                                      sizeof(*rhs_mechanical));
     free_size_solution = (double *)calloc(free_count > 0 ? free_count : 1,
                                           sizeof(*free_size_solution));
     global_solution = (double *)calloc(global_dof_count > 0 ? global_dof_count : 1,
@@ -1173,7 +1212,8 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
                                       sizeof(*local_internal));
     global_displacement = (double *)calloc(CCX_MAX_ELEMENT_DOFS,
                                            sizeof(*global_displacement));
-    if (diagonal == NULL || rhs == NULL || free_size_solution == NULL ||
+    if (diagonal == NULL || rhs == NULL || rhs_mechanical == NULL ||
+        free_size_solution == NULL ||
         global_solution == NULL || external == NULL || free_internal == NULL ||
         reaction_global == NULL || stiffness == NULL || local_load == NULL ||
         local_displacement == NULL || local_internal == NULL ||
@@ -1265,6 +1305,26 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
         if (status != CCX_OK) {
             goto cleanup;
         }
+        for (a = 0; a < local_dof_count; ++a) {
+            ccx_int free_row = free_index[global_dof[a]];
+            if (free_row == CCX_INDEX_NONE) {
+                continue;
+            }
+            for (b = 0; b < local_dof_count; ++b) {
+                ccx_int column_dof = global_dof[b];
+                double fixed_value;
+                if (fixed[column_dof] == 0 ||
+                    dep_equation[column_dof] != -1) {
+                    continue;
+                }
+                fixed_value = prescribed_value[column_dof];
+                if (fixed_value == 0.0) {
+                    continue;
+                }
+                rhs[free_row] -=
+                    stiffness[a * local_dof_count + b] * fixed_value;
+            }
+        }
     }
     for (i = 0; i < free_count; ++i) {
         if (fabs(diagonal[i]) > max_diagonal) {
@@ -1295,6 +1355,8 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
         local_value[0] = model->loads[i].value;
         local_dof[0] = dof;
         scatter_load_vector(local_value, local_dof, 1, external, rhs,
+                            free_index, expansions, error);
+        scatter_load_vector(local_value, local_dof, 1, NULL, rhs_mechanical,
                             free_index, expansions, error);
     }
     for (i = 0; i < (size_t)model->dload_count; ++i) {
@@ -1373,6 +1435,8 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
         }
         scatter_load_vector(local_load, global_dof, local_dof_count,
                             external, rhs, free_index, expansions, error);
+        scatter_load_vector(local_load, global_dof, local_dof_count, NULL,
+                            rhs_mechanical, free_index, expansions, error);
     }
     for (i = 0; i < (size_t)model->element_count; ++i) {
         element = &model->elements[i];
@@ -1387,25 +1451,60 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
         if (!any_temperature) {
             continue;
         }
-        if (info->category != CCX_CATEGORY_SOLID) {
+        if (info->category == CCX_CATEGORY_SPRING ||
+            info->category == CCX_CATEGORY_DASHPOT) {
+            continue;
+        }
+        if (info->category != CCX_CATEGORY_SOLID &&
+            info->category != CCX_CATEGORY_TRUSS &&
+            info->category != CCX_CATEGORY_BEAM &&
+            info->category != CCX_CATEGORY_SHELL) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "阶段3只在实体单元上支持温度载荷");
+                          "温度载荷只支持实体、桁架、梁和壳单元");
             status = error->code;
             goto cleanup;
         }
         section = &model->sections[element->section_index];
         material = &model->materials[section->material_index];
-        status = build_solid_geometry(model, element, section, &solid_geometry,
-                                      error);
-        if (status != CCX_OK) {
-            goto cleanup;
-        }
         local_dof_count = element->node_count * info->dof_per_node;
         element_global_dofs(element, global_dof);
         memset(local_load, 0,
                (size_t)local_dof_count * sizeof(*local_load));
-        status = ccx_solid_thermal_load(&solid_geometry, material,
-                                        nodal_temperature, local_load, error);
+        if (info->category == CCX_CATEGORY_SOLID) {
+            status = build_solid_geometry(model, element, section,
+                                          &solid_geometry, error);
+            if (status == CCX_OK) {
+                status = ccx_solid_thermal_load(&solid_geometry, material,
+                                                nodal_temperature, local_load,
+                                                error);
+            }
+        } else if (info->category == CCX_CATEGORY_TRUSS) {
+            status = ccx_truss_geometry(
+                model->nodes[element->node_index[0]].xyz,
+                model->nodes[element->node_index[1]].xyz,
+                &truss_geometry, error);
+            if (status == CCX_OK) {
+                status = ccx_truss_thermal_load(
+                    &truss_geometry, material, section->area,
+                    nodal_temperature, local_load, error);
+            }
+        } else if (info->category == CCX_CATEGORY_BEAM) {
+            status = build_beam_geometry(model, element, section,
+                                         &beam_geometry, error);
+            if (status == CCX_OK) {
+                status = ccx_beam_thermal_load(
+                    element->type, &beam_geometry, section, material,
+                    nodal_temperature, local_load, error);
+            }
+        } else {
+            status = build_shell_geometry(model, element, section,
+                                          &shell_geometry, error);
+            if (status == CCX_OK) {
+                status = ccx_shell_thermal_load(
+                    &shell_geometry, material, nodal_temperature, local_load,
+                    error);
+            }
+        }
         if (status != CCX_OK) {
             goto cleanup;
         }
@@ -1433,6 +1532,8 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
                          free_size_solution[expansions[i].terms[j].index];
             }
             global_solution[i] = value;
+        } else if (fixed[i]) {
+            global_solution[i] = prescribed_value[i];
         }
     }
     result->free_dof_count = (ccx_int)free_count;
@@ -1570,8 +1671,20 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
                     truss_geometry.direction[a];
             }
             axial_strain /= truss_geometry.length;
-            status = ccx_truss_stress(&truss_geometry, material, axial_strain,
-                                      stress, &axial_stress, error);
+            {
+                double delta_temperature =
+                    0.5 * (nodal_temperature[0] + nodal_temperature[1]);
+                double mechanical_axial_strain = axial_strain;
+                status = ccx_elastic_thermal_strain(
+                    material, delta_temperature, thermal_strain, error);
+                if (status != CCX_OK) {
+                    goto cleanup;
+                }
+                mechanical_axial_strain -= thermal_strain[0];
+                status = ccx_truss_stress(&truss_geometry, material,
+                                          mechanical_axial_strain, stress,
+                                          &axial_stress, error);
+            }
             if (status != CCX_OK) {
                 goto cleanup;
             }
@@ -1615,10 +1728,28 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
             }
             {
                 double local_u[CCX_MAX_ELEMENT_DOFS];
+                double delta_temperature;
+                double thermal_axial_strain = 0.0;
                 ccx_beam_global_to_local(&beam_geometry, global_displacement,
                                          local_u);
+                if (element->node_count == 2) {
+                    delta_temperature =
+                        0.5 * (nodal_temperature[0] +
+                               nodal_temperature[1]);
+                } else {
+                    delta_temperature = (nodal_temperature[0] +
+                                         4.0 * nodal_temperature[1] +
+                                         nodal_temperature[2]) / 6.0;
+                }
+                status = ccx_elastic_thermal_strain(
+                    material, delta_temperature, thermal_strain, error);
+                if (status != CCX_OK) {
+                    goto cleanup;
+                }
+                thermal_axial_strain = thermal_strain[0];
                 status = ccx_beam_axial_results(element->type, &beam_geometry,
                                                 section, material, local_u,
+                                                thermal_axial_strain,
                                                 stress, strain, error);
                 if (status != CCX_OK) {
                     goto cleanup;
@@ -1664,7 +1795,8 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
             ccx_shell_global_to_local(&shell_geometry, global_displacement,
                                       local_u);
             status = ccx_shell_integration_results(&shell_geometry, material,
-                                                   local_u, points, 27,
+                                                   local_u, nodal_temperature,
+                                                   points, 27,
                                                    &shell_ip, error);
             if (status != CCX_OK) {
                 goto cleanup;
@@ -1826,7 +1958,7 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
     result->iteration_count = 0;
     result->final_load_factor = 1.0;
     for (i = 0; i < free_count; ++i) {
-        double residual = free_internal[i] - rhs[i];
+        double residual = free_internal[i] - rhs_mechanical[i];
         if (fabs(residual) > result->max_free_residual) {
             result->max_free_residual = fabs(residual);
         }
@@ -1846,6 +1978,8 @@ cleanup:
     free(global_solution);
     free(free_size_solution);
     free(rhs);
+    free(rhs_mechanical);
+    free(prescribed_value);
     free(diagonal);
     if (expansions != NULL) {
         for (i = 0; i < global_dof_count; ++i) {
@@ -1929,6 +2063,7 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
     CcxStaticResult pre_result;
     CcxStaticResult ref_result;
     ccx_int raw_mode_count = 0;
+    ccx_int requested_eigen_count;
     double *requested_values = NULL;
     double *requested_vectors = NULL;
     double *stiffness = NULL;
@@ -1962,6 +2097,11 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
     if (model->contact_pair_count > 0 || model->tie_count > 0) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "模态或屈曲暂不支持接触或绑定模型");
+        return error->code;
+    }
+    if (ccx_model_has_nonzero_constraint(model)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "非零指定位移仅支持静力分析，模态或屈曲只支持固定零位移");
         return error->code;
     }
     if (model->amplitude_count > 0) {
@@ -2090,6 +2230,10 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
         status = error->code;
         goto cleanup;
     }
+    requested_eigen_count = spec->eigen_count;
+    if (requested_eigen_count > (ccx_int)free_count) {
+        requested_eigen_count = (ccx_int)free_count;
+    }
     if (spec->has_preload) {
         CcxModel preload_model = *model;
         CcxAnalysisSpec preload_spec = *spec;
@@ -2131,10 +2275,10 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
         CCX_MAX_ELEMENT_DOFS * CCX_MAX_ELEMENT_DOFS * sizeof(*mass));
     geometric = (double *)malloc(
         CCX_MAX_ELEMENT_DOFS * CCX_MAX_ELEMENT_DOFS * sizeof(*geometric));
-    requested_values = (double *)calloc((size_t)spec->eigen_count,
+    requested_values = (double *)calloc((size_t)requested_eigen_count,
                                         sizeof(*requested_values));
     requested_vectors = (double *)calloc(
-        free_count * (size_t)spec->eigen_count, sizeof(*requested_vectors));
+        free_count * (size_t)requested_eigen_count, sizeof(*requested_vectors));
     if (diagonal_a == NULL || diagonal_b == NULL || stiffness == NULL ||
         mass == NULL || geometric == NULL || requested_values == NULL ||
         requested_vectors == NULL) {
@@ -2350,7 +2494,7 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
     }
     status = ccx_solver_arpack_generalized(
         (ccx_int)free_count, entries_a, entry_count_a, entries_b,
-        entry_count_b, spec->eigen_count,
+        entry_count_b, requested_eigen_count,
         is_buckling ? spec->buckle_tolerance : 1.0e-10, requested_values,
         requested_vectors, &raw_mode_count, error);
     if (status != CCX_OK) {

@@ -523,6 +523,101 @@ static void test_material_point_neo_hooke(void)
 }
 
 /*
+ * 测试 Mooney-Rivlin、Yeoh 和 Arruda-Boyce 材料在单位变形处的线弹性切线和
+ * 有限变形应力计算。
+ */
+static void test_material_point_hyperelastic_models(void)
+{
+    struct HyperCase {
+        int model;
+        double parameters[6];
+        int count;
+        const char *name;
+    };
+    static const struct HyperCase cases[] = {
+        {1, {50.0, 0.001, 0.0, 0.0, 0.0, 0.0}, 2, "Neo-Hooke"},
+        {2, {30.0, 20.0, 0.001, 0.0, 0.0, 0.0}, 3, "Mooney-Rivlin"},
+        {3, {50.0, 10.0, 5.0, 0.001, 0.002, 0.003}, 6, "Yeoh"},
+        {4, {100.0, 1000.0, 0.001, 0.0, 0.0, 0.0}, 3, "Arruda-Boyce"}
+    };
+    CcxModel model;
+    CcxError error;
+    const CcxMaterial *material;
+    double deformation[3][3] = {{1.0, 0.0, 0.0},
+                                {0.0, 1.0, 0.0},
+                                {0.0, 0.0, 1.0}};
+    double shear = 100.0;
+    double bulk = 2000.0;
+    double lambda = bulk - (2.0 / 3.0) * shear;
+    double stress[6];
+    double tangent[36];
+    double expected;
+    size_t c;
+    int i;
+    int j;
+    int status;
+
+    for (c = 0; c < sizeof(cases) / sizeof(cases[0]); ++c) {
+        ccx_error_init(&error);
+        ccx_model_init(&model);
+        MAT_REQUIRE(ccx_model_add_material(&model, "H", &error) == CCX_OK,
+                    "应能创建超弹性材料");
+        status = ccx_model_set_hyperelastic(&model, 0, cases[c].model,
+                                            cases[c].parameters,
+                                            cases[c].count, &error);
+        MAT_REQUIRE(status == CCX_OK, error.message);
+        material = &model.materials[0];
+        status = ccx_neo_hooke_stress_tangent(material, deformation, stress,
+                                              tangent, &error);
+        MAT_REQUIRE(status == CCX_OK, error.message);
+        for (i = 0; i < 6; ++i) {
+            MAT_CHECK(fabs(stress[i]) < 1.0e-10,
+                      "单位变形下超弹性应力应为零");
+        }
+        for (i = 0; i < 6; ++i) {
+            for (j = 0; j < 6; ++j) {
+                if (i < 3 && j < 3) {
+                    expected = (i == j) ? lambda + 2.0 * shear : lambda;
+                } else if (i >= 3 && j >= 3) {
+                    expected = (i == j) ? shear : 0.0;
+                } else {
+                    expected = 0.0;
+                }
+                MAT_CHECK(fabs(tangent[i * 6 + j] - expected) <
+                              5.0e-5 * fmax(1.0, fabs(expected)),
+                          "单位变形切线应等于初始线弹性矩阵");
+            }
+        }
+        deformation[0][0] = 1.05;
+        deformation[1][1] = 0.98;
+        deformation[2][2] = 1.01;
+        deformation[0][1] = 0.01;
+        deformation[1][0] = 0.01;
+        status = ccx_neo_hooke_stress_tangent(material, deformation, stress,
+                                              tangent, &error);
+        MAT_REQUIRE(status == CCX_OK, error.message);
+        for (i = 0; i < 6; ++i) {
+            MAT_CHECK(isfinite(stress[i]),
+                      "有限变形超弹性应力应为有限数");
+        }
+        for (i = 0; i < 6; ++i) {
+            for (j = i + 1; j < 6; ++j) {
+                MAT_CHECK(fabs(tangent[i * 6 + j] - tangent[j * 6 + i]) <
+                              1.0e-6 *
+                                  fmax(1.0, fabs(tangent[i * 6 + j])),
+                          "超弹性材料切线应对称");
+            }
+        }
+        deformation[0][0] = 1.0;
+        deformation[1][1] = 1.0;
+        deformation[2][2] = 1.0;
+        deformation[0][1] = 0.0;
+        deformation[1][0] = 0.0;
+        ccx_model_free(&model);
+    }
+}
+
+/*
  * 解析一个预期失败的输入文本并检查错误信息包含指定关键字。
  * name：测试文件名；text：输入文本；needle：错误信息应包含的子串；
  * description：断言说明。
@@ -619,6 +714,206 @@ static void test_material_parser(void)
     ccx_model_free(&model);
     ccx_analysis_spec_free(&spec);
 
+    MAT_REQUIRE(build_cube_case(text, sizeof(text),
+                                "*MATERIAL,NAME=M\n"
+                                "*HYPERELASTIC,MOONEY-RIVLIN\n"
+                                "30.,20.,0.002\n",
+                                "", ",NLGEOM", "0.1,1.,1e-6,0.1", "", 20.0),
+                "构造 Mooney-Rivlin 解析输入失败");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_mat_case("mat_parser_mooney.inp", text, &model, &spec,
+                            &error);
+    MAT_REQUIRE(status == CCX_OK, "Mooney-Rivlin 输入应解析成功");
+    MAT_CHECK(model.materials[0].hyperelastic_model == 2 &&
+                  fabs(model.materials[0].hyperelastic_c10 - 30.0) < 1.0e-12 &&
+                  fabs(model.materials[0].hyperelastic_c01 - 20.0) < 1.0e-12 &&
+                  fabs(model.materials[0].hyperelastic_d1 - 0.002) < 1.0e-15,
+              "Mooney-Rivlin 参数应正确保存");
+    ccx_model_free(&model);
+    ccx_analysis_spec_free(&spec);
+
+    MAT_REQUIRE(build_cube_case(text, sizeof(text),
+                                "*MATERIAL,NAME=M\n*HYPERELASTIC,YEOH\n"
+                                "50.,10.,5.,0.001,0.002,0.003\n",
+                                "", ",NLGEOM", "0.1,1.,1e-6,0.1", "", 20.0),
+                "构造 Yeoh 解析输入失败");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_mat_case("mat_parser_yeoh.inp", text, &model, &spec,
+                            &error);
+    MAT_REQUIRE(status == CCX_OK, "Yeoh 输入应解析成功");
+    MAT_CHECK(model.materials[0].hyperelastic_model == 3 &&
+                  fabs(model.materials[0].hyperelastic_c20 - 10.0) < 1.0e-12 &&
+                  fabs(model.materials[0].hyperelastic_c30 - 5.0) < 1.0e-12 &&
+                  fabs(model.materials[0].hyperelastic_d3 - 0.003) < 1.0e-15,
+              "Yeoh 参数应正确保存");
+    ccx_model_free(&model);
+    ccx_analysis_spec_free(&spec);
+
+    MAT_REQUIRE(build_cube_case(text, sizeof(text),
+                                "*MATERIAL,NAME=M\n*HYPERELASTIC,ARRUDA-BOYCE\n"
+                                "100.,1000.,0.001\n",
+                                "", ",NLGEOM", "0.1,1.,1e-6,0.1", "", 20.0),
+                "构造 Arruda-Boyce 解析输入失败");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_mat_case("mat_parser_arruda.inp", text, &model, &spec,
+                            &error);
+    MAT_REQUIRE(status == CCX_OK, "Arruda-Boyce 输入应解析成功");
+    MAT_CHECK(model.materials[0].hyperelastic_model == 4 &&
+                  fabs(model.materials[0].hyperelastic_mu - 100.0) < 1.0e-12 &&
+                  fabs(model.materials[0].hyperelastic_lambda_m - 1000.0) <
+                      1.0e-12 &&
+                  fabs(model.materials[0].hyperelastic_d1 - 0.001) < 1.0e-15,
+              "Arruda-Boyce 参数应正确保存");
+    ccx_model_free(&model);
+    ccx_analysis_spec_free(&spec);
+
+    MAT_REQUIRE(build_cube_case(text, sizeof(text),
+                                "*MATERIAL,NAME=M\n*HYPERELASTIC,POLYNOMIAL,N=1\n"
+                                "30.,20.,0.001\n",
+                                "", ",NLGEOM", "0.1,1.,1e-6,0.1", "", 20.0),
+                "构造一阶多项式超弹性输入失败");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_mat_case("mat_parser_poly1.inp", text, &model, &spec,
+                            &error);
+    MAT_REQUIRE(status == CCX_OK, "一阶 POLYNOMIAL 输入应解析成功");
+    MAT_CHECK(model.materials[0].hyperelastic_model == 2,
+              "一阶 POLYNOMIAL 应等价于 Mooney-Rivlin");
+    ccx_model_free(&model);
+    ccx_analysis_spec_free(&spec);
+
+    MAT_REQUIRE(build_cube_case(text, sizeof(text),
+                                "*MATERIAL,NAME=M\n*HYPERELASTIC,POLYNOMIAL,N=2\n"
+                                "30.,20.,1.,1.,1.,0.001,0.002\n",
+                                "", ",NLGEOM", "0.1,1.,1e-6,0.1", "", 20.0),
+                "构造二阶多项式超弹性输入失败");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_mat_case("mat_parser_poly2.inp", text, &model, &spec,
+                            &error);
+    MAT_REQUIRE(status == CCX_OK, "二阶 POLYNOMIAL 输入应解析成功");
+    MAT_CHECK(model.materials[0].hyperelastic_model == 6 &&
+                  model.materials[0].hyperelastic_order == 2 &&
+                  fabs(model.materials[0].hyperelastic_poly_c[0] - 30.0) <
+                      1.0e-12 &&
+                  fabs(model.materials[0].hyperelastic_poly_c[1] - 20.0) <
+                      1.0e-12 &&
+                  fabs(model.materials[0].hyperelastic_poly_c[2] - 1.0) <
+                      1.0e-12 &&
+                  fabs(model.materials[0].hyperelastic_poly_c[3] - 1.0) <
+                      1.0e-12 &&
+                  fabs(model.materials[0].hyperelastic_poly_c[4] - 1.0) <
+                      1.0e-12 &&
+                  fabs(model.materials[0].hyperelastic_d[0] - 0.001) <
+                      1.0e-15 &&
+                  fabs(model.materials[0].hyperelastic_d[1] - 0.002) <
+                      1.0e-15,
+              "二阶 POLYNOMIAL 系数和 D 参数应正确保存");
+    ccx_model_free(&model);
+    ccx_analysis_spec_free(&spec);
+
+    MAT_REQUIRE(build_cube_case(text, sizeof(text),
+                                "*MATERIAL,NAME=M\n*HYPERELASTIC,OGDEN,N=1\n"
+                                "3.4,2.1,0.001\n",
+                                "", ",NLGEOM", "0.1,1.,1e-6,0.1", "", 20.0),
+                "构造一阶 Ogden 超弹性输入失败");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_mat_case("mat_parser_ogden1.inp", text, &model, &spec,
+                            &error);
+    MAT_REQUIRE(status == CCX_OK, "一阶 OGDEN 输入应解析成功");
+    MAT_CHECK(model.materials[0].hyperelastic_model == 5 &&
+                  model.materials[0].hyperelastic_order == 1 &&
+                  fabs(model.materials[0].hyperelastic_ogden_mu[0] - 3.4) <
+                      1.0e-12 &&
+                  fabs(model.materials[0].hyperelastic_ogden_alpha[0] - 2.1) <
+                      1.0e-12 &&
+                  fabs(model.materials[0].hyperelastic_d[0] - 0.001) <
+                      1.0e-15,
+              "一阶 OGDEN 参数应正确保存");
+    ccx_model_free(&model);
+    ccx_analysis_spec_free(&spec);
+
+    MAT_REQUIRE(build_cube_case(text, sizeof(text),
+                                "*MATERIAL,NAME=M\n*HYPERELASTIC,OGDEN,N=2\n"
+                                "3.4,2.1,0.5,3.0,0.001,0.002\n",
+                                "", ",NLGEOM", "0.1,1.,1e-6,0.1", "", 20.0),
+                "构造二阶 Ogden 超弹性输入失败");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_mat_case("mat_parser_ogden2.inp", text, &model, &spec,
+                            &error);
+    MAT_REQUIRE(status == CCX_OK, "二阶 OGDEN 输入应解析成功");
+    MAT_CHECK(model.materials[0].hyperelastic_model == 5 &&
+                  model.materials[0].hyperelastic_order == 2 &&
+                  fabs(model.materials[0].hyperelastic_ogden_mu[1] - 0.5) <
+                      1.0e-12 &&
+                  fabs(model.materials[0].hyperelastic_ogden_alpha[1] - 3.0) <
+                      1.0e-12 &&
+                  fabs(model.materials[0].hyperelastic_d[1] - 0.002) <
+                      1.0e-15,
+              "二阶 OGDEN 参数应正确保存");
+    ccx_model_free(&model);
+    ccx_analysis_spec_free(&spec);
+
+    MAT_REQUIRE(build_cube_case(text, sizeof(text),
+                                "*MATERIAL,NAME=M\n*HYPERELASTIC,OGDEN,N=3\n"
+                                "3.4,2.1,0.5,3.0,0.2,4.0,0.001,0.002\n"
+                                "0.003\n",
+                                "", ",NLGEOM", "0.1,1.,1e-6,0.1", "", 20.0),
+                "构造三阶 Ogden 超弹性输入失败");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_mat_case("mat_parser_ogden3.inp", text, &model, &spec,
+                            &error);
+    MAT_REQUIRE(status == CCX_OK, "三阶 OGDEN 两行数据应解析成功");
+    MAT_CHECK(model.materials[0].hyperelastic_model == 5 &&
+                  model.materials[0].hyperelastic_order == 3 &&
+                  fabs(model.materials[0].hyperelastic_ogden_mu[2] - 0.2) <
+                      1.0e-12 &&
+                  fabs(model.materials[0].hyperelastic_ogden_alpha[2] - 4.0) <
+                      1.0e-12 &&
+                  fabs(model.materials[0].hyperelastic_d[2] - 0.003) <
+                      1.0e-15,
+              "三阶 OGDEN 参数应正确保存");
+    ccx_model_free(&model);
+    ccx_analysis_spec_free(&spec);
+
+    MAT_REQUIRE(build_cube_case(text, sizeof(text),
+                                "*MATERIAL,NAME=M\n"
+                                "*HYPERELASTIC,REDUCED POLYNOMIAL,N=2\n"
+                                "30.,1.,0.001,0.002\n",
+                                "", ",NLGEOM", "0.1,1.,1e-6,0.1", "", 20.0),
+                "构造二阶减缩多项式输入失败");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_mat_case("mat_parser_reduced2.inp", text, &model, &spec,
+                            &error);
+    MAT_REQUIRE(status == CCX_OK, "二阶 REDUCED POLYNOMIAL 应解析成功");
+    MAT_CHECK(model.materials[0].hyperelastic_model == 7 &&
+                  model.materials[0].hyperelastic_order == 2 &&
+                  fabs(model.materials[0].hyperelastic_poly_c[0] - 30.0) <
+                      1.0e-12 &&
+                  fabs(model.materials[0].hyperelastic_poly_c[2] - 1.0) <
+                      1.0e-12 &&
+                  fabs(model.materials[0].hyperelastic_d[1] - 0.002) <
+                      1.0e-15,
+              "二阶 REDUCED POLYNOMIAL 系数应正确保存");
+    ccx_model_free(&model);
+    ccx_analysis_spec_free(&spec);
+
     MAT_REQUIRE(build_cube_case(
                     text, sizeof(text), j2_material,
                     "*AMPLITUDE,NAME=AT,TIME=TOTAL TIME\n0.,0.,1.,1.\n",
@@ -671,12 +966,12 @@ static void test_material_parser(void)
 
     snprintf(material, sizeof(material),
              "*MATERIAL,NAME=M\n*ELASTIC\n200000.,0.3\n"
-             "*PLASTIC,HARDENING=KINEMATIC\n200.,0.\n");
+             "*PLASTIC,HARDENING=USER\n200.,0.\n");
     MAT_REQUIRE(build_cube_case(text, sizeof(text), material, "", "", "", "",
                                 260.0),
-                "构造随动硬化输入失败");
-    expect_parse_error("mat_err_kinematic.inp", text, "ISOTROPIC",
-                       "未支持的塑性硬化类型应明确报错");
+                "构造 USER 硬化输入失败");
+    expect_parse_error("mat_err_user_hardening.inp", text, "不支持",
+                       "未支持的 USER 塑性硬化应明确报错");
 
     snprintf(material, sizeof(material),
              "*MATERIAL,NAME=M\n*ELASTIC\n200000.,0.3\n"
@@ -718,9 +1013,9 @@ static void test_material_parser(void)
              "*MATERIAL,NAME=M\n*HYPERELASTIC,OGDEN,N=1\n3.4,2.1,0.\n");
     MAT_REQUIRE(build_cube_case(text, sizeof(text), material, "", ",NLGEOM",
                                 "", "", 20.0),
-                "构造 Ogden 超弹性输入失败");
-    expect_parse_error("mat_err_ogden.inp", text, "NEO HOOKE",
-                       "未支持的超弹性模型应明确报错");
+                "构造零 D1 Ogden 超弹性输入失败");
+    expect_parse_error("mat_err_ogden_d.inp", text, "Ogden",
+                       "零 D1 的 Ogden 模型应明确报错");
 
     snprintf(material, sizeof(material),
              "*MATERIAL,NAME=M\n*HYPERELASTIC,NEO HOOKE\n50.,0.\n");
@@ -1084,6 +1379,559 @@ static void test_hyperelastic_cube(void)
     ccx_static_result_free(&result);
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
+
+    {
+        static const char *const other_materials[] = {
+            "*MATERIAL,NAME=M\n*HYPERELASTIC,MOONEY-RIVLIN\n"
+            "30.,20.,0.001\n",
+            "*MATERIAL,NAME=M\n*HYPERELASTIC,YEOH\n"
+            "50.,10.,5.,0.001,0.002,0.003\n",
+            "*MATERIAL,NAME=M\n*HYPERELASTIC,ARRUDA-BOYCE\n"
+            "100.,1000.,0.001\n",
+            "*MATERIAL,NAME=M\n*HYPERELASTIC,OGDEN,N=1\n"
+            "100.,2.,0.001\n",
+            "*MATERIAL,NAME=M\n*HYPERELASTIC,POLYNOMIAL,N=2\n"
+            "30.,20.,0.,0.,0.,0.001,0.002\n",
+            "*MATERIAL,NAME=M\n"
+            "*HYPERELASTIC,REDUCED POLYNOMIAL,N=2\n"
+            "50.,0.,0.001,0.002\n"
+        };
+        size_t m;
+
+        for (m = 0; m < sizeof(other_materials) /
+                            sizeof(other_materials[0]); ++m) {
+            MAT_REQUIRE(build_cube_case(text, sizeof(text),
+                                        other_materials[m], "",
+                                        ",NLGEOM", "0.1,1.,1e-6,0.1", "",
+                                        small_load),
+                        "构造扩展超弹性小载荷输入失败");
+            status = run_mat_case("mat_hyper_other_small.inp", text, &model,
+                                  &spec, &result, &error);
+            MAT_REQUIRE(status == CCX_OK,
+                        "扩展超弹性小载荷立方体应求解成功");
+            MAT_CHECK(fabs(result.displacements[3] - small_load / young) <=
+                          2.0e-5 * (small_load / young),
+                      "扩展超弹性小载荷位移应与等效线弹性一致");
+            ccx_static_result_free(&result);
+            ccx_analysis_spec_free(&spec);
+            ccx_model_free(&model);
+        }
+    }
+}
+
+/*
+ * 构造随动或混合硬化的材料记录并校验硬化曲线数据。
+ * model：输出模型；combined：非零表示混合硬化（使用 200→400 随动曲线和
+ * 200→300 各向同性曲线），零表示随动硬化（200→300 曲线）；
+ * error：错误对象。返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+static int build_hardening_material(CcxModel *model, int combined,
+                                    CcxError *error)
+{
+    int status;
+
+    ccx_model_init(model);
+    status = ccx_model_add_material(model, "M", error);
+    if (status == CCX_OK) {
+        status = ccx_model_set_elastic(model, 0, 200000.0, 0.3, error);
+    }
+    if (status == CCX_OK) {
+        status = ccx_model_set_plastic_hardening(
+            model, 0,
+            combined ? CCX_PLASTIC_HARDENING_COMBINED
+                     : CCX_PLASTIC_HARDENING_KINEMATIC,
+            error);
+    }
+    if (status == CCX_OK) {
+        status = ccx_model_add_plastic_point(model, 0, 200.0, 0.0, error);
+    }
+    if (status == CCX_OK) {
+        if (combined) {
+            status = ccx_model_add_plastic_point(model, 0, 400.0, 0.1,
+                                                error);
+        } else {
+            status = ccx_model_add_plastic_point(model, 0, 300.0, 0.1,
+                                                error);
+        }
+    }
+    if (status == CCX_OK && combined) {
+        status = ccx_model_add_cyclic_point(model, 0, 200.0, 0.0, error);
+    }
+    if (status == CCX_OK && combined) {
+        status = ccx_model_add_cyclic_point(model, 0, 300.0, 0.1, error);
+    }
+    return status;
+}
+
+/*
+ * 测试 J2 随动和混合硬化材料点的单轴循环加载解析解、背应力和切线。
+ * 随动硬化使用 R=200、H=1000；混合硬化使用随动斜率 2000 和各向同性
+ * 斜率 1000；两者均与分段解析状态逐步比较。
+ */
+static void test_material_point_kinematic_combined(void)
+{
+    static const double kinematic_stresses[] = {
+        0.0, 100.0, 190.0, 210.0, 260.0, 250.0, 200.0,
+        -100.0, -160.0, -260.0, 0.0};
+    static const double combined_stresses[] = {
+        0.0, 100.0, 190.0, 210.0, 260.0, 250.0, 0.0,
+        -100.0, -170.0, -190.0, -220.0, -260.0, 0.0};
+    CcxModel model;
+    CcxError error;
+    const CcxMaterial *material;
+    CcxMaterialHistory history;
+    CcxMaterialHistory zero_history;
+    CcxMaterialPointResult result;
+    double strain[6];
+    double p = 0.0;
+    double ep = 0.0;
+    double back = 0.0;
+    double radius;
+    double relative;
+    double increment;
+    double h;
+    double perturbed[6];
+    CcxMaterialPointResult plus_result;
+    CcxMaterialPointResult minus_result;
+    double derivative;
+    int combined;
+    int case_index;
+    size_t index;
+    size_t count;
+    int i;
+    int j;
+    int status;
+
+    for (case_index = 0; case_index < 2; ++case_index) {
+        const double *stresses;
+
+        combined = case_index;
+        if (combined) {
+            stresses = combined_stresses;
+            count = sizeof(combined_stresses) /
+                    sizeof(combined_stresses[0]);
+        } else {
+            stresses = kinematic_stresses;
+            count = sizeof(kinematic_stresses) /
+                    sizeof(kinematic_stresses[0]);
+        }
+        ccx_error_init(&error);
+        MAT_REQUIRE(build_hardening_material(&model, combined, &error) ==
+                        CCX_OK,
+                    "构造随动或混合硬化材料失败");
+        material = &model.materials[0];
+        MAT_CHECK(material->plastic_hardening ==
+                      (combined ? CCX_PLASTIC_HARDENING_COMBINED
+                                : CCX_PLASTIC_HARDENING_KINEMATIC),
+                  "材料应保存正确的硬化类型标志");
+        ccx_material_history_init(&zero_history);
+        history = zero_history;
+        p = 0.0;
+        ep = 0.0;
+        back = 0.0;
+        for (index = 0; index < count; ++index) {
+            double sigma = stresses[index];
+            double expected_ep = ep;
+            double expected_p = p;
+            double expected_back = back;
+            int expected_plastic = 0;
+
+            if (combined) {
+                radius = 200.0 + 1000.0 * ep;
+                relative = sigma - back;
+                if (fabs(relative) > radius + 1.0e-12) {
+                    if (relative > 0.0) {
+                        increment = (sigma - back - radius) / 3000.0;
+                        p += increment;
+                        ep += increment;
+                        back += 2000.0 * increment;
+                    } else {
+                        increment = (sigma - back + radius) / 3000.0;
+                        p += increment;
+                        ep -= increment;
+                        back += 2000.0 * increment;
+                    }
+                    expected_plastic = 1;
+                }
+            } else {
+                radius = 200.0;
+                relative = sigma - back;
+                if (fabs(relative) > radius + 1.0e-12) {
+                    if (relative > 0.0) {
+                        increment = (sigma - back - radius) / 1000.0;
+                        p += increment;
+                        ep += increment;
+                        back += 1000.0 * increment;
+                    } else {
+                        increment = (sigma - back + radius) / 1000.0;
+                        p += increment;
+                        ep -= increment;
+                        back += 1000.0 * increment;
+                    }
+                    expected_plastic = 1;
+                }
+            }
+            expected_ep = ep;
+            expected_p = p;
+            expected_back = back;
+            memset(strain, 0, sizeof(strain));
+            strain[0] = sigma / 200000.0 + p;
+            strain[1] = -0.3 * sigma / 200000.0 - 0.5 * p;
+            strain[2] = strain[1];
+            status = ccx_material_solid_update(material, strain, &history,
+                                               &result, &error);
+            MAT_REQUIRE(status == CCX_OK, error.message);
+            MAT_CHECK(result.plastic == expected_plastic,
+                      "随动/混合硬化的塑性标志应与解析状态一致");
+            MAT_CHECK(fabs(result.stress[0] - sigma) < 1.0e-7 &&
+                          fabs(result.stress[1]) < 1.0e-6 &&
+                          fabs(result.stress[2]) < 1.0e-6,
+                      "随动/混合硬化的单轴应力应与解析解一致");
+            MAT_CHECK(fabs(result.history.plastic_strain[0] - expected_p) <
+                          1.0e-8 &&
+                          fabs(result.history.plastic_strain[1] +
+                               0.5 * expected_p) < 1.0e-8 &&
+                          fabs(result.history.equivalent_plastic_strain -
+                               expected_ep) < 1.0e-8,
+                      "随动/混合硬化的塑性应变和累积塑性应变应与解析解一致");
+            MAT_CHECK(fabs(result.history.back_stress[0] -
+                           (2.0 / 3.0) * expected_back) < 1.0e-6 &&
+                          fabs(result.history.back_stress[1] +
+                               (1.0 / 3.0) * expected_back) < 1.0e-6 &&
+                          fabs(result.history.back_stress[2] +
+                               (1.0 / 3.0) * expected_back) < 1.0e-6,
+                      "随动/混合硬化的背应力张量应与解析轴向背应力一致");
+            if (expected_plastic) {
+                for (i = 0; i < 6; ++i) {
+                    for (j = i + 1; j < 6; ++j) {
+                        MAT_CHECK(fabs(result.tangent[i * 6 + j] -
+                                       result.tangent[j * 6 + i]) <
+                                      1.0e-4 *
+                                          fmax(1.0,
+                                               fabs(result.tangent[i * 6 + j])),
+                                  "随动/混合硬化切线应对称");
+                    }
+                }
+            }
+            if (expected_plastic && index == 4) {
+                h = 1.0e-6;
+                for (j = 0; j < 6; ++j) {
+                    memcpy(perturbed, strain, sizeof(perturbed));
+                    perturbed[j] += h;
+                    status = ccx_material_solid_update(
+                        material, perturbed, &history, &plus_result,
+                        &error);
+                    MAT_REQUIRE(status == CCX_OK, error.message);
+                    memcpy(perturbed, strain, sizeof(perturbed));
+                    perturbed[j] -= h;
+                    status = ccx_material_solid_update(
+                        material, perturbed, &history, &minus_result,
+                        &error);
+                    MAT_REQUIRE(status == CCX_OK, error.message);
+                    for (i = 0; i < 6; ++i) {
+                        derivative =
+                            (plus_result.stress[i] -
+                             minus_result.stress[i]) /
+                            (2.0 * h);
+                        MAT_CHECK(fabs(derivative -
+                                       result.tangent[i * 6 + j]) <
+                                      1.0e-3 *
+                                          fmax(1.0,
+                                               fabs(result.tangent[i * 6 + j])),
+                                  "随动/混合硬化切线应与应力中心差分一致");
+                    }
+                }
+            }
+            history = result.history;
+        }
+        ccx_model_free(&model);
+    }
+}
+
+/*
+ * 测试随动和混合硬化关键字解析、合法曲线保存及错误输入拒绝。
+ */
+static void test_hardening_parser_extensions(void)
+{
+    static const char *const kinematic_material =
+        "*MATERIAL,NAME=M\n*ELASTIC\n200000.,0.3\n"
+        "*PLASTIC,HARDENING=KINEMATIC\n200.,0.\n300.,0.1\n";
+    static const char *const combined_material =
+        "*MATERIAL,NAME=M\n*ELASTIC\n200000.,0.3\n"
+        "*PLASTIC,HARDENING=COMBINED\n200.,0.\n400.,0.1\n"
+        "*CYCLIC HARDENING\n200.,0.\n300.,0.1\n";
+    char text[8192];
+    char material[2048];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxError error;
+    int status;
+
+    MAT_REQUIRE(build_cube_case(text, sizeof(text), kinematic_material, "",
+                                "", "0.05,1.,1e-6,0.05", "", 260.0),
+                "构造随动硬化输入失败");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_mat_case("mat_kinematic_parse.inp", text, &model, &spec,
+                            &error);
+    MAT_REQUIRE(status == CCX_OK, "随动硬化输入应解析成功");
+    MAT_CHECK(model.materials[0].plastic_hardening ==
+                  CCX_PLASTIC_HARDENING_KINEMATIC &&
+                  model.materials[0].plastic_point_count == 2 &&
+                  model.materials[0].cyclic_point_count == 0,
+              "随动硬化类型和曲线数据应正确保存");
+    ccx_model_free(&model);
+    ccx_analysis_spec_free(&spec);
+
+    MAT_REQUIRE(build_cube_case(text, sizeof(text), combined_material, "",
+                                "", "0.05,1.,1e-6,0.05", "", 260.0),
+                "构造混合硬化输入失败");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_mat_case("mat_combined_parse.inp", text, &model, &spec,
+                            &error);
+    MAT_REQUIRE(status == CCX_OK, "混合硬化输入应解析成功");
+    MAT_CHECK(model.materials[0].plastic_hardening ==
+                  CCX_PLASTIC_HARDENING_COMBINED &&
+                  model.materials[0].plastic_point_count == 2 &&
+                  model.materials[0].cyclic_point_count == 2 &&
+                  fabs(model.materials[0].cyclic_points[1].yield_stress -
+                       300.0) < 1.0e-12 &&
+                  fabs(model.materials[0].cyclic_points[1].plastic_strain -
+                       0.1) < 1.0e-12,
+              "混合硬化的随动和各向同性曲线应正确保存");
+    ccx_model_free(&model);
+    ccx_analysis_spec_free(&spec);
+
+    snprintf(material, sizeof(material),
+             "*MATERIAL,NAME=M\n*ELASTIC\n200000.,0.3\n"
+             "*PLASTIC,HARDENING=JOHNSON COOK\n200.,0.\n");
+    MAT_REQUIRE(build_cube_case(text, sizeof(text), material, "", "", "", "",
+                                260.0),
+                "构造 Johnson-Cook 硬化输入失败");
+    expect_parse_error("mat_err_johnson_cook.inp", text, "不支持",
+                       "Johnson-Cook 硬化应明确报错");
+
+    snprintf(material, sizeof(material),
+             "*MATERIAL,NAME=M\n*ELASTIC\n200000.,0.3\n"
+             "*PLASTIC,HARDENING=COMBINED\n200.,0.\n400.,0.1\n");
+    MAT_REQUIRE(build_cube_case(text, sizeof(text), material, "", "", "", "",
+                                260.0),
+                "构造缺少循环曲线的混合硬化输入失败");
+    expect_parse_error("mat_err_combined_no_cyclic.inp", text,
+                       "CYCLIC HARDENING",
+                       "混合硬化缺少 *CYCLIC HARDENING 应明确报错");
+
+    snprintf(material, sizeof(material),
+             "*MATERIAL,NAME=M\n*ELASTIC\n200000.,0.3\n"
+             "*PLASTIC,HARDENING=ISOTROPIC\n200.,0.\n"
+             "*CYCLIC HARDENING\n200.,0.\n");
+    MAT_REQUIRE(build_cube_case(text, sizeof(text), material, "", "", "", "",
+                                260.0),
+                "构造各向同性硬化附循环曲线输入失败");
+    expect_parse_error("mat_err_cyclic_iso.inp", text, "CYCLIC HARDENING",
+                       "*CYCLIC HARDENING 用于各向同性硬化应明确报错");
+
+    snprintf(material, sizeof(material),
+             "*MATERIAL,NAME=M\n*ELASTIC\n200000.,0.3\n"
+             "*PLASTIC,HARDENING=COMBINED\n200.,0.\n400.,0.1\n"
+             "*CYCLIC HARDENING\n200.,0.,100.\n");
+    MAT_REQUIRE(build_cube_case(text, sizeof(text), material, "", "", "", "",
+                                260.0),
+                "构造温度相关循环曲线输入失败");
+    expect_parse_error("mat_err_cyclic_temp.inp", text, "温度",
+                       "温度相关 *CYCLIC HARDENING 数据应明确报错");
+
+    snprintf(material, sizeof(material),
+             "*MATERIAL,NAME=M\n*ELASTIC\n200000.,0.3\n"
+             "*PLASTIC,HARDENING=COMBINED\n200.,0.\n400.,0.1\n"
+             "*CYCLIC HARDENING\n300.,0.\n200.,0.1\n");
+    MAT_REQUIRE(build_cube_case(text, sizeof(text), material, "", "", "", "",
+                                260.0),
+                "构造软化循环曲线输入失败");
+    expect_parse_error("mat_err_cyclic_softening.inp", text, "软化",
+                       "软化 *CYCLIC HARDENING 曲线应明确报错");
+
+    snprintf(material, sizeof(material),
+             "*MATERIAL,NAME=M\n*ELASTIC\n200000.,0.3\n"
+             "*PLASTIC,HARDENING=COMBINED\n200.,0.\n400.,0.1\n"
+             "*CYCLIC HARDENING\n200.,0.\n"
+             "*CYCLIC HARDENING\n200.,0.\n");
+    MAT_REQUIRE(build_cube_case(text, sizeof(text), material, "", "", "", "",
+                                260.0),
+                "构造重复循环曲线输入失败");
+    expect_parse_error("mat_err_cyclic_dup.inp", text, "重复",
+                       "重复 *CYCLIC HARDENING 应明确报错");
+
+    snprintf(material, sizeof(material),
+             "*MATERIAL,NAME=M\n*HYPERELASTIC,OGDEN,N=4\n"
+             "1.,2.,1.,2.,1.,2.,0.001,0.002,0.003\n");
+    MAT_REQUIRE(build_cube_case(text, sizeof(text), material, "", ",NLGEOM",
+                                "", "", 20.0),
+                "构造四阶 Ogden 输入失败");
+    expect_parse_error("mat_err_ogden_n4.inp", text, "N 必须",
+                       "超过三阶的 Ogden 模型应明确报错");
+
+    snprintf(material, sizeof(material),
+             "*MATERIAL,NAME=M\n*HYPERELASTIC,OGDEN,N=1\n"
+             "3.0,0.,0.001\n");
+    MAT_REQUIRE(build_cube_case(text, sizeof(text), material, "", ",NLGEOM",
+                                "", "", 20.0),
+                "构造零指数 Ogden 输入失败");
+    expect_parse_error("mat_err_ogden_alpha.inp", text, "α",
+                       "Ogden 零指数应明确报错");
+
+    snprintf(material, sizeof(material),
+             "*MATERIAL,NAME=M\n*HYPERELASTIC,POLYNOMIAL,N=2\n"
+             "30.,20.,1.,1.,1.,0.001,0.002,300.\n");
+    MAT_REQUIRE(build_cube_case(text, sizeof(text), material, "", ",NLGEOM",
+                                "", "", 20.0),
+                "构造温度相关多项式输入失败");
+    expect_parse_error("mat_err_poly_temp.inp", text, "温度",
+                       "温度相关二阶多项式数据应明确报错");
+
+    snprintf(material, sizeof(material),
+             "*MATERIAL,NAME=M\n*HYPERELASTIC,POLYNOMIAL,N=2\n"
+             "30.,20.,1.,1.,1.,0.001\n");
+    MAT_REQUIRE(build_cube_case(text, sizeof(text), material, "", ",NLGEOM",
+                                "", "", 20.0),
+                "构造数据不足的二阶多项式输入失败");
+    expect_parse_error("mat_err_poly_short.inp", text, "数据",
+                       "二阶多项式数据不足应明确报错");
+
+    snprintf(material, sizeof(material),
+             "*MATERIAL,NAME=M\n"
+             "*HYPERELASTIC,REDUCED POLYNOMIAL,N=2\n"
+             "30.,1.,0.001,-0.002\n");
+    MAT_REQUIRE(build_cube_case(text, sizeof(text), material, "", ",NLGEOM",
+                                "", "", 20.0),
+                "构造负 D2 减缩多项式输入失败");
+    expect_parse_error("mat_err_reduced_d2.inp", text, "D_2",
+                       "非正减缩多项式 D2 应明确报错");
+}
+
+/*
+ * 测试随动和混合硬化立方体的整体非线性静力求解与结果。
+ */
+static void test_plastic_cube_hardening(void)
+{
+    static const char *const kinematic_material =
+        "*MATERIAL,NAME=M\n*ELASTIC\n200000.,0.3\n"
+        "*PLASTIC,HARDENING=KINEMATIC\n200.,0.\n300.,0.1\n";
+    static const char *const combined_material =
+        "*MATERIAL,NAME=M\n*ELASTIC\n200000.,0.3\n"
+        "*PLASTIC,HARDENING=COMBINED\n200.,0.\n400.,0.1\n"
+        "*CYCLIC HARDENING\n200.,0.\n300.,0.1\n";
+    static const char *const reverse_amplitude =
+        "*AMPLITUDE,NAME=AK\n0.,0.,0.4,1.,0.6,0.,0.8,-1.,1.,-1.\n";
+    char text[8192];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double reaction_sum;
+    static const int fixed_nodes[4] = {0, 3, 4, 7};
+    int status;
+    int ip;
+    int i;
+
+    MAT_REQUIRE(build_cube_case(text, sizeof(text), kinematic_material,
+                                reverse_amplitude, "",
+                                "0.05,1.,1e-6,0.05", ",AMPLITUDE=AK", 260.0),
+                "构造随动硬化循环立方体输入失败");
+    status = run_mat_case("mat_kinematic_cube.inp", text, &model, &spec,
+                          &result, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    MAT_CHECK(result.is_material_nonlinear == 1 &&
+                  fabs(result.displacements[3] + 0.0613) < 1.0e-6 &&
+                  fabs(result.displacements[7] - 0.03039) < 1.0e-6,
+              "随动硬化反向加载后的位移应符合解析解");
+    reaction_sum = 0.0;
+    for (i = 0; i < 4; ++i) {
+        reaction_sum += result.reactions[fixed_nodes[i] * 3];
+    }
+    MAT_CHECK(fabs(reaction_sum - 260.0) < 1.0e-4 &&
+                  result.max_free_residual < 1.0e-6,
+              "随动硬化反向加载反力应平衡 -260 载荷并满足残差");
+    for (ip = 0; ip < 8; ++ip) {
+        MAT_CHECK(fabs(result.element_stress[ip * 6] + 260.0) < 1.0e-4 &&
+                      fabs(result.element_equivalent_plastic_strain[ip] -
+                           0.18) < 1.0e-5 &&
+                      fabs(result.element_plastic_strain[ip * 6] + 0.06) <
+                          1.0e-5,
+                  "随动硬化积分点应给出反向应力和累积塑性应变 0.18");
+    }
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    MAT_REQUIRE(build_cube_case(text, sizeof(text), combined_material, "", "",
+                                "0.05,1.,1e-6,0.05", "", 260.0),
+                "构造混合硬化单调立方体输入失败");
+    status = run_mat_case("mat_combined_cube.inp", text, &model, &spec,
+                          &result, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    MAT_CHECK(result.is_material_nonlinear == 1 &&
+                  fabs(result.displacements[3] - 0.0213) < 1.0e-6 &&
+                  fabs(result.displacements[7] + 0.01039) < 1.0e-6,
+              "混合硬化单调加载位移应符合解析解");
+    for (ip = 0; ip < 8; ++ip) {
+        MAT_CHECK(fabs(result.element_stress[ip * 6] - 260.0) < 1.0e-4 &&
+                      fabs(result.element_equivalent_plastic_strain[ip] -
+                           0.02) < 1.0e-5,
+                  "混合硬化积分点应给出应力 260 和塑性应变 0.02");
+    }
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 测试 *EL PRINT 的 PEEQ 输出请求及 .dat 等效塑性应变块。
+ */
+static void test_peeq_print(void)
+{
+    static const char *const j2_material =
+        "*MATERIAL,NAME=M\n*ELASTIC\n200000.,0.3\n"
+        "*PLASTIC\n200.,0.\n300.,0.1\n";
+    static const char *const old_block =
+        "*EL PRINT,ELSET=EALL\nS,E\n*END STEP\n";
+    static const char *const new_block =
+        "*EL PRINT,ELSET=EALL\nS,E,PEEQ\n*END STEP\n";
+    char text[8192];
+    char base[1024];
+    char path[1200];
+    char *position;
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    int status;
+
+    MAT_REQUIRE(build_cube_case(text, sizeof(text), j2_material, "", "",
+                                "0.05,1.,1e-6,0.05", "", 260.0),
+                "构造 PEEQ 输出输入失败");
+    position = strstr(text, old_block);
+    MAT_REQUIRE(position != NULL, "应能找到原 EL PRINT 块");
+    memmove(position + strlen(new_block),
+            position + strlen(old_block),
+            strlen(position + strlen(old_block)) + 1);
+    memcpy(position, new_block, strlen(new_block));
+    status = run_mat_case("mat_peeq_print.inp", text, &model, &spec, &result,
+                          &error);
+    MAT_REQUIRE(status == CCX_OK, "PEEQ 打印算例应求解成功");
+    MAT_CHECK(spec.el_print_peeq == 1, "应解析 *EL PRINT 的 PEEQ 请求");
+    snprintf(base, sizeof(base), "%s/mat_peeq_out", g_mat_workdir);
+    status = ccx_output_write_results(&model, &spec, &result, base, &error);
+    MAT_REQUIRE(status == CCX_OK, "PEEQ 结果文件应能写出");
+    snprintf(path, sizeof(path), "%s.dat", base);
+    MAT_CHECK(file_contains(path, "equivalent plastic strain"),
+              "DAT 应包含等效塑性应变块");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
 }
 
 /*
@@ -1097,11 +1945,16 @@ int main(int argc, char *argv[])
         g_mat_workdir = argv[1];
     }
     test_material_point_j2();
+    test_material_point_kinematic_combined();
     test_material_point_neo_hooke();
+    test_material_point_hyperelastic_models();
     test_material_parser();
+    test_hardening_parser_extensions();
     test_plastic_cube_cycle();
     test_plastic_cube_nlgeom();
+    test_plastic_cube_hardening();
     test_hyperelastic_cube();
+    test_peeq_print();
     if (g_mat_failures == 0) {
         printf("材料非线性测试通过：%d 项检查\n", g_mat_checks);
     } else {

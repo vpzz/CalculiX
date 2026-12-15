@@ -190,6 +190,21 @@ static const CcxQuadraturePoint hex20_rule_points[] = {
          ccx_gauss3_weight_outer}
 };
 
+/*
+ * 二十节点六面体减缩积分规则：2x2x2 高斯积分，共 8 个积分点。
+ * 积分点坐标为 ±1/sqrt(3)，权重均为 1，参考六面体体积为 8。
+ */
+static const CcxQuadraturePoint hex20r_rule_points[] = {
+    {{-ccx_inv_sqrt3, -ccx_inv_sqrt3, -ccx_inv_sqrt3}, 1.0},
+    {{ccx_inv_sqrt3, -ccx_inv_sqrt3, -ccx_inv_sqrt3}, 1.0},
+    {{ccx_inv_sqrt3, ccx_inv_sqrt3, -ccx_inv_sqrt3}, 1.0},
+    {{-ccx_inv_sqrt3, ccx_inv_sqrt3, -ccx_inv_sqrt3}, 1.0},
+    {{-ccx_inv_sqrt3, -ccx_inv_sqrt3, ccx_inv_sqrt3}, 1.0},
+    {{ccx_inv_sqrt3, -ccx_inv_sqrt3, ccx_inv_sqrt3}, 1.0},
+    {{ccx_inv_sqrt3, ccx_inv_sqrt3, ccx_inv_sqrt3}, 1.0},
+    {{-ccx_inv_sqrt3, ccx_inv_sqrt3, ccx_inv_sqrt3}, 1.0}
+};
+
 /* 二维三角形、四边形和四面体、六面体的节点自然坐标表。 */
 static const double tri3_node_natural[3][3] = {
     {0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}
@@ -278,6 +293,10 @@ const CcxQuadratureRule *ccx_solid_quadrature(CcxElementType type)
         (int)(sizeof(hex20_rule_points) / sizeof(hex20_rule_points[0])),
         hex20_rule_points
     };
+    static const CcxQuadratureRule hex20r_rule = {
+        (int)(sizeof(hex20r_rule_points) / sizeof(hex20r_rule_points[0])),
+        hex20r_rule_points
+    };
     static const CcxQuadratureRule wedge6_rule = {
         (int)(sizeof(wedge6_rule_points) / sizeof(wedge6_rule_points[0])),
         wedge6_rule_points
@@ -310,6 +329,8 @@ const CcxQuadratureRule *ccx_solid_quadrature(CcxElementType type)
         return &hex8_rule;
     case CCX_ELEMENT_C3D20:
         return &hex20_rule;
+    case CCX_ELEMENT_C3D20R:
+        return &hex20r_rule;
     case CCX_ELEMENT_C3D6:
         return &wedge6_rule;
     case CCX_ELEMENT_C3D15:
@@ -1869,6 +1890,21 @@ static int invert_square(const double *matrix, int size, double *inverse,
 }
 
 /*
+ * 选择节点外推所用的多项式基函数族。
+ * geometry：实体单元几何。C3D20R 虽使用 20 节点形状函数族，但只有 8 个减缩
+ * 积分点，因此外推基函数采用与 HEX8 相同的 8 项三线性基；其他类型沿用形状
+ * 函数族。返回值：用于多项式基函数的形状函数族。
+ */
+static CcxShapeFamily extrapolation_basis_family(
+    const CcxSolidGeometry *geometry)
+{
+    if (geometry->type == CCX_ELEMENT_C3D20R) {
+        return CCX_SHAPE_HEX8;
+    }
+    return geometry->info->family;
+}
+
+/*
  * 把积分点结果按形状函数族外推到单元节点并输出节点值。
  * geometry：实体单元几何；point_values：按积分点连续存放的多分量结果；
  * point_count：积分点数量；nodal_results：输出节点结果；component_count：分量数；
@@ -1896,6 +1932,7 @@ int ccx_solid_extrapolate_to_nodes(const CcxSolidGeometry *geometry,
     int l;
     int component;
     int status;
+    CcxShapeFamily basis_family;
 
     if (geometry == NULL || point_values == NULL || nodal_results == NULL ||
         point_count <= 0 || component_count <= 0) {
@@ -1910,7 +1947,8 @@ int ccx_solid_extrapolate_to_nodes(const CcxSolidGeometry *geometry,
     natural[0] = 0.0;
     natural[1] = 0.0;
     natural[2] = 0.0;
-    basis_count = polynomial_basis(geometry->info->family, natural, basis);
+    basis_family = extrapolation_basis_family(geometry);
+    basis_count = polynomial_basis(basis_family, natural, basis);
     if (basis_count <= 0 || basis_count > point_count) {
         ccx_error_set(error, CCX_ERR_MODEL, 0, "节点外推基函数数量不符");
         return error->code;
@@ -1934,7 +1972,7 @@ int ccx_solid_extrapolate_to_nodes(const CcxSolidGeometry *geometry,
         return error->code;
     }
     for (i = 0; i < point_count; ++i) {
-        polynomial_basis(geometry->info->family, rule->points[i].natural, basis);
+        polynomial_basis(basis_family, rule->points[i].natural, basis);
         for (j = 0; j < basis_count; ++j) {
             vandermonde[i * basis_count + j] = basis[j];
         }
@@ -1970,7 +2008,7 @@ int ccx_solid_extrapolate_to_nodes(const CcxSolidGeometry *geometry,
             ccx_error_set(error, CCX_ERR_MODEL, 0, "节点自然坐标表无效");
             return error->code;
         }
-        polynomial_basis(geometry->info->family, natural, node_basis);
+        polynomial_basis(basis_family, natural, node_basis);
         for (l = 0; l < basis_count; ++l) {
             tmp[l] = 0.0;
             for (k = 0; k < basis_count; ++k) {

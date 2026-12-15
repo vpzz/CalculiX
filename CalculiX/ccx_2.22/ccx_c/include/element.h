@@ -121,5 +121,9 @@ int ccx_truss_geometric_stiffness(const CcxTrussGeometry *geometry,
 int ccx_truss_stress(const CcxTrussGeometry *geometry, const CcxMaterial *material,
                      double axial_strain, double stress[6], double *axial_stress,
                      CcxError *error);
+int ccx_truss_thermal_load(const CcxTrussGeometry *geometry,
+                           const CcxMaterial *material, double area,
+                           const double nodal_temperature_change[],
+                           double *load, CcxError *error);
 
 #endif

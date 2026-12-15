@@ -41,7 +41,8 @@ static double geometry_component(const CcxModel *model, int node, int axis);
 static const CcxElementType solid_test_types[] = {
     CCX_ELEMENT_CPS3, CCX_ELEMENT_CPE3, CCX_ELEMENT_CPS4, CCX_ELEMENT_CPE4,
     CCX_ELEMENT_CPS6, CCX_ELEMENT_CPE6, CCX_ELEMENT_CPS8, CCX_ELEMENT_CPE8,
-    CCX_ELEMENT_C3D4, CCX_ELEMENT_C3D8, CCX_ELEMENT_C3D10, CCX_ELEMENT_C3D20
+    CCX_ELEMENT_C3D4, CCX_ELEMENT_C3D8, CCX_ELEMENT_C3D10, CCX_ELEMENT_C3D20,
+    CCX_ELEMENT_C3D20R
 };
 
 /* 标准单位三角形、四边形、四面体和六面体节点坐标表。 */
@@ -64,6 +65,14 @@ static const double hex_unit_coords[20][3] = {
     {0.5, 0.0, 0.0}, {1.0, 0.5, 0.0}, {0.5, 1.0, 0.0}, {0.0, 0.5, 0.0},
     {0.5, 0.0, 1.0}, {1.0, 0.5, 1.0}, {0.5, 1.0, 1.0}, {0.0, 0.5, 1.0},
     {0.0, 0.0, 0.5}, {1.0, 0.0, 0.5}, {1.0, 1.0, 0.5}, {0.0, 1.0, 0.5}
+};
+/* C3D20R 外推检查使用的 20 节点自然坐标表，与 HEX20 节点顺序一致。 */
+static const double c3d20r_node_natural[20][3] = {
+    {-1.0, -1.0, -1.0}, {1.0, -1.0, -1.0}, {1.0, 1.0, -1.0}, {-1.0, 1.0, -1.0},
+    {-1.0, -1.0, 1.0}, {1.0, -1.0, 1.0}, {1.0, 1.0, 1.0}, {-1.0, 1.0, 1.0},
+    {0.0, -1.0, -1.0}, {1.0, 0.0, -1.0}, {0.0, 1.0, -1.0}, {-1.0, 0.0, -1.0},
+    {0.0, -1.0, 1.0}, {1.0, 0.0, 1.0}, {0.0, 1.0, 1.0}, {-1.0, 0.0, 1.0},
+    {-1.0, -1.0, 0.0}, {1.0, -1.0, 0.0}, {1.0, 1.0, 0.0}, {-1.0, 1.0, 0.0}
 };
 
 /*
@@ -678,6 +687,196 @@ static void test_node_extrapolation_constant(void)
 }
 
 /*
+ * 检查 C3D20R 的 8 点减缩积分、刚体位移、常应变、能量与单轴拉伸合力。
+ * 使用单位立方体，比较解析应变能、应力积分结果和顶底面轴力合力。
+ */
+static void test_c3d20r_reduced_integration(void)
+{
+    CcxSolidGeometry geometry;
+    CcxMaterial material;
+    CcxError error;
+    const CcxElementTypeInfo *info;
+    const CcxQuadratureRule *rule;
+    CcxSolidPointResult points[8];
+    double stiffness[60 * 60];
+    double displacement[60];
+    double internal[60];
+    double strain[6] = {0.001, -0.0005, 0.0002, 0.0006, -0.0003, 0.0004};
+    double energy;
+    double analytic_energy;
+    double top_force;
+    double bottom_force;
+    double lateral_force[2];
+    double young = 1000.0;
+    double poisson = 0.3;
+    double stress_zz = 100.0;
+    double axial_strain;
+    double lateral_strain;
+    int point_count = 0;
+    int node;
+    int point;
+    int component;
+    int i;
+    int j;
+    int status;
+
+    ccx_error_init(&error);
+    info = ccx_element_type_info(CCX_ELEMENT_C3D20R);
+    SOLID_REQUIRE(info != NULL, "C3D20R 类型信息缺失");
+    SOLID_CHECK(strcmp(info->name, "C3D20R") == 0 &&
+                    info->family == CCX_SHAPE_HEX20 &&
+                    info->category == CCX_CATEGORY_SOLID &&
+                    info->dimension == 3 && info->node_count == 20 &&
+                    info->dof_per_node == 3 &&
+                    info->integration_point_count == 8 &&
+                    info->face_count == 6 && info->face_node_count == 8,
+                "C3D20R 类型表项字段错误");
+    SOLID_REQUIRE(create_unit_geometry(CCX_ELEMENT_C3D20R, 1.0, &geometry) ==
+                      CCX_OK,
+                  "C3D20R 单位几何创建失败");
+    rule = ccx_solid_quadrature(CCX_ELEMENT_C3D20R);
+    SOLID_REQUIRE(rule != NULL && rule->point_count == 8,
+                  "C3D20R 应使用 8 个减缩积分点");
+    for (i = 0; i < rule->point_count; ++i) {
+        SOLID_CHECK(fabs(rule->points[i].weight - 1.0) < 1.0e-14,
+                    "C3D20R 高斯积分权重应为 1");
+        for (j = 0; j < 3; ++j) {
+            SOLID_CHECK(fabs(fabs(rule->points[i].natural[j]) - 1.0 / sqrt(3.0)) <
+                            1.0e-14,
+                        "C3D20R 积分点坐标应为 ±1/sqrt(3)");
+        }
+    }
+
+    memset(&material, 0, sizeof(material));
+    snprintf(material.name, sizeof(material.name), "EL");
+    material.young = young;
+    material.poisson = poisson;
+    material.elastic_defined = 1;
+
+    /* 单轴拉伸：u_x = -nu*sigma/E*x，u_y = -nu*sigma/E*y，u_z = sigma/E*z。 */
+    axial_strain = stress_zz / young;
+    lateral_strain = -poisson * stress_zz / young;
+    memset(displacement, 0, sizeof(displacement));
+    for (node = 0; node < geometry.node_count; ++node) {
+        displacement[node * 3] =
+            lateral_strain * geometry.node_coordinates[node][0];
+        displacement[node * 3 + 1] =
+            lateral_strain * geometry.node_coordinates[node][1];
+        displacement[node * 3 + 2] =
+            axial_strain * geometry.node_coordinates[node][2];
+    }
+    status = ccx_solid_stiffness(&geometry, &material, stiffness, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    for (i = 0; i < 60; ++i) {
+        internal[i] = 0.0;
+        for (j = 0; j < 60; ++j) {
+            internal[i] += stiffness[i * 60 + j] * displacement[j];
+        }
+    }
+    energy = 0.0;
+    for (i = 0; i < 60; ++i) {
+        energy += 0.5 * displacement[i] * internal[i];
+    }
+    analytic_energy = 0.5 * stress_zz * axial_strain * 1.0;
+    SOLID_CHECK(fabs(energy - analytic_energy) < 1.0e-9,
+                "C3D20R 单轴拉伸应变能与解析值不符");
+    top_force = 0.0;
+    bottom_force = 0.0;
+    lateral_force[0] = 0.0;
+    lateral_force[1] = 0.0;
+    for (node = 0; node < geometry.node_count; ++node) {
+        if (geometry.node_coordinates[node][2] > 0.75) {
+            top_force += internal[node * 3 + 2];
+        } else if (geometry.node_coordinates[node][2] < 0.25) {
+            bottom_force += internal[node * 3 + 2];
+        }
+        lateral_force[0] += internal[node * 3];
+        lateral_force[1] += internal[node * 3 + 1];
+    }
+    SOLID_CHECK(fabs(top_force - stress_zz) < 1.0e-8,
+                "C3D20R 单轴拉伸顶面轴力合力错误");
+    SOLID_CHECK(fabs(bottom_force + stress_zz) < 1.0e-8,
+                "C3D20R 单轴拉伸底面轴力合力错误");
+    SOLID_CHECK(fabs(lateral_force[0]) < 1.0e-8 &&
+                    fabs(lateral_force[1]) < 1.0e-8,
+                "C3D20R 单轴拉伸横向合力应为零");
+
+    /* 混合常应变位移场在全部 8 个积分点上应精确再现。 */
+    memset(displacement, 0, sizeof(displacement));
+    for (node = 0; node < geometry.node_count; ++node) {
+        double x = geometry.node_coordinates[node][0];
+        double y = geometry.node_coordinates[node][1];
+        double z = geometry.node_coordinates[node][2];
+        displacement[node * 3] =
+            strain[0] * x + 0.5 * strain[3] * y + 0.5 * strain[4] * z;
+        displacement[node * 3 + 1] =
+            strain[1] * y + 0.5 * strain[3] * x + 0.5 * strain[5] * z;
+        displacement[node * 3 + 2] =
+            strain[2] * z + 0.5 * strain[4] * x + 0.5 * strain[5] * y;
+    }
+    status = ccx_solid_integration_results(
+        &geometry, &material, displacement, NULL, points, 8, &point_count,
+        &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    SOLID_CHECK(point_count == 8, "C3D20R 积分结果数量应为 8");
+    for (point = 0; point < point_count; ++point) {
+        for (component = 0; component < 6; ++component) {
+            SOLID_CHECK(fabs(points[point].strain[component] -
+                             strain[component]) < 1.0e-10,
+                        "C3D20R 常应变场积分结果错误");
+        }
+    }
+}
+
+/*
+ * 检查 C3D20R 使用三线性基把积分点结果外推到 HEX20 顺序的 20 个节点。
+ * 积分点值取完整三线性场，节点外推结果应与该场在节点自然坐标处的值一致。
+ */
+static void test_c3d20r_extrapolation_field(void)
+{
+    CcxSolidGeometry geometry;
+    CcxError error;
+    const CcxQuadratureRule *rule;
+    double point_values[8];
+    double nodal_values[20];
+    double r;
+    double s;
+    double t;
+    int point;
+    int node;
+    int status;
+
+    ccx_error_init(&error);
+    SOLID_REQUIRE(create_unit_geometry(CCX_ELEMENT_C3D20R, 1.0, &geometry) ==
+                      CCX_OK,
+                  "C3D20R 单位几何创建失败");
+    rule = ccx_solid_quadrature(CCX_ELEMENT_C3D20R);
+    SOLID_REQUIRE(rule != NULL && rule->point_count == 8,
+                  "C3D20R 积分规则缺失");
+    for (point = 0; point < rule->point_count; ++point) {
+        r = rule->points[point].natural[0];
+        s = rule->points[point].natural[1];
+        t = rule->points[point].natural[2];
+        point_values[point] =
+            2.0 + 3.0 * r - 4.0 * s + 5.0 * t + 6.0 * r * s - 7.0 * s * t +
+            8.0 * r * t + 9.0 * r * s * t;
+    }
+    status = ccx_solid_extrapolate_to_nodes(
+        &geometry, point_values, rule->point_count, nodal_values, 1, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    for (node = 0; node < geometry.node_count; ++node) {
+        r = c3d20r_node_natural[node][0];
+        s = c3d20r_node_natural[node][1];
+        t = c3d20r_node_natural[node][2];
+        SOLID_CHECK(fabs(nodal_values[node] -
+                         (2.0 + 3.0 * r - 4.0 * s + 5.0 * t + 6.0 * r * s -
+                          7.0 * s * t + 8.0 * r * t + 9.0 * r * s * t)) <
+                        1.0e-9,
+                    "C3D20R 三线性场节点外推结果错误");
+    }
+}
+
+/*
  * 在测试工作目录写出输入文本并解析为模型和分析请求。
  * name：测试文件名；text：输入文本；model：输出模型；spec：输出分析请求；
  * error：错误对象。
@@ -902,6 +1101,8 @@ int main(int argc, char **argv)
     test_body_load_resultants();
     test_thermal_expansion_patch();
     test_node_extrapolation_constant();
+    test_c3d20r_reduced_integration();
+    test_c3d20r_extrapolation_field();
     test_c3d8_pressure_input();
     test_c3d8_gravity_input();
     test_c3d8_temperature_input();

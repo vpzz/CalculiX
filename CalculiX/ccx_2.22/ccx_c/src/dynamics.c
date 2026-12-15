@@ -2091,12 +2091,10 @@ int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
     size_t dash_capacity = 0;
     size_t k_capacity = 0;
     size_t m_capacity = 0;
-    CcxSolverInfo solver_info;
     ccx_int global_dof_count;
     size_t global_dof_size;
     ccx_int free_count;
     ccx_int stride;
-    ccx_int max_increment;
     int store_energy;
     int has_preload;
     int status = CCX_OK;
@@ -2137,8 +2135,13 @@ int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
                       "当前阶段动力学不支持温度载荷");
         return error->code;
     }
+    if (ccx_model_has_nonzero_constraint(model)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "非零指定位移仅支持静力分析，动力学只支持固定零位移");
+        return error->code;
+    }
     if (spec->el_file_s || spec->el_file_e || spec->el_print_s ||
-        spec->el_print_e) {
+        spec->el_print_e || spec->el_print_peeq) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "当前阶段动力学不支持单元应力/应变输出");
         return error->code;
@@ -2328,7 +2331,6 @@ int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
     if (status != CCX_OK) {
         goto cleanup;
     }
-    memset(&solver_info, 0, sizeof(solver_info));
     result->free_dof_count = free_count;
     result->increment_count = 0;
     result->iteration_count = 0;
@@ -2336,8 +2338,6 @@ int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
     stride = dyn_output_stride(spec);
     store_energy = spec->el_file_ener;
     time_period = spec->dynamic_time_period;
-    max_increment = spec->step_max_increments;
-    (void)max_increment;
     if (spec->dynamic_explicit) {
         status = dyn_run_explicit(model, spec, &system, result, u_free, v_free,
                                   a_free, time_period, stride, store_energy,

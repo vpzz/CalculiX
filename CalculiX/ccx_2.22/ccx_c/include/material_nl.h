@@ -11,6 +11,7 @@
 typedef struct CcxMaterialHistory {
     double plastic_strain[6];         /* 工程应变形式的塑性应变。 */
     double equivalent_plastic_strain; /* 累积等效塑性应变。 */
+    double back_stress[6];            /* 随动硬化背应力六分量（应力形式，偏量，剪切分量为应力分量）。 */
 } CcxMaterialHistory;
 
 /*

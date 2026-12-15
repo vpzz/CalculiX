@@ -275,8 +275,9 @@ static void test_contact_parser(void)
                  fabs(model.interactions[interaction].friction_stiffness -
                       10000.0) < 1.0e-9,
              "摩擦系数和切向罚刚度应正确");
-    CT_CHECK(fabs(model.ties[0].position_tolerance - 0.01) < 1.0e-12,
-             "绑定位置容差应正确解析");
+    CT_CHECK(fabs(model.ties[0].position_tolerance - 0.01) < 1.0e-12 &&
+                 model.ties[0].adjust == 0,
+             "绑定位置容差和 ADJUST=NO 应正确解析");
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
 
@@ -314,15 +315,77 @@ static void test_contact_parser(void)
                            "未定义相互作用时 *SURFACE BEHAVIOR 应报错");
     }
     {
-        const char *bad =
+        const char *hard =
             "*SURFACE INTERACTION,NAME=SI1\n"
             "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=HARD\n";
         CT_REQUIRE(build_stack_case(text, sizeof(text), CT_ELEMENTS,
-                                    CT_BOUNDARY_STACK, CT_PROPERTIES, bad, "",
+                                    CT_BOUNDARY_STACK, CT_PROPERTIES, hard, "",
                                     "0.1,1.,1e-6,0.1\n", "NTOP,3,-2.5\n"),
                    "构造 HARD 接触行为输入失败");
-        expect_parse_error("ct_err_hard.inp", text, "LINEAR",
-                           "HARD 压力-过盈关系应明确报错");
+        ccx_error_init(&error);
+        ccx_model_init(&model);
+        ccx_analysis_spec_init(&spec);
+        status = parse_contact_case("ct_hard.inp", text, &model, &spec,
+                                    &error);
+        CT_REQUIRE(status == CCX_OK, "HARD 接触行为应解析成功");
+        interaction = ccx_model_find_interaction(&model, "SI1");
+        CT_CHECK(interaction != CCX_INDEX_NONE &&
+                     model.interactions[interaction].behavior_defined == 1 &&
+                     model.interactions[interaction].behavior_hard == 1 &&
+                     model.interactions[interaction].behavior_linear == 0,
+                 "HARD 行为标志应正确保存");
+        ccx_model_free(&model);
+        ccx_analysis_spec_free(&spec);
+    }
+    {
+        const char *bad =
+            "*SURFACE INTERACTION,NAME=SI1\n"
+            "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=HARD\n1000.\n";
+        CT_REQUIRE(build_stack_case(text, sizeof(text), CT_ELEMENTS,
+                                    CT_BOUNDARY_STACK, CT_PROPERTIES, bad, "",
+                                    "0.1,1.,1e-6,0.1\n", "NTOP,3,-2.5\n"),
+                   "构造带数据行的 HARD 接触行为输入失败");
+        expect_parse_error("ct_err_hard_data.inp", text, "不接受数据行",
+                           "HARD 压力-过盈关系不应接受数据行");
+    }
+    {
+        const char *exponential =
+            "*SURFACE INTERACTION,NAME=SI1\n"
+            "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=EXPONENTIAL\n"
+            "1.e-4,0.01\n";
+        CT_REQUIRE(build_stack_case(text, sizeof(text), CT_ELEMENTS,
+                                    CT_BOUNDARY_STACK, CT_PROPERTIES,
+                                    exponential, "",
+                                    "0.1,1.,1e-6,0.1\n", "NTOP,3,-2.5\n"),
+                   "构造指数接触行为输入失败");
+        ccx_error_init(&error);
+        ccx_model_init(&model);
+        ccx_analysis_spec_init(&spec);
+        status = parse_contact_case("ct_exponential.inp", text, &model,
+                                    &spec, &error);
+        CT_REQUIRE(status == CCX_OK, "指数接触行为应解析成功");
+        interaction = ccx_model_find_interaction(&model, "SI1");
+        CT_CHECK(interaction != CCX_INDEX_NONE &&
+                     model.interactions[interaction].behavior_exponential == 1 &&
+                     fabs(model.interactions[interaction].exponential_c0 -
+                          1.0e-4) < 1.0e-12 &&
+                     fabs(model.interactions[interaction].exponential_p0 -
+                          0.01) < 1.0e-12,
+                 "指数接触参数应正确保存");
+        ccx_model_free(&model);
+        ccx_analysis_spec_free(&spec);
+    }
+    {
+        const char *bad =
+            "*SURFACE INTERACTION,NAME=SI1\n"
+            "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=EXPONENTIAL\n"
+            "1.e-4,-0.1\n";
+        CT_REQUIRE(build_stack_case(text, sizeof(text), CT_ELEMENTS,
+                                    CT_BOUNDARY_STACK, CT_PROPERTIES, bad, "",
+                                    "0.1,1.,1e-6,0.1\n", "NTOP,3,-2.5\n"),
+                   "构造非正指数接触参数输入失败");
+        expect_parse_error("ct_err_exponential.inp", text, "c0",
+                           "非正指数接触参数应明确报错");
     }
     {
         const char *bad =
@@ -388,7 +451,7 @@ static void test_contact_parser(void)
                            "接触对引用未定义相互作用应报错");
     }
     {
-        const char *bad = "*TIE,NAME=T1,ADJUST=YES\nNSLAV,SMAST\n";
+        const char *bad = "*TIE,NAME=T1,ADJUST=MAYBE\nNSLAV,SMAST\n";
         const char *surfaces = "*SURFACE,NAME=SMAST\n1,S2\n";
         char combined[1024];
         snprintf(combined, sizeof(combined), "%s%s", surfaces, bad);
@@ -398,7 +461,7 @@ static void test_contact_parser(void)
                                     "NTOP,3,-2.5\n"),
                    "构造绑定 ADJUST 输入失败");
         expect_parse_error("ct_err_tie_adjust.inp", text, "ADJUST",
-                           "*TIE ADJUST=YES 应明确报错");
+                           "*TIE 的无效 ADJUST 取值应明确报错");
     }
     {
         const char *bad =
@@ -786,6 +849,114 @@ static void test_contact_normal_block(void)
 }
 
 /*
+ * 测试 HARD 压力-过盈行为按默认 50 倍弹性模量罚刚度求解。
+ */
+static void test_contact_hard_block(void)
+{
+    char text[16384];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    const char *contact =
+        "*SURFACE,NAME=SMAST\n1,S2\n"
+        "*SURFACE,NAME=SSLAV,TYPE=NODE\nNSLAV\n"
+        "*CONTACT PAIR,INTERACTION=SI1,TYPE=NODE TO SURFACE\nSSLAV,SMAST\n"
+        "*SURFACE INTERACTION,NAME=SI1\n"
+        "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=HARD\n";
+    double reaction_sum = 0.0;
+    ccx_int i;
+    int status;
+
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&result);
+    ccx_error_init(&error);
+    CT_REQUIRE(build_stack_case(text, sizeof(text), CT_ELEMENTS,
+                                CT_BOUNDARY_STACK, CT_PROPERTIES, contact, "",
+                                "0.1,1.,1e-6,0.1\n", "NTOP,3,-2.5\n"),
+               "构造 HARD 接触块输入失败");
+    status = run_contact_case("ct_hard_block.inp", text, &model, &spec,
+                              &result, &error);
+    CT_REQUIRE(status == CCX_OK, error.message);
+    CT_CHECK(result.contact_status_count == 4,
+             "HARD 接触应写出四条从节点状态");
+    check_all_contact_active(&result, "HARD 接触从节点应全部激活");
+    for (i = 0; i < result.contact_status_count; ++i) {
+        const CcxContactStatus *state = &result.contact_statuses[i];
+        CT_CHECK(fabs(state->pressure - 10.0) < 1.0e-6 &&
+                     fabs(state->gap + 2.0e-4) < 1.0e-8,
+                 "HARD 接触应以 50E 罚刚度给出压力与间隙");
+    }
+    for (i = 0; i < 4; ++i) {
+        reaction_sum += result.reactions[i * 3 + 2];
+    }
+    CT_CHECK(fabs(reaction_sum - 10.0) < 1.0e-5 &&
+                 result.max_free_residual < 1.0e-6,
+             "HARD 接触反力应平衡且满足残差要求");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 测试指数压力-过盈接触关系 p = p0*exp(-beta*g)，beta = ln(100)/c0。
+ */
+static void test_contact_exponential_block(void)
+{
+    char text[16384];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    const char *contact =
+        "*SURFACE,NAME=SMAST\n1,S2\n"
+        "*SURFACE,NAME=SSLAV,TYPE=NODE\nNSLAV\n"
+        "*CONTACT PAIR,INTERACTION=SI1,TYPE=NODE TO SURFACE\nSSLAV,SMAST\n"
+        "*SURFACE INTERACTION,NAME=SI1\n"
+        "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=EXPONENTIAL\n"
+        "1.e-4,0.01\n";
+    double beta = log(100.0) / 1.0e-4;
+    double reaction_sum = 0.0;
+    ccx_int i;
+    int status;
+
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&result);
+    ccx_error_init(&error);
+    CT_REQUIRE(build_stack_case(text, sizeof(text), CT_ELEMENTS,
+                                CT_BOUNDARY_STACK, CT_PROPERTIES, contact, "",
+                                "0.1,1.,1e-6,0.1\n", "NTOP,3,-2.5\n"),
+               "构造指数接触块输入失败");
+    status = run_contact_case("ct_exponential_block.inp", text, &model,
+                              &spec, &result, &error);
+    CT_REQUIRE(status == CCX_OK, error.message);
+    CT_CHECK(result.contact_status_count == 4,
+             "指数接触应写出四条从节点状态");
+    check_all_contact_active(&result, "指数接触从节点应全部激活");
+    for (i = 0; i < result.contact_status_count; ++i) {
+        const CcxContactStatus *state = &result.contact_statuses[i];
+        double expected_gap = -log(10.0 / 0.01) / beta;
+        CT_CHECK(fabs(state->pressure - 10.0) < 1.0e-6 &&
+                     fabs(state->gap - expected_gap) < 1.0e-8,
+                 "指数接触压力和间隙应满足压力-过盈曲线");
+        CT_CHECK(fabs(state->pressure -
+                      0.01 * exp(-beta * state->gap)) < 1.0e-6,
+                 "指数接触压力应等于 p0*exp(-beta*g)");
+    }
+    for (i = 0; i < 4; ++i) {
+        reaction_sum += result.reactions[i * 3 + 2];
+    }
+    CT_CHECK(fabs(reaction_sum - 10.0) < 1.0e-5 &&
+                 result.max_free_residual < 1.0e-6,
+             "指数接触反力应平衡且满足残差要求");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
  * 测试粘着摩擦接触块的压力分布、切向应力和整体反力。
  */
 static void test_contact_friction_block(void)
@@ -909,6 +1080,58 @@ static void test_tie_block(void)
     CT_CHECK(fabs(reaction_sum - 10.0) < 1.0e-5 &&
                  result.max_free_residual < 1.0e-5,
              "绑定块反力应平衡且残差收敛");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 测试 *TIE,ADJUST=YES：初始有间隙的从面在零外载下被拉到主面投影位置。
+ */
+static void test_tie_adjust_block(void)
+{
+    const char *input =
+        "*NODE\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "9,0,0,1.02\n10,1,0,1.02\n11,1,1,1.02\n12,0,1,1.02\n"
+        "13,0,0,2.02\n14,1,0,2.02\n15,1,1,2.02\n16,0,1,2.02\n"
+        "*NSET,NSET=NSLAV\n9,10,11,12\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=EALL\n"
+        "1,1,2,3,4,5,6,7,8\n2,9,10,11,12,13,14,15,16\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=M\n"
+        "*BOUNDARY\n1,1,3\n2,1,3\n3,1,3\n4,1,3\n"
+        "*SURFACE,NAME=SMAST\n1,S2\n"
+        "*SURFACE,NAME=SSLAV,TYPE=NODE\nNSLAV\n"
+        "*TIE,NAME=T1,POSITION TOLERANCE=0.05,ADJUST=YES\nSSLAV,SMAST\n"
+        "*STEP\n*STATIC\n*NODE PRINT,NSET=NSLAV\nU\n*END STEP\n";
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    int status;
+    int i;
+
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&result);
+    ccx_error_init(&error);
+    status = run_contact_case("ct_tie_adjust.inp", input, &model, &spec,
+                              &result, &error);
+    CT_REQUIRE(status == CCX_OK, error.message);
+    CT_CHECK(model.tie_count == 1 && model.ties[0].adjust == 1,
+             "*TIE,ADJUST=YES 应正确解析");
+    for (i = 0; i < 4; ++i) {
+        CT_CHECK(fabs(result.displacements[(8 + i) * 3 + 2] + 0.02) <
+                     1.0e-6,
+                 "ADJUST=YES 应从节点拉向主面投影点");
+        CT_CHECK(fabs(result.displacements[(12 + i) * 3 + 2] + 0.02) <
+                     1.0e-6,
+                 "ADJUST=YES 时从面整体随绑定移动");
+    }
+    CT_CHECK(result.max_free_residual < 1.0e-6,
+             "ADJUST=YES 绑定解应满足平衡残差");
     ccx_static_result_free(&result);
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
@@ -1050,8 +1273,11 @@ int main(int argc, char *argv[])
     test_contact_parser();
     test_contact_projection_and_friction();
     test_contact_normal_block();
+    test_contact_hard_block();
+    test_contact_exponential_block();
     test_contact_friction_block();
     test_tie_block();
+    test_tie_adjust_block();
     test_contact_nlgeom_block();
     test_contact_plastic_block();
     if (g_ct_failures == 0) {

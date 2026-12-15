@@ -286,7 +286,31 @@ static void test_dynamics_parser(void)
          "*NODE\n1,0,0,0\n2,1,0,0\n*ELEMENT,TYPE=T3D2,ELSET=E1\n1,1,2\n"
          "*MATERIAL,NAME=M\n*ELASTIC\n1.,0.\n*DENSITY\n1.\n*SOLID SECTION,ELSET=E1,MATERIAL=M\n1.\n"
          "*BOUNDARY\n1,1,3\n2,2,3\n*STEP\n*STATIC\n1.,1.\n*NODE FILE\nV\n*END STEP\n",
-         "DYNAMIC"}
+         "DYNAMIC"},
+        {"dyn_err_freq_node_file.inp",
+         "*NODE\n1,0,0,0\n2,1,0,0\n*ELEMENT,TYPE=T3D2,ELSET=E1\n1,1,2\n"
+         "*MATERIAL,NAME=M\n*ELASTIC\n1.,0.\n*DENSITY\n1.\n*SOLID SECTION,ELSET=E1,MATERIAL=M\n1.\n"
+         "*BOUNDARY\n1,1,3\n2,2,3\n*STEP\n*STATIC\n1.,1.\n"
+         "*NODE FILE,FREQUENCY=2147483648\nU\n*END STEP\n",
+         "INT_MAX"},
+        {"dyn_err_freq_el_file.inp",
+         "*NODE\n1,0,0,0\n2,1,0,0\n*ELEMENT,TYPE=T3D2,ELSET=E1\n1,1,2\n"
+         "*MATERIAL,NAME=M\n*ELASTIC\n1.,0.\n*DENSITY\n1.\n*SOLID SECTION,ELSET=E1,MATERIAL=M\n1.\n"
+         "*BOUNDARY\n1,1,3\n2,2,3\n*STEP\n*STATIC\n1.,1.\n"
+         "*EL FILE,FREQUENCY=2147483648\nS\n*END STEP\n",
+         "INT_MAX"},
+        {"dyn_err_freq_node_print.inp",
+         "*NODE\n1,0,0,0\n2,1,0,0\n*ELEMENT,TYPE=T3D2,ELSET=E1\n1,1,2\n"
+         "*MATERIAL,NAME=M\n*ELASTIC\n1.,0.\n*DENSITY\n1.\n*SOLID SECTION,ELSET=E1,MATERIAL=M\n1.\n"
+         "*BOUNDARY\n1,1,3\n2,2,3\n*STEP\n*STATIC\n1.,1.\n"
+         "*NODE PRINT,FREQUENCY=2147483648\nU\n*END STEP\n",
+         "INT_MAX"},
+        {"dyn_err_freq_el_print.inp",
+         "*NODE\n1,0,0,0\n2,1,0,0\n*ELEMENT,TYPE=T3D2,ELSET=E1\n1,1,2\n"
+         "*MATERIAL,NAME=M\n*ELASTIC\n1.,0.\n*DENSITY\n1.\n*SOLID SECTION,ELSET=E1,MATERIAL=M\n1.\n"
+         "*BOUNDARY\n1,1,3\n2,2,3\n*STEP\n*STATIC\n1.,1.\n"
+         "*EL PRINT,FREQUENCY=2147483648\nS\n*END STEP\n",
+         "INT_MAX"}
     };
     size_t i;
 

@@ -45,9 +45,22 @@ typedef struct CcxPlasticPoint {
 } CcxPlasticPoint;
 
 /*
+ * J2 塑性硬化类型编号。
+ * ISOTROPIC 只使用 *PLASTIC 屈服曲线作各向同性硬化；
+ * KINEMATIC 把 *PLASTIC 曲线作为随动硬化曲线并保持初始屈服半径；
+ * COMBINED 把 *PLASTIC 曲线作为随动硬化曲线、*CYCLIC HARDENING 作为
+ * 各向同性屈服半径曲线。
+ */
+typedef enum CcxPlasticHardening {
+    CCX_PLASTIC_HARDENING_ISOTROPIC = 0,
+    CCX_PLASTIC_HARDENING_KINEMATIC = 1,
+    CCX_PLASTIC_HARDENING_COMBINED = 2
+} CcxPlasticHardening;
+
+/*
  * 材料参数。
- * 保存各向同性线弹性、密度、常热膨胀系数、J2 塑性硬化曲线和
- * 可压缩 Neo-Hooke 超弹性参数。
+ * 保存各向同性线弹性、密度、常热膨胀系数、J2 塑性硬化曲线、
+ * *CYCLIC HARDENING 各向同性曲线和可压缩超弹性参数。
  */
 typedef struct CcxMaterial {
     ccx_int id;                       /* 材料内部顺序号，从 1 开始。 */
@@ -64,10 +77,26 @@ typedef struct CcxMaterial {
     CcxPlasticPoint *plastic_points;  /* 屈服应力-等效塑性应变表，由模型拥有。 */
     ccx_int plastic_point_count;      /* 硬化曲线数据点数量。 */
     size_t plastic_point_capacity;    /* 硬化曲线数组容量。 */
+    int plastic_hardening;            /* 塑性硬化类型：0 各向同性，1 随动，2 混合。 */
+    CcxPlasticPoint *cyclic_points;   /* *CYCLIC HARDENING 各向同性曲线，由模型拥有。 */
+    ccx_int cyclic_point_count;       /* 各向同性硬化曲线数据点数量。 */
+    size_t cyclic_point_capacity;     /* 各向同性硬化曲线数组容量。 */
     int hyperelastic_defined;         /* 是否已定义 *HYPERELASTIC。 */
-    int hyperelastic_model;           /* 超弹性模型编号，1 表示 Neo-Hooke。 */
-    double hyperelastic_c10;          /* Neo-Hooke 参数 C10。 */
-    double hyperelastic_d1;           /* Neo-Hooke 可压缩性参数 D1。 */
+    int hyperelastic_model;           /* 超弹性模型：1 Neo-Hooke，2 Mooney-Rivlin，3 Yeoh，4 Arruda-Boyce，5 Ogden，6 多项式，7 减缩多项式。 */
+    double hyperelastic_c10;          /* C10 参数。 */
+    double hyperelastic_c01;          /* Mooney-Rivlin 的 C01 参数。 */
+    double hyperelastic_c20;          /* Yeoh 的 C20 参数。 */
+    double hyperelastic_c30;          /* Yeoh 的 C30 参数。 */
+    double hyperelastic_d1;           /* D1 参数；Arruda-Boyce 时为 D。 */
+    double hyperelastic_d2;           /* Yeoh 的 D2 参数。 */
+    double hyperelastic_d3;           /* Yeoh 的 D3 参数。 */
+    double hyperelastic_mu;           /* Arruda-Boyce 的 μ 参数。 */
+    double hyperelastic_lambda_m;     /* Arruda-Boyce 的 λm 参数。 */
+    int hyperelastic_order;           /* Ogden 或多项式的阶数 N，范围 1 到 3。 */
+    double hyperelastic_poly_c[9];    /* 多项式系数 C_ij，依次为 C10,C01,C20,C11,C02,C30,C21,C12,C03。 */
+    double hyperelastic_ogden_mu[3];  /* Ogden 模型的 μ_i，i 从 0 到阶数减 1。 */
+    double hyperelastic_ogden_alpha[3]; /* Ogden 模型的 α_i。 */
+    double hyperelastic_d[3];         /* 高阶多项式或 Ogden 的体积参数 D_1 到 D_3。 */
 } CcxMaterial;
 
 /*
@@ -112,19 +141,24 @@ typedef struct CcxSection {
     double area;                      /* 截面积、厚度或三维占位值。 */
     double offset;                    /* 平面/壳截面偏移，只接受 0。 */
     char elset[CCX_NAME_MAX];         /* 所属单元集合名称。 */
-    int beam_shape;                   /* 1 为矩形，2 为椭圆/圆形。 */
+    int beam_shape;                   /* 1 矩形，2 圆/椭圆，3 圆管，4 箱形。 */
     double beam_dim1;                 /* 梁局部 1 方向尺寸或椭圆第一直径。 */
     double beam_dim2;                 /* 梁局部 2 方向尺寸或椭圆第二直径。 */
+    double beam_params[6];            /* 截面参数：RECT/CIRC 前两项，PIPE 半径与壁厚，BOX 六项。 */
     double beam_axis[3];              /* 梁截面局部 1 方向参考向量。 */
 } CcxSection;
 
 /*
- * 节点固定自由度约束。
- * dof_mask 的第 0、1、2 位分别表示 x、y、z 自由度被固定。
+ * 节点自由度约束。
+ * dof_mask 的第 a 位表示整体自由度 a+1 被约束；prescribed 保存该自由度的
+ * 指定位移值（0 表示固定零位移），amplitude_index 保存该自由度引用的振幅
+ * 曲线索引，-1 表示按分析步时间从 0 线性加载到指定值。
  */
 typedef struct CcxConstraint {
     ccx_int node_index;               /* 受约束节点的数组索引。 */
     unsigned int dof_mask;            /* 自由度固定位掩码。 */
+    double prescribed[6];             /* 各自由度指定位移值。 */
+    ccx_int amplitude_index[6];       /* 各自由度振幅索引，-1 表示无振幅。 */
 } CcxConstraint;
 
 /*
@@ -226,7 +260,11 @@ typedef struct CcxSurfaceInteraction {
     char name[CCX_NAME_MAX];          /* 相互作用名称。 */
     int behavior_defined;             /* 是否已定义 *SURFACE BEHAVIOR。 */
     int behavior_linear;              /* 1 表示线性压力-过盈关系。 */
+    int behavior_hard;                /* 1 表示 HARD，按默认线性罚刚度近似。 */
+    int behavior_exponential;         /* 1 表示指数压力-过盈关系。 */
     double normal_stiffness;          /* 法向罚刚度，单位压力/长度。 */
+    double exponential_c0;            /* 指数关系 c0，压力降至 1% p0 的距离。 */
+    double exponential_p0;            /* 指数关系零间隙压力 p0。 */
     int friction_defined;             /* 是否已定义 *FRICTION。 */
     double friction_coefficient;      /* 库仑摩擦系数。 */
     double friction_stiffness;        /* 切向罚刚度，0 表示取法向刚度。 */
@@ -252,6 +290,7 @@ typedef struct CcxTie {
     ccx_int slave_surface;            /* 从面索引。 */
     ccx_int master_surface;           /* 主面索引。 */
     double position_tolerance;        /* 允许的初始投影距离，0 表示自动取值。 */
+    int adjust;                       /* 1 表示把从节点初始位置调整到主面投影点。 */
 } CcxTie;
 
 /*
@@ -335,8 +374,6 @@ void ccx_model_init(CcxModel *model);
 void ccx_model_free(CcxModel *model);
 
 int ccx_model_add_node(CcxModel *model, ccx_int id, const double xyz[3], CcxError *error);
-int ccx_model_add_element(CcxModel *model, ccx_int id, ccx_int node1_index,
-                          ccx_int node2_index, CcxError *error);
 int ccx_model_add_element_typed(CcxModel *model, ccx_int id, CcxElementType type,
                                 const ccx_int *node_indices, int node_count,
                                 CcxError *error);
@@ -350,17 +387,32 @@ int ccx_model_set_expansion(CcxModel *model, ccx_int material_index, double expa
 int ccx_model_add_plastic_point(CcxModel *model, ccx_int material_index,
                                 double yield_stress, double plastic_strain,
                                 CcxError *error);
+int ccx_model_set_plastic_hardening(CcxModel *model, ccx_int material_index,
+                                    int hardening, CcxError *error);
+int ccx_model_add_cyclic_point(CcxModel *model, ccx_int material_index,
+                               double yield_stress, double plastic_strain,
+                               CcxError *error);
 int ccx_model_set_hyperelastic_neo_hooke(CcxModel *model,
                                          ccx_int material_index, double c10,
                                          double d1, CcxError *error);
-int ccx_model_add_section(CcxModel *model, const char *elset_name,
-                          const char *material_name, double area, CcxError *error);
+int ccx_model_set_hyperelastic(CcxModel *model, ccx_int material_index,
+                               int model_kind, const double parameters[6],
+                               int parameter_count, CcxError *error);
+int ccx_model_set_hyperelastic_ogden(CcxModel *model, ccx_int material_index,
+                                     int order, const double mu[3],
+                                     const double alpha[3],
+                                     const double d[3], CcxError *error);
+int ccx_model_set_hyperelastic_polynomial(CcxModel *model,
+                                          ccx_int material_index, int order,
+                                          int reduced, const double c[9],
+                                          const double d[3], CcxError *error);
 int ccx_model_add_section_full(CcxModel *model, const char *elset_name,
                                const char *material_name, double area, double offset,
                                CcxError *error);
 int ccx_model_add_beam_section(CcxModel *model, const char *elset_name,
                                const char *material_name, int shape,
-                               double dim1, double dim2, const double axis[3],
+                               const double parameters[6],
+                               const double axis[3],
                                CcxError *error);
 int ccx_model_add_shell_section(CcxModel *model, const char *elset_name,
                                 const char *material_name, double thickness,
@@ -371,7 +423,9 @@ int ccx_model_set_dashpot(CcxModel *model, const char *elset_name,
                           int dof1, int dof2, double coefficient,
                           CcxError *error);
 int ccx_model_add_constraint(CcxModel *model, ccx_int node_index, int first_dof,
-                             int last_dof, CcxError *error);
+                             int last_dof, double value,
+                             ccx_int amplitude_index, CcxError *error);
+int ccx_model_has_nonzero_constraint(const CcxModel *model);
 int ccx_model_add_load(CcxModel *model, ccx_int node_index, int dof, double value,
                        CcxError *error);
 int ccx_model_add_pressure(CcxModel *model, const CcxElement *element,
@@ -435,6 +489,13 @@ int ccx_model_set_surface_behavior_linear(CcxModel *model,
                                           ccx_int interaction_index,
                                           double normal_stiffness,
                                           CcxError *error);
+int ccx_model_set_surface_behavior_hard(CcxModel *model,
+                                        ccx_int interaction_index,
+                                        CcxError *error);
+int ccx_model_set_surface_behavior_exponential(CcxModel *model,
+                                               ccx_int interaction_index,
+                                               double c0, double p0,
+                                               CcxError *error);
 int ccx_model_set_friction(CcxModel *model, ccx_int interaction_index,
                            double friction_coefficient,
                            double friction_stiffness, CcxError *error);
@@ -444,9 +505,7 @@ int ccx_model_add_contact_pair(CcxModel *model, ccx_int slave_surface,
                                CcxError *error);
 int ccx_model_add_tie(CcxModel *model, const char *name,
                       ccx_int slave_surface, ccx_int master_surface,
-                      double position_tolerance, CcxError *error);
+                      double position_tolerance, int adjust, CcxError *error);
 ccx_int ccx_model_find_tie(const CcxModel *model, const char *name);
-
-int ccx_model_constrained(const CcxModel *model, ccx_int node_index, int dof);
 
 #endif

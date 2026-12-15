@@ -3,6 +3,7 @@
 #include "material_nl.h"
 
 #include <ctype.h>
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -39,6 +40,7 @@ typedef enum CcxBlock {
     BLOCK_MATERIAL,
     BLOCK_ELASTIC,
     BLOCK_PLASTIC,
+    BLOCK_CYCLIC_HARDENING,
     BLOCK_HYPERELASTIC,
     BLOCK_AMPLITUDE,
     BLOCK_SOLID_SECTION,
@@ -106,9 +108,11 @@ typedef struct CcxParserState {
     ccx_int equation_in_block;                            /* 当前 *EQUATION 块完成的方程数。 */
     ccx_int active_surface;                               /* 当前 *SURFACE 索引，无则为 -1。 */
     ccx_int active_interaction;                           /* 当前接触相互作用索引，无则为 -1。 */
+    int surface_behavior_mode;                            /* 当前 *SURFACE BEHAVIOR：1 线性，2 HARD，3 指数。 */
     char contact_interaction[CCX_NAME_MAX];                /* 当前接触对引用的相互作用名。 */
     char tie_name[CCX_NAME_MAX];                          /* 当前绑定名称。 */
     double tie_tolerance;                                 /* 当前绑定位置容差，0 表示自动。 */
+    int tie_adjust;                                       /* 当前绑定是否调整从节点到主面。 */
     ccx_int coupling_ref_node;                            /* *COUPLING 参考节点索引。 */
     ccx_int coupling_surface;                             /* *COUPLING 引用的面索引。 */
     int coupling_pending;                                 /* 是否等待紧随的 *KINEMATIC。 */
@@ -120,13 +124,20 @@ typedef struct CcxParserState {
     int connection_dof2;                                  /* 当前连接单元第二方向自由度。 */
     int connection_completed;                             /* 当前连接属性是否已写入模型。 */
     int beam_dims_read;                                   /* 梁截面尺寸行是否已读。 */
-    int beam_shape;                                       /* 当前梁截面形状：1 矩形，2 圆形。 */
+    int beam_shape;                                       /* 当前梁截面形状：1 矩形，2 圆，3 管，4 箱。 */
     double beam_dim1;                                     /* 梁截面局部 1 方向尺寸。 */
     double beam_dim2;                                     /* 梁截面局部 2 方向尺寸。 */
+    double beam_params[6];                                /* 当前梁截面参数数组。 */
     double beam_axis[3];                                  /* 梁截面局部 1 方向参考向量。 */
     ccx_int active_amplitude;                             /* 当前振幅索引，无则为 -1。 */
     ccx_int load_amplitude;                               /* 当前载荷块的振幅索引，无则为 -1。 */
+    ccx_int boundary_amplitude;                           /* 当前 *BOUNDARY 的振幅索引，无则为 -1。 */
     int initial_condition_type;                           /* 0 温度，1 位移，2 速度。 */
+    int hyperelastic_model;                               /* 当前 *HYPERELASTIC 模型编号。 */
+    int hyperelastic_order;                               /* 当前 Ogden 或多项式阶数。 */
+    int hyperelastic_required;                            /* 当前 *HYPERELASTIC 需要的总字段数。 */
+    int hyperelastic_pending_count;                       /* 已累计的 *HYPERELASTIC 字段数。 */
+    double hyperelastic_pending[12];                      /* 跨行累计的 *HYPERELASTIC 字段。 */
 } CcxParserState;
 
 /*
@@ -328,6 +339,7 @@ static int in_material_context(const CcxParserState *state)
            ccx_names_equal(state->last_keyword, "*EXPANSION") ||
            ccx_names_equal(state->last_keyword, "*DENSITY") ||
            ccx_names_equal(state->last_keyword, "*PLASTIC") ||
+           ccx_names_equal(state->last_keyword, "*CYCLIC HARDENING") ||
            ccx_names_equal(state->last_keyword, "*HYPERELASTIC");
 }
 
@@ -463,8 +475,6 @@ static int finish_block(CcxParserState *state)
     case BLOCK_FREQUENCY:
     case BLOCK_BUCKLE:
     case BLOCK_DYNAMIC:
-    case BLOCK_HYPERELASTIC:
-    case BLOCK_SURFACE_BEHAVIOR:
     case BLOCK_FRICTION:
     case BLOCK_CONTACT_PAIR:
     case BLOCK_TIE:
@@ -475,7 +485,32 @@ static int finish_block(CcxParserState *state)
             status = state->error->code;
         }
         break;
+    case BLOCK_HYPERELASTIC:
+        if (state->block_data_count == 0 ||
+            state->hyperelastic_pending_count !=
+                state->hyperelastic_required) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "关键字 %s 的数据不完整或参数数量不符",
+                          state->last_keyword);
+            status = state->error->code;
+        }
+        break;
+    case BLOCK_SURFACE_BEHAVIOR:
+        if (state->surface_behavior_mode == 2) {
+            if (state->block_data_count != 0) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                              "PRESSURE-OVERCLOSURE=HARD 不接受数据行");
+                status = state->error->code;
+            }
+        } else if (state->block_data_count != 1) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "PRESSURE-OVERCLOSURE=LINEAR/EXPONENTIAL "
+                          "需要且只能有一行数据");
+            status = state->error->code;
+        }
+        break;
     case BLOCK_PLASTIC:
+    case BLOCK_CYCLIC_HARDENING:
     case BLOCK_AMPLITUDE:
         if (state->block_data_count == 0) {
             ccx_error_set(state->error, CCX_ERR_INPUT, line,
@@ -504,7 +539,7 @@ static int finish_block(CcxParserState *state)
         } else {
             status = ccx_model_add_beam_section(
                 state->model, state->section_elset, state->section_material,
-                state->beam_shape, state->beam_dim1, state->beam_dim2,
+                state->beam_shape, state->beam_params,
                 state->beam_axis, state->error);
             if (status != CCX_OK) {
                 stamp_error_line(state);
@@ -855,18 +890,19 @@ static int parse_elset_data(CcxParserState *state, char *fields[], int count)
 }
 
 /*
- * 为指定节点添加固定自由度约束。
+ * 为指定节点添加自由度约束并保存指定位移值与振幅索引。
  * state：解析器状态；node_index：节点索引；first_dof：起始自由度；
- * last_dof：终止自由度。
+ * last_dof：终止自由度；value：指定位移值。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
 static int apply_boundary(CcxParserState *state, ccx_int node_index,
-                          int first_dof, int last_dof)
+                          int first_dof, int last_dof, double value)
 {
     int status;
 
     status = ccx_model_add_constraint(state->model, node_index, first_dof,
-                                      last_dof, state->error);
+                                      last_dof, value,
+                                      state->boundary_amplitude, state->error);
     stamp_error_line(state);
     return status;
 }
@@ -886,6 +922,7 @@ static int parse_boundary_data(CcxParserState *state, char *fields[], int count)
     size_t i;
     int first_dof;
     int last_dof;
+    double prescribed = 0.0;
     int status;
 
     if (count < 2 || count > 4) {
@@ -894,15 +931,14 @@ static int parse_boundary_data(CcxParserState *state, char *fields[], int count)
         return state->error->code;
     }
     if (count == 4) {
-        double prescribed = 0.0;
         if (!ccx_parse_double(fields[3], &prescribed)) {
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                           "*BOUNDARY 指定位移数值无效");
             return state->error->code;
         }
-        if (prescribed != 0.0) {
-            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "阶段3只支持零位移固定约束");
+        if (!isfinite(prescribed)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*BOUNDARY 指定位移数值必须为有限数");
             return state->error->code;
         }
     }
@@ -930,7 +966,8 @@ static int parse_boundary_data(CcxParserState *state, char *fields[], int count)
                           "*BOUNDARY 引用了不存在的节点：%" PRId64, token_id);
             return state->error->code;
         }
-        return apply_boundary(state, node_index, first_dof, last_dof);
+        return apply_boundary(state, node_index, first_dof, last_dof,
+                              prescribed);
     }
     set_index = ccx_model_find_node_set(state->model, fields[0]);
     if (set_index == CCX_INDEX_NONE) {
@@ -946,7 +983,8 @@ static int parse_boundary_data(CcxParserState *state, char *fields[], int count)
     for (i = 0; i < (size_t)state->model->node_sets[set_index].count; ++i) {
         token_id = state->model->node_sets[set_index].ids[i];
         node_index = ccx_model_find_node(state->model, token_id);
-        status = apply_boundary(state, node_index, first_dof, last_dof);
+        status = apply_boundary(state, node_index, first_dof, last_dof,
+                                prescribed);
         if (status != CCX_OK) {
             return status;
         }
@@ -1012,30 +1050,134 @@ static int parse_plastic_data(CcxParserState *state, char *fields[], int count)
 }
 
 /*
- * 解析一行 *HYPERELASTIC,NEO HOOKE 数据：C10 和 D1。
+ * 解析一行 *CYCLIC HARDENING 数据：屈服应力和等效塑性应变。
  * state：解析器状态；fields：数据字段；count：字段数量。
  * 返回值：成功返回 CCX_OK，格式、温度依赖或数值无效返回相应错误码。
  */
-static int parse_hyperelastic_data(CcxParserState *state, char *fields[],
-                                   int count)
+static int parse_cyclic_data(CcxParserState *state, char *fields[], int count)
 {
-    double c10;
-    double d1;
+    double yield_stress;
+    double plastic_strain;
     int status;
 
     if (count > 2) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "当前实现只支持无温度依赖的 *CYCLIC HARDENING 数据");
+        return state->error->code;
+    }
+    if (count != 2 || !ccx_parse_double(fields[0], &yield_stress) ||
+        !ccx_parse_double(fields[1], &plastic_strain)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*CYCLIC HARDENING 需要屈服应力和等效塑性应变两个有限数");
+        return state->error->code;
+    }
+    status = ccx_model_add_cyclic_point(state->model, state->active_material,
+                                        yield_stress, plastic_strain,
+                                        state->error);
+    stamp_error_line(state);
+    return status;
+}
+
+/*
+ * 解析一行或多行 *HYPERELASTIC 模型数据并累计到模型参数。
+ * state：解析器状态；fields：数据字段；count：字段数量。
+ * 返回值：成功返回 CCX_OK，格式、温度依赖、字段数量或数值无效返回错误码。
+ * 当累计字段达到当前模型所需数量时调用相应模型设置函数；
+ * N=3 的多项式或 Ogden 模型可分两行给出数据。
+ */
+static int parse_hyperelastic_data(CcxParserState *state, char *fields[],
+                                   int count)
+{
+    double parameters[6];
+    double coefficients[9];
+    double mu[3];
+    double alpha[3];
+    double d[3];
+    double value;
+    int coefficient_count;
+    int i;
+    int status;
+
+    if (state->hyperelastic_pending_count + count >
+        state->hyperelastic_required) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                       "当前实现只支持无温度依赖的 *HYPERELASTIC 数据");
         return state->error->code;
     }
-    if (count != 2 || !ccx_parse_double(fields[0], &c10) ||
-        !ccx_parse_double(fields[1], &d1)) {
-        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*HYPERELASTIC,NEO HOOKE 需要 C10 和 D1 两个有限数");
-        return state->error->code;
+    for (i = 0; i < count; ++i) {
+        if (!ccx_parse_double(fields[i], &value)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*HYPERELASTIC 参数必须为有限数");
+            return state->error->code;
+        }
+        state->hyperelastic_pending[state->hyperelastic_pending_count + i] =
+            value;
     }
-    status = ccx_model_set_hyperelastic_neo_hooke(
-        state->model, state->active_material, c10, d1, state->error);
+    state->hyperelastic_pending_count += count;
+    if (state->hyperelastic_pending_count != state->hyperelastic_required) {
+        return CCX_OK;
+    }
+    memset(parameters, 0, sizeof(parameters));
+    memset(coefficients, 0, sizeof(coefficients));
+    memset(mu, 0, sizeof(mu));
+    memset(alpha, 0, sizeof(alpha));
+    memset(d, 0, sizeof(d));
+    switch (state->hyperelastic_model) {
+    case 1:
+    case 2:
+    case 3:
+    case 4:
+        for (i = 0; i < state->hyperelastic_required; ++i) {
+            parameters[i] = state->hyperelastic_pending[i];
+        }
+        status = ccx_model_set_hyperelastic(
+            state->model, state->active_material,
+            state->hyperelastic_model, parameters,
+            state->hyperelastic_required, state->error);
+        break;
+    case 5:
+        for (i = 0; i < state->hyperelastic_order; ++i) {
+            mu[i] = state->hyperelastic_pending[2 * i];
+            alpha[i] = state->hyperelastic_pending[2 * i + 1];
+            d[i] = state->hyperelastic_pending[2 * state->hyperelastic_order + i];
+        }
+        status = ccx_model_set_hyperelastic_ogden(
+            state->model, state->active_material,
+            state->hyperelastic_order, mu, alpha, d, state->error);
+        break;
+    case 6:
+        coefficient_count = (state->hyperelastic_order == 2) ? 5 : 9;
+        for (i = 0; i < coefficient_count; ++i) {
+            coefficients[i] = state->hyperelastic_pending[i];
+        }
+        for (i = 0; i < state->hyperelastic_order; ++i) {
+            d[i] = state->hyperelastic_pending[coefficient_count + i];
+        }
+        status = ccx_model_set_hyperelastic_polynomial(
+            state->model, state->active_material,
+            state->hyperelastic_order, 0, coefficients, d, state->error);
+        break;
+    case 7:
+        coefficients[0] = state->hyperelastic_pending[0];
+        if (state->hyperelastic_order >= 2) {
+            coefficients[2] = state->hyperelastic_pending[1];
+        }
+        if (state->hyperelastic_order >= 3) {
+            coefficients[5] = state->hyperelastic_pending[2];
+        }
+        for (i = 0; i < state->hyperelastic_order; ++i) {
+            d[i] = state->hyperelastic_pending[state->hyperelastic_order + i];
+        }
+        status = ccx_model_set_hyperelastic_polynomial(
+            state->model, state->active_material,
+            state->hyperelastic_order, 1, coefficients, d, state->error);
+        break;
+    default:
+        ccx_error_set(state->error, CCX_ERR_MODEL, state->line,
+                      "内部超弹性模型编号无效");
+        status = state->error->code;
+        break;
+    }
     stamp_error_line(state);
     return status;
 }
@@ -1484,6 +1626,8 @@ static int parse_el_print_data(CcxParserState *state, char *fields[], int count)
             state->spec->el_print_s = 1;
         } else if (ccx_names_equal(fields[i], "E")) {
             state->spec->el_print_e = 1;
+        } else if (ccx_names_equal(fields[i], "PEEQ")) {
+            state->spec->el_print_peeq = 1;
         } else {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                           "*EL PRINT 不支持输出项 %s", fields[i]);
@@ -1611,21 +1755,40 @@ static int parse_beam_section_data(CcxParserState *state, char *fields[],
                                    int count)
 {
     if (!state->beam_dims_read) {
-        if ((count != 1 && count != 2) ||
-            !ccx_parse_double(fields[0], &state->beam_dim1) ||
-            !(state->beam_dim1 > 0.0)) {
+        int required;
+        int i;
+
+        if (state->beam_shape == 1 || state->beam_shape == 2) {
+            required = (count == 1) ? 1 : 2;
+        } else if (state->beam_shape == 3) {
+            required = 2;
+        } else {
+            required = 6;
+        }
+        if (count < required ||
+            (state->beam_shape >= 3 && count != required) ||
+            count > required) {
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                          "*BEAM SECTION 需要一个或两个正的截面尺寸");
+                          "*BEAM SECTION SECTION=%s 需要 %d 个截面参数",
+                          state->beam_shape == 3 ? "PIPE" :
+                          state->beam_shape == 4 ? "BOX" : "RECT/CIRC",
+                          required);
             return state->error->code;
+        }
+        for (i = 0; i < count; ++i) {
+            if (!ccx_parse_double(fields[i], &state->beam_params[i]) ||
+                !(state->beam_params[i] > 0.0) ||
+                !isfinite(state->beam_params[i])) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*BEAM SECTION 截面参数必须为正的有限数");
+                return state->error->code;
+            }
         }
         if (count == 1) {
-            state->beam_dim2 = state->beam_dim1;
-        } else if (!ccx_parse_double(fields[1], &state->beam_dim2) ||
-                   !(state->beam_dim2 > 0.0)) {
-            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                          "*BEAM SECTION 需要一个或两个正的截面尺寸");
-            return state->error->code;
+            state->beam_params[1] = state->beam_params[0];
         }
+        state->beam_dim1 = state->beam_params[0];
+        state->beam_dim2 = state->beam_params[1];
         state->beam_dims_read = 1;
         return CCX_OK;
     }
@@ -1875,16 +2038,39 @@ static int parse_surface_data(CcxParserState *state, char *fields[], int count)
 }
 
 /*
- * 解析 *SURFACE BEHAVIOR 的线性压力-过盈数据行。
+ * 解析 *SURFACE BEHAVIOR 的数据行：LINEAR 读取正法向刚度，
+ * EXPONENTIAL 读取正的 c0 和 p0，HARD 不接受数据行。
  * state：解析器状态；fields：数据字段；count：字段数量。
- * 只接受一个正的法向罚刚度字段。返回值：成功返回 CCX_OK，否则返回错误码。
+ * 返回值：成功返回 CCX_OK，否则返回错误码。
  */
 static int parse_surface_behavior_data(CcxParserState *state, char *fields[],
                                        int count)
 {
+    double c0;
+    double p0;
     double stiffness;
     int status;
 
+    if (state->surface_behavior_mode == 2) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=HARD "
+                      "不接受数据行");
+        return state->error->code;
+    }
+    if (state->surface_behavior_mode == 3) {
+        if (count != 2 || !ccx_parse_double(fields[0], &c0) ||
+            !ccx_parse_double(fields[1], &p0) ||
+            !(c0 > 0.0) || !(p0 > 0.0)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=EXPONENTIAL "
+                          "需要正的 c0 和 p0");
+            return state->error->code;
+        }
+        status = ccx_model_set_surface_behavior_exponential(
+            state->model, state->active_interaction, c0, p0, state->error);
+        stamp_error_line(state);
+        return status;
+    }
     if (count != 1 || !ccx_parse_double(fields[0], &stiffness) ||
         !(stiffness > 0.0)) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
@@ -2005,7 +2191,7 @@ static int parse_tie_data(CcxParserState *state, char *fields[], int count)
     }
     status = ccx_model_add_tie(state->model, state->tie_name, slave_surface,
                                master_surface, state->tie_tolerance,
-                               state->error);
+                               state->tie_adjust, state->error);
     stamp_error_line(state);
     return status;
 }
@@ -2572,6 +2758,9 @@ static int process_data_line(CcxParserState *state, char *line)
     case BLOCK_PLASTIC:
         status = parse_plastic_data(state, fields, count);
         break;
+    case BLOCK_CYCLIC_HARDENING:
+        status = parse_cyclic_data(state, fields, count);
+        break;
     case BLOCK_HYPERELASTIC:
         status = parse_hyperelastic_data(state, fields, count);
         break;
@@ -2844,12 +3033,27 @@ static int handle_elset(CcxParserState *state, const CcxKeyword *keyword)
  */
 static int handle_boundary(CcxParserState *state, const CcxKeyword *keyword)
 {
+    static const char *const allowed[] = {"AMPLITUDE"};
+    const char *amplitude_name;
+    ccx_int amplitude_index = CCX_INDEX_NONE;
     int status;
 
-    status = validate_options(keyword, NULL, 0, state);
+    status = validate_options(keyword, allowed,
+                              sizeof(allowed) / sizeof(allowed[0]), state);
     if (status != CCX_OK) {
         return status;
     }
+    amplitude_name = find_option(keyword, "AMPLITUDE");
+    if (amplitude_name != NULL) {
+        amplitude_index = ccx_model_find_amplitude(state->model,
+                                                   amplitude_name);
+        if (amplitude_index == CCX_INDEX_NONE) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*BOUNDARY 引用了不存在的振幅：%s", amplitude_name);
+            return state->error->code;
+        }
+    }
+    state->boundary_amplitude = amplitude_index;
     begin_block(state, BLOCK_BOUNDARY);
     return CCX_OK;
 }
@@ -2945,7 +3149,7 @@ static int handle_elastic(CcxParserState *state, const CcxKeyword *keyword)
 }
 
 /*
- * 处理 *PLASTIC 关键字：只接受 HARDENING=ISOTROPIC 的增量 J2 塑性。
+ * 处理 *PLASTIC 关键字：接受 ISOTROPIC、KINEMATIC 和 COMBINED 硬化。
  * state：解析器状态；keyword：关键字结构。
  * 返回值：成功返回 CCX_OK，位置、选项或材料状态无效返回相应错误码。
  */
@@ -2954,6 +3158,7 @@ static int handle_plastic(CcxParserState *state, const CcxKeyword *keyword)
     static const char *const allowed[] = {"HARDENING"};
     const char *hardening;
     const CcxMaterial *material;
+    int hardening_kind = CCX_PLASTIC_HARDENING_ISOTROPIC;
     int status;
 
     if (state->spec->has_step) {
@@ -2967,11 +3172,18 @@ static int handle_plastic(CcxParserState *state, const CcxKeyword *keyword)
         return status;
     }
     hardening = find_option(keyword, "HARDENING");
-    if (hardening != NULL && !ccx_names_equal(hardening, "ISOTROPIC")) {
-        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "当前实现只支持 *PLASTIC,HARDENING=ISOTROPIC：%s",
-                      hardening);
-        return state->error->code;
+    if (hardening != NULL) {
+        if (ccx_names_equal(hardening, "ISOTROPIC")) {
+            hardening_kind = CCX_PLASTIC_HARDENING_ISOTROPIC;
+        } else if (ccx_names_equal(hardening, "KINEMATIC")) {
+            hardening_kind = CCX_PLASTIC_HARDENING_KINEMATIC;
+        } else if (ccx_names_equal(hardening, "COMBINED")) {
+            hardening_kind = CCX_PLASTIC_HARDENING_COMBINED;
+        } else {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "不支持的 *PLASTIC,HARDENING 选项：%s", hardening);
+            return state->error->code;
+        }
     }
     if (!in_material_context(state)) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
@@ -2995,12 +3207,68 @@ static int handle_plastic(CcxParserState *state, const CcxKeyword *keyword)
                       "材料塑性定义重复：%s", material->name);
         return state->error->code;
     }
+    status = ccx_model_set_plastic_hardening(state->model,
+                                             state->active_material,
+                                             hardening_kind, state->error);
+    if (status != CCX_OK) {
+        stamp_error_line(state);
+        return status;
+    }
     begin_block(state, BLOCK_PLASTIC);
     return CCX_OK;
 }
 
 /*
- * 处理 *HYPERELASTIC 关键字：当前只支持 NEO HOOKE 模型。
+ * 处理 *CYCLIC HARDENING 关键字：为混合硬化材料定义各向同性曲线。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，位置、选项或材料状态无效返回相应错误码。
+ */
+static int handle_cyclic_hardening(CcxParserState *state,
+                                   const CcxKeyword *keyword)
+{
+    const CcxMaterial *material;
+    int status;
+
+    if (state->spec->has_step) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*CYCLIC HARDENING 必须位于 *STEP 之前");
+        return state->error->code;
+    }
+    status = validate_options(keyword, NULL, 0, state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (!in_material_context(state)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*CYCLIC HARDENING 必须位于同一材料的属性定义序列内");
+        return state->error->code;
+    }
+    material = &state->model->materials[state->active_material];
+    if (!material->plastic_defined) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*CYCLIC HARDENING 前必须定义 *PLASTIC：%s",
+                      material->name);
+        return state->error->code;
+    }
+    if (material->plastic_hardening != CCX_PLASTIC_HARDENING_COMBINED) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*CYCLIC HARDENING 只能用于 HARDENING=COMBINED：%s",
+                      material->name);
+        return state->error->code;
+    }
+    if (material->cyclic_point_count > 0) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*CYCLIC HARDENING 定义重复：%s", material->name);
+        return state->error->code;
+    }
+    begin_block(state, BLOCK_CYCLIC_HARDENING);
+    return CCX_OK;
+}
+
+/*
+ * 处理 *HYPERELASTIC 关键字：支持 NEO HOOKE、MOONEY-RIVLIN、YEOH、
+ * ARRUDA-BOYCE、OGDEN（N=1 到 3）、POLYNOMIAL（N=1 到 3）和
+ * REDUCED POLYNOMIAL（N=1 到 3）；一阶多项式保持既有等价映射。
  * state：解析器状态；keyword：关键字结构。
  * 返回值：成功返回 CCX_OK，位置、模型选项或材料状态无效返回相应错误码。
  */
@@ -3008,7 +3276,11 @@ static int handle_hyperelastic(CcxParserState *state,
                                const CcxKeyword *keyword)
 {
     const CcxMaterial *material;
-    int selected = 0;
+    int model = 0;
+    int order = 1;
+    int order_given = 0;
+    int required = 0;
+    int coefficient_count;
     int i;
 
     if (state->spec->has_step) {
@@ -3036,21 +3308,115 @@ static int handle_hyperelastic(CcxParserState *state,
     for (i = 0; i < keyword->option_count; ++i) {
         const char *name = keyword->option_name[i];
         const char *value = keyword->option_value[i];
-        if ((ccx_names_equal(name, "NEO HOOKE") && value[0] == '\0') ||
-            (ccx_names_equal(name, "MODEL") &&
-             ccx_names_equal(value, "NEO HOOKE"))) {
+        const char *model_text = NULL;
+        int selected = 0;
+
+        if (value[0] != '\0') {
+            if (ccx_names_equal(name, "MODEL")) {
+                model_text = value;
+            } else if (ccx_names_equal(name, "N")) {
+                ccx_int parsed_order;
+                if (!ccx_parse_int64(value, &parsed_order) ||
+                    parsed_order < 1 || parsed_order > 3) {
+                    ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                                  "*HYPERELASTIC 的 N 必须为 1 到 3 的整数");
+                    return state->error->code;
+                }
+                order = (int)parsed_order;
+                order_given = 1;
+                continue;
+            } else {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                              "不支持 *HYPERELASTIC 选项 %s=%s", name, value);
+                return state->error->code;
+            }
+        } else {
+            model_text = name;
+        }
+        if (ccx_names_equal(model_text, "NEO HOOKE")) {
             selected = 1;
+        } else if (ccx_names_equal(model_text, "MOONEY-RIVLIN")) {
+            selected = 2;
+        } else if (ccx_names_equal(model_text, "YEOH")) {
+            selected = 3;
+        } else if (ccx_names_equal(model_text, "ARRUDA-BOYCE")) {
+            selected = 4;
+        } else if (ccx_names_equal(model_text, "OGDEN")) {
+            selected = 5;
+        } else if (ccx_names_equal(model_text, "POLYNOMIAL")) {
+            selected = 6;
+        } else if (ccx_names_equal(model_text, "REDUCED POLYNOMIAL")) {
+            selected = 7;
         } else {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "当前实现只支持 *HYPERELASTIC,NEO HOOKE");
+                          "不支持 *HYPERELASTIC 模型：%s", model_text);
             return state->error->code;
         }
+        if (model != 0 && model != selected) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*HYPERELASTIC 模型选项重复或冲突");
+            return state->error->code;
+        }
+        model = selected;
     }
-    if (!selected) {
+    if (model == 0) {
+        model = 6;
+    }
+    if (model == 6 || model == 7) {
+        if (order == 1) {
+            if (model == 6) {
+                model = 2;
+            } else {
+                model = 1;
+            }
+        }
+    } else if (model == 5) {
+        if (order < 1 || order > 3) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*HYPERELASTIC,OGDEN 的 N 必须为 1 到 3 的整数");
+            return state->error->code;
+        }
+    } else if (order_given) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "当前实现只支持 *HYPERELASTIC,NEO HOOKE");
+                      "只有 OGDEN、POLYNOMIAL 或 REDUCED POLYNOMIAL 接受 N 选项");
         return state->error->code;
     }
+    switch (model) {
+    case 1:
+        required = 2;
+        break;
+    case 2:
+    case 4:
+        required = 3;
+        break;
+    case 3:
+        required = 6;
+        break;
+    case 5:
+        required = 3 * order;
+        break;
+    case 6:
+        coefficient_count = (order == 2) ? 5 : 9;
+        required = coefficient_count + order;
+        break;
+    case 7:
+        required = 2 * order;
+        break;
+    default:
+        ccx_error_set(state->error, CCX_ERR_MODEL, state->line,
+                      "超弹性模型编号无效");
+        return state->error->code;
+    }
+    if (required > 12) {
+        ccx_error_set(state->error, CCX_ERR_MODEL, state->line,
+                      "超弹性参数数量超出内部上限");
+        return state->error->code;
+    }
+    state->hyperelastic_model = model;
+    state->hyperelastic_order = order;
+    state->hyperelastic_required = required;
+    state->hyperelastic_pending_count = 0;
+    memset(state->hyperelastic_pending, 0, sizeof(state->hyperelastic_pending));
     begin_block(state, BLOCK_HYPERELASTIC);
     return CCX_OK;
 }
@@ -3405,9 +3771,14 @@ static int handle_beam_section(CcxParserState *state, const CcxKeyword *keyword)
         state->beam_shape = 1;
     } else if (ccx_names_equal(section, "CIRC")) {
         state->beam_shape = 2;
+    } else if (ccx_names_equal(section, "PIPE")) {
+        state->beam_shape = 3;
+    } else if (ccx_names_equal(section, "BOX")) {
+        state->beam_shape = 4;
     } else {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "不支持梁截面 SECTION=%s；阶段3只支持 RECT 或 CIRC", section);
+                      "不支持梁截面 SECTION=%s；支持 RECT、CIRC、PIPE 或 BOX",
+                      section);
         return state->error->code;
     }
     if (strlen(elset) >= sizeof(state->section_elset) ||
@@ -3422,6 +3793,7 @@ static int handle_beam_section(CcxParserState *state, const CcxKeyword *keyword)
     state->beam_dims_read = 0;
     state->beam_dim1 = 0.0;
     state->beam_dim2 = 0.0;
+    memset(state->beam_params, 0, sizeof(state->beam_params));
     state->beam_axis[0] = 0.0;
     state->beam_axis[1] = 0.0;
     state->beam_axis[2] = -1.0;
@@ -3630,11 +4002,31 @@ static int handle_surface_behavior(CcxParserState *state,
         return status;
     }
     behavior = find_option(keyword, "PRESSURE-OVERCLOSURE");
-    if (behavior == NULL || !ccx_names_equal(behavior, "LINEAR")) {
+    if (behavior == NULL ||
+        (!ccx_names_equal(behavior, "LINEAR") &&
+         !ccx_names_equal(behavior, "HARD") &&
+         !ccx_names_equal(behavior, "EXPONENTIAL"))) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                       "*SURFACE BEHAVIOR 只支持 "
-                      "PRESSURE-OVERCLOSURE=LINEAR");
+                      "PRESSURE-OVERCLOSURE=LINEAR、HARD 或 EXPONENTIAL");
         return state->error->code;
+    }
+    if (ccx_names_equal(behavior, "LINEAR")) {
+        state->surface_behavior_mode = 1;
+    } else if (ccx_names_equal(behavior, "HARD")) {
+        state->surface_behavior_mode = 2;
+    } else {
+        state->surface_behavior_mode = 3;
+    }
+    if (state->surface_behavior_mode == 2) {
+        int status;
+
+        status = ccx_model_set_surface_behavior_hard(
+            state->model, state->active_interaction, state->error);
+        stamp_error_line(state);
+        if (status != CCX_OK) {
+            return status;
+        }
     }
     begin_block(state, BLOCK_SURFACE_BEHAVIOR);
     return CCX_OK;
@@ -3757,13 +4149,15 @@ static int handle_tie(CcxParserState *state, const CcxKeyword *keyword)
         return state->error->code;
     }
     adjust = find_option(keyword, "ADJUST");
-    if (adjust != NULL && !ccx_names_equal(adjust, "NO")) {
+    if (adjust != NULL && !ccx_names_equal(adjust, "NO") &&
+        !ccx_names_equal(adjust, "YES")) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "*TIE 当前只支持 ADJUST=NO");
+                      "*TIE 的 ADJUST 只支持 YES 或 NO");
         return state->error->code;
     }
     snprintf(state->tie_name, sizeof(state->tie_name), "%s", name);
     state->tie_tolerance = tolerance_value;
+    state->tie_adjust = (adjust != NULL && ccx_names_equal(adjust, "YES")) ? 1 : 0;
     begin_block(state, BLOCK_TIE);
     return CCX_OK;
 }
@@ -4074,6 +4468,7 @@ static int handle_step(CcxParserState *state, const CcxKeyword *keyword)
         state->spec->node_print_v = 0;
         state->spec->el_print_s = 0;
         state->spec->el_print_e = 0;
+        state->spec->el_print_peeq = 0;
         state->spec->el_print_frequency = 1.0;
         state->spec->node_print_frequency = 1.0;
         state->spec->el_print_elset[0] = '\0';
@@ -4103,6 +4498,7 @@ static int handle_step(CcxParserState *state, const CcxKeyword *keyword)
     state->spec->static_time_period = 1.0;
     state->spec->static_min_increment = 1.0e-6;
     state->spec->static_max_increment = 1.0;
+    state->spec->static_direct = 0;
     state->spec->step_time = 1.0;
     begin_block(state, BLOCK_STEP);
     return CCX_OK;
@@ -4115,9 +4511,12 @@ static int handle_step(CcxParserState *state, const CcxKeyword *keyword)
  */
 static int handle_static(CcxParserState *state, const CcxKeyword *keyword)
 {
+    static const char *const allowed[] = {"DIRECT"};
+    const char *direct_text;
     int status;
 
-    status = validate_options(keyword, NULL, 0, state);
+    status = validate_options(keyword, allowed,
+                              sizeof(allowed) / sizeof(allowed[0]), state);
     if (status != CCX_OK) {
         return status;
     }
@@ -4137,6 +4536,13 @@ static int handle_static(CcxParserState *state, const CcxKeyword *keyword)
         return state->error->code;
     }
     state->spec->has_static = 1;
+    direct_text = find_option(keyword, "DIRECT");
+    if (direct_text != NULL && *direct_text != '\0') {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*STATIC 的 DIRECT 选项不接受取值");
+        return state->error->code;
+    }
+    state->spec->static_direct = (direct_text != NULL) ? 1 : 0;
     state->spec->static_initial_increment = 1.0;
     state->spec->static_time_period = 1.0;
     state->spec->static_min_increment = 1.0e-6;
@@ -4310,6 +4716,11 @@ static int handle_frequency(CcxParserState *state, const CcxKeyword *keyword)
                       "同一分析步中分析类型重复定义");
         return state->error->code;
     }
+    if (state->spec->step_max_increments != 0) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*STEP,INC 仅支持 *DYNAMIC 分析步");
+        return state->error->code;
+    }
     state->spec->has_frequency = 1;
     state->spec->eigen_count = 1;
     state->spec->frequency_lower = 0.0;
@@ -4341,6 +4752,11 @@ static int handle_buckle(CcxParserState *state, const CcxKeyword *keyword)
         state->spec->has_buckle) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "同一分析步中分析类型重复定义");
+        return state->error->code;
+    }
+    if (state->spec->step_max_increments != 0) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*STEP,INC 仅支持 *DYNAMIC 分析步");
         return state->error->code;
     }
     state->spec->has_buckle = 1;
@@ -4402,9 +4818,10 @@ static int parse_frequency_option(const char *text, double *value,
 {
     ccx_int frequency;
 
-    if (!ccx_parse_int64(text, &frequency) || frequency < 0) {
+    if (!ccx_parse_int64(text, &frequency) || frequency < 0 ||
+        frequency > INT_MAX) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "FREQUENCY 必须为非负整数");
+                      "FREQUENCY 必须为非负整数且不超过 INT_MAX");
         return state->error->code;
     }
     *value = (double)frequency;
@@ -4580,9 +4997,9 @@ static int handle_node_file(CcxParserState *state, const CcxKeyword *keyword)
     frequency = find_option(keyword, "FREQUENCY");
     if (frequency != NULL) {
         if (!ccx_parse_int64(frequency, &frequency_value) ||
-            frequency_value < 0) {
+            frequency_value < 0 || frequency_value > INT_MAX) {
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                          "*NODE FILE 的 FREQUENCY 必须为非负整数");
+                          "*NODE FILE 的 FREQUENCY 必须为非负整数且不超过 INT_MAX");
             return state->error->code;
         }
         state->spec->node_file_frequency = (int)frequency_value;
@@ -4632,9 +5049,9 @@ static int handle_el_file(CcxParserState *state, const CcxKeyword *keyword)
     frequency = find_option(keyword, "FREQUENCY");
     if (frequency != NULL) {
         if (!ccx_parse_int64(frequency, &frequency_value) ||
-            frequency_value < 0) {
+            frequency_value < 0 || frequency_value > INT_MAX) {
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                          "*EL FILE 的 FREQUENCY 必须为非负整数");
+                          "*EL FILE 的 FREQUENCY 必须为非负整数且不超过 INT_MAX");
             return state->error->code;
         }
         state->spec->el_file_frequency = (int)frequency_value;
@@ -4711,6 +5128,7 @@ static int process_keyword_line(CcxParserState *state, char *line)
         !ccx_names_equal(keyword.keyword, "*DENSITY") &&
         !ccx_names_equal(keyword.keyword, "*EXPANSION") &&
         !ccx_names_equal(keyword.keyword, "*PLASTIC") &&
+        !ccx_names_equal(keyword.keyword, "*CYCLIC HARDENING") &&
         !ccx_names_equal(keyword.keyword, "*HYPERELASTIC")) {
         state->active_material = CCX_INDEX_NONE;
     }
@@ -4738,6 +5156,8 @@ static int process_keyword_line(CcxParserState *state, char *line)
         status = handle_elastic(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*PLASTIC")) {
         status = handle_plastic(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*CYCLIC HARDENING")) {
+        status = handle_cyclic_hardening(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*HYPERELASTIC")) {
         status = handle_hyperelastic(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*AMPLITUDE")) {
@@ -4866,6 +5286,15 @@ static int validate_final_state(CcxParserState *state)
                           state->model->materials[i].name);
             return state->error->code;
         }
+        if (state->model->materials[i].plastic_defined &&
+            state->model->materials[i].plastic_hardening ==
+                CCX_PLASTIC_HARDENING_COMBINED &&
+            state->model->materials[i].cyclic_point_count == 0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "HARDENING=COMBINED 需要 *CYCLIC HARDENING 曲线：%s",
+                          state->model->materials[i].name);
+            return state->error->code;
+        }
     }
     for (i = 0; i < (size_t)state->model->element_count; ++i) {
         const CcxElementTypeInfo *info =
@@ -4962,6 +5391,7 @@ int ccx_input_parse_file(const char *path, CcxModel *model, CcxAnalysisSpec *spe
     state.coupling_surface = CCX_INDEX_NONE;
     state.active_amplitude = CCX_INDEX_NONE;
     state.load_amplitude = CCX_INDEX_NONE;
+    state.boundary_amplitude = CCX_INDEX_NONE;
 
     while (fgets(buffer, sizeof(buffer), file) != NULL) {
         int next_char;

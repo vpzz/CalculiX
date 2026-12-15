@@ -484,6 +484,26 @@ static void test_eigen_errors(void)
         "*SOLID SECTION,ELSET=EALL,MATERIAL=MAT\n1.\n"
         "*BOUNDARY\n1,1,3\n2,2,3\n*STEP\n"
         "*FREQUENCY,STORAGE=YES\n1\n*END STEP\n";
+    static const char *const frequency_inc =
+        "*NODE\n1,0,0,0\n2,1,0,0\n"
+        "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=MAT\n*ELASTIC\n1000.,0.3\n*DENSITY\n1.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=MAT\n1.\n"
+        "*BOUNDARY\n1,1,3\n2,2,3\n*STEP,INC=2\n*FREQUENCY\n1\n*END STEP\n";
+    static const char *const buckle_inc =
+        "*NODE\n1,0,0,0\n2,1,0,0\n"
+        "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=MAT\n*ELASTIC\n1000.,0.3\n*DENSITY\n1.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=MAT\n1.\n"
+        "*BOUNDARY\n1,1,3\n2,2,3\n*STEP,INC=2\n*BUCKLE\n1\n"
+        "*CLOAD\n2,1,1.\n*END STEP\n";
+    static const char *const huge_request =
+        "*NODE\n1,0,0,0\n2,1,0,0\n"
+        "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=MAT\n*ELASTIC\n1000.,0.3\n*DENSITY\n1.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=MAT\n1.\n"
+        "*BOUNDARY\n1,1,3\n2,2,3\n*STEP\n*FREQUENCY\n"
+        "9223372036854775807\n*END STEP\n";
     CcxModel model;
     CcxAnalysisSpec spec;
     CcxEigenResult result;
@@ -518,6 +538,30 @@ static void test_eigen_errors(void)
                             &model, &spec, &result, &error);
     EIGEN_CHECK(status != CCX_OK && strstr(error.message, "不支持") != NULL,
                 "*FREQUENCY 未支持选项应显式拒绝");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_eigen_case("eigen_frequency_inc.inp", frequency_inc,
+                            &model, &spec, &result, &error);
+    EIGEN_CHECK(status != CCX_OK && strstr(error.message, "INC") != NULL,
+                "模态步使用 *STEP,INC 应明确拒绝");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_eigen_case("eigen_buckle_inc.inp", buckle_inc,
+                            &model, &spec, &result, &error);
+    EIGEN_CHECK(status != CCX_OK && strstr(error.message, "INC") != NULL,
+                "屈曲步使用 *STEP,INC 应明确拒绝");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_eigen_case("eigen_huge_request.inp", huge_request,
+                            &model, &spec, &result, &error);
+    EIGEN_CHECK(status == CCX_OK && result.mode_count == 1,
+                "超大模态请求数量应按实际自由方程数限制后求得单阶模态");
     ccx_eigen_result_free(&result);
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);

@@ -795,14 +795,6 @@ static void test_nlgeom_errors(void)
         "*SOLID SECTION,ELSET=E,MATERIAL=M\n1.\n"
         "*BOUNDARY\n1,1,2\n4,1,1\n"
         "*STEP,NLGEOM\n*STATIC\n*CLOAD\n2,1,1.\n*END STEP\n";
-    const char *equation =
-        "*NODE\n1,0,0,0\n2,1,0,0\n3,2,0,0\n"
-        "*ELEMENT,TYPE=T3D2,ELSET=E\n1,1,2\n2,2,3\n"
-        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.\n"
-        "*SOLID SECTION,ELSET=E,MATERIAL=M\n1.\n"
-        "*BOUNDARY\n1,1,3\n3,2,3\n"
-        "*EQUATION\n2\n3,1,1.,2,1,-1.\n"
-        "*STEP,NLGEOM\n*STATIC\n*CLOAD\n2,2,1.\n*END STEP\n";
     char text[4096];
     CcxModel model;
     CcxAnalysisSpec spec;
@@ -818,14 +810,6 @@ static void test_nlgeom_errors(void)
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
 
-    status = run_nl_case("nl_error_equation.inp", equation, &model, &spec,
-                         &result, &error);
-    NL_CHECK(status != CCX_OK && strstr(error.message, "多点约束") != NULL,
-             "几何非线性中多点约束或运动耦合应明确报错");
-    ccx_static_result_free(&result);
-    ccx_analysis_spec_free(&spec);
-    ccx_model_free(&model);
-
     NL_REQUIRE(build_truss_case(text, sizeof(text), 1, 0.5, "",
                                 "", 1),
                "构造含温度载荷的非线性输入失败");
@@ -833,6 +817,254 @@ static void test_nlgeom_errors(void)
                          &result, &error);
     NL_CHECK(status != CCX_OK && strstr(error.message, "温度") != NULL,
              "几何非线性暂不支持温度载荷时应明确报错");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 测试几何非线性静力中的非零指定位移和 *BOUNDARY,AMPLITUDE。
+ */
+static void test_nlgeom_prescribed(void)
+{
+    const char *input =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,2,0,0\n"
+        "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,2\n2,2,3\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n1.\n"
+        "*STEP,NLGEOM\n*STATIC\n"
+        "*BOUNDARY\n1,1,3\n2,2,3\n3,2,3\n3,1,1,0.1\n"
+        "*NODE PRINT,NSET=NALL\nU\nRF\n*END STEP\n";
+    const char *amplitudes =
+        "*AMPLITUDE,NAME=BA\n0.,0.,1.,0.5\n";
+    char with_amplitude[4096];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    int status;
+    int written;
+
+    status = run_nl_case("nl_presc.inp", input, &model, &spec, &result,
+                         &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    NL_CHECK(fabs(result.displacements[3] - 0.05) < 1.0e-10 &&
+                 fabs(result.displacements[6] - 0.1) < 1.0e-10,
+             "非零指定位移应满足对称链式桁架位移解");
+    NL_CHECK(fabs(result.reactions[0] + 53.8125) < 1.0e-6 &&
+                 fabs(result.reactions[6] - 53.8125) < 1.0e-6,
+             "非零指定位移应产生正确的端部反力");
+    NL_CHECK(result.max_free_residual < 1.0e-8,
+             "非零指定位移下自由方程应平衡");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    written = snprintf(with_amplitude, sizeof(with_amplitude), "%s%s",
+                       amplitudes, input);
+    NL_REQUIRE(written > 0 && (size_t)written < sizeof(with_amplitude),
+               "构造振幅边界输入失败");
+    {
+        char *boundary = strstr(with_amplitude, "*BOUNDARY");
+        if (boundary != NULL) {
+            memmove(boundary + strlen("*BOUNDARY") + strlen(",AMPLITUDE=BA"),
+                    boundary + strlen("*BOUNDARY"),
+                    strlen(boundary + strlen("*BOUNDARY")) + 1);
+            memcpy(boundary, "*BOUNDARY,AMPLITUDE=BA",
+                   strlen("*BOUNDARY,AMPLITUDE=BA"));
+        }
+    }
+    status = run_nl_case("nl_presc_amp.inp", with_amplitude, &model, &spec,
+                         &result, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    NL_CHECK(fabs(result.displacements[3] - 0.025) < 1.0e-10 &&
+                 fabs(result.displacements[6] - 0.05) < 1.0e-10,
+             "边界振幅应缩放非零指定位移");
+    NL_CHECK(fabs(result.reactions[6] - 25.9453125) < 1.0e-6,
+             "边界振幅缩放后反力应与末态位移一致");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 构造均匀受热的单 C3D8 立方体输入，static_line 为 *STATIC 行，
+ * 其中 direct 为 1 时使用 *STATIC,DIRECT。
+ * buffer：输出文本；size：缓冲区大小；direct：是否启用 DIRECT；
+ * static_line：*STATIC 数据行。返回值：成功返回 1，缓冲区不足返回 0。
+ */
+static int build_thermal_cube(char *buffer, size_t size, int direct,
+                              const char *static_line)
+{
+    return snprintf(
+               buffer, size,
+               "*NODE,NSET=NALL\n"
+               "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+               "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+               "*ELEMENT,TYPE=C3D8,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n"
+               "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n*EXPANSION\n1.e-5\n"
+               "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n"
+               "*INITIAL CONDITIONS,TYPE=TEMPERATURE\nNALL,0.\n"
+               "*STEP,NLGEOM\n*STATIC%s\n%s\n"
+               "*BOUNDARY\n1,1,3\n4,1,1\n5,1,1\n8,1,1\n"
+               "2,2,2\n5,2,2\n6,2,2\n2,3,3\n3,3,3\n4,3,3\n"
+               "*TEMPERATURE\nNALL,100.\n"
+               "*NODE PRINT,NSET=NALL\nU\nRF\n*END STEP\n",
+               direct ? ",DIRECT" : "", static_line) < (int)size;
+}
+
+/*
+ * 测试几何非线性静力温度载荷的自由热膨胀精确解和增量历史输出。
+ */
+static void test_nlgeom_temperature_and_direct(void)
+{
+    char text[4096];
+    char base[1024];
+    char path[1200];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double alpha_temperature = 1.0e-5 * 100.0;
+    double expected = sqrt(1.0 + 2.0 * alpha_temperature) - 1.0;
+    int status;
+    int i;
+
+    NL_REQUIRE(build_thermal_cube(text, sizeof(text), 0, ""),
+               "构造非线性热膨胀输入失败");
+    status = run_nl_case("nl_thermal_free.inp", text, &model, &spec, &result,
+                         &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    NL_CHECK(fabs(result.displacements[3] - expected) < 1.0e-10 &&
+                 fabs(result.displacements[6] - expected) < 1.0e-10 &&
+                 fabs(result.displacements[7] - expected) < 1.0e-10 &&
+                 fabs(result.displacements[14] - expected) < 1.0e-10,
+             "均匀热膨胀位移应等于 Green-Lagrange 热应变精确解");
+    for (i = 0; i < 8; ++i) {
+        NL_CHECK(fabs(result.reactions[i * 3]) < 1.0e-6 &&
+                     fabs(result.reactions[i * 3 + 1]) < 1.0e-6 &&
+                     fabs(result.reactions[i * 3 + 2]) < 1.0e-6,
+                 "自由热膨胀反力应接近零");
+    }
+    for (i = 0; i < 8 * 6; ++i) {
+        NL_CHECK(fabs(result.element_stress[i]) < 1.0e-5,
+                 "自由热膨胀应力应接近零");
+    }
+    NL_CHECK(result.history_count >= 1,
+             "非线性静力应记录收敛增量历史");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    NL_REQUIRE(build_thermal_cube(text, sizeof(text), 1,
+                                  "0.25,1.,1e-6,1.0"),
+               "构造 DIRECT 热膨胀输入失败");
+    status = run_nl_case("nl_thermal_direct.inp", text, &model, &spec,
+                         &result, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    NL_CHECK(spec.static_direct == 1, "应解析 *STATIC,DIRECT 选项");
+    NL_CHECK(result.history_count == 4, "固定增量应恰好完成四个增量");
+    for (i = 0; i < result.history_count; ++i) {
+        NL_CHECK(result.history_increments[i] == i + 1 &&
+                     fabs(result.history_times[i] -
+                          0.25 * (double)(i + 1)) < 1.0e-12 &&
+                     result.history_iterations[i] >= 1 &&
+                     result.history_residuals[i] < 1.0e-8,
+                 "固定增量历史序号、时间和残差应正确");
+    }
+    snprintf(base, sizeof(base), "%s/nl_thermal_direct_out", g_nl_workdir);
+    status = ccx_output_write_results(&model, &spec, &result, base, &error);
+    NL_REQUIRE(status == CCX_OK, "固定增量结果文件应能写出");
+    snprintf(path, sizeof(path), "%s.sta", base);
+    NL_CHECK(file_contains(path, "2.500000E-01") &&
+                 file_contains(path, "5.000000E-01") &&
+                 file_contains(path, "7.500000E-01"),
+             "STA 应逐增量记录时间");
+    snprintf(path, sizeof(path), "%s.cvg", base);
+    NL_CHECK(file_contains(path, "ITER") &&
+                 file_contains(path, "RESID"),
+             "CVG 应包含收敛摘要表头");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    NL_REQUIRE(build_thermal_cube(text, sizeof(text), 1,
+                                  "0.25,1.,1e-6,1.0"),
+               "构造带 INC 限制的 DIRECT 输入失败");
+    {
+        const char *old_step = "*STEP,NLGEOM\n";
+        char *step = strstr(text, old_step);
+        const char *new_step = "*STEP,NLGEOM,INC=2\n";
+        NL_REQUIRE(step != NULL, "应能找到 NLGEOM 步行");
+        memmove(step + strlen(new_step), step + strlen(old_step),
+                strlen(step + strlen(old_step)) + 1);
+        memcpy(step, new_step, strlen(new_step));
+    }
+    status = run_nl_case("nl_direct_inc_limit.inp", text, &model, &spec,
+                         &result, &error);
+    NL_CHECK(status != CCX_OK && strstr(error.message, "INC") != NULL,
+             "非线性静力应遵守 *STEP,INC 增量上限");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    NL_REQUIRE(build_thermal_cube(text, sizeof(text), 1,
+                                  "0.25,1.,1e-6,1.0"),
+               "构造带充足 INC 上限的 DIRECT 输入失败");
+    {
+        const char *old_step = "*STEP,NLGEOM\n";
+        char *step = strstr(text, old_step);
+        const char *new_step = "*STEP,NLGEOM,INC=4\n";
+        NL_REQUIRE(step != NULL, "应能找到 NLGEOM 步行");
+        memmove(step + strlen(new_step), step + strlen(old_step),
+                strlen(step + strlen(old_step)) + 1);
+        memcpy(step, new_step, strlen(new_step));
+    }
+    status = run_nl_case("nl_direct_inc_ok.inp", text, &model, &spec,
+                         &result, &error);
+    NL_CHECK(status == CCX_OK && result.history_count == 4,
+             "增量上限等于实际增量数时应成功完成");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 测试几何非线性静力中的齐次多点约束消元。
+ */
+static void test_nlgeom_mpc(void)
+{
+    const char *input =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,2,0,0\n"
+        "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,2\n2,2,3\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.0\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n1.\n"
+        "*BOUNDARY\n1,1,3\n2,2,3\n3,2,3\n"
+        "*EQUATION\n2\n3,1,1.,2,1,-1.\n"
+        "*STEP,NLGEOM\n*STATIC\n*CLOAD\n3,1,1.\n"
+        "*NODE PRINT,NSET=NALL\nU,RF\n*END STEP\n";
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double stretch;
+    int status;
+
+    status = run_nl_case("nl_mpc.inp", input, &model, &spec, &result,
+                         &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    NL_CHECK(result.free_dof_count == 1,
+             "多点约束消元后应只剩一个自由方程");
+    NL_CHECK(fabs(result.displacements[3] - result.displacements[6]) <
+                 1.0e-12,
+             "多点约束应保持依赖自由度位移相等");
+    stretch = 1.0 + result.displacements[3];
+    NL_CHECK(fabs(500.0 * (stretch * stretch * stretch - stretch) - 1.0) <
+                 1.0e-8,
+             "非线性桁架与多点约束组合应满足精确平衡方程");
+    NL_CHECK(fabs(result.reactions[0] + 1.0) < 1.0e-8 &&
+                 result.max_free_residual < 1.0e-8,
+             "非线性多点约束反力应平衡外载荷");
     ccx_static_result_free(&result);
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
@@ -855,6 +1087,9 @@ int main(int argc, char *argv[])
     test_shell_nlgeom();
     test_spring_nlgeom();
     test_nlgeom_errors();
+    test_nlgeom_prescribed();
+    test_nlgeom_temperature_and_direct();
+    test_nlgeom_mpc();
     if (g_nl_failures == 0) {
         printf("几何非线性测试通过：%d 项检查\n", g_nl_checks);
     } else {

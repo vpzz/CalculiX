@@ -41,6 +41,7 @@ typedef struct CcxAnalysisSpec {
 
     int el_print_s;                             /* 是否在 DAT 打印积分点应力。 */
     int el_print_e;                             /* 是否在 DAT 打印积分点总应变。 */
+    int el_print_peeq;                          /* 是否在 DAT 打印等效塑性应变。 */
     double el_print_frequency;                  /* 单元打印频率。 */
     char el_print_elset[CCX_NAME_MAX];          /* 单元打印集合，空串表示全部。 */
 
@@ -61,6 +62,7 @@ typedef struct CcxAnalysisSpec {
     double static_time_period;                  /* *STATIC 分析步总时间。 */
     double static_min_increment;                /* *STATIC 允许的最小增量。 */
     double static_max_increment;                /* *STATIC 允许的最大增量。 */
+    int static_direct;                          /* *STATIC,DIRECT 是否关闭自动增量。 */
     int dynamic_explicit;                       /* 1 表示显式中心差分，0 表示隐式 HHT。 */
     int dynamic_direct;                         /* *DYNAMIC 是否使用 DIRECT 固定步长。 */
     double dynamic_alpha;                       /* 隐式 HHT-α 参数，默认 -0.05。 */
@@ -156,6 +158,11 @@ typedef struct CcxStaticResult {
 
     int is_dynamic;                     /* 是否来自结构动力学分析。 */
     int is_explicit;                    /* 动力学是否使用显式中心差分。 */
+    ccx_int history_count;              /* 非线性静力收敛增量历史记录数量。 */
+    ccx_int *history_increments;        /* 每条增量历史的增量序号。 */
+    double *history_times;              /* 每条增量历史的分析步时间。 */
+    ccx_int *history_iterations;        /* 每条增量历史的迭代次数。 */
+    double *history_residuals;          /* 每条增量历史的相对自由方程残差。 */
     ccx_int dynamic_increment_count;    /* 实际完成的时间增量数。 */
     ccx_int dynamic_output_count;       /* 保存的时间结果快照数量。 */
     ccx_int *dynamic_increments;        /* 每个快照对应的增量序号，长度快照数。 */

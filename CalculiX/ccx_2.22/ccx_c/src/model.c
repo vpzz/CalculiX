@@ -1,5 +1,7 @@
 #include "model.h"
 
+#include "beam_section.h"
+
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -80,6 +82,7 @@ void ccx_model_free(CcxModel *model)
     }
     for (i = 0; i < (size_t)model->material_count; ++i) {
         free(model->materials[i].plastic_points);
+        free(model->materials[i].cyclic_points);
     }
     for (i = 0; i < (size_t)model->amplitude_count; ++i) {
         free(model->amplitudes[i].points);
@@ -299,22 +302,6 @@ int ccx_model_add_element_typed(CcxModel *model, ccx_int id, CcxElementType type
     element->dashpot_dof1 = 0;
     element->dashpot_dof2 = 0;
     return CCX_OK;
-}
-
-/*
- * 向模型加入一个两节点桁架单元，是通用单元添加接口的 T3D2 便捷封装。
- * model：模型；id：单元号；node1_index、node2_index：节点索引；error：错误对象。
- * 返回值：成功返回 CCX_OK，失败返回相应错误码。
- */
-int ccx_model_add_element(CcxModel *model, ccx_int id, ccx_int node1_index,
-                          ccx_int node2_index, CcxError *error)
-{
-    ccx_int nodes[2];
-
-    nodes[0] = node1_index;
-    nodes[1] = node2_index;
-    return ccx_model_add_element_typed(model, id, CCX_ELEMENT_T3D2, nodes, 2,
-                                       error);
 }
 
 /*
@@ -551,6 +538,145 @@ int ccx_model_add_plastic_point(CcxModel *model, ccx_int material_index,
 }
 
 /*
+ * 设置材料的 J2 塑性硬化类型。
+ * model：模型；material_index：材料数组索引；hardening：硬化类型编号，
+ * 0 为各向同性、1 为随动、2 为混合；error：错误对象。
+ * 返回值：成功返回 CCX_OK，材料或硬化类型无效返回相应错误码。
+ * 若已定义 *CYCLIC HARDENING 曲线，则只允许把类型设为混合硬化。
+ */
+int ccx_model_set_plastic_hardening(CcxModel *model, ccx_int material_index,
+                                    int hardening, CcxError *error)
+{
+    CcxMaterial *material;
+
+    if (model == NULL || material_index < 0 ||
+        material_index >= model->material_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "塑性硬化类型引用了不存在的材料");
+        return error->code;
+    }
+    material = &model->materials[material_index];
+    if (material->hyperelastic_defined) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "材料不能同时定义 *PLASTIC 和 *HYPERELASTIC：%s",
+                      material->name);
+        return error->code;
+    }
+    if (hardening != CCX_PLASTIC_HARDENING_ISOTROPIC &&
+        hardening != CCX_PLASTIC_HARDENING_KINEMATIC &&
+        hardening != CCX_PLASTIC_HARDENING_COMBINED) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "不支持的塑性硬化类型：%d", hardening);
+        return error->code;
+    }
+    if (material->cyclic_point_count > 0 &&
+        hardening != CCX_PLASTIC_HARDENING_COMBINED) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "*CYCLIC HARDENING 只能用于 HARDENING=COMBINED：%s",
+                      material->name);
+        return error->code;
+    }
+    material->plastic_hardening = hardening;
+    return CCX_OK;
+}
+
+/*
+ * 向材料的 *CYCLIC HARDENING 各向同性硬化曲线追加数据点。
+ * model：模型；material_index：材料数组索引；yield_stress：von Mises 屈服应力；
+ * plastic_strain：对应等效塑性应变；error：错误对象。
+ * 返回值：成功返回 CCX_OK，材料类型、曲线顺序或数值无效返回相应错误码。
+ * 要求材料已定义 *PLASTIC 且硬化类型为 COMBINED；首点等效塑性应变为 0，
+ * 后续应变严格递增且屈服应力不下降。
+ */
+int ccx_model_add_cyclic_point(CcxModel *model, ccx_int material_index,
+                               double yield_stress, double plastic_strain,
+                               CcxError *error)
+{
+    CcxMaterial *material;
+    CcxPlasticPoint *points;
+    size_t new_capacity;
+    CcxPlasticPoint *last;
+
+    if (model == NULL || material_index < 0 ||
+        material_index >= model->material_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "*CYCLIC HARDENING 引用了不存在的材料");
+        return error->code;
+    }
+    material = &model->materials[material_index];
+    if (material->hyperelastic_defined) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "材料不能同时定义 *PLASTIC 和 *HYPERELASTIC：%s",
+                      material->name);
+        return error->code;
+    }
+    if (!material->plastic_defined) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "*CYCLIC HARDENING 前必须定义 *PLASTIC：%s",
+                      material->name);
+        return error->code;
+    }
+    if (material->plastic_hardening != CCX_PLASTIC_HARDENING_COMBINED) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "*CYCLIC HARDENING 只能用于 HARDENING=COMBINED：%s",
+                      material->name);
+        return error->code;
+    }
+    if (!isfinite(yield_stress) || !(yield_stress > 0.0) ||
+        !isfinite(plastic_strain) || plastic_strain < 0.0) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "*CYCLIC HARDENING 数据必须为有限正值：%s",
+                      material->name);
+        return error->code;
+    }
+    if (material->cyclic_point_count == 0) {
+        if (fabs(plastic_strain) > 1.0e-14) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "*CYCLIC HARDENING 第一个数据点的等效塑性应变必须为 0：%s",
+                          material->name);
+            return error->code;
+        }
+    } else {
+        last = &material->cyclic_points[material->cyclic_point_count - 1];
+        if (!(plastic_strain > last->plastic_strain)) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "*CYCLIC HARDENING 等效塑性应变必须严格递增：%s",
+                          material->name);
+            return error->code;
+        }
+        if (yield_stress < last->yield_stress) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "当前实现只支持非软化 *CYCLIC HARDENING 曲线：%s",
+                          material->name);
+            return error->code;
+        }
+    }
+    if ((size_t)material->cyclic_point_count == material->cyclic_point_capacity) {
+        new_capacity = (material->cyclic_point_capacity == 0)
+                           ? 8
+                           : material->cyclic_point_capacity * 2;
+        if (new_capacity < material->cyclic_point_capacity ||
+            new_capacity > SIZE_MAX / sizeof(*points)) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "*CYCLIC HARDENING 曲线数据过多");
+            return error->code;
+        }
+        points = (CcxPlasticPoint *)realloc(
+            material->cyclic_points, new_capacity * sizeof(*points));
+        if (points == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配 *CYCLIC HARDENING 曲线失败");
+            return error->code;
+        }
+        material->cyclic_points = points;
+        material->cyclic_point_capacity = new_capacity;
+    }
+    points = &material->cyclic_points[material->cyclic_point_count++];
+    points->yield_stress = yield_stress;
+    points->plastic_strain = plastic_strain;
+    return CCX_OK;
+}
+
+/*
  * 为材料设置可压缩 Neo-Hooke 超弹性参数。
  * model：模型；material_index：材料索引；c10：Neo-Hooke 参数 C10；
  * d1：可压缩性参数 D1；error：错误对象。
@@ -588,6 +714,308 @@ int ccx_model_set_hyperelastic_neo_hooke(CcxModel *model,
     material->hyperelastic_model = 1;
     material->hyperelastic_c10 = c10;
     material->hyperelastic_d1 = d1;
+    return CCX_OK;
+}
+
+/*
+ * 为材料设置可压缩 Ogden 超弹性参数。
+ * model：模型；material_index：材料数组索引；order：Ogden 阶数，范围 1 到 3；
+ * mu：长度 3 的 μ_i 数组，i=0..order-1 有效；alpha：长度 3 的 α_i 数组；
+ * d：长度 3 的体积参数 D_i 数组；error：错误对象。
+ * 返回值：成功返回 CCX_OK，材料或参数无效返回相应错误码。
+ * 要求各 α_i 非零、初始剪切模量 sum(0.5*μ_i*α_i) 为正、各 D_i 为正；
+ * 未使用的高阶数组项被清零。
+ */
+int ccx_model_set_hyperelastic_ogden(CcxModel *model, ccx_int material_index,
+                                     int order, const double mu[3],
+                                     const double alpha[3],
+                                     const double d[3], CcxError *error)
+{
+    CcxMaterial *material;
+    double shear_modulus = 0.0;
+    int i;
+
+    if (model == NULL || material_index < 0 ||
+        material_index >= model->material_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "Ogden 参数引用了不存在的材料");
+        return error->code;
+    }
+    material = &model->materials[material_index];
+    if (order < 1 || order > 3) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "Ogden 阶数必须为 1 到 3：%s", material->name);
+        return error->code;
+    }
+    if (mu == NULL || alpha == NULL || d == NULL) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "Ogden 参数数组为空");
+        return error->code;
+    }
+    for (i = 0; i < order; ++i) {
+        if (!isfinite(mu[i]) || !isfinite(alpha[i]) ||
+            !isfinite(d[i]) || !(d[i] > 0.0)) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "Ogden 参数必须为有限数且 D_i 为正：%s",
+                          material->name);
+            return error->code;
+        }
+        if (alpha[i] == 0.0) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "Ogden 指数 α_i 不能为 0：%s", material->name);
+            return error->code;
+        }
+        shear_modulus += mu[i];
+    }
+    if (!isfinite(shear_modulus) || !(shear_modulus > 0.0)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "Ogden 初始剪切模量必须为正：%s", material->name);
+        return error->code;
+    }
+    if (material->hyperelastic_defined) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "材料超弹性定义重复：%s",
+                      material->name);
+        return error->code;
+    }
+    if (material->elastic_defined || material->plastic_defined) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "材料不能同时定义 *HYPERELASTIC 与 *ELASTIC/*PLASTIC：%s",
+                      material->name);
+        return error->code;
+    }
+    material->hyperelastic_defined = 1;
+    material->hyperelastic_model = 5;
+    material->hyperelastic_order = order;
+    for (i = 0; i < 3; ++i) {
+        material->hyperelastic_ogden_mu[i] = (i < order) ? mu[i] : 0.0;
+        material->hyperelastic_ogden_alpha[i] = (i < order) ? alpha[i] : 0.0;
+        material->hyperelastic_d[i] = (i < order) ? d[i] : 0.0;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 为材料设置高阶多项式或减缩多项式超弹性参数。
+ * model：模型；material_index：材料数组索引；order：阶数，范围 1 到 3；
+ * reduced：非零表示减缩多项式，零表示完整多项式；
+ * c：长度 9 的多项式系数数组，按 C10,C01,C20,C11,C02,C30,C21,C12,C03
+ * 排列；减缩多项式只使用 C10、C20、C30 对应的 c[0]、c[2]、c[5]；
+ * d：长度 3 的体积参数 D_i 数组；error：错误对象。
+ * 返回值：成功返回 CCX_OK，材料或参数无效返回相应错误码。
+ * 要求完整多项式 C10+C01 为正、减缩多项式 C10 为正且各 D_i 为正；
+ * 未使用的系数和体积参数被清零。
+ */
+int ccx_model_set_hyperelastic_polynomial(CcxModel *model,
+                                          ccx_int material_index, int order,
+                                          int reduced, const double c[9],
+                                          const double d[3], CcxError *error)
+{
+    CcxMaterial *material;
+    int i;
+
+    if (model == NULL || material_index < 0 ||
+        material_index >= model->material_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "多项式超弹性参数引用了不存在的材料");
+        return error->code;
+    }
+    material = &model->materials[material_index];
+    if (order < 1 || order > 3) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "多项式超弹性阶数必须为 1 到 3：%s", material->name);
+        return error->code;
+    }
+    if (c == NULL || d == NULL) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "多项式超弹性参数数组为空");
+        return error->code;
+    }
+    for (i = 0; i < 9; ++i) {
+        if (!isfinite(c[i])) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "多项式超弹性系数必须为有限数：%s", material->name);
+            return error->code;
+        }
+    }
+    for (i = 0; i < order; ++i) {
+        if (!isfinite(d[i]) || !(d[i] > 0.0)) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "多项式超弹性 D_%d 必须为正：%s", i + 1,
+                          material->name);
+            return error->code;
+        }
+    }
+    if (reduced) {
+        if (!(c[0] > 0.0)) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "减缩多项式超弹性需要 C10>0：%s", material->name);
+            return error->code;
+        }
+    } else if (!(c[0] + c[1] > 0.0)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "多项式超弹性需要 C10+C01>0：%s", material->name);
+        return error->code;
+    }
+    if (material->hyperelastic_defined) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "材料超弹性定义重复：%s",
+                      material->name);
+        return error->code;
+    }
+    if (material->elastic_defined || material->plastic_defined) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "材料不能同时定义 *HYPERELASTIC 与 *ELASTIC/*PLASTIC：%s",
+                      material->name);
+        return error->code;
+    }
+    material->hyperelastic_defined = 1;
+    material->hyperelastic_model = reduced ? 7 : 6;
+    material->hyperelastic_order = order;
+    for (i = 0; i < 9; ++i) {
+        material->hyperelastic_poly_c[i] = c[i];
+    }
+    if (reduced) {
+        for (i = 0; i < 9; ++i) {
+            if (i != 0 && i != 2 && i != 5) {
+                material->hyperelastic_poly_c[i] = 0.0;
+            }
+        }
+        if (order < 2) {
+            material->hyperelastic_poly_c[2] = 0.0;
+        }
+        if (order < 3) {
+            material->hyperelastic_poly_c[5] = 0.0;
+        }
+    } else {
+        if (order < 2) {
+            for (i = 2; i < 5; ++i) {
+                material->hyperelastic_poly_c[i] = 0.0;
+            }
+        }
+        if (order < 3) {
+            for (i = 5; i < 9; ++i) {
+                material->hyperelastic_poly_c[i] = 0.0;
+            }
+        }
+    }
+    for (i = 0; i < 3; ++i) {
+        material->hyperelastic_d[i] = (i < order) ? d[i] : 0.0;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 为材料设置超弹性模型参数。
+ * model：模型；material_index：材料索引；model_kind：1 Neo-Hooke，
+ * 2 Mooney-Rivlin，3 Yeoh，4 Arruda-Boyce；parameters：模型参数数组，
+ * 按模型依次为：
+ *   1：C10、D1；
+ *   2：C10、C01、D1；
+ *   3：C10、C20、C30、D1、D2、D3；
+ *   4：μ、λm、D；
+ * parameter_count：parameters 中有效参数个数；error：错误对象。
+ * 返回值：成功返回 CCX_OK，材料或参数无效返回相应错误码。
+ */
+int ccx_model_set_hyperelastic(CcxModel *model, ccx_int material_index,
+                               int model_kind, const double parameters[6],
+                               int parameter_count, CcxError *error)
+{
+    CcxMaterial *material;
+    int expected;
+    int i;
+
+    if (material_index < 0 || material_index >= model->material_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "超弹性参数引用了不存在的材料");
+        return error->code;
+    }
+    if (parameters == NULL) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "超弹性参数数组为空");
+        return error->code;
+    }
+    if (model_kind == 1) {
+        expected = 2;
+    } else if (model_kind == 2 || model_kind == 4) {
+        expected = 3;
+    } else if (model_kind == 3) {
+        expected = 6;
+    } else {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "超弹性模型不支持：%d",
+                      model_kind);
+        return error->code;
+    }
+    if (parameter_count != expected) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "超弹性模型 %d 需要 %d 个参数", model_kind, expected);
+        return error->code;
+    }
+    for (i = 0; i < parameter_count; ++i) {
+        if (!isfinite(parameters[i])) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "超弹性参数必须为有限数：%s",
+                          model->materials[material_index].name);
+            return error->code;
+        }
+    }
+    if (model_kind == 1 &&
+        (!(parameters[0] > 0.0) || !(parameters[1] > 0.0))) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "Neo-Hooke 参数 C10 和 D1 必须为正：%s",
+                      model->materials[material_index].name);
+        return error->code;
+    }
+    if (model_kind == 2 &&
+        (!(parameters[0] + parameters[1] > 0.0) ||
+         !(parameters[2] > 0.0))) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "Mooney-Rivlin 需要 C10+C01>0 且 D1>0：%s",
+                      model->materials[material_index].name);
+        return error->code;
+    }
+    if (model_kind == 3 &&
+        (!(parameters[0] > 0.0) || !(parameters[3] > 0.0) ||
+         !(parameters[4] > 0.0) || !(parameters[5] > 0.0))) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "Yeoh 需要 C10>0 且 D1、D2、D3>0：%s",
+                      model->materials[material_index].name);
+        return error->code;
+    }
+    if (model_kind == 4 &&
+        (!(parameters[0] > 0.0) || !(parameters[1] > 0.0) ||
+         !(parameters[2] > 0.0))) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "Arruda-Boyce 需要 μ>0、λm>0、D>0：%s",
+                      model->materials[material_index].name);
+        return error->code;
+    }
+    material = &model->materials[material_index];
+    if (material->hyperelastic_defined) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "材料超弹性定义重复：%s",
+                      material->name);
+        return error->code;
+    }
+    if (material->elastic_defined || material->plastic_defined) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "材料不能同时定义 *HYPERELASTIC 与 *ELASTIC/*PLASTIC：%s",
+                      material->name);
+        return error->code;
+    }
+    material->hyperelastic_defined = 1;
+    material->hyperelastic_model = model_kind;
+    if (model_kind == 1) {
+        material->hyperelastic_c10 = parameters[0];
+        material->hyperelastic_d1 = parameters[1];
+    } else if (model_kind == 2) {
+        material->hyperelastic_c10 = parameters[0];
+        material->hyperelastic_c01 = parameters[1];
+        material->hyperelastic_d1 = parameters[2];
+    } else if (model_kind == 3) {
+        material->hyperelastic_c10 = parameters[0];
+        material->hyperelastic_c20 = parameters[1];
+        material->hyperelastic_c30 = parameters[2];
+        material->hyperelastic_d1 = parameters[3];
+        material->hyperelastic_d2 = parameters[4];
+        material->hyperelastic_d3 = parameters[5];
+    } else {
+        material->hyperelastic_mu = parameters[0];
+        material->hyperelastic_lambda_m = parameters[1];
+        material->hyperelastic_d1 = parameters[2];
+    }
     return CCX_OK;
 }
 
@@ -841,31 +1269,21 @@ int ccx_model_add_section_full(CcxModel *model, const char *elset_name,
 }
 
 /*
- * 为单元集合创建无偏移截面，是通用截面接口的便捷封装。
- * model：模型；elset_name：单元集合名称；material_name：材料名称；
- * area：截面积或二维厚度；error：错误对象。
- * 返回值：成功返回 CCX_OK，失败返回相应错误码。
- */
-int ccx_model_add_section(CcxModel *model, const char *elset_name,
-                          const char *material_name, double area, CcxError *error)
-{
-    return ccx_model_add_section_full(model, elset_name, material_name, area,
-                                      0.0, error);
-}
-
-/*
- * 为节点添加固定自由度约束，同一位号重复约束会报错。
+ * 为节点添加自由度约束并保存指定位移值和可选振幅索引，同一位号重复约束会报错。
  * model：模型；node_index：节点的 0 基索引；first_dof、last_dof：起止自由度数，
- * 范围为 1 到 3；error：错误对象。
+ * 范围为 1 到 6；value：指定位移值；amplitude_index：振幅曲线索引，-1 表示无振幅；
+ * error：错误对象。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
  */
 int ccx_model_add_constraint(CcxModel *model, ccx_int node_index, int first_dof,
-                             int last_dof, CcxError *error)
+                             int last_dof, double value,
+                             ccx_int amplitude_index, CcxError *error)
 {
     unsigned int mask = 0;
     int dof;
     int status;
     size_t i;
+    int slot;
     CcxConstraint *constraint;
 
     if (node_index < 0 || node_index >= model->node_count) {
@@ -874,6 +1292,14 @@ int ccx_model_add_constraint(CcxModel *model, ccx_int node_index, int first_dof,
     }
     if (first_dof < 1 || first_dof > 6 || last_dof < first_dof || last_dof > 6) {
         ccx_error_set(error, CCX_ERR_INPUT, 0, "约束自由度范围必须位于 1 到 6");
+        return error->code;
+    }
+    if (!isfinite(value)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "指定位移值必须为有限数");
+        return error->code;
+    }
+    if (amplitude_index < -1 || amplitude_index >= model->amplitude_count) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "边界约束振幅索引无效");
         return error->code;
     }
     for (dof = first_dof; dof <= last_dof; ++dof) {
@@ -887,6 +1313,11 @@ int ccx_model_add_constraint(CcxModel *model, ccx_int node_index, int first_dof,
                 return error->code;
             }
             model->constraints[i].dof_mask |= mask;
+            for (dof = first_dof; dof <= last_dof; ++dof) {
+                slot = dof - 1;
+                model->constraints[i].prescribed[slot] = value;
+                model->constraints[i].amplitude_index[slot] = amplitude_index;
+            }
             return CCX_OK;
         }
     }
@@ -899,7 +1330,40 @@ int ccx_model_add_constraint(CcxModel *model, ccx_int node_index, int first_dof,
     constraint = &model->constraints[model->constraint_count++];
     constraint->node_index = node_index;
     constraint->dof_mask = mask;
+    for (slot = 0; slot < 6; ++slot) {
+        constraint->prescribed[slot] = 0.0;
+        constraint->amplitude_index[slot] = -1;
+    }
+    for (dof = first_dof; dof <= last_dof; ++dof) {
+        slot = dof - 1;
+        constraint->prescribed[slot] = value;
+        constraint->amplitude_index[slot] = amplitude_index;
+    }
     return CCX_OK;
+}
+
+/*
+ * 判断模型是否存在非零指定位移约束。
+ * model：模型对象。
+ * 返回值：存在任意非零指定位移返回 1，否则返回 0。
+ */
+int ccx_model_has_nonzero_constraint(const CcxModel *model)
+{
+    size_t i;
+    int dof;
+
+    if (model == NULL) {
+        return 0;
+    }
+    for (i = 0; i < (size_t)model->constraint_count; ++i) {
+        for (dof = 0; dof < 6; ++dof) {
+            if ((model->constraints[i].dof_mask & (1U << (unsigned int)dof)) != 0 &&
+                model->constraints[i].prescribed[dof] != 0.0) {
+                return 1;
+            }
+        }
+    }
+    return 0;
 }
 
 /*
@@ -1328,54 +1792,41 @@ int ccx_model_add_element_to_set(CcxModel *model, ccx_int set_index, ccx_int ele
 }
 
 /*
- * 查询指定节点的指定自由度是否已固定。
- * model：模型；node_index：节点索引；dof：自由度方向 1 到 3。
- * 返回值：已固定返回 1，否则返回 0。
- */
-int ccx_model_constrained(const CcxModel *model, ccx_int node_index, int dof)
-{
-    size_t i;
-
-    if (dof < 1 || dof > 6) {
-        return 0;
-    }
-    for (i = 0; i < (size_t)model->constraint_count; ++i) {
-        if (model->constraints[i].node_index == node_index) {
-            return (model->constraints[i].dof_mask &
-                    (1U << (unsigned int)(dof - 1))) != 0;
-        }
-    }
-    return 0;
-}
-
-
-/*
  * 向模型加入梁截面并绑定单元集合。
  * model：模型；elset_name：梁单元集合名称；material_name：材料名称；
- * shape：1 为矩形，2 为椭圆/圆形；dim1、dim2：局部 1、2 方向尺寸或直径；
- * axis：梁局部 1 方向参考向量；error：错误对象。
+ * shape：1 矩形，2 圆/椭圆，3 圆管，4 箱形；parameters：截面参数数组，
+ * 含义见 beam_section.h；axis：梁局部 1 方向参考向量；error：错误对象。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
  */
 int ccx_model_add_beam_section(CcxModel *model, const char *elset_name,
                                const char *material_name, int shape,
-                               double dim1, double dim2, const double axis[3],
+                               const double parameters[6],
+                               const double axis[3],
                                CcxError *error)
 {
     ccx_int set_index;
     ccx_int material_index;
     ccx_int element_index;
     const CcxElementTypeInfo *info;
+    CcxBeamSectionProperties properties;
     double norm;
     size_t i;
     int status;
     CcxSection *section;
 
-    if (shape != 1 && shape != 2) {
-        ccx_error_set(error, CCX_ERR_INPUT, 0, "梁截面形状必须为矩形或圆形");
+    if (parameters == NULL) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "梁截面参数为空");
         return error->code;
     }
-    if (!(dim1 > 0.0) || !(dim2 > 0.0) || !isfinite(dim1) || !isfinite(dim2)) {
-        ccx_error_set(error, CCX_ERR_INPUT, 0, "梁截面尺寸必须为正的有限数");
+    if (shape < (int)CCX_BEAM_SECTION_RECT ||
+        shape > (int)CCX_BEAM_SECTION_BOX) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "梁截面形状不支持：%d", shape);
+        return error->code;
+    }
+    status = ccx_beam_section_properties((CcxBeamSectionShape)shape,
+                                         parameters, &properties, error);
+    if (status != CCX_OK) {
         return error->code;
     }
     norm = 0.0;
@@ -1434,11 +1885,14 @@ int ccx_model_add_beam_section(CcxModel *model, const char *elset_name,
     section->material_index = material_index;
     section->kind = CCX_SECTION_BEAM;
     section->dimension = 1;
-    section->area = dim1 * dim2;
+    section->area = properties.area;
     section->offset = 0.0;
     section->beam_shape = shape;
-    section->beam_dim1 = dim1;
-    section->beam_dim2 = dim2;
+    section->beam_dim1 = parameters[0];
+    section->beam_dim2 = parameters[1];
+    for (i = 0; i < 6; ++i) {
+        section->beam_params[i] = parameters[i];
+    }
     for (i = 0; i < 3; ++i) {
         section->beam_axis[i] = axis[i] / sqrt(norm);
     }
@@ -2139,8 +2593,63 @@ int ccx_model_set_surface_behavior_linear(CcxModel *model,
     }
     model->interactions[interaction_index].behavior_defined = 1;
     model->interactions[interaction_index].behavior_linear = 1;
+    model->interactions[interaction_index].behavior_hard = 0;
+    model->interactions[interaction_index].behavior_exponential = 0;
     model->interactions[interaction_index].normal_stiffness =
         normal_stiffness;
+    return CCX_OK;
+}
+
+/*
+ * 为相互作用设置 HARD 压力-过盈行为，罚刚度在接触求解初始化时按首个弹性
+ * 材料的弹性模量 50 倍确定。
+ * model：模型；interaction_index：相互作用索引；error：错误对象。
+ * 返回值：成功返回 CCX_OK，索引无效返回错误码。
+ */
+int ccx_model_set_surface_behavior_hard(CcxModel *model,
+                                        ccx_int interaction_index,
+                                        CcxError *error)
+{
+    if (interaction_index < 0 ||
+        interaction_index >= model->interaction_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "相互作用索引无效");
+        return error->code;
+    }
+    model->interactions[interaction_index].behavior_defined = 1;
+    model->interactions[interaction_index].behavior_linear = 0;
+    model->interactions[interaction_index].behavior_hard = 1;
+    model->interactions[interaction_index].behavior_exponential = 0;
+    model->interactions[interaction_index].normal_stiffness = 0.0;
+    return CCX_OK;
+}
+
+/*
+ * 为相互作用设置指数压力-过盈行为。
+ * model：模型；interaction_index：相互作用索引；c0：压力降至 p0 的 1% 时的
+ * 距离；p0：零间隙接触压力；error：错误对象。
+ * 返回值：成功返回 CCX_OK，索引或参数无效返回错误码。
+ */
+int ccx_model_set_surface_behavior_exponential(CcxModel *model,
+                                               ccx_int interaction_index,
+                                               double c0, double p0,
+                                               CcxError *error)
+{
+    if (interaction_index < 0 ||
+        interaction_index >= model->interaction_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "相互作用索引无效");
+        return error->code;
+    }
+    if (!isfinite(c0) || !(c0 > 0.0) || !isfinite(p0) || !(p0 > 0.0)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "指数接触参数 c0 和 p0 必须为正的有限数");
+        return error->code;
+    }
+    model->interactions[interaction_index].behavior_defined = 1;
+    model->interactions[interaction_index].behavior_linear = 0;
+    model->interactions[interaction_index].behavior_hard = 0;
+    model->interactions[interaction_index].behavior_exponential = 1;
+    model->interactions[interaction_index].exponential_c0 = c0;
+    model->interactions[interaction_index].exponential_p0 = p0;
     return CCX_OK;
 }
 
@@ -2228,7 +2737,7 @@ int ccx_model_add_contact_pair(CcxModel *model, ccx_int slave_surface,
  */
 int ccx_model_add_tie(CcxModel *model, const char *name,
                       ccx_int slave_surface, ccx_int master_surface,
-                      double position_tolerance, CcxError *error)
+                      double position_tolerance, int adjust, CcxError *error)
 {
     CcxTie *tie;
     int status;
@@ -2261,6 +2770,7 @@ int ccx_model_add_tie(CcxModel *model, const char *name,
     tie->slave_surface = slave_surface;
     tie->master_surface = master_surface;
     tie->position_tolerance = position_tolerance;
+    tie->adjust = (adjust != 0) ? 1 : 0;
     return CCX_OK;
 }
 

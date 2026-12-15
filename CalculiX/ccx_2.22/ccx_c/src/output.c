@@ -85,8 +85,10 @@ static int frd_element_type(CcxElementType type)
     switch (type) {
     case CCX_ELEMENT_T3D2:
     case CCX_ELEMENT_B31:
+    case CCX_ELEMENT_B31R:
         return 11;
     case CCX_ELEMENT_B32:
+    case CCX_ELEMENT_B32R:
         return 12;
     case CCX_ELEMENT_CPS3:
     case CCX_ELEMENT_CPE3:
@@ -113,6 +115,7 @@ static int frd_element_type(CcxElementType type)
     case CCX_ELEMENT_C3D10:
         return 6;
     case CCX_ELEMENT_C3D20:
+    case CCX_ELEMENT_C3D20R:
         return 4;
     case CCX_ELEMENT_C3D6:
         return 2;
@@ -949,6 +952,59 @@ failure:
 }
 
 /*
+ * 在 .dat 文件中写出等效塑性应变块，按单元和积分点逐行输出。
+ * model：模型；spec：分析请求；result：静力结果；file：输出文件；
+ * error：错误对象。线性弹性结果的等效塑性应变按零输出。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+static int write_dat_peeq(const CcxModel *model,
+                          const CcxAnalysisSpec *spec,
+                          const CcxStaticResult *result, FILE *file,
+                          CcxError *error)
+{
+    size_t i;
+    size_t point;
+    ccx_int offset;
+    int include = 0;
+    int status;
+    const char *set_name = (spec->el_print_elset[0] != '\0')
+                               ? spec->el_print_elset
+                               : "ALL";
+
+    if (write_text(file, "\n equivalent plastic strain (elem, integ.pnt.,peeq)"
+                         " for set %s and time %14.7E\n\n",
+                   set_name, spec->step_time) == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        status = element_in_print_set(model, spec, (ccx_int)i, &include, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        if (!include) {
+            continue;
+        }
+        offset = result->element_ip_offset[i];
+        for (point = 0; point < (size_t)result->element_ip_count[i]; ++point) {
+            double value = 0.0;
+            if (result->element_equivalent_plastic_strain != NULL) {
+                value = result->element_equivalent_plastic_strain[
+                    (size_t)offset + point];
+            }
+            if (write_text(file, "%10" PRId64 " %3zu%14.6E\n",
+                           model->elements[i].id, point + 1, value) == EOF) {
+                goto failure;
+            }
+        }
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入 .dat 等效塑性应变块失败");
+    return error->code;
+}
+
+/*
  * 把接触从节点最终状态写入 .dat 文件。
  * model：模型；result：静力结果；file：输出文件；error：错误对象。
  * 每条记录包含从节点号、激活/粘着标志、间隙、压力、物理切向应力和滑移。
@@ -999,7 +1055,7 @@ static int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
     int status;
 
     if (spec->node_print_u || spec->node_print_rf || spec->el_print_s ||
-        spec->el_print_e) {
+        spec->el_print_e || spec->el_print_peeq) {
         if (write_text(file, "\n                        S T E P       1\n\n\n"
                              "                                INCREMENT     1\n")
                 == EOF) {
@@ -1031,6 +1087,12 @@ static int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
             return status;
         }
     }
+    if (spec->el_print_peeq) {
+        status = write_dat_peeq(model, spec, result, file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
     if (result->contact_status_count > 0) {
         status = write_dat_contact(model, result, file, error);
         if (status != CCX_OK) {
@@ -1041,19 +1103,43 @@ static int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
 }
 
 /*
- * 写出 .sta 静力步摘要文件。
- * spec：分析请求；file：输出文件；error：错误对象。
+ * 写出 .sta 静力步摘要文件；非线性静力按收敛增量逐行记录。
+ * spec：分析请求；result：静力结果；file：输出文件；error：错误对象。
  * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
  */
-static int write_sta_file(const CcxAnalysisSpec *spec, FILE *file,
+static int write_sta_file(const CcxAnalysisSpec *spec,
+                          const CcxStaticResult *result, FILE *file,
                           CcxError *error)
 {
     double time = spec->step_time;
+    ccx_int i;
+    double previous_time = 0.0;
 
     if (write_text(file, "SUMMARY OF JOB INFORMATION\n"
                          "  STEP      INC     ATT  ITRS     TOT TIME"
-                         "     STEP TIME      INC TIME\n"
-                         "     1          1     1     1%14.6E%14.6E%14.6E\n",
+                         "     STEP TIME      INC TIME\n") == EOF) {
+        ccx_error_set(error, CCX_ERR_IO, 0, "写入 .sta 文件失败");
+        return error->code;
+    }
+    if (result != NULL && result->history_count > 0) {
+        for (i = 0; i < result->history_count; ++i) {
+            double step_time = result->history_times[i];
+            double increment_time = step_time - previous_time;
+            if (write_text(file,
+                           "     1%11" PRId64 "     1%11" PRId64
+                           "%14.6E%14.6E%14.6E\n",
+                           result->history_increments[i],
+                           result->history_iterations[i], step_time,
+                           step_time, increment_time) == EOF) {
+                ccx_error_set(error, CCX_ERR_IO, 0, "写入 .sta 文件失败");
+                return error->code;
+            }
+            previous_time = step_time;
+        }
+        return CCX_OK;
+    }
+    if (write_text(file,
+                   "     1          1     1     1%14.6E%14.6E%14.6E\n",
                    time, time, time) == EOF) {
         ccx_error_set(error, CCX_ERR_IO, 0, "写入 .sta 文件失败");
         return error->code;
@@ -1217,12 +1303,15 @@ static int write_sta_dynamic_file(const CcxStaticResult *result, FILE *file,
 }
 
 /*
- * 写出 .cvg 收敛摘要表头；线性静力无迭代记录。
- * file：输出文件；error：错误对象。
+ * 写出 .cvg 收敛摘要表头；非线性静力按收敛增量记录迭代次数和相对残差。
+ * result：静力结果；file：输出文件；error：错误对象。
  * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
  */
-static int write_cvg_file(FILE *file, CcxError *error)
+static int write_cvg_file(const CcxStaticResult *result, FILE *file,
+                          CcxError *error)
 {
+    ccx_int i;
+
     if (write_text(file, "SUMMARY OF C0NVERGENCE INFORMATION\n"
                          "  STEP   INC  ATT   ITER     CONT.   RESID."
                          "        CORR.      RESID.      CORR.\n"
@@ -1233,6 +1322,21 @@ static int write_cvg_file(FILE *file, CcxError *error)
                          "         (%%) \n") == EOF) {
         ccx_error_set(error, CCX_ERR_IO, 0, "写入 .cvg 文件失败");
         return error->code;
+    }
+    if (result == NULL) {
+        return CCX_OK;
+    }
+    for (i = 0; i < result->history_count; ++i) {
+        if (write_text(file,
+                       "     1%6" PRId64 "%6d%8" PRId64
+                       "%14.6E%14.6E%14.6E%14.6E%14.6E\n",
+                       result->history_increments[i], 1,
+                       result->history_iterations[i], 0.0,
+                       100.0 * result->history_residuals[i], 0.0, 0.0,
+                       0.0) == EOF) {
+            ccx_error_set(error, CCX_ERR_IO, 0, "写入 .cvg 文件失败");
+            return error->code;
+        }
     }
     return CCX_OK;
 }
@@ -1293,7 +1397,7 @@ int ccx_output_write_results(const CcxModel *model, const CcxAnalysisSpec *spec,
     if (result->is_dynamic) {
         status = write_sta_dynamic_file(result, file, error);
     } else {
-        status = write_sta_file(spec, file, error);
+        status = write_sta_file(spec, result, file, error);
     }
     if (status == CCX_OK) {
         status = close_output_file(file, "sta", error);
@@ -1308,7 +1412,7 @@ int ccx_output_write_results(const CcxModel *model, const CcxAnalysisSpec *spec,
     if (status != CCX_OK) {
         return status;
     }
-    status = write_cvg_file(file, error);
+    status = write_cvg_file(result, file, error);
     if (status == CCX_OK) {
         status = close_output_file(file, "cvg", error);
     } else {
@@ -1473,7 +1577,7 @@ int ccx_output_write_eigen_results(const CcxModel *model,
     if (status != CCX_OK) {
         return status;
     }
-    status = write_sta_file(spec, file, error);
+    status = write_sta_file(spec, NULL, file, error);
     if (status == CCX_OK) {
         status = close_output_file(file, "sta", error);
     } else {
@@ -1487,7 +1591,7 @@ int ccx_output_write_eigen_results(const CcxModel *model,
     if (status != CCX_OK) {
         return status;
     }
-    status = write_cvg_file(file, error);
+    status = write_cvg_file(NULL, file, error);
     if (status == CCX_OK) {
         status = close_output_file(file, "cvg", error);
     } else {
