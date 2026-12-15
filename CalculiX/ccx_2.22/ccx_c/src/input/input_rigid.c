@@ -7,13 +7,13 @@
 #include "input_internal.h"
 
 /*
- * 把单元集合内三维实体单元的全部节点展开为去重后的从节点数组。
+ * 把单元集合内三维实体、梁或壳单元的全部节点展开为去重后的从节点数组。
  * model：模型；set：单元集合；elset_name：集合名称；ref_index：REF NODE 的
  * 节点数组索引；rot_index：ROT NODE 的节点数组索引；nodes_out：输出从节点
  * 索引数组（由调用方释放）；count_out：输出从节点数量；error：错误对象。
- * 返回值：成功返回 CCX_OK；单元集合为空、成员不存在、包含非三维实体单元
- * 或内存不足时返回相应错误码。展开过程中按节点数组索引去重，并跳过
- * REF NODE 与 ROT NODE。
+ * 返回值：成功返回 CCX_OK；单元集合为空、成员不存在、包含三维实体/梁/壳
+ * 以外的单元或内存不足时返回相应错误码。展开过程中按节点数组索引去重，
+ * 并跳过 REF NODE 与 ROT NODE。
  */
 static int rigid_body_expand_elset(const CcxModel *model, const CcxIdSet *set,
                                    const char *elset_name, ccx_int ref_index,
@@ -52,10 +52,12 @@ static int rigid_body_expand_elset(const CcxModel *model, const CcxIdSet *set,
                           element->id);
             return error->code;
         }
-        if (info->category != CCX_CATEGORY_SOLID ||
-            info->dimension != 3) {
+        if (!((info->category == CCX_CATEGORY_SOLID &&
+               info->dimension == 3) ||
+              info->category == CCX_CATEGORY_BEAM ||
+              info->category == CCX_CATEGORY_SHELL)) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "*RIGID BODY 的 ELSET 只允许三维实体单元："
+                          "*RIGID BODY 的 ELSET 只允许三维实体、梁或壳单元："
                           "单元 %" PRId64 "（%s）",
                           element->id, info->name);
             return error->code;
@@ -123,7 +125,8 @@ static int rigid_body_expand_elset(const CcxModel *model, const CcxIdSet *set,
  * ROT NODE，展开从节点后向模型加入刚性体记录和线性多点约束方程。
  * state：解析器状态；keyword：关键字结构。
  * 返回值：成功返回 CCX_OK，输入无效、未知选项或组合不支持返回相应错误码。
- * NSET 与 ELSET 必须且只能给出一个；ELSET 仅允许展开三维实体单元的节点。
+ * NSET 与 ELSET 必须且只能给出一个；ELSET 允许展开三维实体、梁和壳单元
+ * 的节点，梁/壳节点随后生成平移与转动约束方程。
  */
 int handle_rigid_body(CcxParserState *state, const CcxKeyword *keyword)
 {

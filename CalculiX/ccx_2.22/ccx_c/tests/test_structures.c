@@ -5664,6 +5664,60 @@ static double rigid_equation_residual(const CcxModel *model,
 }
 
 /*
+ * 在多点约束方程中查找以指定节点、自由度为首项（依赖自由度）的方程。
+ * model：模型；node：节点数组索引；dof：整体自由度编号 1 到 6。
+ * 返回值：找到返回方程指针，找不到返回 NULL。
+ */
+static const CcxMpcEquation *rigid_equation_for_dof(const CcxModel *model,
+                                                    ccx_int node, int dof)
+{
+    size_t i;
+
+    for (i = 0; i < (size_t)model->equation_count; ++i) {
+        const CcxMpcEquation *equation = &model->equations[i];
+        if (equation->term_count > 0 &&
+            equation->terms[0].node_index == node &&
+            equation->terms[0].dof == dof) {
+            return equation;
+        }
+    }
+    return NULL;
+}
+
+/*
+ * 检查结果中全部单元的积分点应力和应变是否均为零。
+ * result：静力结果。
+ * 返回值：全部为零返回 1，否则返回 0。
+ */
+static int rigid_result_zero_stress(const CcxModel *model,
+                                  const CcxStaticResult *result)
+{
+    ccx_int e;
+    int ip;
+    int c;
+
+    if (result->element_stress == NULL || result->element_strain == NULL ||
+        result->element_ip_offset == NULL ||
+        result->element_ip_count == NULL) {
+        return 1;
+    }
+    for (e = 0; e < model->element_count; ++e) {
+        ccx_int offset = result->element_ip_offset[e];
+        int count = result->element_ip_count[e];
+        for (ip = 0; ip < count; ++ip) {
+            for (c = 0; c < 6; ++c) {
+                double stress = result->element_stress[(offset + ip) * 6 + c];
+                double strain = result->element_strain[(offset + ip) * 6 + c];
+                if (fabs(stress) > 1.0e-10 || fabs(strain) > 1.0e-10) {
+                    return 0;
+                }
+            }
+        }
+    }
+    return 1;
+}
+
+/*
  * 组装两根竖向桁架连接刚性体的解析测试输入。
  * buffer、size：输出缓冲区及大小；material_extra：*ELASTIC 之后材料属性行；
  * pre_rigid：*BOUNDARY 之后和 *RIGID BODY 之前的关键字；post_rigid：
@@ -5986,7 +6040,7 @@ static void test_rigid_body_input_and_equations(void)
             "*NSET,NSET=TOP\n2\n"
             "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
             "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=RECT\n"
-            "0.1,0.1\n1.,0.,0.\n"
+            "0.1,0.1\n0.,1.,0.\n"
             "*RIGID BODY,NSET=TOP,REF NODE=3,ROT NODE=4\n"
             "*STEP\n*STATIC\n*END STEP\n";
         const char *plane_text =
@@ -5997,9 +6051,16 @@ static void test_rigid_body_input_and_equations(void)
             "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n0.1\n"
             "*RIGID BODY,NSET=TOP,REF NODE=5,ROT NODE=6\n"
             "*STEP\n*STATIC\n*END STEP\n";
-        STRUCT_CHECK(rigid_parse_expect_error("rb_beam_node.inp", beam_text,
-                                              CCX_ERR_UNSUPPORTED, "梁/壳"),
-                     "梁节点作为刚性体从节点应明确报错");
+        ccx_model_init(&model);
+        ccx_analysis_spec_init(&spec);
+        ccx_error_init(&error);
+        status = parse_structure_case("rb_beam_node.inp", beam_text, &model,
+                                      &spec, &error);
+        STRUCT_CHECK(status == CCX_OK && model.rigid_body_count == 1 &&
+                         model.equation_count == 6,
+                     "梁节点作为刚性体从节点应生成平移和转动共 6 个方程");
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
         STRUCT_CHECK(rigid_parse_expect_error("rb_plane_node.inp",
                                               plane_text,
                                               CCX_ERR_UNSUPPORTED,
@@ -6713,6 +6774,712 @@ static void test_rigid_body_overall(void)
     ccx_model_free(&model);
 }
 
+
+/*
+ * 检查梁/壳等带转动自由度节点的 *RIGID BODY 解析、方程系数、ELSET 展开、
+ * 混合实体+梁/壳及错误边界。
+ */
+static void test_rigid_body_rotational_input(void)
+{
+    static const char *const beam_types[3] = {"B31R", "B32", "B32R"};
+    char text[16384];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    ccx_int node2;
+    ccx_int ref3;
+    ccx_int rot4;
+    int status;
+    int k;
+    size_t i;
+
+    /* B31 单节点：平移 3 个方程加转动 3 个方程，系数与 r 一致。 */
+    snprintf(text, sizeof(text),
+             "*NODE\n1,0,0,0\n2,1,0,0\n3,2,0,0\n4,10,20,30\n"
+             "*ELEMENT,TYPE=B31,ELSET=E1\n1,1,2\n"
+             "*NSET,NSET=TIP\n2\n"
+             "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+             "*BEAM SECTION,ELSET=E1,MATERIAL=EL,SECTION=RECT\n"
+             "0.1,0.1\n0.,1.,0.\n"
+             "*RIGID BODY,NSET=TIP,REF NODE=3,ROT NODE=4\n"
+             "*STEP\n*STATIC\n*END STEP\n");
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_error_init(&error);
+    status = parse_structure_case("rb_b31_node.inp", text, &model, &spec,
+                                  &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    node2 = ccx_model_find_node(&model, 2);
+    ref3 = ccx_model_find_node(&model, 3);
+    rot4 = ccx_model_find_node(&model, 4);
+    STRUCT_CHECK(model.rigid_body_count == 1 &&
+                     model.rigid_bodies[0].node_count == 1 &&
+                     model.equation_count == 6,
+                 "梁节点刚性体应生成 3 个平移和 3 个转动方程");
+    {
+        const CcxMpcEquation *eq;
+
+        eq = rigid_equation_for_dof(&model, node2, 1);
+        STRUCT_CHECK(eq != NULL && eq->term_count == 2 &&
+                         rigid_equation_has_term(eq, node2, 1, 1.0) &&
+                         rigid_equation_has_term(eq, ref3, 1, -1.0),
+                     "梁节点 x 平移方程应只含从节点与 REF 平移项");
+        eq = rigid_equation_for_dof(&model, node2, 2);
+        STRUCT_CHECK(eq != NULL && eq->term_count == 3 &&
+                         rigid_equation_has_term(eq, node2, 2, 1.0) &&
+                         rigid_equation_has_term(eq, ref3, 2, -1.0) &&
+                         rigid_equation_has_term(eq, rot4, 3, 1.0),
+                     "梁节点 y 平移方程应含 ROT 广义转角 q_z 项");
+        eq = rigid_equation_for_dof(&model, node2, 3);
+        STRUCT_CHECK(eq != NULL && eq->term_count == 3 &&
+                         rigid_equation_has_term(eq, node2, 3, 1.0) &&
+                         rigid_equation_has_term(eq, ref3, 3, -1.0) &&
+                         rigid_equation_has_term(eq, rot4, 2, -1.0),
+                     "梁节点 z 平移方程应含 ROT 广义转角 -q_y 项");
+        eq = rigid_equation_for_dof(&model, node2, 4);
+        STRUCT_CHECK(eq != NULL && eq->term_count == 2 &&
+                         rigid_equation_has_term(eq, node2, 4, 1.0) &&
+                         rigid_equation_has_term(eq, rot4, 1, -1.0),
+                     "梁节点转角自由度 4 应约束为 ROT 自由度 1");
+        eq = rigid_equation_for_dof(&model, node2, 5);
+        STRUCT_CHECK(eq != NULL && eq->term_count == 2 &&
+                         rigid_equation_has_term(eq, node2, 5, 1.0) &&
+                         rigid_equation_has_term(eq, rot4, 2, -1.0),
+                     "梁节点转角自由度 5 应约束为 ROT 自由度 2");
+        eq = rigid_equation_for_dof(&model, node2, 6);
+        STRUCT_CHECK(eq != NULL && eq->term_count == 2 &&
+                         rigid_equation_has_term(eq, node2, 6, 1.0) &&
+                         rigid_equation_has_term(eq, rot4, 3, -1.0),
+                     "梁节点转角自由度 6 应约束为 ROT 自由度 3");
+    }
+    {
+        double disp[24];
+        double q[3] = {0.01, -0.02, 0.03};
+        double r[3] = {-1.0, 0.0, 0.0};
+        int axis;
+
+        memset(disp, 0, sizeof(disp));
+        for (axis = 0; axis < 3; ++axis) {
+            disp[rot4 * 6 + axis] = q[axis];
+            disp[node2 * 6 + 3 + axis] = q[axis];
+        }
+        disp[node2 * 6 + 0] = q[1] * r[2] - q[2] * r[1];
+        disp[node2 * 6 + 1] = q[2] * r[0] - q[0] * r[2];
+        disp[node2 * 6 + 2] = q[0] * r[1] - q[1] * r[0];
+        STRUCT_CHECK(rigid_equation_residual(&model, disp) < 1.0e-13,
+                     "梁节点平移与转动场应精确满足刚性体方程");
+    }
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* B31R、B32、B32R 节点同样生成 6 个方程。 */
+    for (k = 0; k < 3; ++k) {
+        int is_b32 = (k >= 1);
+        ccx_int tip;
+
+        snprintf(text, sizeof(text),
+                 "*NODE\n1,0,0,0\n2,1,0,0\n3,2,0,0\n4,3,0,0\n"
+                 "5,10,20,30\n"
+                 "*ELEMENT,TYPE=%s,ELSET=E1\n1,%s\n"
+                 "*NSET,NSET=TIP\n%d\n"
+                 "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+                 "*BEAM SECTION,ELSET=E1,MATERIAL=EL,SECTION=RECT\n"
+                 "0.1,0.1\n0.,1.,0.\n"
+                 "*RIGID BODY,NSET=TIP,REF NODE=4,ROT NODE=5\n"
+                 "*STEP\n*STATIC\n*END STEP\n",
+                 beam_types[k], is_b32 ? "1,2,3" : "1,2",
+                 is_b32 ? 3 : 2);
+        ccx_model_init(&model);
+        ccx_analysis_spec_init(&spec);
+        ccx_error_init(&error);
+        status = parse_structure_case("rb_beam_type.inp", text, &model,
+                                      &spec, &error);
+        STRUCT_REQUIRE(status == CCX_OK, error.message);
+        tip = ccx_model_find_node(&model, is_b32 ? 3 : 2);
+        STRUCT_CHECK(model.equation_count == 6 &&
+                         rigid_equation_for_dof(&model, tip, 4) != NULL &&
+                         rigid_equation_for_dof(&model, tip, 5) != NULL &&
+                         rigid_equation_for_dof(&model, tip, 6) != NULL,
+                     "B31R/B32/B32R 梁节点应生成平移和转动共 6 个方程");
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+
+    /* 梁 ELSET 展开、按节点去重并跳过集合内 REF/ROT 节点。 */
+    snprintf(text, sizeof(text),
+             "*NODE\n1,0,0,0\n2,1,0,0\n3,2,0,0\n4,10,20,30\n"
+             "*ELEMENT,TYPE=B31,ELSET=E1\n1,1,2\n"
+             "*ELEMENT,TYPE=B31,ELSET=E2\n2,2,3\n"
+             "*ELSET,ELSET=EB\n1,2\n"
+             "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+             "*BEAM SECTION,ELSET=EB,MATERIAL=EL,SECTION=RECT\n"
+             "0.1,0.1\n0.,1.,0.\n"
+             "*RIGID BODY,ELSET=EB,REF NODE=3,ROT NODE=4\n"
+             "*STEP\n*STATIC\n*END STEP\n");
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_error_init(&error);
+    status = parse_structure_case("rb_beam_elset.inp", text, &model, &spec,
+                                  &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(model.rigid_body_count == 1 &&
+                     model.rigid_bodies[0].node_count == 2 &&
+                     model.equation_count == 12,
+                 "梁 ELSET 应展开节点并跳过 REF NODE，生成 2*6 个方程");
+    for (i = 0; i < (size_t)model.rigid_bodies[0].node_count; ++i) {
+        STRUCT_CHECK(model.rigid_bodies[0].node_indices[i] !=
+                         model.rigid_bodies[0].ref_node_index &&
+                         model.rigid_bodies[0].node_indices[i] !=
+                             model.rigid_bodies[0].rot_node_index,
+                     "梁 ELSET 展开数组不应包含 REF/ROT 节点");
+    }
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* S4 壳 NSET：4 个节点共 24 个方程，转动方程与 ROT 自由度对应。 */
+    snprintf(text, sizeof(text),
+             "*NODE\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+             "5,2,0,0\n6,10,20,30\n"
+             "*ELEMENT,TYPE=S4,ELSET=E1\n1,1,2,3,4\n"
+             "*NSET,NSET=ALLS\n1,2,3,4\n"
+             "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+             "*SHELL SECTION,ELSET=E1,MATERIAL=EL\n0.1\n"
+             "*RIGID BODY,NSET=ALLS,REF NODE=5,ROT NODE=6\n"
+             "*STEP\n*STATIC\n*END STEP\n");
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_error_init(&error);
+    status = parse_structure_case("rb_s4_nset.inp", text, &model, &spec,
+                                  &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    node2 = ccx_model_find_node(&model, 2);
+    STRUCT_CHECK(model.rigid_bodies[0].node_count == 4 &&
+                     model.equation_count == 24,
+                 "S4 壳节点刚性体应生成 4*6 个方程");
+    {
+        const CcxMpcEquation *eq =
+            rigid_equation_for_dof(&model, node2, 4);
+
+        STRUCT_CHECK(eq != NULL && eq->term_count == 2 &&
+                         rigid_equation_has_term(eq, node2, 4, 1.0) &&
+                         rigid_equation_has_term(
+                             eq, model.rigid_bodies[0].rot_node_index,
+                             1, -1.0),
+                     "S4 壳节点转角自由度 4 应约束为 ROT 自由度 1 且方程仅含两项");
+    }
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* S8R 壳 ELSET：8 个节点共 48 个方程。 */
+    snprintf(text, sizeof(text),
+             "*NODE\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+             "5,0.5,0,0\n6,1,0.5,0\n7,0.5,1,0\n8,0,0.5,0\n"
+             "9,2,0,0\n10,10,20,30\n"
+             "*ELEMENT,TYPE=S8R,ELSET=E1\n1,1,2,3,4,5,6,7,8\n"
+             "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+             "*SHELL SECTION,ELSET=E1,MATERIAL=EL\n0.1\n"
+             "*RIGID BODY,ELSET=E1,REF NODE=9,ROT NODE=10\n"
+             "*STEP\n*STATIC\n*END STEP\n");
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_error_init(&error);
+    status = parse_structure_case("rb_s8r_elset.inp", text, &model, &spec,
+                                  &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(model.rigid_bodies[0].node_count == 8 &&
+                     model.equation_count == 48,
+                 "S8R 壳 ELSET 应展开 8 个节点生成 48 个方程");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 混合 ELSET：C3D8 节点只生成平移方程，B31/S4 节点再生成转动方程。 */
+    snprintf(text, sizeof(text),
+             "*NODE\n"
+             "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+             "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+             "9,2,0,0\n10,3,0,0\n"
+             "11,2,2,0\n12,3,2,0\n13,3,3,0\n14,2,3,0\n"
+             "15,4,0,0\n16,20,30,40\n"
+             "*ELEMENT,TYPE=C3D8,ELSET=ESOL\n1,1,2,3,4,5,6,7,8\n"
+             "*ELEMENT,TYPE=B31,ELSET=EB\n2,9,10\n"
+             "*ELEMENT,TYPE=S4,ELSET=ESH\n3,11,12,13,14\n"
+             "*ELSET,ELSET=EMIX\n1,2,3\n"
+             "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+             "*SOLID SECTION,ELSET=ESOL,MATERIAL=EL\n"
+             "*BEAM SECTION,ELSET=EB,MATERIAL=EL,SECTION=RECT\n"
+             "0.1,0.1\n0.,1.,0.\n"
+             "*SHELL SECTION,ELSET=ESH,MATERIAL=EL\n0.1\n"
+             "*RIGID BODY,ELSET=EMIX,REF NODE=15,ROT NODE=16\n"
+             "*STEP\n*STATIC\n*END STEP\n");
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_error_init(&error);
+    status = parse_structure_case("rb_mixed_elset.inp", text, &model, &spec,
+                                  &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(model.rigid_bodies[0].node_count == 14 &&
+                     model.equation_count == 60,
+                 "混合 ELSET 应生成实体 8*3 加梁/壳 6*6 共 60 个方程");
+    {
+        ccx_int counts[14];
+        size_t e;
+
+        memset(counts, 0, sizeof(counts));
+        for (e = 0; e < (size_t)model.equation_count; ++e) {
+            ccx_int node = model.equations[e].terms[0].node_index;
+            if (node >= 0 && node < 14) {
+                ++counts[node];
+            }
+        }
+        for (e = 0; e < 8; ++e) {
+            STRUCT_CHECK(counts[e] == 3,
+                         "混合 ELSET 中三维实体节点应只生成 3 个平移方程");
+        }
+        for (e = 8; e < 14; ++e) {
+            STRUCT_CHECK(counts[e] == 6,
+                         "混合 ELSET 中梁/壳节点应生成 6 个平移和转动方程");
+        }
+    }
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 混合 NSET：实体节点 3 个方程，壳节点 6 个方程。 */
+    {
+        static const char *const prefix =
+            "*NODE\n"
+            "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+            "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+            "9,2,0,0\n10,3,0,0\n"
+            "11,2,2,0\n12,3,2,0\n13,3,3,0\n14,2,3,0\n"
+            "20,4,0,0\n21,20,30,40\n"
+            "*ELEMENT,TYPE=C3D8,ELSET=ESOL\n1,1,2,3,4,5,6,7,8\n"
+            "*ELEMENT,TYPE=S4,ELSET=ESH\n2,11,12,13,14\n"
+            "*NSET,NSET=NMIX\n1,11\n"
+            "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+            "*SOLID SECTION,ELSET=ESOL,MATERIAL=EL\n"
+            "*SHELL SECTION,ELSET=ESH,MATERIAL=EL\n0.1\n"
+            "*RIGID BODY,NSET=NMIX,REF NODE=20,ROT NODE=21\n"
+            "*STEP\n*STATIC\n*END STEP\n";
+
+        ccx_model_init(&model);
+        ccx_analysis_spec_init(&spec);
+        ccx_error_init(&error);
+        status = parse_structure_case("rb_mixed_nset.inp", prefix, &model,
+                                      &spec, &error);
+        STRUCT_REQUIRE(status == CCX_OK, error.message);
+        STRUCT_CHECK(model.rigid_bodies[0].node_count == 2 &&
+                         model.equation_count == 9,
+                     "混合 NSET 应按节点实际自由度生成 3+6 个方程");
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+
+    /* 带转动自由度的弹簧节点作为从节点应明确拒绝。 */
+    snprintf(text, sizeof(text),
+             "*NODE\n1,0,0,0\n2,1,0,0\n3,0,1,0\n"
+             "*ELEMENT,TYPE=SPRING1,ELSET=ES\n1,2\n"
+             "*SPRING,ELSET=ES\n4\n10.\n"
+             "*NSET,NSET=TOP\n2\n"
+             "*RIGID BODY,NSET=TOP,REF NODE=1,ROT NODE=3\n"
+             "*STEP\n*STATIC\n*END STEP\n");
+    STRUCT_CHECK(rigid_parse_expect_error("rb_spring_rot.inp", text,
+                                          CCX_ERR_UNSUPPORTED,
+                                          "弹簧/阻尼器"),
+                 "只连接带转动自由度弹簧的节点应明确报错");
+
+    /* 壳节点转动自由度与已有 *EQUATION 依赖冲突应报错。 */
+    snprintf(text, sizeof(text),
+             "*NODE\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+             "5,2,0,0\n6,10,20,30\n"
+             "*ELEMENT,TYPE=S4,ELSET=E1\n1,1,2,3,4\n"
+             "*NSET,NSET=ALLS\n1,2,3,4\n"
+             "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+             "*SHELL SECTION,ELSET=E1,MATERIAL=EL\n0.1\n"
+             "*EQUATION\n2\n2,6,1.,1,6,-1.\n"
+             "*RIGID BODY,NSET=ALLS,REF NODE=5,ROT NODE=6\n"
+             "*STEP\n*STATIC\n*END STEP\n");
+    STRUCT_CHECK(rigid_parse_expect_error("rb_shell_eq_rot.inp", text, 0,
+                                          "依赖自由度"),
+                 "壳节点转角自由度已被 *EQUATION 约束时应明确报错");
+
+    /* 两个刚性体块共享壳节点转动自由度应报错。 */
+    snprintf(text, sizeof(text),
+             "*NODE\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+             "5,2,0,0\n6,10,20,30\n"
+             "*ELEMENT,TYPE=S4,ELSET=E1\n1,1,2,3,4\n"
+             "*NSET,NSET=ALLS\n1,2,3,4\n"
+             "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+             "*SHELL SECTION,ELSET=E1,MATERIAL=EL\n0.1\n"
+             "*RIGID BODY,NSET=ALLS,REF NODE=5,ROT NODE=6\n"
+             "*RIGID BODY,NSET=ALLS,REF NODE=5,ROT NODE=6\n"
+             "*STEP\n*STATIC\n*END STEP\n");
+    STRUCT_CHECK(rigid_parse_expect_error("rb_shell_overlap.inp", text, 0,
+                                          "依赖自由度"),
+                 "两个刚性体块共享壳节点转动自由度时应明确报错");
+
+    /* 刚性体之后定义的 *EQUATION 重复依赖自由度由消元阶段明确报错。 */
+    snprintf(text, sizeof(text),
+             "*NODE\n1,0,0,0\n2,1,0,0\n3,2,0,0\n4,10,20,30\n"
+             "*ELEMENT,TYPE=B31,ELSET=E1\n1,1,2\n"
+             "*NSET,NSET=TIP\n2\n"
+             "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+             "*BEAM SECTION,ELSET=E1,MATERIAL=EL,SECTION=RECT\n"
+             "0.1,0.1\n0.,1.,0.\n"
+             "*RIGID BODY,NSET=TIP,REF NODE=3,ROT NODE=4\n"
+             "*EQUATION\n2\n2,5,1.,1,5,-1.\n"
+             "*STEP\n*STATIC\n*END STEP\n");
+    status = run_structure_case("rb_beam_eq_after.inp", text, &model, &spec,
+                                &result, &error);
+    STRUCT_CHECK(status != CCX_OK && strstr(error.message, "重复") != NULL,
+                 "刚性体之后重复依赖自由度的 *EQUATION 应报错");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 两个刚性体互为 REF NODE 形成循环依赖应明确报错。 */
+    snprintf(text, sizeof(text),
+             "*NODE\n1,0,0,0\n2,1,0,0\n3,2,0,0\n"
+             "*ELEMENT,TYPE=T3D2,ELSET=E1\n1,1,2\n"
+             "*NSET,NSET=N1\n1\n*NSET,NSET=N2\n2\n"
+             "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+             "*SOLID SECTION,ELSET=E1,MATERIAL=EL\n0.1\n"
+             "*RIGID BODY,NSET=N1,REF NODE=2,ROT NODE=3\n"
+             "*RIGID BODY,NSET=N2,REF NODE=1,ROT NODE=3\n"
+             "*STEP\n*STATIC\n*END STEP\n");
+    status = run_structure_case("rb_cycle.inp", text, &model, &spec,
+                                &result, &error);
+    STRUCT_CHECK(status != CCX_OK && strstr(error.message, "循环") != NULL,
+                 "刚性体互为主从形成循环依赖应明确报错");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 检查梁/壳节点刚性体的静力解析行为：梁端部解析位移/转角/反力/力矩、
+ * 纯刚体转动零应变/零内力、壳膜解析、混合实体+梁刚体纯转动。
+ */
+static void test_rigid_body_rotational_overall(void)
+{
+    char text[16384];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    int status;
+    ccx_int node1;
+    ccx_int node2;
+    ccx_int node3;
+    ccx_int ref;
+    ccx_int rot;
+
+    /* B31 悬臂端部刚性体 + REF 集中力 + ROT 广义力矩解析解。 */
+    snprintf(text, sizeof(text),
+             "*NODE\n"
+             "1,0,0,0\n2,0,0,1\n3,0,0,1\n4,10,0,0\n"
+             "*ELEMENT,TYPE=B31,ELSET=E1\n1,1,2\n"
+             "*NSET,NSET=TIP\n2\n"
+             "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+             "*BEAM SECTION,ELSET=E1,MATERIAL=EL,SECTION=RECT\n"
+             "0.1,0.05\n1.,0.,0.\n"
+             "*BOUNDARY\n1,1,6\n"
+             "*RIGID BODY,NSET=TIP,REF NODE=3,ROT NODE=4\n"
+             "*STEP\n*STATIC\n*CLOAD\n3,1,1.\n4,2,0.5\n*END STEP\n");
+    status = run_structure_case("rb_b31_bend.inp", text, &model, &spec,
+                                &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    node1 = ccx_model_find_node(&model, 1);
+    node2 = ccx_model_find_node(&model, 2);
+    ref = ccx_model_find_node(&model, 3);
+    rot = ccx_model_find_node(&model, 4);
+    {
+        double inertia = 0.05 * 0.1 * 0.1 * 0.1 / 12.0;
+        double shear_modulus = 1000.0 / (2.0 * 1.3);
+        double shear_area = (5.0 / 6.0) * 0.1 * 0.05;
+        double length = 1.0;
+        double force = 1.0;
+        double moment = 0.5;
+        double expected_u = force * length * length * length /
+                                (3.0 * 1000.0 * inertia) +
+                            force * length / (shear_modulus * shear_area) +
+                            moment * length * length /
+                                (2.0 * 1000.0 * inertia);
+        double expected_theta = force * length * length /
+                                    (2.0 * 1000.0 * inertia) +
+                                moment * length / (1000.0 * inertia);
+
+        STRUCT_CHECK(fabs(result.displacements[node2 * 3 + 0] - expected_u) <
+                         1.0e-8 * expected_u,
+                     "梁端刚性体位移应等于 Timoshenko 梁端部位移解析解");
+        STRUCT_CHECK(fabs(result.rotations[node2 * 3 + 1] - expected_theta) <
+                         1.0e-8 * expected_theta,
+                     "梁端刚性体转角应等于梁端部转角解析解");
+        STRUCT_CHECK(fabs(result.displacements[ref * 3 + 0] - expected_u) <
+                         1.0e-8 * expected_u &&
+                         fabs(result.displacements[rot * 3 + 1] -
+                              expected_theta) <
+                             1.0e-8 * expected_theta,
+                     "REF 平移与 ROT 广义转角应分别等于梁端部位移和转角");
+        STRUCT_CHECK(fabs(result.reactions[node1 * 3 + 0] + force) < 1.0e-8 &&
+                         fabs(result.reaction_moments[node1 * 3 + 1] +
+                              (length * force + moment)) < 1.0e-8,
+                     "梁端刚性体固定端反力和反力矩应平衡外载");
+        STRUCT_CHECK(fabs(result.displacements[rot * 3 + 0]) < 1.0e-10 &&
+                         fabs(result.displacements[rot * 3 + 2]) < 1.0e-10,
+                     "仅施加绕 y 弯矩时其余广义转角应为零");
+    }
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* B32 悬臂端部节点刚性体应给出与直接端载一致的弯曲位移。 */
+    snprintf(text, sizeof(text),
+             "*NODE\n1,0,0,0\n2,0,0,1\n3,0,0,2\n4,0,0,2\n5,10,20,30\n"
+             "*ELEMENT,TYPE=B32,ELSET=E1\n1,1,2,3\n"
+             "*NSET,NSET=TIP\n3\n"
+             "*MATERIAL,NAME=EL\n*ELASTIC\n210000.,0.3\n"
+             "*BEAM SECTION,ELSET=E1,MATERIAL=EL,SECTION=RECT\n"
+             "0.1,0.2\n1.,0.,0.\n"
+             "*BOUNDARY\n1,1,6\n"
+             "*RIGID BODY,NSET=TIP,REF NODE=4,ROT NODE=5\n"
+             "*STEP\n*STATIC\n*CLOAD\n4,1,1.\n*END STEP\n");
+    status = run_structure_case("rb_b32_bend.inp", text, &model, &spec,
+                                &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    node3 = ccx_model_find_node(&model, 3);
+    ref = ccx_model_find_node(&model, 4);
+    {
+        double expected = 8.0 /
+                          (3.0 * 210000.0 * (0.2 * 0.1 * 0.1 * 0.1 / 12.0));
+
+        STRUCT_CHECK(fabs(result.displacements[node3 * 3 + 0] - expected) <
+                         0.01 * expected &&
+                         fabs(result.displacements[ref * 3 + 0] - expected) <
+                         0.01 * expected,
+                     "B32 端部刚性体位移应接近 Euler 梁解析解");
+    }
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 纯刚体转动：梁全部节点从属刚性体，弹簧提供转动刚度，零应变零内力。 */
+    snprintf(text, sizeof(text),
+             "*NODE\n1,1,0,0\n2,2,0,0\n3,0,0,0\n4,0,0,0\n"
+             "*ELEMENT,TYPE=B31,ELSET=EB\n1,1,2\n"
+             "*ELEMENT,TYPE=SPRING1,ELSET=ES\n2,4\n"
+             "*NSET,NSET=TIP\n1,2\n"
+             "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+             "*BEAM SECTION,ELSET=EB,MATERIAL=EL,SECTION=RECT\n"
+             "0.1,0.1\n0.,1.,0.\n"
+             "*SPRING,ELSET=ES\n3\n100.\n"
+             "*RIGID BODY,NSET=TIP,REF NODE=3,ROT NODE=4\n"
+             "*BOUNDARY\n3,1,3\n4,1,2\n"
+             "*STEP\n*STATIC\n*CLOAD\n4,3,2.\n*END STEP\n");
+    status = run_structure_case("rb_b31_rigid_rotation.inp", text, &model,
+                                &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    node1 = ccx_model_find_node(&model, 1);
+    node2 = ccx_model_find_node(&model, 2);
+    ref = ccx_model_find_node(&model, 3);
+    rot = ccx_model_find_node(&model, 4);
+    {
+        double q = 2.0 / 100.0;
+
+        STRUCT_CHECK(fabs(result.displacements[node1 * 3 + 1] - q) < 1.0e-12 &&
+                         fabs(result.displacements[node2 * 3 + 1] -
+                              2.0 * q) < 1.0e-12,
+                     "梁纯刚体转动节点位移应等于 q×r");
+        STRUCT_CHECK(fabs(result.rotations[node1 * 3 + 2] - q) < 1.0e-12 &&
+                         fabs(result.rotations[node2 * 3 + 2] - q) < 1.0e-12,
+                     "梁纯刚体转动节点转角应等于广义转角 q");
+        STRUCT_CHECK(fabs(result.displacements[rot * 3 + 2] - q) < 1.0e-12 &&
+                         rigid_result_zero_stress(&model, &result),
+                     "梁纯刚体转动应无应变和无内力");
+    }
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* S4 壳膜解析：左边界固定，右边界刚性体平动，σyy=νσxx。 */
+    snprintf(text, sizeof(text),
+             "*NODE\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+             "5,1,0.5,0\n6,10,10,10\n"
+             "*ELEMENT,TYPE=S4,ELSET=E1\n1,1,2,3,4\n"
+             "*NSET,NSET=RIGHT\n2,3\n"
+             "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+             "*SHELL SECTION,ELSET=E1,MATERIAL=EL\n0.1\n"
+             "*BOUNDARY\n1,1,6\n4,1,6\n5,2,3\n6,1,3\n"
+             "*RIGID BODY,NSET=RIGHT,REF NODE=5,ROT NODE=6\n"
+             "*STEP\n*STATIC\n*CLOAD\n5,1,1.\n*END STEP\n");
+    status = run_structure_case("rb_s4_membrane.inp", text, &model, &spec,
+                                &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    node2 = ccx_model_find_node(&model, 2);
+    node3 = ccx_model_find_node(&model, 3);
+    ref = ccx_model_find_node(&model, 5);
+    rot = ccx_model_find_node(&model, 6);
+    {
+        double expected = (1.0 - 0.09) / (1000.0 * 0.1);
+        double reaction_sum = 0.0;
+        ccx_int left1 = ccx_model_find_node(&model, 1);
+        ccx_int left4 = ccx_model_find_node(&model, 4);
+
+        reaction_sum = result.reactions[left1 * 3 + 0] +
+                       result.reactions[left4 * 3 + 0];
+        STRUCT_CHECK(fabs(result.displacements[node2 * 3] - expected) <
+                         1.0e-9 &&
+                         fabs(result.displacements[node3 * 3] - expected) <
+                         1.0e-9 &&
+                         fabs(result.displacements[ref * 3] - expected) <
+                         1.0e-9,
+                     "S4 刚体边膜拉伸位移应为 FL(1-ν²)/(EtW)");
+        STRUCT_CHECK(fabs(result.displacements[node2 * 3 + 1]) < 1.0e-12 &&
+                         fabs(result.rotations[node2 * 3]) < 1.0e-12 &&
+                         fabs(result.displacements[rot * 3]) < 1.0e-12,
+                     "S4 刚体边应保持零横向位移和零广义转角");
+        STRUCT_CHECK(fabs(reaction_sum + 1.0) < 1.0e-9,
+                     "S4 壳固定边总反力应平衡外载");
+        STRUCT_CHECK(fabs(result.nodal_stress[node2 * 6 + 0] - 10.0) < 1.0e-7 &&
+                         fabs(result.nodal_stress[node2 * 6 + 1] - 3.0) <
+                             1.0e-7,
+                     "S4 壳膜应力应为 σxx=10、σyy=3");
+    }
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* S8R 壳膜解析：右边界刚性体平动，解析应力与位移一致。 */
+    snprintf(text, sizeof(text),
+             "*NODE\n"
+             "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+             "5,0.5,0,0\n6,1,0.5,0\n7,0.5,1,0\n8,0,0.5,0\n"
+             "9,1,0.5,0\n10,10,10,10\n"
+             "*ELEMENT,TYPE=S8R,ELSET=E1\n1,1,2,3,4,5,6,7,8\n"
+             "*NSET,NSET=RIGHT\n2,3,6\n"
+             "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+             "*SHELL SECTION,ELSET=E1,MATERIAL=EL\n0.1\n"
+             "*BOUNDARY\n1,1,6\n4,1,6\n8,1,6\n5,2,2\n7,2,2\n"
+             "9,2,3\n10,1,3\n"
+             "*RIGID BODY,NSET=RIGHT,REF NODE=9,ROT NODE=10\n"
+             "*STEP\n*STATIC\n*CLOAD\n9,1,1.\n*END STEP\n");
+    status = run_structure_case("rb_s8r_membrane.inp", text, &model, &spec,
+                                &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    node2 = ccx_model_find_node(&model, 2);
+    node3 = ccx_model_find_node(&model, 3);
+    ref = ccx_model_find_node(&model, 9);
+    {
+        double expected = (1.0 - 0.09) / (1000.0 * 0.1);
+
+        STRUCT_CHECK(fabs(result.displacements[node2 * 3] - expected) <
+                         1.0e-9 &&
+                         fabs(result.displacements[node3 * 3] - expected) <
+                         1.0e-9 &&
+                         fabs(result.displacements[ref * 3] - expected) <
+                         1.0e-9,
+                     "S8R 刚体边膜拉伸位移应为 FL(1-ν²)/(EtW)");
+        STRUCT_CHECK(fabs(result.nodal_stress[node2 * 6 + 0] - 10.0) < 1.0e-7 &&
+                         fabs(result.nodal_stress[node2 * 6 + 1] - 3.0) <
+                             1.0e-7,
+                     "S8R 壳膜应力应为 σxx=10、σyy=3");
+    }
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* S4 壳纯刚体转动：全部节点从属刚性体，弹簧提供转动刚度。 */
+    snprintf(text, sizeof(text),
+             "*NODE\n1,1,0,0\n2,2,0,0\n3,2,1,0\n4,1,1,0\n"
+             "5,0,0,0\n6,0,0,0\n"
+             "*ELEMENT,TYPE=S4,ELSET=E1\n1,1,2,3,4\n"
+             "*ELEMENT,TYPE=SPRING1,ELSET=ES\n2,6\n"
+             "*NSET,NSET=ALLS\n1,2,3,4\n"
+             "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+             "*SHELL SECTION,ELSET=E1,MATERIAL=EL\n0.1\n"
+             "*SPRING,ELSET=ES\n1\n50.\n"
+             "*RIGID BODY,NSET=ALLS,REF NODE=5,ROT NODE=6\n"
+             "*BOUNDARY\n5,1,3\n6,2,3\n"
+             "*STEP\n*STATIC\n*CLOAD\n6,1,3.\n*END STEP\n");
+    status = run_structure_case("rb_s4_rigid_rotation.inp", text, &model,
+                                &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    node1 = ccx_model_find_node(&model, 1);
+    node3 = ccx_model_find_node(&model, 3);
+    rot = ccx_model_find_node(&model, 6);
+    {
+        double q = 3.0 / 50.0;
+
+        STRUCT_CHECK(fabs(result.displacements[node1 * 3 + 2]) < 1.0e-12 &&
+                         fabs(result.displacements[node3 * 3 + 2] - q) <
+                             1.0e-12,
+                     "S4 纯刚体转动节点位移应等于 q×(x,y,0)");
+        STRUCT_CHECK(fabs(result.rotations[node1 * 3] - q) < 1.0e-12 &&
+                         fabs(result.rotations[node3 * 3] - q) < 1.0e-12,
+                     "S4 纯刚体转动节点转角应等于广义转角 q");
+        STRUCT_CHECK(fabs(result.displacements[rot * 3] - q) < 1.0e-12 &&
+                         rigid_result_zero_stress(&model, &result),
+                     "S4 纯刚体转动应无应变和无内力");
+    }
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 混合实体+梁 ELSET 纯刚体转动：实体节点与梁节点运动一致且零内力。 */
+    snprintf(text, sizeof(text),
+             "*NODE\n"
+             "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+             "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+             "9,2,0,0\n10,3,0,0\n11,0,0,0\n12,0,0,0\n"
+             "*ELEMENT,TYPE=C3D8,ELSET=ESOL\n1,1,2,3,4,5,6,7,8\n"
+             "*ELEMENT,TYPE=B31,ELSET=EB\n2,9,10\n"
+             "*ELEMENT,TYPE=SPRING1,ELSET=ES\n3,12\n"
+             "*ELSET,ELSET=EMIX\n1,2\n"
+             "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+             "*SOLID SECTION,ELSET=ESOL,MATERIAL=EL\n"
+             "*BEAM SECTION,ELSET=EB,MATERIAL=EL,SECTION=RECT\n"
+             "0.1,0.1\n0.,1.,0.\n"
+             "*SPRING,ELSET=ES\n3\n100.\n"
+             "*RIGID BODY,ELSET=EMIX,REF NODE=11,ROT NODE=12\n"
+             "*BOUNDARY\n11,1,3\n12,1,2\n"
+             "*STEP\n*STATIC\n*CLOAD\n12,3,1.\n*END STEP\n");
+    status = run_structure_case("rb_mixed_rigid_rotation.inp", text, &model,
+                                &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    node1 = ccx_model_find_node(&model, 1);
+    node2 = ccx_model_find_node(&model, 2);
+    node3 = ccx_model_find_node(&model, 3);
+    {
+        double q = 1.0 / 100.0;
+        ccx_int beam_node = ccx_model_find_node(&model, 9);
+        ccx_int node4 = ccx_model_find_node(&model, 4);
+
+        STRUCT_CHECK(fabs(result.displacements[node1 * 3 + 0]) < 1.0e-12 &&
+                         fabs(result.displacements[node1 * 3 + 1]) < 1.0e-12 &&
+                         fabs(result.displacements[node2 * 3 + 0]) < 1.0e-12 &&
+                         fabs(result.displacements[node2 * 3 + 1] - q) <
+                             1.0e-12 &&
+                         fabs(result.displacements[node3 * 3 + 0] + q) <
+                             1.0e-12 &&
+                         fabs(result.displacements[node3 * 3 + 1] - q) <
+                             1.0e-12 &&
+                         fabs(result.displacements[node4 * 3 + 0] + q) <
+                             1.0e-12 &&
+                         fabs(result.displacements[node4 * 3 + 1]) < 1.0e-12 &&
+                         fabs(result.displacements[beam_node * 3 + 1] -
+                              2.0 * q) < 1.0e-12,
+                     "混合实体+梁刚体转动节点位移应等于 q×r");
+        STRUCT_CHECK(fabs(result.rotations[node3 * 3 + 2]) < 1.0e-12 &&
+                         fabs(result.rotations[beam_node * 3 + 2] - q) <
+                             1.0e-12,
+                     "混合模型实体无物理转角、梁节点转角应等于广义转角 q");
+        STRUCT_CHECK(rigid_result_zero_stress(&model, &result),
+                     "混合实体+梁纯刚体转动应无应变和无内力");
+    }
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
 /*
  * 运行全部阶段3结构单元和整体算例测试。
  * argc、argv：命令行参数，可选第一个参数为测试工作目录。
@@ -6749,6 +7516,8 @@ int main(int argc, char *argv[])
     test_rigid_body_input_and_equations();
     test_rigid_body_elset();
     test_rigid_body_overall();
+    test_rigid_body_rotational_input();
+    test_rigid_body_rotational_overall();
     if (g_struct_failures == 0) {
         printf("结构单元测试通过：%d 项检查\n", g_struct_checks);
     } else {

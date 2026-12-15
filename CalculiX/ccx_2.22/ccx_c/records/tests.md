@@ -702,3 +702,17 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | `test_eigen_output_blocks` | 两阶 B31 悬臂梁同时请求 U/ROT/S/E（DAT 与 FRD）：DAT 2 个 `M O D E` 标题、模态 1 块顺序 U→ROT→E→S 后接模态 2、位移/转角 9 行与应变/应力 8 行、模态 2 节点 2 位移等于第二阶振型、应变/应力首行与模态结果一致；FRD 每模态各 2 个 DISP/ROT/STRESS/TOSTRAIN 块、2 个 `MODAL` 头、`1PMODE` 依次为 1 和 2、模态 1 块顺序与随后模态 2 的 DISP、第二阶 DISP 节点 9 数值等于第二阶振型 | 通过 |
 | `test_eigen_errors`（更新） | 模态步不支持的打印/文件分量表改为 `*NODE PRINT` `NT`/`RF`、`*EL PRINT` `PEEQ`/`CENT`、`*EL FILE` `PEEQ`、`*NODE FILE` `NT`/`RF`（7 项），仍检查错误消息含“模态”；屈曲步 `*NODE FILE,NT` 拒绝保持 | 通过 |
 | 回归与完整验证 | 阶段1至阶段42全部自建测试、22 个官方算例 49 项比较、阶段9集成检查 4 组；阶段43 `make clean` + `make test`、ASan/UBSan 完整 `make test`、恢复普通干净构建后再次完整 `make test` | 全部通过；阶段43未新增官方算例 |
+
+
+## 阶段44 `*RIGID BODY` 梁/壳转动从节点自建测试
+
+阶段44未新建独立 C 测试程序；在 `tests/test_core.c`、`tests/test_structures.c`、`tests/test_eigen.c`、`tests/test_dynamics.c` 新增解析、整体解析、模态/屈曲/动力测试，并更新 `test_structures.c` 中“梁节点作为刚性体从节点应报错”的旧断言为梁节点生成 6 个方程的正面检查。按 10 个测试程序实际输出汇总，自建断言合计 34452 项（`test_core` 432、`test_solids` 5796、`test_structures` 11570、`test_eigen` 1647、`test_nlgeom` 6102、`test_material` 5978、`test_contact` 493、`test_dynamics` 752、`test_beam_section` 78、`test_hyperelastic` 1604；阶段44 新增 `test_core` 5、`test_structures` 75、`test_eigen` 51、`test_dynamics` 9 项，共 +140；此前阶段43记录合计 34309 与各程序基线计数之和 34312 相差 3，本阶段以实际输出汇总 34452 为准）。阶段44未新增官方自动算例（`beamrb`/`beamrb2` 依赖 NLGEOM 大转动，`beamprb` 已覆盖实体刚性体），保持 22 个官方算例、49 项比较与阶段9集成检查 4 组全部回归通过。
+
+| 测试程序/函数 | 新增/更新覆盖 | 结果或关键检查 |
+| --- | --- | --- |
+| `test_core` `test_rigid_body_rotational_parser` | B31 梁节点刚性体解析并生成 6 个方程、首个转动方程自由度 4→ROT 自由度 1 系数 -1；S4 壳 ELSET 展开 4 节点 24 个方程 | 通过 |
+| `test_structures` `rigid_equation_for_dof`、`rigid_result_zero_stress`、`test_rigid_body_rotational_input` | B31 单节点 6 方程系数（平移 r=(-1,0,0) 的 y/z 叉乘项、转动 4/5/6→ROT 1/2/3）；B31R/B32/B32R 梁节点 6 方程；梁 ELSET 去重并跳过集合内 REF NODE（2 节点 12 方程）；S4 NSET 24 方程与转动方程；S8R ELSET 48 方程；混合 C3D8+B31+S4 ELSET 14 节点 60 方程且实体节点仅 3 方程、梁/壳节点 6 方程；混合 NSET 3+6=9 方程；刚体转动位移/转角场方程残差；带转动自由度弹簧节点拒绝；壳转动自由度与已有 `*EQUATION` 冲突、重叠壳刚性体、刚性体后定义重复依赖 `*EQUATION`、两刚性体互为主从循环依赖明确报错 | 通过 |
+| `test_structures` `test_rigid_body_rotational_overall` | B31 悬臂端刚性体 + REF 集中力 + ROT 广义力矩：Timoshenko 端部位移、转角、REF 平移、ROT 广义转角、固定端反力/反力矩解析及零其余广义转角；B32 端部刚性体弯曲位移解析；B31 全节点刚性体纯刚体转动（弹簧提供转动刚度）节点位移 `q×r`、转角 `q`、零应变零内力；S4 膜拉伸左边界固定右边界刚性体 `δ=FL(1-ν²)/(EtW)`、零横向位移/转角、总反力平衡、`σxx=10,σyy=3`；S8R 膜拉伸同解析；S4 全节点纯刚体转动零应变零内力；混合实体+梁 ELSET 纯刚体转动节点位移/转角与零应变零内力 | 通过 |
+| `test_eigen` `parse_beam_rigid_case`、`run_beam_rigid_case`、`test_rigid_body_rotational_eigen` | 普通 8 单元 B31 悬臂基线与端部节点刚性体（REF 在端部 r=0）：自由方程数 48、频率与普通梁一致且接近 Euler 解析 `3.209668`、振型满足转动/平移约束与全部方程；REF 在原点 r=(1,0,0) 时频率不变且振型满足方程；端部刚性体屈曲因子与普通梁一致并接近 Euler 屈曲解析；静力预载后频率与普通梁一致且拉伸提高频率；预载后屈曲因子与普通梁一致且为 `single_factor-0.2`；S4 壳全节点纯刚体转动模态解析 `ω²=k/(ρt∫y²dA+ρt³A/12)`、单自由方程、振型位移 `q×y` 和转角 `q`；壳单角节点刚性体与等价无刚性体模型的频率和预载频率一致 | 通过 |
+| `test_dynamics` `test_rigid_body_rotational_dynamics` | B31 轴向单自由度（`ω²=3E/(ρL²)=300`）预载 `u0=FL/(EA)=1` 后隐式自由振动 `cos(√300 t)`、从节点位移/转角约束；S4 壳纯刚体转动单自由度（`ω²=k/M_eff`）预载 `q0=M/k=0.01` 后隐式响应 `q0 cos(ωt)`、壳节点位移 `q×r` 与转角 `q`；梁转动节点刚性体 + 显式动力明确拒绝 | 通过 |
+| 回归与完整验证 | 阶段1至阶段43全部自建测试、22 个官方算例 49 项比较、阶段9集成检查 4 组；阶段44 干净构建 `make clean` + `make test`、ASan/UBSan 完整 `make test`、恢复普通干净构建后再次完整 `make test` | 全部通过；阶段44未新增官方算例 |

@@ -2846,6 +2846,436 @@ static void test_eigen_output_blocks(void)
     ccx_model_free(&model);
 }
 
+
+/*
+ * 写出带端部刚性体的 8 单元 B31 悬臂梁输入文件并解析。
+ * name：文件名；step_block：分析步文本；ref_x：REF NODE 的 x 坐标；
+ * model、spec：输出对象；error：错误对象。
+ * 返回值：成功返回 CCX_OK，写入或解析失败返回相应错误码。
+ */
+static int parse_beam_rigid_case(const char *name, const char *step_block,
+                                 double ref_x, CcxModel *model,
+                                 CcxAnalysisSpec *spec, CcxError *error)
+{
+    char path[1024];
+    FILE *file;
+    int length;
+    int i;
+
+    length = snprintf(path, sizeof(path), "%s/%s", g_eigen_workdir, name);
+    if (length < 0 || (size_t)length >= sizeof(path)) {
+        ccx_error_set(error, CCX_ERR_IO, 0, "梁刚性体测试输入路径过长");
+        return error->code;
+    }
+    file = fopen(path, "w");
+    if (file == NULL) {
+        ccx_error_set(error, CCX_ERR_IO, 0, "梁刚性体测试输入文件写入失败");
+        return error->code;
+    }
+    fprintf(file, "*NODE\n");
+    for (i = 0; i < 9; ++i) {
+        fprintf(file, "%d, %.10f, 0.0, 0.0\n", i + 1, i * 0.125);
+    }
+    fprintf(file, "10, %.10f, 0.0, 0.0\n11, 10.0, 20.0, 30.0\n", ref_x);
+    fprintf(file, "*ELEMENT, TYPE=B31, ELSET=EALL\n");
+    for (i = 0; i < 8; ++i) {
+        fprintf(file, "%d, %d, %d\n", i + 1, i + 1, i + 2);
+    }
+    fprintf(file,
+            "*NSET,NSET=TIP\n9\n"
+            "*MATERIAL, NAME=MAT\n*ELASTIC\n1000.0, 0.3\n"
+            "*DENSITY\n1.0\n"
+            "*BEAM SECTION, ELSET=EALL, MATERIAL=MAT, SECTION=RECT\n"
+            "0.1, 0.1\n0.0, 1.0, 0.0\n"
+            "*BOUNDARY\n1, 1, 6\n"
+            "*RIGID BODY,NSET=TIP,REF NODE=10,ROT NODE=11\n%s",
+            step_block);
+    if (ferror(file) || fclose(file) != 0) {
+        ccx_error_set(error, CCX_ERR_IO, 0, "梁刚性体测试输入文件写入失败");
+        return error->code;
+    }
+    return ccx_input_parse_file(path, model, spec, error);
+}
+
+/*
+ * 初始化并运行一个带端部刚性体的 B31 悬臂梁模态或屈曲算例。
+ * name：文件名；step_block：分析步文本；ref_x：REF NODE 的 x 坐标；
+ * model、spec、result：输出对象；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+static int run_beam_rigid_case(const char *name, const char *step_block,
+                               double ref_x, CcxModel *model,
+                               CcxAnalysisSpec *spec, CcxEigenResult *result,
+                               CcxError *error)
+{
+    int status;
+
+    ccx_error_init(error);
+    ccx_model_init(model);
+    ccx_analysis_spec_init(spec);
+    ccx_eigen_result_init(result);
+    status = parse_beam_rigid_case(name, step_block, ref_x, model, spec,
+                                   error);
+    if (status == CCX_OK) {
+        status = ccx_analyze_eigen(model, spec, result, error);
+    }
+    return status;
+}
+
+/*
+ * 检查带转动自由度从节点的 *RIGID BODY 模态、屈曲、预载和壳纯刚体转动
+ * 解析频率、预载等价性与振型方程。
+ */
+static void test_rigid_body_rotational_eigen(void)
+{
+    static const char *const frequency_step =
+        "*STEP\n*FREQUENCY\n1\n*END STEP\n";
+    static const char *const buckle_step =
+        "*STEP\n*BUCKLE\n1,1.e-8\n*CLOAD\n10, 1, -0.05\n*END STEP\n";
+    static const char *const preload_frequency_step =
+        "*STEP\n*STATIC\n*CLOAD\n10, 1, 100.0\n*END STEP\n"
+        "*STEP\n*FREQUENCY\n1\n*END STEP\n";
+    static const char *const preload_buckle_step =
+        "*STEP\n*STATIC\n*CLOAD\n10, 1, -0.01\n*END STEP\n"
+        "*STEP\n*BUCKLE\n1,1.e-8\n*CLOAD\n10, 1, -0.05\n*END STEP\n";
+    static const char *const plain_buckle_step =
+        "*STEP\n*BUCKLE\n1,1.e-8\n*CLOAD\n9, 1, -0.05\n*END STEP\n";
+    static const char *const plain_preload_frequency_step =
+        "*STEP\n*STATIC\n*CLOAD\n9, 1, 100.0\n*END STEP\n"
+        "*STEP\n*FREQUENCY\n1\n*END STEP\n";
+    static const char *const plain_preload_buckle_step =
+        "*STEP\n*STATIC\n*CLOAD\n9, 1, -0.01\n*END STEP\n"
+        "*STEP\n*BUCKLE\n1,1.e-8\n*CLOAD\n9, 1, -0.05\n*END STEP\n";
+    static const char *const shell_rotation_modal =
+        "*NODE\n1,1,0,0\n2,2,0,0\n3,2,1,0\n4,1,1,0\n"
+        "5,0,0,0\n6,0,0,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=E1\n1,1,2,3,4\n"
+        "*ELEMENT,TYPE=SPRING1,ELSET=ES\n2,6\n"
+        "*NSET,NSET=ALLS\n1,2,3,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n*DENSITY\n2.\n"
+        "*SHELL SECTION,ELSET=E1,MATERIAL=EL\n0.1\n"
+        "*SPRING,ELSET=ES\n1\n100.\n"
+        "*RIGID BODY,NSET=ALLS,REF NODE=5,ROT NODE=6\n"
+        "*BOUNDARY\n5,1,3\n6,2,3\n"
+        "*STEP\n*FREQUENCY\n1\n*END STEP\n";
+    char text[8192];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxEigenResult result;
+    CcxError error;
+    double base_omega;
+    double base_buckle;
+    double base_preload_omega;
+    double base_preload_buckle;
+    double expected_frequency = 3.2096681251501926;
+    double expected_buckling = 0.020561675835602835 / 0.05;
+    double max_residual;
+    ccx_int tip;
+    ccx_int rot;
+    ccx_int ref;
+    int status;
+    size_t i;
+    int t;
+
+    /* 普通 B31 悬臂基线。 */
+    status = run_beam_case("rb_rot_plain_freq.inp", frequency_step,
+                           &model, &spec, &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1, "普通梁模态数量错误");
+    base_omega = result.omegas[0];
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_beam_case("rb_rot_plain_buckle.inp", plain_buckle_step,
+                           &model, &spec, &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1 && result.is_buckling,
+                  "普通梁屈曲结果数量错误");
+    base_buckle = result.eigenvalues[0];
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_beam_case("rb_rot_plain_preload_freq.inp",
+                           plain_preload_frequency_step, &model, &spec,
+                           &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    base_preload_omega = result.omegas[0];
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_beam_case("rb_rot_plain_preload_buckle.inp",
+                           plain_preload_buckle_step, &model, &spec,
+                           &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    base_preload_buckle = result.eigenvalues[0];
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 端部梁节点刚性体（REF 位于端部 r=0）：频率与普通梁一致且满足方程。 */
+    status = run_beam_rigid_case("rb_rot_beam_freq.inp", frequency_step,
+                                 1.0, &model, &spec, &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1,
+                  "梁端刚性体模态数量错误");
+    EIGEN_CHECK(result.free_dof_count == 48,
+                "梁端单节点刚性体应保持 48 个自由方程");
+    EIGEN_CHECK(fabs(result.omegas[0] - base_omega) <
+                    1.0e-8 * base_omega,
+                "梁端刚性体频率应与普通梁一致");
+    EIGEN_CHECK(fabs(result.omegas[0] - expected_frequency) /
+                    expected_frequency < 0.01,
+                "梁端刚性体一阶角频率应接近 Euler 梁解析解");
+    tip = ccx_model_find_node(&model, 9);
+    ref = ccx_model_find_node(&model, 10);
+    rot = ccx_model_find_node(&model, 11);
+    {
+        double scale = 0.0;
+
+        for (i = 0; i < (size_t)model.node_count * 6; ++i) {
+            if (fabs(result.mode_shapes[i]) > scale) {
+                scale = fabs(result.mode_shapes[i]);
+            }
+        }
+        EIGEN_CHECK(scale > 1.0e-12, "梁端刚性体模态振型不应为零");
+        for (i = 0; i < 3; ++i) {
+            EIGEN_CHECK(fabs(result.mode_shapes[tip * 6 + 3 + i] -
+                             result.mode_shapes[rot * 6 + i]) <
+                            1.0e-8 * (scale > 1.0 ? scale : 1.0),
+                        "梁端节点转角振型应等于 ROT 广义转角");
+            EIGEN_CHECK(fabs(result.mode_shapes[tip * 6 + i] -
+                             result.mode_shapes[ref * 6 + i]) <
+                            1.0e-8 * (scale > 1.0 ? scale : 1.0),
+                        "r=0 时梁端节点平移振型应等于 REF 平移");
+        }
+        max_residual = 0.0;
+        for (i = 0; i < (size_t)model.equation_count; ++i) {
+            const CcxMpcEquation *equation = &model.equations[i];
+            double residual = 0.0;
+
+            for (t = 0; t < equation->term_count; ++t) {
+                const CcxMpcTerm *term = &equation->terms[t];
+                residual += term->coefficient *
+                            result.mode_shapes[term->node_index * 6 +
+                                               term->dof - 1];
+            }
+            if (fabs(residual) > max_residual) {
+                max_residual = fabs(residual);
+            }
+        }
+        EIGEN_CHECK(max_residual < 1.0e-8 * (scale > 1.0 ? scale : 1.0),
+                    "梁刚性体模态振型应精确满足平移与转动约束方程");
+    }
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* REF 位于原点（r=(1,0,0)）：特征值不变且振型满足方程。 */
+    status = run_beam_rigid_case("rb_rot_beam_offset_ref.inp",
+                                 frequency_step, 0.0, &model, &spec,
+                                 &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1,
+                  "偏移 REF 梁刚性体模态数量错误");
+    EIGEN_CHECK(fabs(result.omegas[0] - base_omega) <
+                    1.0e-8 * base_omega,
+                "REF 偏移不改变梁刚性体模态频率");
+    {
+        double scale = 0.0;
+
+        for (i = 0; i < (size_t)model.node_count * 6; ++i) {
+            if (fabs(result.mode_shapes[i]) > scale) {
+                scale = fabs(result.mode_shapes[i]);
+            }
+        }
+        max_residual = 0.0;
+        for (i = 0; i < (size_t)model.equation_count; ++i) {
+            const CcxMpcEquation *equation = &model.equations[i];
+            double residual = 0.0;
+
+            for (t = 0; t < equation->term_count; ++t) {
+                const CcxMpcTerm *term = &equation->terms[t];
+                residual += term->coefficient *
+                            result.mode_shapes[term->node_index * 6 +
+                                               term->dof - 1];
+            }
+            if (fabs(residual) > max_residual) {
+                max_residual = fabs(residual);
+            }
+        }
+        EIGEN_CHECK(max_residual < 1.0e-8 * (scale > 1.0 ? scale : 1.0),
+                    "偏移 REF 梁刚性体振型仍应满足全部约束方程");
+    }
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 梁端刚性体屈曲因子应与普通梁一致并接近 Euler 解析值。 */
+    status = run_beam_rigid_case("rb_rot_beam_buckle.inp", buckle_step, 1.0,
+                                 &model, &spec, &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1 && result.is_buckling,
+                  "梁端刚性体屈曲结果数量错误");
+    EIGEN_CHECK(fabs(result.eigenvalues[0] - base_buckle) <
+                    1.0e-7 * base_buckle,
+                "梁端刚性体屈曲因子应与普通梁一致");
+    EIGEN_CHECK(fabs(result.eigenvalues[0] - expected_buckling) /
+                    expected_buckling < 0.01,
+                "梁端刚性体屈曲因子应接近 Euler 压杆解析解");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 梁端刚性体静力预载后模态频率应与普通梁预载一致。 */
+    status = run_beam_rigid_case("rb_rot_beam_preload_freq.inp",
+                                 preload_frequency_step, 1.0, &model, &spec,
+                                 &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1,
+                  "梁端刚性体预载模态数量错误");
+    EIGEN_CHECK(fabs(result.omegas[0] - base_preload_omega) <
+                    1.0e-7 * base_preload_omega,
+                "梁端刚性体预载模态频率应与普通梁预载一致");
+    EIGEN_CHECK(result.omegas[0] > 2.0 * base_omega,
+                "梁端刚性体轴向拉伸预载应提高模态频率");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 梁端刚性体预载后屈曲因子应与普通梁预载屈曲一致。 */
+    status = run_beam_rigid_case("rb_rot_beam_preload_buckle.inp",
+                                 preload_buckle_step, 1.0, &model, &spec,
+                                 &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1,
+                  "梁端刚性体预载屈曲数量错误");
+    EIGEN_CHECK(fabs(result.eigenvalues[0] - base_preload_buckle) <
+                    1.0e-6 * fabs(base_preload_buckle),
+                "梁端刚性体预载屈曲因子应与普通梁一致");
+    EIGEN_CHECK(fabs(result.eigenvalues[0] -
+                     (base_buckle - 0.2)) < 1.0e-6,
+                "梁端刚性体预载为参考载荷 20% 时屈曲因子应减少 0.2");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* S4 壳全节点刚体转动解析模态：ω²=k/(ρt∫y²dA+ρt³A/12)。 */
+    status = run_eigen_case("rb_rot_shell_modal.inp", shell_rotation_modal,
+                            &model, &spec, &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1,
+                  "壳刚体转动模态数量错误");
+    EIGEN_CHECK(result.free_dof_count == 1,
+                "壳纯刚体转动模型应只有一个自由转动方程");
+    {
+        double mass = 2.0 * 0.1 / 3.0 + 2.0 * 0.001 / 12.0;
+        double expected = 100.0 / mass;
+
+        EIGEN_CHECK(fabs(result.eigenvalues[0] - expected) <
+                        1.0e-6 * expected,
+                    "壳刚体转动特征值应等于弹簧刚度除以平动与转动惯量");
+        rot = ccx_model_find_node(&model, 6);
+        {
+            double q = result.mode_shapes[rot * 6 + 0];
+            ccx_int node1 = ccx_model_find_node(&model, 1);
+            ccx_int node3 = ccx_model_find_node(&model, 3);
+            ccx_int node4 = ccx_model_find_node(&model, 4);
+
+            EIGEN_CHECK(fabs(result.mode_shapes[node1 * 6 + 2]) < 1.0e-12 &&
+                            fabs(result.mode_shapes[node3 * 6 + 2] - q) <
+                                1.0e-12 &&
+                            fabs(result.mode_shapes[node4 * 6 + 2] - q) <
+                                1.0e-12,
+                        "壳刚体转动振型位移应等于 q×r");
+            EIGEN_CHECK(fabs(result.mode_shapes[node3 * 6 + 3] - q) <
+                                1.0e-12 &&
+                            fabs(result.mode_shapes[node4 * 6 + 4]) <
+                                1.0e-12,
+                        "壳刚体转动振型转角应等于广义转角 q");
+        }
+    }
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+
+    /* 壳单角节点刚性体与等价无刚性体模型的模态、屈曲和预载频率一致。 */
+    {
+        static const char *const plain_prefix =
+            "*NODE\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+            "*ELEMENT,TYPE=S4,ELSET=E1\n1,1,2,3,4\n"
+            "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n*DENSITY\n1.\n"
+            "*SHELL SECTION,ELSET=E1,MATERIAL=EL\n0.1\n"
+            "*BOUNDARY\n1,1,6\n4,1,6\n";
+        static const char *const rigid_prefix =
+            "*NODE\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+            "5,1,1,0\n6,10,20,30\n"
+            "*ELEMENT,TYPE=S4,ELSET=E1\n1,1,2,3,4\n"
+            "*NSET,NSET=ONE\n3\n"
+            "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n*DENSITY\n1.\n"
+            "*SHELL SECTION,ELSET=E1,MATERIAL=EL\n0.1\n"
+            "*BOUNDARY\n1,1,6\n4,1,6\n"
+            "*RIGID BODY,NSET=ONE,REF NODE=5,ROT NODE=6\n";
+        static const char *const shell_frequency_step =
+            "*STEP\n*FREQUENCY\n1\n*END STEP\n";
+        static const char *const shell_plain_preload_step =
+            "*STEP\n*STATIC\n*CLOAD\n3,1,20.\n*END STEP\n"
+            "*STEP\n*FREQUENCY\n1\n*END STEP\n";
+        static const char *const shell_rigid_preload_step =
+            "*STEP\n*STATIC\n*CLOAD\n5,1,20.\n*END STEP\n"
+            "*STEP\n*FREQUENCY\n1\n*END STEP\n";
+        double plain_value[2] = {0.0, 0.0};
+        double rigid_value[2] = {0.0, 0.0};
+        const char *plain_steps[2] = {
+            shell_frequency_step, shell_plain_preload_step
+        };
+        const char *rigid_steps[2] = {
+            shell_frequency_step, shell_rigid_preload_step
+        };
+        int which;
+
+        for (which = 0; which < 2; ++which) {
+            snprintf(text, sizeof(text), "%s%s", plain_prefix,
+                     plain_steps[which]);
+            status = run_eigen_case("rb_rot_shell_plain.inp", text, &model,
+                                    &spec, &result, &error);
+            EIGEN_REQUIRE(status == CCX_OK, error.message);
+            EIGEN_REQUIRE(result.mode_count == 1,
+                          "普通壳等价模型应返回 1 个结果");
+            plain_value[which] = (which == 0)
+                                     ? result.omegas[0]
+                                     : result.eigenvalues[0];
+            ccx_eigen_result_free(&result);
+            ccx_analysis_spec_free(&spec);
+            ccx_model_free(&model);
+
+            snprintf(text, sizeof(text), "%s%s", rigid_prefix,
+                     rigid_steps[which]);
+            status = run_eigen_case("rb_rot_shell_rigid.inp", text, &model,
+                                    &spec, &result, &error);
+            EIGEN_REQUIRE(status == CCX_OK, error.message);
+            EIGEN_REQUIRE(result.mode_count == 1,
+                          "壳单角刚性体模型应返回 1 个结果");
+            rigid_value[which] = (which == 0)
+                                     ? result.omegas[0]
+                                     : result.eigenvalues[0];
+            ccx_eigen_result_free(&result);
+            ccx_analysis_spec_free(&spec);
+            ccx_model_free(&model);
+        }
+        EIGEN_CHECK(fabs(rigid_value[0] - plain_value[0]) <
+                        1.0e-8 * fabs(plain_value[0]) &&
+                        fabs(plain_value[0]) > 0.0,
+                    "壳单角刚性体模态频率应与等价无刚性体模型一致");
+        EIGEN_CHECK(fabs(rigid_value[1] - plain_value[1]) <
+                        1.0e-7 * fabs(plain_value[1]) &&
+                        fabs(plain_value[1]) > 0.0,
+                    "壳单角刚性体预载模态频率应与等价无刚性体模型一致");
+    }
+}
 /*
  * 运行阶段4全部单元和整体算例测试。
  * argc、argv：命令行参数，可选第一个参数为测试工作目录。
@@ -2872,6 +3302,7 @@ int main(int argc, char *argv[])
     test_beam_offset_eigen();
     test_beam_pipe_box_offset_eigen();
     test_rigid_body_eigen();
+    test_rigid_body_rotational_eigen();
     if (g_eigen_failures == 0) {
         printf("模态与屈曲测试通过：%d 项检查\n", g_eigen_checks);
     } else {

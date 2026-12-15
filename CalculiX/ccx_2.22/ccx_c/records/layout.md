@@ -42,7 +42,7 @@ src/
 | `src/input/input_section.c` | 690 | 实体/梁/壳截面、节点厚度、弹簧和阻尼器解析 |
 | `src/input/input_load.c` | 1119 | 边界、振幅、集中力、温度、分布载荷、初始条件和约束解析 |
 | `src/input/input_contact.c` | 714 | 表面、表面行为、摩擦、接触对、间隙、绑定和耦合解析 |
-| `src/input/input_rigid.c` | 131 | `*RIGID BODY` 关键字解析、选项校验、节点集展开和刚性体模型接口调用 |
+| `src/input/input_rigid.c` | 276 | `*RIGID BODY` 关键字解析、选项校验、节点集/单元集展开（三维实体/梁/壳）和刚性体模型接口调用 |
 | `src/input/input_step.c` | 725 | 分析步及静力/动力/频率/屈曲/阻尼/预载控制解析 |
 | `src/input/input_output.c` | 401 | 打印和文件输出请求解析 |
 | `src/input/input_internal.h` | 253 | 输入解析器内部类型、宏和跨源文件解析函数声明 |
@@ -56,7 +56,7 @@ src/
 | `src/model/model_section.c` | 639 | 实体/梁/壳截面、梁壳偏移、节点厚度、弹簧和阻尼器模型接口 |
 | `src/model/model_load.c` | 770 | 振幅、约束、集中载荷、压力、重力、离心力和初始温度 |
 | `src/model/model_contact.c` | 751 | 方程、表面、相互作用、表面行为、摩擦、接触对、间隙和绑定 |
-| `src/model/model_rigid.c` | 323 | 刚性体记录保存、线性刚性体多点约束方程生成和从节点自由度类别校验 |
+| `src/model/model_rigid.c` | 436 | 刚性体记录保存、从节点自由度分类（平移/转动）校验、线性刚性体平移与转动多点约束方程生成 |
 | `src/model/model_internal.h` | 23 | 模型模块内部跨源文件辅助函数声明 |
 
 ### src/elements（16 个源文件、3 个内部头）
@@ -240,3 +240,8 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 修改 `src/input/input_output.c`、`src/input/input_internal.h`、`src/input/input.c`、`src/input/input_step.c` 与 `src/analysis/analysis.c`：解析、校验、步复位和默认值 `*CONTACT FILE`/`*CONTACT PRINT`。
 - 修改 `src/output/output_frd.c` 与 `src/output/output_dat.c`：新增 `write_frd_contact`、`contact_print_selected`/`write_dat_contact_print`，接入既有最终静力结果输出路径。
 - 修改 `tests/test_contact.c`：新增接触输出解析/查找辅助和 4 个测试函数并扩展投影/摩擦测试；`Makefile` 与构建规则不变。
+
+## 阶段44源文件与模块变化
+
+- 阶段44未新增源文件、内部头文件或测试程序，仍在阶段26目录结构下工作，`src/` 下保持 56 个 `.c` 文件和 10 个内部 `.h` 文件，所有 `.c` 文件不超过 1500 行。
+- 修改 `src/input/input_rigid.c`（`rigid_body_expand_elset` 允许三维实体、梁、壳混合 ELSET，276 行）、`src/model/model_rigid.c`（新增局部 `rigid_body_node_dof_mask`，梁/壳转动方程生成与校验，436 行）、`include/model.h`（仅更新刚性体记录注释）和 `tests/test_core.c`、`tests/test_structures.c`、`tests/test_eigen.c`、`tests/test_dynamics.c`；未改动分析求解源文件、`Makefile` 或公开接口签名。

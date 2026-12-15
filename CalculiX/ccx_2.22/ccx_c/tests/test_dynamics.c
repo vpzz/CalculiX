@@ -3716,6 +3716,126 @@ static void test_rigid_body_dynamics(void)
     ccx_model_free(&model);
 }
 
+
+/*
+ * 检查梁/壳转动节点刚性体的隐式动力与预载响应解析解。
+ */
+static void test_rigid_body_rotational_dynamics(void)
+{
+    static const char *const beam_base =
+        "*NODE\n1,0,0,0\n2,1,0,0\n3,1,0,0\n4,10,20,30\n"
+        "*ELEMENT,TYPE=B31,ELSET=EB\n1,1,2\n"
+        "*NSET,NSET=TIP\n2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n100.,0.3\n*DENSITY\n1.\n"
+        "*BEAM SECTION,ELSET=EB,MATERIAL=EL,SECTION=RECT\n"
+        "0.1,0.1\n0.,1.,0.\n"
+        "*BOUNDARY\n1,1,6\n3,2,3\n4,1,3\n"
+        "*RIGID BODY,NSET=TIP,REF NODE=3,ROT NODE=4\n";
+    static const char *const shell_base =
+        "*NODE\n1,1,0,0\n2,2,0,0\n3,2,1,0\n4,1,1,0\n"
+        "5,0,0,0\n6,0,0,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=E1\n1,1,2,3,4\n"
+        "*ELEMENT,TYPE=SPRING1,ELSET=ES\n2,6\n"
+        "*NSET,NSET=ALLS\n1,2,3,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n*DENSITY\n2.\n"
+        "*SHELL SECTION,ELSET=E1,MATERIAL=EL\n0.1\n"
+        "*SPRING,ELSET=ES\n1\n100.\n"
+        "*RIGID BODY,NSET=ALLS,REF NODE=5,ROT NODE=6\n"
+        "*BOUNDARY\n5,1,3\n6,2,3\n";
+    char text[8192];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double omega;
+    double expected;
+    ccx_int ref;
+    ccx_int rot;
+    ccx_int node1;
+    ccx_int node3;
+    ccx_int node4;
+    int status;
+
+    /* B31 轴向单自由度：ω²=3E/(ρL²)=300，预载 u0=FL/(EA)=1。 */
+    snprintf(text, sizeof(text),
+             "%s"
+             "*STEP\n*STATIC\n*CLOAD\n3,1,1.\n*END STEP\n"
+             "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.1\n*END STEP\n",
+             beam_base);
+    status = run_dyn_case("rb_rot_dyn_beam_axial.inp", text, &model, &spec,
+                          &result, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    DYN_CHECK(result.is_dynamic && !result.is_explicit &&
+                  result.free_dof_count == 1,
+              "梁轴向刚性体动力模型应只有一个隐式自由方程");
+    omega = sqrt(3.0 * 100.0 / (1.0 * 1.0));
+    expected = cos(omega * 0.1);
+    ref = ccx_model_find_node(&model, 3);
+    {
+        ccx_int tip = ccx_model_find_node(&model, 2);
+
+        DYN_CHECK(fabs(result.displacements[ref * 3 + 0] - expected) <=
+                      2.0e-3 * fabs(expected),
+                  "梁刚性体轴向预载自由振动应满足 cos(sqrt(300)*t)");
+        DYN_CHECK(fabs(result.displacements[tip * 3 + 0] -
+                       result.displacements[ref * 3 + 0]) < 1.0e-10 &&
+                      fabs(result.rotations[tip * 3 + 0]) < 1.0e-10,
+                  "梁从节点位移应等于 REF 平移且转角受约束为零");
+    }
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* S4 壳纯刚体转动单自由度：预载 q0=M/k=0.01，ω²=k/M_eff。 */
+    snprintf(text, sizeof(text),
+             "%s"
+             "*STEP\n*STATIC\n*CLOAD\n6,1,1.\n*END STEP\n"
+             "*STEP\n*DYNAMIC,ALPHA=0.\n0.0005,0.1\n*END STEP\n",
+             shell_base);
+    status = run_dyn_case("rb_rot_dyn_shell_rot.inp", text, &model, &spec,
+                          &result, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    DYN_CHECK(result.is_dynamic && !result.is_explicit &&
+                  result.free_dof_count == 1,
+              "壳纯刚体转动动力模型应只有一个隐式自由方程");
+    {
+        double mass = 2.0 * 0.1 / 3.0 + 2.0 * 0.001 / 12.0;
+        double q0 = 1.0 / 100.0;
+
+        omega = sqrt(100.0 / mass);
+        expected = q0 * cos(omega * 0.1);
+        rot = ccx_model_find_node(&model, 6);
+        node1 = ccx_model_find_node(&model, 1);
+        node3 = ccx_model_find_node(&model, 3);
+        node4 = ccx_model_find_node(&model, 4);
+        DYN_CHECK(fabs(result.displacements[rot * 3 + 0] - expected) <=
+                      3.0e-3 * fabs(expected),
+                  "壳刚体转动预载自由振动应满足 q0*cos(sqrt(k/M)*t)");
+        DYN_CHECK(fabs(result.displacements[node1 * 3 + 2]) < 1.0e-10 &&
+                      fabs(result.displacements[node3 * 3 + 2] -
+                           result.displacements[rot * 3 + 0]) < 1.0e-10 &&
+                      fabs(result.displacements[node4 * 3 + 2] -
+                           result.displacements[rot * 3 + 0]) < 1.0e-10 &&
+                      fabs(result.rotations[node3 * 3 + 0] -
+                           result.displacements[rot * 3 + 0]) < 1.0e-10,
+                  "壳刚体转动动力位移与转角应等于广义转角乘 r");
+    }
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 带梁转动节点的显式动力仍应明确拒绝。 */
+    snprintf(text, sizeof(text),
+             "%s*STEP\n*DYNAMIC,EXPLICIT\n0.001,0.1\n*END STEP\n",
+             beam_base);
+    status = run_dyn_case("rb_rot_dyn_explicit.inp", text, &model, &spec,
+                          &result, &error);
+    DYN_CHECK(status != CCX_OK && strstr(error.message, "显式") != NULL,
+              "梁转动节点刚性体与显式动力学组合应明确报错");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
 /*
  * 运行全部阶段8结构动力学测试。
  * argc、argv：命令行参数，可选第一个参数为测试工作目录。
@@ -3749,6 +3869,7 @@ int main(int argc, char *argv[])
     test_dynamic_temperature_output();
     test_dynamic_peeq_output();
     test_rigid_body_dynamics();
+    test_rigid_body_rotational_dynamics();
     if (g_dyn_failures == 0) {
         printf("结构动力学测试通过：%d 项检查\n", g_dyn_checks);
     } else {

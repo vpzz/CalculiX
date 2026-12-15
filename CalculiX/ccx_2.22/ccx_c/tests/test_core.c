@@ -2061,6 +2061,67 @@ static void test_beam_offset_parser(void)
                          "接触或绑定");
 }
 
+
+/*
+ * 检查带转动自由度梁/壳节点的 *RIGID BODY 关键字解析和方程数量。
+ */
+static void test_rigid_body_rotational_parser(void)
+{
+    static const char *const beam_case =
+        "*NODE\n1,0,0,0\n2,1,0,0\n3,2,0,0\n4,10,20,30\n"
+        "*ELEMENT,TYPE=B31,ELSET=E1\n1,1,2\n"
+        "*NSET,NSET=TIP\n2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*BEAM SECTION,ELSET=E1,MATERIAL=EL,SECTION=RECT\n"
+        "0.1,0.1\n0.,1.,0.\n"
+        "*RIGID BODY,NSET=TIP,REF NODE=3,ROT NODE=4\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    static const char *const shell_case =
+        "*NODE\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,2,0,0\n6,10,20,30\n"
+        "*ELEMENT,TYPE=S4,ELSET=E1\n1,1,2,3,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*SHELL SECTION,ELSET=E1,MATERIAL=EL\n0.1\n"
+        "*RIGID BODY,ELSET=E1,REF NODE=5,ROT NODE=6\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxError error;
+    int status;
+
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_error_init(&error);
+    status = parse_text_case("rb_rot_beam_parser.inp", beam_case, &model,
+                             &spec, &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(model.rigid_body_count == 1 &&
+              model.rigid_bodies[0].node_count == 1 &&
+              model.equation_count == 6,
+          "梁节点刚性体应解析并生成 6 个自由度方程");
+    CHECK(model.equations[3].term_count == 2 &&
+              model.equations[3].terms[0].dof == 4 &&
+              model.equations[3].terms[1].dof == 1 &&
+              fabs(model.equations[3].terms[1].coefficient + 1.0) <
+                  1.0e-12,
+          "梁节点首个转动方程应把自由度 4 约束为 ROT 自由度 1");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_error_init(&error);
+    status = parse_text_case("rb_rot_shell_parser.inp", shell_case, &model,
+                             &spec, &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(model.rigid_body_count == 1 &&
+              model.rigid_bodies[0].node_count == 4 &&
+              model.equation_count == 24,
+          "S4 壳 ELSET 刚性体应解析并生成 4*6 个方程");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
 /*
  * 运行全部阶段1模块测试并汇总检查数量。
  * argc、argv：测试程序命令行参数，可选第一个参数为测试工作目录。
@@ -2087,6 +2148,7 @@ int main(int argc, char **argv)
     test_rotation_output();
     test_temperature_output();
     test_node_file_temperature_output();
+    test_rigid_body_rotational_parser();
     if (g_failures != 0) {
         fprintf(stderr, "模块测试失败：%d/%d 项检查未通过\n", g_failures,
                 g_checks);

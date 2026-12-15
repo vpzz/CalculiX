@@ -423,3 +423,15 @@
 | DAT 模态块输出 | `src/output/output_dat.c` 的 `format_output_time_label`、`write_dat_dof3_block`、`write_dat_stress_labeled`、`write_dat_strain_labeled`、`write_dat_eigen_mode_header`、`eigen_mode_label`、`write_dat_eigen_mode`；`write_dat_rotation_values`/`write_dat_stress`/`write_dat_strain` 改为既有标签格式包装 | 仅使用既有 `write_text` 的 `fprintf` 风格格式化、`snprintf` 生成模态标签（长度检查失败时置空）和既有 `printed_node_at`/`element_in_print_set` 过滤；静态/动力调用格式文本不变，模态步把标题后缀替换为模态标识；不引入新数值算法或数值库 |
 | FRD 模态块输出 | `src/output/output_frd.c` 的 `write_frd_eigen_step_header`、`write_frd_eigen_displacement`、`write_frd_eigen_mode`；旧 `src/output/output.c` 静态 `write_frd_mode_displacement` 移入该文件 | `1PSTEP`/`1PGM`/`1PGK`/`1PSTEP` 模态头与 `DISP`/`ROT`/`STRESS`/`TOSTRAIN` 块仅由既有 `write_text` 写出；`DISP` 数值格式化与既有模态振型输出相同（`%12.5E`），`STRESS`/`TOSTRAIN` 复用既有 `write_frd_stress`/`write_frd_strain` 读取 `mode_results` 节点平均数组，不求解或修改结果 |
 | 测试 | `tests/test_eigen.c` 的 12 个文本解析/比较辅助和 `test_eigen_output_parser`、`test_eigen_output_numerical`、`test_eigen_output_blocks`；`test_eigen_errors` 更新拒绝分量表 | 仅使用 C 断言、`sscanf`/`strtod`/`fopen`/`fread` 文本读取和既有结果/输出接口；与 `ccx_analysis_evaluate_linear_results` 的直接调用结果逐项比较以验证复用一致性；不引入 Python、数值比较库或外部依赖 |
+
+
+## 阶段44梁/壳转动节点刚性体后的数值实现登记
+
+阶段44仍只调用 SPOOLES 和 ARPACK，未引入新的外部数值库、线程或并行计算。梁/壳节点自由度分类、`ELSET` 展开和转动约束方程均在 C 代码中直接生成，全部线性代数、质量/刚度/几何刚度投影和特征值求解复用既有适配层与装配代码。
+
+| 功能 | 文件/接口 | 数值实现 |
+| --- | --- | --- |
+| 从节点自由度分类 | `src/model/model_rigid.c` 的局部 `rigid_body_node_dof_mask` | 遍历单元连接按类别和弹簧/阻尼器自由度确定位掩码，无矩阵或外部库调用 |
+| 转动约束方程生成 | `src/model/model_rigid.c` 的 `ccx_model_add_rigid_body` | 直接构造整数自由度索引和 ±1 系数项追加到既有 `CcxModel.equations`，平移项复用既有叉乘系数公式；冲突检查遍历已有方程首项 |
+| 梁/壳方程消元与投影 | 复用 `src/analysis/analysis_static.c`、`analysis_eigen.c`、`dynamics_system.c`、`dynamics_state.c` | 转动自由度方程与既有 MPC 方程走同一依赖自由度递归消元、`T^T(·)T` 质量/刚度/几何刚度/阻尼装配、载荷/温度投影和反力恢复；SPOOLES/ARPACK 接口调用方式不变 |
+| 测试与验证 | `tests/test_core.c`、`tests/test_structures.c`、`tests/test_eigen.c`、`tests/test_dynamics.c` | 解析/方程/整体解析/模态/屈曲/动力测试均使用自建输入和解析参考，未新增数值库 |

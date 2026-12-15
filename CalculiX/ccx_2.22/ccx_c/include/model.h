@@ -289,10 +289,10 @@ typedef struct CcxMpcEquation {
  * 索引（已排除 REF NODE 与 ROT NODE），由模型拥有。
  */
 typedef struct CcxRigidBody {
-    char nset[CCX_NAME_MAX];          /* 节点集合名称。 */
+    char nset[CCX_NAME_MAX];          /* 节点集或单元集名称。 */
     ccx_int ref_node_index;           /* REF NODE 的节点数组索引。 */
     ccx_int rot_node_index;           /* ROT NODE 的节点数组索引。 */
-    ccx_int *node_indices;            /* 被约束从节点数组索引，由模型拥有。 */
+    ccx_int *node_indices;            /* 被约束从节点数组索引（含梁/壳转动节点），由模型拥有。 */
     ccx_int node_count;               /* 被约束从节点数量。 */
 } CcxRigidBody;
 
