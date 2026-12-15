@@ -612,7 +612,7 @@ static int material_j2_evaluate_hardening(
         } else {
             hi = mid;
         }
-        if (hi - lo <= 1.0e-14 * fmax(1.0, hi)) {
+        if (hi - lo <= 1.0e-16 * fmax(1.0, hi)) {
             break;
         }
     }

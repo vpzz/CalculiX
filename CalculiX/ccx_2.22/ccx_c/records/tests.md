@@ -1,4 +1,4 @@
-# 阶段1至阶段9及阶段10至阶段29扩展测试登记与运行状态
+# 阶段1至阶段9及阶段10至阶段30扩展测试登记与运行状态
 
 当前阶段状态、未提交改动和下一次会话的接续入口见 `records/status.md`。
 
@@ -16,7 +16,7 @@ make -C CalculiX/ccx_2.22/ccx_c test
 
 - 测试程序输出的“X 项检查”是 `test_core.c`、`test_solids.c`、`test_structures.c`、`test_eigen.c`、`test_nlgeom.c`、`test_material.c`、`test_contact.c`、`test_dynamics.c` 中 `CHECK`/`REQUIRE` 宏实际执行的断言次数，以及 `test_beam_section.c` 和 `test_hyperelastic.c` 自身的检查次数；不是测试算例数量，也不是官方算例数量。
 - 很多检查位于单元、节点、自由度或积分点循环内部，因此一次测试函数会累计大量检查。例如 `test_structures.c` 有多个测试函数，当前累计 10015 次断言检查。
-- 当前干净构建后自建测试的断言次数为：`test_core` 407、`test_solids` 5796、`test_structures` 10015、`test_eigen` 1360、`test_nlgeom` 695、`test_material` 2557、`test_contact` 241、`test_dynamics` 332、`test_beam_section` 78、`test_hyperelastic` 1604，合计 23085 次。
+- 当前干净构建后自建测试的断言次数为：`test_core` 407、`test_solids` 5796、`test_structures` 10015、`test_eigen` 1360、`test_nlgeom` 695、`test_material` 3387、`test_contact` 241、`test_dynamics` 332、`test_beam_section` 78、`test_hyperelastic` 1604，合计 23915 次。
 - 官方算例由 `tests/run_official_truss.sh`、`tests/run_official_solids.sh`、`tests/run_official_structures.sh`、`tests/run_official_eigen.sh`、`tests/run_official_nlgeom.sh`、`tests/run_official_dynamics.sh` 和 `tests/run_official_pipe.sh` 单独运行，每个比较项输出独立 `PASS`，不计入上述自建断言次数。
 - 阶段9集成检查由 `tests/check_phase9_integration.py` 运行，输出 4 组 `PASS`，不计入上述 C 断言次数，也不计入官方算例比较项。
 
@@ -374,7 +374,7 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | `test/beamd3.inp` | C3D20R 梁表面 `*DSLOAD` 压力位移和单元平均应力 | `beamd3.dat.ref` | 通过（阶段22，默认紧容差；位移最大相对差为 0 量级，单元平均应力最大相对差约 `9.5e-6`） |
 | `test/beamprb.inp` | C3D20R 悬臂梁顶面 `*RIGID BODY`（REF 262、ROT 263、`*CLOAD 263,2,1.`）FRD 全部参考节点位移 | `beamprb.frd.ref` | 通过（阶段27，rel 1e-4/abs 1e-8；最大相对差 `1.025e-6`，最大绝对差 `1.000e-10`） |
 
-阶段10后继续运行上表全部官方算例，并新增 `simplebeampipe1`、`simplebeampipe2`、`simplebeampipe3` 三个 PIPE/B32R 官方算例（静力节点 1 vx 各 1 项、简单梁模态 6 阶频率 6 项）；阶段16新增 `beamt4` 温度相关材料算例 2 项比较（位移和单元平均应力）；阶段18新增 `achtelc` 离心载荷算例 3 项比较（位移、单元平均应力、离心力 ω² 块）；阶段19新增 `axial` 算例 2 项比较（位移、单元平均应力）；阶段20未新增官方算例并保持 18 个官方算例、42 项比较全部通过；阶段21新增官方 `shell1lin` 算例 2 项比较（位移、单元平均应力）；阶段22新增官方 `beamd3` 算例 2 项比较（位移、单元平均应力）；阶段27新增官方 `beamprb` 算例 1 项 FRD 位移比较，阶段28和阶段29未新增官方算例，当前 21 个官方算例、47 项比较全部通过，PIPE 比较容差 2%，`axial` 比较容差见 `tests/compare_solid_examples.py` 的按算例设置，`shell1lin` 比较容差见 `tests/compare_shell_examples.py` 的按算例设置，`beamd3` 沿用默认紧容差，`beamprb` 容差见 `tests/compare_rigidbody_examples.py`（rel 1e-4/abs 1e-8）。
+阶段10后继续运行上表全部官方算例，并新增 `simplebeampipe1`、`simplebeampipe2`、`simplebeampipe3` 三个 PIPE/B32R 官方算例（静力节点 1 vx 各 1 项、简单梁模态 6 阶频率 6 项）；阶段16新增 `beamt4` 温度相关材料算例 2 项比较（位移和单元平均应力）；阶段18新增 `achtelc` 离心载荷算例 3 项比较（位移、单元平均应力、离心力 ω² 块）；阶段19新增 `axial` 算例 2 项比较（位移、单元平均应力）；阶段20未新增官方算例并保持 18 个官方算例、42 项比较全部通过；阶段21新增官方 `shell1lin` 算例 2 项比较（位移、单元平均应力）；阶段22新增官方 `beamd3` 算例 2 项比较（位移、单元平均应力）；阶段27新增官方 `beamprb` 算例 1 项 FRD 位移比较，阶段28、阶段29和阶段30未新增官方算例，当前 21 个官方算例、47 项比较全部通过，PIPE 比较容差 2%，`axial` 比较容差见 `tests/compare_solid_examples.py` 的按算例设置，`shell1lin` 比较容差见 `tests/compare_shell_examples.py` 的按算例设置，`beamd3` 沿用默认紧容差，`beamprb` 容差见 `tests/compare_rigidbody_examples.py`（rel 1e-4/abs 1e-8）。
 
 ## 阶段8官方算例兼容性与说明
 
@@ -469,3 +469,16 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | `test_2d_plastic_rejections` | `CPS3/CPS4/CPS6/CPS8`、`CPE4R/CAX4R/CAX8R`、二维 `*HYPERELASTIC`、二维 `*CREEP`、二维 `*STEP,NLGEOM`（CPE4/CAX4）以及混合三维/二维模型与 `*TIE`/`*CONTACT PAIR` 组合的明确报错信息 | 全部通过 |
 | `test_2d_plastic_linear_regression` | 平面应变条带和轴对称径向约束载荷下，线弹性路径与高屈服未屈服塑性小应变非线性路径的位移/应力一致性、未屈服塑性应变为零 | 全部通过 |
 | 官方算例与完整验证 | 阶段29未新增官方自动算例；既有 21 个官方算例、47 项比较全部回归通过；阶段9集成检查 4 组通过；干净构建 `make test`、ASan/UBSan 完整 `make test`、随后恢复普通干净构建并再次完整 `make test` 通过 | 全部通过 |
+
+## 阶段30平面应力实体小应变 J2 塑性自建测试
+
+阶段30未新建独立 C 测试程序；在 `tests/test_material.c` 中新增 4 个平面应力塑性测试函数并扩展二维拒绝测试。自建断言总数由 23085 增至 23915（`test_material` 由 2557 增至 3387，+830）；阶段30未新增官方算例并保持 21 个官方算例、47 项比较全部回归通过（官方 `test/` 中 `planestress*.inp` 均为线弹性或依赖未支持组合，没有仅依赖已支持功能且含 `CPS*` + `*PLASTIC` 的独立算例；`planestress3.inp` 等仍只作 CPS 离散差异记录）。
+
+| 测试程序/函数 | 新增/更新覆盖 | 结果或关键检查 |
+| --- | --- | --- |
+| `test_plane_stress_element_types` | `CPS3/CPS4/CPS6/CPS8` × 各向同性/随动/混合正例；单轴应力条带解析 `σxx=208.955…`、`PEEQ=0.008955…`、横向/面外应变 `-0.004791…`、σyy=σzz=0、塑性应变 `[εp,-0.5εp,-0.5εp]`、各积分点一致性；混合硬化解析 `σ=200+3000εp`、随动 `σ=200+1000εp` | 全部通过 |
+| `test_plane_stress_material_points` | 等双轴（解析 σ=218.47…、PEEQ=0.01847…、εzz=-2νσ/E-εp）、多轴剪切返回映射、面内缩聚切线对称/零非面内项/与中心差分一致；单轴加载-卸载-再加载解析；`KINEMATIC`/`COMBINED` 反向循环屈服条件、背应力与同应变三维材料更新对比；温度相关 100 度材料点 | 全部通过 |
+| `test_plane_stress_cycle_and_output` | `CPS4` 两单元条带与 `CPS8` 单元素力控制加载-卸载-再加载、加载保持参考对比、卸载残余应力和残余位移、固定端反力、σzz≈0、面外应变、各积分点 PEEQ；CPS4 的 DAT/FRD 应力/应变/PEEQ、节点外推/平均、σzz≈0 与 εzz 检查 | 全部通过 |
+| `test_plane_stress_temperature` | `CPS4` 自由热膨胀（三方向总应变 αΔT=0.001、应力零）；初始温度 100 与增量历史重放；0→100 度温度 ramp + 温度相关 E/塑性/膨胀，固定横向总应变，与历史重放比较应力/塑性/PEEQ/面外总应变；NT/ROT/PEEQ 的 DAT/FRD 块、节点温度、节点外推 σzz≈0 | 全部通过 |
+| `test_2d_plastic_rejections`（扩展） | `CPE4R`/`CPS4R`/`CAX4R`/`CAX8R` 二维减缩拒绝；`CPE4`/`CAX4`/`CPS3`/`CPS4`/`CPS6`/`CPS8` 的二维超弹性、蠕变、`NLGEOM` 拒绝；`CPE4`/`CPS4` 与 `*TIE`/`*CONTACT PAIR` 组合拒绝 | 全部通过 |
+| 回归与完整验证 | 阶段29 `CPE/CAX` 全部测试、其他既有测试、21 个官方算例 47 项比较、阶段9集成检查 4 组；干净构建 `make test`、ASan/UBSan 完整 `make test`、随后恢复普通干净构建并再次完整 `make test` | 全部通过 |

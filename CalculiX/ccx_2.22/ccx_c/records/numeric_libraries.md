@@ -256,3 +256,15 @@
 | 二维 J2 内力/切线装配 | `src/analysis/nlgeom_solid.c` 的 `nl_solid_internal` | 复用既有三维 `ccx_material_solid_update_step` 材料更新，按二维自由度和 B 行组装的直接稠密小矩阵循环；二维切线进入既有稠密（≤800 方程）或 SPOOLES 对称回退求解路径 |
 | 二维温度与热应变 | `src/analysis/nlgeom_solid.c` 逐积分点调用 `ccx_material_resolve_temperature`、`ccx_elastic_thermal_strain_temperature` | 复用既有温度分段插值和 secant 热应变函数，无新增数值算法 |
 | 二维历史、结果与测试 | `src/analysis/nlgeom.c`、`nlgeom_results.c` 的既有历史/积分点结果路径；`tests/test_material.c` | 按 `ccx_solid_quadrature` 点数分配历史；结果外推复用 `ccx_solid_extrapolate_to_nodes`；测试仅用 C 断言与既有文本输出解析，不引入新的比较库 |
+
+## 阶段30平面应力小应变 J2 塑性后的数值实现登记
+
+阶段30仍只调用 SPOOLES 和 ARPACK，未引入新的外部数值库或线程；平面应力面外应变标量求解、切线缩聚和二维单元分派均在既有 C 代码中实现，求解器调用与阶段29相同。
+
+| 计算 | 局部实现位置 | 说明 |
+| --- | --- | --- |
+| 平面应力面外应变求解 | 新增 `src/materials/material_plane_stress.c` 的局部 `material_plane_stress_evaluate`、`material_plane_stress_root`；`include/material_nl.h` 声明 | 标量 Newton 迭代（弹性横向收缩初值、步长限制、完整切线 `D_22`）加对称区间二分回退；局部标量运算，不调用通用线性代数或非线性库；每步嵌套调用既有 `ccx_material_solid_update_step`，失败时返回错误 |
+| 平面应力缩聚一致切线 | `src/materials/material_plane_stress.c` 的 `ccx_material_plane_stress_update` | 由完整 6x6 切线按 `D_ij - D_i2 D_2j/D_22` 缩聚 3x3 面内切线并对称化；`D_22` 过小时对平面内应变做中心差分（`h=1e-7*max(1,|ε|)`）；其余切线条目置零，全部为局部稠密小矩阵运算 |
+| 材料回映精度调整 | `src/materials/material_nl.c` 的 `material_j2_evaluate_hardening` | 随动/混合硬化回映二分容差由 `1e-14` 收紧到 `1e-16`，降低嵌套平面应力求解的应力求值噪声；仍为标量二分，不引入外部数值库 |
+| 平面应力类型与单元装配 | `src/analysis/nlgeom_solid.c` 的 `nl_solid_plane_stress_type`、`nl_solid_internal`；`src/analysis/nlgeom.c` 的 `nl_validate_geometry` | 复用二维 B 矩阵/积分测度、`ccx_material_resolve_temperature`、`ccx_elastic_thermal_strain_temperature` 和现有内力/切线装配循环；平面应力使用面内 B 行和缩聚切线，平面应力面内/面外结果写入既有 `CcxSolidPointResult`；无新增分配器或求解器 |
+| 测试 | `tests/test_material.c` 的 4 个新增测试函数和扩展拒绝测试 | 仅使用 C 断言、既有结果数组和文本输出检查，不引入新的比较库或数值依赖 |

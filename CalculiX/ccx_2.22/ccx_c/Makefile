@@ -28,6 +28,7 @@ COMMON_SOURCES = \
 	src/elements/element_types.c \
 	src/materials/material.c \
 	src/materials/material_nl.c \
+	src/materials/material_plane_stress.c \
 	src/materials/hyperelastic.c \
 	src/elements/element.c \
 	src/elements/solid_geometry.c \

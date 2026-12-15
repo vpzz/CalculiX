@@ -96,7 +96,8 @@ static int nl_validate_geometry(const CcxModel *model,
             !nl_solid_2d_material_supported(element->type)) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                           "二维实体的材料非线性静力只支持平面应变 "
-                          "CPE3/CPE4/CPE6/CPE8 或轴对称 "
+                          "CPE3/CPE4/CPE6/CPE8、平面应力 "
+                          "CPS3/CPS4/CPS6/CPS8 或轴对称 "
                           "CAX3/CAX4/CAX6/CAX8 完全积分单元：%" PRId64,
                           element->id);
             return error->code;
@@ -159,7 +160,8 @@ static int nl_validate_geometry(const CcxModel *model,
             if (!nl_solid_2d_material_supported(element->type)) {
                 ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                               "二维实体的材料非线性只支持平面应变 "
-                              "CPE3/CPE4/CPE6/CPE8 或轴对称 "
+                              "CPE3/CPE4/CPE6/CPE8、平面应力 "
+                              "CPS3/CPS4/CPS6/CPS8 或轴对称 "
                               "CAX3/CAX4/CAX6/CAX8 完全积分单元：%" PRId64,
                               element->id);
                 return error->code;

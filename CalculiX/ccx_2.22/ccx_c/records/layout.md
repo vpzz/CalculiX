@@ -81,12 +81,13 @@ src/
 | `src/elements/shell_internal.h` | 35 | 壳模块内部共享常量声明和函数声明 |
 | `src/elements/connection.c` | 200 | 线性弹簧和阻尼器单元 |
 
-### src/materials（3 个源文件）
+### src/materials（4 个源文件）
 
 | 文件 | 行数 | 职责 |
 | --- | --- | --- |
 | `src/materials/material.c` | 539 | 线弹性、温度相关材料解析和热应变 |
 | `src/materials/material_nl.c` | 1234 | J2 塑性、循环硬化、Norton 蠕变、材料状态更新和 Neo-Hooke 切线 |
+| `src/materials/material_plane_stress.c` | 315 | 平面应力面外应变标量求解、面内缩聚切线和公开平面应力材料更新接口 |
 | `src/materials/hyperelastic.c` | 1037 | 超弹性参数校验、能量、应力、切线及 Ogden 特征分解 |
 
 ### src/contact（2 个源文件、1 个内部头）
@@ -198,3 +199,8 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 官方算例 20 个、46 项比较全部通过；阶段9集成检查 4 组全部通过。
 - ASan/UBSan 完整 `make test` 通过；随后恢复普通干净构建并再次完整 `make test` 通过。
 - 逐函数比对确认原函数实现文本除必要 `static` 去留和一处内部重命名外逐字一致，未改变数值算法或公开接口。
+
+## 阶段30新增源文件
+
+- 阶段30在 `src/materials/` 新增 `material_plane_stress.c`（315 行），实现平面应力条件下机械面外应变的标量 Newton+二分求解、`σzz=0` 处理、3x3 面内缩聚一致切线（含 `D_22` 过小时中心差分回退）和公开接口 `ccx_material_plane_stress_update`，并把该源文件加入 `Makefile` 的 `COMMON_SOURCES`；`src/materials/material_nl.c` 保持 1234 行（仅将随动/混合硬化回映二分容差由 `1e-14` 收紧到 `1e-16`），其他模块源文件位置不变。
+- 阶段30后 `src/` 下共 56 个 `.c` 文件和 10 个内部 `.h` 文件，所有 `.c` 文件仍不超过 1500 行，最大源文件仍为 `src/materials/material_nl.c` 1234 行。

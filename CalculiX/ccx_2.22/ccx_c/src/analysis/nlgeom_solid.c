@@ -7,15 +7,29 @@
 /*
  * 判断二维实体单元类型是否属于小应变材料非线性支持范围。
  * type：单元类型。
- * 返回值：平面应变 CPE3/CPE4/CPE6/CPE8 或轴对称 CAX3/CAX4/CAX6/CAX8
- * 完全积分单元返回 1，其余类型（含 CPS* 和二维减缩单元）返回 0。
+ * 返回值：平面应变 CPE3/CPE4/CPE6/CPE8、平面应力 CPS3/CPS4/CPS6/CPS8
+ * 或轴对称 CAX3/CAX4/CAX6/CAX8 完全积分单元返回 1，其余类型（含二维
+ * 减缩单元）返回 0。
  */
 int nl_solid_2d_material_supported(CcxElementType type)
 {
     return type == CCX_ELEMENT_CPE3 || type == CCX_ELEMENT_CPE4 ||
            type == CCX_ELEMENT_CPE6 || type == CCX_ELEMENT_CPE8 ||
+           type == CCX_ELEMENT_CPS3 || type == CCX_ELEMENT_CPS4 ||
+           type == CCX_ELEMENT_CPS6 || type == CCX_ELEMENT_CPS8 ||
            type == CCX_ELEMENT_CAX3 || type == CCX_ELEMENT_CAX4 ||
            type == CCX_ELEMENT_CAX6 || type == CCX_ELEMENT_CAX8;
+}
+
+/*
+ * 判断二维实体单元是否按平面应力条件求解面外应变。
+ * type：单元类型。
+ * 返回值：CPS3/CPS4/CPS6/CPS8 返回 1，其余类型返回 0。
+ */
+static int nl_solid_plane_stress_type(CcxElementType type)
+{
+    return type == CCX_ELEMENT_CPS3 || type == CCX_ELEMENT_CPS4 ||
+           type == CCX_ELEMENT_CPS6 || type == CCX_ELEMENT_CPS8;
 }
 
 /*
@@ -98,8 +112,9 @@ static void nl_solid_b_matrix_2d(const CcxSolidGeometry *geometry,
  * 小应变模式下三维应变取位移梯度的对称部分且不装配几何刚度；大变形模式采用
  * 总拉格朗日 Green-Lagrange 应变和第二 Piola-Kirchhoff 应力。二维实体仅支持
  * 小应变材料非线性：平面应变按 [xx,yy,0,xy,0,0] 应变装配，轴对称使用
- * [rr,轴向,环向,rz,0,0] 应变和 2*pi*r 体积测度；二维装配仅使用与二维自由度
- * 对应的 B 行，但材料更新始终使用完整六分量应变和切线。
+ * [rr,轴向,环向,rz,0,0] 应变和 2*pi*r 体积测度，平面应力把面外应变作为未知
+ * 量求解 σzz=0 并缩聚面内一致切线；二维装配仅使用与二维自由度对应的 B 行，
+ * 但材料更新始终使用完整六分量应变和切线。
  */
 int nl_solid_internal(const CcxNlElementCache *cache,
                              const double *u_local, double *f_local,
@@ -135,6 +150,8 @@ int nl_solid_internal(const CcxNlElementCache *cache,
     int dof_count;
     int small_strain = cache->small_strain;
     int hyperelastic = cache->material->hyperelastic_defined;
+    int plane_stress =
+        (dimension == 2 && nl_solid_plane_stress_type(cache->element->type));
     int point;
     double delta_temperature;
     double point_temperature;
@@ -159,8 +176,8 @@ int nl_solid_internal(const CcxNlElementCache *cache,
     if (dimension == 2 &&
         !nl_solid_2d_material_supported(cache->element->type)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "二维实体的材料非线性只支持平面应变和轴对称完全积分"
-                      "实体单元：%" PRId64,
+                      "二维实体的材料非线性只支持平面应变、平面应力和"
+                      "轴对称完全积分实体单元：%" PRId64,
                       cache->element->id);
         return error->code;
     }
@@ -336,9 +353,24 @@ int nl_solid_internal(const CcxNlElementCache *cache,
         } else {
             const CcxMaterialHistory *old =
                 (history != NULL) ? &history[point] : &zero_history;
-            status = ccx_material_solid_update_step(
-                &point_material, mechanical_strain, old, time_increment,
-                step_time, &material_result, error);
+            if (plane_stress) {
+                double in_plane[3];
+                double out_of_plane = 0.0;
+
+                in_plane[0] = mechanical_strain[0];
+                in_plane[1] = mechanical_strain[1];
+                in_plane[2] = mechanical_strain[3];
+                status = ccx_material_plane_stress_update(
+                    &point_material, in_plane, old, time_increment, step_time,
+                    &out_of_plane, &material_result, error);
+                if (status == CCX_OK) {
+                    strain[2] = out_of_plane + thermal_strain[2];
+                }
+            } else {
+                status = ccx_material_solid_update_step(
+                    &point_material, mechanical_strain, old, time_increment,
+                    step_time, &material_result, error);
+            }
             if (status == CCX_OK) {
                 memcpy(stress, material_result.stress, sizeof(stress));
                 memcpy(d_matrix, material_result.tangent, sizeof(d_matrix));
