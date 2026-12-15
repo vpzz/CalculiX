@@ -839,6 +839,135 @@ int ccx_beam_gravity_load(CcxElementType type, const CcxBeamGeometry *geometry,
 }
 
 /*
+ * 计算梁单元离心体力对应的整体一致等效节点力。
+ * type：B31/B32/B31R/B32R；geometry：梁几何；section：梁截面；
+ * node_coordinates：梁节点整体参考坐标；density：材料密度；
+ * omega_squared：角速度平方 ω²；center：旋转轴上参考点；
+ * axis：旋转轴方向向量，函数内部归一化；load：输出整体节点载荷（累加）；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，几何、面积、密度、ω² 或轴向无效返回错误码。
+ * 沿梁轴按与既有分布载荷/重力相同的形函数和两点高斯积分得到一致节点力
+ * ∫ N_i (ρ A ω² r_perp) ds；体力作用于梁轴线，截面零偏移时一致节点力矩为零，
+ * 因此只装配平移自由度载荷，不修改转角自由度。
+ */
+int ccx_beam_centrifugal_load(CcxElementType type,
+                              const CcxBeamGeometry *geometry,
+                              const CcxSection *section,
+                              const double node_coordinates[][3],
+                              double density, double omega_squared,
+                              const double center[3], const double axis[3],
+                              double *load, CcxError *error)
+{
+    double local[18];
+    double global[18];
+    double normalized[3];
+    double shape[3];
+    double gauss[2] = {-CCX_BEAM_GAUSS_POINT, CCX_BEAM_GAUSS_POINT};
+    double area;
+    double norm;
+    double point[3];
+    double relative[3];
+    double projection;
+    double body_force[3];
+    double local_force[3];
+    int n;
+    int g;
+    int i;
+    int k;
+
+    (void)type;
+    if (geometry == NULL || section == NULL || node_coordinates == NULL ||
+        center == NULL || axis == NULL || load == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "梁离心载荷输入为空");
+        return error->code;
+    }
+    area = section->area;
+    if (!(area > 0.0) || !isfinite(area) ||
+        !(geometry->length > 0.0) || !isfinite(geometry->length)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "梁离心载荷需要有效的截面面积和梁长度");
+        return error->code;
+    }
+    if (!(density > 0.0) || !isfinite(density)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "梁离心载荷需要正的材料密度");
+        return error->code;
+    }
+    if (!isfinite(omega_squared) || !(omega_squared > 0.0)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "梁离心载荷的 ω² 必须为正的有限数");
+        return error->code;
+    }
+    for (i = 0; i < 3; ++i) {
+        if (!isfinite(center[i]) || !isfinite(axis[i])) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "梁离心载荷的轴上点和轴向分量必须为有限数");
+            return error->code;
+        }
+    }
+    norm = sqrt(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]);
+    if (!isfinite(norm) || !(norm > CCX_CENTRIF_AXIS_NORM_TOL)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "梁离心载荷的旋转轴向量长度必须大于 1e-14");
+        return error->code;
+    }
+    for (i = 0; i < 3; ++i) {
+        normalized[i] = axis[i] / norm;
+    }
+    n = geometry->node_count;
+    if (n != 2 && n != 3) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "梁节点数量无效");
+        return error->code;
+    }
+    memset(local, 0, sizeof(local));
+    for (g = 0; g < 2; ++g) {
+        double xi = gauss[g];
+        double jacobian = 0.5 * geometry->length;
+        if (n == 2) {
+            shape[0] = 0.5 * (1.0 - xi);
+            shape[1] = 0.5 * (1.0 + xi);
+        } else {
+            shape[0] = 0.5 * xi * (xi - 1.0);
+            shape[1] = 1.0 - xi * xi;
+            shape[2] = 0.5 * xi * (xi + 1.0);
+        }
+        for (k = 0; k < 3; ++k) {
+            point[k] = 0.0;
+        }
+        for (i = 0; i < n; ++i) {
+            for (k = 0; k < 3; ++k) {
+                point[k] += shape[i] * node_coordinates[i][k];
+            }
+        }
+        projection = 0.0;
+        for (k = 0; k < 3; ++k) {
+            relative[k] = point[k] - center[k];
+            projection += relative[k] * normalized[k];
+        }
+        for (k = 0; k < 3; ++k) {
+            body_force[k] = density * area * omega_squared *
+                            (relative[k] - projection * normalized[k]);
+        }
+        for (k = 0; k < 3; ++k) {
+            local_force[k] = geometry->axes[k][0] * body_force[0] +
+                             geometry->axes[k][1] * body_force[1] +
+                             geometry->axes[k][2] * body_force[2];
+        }
+        for (i = 0; i < n; ++i) {
+            for (k = 0; k < 3; ++k) {
+                local[i * 6 + k] +=
+                    shape[i] * local_force[k] * jacobian;
+            }
+        }
+    }
+    ccx_beam_local_to_global(geometry, local, global);
+    for (i = 0; i < n * 6; ++i) {
+        load[i] += global[i];
+    }
+    return CCX_OK;
+}
+
+/*
  * 计算梁单元由节点温度变化产生的等效轴向热载荷。
  * type：B31/B32/B31R/B32R；geometry：梁几何；section：梁截面；
  * material：含热膨胀系数的材料；nodal_temperature_change：节点温差；

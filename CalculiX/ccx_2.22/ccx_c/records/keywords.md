@@ -1,4 +1,4 @@
-# 阶段1至阶段9及阶段10至阶段17扩展关键字登记表
+# 阶段1至阶段9及阶段10至阶段18扩展关键字登记表
 
 手册位置统一指 CalculiX 2.22 User's Manual 的 "Input deck format" 章节中同名关键字条目。
 
@@ -42,9 +42,9 @@
 | `*FREQUENCY` | 无选项 | 特征值数量[,频率下界[,频率上界]]，频率单位为 cycles/time；请求数量超过自由方程数时先按自由方程数限制 | `handle_frequency`、`parse_frequency_data` | 桁架解析频率、B31 悬臂模态、官方 beam8f、超大请求数量测试 |
 | `*BUCKLE` | 无选项 | 屈曲因子数量[,相对容差] | `handle_buckle`、`parse_buckle_data` | B31 悬臂屈曲、预载屈曲、官方 beam8b |
 | `*CLOAD` | 可选 `AMPLITUDE`（静力/非线性静力/动力） | 节点号或节点集名,自由度 1 到 6,集中力或弯矩；静力、动力或屈曲步 | `handle_cload`、`parse_cload_data` | 单杆、梁扭转/弯曲、壳拉伸、屈曲参考载荷、材料非线性循环载荷、阶段8斜坡振幅动力载荷 |
-| `*DLOAD` | 可选 `AMPLITUDE`（静力/非线性静力/动力） | 实体 `P1..P6`（轴对称单元边压力按 `2*pi*r` 积分）；壳 `P`；梁 `P1/P2`；实体/梁/壳 `GRAV`；静力、动力或屈曲步 | `handle_dload`、`parse_dload_data` | 实体压力/重力、楔形压力、壳压力、梁分布载荷、振幅分布载荷解析、轴对称压力载荷测试 |
+| `*DLOAD` | 可选 `AMPLITUDE`（静力/非线性静力/动力；动力步拒绝 CENTRIF） | 实体 `P1..P6`（轴对称单元边压力按 `2*pi*r` 积分）；壳 `P`；梁 `P1/P2`；实体/梁/壳 `GRAV`；实体/桁架/梁/壳 `CENTRIF,ω²,x0,y0,z0,ax,ay,az`（9 字段，ω²>0，轴归一化，要求材料 `*DENSITY`，轴限制：平面平行 z、轴对称平行 y 且轴上点 x=0，同一单元仅一个 CENTRIF）；静力或屈曲步参考载荷；动力步 CENTRIF 明确报错 | `handle_dload`、`parse_dload_data`、`apply_dload_to_element`、`ccx_model_add_centrifugal` | 实体压力/重力、楔形压力、壳压力、梁分布载荷、振幅分布载荷解析、轴对称压力载荷、阶段18 CENTRIF 解析/错误边界、模块合力和整体解析测试、官方 `achtelc` |
 | `*TEMPERATURE` | 无选项 | 节点或节点集名,温度 | `handle_temperature`、`parse_temperature_data` | C3D8 温度输入；线性桁架/B31/B32/S4 自由热膨胀；非线性三维实体热膨胀；轴对称自由热膨胀测试 |
-| `*EL PRINT` | `ELSET`、`FREQUENCY`（0 到 `INT_MAX`）、`GLOBAL=YES` | 输出分量 `S`、`E`、`PEEQ`；模态/屈曲步只接受 `FREQUENCY=0` 空块；动力步拒绝 PEEQ | `handle_el_print`、`parse_el_print_data`、`write_dat_peeq` | 官方算例、beam8f、shell2 手工运行、阶段9频率范围、塑性 PEEQ 输出测试 |
+| `*EL PRINT` | `ELSET`、`FREQUENCY`（0 到 `INT_MAX`）、`GLOBAL=YES` | 输出分量 `S`、`E`、`PEEQ`、`CENT`；`*EL PRINT,CENT` 输出与官方兼容的 `centrifugal force(element,omega square)` 块（无载荷元素为 0，位于应力块之后）；`*EL FILE` 的 `CENT` 明确报错；模态/屈曲步只接受 `FREQUENCY=0` 空块；动力步拒绝单元打印 | `handle_el_print`、`parse_el_print_data`、`write_dat_peeq`、`write_dat_centrifugal` | 官方算例、beam8f、shell2 手工运行、阶段9频率范围、塑性 PEEQ 输出测试、阶段18 `S,CENT` 块与顺序测试、官方 `achtelc` |
 | `*NODE PRINT` | `NSET`、`FREQUENCY`（0 到 `INT_MAX`） | 输出分量 `U`、`V`、`RF`；模态/屈曲步只接受 `FREQUENCY=0` 空块（`V` 仅动力步） | `handle_node_print`、`parse_node_print_data` | 阶段1-3 算例、beam8f、阶段8动力位移/速度输出、阶段9频率范围测试 |
 | `*NODE FILE` | `OUTPUT=3D`（可省略）、`FREQUENCY`（0 到 `INT_MAX`） | 输出分量 `U`、`V`、`RF`（`V` 仅动力步） | `handle_node_file`、`parse_node_file_data` | 官方 truss、planestrain、b31、官方 dyncube/dyncubeexp、阶段9频率范围测试 |
 | `*EL FILE` | `OUTPUT=3D`（可省略）、`FREQUENCY`（0 到 `INT_MAX`） | 输出分量 `S`、`E`、`NOE`、`ENER`（`ENER` 仅动力步） | `handle_el_file`、`parse_el_file_data` | 官方 truss、planestrain、b31、官方 dyncube/dyncubeexp、阶段9频率范围测试 |

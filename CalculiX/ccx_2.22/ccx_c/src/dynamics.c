@@ -2194,13 +2194,25 @@ int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
                       "当前阶段动力学不支持温度载荷");
         return error->code;
     }
+    {
+        size_t dload_index;
+
+        for (dload_index = 0;
+             dload_index < (size_t)model->dload_count; ++dload_index) {
+            if (model->dloads[dload_index].kind == CCX_DLOAD_CENTRIF) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "动力分析不支持 *DLOAD CENTRIF 离心载荷");
+                return error->code;
+            }
+        }
+    }
     if (ccx_model_has_nonzero_constraint(model)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "非零指定位移仅支持静力分析，动力学只支持固定零位移");
         return error->code;
     }
     if (spec->el_file_s || spec->el_file_e || spec->el_print_s ||
-        spec->el_print_e || spec->el_print_peeq) {
+        spec->el_print_e || spec->el_print_peeq || spec->el_print_cent) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "当前阶段动力学不支持单元应力/应变输出");
         return error->code;

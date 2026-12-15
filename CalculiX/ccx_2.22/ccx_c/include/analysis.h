@@ -42,6 +42,7 @@ typedef struct CcxAnalysisSpec {
     int el_print_s;                             /* 是否在 DAT 打印积分点应力。 */
     int el_print_e;                             /* 是否在 DAT 打印积分点总应变。 */
     int el_print_peeq;                          /* 是否在 DAT 打印等效塑性应变。 */
+    int el_print_cent;                          /* 是否在 DAT 打印离心力 ω² 块。 */
     double el_print_frequency;                  /* 单元打印频率。 */
     char el_print_elset[CCX_NAME_MAX];          /* 单元打印集合，空串表示全部。 */
 

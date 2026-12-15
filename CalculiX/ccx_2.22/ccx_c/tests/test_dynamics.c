@@ -813,6 +813,40 @@ static void test_temperature_dependent_dynamics(void)
 }
 
 /*
+ * 检查动力分析步中的 *DLOAD CENTRIF 被明确拒绝。
+ */
+static void test_dynamics_centrifugal_rejection(void)
+{
+    static const char *const input =
+        "*NODE\n1,0,0,0\n2,1,0,0\n"
+        "*ELEMENT,TYPE=T3D2,ELSET=E1\n1,1,2\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*DENSITY\n1.\n"
+        "*SOLID SECTION,ELSET=E1,MATERIAL=M\n1.\n"
+        "*BOUNDARY\n1,1,3\n2,2,3\n"
+        "*STEP\n*DYNAMIC\n0.01,0.1\n*DLOAD\n"
+        "E1,CENTRIF,2.,0.,0.,0.,0.,0.,1.\n*END STEP\n";
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    int status;
+
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&result);
+    status = parse_dyn_case("dyn_centrif_reject.inp", input, &model, &spec,
+                            &error);
+    DYN_CHECK(status != CCX_OK && strstr(error.message, "CENTRIF") != NULL,
+              "动力分析步 CENTRIF 应明确报错");
+    DYN_CHECK(strstr(error.message, "动力") != NULL,
+              "动力步 CENTRIF 错误信息应指出不支持动力分析");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
  * 运行全部阶段8结构动力学测试。
  * argc、argv：命令行参数，可选第一个参数为测试工作目录。
  * 返回值：全部通过返回 0，否则返回 1。
@@ -827,6 +861,7 @@ int main(int argc, char *argv[])
     test_dashpot_and_preload();
     test_explicit_dynamics();
     test_temperature_dependent_dynamics();
+    test_dynamics_centrifugal_rejection();
     if (g_dyn_failures == 0) {
         printf("结构动力学测试通过：%d 项检查\n", g_dyn_checks);
     } else {

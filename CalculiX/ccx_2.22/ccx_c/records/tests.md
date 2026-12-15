@@ -1,4 +1,4 @@
-# 阶段1至阶段9及阶段10至阶段17扩展测试登记与运行状态
+# 阶段1至阶段9及阶段10至阶段18扩展测试登记与运行状态
 
 当前阶段状态、未提交改动和下一次会话的接续入口见 `records/status.md`。
 
@@ -13,8 +13,8 @@ make -C CalculiX/ccx_2.22/ccx_c test
 ## 测试计数口径
 
 - 测试程序输出的“X 项检查”是 `test_core.c`、`test_solids.c`、`test_structures.c`、`test_eigen.c`、`test_nlgeom.c`、`test_material.c`、`test_contact.c`、`test_dynamics.c` 中 `CHECK`/`REQUIRE` 宏实际执行的断言次数，以及 `test_beam_section.c` 和 `test_hyperelastic.c` 自身的检查次数；不是测试算例数量，也不是官方算例数量。
-- 很多检查位于单元、节点、自由度或积分点循环内部，因此一次测试函数会累计大量检查。例如 `test_structures.c` 有多个测试函数，当前累计 8166 次断言检查。
-- 当前干净构建后自建测试的断言次数为：`test_core` 116、`test_solids` 4835、`test_structures` 8166、`test_eigen` 1242、`test_nlgeom` 236、`test_material` 1424、`test_contact` 241、`test_dynamics` 77、`test_beam_section` 78、`test_hyperelastic` 1604，合计 18019 次。
+- 很多检查位于单元、节点、自由度或积分点循环内部，因此一次测试函数会累计大量检查。例如 `test_structures.c` 有多个测试函数，当前累计 8219 次断言检查。
+- 当前干净构建后自建测试的断言次数为：`test_core` 179、`test_solids` 5128、`test_structures` 8219、`test_eigen` 1245、`test_nlgeom` 246、`test_material` 1424、`test_contact` 241、`test_dynamics` 79、`test_beam_section` 78、`test_hyperelastic` 1604，合计 18443 次。
 - 官方算例由 `tests/run_official_truss.sh`、`tests/run_official_solids.sh`、`tests/run_official_structures.sh`、`tests/run_official_eigen.sh`、`tests/run_official_nlgeom.sh`、`tests/run_official_dynamics.sh` 和 `tests/run_official_pipe.sh` 单独运行，每个比较项输出独立 `PASS`，不计入上述自建断言次数。
 - 阶段9集成检查由 `tests/check_phase9_integration.py` 运行，输出 4 组 `PASS`，不计入上述 C 断言次数，也不计入官方算例比较项。
 
@@ -254,6 +254,20 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | `test_material`（1424 项） | 温度相关 `*PLASTIC` 多温度段三字段解析与字段保存、常值/温度行混用、温度非递增、温度段首点应变非零、超过三字段错误；温度相关 `*CYCLIC HARDENING` 多温度段解析及混用/温度递减错误；温度相关 `*CREEP` 多行四字段解析、单温度点、带温度/无温度行混用、温度乱序、第二温度点非正 A 错误；塑性/循环曲线不同温度段不同应变点插值、温度端点截断、未解析温度报错；蠕变 A/n/m 分别按温度插值及端点截断；各向同性塑性、混合硬化和蠕变材料点单轴解析验证（应力、塑性/蠕变应变、背应力、切线对称）；初始温度 100 塑性立方体、`*TEMPERATURE` 加载到 100 度塑性立方体和初始温度 100 蠕变立方体的整体位移、反力、应力和历史 | 全部通过 |
 | 官方算例 | 阶段17未新增官方自动算例；既有 16 个官方算例、37 项比较全部回归通过 | 官方测试目录中没有仅依赖已纳入功能且使用温度相关塑性/循环硬化/蠕变的独立算例（三字段 `*PLASTIC` 数据仅用于 Johnson-Cook，未纳入） |
 
+## 阶段18离心体力载荷与 `*EL PRINT,CENT` 自建测试
+
+阶段18未新建独立测试程序，在 `tests/test_core.c`、`tests/test_solids.c`、`tests/test_structures.c`、`tests/test_nlgeom.c`、`tests/test_dynamics.c` 和 `tests/test_eigen.c` 中扩展测试；自建断言总数由 18019 增至 18443（`test_core` +63、`test_solids` +293、`test_structures` +53、`test_nlgeom` +10、`test_dynamics` +2、`test_eigen` +3）。
+
+| 测试程序 | 新增覆盖 | 结果或关键检查 |
+| --- | --- | --- |
+| `test_core`（179 项） | `*DLOAD,CENTRIF` 单元号/集合形式、`*DLOAD,AMPLITUDE`、ω²/轴上点/归一化轴向字段保存；ω²≤0/非有限、零轴、缺/多字段、未知单元/集合、缺密度、弹簧/阻尼器、重复 CENTRIF、平面轴不平行 z、CAX 轴/轴上点错误；`*EL PRINT,S,CENT` 解析、`*EL FILE,CENT` 拒绝；两单元 .dat 中离心力块内容、无载荷单元 0 值和位于应力块之后的顺序 | 全部通过 |
+| `test_solids`（5128 项） | 全部实体类型（含平面、轴对称、减缩、C3D20R）离心体力单元合力、绕 z 零力矩、轴对称径向 `2*pi*r` 积分、平面/CAX 轴和密度/ω² 错误；CPS4/CPE4 旋转直杆节点位移与单元平均应力解析解；CAX4/CAX8 平面应变旋转厚壁圆筒径向位移解析解 | 全部通过 |
+| `test_structures`（8219 项） | 楔形单元离心合力；桁架/梁/壳离心体力模块合力、形函数一致节点力和零绕轴力矩；旋转 T3D2 端部 `ρω²L³/(3E)` 与反力、B31 悬臂轴向解析、B32 平衡、S4 旋转条带膜位移与反力 | 全部通过 |
+| `test_nlgeom`（246 项） | 非线性静力离心死载荷小载荷与线性一致、按 `*STATIC` 增量收敛、`*AMPLITUDE` 0.5 缩放与半幅值载荷一致、最终残差 | 全部通过 |
+| `test_dynamics`（79 项） | `*DYNAMIC` 步 `*DLOAD,CENTRIF` 明确报错并指出不支持动力分析 | 全部通过 |
+| `test_eigen`（1245 项） | 线性静力 `CENTRIF` 预载后 `*FREQUENCY` 横向模态频率提高 | 全部通过 |
+| 官方算例 | 新增 `achtelc`，位移、单元平均应力和离心力 ω² 块 3 项比较通过；当前 17 个官方算例、40 项比较全部通过 | 全部通过 |
+
 ## 官方算例比较
 
 | 算例 | 比较量 | 参考资料 | 状态 |
@@ -274,8 +288,9 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | `test/simplebeampipe2.inp` | 截面旋转 45° 的 PIPE 悬臂节点 1 vx | `simplebeampipe2.dat.ref` | 通过（容差 2%，实际约 1.2%） |
 | `test/simplebeampipe3.inp` | PIPE 截面 B32R 悬臂前 6 阶模态频率 | `simplebeampipe3.dat.ref` | 通过（容差 2%，实际约 0.8%~1.3%） |
 | `test/beamt4.inp` | C3D20R 悬臂非均匀温度场位移和单元平均应力 | `beamt4.dat.ref` | 通过（阶段16，位移和应力在既有容差内） |
+| `test/achtelc.inp` | C3D20R 立方体离心载荷位移、单元平均应力和离心力 ω² 块 | `achtelc.dat.ref` | 通过（阶段18） |
 
-阶段10后继续运行上表全部官方算例，并新增 `simplebeampipe1`、`simplebeampipe2`、`simplebeampipe3` 三个 PIPE/B32R 官方算例（静力节点 1 vx 各 1 项、简单梁模态 6 阶频率 6 项）；阶段16新增 `beamt4` 温度相关材料算例 2 项比较（位移和单元平均应力），当前为 16 个官方算例、37 项比较全部通过，PIPE 比较容差 2%。
+阶段10后继续运行上表全部官方算例，并新增 `simplebeampipe1`、`simplebeampipe2`、`simplebeampipe3` 三个 PIPE/B32R 官方算例（静力节点 1 vx 各 1 项、简单梁模态 6 阶频率 6 项）；阶段16新增 `beamt4` 温度相关材料算例 2 项比较（位移和单元平均应力）；阶段18新增 `achtelc` 离心载荷算例 3 项比较（位移、单元平均应力、离心力 ω² 块），当前为 17 个官方算例、40 项比较全部通过，PIPE 比较容差 2%。
 
 ## 阶段8官方算例兼容性与说明
 

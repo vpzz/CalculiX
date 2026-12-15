@@ -38,6 +38,13 @@ int ccx_beam_gravity_load(CcxElementType type, const CcxBeamGeometry *geometry,
                           const CcxSection *section, double density,
                           const double acceleration[3], double *load,
                           CcxError *error);
+int ccx_beam_centrifugal_load(CcxElementType type,
+                              const CcxBeamGeometry *geometry,
+                              const CcxSection *section,
+                              const double node_coordinates[][3],
+                              double density, double omega_squared,
+                              const double center[3], const double axis[3],
+                              double *load, CcxError *error);
 int ccx_beam_thermal_load(CcxElementType type,
                           const CcxBeamGeometry *geometry,
                           const CcxSection *section,

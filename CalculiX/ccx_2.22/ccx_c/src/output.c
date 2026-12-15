@@ -906,6 +906,62 @@ failure:
 }
 
 /*
+ * 在 .dat 文件中写出离心力块，按所选单元逐行输出元素号和 ω²。
+ * model：模型；spec：分析请求；file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，写入失败或单元打印集合无效返回相应错误码。
+ * 未施加 CENTRIF 载荷的单元输出 0；输出值为输入的角速度平方，不按分析步时间
+ * 或振幅缩放；输出格式与官方 centrifugal force 块兼容。
+ */
+static int write_dat_centrifugal(const CcxModel *model,
+                                 const CcxAnalysisSpec *spec, FILE *file,
+                                 CcxError *error)
+{
+    size_t i;
+    ccx_int dload_index;
+    int include = 0;
+    int status;
+    const char *set_name = (spec->el_print_elset[0] != '\0')
+                               ? spec->el_print_elset
+                               : "ALL";
+
+    if (write_text(file, "\n centrifugal force(element,omega square) for set %s"
+                         " and time %14.7E\n\n",
+                   set_name, spec->step_time) == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        double omega_squared = 0.0;
+
+        status = element_in_print_set(model, spec, (ccx_int)i, &include,
+                                      error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        if (!include) {
+            continue;
+        }
+        for (dload_index = 0; dload_index < model->dload_count;
+             ++dload_index) {
+            const CcxDistributedLoad *load = &model->dloads[dload_index];
+            if (load->kind == CCX_DLOAD_CENTRIF &&
+                load->element_index == (ccx_int)i) {
+                omega_squared = load->omega_squared;
+                break;
+            }
+        }
+        if (write_text(file, "%10" PRId64 "%14.6E\n",
+                       model->elements[i].id, omega_squared) == EOF) {
+            goto failure;
+        }
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入 .dat 离心力块失败");
+    return error->code;
+}
+
+/*
  * 在 .dat 文件中写出单元积分点总应变块，按单元和积分点逐行输出。
  * model：模型；spec：分析请求；result：静力结果；file：输出文件；
  * error：错误对象。
@@ -1050,7 +1106,8 @@ static int write_dat_contact(const CcxModel *model,
 }
 
 /*
- * 写出 .dat 文件，按请求包含节点位移、节点反力、单元应变和单元应力打印块。
+ * 写出 .dat 文件，按请求包含节点位移、节点反力、单元应变、单元应力和离心力
+ * 打印块。
  * model：模型；spec：分析请求；result：静力结果；file：输出文件；
  * error：错误对象。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
@@ -1062,7 +1119,7 @@ static int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
     int status;
 
     if (spec->node_print_u || spec->node_print_rf || spec->el_print_s ||
-        spec->el_print_e || spec->el_print_peeq) {
+        spec->el_print_e || spec->el_print_peeq || spec->el_print_cent) {
         if (write_text(file, "\n                        S T E P       1\n\n\n"
                              "                                INCREMENT     1\n")
                 == EOF) {
@@ -1090,6 +1147,12 @@ static int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
     }
     if (spec->el_print_s) {
         status = write_dat_stress(model, spec, result, file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (spec->el_print_cent) {
+        status = write_dat_centrifugal(model, spec, file, error);
         if (status != CCX_OK) {
             return status;
         }

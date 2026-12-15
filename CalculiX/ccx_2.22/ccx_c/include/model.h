@@ -4,6 +4,10 @@
 #include "ccx_types.h"
 #include "element_types.h"
 
+/* 离心载荷旋转轴向量长度下限和方向平行判定容差。 */
+#define CCX_CENTRIF_AXIS_NORM_TOL 1.0e-14
+#define CCX_CENTRIF_AXIS_PARALLEL_TOL 1.0e-12
+
 /*
  * 有限元节点。
  * id 为用户节点号；xyz 为整体坐标；initial_temperature 为初始温度。
@@ -233,12 +237,14 @@ typedef enum CcxDistributedLoadKind {
     CCX_DLOAD_PRESSURE = 1,
     CCX_DLOAD_GRAVITY = 2,
     CCX_DLOAD_SHELL_PRESSURE = 3,
-    CCX_DLOAD_BEAM_PRESSURE = 4
+    CCX_DLOAD_BEAM_PRESSURE = 4,
+    CCX_DLOAD_CENTRIF = 5
 } CcxDistributedLoadKind;
 
 /*
  * 已展开到单个单元的分布载荷记录。
  * 压力使用 face 和 magnitude；重力使用单位方向 direction 和加速度幅值 magnitude。
+ * 离心载荷使用角速度平方 omega_squared、旋转轴上参考点 center 和归一化轴向 axis。
  */
 typedef struct CcxDistributedLoad {
     CcxDistributedLoadKind kind;      /* 载荷类型。 */
@@ -246,6 +252,9 @@ typedef struct CcxDistributedLoad {
     int face;                         /* 压力作用的边或面编号，从 1 开始。 */
     double magnitude;                 /* 压力值或重力加速度幅值。 */
     double direction[3];              /* 重力方向单位向量。 */
+    double omega_squared;             /* 离心载荷角速度平方 ω²。 */
+    double center[3];                 /* 旋转轴上的参考点 (x0,y0,z0)。 */
+    double axis[3];                   /* 归一化旋转轴方向向量。 */
     ccx_int amplitude_index;          /* 振幅曲线索引，-1 表示线性按步时间加载。 */
 } CcxDistributedLoad;
 
@@ -515,6 +524,9 @@ int ccx_model_add_pressure(CcxModel *model, const CcxElement *element,
 int ccx_model_add_gravity(CcxModel *model, const CcxElement *element,
                           double magnitude, const double direction[3],
                           CcxError *error);
+int ccx_model_add_centrifugal(CcxModel *model, const CcxElement *element,
+                              double omega_squared, const double center[3],
+                              const double axis[3], CcxError *error);
 int ccx_model_add_shell_pressure(CcxModel *model, const CcxElement *element,
                                  double pressure, CcxError *error);
 int ccx_model_add_beam_pressure(CcxModel *model, const CcxElement *element,

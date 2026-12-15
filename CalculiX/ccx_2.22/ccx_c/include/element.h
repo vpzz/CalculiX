@@ -95,6 +95,10 @@ int ccx_solid_pressure_load(const CcxSolidGeometry *geometry, int face,
 int ccx_solid_body_load(const CcxSolidGeometry *geometry, double density,
                         const double acceleration[3], double *load,
                         CcxError *error);
+int ccx_solid_centrifugal_load(const CcxSolidGeometry *geometry,
+                               double density, double omega_squared,
+                               const double center[3], const double axis[3],
+                               double *load, CcxError *error);
 int ccx_solid_thermal_load(const CcxSolidGeometry *geometry,
                            const CcxMaterial *material,
                            const double nodal_temperature_change[],
@@ -133,5 +137,11 @@ int ccx_truss_thermal_load(const CcxTrussGeometry *geometry,
                            const CcxMaterial *material, double area,
                            const double nodal_temperature_change[],
                            double *load, CcxError *error);
+int ccx_truss_centrifugal_load(const double node_coordinates[2][3],
+                               const CcxTrussGeometry *geometry,
+                               const CcxMaterial *material, double area,
+                               double omega_squared, const double center[3],
+                               const double axis[3], double *load,
+                               CcxError *error);
 
 #endif

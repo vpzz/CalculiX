@@ -1669,11 +1669,6 @@ static int parse_initial_temperature_data(CcxParserState *state,
 }
 
 /*
- * 解析 *DLOAD 一行数据，支持 P1..P6 压力和 GRAV 体力并展开到单元。
- * state：解析器状态；fields：数据字段；count：字段数量。
- * 返回值：成功返回 CCX_OK，失败返回相应错误码。
- */
-/*
  * 为一个具体单元添加 *DLOAD 记录，按单元类别解释载荷标签。
  * state：解析器状态；element：目标单元；label：载荷标签；face：P1..P6 中的面号，
  * P 为 0；magnitude：载荷幅值；direction：GRAV 方向；gravity：是否为重力；
@@ -1739,7 +1734,45 @@ static int add_dload_for_element(CcxParserState *state, const CcxElement *elemen
 }
 
 /*
- * 解析 *DLOAD 一行数据，支持实体 P1..P6、壳 P、梁 P1/P2 和 GRAV 体力。
+ * 把一个已解析的 *DLOAD 载荷记录施加到单个单元并关联当前振幅。
+ * state：解析器状态；element：目标单元；centrifugal：1 表示 CENTRIF 离心载荷；
+ * label：载荷标签；face：面号；magnitude：幅值；direction：GRAV 方向；
+ * gravity：1 表示 GRAV；omega_squared：离心角速度平方；center：旋转轴参考点；
+ * axis：旋转轴方向向量。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码并补记输入行号。
+ */
+static int apply_dload_to_element(CcxParserState *state,
+                                  const CcxElement *element, int centrifugal,
+                                  const char *label, int face, double magnitude,
+                                  const double direction[3], int gravity,
+                                  double omega_squared, const double center[3],
+                                  const double axis[3])
+{
+    int status;
+
+    if (centrifugal) {
+        status = ccx_model_add_centrifugal(state->model, element,
+                                           omega_squared, center, axis,
+                                           state->error);
+        if (status != CCX_OK) {
+            stamp_error_line(state);
+            return status;
+        }
+    } else {
+        status = add_dload_for_element(state, element, label, face, magnitude,
+                                       direction, gravity, state->error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    state->model->dloads[state->model->dload_count - 1].amplitude_index =
+        state->load_amplitude;
+    return CCX_OK;
+}
+
+/*
+ * 解析 *DLOAD 一行数据，支持实体 P1..P6、壳 P、梁 P1/P2、GRAV 重力和
+ * CENTRIF 离心体力。
  * state：解析器状态；fields：数据字段；count：字段数量。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
  */
@@ -1749,21 +1782,55 @@ static int parse_dload_data(CcxParserState *state, char *fields[], int count)
     ccx_int target_id;
     ccx_int element_index;
     ccx_int set_index;
-    double magnitude;
+    double magnitude = 0.0;
     double direction[3] = {0.0, 0.0, 0.0};
-    int gravity;
+    double omega_squared = 0.0;
+    double center[3] = {0.0, 0.0, 0.0};
+    double axis[3] = {0.0, 0.0, 0.0};
+    int gravity = 0;
+    int centrifugal;
     int face = 0;
     int status;
     size_t i;
     int is_shell_pressure;
     const CcxElement *element;
 
-    if (count < 3 || !ccx_parse_double(fields[2], &magnitude)) {
+    if (count < 2) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*DLOAD 数据行需要 单元或集合,类型,...");
+        return state->error->code;
+    }
+    label = fields[1];
+    centrifugal = ccx_names_equal(label, "CENTRIF");
+    if (centrifugal) {
+        if (count != 9 ||
+            !ccx_parse_double(fields[2], &omega_squared) ||
+            !ccx_parse_double(fields[3], &center[0]) ||
+            !ccx_parse_double(fields[4], &center[1]) ||
+            !ccx_parse_double(fields[5], &center[2]) ||
+            !ccx_parse_double(fields[6], &axis[0]) ||
+            !ccx_parse_double(fields[7], &axis[1]) ||
+            !ccx_parse_double(fields[8], &axis[2])) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*DLOAD CENTRIF 需要 9 个有限数字字段："
+                          "单元或集合,CENTRIF,ω²,x0,y0,z0,ax,ay,az");
+            return state->error->code;
+        }
+        if (!(omega_squared > 0.0)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*DLOAD CENTRIF 的 ω² 必须为正的有限数");
+            return state->error->code;
+        }
+        if (state->spec->has_dynamic) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*DLOAD CENTRIF 不支持动力分析");
+            return state->error->code;
+        }
+    } else if (count < 3 || !ccx_parse_double(fields[2], &magnitude)) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*DLOAD 数据行需要 单元或集合,类型,幅值");
         return state->error->code;
     }
-    label = fields[1];
     gravity = ccx_names_equal(label, "GRAV");
     is_shell_pressure = ccx_names_equal(label, "P");
     if (gravity) {
@@ -1775,10 +1842,11 @@ static int parse_dload_data(CcxParserState *state, char *fields[], int count)
                           "*DLOAD GRAV 需要 集合或单元,GRAV,幅值,dx,dy,dz");
             return state->error->code;
         }
-    } else if (count == 3 && (label[0] == 'P' || label[0] == 'p') &&
+    } else if (!centrifugal && count == 3 &&
+               (label[0] == 'P' || label[0] == 'p') &&
                label[1] >= '1' && label[1] <= '6' && label[2] == '\0') {
         face = label[1] - '0';
-    } else if (!(is_shell_pressure && count == 3)) {
+    } else if (!centrifugal && !(is_shell_pressure && count == 3)) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                       "*DLOAD 不支持载荷类型：%s", label);
         return state->error->code;
@@ -1791,12 +1859,9 @@ static int parse_dload_data(CcxParserState *state, char *fields[], int count)
             return state->error->code;
         }
         element = &state->model->elements[element_index];
-        status = add_dload_for_element(state, element, label, face, magnitude,
-                                       direction, gravity, state->error);
-        if (status == CCX_OK) {
-            state->model->dloads[state->model->dload_count - 1].amplitude_index =
-                state->load_amplitude;
-        }
+        status = apply_dload_to_element(state, element, centrifugal, label,
+                                        face, magnitude, direction, gravity,
+                                        omega_squared, center, axis);
         return status;
     }
     set_index = ccx_model_find_element_set(state->model, fields[0]);
@@ -1814,19 +1879,18 @@ static int parse_dload_data(CcxParserState *state, char *fields[], int count)
         element_index = ccx_model_find_element(
             state->model, state->model->element_sets[set_index].ids[i]);
         element = &state->model->elements[element_index];
-        status = add_dload_for_element(state, element, label, face, magnitude,
-                                       direction, gravity, state->error);
+        status = apply_dload_to_element(state, element, centrifugal, label,
+                                        face, magnitude, direction, gravity,
+                                        omega_squared, center, axis);
         if (status != CCX_OK) {
             return status;
         }
-        state->model->dloads[state->model->dload_count - 1].amplitude_index =
-            state->load_amplitude;
     }
     return CCX_OK;
 }
 
 /*
- * 解析 *EL PRINT 的一行输出分量并把 S 登记为应力输出请求。
+ * 解析 *EL PRINT 的一行输出分量并登记 S、E、PEEQ 或 CENT 输出请求。
  * state：解析器状态；fields：数据字段；count：字段数量。
  * 返回值：成功返回 CCX_OK，出现未支持分量返回 CCX_ERR_UNSUPPORTED。
  */
@@ -1846,6 +1910,8 @@ static int parse_el_print_data(CcxParserState *state, char *fields[], int count)
             state->spec->el_print_e = 1;
         } else if (ccx_names_equal(fields[i], "PEEQ")) {
             state->spec->el_print_peeq = 1;
+        } else if (ccx_names_equal(fields[i], "CENT")) {
+            state->spec->el_print_cent = 1;
         } else {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                           "*EL PRINT 不支持输出项 %s", fields[i]);
@@ -1928,7 +1994,8 @@ static int parse_node_file_data(CcxParserState *state, char *fields[],
 }
 
 /*
- * 解析 *EL FILE 的一行输出分量，支持 S、E、节点外推标记 NOE 和动态应变能 ENER。
+ * 解析 *EL FILE 的一行输出分量，支持 S、E、节点外推标记 NOE 和动态应变能 ENER，
+ * CENT 离心力输出明确拒绝。
  * state：解析器状态；fields：数据字段；count：字段数量。
  * 返回值：成功返回 CCX_OK，出现未支持分量返回 CCX_ERR_UNSUPPORTED。
  */
@@ -1955,6 +2022,10 @@ static int parse_el_file_data(CcxParserState *state, char *fields[], int count)
                 return state->error->code;
             }
             state->spec->el_file_ener = 1;
+        } else if (ccx_names_equal(fields[i], "CENT")) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*EL FILE 不支持 CENT 离心力输出");
+            return state->error->code;
         } else {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                           "*EL FILE 不支持输出项 %s", fields[i]);
@@ -4850,6 +4921,7 @@ static int handle_step(CcxParserState *state, const CcxKeyword *keyword)
         state->spec->el_print_s = 0;
         state->spec->el_print_e = 0;
         state->spec->el_print_peeq = 0;
+        state->spec->el_print_cent = 0;
         state->spec->el_print_frequency = 1.0;
         state->spec->node_print_frequency = 1.0;
         state->spec->el_print_elset[0] = '\0';

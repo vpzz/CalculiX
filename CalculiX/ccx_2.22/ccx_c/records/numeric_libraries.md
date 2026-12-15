@@ -146,3 +146,15 @@
 | 材料温度浅拷贝解析 | `src/material.c` 的 `ccx_material_resolve_temperature` | 按查询温度更新副本的 E、ν、α，共享数据点数组指针，不复制或释放内部数组 |
 | 实体单元积分点温度解析 | `src/solid.c` 的 `solid_point_temperature` 与逐积分点材料矩阵 | 用形函数插值节点总温度，在刚度、热载荷、结果和沙漏中按温度求材料参数 |
 | 非线性静力总温度传递 | `src/nlgeom.c` 的 `CcxNlWorkspace.temperature_total` 和 `nl_solid_internal` | 每增量计算节点总温度并逐积分点解析材料；非实体单元在缓存建立时按初始平均温度解析 |
+
+## 阶段18离心体力载荷后的数值实现登记
+
+阶段18仍只调用 SPOOLES 和 ARPACK，未引入新的外部数值库；离心体力载荷、节点力积分和输出均在 C 代码中实现。
+
+| 计算 | 局部实现位置 | 说明 |
+| --- | --- | --- |
+| 旋转轴归一化与离心体力几何校验 | `src/model.c` 的 `ccx_model_add_centrifugal`、`src/analysis.c` 的 `ccx_analysis_validate_model` | 轴长度阈值 `1e-14`、单位化、平面/轴对称轴限制、材料密度、单元类别与重复 CENTRIF 校验，不调用外部库 |
+| 实体离心体力积分 | `src/solid.c` 的 `ccx_solid_centrifugal_load` | 复用 `solid_load_quadrature` 与 `solid_integration_measure`，按 `N_i ρ ω² r_perp` 积分；平面乘厚度，轴对称乘 `2*pi*r`，减缩单元沿用质量/体力完全积分规则 |
+| 桁架、梁和壳离心体力积分 | `src/element.c`、`src/beam.c`、`src/shell.c` 的 `ccx_*_centrifugal_load` | 沿/面上用既有形函数和高斯积分得到一致节点力，壳通过新增几何原点和局部轴计算积分点整体坐标；不调用外部积分库 |
+| 线性/非线性静力载荷装配 | `src/analysis.c`、`src/nlgeom.c` 的分布载荷装配分支 | 线性静力与屈曲参考载荷共用装配；非线性静力在参考构型装配并按分析步时间/振幅缩放，不修改刚度、材料或接触算法 |
+| `.dat` 离心力块输出 | `src/output.c` 的 `write_dat_centrifugal` | 从模型 `CCX_DLOAD_CENTRIF` 记录读取 ω² 并按既有单元打印集合写出；无新数值库 |

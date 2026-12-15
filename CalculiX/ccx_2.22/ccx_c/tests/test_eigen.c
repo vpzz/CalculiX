@@ -407,6 +407,10 @@ static void test_beam_eigen(void)
     static const char *const preload_frequency =
         "*STEP\n*STATIC\n*CLOAD\n9, 1, 100.0\n*END STEP\n"
         "*STEP\n*FREQUENCY\n1\n*END STEP\n";
+    static const char *const preload_centrifugal_frequency =
+        "*STEP\n*STATIC\n*DLOAD\n"
+        "EALL,CENTRIF,1.0,0.,0.,0.,0.,0.,1.\n*END STEP\n"
+        "*STEP\n*FREQUENCY\n1\n*END STEP\n";
     CcxModel model;
     CcxAnalysisSpec spec;
     CcxEigenResult result;
@@ -480,6 +484,17 @@ static void test_beam_eigen(void)
     EIGEN_REQUIRE(result.mode_count == 1, "预载模态数量错误");
     EIGEN_CHECK(result.omegas[0] > 2.0 * no_preload_omega,
                 "轴向拉伸预载应提高横向模态频率");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_beam_case("eigen_beam_preload_centrif.inp",
+                           preload_centrifugal_frequency, &model, &spec,
+                           &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1, "离心预载模态数量错误");
+    EIGEN_CHECK(result.omegas[0] > no_preload_omega * 1.000001,
+                "离心轴向拉伸预载应提高横向模态频率");
     ccx_eigen_result_free(&result);
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);

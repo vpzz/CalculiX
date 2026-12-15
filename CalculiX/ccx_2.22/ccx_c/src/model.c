@@ -1950,6 +1950,144 @@ int ccx_model_add_gravity(CcxModel *model, const CcxElement *element,
 }
 
 /*
+ * 为指定单元添加离心体力载荷记录，保存角速度平方、轴上参考点和归一化轴向。
+ * model：模型；element：模型内单元指针；omega_squared：角速度平方 ω²；
+ * center：旋转轴上的参考点 (x0,y0,z0)；axis：旋转轴方向向量，函数内部归一化；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK；ω²、轴上点、轴向、单元类型、密度或重复载荷无效时
+ * 返回相应错误码。平面单元要求轴平行全局 z 轴，轴对称单元要求轴平行全局 y 轴
+ * 且轴上点的 x 分量为零；同一单元只允许一个 CENTRIF 记录。
+ */
+int ccx_model_add_centrifugal(CcxModel *model, const CcxElement *element,
+                              double omega_squared, const double center[3],
+                              const double axis[3], CcxError *error)
+{
+    const CcxElementTypeInfo *info;
+    ccx_int element_index;
+    double norm;
+    double normalized[3];
+    int status;
+    int i;
+    CcxDistributedLoad *load;
+    const CcxSection *section;
+    const CcxMaterial *material;
+    ccx_int j;
+
+    if (element == NULL || model->element_count == 0 ||
+        element < model->elements ||
+        element >= model->elements + model->element_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "CENTRIF 载荷引用了不属于当前模型的单元");
+        return error->code;
+    }
+    element_index = (ccx_int)(element - model->elements);
+    info = ccx_element_type_info(element->type);
+    if (info == NULL ||
+        (info->category != CCX_CATEGORY_SOLID &&
+         info->category != CCX_CATEGORY_TRUSS &&
+         info->category != CCX_CATEGORY_BEAM &&
+         info->category != CCX_CATEGORY_SHELL)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "CENTRIF 离心载荷只作用于实体、桁架、梁和壳单元");
+        return error->code;
+    }
+    if (!isfinite(omega_squared) || !(omega_squared > 0.0)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "CENTRIF 的 ω² 必须为正的有限数");
+        return error->code;
+    }
+    for (i = 0; i < 3; ++i) {
+        if (!isfinite(center[i])) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "CENTRIF 轴上参考点分量必须为有限数");
+            return error->code;
+        }
+        if (!isfinite(axis[i])) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "CENTRIF 轴向分量必须为有限数");
+            return error->code;
+        }
+    }
+    norm = sqrt(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]);
+    if (!isfinite(norm) || !(norm > CCX_CENTRIF_AXIS_NORM_TOL)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "CENTRIF 旋转轴向量长度必须大于 1e-14");
+        return error->code;
+    }
+    for (i = 0; i < 3; ++i) {
+        normalized[i] = axis[i] / norm;
+    }
+    if (info->category == CCX_CATEGORY_SOLID && info->dimension == 2) {
+        if (ccx_element_type_is_axisymmetric(element->type)) {
+            if (fabs(normalized[0]) > CCX_CENTRIF_AXIS_PARALLEL_TOL ||
+                fabs(normalized[2]) > CCX_CENTRIF_AXIS_PARALLEL_TOL) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "轴对称单元 CENTRIF 旋转轴必须平行全局 y 轴");
+                return error->code;
+            }
+            if (fabs(center[0]) > CCX_CENTRIF_AXIS_PARALLEL_TOL) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "轴对称单元 CENTRIF 旋转轴必须通过 r=0，"
+                              "轴上点 x 分量必须为零");
+                return error->code;
+            }
+        } else if (fabs(normalized[0]) > CCX_CENTRIF_AXIS_PARALLEL_TOL ||
+                   fabs(normalized[1]) > CCX_CENTRIF_AXIS_PARALLEL_TOL) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "平面单元 CENTRIF 旋转轴必须平行全局 z 轴");
+            return error->code;
+        }
+    }
+    for (j = 0; j < model->dload_count; ++j) {
+        if (model->dloads[j].kind == CCX_DLOAD_CENTRIF &&
+            model->dloads[j].element_index == element_index) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "同一单元不能定义多个 CENTRIF 载荷：%" PRId64,
+                          element->id);
+            return error->code;
+        }
+    }
+    if (element->section_index < 0 ||
+        element->section_index >= model->section_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "CENTRIF 目标单元缺少截面：%" PRId64, element->id);
+        return error->code;
+    }
+    section = &model->sections[element->section_index];
+    if (section->material_index < 0 ||
+        section->material_index >= model->material_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "CENTRIF 目标单元截面引用了不存在的材料");
+        return error->code;
+    }
+    material = &model->materials[section->material_index];
+    if (!material->density_defined || !(material->density > 0.0) ||
+        !isfinite(material->density)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "CENTRIF 载荷需要材料定义正的 *DENSITY：%s",
+                      material->name);
+        return error->code;
+    }
+    status = reserve_array((void **)&model->dloads, &model->dload_capacity,
+                           model->dload_count + 1, sizeof(*model->dloads),
+                           "分布载荷数组", error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    load = &model->dloads[model->dload_count++];
+    memset(load, 0, sizeof(*load));
+    load->kind = CCX_DLOAD_CENTRIF;
+    load->element_index = element_index;
+    load->omega_squared = omega_squared;
+    for (i = 0; i < 3; ++i) {
+        load->center[i] = center[i];
+        load->axis[i] = normalized[i];
+    }
+    load->amplitude_index = -1;
+    return CCX_OK;
+}
+
+/*
  * 为壳单元添加法向压力载荷记录。
  * model：模型；element：壳单元；pressure：压力值；error：错误对象。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。

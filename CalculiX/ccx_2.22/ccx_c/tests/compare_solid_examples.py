@@ -94,6 +94,12 @@ def parse_dat_blocks(path):
                 kind = "stress"
                 rows = []
                 continue
+            if "centrifugal force" in lowered:
+                if kind is not None:
+                    blocks[kind] = rows
+                kind = "centrif"
+                rows = []
+                continue
             if stripped.startswith("forces"):
                 if kind is not None:
                     blocks[kind] = rows
@@ -109,6 +115,8 @@ def parse_dat_blocks(path):
                 rows.append((int(numbers[0]), numbers[1:]))
             elif kind in ("stress", "strain") and len(numbers) ==8:
                 rows.append((int(numbers[0]), int(numbers[1]), numbers[2:]))
+            elif kind == "centrif" and len(numbers) == 2:
+                rows.append((int(numbers[0]), numbers[1:]))
     if kind is not None:
         blocks[kind] = rows
     return blocks
@@ -168,6 +176,21 @@ def compare_dat(case, ref_path, out_path):
             compare_number_lists(ref_average[element], out_average[element],
                                  5.0e-3, 1.0e-4, f"{case} 单元 {element} {name}")
         print(f"PASS {case} .dat 单元平均{name}与官方参考一致")
+    if "centrif" in ref_blocks or "centrif" in out_blocks:
+        if "centrif" not in out_blocks:
+            raise RuntimeError(".dat 缺少离心力块")
+        if "centrif" not in ref_blocks:
+            raise RuntimeError("官方参考缺少离心力块")
+        ref_centrif = {element: values for element, values in ref_blocks["centrif"]}
+        out_centrif = {element: values for element, values in out_blocks["centrif"]}
+        if set(ref_centrif) != set(out_centrif):
+            raise RuntimeError(".dat 离心力单元集合不一致")
+        for element in sorted(ref_centrif):
+            compare_number_lists(
+                ref_centrif[element], out_centrif[element],
+                1.0e-8, 1.0e-6, f"{case} 单元 {element} 离心力 ω²"
+            )
+        print(f"PASS {case} .dat 离心力 ω² 块与官方参考一致")
 
 
 def aggregate_plane_nodes(ref_nodes, ref_values, original_node, xy):

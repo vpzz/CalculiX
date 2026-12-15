@@ -15,6 +15,7 @@ typedef struct CcxShellGeometry {
     int node_count;                         /* 壳节点数。 */
     double thickness;                       /* 壳厚度。 */
     double axes[3][3];                      /* 局部坐标轴。 */
+    double origin[3];                       /* 壳局部坐标原点，即第一个节点的整体坐标。 */
     double node_xy[CCX_MAX_ELEMENT_NODES][2]; /* 节点局部平面坐标。 */
 } CcxShellGeometry;
 
@@ -38,6 +39,10 @@ int ccx_shell_pressure_load(const CcxShellGeometry *geometry, double pressure,
 int ccx_shell_gravity_load(const CcxShellGeometry *geometry, double density,
                            const double acceleration[3], double *load,
                            CcxError *error);
+int ccx_shell_centrifugal_load(const CcxShellGeometry *geometry,
+                               double density, double omega_squared,
+                               const double center[3], const double axis[3],
+                               double *load, CcxError *error);
 int ccx_shell_thermal_load(const CcxShellGeometry *geometry,
                            const CcxMaterial *material,
                            const double nodal_temperature_change[],

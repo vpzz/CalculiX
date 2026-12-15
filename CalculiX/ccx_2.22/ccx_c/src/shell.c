@@ -259,6 +259,9 @@ int ccx_shell_geometry_init(CcxElementType type,
     geometry->info = info;
     geometry->node_count = node_count;
     geometry->thickness = thickness;
+    for (i = 0; i < 3; ++i) {
+        geometry->origin[i] = coordinates[0][i];
+    }
     if (info->family == CCX_SHAPE_TRI3 || info->family == CCX_SHAPE_TRI6) {
         corner_second = 1;
         corner_third = 2;
@@ -913,6 +916,124 @@ int ccx_shell_gravity_load(const CcxShellGeometry *geometry, double density,
                 local[i * 6 + k] += density * geometry->thickness *
                                     local_acceleration[k] * shape[i] *
                                     points[p].weight * jacobian;
+            }
+        }
+    }
+    ccx_shell_local_to_global(geometry, local, global);
+    for (i = 0; i < geometry->node_count * 6; ++i) {
+        load[i] += global[i];
+    }
+    return CCX_OK;
+}
+
+/*
+ * 计算壳单元离心体力对应的整体一致等效节点力。
+ * geometry：平壳几何（含中面局部原点、局部轴和节点面内坐标）；
+ * density：材料密度；omega_squared：角速度平方 ω²；center：旋转轴上参考点；
+ * axis：旋转轴方向向量，函数内部归一化；load：输出整体节点载荷（累加）；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，几何、密度、ω² 或轴向无效返回相应错误码。
+ * 在中面上按既有重力载荷的积分点规则计算 ∫ N_i ρ h ω² r_perp dA，并把体力
+ * 投影到壳局部平移自由度后变换到整体坐标；不产生转角自由度载荷。
+ */
+int ccx_shell_centrifugal_load(const CcxShellGeometry *geometry,
+                               double density, double omega_squared,
+                               const double center[3], const double axis[3],
+                               double *load, CcxError *error)
+{
+    const CcxQuadraturePoint *points = NULL;
+    double shape[CCX_MAX_ELEMENT_NODES];
+    double dshape[CCX_MAX_ELEMENT_NODES][2];
+    double normalized[3];
+    double local[CCX_MAX_ELEMENT_DOFS];
+    double global[CCX_MAX_ELEMENT_DOFS];
+    double point[3];
+    double relative[3];
+    double projection;
+    double body_force[3];
+    double local_force[3];
+    double norm;
+    double jacobian;
+    double weight;
+    double local_x;
+    double local_y;
+    int count = 0;
+    int p;
+    int i;
+    int k;
+    int status;
+
+    if (geometry == NULL || center == NULL || axis == NULL || load == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "壳离心载荷输入为空");
+        return error->code;
+    }
+    if (!(density > 0.0) || !isfinite(density)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "壳离心载荷需要正的有限密度");
+        return error->code;
+    }
+    if (!isfinite(omega_squared) || !(omega_squared > 0.0)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "壳离心载荷的 ω² 必须为正的有限数");
+        return error->code;
+    }
+    for (k = 0; k < 3; ++k) {
+        if (!isfinite(center[k]) || !isfinite(axis[k])) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "壳离心载荷的轴上点和轴向分量必须为有限数");
+            return error->code;
+        }
+    }
+    norm = sqrt(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]);
+    if (!isfinite(norm) || !(norm > CCX_CENTRIF_AXIS_NORM_TOL)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "壳离心载荷的旋转轴向量长度必须大于 1e-14");
+        return error->code;
+    }
+    for (k = 0; k < 3; ++k) {
+        normalized[k] = axis[k] / norm;
+    }
+    memset(local, 0, sizeof(local));
+    if (!shell_rule(geometry->type, 0, &points, &count)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "壳单元类型不支持");
+        return error->code;
+    }
+    for (p = 0; p < count; ++p) {
+        status = shell_point_basis(geometry, points[p].natural[0],
+                                   points[p].natural[1], shape, dshape,
+                                   &jacobian, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        local_x = 0.0;
+        local_y = 0.0;
+        for (i = 0; i < geometry->node_count; ++i) {
+            local_x += shape[i] * geometry->node_xy[i][0];
+            local_y += shape[i] * geometry->node_xy[i][1];
+        }
+        for (k = 0; k < 3; ++k) {
+            point[k] = geometry->origin[k] +
+                       local_x * geometry->axes[0][k] +
+                       local_y * geometry->axes[1][k];
+        }
+        projection = 0.0;
+        for (k = 0; k < 3; ++k) {
+            relative[k] = point[k] - center[k];
+            projection += relative[k] * normalized[k];
+        }
+        for (k = 0; k < 3; ++k) {
+            body_force[k] = density * geometry->thickness * omega_squared *
+                            (relative[k] - projection * normalized[k]);
+        }
+        for (k = 0; k < 3; ++k) {
+            local_force[k] = geometry->axes[k][0] * body_force[0] +
+                             geometry->axes[k][1] * body_force[1] +
+                             geometry->axes[k][2] * body_force[2];
+        }
+        weight = points[p].weight * jacobian;
+        for (i = 0; i < geometry->node_count; ++i) {
+            for (k = 0; k < 3; ++k) {
+                local[i * 6 + k] += shape[i] * local_force[k] * weight;
             }
         }
     }

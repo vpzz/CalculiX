@@ -2073,6 +2073,147 @@ int ccx_solid_body_load(const CcxSolidGeometry *geometry, double density,
 }
 
 /*
+ * 计算离心体力对应的实体单元一致等效节点力。
+ * geometry：实体单元几何（参考构型）；density：质量密度；
+ * omega_squared：角速度平方 ω²；center：旋转轴上参考点；
+ * axis：旋转轴方向向量，函数内部归一化；load：输出节点力数组；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，输入、密度、ω²、轴向或二维轴限制无效返回错误码。
+ * 体力密度为 ρ*ω²*r_perp，其中 r_perp=(x-center)-((x-center)·a)a；
+ * 积分规则与质量/重力一致，平面单元乘厚度，轴对称单元乘 2*pi*r 且只作用径向
+ * 自由度。函数不修改几何对象。
+ */
+int ccx_solid_centrifugal_load(const CcxSolidGeometry *geometry,
+                               double density, double omega_squared,
+                               const double center[3], const double axis[3],
+                               double *load, CcxError *error)
+{
+    const CcxQuadratureRule *rule;
+    CcxSolidShape shape;
+    double volume_weight;
+    double normalized[3];
+    double norm;
+    double point[3];
+    double relative[3];
+    double projection;
+    double body_force[3];
+    int axisymmetric;
+    int dof_count;
+    int point_index;
+    int node;
+    int a;
+    int i;
+    int status;
+
+    if (geometry == NULL || load == NULL || center == NULL || axis == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "离心体力载荷输入为空");
+        return error->code;
+    }
+    if (!(density > 0.0) || !isfinite(density)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "离心体力载荷需要正的材料密度");
+        return error->code;
+    }
+    if (!isfinite(omega_squared) || !(omega_squared > 0.0)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "离心体力载荷的 ω² 必须为正的有限数");
+        return error->code;
+    }
+    for (i = 0; i < 3; ++i) {
+        if (!isfinite(center[i]) || !isfinite(axis[i])) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "离心体力载荷的轴上点和轴向分量必须为有限数");
+            return error->code;
+        }
+    }
+    norm = sqrt(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]);
+    if (!isfinite(norm) || !(norm > CCX_CENTRIF_AXIS_NORM_TOL)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "离心体力载荷的旋转轴向量长度必须大于 1e-14");
+        return error->code;
+    }
+    for (i = 0; i < 3; ++i) {
+        normalized[i] = axis[i] / norm;
+    }
+    axisymmetric = ccx_element_type_is_axisymmetric(geometry->type);
+    if (geometry->dimension == 2) {
+        if (axisymmetric) {
+            if (fabs(normalized[0]) > CCX_CENTRIF_AXIS_PARALLEL_TOL ||
+                fabs(normalized[2]) > CCX_CENTRIF_AXIS_PARALLEL_TOL) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "轴对称单元离心载荷旋转轴必须平行全局 y 轴");
+                return error->code;
+            }
+            if (fabs(center[0]) > CCX_CENTRIF_AXIS_PARALLEL_TOL) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "轴对称单元离心载荷旋转轴必须通过 r=0");
+                return error->code;
+            }
+        } else if (fabs(normalized[0]) > CCX_CENTRIF_AXIS_PARALLEL_TOL ||
+                   fabs(normalized[1]) > CCX_CENTRIF_AXIS_PARALLEL_TOL) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "平面单元离心载荷旋转轴必须平行全局 z 轴");
+            return error->code;
+        }
+    }
+    dof_count = geometry->node_count * geometry->dof_per_node;
+    memset(load, 0, (size_t)dof_count * sizeof(*load));
+    rule = solid_load_quadrature(geometry->type);
+    if (rule == NULL) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "实体单元没有积分规则");
+        return error->code;
+    }
+    for (point_index = 0; point_index < rule->point_count; ++point_index) {
+        status = ccx_solid_shape_evaluate(geometry,
+                                          &rule->points[point_index], &shape,
+                                          error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        status = solid_integration_measure(geometry, &shape,
+                                           rule->points[point_index].weight,
+                                           &volume_weight, NULL, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        for (a = 0; a < 3; ++a) {
+            point[a] = 0.0;
+        }
+        for (node = 0; node < geometry->node_count; ++node) {
+            for (a = 0; a < 3; ++a) {
+                point[a] += shape.shape[node] *
+                            geometry->node_coordinates[node][a];
+            }
+        }
+        projection = 0.0;
+        for (a = 0; a < 3; ++a) {
+            relative[a] = point[a] - center[a];
+            projection += relative[a] * normalized[a];
+        }
+        for (a = 0; a < 3; ++a) {
+            body_force[a] = density * omega_squared *
+                            (relative[a] - projection * normalized[a]);
+        }
+        for (node = 0; node < geometry->node_count; ++node) {
+            double shape_value = shape.shape[node];
+            if (axisymmetric) {
+                load[node * 2] += shape_value * body_force[0] * volume_weight;
+            } else if (geometry->dimension == 2) {
+                load[node * 2] += shape_value * body_force[0] * volume_weight;
+                load[node * 2 + 1] +=
+                    shape_value * body_force[1] * volume_weight;
+            } else {
+                for (a = 0; a < 3; ++a) {
+                    load[node * 3 + a] +=
+                        shape_value * body_force[a] * volume_weight;
+                }
+            }
+        }
+    }
+    return CCX_OK;
+}
+
+/*
  * 计算节点温差引起的等效热载荷向量。
  * geometry：实体单元几何；material：含热膨胀系数的材料；
  * nodal_temperature_change：每个节点的当前温度减初始温度数组；

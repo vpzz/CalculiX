@@ -262,3 +262,101 @@ int ccx_truss_thermal_load(const CcxTrussGeometry *geometry,
     }
     return CCX_OK;
 }
+
+/*
+ * 计算两节点桁架单元离心体力对应的整体一致等效节点力。
+ * node_coordinates：两个节点的整体参考坐标；geometry：桁架几何；
+ * material：含正密度的材料；area：截面面积；omega_squared：角速度平方 ω²；
+ * center：旋转轴上参考点；axis：旋转轴方向向量，函数内部归一化；
+ * load：输出长度 6 的整体节点载荷；error：错误对象。
+ * 返回值：成功返回 CCX_OK，几何、密度、面积、ω² 或轴向无效返回相应错误码。
+ * 沿桁架轴线按 2 点高斯积分 ∫ N_i ρ A ω² r_perp ds，r_perp 为当前点到旋转轴
+ * 的垂直向量；两节点载荷覆盖三个平移方向，不产生转角自由度载荷。
+ */
+int ccx_truss_centrifugal_load(const double node_coordinates[2][3],
+                               const CcxTrussGeometry *geometry,
+                               const CcxMaterial *material, double area,
+                               double omega_squared, const double center[3],
+                               const double axis[3], double *load,
+                               CcxError *error)
+{
+    static const double gauss[2] = {-0.57735026918962576451,
+                                    0.57735026918962576451};
+    double normalized[3];
+    double norm;
+    double point[3];
+    double relative[3];
+    double projection;
+    double body_force[3];
+    double shape[2];
+    double jacobian;
+    int g;
+    int node;
+    int a;
+    int i;
+
+    if (geometry == NULL || material == NULL || node_coordinates == NULL ||
+        center == NULL || axis == NULL || load == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "桁架离心载荷输入为空");
+        return error->code;
+    }
+    if (!(geometry->length > 0.0) || !isfinite(geometry->length) ||
+        !(area > 0.0) || !isfinite(area)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "桁架离心载荷几何或面积无效");
+        return error->code;
+    }
+    if (!material->density_defined || !(material->density > 0.0) ||
+        !isfinite(material->density)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "桁架离心载荷需要材料定义正的 *DENSITY");
+        return error->code;
+    }
+    if (!isfinite(omega_squared) || !(omega_squared > 0.0)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "桁架离心载荷的 ω² 必须为正的有限数");
+        return error->code;
+    }
+    for (i = 0; i < 3; ++i) {
+        if (!isfinite(center[i]) || !isfinite(axis[i])) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "桁架离心载荷的轴上点和轴向分量必须为有限数");
+            return error->code;
+        }
+    }
+    norm = sqrt(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]);
+    if (!isfinite(norm) || !(norm > CCX_CENTRIF_AXIS_NORM_TOL)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "桁架离心载荷的旋转轴向量长度必须大于 1e-14");
+        return error->code;
+    }
+    for (i = 0; i < 3; ++i) {
+        normalized[i] = axis[i] / norm;
+    }
+    memset(load, 0, 6 * sizeof(*load));
+    jacobian = 0.5 * geometry->length;
+    for (g = 0; g < 2; ++g) {
+        double xi = gauss[g];
+        shape[0] = 0.5 * (1.0 - xi);
+        shape[1] = 0.5 * (1.0 + xi);
+        for (a = 0; a < 3; ++a) {
+            point[a] = shape[0] * node_coordinates[0][a] +
+                       shape[1] * node_coordinates[1][a];
+        }
+        projection = 0.0;
+        for (a = 0; a < 3; ++a) {
+            relative[a] = point[a] - center[a];
+            projection += relative[a] * normalized[a];
+        }
+        for (a = 0; a < 3; ++a) {
+            body_force[a] = material->density * omega_squared *
+                            (relative[a] - projection * normalized[a]);
+        }
+        for (node = 0; node < 2; ++node) {
+            for (a = 0; a < 3; ++a) {
+                load[node * 3 + a] +=
+                    shape[node] * body_force[a] * area * jacobian;
+            }
+        }
+    }
+    return CCX_OK;
+}

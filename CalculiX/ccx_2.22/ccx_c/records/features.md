@@ -1,4 +1,4 @@
-# 阶段1至阶段9功能与模块对应表（含阶段10至阶段17扩展）
+# 阶段1至阶段9功能与模块对应表（含阶段10至阶段18扩展）
 
 阶段1至阶段9各会话完成报告中的限制已合并去重到 `records/limitations.md`；本文件保留按功能模块和阶段的原始登记。
 
@@ -162,6 +162,19 @@
 | 温度插值材料求值 | `src/material.c` 的 `ccx_material_creep_properties` 和 `ccx_material_resolve_temperature` 的温度标志、解析温度与蠕变参数解析；`src/material_nl.c` 的 `material_curve_block_value`、`material_curve_value_temperature`、`material_hardening_value` | 塑性/循环曲线不同温度段不同应变离散时按段求值后温度线性插值、端点截断、未解析温度报错；蠕变 A/n/m 分别温度插值、端点截断；材料点单轴塑性/混合硬化/蠕变解析解验证 |
 | 非线性静力积分点温度接入 | `src/nlgeom.c` 既有逐积分点 `point_material` 温度解析路径与 `ccx_material_solid_update_step` 衔接 | 初始温度 100 的塑性立方体、`*TEMPERATURE` 加载到 100 度的塑性立方体、初始温度 100 的蠕变立方体整体位移、反力、应力和塑性/蠕变历史验证 |
 | 温度相关材料解析与输入错误边界 | `src/model.c`、`src/input.c`、`src/material.c`、`src/material_nl.c` | 温度相关曲线只允许单调温度分段、段内非软化和首点零应变、常值与温度行不可混用；未按温度解析的塑性/蠕变材料点求值明确报错 |
+
+## 阶段18离心体力载荷与 `*EL PRINT,CENT`
+
+以下功能在阶段17之后新增，当前有效限制以 `records/limitations.md` 的阶段10至阶段18节为准。
+
+| 功能 | 新模块/接口 | 验证 |
+| --- | --- | --- |
+| `*DLOAD` 数据行 `CENTRIF` 解析与模型记录 | `include/model.h` 的 `CCX_DLOAD_CENTRIF` 和 `CcxDistributedLoad.omega_squared/center/axis`；`src/model.c` 的 `ccx_model_add_centrifugal`；`src/input.c` 的 `parse_dload_data`、`apply_dload_to_element` | 单元号/集合形式、`*DLOAD,AMPLITUDE`、ω² 正性/非有限、轴向零向量、字段缺/多、未知单元/集合、缺密度、弹簧/阻尼器拒绝、重复 CENTRIF、平面轴不平行 z、CAX 轴不平行 y 和轴上点 x 非零错误测试 |
+| 实体单元离心体力 | `src/solid.c` 的 `ccx_solid_centrifugal_load`；`include/element.h` 声明 | 三维/平面/轴对称及减缩单元合力、绕轴零力矩、轴对称径向 `2*pi*r` 体积分、密度/ω²/轴限制错误测试；CPS4/CPE4/CAX4/CAX8 整体解析解 |
+| 桁架、梁和壳离心体力 | `src/element.c` 的 `ccx_truss_centrifugal_load`；`src/beam.c` 的 `ccx_beam_centrifugal_load`；`src/shell.c` 的 `ccx_shell_centrifugal_load`；`include/shell.h` 的 `CcxShellGeometry.origin` | 桁架形函数一致节点力、B31/B32 轴线和壳中面面积分合力、零绕轴力矩、壳局部到整体变换、旋转桁架/悬臂梁/壳条带解析与平衡测试 |
+| 分析路径 | `src/analysis.c` 线性静力装配与模型校验、`src/nlgeom.c` 非线性静力外载装配、`src/dynamics.c` 动力限制、`src/analysis.c` 频率/屈曲入口 | 线性静力、静力预载后频率（离心预载提高频率）、非线性静力小载荷与线性一致、死载荷按分析步时间/振幅缩放、动力步 CENTRIF 明确报错、频率步沿用不接受新载荷错误 |
+| `*EL PRINT,CENT` 输出 | `include/analysis.h` 的 `el_print_cent`；`src/input.c` 的 `parse_el_print_data` 和 `*EL FILE` CENT 拒绝；`src/output.c` 的 `write_dat_centrifugal` | `S,CENT` 同时输出、应力块之后输出离心力块、无离心载荷单元输出 0、ELSET 过滤、模态/屈曲打印拒绝；官方 `achtelc` 比较 |
+| 官方 `achtelc` 算例 | `tests/run_official_solids.sh` 新增 `achtelc`；`tests/compare_solid_examples.py` 解析并比较离心力 ω² 块 | C3D20R、NSET/ELSET GENERATE、DENSITY、`*DLOAD,CENTRIF`、`*EL PRINT,S,CENT`；位移、单元平均应力和离心力块与 `achtelc.dat.ref` 一致 |
 
 ## 阶段9总体验证与接口清理
 

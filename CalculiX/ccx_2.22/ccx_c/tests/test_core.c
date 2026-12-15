@@ -83,6 +83,31 @@ static int file_contains(const char *path, const char *needle)
 }
 
 /*
+ * 返回文本文件中第一处包含指定子串的行号。
+ * path：文件路径；needle：待查找文本。
+ * 返回值：找到返回从 1 开始的行号，未找到或打开失败返回 0。
+ */
+static int file_line_with(const char *path, const char *needle)
+{
+    FILE *file = fopen(path, "r");
+    char line[1024];
+    int number = 0;
+
+    if (file == NULL) {
+        return 0;
+    }
+    while (fgets(line, sizeof(line), file) != NULL) {
+        ++number;
+        if (strstr(line, needle) != NULL) {
+            fclose(file);
+            return number;
+        }
+    }
+    fclose(file);
+    return 0;
+}
+
+/*
  * 解析自建输入文本。
  * name：测试文件名；text：输入内容；model：已初始化模型；spec：已初始化分析请求；
  * error：错误对象。
@@ -443,6 +468,276 @@ static void test_input_errors(void)
 }
 
 /*
+ * 构造带单个 C3D8 单元的离心载荷测试输入。
+ * text：输出输入文本；size：缓冲区大小；pre_step：*STEP 前附加关键字文本；
+ * density：*DENSITY 块文本，可为空；dload_block：步内 *DLOAD 块；
+ * print_block：步内 *EL PRINT 或 *EL FILE 块。
+ * 返回值：成功返回 1，缓冲区不足返回 0。
+ */
+static int build_centrifugal_cube(char *text, size_t size,
+                                  const char *pre_step, const char *density,
+                                  const char *dload_block,
+                                  const char *print_block)
+{
+    int length;
+
+    length = snprintf(
+        text, size,
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n"
+        "*MATERIAL,NAME=MAT\n*ELASTIC\n1000.,0.3\n%s\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=MAT\n"
+        "%s*STEP\n*STATIC\n%s%s*END STEP\n",
+        density, pre_step, dload_block, print_block);
+    return length > 0 && (size_t)length < size;
+}
+
+/*
+ * 检查 *DLOAD CENTRIF 的解析、错误边界和 *EL PRINT,CENT 请求。
+ */
+static void test_centrifugal_parser(void)
+{
+    static const char *const amplitude_block =
+        "*DLOAD,AMPLITUDE=A1\n"
+        "EALL,CENTRIF,2.5,0.1,0.2,0.3,0.,0.,2.\n";
+    static const char *const element_block =
+        "*DLOAD\n"
+        "1,CENTRIF,2.5,0.1,0.2,0.3,0.,0.,2.\n";
+    static const char *const print_block =
+        "*EL PRINT,ELSET=EALL\nS,CENT\n";
+    static const char *const pre_step =
+        "*AMPLITUDE,NAME=A1\n0.,0.\n1.,1.\n";
+    static const char *const density = "*DENSITY\n2.\n";
+    static const char *const plane_bad_axis =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "*ELEMENT,TYPE=CPS4,ELSET=EALL\n1,1,2,3,4\n"
+        "*MATERIAL,NAME=MAT\n*ELASTIC\n1000.,0.3\n*DENSITY\n2.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=MAT\n1.\n"
+        "*STEP\n*STATIC\n*DLOAD\n"
+        "EALL,CENTRIF,2.5,0.,0.,0.,1.,0.,0.\n*END STEP\n";
+    static const char *const cax_bad_axis =
+        "*NODE,NSET=NALL\n1,1,0,0\n2,2,0,0\n3,2,1,0\n4,1,1,0\n"
+        "*ELEMENT,TYPE=CAX4,ELSET=EALL\n1,1,2,3,4\n"
+        "*MATERIAL,NAME=MAT\n*ELASTIC\n1000.,0.3\n*DENSITY\n2.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=MAT\n1.\n"
+        "*STEP\n*STATIC\n*DLOAD\n"
+        "EALL,CENTRIF,2.5,0.,0.,0.,0.,0.,1.\n*END STEP\n";
+    static const char *const cax_bad_center =
+        "*NODE,NSET=NALL\n1,1,0,0\n2,2,0,0\n3,2,1,0\n4,1,1,0\n"
+        "*ELEMENT,TYPE=CAX4,ELSET=EALL\n1,1,2,3,4\n"
+        "*MATERIAL,NAME=MAT\n*ELASTIC\n1000.,0.3\n*DENSITY\n2.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=MAT\n1.\n"
+        "*STEP\n*STATIC\n*DLOAD\n"
+        "EALL,CENTRIF,2.5,0.5,0.,0.,0.,1.,0.\n*END STEP\n";
+    static const char *const spring_input =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n"
+        "*ELEMENT,TYPE=SPRINGA,ELSET=EALL\n1,1,2\n"
+        "*SPRING,ELSET=EALL\n10.\n"
+        "*STEP\n*STATIC\n*DLOAD\n"
+        "EALL,CENTRIF,2.5,0.,0.,0.,0.,0.,1.\n*END STEP\n";
+    static const char *const dashpot_input =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n"
+        "*ELEMENT,TYPE=DASHPOTA,ELSET=EALL\n1,1,2\n"
+        "*DASHPOT,ELSET=EALL\n0.5\n"
+        "*STEP\n*STATIC\n*DLOAD\n"
+        "EALL,CENTRIF,2.5,0.,0.,0.,0.,0.,1.\n*END STEP\n";
+    char text[4096];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxError error;
+    int status;
+
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    REQUIRE(build_centrifugal_cube(text, sizeof(text), pre_step, density,
+                                   amplitude_block, print_block),
+            "构造离心载荷集合输入失败");
+    status = parse_text_case("centrif_set.inp", text, &model, &spec, &error);
+    CHECK(status == CCX_OK, "集合形式 CENTRIF 应解析成功");
+    if (status == CCX_OK) {
+        CHECK(model.dload_count == 1 &&
+                  model.dloads[0].kind == CCX_DLOAD_CENTRIF,
+              "应生成一个 CENTRIF 分布载荷记录");
+        CHECK(model.dloads[0].element_index == 0,
+              "CENTRIF 应展开到集合内单元");
+        CHECK(fabs(model.dloads[0].omega_squared - 2.5) < 1.0e-14,
+              "CENTRIF 应保存 ω²");
+        CHECK(fabs(model.dloads[0].center[0] - 0.1) < 1.0e-14 &&
+                  fabs(model.dloads[0].center[1] - 0.2) < 1.0e-14 &&
+                  fabs(model.dloads[0].center[2] - 0.3) < 1.0e-14,
+              "CENTRIF 应保存轴上参考点");
+        CHECK(fabs(model.dloads[0].axis[0]) < 1.0e-14 &&
+                  fabs(model.dloads[0].axis[1]) < 1.0e-14 &&
+                  fabs(model.dloads[0].axis[2] - 1.0) < 1.0e-14,
+              "CENTRIF 轴向应内部归一化");
+        CHECK(model.dloads[0].amplitude_index == 0,
+              "CENTRIF 应关联 *DLOAD,AMPLITUDE 曲线");
+        CHECK(spec.el_print_cent == 1 && spec.el_print_s == 1,
+              "*EL PRINT 应同时登记 S 和 CENT 请求");
+    }
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    REQUIRE(build_centrifugal_cube(text, sizeof(text), "", density,
+                                   element_block, print_block),
+            "构造离心载荷单元输入失败");
+    status = parse_text_case("centrif_element.inp", text, &model, &spec,
+                             &error);
+    CHECK(status == CCX_OK && model.dload_count == 1 &&
+              fabs(model.dloads[0].omega_squared - 2.5) < 1.0e-14,
+          "单元号形式 CENTRIF 应解析成功并保存 ω²");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    REQUIRE(build_centrifugal_cube(text, sizeof(text), "", density,
+                                   "*DLOAD\n"
+                                   "EALL,CENTRIF,0.,0.,0.,0.,0.,0.,1.\n",
+                                   print_block),
+            "构造 ω² 为零输入失败");
+    expect_parse_failure("centrif_zero_omega.inp", text, "ω²");
+    REQUIRE(build_centrifugal_cube(text, sizeof(text), "", density,
+                                   "*DLOAD\n"
+                                   "EALL,CENTRIF,-2.,0.,0.,0.,0.,0.,1.\n",
+                                   print_block),
+            "构造负 ω² 输入失败");
+    expect_parse_failure("centrif_negative_omega.inp", text, "ω²");
+    REQUIRE(build_centrifugal_cube(text, sizeof(text), "", density,
+                                   "*DLOAD\n"
+                                   "EALL,CENTRIF,inf,0.,0.,0.,0.,0.,1.\n",
+                                   print_block),
+            "构造非有限 ω² 输入失败");
+    expect_parse_failure("centrif_inf_omega.inp", text, "CENTRIF");
+    REQUIRE(build_centrifugal_cube(text, sizeof(text), "", density,
+                                   "*DLOAD\n"
+                                   "EALL,CENTRIF,2.5,0.,0.,0.,0.,0.,0.\n",
+                                   print_block),
+            "构造零轴向输入失败");
+    expect_parse_failure("centrif_zero_axis.inp", text, "轴向");
+    REQUIRE(build_centrifugal_cube(text, sizeof(text), "", density,
+                                   "*DLOAD\n"
+                                   "EALL,CENTRIF,2.5,0.,0.,0.,0.,0.\n",
+                                   print_block),
+            "构造缺字段输入失败");
+    expect_parse_failure("centrif_missing_fields.inp", text, "9");
+    REQUIRE(build_centrifugal_cube(text, sizeof(text), "", density,
+                                   "*DLOAD\n"
+                                   "EALL,CENTRIF,2.5,0.,0.,0.,0.,0.,1.,7.\n",
+                                   print_block),
+            "构造多字段输入失败");
+    expect_parse_failure("centrif_extra_fields.inp", text, "9");
+    REQUIRE(build_centrifugal_cube(text, sizeof(text), "", density,
+                                   "*DLOAD\n"
+                                   "99,CENTRIF,2.5,0.,0.,0.,0.,0.,1.\n",
+                                   print_block),
+            "构造未知单元输入失败");
+    expect_parse_failure("centrif_unknown_element.inp", text, "不存在");
+    REQUIRE(build_centrifugal_cube(text, sizeof(text), "", density,
+                                   "*DLOAD\n"
+                                   "NOSET,CENTRIF,2.5,0.,0.,0.,0.,0.,1.\n",
+                                   print_block),
+            "构造未知集合输入失败");
+    expect_parse_failure("centrif_unknown_set.inp", text, "不存在");
+    REQUIRE(build_centrifugal_cube(text, sizeof(text), "", "",
+                                   element_block, print_block),
+            "构造缺密度输入失败");
+    expect_parse_failure("centrif_no_density.inp", text, "DENSITY");
+    REQUIRE(build_centrifugal_cube(text, sizeof(text), "", density,
+                                   "*DLOAD\n"
+                                   "EALL,CENTRIF,2.5,0.,0.,0.,0.,0.,1.\n"
+                                   "EALL,CENTRIF,3.5,0.,0.,0.,0.,0.,1.\n",
+                                   print_block),
+            "构造重复 CENTRIF 输入失败");
+    expect_parse_failure("centrif_duplicate.inp", text, "多个");
+    REQUIRE(build_centrifugal_cube(text, sizeof(text), "", density,
+                                   element_block,
+                                   "*EL FILE\nCENT\n"),
+            "构造 EL FILE CENT 输入失败");
+    expect_parse_failure("centrif_el_file_cent.inp", text, "CENT");
+
+    expect_parse_failure("centrif_plane_bad_axis.inp", plane_bad_axis,
+                         "平面");
+    expect_parse_failure("centrif_cax_bad_axis.inp", cax_bad_axis, "y 轴");
+    expect_parse_failure("centrif_cax_bad_center.inp", cax_bad_center, "r=0");
+    expect_parse_failure("centrif_spring.inp", spring_input, "只作用于");
+    expect_parse_failure("centrif_dashpot.inp", dashpot_input, "只作用于");
+}
+
+/*
+ * 检查 .dat 中离心力块内容、未加载单元零值以及位于应力块之后。
+ */
+static void test_centrifugal_dat_output(void)
+{
+    static const char *const input =
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,0.5\n6,1,0,0.5\n7,1,1,0.5\n8,0,1,0.5\n"
+        "9,0,0,1\n10,1,0,1\n11,1,1,1\n12,0,1,1\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=EALL\n"
+        "1,1,2,3,4,5,6,7,8\n2,5,6,7,8,9,10,11,12\n"
+        "*NSET,NSET=BOTTOM\n1,2,3,4\n"
+        "*MATERIAL,NAME=MAT\n*ELASTIC\n1000.,0.3\n*DENSITY\n2.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=MAT\n"
+        "*BOUNDARY\nBOTTOM,1,3\n"
+        "*STEP\n*STATIC\n*DLOAD\n"
+        "1,CENTRIF,2.5,0.,0.,0.,0.,0.,1.\n"
+        "*EL PRINT,ELSET=EALL\nS,CENT\n*END STEP\n";
+    char base[1024];
+    char dat_path[1100];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    int stress_line;
+    int centrif_line;
+    int status;
+
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&result);
+    status = parse_text_case("centrif_output.inp", input, &model, &spec,
+                             &error);
+    CHECK(status == CCX_OK, "离心输出测试输入应解析成功");
+    if (status == CCX_OK) {
+        CHECK(spec.el_print_s == 1 && spec.el_print_cent == 1,
+              "应同时请求 S 和 CENT 输出");
+        status = ccx_analyze_static(&model, &spec, &result, &error);
+        CHECK(status == CCX_OK, "离心输出测试应求解成功");
+    }
+    if (status == CCX_OK) {
+        snprintf(base, sizeof(base), "%s/centrif_output", g_workdir);
+        status = ccx_output_write_results(&model, &spec, &result, base,
+                                          &error);
+        CHECK(status == CCX_OK, "离心输出测试结果文件应写出");
+    }
+    if (status == CCX_OK) {
+        snprintf(dat_path, sizeof(dat_path), "%s.dat", base);
+        CHECK(file_contains(dat_path, "stresses (elem, integ.pnt."),
+              ".dat 应包含应力块");
+        CHECK(file_contains(dat_path,
+                            "centrifugal force(element,omega square) for set EALL"),
+              ".dat 应包含离心力块");
+        CHECK(file_contains(dat_path, "         1  2.500000E+00"),
+              "离心力块元素 1 应输出 ω²=2.5");
+        CHECK(file_contains(dat_path, "         2  0.000000E+00"),
+              "无离心载荷元素应输出 0");
+        stress_line = file_line_with(dat_path, "stresses (");
+        centrif_line = file_line_with(dat_path, "centrifugal force");
+        CHECK(stress_line > 0 && centrif_line > stress_line,
+              "离心力块应位于应力块之后");
+    }
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
  * 检查自由悬空自由度在求解前被模型检查明确拒绝。
  */
 static void test_dangling_dof(void)
@@ -569,6 +864,8 @@ int main(int argc, char **argv)
     test_single_bar();
     test_two_bar_truss();
     test_input_errors();
+    test_centrifugal_parser();
+    test_centrifugal_dat_output();
     test_dangling_dof();
     test_singular_system();
     if (g_failures != 0) {

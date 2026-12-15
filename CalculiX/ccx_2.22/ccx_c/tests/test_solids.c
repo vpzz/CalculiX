@@ -828,6 +828,237 @@ static void test_axisym_pressure_static_inputs(void)
 }
 
 /*
+ * 运行平面应力或平面应变旋转直杆整体算例并与解析解比较。
+ * case_name：输入文件名；type_name：单元类型名；plane_strain：1 表示平面应变，
+ * 0 表示平面应力。横向 y 位移全部约束以隔离一维轴向响应。
+ */
+static void run_centrifugal_plane_bar(const char *case_name,
+                                      const char *type_name,
+                                      int plane_strain)
+{
+    const int element_count = 8;
+    const double length = 2.0;
+    const double height = 0.5;
+    const double thickness = 1.0;
+    const double density = 2.0;
+    const double omega_squared = 3.0;
+    const double young = 1000.0;
+    const double poisson = 0.3;
+    char text[8192];
+    char name[64];
+    size_t position = 0;
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double effective_modulus;
+    double reaction_sum = 0.0;
+    double expected_reaction;
+    double expected_displacement;
+    double expected_stress;
+    int i;
+    int j;
+    int point;
+    int status;
+
+    effective_modulus =
+        plane_strain
+            ? young * (1.0 - poisson) /
+                  ((1.0 + poisson) * (1.0 - 2.0 * poisson))
+            : young / (1.0 - poisson * poisson);
+    position += (size_t)snprintf(
+        text + position, sizeof(text) - position,
+        "*NODE,NSET=NALL\n");
+    for (i = 0; i <= element_count; ++i) {
+        for (j = 0; j < 2; ++j) {
+            position += (size_t)snprintf(
+                text + position, sizeof(text) - position,
+                "%d,%.17g,%.17g,0.0\n", i * 2 + j + 1,
+                length * (double)i / (double)element_count,
+                height * (double)j);
+        }
+    }
+    position += (size_t)snprintf(
+        text + position, sizeof(text) - position,
+        "*ELEMENT,TYPE=%s,ELSET=EALL\n", type_name);
+    for (i = 0; i < element_count; ++i) {
+        position += (size_t)snprintf(
+            text + position, sizeof(text) - position,
+            "%d,%d,%d,%d,%d\n", i + 1, i * 2 + 1, (i + 1) * 2 + 1,
+            (i + 1) * 2 + 2, i * 2 + 2);
+    }
+    position += (size_t)snprintf(
+        text + position, sizeof(text) - position,
+        "*NSET,NSET=X0\n1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n%.17g,%.17g\n*DENSITY\n%.17g\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n%.17g\n"
+        "*BOUNDARY\nNALL,2,2\nX0,1,1\n"
+        "*STEP\n*STATIC\n*DLOAD\n"
+        "EALL,CENTRIF,%.17g,0.,0.,0.,0.,0.,1.\n"
+        "*NODE PRINT,NSET=NALL\nU,RF\n"
+        "*EL PRINT,ELSET=EALL\nS,CENT\n*END STEP\n",
+        young, poisson, density, thickness, omega_squared);
+    SOLID_REQUIRE(position < sizeof(text), "平面离心杆输入过长");
+    snprintf(name, sizeof(name), "%s", case_name);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&result);
+    status = parse_solid_case(name, text, &model, &spec, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    status = ccx_analyze_static(&model, &spec, &result, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    for (i = 0; i <= element_count; ++i) {
+        double x = length * (double)i / (double)element_count;
+        expected_displacement =
+            density * omega_squared / effective_modulus *
+            (length * length * x / 2.0 - x * x * x / 6.0);
+        for (j = 0; j < 2; ++j) {
+            int node_index = i * 2 + j;
+            SOLID_CHECK(fabs(result.displacements[node_index * 3] -
+                             expected_displacement) < 1.0e-9,
+                        "平面旋转直杆节点 x 位移与解析解不一致");
+            SOLID_CHECK(fabs(result.displacements[node_index * 3 + 1]) <
+                            1.0e-12,
+                        "横向约束的平面旋转直杆 y 位移应为零");
+        }
+    }
+    for (i = 0; i < element_count; ++i) {
+        double left = length * (double)i / (double)element_count;
+        double right = length * (double)(i + 1) / (double)element_count;
+        expected_stress =
+            0.5 * density * omega_squared *
+            (length * length -
+             (left * left + left * right + right * right) / 3.0);
+        for (point = 0; point < result.element_ip_count[i]; ++point) {
+            ccx_int offset = result.element_ip_offset[i];
+            SOLID_CHECK(fabs(result.element_stress[
+                                 ((size_t)offset + (size_t)point) * 6] -
+                             expected_stress) < 1.0e-8,
+                        "平面旋转直杆 σxx 与解析单元平均值不一致");
+        }
+    }
+    for (i = 0; i < model.node_count; ++i) {
+        reaction_sum += result.reactions[i * 3];
+    }
+    expected_reaction = -density * omega_squared * thickness * height *
+                        length * length / 2.0;
+    SOLID_CHECK(fabs(reaction_sum - expected_reaction) < 1.0e-8,
+                "平面旋转直杆固定端总反力应与体力合力平衡");
+    SOLID_CHECK(result.max_free_residual < 1.0e-8,
+                "平面旋转直杆自由方程残差过大");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 检查平面应力和平面应变旋转直杆整体解析解。
+ */
+static void test_centrifugal_plane_bar(void)
+{
+    run_centrifugal_plane_bar("centrif_cps4_bar.inp", "CPS4", 0);
+    run_centrifugal_plane_bar("centrif_cpe4_bar.inp", "CPE4", 1);
+}
+
+/*
+ * 运行轴对称旋转厚壁圆筒整体算例并与平面应变解析解比较。
+ * case_name：输入文件名；input：输入文本；node_count：期望节点数；
+ * tolerance：径向位移相对容差。
+ */
+static void run_centrifugal_axisym_case(const char *case_name,
+                                        const char *input, int node_count,
+                                        double tolerance)
+{
+    const double inner = 1.0;
+    const double outer = 2.0;
+    const double density = 2.0;
+    const double omega_squared = 3.0;
+    const double young = 210000.0;
+    const double poisson = 0.3;
+    double modulus = young * (1.0 - poisson) /
+                     ((1.0 + poisson) * (1.0 - 2.0 * poisson));
+    double lambda = young * poisson /
+                    ((1.0 + poisson) * (1.0 - 2.0 * poisson));
+    double k = density * omega_squared / (8.0 * modulus);
+    double c1 = (3.0 * modulus + lambda) * k *
+                (inner * inner + outer * outer) / (modulus + lambda);
+    double c2 = (3.0 * modulus + lambda) * k * inner * inner * outer * outer /
+                (modulus - lambda);
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double radius;
+    double expected;
+    int i;
+    int status;
+
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&result);
+    status = parse_solid_case(case_name, input, &model, &spec, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    SOLID_REQUIRE(model.node_count == node_count, "旋转圆筒输入节点数量错误");
+    status = ccx_analyze_static(&model, &spec, &result, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    for (i = 0; i < model.node_count; ++i) {
+        radius = model.nodes[i].xyz[0];
+        expected = c1 * radius + c2 / radius - k * radius * radius * radius;
+        SOLID_CHECK(fabs(result.displacements[i * 3] - expected) <=
+                        tolerance * fabs(expected),
+                    "轴对称旋转圆筒径向位移与平面应变解析解不一致");
+        SOLID_CHECK(fabs(result.displacements[i * 3 + 1]) < 1.0e-12,
+                    "轴向全约束的旋转圆筒轴向位移应为零");
+    }
+    SOLID_CHECK(result.max_free_residual < 1.0e-8,
+                "轴对称旋转圆筒自由方程残差过大");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 检查 CAX4 与 CAX8 旋转厚壁圆筒平面应变解析解。
+ */
+static void test_centrifugal_axisym_cylinder(void)
+{
+    static const char *const cax4_input =
+        "*NODE,NSET=NALL\n"
+        "1,1,0,0\n2,1.25,0,0\n3,1.5,0,0\n4,1.75,0,0\n5,2,0,0\n"
+        "6,1,1,0\n7,1.25,1,0\n8,1.5,1,0\n9,1.75,1,0\n10,2,1,0\n"
+        "*ELEMENT,TYPE=CAX4,ELSET=EALL\n"
+        "1,1,2,7,6\n2,2,3,8,7\n3,3,4,9,8\n4,4,5,10,9\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n210000.,0.3\n*DENSITY\n2.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n1.0\n"
+        "*BOUNDARY\nNALL,2,2\n"
+        "*STEP\n*STATIC\n*DLOAD\n"
+        "EALL,CENTRIF,3.,0.,0.,0.,0.,1.,0.\n"
+        "*NODE PRINT,NSET=NALL\nU\n"
+        "*EL PRINT,ELSET=EALL\nS,CENT\n*END STEP\n";
+    static const char *const cax8_input =
+        "*NODE,NSET=NALL\n"
+        "1,1,0,0\n2,1.5,0,0\n3,1.5,1,0\n4,1,1,0\n5,1.25,0,0\n"
+        "6,1.5,0.5,0\n7,1.25,1,0\n8,1,0.5,0\n9,2,0,0\n10,2,1,0\n"
+        "11,1.75,0,0\n12,2,0.5,0\n13,1.75,1,0\n"
+        "*ELEMENT,TYPE=CAX8,ELSET=EALL\n"
+        "1,1,2,3,4,5,6,7,8\n2,2,9,10,3,11,12,13,6\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n210000.,0.3\n*DENSITY\n2.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n1.0\n"
+        "*BOUNDARY\nNALL,2,2\n"
+        "*STEP\n*STATIC\n*DLOAD\n"
+        "EALL,CENTRIF,3.,0.,0.,0.,0.,1.,0.\n"
+        "*NODE PRINT,NSET=NALL\nU\n"
+        "*EL PRINT,ELSET=EALL\nS,CENT\n*END STEP\n";
+
+    run_centrifugal_axisym_case("centrif_cax4_cylinder.inp", cax4_input, 10,
+                                2.0e-2);
+    run_centrifugal_axisym_case("centrif_cax8_cylinder.inp", cax8_input, 13,
+                                5.0e-3);
+}
+
+/*
  * 检查未支持轴对称类型、负半径和非正积分半径的错误输入。
  */
 static void test_axisym_errors(void)
@@ -1278,6 +1509,166 @@ static void test_body_load_resultants(void)
             }
         }
     }
+}
+
+/*
+ * 检查各类实体单元离心体力合力的解析值、绕轴力矩对称性和轴限制错误。
+ */
+static void test_centrifugal_solid_modules(void)
+{
+    size_t type_index;
+    CcxSolidGeometry geometry;
+    CcxError error;
+    double load[CCX_MAX_ELEMENT_DOFS];
+    double sum[3];
+    double shear_axis[3] = {0.0, 0.0, 1.0};
+    double radial_axis[3] = {0.0, 1.0, 0.0};
+    double center[3] = {0.0, 0.0, 0.0};
+    double density = 2.0;
+    double omega_squared = 3.0;
+    double expected_x;
+    double expected_y;
+    double expected_radial;
+    double volume;
+    double centroid_x;
+    double centroid_y;
+    double torque;
+    double radial_integral;
+    int node;
+    int dof;
+    int status;
+
+    for (type_index = 0;
+         type_index < sizeof(solid_test_types) / sizeof(solid_test_types[0]);
+         ++type_index) {
+        CcxElementType type = solid_test_types[type_index];
+        const CcxElementTypeInfo *info = ccx_element_type_info(type);
+
+        ccx_error_init(&error);
+        SOLID_REQUIRE(create_unit_geometry(type, 2.0, &geometry) == CCX_OK,
+                      "离心体力单位几何创建失败");
+        memset(load, 0, sizeof(load));
+        status = ccx_solid_centrifugal_load(
+            &geometry, density, omega_squared, center, shear_axis, load,
+            &error);
+        SOLID_REQUIRE(status == CCX_OK, error.message);
+        for (dof = 0; dof < 3; ++dof) {
+            sum[dof] = 0.0;
+        }
+        for (node = 0; node < geometry.node_count; ++node) {
+            for (dof = 0; dof < geometry.dof_per_node; ++dof) {
+                sum[dof] += load[node * geometry.dof_per_node + dof];
+            }
+        }
+        if (info->family == CCX_SHAPE_TRI3 ||
+            info->family == CCX_SHAPE_TRI6) {
+            volume = 0.5 * 2.0;
+            centroid_x = 1.0 / 3.0;
+            centroid_y = 1.0 / 3.0;
+        } else if (info->family == CCX_SHAPE_QUAD4 ||
+                   info->family == CCX_SHAPE_QUAD8) {
+            volume = 1.0 * 2.0;
+            centroid_x = 0.5;
+            centroid_y = 0.5;
+        } else if (info->family == CCX_SHAPE_TET4 ||
+                   info->family == CCX_SHAPE_TET10) {
+            volume = 1.0 / 6.0;
+            centroid_x = 0.25;
+            centroid_y = 0.25;
+        } else {
+            volume = 1.0;
+            centroid_x = 0.5;
+            centroid_y = 0.5;
+        }
+        expected_x = density * omega_squared * volume * centroid_x;
+        expected_y = density * omega_squared * volume * centroid_y;
+        SOLID_CHECK(fabs(sum[0] - expected_x) < 1.0e-10 &&
+                        fabs(sum[1] - expected_y) < 1.0e-10,
+                    "实体离心体力 x/y 合力与体积分解析值不一致");
+        if (geometry.dimension == 3) {
+            SOLID_CHECK(fabs(sum[2]) < 1.0e-10,
+                        "绕 z 轴旋转的实体离心体力 z 合力应为零");
+        }
+        torque = 0.0;
+        for (node = 0; node < geometry.node_count; ++node) {
+            double fx = load[node * geometry.dof_per_node];
+            double fy = load[node * geometry.dof_per_node + 1];
+            torque += geometry.node_coordinates[node][0] * fy -
+                      geometry.node_coordinates[node][1] * fx;
+        }
+        SOLID_CHECK(fabs(torque) < 1.0e-10,
+                    "径向离心体力应产生零绕轴力矩");
+    }
+
+    for (type_index = 0; type_index < 4; ++type_index) {
+        CcxElementType type = axisym_test_types[type_index];
+        const CcxElementTypeInfo *info = ccx_element_type_info(type);
+
+        ccx_error_init(&error);
+        SOLID_REQUIRE(create_axisym_geometry(type, 1.0, 1.0, &geometry) ==
+                          CCX_OK,
+                      "轴对称离心体力几何创建失败");
+        memset(load, 0, sizeof(load));
+        status = ccx_solid_centrifugal_load(
+            &geometry, density, omega_squared, center, radial_axis, load,
+            &error);
+        SOLID_REQUIRE(status == CCX_OK, error.message);
+        sum[0] = 0.0;
+        sum[1] = 0.0;
+        for (node = 0; node < geometry.node_count; ++node) {
+            sum[0] += load[node * 2];
+            sum[1] += load[node * 2 + 1];
+        }
+        if (info->family == CCX_SHAPE_TRI3 ||
+            info->family == CCX_SHAPE_TRI6) {
+            radial_integral = 11.0 / 12.0;
+        } else {
+            radial_integral = 7.0 / 3.0;
+        }
+        expected_radial = 2.0 * solid_test_pi * density * omega_squared *
+                          radial_integral;
+        SOLID_CHECK(fabs(sum[0] - expected_radial) < 1.0e-10,
+                    "轴对称离心体力径向合力与 2*pi*r 体积分不一致");
+        SOLID_CHECK(fabs(sum[1]) < 1.0e-10,
+                    "轴对称离心体力不应产生轴向节点力");
+    }
+
+    ccx_error_init(&error);
+    SOLID_REQUIRE(create_unit_geometry(CCX_ELEMENT_CPS4, 2.0, &geometry) ==
+                      CCX_OK,
+                  "平面离心错误测试几何创建失败");
+    memset(load, 0, sizeof(load));
+    status = ccx_solid_centrifugal_load(
+        &geometry, density, omega_squared, center,
+        (const double[3]){1.0, 0.0, 0.0}, load, &error);
+    SOLID_CHECK(status != CCX_OK && strstr(error.message, "平面") != NULL,
+                "平面离心载荷不平行 z 轴的旋转轴应明确报错");
+
+    ccx_error_init(&error);
+    SOLID_REQUIRE(create_axisym_geometry(CCX_ELEMENT_CAX4, 1.0, 1.0, &geometry) ==
+                      CCX_OK,
+                  "轴对称离心错误测试几何创建失败");
+    memset(load, 0, sizeof(load));
+    status = ccx_solid_centrifugal_load(
+        &geometry, density, omega_squared, center, shear_axis, load, &error);
+    SOLID_CHECK(status != CCX_OK && strstr(error.message, "y 轴") != NULL,
+                "轴对称离心载荷不平行 y 轴的旋转轴应明确报错");
+    ccx_error_init(&error);
+    status = ccx_solid_centrifugal_load(
+        &geometry, density, omega_squared,
+        (const double[3]){0.5, 0.0, 0.0}, radial_axis, load, &error);
+    SOLID_CHECK(status != CCX_OK && strstr(error.message, "r=0") != NULL,
+                "轴对称离心载荷轴上点 x 非零应明确报错");
+    ccx_error_init(&error);
+    status = ccx_solid_centrifugal_load(
+        &geometry, 0.0, omega_squared, center, radial_axis, load, &error);
+    SOLID_CHECK(status != CCX_OK && strstr(error.message, "密度") != NULL,
+                "实体离心载荷缺少正密度应明确报错");
+    ccx_error_init(&error);
+    status = ccx_solid_centrifugal_load(
+        &geometry, density, 0.0, center, radial_axis, load, &error);
+    SOLID_CHECK(status != CCX_OK && strstr(error.message, "ω²") != NULL,
+                "实体离心载荷非正 ω² 应明确报错");
 }
 
 /*
@@ -2686,6 +3077,7 @@ int main(int argc, char **argv)
     test_constant_strain_patch();
     test_pressure_resultants();
     test_body_load_resultants();
+    test_centrifugal_solid_modules();
     test_thermal_expansion_patch();
     test_node_extrapolation_constant();
     test_c3d20r_reduced_integration();
@@ -2699,6 +3091,8 @@ int main(int argc, char **argv)
     test_axisym_patch_and_stiffness();
     test_axisym_thermal_static_inputs();
     test_axisym_pressure_static_inputs();
+    test_centrifugal_plane_bar();
+    test_centrifugal_axisym_cylinder();
     test_axisym_errors();
     test_temperature_dependent_parser();
     test_solid_temperature_properties();

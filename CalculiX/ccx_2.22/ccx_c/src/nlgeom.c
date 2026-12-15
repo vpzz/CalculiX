@@ -2221,6 +2221,30 @@ static int nl_assemble_external_loads(CcxNlWorkspace *workspace,
             status = ccx_beam_distributed_load(
                 element->type, &cache->beam, dload->face, dload->magnitude,
                 local_load, error);
+        } else if (dload->kind == CCX_DLOAD_CENTRIF) {
+            if (cache->info->category == CCX_CATEGORY_TRUSS) {
+                status = ccx_truss_centrifugal_load(
+                    (const double (*)[3])cache->reference_coordinates,
+                    &cache->truss, cache->material, cache->section->area,
+                    dload->omega_squared, dload->center, dload->axis,
+                    local_load, error);
+            } else if (cache->info->category == CCX_CATEGORY_BEAM) {
+                status = ccx_beam_centrifugal_load(
+                    element->type, &cache->beam, cache->section,
+                    (const double (*)[3])cache->reference_coordinates,
+                    cache->material->density, dload->omega_squared,
+                    dload->center, dload->axis, local_load, error);
+            } else if (cache->info->category == CCX_CATEGORY_SHELL) {
+                status = ccx_shell_centrifugal_load(
+                    &cache->shell, cache->material->density,
+                    dload->omega_squared, dload->center, dload->axis,
+                    local_load, error);
+            } else {
+                status = ccx_solid_centrifugal_load(
+                    &cache->solid, cache->material->density,
+                    dload->omega_squared, dload->center, dload->axis,
+                    local_load, error);
+            }
         } else if (dload->kind == CCX_DLOAD_GRAVITY) {
             double acceleration[3];
             for (a = 0; a < 3; ++a) {

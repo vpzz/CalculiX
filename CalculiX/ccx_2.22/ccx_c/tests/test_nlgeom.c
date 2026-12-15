@@ -1274,6 +1274,103 @@ static void test_nlgeom_mpc(void)
 }
 
 /*
+ * 检查非线性静力中的离心死载荷：小载荷与线性静力一致、振幅缩放和收敛残差。
+ */
+static void test_nlgeom_centrifugal(void)
+{
+    static const char *const linear_input =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,2,0,0\n"
+        "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.\n*DENSITY\n2.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n0.5\n"
+        "*BOUNDARY\n1,1,3\n2,2,3\n"
+        "*STEP\n*STATIC\n*DLOAD\n"
+        "EALL,CENTRIF,0.0001,0.,0.,0.,0.,0.,1.\n"
+        "*NODE PRINT,NSET=NALL\nU\n"
+        "*EL PRINT,ELSET=EALL\nS,CENT\n*END STEP\n";
+    static const char *const nonlinear_input =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,2,0,0\n"
+        "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.\n*DENSITY\n2.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n0.5\n"
+        "*BOUNDARY\n1,1,3\n2,2,3\n"
+        "*STEP,NLGEOM\n*STATIC\n0.5,1.0\n*DLOAD\n"
+        "EALL,CENTRIF,0.0001,0.,0.,0.,0.,0.,1.\n"
+        "*NODE PRINT,NSET=NALL\nU\n"
+        "*EL PRINT,ELSET=EALL\nS,CENT\n*END STEP\n";
+    static const char *const amplitude_input =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,2,0,0\n"
+        "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.\n*DENSITY\n2.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n0.5\n"
+        "*AMPLITUDE,NAME=A1\n0.,0.\n1.,0.5\n"
+        "*BOUNDARY\n1,1,3\n2,2,3\n"
+        "*STEP,NLGEOM\n*STATIC\n0.5,1.0\n*DLOAD,AMPLITUDE=A1\n"
+        "EALL,CENTRIF,0.0001,0.,0.,0.,0.,0.,1.\n"
+        "*NODE PRINT,NSET=NALL\nU\n*END STEP\n";
+    static const char *const half_input =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,2,0,0\n"
+        "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.\n*DENSITY\n2.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n0.5\n"
+        "*BOUNDARY\n1,1,3\n2,2,3\n"
+        "*STEP,NLGEOM\n*STATIC\n0.5,1.0\n*DLOAD\n"
+        "EALL,CENTRIF,0.00005,0.,0.,0.,0.,0.,1.\n"
+        "*NODE PRINT,NSET=NALL\nU\n*END STEP\n";
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double linear_displacement;
+    int status;
+
+    status = run_nl_case("centrif_linear_truss.inp", linear_input, &model,
+                         &spec, &result, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    linear_displacement = result.displacements[3];
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_nl_case("centrif_nonlinear_truss.inp", nonlinear_input,
+                         &model, &spec, &result, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    NL_CHECK(fabs(result.displacements[3] - linear_displacement) <=
+                 1.0e-4 * fabs(linear_displacement),
+             "小载荷非线性离心桁架位移应与线性静力一致");
+    NL_CHECK(result.is_nonlinear == 1 && result.increment_count >= 2,
+             "非线性离心静力应执行增量求解");
+    NL_CHECK(result.max_free_residual < 1.0e-8,
+             "非线性离心静力自由方程残差过大");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_nl_case("centrif_amplitude_truss.inp", amplitude_input,
+                         &model, &spec, &result, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    NL_CHECK(fabs(result.displacements[3] -
+                  0.5 * linear_displacement) < 1.0e-10,
+             "振幅末值 0.5 的非线性离心载荷应按比例缩放");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_nl_case("centrif_half_truss.inp", half_input, &model, &spec,
+                         &result, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    NL_CHECK(fabs(result.displacements[3] - 0.5 * linear_displacement) <
+                 1.0e-10,
+             "半幅值非线性离心载荷结果应等于振幅缩放结果");
+    NL_CHECK(fabs(linear_displacement -
+                  2.0 * 1.0e-4 * 8.0 / (3.0 * 1000.0)) < 1.0e-12,
+             "旋转桁架端部小载荷位移解析值错误");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
  * 运行全部阶段5几何非线性测试。
  * argc、argv：命令行参数，可选第一个参数为测试工作目录。
  * 返回值：全部通过返回 0，否则返回 1。
@@ -1294,6 +1391,7 @@ int main(int argc, char *argv[])
     test_nlgeom_temperature_and_direct();
     test_nlgeom_temperature_dependent();
     test_nlgeom_mpc();
+    test_nlgeom_centrifugal();
     if (g_nl_failures == 0) {
         printf("几何非线性测试通过：%d 项检查\n", g_nl_checks);
     } else {

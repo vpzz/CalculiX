@@ -149,6 +149,8 @@ static void test_wedge_modules(void)
         init_test_material(&material, 1000.0, 0.0);
         material.expansion = 1.0e-5;
         material.expansion_defined = 1;
+        material.density = 2.0;
+        material.density_defined = 1;
         status = ccx_solid_geometry_init(types[set_index],
                                          (const double (*)[3])coord_sets[set_index],
                                          node_count, 1.0, &geometry, &error);
@@ -219,6 +221,21 @@ static void test_wedge_modules(void)
         STRUCT_CHECK(fabs(sum[0]) < 1.0e-8 && fabs(sum[1]) < 1.0e-8 &&
                          fabs(sum[2]) < 1.0e-8,
                      "楔形常热应变等效载荷合力应为零");
+        memset(load, 0, sizeof(load));
+        status = ccx_solid_centrifugal_load(
+            &geometry, density, 3.0, (const double[3]){0.0, 0.0, 0.0},
+            (const double[3]){0.0, 0.0, 1.0}, load, &error);
+        STRUCT_REQUIRE(status == CCX_OK, error.message);
+        sum[0] = sum[1] = sum[2] = 0.0;
+        for (i = 0; i < node_count; ++i) {
+            sum[0] += load[i * 3];
+            sum[1] += load[i * 3 + 1];
+            sum[2] += load[i * 3 + 2];
+        }
+        STRUCT_CHECK(fabs(sum[0] - 1.0) < 1.0e-10 &&
+                         fabs(sum[1] - 1.0) < 1.0e-10 &&
+                         fabs(sum[2]) < 1.0e-10,
+                     "楔形离心体力合力应等于密度乘 ω² 乘体积分");
     }
 }
 
@@ -1327,6 +1344,269 @@ static void test_temperature_dependent_structures(void)
 }
 
 /*
+ * 检查桁架、梁和壳离心体力模块合力以及整体旋转杆解析/平衡算例。
+ */
+static void test_centrifugal_structures(void)
+{
+    static const char *const truss_input =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,2,0,0\n"
+        "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n*DENSITY\n2.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n0.5\n"
+        "*BOUNDARY\n1,1,3\n2,2,3\n"
+        "*STEP\n*STATIC\n*DLOAD\n"
+        "EALL,CENTRIF,3.,0.,0.,0.,0.,0.,1.\n"
+        "*NODE PRINT,NSET=NALL\nU,RF\n"
+        "*EL PRINT,ELSET=EALL\nS,CENT\n*END STEP\n";
+    static const char *const b31_input =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,2,0,0\n"
+        "*ELEMENT,TYPE=B31,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n*DENSITY\n2.\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=RECT\n"
+        "0.1,0.2\n0.,0.,-1.\n*BOUNDARY\n1,1,6\n"
+        "*STEP\n*STATIC\n*DLOAD\n"
+        "EALL,CENTRIF,3.,0.,0.,0.,0.,0.,1.\n"
+        "*NODE PRINT,NSET=NALL\nU,RF\n"
+        "*EL PRINT,ELSET=EALL\nS,CENT\n*END STEP\n";
+    static const char *const b32_input =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,2,0,0\n"
+        "*ELEMENT,TYPE=B32,ELSET=EALL\n1,1,2,3\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n*DENSITY\n2.\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=RECT\n"
+        "0.1,0.2\n0.,0.,-1.\n*BOUNDARY\n1,1,6\n"
+        "*STEP\n*STATIC\n*DLOAD\n"
+        "EALL,CENTRIF,3.,0.,0.,0.,0.,0.,1.\n"
+        "*NODE PRINT,NSET=NALL\nU,RF\n*END STEP\n";
+    static const char *const shell_input =
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,0,0.5,0\n3,0.5,0,0\n4,0.5,0.5,0\n"
+        "5,1,0,0\n6,1,0.5,0\n7,1.5,0,0\n8,1.5,0.5,0\n"
+        "9,2,0,0\n10,2,0.5,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n"
+        "1,1,3,4,2\n2,3,5,6,4\n3,5,7,8,6\n4,7,9,10,8\n"
+        "*NSET,NSET=X0\n1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n*DENSITY\n2.\n"
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=EL\n0.1\n"
+        "*BOUNDARY\nNALL,2,2\nNALL,3,6\nX0,1,1\n"
+        "*STEP\n*STATIC\n*DLOAD\n"
+        "EALL,CENTRIF,3.,0.,0.,0.,0.,0.,1.\n"
+        "*NODE PRINT,NSET=NALL\nU,RF\n"
+        "*EL PRINT,ELSET=EALL\nS,CENT\n*END STEP\n";
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    CcxMaterial material;
+    CcxSection section;
+    CcxTrussGeometry truss_geometry;
+    CcxBeamGeometry beam_geometry;
+    CcxShellGeometry shell_geometry;
+    CcxElementType shell_types[6] = {
+        CCX_ELEMENT_S3, CCX_ELEMENT_S4, CCX_ELEMENT_S4R,
+        CCX_ELEMENT_S6, CCX_ELEMENT_S8, CCX_ELEMENT_S8R
+    };
+    double truss_coords[2][3] = {{0.0, 0.0, 0.0}, {2.0, 0.0, 0.0}};
+    double beam_coords[3][3] = {
+        {0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}, {2.0, 0.0, 0.0}
+    };
+    double load[CCX_MAX_ELEMENT_DOFS];
+    double sum[3];
+    double reaction_sum;
+    double torque;
+    int i;
+    int type_index;
+    int status;
+
+    ccx_error_init(&error);
+    init_test_material(&material, 1000.0, 0.3);
+    material.density = 2.0;
+    material.density_defined = 1;
+    memset(&section, 0, sizeof(section));
+    section.kind = CCX_SECTION_BEAM;
+    section.beam_shape = 1;
+    section.beam_dim1 = 0.1;
+    section.beam_dim2 = 0.2;
+    section.area = 0.02;
+    section.beam_axis[0] = 0.0;
+    section.beam_axis[1] = 0.0;
+    section.beam_axis[2] = -1.0;
+    status = ccx_truss_geometry(truss_coords[0], truss_coords[1],
+                                &truss_geometry, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    memset(load, 0, sizeof(load));
+    status = ccx_truss_centrifugal_load(
+        (const double (*)[3])truss_coords, &truss_geometry, &material, 0.5,
+        3.0, (const double[3]){0.0, 0.0, 0.0},
+        (const double[3]){0.0, 0.0, 1.0}, load, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(fabs(load[0] - 2.0) < 1.0e-10 &&
+                     fabs(load[3] - 4.0) < 1.0e-10,
+                 "桁架离心体力一致节点力应等于形函数积分值");
+    STRUCT_CHECK(fabs(load[1]) < 1.0e-10 && fabs(load[2]) < 1.0e-10 &&
+                     fabs(load[4]) < 1.0e-10 &&
+                     fabs(load[5]) < 1.0e-10,
+                 "桁架轴向离心载荷不应产生横向节点力");
+
+    memset(&beam_geometry, 0, sizeof(beam_geometry));
+    status = ccx_beam_geometry(CCX_ELEMENT_B31, (const double (*)[3])beam_coords,
+                               2, section.beam_axis, &beam_geometry, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    memset(load, 0, sizeof(load));
+    status = ccx_beam_centrifugal_load(
+        CCX_ELEMENT_B31, &beam_geometry, &section,
+        (const double (*)[3])beam_coords, 2.0, 3.0,
+        (const double[3]){0.0, 0.0, 0.0},
+        (const double[3]){0.0, 0.0, 1.0}, load, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    sum[0] = sum[1] = sum[2] = 0.0;
+    for (i = 0; i < 2 * 6; ++i) {
+        if (i % 6 < 3) {
+            sum[i % 6] += load[i];
+        }
+    }
+    STRUCT_CHECK(fabs(sum[0] - 0.06) < 1.0e-10 &&
+                     fabs(sum[1]) < 1.0e-10 &&
+                     fabs(sum[2]) < 1.0e-10,
+                 "B31 离心体力合力应等于密度乘面积乘 ω² 乘轴线积分");
+    memset(&beam_geometry, 0, sizeof(beam_geometry));
+    status = ccx_beam_geometry(CCX_ELEMENT_B32, (const double (*)[3])beam_coords,
+                               3, section.beam_axis, &beam_geometry, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    memset(load, 0, sizeof(load));
+    status = ccx_beam_centrifugal_load(
+        CCX_ELEMENT_B32, &beam_geometry, &section,
+        (const double (*)[3])beam_coords, 2.0, 3.0,
+        (const double[3]){0.0, 0.0, 0.0},
+        (const double[3]){0.0, 0.0, 1.0}, load, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    sum[0] = sum[1] = sum[2] = 0.0;
+    for (i = 0; i < 3 * 6; ++i) {
+        if (i % 6 < 3) {
+            sum[i % 6] += load[i];
+        }
+    }
+    STRUCT_CHECK(fabs(sum[0] - 0.24) < 1.0e-10 &&
+                     fabs(sum[1]) < 1.0e-10 &&
+                     fabs(sum[2]) < 1.0e-10,
+                 "B32 离心体力合力应等于密度乘面积乘 ω² 乘轴线积分");
+
+    for (type_index = 0; type_index < 6; ++type_index) {
+        CcxElementType type = shell_types[type_index];
+        const CcxElementTypeInfo *info = ccx_element_type_info(type);
+        const double (*source)[3] =
+            (info->family == CCX_SHAPE_TRI3 ||
+             info->family == CCX_SHAPE_TRI6)
+                ? tri_unit_coords
+                : quad_unit_coords;
+        double area = (info->family == CCX_SHAPE_TRI3 ||
+                       info->family == CCX_SHAPE_TRI6)
+                          ? 0.5
+                          : 1.0;
+        double centroid = (info->family == CCX_SHAPE_TRI3 ||
+                           info->family == CCX_SHAPE_TRI6)
+                              ? 1.0 / 3.0
+                              : 0.5;
+
+        status = ccx_shell_geometry_init(type,
+                                         (const double (*)[3])source,
+                                         info->node_count, 0.1,
+                                         &shell_geometry, &error);
+        STRUCT_REQUIRE(status == CCX_OK, error.message);
+        memset(load, 0, sizeof(load));
+        status = ccx_shell_centrifugal_load(
+            &shell_geometry, 2.0, 3.0,
+            (const double[3]){0.0, 0.0, 0.0},
+            (const double[3]){0.0, 0.0, 1.0}, load, &error);
+        STRUCT_REQUIRE(status == CCX_OK, error.message);
+        sum[0] = sum[1] = sum[2] = 0.0;
+        torque = 0.0;
+        for (i = 0; i < info->node_count; ++i) {
+            sum[0] += load[i * 6];
+            sum[1] += load[i * 6 + 1];
+            sum[2] += load[i * 6 + 2];
+            torque += source[i][0] * load[i * 6 + 1] -
+                      source[i][1] * load[i * 6];
+        }
+        STRUCT_CHECK(fabs(sum[0] - 2.0 * 0.1 * 3.0 * area * centroid) <
+                         1.0e-10 &&
+                         fabs(sum[1] - 2.0 * 0.1 * 3.0 * area * centroid) <
+                             1.0e-10 &&
+                         fabs(sum[2]) < 1.0e-10,
+                     "壳离心体力合力应等于密度乘厚度乘 ω² 乘面积分");
+        STRUCT_CHECK(fabs(torque) < 1.0e-10,
+                     "壳径向离心体力应产生零绕轴力矩");
+    }
+
+    status = run_structure_case("centrif_truss_bar.inp", truss_input, &model,
+                                &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(fabs(result.displacements[3] - 0.016) < 1.0e-10 &&
+                     fabs(result.displacements[4]) < 1.0e-12 &&
+                     fabs(result.displacements[5]) < 1.0e-12,
+                 "旋转桁架端部位移应为 ρω²L³/(3E)");
+    reaction_sum = 0.0;
+    for (i = 0; i < model.node_count; ++i) {
+        reaction_sum += result.reactions[i * 3];
+    }
+    STRUCT_CHECK(fabs(reaction_sum + 6.0) < 1.0e-8,
+                 "旋转桁架固定端总反力应等于体力合力");
+    STRUCT_CHECK(result.max_free_residual < 1.0e-8,
+                 "旋转桁架自由方程残差过大");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_structure_case("centrif_b31_bar.inp", b31_input, &model,
+                                &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(fabs(result.displacements[3] - 0.016) < 1.0e-10,
+                 "旋转 B31 悬臂梁端部轴向位移应为 ρω²L³/(3E)");
+    reaction_sum = 0.0;
+    for (i = 0; i < model.node_count; ++i) {
+        reaction_sum += result.reactions[i * 3];
+    }
+    STRUCT_CHECK(fabs(reaction_sum + 0.24) < 1.0e-8,
+                 "旋转 B31 悬臂梁固定端总反力应等于体力合力");
+    STRUCT_CHECK(result.max_free_residual < 1.0e-8,
+                 "旋转 B31 悬臂梁自由方程残差过大");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_structure_case("centrif_b32_bar.inp", b32_input, &model,
+                                &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    reaction_sum = 0.0;
+    for (i = 0; i < model.node_count; ++i) {
+        reaction_sum += result.reactions[i * 3];
+    }
+    STRUCT_CHECK(fabs(reaction_sum + 0.24) < 1.0e-6,
+                 "旋转 B32 悬臂梁固定端总反力应与体力合力平衡");
+    STRUCT_CHECK(result.max_free_residual < 1.0e-8,
+                 "旋转 B32 悬臂梁自由方程残差过大");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_structure_case("centrif_s4_strip.inp", shell_input, &model,
+                                &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(fabs(result.displacements[8 * 3] - 0.01456) < 1.0e-9,
+                 "旋转 S4 条带端部膜位移应为 ρω²L³(1-ν²)/(3E)");
+    reaction_sum = 0.0;
+    for (i = 0; i < model.node_count; ++i) {
+        reaction_sum += result.reactions[i * 3];
+    }
+    STRUCT_CHECK(fabs(reaction_sum + 0.6) < 1.0e-8,
+                 "旋转 S4 条带固定边总反力应等于体力合力");
+    STRUCT_CHECK(result.max_free_residual < 1.0e-8,
+                 "旋转 S4 条带自由方程残差过大");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
  * 运行全部阶段3结构单元和整体算例测试。
  * argc、argv：命令行参数，可选第一个参数为测试工作目录。
  * 返回值：全部通过返回 0，否则返回 1。
@@ -1347,6 +1627,7 @@ int main(int argc, char *argv[])
     test_beam_section_extended();
     test_thermal_extended();
     test_temperature_dependent_structures();
+    test_centrifugal_structures();
     if (g_struct_failures == 0) {
         printf("结构单元测试通过：%d 项检查\n", g_struct_checks);
     } else {

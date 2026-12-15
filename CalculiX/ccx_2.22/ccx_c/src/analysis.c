@@ -711,6 +711,81 @@ int ccx_analysis_validate_model(const CcxModel *model,
                               "GRAV 体力需要材料定义 *DENSITY");
                 return error->code;
             }
+        } else if (load->kind == CCX_DLOAD_CENTRIF) {
+            double norm;
+            double ax[3];
+            int k;
+            size_t j;
+
+            if (info->category != CCX_CATEGORY_SOLID &&
+                info->category != CCX_CATEGORY_TRUSS &&
+                info->category != CCX_CATEGORY_BEAM &&
+                info->category != CCX_CATEGORY_SHELL) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "CENTRIF 离心载荷只作用于实体、桁架、梁和壳单元");
+                return error->code;
+            }
+            if (!material->density_defined || !(material->density > 0.0) ||
+                !isfinite(material->density)) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "CENTRIF 载荷需要材料定义正的 *DENSITY");
+                return error->code;
+            }
+            if (!isfinite(load->omega_squared) ||
+                !(load->omega_squared > 0.0)) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "CENTRIF 的 ω² 必须为正的有限数");
+                return error->code;
+            }
+            norm = 0.0;
+            for (k = 0; k < 3; ++k) {
+                if (!isfinite(load->center[k]) ||
+                    !isfinite(load->axis[k])) {
+                    ccx_error_set(error, CCX_ERR_INPUT, 0,
+                                  "CENTRIF 轴上点和轴向分量必须为有限数");
+                    return error->code;
+                }
+                norm += load->axis[k] * load->axis[k];
+            }
+            norm = sqrt(norm);
+            if (!isfinite(norm) || !(norm > CCX_CENTRIF_AXIS_NORM_TOL)) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "CENTRIF 旋转轴向量长度必须大于 1e-14");
+                return error->code;
+            }
+            for (k = 0; k < 3; ++k) {
+                ax[k] = load->axis[k] / norm;
+            }
+            if (info->category == CCX_CATEGORY_SOLID &&
+                info->dimension == 2) {
+                if (ccx_element_type_is_axisymmetric(element->type)) {
+                    if (fabs(ax[0]) > CCX_CENTRIF_AXIS_PARALLEL_TOL ||
+                        fabs(ax[2]) > CCX_CENTRIF_AXIS_PARALLEL_TOL) {
+                        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                                      "轴对称单元 CENTRIF 旋转轴必须平行全局 y 轴");
+                        return error->code;
+                    }
+                    if (fabs(load->center[0]) >
+                        CCX_CENTRIF_AXIS_PARALLEL_TOL) {
+                        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                                      "轴对称单元 CENTRIF 旋转轴必须通过 r=0");
+                        return error->code;
+                    }
+                } else if (fabs(ax[0]) > CCX_CENTRIF_AXIS_PARALLEL_TOL ||
+                           fabs(ax[1]) > CCX_CENTRIF_AXIS_PARALLEL_TOL) {
+                    ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                                  "平面单元 CENTRIF 旋转轴必须平行全局 z 轴");
+                    return error->code;
+                }
+            }
+            for (j = 0; j < i; ++j) {
+                if (model->dloads[j].kind == CCX_DLOAD_CENTRIF &&
+                    model->dloads[j].element_index == load->element_index) {
+                    ccx_error_set(error, CCX_ERR_INPUT, 0,
+                                  "同一单元不能定义多个 CENTRIF 载荷");
+                    return error->code;
+                }
+            }
         } else {
             ccx_error_set(error, CCX_ERR_MODEL, 0, "分布载荷类型无效");
             return error->code;
@@ -1527,6 +1602,49 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
                     element->type, &beam_geometry, dload->face,
                     dload->magnitude, local_load, error);
             }
+        } else if (dload->kind == CCX_DLOAD_CENTRIF) {
+            double coordinates[CCX_MAX_ELEMENT_NODES][3];
+            element_coordinates(model, element, coordinates);
+            if (info->category == CCX_CATEGORY_TRUSS) {
+                status = ccx_truss_geometry(
+                    model->nodes[element->node_index[0]].xyz,
+                    model->nodes[element->node_index[1]].xyz,
+                    &truss_geometry, error);
+                if (status == CCX_OK) {
+                    status = ccx_truss_centrifugal_load(
+                        (const double (*)[3])coordinates, &truss_geometry,
+                        material, section->area, dload->omega_squared,
+                        dload->center, dload->axis, local_load, error);
+                }
+            } else if (info->category == CCX_CATEGORY_BEAM) {
+                status = build_beam_geometry(model, element, section,
+                                             &beam_geometry, error);
+                if (status == CCX_OK) {
+                    status = ccx_beam_centrifugal_load(
+                        element->type, &beam_geometry, section,
+                        (const double (*)[3])coordinates, material->density,
+                        dload->omega_squared, dload->center, dload->axis,
+                        local_load, error);
+                }
+            } else if (info->category == CCX_CATEGORY_SHELL) {
+                status = build_shell_geometry(model, element, section,
+                                              &shell_geometry, error);
+                if (status == CCX_OK) {
+                    status = ccx_shell_centrifugal_load(
+                        &shell_geometry, material->density,
+                        dload->omega_squared, dload->center, dload->axis,
+                        local_load, error);
+                }
+            } else {
+                status = build_solid_geometry(model, element, section,
+                                              &solid_geometry, error);
+                if (status == CCX_OK) {
+                    status = ccx_solid_centrifugal_load(
+                        &solid_geometry, material->density,
+                        dload->omega_squared, dload->center, dload->axis,
+                        local_load, error);
+                }
+            }
         } else if (info->category == CCX_CATEGORY_BEAM) {
             double acceleration[3];
             status = build_beam_geometry(model, element, section,
@@ -2292,7 +2410,7 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
         return error->code;
     }
     if (spec->node_print_u || spec->node_print_rf || spec->el_print_s ||
-        spec->el_print_e) {
+        spec->el_print_e || spec->el_print_cent) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "阶段4尚未支持模态或屈曲步的 DAT 分量打印");
         return error->code;
