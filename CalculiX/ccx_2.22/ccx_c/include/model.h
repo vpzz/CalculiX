@@ -253,11 +253,41 @@ typedef struct CcxSection {
 typedef struct CcxOrientation {
     char name[CCX_NAME_MAX];          /* 方向名称，比较时不区分大小写。 */
     int system;                       /* 坐标系类型：1 矩形。 */
+    ccx_int distribution_index;       /* 分布方向索引，-1 表示普通常量方向。 */
     double raw[6];                    /* 输入的两个方向向量。 */
     int rotation_axis;                /* 额外旋转轴 1 到 3，0 表示无额外旋转。 */
     double rotation_angle;            /* 额外旋转角度，单位为度。 */
     double axes[9];                   /* 行主序局部轴在整体坐标中的方向余弦。 */
 } CcxOrientation;
+
+/*
+ * 分布方向中的单个单元集覆盖方向。
+ * elset 为覆盖方向作用的单元集名称；elset_index 在输入结束时解析，
+ * -1 表示尚未解析；raw 为两方向向量；axes 为归一化正交基。
+ */
+typedef struct CcxDistributionEntry {
+    char elset[CCX_NAME_MAX];         /* 覆盖方向作用的单元集名称。 */
+    ccx_int elset_index;              /* 单元集数组索引，-1 表示尚未解析。 */
+    double raw[6];                    /* 输入的两个方向向量。 */
+    double axes[9];                   /* 行主序局部轴在整体坐标中的方向余弦。 */
+} CcxDistributionEntry;
+
+/*
+ * 分布材料方向定义。
+ * name 为分布名称；default_raw/default_axes 为默认方向行（无单元集前缀）；
+ * entries 为按输入顺序保存的单元集覆盖方向，多个覆盖方向命中同一单元时
+ * 后输入者优先。
+ */
+typedef struct CcxDistribution {
+    char name[CCX_NAME_MAX];          /* 分布名称，比较时不区分大小写。 */
+    int has_default;                  /* 是否已给出默认方向行。 */
+    int referenced;                   /* 是否已被某个 *ORIENTATION 引用。 */
+    double default_raw[6];            /* 默认方向的两个方向向量。 */
+    double default_axes[9];           /* 默认方向的正交基。 */
+    CcxDistributionEntry *entries;    /* 单元集覆盖方向数组，由模型拥有。 */
+    ccx_int entry_count;              /* 覆盖方向数量。 */
+    size_t entry_capacity;            /* 覆盖方向数组容量。 */
+} CcxDistribution;
 
 /*
  * 节点自由度约束。
@@ -481,6 +511,10 @@ typedef struct CcxModel {
     ccx_int orientation_count;        /* 方向定义数量。 */
     size_t orientation_capacity;      /* 方向定义数组容量。 */
 
+    CcxDistribution *distributions;   /* *DISTRIBUTION 定义数组。 */
+    ccx_int distribution_count;       /* 分布方向定义数量。 */
+    size_t distribution_capacity;     /* 分布方向数组容量。 */
+
     CcxConstraint *constraints;       /* 固定约束数组。 */
     ccx_int constraint_count;         /* 固定约束节点数量。 */
     size_t constraint_capacity;       /* 约束数组容量。 */
@@ -562,7 +596,27 @@ int ccx_model_add_elastic_point(CcxModel *model, ccx_int material_index,
 int ccx_model_add_orientation(CcxModel *model, const char *name, int system,
                               const double raw[6], int rotation_axis,
                               double rotation_angle, CcxError *error);
+int ccx_model_add_orientation_distribution(CcxModel *model, const char *name,
+                                           const char *distribution_name,
+                                           int system, int rotation_axis,
+                                           double rotation_angle,
+                                           CcxError *error);
 ccx_int ccx_model_find_orientation(const CcxModel *model, const char *name);
+ccx_int ccx_model_find_distribution(const CcxModel *model, const char *name);
+int ccx_model_add_distribution(CcxModel *model, const char *name,
+                               CcxError *error);
+int ccx_model_add_distribution_default(CcxModel *model,
+                                       ccx_int distribution_index,
+                                       const double raw[6], CcxError *error);
+int ccx_model_add_distribution_override(CcxModel *model,
+                                        ccx_int distribution_index,
+                                        const char *elset,
+                                        const double raw[6], CcxError *error);
+int ccx_model_validate_distributions(CcxModel *model, CcxError *error);
+int ccx_model_orientation_axes_for_element(const CcxModel *model,
+                                           ccx_int orientation_index,
+                                           ccx_int element_id,
+                                           double axes[9], CcxError *error);
 int ccx_model_set_density(CcxModel *model, ccx_int material_index, double density,
                           CcxError *error);
 int ccx_model_set_expansion(CcxModel *model, ccx_int material_index, double expansion,

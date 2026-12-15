@@ -498,3 +498,16 @@
 | 温度矩阵插值 | `src/model/model_elastic.c` 的 `ccx_model_add_elastic_anisotropic_point`/`ccx_model_add_elastic_orthotropic_point`；`src/materials/material.c` 的 `ccx_material_elastic_matrix_temperature`、`ccx_material_resolve_temperature` | 每个温度点构造 6x6 矩阵并按温度顺序存入模型拥有的动态数组；查询用区间二分定位（顺序循环）与逐分量线性插值 `left + (right-left)*ratio`，区间外取端点，单点直接复制；插值后用既有 Cholesky 校验对称正定；无新数值库 |
 | 单元/分析路径 | `src/elements/solid_geometry.c` 的 `solid_material_matrix`/`solid_hourglass_accumulate`、`ccx_solid_geometry_set_orientation`；`src/analysis/analysis.c` 的 `build_solid_geometry`、`src/analysis/dynamics_system.c` 的 `dyn_build_solid_geometry` | 仅把整体 D 矩阵交给既有 `K=B^T D B`、积分点应力和沙漏标量缩放；温度相关矩阵按既有节点/积分点温度传入；SPOOLES/ARPACK 求解器、装配、模态/动力时间积分和输出代码均未改动 |
 | 官方比较与测试 | `tests/run_official_solids.sh`、`tests/compare_solid_examples.py`、各 C 测试程序 | 官方比较新增标准库纯 Python 解析：读取 `*ORIENTATION` 构造方向矩阵、将局部应力六分量按 `AσA^T` 旋转到整体坐标；未引入 NumPy/SciPy 等库；自建测试使用 C 标准库 `math.h` 与既有断言框架，未创建线程 |
+
+
+## 阶段50分布方向后的数值实现登记
+
+阶段50仍只调用 SPOOLES 和 ARPACK，未引入新的外部数值库、线程或并行计算。分布方向选择只是按单元集成员循环查表和向量正交化/旋转，最终仍生成与阶段49相同的 3x3 方向余弦矩阵并复用既有 6x6 材料矩阵旋转、单元刚度/积分点和求解代码。
+
+| 功能 | 文件/接口 | 数值实现 |
+| --- | --- | --- |
+| 分布方向记录与正交化 | `include/model.h` 的 `CcxDistribution`/`CcxDistributionEntry`；`src/model/model_section.c` 的 `orientation_build_axes`、`ccx_model_add_distribution*`、`ccx_model_validate_distributions` | 每行六数做 3 维归一化、投影、叉乘，可选 Rodrigues 旋转复用 `sqrt`/`sin`/`cos` 标量运算；覆盖条目数组由模型 `realloc` 拥有并在 `ccx_model_free` 释放；单元集存在性/空集合校验仅查既有集合表，无新数值算法 |
+| 逐单元方向查询 | `src/model/model_section.c` 的 `ccx_model_orientation_axes_for_element`；`src/analysis/analysis.c` 的 `build_solid_geometry`、`src/analysis/dynamics_system.c` 的 `dyn_build_solid_geometry` | 按覆盖条目顺序遍历集合成员 ID 做整数比较，最后命中者胜出；复制或重算 9 元素方向余弦数组；无动态分配、矩阵分解或外部库 |
+| 材料矩阵旋转与单元路径 | 复用阶段49 `ccx_elastic_matrix_rotate`、`solid_material_matrix`、`ccx_solid_geometry_set_orientation`、`solid_hourglass_accumulate` 及既有 SPOOLES/ARPACK 求解 | 每单元把有效方向作为常量传入既有四阶张量旋转/6x6 小矩阵运算；积分点、装配、模态/屈曲、动力时间积分与输出代码均复用既有实现，无新增求解器 |
+| 官方 `COORD` 输出 | `src/output/output_dat.c` 的 `write_dat_coordinates` | 由参考构型节点坐标与积分点形状函数值做 3 分量标量加权和，复用既有 `ccx_solid_quadrature`/`ccx_solid_shape_evaluate`；纯 C 循环，无新数值库 |
+| 官方比较与测试 | `tests/run_official_solids.sh`、`tests/compare_solid_examples.py`、`tests/test_core.c`、`tests/test_solids.c`、`tests/test_eigen.c`、`tests/test_dynamics.c` | 官方比较复用既有纯 Python `.dat` 文本解析，未新增依赖或修改容差；自建测试仅用 C 标准库与既有断言框架，未创建线程 |

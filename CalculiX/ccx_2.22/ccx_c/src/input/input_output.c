@@ -27,6 +27,8 @@ int parse_el_print_data(CcxParserState *state, char *fields[], int count)
             state->spec->el_print_peeq = 1;
         } else if (ccx_names_equal(fields[i], "CENT")) {
             state->spec->el_print_cent = 1;
+        } else if (ccx_names_equal(fields[i], "COORD")) {
+            state->spec->el_print_coord = 1;
         } else {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                           "*EL PRINT 不支持输出项 %s", fields[i]);

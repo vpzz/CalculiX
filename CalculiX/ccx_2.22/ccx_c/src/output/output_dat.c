@@ -3,6 +3,7 @@
  */
 
 #include "output_internal.h"
+#include "element.h"
 
 /*
  * 遍历节点打印的节点范围，返回指定序号对应的节点索引。
@@ -424,6 +425,107 @@ int write_dat_stress(const CcxModel *model,
 }
 
 /*
+ * 在 .dat 文件中写出三维实体单元积分点的整体坐标块。
+ * model：模型；spec：分析请求（提供 ELSET 过滤）；time：块标题中的时间；
+ * file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK；打印集合含非三维实体单元、几何/形函数求值失败
+ * 或写入失败返回相应错误码。
+ * 坐标由单元参考构型节点坐标和积分点自然坐标处的形状函数插值得到，按单元
+ * 和积分点逐行输出。
+ */
+int write_dat_coordinates(const CcxModel *model,
+                          const CcxAnalysisSpec *spec, double time,
+                          FILE *file, CcxError *error)
+{
+    char label[64];
+    const char *set_name = (spec->el_print_elset[0] != '\0')
+                               ? spec->el_print_elset
+                               : "ALL";
+    size_t i;
+    int include = 0;
+    int status;
+
+    format_output_time_label(time, label, sizeof(label));
+    if (write_text(file, "\n global coordinates (elem, integ.pnt.,x,y,z)"
+                         " for set %s %s\n\n",
+                   set_name, label) == EOF) {
+        ccx_error_set(error, CCX_ERR_IO, 0, "写入 .dat 坐标块失败");
+        return error->code;
+    }
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        const CcxElement *element = &model->elements[i];
+        const CcxElementTypeInfo *info =
+            ccx_element_type_info(element->type);
+        const CcxQuadratureRule *rule;
+        CcxSolidGeometry geometry;
+        double coordinates[CCX_MAX_ELEMENT_NODES][3];
+        size_t point;
+        int node;
+
+        status = element_in_print_set(model, spec, (ccx_int)i, &include,
+                                      error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        if (!include) {
+            continue;
+        }
+        if (info == NULL || info->category != CCX_CATEGORY_SOLID ||
+            info->dimension != 3 ||
+            ccx_element_type_is_axisymmetric(info->type)) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "COORD 输出仅支持三维实体单元：%" PRId64,
+                          element->id);
+            return error->code;
+        }
+        for (node = 0; node < element->node_count; ++node) {
+            const CcxNode *model_node =
+                &model->nodes[element->node_index[node]];
+            coordinates[node][0] = model_node->xyz[0];
+            coordinates[node][1] = model_node->xyz[1];
+            coordinates[node][2] = model_node->xyz[2];
+        }
+        status = ccx_solid_geometry_init(
+            element->type, (const double (*)[3])coordinates,
+            element->node_count, 1.0, &geometry, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        rule = ccx_solid_quadrature(element->type);
+        if (rule == NULL) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "实体单元积分规则缺失：%" PRId64, element->id);
+            return error->code;
+        }
+        for (point = 0; point < (size_t)rule->point_count; ++point) {
+            CcxSolidShape shape;
+            double xyz[3] = {0.0, 0.0, 0.0};
+            int k;
+
+            status = ccx_solid_shape_evaluate(
+                &geometry, &rule->points[point], &shape, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            for (node = 0; node < element->node_count; ++node) {
+                for (k = 0; k < 3; ++k) {
+                    xyz[k] += shape.shape[node] * coordinates[node][k];
+                }
+            }
+            if (write_text(file,
+                           "%10" PRId64 " %3zu%14.6E%14.6E%14.6E\n",
+                           element->id, point + 1, xyz[0], xyz[1],
+                           xyz[2]) == EOF) {
+                ccx_error_set(error, CCX_ERR_IO, 0,
+                              "写入 .dat 坐标块失败");
+                return error->code;
+            }
+        }
+    }
+    return CCX_OK;
+}
+
+/*
  * 在 .dat 文件中写出离心力块，按所选单元逐行输出元素号和 ω²。
  * model：模型；spec：分析请求；time：块标题中的分析步时间；file：输出文件；
  * error：错误对象。
@@ -779,7 +881,8 @@ int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
                       spec->contact_print_cstr)) ? 1 : 0;
     if (spec->node_print_u || spec->node_print_rot || spec->node_print_nt ||
         spec->node_print_rf || spec->el_print_s || spec->el_print_e ||
-        spec->el_print_peeq || spec->el_print_cent || contact_print) {
+        spec->el_print_peeq || spec->el_print_cent || spec->el_print_coord ||
+        contact_print) {
         if (write_text(file, "\n                        S T E P       1\n\n\n"
                              "                                INCREMENT     1\n")
                 == EOF) {
@@ -829,6 +932,13 @@ int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
     }
     if (spec->el_print_cent) {
         status = write_dat_centrifugal(model, spec, spec->step_time, file,
+                                       error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (spec->el_print_coord) {
+        status = write_dat_coordinates(model, spec, spec->step_time, file,
                                        error);
         if (status != CCX_OK) {
             return status;

@@ -23,6 +23,7 @@ int printed_node_at(const CcxModel *model, const CcxAnalysisSpec *spec, size_t p
 int printed_node_count(const CcxModel *model, const CcxAnalysisSpec *spec, size_t *count, CcxError *error);
 int write_dat_rotation_values(const CcxModel *model, const CcxAnalysisSpec *spec, const double *values, size_t stride, size_t offset, double time, FILE *file, CcxError *error);
 int write_dat_stress(const CcxModel *model, const CcxAnalysisSpec *spec, const CcxStaticResult *result, double time, FILE *file, CcxError *error);
+int write_dat_coordinates(const CcxModel *model, const CcxAnalysisSpec *spec, double time, FILE *file, CcxError *error);
 int write_dat_strain(const CcxModel *model, const CcxAnalysisSpec *spec, const CcxStaticResult *result, double time, FILE *file, CcxError *error);
 int write_dat_centrifugal(const CcxModel *model, const CcxAnalysisSpec *spec, double time, FILE *file, CcxError *error);
 double output_node_total_temperature(const CcxModel *model, const CcxAnalysisSpec *spec, ccx_int node_index);

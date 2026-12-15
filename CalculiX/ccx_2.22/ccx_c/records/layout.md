@@ -293,3 +293,18 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 修改 `src/analysis/analysis.c`（937 行，实体几何应用截面方向并解除各向异性非零初始温度拒绝）、`src/analysis/dynamics_system.c`（1316 行，动力实体几何应用截面方向）。
 - 修改 `tests/test_core.c`、`tests/test_solids.c`、`tests/test_material.c`、`tests/test_eigen.c`、`tests/test_dynamics.c` 增加阶段49解析、方向变换、温度数据、静力/模态/动力测试；修改 `tests/run_official_solids.sh` 加入 `beampo1/2/3`，`tests/compare_solid_examples.py` 增加局部应力行尾方向标签解析和局部参考应力到整体坐标旋转比较；未修改旧 `src/`、旧 `test/` 或其他仓库文件。
 - 全部新增函数均有中文注释；未引入新依赖、线程或外部数值库（仅既有 SPOOLES/ARPACK）。
+
+
+## 阶段50分布方向与 `beampo4/5/6` 比较的源文件与模块变化
+
+- 阶段50未新增源文件、内部头文件或测试程序，仍在阶段26目录结构下工作，`src/` 下保持 58 个 `.c` 文件和 10 个内部 `.h` 文件，全部 `.c` 文件仍不超过 1500 行；当前最长源文件为 `src/input/input.c` 1494 行，其次 `src/analysis/dynamics_system.c` 1315 行、`src/model/model_section.c` 1277 行、`src/input/input_section.c` 1143 行、`src/output/output_dat.c` 1109 行。
+- 修改 `include/model.h`（835 行）：新增 `CcxDistributionEntry`、`CcxDistribution`（含 `referenced` 标记）、`CcxModel.distributions/count/capacity`、`CcxOrientation.distribution_index`，以及分布创建/默认/覆盖/校验/分布方向引用/逐单元方向查询接口声明。
+- 修改 `src/model/model.c`（542 行）：新增 `ccx_model_find_distribution`，模型释放时释放分布覆盖数组和分布数组。
+- 修改 `src/model/model_section.c`（1277 行）：抽取共享静态辅助 `orientation_build_axes` 并让 `ccx_model_add_orientation` 复用；新增 `ccx_model_add_distribution`、`ccx_model_add_distribution_default`、`ccx_model_add_distribution_override`、`ccx_model_validate_distributions`、`ccx_model_add_orientation_distribution`、`ccx_model_orientation_axes_for_element`；`ccx_model_add_orientation` 设置 `distribution_index=-1`。
+- 修改 `src/input/input_internal.h`（315 行）：新增 `BLOCK_DISTRIBUTION`、`CcxPendingSection`、分布/方向引用/延迟截面解析状态字段与 `parse_distribution_data`/`handle_distribution`/`resolve_pending_sections` 声明。
+- 修改 `src/input/input_section.c`（1143 行）：新增 `parse_distribution_data`、`handle_distribution`、`append_pending_section`、`resolve_pending_sections`；`parse_orientation_data` 支持单分布名称引用；`handle_orientation` 复位分布引用状态；`handle_solid_section` 对尚未定义的单元集记录延迟截面。
+- 修改 `src/input/input.c`（1494 行）：新增分布块结束校验、`*DISTRIBUTION` 关键字/数据行分派、方向块分布引用创建、解析末分布校验，在读完全部输入后解析延迟截面；解析入口初始化 `active_distribution` 并释放延迟截面数组。
+- 修改 `include/analysis.h`（269 行）新增 `el_print_coord`；`src/input/input_output.c`（623 行）的 `parse_el_print_data` 支持 `COORD`；`src/output/output_dat.c`（1109 行）新增 `write_dat_coordinates` 并接入静态/非线性最终 `.dat` 写出与步长头条件；`src/output/output_dynamic.c`（200 行）在每个动力快照写出 `COORD`；`src/output/output_internal.h`（38 行）新增声明；`src/analysis/dynamics_state.c`（785 行）的 `dyn_output_stride` 纳入 `el_print_coord`；`src/analysis/analysis_eigen.c`（769 行）的模态/屈曲输出拒绝列表加入 `COORD`。
+- 修改 `src/analysis/analysis.c`（936 行）的 `build_solid_geometry` 与 `src/analysis/dynamics_system.c`（1315 行）的 `dyn_build_solid_geometry`：由直接读取 `model->orientations[].axes` 改为按单元调用 `ccx_model_orientation_axes_for_element` 取得有效方向。
+- 修改 `tests/test_core.c`（3590 行，新增 `test_distribution_parser`、`test_coord_output`）、`tests/test_solids.c`（5564 行，新增 `distribution_result_difference`、`test_distribution_static_inputs`、`test_distribution_all_solid_types`）、`tests/test_eigen.c`（4070 行，新增 `test_distribution_eigen`）、`tests/test_dynamics.c`（4729 行，新增 `test_distribution_dynamics`）；修改 `tests/run_official_solids.sh` 实体循环加入 `beampo4`/`beampo5`/`beampo6`，未修改 `tests/compare_solid_examples.py`、`Makefile`、旧 `src/`、旧 `test/` 或其他文件。
+- 全部新增函数均有中文注释；未引入新依赖、线程或外部数值库（仅既有 SPOOLES/ARPACK）。

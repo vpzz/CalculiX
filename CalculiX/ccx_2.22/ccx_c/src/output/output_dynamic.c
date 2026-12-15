@@ -182,6 +182,10 @@ int write_dat_dynamic_file(const CcxModel *model,
             if (status == CCX_OK && spec->el_print_cent) {
                 status = write_dat_centrifugal(model, spec, time, file, error);
             }
+            if (status == CCX_OK && spec->el_print_coord) {
+                status = write_dat_coordinates(model, spec, time, file,
+                                               error);
+            }
             if (status == CCX_OK && spec->el_print_peeq) {
                 status = write_dat_peeq(model, spec, &snapshot_result, time,
                                         file, error);

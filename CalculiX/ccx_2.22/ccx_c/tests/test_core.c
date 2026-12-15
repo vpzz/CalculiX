@@ -3206,6 +3206,348 @@ static void test_orientation_and_anisotropic_temperature_parser(void)
 }
 
 /*
+ * 检查 *DISTRIBUTION 默认方向/单元集覆盖方向解析、*ORIENTATION 分布名称
+ * 引用（含额外旋转）、前向单元集引用的 *SOLID SECTION 以及逐单元方向查询
+ * 的正例和错误边界。
+ */
+static void test_distribution_parser(void)
+{
+    static const char *const mesh3d =
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n";
+    static const char *const ortho_material =
+        "*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ORTHO\n"
+        "1000,300,2000,200,250,3000,400,500,600\n";
+    static const char *const iso_material =
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n";
+    static const char *const step =
+        "*STEP\n*STATIC\n*END STEP\n";
+    char text[8192];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxError error;
+    double axes[9];
+    int status;
+
+    /* 默认方向 + 稍后定义的单元集 E2 覆盖方向，截面与方向均前向引用单元集。 */
+    snprintf(text, sizeof(text),
+             "%s%s"
+             "*DISTRIBUTION,NAME=DI\n"
+             ",1.,0.,0.,0.,1.,0.\n"
+             "E2,0.,0.,1.,1.,0.,0.\n"
+             "*ORIENTATION,NAME=OR\n"
+             "DI\n"
+             "*SOLID SECTION,ELSET=LATE,MATERIAL=EL,ORIENTATION=OR\n"
+             "*ELSET,ELSET=LATE\n1\n"
+             "*ELSET,ELSET=E2\n1\n"
+             "%s",
+             mesh3d, ortho_material, step);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("distribution_basic.inp", text, &model, &spec,
+                             &error);
+    REQUIRE(status == CCX_OK, error.message);
+    REQUIRE(model.distribution_count == 1, "应解析一个分布方向");
+    CHECK(strcmp(model.distributions[0].name, "DI") == 0 &&
+              model.distributions[0].has_default == 1,
+          "分布名称与默认方向标记应正确保存");
+    CHECK(fabs(model.distributions[0].default_raw[0] - 1.0) < 1.0e-14 &&
+              fabs(model.distributions[0].default_raw[4] - 1.0) < 1.0e-14,
+          "分布默认方向六个数据应正确保存");
+    REQUIRE(model.distributions[0].entry_count == 1,
+            "应保存一个单元集覆盖方向");
+    CHECK(strcmp(model.distributions[0].entries[0].elset, "E2") == 0 &&
+              model.distributions[0].entries[0].elset_index >= 0,
+          "覆盖方向单元集名称应在输入结束时解析为索引");
+    REQUIRE(model.orientation_count == 1, "应解析一个引用分布的方向");
+    CHECK(model.orientations[0].distribution_index == 0 &&
+              model.sections[0].orientation_index == 0 &&
+              model.section_count == 1,
+          "方向应保存分布索引且前向引用截面应成功绑定");
+    status = ccx_model_orientation_axes_for_element(
+        &model, 0, 1, axes, &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(fabs(axes[6] - 1.0) < 1.0e-12 && fabs(axes[1] - 1.0) < 1.0e-12 &&
+              fabs(axes[5] - 1.0) < 1.0e-12,
+          "单元属于覆盖单元集时应采用覆盖方向正交基");
+    status = ccx_model_orientation_axes_for_element(
+        &model, 0, 999, axes, &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(fabs(axes[0] - 1.0) < 1.0e-12 && fabs(axes[4] - 1.0) < 1.0e-12 &&
+              fabs(axes[8] - 1.0) < 1.0e-12,
+          "不在覆盖单元集中的单元应采用默认方向");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 分布名称引用允许追加第二行旋转，逐单元方向在默认方向上应用旋转。 */
+    snprintf(text, sizeof(text),
+             "%s%s"
+             "*DISTRIBUTION,NAME=DI\n"
+             ",1.,0.,0.,0.,1.,0.\n"
+             "*ORIENTATION,NAME=OR\n"
+             "DI\n"
+             "3,90.\n"
+             "*SOLID SECTION,ELSET=EALL,MATERIAL=EL,ORIENTATION=OR\n"
+             "%s",
+             mesh3d, ortho_material, step);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("distribution_rotation.inp", text, &model,
+                             &spec, &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(model.orientation_count == 1 &&
+              model.orientations[0].rotation_axis == 3 &&
+              fabs(model.orientations[0].rotation_angle - 90.0) < 1.0e-12,
+          "分布引用方向应保存额外旋转轴和角度");
+    status = ccx_model_orientation_axes_for_element(
+        &model, 0, 1, axes, &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(fabs(axes[3] - 1.0) < 1.0e-12 && fabs(axes[0]) < 1.0e-12 &&
+              fabs(axes[1] + 1.0) < 1.0e-12,
+          "分布引用方向的额外旋转应作用于有效方向");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 多分布、多方向：每个方向分别记录对应分布索引。 */
+    snprintf(text, sizeof(text),
+             "%s%s"
+             "*DISTRIBUTION,NAME=DI1\n"
+             ",1.,0.,0.,0.,1.,0.\n"
+             "*DISTRIBUTION,NAME=DI2\n"
+             ",0.,0.,1.,1.,0.,0.\n"
+             "*ORIENTATION,NAME=OR1\nDI1\n"
+             "*ORIENTATION,NAME=OR2\nDI2\n"
+             "*SOLID SECTION,ELSET=EALL,MATERIAL=EL,ORIENTATION=OR2\n"
+             "%s",
+             mesh3d, ortho_material, step);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("distribution_multi.inp", text, &model, &spec,
+                             &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(model.distribution_count == 2 &&
+              model.orientations[0].distribution_index == 0 &&
+              model.orientations[1].distribution_index == 1 &&
+              model.sections[0].orientation_index == 1,
+          "多分布与多方向引用索引应正确保存");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 各向同性材料配合分布方向解析。 */
+    snprintf(text, sizeof(text),
+             "%s%s"
+             "*DISTRIBUTION,NAME=DI\n"
+             ",1.,0.,0.,0.,1.,0.\n"
+             "*ORIENTATION,NAME=OR\nDI\n"
+             "*SOLID SECTION,ELSET=EALL,MATERIAL=EL,ORIENTATION=OR\n"
+             "%s",
+             mesh3d, iso_material, step);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("distribution_isotropic.inp", text, &model,
+                             &spec, &error);
+    CHECK(status == CCX_OK, "各向同性材料应允许分布方向解析");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* *DISTRIBUTION 关键字的正反例。 */
+    snprintf(text, sizeof(text),
+             "%s%s*DISTRIBUTION\n,1.,0.,0.,0.,1.,0.\n%s",
+             mesh3d, iso_material, step);
+    expect_parse_failure("distribution_missing_name.inp", text, "NAME");
+    snprintf(text, sizeof(text),
+             "%s%s*DISTRIBUTION,NAME=DI,BOGUS=1\n,1.,0.,0.,0.,1.,0.\n%s",
+             mesh3d, iso_material, step);
+    expect_parse_failure("distribution_unknown_option.inp", text,
+                         "不支持选项");
+    snprintf(text, sizeof(text),
+             "%s%s*DISTRIBUTION,NAME=DI,LOCATION=1\n"
+             ",1.,0.,0.,0.,1.,0.\n%s",
+             mesh3d, iso_material, step);
+    expect_parse_failure("distribution_location_option.inp", text,
+                         "不支持选项");
+    snprintf(text, sizeof(text),
+             "%s%s*DISTRIBUTION,NAME=DI\n,1.,0.,0.,0.,1.,0.\n"
+             "*DISTRIBUTION,NAME=di\n,1.,0.,0.,0.,1.,0.\n%s",
+             mesh3d, iso_material, step);
+    expect_parse_failure("distribution_duplicate.inp", text, "重复定义");
+    snprintf(text, sizeof(text),
+             "%s%s*STEP\n*STATIC\n*DISTRIBUTION,NAME=DI\n"
+             ",1.,0.,0.,0.,1.,0.\n*END STEP\n",
+             mesh3d, iso_material);
+    expect_parse_failure("distribution_inside_step.inp", text, "*STEP");
+    snprintf(text, sizeof(text),
+             "%s%s*DISTRIBUTION,NAME=DI\n%s",
+             mesh3d, iso_material, step);
+    expect_parse_failure("distribution_missing_data.inp", text,
+                         "缺少默认方向行");
+    snprintf(text, sizeof(text),
+             "%s%s*DISTRIBUTION,NAME=DI\n"
+             "E1,0.,0.,1.,1.,0.,0.\n%s",
+             mesh3d, iso_material, step);
+    expect_parse_failure("distribution_missing_default.inp", text,
+                         "缺少默认方向行");
+    snprintf(text, sizeof(text),
+             "%s%s*DISTRIBUTION,NAME=DI\n,1.,0.,0.,0.,1.,0.\n"
+             ",0.,0.,1.,1.,0.,0.\n%s",
+             mesh3d, iso_material, step);
+    expect_parse_failure("distribution_duplicate_default.inp", text,
+                         "默认方向行");
+    snprintf(text, sizeof(text),
+             "%s%s*DISTRIBUTION,NAME=DI\n,1.,0.,0.,0.,1.,0.\n"
+             "EALL,0.,0.,1.,1.,0.,0.\n"
+             "EALL,0.,0.,1.,1.,0.,0.\n%s",
+             mesh3d, iso_material, step);
+    expect_parse_failure("distribution_duplicate_elset.inp", text,
+                         "覆盖重复");
+    snprintf(text, sizeof(text),
+             "%s%s*DISTRIBUTION,NAME=DI\n,1.,0.,0.,0.,1.\n%s",
+             mesh3d, iso_material, step);
+    expect_parse_failure("distribution_bad_count.inp", text,
+                         "6 个方向数");
+    snprintf(text, sizeof(text),
+             "%s%s*DISTRIBUTION,NAME=DI\n,1.,0.,0.,0.,1.,1e999\n%s",
+             mesh3d, iso_material, step);
+    expect_parse_failure("distribution_nonfinite.inp", text, "有限数");
+    snprintf(text, sizeof(text),
+             "%s%s*DISTRIBUTION,NAME=DI\n,0.,0.,0.,1.,0.,0.\n%s",
+             mesh3d, iso_material, step);
+    expect_parse_failure("distribution_zero_axis.inp", text, "退化");
+    snprintf(text, sizeof(text),
+             "%s%s*DISTRIBUTION,NAME=DI\n,1.,0.,0.,1.,0.,0.\n%s",
+             mesh3d, iso_material, step);
+    expect_parse_failure("distribution_parallel_axis.inp", text, "平行");
+    snprintf(text, sizeof(text),
+             "%s%s*DISTRIBUTION,NAME=DI\n,1.,0.,0.,0.,1.,0.\n"
+             "E9,0.,0.,1.,1.,0.,0.\n%s",
+             mesh3d, iso_material, step);
+    expect_parse_failure("distribution_unknown_elset.inp", text,
+                         "不存在的单元集");
+    snprintf(text, sizeof(text),
+             "%s%s*DISTRIBUTION,NAME=DI\n,1.,0.,0.,0.,1.,0.\n"
+             "E1,0.,0.,0.,1.,0.,0.\n%s",
+             mesh3d, iso_material, step);
+    expect_parse_failure("distribution_zero_override.inp", text, "退化");
+
+    /* *ORIENTATION 分布引用与格式错误边界。 */
+    snprintf(text, sizeof(text),
+             "%s%s*ORIENTATION,NAME=OR\nNOPE\n"
+             "*SOLID SECTION,ELSET=EALL,MATERIAL=EL,ORIENTATION=OR\n%s",
+             mesh3d, iso_material, step);
+    expect_parse_failure("orientation_unknown_distribution.inp", text,
+                         "不存在的分布方向");
+    snprintf(text, sizeof(text),
+             "%s%s*DISTRIBUTION,NAME=DI\n,1.,0.,0.,0.,1.,0.\n"
+             "*ORIENTATION,NAME=OR\n1.\n%s",
+             mesh3d, iso_material, step);
+    expect_parse_failure("orientation_numeric_single.inp", text, "六个");
+    snprintf(text, sizeof(text),
+             "%s%s*DISTRIBUTION,NAME=DI\n,1.,0.,0.,0.,1.,0.\n"
+             "*ORIENTATION,NAME=OR\nDI,EXTRA\n%s",
+             mesh3d, iso_material, step);
+    expect_parse_failure("orientation_distribution_extra_field.inp", text,
+                         "六个");
+    snprintf(text, sizeof(text),
+             "%s%s*DISTRIBUTION,NAME=DI\n,1.,0.,0.,0.,1.,0.\n"
+             "*ORIENTATION,NAME=OR\nDI\n3,90.\n2,0.\n%s",
+             mesh3d, iso_material, step);
+    expect_parse_failure("orientation_distribution_extra_line.inp", text,
+                         "最多两行");
+    snprintf(text, sizeof(text),
+             "%s%s*DISTRIBUTION,NAME=DI\n,1.,0.,0.,0.,1.,0.\n"
+             "*ORIENTATION,NAME=OR,SYSTEM=CYLINDRICAL\nDI\n%s",
+             mesh3d, iso_material, step);
+    expect_parse_failure("distribution_cylindrical.inp", text, "圆柱");
+    snprintf(text, sizeof(text),
+             "%s%s*DISTRIBUTION,NAME=DI\n,1.,0.,0.,0.,1.,0.\n"
+             "*ORIENTATION,NAME=OR\nDI\n"
+             "*ORIENTATION,NAME=or\nDI\n%s",
+             mesh3d, iso_material, step);
+    expect_parse_failure("distribution_orientation_duplicate.inp", text,
+                         "重复定义");
+    snprintf(text, sizeof(text),
+             "%s%s*DISTRIBUTION,NAME=DI\n,1.,0.,0.,0.,1.,0.\n"
+             "*ORIENTATION,NAME=OR1\nDI\n"
+             "*ORIENTATION,NAME=OR2\nDI\n%s",
+             mesh3d, iso_material, step);
+    expect_parse_failure("distribution_orientation_multiple_ref.inp", text,
+                         "已被其他材料方向引用");
+    snprintf(text, sizeof(text),
+             "*NODE\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+             "*ELEMENT,TYPE=CPS4,ELSET=EALL\n1,1,2,3,4\n%s"
+             "*DISTRIBUTION,NAME=DI\n,1.,0.,0.,0.,1.,0.\n"
+             "*ORIENTATION,NAME=OR\nDI\n"
+             "*SOLID SECTION,ELSET=EALL,MATERIAL=EL,ORIENTATION=OR\n1.\n"
+             "%s",
+             iso_material, step);
+    expect_parse_failure("distribution_orientation_plane.inp", text,
+                         "ORIENTATION 只支持三维实体单元");
+}
+
+/*
+ * 检查 *EL PRINT,COORD 解析以及三维实体积分点整体坐标块写出。
+ */
+static void test_coord_output(void)
+{
+    static const char *const input =
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n"
+        "*NSET,NSET=BOT\n1,2,3,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n"
+        "*BOUNDARY\nBOT,3,3\n"
+        "*STEP\n*STATIC\n"
+        "*CLOAD\n5,3,0.25\n6,3,0.25\n7,3,0.25\n8,3,0.25\n"
+        "*EL PRINT,ELSET=EALL\nS,COORD\n"
+        "*END STEP\n";
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    char output_base[512];
+    char path[1024];
+    int length;
+    int status;
+
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&result);
+    status = parse_text_case("coord_output.inp", input, &model, &spec,
+                             &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(spec.el_print_coord && spec.el_print_s,
+          "*EL PRINT 应登记 COORD 和 S 输出请求");
+    status = ccx_analyze_static(&model, &spec, &result, &error);
+    REQUIRE(status == CCX_OK, error.message);
+    length = snprintf(output_base, sizeof(output_base), "%s/coord_output",
+                      g_workdir);
+    REQUIRE(length >= 0 && (size_t)length < sizeof(output_base),
+            "坐标输出路径过长");
+    status = ccx_output_write_results(&model, &spec, &result, output_base,
+                                      &error);
+    REQUIRE(status == CCX_OK, error.message);
+    snprintf(path, sizeof(path), "%s.dat", output_base);
+    CHECK(file_contains(path,
+                        "global coordinates (elem, integ.pnt.,x,y,z) for "
+                        "set EALL"),
+          ".dat 缺少积分点整体坐标块");
+    CHECK(file_contains(path, "2.113249E-01"),
+          ".dat 积分点整体坐标数值错误");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
  * 运行全部阶段1模块测试并汇总检查数量。
  * argc、argv：测试程序命令行参数，可选第一个参数为测试工作目录。
  * 返回值：全部通过返回 0，存在失败返回 1。
@@ -3236,6 +3578,8 @@ int main(int argc, char **argv)
     test_mass_parser();
     test_anisotropic_elastic_parser();
     test_orientation_and_anisotropic_temperature_parser();
+    test_distribution_parser();
+    test_coord_output();
     if (g_failures != 0) {
         fprintf(stderr, "模块测试失败：%d/%d 项检查未通过\n", g_failures,
                 g_checks);

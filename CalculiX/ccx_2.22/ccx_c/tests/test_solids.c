@@ -5047,6 +5047,470 @@ static void test_orientation_static_inputs(void)
     ccx_model_free(&model);
 }
 
+/*
+ * 计算两个静力结果位移、转角、反力、单元积分点应力和应变、节点平均应力
+ * 的最大绝对差。
+ * model：模型；left、right：待比较结果。
+ * 返回值：最大绝对差；结果数组缺失或长度无法确定时返回 NAN。
+ */
+static double distribution_result_difference(const CcxModel *model,
+                                             const CcxStaticResult *left,
+                                             const CcxStaticResult *right)
+{
+    double max_diff = 0.0;
+    size_t i;
+    size_t count;
+    size_t point_count = 0;
+
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        size_t end = (size_t)left->element_ip_offset[i] +
+                     (size_t)left->element_ip_count[i];
+        if (end > point_count) {
+            point_count = end;
+        }
+    }
+    count = (size_t)model->node_count * 3;
+    for (i = 0; i < count; ++i) {
+        double diff = fabs(left->displacements[i] - right->displacements[i]);
+        if (diff > max_diff) {
+            max_diff = diff;
+        }
+        diff = fabs(left->rotations[i] - right->rotations[i]);
+        if (diff > max_diff) {
+            max_diff = diff;
+        }
+        diff = fabs(left->reactions[i] - right->reactions[i]);
+        if (diff > max_diff) {
+            max_diff = diff;
+        }
+    }
+    for (i = 0; i < count; ++i) {
+        double diff =
+            fabs(left->nodal_stress[i] - right->nodal_stress[i]);
+        if (diff > max_diff) {
+            max_diff = diff;
+        }
+    }
+    for (i = 0; i < point_count * 6; ++i) {
+        double diff =
+            fabs(left->element_stress[i] - right->element_stress[i]);
+        if (diff > max_diff) {
+            max_diff = diff;
+        }
+        diff = fabs(left->element_strain[i] - right->element_strain[i]);
+        if (diff > max_diff) {
+            max_diff = diff;
+        }
+    }
+    return max_diff;
+}
+
+/*
+ * 检查分布方向逐单元选择在线性静力、重叠单元集优先级、额外旋转和温度
+ * 相关材料场景下与直接 *ORIENTATION 截面模型一致。
+ */
+static void test_distribution_static_inputs(void)
+{
+    static const char *const prefix =
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "9,0,0,2\n10,1,0,2\n11,1,1,2\n12,0,1,2\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=E1\n1,1,2,3,4,5,6,7,8\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=E2\n2,5,6,7,8,9,10,11,12\n"
+        "*NSET,NSET=BOT\n1,2,3,4\n"
+        "*NSET,NSET=TOP\n9,10,11,12\n"
+        "*ELSET,ELSET=EALL\n1,2\n";
+    static const char *const material =
+        "*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ORTHO\n"
+        "1000,300,2000,200,250,3000,400,500,600\n";
+    static const char *const boundary_load =
+        "*BOUNDARY\nBOT,1,3\n"
+        "*STEP\n*STATIC\n*CLOAD\n"
+        "9,3,0.25\n10,3,0.25\n11,3,0.25\n12,3,0.25\n*END STEP\n";
+    static const char *const direct_sections =
+        "*ORIENTATION,NAME=OR1\n1.,0.,0.,0.,1.,0.\n"
+        "*ORIENTATION,NAME=OR2\n0.,0.,1.,1.,0.,0.\n"
+        "*SOLID SECTION,ELSET=E1,MATERIAL=EL,ORIENTATION=OR1\n"
+        "*SOLID SECTION,ELSET=E2,MATERIAL=EL,ORIENTATION=OR2\n";
+    static const char *const distribution_section =
+        "*DISTRIBUTION,NAME=DI\n"
+        ",1.,0.,0.,0.,1.,0.\n"
+        "E2,0.,0.,1.,1.,0.,0.\n"
+        "*ORIENTATION,NAME=OR\nDI\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL,ORIENTATION=OR\n";
+    static const char *const direct_sections_swapped =
+        "*ORIENTATION,NAME=OR1\n1.,0.,0.,0.,1.,0.\n"
+        "*ORIENTATION,NAME=OR2\n0.,0.,1.,1.,0.,0.\n"
+        "*SOLID SECTION,ELSET=E1,MATERIAL=EL,ORIENTATION=OR2\n"
+        "*SOLID SECTION,ELSET=E2,MATERIAL=EL,ORIENTATION=OR1\n";
+    static const char *const uniform_direct =
+        "*ORIENTATION,NAME=OR\n"
+        "0.,0.,1.,1.,0.,0.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL,ORIENTATION=OR\n";
+    static const char *const uniform_distribution =
+        "*DISTRIBUTION,NAME=DI\n"
+        ",0.,0.,1.,1.,0.,0.\n"
+        "*ORIENTATION,NAME=OR\nDI\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL,ORIENTATION=OR\n";
+    static const char *const overlap_direct_identity =
+        "*ORIENTATION,NAME=OR\n1.,0.,0.,0.,1.,0.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL,ORIENTATION=OR\n";
+    static const char *const overlap_last_wins =
+        "*DISTRIBUTION,NAME=DI\n"
+        ",1.,0.,0.,0.,1.,0.\n"
+        "E1,0.,0.,1.,1.,0.,0.\n"
+        "EALL,1.,0.,0.,0.,1.,0.\n"
+        "*ORIENTATION,NAME=OR\nDI\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL,ORIENTATION=OR\n";
+    static const char *const overlap_reverse_last_wins =
+        "*DISTRIBUTION,NAME=DI\n"
+        ",1.,0.,0.,0.,1.,0.\n"
+        "EALL,1.,0.,0.,0.,1.,0.\n"
+        "E1,0.,0.,1.,1.,0.,0.\n"
+        "*ORIENTATION,NAME=OR\nDI\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL,ORIENTATION=OR\n";
+    static const char *const rotated_direct =
+        "*ORIENTATION,NAME=OR1\n1.,0.,0.,0.,1.,0.\n3,90.\n"
+        "*ORIENTATION,NAME=OR2\n0.,0.,1.,1.,0.,0.\n3,90.\n"
+        "*SOLID SECTION,ELSET=E1,MATERIAL=EL,ORIENTATION=OR1\n"
+        "*SOLID SECTION,ELSET=E2,MATERIAL=EL,ORIENTATION=OR2\n";
+    static const char *const rotated_distribution =
+        "*DISTRIBUTION,NAME=DI\n"
+        ",1.,0.,0.,0.,1.,0.\n"
+        "E2,0.,0.,1.,1.,0.,0.\n"
+        "*ORIENTATION,NAME=OR\nDI\n3,90.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL,ORIENTATION=OR\n";
+    static const char *const temperature_material =
+        "*INITIAL CONDITIONS,TYPE=TEMPERATURE\nNALL,200.\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ORTHO\n"
+        "1000,300,2000,200,250,3000,400,500,600,100.\n"
+        "2000,600,4000,400,500,6000,800,1000,1200,300.\n";
+    char text[4096];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxStaticResult reference;
+    CcxError error;
+    double max_diff;
+    int status;
+
+    /* 单截面分布方向逐单元覆盖与两个直接方向截面的结果一致。 */
+    snprintf(text, sizeof(text), "%s%s%s%s", prefix, material,
+             direct_sections, boundary_load);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&reference);
+    status = parse_solid_case("distribution_direct_ref.inp", text, &model,
+                              &spec, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    status = ccx_analyze_static(&model, &spec, &reference, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(text, sizeof(text), "%s%s%s%s", prefix, material,
+             distribution_section, boundary_load);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&result);
+    status = parse_solid_case("distribution_static.inp", text, &model, &spec,
+                              &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    SOLID_CHECK(model.distribution_count == 1 &&
+                    model.distributions[0].entry_count == 1 &&
+                    model.orientation_count == 1 &&
+                    model.orientations[0].distribution_index == 0,
+                "静力输入应保存分布方向和逐单元覆盖");
+    status = ccx_analyze_static(&model, &spec, &result, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    max_diff = distribution_result_difference(&model, &result, &reference);
+    SOLID_CHECK(max_diff < 1.0e-10,
+                "分布方向逐单元覆盖静力结果应与直接方向截面一致");
+    SOLID_CHECK(fabs(result.displacements[8 * 3 + 2] -
+                     reference.displacements[8 * 3 + 2]) < 1.0e-12,
+                "分布方向顶部 z 位移应与直接方向参考一致");
+    ccx_static_result_free(&result);
+    ccx_static_result_free(&reference);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 均匀分布方向与直接方向结果一致。 */
+    snprintf(text, sizeof(text), "%s%s%s%s", prefix, material,
+             uniform_direct, boundary_load);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&reference);
+    status = parse_solid_case("distribution_uniform_ref.inp", text, &model,
+                              &spec, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    status = ccx_analyze_static(&model, &spec, &reference, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+    snprintf(text, sizeof(text), "%s%s%s%s", prefix, material,
+             uniform_distribution, boundary_load);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&result);
+    status = parse_solid_case("distribution_uniform.inp", text, &model,
+                              &spec, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    status = ccx_analyze_static(&model, &spec, &result, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    max_diff = distribution_result_difference(&model, &result, &reference);
+    SOLID_CHECK(max_diff < 1.0e-10,
+                "均匀分布方向静力结果应与直接方向一致");
+    ccx_static_result_free(&result);
+    ccx_static_result_free(&reference);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 多个覆盖单元集命中同一单元时按输入顺序后出现者优先。 */
+    snprintf(text, sizeof(text), "%s%s%s%s", prefix, material,
+             overlap_direct_identity, boundary_load);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&reference);
+    status = parse_solid_case("distribution_overlap_ref.inp", text, &model,
+                              &spec, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    status = ccx_analyze_static(&model, &spec, &reference, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+    snprintf(text, sizeof(text), "%s%s%s%s", prefix, material,
+             overlap_last_wins, boundary_load);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&result);
+    status = parse_solid_case("distribution_overlap.inp", text, &model,
+                              &spec, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    status = ccx_analyze_static(&model, &spec, &result, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    max_diff = distribution_result_difference(&model, &result, &reference);
+    SOLID_CHECK(max_diff < 1.0e-10,
+                "重叠覆盖单元集应以后输入的覆盖行为准");
+    ccx_static_result_free(&result);
+    ccx_static_result_free(&reference);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 反向覆盖顺序：E1 先被 EALL 覆盖，再被后出现的 E1 覆盖回 OR2 方向。 */
+    snprintf(text, sizeof(text), "%s%s%s%s", prefix, material,
+             direct_sections_swapped, boundary_load);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&reference);
+    status = parse_solid_case("distribution_overlap2_ref.inp", text, &model,
+                              &spec, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    status = ccx_analyze_static(&model, &spec, &reference, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+    snprintf(text, sizeof(text), "%s%s%s%s", prefix, material,
+             overlap_reverse_last_wins, boundary_load);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&result);
+    status = parse_solid_case("distribution_overlap2.inp", text, &model,
+                              &spec, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    status = ccx_analyze_static(&model, &spec, &result, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    max_diff = distribution_result_difference(&model, &result, &reference);
+    SOLID_CHECK(max_diff < 1.0e-10,
+                "覆盖顺序中后出现的 E1 应覆盖先出现的 EALL");
+    ccx_static_result_free(&result);
+    ccx_static_result_free(&reference);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 分布引用方向带额外旋转时与各截面的直接旋转方向一致。 */
+    snprintf(text, sizeof(text), "%s%s%s%s", prefix, material,
+             rotated_direct, boundary_load);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&reference);
+    status = parse_solid_case("distribution_rot_ref.inp", text, &model,
+                              &spec, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    status = ccx_analyze_static(&model, &spec, &reference, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+    snprintf(text, sizeof(text), "%s%s%s%s", prefix, material,
+             rotated_distribution, boundary_load);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&result);
+    status = parse_solid_case("distribution_rot.inp", text, &model, &spec,
+                              &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    status = ccx_analyze_static(&model, &spec, &result, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    max_diff = distribution_result_difference(&model, &result, &reference);
+    SOLID_CHECK(max_diff < 1.0e-10,
+                "分布引用方向额外旋转静力结果应与直接旋转方向一致");
+    ccx_static_result_free(&result);
+    ccx_static_result_free(&reference);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 温度相关矩阵与分布方向组合。 */
+    snprintf(text, sizeof(text), "%s%s%s%s", prefix, temperature_material,
+             direct_sections, boundary_load);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&reference);
+    status = parse_solid_case("distribution_temp_ref.inp", text, &model,
+                              &spec, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    status = ccx_analyze_static(&model, &spec, &reference, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+    snprintf(text, sizeof(text), "%s%s%s%s", prefix, temperature_material,
+             distribution_section, boundary_load);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&result);
+    status = parse_solid_case("distribution_temp.inp", text, &model, &spec,
+                              &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    status = ccx_analyze_static(&model, &spec, &result, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    max_diff = distribution_result_difference(&model, &result, &reference);
+    SOLID_CHECK(max_diff < 1.0e-10,
+                "温度相关矩阵与分布方向组合应与直接方向截面一致");
+    ccx_static_result_free(&result);
+    ccx_static_result_free(&reference);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 检查分布方向覆盖行给出的正交基用于全部三维实体类型时，与直接方向定义
+ * 得到的 90 度旋转正交各向异性刚度一致。
+ */
+static void test_distribution_all_solid_types(void)
+{
+    static const CcxElementType types[] = {
+        CCX_ELEMENT_C3D4, CCX_ELEMENT_C3D6, CCX_ELEMENT_C3D8,
+        CCX_ELEMENT_C3D8R, CCX_ELEMENT_C3D10, CCX_ELEMENT_C3D15,
+        CCX_ELEMENT_C3D20, CCX_ELEMENT_C3D20R
+    };
+    static const double ortho_constants[9] = {
+        1000.0, 300.0, 2000.0, 200.0, 250.0, 3000.0,
+        400.0, 500.0, 600.0
+    };
+    static const double swapped_constants[9] = {
+        2000.0, 300.0, 1000.0, 250.0, 200.0, 3000.0,
+        400.0, 600.0, 500.0
+    };
+    static const char *const input =
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ORTHO\n"
+        "1000,300,2000,200,250,3000,400,500,600\n"
+        "*DISTRIBUTION,NAME=DI\n"
+        ",1.,0.,0.,0.,1.,0.\n"
+        "EALL,0.,1.,0.,-1.,0.,0.\n"
+        "*ORIENTATION,NAME=OR\nDI\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL,ORIENTATION=OR\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxMaterial ortho_material;
+    CcxMaterial swapped_material;
+    CcxError error;
+    double axes[9];
+    int t;
+    int status;
+
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_solid_case("distribution_types.inp", input, &model, &spec,
+                              &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    status = ccx_model_orientation_axes_for_element(
+        &model, model.sections[0].orientation_index, 1, axes, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    SOLID_CHECK(fabs(axes[3] - 1.0) < 1.0e-12 &&
+                    fabs(axes[1] + 1.0) < 1.0e-12 &&
+                    fabs(axes[8] - 1.0) < 1.0e-12,
+                "分布覆盖方向应对全部实体类型返回统一旋转正交基");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+    status = build_orientation_probe_material(&ortho_material,
+                                              ortho_constants, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    status = build_orientation_probe_material(&swapped_material,
+                                              swapped_constants, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    for (t = 0; t < (int)(sizeof(types) / sizeof(types[0])); ++t) {
+        CcxSolidGeometry geometry;
+        CcxSolidGeometry rotated_geometry;
+        double *k_reference;
+        double *k_rotated;
+        int dof_count;
+        int i;
+        double max_diff = 0.0;
+        double max_value = 0.0;
+
+        status = create_anisotropic_test_geometry(types[t], &geometry,
+                                                  &error);
+        SOLID_REQUIRE(status == CCX_OK, error.message);
+        dof_count = geometry.node_count * geometry.dof_per_node;
+        k_reference = (double *)calloc(
+            (size_t)dof_count * (size_t)dof_count, sizeof(*k_reference));
+        k_rotated = (double *)calloc(
+            (size_t)dof_count * (size_t)dof_count, sizeof(*k_rotated));
+        SOLID_REQUIRE(k_reference != NULL && k_rotated != NULL,
+                      "分配分布方向全类型刚度数组失败");
+        rotated_geometry = geometry;
+        status = ccx_solid_geometry_set_orientation(
+            &rotated_geometry, axes, &error);
+        SOLID_REQUIRE(status == CCX_OK, error.message);
+        status = ccx_solid_stiffness(&rotated_geometry, &ortho_material,
+                                     k_rotated, &error);
+        SOLID_REQUIRE(status == CCX_OK, error.message);
+        status = ccx_solid_stiffness(&geometry, &swapped_material,
+                                     k_reference, &error);
+        SOLID_REQUIRE(status == CCX_OK, error.message);
+        for (i = 0; i < dof_count * dof_count; ++i) {
+            double diff = fabs(k_rotated[i] - k_reference[i]);
+            if (diff > max_diff) {
+                max_diff = diff;
+            }
+            if (fabs(k_reference[i]) > max_value) {
+                max_value = fabs(k_reference[i]);
+            }
+        }
+        SOLID_CHECK(max_diff <= 1.0e-9 * (1.0 + max_value),
+                    "分布方向正交基应使全部三维实体类型刚度与直接旋转材料一致");
+        free(k_reference);
+        free(k_rotated);
+    }
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 1) {
@@ -5088,6 +5552,8 @@ int main(int argc, char **argv)
     test_anisotropic_static_inputs();
     test_orientation_solid_elements();
     test_orientation_static_inputs();
+    test_distribution_static_inputs();
+    test_distribution_all_solid_types();
     if (g_solid_failures != 0) {
         fprintf(stderr, "实体测试失败：%d/%d 项检查未通过\n",
                 g_solid_failures, g_solid_checks);

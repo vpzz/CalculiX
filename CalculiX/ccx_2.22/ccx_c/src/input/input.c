@@ -438,6 +438,20 @@ static int finish_block(CcxParserState *state)
             ccx_error_set(state->error, CCX_ERR_INPUT, line,
                           "关键字 *ORIENTATION 缺少六个方向数据");
             status = state->error->code;
+        } else if (state->orientation_is_distribution) {
+            status = ccx_model_add_orientation_distribution(
+                state->model, state->orientation_name,
+                state->orientation_distribution, state->orientation_system,
+                state->orientation_has_rotation
+                    ? state->orientation_rotation_axis
+                    : 0,
+                state->orientation_has_rotation
+                    ? state->orientation_rotation_angle
+                    : 0.0,
+                state->error);
+            if (status != CCX_OK) {
+                stamp_error_line(state);
+            }
         } else {
             status = ccx_model_add_orientation(
                 state->model, state->orientation_name,
@@ -452,6 +466,14 @@ static int finish_block(CcxParserState *state)
             if (status != CCX_OK) {
                 stamp_error_line(state);
             }
+        }
+        break;
+    case BLOCK_DISTRIBUTION:
+        if (state->block_data_count == 0 ||
+            !state->distribution_has_default) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "关键字 *DISTRIBUTION 缺少默认方向行");
+            status = state->error->code;
         }
         break;
     case BLOCK_EXPANSION:
@@ -520,7 +542,14 @@ static int finish_block(CcxParserState *state)
         }
         break;
     case BLOCK_SOLID_SECTION:
-        if (state->section_data_optional) {
+        if (state->section_pending) {
+            if (state->block_data_count != 0) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                              "延迟解析的 *SOLID SECTION 不接受数据行");
+                status = state->error->code;
+            }
+            state->section_pending = 0;
+        } else if (state->section_data_optional) {
             if (state->block_data_count > 1) {
                 ccx_error_set(state->error, CCX_ERR_INPUT, line,
                               "*SOLID SECTION 轴对称截面最多一行厚度数据");
@@ -832,6 +861,9 @@ static int process_data_line(CcxParserState *state, char *line)
     case BLOCK_ORIENTATION:
         status = parse_orientation_data(state, fields, count);
         break;
+    case BLOCK_DISTRIBUTION:
+        status = parse_distribution_data(state, fields, count);
+        break;
     case BLOCK_HEADING:
         status = parse_heading_data(state, fields, count);
         break;
@@ -1031,6 +1063,8 @@ static int process_keyword_line(CcxParserState *state, char *line)
         status = handle_elastic(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*ORIENTATION")) {
         status = handle_orientation(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*DISTRIBUTION")) {
+        status = handle_distribution(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*PLASTIC")) {
         status = handle_plastic(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*CYCLIC HARDENING")) {
@@ -1164,6 +1198,11 @@ static int validate_final_state(CcxParserState *state)
     if (state->model->element_count == 0) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "模型中没有单元");
+        return state->error->code;
+    }
+    if (ccx_model_validate_distributions(state->model,
+                                         state->error) != CCX_OK) {
+        stamp_error_line(state);
         return state->error->code;
     }
     for (i = 0; i < (size_t)state->model->material_count; ++i) {
@@ -1397,6 +1436,7 @@ int ccx_input_parse_file(const char *path, CcxModel *model, CcxAnalysisSpec *spe
     state.active_element_set = CCX_INDEX_NONE;
     state.active_surface = CCX_INDEX_NONE;
     state.active_interaction = CCX_INDEX_NONE;
+    state.active_distribution = CCX_INDEX_NONE;
     state.coupling_ref_node = CCX_INDEX_NONE;
     state.coupling_surface = CCX_INDEX_NONE;
     state.active_amplitude = CCX_INDEX_NONE;
@@ -1441,10 +1481,14 @@ int ccx_input_parse_file(const char *path, CcxModel *model, CcxAnalysisSpec *spe
     }
     status = finish_block(&state);
     if (status == CCX_OK) {
+        status = resolve_pending_sections(&state);
+    }
+    if (status == CCX_OK) {
         status = validate_final_state(&state);
     }
 
 cleanup:
     fclose(file);
+    free(state.pending_sections);
     return status;
 }

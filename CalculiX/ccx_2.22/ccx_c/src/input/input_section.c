@@ -342,9 +342,57 @@ int parse_dashpot_data(CcxParserState *state, char *fields[], int count)
 }
 
 /*
+ * 记录一个因单元集合尚未定义而延迟创建的 *SOLID SECTION。
+ * state：解析器状态；elset：单元集合名称；material：材料名称；
+ * offset：截面偏移；orientation_index：材料方向索引；error：错误对象。
+ * 返回值：成功返回 CCX_OK，内存分配失败返回 CCX_ERR_MEMORY。
+ */
+static int append_pending_section(CcxParserState *state, const char *elset,
+                                  const char *material, double offset,
+                                  ccx_int orientation_index, CcxError *error)
+{
+    size_t new_capacity;
+    CcxPendingSection *new_entries;
+
+    if (state->pending_section_count == state->pending_section_capacity) {
+        new_capacity = (state->pending_section_capacity == 0)
+                           ? 4
+                           : state->pending_section_capacity * 2;
+        if (new_capacity > SIZE_MAX / sizeof(*new_entries)) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "延迟截面数组过大");
+            return error->code;
+        }
+        new_entries = (CcxPendingSection *)realloc(
+            state->pending_sections, new_capacity * sizeof(*new_entries));
+        if (new_entries == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配延迟截面数组失败");
+            return error->code;
+        }
+        state->pending_sections = new_entries;
+        state->pending_section_capacity = new_capacity;
+    }
+    memset(&state->pending_sections[state->pending_section_count], 0,
+           sizeof(CcxPendingSection));
+    snprintf(state->pending_sections[state->pending_section_count].elset,
+             CCX_NAME_MAX, "%s", elset);
+    snprintf(state->pending_sections[state->pending_section_count].material,
+             CCX_NAME_MAX, "%s", material);
+    state->pending_sections[state->pending_section_count].offset = offset;
+    state->pending_sections[state->pending_section_count].orientation_index =
+        orientation_index;
+    state->pending_sections[state->pending_section_count].line = state->line;
+    ++state->pending_section_count;
+    return CCX_OK;
+}
+
+/*
  * 处理 *SOLID SECTION 关键字，按单元维数决定是否需要厚度或面积数据行。
  * state：解析器状态；keyword：关键字结构。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ * 单元集合尚未定义时先记录延迟截面，在输入结束时解析，以支持官方
+ * beampo5 一类单元集定义位于 *SOLID SECTION 之后的输入。
  */
 int handle_solid_section(CcxParserState *state,
                                 const CcxKeyword *keyword)
@@ -392,6 +440,7 @@ int handle_solid_section(CcxParserState *state,
         }
     }
     state->section_orientation_index = orientation_index;
+    state->section_pending = 0;
     offset = find_option(keyword, "OFFSET");
     if (offset != NULL && !ccx_parse_double(offset, &offset_value)) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
@@ -406,6 +455,31 @@ int handle_solid_section(CcxParserState *state,
     }
     set_index = ccx_model_find_element_set(state->model, elset);
     if (set_index == CCX_INDEX_NONE || state->model->element_sets[set_index].count == 0) {
+        if (set_index == CCX_INDEX_NONE) {
+            if (ccx_model_find_material(state->model, material) ==
+                CCX_INDEX_NONE) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "截面引用了不存在的材料：%s", material);
+                return state->error->code;
+            }
+            snprintf(state->section_elset, sizeof(state->section_elset),
+                     "%s", elset);
+            snprintf(state->section_material, sizeof(state->section_material),
+                     "%s", material);
+            state->section_offset = offset_value;
+            state->section_needs_data = 0;
+            state->section_data_optional = 0;
+            state->section_pending = 1;
+            status = append_pending_section(state, elset, material,
+                                            offset_value, orientation_index,
+                                            state->error);
+            if (status != CCX_OK) {
+                stamp_error_line(state);
+                return status;
+            }
+            begin_block(state, BLOCK_SOLID_SECTION);
+            return CCX_OK;
+        }
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*SOLID SECTION 引用了不存在或为空的单元集合：%s", elset);
         return state->error->code;
@@ -452,23 +526,40 @@ int handle_solid_section(CcxParserState *state,
 }
 
 /*
- * 解析 *ORIENTATION 数据行：第一行六个方向数，可选第二行旋转轴和角度。
+ * 解析 *ORIENTATION 数据行：第一行六个方向数或单个分布名称，可选第二行
+ * 旋转轴和角度。
  * state：解析器状态；fields：数据字段；count：字段数量。
  * 返回值：成功返回 CCX_OK，字段数量或数值无效返回相应错误码。
  * 六个数的前三个为局部 1 轴方向向量，后三个为确定局部 1-2 平面的向量；
- * 第二行两字段为整数旋转轴 1 到 3 和角度（度）。
+ * 单字段非数值文本为 *DISTRIBUTION 分布名称；第二行两字段为整数旋转轴
+ * 1 到 3 和角度（度），分布名称同样允许追加该旋转行。
  */
 int parse_orientation_data(CcxParserState *state, char *fields[],
                            int count)
 {
     ccx_int axis;
     double angle;
+    double probe;
     int i;
 
     if (!state->orientation_has_data) {
+        if (count == 1 && !ccx_parse_double(fields[0], &probe)) {
+            if (strlen(fields[0]) >=
+                sizeof(state->orientation_distribution)) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*ORIENTATION 分布名称过长");
+                return state->error->code;
+            }
+            snprintf(state->orientation_distribution,
+                     sizeof(state->orientation_distribution), "%s",
+                     fields[0]);
+            state->orientation_is_distribution = 1;
+            state->orientation_has_data = 1;
+            return CCX_OK;
+        }
         if (count != 6) {
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                          "*ORIENTATION 第一行需要六个有限数");
+                          "*ORIENTATION 第一行需要六个有限数或一个分布名称");
             return state->error->code;
         }
         for (i = 0; i < 6; ++i) {
@@ -557,11 +648,124 @@ int handle_orientation(CcxParserState *state, const CcxKeyword *keyword)
     snprintf(state->orientation_name, sizeof(state->orientation_name), "%s",
              name);
     state->orientation_has_data = 0;
+    state->orientation_is_distribution = 0;
+    state->orientation_distribution[0] = '\0';
     state->orientation_has_rotation = 0;
     state->orientation_rotation_axis = 0;
     state->orientation_rotation_angle = 0.0;
     memset(state->orientation_raw, 0, sizeof(state->orientation_raw));
     begin_block(state, BLOCK_ORIENTATION);
+    return CCX_OK;
+}
+
+/*
+ * 解析 *DISTRIBUTION 数据行：首行默认方向行给六个方向数，后续行
+ * “ELSET,六个方向数”为指定单元集的覆盖方向。
+ * state：解析器状态；fields：数据字段；count：字段数量。
+ * 返回值：成功返回 CCX_OK，字段数量、数值或方向无效返回相应错误码。
+ * 默认方向行必须为首行且只能出现一次；覆盖方向的单元集名称允许稍后定义，
+ * 在输入结束时统一校验存在性和非空性。
+ */
+int parse_distribution_data(CcxParserState *state, char *fields[], int count)
+{
+    double raw[6];
+    int i;
+    int status;
+
+    if (state->active_distribution < 0 ||
+        state->active_distribution >= state->model->distribution_count) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "内部 *DISTRIBUTION 状态无效");
+        return state->error->code;
+    }
+    if (count != 6 && count != 7) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*DISTRIBUTION 数据行需要 6 个方向数或"
+                      "“ELSET,6 个方向数”");
+        return state->error->code;
+    }
+    if (count == 6 && state->block_data_count == 0) {
+        for (i = 0; i < 6; ++i) {
+            if (!ccx_parse_double(fields[i], &raw[i]) ||
+                !isfinite(raw[i])) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*DISTRIBUTION 方向数据必须为有限数");
+                return state->error->code;
+            }
+        }
+        status = ccx_model_add_distribution_default(
+            state->model, state->active_distribution, raw, state->error);
+        stamp_error_line(state);
+        if (status == CCX_OK) {
+            state->distribution_has_default = 1;
+        }
+        return status;
+    }
+    if (count == 6) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*DISTRIBUTION 默认方向行必须位于首行且只能出现一次");
+        return state->error->code;
+    }
+    if (state->block_data_count == 0) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*DISTRIBUTION 缺少默认方向行");
+        return state->error->code;
+    }
+    for (i = 0; i < 6; ++i) {
+        if (!ccx_parse_double(fields[i + 1], &raw[i]) ||
+            !isfinite(raw[i])) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*DISTRIBUTION 方向数据必须为有限数");
+            return state->error->code;
+        }
+    }
+    status = ccx_model_add_distribution_override(
+        state->model, state->active_distribution, fields[0], raw,
+        state->error);
+    stamp_error_line(state);
+    return status;
+}
+
+/*
+ * 处理 *DISTRIBUTION 关键字：支持 NAME 选项并要求定义位于所有分析步之前。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK；位置、选项、名称重复或缺失返回相应错误码。
+ */
+int handle_distribution(CcxParserState *state, const CcxKeyword *keyword)
+{
+    static const char *const allowed[] = {"NAME"};
+    const char *name;
+    int status;
+
+    if (state->spec->has_step) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*DISTRIBUTION 必须位于 *STEP 之前");
+        return state->error->code;
+    }
+    status = validate_options(keyword, allowed,
+                              sizeof(allowed) / sizeof(allowed[0]), state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    name = find_option(keyword, "NAME");
+    if (name == NULL) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*DISTRIBUTION 需要 NAME 选项");
+        return state->error->code;
+    }
+    if (strlen(name) >= CCX_NAME_MAX) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "分布方向名称过长");
+        return state->error->code;
+    }
+    status = ccx_model_add_distribution(state->model, name, state->error);
+    stamp_error_line(state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    state->active_distribution = state->model->distribution_count - 1;
+    state->distribution_has_default = 0;
+    begin_block(state, BLOCK_DISTRIBUTION);
     return CCX_OK;
 }
 
@@ -875,5 +1079,65 @@ int handle_mass(CcxParserState *state, const CcxKeyword *keyword)
     snprintf(state->property_elset, sizeof(state->property_elset), "%s", elset);
     state->mass_completed = 0;
     begin_block(state, BLOCK_MASS);
+    return CCX_OK;
+}
+
+/*
+ * 在全部输入读完后解析前向引用单元集合的 *SOLID SECTION。
+ * state：解析器状态。
+ * 返回值：成功返回 CCX_OK；引用的单元集合仍不存在/为空、集合含非三维
+ * 实体单元或模型创建截面失败返回相应错误码。
+ * 延迟截面只支持无需数据行的三维实体截面；解析时使用原关键字行号记录
+ * 错误位置。
+ */
+int resolve_pending_sections(CcxParserState *state)
+{
+    size_t i;
+
+    for (i = 0; i < state->pending_section_count; ++i) {
+        CcxPendingSection *pending = &state->pending_sections[i];
+        ccx_int set_index =
+            ccx_model_find_element_set(state->model, pending->elset);
+        int status;
+        ccx_int k;
+
+        state->line = pending->line;
+        if (set_index == CCX_INDEX_NONE ||
+            state->model->element_sets[set_index].count == 0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, pending->line,
+                          "*SOLID SECTION 引用了不存在或为空的单元集合：%s",
+                          pending->elset);
+            return state->error->code;
+        }
+        for (k = 0; k < state->model->element_sets[set_index].count; ++k) {
+            ccx_int element_index = ccx_model_find_element(
+                state->model, state->model->element_sets[set_index].ids[k]);
+            const CcxElementTypeInfo *info;
+
+            if (element_index == CCX_INDEX_NONE) {
+                ccx_error_set(state->error, CCX_ERR_MODEL, pending->line,
+                              "单元集合引用了不存在的单元");
+                return state->error->code;
+            }
+            info = ccx_element_type_info(
+                state->model->elements[element_index].type);
+            if (info == NULL || info->category != CCX_CATEGORY_SOLID ||
+                info->dimension != 3 ||
+                ccx_element_type_is_axisymmetric(info->type)) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED,
+                              pending->line,
+                              "单元集合尚未定义时的 *SOLID SECTION 仅支持"
+                              "三维实体单元：%s", pending->elset);
+                return state->error->code;
+            }
+        }
+        status = ccx_model_add_section_oriented(
+            state->model, pending->elset, pending->material, 1.0,
+            pending->offset, pending->orientation_index, state->error);
+        if (status != CCX_OK) {
+            stamp_error_line(state);
+            return status;
+        }
+    }
     return CCX_OK;
 }

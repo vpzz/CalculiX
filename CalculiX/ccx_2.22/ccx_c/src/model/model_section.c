@@ -5,23 +5,21 @@
 #include "model_internal.h"
 
 /*
- * 向模型加入矩形材料方向定义，并计算局部轴在整体坐标中的方向余弦。
- * model：模型；name：方向名称；system：坐标系类型，当前只支持 1（矩形）；
- * raw：六个输入数，前三个为局部 1 轴方向向量，后三个为确定局部 1-2 平面
- * 的向量；rotation_axis：额外旋转轴 1 到 3，0 表示无额外旋转；
- * rotation_angle：额外旋转角度（度）；error：错误对象。
- * 返回值：成功返回 CCX_OK；名称无效/重复、坐标系不支持、数值非有限、
- * 向量退化或旋转轴无效返回相应错误码。
- * 局部 1 轴按 raw 前三个数归一化；局部 2 轴由 raw 后三个数减去其在局部 1
- * 轴上的投影后归一化；局部 3 轴由 e1 叉乘 e2 得到，形成右手正交基。
- * 额外旋转按旧程序约定绕局部轴 rotation_axis 旋转 rotation_angle 度。
+ * 由六个方向数据构造正交基，并按需绕局部轴追加旋转。
+ * raw：前三个数为局部 1 轴参考向量，后三个数为确定局部 1-2 平面的向量；
+ * rotation_axis：额外旋转轴 1 到 3，0 表示无额外旋转；rotation_angle：
+ * 额外旋转角度（度）；axes：输出行主序 3x3 方向余弦，第 j 列为局部轴 j；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK；数值非有限、向量退化、两向量平行或旋转轴
+ * 无效返回相应错误码。局部 1 轴按 raw 前三个数归一化；局部 2 轴由 raw
+ * 后三个数减去其在局部 1 轴上的投影后归一化；局部 3 轴由 e1 叉乘 e2 得到，
+ * 形成右手正交基；额外旋转绕局部轴 rotation_axis 旋转 rotation_angle 度。
  */
-int ccx_model_add_orientation(CcxModel *model, const char *name, int system,
-                              const double raw[6], int rotation_axis,
-                              double rotation_angle, CcxError *error)
+static int orientation_build_axes(const double raw[6], int rotation_axis,
+                                  double rotation_angle, double axes[9],
+                                  CcxError *error)
 {
     static const double pi = 3.14159265358979323846;
-    CcxOrientation *orientation;
     double e1[3];
     double e2[3];
     double e3[3];
@@ -32,23 +30,9 @@ int ccx_model_add_orientation(CcxModel *model, const char *name, int system,
     double dot;
     int j;
     int k;
-    int status;
 
-    if (model == NULL || name == NULL || raw == NULL) {
+    if (raw == NULL) {
         ccx_error_set(error, CCX_ERR_MODEL, 0, "材料方向输入为空");
-        return error->code;
-    }
-    if (strlen(name) == 0 || strlen(name) >= CCX_NAME_MAX) {
-        ccx_error_set(error, CCX_ERR_INPUT, 0, "材料方向名称长度无效");
-        return error->code;
-    }
-    if (ccx_model_find_orientation(model, name) != CCX_INDEX_NONE) {
-        ccx_error_set(error, CCX_ERR_INPUT, 0, "材料方向重复定义：%s", name);
-        return error->code;
-    }
-    if (system != 1) {
-        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "材料方向坐标系类型不支持：%d", system);
         return error->code;
     }
     if (!isfinite(rotation_angle) || rotation_axis < 0 || rotation_axis > 3) {
@@ -140,6 +124,54 @@ int ccx_model_add_orientation(CcxModel *model, const char *name, int system,
         e3[1] = e1[2] * e2[0] - e1[0] * e2[2];
         e3[2] = e1[0] * e2[1] - e1[1] * e2[0];
     }
+    for (k = 0; k < 3; ++k) {
+        axes[k * 3 + 0] = e1[k];
+        axes[k * 3 + 1] = e2[k];
+        axes[k * 3 + 2] = e3[k];
+    }
+    return CCX_OK;
+}
+
+/*
+ * 向模型加入矩形材料方向定义，并计算局部轴在整体坐标中的方向余弦。
+ * model：模型；name：方向名称；system：坐标系类型，当前只支持 1（矩形）；
+ * raw：六个输入数，前三个为局部 1 轴方向向量，后三个为确定局部 1-2 平面
+ * 的向量；rotation_axis：额外旋转轴 1 到 3，0 表示无额外旋转；
+ * rotation_angle：额外旋转角度（度）；error：错误对象。
+ * 返回值：成功返回 CCX_OK；名称无效/重复、坐标系不支持、数值非有限、
+ * 向量退化或旋转轴无效返回相应错误码。
+ */
+int ccx_model_add_orientation(CcxModel *model, const char *name, int system,
+                              const double raw[6], int rotation_axis,
+                              double rotation_angle, CcxError *error)
+{
+    CcxOrientation *orientation;
+    double axes[9];
+    int j;
+    int status;
+
+    if (model == NULL || name == NULL || raw == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "材料方向输入为空");
+        return error->code;
+    }
+    if (strlen(name) == 0 || strlen(name) >= CCX_NAME_MAX) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "材料方向名称长度无效");
+        return error->code;
+    }
+    if (ccx_model_find_orientation(model, name) != CCX_INDEX_NONE) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "材料方向重复定义：%s", name);
+        return error->code;
+    }
+    if (system != 1) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "材料方向坐标系类型不支持：%d", system);
+        return error->code;
+    }
+    status = orientation_build_axes(raw, rotation_axis, rotation_angle, axes,
+                                    error);
+    if (status != CCX_OK) {
+        return status;
+    }
     status = reserve_array((void **)&model->orientations,
                            &model->orientation_capacity,
                            (size_t)model->orientation_count + 1,
@@ -151,18 +183,375 @@ int ccx_model_add_orientation(CcxModel *model, const char *name, int system,
     memset(orientation, 0, sizeof(*orientation));
     snprintf(orientation->name, sizeof(orientation->name), "%s", name);
     orientation->system = system;
+    orientation->distribution_index = CCX_INDEX_NONE;
     orientation->rotation_axis = rotation_axis;
     orientation->rotation_angle = rotation_angle;
     for (j = 0; j < 6; ++j) {
         orientation->raw[j] = raw[j];
     }
-    for (k = 0; k < 3; ++k) {
-        orientation->axes[k * 3 + 0] = e1[k];
-        orientation->axes[k * 3 + 1] = e2[k];
-        orientation->axes[k * 3 + 2] = e3[k];
+    for (j = 0; j < 9; ++j) {
+        orientation->axes[j] = axes[j];
     }
     ++model->orientation_count;
     return CCX_OK;
+}
+
+/*
+ * 向模型加入空的分布方向记录。
+ * model：模型；name：分布名称；error：错误对象。
+ * 返回值：成功返回 CCX_OK；名称为空/过长、名称重复或内存分配失败返回
+ * 相应错误码。记录创建后需要通过默认方向和覆盖方向接口填充数据。
+ */
+int ccx_model_add_distribution(CcxModel *model, const char *name,
+                               CcxError *error)
+{
+    CcxDistribution *distribution;
+    int status;
+
+    if (model == NULL || name == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "分布方向输入为空");
+        return error->code;
+    }
+    if (strlen(name) == 0 || strlen(name) >= CCX_NAME_MAX) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "分布方向名称长度无效");
+        return error->code;
+    }
+    if (ccx_model_find_distribution(model, name) != CCX_INDEX_NONE) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "分布方向重复定义：%s", name);
+        return error->code;
+    }
+    status = reserve_array((void **)&model->distributions,
+                           &model->distribution_capacity,
+                           (size_t)model->distribution_count + 1,
+                           sizeof(*model->distributions), "分布方向数组",
+                           error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    distribution = &model->distributions[model->distribution_count];
+    memset(distribution, 0, sizeof(*distribution));
+    snprintf(distribution->name, sizeof(distribution->name), "%s", name);
+    distribution->has_default = 0;
+    ++model->distribution_count;
+    return CCX_OK;
+}
+
+/*
+ * 设置分布方向的默认方向行。
+ * model：模型；distribution_index：分布方向索引；raw：六个方向数据；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK；索引无效、默认行重复、数值非有限或方向退化
+ * 返回相应错误码。
+ */
+int ccx_model_add_distribution_default(CcxModel *model,
+                                       ccx_int distribution_index,
+                                       const double raw[6], CcxError *error)
+{
+    CcxDistribution *distribution;
+    double axes[9];
+    int status;
+    int j;
+
+    if (model == NULL || raw == NULL || distribution_index < 0 ||
+        distribution_index >= model->distribution_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "分布方向索引无效");
+        return error->code;
+    }
+    distribution = &model->distributions[distribution_index];
+    if (distribution->has_default) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "分布方向默认数据行重复：%s", distribution->name);
+        return error->code;
+    }
+    status = orientation_build_axes(raw, 0, 0.0, axes, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    for (j = 0; j < 6; ++j) {
+        distribution->default_raw[j] = raw[j];
+    }
+    for (j = 0; j < 9; ++j) {
+        distribution->default_axes[j] = axes[j];
+    }
+    distribution->has_default = 1;
+    return CCX_OK;
+}
+
+/*
+ * 为分布方向加入一个单元集覆盖方向行。
+ * model：模型；distribution_index：分布方向索引；elset：单元集名称；
+ * raw：六个方向数据；error：错误对象。
+ * 返回值：成功返回 CCX_OK；索引无效、单元集名称缺失/重复、数值非有限或
+ * 方向退化返回相应错误码。单元集是否存在在 ccx_model_validate_distributions
+ * 中检查，以支持输入中稍后定义的单元集。
+ */
+int ccx_model_add_distribution_override(CcxModel *model,
+                                        ccx_int distribution_index,
+                                        const char *elset,
+                                        const double raw[6], CcxError *error)
+{
+    CcxDistribution *distribution;
+    CcxDistributionEntry *entry;
+    double axes[9];
+    int status;
+    int j;
+    size_t i;
+
+    if (model == NULL || elset == NULL || raw == NULL ||
+        distribution_index < 0 ||
+        distribution_index >= model->distribution_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "分布方向覆盖输入无效");
+        return error->code;
+    }
+    if (strlen(elset) == 0 || strlen(elset) >= CCX_NAME_MAX) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "分布方向单元集名称无效");
+        return error->code;
+    }
+    distribution = &model->distributions[distribution_index];
+    for (i = 0; i < (size_t)distribution->entry_count; ++i) {
+        if (ccx_names_equal(distribution->entries[i].elset, elset)) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "分布方向单元集覆盖重复：%s", elset);
+            return error->code;
+        }
+    }
+    status = orientation_build_axes(raw, 0, 0.0, axes, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = reserve_array((void **)&distribution->entries,
+                           &distribution->entry_capacity,
+                           (size_t)distribution->entry_count + 1,
+                           sizeof(*distribution->entries),
+                           "分布方向覆盖数组", error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    entry = &distribution->entries[distribution->entry_count];
+    memset(entry, 0, sizeof(*entry));
+    snprintf(entry->elset, sizeof(entry->elset), "%s", elset);
+    entry->elset_index = CCX_INDEX_NONE;
+    for (j = 0; j < 6; ++j) {
+        entry->raw[j] = raw[j];
+    }
+    for (j = 0; j < 9; ++j) {
+        entry->axes[j] = axes[j];
+    }
+    ++distribution->entry_count;
+    return CCX_OK;
+}
+
+/*
+ * 在全部输入解析完成后校验分布方向，并解析覆盖方向的单元集索引。
+ * model：模型；error：错误对象。
+ * 返回值：成功返回 CCX_OK；缺少默认方向行、覆盖方向引用了不存在或为空
+ * 的单元集返回相应错误码。函数会把每个覆盖方向的 elset_index 设置为对应
+ * 单元集数组索引。
+ */
+int ccx_model_validate_distributions(CcxModel *model, CcxError *error)
+{
+    size_t d;
+    size_t i;
+
+    if (model == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "分布方向校验模型为空");
+        return error->code;
+    }
+    for (d = 0; d < (size_t)model->distribution_count; ++d) {
+        CcxDistribution *distribution = &model->distributions[d];
+
+        if (!distribution->has_default) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "分布方向缺少默认方向行：%s", distribution->name);
+            return error->code;
+        }
+        for (i = 0; i < (size_t)distribution->entry_count; ++i) {
+            CcxDistributionEntry *entry = &distribution->entries[i];
+            ccx_int set_index =
+                ccx_model_find_element_set(model, entry->elset);
+
+            if (set_index == CCX_INDEX_NONE) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "分布方向引用了不存在的单元集：%s",
+                              entry->elset);
+                return error->code;
+            }
+            if (model->element_sets[set_index].count == 0) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "分布方向引用了为空的单元集：%s",
+                              entry->elset);
+                return error->code;
+            }
+            entry->elset_index = set_index;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 向模型加入引用分布方向的方向定义。
+ * model：模型；name：方向名称；distribution_name：分布名称；system：
+ * 坐标系类型，当前只支持 1（矩形）；rotation_axis：额外旋转轴 1 到 3，
+ * 0 表示无额外旋转；rotation_angle：额外旋转角度（度）；error：错误对象。
+ * 返回值：成功返回 CCX_OK；名称重复、分布未定义、坐标系不支持、旋转参数
+ * 无效或分配失败返回相应错误码。
+ * 方向记录保存分布索引和额外旋转，axes 预置为默认方向经额外旋转后的正交基；
+ * 逐单元方向必须通过 ccx_model_orientation_axes_for_element 查询。
+ */
+int ccx_model_add_orientation_distribution(CcxModel *model, const char *name,
+                                           const char *distribution_name,
+                                           int system, int rotation_axis,
+                                           double rotation_angle,
+                                           CcxError *error)
+{
+    CcxOrientation *orientation;
+    CcxDistribution *distribution;
+    ccx_int distribution_index;
+    double axes[9];
+    int status;
+    int j;
+
+    if (model == NULL || name == NULL || distribution_name == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "分布方向引用输入为空");
+        return error->code;
+    }
+    if (strlen(name) == 0 || strlen(name) >= CCX_NAME_MAX) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "材料方向名称长度无效");
+        return error->code;
+    }
+    if (ccx_model_find_orientation(model, name) != CCX_INDEX_NONE) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "材料方向重复定义：%s", name);
+        return error->code;
+    }
+    distribution_index =
+        ccx_model_find_distribution(model, distribution_name);
+    if (distribution_index == CCX_INDEX_NONE) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "材料方向引用了不存在的分布方向：%s",
+                      distribution_name);
+        return error->code;
+    }
+    if (system != 1) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "材料方向坐标系类型不支持：%d", system);
+        return error->code;
+    }
+    distribution = &model->distributions[distribution_index];
+    if (!distribution->has_default) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "分布方向缺少默认方向行：%s", distribution->name);
+        return error->code;
+    }
+    if (distribution->referenced) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "分布方向已被其他材料方向引用：%s",
+                      distribution->name);
+        return error->code;
+    }
+    status = orientation_build_axes(distribution->default_raw, rotation_axis,
+                                    rotation_angle, axes, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = reserve_array((void **)&model->orientations,
+                           &model->orientation_capacity,
+                           (size_t)model->orientation_count + 1,
+                           sizeof(*model->orientations), "材料方向数组", error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    orientation = &model->orientations[model->orientation_count];
+    memset(orientation, 0, sizeof(*orientation));
+    snprintf(orientation->name, sizeof(orientation->name), "%s", name);
+    orientation->system = system;
+    orientation->distribution_index = distribution_index;
+    orientation->rotation_axis = rotation_axis;
+    orientation->rotation_angle = rotation_angle;
+    for (j = 0; j < 6; ++j) {
+        orientation->raw[j] = distribution->default_raw[j];
+    }
+    for (j = 0; j < 9; ++j) {
+        orientation->axes[j] = axes[j];
+    }
+    distribution->referenced = 1;
+    ++model->orientation_count;
+    return CCX_OK;
+}
+
+/*
+ * 查询指定单元的有效材料方向正交基。
+ * model：模型；orientation_index：方向索引；element_id：单元用户编号；
+ * axes：输出行主序 3x3 方向余弦；error：错误对象。
+ * 返回值：成功返回 CCX_OK；方向索引无效、分布索引或单元集索引未解析、
+ * 缺少默认方向返回相应错误码。
+ * 普通方向直接返回其正交基；分布方向按覆盖行输入顺序检查单元是否属于
+ * 对应单元集，最后一个命中的覆盖行优先，均未命中时使用默认方向，再施加
+ * 方向定义中的额外旋转。
+ */
+int ccx_model_orientation_axes_for_element(const CcxModel *model,
+                                           ccx_int orientation_index,
+                                           ccx_int element_id,
+                                           double axes[9], CcxError *error)
+{
+    const CcxOrientation *orientation;
+    const CcxDistribution *distribution;
+    const double *selected_raw;
+    size_t i;
+    int status;
+    int j;
+
+    if (model == NULL || axes == NULL || orientation_index < 0 ||
+        orientation_index >= model->orientation_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "单元材料方向索引无效");
+        return error->code;
+    }
+    orientation = &model->orientations[orientation_index];
+    if (orientation->distribution_index == CCX_INDEX_NONE) {
+        for (j = 0; j < 9; ++j) {
+            axes[j] = orientation->axes[j];
+        }
+        return CCX_OK;
+    }
+    if (orientation->distribution_index < 0 ||
+        orientation->distribution_index >= model->distribution_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "材料方向引用了不存在的分布方向");
+        return error->code;
+    }
+    distribution =
+        &model->distributions[orientation->distribution_index];
+    if (!distribution->has_default) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "分布方向缺少默认方向行：%s", distribution->name);
+        return error->code;
+    }
+    selected_raw = distribution->default_raw;
+    for (i = 0; i < (size_t)distribution->entry_count; ++i) {
+        const CcxDistributionEntry *entry = &distribution->entries[i];
+        const CcxIdSet *set;
+        int matched = 0;
+        size_t k;
+
+        if (entry->elset_index < 0 ||
+            entry->elset_index >= model->element_set_count) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "分布方向单元集索引尚未解析：%s", entry->elset);
+            return error->code;
+        }
+        set = &model->element_sets[entry->elset_index];
+        for (k = 0; k < (size_t)set->count; ++k) {
+            if (set->ids[k] == element_id) {
+                matched = 1;
+                break;
+            }
+        }
+        if (matched) {
+            selected_raw = entry->raw;
+        }
+    }
+    status = orientation_build_axes(selected_raw, orientation->rotation_axis,
+                                    orientation->rotation_angle, axes, error);
+    return status;
 }
 
 /*

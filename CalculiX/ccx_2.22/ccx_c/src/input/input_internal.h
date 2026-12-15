@@ -47,6 +47,7 @@ typedef enum CcxBlock {
     BLOCK_MATERIAL,
     BLOCK_ELASTIC,
     BLOCK_ORIENTATION,
+    BLOCK_DISTRIBUTION,
     BLOCK_PLASTIC,
     BLOCK_CYCLIC_HARDENING,
     BLOCK_HYPERELASTIC,
@@ -88,6 +89,19 @@ typedef enum CcxBlock {
     BLOCK_DASHPOT,
     BLOCK_MASS
 } CcxBlock;
+
+/*
+ * 前向引用单元集合的 *SOLID SECTION 延迟记录。
+ * elset/material 为截面引用的单元集合和材料名称；offset 为截面偏移；
+ * orientation_index 为材料方向索引，无则为 -1；line 为关键字所在行号。
+ */
+typedef struct CcxPendingSection {
+    char elset[CCX_NAME_MAX];         /* 单元集合名称。 */
+    char material[CCX_NAME_MAX];      /* 材料名称。 */
+    double offset;                    /* 截面偏移。 */
+    ccx_int orientation_index;        /* 材料方向索引。 */
+    size_t line;                      /* 关键字所在输入行号。 */
+} CcxPendingSection;
 
 /*
  * 输入文件解析过程中的临时状态。
@@ -175,10 +189,18 @@ typedef struct CcxParserState {
     char orientation_name[CCX_NAME_MAX];                  /* 当前 *ORIENTATION 名称。 */
     int orientation_system;                               /* 当前 *ORIENTATION 坐标系类型：1 矩形。 */
     int orientation_has_data;                             /* 当前 *ORIENTATION 是否已读第一行六个数。 */
+    int orientation_is_distribution;                      /* 当前 *ORIENTATION 是否引用分布名称。 */
+    char orientation_distribution[CCX_NAME_MAX];          /* 当前引用的分布名称。 */
     int orientation_has_rotation;                         /* 当前 *ORIENTATION 是否已读额外旋转行。 */
     int orientation_rotation_axis;                        /* 当前额外旋转轴 0 到 3。 */
     double orientation_rotation_angle;                    /* 当前额外旋转角度（度）。 */
     double orientation_raw[6];                            /* 当前 *ORIENTATION 六个方向数据。 */
+    ccx_int active_distribution;                          /* 当前 *DISTRIBUTION 索引，无则为 -1。 */
+    int distribution_has_default;                         /* 当前 *DISTRIBUTION 是否已读默认方向行。 */
+    int section_pending;                                  /* 当前 *SOLID SECTION 是否延迟到输入结束解析。 */
+    CcxPendingSection *pending_sections;                  /* 延迟截面记录数组，由解析器释放。 */
+    size_t pending_section_count;                         /* 延迟截面数量。 */
+    size_t pending_section_capacity;                      /* 延迟截面数组容量。 */
 } CcxParserState;
 
 /* 模块内部跨文件函数声明。 */
@@ -194,6 +216,7 @@ int parse_elset_data(CcxParserState *state, char *fields[], int count);
 int parse_boundary_data(CcxParserState *state, char *fields[], int count);
 int parse_elastic_data(CcxParserState *state, char *fields[], int count);
 int parse_orientation_data(CcxParserState *state, char *fields[], int count);
+int parse_distribution_data(CcxParserState *state, char *fields[], int count);
 int parse_heading_data(CcxParserState *state, char *fields[], int count);
 int parse_plastic_data(CcxParserState *state, char *fields[], int count);
 int parse_cyclic_data(CcxParserState *state, char *fields[], int count);
@@ -240,6 +263,8 @@ int handle_boundary(CcxParserState *state, const CcxKeyword *keyword);
 int handle_material(CcxParserState *state, const CcxKeyword *keyword);
 int handle_elastic(CcxParserState *state, const CcxKeyword *keyword);
 int handle_orientation(CcxParserState *state, const CcxKeyword *keyword);
+int handle_distribution(CcxParserState *state, const CcxKeyword *keyword);
+int resolve_pending_sections(CcxParserState *state);
 int handle_heading(CcxParserState *state, const CcxKeyword *keyword);
 int handle_plastic(CcxParserState *state, const CcxKeyword *keyword);
 int handle_creep(CcxParserState *state, const CcxKeyword *keyword);

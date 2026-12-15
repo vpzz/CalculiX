@@ -93,6 +93,9 @@ void ccx_model_free(CcxModel *model)
     for (i = 0; i < (size_t)model->interaction_count; ++i) {
         free(model->interactions[i].tabular_points);
     }
+    for (i = 0; i < (size_t)model->distribution_count; ++i) {
+        free(model->distributions[i].entries);
+    }
     free(model->amplitudes);
     free(model->equations);
     free(model->rigid_bodies);
@@ -107,6 +110,7 @@ void ccx_model_free(CcxModel *model)
     free(model->materials);
     free(model->sections);
     free(model->orientations);
+    free(model->distributions);
     free(model->constraints);
     free(model->loads);
     free(model->dloads);
@@ -175,6 +179,23 @@ ccx_int ccx_model_find_orientation(const CcxModel *model, const char *name)
 
     for (i = 0; i < (size_t)model->orientation_count; ++i) {
         if (ccx_names_equal(model->orientations[i].name, name)) {
+            return (ccx_int)i;
+        }
+    }
+    return CCX_INDEX_NONE;
+}
+
+/*
+ * 按名称查找分布方向定义，名称比较不区分大小写。
+ * model：模型；name：分布名称。
+ * 返回值：找到返回从 0 开始的数组索引，找不到返回 CCX_INDEX_NONE。
+ */
+ccx_int ccx_model_find_distribution(const CcxModel *model, const char *name)
+{
+    size_t i;
+
+    for (i = 0; i < (size_t)model->distribution_count; ++i) {
+        if (ccx_names_equal(model->distributions[i].name, name)) {
             return (ccx_int)i;
         }
     }
