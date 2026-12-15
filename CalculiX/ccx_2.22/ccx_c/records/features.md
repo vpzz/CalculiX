@@ -1,4 +1,4 @@
-# 阶段1至阶段9功能与模块对应表（含阶段10/11/12扩展）
+# 阶段1至阶段9功能与模块对应表（含阶段10/11/12/13扩展）
 
 阶段1至阶段9各会话完成报告中的限制已合并去重到 `records/limitations.md`；本文件保留按功能模块和阶段的原始登记。
 
@@ -95,7 +95,7 @@
 
 ## 阶段12单点减缩积分与沙漏控制
 
-以下功能在阶段11之后新增，当前有效限制以 `records/limitations.md` 的阶段10/11/12节为准。
+以下功能在阶段11之后新增，当前有效限制以 `records/limitations.md` 的阶段10至阶段13节为准。
 
 | 功能 | 新模块/接口 | 验证 |
 | --- | --- | --- |
@@ -103,6 +103,18 @@
 | 正交沙漏模态与稳定刚度 | `src/solid.c` 的 `solid_hourglass_modes`、`solid_hourglass_shear_modulus`、`solid_hourglass_accumulate`、`ccx_solid_hourglass_stiffness`；`include/element.h` 声明 | 沙漏刚度对称、非零、对刚体平移/转动和常应变场零作用、畸变几何仍保持正交、沙漏模态正稳定能量、与剪切模量成正比、完全积分单元零沙漏刚度、超弹性初始剪切模量回退测试 |
 | 减缩单元质量、体力与热载荷一致性 | `src/solid.c` 的 `solid_load_quadrature` 对减缩单元质量和体力采用完全积分；热载荷沿用减缩积分；单积分点结果节点外推为常值 | 新增类型的质量/体力/热模块测试；C3D8R 热一致性、CPS4R/CPE4R 单轴端到端测试 |
 | 非线性路径中的 C3D8R 沙漏力与切线 | `src/nlgeom.c` 的 `nl_solid_internal` 在参考几何上装配 `K_hg*u` 到内力和切线 | C3D8R 小载荷 NLGEOM 与线性静力一致、大变形收敛与反力平衡；C3D8R 单轴立方体 J2 塑性（单积分点应力/塑性应变）和 Neo-Hooke 超弹性整体测试 |
+
+## 阶段13轴对称实体单元
+
+以下功能在阶段12之后新增，当前有效限制以 `records/limitations.md` 的阶段10/11/12/13节为准。
+
+| 功能 | 新模块/接口 | 验证 |
+| --- | --- | --- |
+| `CAX3`、`CAX4`、`CAX6`、`CAX8` 轴对称实体单元 | `include/element_types.h` 的类型枚举与 `ccx_element_type_is_axisymmetric`；`src/element_types.c` 类型表项（二维、每节点 2 自由度）；`src/output.c` 的 FRD 类型映射 | 类型名称/节点数/自由度/积分点数、`CAX3` 采用 3 点积分、四种类型形状函数单位分解、导数零和性质与正雅可比模块测试；四种类型自由热膨胀整体输入求解 |
+| 轴对称几何、刚度、质量与载荷 | `src/solid.c` 的 `solid_integration_measure`、`solid_material_matrix`、`build_b_matrix` 环向应变项 `N/r`；刚度/热载荷/结果采用三维各向同性矩阵；质量、体力、热载荷和压力按 `2*pi*r` 积分 | 常应变场应变能、积分点应变/应力解析检查；环向应变与 3D 本构矩阵测试；压力/体力/质量合力解析检查；自由热膨胀应力零且 `K*u_free=F_th` 一致性检查 |
+| 轴对称压力载荷与结果 | `src/solid.c` 的 `ccx_solid_pressure_load` 边积分乘 `2*pi*r`；`ccx_solid_integration_results` 跳过平面应力 `zz` 覆盖并输出径向/轴向/环向分量 | 底边、内边压力合力解析检查；厚壁圆筒内压 `CAX4` 和 `CAX8` 整体位移与 Lamé 平面应力解比较（2%/0.5% 容差） |
+| 轴对称初始应力几何刚度 | `src/solid.c` 的 `ccx_solid_geometric_stiffness` 采用柱坐标梯度，径向位移分量含 `N/r` 梯度，轴向位移分量不含环向梯度 | 环向应力几何刚度对称、径向块正定且轴向块零；轴向应力几何刚度径向块与轴向块相等；测试覆盖 `CAX3/CAX4/CAX6/CAX8` |
+| 轴对称截面与输入边界 | `src/input.c` 的 `section_data_optional`：轴对称 `*SOLID SECTION` 厚度行可省略（默认 1），存在时校验为正且被忽略；超过一行明确报错 | 四种类型无厚度行自由热膨胀整体输入；圆筒输入带厚度行；`CAX4R` 未支持类型报错；负积分半径刚度计算报错 |
 
 ## 阶段9总体验证与接口清理
 

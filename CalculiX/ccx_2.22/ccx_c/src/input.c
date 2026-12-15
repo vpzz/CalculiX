@@ -94,6 +94,7 @@ typedef struct CcxParserState {
     int element_pending_count;                            /* 续接单元已缓存字段数。 */
     ccx_int element_pending[CCX_MAX_ELEMENT_NODES + 1];   /* 续接单元字段缓存。 */
     int section_needs_data;                               /* 截面是否需要面积/厚度行。 */
+    int section_data_optional;                            /* 轴对称截面厚度行是否可省略。 */
     double section_offset;                                /* 当前 *SOLID SECTION 的 OFFSET。 */
     double expansion_zero;                                /* 当前 *EXPANSION 的 ZERO 参考温度。 */
     char section_elset[CCX_NAME_MAX];                     /* 当前截面单元集合名。 */
@@ -519,7 +520,21 @@ static int finish_block(CcxParserState *state)
         }
         break;
     case BLOCK_SOLID_SECTION:
-        if ((state->section_needs_data && state->block_data_count != 1) ||
+        if (state->section_data_optional) {
+            if (state->block_data_count > 1) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                              "*SOLID SECTION 轴对称截面最多一行厚度数据");
+                status = state->error->code;
+            } else if (state->block_data_count == 0) {
+                status = ccx_model_add_section_full(
+                    state->model, state->section_elset,
+                    state->section_material, 1.0, state->section_offset,
+                    state->error);
+                if (status != CCX_OK) {
+                    stamp_error_line(state);
+                }
+            }
+        } else if ((state->section_needs_data && state->block_data_count != 1) ||
             (!state->section_needs_data && state->block_data_count != 0)) {
             ccx_error_set(state->error, CCX_ERR_INPUT, line,
                           "关键字 %s 的数据行数量与单元维数不符",
@@ -3724,6 +3739,11 @@ static int handle_solid_section(CcxParserState *state,
              material);
     state->section_offset = offset_value;
     state->section_needs_data = (info->dimension != 3);
+    state->section_data_optional =
+        (info->category == CCX_CATEGORY_SOLID &&
+         ccx_element_type_is_axisymmetric(info->type))
+            ? 1
+            : 0;
     if (!state->section_needs_data) {
         status = ccx_model_add_section_full(state->model, elset, material,
                                             1.0, offset_value, state->error);

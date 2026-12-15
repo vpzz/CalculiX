@@ -40,7 +40,11 @@ static const CcxElementTypeInfo element_type_table[] = {
     {"B32R", CCX_ELEMENT_B32R, CCX_SHAPE_TRUSS, CCX_CATEGORY_BEAM, 1, 3, 6, 2, 0, 0},
     {"CPS4R", CCX_ELEMENT_CPS4R, CCX_SHAPE_QUAD4, CCX_CATEGORY_SOLID, 2, 4, 2, 1, 4, 2},
     {"CPE4R", CCX_ELEMENT_CPE4R, CCX_SHAPE_QUAD4, CCX_CATEGORY_SOLID, 2, 4, 2, 1, 4, 2},
-    {"C3D8R", CCX_ELEMENT_C3D8R, CCX_SHAPE_HEX8, CCX_CATEGORY_SOLID, 3, 8, 3, 1, 6, 4}
+    {"C3D8R", CCX_ELEMENT_C3D8R, CCX_SHAPE_HEX8, CCX_CATEGORY_SOLID, 3, 8, 3, 1, 6, 4},
+    {"CAX3", CCX_ELEMENT_CAX3, CCX_SHAPE_TRI3, CCX_CATEGORY_SOLID, 2, 3, 2, 3, 3, 2},
+    {"CAX4", CCX_ELEMENT_CAX4, CCX_SHAPE_QUAD4, CCX_CATEGORY_SOLID, 2, 4, 2, 4, 4, 2},
+    {"CAX6", CCX_ELEMENT_CAX6, CCX_SHAPE_TRI6, CCX_CATEGORY_SOLID, 2, 6, 2, 3, 3, 3},
+    {"CAX8", CCX_ELEMENT_CAX8, CCX_SHAPE_QUAD8, CCX_CATEGORY_SOLID, 2, 8, 2, 9, 4, 3}
 };
 
 /*
@@ -79,4 +83,15 @@ int ccx_element_type_from_name(const char *name, CcxElementType *type)
         }
     }
     return 0;
+}
+
+/*
+ * 判断单元类型是否为轴对称实体单元。
+ * type：单元类型编号。
+ * 返回值：CAX3、CAX4、CAX6 或 CAX8 返回 1，其他类型返回 0。
+ */
+int ccx_element_type_is_axisymmetric(CcxElementType type)
+{
+    return type == CCX_ELEMENT_CAX3 || type == CCX_ELEMENT_CAX4 ||
+           type == CCX_ELEMENT_CAX6 || type == CCX_ELEMENT_CAX8;
 }

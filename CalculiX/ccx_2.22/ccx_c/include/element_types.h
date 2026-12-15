@@ -49,7 +49,11 @@ typedef enum CcxElementType {
     CCX_ELEMENT_B32R,
     CCX_ELEMENT_CPS4R,
     CCX_ELEMENT_CPE4R,
-    CCX_ELEMENT_C3D8R
+    CCX_ELEMENT_C3D8R,
+    CCX_ELEMENT_CAX3,
+    CCX_ELEMENT_CAX4,
+    CCX_ELEMENT_CAX6,
+    CCX_ELEMENT_CAX8
 } CcxElementType;
 
 /*
@@ -99,5 +103,6 @@ typedef struct CcxElementTypeInfo {
 
 const CcxElementTypeInfo *ccx_element_type_info(CcxElementType type);
 int ccx_element_type_from_name(const char *name, CcxElementType *type);
+int ccx_element_type_is_axisymmetric(CcxElementType type);
 
 #endif

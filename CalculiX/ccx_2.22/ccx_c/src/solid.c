@@ -10,6 +10,8 @@
 #define CCX_MATRIX_SINGULAR_TOL 1.0e-13
 /* 单点减缩积分单元的沙漏控制系数，与沙漏梯度积分共同决定稳定刚度。 */
 #define CCX_HOURGLASS_COEFFICIENT 0.01
+/* 圆周率常数，用于轴对称单元的体积和表面积分。 */
+static const double ccx_pi = 3.14159265358979323846;
 
 /* 一维三角形、四边形和四面体常用常数。 */
 static const double ccx_inv_sqrt3 = 0.57735026918962576451;
@@ -347,15 +349,20 @@ const CcxQuadratureRule *ccx_solid_quadrature(CcxElementType type)
         return &tri1_rule;
     case CCX_ELEMENT_CPS6:
     case CCX_ELEMENT_CPE6:
+    case CCX_ELEMENT_CAX6:
+        return &tri3_rule;
+    case CCX_ELEMENT_CAX3:
         return &tri3_rule;
     case CCX_ELEMENT_CPS4:
     case CCX_ELEMENT_CPE4:
+    case CCX_ELEMENT_CAX4:
         return &quad4_rule;
     case CCX_ELEMENT_CPS4R:
     case CCX_ELEMENT_CPE4R:
         return &quad1_rule;
     case CCX_ELEMENT_CPS8:
     case CCX_ELEMENT_CPE8:
+    case CCX_ELEMENT_CAX8:
         return &quad8_rule;
     case CCX_ELEMENT_C3D4:
         return &tet1_rule;
@@ -416,6 +423,66 @@ static const CcxQuadratureRule *solid_load_quadrature(CcxElementType type)
         return &hex8_full_rule;
     }
     return ccx_solid_quadrature(type);
+}
+
+/*
+ * 计算积分点的轴对称半径和体积权重。
+ * geometry：实体单元几何；shape：当前积分点形状函数；rule_weight：积分规则
+ * 权重；volume_weight：输出体积（二维为面积乘厚度或 2*pi*r）权重；radius：输出
+ * 轴对称半径，非轴对称单元或调用方不需要时可为 NULL；error：错误对象。
+ * 轴对称单元以节点 x 坐标为径向坐标、y 坐标为轴向坐标，体积权重为
+ * rule_weight*jacobian_det*2*pi*r；其他二维单元乘厚度，三维单元不附加因子。
+ * 返回值：成功返回 CCX_OK，轴对称半径非正或非有限返回 CCX_ERR_MODEL。
+ */
+static int solid_integration_measure(const CcxSolidGeometry *geometry,
+                                     const CcxSolidShape *shape,
+                                     double rule_weight,
+                                     double *volume_weight, double *radius,
+                                     CcxError *error)
+{
+    double point_radius = 0.0;
+    int i;
+
+    if (ccx_element_type_is_axisymmetric(geometry->type)) {
+        for (i = 0; i < geometry->node_count; ++i) {
+            point_radius += shape->shape[i] * geometry->node_coordinates[i][0];
+        }
+        if (!(point_radius > 0.0) || !isfinite(point_radius)) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "轴对称单元积分点半径必须为正");
+            return error->code;
+        }
+        *volume_weight = rule_weight * shape->jacobian_det * 2.0 * ccx_pi *
+                         point_radius;
+    } else {
+        *volume_weight = rule_weight * shape->jacobian_det;
+        if (geometry->dimension == 2) {
+            *volume_weight *= geometry->thickness;
+        }
+    }
+    if (radius != NULL) {
+        *radius = point_radius;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 按实体单元类型形成线弹性本构矩阵。
+ * geometry：实体几何，轴对称单元使用完整三维各向同性矩阵并把 z 分量作为环向；
+ * material：线弹性材料；d_matrix：输出 6x6 扁平矩阵；error：错误对象。
+ * 返回值：成功返回 CCX_OK，材料或维数无效返回相应错误码。
+ */
+static int solid_material_matrix(const CcxSolidGeometry *geometry,
+                                 const CcxMaterial *material,
+                                 double d_matrix[36], CcxError *error)
+{
+    int dimension = ccx_element_type_is_axisymmetric(geometry->type)
+                        ? 3
+                        : geometry->dimension;
+
+    return ccx_elastic_solid_matrix(material, dimension,
+                                    solid_plane_strain_type(geometry->type),
+                                    d_matrix, error);
 }
 
 /*
@@ -1269,15 +1336,19 @@ int ccx_solid_shape_evaluate(const CcxSolidGeometry *geometry,
 
 /*
  * 形成当前积分点的应变-位移矩阵 B，列顺序按节点自由度排列。
- * geometry：实体单元几何；shape：形状函数；b_matrix：输出 6x60 矩阵。
+ * geometry：实体单元几何；shape：形状函数；radius：当前积分点的轴对称半径，
+ * 非轴对称单元不使用；b_matrix：输出 6x60 矩阵。
+ * 轴对称单元把 z 分量作为环向应变，B[2][径向自由度] = N/r。
  */
 static void build_b_matrix(const CcxSolidGeometry *geometry,
                            const CcxSolidShape *shape,
+                           double radius,
                            double b_matrix[CCX_SOLID_COMPONENTS]
                                            [CCX_MAX_ELEMENT_DOFS])
 {
     int node;
     int col;
+    int axisymmetric = ccx_element_type_is_axisymmetric(geometry->type);
 
     memset(b_matrix, 0,
            CCX_SOLID_COMPONENTS * CCX_MAX_ELEMENT_DOFS * sizeof(**b_matrix));
@@ -1288,6 +1359,9 @@ static void build_b_matrix(const CcxSolidGeometry *geometry,
             b_matrix[1][col + 1] = shape->derivative_global[node][1];
             b_matrix[3][col] = shape->derivative_global[node][1];
             b_matrix[3][col + 1] = shape->derivative_global[node][0];
+            if (axisymmetric) {
+                b_matrix[2][col] = shape->shape[node] / radius;
+            }
         } else {
             col = node * 3;
             b_matrix[0][col] = shape->derivative_global[node][0];
@@ -1318,6 +1392,7 @@ int ccx_solid_stiffness(const CcxSolidGeometry *geometry,
     double b_matrix[CCX_SOLID_COMPONENTS][CCX_MAX_ELEMENT_DOFS];
     double db_matrix[CCX_SOLID_COMPONENTS][CCX_MAX_ELEMENT_DOFS];
     double volume_weight;
+    double radius = 0.0;
     double value;
     int dof_count;
     int point;
@@ -1330,9 +1405,7 @@ int ccx_solid_stiffness(const CcxSolidGeometry *geometry,
         ccx_error_set(error, CCX_ERR_MODEL, 0, "实体刚度输入为空");
         return error->code;
     }
-    status = ccx_elastic_solid_matrix(material, geometry->dimension,
-                                      solid_plane_strain_type(geometry->type),
-                                      d_matrix, error);
+    status = solid_material_matrix(geometry, material, d_matrix, error);
     if (status != CCX_OK) {
         return status;
     }
@@ -1350,7 +1423,13 @@ int ccx_solid_stiffness(const CcxSolidGeometry *geometry,
         if (status != CCX_OK) {
             return status;
         }
-        build_b_matrix(geometry, &shape, b_matrix);
+        status = solid_integration_measure(geometry, &shape,
+                                           rule->points[point].weight,
+                                           &volume_weight, &radius, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        build_b_matrix(geometry, &shape, radius, b_matrix);
         memset(db_matrix, 0, sizeof(db_matrix));
         for (i = 0; i < CCX_SOLID_COMPONENTS; ++i) {
             for (j = 0; j < dof_count; ++j) {
@@ -1361,10 +1440,6 @@ int ccx_solid_stiffness(const CcxSolidGeometry *geometry,
                 }
                 db_matrix[i][j] = value;
             }
-        }
-        volume_weight = rule->points[point].weight * shape.jacobian_det;
-        if (geometry->dimension == 2) {
-            volume_weight *= geometry->thickness;
         }
         for (i = 0; i < dof_count; ++i) {
             for (j = 0; j < dof_count; ++j) {
@@ -1423,11 +1498,13 @@ int ccx_solid_mass(const CcxSolidGeometry *geometry,
         if (status != CCX_OK) {
             return status;
         }
-        weight = material->density * rule->points[point].weight *
-                 shape.jacobian_det;
-        if (geometry->dimension == 2) {
-            weight *= geometry->thickness;
+        status = solid_integration_measure(geometry, &shape,
+                                           rule->points[point].weight,
+                                           &weight, NULL, error);
+        if (status != CCX_OK) {
+            return status;
         }
+        weight *= material->density;
         for (i = 0; i < geometry->node_count; ++i) {
             for (j = 0; j < geometry->node_count; ++j) {
                 for (component = 0; component < geometry->dof_per_node;
@@ -1457,6 +1534,9 @@ int ccx_solid_geometric_stiffness(const CcxSolidGeometry *geometry,
     const CcxQuadratureRule *rule;
     CcxSolidShape shape;
     double stress_matrix[3][3];
+    double axisym_stress[3][3];
+    double axisym_gradient[CCX_MAX_ELEMENT_NODES][2][3];
+    double radius = 0.0;
     double value;
     double weight;
     int dof_count;
@@ -1468,6 +1548,7 @@ int ccx_solid_geometric_stiffness(const CcxSolidGeometry *geometry,
     int a;
     int b;
     int status;
+    int component;
 
     if (geometry == NULL || point_stresses == NULL || stiffness == NULL) {
         ccx_error_set(error, CCX_ERR_MODEL, 0, "实体几何刚度输入为空");
@@ -1492,6 +1573,48 @@ int ccx_solid_geometric_stiffness(const CcxSolidGeometry *geometry,
         if (status != CCX_OK) {
             return status;
         }
+        status = solid_integration_measure(geometry, &shape,
+                                           rule->points[point].weight,
+                                           &weight, &radius, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        if (ccx_element_type_is_axisymmetric(geometry->type)) {
+            memset(axisym_stress, 0, sizeof(axisym_stress));
+            axisym_stress[0][0] = stress[0];
+            axisym_stress[1][1] = stress[2];
+            axisym_stress[2][2] = stress[1];
+            axisym_stress[0][2] = stress[3];
+            axisym_stress[2][0] = stress[3];
+            for (a = 0; a < geometry->node_count; ++a) {
+                axisym_gradient[a][0][0] = shape.derivative_global[a][0];
+                axisym_gradient[a][0][1] = shape.shape[a] / radius;
+                axisym_gradient[a][0][2] = shape.derivative_global[a][1];
+                axisym_gradient[a][1][0] = shape.derivative_global[a][0];
+                axisym_gradient[a][1][1] = 0.0;
+                axisym_gradient[a][1][2] = shape.derivative_global[a][1];
+            }
+            for (a = 0; a < geometry->node_count; ++a) {
+                for (b = 0; b < geometry->node_count; ++b) {
+                    for (component = 0; component < 2; ++component) {
+                        value = 0.0;
+                        for (p = 0; p < 3; ++p) {
+                            for (q = 0; q < 3; ++q) {
+                                value += axisym_gradient[a][component][p] *
+                                         axisym_stress[p][q] *
+                                         axisym_gradient[b][component][q];
+                            }
+                        }
+                        stiffness[(size_t)(a * geometry->dof_per_node +
+                                          component) *
+                                      (size_t)dof_count +
+                                  (size_t)(b * geometry->dof_per_node +
+                                           component)] += value * weight;
+                    }
+                }
+            }
+            continue;
+        }
         stress_matrix[0][0] = stress[0];
         stress_matrix[1][1] = stress[1];
         stress_matrix[2][2] = stress[2];
@@ -1501,10 +1624,6 @@ int ccx_solid_geometric_stiffness(const CcxSolidGeometry *geometry,
         stress_matrix[2][0] = stress[4];
         stress_matrix[1][2] = stress[5];
         stress_matrix[2][1] = stress[5];
-        weight = rule->points[point].weight * shape.jacobian_det;
-        if (geometry->dimension == 2) {
-            weight *= geometry->thickness;
-        }
         for (a = 0; a < geometry->node_count; ++a) {
             for (b = 0; b < geometry->node_count; ++b) {
                 value = 0.0;
@@ -1673,6 +1792,7 @@ int ccx_solid_pressure_load(const CcxSolidGeometry *geometry, int face,
     CcxShapeFamily surface_family;
     double r;
     double s;
+    double point_radius;
 
     if (geometry == NULL || load == NULL) {
         ccx_error_set(error, CCX_ERR_MODEL, 0, "压力载荷输入为空");
@@ -1719,7 +1839,23 @@ int ccx_solid_pressure_load(const CcxSolidGeometry *geometry, int face,
             }
             normal[0] = tangent[1];
             normal[1] = -tangent[0];
-            weight = surface_points[a].weight * geometry->thickness;
+            if (ccx_element_type_is_axisymmetric(geometry->type)) {
+                point_radius = 0.0;
+                for (i = 0; i < face_node_count; ++i) {
+                    point_radius +=
+                        shape[i] *
+                        geometry->node_coordinates[face_indices[i]][0];
+                }
+                if (!(point_radius > 0.0) || !isfinite(point_radius)) {
+                    ccx_error_set(error, CCX_ERR_MODEL, 0,
+                                  "轴对称单元压力积分半径必须为正");
+                    return error->code;
+                }
+                weight = surface_points[a].weight * 2.0 * ccx_pi *
+                         point_radius;
+            } else {
+                weight = surface_points[a].weight * geometry->thickness;
+            }
             for (i = 0; i < face_node_count; ++i) {
                 node = face_indices[i];
                 load[node * 2] -= pressure * shape[i] * normal[0] * weight;
@@ -1840,11 +1976,13 @@ int ccx_solid_body_load(const CcxSolidGeometry *geometry, double density,
         if (status != CCX_OK) {
             return status;
         }
-        volume_weight = rule->points[point].weight * shape.jacobian_det *
-                        density;
-        if (geometry->dimension == 2) {
-            volume_weight *= geometry->thickness;
+        status = solid_integration_measure(geometry, &shape,
+                                           rule->points[point].weight,
+                                           &volume_weight, NULL, error);
+        if (status != CCX_OK) {
+            return status;
         }
+        volume_weight *= density;
         for (node = 0; node < geometry->node_count; ++node) {
             if (geometry->dimension == 2) {
                 for (a = 0; a < 2; ++a) {
@@ -1881,6 +2019,7 @@ int ccx_solid_thermal_load(const CcxSolidGeometry *geometry,
     double thermal_strain[CCX_SOLID_COMPONENTS];
     double thermal_stress[CCX_SOLID_COMPONENTS];
     double volume_weight;
+    double radius = 0.0;
     double delta_temperature;
     int dof_count;
     int point;
@@ -1888,16 +2027,13 @@ int ccx_solid_thermal_load(const CcxSolidGeometry *geometry,
     int j;
     int k;
     int status;
-    int plane_strain;
 
     if (geometry == NULL || material == NULL || nodal_temperature_change == NULL ||
         load == NULL) {
         ccx_error_set(error, CCX_ERR_MODEL, 0, "温度载荷输入为空");
         return error->code;
     }
-    plane_strain = solid_plane_strain_type(geometry->type);
-    status = ccx_elastic_solid_matrix(material, geometry->dimension,
-                                      plane_strain, d_matrix, error);
+    status = solid_material_matrix(geometry, material, d_matrix, error);
     if (status != CCX_OK) {
         return status;
     }
@@ -1932,11 +2068,13 @@ int ccx_solid_thermal_load(const CcxSolidGeometry *geometry,
                     thermal_strain[j];
             }
         }
-        build_b_matrix(geometry, &shape, b_matrix);
-        volume_weight = rule->points[point].weight * shape.jacobian_det;
-        if (geometry->dimension == 2) {
-            volume_weight *= geometry->thickness;
+        status = solid_integration_measure(geometry, &shape,
+                                           rule->points[point].weight,
+                                           &volume_weight, &radius, error);
+        if (status != CCX_OK) {
+            return status;
         }
+        build_b_matrix(geometry, &shape, radius, b_matrix);
         for (j = 0; j < dof_count; ++j) {
             for (k = 0; k < CCX_SOLID_COMPONENTS; ++k) {
                 load[j] += b_matrix[k][j] * thermal_stress[k] * volume_weight;
@@ -1969,6 +2107,8 @@ int ccx_solid_integration_results(const CcxSolidGeometry *geometry,
     double mechanical_strain[CCX_SOLID_COMPONENTS];
     double delta_temperature;
     double shape_temperature;
+    double volume_weight = 0.0;
+    double radius = 0.0;
     int dof_count;
     int point;
     int i;
@@ -1987,8 +2127,7 @@ int ccx_solid_integration_results(const CcxSolidGeometry *geometry,
         return error->code;
     }
     plane_strain = solid_plane_strain_type(geometry->type);
-    status = ccx_elastic_solid_matrix(material, geometry->dimension,
-                                      plane_strain, d_matrix, error);
+    status = solid_material_matrix(geometry, material, d_matrix, error);
     if (status != CCX_OK) {
         return status;
     }
@@ -2005,7 +2144,13 @@ int ccx_solid_integration_results(const CcxSolidGeometry *geometry,
         if (status != CCX_OK) {
             return status;
         }
-        build_b_matrix(geometry, &shape, b_matrix);
+        status = solid_integration_measure(geometry, &shape,
+                                           rule->points[point].weight,
+                                           &volume_weight, &radius, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        build_b_matrix(geometry, &shape, radius, b_matrix);
         for (i = 0; i < CCX_SOLID_COMPONENTS; ++i) {
             result->strain[i] = 0.0;
             for (j = 0; j < dof_count; ++j) {
@@ -2035,7 +2180,8 @@ int ccx_solid_integration_results(const CcxSolidGeometry *geometry,
                     mechanical_strain[j];
             }
         }
-        if (geometry->dimension == 2 && !plane_strain) {
+        if (geometry->dimension == 2 && !plane_strain &&
+            !ccx_element_type_is_axisymmetric(geometry->type)) {
             shape_temperature = material->expansion_defined
                                     ? material->expansion * delta_temperature
                                     : 0.0;

@@ -1,4 +1,4 @@
-# 阶段1至阶段9及阶段10/11/12扩展测试登记与运行状态
+# 阶段1至阶段9及阶段10至阶段13扩展测试登记与运行状态
 
 当前阶段状态、未提交改动和下一次会话的接续入口见 `records/status.md`。
 
@@ -14,7 +14,7 @@ make -C CalculiX/ccx_2.22/ccx_c test
 
 - 测试程序输出的“X 项检查”是 `test_core.c`、`test_solids.c`、`test_structures.c`、`test_eigen.c`、`test_nlgeom.c`、`test_material.c`、`test_contact.c`、`test_dynamics.c` 中 `CHECK`/`REQUIRE` 宏实际执行的断言次数，以及 `test_beam_section.c` 和 `test_hyperelastic.c` 自身的检查次数；不是测试算例数量，也不是官方算例数量。
 - 很多检查位于单元、节点、自由度或积分点循环内部，因此一次测试函数会累计大量检查。例如 `test_structures.c` 有多个测试函数，当前累计 8125 次断言检查。
-- 当前干净构建后自建测试的断言次数为：`test_core` 116、`test_solids` 3585、`test_structures` 8125、`test_eigen` 1239、`test_nlgeom` 175、`test_material` 1119、`test_contact` 198、`test_dynamics` 75、`test_beam_section` 78、`test_hyperelastic` 1604，合计 16314 次。
+- 当前干净构建后自建测试的断言次数为：`test_core` 116、`test_solids` 4626、`test_structures` 8125、`test_eigen` 1239、`test_nlgeom` 175、`test_material` 1119、`test_contact` 198、`test_dynamics` 75、`test_beam_section` 78、`test_hyperelastic` 1604，合计 17355 次。
 - 官方算例由 `tests/run_official_truss.sh`、`tests/run_official_solids.sh`、`tests/run_official_structures.sh`、`tests/run_official_eigen.sh`、`tests/run_official_nlgeom.sh`、`tests/run_official_dynamics.sh` 和 `tests/run_official_pipe.sh` 单独运行，每个比较项输出独立 `PASS`，不计入上述自建断言次数。
 - 阶段9集成检查由 `tests/check_phase9_integration.py` 运行，输出 4 组 `PASS`，不计入上述 C 断言次数，也不计入官方算例比较项。
 
@@ -203,6 +203,16 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | `test_nlgeom`（175 项） | C3D8R 四单元悬臂小载荷线性/非线性位移一致（1e-4 相对容差）、大变形收敛、反力平衡 20 和残差检查 | 全部通过 |
 | `test_material`（1119 项） | C3D8R 单轴立方体 J2 塑性（单积分点应力 260、等效塑性应变 0.06、位移 0.0613、横向 -0.03039、反力平衡）和 Neo-Hooke 超弹性（位移 0.07266893、横向 -0.03274844、Cauchy 应力 21.37721、反力平衡） | 全部通过 |
 | 官方算例 | 阶段12未新增官方自动算例；既有 15 个官方算例、35 项比较全部回归通过 | 官方 `C3D8R` 算例 `anipla_nl_st/dy_exp/dy_imp` 依赖正交弹性和多步/动力塑性，`scheibejc` 依赖 Johnson-Cook 和显式动力；无可用独立 `CPS4R/CPE4R` 官方算例 |
+
+## 阶段13轴对称实体单元自建测试
+
+阶段13未新建独立测试程序，在 `tests/test_solids.c` 中扩展测试；自建断言总数由阶段12的 16314 增至 17355（`test_solids` 由 3585 增至 4626）。
+
+| 测试程序 | 新增覆盖 | 结果或关键检查 |
+| --- | --- | --- |
+| `test_solids`（4626 项） | `CAX3`、`CAX4`、`CAX6`、`CAX8` 类型表、名称解析、2 维/2 自由度、积分点数（3/4/3/9）与积分权重和、形状函数单位分解/导数零和/正雅可比；轴对称刚度对称、轴向刚体平移零力、径向平移产生环向刚度、常应变场应变能解析值；积分点应变/应力与 3D 各向同性材料矩阵一致；自由热膨胀应力零、应变各向同性以及 `K*u_free=F_th` 一致性；体力/质量/底边与内边压力合力解析值；环向/轴向初始应力几何刚度对称和结构关系；`CAX3/CAX4/CAX6/CAX8` 无厚度行 `*SOLID SECTION` 自由热膨胀整体输入；`CAX4/CAX8` 厚壁圆筒内压整体位移与 Lamé 平面应力解（2%/0.5% 容差）；`CAX4R` 未支持报错与负积分半径报错 | 全部通过 |
+| 官方算例 | 阶段13未新增官方自动算例；既有 15 个官方算例、35 项比较全部回归通过 | 官方 CAX 算例依赖未纳入功能：`axial`/`axrad2` 等使用 `CAX8R`，`axial` 使用 `CENTRIF`，`ax6`/`artery*`/`ring*` 使用 `NLGEOM`，`gaspres` 使用流体网络和耦合温度-位移，`pret2`/`thread` 使用预紧、接触或未支持卡片 |
+| 旧程序手工基线 | 自建厚壁圆筒内压算例（内半径 1、外半径 2、高 1，内压 1，E=210000、ν=0.3）与旧 CalculiX 2.22 位移对比 | `CAX4` 4 单元径向网格最大径向位移相对差 0.024%、`CAX8` 2 单元径向网格最大相对差 0.016%；另手工运行固定底边 `CAX4` 模态算例，前 4 阶频率相对差小于 0.05% |
 
 ## 官方算例比较
 
