@@ -26,20 +26,26 @@ int nl_solid_2d_material_supported(CcxElementType type)
 }
 
 /*
- * 判断二维实体单元类型是否属于完全积分几何非线性（StVK）支持范围。
+ * 判断二维实体单元类型是否属于几何非线性（StVK）支持范围。
  * type：单元类型。
- * 返回值：平面应变 CPE3/CPE4/CPE6/CPE8、平面应力
- * CPS3/CPS4/CPS6/CPS8 或轴对称 CAX3/CAX4/CAX6/CAX8 返回 1，其余二维
- * 类型返回 0。
+ * 返回值：平面应变 CPE3/CPE4/CPE4R/CPE6/CPE8、平面应力
+ * CPS3/CPS4/CPS4R/CPS6/CPS8 或轴对称
+ * CAX3/CAX4/CAX4R/CAX6/CAX8/CAX8R 返回 1，其余二维类型返回 0。
+ * 单点减缩单元 CPS4R/CPE4R/CAX4R 同样走 StVK 总拉格朗日格式，并在非线性
+ * 内力与切线中叠加参考构型沙漏刚度；CAX8R 为 2x2 四点减缩积分，不设沙漏项。
  */
 int nl_solid_2d_nlgeom_supported(CcxElementType type)
 {
     return type == CCX_ELEMENT_CPE3 || type == CCX_ELEMENT_CPE4 ||
+           type == CCX_ELEMENT_CPE4R ||
            type == CCX_ELEMENT_CPE6 || type == CCX_ELEMENT_CPE8 ||
            type == CCX_ELEMENT_CPS3 || type == CCX_ELEMENT_CPS4 ||
+           type == CCX_ELEMENT_CPS4R ||
            type == CCX_ELEMENT_CPS6 || type == CCX_ELEMENT_CPS8 ||
            type == CCX_ELEMENT_CAX3 || type == CCX_ELEMENT_CAX4 ||
-           type == CCX_ELEMENT_CAX6 || type == CCX_ELEMENT_CAX8;
+           type == CCX_ELEMENT_CAX4R ||
+           type == CCX_ELEMENT_CAX6 || type == CCX_ELEMENT_CAX8 ||
+           type == CCX_ELEMENT_CAX8R;
 }
 
 /*
@@ -232,14 +238,16 @@ static int nl_solid_plane_stress_tangent(double d_matrix[36],
  * 返回值：成功返回 CCX_OK，变形梯度非正或材料更新失败返回相应错误码。
  * 小应变模式下三维应变取位移梯度的对称部分且不装配几何刚度；大变形模式采用
  * 总拉格朗日 Green-Lagrange 应变和第二 Piola-Kirchhoff 应力。二维实体的大变形
- * 模式支持完全积分平面应变 CPE3/CPE4/CPE6/CPE8（Fzz=1、Ezz=0、面内剪切）、
- * 平面应力 CPS3/CPS4/CPS6/CPS8（由 Szz=0 确定 Ezz 与厚度伸长
+ * 模式支持平面应变 CPE3/CPE4/CPE4R/CPE6/CPE8（Fzz=1、Ezz=0、面内剪切）、
+ * 平面应力 CPS3/CPS4/CPS4R/CPS6/CPS8（由 Szz=0 确定 Ezz 与厚度伸长
  * λz=sqrt(1+2Ezz)，要求 1+2Ezz>0，面内应力用缩聚切线）和轴对称
- * CAX3/CAX4/CAX6/CAX8（当前半径 r_cur=ΣN_i(r_i+u_ri)、环向伸长
- * λθ=r_cur/r_ref、Eθθ=0.5(λθ²-1)、参考构型 2*pi*r_ref 体积权重）的 StVK
- * 线弹性，并装配材料切线加几何切线（轴对称含 Sθθ*N_a*N_b/R² 环向项）；
- * 二维减缩单元（如 CPS4R）、二维塑性/蠕变/超弹性、温度载荷和二维接触/绑定
- * 在大变形模式明确拒绝。小应变模式支持全部二维材料非线性：平面应变按
+ * CAX3/CAX4/CAX4R/CAX6/CAX8/CAX8R（当前半径 r_cur=ΣN_i(r_i+u_ri)、环向
+ * 伸长 λθ=r_cur/r_ref、Eθθ=0.5(λθ²-1)、参考构型 2*pi*r_ref 体积权重）的
+ * StVK 线弹性，并装配材料切线加几何切线（轴对称含 Sθθ*N_a*N_b/R² 环向项）；
+ * 单点减缩单元 CPS4R/CPE4R/CAX4R 在这一 StVK 内力和切线基础上叠加参考构型
+ * 沙漏项（内力加 K_hg*u、切线加 K_hg，CAX4R 含环向 u_r/r 项与 2*pi*r 测度），
+ * CAX8R 的 2x2 四点减缩积分不设沙漏项；二维塑性/蠕变/超弹性、温度载荷和
+ * 二维接触/绑定在大变形模式明确拒绝。小应变模式支持全部二维材料非线性：平面应变按
  * [xx,yy,0,xy,0,0] 应变装配，轴对称使用 [rr,轴向,环向,rz,0,0] 应变和
  * 2*pi*r 体积测度，平面应力把面外应变作为未知量求解 σzz=0 并缩聚面内一致
  * 切线；二维装配仅使用与二维自由度对应的 B 行，但材料更新始终使用完整六分量
@@ -307,10 +315,10 @@ int nl_solid_internal(const CcxNlElementCache *cache,
         if (!small_strain) {
             if (!nl_solid_2d_nlgeom_supported(cache->element->type)) {
                 ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                              "二维实体的几何非线性只支持完全积分平面应变 "
-                              "CPE3/CPE4/CPE6/CPE8、平面应力 "
-                              "CPS3/CPS4/CPS6/CPS8 或轴对称 "
-                              "CAX3/CAX4/CAX6/CAX8 单元：%" PRId64,
+                              "二维实体的几何非线性只支持平面应变 "
+                              "CPE3/CPE4/CPE4R/CPE6/CPE8、平面应力 "
+                              "CPS3/CPS4/CPS4R/CPS6/CPS8 或轴对称 "
+                              "CAX3/CAX4/CAX4R/CAX6/CAX8/CAX8R 单元：%" PRId64,
                               cache->element->id);
                 return error->code;
             }
@@ -770,8 +778,9 @@ int nl_solid_internal(const CcxNlElementCache *cache,
     /*
      * 单点减缩积分实体（三维 C3D8R 和二维 CPS4R/CPE4R/CAX4R）在单点本构
      * 积分后按参考构型沙漏刚度累加内力 K_hg*u 与常切线 K_hg；沙漏刚度对
-     * 刚体运动、常应变场零作用，材料切线/历史仍由单点本构给出。CAX8R 为
-     * 2x2 减缩积分，与 C3D20R 约定一致不设沙漏项。
+     * 刚体运动、常应变场零作用，材料切线/历史仍由单点本构给出，几何非线性
+     * 路径的沙漏项与线性静力 ccx_solid_stiffness 使用的 K_hg 完全相同。
+     * CAX8R 为 2x2 减缩积分，与 C3D20R 约定一致不设沙漏项。
      */
     if (cache->element->type == CCX_ELEMENT_C3D8R ||
         (dimension == 2 &&

@@ -37,8 +37,8 @@
 | `*COUPLING` | `REF NODE`、`SURFACE`、`CONSTRAINT NAME` | 无 | `handle_coupling` | 线性与非线性运动耦合/方程消元算例 |
 | `*KINEMATIC` | 无选项 | 起始自由度[,终止自由度]，仅 1 到 3 | `handle_kinematic`、`parse_kinematic_data` | 线性与非线性运动耦合算例 |
 | `*INITIAL CONDITIONS` | `TYPE=TEMPERATURE`、`TYPE=DISPLACEMENT`、`TYPE=VELOCITY` | 温度：节点或节点集名,温度；位移/速度：节点或节点集名,自由度,初值 | `handle_initial_conditions`、`parse_initial_condition_data`、`parse_initial_motion_data` | C3D8 温度输入；阶段8初始位移/速度自由振动和错误输入测试 |
-| `*STEP` | `NLGEOM`、`INC` | 无 | `handle_step` | 全部算例；最多两个分析步；`INC` 现限制动态和非线性静力增量数，用于线性静力时忽略但校验正整数，用于模态或屈曲步时明确报错；第二阶段开始时复位 `U/ROT/NT/V/RF/S/E/PEEQ/ENER` 等输出标志；阶段33 起 `NLGEOM` 支持完全积分平面应变/轴对称二维实体线弹性，阶段34 进一步支持完全积分平面应力 `CPS3/CPS4/CPS6/CPS8` 线弹性，二维减缩单元及二维 NLGEOM 与塑性/蠕变/超弹性/温度/接触组合明确报错 |
-| `*STATIC` | `DIRECT` | 可为空；一行最多四个字段：初始增量、总时间、最小增量、最大增量；DIRECT 固定增量不自动调整 | `handle_static`、`parse_static_data` | 全部静力算例；几何非线性增量控制、固定增量与增量历史测试；阶段33/34 二维平面应变/轴对称/平面应力几何非线性 DIRECT/多增量/线搜索/切回测试 |
+| `*STEP` | `NLGEOM`、`INC` | 无 | `handle_step` | 全部算例；最多两个分析步；`INC` 现限制动态和非线性静力增量数，用于线性静力时忽略但校验正整数，用于模态或屈曲步时明确报错；第二阶段开始时复位 `U/ROT/NT/V/RF/S/E/PEEQ/ENER` 等输出标志；阶段33 起 `NLGEOM` 支持完全积分平面应变/轴对称二维实体线弹性，阶段34 进一步支持完全积分平面应力 `CPS3/CPS4/CPS6/CPS8` 线弹性，阶段35 进一步支持二维减缩积分 `CPS4R`/`CPE4R`/`CAX4R`/`CAX8R` 线弹性，二维 NLGEOM 与塑性/蠕变/超弹性/温度/接触组合仍明确报错 |
+| `*STATIC` | `DIRECT` | 可为空；一行最多四个字段：初始增量、总时间、最小增量、最大增量；DIRECT 固定增量不自动调整 | `handle_static`、`parse_static_data` | 全部静力算例；几何非线性增量控制、固定增量与增量历史测试；阶段33/34 二维平面应变/轴对称/平面应力几何非线性 DIRECT/多增量/线搜索/切回测试；阶段35 二维减缩单元压力振幅/`*STEP,INC`/`DIRECT` 与大压缩回退测试 |
 | `*DYNAMIC` | `ALPHA=`、`DIRECT`、`EXPLICIT` | 2 到 4 个字段：初始增量,总时间[,最小增量[,最大增量]] | `handle_dynamic`、`parse_dynamic_data` | 阶段8隐式/显式解析、错误输入、单自由度解析解和官方 dyncube/dyncubeexp |
 | `*DAMPING` | `ALPHA=`、`BETA=`；`STRUCTURAL` 明确报错 | 无 | `handle_damping` | 阶段8质量/刚度比例阻尼解析解测试 |
 | `*FREQUENCY` | 无选项 | 特征值数量[,频率下界[,频率上界]]，频率单位为 cycles/time；请求数量超过自由方程数时先按自由方程数限制 | `handle_frequency`、`parse_frequency_data` | 桁架解析频率、B31 悬臂模态、官方 beam8f、超大请求数量测试 |

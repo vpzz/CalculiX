@@ -316,3 +316,14 @@
 | 二维大变形装配与输出 | `src/analysis/nlgeom_solid.c` 的 `nl_solid_internal` 二维大变形分支；复用 `nl_mat3_det`、既有三维材料更新与 `ccx_solid_extrapolate_to_nodes` | 3x3 变形梯度/行列式、B 矩阵、内力/材料/几何切线、`F*S*F^T/J` Cauchy 应力和 Green-Lagrange 应变输出均为单元内局部乘加；求解器调用与阶段33相同 |
 | 官方 `ax6` 比较 | `tests/run_official_solids.sh`、`tests/compare_solid_examples.py` | 复用既有 `.dat` 位移/单元平均应力解析与 `math.isclose` 比较，仅新增 `ax6` 按算例容差；不引入新的 Python 依赖或数值库 |
 | 测试 | `tests/test_nlgeom.c` 新增平面应力测试函数与辅助表并扩展拒绝/客观性/切线/几何错误测试 | 仅使用 C 断言、内部单元接口、既有结果数组和文本输出检查；不引入新比较库 |
+
+## 阶段35二维减缩积分实体几何非线性后的数值实现登记
+
+阶段35仍只调用 SPOOLES 和 ARPACK，未引入新的外部数值库或线程；二维减缩单元的大变形运动学、StVK 材料/几何切线、参考构型沙漏累加和结果外推均复用既有 C 实现。
+
+| 计算 | 局部实现位置 | 说明 |
+| --- | --- | --- |
+| 减缩积分规则与 StVK 内力/切线 | 既有 `ccx_solid_quadrature`（`CPS4R`/`CPE4R`/`CAX4R` 原点单点权重 4，`CAX8R` 2x2 四点权重 1）与 `src/analysis/nlgeom_solid.c` 的 `nl_solid_internal` 二维大变形分支 | 复用阶段33/34 的面内变形梯度、Green-Lagrange 应变、三维材料更新、缩减切线、几何切线及积分点结果计算；无新数值库或动态分配 |
+| 非线性沙漏项 | `nl_solid_internal` 既有单点沙漏累加块调用 `ccx_solid_hourglass_stiffness` | 按参考构型累加 `K_hg*u` 与 `K_hg`，与线性静力 `ccx_solid_stiffness` 的沙漏项一致；矩阵规模为单元自由度平方，不改变全局求解 |
+| 类型校验 | `nl_solid_2d_nlgeom_supported`、`nl_validate_geometry` | 仅类型集合与错误消息扩展，无新增求解流程 |
+| 测试 | `tests/test_nlgeom.c` 新增阶段35测试与辅助函数 | 仅使用 C 断言、内部单元接口、既有结果数组和文本输出检查；不引入新 Python 依赖或比较库 |

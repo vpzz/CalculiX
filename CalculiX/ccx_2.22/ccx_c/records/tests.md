@@ -553,3 +553,21 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | `test_2d_nlgeom_plane_stress_results_output` | CPS4 双轴规定位移两增量：积分点 Ezz/σzz≈0 与 Cauchy 应力解析、节点外推/平均应变和应力、`U/RF/ROT/NT` 与 `S/E` 的 `.dat`、`DISP/FORC/ROT/NDTEMP/STRESS/TOSTRAIN` 的 `.frd`、`.sta`/`.cvg` 摘要 | 全部通过 |
 | 官方 `ax6` 自动比较 | `tests/run_official_solids.sh` 将 `ax6` 加入实体算例循环，`tests/compare_solid_examples.py` 仅新增 `ax6` 按算例容差（位移 rel 5e-4/abs 1e-8，应力平均 rel 5e-3/abs 5e-4），比较 `.dat` 位移与单元平均应力 | 2 项 PASS；位移最大绝对差约 `2.0e-9`、严格最大相对差约 `2.1e-4`（小分量），应力平均最大绝对差约 `5.3e-5`、严格最大相对差约 `3.0e-2`（小分量 `|ref|≈1.2e-5`），显著应力分量（`|ref|>5e-3`）最大相对差约 `1.5e-3` |
 | 回归与完整验证 | 阶段33 CPE/CAX 几何非线性、全部既有三维/梁/壳/桁架非线性、二维材料非线性/蠕变、其他模块测试、22 个官方算例 49 项比较、阶段9集成检查 4 组；干净构建 `make clean` + `make test`、ASan/UBSan 完整 `make test`、随后恢复普通干净构建并再次完整 `make test` | 全部通过 |
+
+## 阶段35二维减缩积分实体几何非线性自建测试
+
+阶段35未新建独立 C 测试程序；在 `tests/test_nlgeom.c` 中新增辅助函数与 6 个测试函数，并更新 `test_nlgeom_errors`、`test_2d_nlgeom_rejections` 与 `test_2d_nlgeom_objectivity`。自建断言总数由 27210 增至 28268（`test_nlgeom` 由 1399 增至 2457，+1058；`test_core` 407、`test_solids` 5796、`test_structures` 10015、`test_eigen` 1360、`test_material` 5978、`test_contact` 241、`test_dynamics` 332、`test_beam_section` 78、`test_hyperelastic` 1604 保持不变）；阶段35未新增官方算例，保持 22 个官方算例、49 项比较与阶段9集成检查 4 组全部回归通过。官方 `test/` 中仅 `bolt.inp` 同时含 `NLGEOM` 与 `CAX8R`，但还包含 `CPS8R`、接触对、`*TEMPERATURE` 等未支持组合，不具备独立自动比较条件。
+
+| 测试程序/函数 | 新增/更新覆盖 | 结果或关键检查 |
+| --- | --- | --- |
+| 辅助函数与单元表 | `replace_substring_copy`、`build_2d_nl_case_text`、`nl_2d_reduced_type_names`/`nl_2d_reduced_meshes`/`nl_2d_reduced_boundaries`/`nl_2d_reduced_sections`/`nl_2d_reduced_loads`；`check_2d_reduced_zero_tangent`、`check_2d_reduced_hourglass_force`、`check_2d_reduced_tangent`、`build_2d_axisym_patch_input`、`build_2d_axisym_cylinder_cax8_input` | 构造四种减缩单元单单元/块体/轴对称网格、直接内部单元接口调用与线性静力/非线性结果对比 |
+| `test_2d_reduced_nlgeom_types` | `CPS4R`/`CPE4R`/`CAX4R`/`CAX8R` 在线性与 `*STEP,NLGEOM` 下小载荷正例，比较位移、反力、积分点应力/应变；积分点数量 1/1/1/4 | 全部通过 |
+| `test_2d_nlgeom_rejections`（更新） | 移除旧二维减缩 NLGEOM 拒绝断言；新增四种减缩类型与 `*PLASTIC`/`*CREEP`/`*HYPERELASTIC`/温度载荷组合拒绝、以及 CPE4R/CPS4R 与绑定/接触组合拒绝 | 全部通过 |
+| `test_nlgeom_errors`（更新） | 将 CAX4R/CAX8R 几何非线性旧拒绝断言替换为正例求解、`is_nonlinear` 与残差收敛检查，并补足必要边界约束 | 全部通过 |
+| `test_2d_reduced_nlgeom_hourglass` | 四种减缩单元零位移非线性切线等于线性刚度（含沙漏）、切线对称/中心差分一致、沙漏刚度对称非零/刚体与常应变零作用/纯沙漏模态正稳定力并等于 `K_hg*u`、CAX4R 径向沙漏能量大于轴向（环向项）、畸变网格非均匀大变形收敛与反力平衡、CPS4R/CPE4R/CAX4R 含沙漏激发的线性/非线性小载荷位移与反力一致 | 全部通过 |
+| `test_2d_reduced_nlgeom_analytical` | CPE4R 双轴/单轴平面应变 StVK 解析；CPS4R 双轴/单轴平面应力解析（`Szz=0`、`Ezz`、`λz`、Cauchy 应力与反力）；CAX4R/CAX8R 轴对称均匀拉伸解析（径向/轴向/环向 Green-Lagrange 应变、Cauchy 应力、反力虚功恒等式、内部自由节点位移与残差） | 全部通过 |
+| `test_2d_reduced_nlgeom_loads_increments` | CPS4R/CPE4R 参考构型死压力 + 时间振幅 + `*STEP,INC=2` + `*STATIC,DIRECT`（两个固定增量、时间历史、合力 20）；重力总反力 78.48；离心死载荷 (-0.08,-0.08)；CPS4R 大压缩自动增量回退达到 -1.2 与残差；CPE4R 条带齐次 MPC 关系与收敛 | 全部通过 |
+| `test_2d_reduced_nlgeom_cylinder` | CAX4R/CAX8R 厚壁圆筒内压 50：积分点数量、轴向反力、残差收敛、内壁径向位移为正，并与同网格 CAX4/CAX8 内壁位移在 5% 内一致 | 全部通过 |
+| `test_2d_reduced_nlgeom_objectivity`（扩展） | CPE4R/CPS4R 加入 3x3 网格绕 z 轴 0.5 rad 有限刚体转动客观性检查（保留 CPE4/CPS4） | 全部通过 |
+| `test_2d_reduced_nlgeom_results_output` | CPE4R 双轴两增量：单点 Green-Lagrange/Cauchy、常值外推节点一致性、`.dat`/`.frd`/`.sta`/`.cvg` 块；CAX8R 均匀场四点积分与节点外推、文件输出；CAX8R 单元素二次径向位移直接调用内部接口验证四点双线性外推节点径向/环向应变 | 全部通过 |
+| 回归与完整验证 | 阶段33/34 完全积分二维几何非线性、全部既有三维/梁/壳/桁架非线性、二维材料非线性与蠕变、其他模块测试、22 个官方算例 49 项比较、阶段9集成检查 4 组；干净构建 `make clean` + `make test`、ASan/UBSan 完整 `make test`、随后恢复普通干净构建并再次完整 `make test` | 全部通过 |
