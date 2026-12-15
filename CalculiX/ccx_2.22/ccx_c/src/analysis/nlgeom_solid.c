@@ -26,6 +26,20 @@ int nl_solid_2d_material_supported(CcxElementType type)
 }
 
 /*
+ * 判断二维实体单元类型是否属于完全积分几何非线性（StVK）支持范围。
+ * type：单元类型。
+ * 返回值：平面应变 CPE3/CPE4/CPE6/CPE8 或轴对称
+ * CAX3/CAX4/CAX6/CAX8 返回 1，其余二维类型返回 0。
+ */
+int nl_solid_2d_nlgeom_supported(CcxElementType type)
+{
+    return type == CCX_ELEMENT_CPE3 || type == CCX_ELEMENT_CPE4 ||
+           type == CCX_ELEMENT_CPE6 || type == CCX_ELEMENT_CPE8 ||
+           type == CCX_ELEMENT_CAX3 || type == CCX_ELEMENT_CAX4 ||
+           type == CCX_ELEMENT_CAX6 || type == CCX_ELEMENT_CAX8;
+}
+
+/*
  * 判断二维实体单元是否按平面应力条件求解面外应变。
  * type：单元类型。
  * 返回值：CPS3/CPS4/CPS4R/CPS6/CPS8 返回 1，其余类型返回 0。
@@ -126,14 +140,21 @@ static void nl_solid_b_matrix_2d(const CcxSolidGeometry *geometry,
  * error：错误对象。
  * 返回值：成功返回 CCX_OK，变形梯度非正或材料更新失败返回相应错误码。
  * 小应变模式下三维应变取位移梯度的对称部分且不装配几何刚度；大变形模式采用
- * 总拉格朗日 Green-Lagrange 应变和第二 Piola-Kirchhoff 应力。二维实体仅支持
- * 小应变材料非线性：平面应变按 [xx,yy,0,xy,0,0] 应变装配，轴对称使用
- * [rr,轴向,环向,rz,0,0] 应变和 2*pi*r 体积测度，平面应力把面外应变作为未知
- * 量求解 σzz=0 并缩聚面内一致切线；二维装配仅使用与二维自由度对应的 B 行，
- * 但材料更新始终使用完整六分量应变和切线。二维实体在提供正时间增量和分析步
- * 时间时按 Norton 蠕变法则更新积分点蠕变历史，零或负时间增量退化为纯弹性。
- * 二维单点减缩单元（CPS4R、CPE4R、CAX4R）在单点本构积分后按参考构型累加
- * 沙漏稳定内力和切线，CAX8R 的 2x2 减缩积分不设沙漏项。
+ * 总拉格朗日 Green-Lagrange 应变和第二 Piola-Kirchhoff 应力。二维实体的大变形
+ * 模式支持完全积分平面应变 CPE3/CPE4/CPE6/CPE8（Fzz=1、Ezz=0、面内剪切）和
+ * 轴对称 CAX3/CAX4/CAX6/CAX8（当前半径 r_cur=ΣN_i(r_i+u_ri)、环向伸长
+ * λθ=r_cur/r_ref、Eθθ=0.5(λθ²-1)、参考构型 2*pi*r_ref 体积权重）的 StVK
+ * 线弹性，并装配材料切线加几何切线（轴对称含 Sθθ*N_a*N_b/R² 环向项）；平面
+ * 应力 CPS*、二维减缩单元、二维塑性/蠕变/超弹性、温度载荷和二维接触/绑定在
+ * 大变形模式明确拒绝。小应变模式支持全部二维材料非线性：平面应变按
+ * [xx,yy,0,xy,0,0] 应变装配，轴对称使用 [rr,轴向,环向,rz,0,0] 应变和
+ * 2*pi*r 体积测度，平面应力把面外应变作为未知量求解 σzz=0 并缩聚面内一致
+ * 切线；二维装配仅使用与二维自由度对应的 B 行，但材料更新始终使用完整六分量
+ * 应变和切线。二维实体在提供正时间增量和分析步时间时按 Norton 蠕变法则更新
+ * 积分点蠕变历史，零或负时间增量退化为纯弹性。二维单点减缩单元
+ * （CPS4R、CPE4R、CAX4R）在单点本构积分后按参考构型累加沙漏稳定内力和切线，
+ * CAX8R 的 2x2 减缩积分不设沙漏项。积分点结果在三维与二维大变形模式下输出
+ * Green-Lagrange 应变和 Cauchy 应力 F*S*F^T/J。
  */
 int nl_solid_internal(const CcxNlElementCache *cache,
                              const double *u_local, double *f_local,
@@ -187,23 +208,38 @@ int nl_solid_internal(const CcxNlElementCache *cache,
                       "非线性实体单元只支持二维或三维实体");
         return error->code;
     }
-    if (dimension == 2 && !small_strain) {
-        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "二维实体非线性静力只支持小应变材料非线性");
-        return error->code;
-    }
-    if (dimension == 2 &&
-        !nl_solid_2d_material_supported(cache->element->type)) {
-        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "二维实体的材料非线性只支持平面应变、平面应力和"
-                      "轴对称二维实体单元：%" PRId64,
-                      cache->element->id);
-        return error->code;
-    }
-    if (dimension == 2 && hyperelastic) {
-        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "二维实体暂不支持 *HYPERELASTIC 材料");
-        return error->code;
+    if (dimension == 2) {
+        if (!small_strain) {
+            if (!nl_solid_2d_nlgeom_supported(cache->element->type)) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "二维实体的几何非线性只支持完全积分平面应变 "
+                              "CPE3/CPE4/CPE6/CPE8 或轴对称 "
+                              "CAX3/CAX4/CAX6/CAX8 单元：%" PRId64,
+                              cache->element->id);
+                return error->code;
+            }
+            if (hyperelastic || cache->material->plastic_defined ||
+                cache->material->creep_defined) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "二维实体的几何非线性暂不支持塑性、蠕变或"
+                              "超弹性材料：%" PRId64,
+                              cache->element->id);
+                return error->code;
+            }
+        } else {
+            if (!nl_solid_2d_material_supported(cache->element->type)) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "二维实体的材料非线性只支持平面应变、平面应力和"
+                              "轴对称二维实体单元：%" PRId64,
+                              cache->element->id);
+                return error->code;
+            }
+            if (hyperelastic) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "二维实体暂不支持 *HYPERELASTIC 材料");
+                return error->code;
+            }
+        }
     }
     rule = ccx_solid_quadrature(cache->element->type);
     if (rule == NULL) {
@@ -231,11 +267,86 @@ int nl_solid_internal(const CcxNlElementCache *cache,
             if (status != CCX_OK) {
                 return status;
             }
-            nl_solid_b_matrix_2d(&cache->solid, &shape, radius, b_matrix);
-            for (i = 0; i < CCX_SOLID_COMPONENTS; ++i) {
-                strain[i] = 0.0;
-                for (j = 0; j < dof_count; ++j) {
-                    strain[i] += b_matrix[i][j] * u_local[j];
+            if (small_strain) {
+                nl_solid_b_matrix_2d(&cache->solid, &shape, radius, b_matrix);
+                for (i = 0; i < CCX_SOLID_COMPONENTS; ++i) {
+                    strain[i] = 0.0;
+                    for (j = 0; j < dof_count; ++j) {
+                        strain[i] += b_matrix[i][j] * u_local[j];
+                    }
+                }
+            } else {
+                /*
+                 * 二维大变形：平面应变取面内 2x2 变形梯度与 Fzz=1；
+                 * 轴对称取当前半径与参考半径之比作为环向伸长。
+                 */
+                int axisymmetric =
+                    ccx_element_type_is_axisymmetric(cache->solid.type);
+                for (i = 0; i < 3; ++i) {
+                    for (j = 0; j < 3; ++j) {
+                        deformation[i][j] = (i == j) ? 1.0 : 0.0;
+                    }
+                }
+                for (a = 0; a < cache->node_count; ++a) {
+                    for (i = 0; i < 2; ++i) {
+                        for (j = 0; j < 2; ++j) {
+                            deformation[i][j] +=
+                                u_local[a * 2 + i] *
+                                shape.derivative_global[a][j];
+                        }
+                    }
+                }
+                if (axisymmetric) {
+                    double current_radius = radius;
+                    for (a = 0; a < cache->node_count; ++a) {
+                        current_radius +=
+                            shape.shape[a] * u_local[a * 2];
+                    }
+                    if (!(current_radius > 0.0) ||
+                        !isfinite(current_radius)) {
+                        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                                      "轴对称单元当前半径必须为正：%" PRId64,
+                                      cache->element->id);
+                        return error->code;
+                    }
+                    deformation[2][2] = current_radius / radius;
+                }
+                determinant = nl_mat3_det(deformation);
+                if (!(determinant > 1.0e-12) || !isfinite(determinant)) {
+                    ccx_error_set(error, CCX_ERR_MODEL, 0,
+                                  "实体单元变形梯度行列式非正：%" PRId64,
+                                  cache->element->id);
+                    return error->code;
+                }
+                for (i = 0; i < 3; ++i) {
+                    for (j = 0; j < 3; ++j) {
+                        right_cauchy[i][j] = 0.0;
+                        for (k = 0; k < 3; ++k) {
+                            right_cauchy[i][j] += deformation[k][i] *
+                                                  deformation[k][j];
+                        }
+                    }
+                }
+                strain[0] = 0.5 * (right_cauchy[0][0] - 1.0);
+                strain[1] = 0.5 * (right_cauchy[1][1] - 1.0);
+                strain[2] = 0.5 * (right_cauchy[2][2] - 1.0);
+                strain[3] = right_cauchy[0][1];
+                strain[4] = right_cauchy[0][2];
+                strain[5] = right_cauchy[1][2];
+                for (a = 0; a < cache->node_count; ++a) {
+                    for (i = 0; i < 2; ++i) {
+                        int col = a * 2 + i;
+                        double n0 = shape.derivative_global[a][0];
+                        double n1 = shape.derivative_global[a][1];
+                        b_matrix[0][col] = deformation[i][0] * n0;
+                        b_matrix[1][col] = deformation[i][1] * n1;
+                        b_matrix[3][col] = deformation[i][0] * n1 +
+                                           deformation[i][1] * n0;
+                    }
+                    if (axisymmetric) {
+                        b_matrix[2][a * 2] =
+                            deformation[2][2] * shape.shape[a] / radius;
+                    }
                 }
             }
         } else {
@@ -334,6 +445,12 @@ int nl_solid_internal(const CcxNlElementCache *cache,
                 point_temperature +=
                     shape.shape[a] * nodal_total_temperature[a];
             }
+        }
+        if (dimension == 2 && !small_strain && delta_temperature != 0.0) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "二维实体的几何非线性暂不支持温度载荷：%" PRId64,
+                          cache->element->id);
+            return error->code;
         }
         status = ccx_material_resolve_temperature(
             cache->material, point_temperature, &point_material, error);
@@ -434,20 +551,59 @@ int nl_solid_internal(const CcxNlElementCache *cache,
                 }
             }
             if (!small_strain) {
-                for (a = 0; a < cache->node_count; ++a) {
-                    for (b = 0; b < cache->node_count; ++b) {
-                        value = 0.0;
-                        for (i = 0; i < 3; ++i) {
-                            for (j = 0; j < 3; ++j) {
-                                value += shape.derivative_global[a][i] *
-                                         stress_matrix[i][j] *
-                                         shape.derivative_global[b][j];
+                if (dimension == 3) {
+                    for (a = 0; a < cache->node_count; ++a) {
+                        for (b = 0; b < cache->node_count; ++b) {
+                            value = 0.0;
+                            for (i = 0; i < 3; ++i) {
+                                for (j = 0; j < 3; ++j) {
+                                    value += shape.derivative_global[a][i] *
+                                             stress_matrix[i][j] *
+                                             shape.derivative_global[b][j];
+                                }
+                            }
+                            for (i = 0; i < 3; ++i) {
+                                k_local[(size_t)(a * 3 + i) *
+                                            (size_t)dof_count +
+                                        (size_t)(b * 3 + i)] +=
+                                    value * volume_weight;
                             }
                         }
-                        for (i = 0; i < 3; ++i) {
-                            k_local[(size_t)(a * 3 + i) * (size_t)dof_count +
-                                    (size_t)(b * 3 + i)] +=
-                                value * volume_weight;
+                    }
+                } else {
+                    /*
+                     * 二维几何刚度：面内部分按 S 的面内 2x2 子块；
+                     * 轴对称环向 Green-Lagrange 应变的二阶项给出径向-径向
+                     * Sθθ*N_a*N_b/R² 贡献。
+                     */
+                    int axisymmetric =
+                        ccx_element_type_is_axisymmetric(cache->solid.type);
+                    for (a = 0; a < cache->node_count; ++a) {
+                        for (b = 0; b < cache->node_count; ++b) {
+                            value = 0.0;
+                            for (i = 0; i < 2; ++i) {
+                                for (j = 0; j < 2; ++j) {
+                                    value += shape.derivative_global[a][i] *
+                                             stress_matrix[i][j] *
+                                             shape.derivative_global[b][j];
+                                }
+                            }
+                            for (i = 0; i < 2; ++i) {
+                                k_local[(size_t)(a * 2 + i) *
+                                            (size_t)dof_count +
+                                        (size_t)(b * 2 + i)] +=
+                                    value * volume_weight;
+                            }
+                            if (axisymmetric) {
+                                double hoop;
+                                hoop = stress_matrix[2][2] *
+                                       shape.shape[a] * shape.shape[b] /
+                                       (radius * radius);
+                                k_local[(size_t)(a * 2) *
+                                            (size_t)dof_count +
+                                        (size_t)(b * 2)] +=
+                                    hoop * volume_weight;
+                            }
                         }
                     }
                 }

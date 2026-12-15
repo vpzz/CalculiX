@@ -514,3 +514,24 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | `test_2d_creep_rejections` | 8 种代表性二维类型的蠕变 + `NLGEOM` 拒绝；CPE4/CPS4/CAX4 的蠕变与 `*PLASTIC`/`*HYPERELASTIC` 组合解析拒绝；CPE4/CPS4 的蠕变模型与 `*TIE`/`*CONTACT PAIR` 组合拒绝 | 全部通过 |
 | `test_2d_plastic_rejections`（更新） | 移除二维实体蠕变的拒绝断言；保留二维超弹性、`NLGEOM` 和接触/绑定拒绝及既有二维塑性回归 | 全部通过 |
 | 回归与完整验证 | 阶段14三维蠕变、阶段29至阶段31二维J2塑性、其他既有测试、21 个官方算例 47 项比较、阶段9集成检查 4 组；干净构建 `make clean` + `make test`、ASan/UBSan 完整 `make test`、随后恢复普通干净构建并再次完整 `make test` | 全部通过 |
+
+## 阶段33二维平面应变与轴对称完全积分实体几何非线性静力自建测试
+
+阶段33未新建独立 C 测试程序；在 `tests/test_nlgeom.c` 中新增 2 个测试辅助函数、13 个二维几何非线性测试/构造辅助函数并更新 `test_nlgeom_errors`。自建断言总数由 26506 增至 26976（`test_nlgeom` 由 695 增至 1165，+470；`test_core` 407、`test_solids` 5796、`test_structures` 10015、`test_eigen` 1360、`test_material` 5978、`test_contact` 241、`test_dynamics` 332、`test_beam_section` 78、`test_hyperelastic` 1604 保持不变）；阶段33未新增官方算例并保持 21 个官方算例、47 项比较全部回归通过。官方 `test/` 中 `ax6.inp` 经手工试算与参考位移最大绝对差约 `2e-9`，`axiplane.inp` 含平面应力 `CPS8`、`ring*.inp`/`plate.inp` 含接触/温度/减缩单元，未纳入自动比较。
+
+| 测试程序/函数 | 新增/更新覆盖 | 结果或关键检查 |
+| --- | --- | --- |
+| 测试辅助函数 `array_max_abs_difference`、`array_max_abs_value` 及 8 类型网格/边界/截面/载荷表 | 构造 CPE3/CPE4/CPE6/CPE8、CAX3/CAX4/CAX6/CAX8 单单元与 CPE4 2x2 块体网格、常用集合和最大差/范数比较 | 全部通过 |
+| `test_2d_nlgeom_element_types` | 8 种单元在线性与 `*STEP,NLGEOM` 下小载荷正例，比较位移、反力、积分点应力和 Green-Lagrange 应变 | 全部通过 |
+| `test_2d_nlgeom_rejections` | `CPS3/CPS4/CPS6/CPS8`、`CPE4R/CPS4R/CAX4R/CAX8R`、二维 NLGEOM 与塑性/蠕变/超弹性/温度/绑定/接触组合明确报错（错误信息含“二维实体”或具体组合关键字） | 全部通过 |
+| `test_2d_nlgeom_plane_strain_analytical` | CPE4 2x2 块体双轴规定位移与单轴自由横向 StVK 解析：Green-Lagrange 应变、Cauchy 应力、边界反力、`Sxx=0` 自由侧边零反力和最终残差 | 全部通过 |
+| `test_2d_nlgeom_axisymmetric_analytical` | CAX4 均匀拉伸 `λr=λθ=1.1`、`λz=1.05` 的应变、Cauchy 应力、径向/轴向反力虚功恒等式，以及轴向刚体平移零应力/零反力 | 全部通过 |
+| `test_2d_nlgeom_objectivity` | CPE4 3x3 网格绕 z 轴 0.5 rad 有限刚体转动，位移等于 `(R-I)X`、Green-Lagrange 应变/应力/反力为零 | 全部通过 |
+| `check_2d_nlgeom_internal_tangent` / `test_2d_nlgeom_tangent_energy` | CPE4 与 CAX4 含剪切均质大变形：切线对称、中心差分一致、`f·u` 能量共轭、积分点数量与积分规则一致、各积分点 Green-Lagrange 应变/Cauchy 应力与解析 `F*S*F^T/J` 一致 | 全部通过 |
+| `test_2d_nlgeom_geometry_errors` | 轴对称当前半径非正、平面应变变形梯度行列式非正通过内部接口明确报错 | 全部通过 |
+| `test_2d_nlgeom_loads_and_increments` | CPE4 2x2 块顶边参考构型死压力 + 时间振幅 + `*STEP,INC=2` + `*STATIC,DIRECT`；重力与离心体力总反力平衡；增量时间历史 2 条 | 全部通过 |
+| `test_2d_nlgeom_results_output` | 非线性 CPE4 块体 `U/RF/ROT/NT` 和 `S/E` 的 `.dat`、`.frd` 块存在性以及 `.sta`/`.cvg` 摘要；增量计数和历史计数 | 全部通过 |
+| `build_2d_axisym_cylinder_input` / `test_2d_nlgeom_thick_cylinder_and_cutback` | 轴对称 CAX4 厚壁圆筒内压 2/4/8 单元网格收敛与轴向反力平衡；平面应变大压缩自动切回/线搜索收敛、最终位移和残差 | 全部通过 |
+| `test_2d_nlgeom_mpc` | CPE4 条带 `*EQUATION` 齐次 MPC 消元关系与收敛；二维非零指定位移与多点约束组合明确报错 | 全部通过 |
+| `test_nlgeom_errors`（更新） | 平面应力实体几何非线性拒绝输入改为 `CPS4`，CAX4R/CAX8R 拒绝断言保留并更新提示文本 | 全部通过 |
+| 回归与完整验证 | 全部既有三维/梁/壳/桁架几何非线性、二维小应变材料非线性、其他模块测试、21 个官方算例 47 项比较、阶段9集成检查 4 组；干净构建 `make clean` + `make test`、ASan/UBSan 完整 `make test`、随后恢复普通干净构建并再次完整 `make test` | 全部通过 |

@@ -2,6 +2,7 @@
 #include "input.h"
 #include "model.h"
 #include "output.h"
+#include "../src/analysis/nlgeom_internal.h"
 
 #include <math.h>
 #include <stdarg.h>
@@ -79,6 +80,109 @@ static int file_contains(const char *path, const char *needle)
     fclose(file);
     return found;
 }
+
+/*
+ * 计算两个等长数组中对应元素的最大绝对差。
+ * left、right：待比较数组；count：元素数量。
+ * 返回值：最大绝对差。
+ */
+static double array_max_abs_difference(const double *left,
+                                       const double *right, size_t count)
+{
+    double maximum = 0.0;
+    size_t i;
+
+    for (i = 0; i < count; ++i) {
+        double difference = fabs(left[i] - right[i]);
+        if (difference > maximum) {
+            maximum = difference;
+        }
+    }
+    return maximum;
+}
+
+/*
+ * 计算数组中元素绝对值的最大值。
+ * values：数组；count：元素数量。
+ * 返回值：最大绝对值。
+ */
+static double array_max_abs_value(const double *values, size_t count)
+{
+    double maximum = 0.0;
+    size_t i;
+
+    for (i = 0; i < count; ++i) {
+        double value = fabs(values[i]);
+        if (value > maximum) {
+            maximum = value;
+        }
+    }
+    return maximum;
+}
+
+/* 二维几何非线性八种完全积分单元的类型名。 */
+static const char *const nl_2d_type_names[8] = {
+    "CPE3", "CPE4", "CPE6", "CPE8", "CAX3", "CAX4", "CAX6", "CAX8"
+};
+
+/* 二维几何非线性八种完全积分单元的单单元网格文本。 */
+static const char *const nl_2d_meshes[8] = {
+    "*NODE,NSET=NALL\n1,0,0\n2,1,0\n3,0,1\n"
+    "*ELEMENT,TYPE=CPE3,ELSET=E\n1,1,2,3\n",
+    "*NODE,NSET=NALL\n1,0,0\n2,1,0\n3,1,1\n4,0,1\n"
+    "*ELEMENT,TYPE=CPE4,ELSET=E\n1,1,2,3,4\n",
+    "*NODE,NSET=NALL\n1,0,0\n2,1,0\n3,0,1\n4,0.5,0\n5,0.5,0.5\n6,0,0.5\n"
+    "*ELEMENT,TYPE=CPE6,ELSET=E\n1,1,2,3,4,5,6\n",
+    "*NODE,NSET=NALL\n1,0,0\n2,1,0\n3,1,1\n4,0,1\n"
+    "5,0.5,0\n6,1,0.5\n7,0.5,1\n8,0,0.5\n"
+    "*ELEMENT,TYPE=CPE8,ELSET=E\n1,1,2,3,4,5,6,7,8\n",
+    "*NODE,NSET=NALL\n1,1,0\n2,2,0\n3,1,1\n"
+    "*ELEMENT,TYPE=CAX3,ELSET=E\n1,1,2,3\n",
+    "*NODE,NSET=NALL\n1,1,0\n2,2,0\n3,2,1\n4,1,1\n"
+    "*ELEMENT,TYPE=CAX4,ELSET=E\n1,1,2,3,4\n",
+    "*NODE,NSET=NALL\n1,1,0\n2,2,0\n3,1,1\n4,1.5,0\n5,1.5,0.5\n6,1,0.5\n"
+    "*ELEMENT,TYPE=CAX6,ELSET=E\n1,1,2,3,4,5,6\n",
+    "*NODE,NSET=NALL\n1,1,0\n2,2,0\n3,2,1\n4,1,1\n"
+    "5,1.5,0\n6,2,0.5\n7,1.5,1\n8,1,0.5\n"
+    "*ELEMENT,TYPE=CAX8,ELSET=E\n1,1,2,3,4,5,6,7,8\n"
+};
+
+/* 二维几何非线性单单元测试的零指定位移边界条件。 */
+static const char *const nl_2d_boundaries[8] = {
+    "1,1,2\n2,2,2\n",
+    "1,1,2\n2,2,2\n4,1,1\n",
+    "1,1,2\n2,2,2\n3,1,1\n",
+    "1,1,2\n2,2,2\n4,1,1\n",
+    "1,1,2\n2,2,2\n3,1,1\n",
+    "1,1,2\n2,2,2\n4,1,1\n",
+    "1,1,2\n2,2,2\n3,1,1\n",
+    "1,1,2\n2,2,2\n4,1,1\n"
+};
+
+/* 二维几何非线性单单元测试的截面厚度行（轴对称为空）。 */
+static const char *const nl_2d_sections[8] = {
+    "1.\n", "1.\n", "1.\n", "1.\n", "", "", "", ""
+};
+
+/* 二维几何非线性单单元测试的小集中载荷。 */
+static const char *const nl_2d_loads[8] = {
+    "3,2,1.0e-3\n", "3,2,1.0e-3\n", "3,2,1.0e-3\n", "3,2,1.0e-3\n",
+    "2,1,1.0e-3\n", "3,1,1.0e-3\n", "5,1,1.0e-3\n", "3,1,1.0e-3\n"
+};
+
+/* 平面应变 CPE4 2x2 块体网格，节点按行优先编号，含常用边界与顶边集合。 */
+static const char *const nl_2d_block_mesh_text =
+    "*NODE,NSET=NALL\n"
+    "1,0,0\n2,1,0\n3,2,0\n"
+    "4,0,1\n5,1,1\n6,2,1\n"
+    "7,0,2\n8,1,2\n9,2,2\n"
+    "*ELEMENT,TYPE=CPE4,ELSET=E\n"
+    "1,1,2,5,4\n2,2,3,6,5\n3,4,5,8,7\n4,5,6,9,8\n"
+    "*ELSET,ELSET=TOPEL\n3,4\n"
+    "*NSET,NSET=LEFT\n1,4,7\n"
+    "*NSET,NSET=RIGHT\n3,6,9\n"
+    "*NSET,NSET=BOT\n1,2,3\n"
+    "*NSET,NSET=TOP\n7,8,9\n";
 
 /*
  * 在测试工作目录写出输入文本并解析为模型和分析请求。
@@ -928,7 +1032,7 @@ static void test_nlgeom_errors(void)
 {
     const char *plane =
         "*NODE\n1,0,0\n2,1,0\n3,1,1\n4,0,1\n"
-        "*ELEMENT,TYPE=CPE4,ELSET=E\n1,1,2,3,4\n"
+        "*ELEMENT,TYPE=CPS4,ELSET=E\n1,1,2,3,4\n"
         "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
         "*SOLID SECTION,ELSET=E,MATERIAL=M\n1.\n"
         "*BOUNDARY\n1,1,2\n4,1,1\n"
@@ -959,7 +1063,7 @@ static void test_nlgeom_errors(void)
     status = run_nl_case("nl_error_plane.inp", plane, &model, &spec, &result,
                          &error);
     NL_CHECK(status != CCX_OK && strstr(error.message, "二维实体") != NULL,
-             "几何非线性暂不支持二维实体时应明确报错");
+             "平面应力实体几何非线性应明确报错");
     ccx_static_result_free(&result);
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
@@ -967,7 +1071,7 @@ static void test_nlgeom_errors(void)
     status = run_nl_case("nl_error_cax4r.inp", axisymmetric_quad, &model,
                          &spec, &result, &error);
     NL_CHECK(status != CCX_OK && strstr(error.message, "二维实体") != NULL,
-             "CAX4R 几何非线性应明确报错");
+             "减缩积分 CAX4R 几何非线性应明确报错");
     ccx_static_result_free(&result);
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
@@ -975,7 +1079,7 @@ static void test_nlgeom_errors(void)
     status = run_nl_case("nl_error_cax8r.inp", axisymmetric_quad8, &model,
                          &spec, &result, &error);
     NL_CHECK(status != CCX_OK && strstr(error.message, "二维实体") != NULL,
-             "CAX8R 几何非线性应明确报错");
+             "减缩积分 CAX8R 几何非线性应明确报错");
     ccx_static_result_free(&result);
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
@@ -2734,6 +2838,1349 @@ static void test_nlgeom_nonsolid_temperature_errors(void)
 }
 
 /*
+ * 测试八种二维完全积分实体在 *STEP,NLGEOM 下的正例及小载荷线性一致性。
+ * 对 CPE3/CPE4/CPE6/CPE8 和 CAX3/CAX4/CAX6/CAX8 单单元施加小幅集中力，
+ * 比较几何非线性与线性静力位移、反力、积分点应力和 Green-Lagrange 应变
+ * 在小载荷下的一致性。
+ */
+static void test_2d_nlgeom_element_types(void)
+{
+    char linear_text[8192];
+    char nonlinear_text[8192];
+    char name[128];
+    int i;
+
+    for (i = 0; i < 8; ++i) {
+        CcxModel linear_model;
+        CcxAnalysisSpec linear_spec;
+        CcxStaticResult linear_result;
+        CcxModel nonlinear_model;
+        CcxAnalysisSpec nonlinear_spec;
+        CcxStaticResult nonlinear_result;
+        CcxError error;
+        size_t dof_count;
+        size_t stress_count;
+        double difference;
+        double scale;
+        int status;
+
+        snprintf(linear_text, sizeof(linear_text),
+                 "%s"
+                 "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+                 "*SOLID SECTION,ELSET=E,MATERIAL=M\n%s"
+                 "*BOUNDARY\n%s"
+                 "*STEP\n*STATIC\n1.,1.\n*CLOAD\n%s"
+                 "*NODE PRINT,NSET=NALL\nU,RF\n"
+                 "*EL PRINT,ELSET=E\nS,E\n*END STEP\n",
+                 nl_2d_meshes[i], nl_2d_sections[i],
+                 nl_2d_boundaries[i], nl_2d_loads[i]);
+        snprintf(nonlinear_text, sizeof(nonlinear_text),
+                 "%s"
+                 "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+                 "*SOLID SECTION,ELSET=E,MATERIAL=M\n%s"
+                 "*BOUNDARY\n%s"
+                 "*STEP,NLGEOM\n*STATIC\n1.,1.\n*CLOAD\n%s"
+                 "*NODE PRINT,NSET=NALL\nU,RF\n"
+                 "*EL PRINT,ELSET=E\nS,E\n*END STEP\n",
+                 nl_2d_meshes[i], nl_2d_sections[i],
+                 nl_2d_boundaries[i], nl_2d_loads[i]);
+        snprintf(name, sizeof(name), "nl_2d_type_%s_linear.inp",
+                 nl_2d_type_names[i]);
+        status = run_nl_case(name, linear_text, &linear_model, &linear_spec,
+                             &linear_result, &error);
+        NL_REQUIRE(status == CCX_OK, error.message);
+        snprintf(name, sizeof(name), "nl_2d_type_%s_nlgeom.inp",
+                 nl_2d_type_names[i]);
+        status = run_nl_case(name, nonlinear_text, &nonlinear_model,
+                             &nonlinear_spec, &nonlinear_result, &error);
+        NL_REQUIRE(status == CCX_OK, error.message);
+        NL_CHECK(nonlinear_result.is_nonlinear == 1 &&
+                     linear_result.is_nonlinear == 0,
+                 "二维完全积分单元应分别走非线性与线性静力路径");
+
+        dof_count = (size_t)linear_model.node_count * 3;
+        stress_count =
+            (size_t)linear_result.element_ip_offset[linear_model.element_count] *
+            6;
+        scale = fmax(array_max_abs_value(linear_result.displacements, dof_count),
+                     1.0e-12);
+        difference = array_max_abs_difference(
+            linear_result.displacements, nonlinear_result.displacements,
+            dof_count);
+        NL_CHECK(difference <= 1.0e-3 * scale + 1.0e-12,
+                 "小载荷下二维几何非线性位移应与线性静力一致");
+        scale = fmax(array_max_abs_value(linear_result.reactions, dof_count),
+                     1.0e-12);
+        difference = array_max_abs_difference(
+            linear_result.reactions, nonlinear_result.reactions, dof_count);
+        NL_CHECK(difference <= 1.0e-3 * scale + 1.0e-12,
+                 "小载荷下二维几何非线性反力应与线性静力一致");
+        scale = fmax(
+            array_max_abs_value(linear_result.element_stress, stress_count),
+            1.0e-12);
+        difference = array_max_abs_difference(
+            linear_result.element_stress, nonlinear_result.element_stress,
+            stress_count);
+        NL_CHECK(difference <= 1.0e-3 * scale + 1.0e-12,
+                 "小载荷下二维几何非线性应力应与线性静力一致");
+        scale = fmax(
+            array_max_abs_value(linear_result.element_strain, stress_count),
+            1.0e-12);
+        difference = array_max_abs_difference(
+            linear_result.element_strain, nonlinear_result.element_strain,
+            stress_count);
+        NL_CHECK(difference <= 1.0e-3 * scale + 1.0e-12,
+                 "小载荷下二维几何非线性应变应与线性静力一致");
+
+        ccx_static_result_free(&linear_result);
+        ccx_analysis_spec_free(&linear_spec);
+        ccx_model_free(&linear_model);
+        ccx_static_result_free(&nonlinear_result);
+        ccx_analysis_spec_free(&nonlinear_spec);
+        ccx_model_free(&nonlinear_model);
+    }
+}
+
+/*
+ * 测试二维几何非线性的支持类型与组合限制：平面应力、二维减缩单元、
+ * 二维几何非线性与塑性/蠕变/超弹性/温度/接触/绑定组合均应明确报错。
+ */
+static void test_2d_nlgeom_rejections(void)
+{
+    static const char *const plastic_material =
+        "*ELASTIC\n1000.,0.3\n*PLASTIC\n10.,0.\n20.,0.1\n";
+    static const char *const creep_material =
+        "*ELASTIC\n1000.,0.3\n*CREEP,LAW=NORTON\n1.e-5,1.,0.\n";
+    static const char *const hyper_material =
+        "*HYPERELASTIC,NEO HOOKE\n50.,0.001\n";
+    static const char *const elastic_material =
+        "*ELASTIC\n1000.,0.3\n*EXPANSION\n1.e-5\n";
+    static const char *const tie_input =
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "9,5,0,0\n10,6,0,0\n11,6,1,0\n12,5,1,0\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=E3\n1,1,2,3,4,5,6,7,8\n"
+        "*ELEMENT,TYPE=CPE4,ELSET=E2\n2,9,10,11,12\n"
+        "*NSET,NSET=NSLAV\n5,6,7,8\n"
+        "*SURFACE,NAME=SMAST\n1,S2\n"
+        "*SURFACE,NAME=SSLAV,TYPE=NODE\nNSLAV\n"
+        "*TIE,NAME=T1,ADJUST=NO\nSSLAV,SMAST\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+        "*SOLID SECTION,ELSET=E3,MATERIAL=M\n"
+        "*SOLID SECTION,ELSET=E2,MATERIAL=M\n1.\n"
+        "*BOUNDARY\n1,1,3\n2,2,2\n4,1,1\n9,1,2\n12,1,1\n"
+        "*STEP,NLGEOM\n*STATIC\n*END STEP\n";
+    static const char *const contact_input =
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "9,5,0,0\n10,6,0,0\n11,6,1,0\n12,5,1,0\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=E3\n1,1,2,3,4,5,6,7,8\n"
+        "*ELEMENT,TYPE=CPE4,ELSET=E2\n2,9,10,11,12\n"
+        "*NSET,NSET=NSLAV\n5,6,7,8\n"
+        "*SURFACE,NAME=SMAST\n1,S2\n"
+        "*SURFACE,NAME=SSLAV,TYPE=NODE\nNSLAV\n"
+        "*CONTACT PAIR,INTERACTION=SI1,TYPE=NODE TO SURFACE\nSSLAV,SMAST\n"
+        "*SURFACE INTERACTION,NAME=SI1\n"
+        "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR\n1000000.\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+        "*SOLID SECTION,ELSET=E3,MATERIAL=M\n"
+        "*SOLID SECTION,ELSET=E2,MATERIAL=M\n1.\n"
+        "*BOUNDARY\n1,1,3\n2,2,2\n4,1,1\n9,1,2\n12,1,1\n"
+        "*STEP,NLGEOM\n*STATIC\n*END STEP\n";
+    char text[8192];
+    char mesh_copy[2048];
+    char name[128];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    int status;
+    int i;
+
+    /* 平面应力 CPS3/CPS4/CPS6/CPS8 几何非线性应全部拒绝。 */
+    for (i = 0; i < 4; ++i) {
+        char *type_position;
+        snprintf(mesh_copy, sizeof(mesh_copy), "%s", nl_2d_meshes[i]);
+        type_position = strstr(mesh_copy, "CPE");
+        NL_REQUIRE(type_position != NULL, "平面应变网格应包含 CPE 类型名");
+        type_position[2] = 'S';
+        snprintf(text, sizeof(text),
+                 "%s*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+                 "*SOLID SECTION,ELSET=E,MATERIAL=M\n1.\n"
+                 "*BOUNDARY\n%s"
+                 "*STEP,NLGEOM\n*STATIC\n*CLOAD\n%s*END STEP\n",
+                 mesh_copy, nl_2d_boundaries[i], nl_2d_loads[i]);
+        snprintf(name, sizeof(name), "nl_2d_reject_cps%d.inp", i);
+        status = run_nl_case(name, text, &model, &spec, &result, &error);
+        NL_CHECK(status != CCX_OK &&
+                     strstr(error.message, "二维实体") != NULL,
+                 "平面应力实体几何非线性应明确报错");
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+
+    /* 二维减缩积分单元 CPE4R/CPS4R/CAX4R/CAX8R 几何非线性应全部拒绝。 */
+    {
+        static const char *const reduced_types[4] = {
+            "CPE4R", "CPS4R", "CAX4R", "CAX8R"
+        };
+        static const char *const reduced_meshes[4] = {
+            "*NODE,NSET=NALL\n1,0,0\n2,1,0\n3,1,1\n4,0,1\n"
+            "*ELEMENT,TYPE=CPE4R,ELSET=E\n1,1,2,3,4\n",
+            "*NODE,NSET=NALL\n1,0,0\n2,1,0\n3,1,1\n4,0,1\n"
+            "*ELEMENT,TYPE=CPS4R,ELSET=E\n1,1,2,3,4\n",
+            "*NODE,NSET=NALL\n1,1,0\n2,2,0\n3,2,1\n4,1,1\n"
+            "*ELEMENT,TYPE=CAX4R,ELSET=E\n1,1,2,3,4\n",
+            "*NODE,NSET=NALL\n1,1,0\n2,2,0\n3,2,1\n4,1,1\n"
+            "5,1.5,0\n6,2,0.5\n7,1.5,1\n8,1,0.5\n"
+            "*ELEMENT,TYPE=CAX8R,ELSET=E\n1,1,2,3,4,5,6,7,8\n"
+        };
+        static const int mesh_indices[4] = {1, 1, 5, 7};
+        for (i = 0; i < 4; ++i) {
+            snprintf(text, sizeof(text),
+                     "%s*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+                     "*SOLID SECTION,ELSET=E,MATERIAL=M\n1.\n"
+                     "*BOUNDARY\n%s"
+                     "*STEP,NLGEOM\n*STATIC\n*CLOAD\n%s*END STEP\n",
+                     reduced_meshes[i], nl_2d_boundaries[mesh_indices[i]],
+                     nl_2d_loads[mesh_indices[i]]);
+            snprintf(name, sizeof(name), "nl_2d_reject_%s.inp",
+                     reduced_types[i]);
+            status = run_nl_case(name, text, &model, &spec, &result, &error);
+            NL_CHECK(status != CCX_OK &&
+                         strstr(error.message, "二维实体") != NULL,
+                     "二维减缩单元几何非线性应明确报错");
+            ccx_static_result_free(&result);
+            ccx_analysis_spec_free(&spec);
+            ccx_model_free(&model);
+        }
+    }
+
+    /* 二维几何非线性与塑性、蠕变、超弹性、温度及接触/绑定组合应拒绝。 */
+    {
+        const char *material_texts[4] = {
+            plastic_material, creep_material, hyper_material, elastic_material
+        };
+        const char *mesh_texts[4] = {
+            nl_2d_meshes[1], nl_2d_meshes[5], nl_2d_meshes[1],
+            nl_2d_meshes[1]
+        };
+        const char *boundary_texts[4] = {
+            nl_2d_boundaries[1], nl_2d_boundaries[5],
+            nl_2d_boundaries[1], nl_2d_boundaries[1]
+        };
+        const char *load_texts[4] = {
+            nl_2d_loads[1], nl_2d_loads[5], nl_2d_loads[1],
+            nl_2d_loads[1]
+        };
+        const char *extras[4] = {
+            "", "", "",
+            "*TEMPERATURE\nNALL,100.\n"
+        };
+        const char *tokens[4] = {
+            "塑性、蠕变或超弹性", "塑性、蠕变或超弹性",
+            "塑性、蠕变或超弹性", "温度载荷"
+        };
+        for (i = 0; i < 4; ++i) {
+            snprintf(text, sizeof(text),
+                     "%s*MATERIAL,NAME=M\n%s"
+                     "*SOLID SECTION,ELSET=E,MATERIAL=M\n%s"
+                     "*BOUNDARY\n%s"
+                     "*STEP,NLGEOM\n*STATIC\n*CLOAD\n%s%s*END STEP\n",
+                     mesh_texts[i], material_texts[i],
+                     (i == 1) ? "" : "1.\n", boundary_texts[i],
+                     load_texts[i], extras[i]);
+            snprintf(name, sizeof(name), "nl_2d_reject_material_%d.inp", i);
+            status = run_nl_case(name, text, &model, &spec, &result, &error);
+            NL_CHECK(status != CCX_OK &&
+                         strstr(error.message, tokens[i]) != NULL,
+                     "二维几何非线性与材料/温度组合应明确报错");
+            ccx_static_result_free(&result);
+            ccx_analysis_spec_free(&spec);
+            ccx_model_free(&model);
+        }
+    }
+    {
+        const char *inputs[2] = {tie_input, contact_input};
+        for (i = 0; i < 2; ++i) {
+            snprintf(name, sizeof(name), "nl_2d_reject_contact_%d.inp", i);
+            status = run_nl_case(name, inputs[i], &model, &spec, &result,
+                                 &error);
+            NL_CHECK(status != CCX_OK &&
+                         strstr(error.message, "接触或绑定") != NULL,
+                     "二维几何非线性与接触/绑定组合应明确报错");
+            ccx_static_result_free(&result);
+            ccx_analysis_spec_free(&spec);
+            ccx_model_free(&model);
+        }
+    }
+}
+
+/*
+ * 测试平面应变 CPE4 均质大变形 StVK 解析解：双轴规定位移和单轴横向自由
+ * 伸缩两种工况，检查 Green-Lagrange 应变、第二 Piola-Kirchhoff 应力转换的
+ * Cauchy 应力、反力以及小载荷/大变形一致性。
+ */
+static void test_2d_nlgeom_plane_strain_analytical(void)
+{
+    static const char *const biaxial_input =
+        "*NODE,NSET=NALL\n"
+        "1,0,0\n2,1,0\n3,2,0\n4,0,1\n5,1,1\n6,2,1\n"
+        "7,0,2\n8,1,2\n9,2,2\n"
+        "*ELEMENT,TYPE=CPE4,ELSET=E\n"
+        "1,1,2,5,4\n2,2,3,6,5\n3,4,5,8,7\n4,5,6,9,8\n"
+        "*NSET,NSET=LEFT\n1,4,7\n*NSET,NSET=RIGHT\n3,6,9\n"
+        "*NSET,NSET=BOT\n1,2,3\n*NSET,NSET=TOP\n7,8,9\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+        "*SOLID SECTION,ELSET=E,MATERIAL=M\n1.\n"
+        "*BOUNDARY\nLEFT,1,1\nBOT,2,2\n"
+        "*STEP,NLGEOM\n*STATIC,DIRECT\n1.,1.,1.e-6,1.\n"
+        "*BOUNDARY\nRIGHT,1,1,0.15\nTOP,2,2,-0.1\n"
+        "*NODE PRINT,NSET=NALL\nU,RF\n"
+        "*EL PRINT,ELSET=E\nS,E\n*END STEP\n";
+    static const char *const uniaxial_input =
+        "*NODE,NSET=NALL\n"
+        "1,0,0\n2,1,0\n3,2,0\n4,0,1\n5,1,1\n6,2,1\n"
+        "7,0,2\n8,1,2\n9,2,2\n"
+        "*ELEMENT,TYPE=CPE4,ELSET=E\n"
+        "1,1,2,5,4\n2,2,3,6,5\n3,4,5,8,7\n4,5,6,9,8\n"
+        "*NSET,NSET=LEFT\n1,4,7\n*NSET,NSET=RIGHT\n3,6,9\n"
+        "*NSET,NSET=BOT\n1,2,3\n*NSET,NSET=TOP\n7,8,9\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+        "*SOLID SECTION,ELSET=E,MATERIAL=M\n1.\n"
+        "*BOUNDARY\nLEFT,1,1\nBOT,2,2\n"
+        "*STEP,NLGEOM\n*STATIC,DIRECT\n1.,1.,1.e-6,1.\n"
+        "*BOUNDARY\nTOP,2,2,0.2\n"
+        "*NODE PRINT,NSET=NALL\nU,RF\n"
+        "*EL PRINT,ELSET=E\nS,E\n*END STEP\n";
+    const double young = 1000.0;
+    const double poisson = 0.3;
+    const double lambda =
+        young * poisson / ((1.0 + poisson) * (1.0 - 2.0 * poisson));
+    const double shear = young / (2.0 * (1.0 + poisson));
+    const double d11 = lambda + 2.0 * shear;
+    const double d12 = lambda;
+    const double lx = 1.075;
+    const double ly = 0.95;
+    const double exx = 0.5 * (lx * lx - 1.0);
+    const double eyy = 0.5 * (ly * ly - 1.0);
+    const double sxx = d11 * exx + d12 * eyy;
+    const double syy = d12 * exx + d11 * eyy;
+    const double szz = d12 * (exx + eyy);
+    const double jacobian = lx * ly;
+    double uniaxial_lx;
+    double uniaxial_exx;
+    double uniaxial_syy;
+    double uniaxial_szz;
+    double uniaxial_jacobian;
+    const int right_nodes[3] = {3, 6, 9};
+    const int left_nodes[3] = {1, 4, 7};
+    const int top_nodes[3] = {7, 8, 9};
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double sum_right;
+    double sum_left;
+    double sum_top;
+    double expected;
+    double tolerance;
+    int status;
+    int i;
+
+    status = run_nl_case("nl_2d_plane_biaxial.inp", biaxial_input, &model,
+                         &spec, &result, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    NL_CHECK(fabs(result.element_strain[0] - exx) < 1.0e-10 &&
+                 fabs(result.element_strain[1] - eyy) < 1.0e-10 &&
+                 fabs(result.element_strain[2]) < 1.0e-12 &&
+                 fabs(result.element_strain[3]) < 1.0e-10 &&
+                 fabs(result.element_strain[4]) < 1.0e-12 &&
+                 fabs(result.element_strain[5]) < 1.0e-12,
+             "平面应变双轴变形 Green-Lagrange 应变应与解析解一致");
+    tolerance = 1.0e-8;
+    NL_CHECK(fabs(result.element_stress[0] -
+                      lx * lx * sxx / jacobian) <
+                     tolerance * fmax(1.0, fabs(lx * lx * sxx / jacobian)) &&
+                 fabs(result.element_stress[1] -
+                      ly * ly * syy / jacobian) <
+                     tolerance * fmax(1.0, fabs(ly * ly * syy / jacobian)) &&
+                 fabs(result.element_stress[2] - szz / jacobian) <
+                     tolerance * fmax(1.0, fabs(szz / jacobian)) &&
+                 fabs(result.element_stress[3]) < 1.0e-8,
+             "平面应变 Cauchy 应力应与 F*S*F^T/J 解析变换一致");
+    sum_right = 0.0;
+    sum_left = 0.0;
+    sum_top = 0.0;
+    for (i = 0; i < 3; ++i) {
+        sum_right += result.reactions[(right_nodes[i] - 1) * 3 + 0];
+        sum_left += result.reactions[(left_nodes[i] - 1) * 3 + 0];
+        sum_top += result.reactions[(top_nodes[i] - 1) * 3 + 1];
+    }
+    expected = lx * sxx * 2.0;
+    NL_CHECK(fabs(sum_right - expected) < 1.0e-7 * fmax(1.0, fabs(expected)),
+             "平面应变右边界 x 反力应等于 λx*Sxx*H*t");
+    NL_CHECK(fabs(sum_left + expected) <
+                 1.0e-7 * fmax(1.0, fabs(expected)),
+             "平面应变左边界 x 反力应与右边界平衡");
+    expected = ly * syy * 2.0;
+    NL_CHECK(fabs(sum_top - expected) < 1.0e-7 * fmax(1.0, fabs(expected)),
+             "平面应变顶边 y 反力应等于 λy*Syy*W*t");
+    NL_CHECK(result.max_free_residual < 1.0e-8,
+             "平面应变双轴大变形自由方程残差应收敛");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    uniaxial_exx = -(poisson / (1.0 - poisson)) * 0.105;
+    uniaxial_lx = sqrt(1.0 + 2.0 * uniaxial_exx);
+    uniaxial_syy = d12 * uniaxial_exx + d11 * 0.105;
+    uniaxial_szz = d12 * (uniaxial_exx + 0.105);
+    uniaxial_jacobian = uniaxial_lx * 1.1;
+    status = run_nl_case("nl_2d_plane_uniaxial.inp", uniaxial_input, &model,
+                         &spec, &result, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    NL_CHECK(fabs(result.displacements[(6 - 1) * 3 + 0] -
+                  (uniaxial_lx - 1.0) * 2.0) < 1.0e-8,
+             "平面应变单轴横向自由伸缩位移应与解析 λx 一致");
+    NL_CHECK(fabs(result.element_strain[0] - uniaxial_exx) < 1.0e-9 &&
+                 fabs(result.element_strain[1] - 0.105) < 1.0e-9 &&
+                 fabs(result.element_strain[2]) < 1.0e-12,
+             "平面应变单轴 Green-Lagrange 应变应与解析解一致");
+    NL_CHECK(fabs(result.element_stress[0]) < 1.0e-7 &&
+                 fabs(result.element_stress[1] -
+                      1.1 * 1.1 * uniaxial_syy / uniaxial_jacobian) <
+                     1.0e-7 *
+                         fmax(1.0, fabs(uniaxial_syy / uniaxial_jacobian)) &&
+                 fabs(result.element_stress[2] -
+                      uniaxial_szz / uniaxial_jacobian) <
+                     1.0e-7 *
+                         fmax(1.0, fabs(uniaxial_szz / uniaxial_jacobian)),
+             "平面应变单轴 Sxx=0 与 Cauchy 应力应满足解析变换");
+    sum_right = 0.0;
+    sum_top = 0.0;
+    for (i = 0; i < 3; ++i) {
+        sum_right += result.reactions[(right_nodes[i] - 1) * 3 + 0];
+        sum_top += result.reactions[(top_nodes[i] - 1) * 3 + 1];
+    }
+    NL_CHECK(fabs(sum_right) < 1.0e-7,
+             "平面应变单轴自由侧边 x 反力应为零");
+    expected = 1.1 * uniaxial_syy * 2.0;
+    NL_CHECK(fabs(sum_top - expected) < 1.0e-7 * fmax(1.0, fabs(expected)),
+             "平面应变单轴顶边反力应等于 λy*Syy*W*t");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 测试轴对称 CAX4 均质大变形 StVK 解析解：u_r=a*r、u_z=b*z 时
+ * λr=λθ=1+a、λz=1+b，检查 Green-Lagrange 应变、Cauchy 应力以及
+ * 径向/轴向反力虚功恒等式，并验证均匀轴向刚体平移零应力。
+ */
+static void test_2d_nlgeom_axisymmetric_analytical(void)
+{
+    static const char *const homogeneous_input =
+        "*NODE,NSET=NALL\n"
+        "1,1,0\n2,1.5,0\n3,2,0\n"
+        "4,1,0.5\n5,1.5,0.5\n6,2,0.5\n"
+        "7,1,1\n8,1.5,1\n9,2,1\n"
+        "*ELEMENT,TYPE=CAX4,ELSET=E\n"
+        "1,1,2,5,4\n2,2,3,6,5\n3,4,5,8,7\n4,5,6,9,8\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+        "*SOLID SECTION,ELSET=E,MATERIAL=M\n"
+        "*BOUNDARY\n"
+        "1,1,1,0.1\n2,1,1,0.15\n3,1,1,0.2\n4,1,1,0.1\n"
+        "6,1,1,0.2\n7,1,1,0.1\n8,1,1,0.15\n9,1,1,0.2\n"
+        "1,2,2,0.\n2,2,2,0.\n3,2,2,0.\n4,2,2,0.025\n"
+        "6,2,2,0.025\n7,2,2,0.05\n8,2,2,0.05\n9,2,2,0.05\n"
+        "*STEP,NLGEOM\n*STATIC,DIRECT\n1.,1.,1.e-6,1.\n"
+        "*NODE PRINT,NSET=NALL\nU,RF\n"
+        "*EL PRINT,ELSET=E\nS,E\n*END STEP\n";
+    static const char *const translation_input =
+        "*NODE,NSET=NALL\n"
+        "1,1,0\n2,1.5,0\n3,2,0\n"
+        "4,1,0.5\n5,1.5,0.5\n6,2,0.5\n"
+        "7,1,1\n8,1.5,1\n9,2,1\n"
+        "*ELEMENT,TYPE=CAX4,ELSET=E\n"
+        "1,1,2,5,4\n2,2,3,6,5\n3,4,5,8,7\n4,5,6,9,8\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+        "*SOLID SECTION,ELSET=E,MATERIAL=M\n"
+        "*BOUNDARY\n"
+        "1,1,1,0.\n2,1,1,0.\n3,1,1,0.\n4,1,1,0.\n"
+        "6,1,1,0.\n7,1,1,0.\n8,1,1,0.\n9,1,1,0.\n"
+        "1,2,2,0.3\n2,2,2,0.3\n3,2,2,0.3\n4,2,2,0.3\n"
+        "6,2,2,0.3\n7,2,2,0.3\n8,2,2,0.3\n9,2,2,0.3\n"
+        "*STEP,NLGEOM\n*STATIC,DIRECT\n1.,1.,1.e-6,1.\n"
+        "*NODE PRINT,NSET=NALL\nU,RF\n"
+        "*EL PRINT,ELSET=E\nS,E\n*END STEP\n";
+    const double pi = 3.14159265358979323846;
+    const double young = 1000.0;
+    const double poisson = 0.3;
+    const double lambda =
+        young * poisson / ((1.0 + poisson) * (1.0 - 2.0 * poisson));
+    const double shear = young / (2.0 * (1.0 + poisson));
+    const double d11 = lambda + 2.0 * shear;
+    const double d12 = lambda;
+    const double lr = 1.1;
+    const double lz = 1.05;
+    const double err = 0.5 * (lr * lr - 1.0);
+    const double ezz = 0.5 * (lz * lz - 1.0);
+    const double srr = d11 * err + d12 * ezz + d12 * err;
+    const double saz = d12 * err + d11 * ezz + d12 * err;
+    const double sth = d12 * err + d12 * ezz + d11 * err;
+    const double jacobian = lr * lr * lz;
+    const double volume0 = 3.0 * pi;
+    const double expected_radial = lr * (srr + sth) * volume0;
+    const double expected_axial = lz * saz * volume0;
+    const double node_radius[9] = {1.0, 1.5, 2.0, 1.0, 1.5, 2.0,
+                                   1.0, 1.5, 2.0};
+    const double node_z[9] = {0.0, 0.0, 0.0, 0.5, 0.5, 0.5,
+                              1.0, 1.0, 1.0};
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double radial_sum = 0.0;
+    double axial_sum = 0.0;
+    int status;
+    int i;
+
+    status = run_nl_case("nl_2d_axisym_homogeneous.inp", homogeneous_input,
+                         &model, &spec, &result, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    NL_CHECK(fabs(result.displacements[(5 - 1) * 3 + 0] - 0.15) < 1.0e-10 &&
+                 fabs(result.displacements[(5 - 1) * 3 + 1] - 0.025) <
+                     1.0e-10,
+             "轴对称均匀变形自由内节点位移应与 u_r=a*r、u_z=b*z 一致");
+    NL_CHECK(fabs(result.element_strain[0] - err) < 1.0e-10 &&
+                 fabs(result.element_strain[1] - ezz) < 1.0e-10 &&
+                 fabs(result.element_strain[2] - err) < 1.0e-10 &&
+                 fabs(result.element_strain[3]) < 1.0e-10 &&
+                 fabs(result.element_strain[4]) < 1.0e-12 &&
+                 fabs(result.element_strain[5]) < 1.0e-12,
+             "轴对称均匀变形应变应包含径向、轴向和环向 Green-Lagrange 分量");
+    NL_CHECK(fabs(result.element_stress[0] -
+                      lr * lr * srr / jacobian) <
+                     1.0e-7 * fmax(1.0, fabs(srr)) &&
+                 fabs(result.element_stress[1] -
+                      lz * lz * saz / jacobian) <
+                     1.0e-7 * fmax(1.0, fabs(saz)) &&
+                 fabs(result.element_stress[2] -
+                      lr * lr * sth / jacobian) <
+                     1.0e-7 * fmax(1.0, fabs(sth)) &&
+                 fabs(result.element_stress[3]) < 1.0e-7,
+             "轴对称 Cauchy 应力应满足 F*S*F^T/J 并保留环向分量");
+    for (i = 0; i < 9; ++i) {
+        radial_sum += result.reactions[i * 3 + 0] * node_radius[i];
+        axial_sum += result.reactions[i * 3 + 1] * node_z[i];
+    }
+    NL_CHECK(fabs(radial_sum - expected_radial) <
+                 1.0e-7 * fmax(1.0, fabs(expected_radial)),
+             "轴对称径向反力应满足 ΣR_r*r=λr(Srr+Sθθ)V0 虚功恒等式");
+    NL_CHECK(fabs(axial_sum - expected_axial) <
+                 1.0e-7 * fmax(1.0, fabs(expected_axial)),
+             "轴对称轴向反力应满足 ΣR_z*z=λz*Szz*V0 虚功恒等式");
+    NL_CHECK(result.max_free_residual < 1.0e-8,
+             "轴对称均匀大变形自由方程残差应收敛");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_nl_case("nl_2d_axisym_translation.inp", translation_input,
+                         &model, &spec, &result, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    NL_CHECK(fabs(result.displacements[(5 - 1) * 3 + 0]) < 1.0e-12 &&
+                 fabs(result.displacements[(5 - 1) * 3 + 1] - 0.3) <
+                     1.0e-12,
+             "轴对称均匀轴向刚体平移时自由节点应随刚体平移");
+    NL_CHECK(array_max_abs_value(result.element_stress,
+                                 6 * result.element_ip_offset[model.element_count]) <
+                 1.0e-6 &&
+                 array_max_abs_value(result.reactions,
+                                     (size_t)model.node_count * 3) < 1.0e-6,
+             "轴对称均匀轴向刚体平移应产生零应变、零应力与零反力");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 测试二维几何非线性客观性：平面应变块绕 z 轴有限刚体转动应产生零
+ * Green-Lagrange 应变、零 Cauchy 应力与零反力。
+ */
+static void test_2d_nlgeom_objectivity(void)
+{
+    const double angle = 0.5;
+    const double cosine = cos(angle);
+    const double sine = sin(angle);
+    char text[16384];
+    size_t used = 0;
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double max_displacement_error = 0.0;
+    int node;
+    int i;
+    int j;
+    int status;
+
+    append_format(text, sizeof(text), &used, "*NODE,NSET=NALL\n");
+    for (j = 0; j < 3; ++j) {
+        for (i = 0; i < 3; ++i) {
+            node = j * 3 + i + 1;
+            append_format(text, sizeof(text), &used, "%d,%d,%d\n", node, i,
+                          j);
+        }
+    }
+    append_format(text, sizeof(text), &used,
+                  "*ELEMENT,TYPE=CPE4,ELSET=E\n"
+                  "1,1,2,5,4\n2,2,3,6,5\n3,4,5,8,7\n4,5,6,9,8\n"
+                  "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+                  "*SOLID SECTION,ELSET=E,MATERIAL=M\n1.\n"
+                  "*STEP,NLGEOM\n*STATIC,DIRECT\n1.,1.,1.e-6,1.\n"
+                  "*BOUNDARY\n");
+    for (j = 0; j < 3; ++j) {
+        for (i = 0; i < 3; ++i) {
+            double node_x = (double)i;
+            double node_y = (double)j;
+            double ux = (cosine - 1.0) * node_x - sine * node_y;
+            double uy = sine * node_x + (cosine - 1.0) * node_y;
+
+            node = j * 3 + i + 1;
+            if (node == 5) {
+                continue;
+            }
+            append_format(text, sizeof(text), &used,
+                          "%d,1,1,%.12f\n%d,2,2,%.12f\n", node, ux, node,
+                          uy);
+        }
+    }
+    append_format(text, sizeof(text), &used,
+                  "*NODE PRINT,NSET=NALL\nU,RF\n"
+                  "*EL PRINT,ELSET=E\nS,E\n*END STEP\n");
+    status = run_nl_case("nl_2d_rotation.inp", text, &model, &spec, &result,
+                         &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    for (j = 0; j < 3; ++j) {
+        for (i = 0; i < 3; ++i) {
+            double node_x = (double)i;
+            double node_y = (double)j;
+            double expected_x = (cosine - 1.0) * node_x - sine * node_y;
+            double expected_y = sine * node_x + (cosine - 1.0) * node_y;
+            double error_x;
+            double error_y;
+
+            node = j * 3 + i + 1;
+            error_x = fabs(result.displacements[(node - 1) * 3 + 0] -
+                           expected_x);
+            error_y = fabs(result.displacements[(node - 1) * 3 + 1] -
+                           expected_y);
+            if (error_x > max_displacement_error) {
+                max_displacement_error = error_x;
+            }
+            if (error_y > max_displacement_error) {
+                max_displacement_error = error_y;
+            }
+        }
+    }
+    NL_CHECK(max_displacement_error < 1.0e-10,
+             "有限刚体转动下全部节点位移应等于 (R-I)X");
+    NL_CHECK(array_max_abs_value(result.element_strain,
+                                 6 * result.element_ip_offset[model.element_count]) <
+                 1.0e-10,
+             "有限刚体转动下 Green-Lagrange 应变应为零");
+    NL_CHECK(array_max_abs_value(result.element_stress,
+                                 6 * result.element_ip_offset[model.element_count]) <
+                 1.0e-6 &&
+                 array_max_abs_value(result.reactions,
+                                     (size_t)model.node_count * 3) < 1.0e-6,
+             "有限刚体转动下应力和反力应为零");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 调用二维实体单元内部非线性内力/切线接口，检查切线对称性、中心差分
+ * 一致性和总拉格朗日能量共轭关系 f·u=2W。
+ * name：测试输入文件名；mesh：网格文本；section：截面厚度行文本；
+ * u_local：单元局部节点位移；expected_strain：均质变形的 Green-Lagrange
+ * 应变六分量；deformation：均质变形的 3x3 变形梯度；volume：参考构型体积
+ * （含厚度或 2*pi*r 测度）。
+ * 无返回值；检查结果直接累计到测试计数。
+ */
+static void check_2d_nlgeom_internal_tangent(const char *name,
+                                             const char *mesh,
+                                             const char *section,
+                                             const double *u_local,
+                                             const double *expected_strain,
+                                             const double deformation[3][3],
+                                             double volume)
+{
+    char text[8192];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxError error;
+    CcxNlElementCache cache;
+    double f[CCX_MAX_ELEMENT_DOFS];
+    double k[CCX_MAX_ELEMENT_DOFS * CCX_MAX_ELEMENT_DOFS];
+    double f_plus[CCX_MAX_ELEMENT_DOFS];
+    double f_minus[CCX_MAX_ELEMENT_DOFS];
+    double perturbed[CCX_MAX_ELEMENT_DOFS];
+    double d_matrix[6][6];
+    double stress_second[6];
+    double cauchy_green_derivative[6];
+    double energy_derivative;
+    double lambda;
+    double shear;
+    double max_stiffness = 0.0;
+    double dot = 0.0;
+    double step = 1.0e-7;
+    CcxSolidPointResult points[27];
+    int point_count = 0;
+    int dof_count;
+    int i;
+    int j;
+    int status;
+
+    snprintf(text, sizeof(text),
+             "%s*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+             "*SOLID SECTION,ELSET=E,MATERIAL=M\n%s"
+             "*BOUNDARY\n1,2,2\n"
+             "*STEP,NLGEOM\n*STATIC\n*END STEP\n",
+             mesh, section);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_error_init(&error);
+    status = parse_nl_case(name, text, &model, &spec, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    status = nl_build_element_cache(&model, 0, &cache, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    cache.small_strain = 0;
+    cache.symmetrize_tangent = 0;
+    dof_count = cache.local_dof_count;
+    NL_REQUIRE(dof_count <= CCX_MAX_ELEMENT_DOFS, "二维单元自由度数超限");
+    status = nl_solid_internal(&cache, u_local, f, k, points, &point_count,
+                               NULL, NULL, NULL, NULL, 0.0, 0.0, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    {
+        const CcxQuadratureRule *rule = ccx_solid_quadrature(cache.element->type);
+        NL_CHECK(rule != NULL && point_count == rule->point_count,
+                 "二维大变形积分点数量应与积分规则一致");
+    }
+    for (i = 0; i < dof_count; ++i) {
+        for (j = 0; j < dof_count; ++j) {
+            double value = fabs(k[i * dof_count + j]);
+            if (value > max_stiffness) {
+                max_stiffness = value;
+            }
+        }
+    }
+    for (i = 0; i < dof_count; ++i) {
+        for (j = i + 1; j < dof_count; ++j) {
+            NL_CHECK(fabs(k[i * dof_count + j] -
+                          k[j * dof_count + i]) <=
+                         1.0e-8 * fmax(1.0, max_stiffness),
+                     "二维大变形切线刚度应保持对称");
+        }
+    }
+    for (j = 0; j < dof_count; ++j) {
+        memcpy(perturbed, u_local, (size_t)dof_count * sizeof(*perturbed));
+        perturbed[j] += step;
+        status = nl_solid_internal(&cache, perturbed, f_plus, NULL, NULL,
+                                   NULL, NULL, NULL, NULL, NULL, 0.0, 0.0,
+                                   &error);
+        NL_REQUIRE(status == CCX_OK, error.message);
+        memcpy(perturbed, u_local, (size_t)dof_count * sizeof(*perturbed));
+        perturbed[j] -= step;
+        status = nl_solid_internal(&cache, perturbed, f_minus, NULL, NULL,
+                                   NULL, NULL, NULL, NULL, NULL, 0.0, 0.0,
+                                   &error);
+        NL_REQUIRE(status == CCX_OK, error.message);
+        for (i = 0; i < dof_count; ++i) {
+            double derivative =
+                (f_plus[i] - f_minus[i]) / (2.0 * step);
+            NL_CHECK(fabs(derivative - k[i * dof_count + j]) <=
+                         1.0e-3 * fmax(1.0, max_stiffness),
+                     "二维大变形切线应与内力中心差分一致");
+        }
+    }
+    lambda = 1000.0 * 0.3 / ((1.0 + 0.3) * (1.0 - 0.6));
+    shear = 1000.0 / (2.0 * 1.3);
+    memset(d_matrix, 0, sizeof(d_matrix));
+    d_matrix[0][0] = lambda + 2.0 * shear;
+    d_matrix[0][1] = lambda;
+    d_matrix[0][2] = lambda;
+    d_matrix[1][0] = lambda;
+    d_matrix[1][1] = lambda + 2.0 * shear;
+    d_matrix[1][2] = lambda;
+    d_matrix[2][0] = lambda;
+    d_matrix[2][1] = lambda;
+    d_matrix[2][2] = lambda + 2.0 * shear;
+    d_matrix[3][3] = shear;
+    d_matrix[4][4] = shear;
+    d_matrix[5][5] = shear;
+    for (i = 0; i < 6; ++i) {
+        stress_second[i] = 0.0;
+        for (j = 0; j < 6; ++j) {
+            stress_second[i] += d_matrix[i][j] * expected_strain[j];
+        }
+    }
+    {
+        double h_matrix[3][3];
+        double dc[3][3];
+        int a;
+        int b;
+        int k;
+
+        for (a = 0; a < 3; ++a) {
+            for (b = 0; b < 3; ++b) {
+                h_matrix[a][b] = deformation[a][b] - ((a == b) ? 1.0 : 0.0);
+            }
+        }
+        for (a = 0; a < 3; ++a) {
+            for (b = 0; b < 3; ++b) {
+                dc[a][b] = 0.0;
+                for (k = 0; k < 3; ++k) {
+                    dc[a][b] += h_matrix[k][a] * deformation[k][b] +
+                                deformation[k][a] * h_matrix[k][b];
+                }
+            }
+        }
+        cauchy_green_derivative[0] = 0.5 * dc[0][0];
+        cauchy_green_derivative[1] = 0.5 * dc[1][1];
+        cauchy_green_derivative[2] = 0.5 * dc[2][2];
+        cauchy_green_derivative[3] = dc[0][1];
+        cauchy_green_derivative[4] = dc[0][2];
+        cauchy_green_derivative[5] = dc[1][2];
+    }
+    {
+        double deformation_copy[3][3];
+        double stress_matrix[3][3];
+        double cauchy[3][3];
+        double determinant;
+        double expected_cauchy[6];
+        int point;
+        int a;
+        int b;
+        int c;
+
+        for (a = 0; a < 3; ++a) {
+            for (b = 0; b < 3; ++b) {
+                deformation_copy[a][b] = deformation[a][b];
+            }
+        }
+        determinant = nl_mat3_det(deformation_copy);
+        stress_matrix[0][0] = stress_second[0];
+        stress_matrix[1][1] = stress_second[1];
+        stress_matrix[2][2] = stress_second[2];
+        stress_matrix[0][1] = stress_second[3];
+        stress_matrix[1][0] = stress_second[3];
+        stress_matrix[0][2] = stress_second[4];
+        stress_matrix[2][0] = stress_second[4];
+        stress_matrix[1][2] = stress_second[5];
+        stress_matrix[2][1] = stress_second[5];
+        for (a = 0; a < 3; ++a) {
+            for (b = 0; b < 3; ++b) {
+                cauchy[a][b] = 0.0;
+                for (c = 0; c < 3; ++c) {
+                    int d;
+                    for (d = 0; d < 3; ++d) {
+                        cauchy[a][b] += deformation[a][c] *
+                                        stress_matrix[c][d] *
+                                        deformation[b][d];
+                    }
+                }
+                cauchy[a][b] /= determinant;
+            }
+        }
+        expected_cauchy[0] = cauchy[0][0];
+        expected_cauchy[1] = cauchy[1][1];
+        expected_cauchy[2] = cauchy[2][2];
+        expected_cauchy[3] = cauchy[0][1];
+        expected_cauchy[4] = cauchy[0][2];
+        expected_cauchy[5] = cauchy[1][2];
+        for (point = 0; point < point_count; ++point) {
+            for (i = 0; i < 6; ++i) {
+                NL_CHECK(fabs(points[point].strain[i] -
+                              expected_strain[i]) <=
+                             1.0e-9 * fmax(1.0, fabs(expected_strain[i])),
+                         "二维大变形积分点 Green-Lagrange 应变应与解析变形一致");
+                NL_CHECK(fabs(points[point].stress[i] -
+                              expected_cauchy[i]) <=
+                             1.0e-9 * fmax(1.0, fabs(expected_cauchy[i])),
+                         "二维大变形积分点 Cauchy 应力应为 F*S*F^T/J");
+            }
+        }
+    }
+    energy_derivative = 0.0;
+    for (i = 0; i < 6; ++i) {
+        energy_derivative += stress_second[i] *
+                             cauchy_green_derivative[i] * volume;
+    }
+    for (j = 0; j < dof_count; ++j) {
+        dot += f[j] * u_local[j];
+    }
+    NL_CHECK(fabs(dot - energy_derivative) <=
+                 1.0e-7 * fmax(1.0, fabs(energy_derivative)),
+             "二维大变形内力虚功 f·u 应等于 StVK 应变能沿比例路径导数");
+    free(cache.local_stiffness);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 测试二维几何非线性单元切线对称、数值切线一致和能量共轭：平面应变
+ * CPE4 与轴对称 CAX4 各取一个含剪切的均质大变形。
+ */
+static void test_2d_nlgeom_tangent_energy(void)
+{
+    static const double plane_u[8] = {
+        0.0, 0.0, 0.2, 0.0, 0.5, -0.1, 0.3, -0.1
+    };
+    static const double plane_strain[6] = {
+        0.22, -0.05, 0.0, 0.36, 0.0, 0.0
+    };
+    static const double axisym_u[8] = {
+        0.15, 0.1, 0.3, 0.2, 0.3, 0.15, 0.15, 0.05
+    };
+    static const double axisym_strain[6] = {
+        0.16625, -0.04875, 0.16125, 0.095, 0.0, 0.0
+    };
+    static const double plane_deformation[3][3] = {
+        {1.2, 0.3, 0.0}, {0.0, 0.9, 0.0}, {0.0, 0.0, 1.0}
+    };
+    static const double axisym_deformation[3][3] = {
+        {1.15, 0.0, 0.0}, {0.1, 0.95, 0.0}, {0.0, 0.0, 1.15}
+    };
+    const double pi = 3.14159265358979323846;
+
+    check_2d_nlgeom_internal_tangent("nl_2d_tangent_plane.inp",
+                                     nl_2d_meshes[1], "1.\n", plane_u,
+                                     plane_strain, plane_deformation, 1.0);
+    check_2d_nlgeom_internal_tangent("nl_2d_tangent_axisym.inp",
+                                     nl_2d_meshes[5], "", axisym_u,
+                                     axisym_strain, axisym_deformation,
+                                     3.0 * pi);
+}
+
+/*
+ * 测试二维几何非线性参考构型死载荷与增量控制：压力振幅与 *STEP,INC 联动、
+ * *STATIC,DIRECT 固定增量历史，重力与离心体力合力平衡。
+ */
+static void test_2d_nlgeom_loads_and_increments(void)
+{
+    char pressure_input[8192];
+    char gravity_input[8192];
+    char centrifugal_input[8192];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double sum_x;
+    double sum_y;
+    int status;
+    int i;
+
+    snprintf(pressure_input, sizeof(pressure_input),
+             "%s*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+             "*SOLID SECTION,ELSET=E,MATERIAL=M\n1.\n"
+             "*BOUNDARY\nLEFT,1,1\nBOT,2,2\n"
+             "*AMPLITUDE,NAME=A1\n0.,0.,0.5,1.,1.,1.\n"
+             "*STEP,NLGEOM,INC=2\n*STATIC,DIRECT\n0.5,1.,1.e-6,1.\n"
+             "*DLOAD,AMPLITUDE=A1\nTOPEL,P3,10.\n"
+             "*NODE PRINT,NSET=NALL\nU,RF\n"
+             "*EL PRINT,ELSET=E\nS,E\n*END STEP\n",
+             nl_2d_block_mesh_text);
+    status = run_nl_case("nl_2d_pressure_inc.inp", pressure_input, &model,
+                         &spec, &result, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    NL_CHECK(result.increment_count == 2 && result.history_count == 2 &&
+                 fabs(result.history_times[0] - 0.5) < 1.0e-12 &&
+                 fabs(result.history_times[1] - 1.0) < 1.0e-12,
+             "*STEP,INC=2 与 *STATIC,DIRECT 应恰好完成两个固定增量");
+    sum_y = 0.0;
+    for (i = 0; i < model.node_count; ++i) {
+        sum_y += result.reactions[i * 3 + 1];
+    }
+    NL_CHECK(fabs(sum_y - 20.0) < 1.0e-5,
+             "二维死压力顶边合力应与参考构型 2*p*t 面积积分平衡");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(gravity_input, sizeof(gravity_input),
+             "%s*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*DENSITY\n2.\n"
+             "*SOLID SECTION,ELSET=E,MATERIAL=M\n1.\n"
+             "*BOUNDARY\nLEFT,1,1\nBOT,2,2\n"
+             "*STEP,NLGEOM\n*STATIC\n"
+             "*DLOAD\nE,GRAV,9.81,0.,-1.,0.\n"
+             "*NODE PRINT,NSET=NALL\nU,RF\n*END STEP\n",
+             nl_2d_block_mesh_text);
+    status = run_nl_case("nl_2d_gravity.inp", gravity_input, &model, &spec,
+                         &result, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    sum_y = 0.0;
+    for (i = 0; i < model.node_count; ++i) {
+        sum_y += result.reactions[i * 3 + 1];
+    }
+    NL_CHECK(fabs(sum_y - 78.48) < 1.0e-5,
+             "二维重力总反力应等于参考体积 rho*g*V");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(centrifugal_input, sizeof(centrifugal_input),
+             "%s*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*DENSITY\n2.\n"
+             "*SOLID SECTION,ELSET=E,MATERIAL=M\n1.\n"
+             "*BOUNDARY\nLEFT,1,1\nBOT,2,2\n"
+             "*STEP,NLGEOM\n*STATIC\n"
+             "*DLOAD\nE,CENTRIF,0.01,0.,0.,0.,0.,0.,1.\n"
+             "*NODE PRINT,NSET=NALL\nU,RF\n*END STEP\n",
+             nl_2d_block_mesh_text);
+    status = run_nl_case("nl_2d_centrifugal.inp", centrifugal_input, &model,
+                         &spec, &result, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    sum_x = 0.0;
+    sum_y = 0.0;
+    for (i = 0; i < model.node_count; ++i) {
+        sum_x += result.reactions[i * 3 + 0];
+        sum_y += result.reactions[i * 3 + 1];
+    }
+    NL_CHECK(fabs(sum_x + 0.08) < 1.0e-7 &&
+                 fabs(sum_y + 0.08) < 1.0e-7,
+             "二维离心死载荷总反力应等于 rho*omega^2*∫x dV 的相反数");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 测试二维几何非线性结果输出：积分点 Cauchy 应力/Green-Lagrange 应变、
+ * 节点外推平均、.dat/.frd 的 U/RF/ROT/NT/S/E 以及 .sta/.cvg 逐增量历史。
+ */
+static void test_2d_nlgeom_results_output(void)
+{
+    char input[8192];
+    char base[1024];
+    char path[1100];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    int status;
+
+    snprintf(input, sizeof(input),
+             "%s*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+             "*SOLID SECTION,ELSET=E,MATERIAL=M\n1.\n"
+             "*BOUNDARY\nLEFT,1,1\nBOT,2,2\n"
+             "*STEP,NLGEOM\n*STATIC,DIRECT\n0.5,1.,1.e-6,1.\n"
+             "*BOUNDARY\nTOP,2,2,-0.1\n"
+             "*NODE PRINT,NSET=NALL\nU,RF,ROT,NT\n"
+             "*EL PRINT,ELSET=E\nS,E\n"
+             "*NODE FILE\nU,RF,ROT,NT\n"
+             "*EL FILE\nS,E\n*END STEP\n",
+             nl_2d_block_mesh_text);
+    status = run_nl_case("nl_2d_output.inp", input, &model, &spec, &result,
+                         &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    NL_CHECK(result.increment_count == 2 && result.history_count == 2 &&
+                 result.is_nonlinear == 1,
+             "二维几何非线性输出算例应完成两个增量并保存历史");
+    snprintf(base, sizeof(base), "%s/nl_2d_output", g_nl_workdir);
+    status = ccx_output_write_results(&model, &spec, &result, base, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    snprintf(path, sizeof(path), "%s.dat", base);
+    NL_CHECK(file_contains(path, "displacements (vx,vy,vz) for set NALL") &&
+                 file_contains(path, "forces (fx,fy,fz) for set NALL") &&
+                 file_contains(path, "rotations (rotx,roty,rotz) for set NALL") &&
+                 file_contains(path, "temperatures for set NALL") &&
+                 file_contains(path, "stresses (elem, integ.pnt.") &&
+                 file_contains(path, "strains (elem, integ.pnt."),
+             "二维几何非线性 DAT 应包含位移、反力、转角、温度、应力和应变块");
+    snprintf(path, sizeof(path), "%s.frd", base);
+    NL_CHECK(file_contains(path, " -4  DISP        4    1") &&
+                 file_contains(path, " -4  FORC        4    1") &&
+                 file_contains(path, " -4  ROT         4    1") &&
+                 file_contains(path, " -4  NDTEMP      1    1") &&
+                 file_contains(path, " -4  STRESS      6    1") &&
+                 file_contains(path, " -4  TOSTRAIN    6    1"),
+             "二维几何非线性 FRD 应包含 DISP/FORC/ROT/NDTEMP/STRESS/TOSTRAIN 块");
+    snprintf(path, sizeof(path), "%s.sta", base);
+    NL_CHECK(file_contains(path, "SUMMARY OF JOB INFORMATION"),
+             "二维几何非线性应写出 .sta 增量摘要");
+    snprintf(path, sizeof(path), "%s.cvg", base);
+    NL_CHECK(file_contains(path, "SUMMARY OF C0NVERGENCE INFORMATION"),
+             "二维几何非线性应写出 .cvg 收敛摘要");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 构造轴对称 CAX4 厚壁圆筒几何非线性输入：r∈[1,2]、z∈[0,1]，径向
+ * 均分为 radial_count 个单元，轴向单层，内壁受参考构型死压力。
+ * buffer、size：输出缓冲区及大小；radial_count：径向单元数；pressure：内压。
+ * 返回值：成功返回 1，缓冲区不足返回 0。
+ */
+static int build_2d_axisym_cylinder_input(char *buffer, size_t size,
+                                          int radial_count,
+                                          double pressure)
+{
+    size_t used = 0;
+    int iz;
+    int ir;
+    int element;
+    int outer_bottom;
+    int outer_top;
+
+    if (!append_format(buffer, size, &used, "*NODE,NSET=NALL\n")) {
+        return 0;
+    }
+    for (iz = 0; iz < 2; ++iz) {
+        for (ir = 0; ir <= radial_count; ++ir) {
+            int node = iz * (radial_count + 1) + ir + 1;
+            double radius = 1.0 + (double)ir / (double)radial_count;
+            if (!append_format(buffer, size, &used, "%d,%.10f,%.10f\n",
+                               node, radius, (double)iz)) {
+                return 0;
+            }
+        }
+    }
+    if (!append_format(buffer, size, &used,
+                       "*ELEMENT,TYPE=CAX4,ELSET=E\n")) {
+        return 0;
+    }
+    element = 1;
+    for (ir = 0; ir < radial_count; ++ir) {
+        int bottom_inner = ir + 1;
+        int bottom_outer = ir + 2;
+        int top_inner = (radial_count + 1) + ir + 1;
+        int top_outer = (radial_count + 1) + ir + 2;
+
+        if (!append_format(buffer, size, &used, "%d,%d,%d,%d,%d\n",
+                           element, bottom_inner, bottom_outer, top_outer,
+                           top_inner)) {
+            return 0;
+        }
+        ++element;
+    }
+    outer_bottom = radial_count + 1;
+    outer_top = 2 * (radial_count + 1);
+    return append_format(
+        buffer, size, &used,
+        "*ELSET,ELSET=EIN\n1\n"
+        "*NSET,NSET=OUTER\n%d,%d\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+        "*SOLID SECTION,ELSET=E,MATERIAL=M\n"
+        "*BOUNDARY\nOUTER,1,1\n1,2,2\n"
+        "*STEP,NLGEOM\n*STATIC\n1.,1.,1.e-6,1.\n"
+        "*DLOAD\nEIN,P4,%.10f\n"
+        "*NODE PRINT,NSET=NALL\nU,RF\n"
+        "*EL PRINT,ELSET=E\nS,E\n*END STEP\n",
+        outer_bottom, outer_top, pressure);
+}
+
+/*
+ * 测试轴对称厚壁圆筒内压大变形网格收敛与轴向反力平衡，并测试平面应变
+ * 大压缩下自动增量回退/线搜索路径的收敛性。
+ */
+static void test_2d_nlgeom_thick_cylinder_and_cutback(void)
+{
+    static const int radial_counts[3] = {2, 4, 8};
+    char text[16384];
+    double inner_displacement[3];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    int i;
+    int status;
+
+    for (i = 0; i < 3; ++i) {
+        NL_REQUIRE(build_2d_axisym_cylinder_input(
+                       text, sizeof(text), radial_counts[i], 50.0),
+                   "构造厚壁圆筒几何非线性输入失败");
+        status = run_nl_case("nl_2d_cylinder.inp", text, &model, &spec,
+                             &result, &error);
+        NL_REQUIRE(status == CCX_OK, error.message);
+        inner_displacement[i] = result.displacements[0];
+        NL_CHECK(inner_displacement[i] > 0.03,
+                 "厚壁圆筒大变形内压应使内壁产生正径向位移");
+        NL_CHECK(fabs(result.reactions[1]) < 1.0e-6,
+                 "厚壁圆筒无轴向载荷时固定轴向自由度反力应为零");
+        NL_CHECK(result.max_free_residual < 1.0e-4,
+                 "厚壁圆筒大变形非线性应满足自由方程残差收敛");
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+    NL_CHECK(inner_displacement[2] > inner_displacement[1] &&
+                 inner_displacement[1] > inner_displacement[0],
+             "厚壁圆筒网格加密后内壁径向位移应收敛上升");
+    NL_CHECK(fabs(inner_displacement[2] - inner_displacement[1]) <
+                 fabs(inner_displacement[1] - inner_displacement[0]),
+             "厚壁圆筒网格加密位移差应逐渐减小");
+
+    snprintf(text, sizeof(text),
+             "%s*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+             "*SOLID SECTION,ELSET=E,MATERIAL=M\n1.\n"
+             "*BOUNDARY\nLEFT,1,1\nBOT,2,2\n"
+             "*STEP,NLGEOM\n*STATIC\n1.,1.,1.e-6,1.\n"
+             "*BOUNDARY\nTOP,2,2,-1.2\n"
+             "*NODE PRINT,NSET=NALL\nU,RF\n*END STEP\n",
+             nl_2d_block_mesh_text);
+    status = run_nl_case("nl_2d_large_compression.inp", text, &model, &spec,
+                         &result, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    NL_CHECK(result.increment_count >= 2,
+             "平面应变大压缩未在单个增量收敛时应自动回退增量");
+    NL_CHECK(fabs(result.displacements[(9 - 1) * 3 + 1] + 1.2) < 1.0e-8,
+             "平面应变大压缩最终顶边位移应达到规定值");
+    NL_CHECK(result.max_free_residual < 1.0e-8,
+             "平面应变大压缩回退收敛后残差应满足容差");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 测试二维几何非线性齐次多点约束：CPE4 条带在 *EQUATION 消元下应满足
+ * 线性位移关系并正常收敛；非零指定位移与多点约束组合应明确报错。
+ */
+static void test_2d_nlgeom_mpc(void)
+{
+    static const char *const input =
+        "*NODE,NSET=NALL\n"
+        "1,0,0\n2,1,0\n3,2,0\n4,0,1\n5,1,1\n6,2,1\n"
+        "*ELEMENT,TYPE=CPE4,ELSET=E\n"
+        "1,1,2,5,4\n2,2,3,6,5\n"
+        "*NSET,NSET=LEFT\n1,4\n*NSET,NSET=BOT\n1,2,3\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+        "*SOLID SECTION,ELSET=E,MATERIAL=M\n1.\n"
+        "*BOUNDARY\nLEFT,1,1\nBOT,2,2\n"
+        "*EQUATION\n2\n3,1,1.,2,1,-2.\n"
+        "*STEP,NLGEOM\n*STATIC\n"
+        "*CLOAD\n6,2,0.01\n"
+        "*NODE PRINT,NSET=NALL\nU,RF\n*END STEP\n";
+    static const char *const rejected =
+        "*NODE,NSET=NALL\n"
+        "1,0,0\n2,1,0\n3,2,0\n4,0,1\n5,1,1\n6,2,1\n"
+        "*ELEMENT,TYPE=CPE4,ELSET=E\n"
+        "1,1,2,5,4\n2,2,3,6,5\n"
+        "*NSET,NSET=LEFT\n1,4\n*NSET,NSET=BOT\n1,2,3\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+        "*SOLID SECTION,ELSET=E,MATERIAL=M\n1.\n"
+        "*BOUNDARY\nLEFT,1,1\nBOT,2,2\n"
+        "*EQUATION\n2\n3,1,1.,2,1,-2.\n"
+        "*STEP,NLGEOM\n*STATIC\n"
+        "*BOUNDARY\n6,2,2,0.01\n"
+        "*NODE PRINT,NSET=NALL\nU,RF\n*END STEP\n";
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    int status;
+
+    status = run_nl_case("nl_2d_mpc.inp", input, &model, &spec, &result,
+                         &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    NL_CHECK(fabs(result.displacements[(3 - 1) * 3 + 0] -
+                  2.0 * result.displacements[(2 - 1) * 3 + 0]) <
+                 1.0e-12,
+             "二维多点约束消除后应满足 u3x=2*u2x 关系");
+    NL_CHECK(fabs(result.displacements[(6 - 1) * 3 + 1]) > 1.0e-8 &&
+                 result.max_free_residual < 1.0e-8,
+             "二维多点约束非线性模型应在载荷下收敛");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_nl_case("nl_2d_mpc_reject.inp", rejected, &model, &spec,
+                         &result, &error);
+    NL_CHECK(status != CCX_OK &&
+                 strstr(error.message, "多点约束") != NULL,
+             "二维非零指定位移与多点约束组合应明确报错");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 测试二维几何非线性轴对称当前半径非正和平面应变变形梯度行列式非正时
+ * 通过内部实体接口明确报错。
+ */
+static void test_2d_nlgeom_geometry_errors(void)
+{
+    char text[8192];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxError error;
+    CcxNlElementCache cache;
+    double u_local[CCX_MAX_ELEMENT_DOFS];
+    double f_local[CCX_MAX_ELEMENT_DOFS];
+    int a;
+    int status;
+
+    snprintf(text, sizeof(text),
+             "%s*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+             "*SOLID SECTION,ELSET=E,MATERIAL=M\n"
+             "*BOUNDARY\n1,2,2\n"
+             "*STEP,NLGEOM\n*STATIC\n*END STEP\n",
+             nl_2d_meshes[5]);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_error_init(&error);
+    status = parse_nl_case("nl_2d_geom_radius.inp", text, &model, &spec,
+                           &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    status = nl_build_element_cache(&model, 0, &cache, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    cache.small_strain = 0;
+    memset(u_local, 0, sizeof(u_local));
+    for (a = 0; a < cache.node_count; ++a) {
+        u_local[a * 2] = -2.0;
+    }
+    status = nl_solid_internal(&cache, u_local, f_local, NULL, NULL, NULL,
+                               NULL, NULL, NULL, NULL, 0.0, 0.0, &error);
+    NL_CHECK(status != CCX_OK && strstr(error.message, "当前半径") != NULL,
+             "轴对称几何非线性当前半径非正应明确报错");
+    free(cache.local_stiffness);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(text, sizeof(text),
+             "%s*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+             "*SOLID SECTION,ELSET=E,MATERIAL=M\n1.\n"
+             "*BOUNDARY\n1,2,2\n"
+             "*STEP,NLGEOM\n*STATIC\n*END STEP\n",
+             nl_2d_meshes[1]);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_error_init(&error);
+    status = parse_nl_case("nl_2d_geom_det.inp", text, &model, &spec, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    status = nl_build_element_cache(&model, 0, &cache, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    cache.small_strain = 0;
+    memset(u_local, 0, sizeof(u_local));
+    u_local[1 * 2] = -1.0;
+    u_local[2 * 2] = -1.0;
+    status = nl_solid_internal(&cache, u_local, f_local, NULL, NULL, NULL,
+                               NULL, NULL, NULL, NULL, 0.0, 0.0, &error);
+    NL_CHECK(status != CCX_OK && strstr(error.message, "行列式") != NULL,
+             "二维几何非线性变形梯度行列式非正应明确报错");
+    free(cache.local_stiffness);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
  * 运行全部阶段5几何非线性测试。
  * argc、argv：命令行参数，可选第一个参数为测试工作目录。
  * 返回值：全部通过返回 0，否则返回 1。
@@ -2767,6 +4214,17 @@ int main(int argc, char *argv[])
     test_nlgeom_dsload_pressure();
     test_nlgeom_temperature_output();
     test_nlgeom_rotation_output();
+    test_2d_nlgeom_element_types();
+    test_2d_nlgeom_rejections();
+    test_2d_nlgeom_plane_strain_analytical();
+    test_2d_nlgeom_axisymmetric_analytical();
+    test_2d_nlgeom_objectivity();
+    test_2d_nlgeom_tangent_energy();
+    test_2d_nlgeom_geometry_errors();
+    test_2d_nlgeom_loads_and_increments();
+    test_2d_nlgeom_results_output();
+    test_2d_nlgeom_thick_cylinder_and_cutback();
+    test_2d_nlgeom_mpc();
     if (g_nl_failures == 0) {
         printf("几何非线性测试通过：%d 项检查\n", g_nl_checks);
     } else {

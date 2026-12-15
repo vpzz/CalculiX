@@ -292,3 +292,15 @@
 | 二维 Norton 本构与切线 | 复用 `src/materials/material_nl.c` 的 `material_norton_creep_evaluate`、`material_norton_creep_update`、`ccx_material_solid_update_step` | 平面应变/轴对称在完整六分量机械应变上调用既有向后欧拉径向回映与中心差分对称切线；无新增数值算法，仅扩展调用适用范围至二维应变向量 |
 | 二维温度、历史与结果 | 复用 `ccx_material_resolve_temperature`、`ccx_elastic_thermal_strain_temperature`、`ccx_solid_quadrature` 点数分配、`ccx_solid_extrapolate_to_nodes` 与既有输出路径 | 逐积分点总温度解析温度相关 `*CREEP`/`*ELASTIC`/`*EXPANSION`，热应变 secant 扣除；按实际二维积分点数量（含减缩 1/4 点）提交/回滚历史；结果外推/节点平均/文本输出均复用既有实现，无新增库调用 |
 | 测试 | `tests/test_material.c` 新增 9 个二维蠕变测试函数并更新 `test_2d_plastic_rejections` | 仅使用 C 断言、既有结果数组、文本输出检查及既有 `ccx_solid_extrapolate_to_nodes`/材料更新接口；不引入新的比较库、Python 依赖或数值库 |
+
+## 阶段33二维完全积分实体几何非线性后的数值实现登记
+
+阶段33仍只调用 SPOOLES 和 ARPACK，未引入新的外部数值库或线程；二维 StVK 的应变/应力/切线计算在既有 C 代码中完成，求解器调用与阶段32相同。
+
+| 计算 | 局部实现位置 | 说明 |
+| --- | --- | --- |
+| 二维大变形运动学与 B 矩阵 | `src/analysis/nlgeom_solid.c` 的 `nl_solid_internal` 二维大变形分支，复用局部 `nl_solid_measure_2d` 测度 | 2x2 面内变形梯度和 3x3 轴对称环向伸长 `λθ` 的局部小矩阵运算（`F^T F`、3x3 行列式 `nl_mat3_det`、B 矩阵行），无新增数值库或动态分配 |
+| 二维材料与几何切线 | 同一 `nl_solid_internal`；复用 `ccx_material_solid_update_step` 的三维线弹性矩阵与既有 `D` 装配循环 | 6x6 材料矩阵与 B 矩阵的小矩阵乘加（`B^T D B`）和面内 2x2 几何刚度、环向标量项，均位于单元循环内；无新求解器或并行依赖 |
+| 积分点 Cauchy/Green-Lagrange 输出 | 同一 `nl_solid_internal` 的 `points` 分支；既有 `nlgeom_results.c` 的 `ccx_solid_extrapolate_to_nodes` | 3x3 `F*S*F^T/J` 局部乘加和 6x6/3x3 结果写出；节点外推和输出复用既有实现 |
+| 增量求解与载荷 | `src/analysis/nlgeom.c`、`nlgeom_assembly.c` 既有 Newton/线搜索/增量回退/MPC/载荷装配路径 | 二维大变形复用同一全局求解流程，未新增线性代数、时间积分或外部库 |
+| 测试 | `tests/test_nlgeom.c` 新增二维大变形测试与辅助函数 | 仅使用 C 断言、内部单元接口调用、既有结果数组和文本输出检查；未引入新 Python 依赖或比较库 |

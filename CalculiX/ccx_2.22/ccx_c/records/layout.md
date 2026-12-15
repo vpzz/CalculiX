@@ -204,3 +204,7 @@ make -C CalculiX/ccx_2.22/ccx_c test
 
 - 阶段30在 `src/materials/` 新增 `material_plane_stress.c`（315 行），实现平面应力条件下机械面外应变的标量 Newton+二分求解、`σzz=0` 处理、3x3 面内缩聚一致切线（含 `D_22` 过小时中心差分回退）和公开接口 `ccx_material_plane_stress_update`，并把该源文件加入 `Makefile` 的 `COMMON_SOURCES`；`src/materials/material_nl.c` 保持 1234 行（仅将随动/混合硬化回映二分容差由 `1e-14` 收紧到 `1e-16`），其他模块源文件位置不变。
 - 阶段30后 `src/` 下共 56 个 `.c` 文件和 10 个内部 `.h` 文件，所有 `.c` 文件仍不超过 1500 行，最大源文件仍为 `src/materials/material_nl.c` 1234 行。
+
+## 阶段33源文件与模块变化
+
+- 阶段33未新增源文件、内部头文件或测试程序；在 `src/analysis/nlgeom_solid.c` 的 `nl_solid_internal` 中实现二维完全积分 StVK 几何非线性（新增 `nl_solid_2d_nlgeom_supported`、二维大变形运动学/B 矩阵/几何切线与积分点 Cauchy/Green-Lagrange 输出），在 `src/analysis/nlgeom.c` 的 `nl_validate_geometry` 中开放完全积分平面应变/轴对称二维实体的 `*STEP,NLGEOM` 线弹性并拒绝平面应力、二维减缩单元及与塑性/蠕变/超弹性/温度/接触/绑定的组合；`tests/test_nlgeom.c` 增加二维几何非线性测试。目录结构、Makefile 和公开头文件不变，仍为 56 个 `.c` 文件和 10 个内部 `.h` 文件。
