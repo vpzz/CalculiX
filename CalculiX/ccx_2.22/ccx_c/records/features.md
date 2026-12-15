@@ -1,4 +1,4 @@
-# 阶段1至阶段9功能与模块对应表（含阶段10至阶段33扩展）
+# 阶段1至阶段9功能与模块对应表（含阶段10至阶段34扩展）
 
 阶段1至阶段9各会话完成报告中的限制已合并去重到 `records/limitations.md`；本文件保留按功能模块和阶段的原始登记。
 
@@ -419,7 +419,7 @@
 
 ## 阶段33二维平面应变与轴对称完全积分实体几何非线性静力扩展
 
-以下功能在阶段32之后新增，当前有效限制以 `records/limitations.md` 的阶段10至阶段33节为准。
+以下功能在阶段32之后新增，当前有效限制以 `records/limitations.md` 的阶段10至阶段34节为准。
 
 | 功能 | 新模块/接口 | 验证 |
 | --- | --- | --- |
@@ -427,3 +427,14 @@
 | 二维 StVK 几何非线性内核 | `src/analysis/nlgeom_solid.c` 的 `nl_solid_internal` 二维大变形分支；复用 `nl_solid_measure_2d`、三维材料更新与既有增量框架 | 总拉格朗日 Green-Lagrange 应变和第二 Piola-Kirchhoff 应力；平面应变 `Fzz=1`、`Ezz=0` 和面内剪切；轴对称当前半径 `r_cur=ΣN_i(r_i+u_ri)`、`λθ=r_cur/r_ref`、`Eθθ=0.5(λθ²-1)`、参考构型 `2*pi*r_ref` 体积权重，参考/当前半径正性检查；材料切线加几何切线（轴对称含 `Sθθ*N_a*N_b/R²` 环向项），变形后 Cauchy 应力 `F*S*F^T/J`；复用既有增量 Newton、线搜索、增量回退、`*STATIC,DIRECT`、`*STEP,INC`、振幅、参考构型死压力/重力/离心、齐次 MPC/非零指定位移和 `.dat`/`.frd`/`.sta`/`.cvg` 输出路径 |
 | 测试与官方算例 | `tests/test_nlgeom.c` 新增 `test_2d_nlgeom_element_types`、`test_2d_nlgeom_rejections`、`test_2d_nlgeom_plane_strain_analytical`、`test_2d_nlgeom_axisymmetric_analytical`、`test_2d_nlgeom_objectivity`、`check_2d_nlgeom_internal_tangent`、`test_2d_nlgeom_tangent_energy`、`test_2d_nlgeom_geometry_errors`、`test_2d_nlgeom_loads_and_increments`、`test_2d_nlgeom_results_output`、`build_2d_axisym_cylinder_input`、`test_2d_nlgeom_thick_cylinder_and_cutback`、`test_2d_nlgeom_mpc`，并更新 `test_nlgeom_errors` | `test_nlgeom` 由 695 增至 1165 项（+470），自建断言合计由 26506 增至 26976 项；覆盖 8 种单元正例与错误边界/组合拒绝、小载荷与线性静力一致、平面应变双轴/单轴和轴对称均匀拉伸解析、刚体有限转动/轴向平移客观性、材料与几何切线对称/中心差分一致及 `f·u` 能量共轭、积分点 Green-Lagrange 应变与 Cauchy 应力及节点外推/DAT/FRD 输出、压力/重力/离心/振幅/DIRECT/多增量/切回/线搜索、厚壁圆筒网格收敛、齐次 MPC 及非零指定位移组合拒绝；阶段33未新增官方自动算例，保持 21 个官方算例、47 项比较和阶段9集成检查 4 组全部回归通过 |
 | 官方算例说明 | 官方 `test/` 中 `ax6.inp`（CAX6、纯线弹性 `*STEP,NLGEOM`、`*CLOAD`）经手工试算与参考位移最大绝对差约 `2e-9`，可作后续自动比较候选，本阶段按要求未纳入；`axiplane.inp` 含平面应力 `CPS8`，`ring*.inp`/`plate.inp` 含接触、温度或减缩单元等未支持组合，均未纳入 | 保持 21 个官方算例、47 项比较；阶段33未新增官方自动算例 |
+
+## 阶段34平面应力完全积分实体几何非线性及官方 ax6 自动比较扩展
+
+以下功能在阶段33之后新增，当前有效限制以 `records/limitations.md` 的阶段10至阶段34节为准。
+
+| 功能 | 新模块/接口 | 验证 |
+| --- | --- | --- |
+| 平面应力大变形类型与校验扩展 | `src/analysis/nlgeom_solid.c` 的 `nl_solid_2d_nlgeom_supported` 加入 `CPS3/CPS4/CPS6/CPS8`；`src/analysis/nlgeom.c` 的 `nl_validate_geometry` 与 `nl_solid_internal` 入口错误消息同步 | `*STEP,NLGEOM` 线弹性支持完全积分平面应变、平面应力和轴对称共 12 种二维单元；`CPS4R` 等二维减缩单元、二维 NLGEOM 与 `*PLASTIC`/`*CREEP`/`*HYPERELASTIC`/温度/接触/绑定组合仍明确拒绝 |
+| 平面应力 StVK 内核与输出 | `src/analysis/nlgeom_solid.c` 新增局部 `nl_solid_plane_stress_stvk`（由 `Szz=0` 求 `Ezz` 和 `λz=sqrt(1+2Ezz)`，校验 `1+2Ezz>0`）与 `nl_solid_plane_stress_tangent`（`D_ab-D_a2 D_2b/D_22` 缩聚），并接入 `nl_solid_internal` 的二维大变形分支 | 面内 2x2 变形梯度、面内及面外 Green-Lagrange 应变、第二 Piola 应力、缩聚平面内材料切线加面内几何切线；`F=[[F_in,0],[0,λz]]` 的 `J=det(F_in)*λz` 正性检查；积分点 Cauchy 应力 `F*S*F^T/J` 且 `σzz≈0`；节点外推/平均、`.dat`/`.frd`/`.sta`/`.cvg` 沿用既有路径 |
+| 测试扩展 | `tests/test_nlgeom.c` 新增 `nl_2d_cps_type_names/nl_2d_cps_meshes/nl_2d_cps_block_mesh_text`、`test_2d_nlgeom_plane_stress_types`、`test_2d_nlgeom_plane_stress_analytical`、`test_2d_nlgeom_plane_stress_loads_and_increments`、`test_2d_nlgeom_plane_stress_results_output`；扩展 `test_2d_nlgeom_rejections`（CPS 材料/温度/接触绑定拒绝）、`test_2d_nlgeom_objectivity`（CPE4/CPS4）、`test_2d_nlgeom_tangent_energy`（CPS4 切线/能量）、`test_2d_nlgeom_geometry_errors`（CPS4 `1+2Ezz<=0` 与行列式非正）并移除旧平面应力拒绝断言 | `test_nlgeom` 由 1165 增至 1399 项（+234），自建断言合计由 26976 增至 27210 项；覆盖 `CPS3/CPS4/CPS6/CPS8` 小载荷线性一致性、双轴/单轴有限变形解析与 `Szz=0`/`σzz≈0`、`λz` 解析、Cauchy 应力与反力、刚体转动客观性、切线对称/中心差分/能量共轭、压力/重力/离心死载荷、振幅/`*STATIC,DIRECT`/多增量/回退与线搜索、积分点和节点外推与 DAT/FRD/STA/CVG 输出、CPS4 材料/温度/接触绑定和 `CPS4R` 拒绝，以及阶段33 `CPE/CAX` 回归 |
+| 官方 `ax6` 自动比较 | `tests/run_official_solids.sh` 在官方实体算例循环中加入 `ax6`；`tests/compare_solid_examples.py` 新增 `ax6` 算例容差（位移 rel 5e-4/abs 1e-8，应力平均 rel 5e-3/abs 5e-4），未修改既有算例容差或比较逻辑 | 官方 `ax6`（CAX6、线弹性 `*STEP,NLGEOM`、`*CLOAD`、`*NODE PRINT,U`、`*EL PRINT,S`）`.dat` 位移与单元平均应力 2 项比较通过；实测位移最大绝对差约 `2.0e-9`、严格最大相对差约 `2.1e-4`（小分量），应力平均最大绝对差约 `5.3e-5`、严格最大相对差约 `3.0e-2`（小分量），显著应力分量最大相对差约 `1.5e-3`；官方算例由 21 个/47 项增至 22 个/49 项 |

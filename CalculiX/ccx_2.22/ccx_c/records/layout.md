@@ -208,3 +208,9 @@ make -C CalculiX/ccx_2.22/ccx_c test
 ## 阶段33源文件与模块变化
 
 - 阶段33未新增源文件、内部头文件或测试程序；在 `src/analysis/nlgeom_solid.c` 的 `nl_solid_internal` 中实现二维完全积分 StVK 几何非线性（新增 `nl_solid_2d_nlgeom_supported`、二维大变形运动学/B 矩阵/几何切线与积分点 Cauchy/Green-Lagrange 输出），在 `src/analysis/nlgeom.c` 的 `nl_validate_geometry` 中开放完全积分平面应变/轴对称二维实体的 `*STEP,NLGEOM` 线弹性并拒绝平面应力、二维减缩单元及与塑性/蠕变/超弹性/温度/接触/绑定的组合；`tests/test_nlgeom.c` 增加二维几何非线性测试。目录结构、Makefile 和公开头文件不变，仍为 56 个 `.c` 文件和 10 个内部 `.h` 文件。
+
+## 阶段34源文件与模块变化
+
+- 阶段34未新增源文件、内部头文件或测试程序，仍在阶段26目录结构下工作：`src/analysis/nlgeom_solid.c` 在 `nl_solid_internal` 中新增平面应力 StVK 局部辅助函数 `nl_solid_plane_stress_stvk`（由 `Szz=0` 求 Ezz 与 λz）和 `nl_solid_plane_stress_tangent`（面内切线缩聚），并把 `CPS3/CPS4/CPS6/CPS8` 加入 `nl_solid_2d_nlgeom_supported`；`src/analysis/nlgeom.c` 的 `nl_validate_geometry` 错误消息同步列出平面应力完全积分类型。
+- `tests/test_nlgeom.c` 新增平面应力 CPS 网格/块体辅助表和 4 个测试函数（`test_2d_nlgeom_plane_stress_types`、`test_2d_nlgeom_plane_stress_analytical`、`test_2d_nlgeom_plane_stress_loads_and_increments`、`test_2d_nlgeom_plane_stress_results_output`）并扩展拒绝、客观性、切线能量和几何错误测试；`tests/run_official_solids.sh` 在既有实体算例循环中加入 `ax6`；`tests/compare_solid_examples.py` 仅新增 `ax6` 按算例容差条目，既有算例容差与比较逻辑未改动。
+- 目录结构、`Makefile` 和公开头文件不变，仍为 56 个 `.c` 文件和 10 个内部 `.h` 文件；未新增外部依赖或线程。

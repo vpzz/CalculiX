@@ -28,13 +28,16 @@ int nl_solid_2d_material_supported(CcxElementType type)
 /*
  * 判断二维实体单元类型是否属于完全积分几何非线性（StVK）支持范围。
  * type：单元类型。
- * 返回值：平面应变 CPE3/CPE4/CPE6/CPE8 或轴对称
- * CAX3/CAX4/CAX6/CAX8 返回 1，其余二维类型返回 0。
+ * 返回值：平面应变 CPE3/CPE4/CPE6/CPE8、平面应力
+ * CPS3/CPS4/CPS6/CPS8 或轴对称 CAX3/CAX4/CAX6/CAX8 返回 1，其余二维
+ * 类型返回 0。
  */
 int nl_solid_2d_nlgeom_supported(CcxElementType type)
 {
     return type == CCX_ELEMENT_CPE3 || type == CCX_ELEMENT_CPE4 ||
            type == CCX_ELEMENT_CPE6 || type == CCX_ELEMENT_CPE8 ||
+           type == CCX_ELEMENT_CPS3 || type == CCX_ELEMENT_CPS4 ||
+           type == CCX_ELEMENT_CPS6 || type == CCX_ELEMENT_CPS8 ||
            type == CCX_ELEMENT_CAX3 || type == CCX_ELEMENT_CAX4 ||
            type == CCX_ELEMENT_CAX6 || type == CCX_ELEMENT_CAX8;
 }
@@ -129,6 +132,94 @@ static void nl_solid_b_matrix_2d(const CcxSolidGeometry *geometry,
 }
 
 /*
+ * 按 StVK 平面应力条件 Szz=0 计算面外 Green-Lagrange 应变与厚度伸长。
+ * material：已按温度解析的各向同性线弹性材料；exx、eyy：面内 Green-Lagrange
+ * 正应变；ezz：输出面外 Green-Lagrange 应变；stretch：输出厚度伸长
+ * lambda_z=sqrt(1+2*Ezz)；error：错误对象。
+ * 返回值：成功返回 CCX_OK，弹性常数无效或 1+2*Ezz 非正返回 CCX_ERR_MODEL。
+ * 面外条件为 Szz=lambda*(E_xx+E_yy+E_zz)+2*mu*E_zz=0，解得
+ * E_zz=-lambda/(lambda+2*mu)*(E_xx+E_yy)，并要求 1+2*Ezz>0。
+ */
+static int nl_solid_plane_stress_stvk(const CcxMaterial *material, double exx,
+                                      double eyy, double *ezz,
+                                      double *stretch, CcxError *error)
+{
+    double lambda;
+    double shear;
+    double denominator;
+    double out_of_plane;
+    double factor;
+
+    lambda = material->young * material->poisson /
+             ((1.0 + material->poisson) *
+              (1.0 - 2.0 * material->poisson));
+    shear = material->young / (2.0 * (1.0 + material->poisson));
+    denominator = lambda + 2.0 * shear;
+    if (!(denominator > 0.0) || !isfinite(denominator) ||
+        !isfinite(lambda)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "平面应力 StVK 弹性常数无效：%s", material->name);
+        return error->code;
+    }
+    out_of_plane = -(lambda / denominator) * (exx + eyy);
+    if (!isfinite(out_of_plane)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "平面应力 StVK 面外应变非有限：%s", material->name);
+        return error->code;
+    }
+    factor = 1.0 + 2.0 * out_of_plane;
+    if (!(factor > 0.0) || !isfinite(factor)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "平面应力 StVK 面外伸长非正：%s", material->name);
+        return error->code;
+    }
+    *ezz = out_of_plane;
+    *stretch = sqrt(factor);
+    return CCX_OK;
+}
+
+/*
+ * 把三维各向同性弹性切线缩聚为平面应力面内一致切线。
+ * d_matrix：输入 6x6 全三维材料切线，输出缩聚后的 6x6 切线，仅保留
+ * xx、yy、xy 工程剪应变对应行列，面外与横向剪切行列清零；error：错误对象。
+ * 返回值：成功返回 CCX_OK，Dzz 非正或非有限返回 CCX_ERR_MODEL。
+ * 缩聚公式为 D_ab - D_a2*D_2b/D_22（a、b 取 xx、yy、xy 工程剪分量），
+ * 对应 Szz=0 约束下 S 对面内 Green-Lagrange 应变的导数。
+ */
+static int nl_solid_plane_stress_tangent(double d_matrix[36],
+                                         CcxError *error)
+{
+    static const int in_plane[3] = {0, 1, 3};
+    double full[36];
+    double d22;
+    int a;
+    int b;
+    int row;
+    int column;
+
+    memcpy(full, d_matrix, sizeof(full));
+    d22 = full[2 * CCX_SOLID_COMPONENTS + 2];
+    if (!(d22 > 0.0) || !isfinite(d22)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "平面应力 StVK 切线缩聚 Dzz 无效");
+        return error->code;
+    }
+    memset(d_matrix, 0, 36 * sizeof(*d_matrix));
+    for (a = 0; a < 3; ++a) {
+        for (b = 0; b < 3; ++b) {
+            row = in_plane[a];
+            column = in_plane[b];
+            d_matrix[row * CCX_SOLID_COMPONENTS + column] =
+                full[row * CCX_SOLID_COMPONENTS + column] -
+                full[row * CCX_SOLID_COMPONENTS + 2] *
+                    full[2 * CCX_SOLID_COMPONENTS + column] /
+                    d22;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
  * 计算三维或二维实体单元的当前位置内力和切线刚度，并更新积分点试验材料状态。
  * cache：单元缓存；u_local：单元局部自由度总位移；f_local：输出局部内力；
  * k_local：输出局部切线矩阵，传 NULL 时跳过；points：可选积分点结果数组；
@@ -141,12 +232,14 @@ static void nl_solid_b_matrix_2d(const CcxSolidGeometry *geometry,
  * 返回值：成功返回 CCX_OK，变形梯度非正或材料更新失败返回相应错误码。
  * 小应变模式下三维应变取位移梯度的对称部分且不装配几何刚度；大变形模式采用
  * 总拉格朗日 Green-Lagrange 应变和第二 Piola-Kirchhoff 应力。二维实体的大变形
- * 模式支持完全积分平面应变 CPE3/CPE4/CPE6/CPE8（Fzz=1、Ezz=0、面内剪切）和
- * 轴对称 CAX3/CAX4/CAX6/CAX8（当前半径 r_cur=ΣN_i(r_i+u_ri)、环向伸长
+ * 模式支持完全积分平面应变 CPE3/CPE4/CPE6/CPE8（Fzz=1、Ezz=0、面内剪切）、
+ * 平面应力 CPS3/CPS4/CPS6/CPS8（由 Szz=0 确定 Ezz 与厚度伸长
+ * λz=sqrt(1+2Ezz)，要求 1+2Ezz>0，面内应力用缩聚切线）和轴对称
+ * CAX3/CAX4/CAX6/CAX8（当前半径 r_cur=ΣN_i(r_i+u_ri)、环向伸长
  * λθ=r_cur/r_ref、Eθθ=0.5(λθ²-1)、参考构型 2*pi*r_ref 体积权重）的 StVK
- * 线弹性，并装配材料切线加几何切线（轴对称含 Sθθ*N_a*N_b/R² 环向项）；平面
- * 应力 CPS*、二维减缩单元、二维塑性/蠕变/超弹性、温度载荷和二维接触/绑定在
- * 大变形模式明确拒绝。小应变模式支持全部二维材料非线性：平面应变按
+ * 线弹性，并装配材料切线加几何切线（轴对称含 Sθθ*N_a*N_b/R² 环向项）；
+ * 二维减缩单元（如 CPS4R）、二维塑性/蠕变/超弹性、温度载荷和二维接触/绑定
+ * 在大变形模式明确拒绝。小应变模式支持全部二维材料非线性：平面应变按
  * [xx,yy,0,xy,0,0] 应变装配，轴对称使用 [rr,轴向,环向,rz,0,0] 应变和
  * 2*pi*r 体积测度，平面应力把面外应变作为未知量求解 σzz=0 并缩聚面内一致
  * 切线；二维装配仅使用与二维自由度对应的 B 行，但材料更新始终使用完整六分量
@@ -192,6 +285,8 @@ int nl_solid_internal(const CcxNlElementCache *cache,
     int hyperelastic = cache->material->hyperelastic_defined;
     int plane_stress =
         (dimension == 2 && nl_solid_plane_stress_type(cache->element->type));
+    int plane_stress_large =
+        (dimension == 2 && !small_strain && plane_stress);
     int point;
     double delta_temperature;
     double point_temperature;
@@ -213,7 +308,8 @@ int nl_solid_internal(const CcxNlElementCache *cache,
             if (!nl_solid_2d_nlgeom_supported(cache->element->type)) {
                 ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                               "二维实体的几何非线性只支持完全积分平面应变 "
-                              "CPE3/CPE4/CPE6/CPE8 或轴对称 "
+                              "CPE3/CPE4/CPE6/CPE8、平面应力 "
+                              "CPS3/CPS4/CPS6/CPS8 或轴对称 "
                               "CAX3/CAX4/CAX6/CAX8 单元：%" PRId64,
                               cache->element->id);
                 return error->code;
@@ -311,12 +407,15 @@ int nl_solid_internal(const CcxNlElementCache *cache,
                     }
                     deformation[2][2] = current_radius / radius;
                 }
-                determinant = nl_mat3_det(deformation);
-                if (!(determinant > 1.0e-12) || !isfinite(determinant)) {
-                    ccx_error_set(error, CCX_ERR_MODEL, 0,
-                                  "实体单元变形梯度行列式非正：%" PRId64,
-                                  cache->element->id);
-                    return error->code;
+                if (!plane_stress_large) {
+                    determinant = nl_mat3_det(deformation);
+                    if (!(determinant > 1.0e-12) ||
+                        !isfinite(determinant)) {
+                        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                                      "实体单元变形梯度行列式非正：%" PRId64,
+                                      cache->element->id);
+                        return error->code;
+                    }
                 }
                 for (i = 0; i < 3; ++i) {
                     for (j = 0; j < 3; ++j) {
@@ -471,6 +570,26 @@ int nl_solid_internal(const CcxNlElementCache *cache,
                 return error->code;
             }
         }
+        if (plane_stress_large) {
+            double out_of_plane = 0.0;
+            double stretch = 1.0;
+
+            status = nl_solid_plane_stress_stvk(
+                &point_material, strain[0], strain[1], &out_of_plane,
+                &stretch, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            deformation[2][2] = stretch;
+            strain[2] = out_of_plane;
+            determinant = nl_mat3_det(deformation);
+            if (!(determinant > 1.0e-12) || !isfinite(determinant)) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "实体单元变形梯度行列式非正：%" PRId64,
+                              cache->element->id);
+                return error->code;
+            }
+        }
         for (i = 0; i < CCX_SOLID_COMPONENTS; ++i) {
             mechanical_strain[i] = strain[i] - thermal_strain[i];
         }
@@ -484,7 +603,7 @@ int nl_solid_internal(const CcxNlElementCache *cache,
         } else {
             const CcxMaterialHistory *old =
                 (history != NULL) ? &history[point] : &zero_history;
-            if (plane_stress) {
+            if (plane_stress && small_strain) {
                 double in_plane[3];
                 double out_of_plane = 0.0;
 
@@ -505,6 +624,9 @@ int nl_solid_internal(const CcxNlElementCache *cache,
             if (status == CCX_OK) {
                 memcpy(stress, material_result.stress, sizeof(stress));
                 memcpy(d_matrix, material_result.tangent, sizeof(d_matrix));
+                if (plane_stress_large) {
+                    status = nl_solid_plane_stress_tangent(d_matrix, error);
+                }
                 if (trial_history != NULL) {
                     trial_history[point] = material_result.history;
                 }

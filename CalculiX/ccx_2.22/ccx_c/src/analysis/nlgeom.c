@@ -89,7 +89,8 @@ static int nl_validate_geometry(const CcxModel *model,
                 if (!nl_solid_2d_nlgeom_supported(element->type)) {
                     ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                                   "二维实体的几何非线性只支持完全积分平面应变 "
-                                  "CPE3/CPE4/CPE6/CPE8 或轴对称 "
+                                  "CPE3/CPE4/CPE6/CPE8、平面应力 "
+                                  "CPS3/CPS4/CPS6/CPS8 或轴对称 "
                                   "CAX3/CAX4/CAX6/CAX8 单元：%" PRId64,
                                   element->id);
                     return error->code;

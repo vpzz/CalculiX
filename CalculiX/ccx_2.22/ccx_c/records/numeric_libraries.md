@@ -304,3 +304,15 @@
 | 积分点 Cauchy/Green-Lagrange 输出 | 同一 `nl_solid_internal` 的 `points` 分支；既有 `nlgeom_results.c` 的 `ccx_solid_extrapolate_to_nodes` | 3x3 `F*S*F^T/J` 局部乘加和 6x6/3x3 结果写出；节点外推和输出复用既有实现 |
 | 增量求解与载荷 | `src/analysis/nlgeom.c`、`nlgeom_assembly.c` 既有 Newton/线搜索/增量回退/MPC/载荷装配路径 | 二维大变形复用同一全局求解流程，未新增线性代数、时间积分或外部库 |
 | 测试 | `tests/test_nlgeom.c` 新增二维大变形测试与辅助函数 | 仅使用 C 断言、内部单元接口调用、既有结果数组和文本输出检查；未引入新 Python 依赖或比较库 |
+
+## 阶段34平面应力完全积分实体几何非线性后的数值实现登记
+
+阶段34仍只调用 SPOOLES 和 ARPACK，未引入新的外部数值库或线程；平面应力 StVK 的面外应变/伸长计算、面内切线缩聚和二维装配均在既有 C 代码中完成。
+
+| 计算 | 局部实现位置 | 说明 |
+| --- | --- | --- |
+| 平面应力 StVK 面外应变与厚度伸长 | `src/analysis/nlgeom_solid.c` 的局部 `nl_solid_plane_stress_stvk` | 由材料解析后的 E、ν 计算 λ、μ，按 `Ezz=-λ/(λ+2μ)(Exx+Eyy)` 和 `λz=sqrt(1+2Ezz)` 做局部标量运算，检查分母、有限性和 `1+2Ezz>0`；不调用外部库或动态分配 |
+| 平面应力面内切线缩聚 | 同一文件的局部 `nl_solid_plane_stress_tangent` | 复制 6x6 切线并做 `D_ab-D_a2 D_2b/D_22` 局部标量缩聚，检查 `D_22` 正且有限；矩阵仅 6x6 局部小数组，不引入新的线性代数库 |
+| 二维大变形装配与输出 | `src/analysis/nlgeom_solid.c` 的 `nl_solid_internal` 二维大变形分支；复用 `nl_mat3_det`、既有三维材料更新与 `ccx_solid_extrapolate_to_nodes` | 3x3 变形梯度/行列式、B 矩阵、内力/材料/几何切线、`F*S*F^T/J` Cauchy 应力和 Green-Lagrange 应变输出均为单元内局部乘加；求解器调用与阶段33相同 |
+| 官方 `ax6` 比较 | `tests/run_official_solids.sh`、`tests/compare_solid_examples.py` | 复用既有 `.dat` 位移/单元平均应力解析与 `math.isclose` 比较，仅新增 `ax6` 按算例容差；不引入新的 Python 依赖或数值库 |
+| 测试 | `tests/test_nlgeom.c` 新增平面应力测试函数与辅助表并扩展拒绝/客观性/切线/几何错误测试 | 仅使用 C 断言、内部单元接口、既有结果数组和文本输出检查；不引入新比较库 |

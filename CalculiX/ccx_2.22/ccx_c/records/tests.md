@@ -1,4 +1,4 @@
-# 阶段1至阶段9及阶段10至阶段30扩展测试登记与运行状态
+# 阶段1至阶段9及阶段10至阶段34扩展测试登记与运行状态
 
 当前阶段状态、未提交改动和下一次会话的接续入口见 `records/status.md`。
 
@@ -16,7 +16,7 @@ make -C CalculiX/ccx_2.22/ccx_c test
 
 - 测试程序输出的“X 项检查”是 `test_core.c`、`test_solids.c`、`test_structures.c`、`test_eigen.c`、`test_nlgeom.c`、`test_material.c`、`test_contact.c`、`test_dynamics.c` 中 `CHECK`/`REQUIRE` 宏实际执行的断言次数，以及 `test_beam_section.c` 和 `test_hyperelastic.c` 自身的检查次数；不是测试算例数量，也不是官方算例数量。
 - 很多检查位于单元、节点、自由度或积分点循环内部，因此一次测试函数会累计大量检查。例如 `test_structures.c` 有多个测试函数，当前累计 10015 次断言检查。
-- 当前干净构建后自建测试的断言次数为：`test_core` 407、`test_solids` 5796、`test_structures` 10015、`test_eigen` 1360、`test_nlgeom` 695、`test_material` 5978、`test_contact` 241、`test_dynamics` 332、`test_beam_section` 78、`test_hyperelastic` 1604，合计 26506 次（阶段32更新）。
+- 当前干净构建后自建测试的断言次数为：`test_core` 407、`test_solids` 5796、`test_structures` 10015、`test_eigen` 1360、`test_nlgeom` 1399、`test_material` 5978、`test_contact` 241、`test_dynamics` 332、`test_beam_section` 78、`test_hyperelastic` 1604，合计 27210 次（阶段34更新）。
 - 官方算例由 `tests/run_official_truss.sh`、`tests/run_official_solids.sh`、`tests/run_official_structures.sh`、`tests/run_official_eigen.sh`、`tests/run_official_nlgeom.sh`、`tests/run_official_dynamics.sh` 和 `tests/run_official_pipe.sh` 单独运行，每个比较项输出独立 `PASS`，不计入上述自建断言次数。
 - 阶段9集成检查由 `tests/check_phase9_integration.py` 运行，输出 4 组 `PASS`，不计入上述 C 断言次数，也不计入官方算例比较项。
 
@@ -535,3 +535,21 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | `test_2d_nlgeom_mpc` | CPE4 条带 `*EQUATION` 齐次 MPC 消元关系与收敛；二维非零指定位移与多点约束组合明确报错 | 全部通过 |
 | `test_nlgeom_errors`（更新） | 平面应力实体几何非线性拒绝输入改为 `CPS4`，CAX4R/CAX8R 拒绝断言保留并更新提示文本 | 全部通过 |
 | 回归与完整验证 | 全部既有三维/梁/壳/桁架几何非线性、二维小应变材料非线性、其他模块测试、21 个官方算例 47 项比较、阶段9集成检查 4 组；干净构建 `make clean` + `make test`、ASan/UBSan 完整 `make test`、随后恢复普通干净构建并再次完整 `make test` | 全部通过 |
+
+## 阶段34平面应力完全积分实体几何非线性与官方 ax6 自动比较自建测试
+
+阶段34未新建独立 C 测试程序；在 `tests/test_nlgeom.c` 中新增平面应力类型/解析/载荷增量/结果输出测试函数，扩展拒绝、客观性、切线能量和几何错误测试，并在 `tests/run_official_solids.sh`/`tests/compare_solid_examples.py` 接入官方 `ax6`。自建断言总数由 26976 增至 27210（`test_nlgeom` 由 1165 增至 1399，+234；`test_core` 407、`test_solids` 5796、`test_structures` 10015、`test_eigen` 1360、`test_material` 5978、`test_contact` 241、`test_dynamics` 332、`test_beam_section` 78、`test_hyperelastic` 1604 保持不变）；官方算例由 21 个/47 项增至 22 个/49 项，阶段9集成检查 4 组通过。
+
+| 测试程序/函数 | 新增/更新覆盖 | 结果或关键检查 |
+| --- | --- | --- |
+| 平面应力网格/块体辅助表 `nl_2d_cps_type_names`、`nl_2d_cps_meshes`、`nl_2d_cps_block_mesh_text` | 构造 `CPS3/CPS4/CPS6/CPS8` 单单元网格与 CPS4 2x2 块体及 LEFT/RIGHT/BOT/TOP/TOPEL 集合 | 全部通过 |
+| `test_2d_nlgeom_plane_stress_types` | `CPS3/CPS4/CPS6/CPS8` 在线性与 `*STEP,NLGEOM` 下小载荷正例，比较位移、反力、积分点应力和 Green-Lagrange 应变（含 Ezz） | 全部通过 |
+| `test_2d_nlgeom_rejections`（更新） | 移除旧的 CPS4 几何非线性拒绝块；保留 `CPE4R/CPS4R/CAX4R/CAX8R` 拒绝；新增 CPS4 与 `*PLASTIC`/`*CREEP`/`*HYPERELASTIC`/温度组合拒绝、CPS4 与绑定/接触组合拒绝，并保留 CPE4/CAX4 组合拒绝 | 全部通过 |
+| `test_2d_nlgeom_plane_stress_analytical` | CPS4 2x2 块双轴规定位移（λx=1.075、λy=0.95）与单轴自由横向 StVK 解析：`Szz=0` 确定的 Ezz、`λz=sqrt(1+2Ezz)`、面内 Green-Lagrange 应变、`F*S*F^T/J` Cauchy 应力（σzz≈0）、边界反力 `λx*Sxx*H*t`/`λy*Syy*W*t`、单轴 `Sxx=Szz=0` 且 `Ezz=Exx=-νEyy`、自由侧边零反力和残差 | 全部通过 |
+| `test_2d_nlgeom_objectivity`（扩展） | CPE4 与 CPS4 3x3 网格绕 z 轴 0.5 rad 有限刚体转动，位移等于 `(R-I)X`、Green-Lagrange 应变/应力/反力为零 | 全部通过 |
+| `check_2d_nlgeom_internal_tangent` / `test_2d_nlgeom_tangent_energy`（扩展） | 新增 CPS4 含剪切均质大变形（Ezz 含 Szz=0 解），检查切线对称、中心差分一致、`f·u` 能量共轭、积分点数量、Green-Lagrange 应变（含 Ezz）和 Cauchy 应力 `F*S*F^T/J`；保留 CPE4/CAX4 | 全部通过 |
+| `test_2d_nlgeom_geometry_errors`（扩展） | CPS4 `Szz=0` 导致 `1+2Ezz<=0` 时“面外伸长非正”明确报错；CPS4 变形梯度行列式非正时“行列式”明确报错；保留轴对称当前半径/CPE4 行列式检查 | 全部通过 |
+| `test_2d_nlgeom_plane_stress_loads_and_increments` | CPS4 2x2 块顶边参考构型死压力 + 时间振幅 + `*STEP,INC=2` + `*STATIC,DIRECT`（两个固定增量与时间历史、合力 20）；重力总反力 78.48；离心死载荷总反力 (-0.08,-0.08)；大压缩自动增量回退/线搜索达到 -1.2 与残差 | 全部通过 |
+| `test_2d_nlgeom_plane_stress_results_output` | CPS4 双轴规定位移两增量：积分点 Ezz/σzz≈0 与 Cauchy 应力解析、节点外推/平均应变和应力、`U/RF/ROT/NT` 与 `S/E` 的 `.dat`、`DISP/FORC/ROT/NDTEMP/STRESS/TOSTRAIN` 的 `.frd`、`.sta`/`.cvg` 摘要 | 全部通过 |
+| 官方 `ax6` 自动比较 | `tests/run_official_solids.sh` 将 `ax6` 加入实体算例循环，`tests/compare_solid_examples.py` 仅新增 `ax6` 按算例容差（位移 rel 5e-4/abs 1e-8，应力平均 rel 5e-3/abs 5e-4），比较 `.dat` 位移与单元平均应力 | 2 项 PASS；位移最大绝对差约 `2.0e-9`、严格最大相对差约 `2.1e-4`（小分量），应力平均最大绝对差约 `5.3e-5`、严格最大相对差约 `3.0e-2`（小分量 `|ref|≈1.2e-5`），显著应力分量（`|ref|>5e-3`）最大相对差约 `1.5e-3` |
+| 回归与完整验证 | 阶段33 CPE/CAX 几何非线性、全部既有三维/梁/壳/桁架非线性、二维材料非线性/蠕变、其他模块测试、22 个官方算例 49 项比较、阶段9集成检查 4 组；干净构建 `make clean` + `make test`、ASan/UBSan 完整 `make test`、随后恢复普通干净构建并再次完整 `make test` | 全部通过 |

@@ -18,6 +18,12 @@ CASE_TOLERANCES = {
         "stress_rel": 1.0e-2,
         "stress_abs": 5.0e-3,
     },
+    "ax6": {
+        "disp_rel": 5.0e-4,
+        "disp_abs": 1.0e-8,
+        "stress_rel": 5.0e-3,
+        "stress_abs": 5.0e-4,
+    },
 }
 
 
