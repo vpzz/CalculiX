@@ -1,4 +1,4 @@
-# 阶段1至阶段9功能与模块对应表（含阶段10至阶段37扩展）
+# 阶段1至阶段9功能与模块对应表（含阶段10至阶段38扩展）
 
 阶段1至阶段9各会话完成报告中的限制已合并去重到 `records/limitations.md`；本文件保留按功能模块和阶段的原始登记。
 
@@ -471,3 +471,15 @@
 | 二维超弹性变形梯度与平面应力 λz | `include/material_nl.h`、`src/materials/material_nl.c` 新增 `ccx_material_hyperelastic_stress`；`src/analysis/nlgeom_solid.c` 新增局部 `nl_solid_hyperelastic_szz`、`nl_solid_plane_stress_hyperelastic_solve` 并复用 `nl_solid_plane_stress_tangent` | 平面应变取面内 2x2 变形梯度与 `Fzz=1`；轴对称取 `r_cur=ΣN_i(r_i+u_ri)`、`Fzz=λθ=r_cur/r_ref`；均由 3D `C=F^T F` 调用既有超弹性应力和材料切线；平面应力以 `1/det(F_in)` 为初值按倍增/减半扩展区间并用二分法求解 `Szz(λz)=0`，检查区间、`λz>0`、有限与收敛，失败明确报错；面内应力用完整切线按 `D_ab-D_a2 D_2b/D_22` 缩聚，与二维几何刚度组成总切线；积分点输出 Green-Lagrange 应变（平面应力含 `Ezz=0.5(λz²-1)`）和 Cauchy 应力 `F*S*F^T/J`（`σzz≈0`），节点外推与 `.dat`/`.frd`/`.sta`/`.cvg` 沿用既有路径 |
 | 二维超弹性单元装配与载荷 | `src/analysis/nlgeom_solid.c` 的 `nl_solid_internal` 二维大变形分支和既有装配/外推路径；`src/analysis/nlgeom.c` 增量、线搜索、回退、载荷与输出路径 | 沿用二维 B 矩阵、参考构型厚度或 `2*pi*r` 测度、面内材料加几何切线（轴对称含环向项）；压力/重力/离心死载荷、振幅、`*STATIC,DIRECT`、多增量、`*STEP,INC` 上限、自动增量回退、齐次 MPC/非零指定位移和结果输出复用既有框架 |
 | 测试与官方算例 | `tests/test_nlgeom.c` 新增阶段37测试函数（详细列表见 `records/tests.md`）并更新 `test_2d_nlgeom_rejections` | 覆盖 12 种类型正例与小应变线弹性等效、全部现有超弹性模型及 N=1..3（CPE4/CPS4/CAX4）、二维与同构 C3D8 的应变/应力/节点力/切线子块及能量一致、平面应变双轴/单轴/简单剪切解析、平面应力单轴多伸长解析与厚度收缩、轴对称均匀拉伸解析、有限刚体转动客观性、切线对称/中心差分/能量共轭、12 种类型大变形规定位移、压力/重力/离心/振幅/增量上限/回退与结果输出、错误边界；`test_nlgeom` 2460→4250 项（+1790），自建断言合计 29771→31561 项；阶段37未新增官方算例（官方 `test/` 中 `beamnh.inp`/`beamog.inp` 为三维 C3D20R 超弹性，其余无二维超弹性独立算例），保持 22 个官方算例、49 项比较和阶段9集成检查 4 组全部回归通过 |
+
+## 阶段38二维减缩积分超弹性扩展
+
+以下功能在阶段37之后新增，当前有效限制以 `records/limitations.md` 的阶段10至阶段38节为准。
+
+| 功能 | 模块/接口 | 说明与验证 |
+| --- | --- | --- |
+| 二维减缩超弹性类型与校验 | `src/analysis/nlgeom_solid.c` 的 `nl_solid_2d_hyperelastic_supported`、`nl_solid_internal`；`src/analysis/nlgeom.c` 的 `nl_validate_geometry` | `CPS4R`/`CPE4R`/`CAX4R`/`CAX8R` 支持 `*STEP,NLGEOM` + 全部现有可压缩超弹性模型（Neo-Hooke/Mooney-Rivlin/Yeoh/Arruda-Boyce/Ogden N=1..3/POLYNOMIAL N=1..3/REDUCED POLYNOMIAL N=1..3，`D_i>0`）；移除二维减缩超弹性拒绝分支；二维超弹性与 `*PLASTIC`/`*CREEP` 材料共存、温度、接触/绑定、未启用 `NLGEOM`、`D_i=0`/温度依赖/N>3 仍明确拒绝 |
+| 减缩积分与超弹性沙漏 | `src/analysis/nlgeom_solid.c` 的 `nl_solid_internal` 单点沙漏累加块；`src/elements/solid_geometry.c` 的 `solid_hourglass_shear_modulus` | 沿用 `ccx_solid_quadrature` 减缩规则（单点权重 4，`CAX8R` 2x2 四点权重 1）；`CPS4R`/`CPE4R`/`CAX4R` 单点本构后按参考构型累加 `K_hg*u`/`K_hg`（`ccx_solid_hourglass_stiffness`，平面厚度、CAX4R 环向 `u_r/r` 与 `2*pi*r` 测度），与线性/StVK/J2 路径沙漏一致；`CAX8R` 2x2 无沙漏项；超弹性沙漏剪切模量取各模型初始剪切模量，修正多项式模型 6/7 从 `hyperelastic_poly_c` 读取 C10/C01，避免高阶/减缩多项式剪切模量为零 |
+| 二维超弹性内核沿用 | `src/analysis/nlgeom_solid.c` 的阶段37平面应变/轴对称/平面应力路径 | 平面应变 `Fzz=1`、轴对称 `Fzz=λθ`、平面应力 `Szz=0` 二分厚度伸长 `λz` 与面内切线缩聚；积分点输出 Green-Lagrange 应变（平面应力含 `Ezz`）和 Cauchy 应力（`σzz≈0`）；死载荷、振幅、`*STATIC,DIRECT`、多增量、`*STEP,INC`、线搜索/回退、齐次 MPC 与输出复用既有框架 |
+| 结果输出 | 复用 `ccx_solid_extrapolate_to_nodes`、`src/analysis/nlgeom_results.c`、`src/output/*` | 积分点数量 1/1/1/4；单点常值外推、`CAX8R` 四点双线性外推；`.dat`/`.frd`/`.sta`/`.cvg`、增量历史、PEEQ（零）、`ROT`/`NT` 沿用既有路径 |
+| 测试与官方算例 | `tests/test_nlgeom.c`（阶段38新增 9 个测试函数与 2 个辅助；更新 `test_2d_nlgeom_rejections`） | 覆盖四类型正例/小载荷等效、全部 13 组超弹性模型、均匀场与完全积分一致、零切线/K_hg 一致、纯沙漏/刚体/常应变/切线对称与中心差分、畸变网格、CPE4R 平面应变双轴/单轴/剪切解析、CPS4R 平面应力单轴解析、CAX4R/CAX8R 均匀拉伸解析、CAX4R/CAX8R 厚壁圆筒大变形压力与完全积分对比、压力振幅/INC/DIRECT/重力/离心/大压缩回退、单点/四点输出与增量历史、错误边界；`test_nlgeom` 4250→6102 项（+1852），自建断言合计 31561→33413 项；阶段38未新增官方算例（无仅依赖已支持组合的二维减缩超弹性独立输入），保持 22 个官方算例、49 项比较和阶段9集成检查 4 组全部回归通过 |

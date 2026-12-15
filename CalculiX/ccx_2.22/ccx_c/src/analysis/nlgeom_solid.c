@@ -49,22 +49,27 @@ int nl_solid_2d_nlgeom_supported(CcxElementType type)
 }
 
 /*
- * 判断二维实体单元类型是否属于完全积分超弹性支持范围。
+ * 判断二维实体单元类型是否属于超弹性支持范围。
  * type：单元类型。
- * 返回值：平面应变 CPE3/CPE4/CPE6/CPE8、平面应力
- * CPS3/CPS4/CPS6/CPS8 或轴对称 CAX3/CAX4/CAX6/CAX8 返回 1，
- * 二维减缩积分单元 CPS4R/CPE4R/CAX4R/CAX8R 及其他类型返回 0。
- * 二维超弹性沿用总拉格朗日格式，只开放完全积分单元；减缩单元涉及沙漏
- * 稳定与超弹性材料的大变形组合，本阶段不静默忽略沙漏，而由调用处明确报错。
+ * 返回值：平面应变 CPE3/CPE4/CPE4R/CPE6/CPE8、平面应力
+ * CPS3/CPS4/CPS4R/CPS6/CPS8 或轴对称
+ * CAX3/CAX4/CAX4R/CAX6/CAX8/CAX8R 返回 1，其余类型返回 0。
+ * 二维超弹性沿用总拉格朗日格式，阶段38起同时开放减缩积分单元；
+ * 单点减缩单元 CPS4R/CPE4R/CAX4R 在单点本构之后累加与线性静力相同的
+ * 参考构型沙漏稳定内力和常切线，CAX8R 为 2x2 四点减缩积分且不设沙漏项。
  */
 int nl_solid_2d_hyperelastic_supported(CcxElementType type)
 {
     return type == CCX_ELEMENT_CPE3 || type == CCX_ELEMENT_CPE4 ||
+           type == CCX_ELEMENT_CPE4R ||
            type == CCX_ELEMENT_CPE6 || type == CCX_ELEMENT_CPE8 ||
            type == CCX_ELEMENT_CPS3 || type == CCX_ELEMENT_CPS4 ||
+           type == CCX_ELEMENT_CPS4R ||
            type == CCX_ELEMENT_CPS6 || type == CCX_ELEMENT_CPS8 ||
            type == CCX_ELEMENT_CAX3 || type == CCX_ELEMENT_CAX4 ||
-           type == CCX_ELEMENT_CAX6 || type == CCX_ELEMENT_CAX8;
+           type == CCX_ELEMENT_CAX4R ||
+           type == CCX_ELEMENT_CAX6 || type == CCX_ELEMENT_CAX8 ||
+           type == CCX_ELEMENT_CAX8R;
 }
 
 /*
@@ -468,12 +473,15 @@ static int nl_solid_plane_stress_tangent(double d_matrix[36],
  * StVK 线弹性，并装配材料切线加几何切线（轴对称含 Sθθ*N_a*N_b/R² 环向项）；
  * 单点减缩单元 CPS4R/CPE4R/CAX4R 在这一 StVK 内力和切线基础上叠加参考构型
  * 沙漏项（内力加 K_hg*u、切线加 K_hg，CAX4R 含环向 u_r/r 项与 2*pi*r 测度），
- * CAX8R 的 2x2 四点减缩积分不设沙漏项。二维大变形模式还支持完全积分
- * CPE3/CPE4/CPE6/CPE8、CPS3/CPS4/CPS6/CPS8、CAX3/CAX4/CAX6/CAX8 的
- * 可压缩超弹性：平面应变/轴对称构造三维变形梯度后调用既有超弹性应力
- * 与材料切线，平面应力以标量二分求 Szz=0 的厚度伸长 λz 并缩聚面内切线；
- * 二维塑性/蠕变、二维减缩超弹性、温度载荷和二维接触/绑定在大变形模式
- * 明确拒绝。小应变模式支持全部二维材料非线性：平面应变按
+ * CAX8R 的 2x2 四点减缩积分不设沙漏项。二维大变形模式还支持全部二维实体
+ * 单元的可压缩超弹性：完全积分 CPE3/CPE4/CPE6/CPE8、CPS3/CPS4/CPS6/CPS8、
+ * CAX3/CAX4/CAX6/CAX8 和减缩积分 CPS4R/CPE4R/CAX4R/CAX8R；平面应变/
+ * 轴对称构造三维变形梯度后调用既有超弹性应力与材料切线，平面应力以标量
+ * 二分求 Szz=0 的厚度伸长 λz 并缩聚面内切线；单点减缩单元的沙漏项与
+ * 线弹性、J2 塑性和 StVK 几何非线性路径使用相同的参考构型 K_hg，
+ * 超弹性沙漏剪切模量取各模型初始剪切模量；二维塑性/蠕变、温度载荷和
+ * 二维接触/绑定在大变形模式明确拒绝。小应变模式支持全部二维材料非线性：
+ * 平面应变按
  * [xx,yy,0,xy,0,0] 应变装配，轴对称使用 [rr,轴向,环向,rz,0,0] 应变和
  * 2*pi*r 体积测度，平面应力把面外应变作为未知量求解 σzz=0 并缩聚面内一致
  * 切线；二维装配仅使用与二维自由度对应的 B 行，但材料更新始终使用完整六分量
@@ -553,14 +561,6 @@ int nl_solid_internal(const CcxNlElementCache *cache,
                 ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                               "二维实体的几何非线性暂不支持塑性或蠕变材料：%"
                               PRId64,
-                              cache->element->id);
-                return error->code;
-            }
-            if (hyperelastic &&
-                !nl_solid_2d_hyperelastic_supported(cache->element->type)) {
-                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                              "二维减缩积分实体的几何非线性暂不支持"
-                              "超弹性材料：%" PRId64,
                               cache->element->id);
                 return error->code;
             }

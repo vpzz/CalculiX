@@ -351,3 +351,15 @@
 | 二维超弹性装配、几何刚度与输出 | `src/analysis/nlgeom_solid.c` 的 `nl_solid_internal` 二维大变形分支；复用既有 B 矩阵、积分测度、`nl_mat3_det` 和 Cauchy/Green-Lagrange 输出 | 平面应变 `Fzz=1`、轴对称环向伸长 `λθ`、平面应力 `Fzz=λz` 构造 `C=F^T F` 后调用既有 `ccx_hyperelastic_stress_tangent`；`B^T D B`、`B^T S`、面内/环向几何切线和 `F*S*F^T/J` 均为单元内局部乘加；无新增全局求解流程 |
 | 类型校验与求解复用 | `nl_solid_2d_hyperelastic_supported`、`nl_validate_geometry`、`nl_solid_internal` 入口校验；`src/analysis/nlgeom.c`/`nlgeom_assembly.c` 既有增量、线搜索、回退、载荷和输出路径 | 仅类型集合、错误消息和材料组合检查扩展；二维超弹性复用既有 Newton、稠密/SPOOLES 求解和结果外推路径 |
 | 测试 | `tests/test_nlgeom.c` 新增阶段37辅助函数与测试 | 独立解析参考解、二分横向伸长、内部单元缓存调用和既有结果数组检查；不引入新比较库、Python 依赖或数值库 |
+
+## 阶段38二维减缩积分超弹性后的数值实现登记
+
+阶段38仍只调用 SPOOLES 和 ARPACK，未引入新的外部数值库或线程；二维减缩超弹性复用阶段37二维超弹性内核、既有减缩积分规则和参考构型沙漏刚度，仅扩展类型集合、修正超弹性多项式沙漏剪切模量回退并补充测试。
+
+| 计算 | 局部实现位置 | 说明 |
+| --- | --- | --- |
+| 减缩类型校验与超弹性分派 | `src/analysis/nlgeom_solid.c` 的 `nl_solid_2d_hyperelastic_supported`、`nl_solid_internal`；`src/analysis/nlgeom.c` 的 `nl_validate_geometry` | 类型集合加入 `CPS4R`/`CPE4R`/`CAX4R`/`CAX8R`，移除二维减缩超弹性专用拒绝分支；仅类型与错误分支变化，无新增数值库或动态分配 |
+| 平面应力厚度伸长与切线缩聚 | 复用阶段37 `nl_solid_plane_stress_hyperelastic_solve`、`nl_solid_plane_stress_tangent` 及 `ccx_material_hyperelastic_stress`/`ccx_neo_hooke_stress_tangent` | 标量二分和 6x6 小矩阵缩聚；`CPS4R` 走既有平面应力路径，无新求解器或外部数值库 |
+| 单点沙漏稳定 | `src/analysis/nlgeom_solid.c` 既有单点沙漏累加块调用 `ccx_solid_hourglass_stiffness`；`src/elements/solid_geometry.c` 的 `solid_hourglass_shear_modulus` | 单点单元按参考构型累加 `K_hg*u`/`K_hg`，`CAX4R` 含环向项与 `2*pi*r` 测度，`CAX8R` 无沙漏；修正模型 6/7 从 `hyperelastic_poly_c[0]` 与 `hyperelastic_poly_c[1]` 读取初始剪切模量，纯局部标量计算 |
+| 积分点结果与输出 | 复用 `ccx_solid_extrapolate_to_nodes`、`src/analysis/nlgeom_results.c` 和既有输出路径 | 按实际减缩点数（1/1/1/4）输出、单点常值/CAX8R 四点双线性外推、`.dat`/`.frd`/`.sta`/`.cvg` 与增量历史；无新增库调用 |
+| 测试 | `tests/test_nlgeom.c` 新增 2 个辅助函数和 9 个阶段38测试函数并更新拒绝测试 | 仅使用 C 断言、内部单元接口、既有结果数组和文本输出检查；不引入新比较库、Python 依赖或数值库 |

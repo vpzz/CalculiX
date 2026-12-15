@@ -124,14 +124,6 @@ static int nl_validate_geometry(const CcxModel *model,
                                   element->id);
                     return error->code;
                 }
-                if (material != NULL && material->hyperelastic_defined &&
-                    !nl_solid_2d_hyperelastic_supported(element->type)) {
-                    ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                                  "二维减缩积分实体的几何非线性暂不支持"
-                                  "超弹性材料：%" PRId64,
-                                  element->id);
-                    return error->code;
-                }
                 if (spec->temperature_count > 0) {
                     ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                                   "二维实体的几何非线性暂不支持温度载荷：%" PRId64,
@@ -218,15 +210,6 @@ static int nl_validate_geometry(const CcxModel *model,
                               "CAX3/CAX4/CAX4R/CAX6/CAX8/CAX8R 单元：%" PRId64,
                               element->id);
                 return error->code;
-            }
-            if (material != NULL && material->hyperelastic_defined) {
-                if (!nl_solid_2d_hyperelastic_supported(element->type)) {
-                    ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                                  "二维减缩积分实体暂不支持 *HYPERELASTIC "
-                                  "材料：%" PRId64,
-                                  element->id);
-                    return error->code;
-                }
             }
         }
         if (material != NULL && material->hyperelastic_defined &&

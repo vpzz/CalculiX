@@ -1,4 +1,4 @@
-# 阶段1至阶段9及阶段10至阶段37扩展测试登记与运行状态
+# 阶段1至阶段9及阶段10至阶段38扩展测试登记与运行状态
 
 当前阶段状态、未提交改动和下一次会话的接续入口见 `records/status.md`。
 
@@ -16,7 +16,7 @@ make -C CalculiX/ccx_2.22/ccx_c test
 
 - 测试程序输出的“X 项检查”是 `test_core.c`、`test_solids.c`、`test_structures.c`、`test_eigen.c`、`test_nlgeom.c`、`test_material.c`、`test_contact.c`、`test_dynamics.c` 中 `CHECK`/`REQUIRE` 宏实际执行的断言次数，以及 `test_beam_section.c` 和 `test_hyperelastic.c` 自身的检查次数；不是测试算例数量，也不是官方算例数量。
 - 很多检查位于单元、节点、自由度或积分点循环内部，因此一次测试函数会累计大量检查。例如 `test_structures.c` 有多个测试函数，当前累计 11357 次断言检查。
-- 当前干净构建后自建测试的断言次数为：`test_core` 427、`test_solids` 5796、`test_structures` 11357、`test_eigen` 1432、`test_nlgeom` 4250、`test_material` 5978、`test_contact` 241、`test_dynamics` 398、`test_beam_section` 78、`test_hyperelastic` 1604，合计 31561 次（阶段37更新）。
+- 当前干净构建后自建测试的断言次数为：`test_core` 427、`test_solids` 5796、`test_structures` 11357、`test_eigen` 1432、`test_nlgeom` 6102、`test_material` 5978、`test_contact` 241、`test_dynamics` 398、`test_beam_section` 78、`test_hyperelastic` 1604，合计 33413 次（阶段38更新）。
 - 官方算例由 `tests/run_official_truss.sh`、`tests/run_official_solids.sh`、`tests/run_official_structures.sh`、`tests/run_official_eigen.sh`、`tests/run_official_nlgeom.sh`、`tests/run_official_dynamics.sh` 和 `tests/run_official_pipe.sh` 单独运行，每个比较项输出独立 `PASS`，不计入上述自建断言次数。
 - 阶段9集成检查由 `tests/check_phase9_integration.py` 运行，输出 4 组 `PASS`，不计入上述 C 断言次数，也不计入官方算例比较项。
 
@@ -613,3 +613,20 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | `test_2d_hyperelastic_output` | CPS4 超弹性单轴两增量：积分点应变/Cauchy 解析一致、节点外推一致、`.dat`/`.frd` 的 `U/RF/ROT/NT/S/E` 块和 `.sta`/`.cvg` 摘要 | 通过 |
 | `test_2d_hyperelastic_rejections` | 12 种完全积分类型与 `*PLASTIC`/`*CREEP` 材料共存拒绝；二维超弹性 + 温度、二维超弹性 + 绑定/接触拒绝；`D_i=0`、温度相关数据、`N=4`、多项式温度数据等既有拒绝；未启用 `NLGEOM` 拒绝；同时旧 `test_2d_nlgeom_rejections` 更新减缩超弹性、塑性/蠕变材料共存与超弹性温度消息 | 通过；`test_nlgeom` 共 4250 项检查（+1790），自建断言合计 31561 项 |
 | 回归与完整验证 | 阶段1至阶段36全部自建测试、22 个官方算例 49 项比较、阶段9集成检查 4 组；阶段37 `make clean` + `make test`、ASan/UBSan 完整 `make test`、恢复普通干净构建后再次完整 `make test` | 全部通过；阶段37未新增官方算例 |
+
+## 阶段38二维减缩积分超弹性扩展自建测试
+
+阶段38未新建独立 C 测试程序；在 `tests/test_nlgeom.c` 中新增 `check_2d_reduced_hyperelastic_zero_tangent`、`check_2d_reduced_hyperelastic_tangent` 两个辅助函数和 9 个二维减缩超弹性测试函数，并更新 `test_2d_nlgeom_rejections`。自建断言总数由 31561 增至 33413（`test_nlgeom` 4250→6102，净增 1852 项，含移除旧二维减缩超弹性拒绝 4 项和新增 1856 项；其余测试程序不变）；阶段38未新增官方算例（官方 `test/` 中无仅依赖已支持组合的二维减缩积分超弹性独立输入），保持 22 个官方算例、49 项比较与阶段9集成检查 4 组全部回归通过。
+
+| 测试函数 | 覆盖内容 | 状态 |
+| --- | --- | --- |
+| `test_2d_reduced_hyperelastic_types` | `CPS4R`/`CPE4R`/`CAX4R`/`CAX8R` 小载荷 Neo-Hooke 与等效线弹性（减缩）及线弹性 StVK 几何非线性（阶段33至35路径）位移、反力、积分点应力和 Green-Lagrange 应变一致；积分点数量 1/1/1/4；平面应力 `σzz≈0` | 通过 |
+| `test_2d_reduced_hyperelastic_models` | 全部 13 组可压缩超弹性模型（Neo-Hooke/Mooney-Rivlin/Yeoh/Arruda-Boyce/Ogden N=1..3/POLYNOMIAL N=1..3/REDUCED POLYNOMIAL N=1..3）在四种减缩类型上的小应变等效线弹性一致、积分点数量和平面应力 `σzz≈0` | 通过 |
+| `test_2d_reduced_hyperelastic_uniform_consistency` | `CPS4R/CPS4`、`CPE4R/CPE4`、`CAX4R/CAX4`、`CAX8R/CAX8` 相同均质变形下积分点应变、Cauchy 应力一致；平面二维减缩内力与完全积分一致（沙漏项为零） | 通过 |
+| `test_2d_reduced_hyperelastic_hourglass` | 四种减缩类型零位移切线与等效线弹性（含沙漏）及 K_hg 一致；`CAX8R` 无沙漏；纯沙漏模态内力等于 `K_hg*u`；沙漏对刚体平移和常应变场零作用；`CAX4R` 径向沙漏能量含环向项；非均匀位移切线对称且与中心差分一致；畸变网格小载荷一致 | 通过 |
+| `test_2d_reduced_hyperelastic_analytical` | CPE4R 平面应变双轴/单轴/简单剪切解析、CPS4R 平面应力单轴多伸长解析（含 Ezz、λz、σzz≈0）、CAX4R/CAX8R 轴对称均匀拉伸解析（应变、Cauchy 应力、反力虚功恒等式、残差） | 通过 |
+| `test_2d_reduced_hyperelastic_cylinder` | CAX4R/CAX8R 超弹性厚壁圆筒内压大变形（积分点 1/4、收敛、内壁径向位移、轴向反力平衡）并与 CAX4/CAX8 完全积分对比 | 通过 |
+| `test_2d_reduced_hyperelastic_loads_increments` | CPS4R/CPE4R 死压力振幅 + `*STEP,INC=2`/`*STATIC,DIRECT` 两固定增量与合力 20、`INC=1` 上限拒绝、重力总反力 78.48、离心死载荷 (-0.08,-0.08)、CPS4R 大压缩自动增量回退/线搜索 | 通过 |
+| `test_2d_reduced_hyperelastic_output` | CPS4R 单点平面应力输出（应变/Cauchy 解析、常值外推、两增量历史、`.dat`/`.frd`/`.sta`/`.cvg`）；CAX8R 2x2 四点均匀场/双线性外推和输出块 | 通过 |
+| `test_2d_reduced_hyperelastic_rejections` | 四种减缩类型与 `*PLASTIC`/`*CREEP` 共存、超弹性 + 温度、超弹性 + 接触/绑定（含 CAX8R 8 节点模板）、`D_i=0`/温度依赖/`N=4`/多项式温度数据、未启用 `NLGEOM` 均明确拒绝；旧 `test_2d_nlgeom_rejections` 更新为保留减缩 + 塑性/蠕变/温度/接触绑定拒绝 | 通过；`test_nlgeom` 共 6102 项检查，自建断言合计 33413 项 |
+| 回归与完整验证 | 阶段1至阶段37全部自建测试、22 个官方算例 49 项比较、阶段9集成检查 4 组；阶段38 `make clean` + `make test`、ASan/UBSan 完整 `make test`、恢复普通干净构建后再次完整 `make test` | 全部通过；阶段38未新增官方算例 |
