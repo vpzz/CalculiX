@@ -1,4 +1,4 @@
-# 阶段1至阶段9合并限制与阶段10至阶段21扩展后当前限制
+# 阶段1至阶段9合并限制与阶段10至阶段22扩展后当前限制
 
 ## 来源与合并口径
 
@@ -8,7 +8,7 @@
 - 本清单合并了各阶段完成报告中的限制，按当前代码状态去重；后续阶段已经补充或改变了原限制的，在“阶段来源与变化”中注明。
 - 当前有效限制以本清单和 `records/features.md` 为准；会话中的配置、凭据和与工程限制无关的内容未纳入本文件。
 
-## 阶段10至阶段21扩展后的当前有效限制
+## 阶段10至阶段22扩展后的当前有效限制
 
 本节记录阶段9之后新增功能带来的限制变化；下文“阶段1至阶段9原始合并限制”保留为历史基线，与本节冲突处以本节为准。
 
@@ -21,6 +21,7 @@
 - `*STEP,INC` 原来只支持动态分析步，现同时限制动态和非线性静力（几何/材料/接触/绑定）的增量数；用于 `*FREQUENCY` 或 `*BUCKLE` 时仍明确报错。线性静力接受正整数 `INC`，但只执行一个增量。
 - `*STATIC,DIRECT` 现支持：非线性静力固定使用初始增量，不自动增大或回退，未收敛时直接报错；线性静力按单增量处理。`*STATIC` 数据行仍最多四个字段。
 - 阶段18新增 `*DLOAD,CENTRIF`：数据行为 `元素或集合,CENTRIF,ω²,x0,y0,z0,ax,ay,az`（恰 9 个字段），要求 `ω²>0`、轴上点和轴向分量有限、轴长度大于 `1e-14` 并在模型内归一化；元素必须属于实体/桁架/梁/壳且材料定义正的 `*DENSITY`，弹簧/阻尼器和同一单元重复 CENTRIF 明确报错。平面单元（CPS*/CPE*）要求旋转轴平行全局 z 轴，轴对称单元（CAX*）要求旋转轴平行全局 y 轴且轴上点 x 分量为零。线性静力带 `*AMPLITUDE` 仍按既有规则拒绝；非线性静力支持 `*DLOAD,AMPLITUDE` 和按分析步时间/振幅缩放。`*DYNAMIC` 步的 CENTRIF 在解析和动力学入口明确报错；频率步沿用不接受新载荷的报错规则。屈曲参考载荷复用线性静力载荷装配，结构上支持但阶段18未新增专门的离心屈曲正因子自动算例。
+- 阶段22新增 `*DSLOAD`：数据行恰为 `表面名,P,压力值`，只支持标签 `P`（大小写不敏感），`P1..P6`、`TRVEC`、`GRAV`、`CENTRIF`、`PR` 等标签明确报错；表面必须为已定义且面列表非空的 `*SURFACE,TYPE=ELEMENT`，只支持实体（含二维、轴对称、减缩和楔形）和壳单元面，节点面、梁/桁架/弹簧/阻尼器或其他单元类别、未知表面、空面列表、非有限压力、字段不足/多余、未知选项和错误位置均明确报错。`*DSLOAD` 位于未结束的 `*STATIC`、`*DYNAMIC` 或 `*BUCKLE` 步内，支持 `AMPLITUDE` 并沿用 `*DLOAD` 的振幅关联、重复块、预载和第二分析步规则；按 `*SURFACE` 面记录逐单元生成既有实体/壳压力记录，重叠表面或重复载荷逐条累加；实体/壳压力记录及其装配路径完全复用既有实现，非线性静力仍为参考构型死载荷（不随变形更新表面法向/面积），壳面 S1/S2 按本实现既有壳法向/面编号约定区分方向。
 
 ### 2. 单元、截面与几何
 
@@ -91,8 +92,8 @@
 ### 9. 求解器与验证边界
 
 - 外部数值库仍只有 SPOOLES 和 ARPACK，均为适配调用；未新增并行或线程。
-- 自动测试现包含 `test_beam_section` 和 `test_hyperelastic` 两个独立测试程序；`test_core`、`test_solids`、`test_structures`、`test_eigen`、`test_nlgeom`、`test_material`、`test_contact`、`test_dynamics` 的检查数见 `records/tests.md`。阶段21后 `test_core` 为 265 项、`test_solids` 为 5741 项、`test_structures` 为 8497 项、`test_eigen` 为 1279 项、`test_nlgeom` 为 259 项、`test_material` 为 1476 项、`test_contact` 为 241 项、`test_dynamics` 为 255 项，`test_beam_section` 78 项、`test_hyperelastic` 1604 项，自建断言合计 19695 项。
-- 官方自动算例在阶段16的 16 个基础上新增 `achtelc`（C3D20R 立方体、`*DLOAD,CENTRIF`、`*EL PRINT,S,CENT`），比较位移、单元平均应力和离心力 ω² 块 3 项；阶段19新增 `axial`（CAX8R 圆盘段、`*DLOAD,CENTRIF`、`*SOLID SECTION` 厚度行 `1.57d0`），比较位移和单元平均应力 2 项；阶段21新增 `shell1lin`（S8R 壳、`*SHELL SECTION,NODAL THICKNESS`、`*NODAL THICKNESS`、温度/压力载荷），比较位移和单元平均应力 2 项，当前为 19 个官方算例、44 项比较（统计口径与 `records/tests.md` 一致；脚本 `PASS` 行数加上 simplebeampipe3 的 6 阶频率逐项计数）；`achtelc` 使用 `C3D20R`、`NSET/ELSET,GENERATE`、`DENSITY` 和离心体力，全部与官方参考在既有容差内一致；`axial` 使用按算例容差（位移 rel 2e-2/abs 1e-6，应力平均 rel 1e-2/abs 5e-3），位移最大相对差约 1.0%、单元平均应力最大相对差约 0.46%。阶段12未新增官方自动算例：官方目录中仅有的 `C3D8R` 算例 `anipla_nl_st/dy_exp/dy_imp` 依赖 `*ELASTIC,TYPE=ORTHO`、多分析步/显式动力和 NLGEOM 塑性，`scheibejc` 依赖 Johnson-Cook 硬化和显式动力；`CPS4R/CPE4R` 没有可用的独立官方算例，故阶段12以自建单元和整体测试验证。阶段13未新增官方自动算例：官方 CAX 算例当时依赖未纳入的 `CAX8R`、`CENTRIF` 等；阶段18解除 CENTRIF 输入/输出缺失、阶段19补齐 `CAX8R` 后新增 `axial`，其余官方 CAX 算例仍受 `NLGEOM`、流体网络/耦合温度、预紧、面面接触或未支持卡片限制。自建厚壁圆筒内压算例与旧程序位移差小于 0.03%，自由热膨胀和解析合力测试全部通过。阶段17未新增官方自动算例：官方测试目录中没有仅依赖本实现已纳入功能且带温度相关塑性/循环硬化/蠕变数据的独立算例（检索到的三列 `*PLASTIC` 数据仅用于 Johnson-Cook，未纳入），故以自建解析插值、材料点和整体立方体算例验证。阶段20未新增官方自动算例并保持 18 个官方算例、42 项比较回归通过。阶段21新增官方 `shell1lin` 自动比较：`tests/compare_shell_examples.py` 按算例容差（位移 rel 2e-1/abs 1e-8，应力平均 rel 1e-2/abs 5.0）比较 `.dat` 位移和单元平均应力；位移最大相对差约 15.95%（S8R 厚壳离散差异，压力方向与现有壳局部轴符号约定相反，位移按绝对值比较），单元平均应力中面内分量最大相对差约 0.66%，横向剪切和厚度方向平均小分量（官方约 -2.73 和 0.06）在本实现中按中面膜应力输出为零，按绝对容差通过。
+- 自动测试现包含 `test_beam_section` 和 `test_hyperelastic` 两个独立测试程序；`test_core`、`test_solids`、`test_structures`、`test_eigen`、`test_nlgeom`、`test_material`、`test_contact`、`test_dynamics` 的检查数见 `records/tests.md`。阶段22后 `test_core` 为 313 项、`test_solids` 为 5796 项、`test_structures` 为 8522 项、`test_eigen` 为 1296 项、`test_nlgeom` 为 267 项、`test_material` 为 1476 项、`test_contact` 为 241 项、`test_dynamics` 为 265 项，`test_beam_section` 78 项、`test_hyperelastic` 1604 项，自建断言合计 19858 项。
+- 官方自动算例在阶段16的 16 个基础上新增 `achtelc`（C3D20R 立方体、`*DLOAD,CENTRIF`、`*EL PRINT,S,CENT`），比较位移、单元平均应力和离心力 ω² 块 3 项；阶段19新增 `axial`（CAX8R 圆盘段、`*DLOAD,CENTRIF`、`*SOLID SECTION` 厚度行 `1.57d0`），比较位移和单元平均应力 2 项；阶段21新增 `shell1lin`（S8R 壳、`*SHELL SECTION,NODAL THICKNESS`、`*NODAL THICKNESS`、温度/压力载荷），比较位移和单元平均应力 2 项；阶段22新增 `beamd3`（C3D20R 梁、`*SURFACE` 的 `LAST,S2` 面和 `*DSLOAD` `SUR1,P,-1.`），比较位移和单元平均应力 2 项，当前为 20 个官方算例、46 项比较（统计口径与 `records/tests.md` 一致；脚本 `PASS` 行数加上 simplebeampipe3 的 6 阶频率逐项计数）；`beamd3` 沿用默认紧容差（位移 rel 1e-4/abs 1e-8，应力平均 rel 1e-4/abs 5e-3），位移最大相对差为 0 量级、单元平均应力最大相对差约 `9.5e-6`；`achtelc` 使用 `C3D20R`、`NSET/ELSET,GENERATE`、`DENSITY` 和离心体力，全部与官方参考在既有容差内一致；`axial` 使用按算例容差（位移 rel 2e-2/abs 1e-6，应力平均 rel 1e-2/abs 5e-3），位移最大相对差约 1.0%、单元平均应力最大相对差约 0.46%。阶段12未新增官方自动算例：官方目录中仅有的 `C3D8R` 算例 `anipla_nl_st/dy_exp/dy_imp` 依赖 `*ELASTIC,TYPE=ORTHO`、多分析步/显式动力和 NLGEOM 塑性，`scheibejc` 依赖 Johnson-Cook 硬化和显式动力；`CPS4R/CPE4R` 没有可用的独立官方算例，故阶段12以自建单元和整体测试验证。阶段13未新增官方自动算例：官方 CAX 算例当时依赖未纳入的 `CAX8R`、`CENTRIF` 等；阶段18解除 CENTRIF 输入/输出缺失、阶段19补齐 `CAX8R` 后新增 `axial`，其余官方 CAX 算例仍受 `NLGEOM`、流体网络/耦合温度、预紧、面面接触或未支持卡片限制。自建厚壁圆筒内压算例与旧程序位移差小于 0.03%，自由热膨胀和解析合力测试全部通过。阶段17未新增官方自动算例：官方测试目录中没有仅依赖本实现已纳入功能且带温度相关塑性/循环硬化/蠕变数据的独立算例（检索到的三列 `*PLASTIC` 数据仅用于 Johnson-Cook，未纳入），故以自建解析插值、材料点和整体立方体算例验证。阶段20未新增官方自动算例并保持 18 个官方算例、42 项比较回归通过。阶段21新增官方 `shell1lin` 自动比较：`tests/compare_shell_examples.py` 按算例容差（位移 rel 2e-1/abs 1e-8，应力平均 rel 1e-2/abs 5.0）比较 `.dat` 位移和单元平均应力；位移最大相对差约 15.95%（S8R 厚壳离散差异，压力方向与现有壳局部轴符号约定相反，位移按绝对值比较），单元平均应力中面内分量最大相对差约 0.66%，横向剪切和厚度方向平均小分量（官方约 -2.73 和 0.06）在本实现中按中面膜应力输出为零，按绝对容差通过。阶段22新增官方 `beamd3` 自动比较，复用 `tests/compare_solid_examples.py` 的 `.dat` 位移和单元平均应力逻辑，未修改既有算例容差。
 - 阶段11未新增官方自动算例：`beamog.inp` 使用 Ogden N=1 且 `D1=0`（不可压缩，当前要求 `D_i>0`），`beampd.inp`/`beampik.inp` 使用多分析步和 C3D20 等未纳入的组合；相关兼容性已在 `records/tests.md` 登记，阶段11以自建解析和单元/整体测试验证。
 - 既有官方差异（`planestress3`、`section4`、`shell2`、`b31` 约 0.3% 位移差、自建 S4 悬臂约 3.1% 基线差、`beam8b` 高阶模态）仍保留。
 
@@ -234,3 +235,4 @@
 - 阶段19解除旧限制中“不支持 `CAX4R`/`CAX8R` 和减缩/轴对称专用官方算例比较”的部分；`CAX4R`/`CAX8R` 的单点/2x2 积分、含环向项沙漏稳定、质量/体力完全积分、热载荷减缩积分、节点外推和官方 `axial` 比较现按当前有效限制第 2、9 节和 `records/features.md` 阶段19条目执行；二维非线性、轴对称接触/绑定、减缩几何刚度沙漏项、沙漏能量输出及轴对称非线性官方算例等限制仍有效。
 - 阶段20解除旧限制中“节点转角不写 `.dat`/`.frd`”“无 `*EL FILE,PEEQ`”“动力输出不支持 S/E”“无节点温度 DAT 输出”的部分；`ROT`、`NT`（静态 `*NODE PRINT`）、`*EL FILE,PEEQ` 的 FRD `PE` 块和动力 `S`/`E` 输出现按当前有效限制第 7、8、9 节和 `records/features.md` 阶段20条目执行；`SDV`、`*NODE FILE,NT`、动力 NT/PEEQ/CENT、模态/屈曲新增输出以及动力非线性/材料历史输出等限制仍有效。
 - 阶段21解除旧限制中“仍不支持节点厚度”的壳部分；`*NODAL THICKNESS` 和 `*SHELL SECTION,NODAL THICKNESS` 现在支持单厚度形式的壳节点厚度，按局部厚度进行壳刚度、质量、体力、热载荷、几何刚度和模态/屈曲/动力积分，并新增官方 `shell1lin` 比较；梁节点厚度、接触/绑定组合、非平面壳、壳偏移、复合材料和壳弯曲/厚度方向结果等限制仍有效。
+- 阶段22解除旧限制中“`*DSLOAD` 未实现（未登记关键字按未支持报错）”的部分；现在支持 `*DSLOAD` 标签 `P` 的 `*SURFACE,TYPE=ELEMENT` 实体/壳面压力，按既有压力记录和装配路径接入线性静力、预载、屈曲、非线性静力和动力，并新增官方 `beamd3` 比较；其他载荷标签、节点面、梁/桁架/弹簧/阻尼器表面、随变形更新的表面压力和壳面 S1/S2 的旧程序兼容行为等限制仍按当前有效限制第 1 节执行。

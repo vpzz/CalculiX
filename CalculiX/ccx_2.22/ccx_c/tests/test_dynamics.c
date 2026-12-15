@@ -1077,6 +1077,118 @@ static void test_dynamics_centrifugal_rejection(void)
 }
 
 /*
+ * 检查动力步中 *DSLOAD 压力的常值路径、振幅路径以及与 DLOAD 的一致性。
+ */
+static void test_dynamics_dsload_pressure(void)
+{
+    static const char *const prefix =
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n"
+        "*NSET,NSET=X0\n1,4,5,8\n"
+        "*NSET,NSET=Y0\n1,2,5,6\n"
+        "*NSET,NSET=Z0\n1,2,3,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.\n*DENSITY\n1.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n"
+        "*SURFACE,NAME=TOP\n1,S2\n"
+        "*BOUNDARY\nX0,1,1\nY0,2,2\nZ0,3,3\n";
+    static const char *const constant_step =
+        "*STEP\n*DYNAMIC,ALPHA=0.\n0.0025,0.05\n"
+        "*DSLOAD\nTOP,P,10.\n"
+        "*NODE PRINT,NSET=NALL\nU,RF\n*END STEP\n";
+    static const char *const dload_step =
+        "*STEP\n*DYNAMIC,ALPHA=0.\n0.0025,0.05\n"
+        "*DLOAD\n1,P2,10.\n"
+        "*NODE PRINT,NSET=NALL\nU,RF\n*END STEP\n";
+    static const char *const amplitude_prefix =
+        "*AMPLITUDE,NAME=HALF\n0.,0.5\n1.,0.5\n";
+    static const char *const amplitude_step =
+        "*STEP\n*DYNAMIC,ALPHA=0.\n0.0025,0.05\n"
+        "*DSLOAD,AMPLITUDE=HALF\nTOP,P,10.\n"
+        "*NODE PRINT,NSET=NALL\nU,RF\n*END STEP\n";
+    char text[4096];
+    CcxModel model;
+    CcxModel reference_model;
+    CcxAnalysisSpec spec;
+    CcxAnalysisSpec reference_spec;
+    CcxStaticResult result;
+    CcxStaticResult reference;
+    CcxError error;
+    double constant_displacement;
+    double max_ratio_diff = 0.0;
+    int i;
+    int status;
+
+    DYN_REQUIRE(snprintf(text, sizeof(text), "%s%s", prefix,
+                         constant_step) < (int)sizeof(text),
+                "构造 DSLOAD 常值动力输入失败");
+    status = run_dyn_case("dyn_dsload_constant.inp", text, &model, &spec,
+                          &result, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    DYN_CHECK(result.is_dynamic && !result.is_explicit &&
+                  result.dynamic_increment_count == 20,
+              "DSLOAD 常值动力应完成 20 个增量");
+    constant_displacement = result.displacements[4 * 3 + 2];
+    DYN_CHECK(fabs(constant_displacement) > 1.0e-8,
+              "DSLOAD 常值压力动力位移不应为零");
+
+    DYN_REQUIRE(snprintf(text, sizeof(text), "%s%s", prefix, dload_step) <
+                    (int)sizeof(text),
+                "构造等价 DLOAD 动力输入失败");
+    ccx_error_init(&error);
+    ccx_model_init(&reference_model);
+    ccx_analysis_spec_init(&reference_spec);
+    ccx_static_result_init(&reference);
+    status = run_dyn_case("dyn_dload_constant.inp", text, &reference_model,
+                          &reference_spec, &reference, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    for (i = 0; i < model.node_count * 3; ++i) {
+        double diff = fabs(result.displacements[i] -
+                           reference.displacements[i]);
+        if (diff > max_ratio_diff) {
+            max_ratio_diff = diff;
+        }
+    }
+    for (i = 0; i < model.node_count * 6; ++i) {
+        double diff_v = fabs(result.dynamic_velocities[
+                                 (size_t)(result.dynamic_output_count - 1) *
+                                     (size_t)model.node_count * 6 +
+                                 (size_t)i] -
+                             reference.dynamic_velocities[
+                                 (size_t)(reference.dynamic_output_count - 1) *
+                                     (size_t)model.node_count * 6 +
+                                 (size_t)i]);
+        if (diff_v > max_ratio_diff) {
+            max_ratio_diff = diff_v;
+        }
+    }
+    DYN_CHECK(max_ratio_diff < 1.0e-10,
+              "DSLOAD 常值压力动力结果应与等价 DLOAD P2 一致");
+    ccx_static_result_free(&result);
+    ccx_static_result_free(&reference);
+    ccx_analysis_spec_free(&spec);
+    ccx_analysis_spec_free(&reference_spec);
+    ccx_model_free(&model);
+    ccx_model_free(&reference_model);
+
+    DYN_REQUIRE(snprintf(text, sizeof(text), "%s%s%s", prefix,
+                         amplitude_prefix, amplitude_step) <
+                    (int)sizeof(text),
+                "构造 DSLOAD 振幅动力输入失败");
+    status = run_dyn_case("dyn_dsload_amplitude.inp", text, &model, &spec,
+                          &result, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    DYN_CHECK(fabs(result.displacements[4 * 3 + 2] -
+                   0.5 * constant_displacement) <=
+                  1.0e-9 * fabs(constant_displacement),
+              "DSLOAD 常值振幅 0.5 动力位移应等于常值载荷结果的一半");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
  * 检查 CAX4R 与 CAX8R 的质量路径和单自由度轴向阶跃动力响应。
  * 矩形轴对称单元 r∈[1,2]、z∈[0,1] 只保留节点 3 轴向自由度，
  * 由单元刚度/质量得到 ω，阶跃力 F=1 的解析位移为 (F/k)(1-cos(ωt))。
@@ -2022,6 +2134,7 @@ int main(int argc, char *argv[])
     test_explicit_dynamics();
     test_temperature_dependent_dynamics();
     test_dynamics_centrifugal_rejection();
+    test_dynamics_dsload_pressure();
     test_axisym_reduced_dynamics();
     test_dynamic_output_parser_errors();
     test_dynamic_sdof_element_output();

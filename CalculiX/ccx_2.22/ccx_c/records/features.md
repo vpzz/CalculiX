@@ -1,4 +1,4 @@
-# 阶段1至阶段9功能与模块对应表（含阶段10至阶段21扩展）
+# 阶段1至阶段9功能与模块对应表（含阶段10至阶段22扩展）
 
 阶段1至阶段9各会话完成报告中的限制已合并去重到 `records/limitations.md`；本文件保留按功能模块和阶段的原始登记。
 
@@ -298,3 +298,12 @@
 | 壳局部厚度刚度、质量、载荷与结果 | `src/shell.c` 的 `ccx_shell_stiffness`、`ccx_shell_mass`、`ccx_shell_geometric_stiffness`、`ccx_shell_gravity_load`、`ccx_shell_centrifugal_load`、`ccx_shell_thermal_load` | 膜/钻转/剪切/重力/离心/热/几何刚度按局部 `t`，弯曲刚度和转动惯量按局部 `t³/12`，压力仍只按面积积分，膜应力/应变结果定义不变；六种壳等厚等价、变厚度解析插值/解析能量/合力测试 |
 | 壳分析路径接入 | `src/analysis.c`、`src/dynamics.c`、`src/nlgeom.c` 的壳几何构造分支 | 线性静力、模态、屈曲、动力和几何非线性静力壳均读取逐节点厚度；整体条带膜位移、自由热膨胀、离心/压力平衡、NLGEOM 小载荷一致性和模态/动力一致性测试 |
 | 官方 `shell1lin` 比较 | `tests/compare_shell_examples.py`、`tests/run_official_structures.sh` | 比较 `.dat` 位移和单元平均应力 2 项；位移按绝对值处理壳法向/压力符号约定并采用算例容差，应力平均按算例容差；当前 19 个官方算例、44 项比较通过 |
+
+## 阶段22表面分布压力载荷扩展
+
+| 功能 | 新模块 | 主要接口 | 验证 |
+| --- | --- | --- | --- |
+| `*DSLOAD` 输入解析 | `src/input.c` 的 `BLOCK_DSLOAD`、`handle_dsload`、`parse_dsload_data` | 与 `*DLOAD` 相同的步内允许位置和 `AMPLITUDE` 选项；数据行恰为 `表面名,P,压力值`，标签 P 大小写不敏感，其他标签明确报未支持，字段/压力/表面/节点面/空面/未知选项和错误位置均报错 | 阶段22 `test_core` 正例（单元面、集合表面、多面表面、振幅关联）与错误边界测试 |
+| 表面压力展开与添加 | `src/model.c` 的 `ccx_model_add_surface_pressure`、`include/model.h` 声明 | 按 `*SURFACE,TYPE=ELEMENT` 面记录逐单元生成实体/壳压力结果；实体用 `CCX_DLOAD_PRESSURE`，壳用 `CCX_DLOAD_SHELL_PRESSURE`，面 1/2 方向约定和 `face` 字段保存；重叠表面/重复载荷累加，振幅索引写入；不支持类别和空面列表明确报错 | `test_core` 字段/数量检查、`test_solids` C3D8/C3D20R、`test_structures` C3D15/S4/S8 合力与等价 DLOAD 测试 |
+| 分析路径复用 | `src/analysis.c`、`src/nlgeom.c`、`src/dynamics.c`（复用既有分布载荷记录和装配路径） | 线性静力、静力预载、屈曲参考载荷、几何非线性参考构型死载荷/时间/振幅缩放、动力常值/振幅均自动覆盖；不新增载荷类型分支 | `test_solids` 线性解析、`test_structures` 线性、`test_nlgeom` 小载荷/振幅、`test_eigen` 预载/屈曲、`test_dynamics` 常值/振幅与 DLOAD 等价测试 |
+| 官方 `beamd3` 比较 | `tests/run_official_solids.sh`、`tests/compare_solid_examples.py` | 只读运行官方 `beamd3`（C3D20R 梁、`*SURFACE` 的 `LAST,S2`、`*DSLOAD` `SUR1,P,-1.`），比较 `.dat` 位移和单元平均应力；沿用默认紧容差 rel 1e-4/abs 1e-8（位移）和 rel 1e-4/abs 5e-3（应力平均） | 当前 20 个官方算例、46 项比较通过；`beamd3` 位移最大相对差 0 量级，单元平均应力最大相对差约 `9.5e-6` |

@@ -2422,6 +2422,158 @@ static void test_nodal_thickness_overall(void)
 }
 
 /*
+ * 检查 *DSLOAD 表面压力在楔形实体和 S4/S8 壳上的映射与 DLOAD 等价性。
+ */
+static void test_dsload_structures(void)
+{
+    static const char *const wedge_dsload =
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,1,0,0\n3,0,1,0\n4,0,0,1\n5,1,0,1\n6,0,1,1\n"
+        "7,0.5,0,0\n8,0.5,0.5,0\n9,0,0.5,0\n"
+        "10,0.5,0,1\n11,0.5,0.5,1\n12,0,0.5,1\n"
+        "13,0,0,0.5\n14,1,0,0.5\n15,0,1,0.5\n"
+        "*ELEMENT,TYPE=C3D15,ELSET=EALL\n"
+        "1,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n"
+        "*SURFACE,NAME=TOPS\n1,S2\n"
+        "*BOUNDARY\nNALL,1,2\n1,3,3\n2,3,3\n3,3,3\n7,3,3\n8,3,3\n9,3,3\n"
+        "*STEP\n*STATIC\n*DSLOAD\nTOPS,P,200.\n"
+        "*NODE PRINT,NSET=NALL\nU,RF\n*END STEP\n";
+    static const char *const s4_dsload =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,2,3,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=EL\n0.1\n"
+        "*SURFACE,NAME=TOP\n1,S1\n"
+        "*BOUNDARY\nNALL,1,6\n*STEP\n*STATIC\n*DSLOAD\nTOP,P,1.\n"
+        "*NODE PRINT,NSET=NALL\nRF\n*END STEP\n";
+    static const char *const s4_dload =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,2,3,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=EL\n0.1\n"
+        "*BOUNDARY\nNALL,1,6\n*STEP\n*STATIC\n*DLOAD\n1,P,1.\n"
+        "*NODE PRINT,NSET=NALL\nRF\n*END STEP\n";
+    static const char *const s4_bottom =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,2,3,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=EL\n0.1\n"
+        "*SURFACE,NAME=BOT\n1,S2\n"
+        "*BOUNDARY\nNALL,1,6\n*STEP\n*STATIC\n*DSLOAD\nBOT,P,1.\n"
+        "*NODE PRINT,NSET=NALL\nRF\n*END STEP\n";
+    static const char *const s8_dsload =
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0.5,0,0\n6,1,0.5,0\n7,0.5,1,0\n8,0,0.5,0\n"
+        "*ELEMENT,TYPE=S8,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=EL\n0.1\n"
+        "*SURFACE,NAME=TOP\n1,S1\n"
+        "*BOUNDARY\nNALL,1,6\n*STEP\n*STATIC\n*DSLOAD\nTOP,P,2.\n"
+        "*NODE PRINT,NSET=NALL\nRF\n*END STEP\n";
+    CcxModel model;
+    CcxModel reference_model;
+    CcxAnalysisSpec spec;
+    CcxAnalysisSpec reference_spec;
+    CcxStaticResult result;
+    CcxStaticResult reference;
+    CcxError error;
+    double reaction_sum;
+    double max_diff;
+    int i;
+    int status;
+
+    status = run_structure_case("dsload_wedge15.inp", wedge_dsload, &model,
+                                &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    for (i = 0; i < 15; ++i) {
+        double expected = 0.0;
+        if ((i >= 3 && i <= 5) || (i >= 9 && i <= 11)) {
+            expected = -0.2;
+        } else if (i >= 12) {
+            expected = -0.1;
+        }
+        STRUCT_CHECK(fabs(result.displacements[i * 3 + 2] - expected) <
+                         1.0e-10,
+                     "C3D15 DSLOAD 均布压力位移场错误");
+    }
+    reaction_sum = 0.0;
+    for (i = 0; i < model.node_count; ++i) {
+        reaction_sum += result.reactions[i * 3 + 2];
+    }
+    STRUCT_CHECK(fabs(reaction_sum - 100.0) < 1.0e-7,
+                 "C3D15 DSLOAD 竖向反力应等于压力乘顶面面积");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&result);
+    status = run_structure_case("dsload_s4_top.inp", s4_dsload, &model,
+                                &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    ccx_error_init(&error);
+    ccx_model_init(&reference_model);
+    ccx_analysis_spec_init(&reference_spec);
+    ccx_static_result_init(&reference);
+    status = run_structure_case("dload_s4_top.inp", s4_dload,
+                                &reference_model, &reference_spec, &reference,
+                                &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    max_diff = 0.0;
+    for (i = 0; i < model.node_count * 3; ++i) {
+        double diff = fabs(result.reactions[i] - reference.reactions[i]);
+        if (diff > max_diff) {
+            max_diff = diff;
+        }
+    }
+    STRUCT_CHECK(max_diff < 1.0e-12,
+                 "S4 壳面 S1 压力反力应与等价 DLOAD P 一致");
+    reaction_sum = 0.0;
+    for (i = 0; i < model.node_count * 3; ++i) {
+        reaction_sum += result.reactions[i];
+    }
+    STRUCT_CHECK(fabs(reaction_sum - 1.0) < 1.0e-9,
+                 "S4 壳面 S1 压力总反力应等于压力乘面积");
+    ccx_static_result_free(&result);
+    ccx_static_result_free(&reference);
+    ccx_analysis_spec_free(&spec);
+    ccx_analysis_spec_free(&reference_spec);
+    ccx_model_free(&model);
+    ccx_model_free(&reference_model);
+
+    status = run_structure_case("dsload_s4_bottom.inp", s4_bottom, &model,
+                                &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    reaction_sum = 0.0;
+    for (i = 0; i < model.node_count * 3; ++i) {
+        reaction_sum += result.reactions[i];
+    }
+    STRUCT_CHECK(fabs(reaction_sum + 1.0) < 1.0e-9,
+                 "S4 壳面 S2 压力方向应与 S1 相反");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_structure_case("dsload_s8_top.inp", s8_dsload, &model,
+                                &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    reaction_sum = 0.0;
+    for (i = 0; i < model.node_count * 3; ++i) {
+        reaction_sum += result.reactions[i];
+    }
+    STRUCT_CHECK(fabs(reaction_sum - 2.0) < 1.0e-9,
+                 "S8 壳面压力总反力应等于压力乘面积");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
  * 运行全部阶段3结构单元和整体算例测试。
  * argc、argv：命令行参数，可选第一个参数为测试工作目录。
  * 返回值：全部通过返回 0，否则返回 1。
@@ -2438,6 +2590,7 @@ int main(int argc, char *argv[])
     test_connection_solver();
     test_constraints_solver();
     test_shell_solver();
+    test_dsload_structures();
     test_wedge_solver_and_errors();
     test_beam_section_extended();
     test_thermal_extended();

@@ -546,6 +546,9 @@ int ccx_model_add_centrifugal(CcxModel *model, const CcxElement *element,
                               const double axis[3], CcxError *error);
 int ccx_model_add_shell_pressure(CcxModel *model, const CcxElement *element,
                                  double pressure, CcxError *error);
+int ccx_model_add_surface_pressure(CcxModel *model, ccx_int surface_index,
+                                   double pressure, ccx_int amplitude_index,
+                                   CcxError *error);
 int ccx_model_add_beam_pressure(CcxModel *model, const CcxElement *element,
                                 int local_axis, double magnitude,
                                 CcxError *error);

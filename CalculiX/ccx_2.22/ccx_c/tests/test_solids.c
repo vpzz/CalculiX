@@ -2162,6 +2162,174 @@ static void test_c3d8_pressure_input(void)
 }
 
 /*
+ * 检查 *DSLOAD 表面压力在 C3D8 和 C3D20R 实体上的展开、解析结果一致性。
+ */
+static void test_dsload_solid_inputs(void)
+{
+    static const char *const c3d8_dsload =
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n"
+        "*NSET,NSET=X0\n1,4,5,8\n"
+        "*NSET,NSET=Y0\n1,2,5,6\n"
+        "*NSET,NSET=Z0\n1,2,3,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ISOTROPIC\n1000,0\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n"
+        "*SURFACE,NAME=TOP\n1,S2\n"
+        "*BOUNDARY\nX0,1,1\nY0,2,2\nZ0,3,3\n"
+        "*STEP\n*STATIC\n*DSLOAD\nTOP,P,10.\n"
+        "*EL PRINT,ELSET=EALL\nS\n"
+        "*NODE PRINT,NSET=NALL\nU,RF\n*END STEP\n";
+    static const char *const c3d8_dload =
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n"
+        "*NSET,NSET=X0\n1,4,5,8\n"
+        "*NSET,NSET=Y0\n1,2,5,6\n"
+        "*NSET,NSET=Z0\n1,2,3,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ISOTROPIC\n1000,0\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n"
+        "*BOUNDARY\nX0,1,1\nY0,2,2\nZ0,3,3\n"
+        "*STEP\n*STATIC\n*DLOAD\n1,P2,10.\n"
+        "*EL PRINT,ELSET=EALL\nS\n"
+        "*NODE PRINT,NSET=NALL\nU,RF\n*END STEP\n";
+    static const char *const c3d20r_dsload =
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "9,0.5,0,0\n10,1,0.5,0\n11,0.5,1,0\n12,0,0.5,0\n"
+        "13,0.5,0,1\n14,1,0.5,1\n15,0.5,1,1\n16,0,0.5,1\n"
+        "17,0,0,0.5\n18,1,0,0.5\n19,1,1,0.5\n20,0,1,0.5\n"
+        "*ELEMENT,TYPE=C3D20R,ELSET=EALL\n"
+        "1,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20\n"
+        "*NSET,NSET=X0\n1,4,5,8,12,16,17,20\n"
+        "*NSET,NSET=Y0\n1,2,5,6,9,13,17,18\n"
+        "*NSET,NSET=Z0\n1,2,3,4,9,10,11,12\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000,0\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n"
+        "*SURFACE,NAME=TOP\n1,S2\n"
+        "*BOUNDARY\nX0,1,1\nY0,2,2\nZ0,3,3\n"
+        "*STEP\n*STATIC\n*DSLOAD\nTOP,P,10.\n"
+        "*NODE PRINT,NSET=NALL\nU,RF\n*END STEP\n";
+    CcxModel model;
+    CcxModel reference_model;
+    CcxAnalysisSpec spec;
+    CcxAnalysisSpec reference_spec;
+    CcxStaticResult result;
+    CcxStaticResult reference;
+    CcxError error;
+    double reaction_sum;
+    double max_disp_diff = 0.0;
+    double max_react_diff = 0.0;
+    double max_stress_diff = 0.0;
+    int i;
+    int status;
+
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&result);
+    status = parse_solid_case("dsload_c3d8.inp", c3d8_dsload, &model, &spec,
+                              &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    status = ccx_analyze_static(&model, &spec, &result, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    for (i = 4; i < 8; ++i) {
+        SOLID_CHECK(fabs(result.displacements[i * 3 + 2] + 0.01) < 1.0e-10,
+                    "C3D8 DSLOAD 顶面 z 位移错误");
+    }
+    for (i = 0; i < 8; ++i) {
+        SOLID_CHECK(fabs(result.element_stress[i * 6 + 2] + 10.0) < 1.0e-8,
+                    "C3D8 DSLOAD 顶面压力 σzz 应为 -10");
+        SOLID_CHECK(fabs(result.element_stress[i * 6]) < 1.0e-8,
+                    "C3D8 DSLOAD 单向压力下 σxx 应为零");
+    }
+    reaction_sum = 0.0;
+    for (i = 0; i < model.node_count * 3; ++i) {
+        reaction_sum += result.reactions[i];
+    }
+    SOLID_CHECK(fabs(reaction_sum - 10.0) < 1.0e-7,
+                "C3D8 DSLOAD 总反力应与表面压力合力平衡");
+    SOLID_CHECK(result.max_free_residual < 1.0e-8,
+                "C3D8 DSLOAD 自由节点残差过大");
+
+    ccx_error_init(&error);
+    ccx_model_init(&reference_model);
+    ccx_analysis_spec_init(&reference_spec);
+    ccx_static_result_init(&reference);
+    status = parse_solid_case("dload_c3d8_equiv.inp", c3d8_dload,
+                              &reference_model, &reference_spec, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    status = ccx_analyze_static(&reference_model, &reference_spec,
+                                &reference, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    for (i = 0; i < model.node_count * 3; ++i) {
+        double diff = fabs(result.displacements[i] -
+                           reference.displacements[i]);
+        double diff_r = fabs(result.reactions[i] - reference.reactions[i]);
+        if (diff > max_disp_diff) {
+            max_disp_diff = diff;
+        }
+        if (diff_r > max_react_diff) {
+            max_react_diff = diff_r;
+        }
+    }
+    for (i = 0; i < 48; ++i) {
+        double diff = fabs(result.element_stress[i] -
+                           reference.element_stress[i]);
+        if (diff > max_stress_diff) {
+            max_stress_diff = diff;
+        }
+    }
+    SOLID_CHECK(max_disp_diff < 1.0e-12 && max_react_diff < 1.0e-9 &&
+                    max_stress_diff < 1.0e-9,
+                "DSLOAD 与等价 DLOAD 压力结果应一致");
+    ccx_static_result_free(&result);
+    ccx_static_result_free(&reference);
+    ccx_analysis_spec_free(&spec);
+    ccx_analysis_spec_free(&reference_spec);
+    ccx_model_free(&model);
+    ccx_model_free(&reference_model);
+
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&result);
+    status = parse_solid_case("dsload_c3d20r.inp", c3d20r_dsload, &model,
+                              &spec, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    status = ccx_analyze_static(&model, &spec, &result, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    for (i = 0; i < model.node_count; ++i) {
+        if ((i >= 4 && i <= 7) || (i >= 12 && i <= 15)) {
+            SOLID_CHECK(fabs(result.displacements[i * 3 + 2] + 0.01) <
+                            1.0e-10,
+                        "C3D20R DSLOAD 顶面 z 位移错误");
+        }
+    }
+    for (i = 0; i < 8; ++i) {
+        SOLID_CHECK(fabs(result.element_stress[i * 6 + 2] + 10.0) <
+                        1.0e-8,
+                    "C3D20R DSLOAD 顶面压力 σzz 应为 -10");
+        SOLID_CHECK(fabs(result.element_stress[i * 6]) < 1.0e-8,
+                    "C3D20R DSLOAD 单向压力下 σxx 应为零");
+    }
+    reaction_sum = 0.0;
+    for (i = 0; i < model.node_count * 3; ++i) {
+        reaction_sum += result.reactions[i];
+    }
+    SOLID_CHECK(fabs(reaction_sum - 10.0) < 1.0e-7,
+                "C3D20R DSLOAD 总反力应与表面压力合力平衡");
+    SOLID_CHECK(result.max_free_residual < 1.0e-8,
+                "C3D20R DSLOAD 自由节点残差过大");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
  * 检查 C3D8 重力体力输入的等效总载荷和底面反力平衡。
  */
 static void test_c3d8_gravity_input(void)
@@ -3804,6 +3972,7 @@ int main(int argc, char **argv)
     test_c3d20r_reduced_integration();
     test_c3d20r_extrapolation_field();
     test_c3d8_pressure_input();
+    test_dsload_solid_inputs();
     test_c3d8_gravity_input();
     test_c3d8_temperature_input();
     test_reduced_hourglass_stiffness();

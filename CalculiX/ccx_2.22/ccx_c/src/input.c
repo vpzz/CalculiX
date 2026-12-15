@@ -57,6 +57,7 @@ typedef enum CcxBlock {
     BLOCK_NODE_FILE,
     BLOCK_EL_FILE,
     BLOCK_DLOAD,
+    BLOCK_DSLOAD,
     BLOCK_TEMPERATURE,
     BLOCK_INITIAL_CONDITIONS,
     BLOCK_EXPANSION,
@@ -450,6 +451,7 @@ static int finish_block(CcxParserState *state)
     case BLOCK_NODE_FILE:
     case BLOCK_EL_FILE:
     case BLOCK_DLOAD:
+    case BLOCK_DSLOAD:
     case BLOCK_TEMPERATURE:
     case BLOCK_INITIAL_CONDITIONS:
     case BLOCK_SURFACE:
@@ -1895,6 +1897,56 @@ static int parse_dload_data(CcxParserState *state, char *fields[], int count)
 }
 
 /*
+ * 解析 *DSLOAD 一行数据：表面名,P,压力值。
+ * state：解析器状态；fields：数据字段；count：字段数量。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ * 只支持载荷标签 P（大小写不敏感）；其他标签按未支持报错。压力和表面校验
+ * 由 ccx_model_add_surface_pressure 完成，并把逐单元压力记录关联当前振幅。
+ */
+static int parse_dsload_data(CcxParserState *state, char *fields[], int count)
+{
+    const char *label;
+    ccx_int surface_index;
+    double pressure;
+    int status;
+
+    if (count < 2) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*DSLOAD 数据行需要 表面名,P,压力值");
+        return state->error->code;
+    }
+    label = fields[1];
+    if (!ccx_names_equal(label, "P")) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*DSLOAD 不支持载荷标签 %s（只支持 P）", label);
+        return state->error->code;
+    }
+    if (count != 3) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*DSLOAD 数据行需要且只能有 3 个字段：表面名,P,压力值");
+        return state->error->code;
+    }
+    if (!ccx_parse_double(fields[2], &pressure) || !isfinite(pressure)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*DSLOAD 压力值必须为有限数");
+        return state->error->code;
+    }
+    surface_index = ccx_model_find_surface(state->model, fields[0]);
+    if (surface_index == CCX_INDEX_NONE) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*DSLOAD 引用了不存在的表面：%s", fields[0]);
+        return state->error->code;
+    }
+    status = ccx_model_add_surface_pressure(state->model, surface_index,
+                                            pressure, state->load_amplitude,
+                                            state->error);
+    if (status != CCX_OK) {
+        stamp_error_line(state);
+    }
+    return status;
+}
+
+/*
  * 解析 *EL PRINT 的一行输出分量并登记 S、E、PEEQ 或 CENT 输出请求。
  * state：解析器状态；fields：数据字段；count：字段数量。
  * 返回值：成功返回 CCX_OK，出现未支持分量返回 CCX_ERR_UNSUPPORTED。
@@ -3198,6 +3250,9 @@ static int process_data_line(CcxParserState *state, char *line)
     case BLOCK_DLOAD:
         status = parse_dload_data(state, fields, count);
         break;
+    case BLOCK_DSLOAD:
+        status = parse_dsload_data(state, fields, count);
+        break;
     case BLOCK_TEMPERATURE:
         status = parse_temperature_data(state, fields, count);
         break;
@@ -4130,6 +4185,49 @@ static int handle_dload(CcxParserState *state, const CcxKeyword *keyword)
         state->load_amplitude = amplitude_index;
     }
     begin_block(state, BLOCK_DLOAD);
+    return CCX_OK;
+}
+
+/*
+ * 处理 *DSLOAD 关键字：要求位于未结束的静力、屈曲或动力步内，
+ * 支持与 *DLOAD 相同的 AMPLITUDE 选项和位置规则。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+static int handle_dsload(CcxParserState *state, const CcxKeyword *keyword)
+{
+    static const char *const allowed[] = {"AMPLITUDE"};
+    const char *amplitude_name;
+    ccx_int amplitude_index;
+    int status;
+
+    if (!state->spec->has_step ||
+        !(state->spec->has_static || state->spec->has_buckle ||
+          state->spec->has_dynamic) ||
+        state->spec->step_closed) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*DSLOAD 必须位于未结束的 *STATIC、*DYNAMIC 或 "
+                      "*BUCKLE 分析步内");
+        return state->error->code;
+    }
+    status = validate_options(keyword, allowed,
+                              sizeof(allowed) / sizeof(allowed[0]), state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    state->load_amplitude = CCX_INDEX_NONE;
+    amplitude_name = find_option(keyword, "AMPLITUDE");
+    if (amplitude_name != NULL) {
+        amplitude_index = ccx_model_find_amplitude(state->model,
+                                                   amplitude_name);
+        if (amplitude_index == CCX_INDEX_NONE) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*DSLOAD 引用了不存在的振幅：%s", amplitude_name);
+            return state->error->code;
+        }
+        state->load_amplitude = amplitude_index;
+    }
+    begin_block(state, BLOCK_DSLOAD);
     return CCX_OK;
 }
 
@@ -5785,6 +5883,8 @@ static int process_keyword_line(CcxParserState *state, char *line)
         status = handle_cload(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*DLOAD")) {
         status = handle_dload(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*DSLOAD")) {
+        status = handle_dsload(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*TEMPERATURE")) {
         status = handle_temperature(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*EL PRINT")) {

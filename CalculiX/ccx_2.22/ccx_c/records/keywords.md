@@ -1,4 +1,4 @@
-# 阶段1至阶段9及阶段10至阶段21扩展关键字登记表
+# 阶段1至阶段9及阶段10至阶段22扩展关键字登记表
 
 手册位置统一指 CalculiX 2.22 User's Manual 的 "Input deck format" 章节中同名关键字条目。
 
@@ -44,6 +44,7 @@
 | `*BUCKLE` | 无选项 | 屈曲因子数量[,相对容差] | `handle_buckle`、`parse_buckle_data` | B31 悬臂屈曲、预载屈曲、官方 beam8b |
 | `*CLOAD` | 可选 `AMPLITUDE`（静力/非线性静力/动力） | 节点号或节点集名,自由度 1 到 6,集中力或弯矩；静力、动力或屈曲步 | `handle_cload`、`parse_cload_data` | 单杆、梁扭转/弯曲、壳拉伸、屈曲参考载荷、材料非线性循环载荷、阶段8斜坡振幅动力载荷 |
 | `*DLOAD` | 可选 `AMPLITUDE`（静力/非线性静力/动力；动力步拒绝 CENTRIF） | 实体 `P1..P6`（轴对称单元边压力按 `2*pi*r` 积分）；壳 `P`；梁 `P1/P2`；实体/梁/壳 `GRAV`；实体/桁架/梁/壳 `CENTRIF,ω²,x0,y0,z0,ax,ay,az`（9 字段，ω²>0，轴归一化，要求材料 `*DENSITY`，轴限制：平面平行 z、轴对称平行 y 且轴上点 x=0，同一单元仅一个 CENTRIF）；静力或屈曲步参考载荷；动力步 CENTRIF 明确报错 | `handle_dload`、`parse_dload_data`、`apply_dload_to_element`、`ccx_model_add_centrifugal` | 实体压力/重力、楔形压力、壳压力、梁分布载荷、振幅分布载荷解析、轴对称压力载荷、阶段18 CENTRIF 解析/错误边界、模块合力和整体解析测试、官方 `achtelc` |
+| `*DSLOAD` | 可选 `AMPLITUDE`（与 `*DLOAD` 相同，位于未结束的 `*STATIC`、`*DYNAMIC` 或 `*BUCKLE` 步内） | 恰 3 字段：`表面名,P,压力值`；表面必须是已定义的 `*SURFACE,TYPE=ELEMENT` 且面列表非空，压力必须有限；只支持标签 `P`（大小写不敏感），`P1..P6`、`TRVEC`、`GRAV`、`CENTRIF`、`PR` 等明确报错；节点面、未知表面、空面列表、不支持单元类别、未知选项和错误位置报错；按面记录展开为实体/壳压力记录，重叠载荷按既有分布载荷规则累加 | `handle_dsload`、`parse_dsload_data`、`ccx_model_add_surface_pressure` | 阶段22 `test_core` 解析正例/错误边界、`test_solids` C3D8/C3D20R、`test_structures` C3D15/S4/S8、`test_nlgeom` 非线性小载荷/振幅、`test_eigen` 预载/屈曲、`test_dynamics` 常值/振幅，以及官方 `beamd3` |
 | `*TEMPERATURE` | 无选项 | 节点或节点集名,温度 | `handle_temperature`、`parse_temperature_data` | C3D8 温度输入；线性桁架/B31/B32/S4 自由热膨胀；非线性三维实体热膨胀；轴对称自由热膨胀测试 |
 | `*EL PRINT` | `ELSET`、`FREQUENCY`（0 到 `INT_MAX`）、`GLOBAL=YES` | 输出分量 `S`、`E`、`PEEQ`、`CENT`；`*EL PRINT,CENT` 输出与官方兼容的 `centrifugal force(element,omega square)` 块（无载荷元素为 0，位于应力块之后）；`*EL FILE` 的 `CENT` 明确报错；模态/屈曲步只接受 `FREQUENCY=0` 空块；动力步支持 `S`、`E`（每个输出时刻由快照位移计算积分点应力/应变，含 ELSET 过滤和单元打印频率），动力 `PEEQ`、`CENT` 明确拒绝 | `handle_el_print`、`parse_el_print_data`、`write_dat_peeq`、`write_dat_centrifugal`、`write_dat_dynamic_file`、`ccx_analysis_evaluate_linear_results` | 官方算例、beam8f、shell2 手工运行、阶段9频率范围、塑性 PEEQ 输出测试、阶段18 `S,CENT` 块与顺序测试、官方 `achtelc`；阶段20单自由度隐式/显式桁架 S/E 解析值、动力 ELSET 过滤及实体/梁/壳快照一致性测试 |
 | `*NODE PRINT` | `NSET`、`FREQUENCY`（0 到 `INT_MAX`） | 输出分量 `U`、`ROT`、`NT`、`V`、`RF`；`ROT` 支持线性/非线性静力和动力快照；`NT` 仅支持线性/非线性静力（取初始温度加 `*TEMPERATURE` 覆盖值，支持 NSET 过滤和集合展开），动力步 `NT` 解析拒绝；模态/屈曲步只接受 `FREQUENCY=0` 空块（`V` 仅动力步） | `handle_node_print`、`parse_node_print_data`、`write_dat_rotation_values`、`write_dat_temperature` | 阶段1-3 算例、beam8f、阶段8动力位移/速度输出、阶段9频率范围测试；阶段20 ROT 解析值/动力 ROT、NT 初温/覆盖/NSET 过滤、非线性 NT 和拒绝测试 |

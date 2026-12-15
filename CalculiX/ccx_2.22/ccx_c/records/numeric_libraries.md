@@ -182,3 +182,14 @@
 | 壳厚度插值 | `include/shell.h` 的 `ccx_shell_geometry_init_nodal`、`ccx_shell_thickness_at`；`src/shell.c` 的 `shell_shape_thickness` | 复用既有壳形函数在积分点加权节点厚度；均匀节点厚度退化为统一厚度 |
 | 局部厚度壳单元积分 | `src/shell.c` 的 `ccx_shell_stiffness`、`ccx_shell_mass`、`ccx_shell_geometric_stiffness`、`ccx_shell_gravity_load`、`ccx_shell_centrifugal_load`、`ccx_shell_thermal_load` | 各积分点按局部 `t`/`t³/12` 缩放既有矩阵和载荷积分，不改变壳高斯规则 |
 | 壳几何构造与分析路径 | `src/analysis.c`、`src/dynamics.c`、`src/nlgeom.c` 的壳几何构造分支 | 从模型逐节点厚度构造 `CcxShellGeometry`，接入线性静力、模态/屈曲、动力和几何非线性；不改动 SPOOLES/ARPACK 适配层 |
+
+## 阶段22表面分布压力扩展后的数值实现登记
+
+阶段22仍只调用 SPOOLES 和 ARPACK，未引入新的外部数值库；`*DSLOAD` 解析、表面展开和压力记录生成均在 C 代码中实现，压力节点力、装配、线性求解、增量迭代、模态/屈曲和动力时间积分全部复用既有路径。
+
+| 计算 | 局部实现位置 | 说明 |
+| --- | --- | --- |
+| `*DSLOAD` 解析与振幅关联 | `src/input.c` 的 `BLOCK_DSLOAD`、`handle_dsload`、`parse_dsload_data` | 逐字段校验表面、标签和有限压力；查找表面和振幅索引，错误信息带行号；不调用外部解析库 |
+| 表面压力逐单元展开 | `src/model.c` 的 `ccx_model_add_surface_pressure`、`include/model.h` 声明 | 遍历 `CcxSurface.faces`，按单元类别调用既有 `ccx_model_add_pressure` 或 `ccx_model_add_shell_pressure`，写入面编号/振幅索引；不新增数值库或矩阵运算 |
+| 压力等效节点力与装配 | 复用 `src/solid.c` 的 `ccx_solid_pressure_load`、`src/shell.c` 的 `ccx_shell_pressure_load` 以及 `src/analysis.c`、`src/nlgeom.c`、`src/dynamics.c` 的既有分布载荷装配分支 | 不修改单元积分、装配和求解算法；线性/非线性/模态/屈曲/动力共用同一压力记录路径 |
+| 官方 `beamd3` 比较 | `tests/run_official_solids.sh`、`tests/compare_solid_examples.py` | 只做 `.dat` 位移和单元平均应力的文本比较，沿用默认容差，不引入新的比较库 |

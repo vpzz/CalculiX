@@ -501,6 +501,111 @@ static void test_beam_eigen(void)
 }
 
 /*
+ * 检查 *DSLOAD 表面压力作为静力预载和屈曲参考载荷时与等价 *DLOAD 一致。
+ */
+static void test_dsload_eigen(void)
+{
+    static const char *const prefix =
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n"
+        "*NSET,NSET=BOT\n1,2,3,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.\n*DENSITY\n1.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n"
+        "*SURFACE,NAME=TOP\n1,S2\n"
+        "*BOUNDARY\nBOT,1,6\n";
+    static const char *const no_preload =
+        "*STEP\n*FREQUENCY\n1\n*END STEP\n";
+    static const char *const preload_dsload =
+        "*STEP\n*STATIC\n*DSLOAD\nTOP,P,100.\n*END STEP\n"
+        "*STEP\n*FREQUENCY\n1\n*END STEP\n";
+    static const char *const preload_dload =
+        "*STEP\n*STATIC\n*DLOAD\n1,P2,100.\n*END STEP\n"
+        "*STEP\n*FREQUENCY\n1\n*END STEP\n";
+    static const char *const buckle_dsload =
+        "*STEP\n*BUCKLE\n1,1.e-8\n*DSLOAD\nTOP,P,1.\n*END STEP\n";
+    static const char *const buckle_dload =
+        "*STEP\n*BUCKLE\n1,1.e-8\n*DLOAD\n1,P2,1.\n*END STEP\n";
+    char text[4096];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxEigenResult result;
+    CcxError error;
+    double no_preload_omega;
+    double dsload_omega;
+    double dsload_buckle;
+    int status;
+
+    EIGEN_REQUIRE(snprintf(text, sizeof(text), "%s%s", prefix,
+                           no_preload) < (int)sizeof(text),
+                  "构造无预载模态输入失败");
+    status = run_eigen_case("dsload_eigen_nopre.inp", text, &model, &spec,
+                            &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1, "无预载立方体应返回一个模态");
+    no_preload_omega = result.omegas[0];
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    EIGEN_REQUIRE(snprintf(text, sizeof(text), "%s%s", prefix,
+                           preload_dsload) < (int)sizeof(text),
+                  "构造 DSLOAD 预载模态输入失败");
+    status = run_eigen_case("dsload_eigen_preload.inp", text, &model, &spec,
+                            &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1, "DSLOAD 预载应返回一个模态");
+    dsload_omega = result.omegas[0];
+    EIGEN_CHECK(dsload_omega < 0.9 * no_preload_omega,
+                "轴向压缩 DSLOAD 预载应降低立方体模态频率");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    EIGEN_REQUIRE(snprintf(text, sizeof(text), "%s%s", prefix,
+                           preload_dload) < (int)sizeof(text),
+                  "构造 DLOAD 预载模态输入失败");
+    status = run_eigen_case("dload_eigen_preload.inp", text, &model, &spec,
+                            &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_CHECK(fabs(result.omegas[0] - dsload_omega) <=
+                    1.0e-10 * fabs(dsload_omega),
+                "DSLOAD 预载模态应与等价 DLOAD 预载一致");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    EIGEN_REQUIRE(snprintf(text, sizeof(text), "%s%s", prefix,
+                           buckle_dsload) < (int)sizeof(text),
+                  "构造 DSLOAD 屈曲输入失败");
+    status = run_eigen_case("dsload_buckle.inp", text, &model, &spec,
+                            &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1 && result.is_buckling,
+                  "DSLOAD 屈曲应返回一个正屈曲因子");
+    dsload_buckle = result.eigenvalues[0];
+    EIGEN_CHECK(dsload_buckle > 0.0,
+                "DSLOAD 屈曲参考载荷应给出正屈曲因子");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    EIGEN_REQUIRE(snprintf(text, sizeof(text), "%s%s", prefix,
+                           buckle_dload) < (int)sizeof(text),
+                  "构造 DLOAD 屈曲输入失败");
+    status = run_eigen_case("dload_buckle.inp", text, &model, &spec, &result,
+                            &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_CHECK(fabs(result.eigenvalues[0] - dsload_buckle) <=
+                    1.0e-10 * fabs(dsload_buckle),
+                "DSLOAD 屈曲参考载荷应与等价 DLOAD 一致");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
  * 检查阶段4错误输入：缺少密度、屈曲无载荷、频率步载荷和未支持选项。
  */
 static void test_eigen_errors(void)
@@ -889,6 +994,7 @@ int main(int argc, char *argv[])
     test_truss_frequency();
     test_temperature_dependent_eigen();
     test_beam_eigen();
+    test_dsload_eigen();
     test_eigen_errors();
     test_axisym_reduced_frequency();
     test_nodal_thickness_eigen();

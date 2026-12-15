@@ -706,6 +706,176 @@ static void test_nodal_thickness_parser(void)
 }
 
 /*
+ * 检查 *DSLOAD 的解析、表面展开、振幅关联、壳面 1/2 约定和错误边界。
+ */
+static void test_dsload_parser(void)
+{
+    static const char *const solid_input =
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=M\n"
+        "*AMPLITUDE,NAME=A1\n0.,0.\n1.,1.\n"
+        "*SURFACE,NAME=S_TOP\n1,S2\n"
+        "*SURFACE,NAME=S_SET\nEALL,S1\n"
+        "*SURFACE,NAME=S_MULTI\n1,S2\n1,S6\n"
+        "*STEP\n*STATIC\n"
+        "*DSLOAD,AMPLITUDE=A1\n"
+        "S_TOP,P,-1.\n"
+        "S_SET,p,2.0\n"
+        "*DSLOAD\n"
+        "S_MULTI,P,3.5\n"
+        "*END STEP\n";
+    static const char *const shell_input =
+        "*NODE\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,2,3,4\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=M\n0.1\n"
+        "*SURFACE,NAME=S1F\n1,S1\n"
+        "*SURFACE,NAME=S2F\n1,S2\n"
+        "*STEP\n*STATIC\n*DSLOAD\n"
+        "S1F,P,2.5\nS2F,P,2.5\n"
+        "*END STEP\n";
+    static const char *const cube_prefix =
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=M\n"
+        "*SURFACE,NAME=S1\n1,S2\n";
+    char text[4096];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxError error;
+    int status;
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("dsload_solid.inp", solid_input, &model, &spec,
+                             &error);
+    REQUIRE(status == CCX_OK, error.message);
+    REQUIRE(model.dload_count == 4, "DSLOAD 应展开为 4 条压力记录");
+    {
+        static const int faces[4] = {2, 1, 2, 6};
+        static const double magnitudes[4] = {-1.0, 2.0, 3.5, 3.5};
+        static const ccx_int amplitudes[4] = {0, 0, -1, -1};
+        int i;
+
+        for (i = 0; i < 4; ++i) {
+            CHECK(model.dloads[i].kind == CCX_DLOAD_PRESSURE,
+                  "实体表面应生成实体面压力记录");
+            CHECK(model.dloads[i].element_index == 0,
+                  "表面应展开到所属实体单元");
+            CHECK(model.dloads[i].face == faces[i],
+                  "表面面编号应正确展开");
+            CHECK(fabs(model.dloads[i].magnitude - magnitudes[i]) <
+                      1.0e-14,
+                  "表面压力值应保持原值");
+            CHECK(model.dloads[i].amplitude_index == amplitudes[i],
+                  "DSLOAD 振幅应只在带 AMPLITUDE 的块关联");
+        }
+    }
+    CHECK(model.surfaces[0].face_count == 1 &&
+              model.surfaces[1].face_count == 1 &&
+              model.surfaces[2].face_count == 2,
+          "三个表面的面记录数量应正确");
+    {
+        double pressure = 1.0;
+        ccx_int amplitude = -1;
+        model.elements[0].type = CCX_ELEMENT_T3D2;
+        ccx_error_init(&error);
+        status = ccx_model_add_surface_pressure(&model, 0, pressure,
+                                                amplitude, &error);
+        CHECK(status != CCX_OK &&
+                  strstr(error.message, "只支持实体和壳") != NULL,
+              "不支持的面单元类别应明确报错");
+        model.elements[0].type = CCX_ELEMENT_C3D8;
+        model.surfaces[0].face_count = 0;
+        ccx_error_init(&error);
+        status = ccx_model_add_surface_pressure(&model, 0, pressure,
+                                                amplitude, &error);
+        CHECK(status != CCX_OK &&
+                  strstr(error.message, "没有单元面") != NULL,
+              "面列表为空的表面应明确报错");
+    }
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("dsload_shell.inp", shell_input, &model, &spec,
+                             &error);
+    REQUIRE(status == CCX_OK, error.message);
+    REQUIRE(model.dload_count == 2, "壳表面应展开为 2 条壳压力记录");
+    CHECK(model.dloads[0].kind == CCX_DLOAD_SHELL_PRESSURE &&
+              model.dloads[0].face == 1 &&
+              fabs(model.dloads[0].magnitude - 2.5) < 1.0e-14 &&
+              model.dloads[0].amplitude_index == -1,
+          "壳面 S1 压力应沿用既有壳压力方向");
+    CHECK(model.dloads[1].kind == CCX_DLOAD_SHELL_PRESSURE &&
+              model.dloads[1].face == 2 &&
+              fabs(model.dloads[1].magnitude + 2.5) < 1.0e-14,
+          "壳面 S2 压力方向应相对 S1 取反");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    snprintf(text, sizeof(text), "%s*STEP\n*STATIC\n%s*END STEP\n",
+             cube_prefix, "*DSLOAD\nS1,P1,1.\n");
+    status = parse_text_case("dsload_bad_label.inp", text, &model, &spec,
+                             &error);
+    CHECK(status != CCX_OK && strstr(error.message, "不支持") != NULL,
+          "DSLOAD 非 P 标签应明确报错");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    {
+        static const char *const blocks[] = {
+            "*DSLOAD\nS1,P\n",
+            "*DSLOAD\nS1,P,1.,2.\n",
+            "*DSLOAD\nS1,P,nan\n",
+            "*DSLOAD\nMISSING,P,1.\n",
+            "*DSLOAD\nS1,GRAV,1.\n",
+            "*DSLOAD,FOO=1\nS1,P,1.\n",
+            "*DSLOAD,AMPLITUDE=NOPE\nS1,P,1.\n"
+        };
+        static const char *const needles[] = {
+            "3 个字段", "3 个字段", "有限", "不存在", "不支持", "不支持",
+            "不存在"
+        };
+        size_t i;
+
+        for (i = 0; i < sizeof(blocks) / sizeof(blocks[0]); ++i) {
+            char name[64];
+
+            snprintf(text, sizeof(text),
+                     "%s*STEP\n*STATIC\n%s*END STEP\n", cube_prefix,
+                     blocks[i]);
+            snprintf(name, sizeof(name), "dsload_error_%d.inp", (int)i);
+            expect_parse_failure(name, text, needles[i]);
+        }
+    }
+
+    snprintf(text, sizeof(text),
+             "%s*SURFACE,NAME=SN,TYPE=NODE\n1\n"
+             "*STEP\n*STATIC\n*DSLOAD\nSN,P,1.\n*END STEP\n",
+             cube_prefix);
+    expect_parse_failure("dsload_node_surface.inp", text, "单元面");
+
+    snprintf(text, sizeof(text),
+             "%s*DSLOAD\nS1,P,1.\n*STEP\n*STATIC\n*END STEP\n",
+             cube_prefix);
+    expect_parse_failure("dsload_outside_step.inp", text, "必须位于");
+}
+
+/*
  * 检查缺失材料、非法截面、缺失弹性常数、重复定义和未支持关键字或选项。
  */
 static void test_input_errors(void)
@@ -1443,6 +1613,7 @@ int main(int argc, char **argv)
     test_two_bar_truss();
     test_input_errors();
     test_nodal_thickness_parser();
+    test_dsload_parser();
     test_centrifugal_parser();
     test_centrifugal_dat_output();
     test_dangling_dof();

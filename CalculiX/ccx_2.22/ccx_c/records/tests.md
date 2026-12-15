@@ -1,4 +1,4 @@
-# 阶段1至阶段9及阶段10至阶段21扩展测试登记与运行状态
+# 阶段1至阶段9及阶段10至阶段22扩展测试登记与运行状态
 
 当前阶段状态、未提交改动和下一次会话的接续入口见 `records/status.md`。
 
@@ -13,8 +13,8 @@ make -C CalculiX/ccx_2.22/ccx_c test
 ## 测试计数口径
 
 - 测试程序输出的“X 项检查”是 `test_core.c`、`test_solids.c`、`test_structures.c`、`test_eigen.c`、`test_nlgeom.c`、`test_material.c`、`test_contact.c`、`test_dynamics.c` 中 `CHECK`/`REQUIRE` 宏实际执行的断言次数，以及 `test_beam_section.c` 和 `test_hyperelastic.c` 自身的检查次数；不是测试算例数量，也不是官方算例数量。
-- 很多检查位于单元、节点、自由度或积分点循环内部，因此一次测试函数会累计大量检查。例如 `test_structures.c` 有多个测试函数，当前累计 8497 次断言检查。
-- 当前干净构建后自建测试的断言次数为：`test_core` 265、`test_solids` 5741、`test_structures` 8497、`test_eigen` 1279、`test_nlgeom` 259、`test_material` 1476、`test_contact` 241、`test_dynamics` 255、`test_beam_section` 78、`test_hyperelastic` 1604，合计 19695 次。
+- 很多检查位于单元、节点、自由度或积分点循环内部，因此一次测试函数会累计大量检查。例如 `test_structures.c` 有多个测试函数，当前累计 8522 次断言检查。
+- 当前干净构建后自建测试的断言次数为：`test_core` 313、`test_solids` 5796、`test_structures` 8522、`test_eigen` 1296、`test_nlgeom` 267、`test_material` 1476、`test_contact` 241、`test_dynamics` 265、`test_beam_section` 78、`test_hyperelastic` 1604，合计 19858 次。
 - 官方算例由 `tests/run_official_truss.sh`、`tests/run_official_solids.sh`、`tests/run_official_structures.sh`、`tests/run_official_eigen.sh`、`tests/run_official_nlgeom.sh`、`tests/run_official_dynamics.sh` 和 `tests/run_official_pipe.sh` 单独运行，每个比较项输出独立 `PASS`，不计入上述自建断言次数。
 - 阶段9集成检查由 `tests/check_phase9_integration.py` 运行，输出 4 组 `PASS`，不计入上述 C 断言次数，也不计入官方算例比较项。
 
@@ -305,6 +305,20 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | `test_dynamics`（255 项） | 均匀节点厚度与等厚截面壳动力响应一致；变厚度壳动力响应不同；单自由度壳均匀节点厚度响应与 `K/M` 解析阶跃解一致，双倍厚度下刚度质量同比缩放导致阶跃位移幅值减半 | 全部通过 |
 | 官方算例 | 新增 `shell1lin`（S8R 悬臂壳、`*SHELL SECTION,...NODAL THICKNESS`、`*NODAL THICKNESS`、温度和压力载荷），比较 `.dat` 位移和单元平均应力 2 项；当前 19 个官方算例、44 项比较全部通过 | 位移最大相对差约 15.95%（S8R 壳离散差异，位移按绝对值处理壳法向/压力符号约定）；单元平均应力中面内非零分量最大相对差约 0.66%，横向剪切/厚度方向平均小分量（官方约 -2.73/0.06）本实现按中面膜应力输出为 0，按绝对容差 5.0 通过 |
 
+## 阶段22表面分布压力载荷扩展自建测试
+
+阶段22未新建独立测试程序，在 `tests/test_core.c`、`tests/test_solids.c`、`tests/test_structures.c`、`tests/test_eigen.c`、`tests/test_nlgeom.c` 和 `tests/test_dynamics.c` 中扩展测试；自建断言总数由 19695 增至 19858（`test_core` +48、`test_solids` +55、`test_structures` +25、`test_eigen` +17、`test_nlgeom` +8、`test_dynamics` +10）。
+
+| 测试程序 | 新增覆盖 | 结果或关键检查 |
+| --- | --- | --- |
+| `test_core`（313 项） | `*DSLOAD` 实体正例：单元面/集合表面/多面表面、标签大小写不敏感、两个 `*DSLOAD` 块的振幅关联与复位、逐单元面记录数量和数值；壳面 S1/S2 记录方向；直接模型接口检查不支持单元类别和空面列表；非 P 标签、字段不足/多余、非有限压力、未知表面、节点面、未知选项、缺失振幅、步外出现等错误边界 | 全部通过 |
+| `test_solids`（5796 项） | C3D8 顶面 `*DSLOAD` 压力位移 `-0.01`、σzz `-10`、σxx 0、总反力 10、自由残差，并与等价 `*DLOAD P2` 的位移/反力/应力逐项比较；C3D20R 顶面 `*DSLOAD` 结果的相同解析检查 | 全部通过 |
+| `test_structures`（8522 项） | C3D15 楔形顶面 `*DSLOAD` 压力位移场与竖向反力 100；S4 壳面 S1 `*DSLOAD` 与等价 `*DLOAD P` 反力逐节点一致、总反力 1，S4 面 S2 方向相反；S8 壳面压力总反力 2 | 全部通过 |
+| `test_eigen`（1296 项） | C3D8 立方体 `*DSLOAD` 压力静力预载后模态频率与无预载/等价 `*DLOAD` 预载比较；`*DSLOAD` 压力屈曲参考载荷正因子及与 `*DLOAD` 一致性 | 全部通过 |
+| `test_nlgeom`（267 项） | C3D8 立方体 `*DSLOAD` 线性静力解析位移、几何非线性小载荷一致性与收敛、总反力平衡、`*AMPLITUDE` 0.5 缩放 | 全部通过 |
+| `test_dynamics`（265 项） | C3D8 立方体动力步 `*DSLOAD` 常值路径 20 个增量、与等价 `*DLOAD P2` 位移/速度一致、常值振幅 0.5 响应等于常值载荷结果一半 | 全部通过 |
+| 官方算例 | 新增 `beamd3`（C3D20R 梁、`*SURFACE` 的 `LAST,S2` 面和 `*DSLOAD` `SUR1,P,-1.`），比较 `.dat` 位移和单元平均应力 2 项；当前 20 个官方算例、46 项比较全部通过 | 沿用默认紧容差（位移 rel 1e-4/abs 1e-8，应力平均 rel 1e-4/abs 5e-3）；位移最大相对差为 0 量级，单元平均应力最大相对差约 `9.5e-6` |
+
 ## 官方算例比较
 
 | 算例 | 比较量 | 参考资料 | 状态 |
@@ -328,8 +342,9 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | `test/achtelc.inp` | C3D20R 立方体离心载荷位移、单元平均应力和离心力 ω² 块 | `achtelc.dat.ref` | 通过（阶段18） |
 | `test/axial.inp` | CAX8R 圆盘段离心载荷位移和单元平均应力 | `axial.dat.ref` | 通过（阶段19，位移 rel 2e-2/abs 1e-6，应力平均 rel 1e-2/abs 5e-3；位移最大相对差约 1.0%、应力平均最大相对差约 0.46%） |
 | `test/shell1lin.inp` | S8R 悬臂壳节点厚度位移和单元平均应力 | `shell1lin.dat.ref` | 通过（阶段21，位移 rel 2e-1/abs 1e-8 且 z 分量按绝对值比较；应力平均 rel 1e-2/abs 5.0；位移最大相对差约 15.95%，面内应力分量最大相对差约 0.66%） |
+| `test/beamd3.inp` | C3D20R 梁表面 `*DSLOAD` 压力位移和单元平均应力 | `beamd3.dat.ref` | 通过（阶段22，默认紧容差；位移最大相对差为 0 量级，单元平均应力最大相对差约 `9.5e-6`） |
 
-阶段10后继续运行上表全部官方算例，并新增 `simplebeampipe1`、`simplebeampipe2`、`simplebeampipe3` 三个 PIPE/B32R 官方算例（静力节点 1 vx 各 1 项、简单梁模态 6 阶频率 6 项）；阶段16新增 `beamt4` 温度相关材料算例 2 项比较（位移和单元平均应力）；阶段18新增 `achtelc` 离心载荷算例 3 项比较（位移、单元平均应力、离心力 ω² 块）；阶段19新增 `axial` 算例 2 项比较（位移、单元平均应力）；阶段20未新增官方算例并保持 18 个官方算例、42 项比较全部通过；阶段21新增官方 `shell1lin` 算例 2 项比较（位移、单元平均应力），当前 19 个官方算例、44 项比较全部通过，PIPE 比较容差 2%，`axial` 比较容差见 `tests/compare_solid_examples.py` 的按算例设置，`shell1lin` 比较容差见 `tests/compare_shell_examples.py` 的按算例设置。
+阶段10后继续运行上表全部官方算例，并新增 `simplebeampipe1`、`simplebeampipe2`、`simplebeampipe3` 三个 PIPE/B32R 官方算例（静力节点 1 vx 各 1 项、简单梁模态 6 阶频率 6 项）；阶段16新增 `beamt4` 温度相关材料算例 2 项比较（位移和单元平均应力）；阶段18新增 `achtelc` 离心载荷算例 3 项比较（位移、单元平均应力、离心力 ω² 块）；阶段19新增 `axial` 算例 2 项比较（位移、单元平均应力）；阶段20未新增官方算例并保持 18 个官方算例、42 项比较全部通过；阶段21新增官方 `shell1lin` 算例 2 项比较（位移、单元平均应力）；阶段22新增官方 `beamd3` 算例 2 项比较（位移、单元平均应力），当前 20 个官方算例、46 项比较全部通过，PIPE 比较容差 2%，`axial` 比较容差见 `tests/compare_solid_examples.py` 的按算例设置，`shell1lin` 比较容差见 `tests/compare_shell_examples.py` 的按算例设置，`beamd3` 沿用默认紧容差。
 
 ## 阶段8官方算例兼容性与说明
 

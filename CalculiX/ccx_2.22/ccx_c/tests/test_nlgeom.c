@@ -1403,6 +1403,105 @@ static void test_nlgeom_centrifugal(void)
 }
 
 /*
+ * 检查几何非线性静力中的 *DSLOAD 表面压力：小载荷一致性、死载荷缩放和振幅。
+ */
+static void test_nlgeom_dsload_pressure(void)
+{
+    static const char *const linear_input =
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n"
+        "*NSET,NSET=X0\n1,4,5,8\n"
+        "*NSET,NSET=Y0\n1,2,5,6\n"
+        "*NSET,NSET=Z0\n1,2,3,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n"
+        "*SURFACE,NAME=TOP\n1,S2\n"
+        "*BOUNDARY\nX0,1,1\nY0,2,2\nZ0,3,3\n"
+        "*STEP\n*STATIC\n*DSLOAD\nTOP,P,0.01\n"
+        "*NODE PRINT,NSET=NALL\nU,RF\n*END STEP\n";
+    static const char *const nonlinear_input =
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n"
+        "*NSET,NSET=X0\n1,4,5,8\n"
+        "*NSET,NSET=Y0\n1,2,5,6\n"
+        "*NSET,NSET=Z0\n1,2,3,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n"
+        "*SURFACE,NAME=TOP\n1,S2\n"
+        "*BOUNDARY\nX0,1,1\nY0,2,2\nZ0,3,3\n"
+        "*STEP,NLGEOM\n*STATIC\n0.5,1.0\n*DSLOAD\nTOP,P,0.01\n"
+        "*NODE PRINT,NSET=NALL\nU,RF\n*END STEP\n";
+    static const char *const amplitude_input =
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n"
+        "*NSET,NSET=X0\n1,4,5,8\n"
+        "*NSET,NSET=Y0\n1,2,5,6\n"
+        "*NSET,NSET=Z0\n1,2,3,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n"
+        "*AMPLITUDE,NAME=A1\n0.,0.\n1.,0.5\n"
+        "*SURFACE,NAME=TOP\n1,S2\n"
+        "*BOUNDARY\nX0,1,1\nY0,2,2\nZ0,3,3\n"
+        "*STEP,NLGEOM\n*STATIC\n0.5,1.0\n*DSLOAD,AMPLITUDE=A1\n"
+        "TOP,P,0.01\n*NODE PRINT,NSET=NALL\nU\n*END STEP\n";
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double linear_displacement;
+    double reaction_sum;
+    int i;
+    int status;
+
+    status = run_nl_case("dsload_linear_cube.inp", linear_input, &model,
+                         &spec, &result, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    linear_displacement = result.displacements[4 * 3 + 2];
+    NL_CHECK(fabs(linear_displacement + 0.00001) < 1.0e-12,
+             "线性静力 DSLOAD 压力顶面位移应为 -0.00001");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_nl_case("dsload_nonlinear_cube.inp", nonlinear_input, &model,
+                         &spec, &result, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    NL_CHECK(fabs(result.displacements[4 * 3 + 2] -
+                  linear_displacement) <=
+                 1.0e-4 * fabs(linear_displacement),
+             "小载荷 DSLOAD 压力非线性位移应与线性一致");
+    NL_CHECK(result.is_nonlinear == 1 && result.increment_count >= 2 &&
+                 result.max_free_residual < 1.0e-8,
+             "DSLOAD 压力非线性静力应正常增量收敛");
+    reaction_sum = 0.0;
+    for (i = 0; i < model.node_count; ++i) {
+        reaction_sum += result.reactions[i * 3 + 2];
+    }
+    NL_CHECK(fabs(reaction_sum - 0.01) < 1.0e-9,
+             "非线性 DSLOAD 压力总反力应平衡表面载荷");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_nl_case("dsload_amplitude_cube.inp", amplitude_input, &model,
+                         &spec, &result, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    NL_CHECK(fabs(result.displacements[4 * 3 + 2] -
+                  0.5 * linear_displacement) <=
+                 1.0e-4 * fabs(0.5 * linear_displacement),
+             "DSLOAD 压力振幅末值 0.5 应按比例缩放");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
  * 检查非线性静力步中初始温度和 *TEMPERATURE 覆盖的节点温度 DAT 输出。
  */
 static void test_nlgeom_temperature_output(void)
@@ -1519,6 +1618,7 @@ int main(int argc, char *argv[])
     test_nlgeom_temperature_dependent();
     test_nlgeom_mpc();
     test_nlgeom_centrifugal();
+    test_nlgeom_dsload_pressure();
     test_nlgeom_temperature_output();
     test_nlgeom_rotation_output();
     if (g_nl_failures == 0) {

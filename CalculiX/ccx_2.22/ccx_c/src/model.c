@@ -2149,6 +2149,102 @@ int ccx_model_add_shell_pressure(CcxModel *model, const CcxElement *element,
 }
 
 /*
+ * 把一个 *SURFACE,TYPE=ELEMENT 表面展开为逐单元面压力载荷记录。
+ * model：模型；surface_index：表面索引；pressure：压力值，正负号沿用
+ * *DLOAD 压力约定；amplitude_index：振幅索引，-1 表示无振幅；error：错误对象。
+ * 返回值：成功返回 CCX_OK；表面类型、空面列表、单元类别、压力或振幅无效时
+ * 返回相应错误码。
+ * 实体面按面编号生成 CCX_DLOAD_PRESSURE 记录；壳面按面 1/2 生成
+ * CCX_DLOAD_SHELL_PRESSURE 记录，面 1 保持既有壳压力方向，面 2 取反压力值，
+ * 并把面编号写入记录供追溯。所有新记录的振幅索引设为 amplitude_index；
+ * 重叠面或重复表面按现有分布载荷规则逐条累加。
+ */
+int ccx_model_add_surface_pressure(CcxModel *model, ccx_int surface_index,
+                                   double pressure, ccx_int amplitude_index,
+                                   CcxError *error)
+{
+    const CcxSurface *surface;
+    size_t i;
+    int status;
+
+    if (model == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "表面压力载荷模型为空");
+        return error->code;
+    }
+    if (surface_index < 0 || surface_index >= model->surface_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "表面压力载荷引用了不存在的表面");
+        return error->code;
+    }
+    if (!isfinite(pressure)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "表面压力值必须为有限数");
+        return error->code;
+    }
+    if (amplitude_index < -1 ||
+        amplitude_index >= model->amplitude_count) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "表面压力载荷的振幅索引无效");
+        return error->code;
+    }
+    surface = &model->surfaces[surface_index];
+    if (surface->type != CCX_SURFACE_ELEMENT) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "表面压力只支持 TYPE=ELEMENT 单元面：%s",
+                      surface->name);
+        return error->code;
+    }
+    if (surface->face_count <= 0) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "表面压力引用的表面没有单元面：%s", surface->name);
+        return error->code;
+    }
+    for (i = 0; i < (size_t)surface->face_count; ++i) {
+        const CcxSurfaceFace *face = &surface->faces[i];
+        const CcxElement *element;
+        const CcxElementTypeInfo *info;
+
+        if (face->element_index < 0 ||
+            face->element_index >= model->element_count) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "表面压力面记录引用了不存在的单元");
+            return error->code;
+        }
+        element = &model->elements[face->element_index];
+        info = ccx_element_type_info(element->type);
+        if (info == NULL) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "表面压力目标单元类型无效");
+            return error->code;
+        }
+        if (info->category == CCX_CATEGORY_SOLID) {
+            status = ccx_model_add_pressure(model, element, face->face,
+                                            pressure, error);
+        } else if (info->category == CCX_CATEGORY_SHELL) {
+            double effective;
+            if (face->face != 1 && face->face != 2) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "壳压力面编号无效：%d", face->face);
+                return error->code;
+            }
+            effective = (face->face == 2) ? -pressure : pressure;
+            status = ccx_model_add_shell_pressure(model, element, effective,
+                                                  error);
+            if (status == CCX_OK) {
+                model->dloads[model->dload_count - 1].face = face->face;
+            }
+        } else {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "表面压力只支持实体和壳单元：%s", surface->name);
+            return error->code;
+        }
+        if (status != CCX_OK) {
+            return status;
+        }
+        model->dloads[model->dload_count - 1].amplitude_index =
+            amplitude_index;
+    }
+    return CCX_OK;
+}
+
+/*
  * 为梁单元添加局部 1 或 2 方向的均布载荷记录。
  * model：模型；element：梁单元；local_axis：1 或 2；magnitude：单位长度载荷；
  * error：错误对象。返回值：成功返回 CCX_OK，失败返回相应错误码。
