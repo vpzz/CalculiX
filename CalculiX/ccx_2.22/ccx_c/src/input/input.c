@@ -1291,12 +1291,10 @@ static int validate_final_state(CcxParserState *state)
                 section->material_index < state->model->material_count &&
                 state->model->materials[section->material_index].elastic_type !=
                     CCX_ELASTIC_ISOTROPIC &&
-                (info->category != CCX_CATEGORY_SOLID ||
-                 info->dimension != 3 ||
-                 ccx_element_type_is_axisymmetric(info->type))) {
+                info->category != CCX_CATEGORY_SOLID) {
                 ccx_error_set(
                     state->error, CCX_ERR_UNSUPPORTED, state->line,
-                    "各向异性/正交各向异性/工程常数线弹性只支持三维实体单元：%" PRId64,
+                    "各向异性/正交各向异性/工程常数线弹性只支持实体单元：%" PRId64,
                     state->model->elements[i].id);
                 return state->error->code;
             }

@@ -473,3 +473,12 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 现有测试源文件扩展：`tests/core/test_core_advanced_parsers.c`（圆柱解析正例与错误边界）、`tests/material/test_material_anisotropic.c`（圆柱方向旋转与温度插值一致性）、`tests/eigen/test_eigen_rotational_anisotropic.c`（圆柱模态/预载/屈曲）、`tests/dynamics/test_dynamics_advanced.c`（圆柱隐式/显式动力）；对应 `common.h` 与 `main.c` 仅新增原型/调用，未改变原有测试顺序。
 - 目录规模：阶段52的 71 个测试 `.c` 文件与 8 个内部 `.h` 文件（79 个文件）在阶段53后为 72 个测试 `.c` 文件与 8 个内部 `.h` 文件（80 个文件）；最大测试源文件仍为 `tests/nlgeom/test_nlgeom_support.c` 1348 行，新文件 1068 行，所有测试源文件仍不超过 1500 行。源码文件规模：`src/model/model_section.c` 1417 行、`src/elements/solid_geometry.c` 1464 行，仍不超过 1500 行。
 - 阶段53验证：自建断言合计 37464 项（`test_core` 860、`test_solids` 6640、`test_structures` 11693、`test_eigen` 1780、`test_nlgeom` 6351、`test_material` 6218、`test_contact` 493、`test_dynamics` 840、`test_beam_section` 78、`test_hyperelastic` 2511）；官方算例 33 个、脚本实际 PASS 比较 64 项、`make test` 总 PASS 行 68（含阶段9集成检查 4 行）全部通过；普通和 ASan/UBSan 干净构建完整测试均通过。
+
+## 阶段54新增测试源文件
+
+- `tests/material/test_material_2d_anisotropic.c`：二维各向异性材料矩阵、平面应力缩聚、面外应变、温度数据、正交/工程常数和各向同性退化测试；加入 `MATERIAL_TEST_SOURCES`。
+- `tests/solids/test_solids_2d_anisotropic.c`：全部二维实体类型各向异性刚度/结果/静力类型/质量载荷/方向与组合拒绝测试；加入 `SOLID_TEST_SOURCES`。
+- `tests/core/test_core_2d_anisotropic.c`：二维各向异性输入解析接受与组合拒绝测试；加入 `CORE_TEST_SOURCES`。
+- `tests/eigen/test_eigen_2d_anisotropic.c`：二维各向异性模态/预载/屈曲测试；加入 `EIGEN_TEST_SOURCES`。
+- `tests/dynamics/test_dynamics_2d_anisotropic.c`：二维各向异性隐式/显式动力测试；加入 `DYNAMICS_TEST_SOURCES`。
+- 更新 `Makefile` 中五个测试程序的源文件列表；未新增生产源文件或头文件（修改 `include/material.h`、`src/materials/material.c`、`src/elements/solid_geometry.c`、`src/elements/solid_results.c`、`src/elements/shell.c`、`src/input/input.c`、`src/analysis/analysis.c`）。

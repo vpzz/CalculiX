@@ -647,7 +647,8 @@ int ccx_elastic_axial(const CcxMaterial *material, double strain, double *stress
     }
     if (ccx_material_is_anisotropic_elastic(material)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "各向异性/正交各向异性/工程常数线弹性只能用于三维实体单元：%s",
+                      "各向异性/正交各向异性/工程常数线弹性不支持桁架/梁/壳等"
+                      "非实体单元：%s",
                       material->name);
         return error->code;
     }
@@ -692,41 +693,146 @@ int ccx_elastic_axial_temperature(const CcxMaterial *material,
 }
 
 /*
- * 形成各向同性线弹性 6x6 材料矩阵。
- * material：材料对象，必须已定义 E 和泊松比；dimension：2 或 3；
- * plane_strain：二维时 1 表示平面应变，0 表示平面应力；
- * stiffness：输出 36 个 double 的扁平矩阵；error：错误对象。
- * 返回值：成功返回 CCX_OK，材料无效返回相应错误码。
+ * 把完整 6x6 各向异性刚度矩阵按平面应力条件 σzz=0 缩聚为面内 3x3 矩阵。
+ * full：完整 6x6 刚度矩阵（xx、yy、zz、xy、xz、yz，工程剪应变）；
+ * condensed：输出 36 个 double 的矩阵，仅在面内索引 xx、yy、xy 处保存
+ * 缩聚刚度 D_ab-D_a2*D_2b/D_22（a,b∈{xx,yy,xy}），其余分量清零；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，D_22 非正或非有限、缩聚矩阵不对称或非正定
+ * 返回 CCX_ERR_INPUT/CCX_ERR_MODEL。
+ */
+static int material_plane_stress_condense(const double full[36],
+                                          double condensed[36],
+                                          CcxError *error)
+{
+    static const int in_plane[3] = {0, 1, 3};
+    double reduced[3][3];
+    double lower[3][3];
+    double d22 = full[2 * 6 + 2];
+    double scale = 0.0;
+    double tolerance;
+    double sum;
+    int a;
+    int b;
+    int c;
+
+    if (!(d22 > 0.0) || !isfinite(d22)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "平面应力缩聚需要正的有限 D_22 分量");
+        return error->code;
+    }
+    for (a = 0; a < 3; ++a) {
+        for (b = 0; b < 3; ++b) {
+            reduced[a][b] =
+                full[in_plane[a] * 6 + in_plane[b]] -
+                full[in_plane[a] * 6 + 2] *
+                    full[2 * 6 + in_plane[b]] / d22;
+        }
+    }
+    for (a = 0; a < 3; ++a) {
+        for (b = a + 1; b < 3; ++b) {
+            double magnitude =
+                fmax(1.0, fmax(fabs(reduced[a][b]),
+                               fabs(reduced[b][a])));
+            if (fabs(reduced[a][b] - reduced[b][a]) >
+                1.0e-12 * magnitude) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "平面应力缩聚矩阵必须对称");
+                return error->code;
+            }
+        }
+    }
+    for (a = 0; a < 3; ++a) {
+        scale = fmax(scale, fabs(reduced[a][a]));
+    }
+    if (!(scale > 0.0) || !isfinite(scale)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "平面应力缩聚矩阵对角元必须为正");
+        return error->code;
+    }
+    tolerance = 1.0e-12 * scale;
+    memset(lower, 0, sizeof(lower));
+    for (a = 0; a < 3; ++a) {
+        for (b = 0; b <= a; ++b) {
+            sum = reduced[a][b];
+            for (c = 0; c < b; ++c) {
+                sum -= lower[a][c] * lower[b][c];
+            }
+            if (a == b) {
+                if (!(sum > tolerance)) {
+                    ccx_error_set(
+                        error, CCX_ERR_INPUT, 0,
+                        "平面应力缩聚矩阵必须正定：第 %d 阶主元非正",
+                        a + 1);
+                    return error->code;
+                }
+                lower[a][a] = sqrt(sum);
+            } else {
+                lower[a][b] = sum / lower[b][b];
+            }
+        }
+    }
+    memset(condensed, 0, 36 * sizeof(*condensed));
+    for (a = 0; a < 3; ++a) {
+        for (b = 0; b < 3; ++b) {
+            condensed[in_plane[a] * 6 + in_plane[b]] = reduced[a][b];
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 形成线弹性 6x6 材料矩阵，支持各向同性及各向异性/正交各向异性/工程常数。
+ * material：材料对象，必须已定义弹性；dimension：2 或 3；
+ * plane_strain：二维时 1 表示平面应变/轴对称使用完整矩阵，0 表示平面应力
+ * 缩聚；stiffness：输出 36 个 double 的扁平矩阵；error：错误对象。
+ * 返回值：成功返回 CCX_OK，材料无效、维数无效或缩聚失败返回相应错误码。
+ * 各向异性材料在 dimension=2 且 plane_strain=0 时按 σzz=0 缩聚面内 3x3
+ * 刚度并清零其余分量；平面应变和各向同性路径保持既有行为。
  */
 int ccx_elastic_solid_matrix(const CcxMaterial *material, int dimension,
                              int plane_strain, double stiffness[36],
                              CcxError *error)
 {
+    int status;
+
     if (material == NULL || !material->elastic_defined) {
         ccx_error_set(error, CCX_ERR_MODEL, 0, "材料缺少线弹性定义");
         return error->code;
     }
     if (ccx_material_is_anisotropic_elastic(material)) {
-        if (dimension != 3 || plane_strain) {
+        if (dimension == 3) {
+            memcpy(stiffness, material->elastic_matrix,
+                   sizeof(material->elastic_matrix));
+            return CCX_OK;
+        }
+        if (dimension != 2) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "各向异性/正交各向异性/工程常数线弹性只支持三维实体单元：%s",
+                          "各向异性材料矩阵维数无效：%s",
                           material->name);
             return error->code;
         }
-        memcpy(stiffness, material->elastic_matrix,
-               sizeof(material->elastic_matrix));
-        return CCX_OK;
+        if (plane_strain) {
+            memcpy(stiffness, material->elastic_matrix,
+                   sizeof(material->elastic_matrix));
+            return CCX_OK;
+        }
+        status = material_plane_stress_condense(material->elastic_matrix,
+                                                stiffness, error);
+        return status;
     }
     return material_elastic_matrix(material->young, material->poisson,
                                    dimension, plane_strain, stiffness, error);
 }
 
 /*
- * 按给定温度形成各向同性线弹性 6x6 材料矩阵。
+ * 按给定温度形成线弹性 6x6 材料矩阵，支持各向同性及温度相关各向异性。
  * material：材料对象；temperature：材料温度；dimension：2 或 3；
- * plane_strain：二维时 1 表示平面应变，0 表示平面应力；
- * stiffness：输出 36 个 double 的扁平矩阵；error：错误对象。
+ * plane_strain：二维时 1 表示平面应变/轴对称使用完整矩阵，0 表示平面应力
+ * 缩聚；stiffness：输出 36 个 double 的扁平矩阵；error：错误对象。
  * 返回值：成功返回 CCX_OK，材料或参数无效返回相应错误码。
+ * 各向异性材料先按温度求完整 6x6 矩阵，再按 dimension/plane_strain
+ * 选择完整矩阵或 σzz=0 缩聚矩阵，温度数据点数/端点规则不变。
  */
 int ccx_elastic_solid_matrix_temperature(const CcxMaterial *material,
                                          double temperature, int dimension,
@@ -734,6 +840,7 @@ int ccx_elastic_solid_matrix_temperature(const CcxMaterial *material,
                                          double stiffness[36],
                                          CcxError *error)
 {
+    double full_matrix[36];
     double young;
     double poisson;
     int status;
@@ -743,14 +850,22 @@ int ccx_elastic_solid_matrix_temperature(const CcxMaterial *material,
         return error->code;
     }
     if (ccx_material_is_anisotropic_elastic(material)) {
-        if (dimension != 3 || plane_strain) {
+        status = ccx_material_elastic_matrix_temperature(
+            material, temperature, full_matrix, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        if (dimension == 3 || (dimension == 2 && plane_strain)) {
+            memcpy(stiffness, full_matrix, sizeof(full_matrix));
+            return CCX_OK;
+        }
+        if (dimension != 2) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "各向异性/正交各向异性/工程常数线弹性只支持三维实体单元：%s",
+                          "各向异性材料矩阵维数无效：%s",
                           material->name);
             return error->code;
         }
-        return ccx_material_elastic_matrix_temperature(
-            material, temperature, stiffness, error);
+        return material_plane_stress_condense(full_matrix, stiffness, error);
     }
     status = ccx_material_elastic_properties(
         material, temperature, &young, &poisson, error);
@@ -759,6 +874,58 @@ int ccx_elastic_solid_matrix_temperature(const CcxMaterial *material,
     }
     return material_elastic_matrix(young, poisson, dimension, plane_strain,
                                    stiffness, error);
+}
+
+/*
+ * 计算各向异性平面应力条件下由面内应变确定的面外正应变 εzz。
+ * material：各向异性/正交各向异性/工程常数材料；temperature：查询温度；
+ * in_plane_strain：面内工程应变 [εxx,εyy,γxy]；ezz：输出面外正应变；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，材料非各向异性、温度无效、D_22 非正或结果
+ * 非有限返回相应错误码。按完整 6x6 矩阵的 σzz=0 条件
+ * εzz=-(D_20*εxx+D_21*εyy+D_23*γxy)/D_22 计算，与面内缩聚一致。
+ */
+int ccx_material_plane_stress_ezz(const CcxMaterial *material,
+                                  double temperature,
+                                  const double in_plane_strain[3],
+                                  double *ezz, CcxError *error)
+{
+    double full[36];
+    double d22;
+    int status;
+
+    if (material == NULL || in_plane_strain == NULL || ezz == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "各向异性平面应力面外应变输入为空");
+        return error->code;
+    }
+    if (!ccx_material_is_anisotropic_elastic(material)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "平面应力面外应变接口只支持各向异性弹性材料：%s",
+                      material->name);
+        return error->code;
+    }
+    status = ccx_material_elastic_matrix_temperature(
+        material, temperature, full, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    d22 = full[2 * 6 + 2];
+    if (!(d22 > 0.0) || !isfinite(d22)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "平面应力面外应变需要正的有限 D_22 分量");
+        return error->code;
+    }
+    *ezz = -(full[2 * 6 + 0] * in_plane_strain[0] +
+             full[2 * 6 + 1] * in_plane_strain[1] +
+             full[2 * 6 + 3] * in_plane_strain[2]) /
+           d22;
+    if (!isfinite(*ezz)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "平面应力面外应变计算出现非有限数");
+        return error->code;
+    }
+    return CCX_OK;
 }
 
 /*

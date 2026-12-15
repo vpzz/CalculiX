@@ -59,6 +59,9 @@ int main(int argc, char *argv[])
     test_anisotropic_temperature_and_orientation();
     test_engineering_constants_materials();
     test_cylindrical_orientation_materials();
+    test_2d_anisotropic_matrices();
+    test_2d_orthotropic_engineering_matrices();
+    test_2d_anisotropic_temperature();
     if (g_mat_failures == 0) {
         printf("材料非线性测试通过：%d 项检查\n", g_mat_checks);
     } else {

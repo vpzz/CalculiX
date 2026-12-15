@@ -99,18 +99,48 @@ void test_anisotropic_elastic_materials(void)
               "正交各向异性不应含正应力-剪应力耦合项");
     ccx_model_free(&ortho_model);
 
-    /* 二维实体、轴对称和各向同性参数接口拒绝各向异性矩阵。 */
-    status = ccx_elastic_solid_matrix(&model.materials[0], 2, 0, matrix,
-                                      &error);
-    MAT_CHECK(status != CCX_OK &&
-                  strstr(error.message, "三维实体") != NULL,
-              "各向异性材料用于二维实体应明确报错");
-    ccx_error_init(&error);
+    /* 二维平面应变返回完整矩阵，平面应力按 σzz=0 缩聚面内 3x3 刚度。 */
     status = ccx_elastic_solid_matrix(&model.materials[0], 2, 1, matrix,
                                       &error);
-    MAT_CHECK(status != CCX_OK &&
-                  strstr(error.message, "三维实体") != NULL,
-              "各向异性材料用于平面应变应明确报错");
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    max_diff = 0.0;
+    for (i = 0; i < 36; ++i) {
+        double diff = fabs(matrix[i] - anisotropic[i]);
+        if (diff > max_diff) {
+            max_diff = diff;
+        }
+    }
+    MAT_CHECK(max_diff == 0.0,
+              "各向异性平面应变应直接使用完整 6x6 矩阵");
+    status = ccx_elastic_solid_matrix(&model.materials[0], 2, 0, matrix,
+                                      &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    {
+        static const int in_plane[3] = {0, 1, 3};
+        double expected[36];
+        double d22 = anisotropic[2 * 6 + 2];
+        int a;
+        int b;
+
+        memset(expected, 0, sizeof(expected));
+        for (a = 0; a < 3; ++a) {
+            for (b = 0; b < 3; ++b) {
+                expected[in_plane[a] * 6 + in_plane[b]] =
+                    anisotropic[in_plane[a] * 6 + in_plane[b]] -
+                    anisotropic[in_plane[a] * 6 + 2] *
+                        anisotropic[2 * 6 + in_plane[b]] / d22;
+            }
+        }
+        max_diff = 0.0;
+        for (i = 0; i < 36; ++i) {
+            double diff = fabs(matrix[i] - expected[i]);
+            if (diff > max_diff) {
+                max_diff = diff;
+            }
+        }
+        MAT_CHECK(max_diff < 1.0e-10,
+                  "各向异性平面应力缩聚矩阵应与解析公式一致");
+    }
     ccx_error_init(&error);
     status = ccx_material_elastic_properties(&model.materials[0], 0.0, &young,
                                              &poisson, &error);
@@ -750,7 +780,7 @@ void test_engineering_constants_materials(void)
               "各向同性等效工程常数矩阵应与 E、nu 矩阵一致");
     ccx_model_free(&iso_model);
 
-    /* 三维实体矩阵查询、二维和等向参数接口拒绝。 */
+    /* 三维实体矩阵查询、二维平面应力缩聚与等向参数接口拒绝。 */
     status = ccx_elastic_solid_matrix(&model.materials[0], 3, 0, matrix,
                                       &error);
     MAT_REQUIRE(status == CCX_OK, error.message);
@@ -763,12 +793,38 @@ void test_engineering_constants_materials(void)
     }
     MAT_CHECK(max_diff == 0.0,
               "工程常数材料三维实体矩阵应直接使用转换后的刚度矩阵");
-    ccx_error_init(&error);
     status = ccx_elastic_solid_matrix(&model.materials[0], 2, 0, matrix,
                                       &error);
-    MAT_CHECK(status != CCX_OK &&
-                  strstr(error.message, "三维实体") != NULL,
-              "工程常数材料用于二维实体应明确报错");
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    {
+        static const int in_plane[3] = {0, 1, 3};
+        double full[36];
+        double expected[36];
+        double d22;
+        int a;
+        int b;
+
+        memcpy(full, model.materials[0].elastic_matrix, sizeof(full));
+        d22 = full[2 * 6 + 2];
+        memset(expected, 0, sizeof(expected));
+        for (a = 0; a < 3; ++a) {
+            for (b = 0; b < 3; ++b) {
+                expected[in_plane[a] * 6 + in_plane[b]] =
+                    full[in_plane[a] * 6 + in_plane[b]] -
+                    full[in_plane[a] * 6 + 2] *
+                        full[2 * 6 + in_plane[b]] / d22;
+            }
+        }
+        max_diff = 0.0;
+        for (i = 0; i < 36; ++i) {
+            double diff = fabs(matrix[i] - expected[i]);
+            if (diff > max_diff) {
+                max_diff = diff;
+            }
+        }
+        MAT_CHECK(max_diff < 1.0e-9,
+                  "工程常数材料平面应力缩聚矩阵应与解析公式一致");
+    }
     ccx_error_init(&error);
     status = ccx_material_elastic_properties(&model.materials[0], 0.0,
                                              &young, &poisson, &error);

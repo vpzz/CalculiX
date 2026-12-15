@@ -543,3 +543,10 @@
 | 逐积分点方向基 | `src/elements/solid_geometry.c` 的 `ccx_solid_orientation_axes_at`、`solid_point_coordinates` | 标量点积、投影、3 分量 `sqrt` 归一化、叉乘和旧程序轴上回退分支；积分点坐标由既有形状函数线性插值；每积分点计算 9 元素方向余弦，不保存额外积分点数组 |
 | 材料矩阵旋转与单元路径 | `solid_material_matrix` 新增积分点坐标并调用既有 `ccx_elastic_matrix_rotate`；`solid_hourglass_accumulate` 在 C3D8R 中心点调用同一方向查询；`src/analysis/analysis.c`/`dynamics_system.c` 按方向定义查询结果设置几何 | 每积分点一次 6x6 局部矩阵（含温度插值）与 3x3 方向余弦的既有四阶张量旋转（36 元素输出，内部 3^4/6^2 标量循环和对称化/Cholesky 校验）；刚度、结果、热载荷、沙漏、模态/屈曲、隐式和显式动力装配及 SPOOLES/ARPACK 求解均复用既有实现；无新增分配、线程或外部库 |
 | 测试与验证 | `tests/core/test_core_advanced_parsers.c`、`tests/solids/test_solids_cylindrical.c`、`tests/material/test_material_anisotropic.c`、`tests/eigen/test_eigen_rotational_anisotropic.c`、`tests/dynamics/test_dynamics_advanced.c` | 自建测试只使用 C 标准库数学函数与既有断言框架；参考刚度在测试内用独立标量装配；官方比较脚本、容差和阶段9脚本未修改；未创建线程或引入新数值库 |
+
+## 阶段54二维各向异性线弹性后的数值实现登记
+
+- 平面应力缩聚：`src/materials/material.c` 的 `material_plane_stress_condense` 对完整 6x6 刚度矩阵按 `C_cond,ab=D_ab-D_a2*D_2b/D_22` 计算面内 3x3 缩聚块（仅需标量除法），显式校验 `D_22` 为正有限、缩聚矩阵对称（相对容差 1e-12）并用 3x3 Cholesky（主元阈值 `1e-12*max|diag|`）校验正定，无矩阵求逆库调用；`ccx_material_plane_stress_ezz` 用完整矩阵第 2 行直接计算面外应变。
+- 温度数据二维求值：复用 `ccx_material_elastic_matrix_temperature` 的分段线性插值/端点截断和 `ccx_elastic_matrix_validate` 的 6x6 对称正定 Cholesky 校验；二维平面应力在温度插值得到完整矩阵后再执行同一缩聚/校验流程，无新增数值库。
+- 二维沙漏剪切模量：`src/elements/solid_geometry.c` 的 `solid_hourglass_accumulate` 对二维各向异性单点减缩类型取 `solid_material_matrix` 返回的二维有效矩阵面内剪切分量 `D[3][3]`，不再调用三维三剪切对角均值接口（三维路径保持原规则）；温度为沙漏平均温度。
+- 外部库：本阶段未引入 SPOOLES/ARPACK/LAPACK/BLAS 以外的库，也未改变任何求解器、积分规则或既有数值库调用；其余矩阵装配、结果计算和静力/模态/屈曲/动力线性代数路径不变。

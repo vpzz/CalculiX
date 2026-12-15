@@ -88,6 +88,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_centrifugal_output.c \
 	tests/core/test_core_parsers.c \
 	tests/core/test_core_advanced_parsers.c \
+	tests/core/test_core_2d_anisotropic.c \
 	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_HEADER = tests/solids/test_solids_common.h
@@ -100,6 +101,7 @@ SOLID_TEST_SOURCES = \
 	tests/solids/test_solids_anisotropic_orientation.c \
 	tests/solids/test_solids_cylindrical.c \
 	tests/solids/test_solids_distribution_engineering.c \
+	tests/solids/test_solids_2d_anisotropic.c \
 	tests/solids/test_solids_main.c
 SOLID_TEST_BIN = $(TEST_DIR)/test_solids
 STRUCT_TEST_HEADER = tests/structures/test_structures_common.h
@@ -123,6 +125,7 @@ EIGEN_TEST_SOURCES = \
 	tests/eigen/test_eigen_output.c \
 	tests/eigen/test_eigen_geometry.c \
 	tests/eigen/test_eigen_rotational_anisotropic.c \
+	tests/eigen/test_eigen_2d_anisotropic.c \
 	tests/eigen/test_eigen_main.c
 EIGEN_TEST_BIN = $(TEST_DIR)/test_eigen
 NLGEOM_TEST_HEADER = tests/nlgeom/test_nlgeom_common.h
@@ -155,6 +158,7 @@ MATERIAL_TEST_SOURCES = \
 	tests/material/test_material_2d_creep.c \
 	tests/material/test_material_2d_creep_output.c \
 	tests/material/test_material_anisotropic.c \
+	tests/material/test_material_2d_anisotropic.c \
 	tests/material/test_material_main.c
 MATERIAL_TEST_BIN = $(TEST_DIR)/test_material
 CONTACT_TEST_HEADER = tests/contact/test_contact_common.h
@@ -173,6 +177,7 @@ DYNAMICS_TEST_SOURCES = \
 	tests/dynamics/test_dynamics_centrifugal.c \
 	tests/dynamics/test_dynamics_geometry.c \
 	tests/dynamics/test_dynamics_advanced.c \
+	tests/dynamics/test_dynamics_2d_anisotropic.c \
 	tests/dynamics/test_dynamics_main.c
 DYNAMICS_TEST_BIN = $(TEST_DIR)/test_dynamics
 BEAM_SECTION_TEST_SOURCE = tests/beam_section/test_beam_section.c

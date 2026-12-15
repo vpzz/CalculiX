@@ -343,18 +343,58 @@ void test_anisotropic_solid_loads_and_rejections(void)
     status = create_unit_geometry(CCX_ELEMENT_CPE4, 1.0, &plane_geometry);
     SOLID_REQUIRE(status == CCX_OK, "构造平面应变几何失败");
     memset(load, 0, sizeof(load));
-    status = ccx_solid_stiffness(&plane_geometry, &aniso, mass, &error);
-    SOLID_CHECK(status != CCX_OK &&
-                    strstr(error.message, "三维实体") != NULL,
-                "各向异性材料用于二维实体刚度应明确拒绝");
+    {
+        double k_iso[64];
+        double k_aniso[64];
+        double max_diff = 0.0;
+        double max_value = 0.0;
+
+        memset(k_iso, 0, sizeof(k_iso));
+        memset(k_aniso, 0, sizeof(k_aniso));
+        status = ccx_solid_stiffness(&plane_geometry, &iso, k_iso, &error);
+        SOLID_REQUIRE(status == CCX_OK, error.message);
+        status = ccx_solid_stiffness(&plane_geometry, &aniso, k_aniso,
+                                     &error);
+        SOLID_REQUIRE(status == CCX_OK, error.message);
+        for (i = 0; i < 64; ++i) {
+            if (fabs(k_iso[i] - k_aniso[i]) > max_diff) {
+                max_diff = fabs(k_iso[i] - k_aniso[i]);
+            }
+            if (fabs(k_iso[i]) > max_value) {
+                max_value = fabs(k_iso[i]);
+            }
+        }
+        SOLID_CHECK(max_diff <= 1.0e-9 * (1.0 + max_value),
+                    "各向异性平面应变各向同性退化刚度应与各向同性一致");
+    }
     ccx_error_init(&error);
     status = create_axisym_geometry(CCX_ELEMENT_CAX4, 1.0, 1.0,
                                     &axisym_geometry);
     SOLID_REQUIRE(status == CCX_OK, "构造轴对称几何失败");
-    status = ccx_solid_stiffness(&axisym_geometry, &aniso, mass, &error);
-    SOLID_CHECK(status != CCX_OK &&
-                    strstr(error.message, "三维实体") != NULL,
-                "各向异性材料用于轴对称实体刚度应明确拒绝");
+    {
+        double k_iso[64];
+        double k_aniso[64];
+        double max_diff = 0.0;
+        double max_value = 0.0;
+
+        memset(k_iso, 0, sizeof(k_iso));
+        memset(k_aniso, 0, sizeof(k_aniso));
+        status = ccx_solid_stiffness(&axisym_geometry, &iso, k_iso, &error);
+        SOLID_REQUIRE(status == CCX_OK, error.message);
+        status = ccx_solid_stiffness(&axisym_geometry, &aniso, k_aniso,
+                                     &error);
+        SOLID_REQUIRE(status == CCX_OK, error.message);
+        for (i = 0; i < 64; ++i) {
+            if (fabs(k_iso[i] - k_aniso[i]) > max_diff) {
+                max_diff = fabs(k_iso[i] - k_aniso[i]);
+            }
+            if (fabs(k_iso[i]) > max_value) {
+                max_value = fabs(k_iso[i]);
+            }
+        }
+        SOLID_CHECK(max_diff <= 1.0e-9 * (1.0 + max_value),
+                    "各向异性轴对称各向同性退化刚度应与各向同性一致");
+    }
 }
 
 /*
@@ -969,4 +1009,3 @@ void test_orientation_static_inputs(void)
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
 }
-

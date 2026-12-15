@@ -975,42 +975,62 @@ void test_anisotropic_elastic_parser(void)
              aniso_constants);
     expect_parse_failure("aniso_temperature.inp", text, "温度载荷");
 
-    /* 二维实体、轴对称、桁架、梁和壳使用各向异性材料时明确拒绝。 */
+    /* 二维实体与轴对称使用各向异性材料允许；桁架、梁和壳明确拒绝。 */
     snprintf(text, sizeof(text),
              "*NODE\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
              "*ELEMENT,TYPE=CPS4,ELSET=EALL\n1,1,2,3,4\n"
              "%s%s*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n1.\n"
              "*STEP\n*STATIC\n*END STEP\n",
              aniso_material, aniso_constants);
-    expect_parse_failure("aniso_plane_stress.inp", text, "只支持三维实体单元");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("aniso_plane_stress.inp", text, &model, &spec,
+                             &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(model.material_count == 1 &&
+              model.materials[0].elastic_type == CCX_ELASTIC_ANISOTROPIC,
+          "各向异性材料应允许用于平面应力实体单元");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
     snprintf(text, sizeof(text),
              "*NODE\n1,1,0,0\n2,2,0,0\n3,2,1,0\n4,1,1,0\n"
              "*ELEMENT,TYPE=CAX4,ELSET=EALL\n1,1,2,3,4\n"
              "%s%s*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n"
              "*STEP\n*STATIC\n*END STEP\n",
              aniso_material, aniso_constants);
-    expect_parse_failure("aniso_axisym.inp", text, "只支持三维实体单元");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("aniso_axisym.inp", text, &model, &spec,
+                             &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(model.material_count == 1 &&
+              model.materials[0].elastic_type == CCX_ELASTIC_ANISOTROPIC,
+          "各向异性材料应允许用于轴对称实体单元");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
     snprintf(text, sizeof(text),
              "*NODE\n1,0,0,0\n2,1,0,0\n"
              "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,2\n"
              "%s%s*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n1.\n"
              "*STEP\n*STATIC\n*END STEP\n",
              aniso_material, aniso_constants);
-    expect_parse_failure("aniso_truss.inp", text, "只支持三维实体单元");
+    expect_parse_failure("aniso_truss.inp", text, "只支持实体单元");
     snprintf(text, sizeof(text),
              "*NODE\n1,0,0,0\n2,1,0,0\n"
              "*ELEMENT,TYPE=B31,ELSET=EALL\n1,1,2\n"
              "%s%s*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=RECT\n"
              "0.1,0.1\n0.,1.,0.\n*STEP\n*STATIC\n*END STEP\n",
              aniso_material, aniso_constants);
-    expect_parse_failure("aniso_beam.inp", text, "只支持三维实体单元");
+    expect_parse_failure("aniso_beam.inp", text, "只支持实体单元");
     snprintf(text, sizeof(text),
              "*NODE\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
              "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,2,3,4\n"
              "%s%s*SHELL SECTION,ELSET=EALL,MATERIAL=EL\n1.\n"
              "*STEP\n*STATIC\n*END STEP\n",
              aniso_material, aniso_constants);
-    expect_parse_failure("aniso_shell.inp", text, "只支持三维实体单元");
+    expect_parse_failure("aniso_shell.inp", text, "只支持实体单元");
 
     /* 接触/绑定与各向异性材料组合明确拒绝。 */
     snprintf(text, sizeof(text), "%s%s%s*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n"
@@ -1021,4 +1041,3 @@ void test_anisotropic_elastic_parser(void)
              mesh3d, aniso_material, aniso_constants);
     expect_parse_failure("aniso_tie.inp", text, "接触或绑定");
 }
-

@@ -343,8 +343,17 @@ void test_engineering_constants_parser(void)
              "%s*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n1.\n"
              "*STEP\n*STATIC\n*END STEP\n",
              single_format);
-    expect_parse_failure("engineering_plane_stress.inp", text,
-                         "只支持三维实体单元");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("engineering_plane_stress.inp", text, &model,
+                             &spec, &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(model.material_count == 1 &&
+              model.materials[0].elastic_type == CCX_ELASTIC_ENGINEERING,
+          "工程常数材料应允许用于平面应力实体单元");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
     snprintf(text, sizeof(text),
              "%s*MATERIAL,NAME=EL\n*ELASTIC,TYPE=UNKNOWN\n1000.,0.3\n%s",
              mesh3d, section_step);

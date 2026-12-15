@@ -25,6 +25,18 @@ int ccx_elastic_solid_matrix_temperature(const CcxMaterial *material,
                                          CcxError *error);
 
 /*
+ * 计算各向异性平面应力条件下由面内应变确定的面外正应变 εzz。
+ * material：各向异性/正交各向异性/工程常数材料；temperature：查询温度；
+ * in_plane_strain：面内工程应变 [εxx,εyy,γxy]；ezz：输出面外正应变；
+ * error：错误对象。按完整 6x6 矩阵的 σzz=0 条件
+ * εzz=-(D_20*εxx+D_21*εyy+D_23*γxy)/D_22 计算。
+ */
+int ccx_material_plane_stress_ezz(const CcxMaterial *material,
+                                  double temperature,
+                                  const double in_plane_strain[3],
+                                  double *ezz, CcxError *error);
+
+/*
  * 按温度计算各向异性、正交各向异性或工程常数局部 6x6 刚度矩阵。
  * material：各向异性/正交各向异性/工程常数材料；temperature：查询温度，按数据点
  * 分段线性插值并在区间外取端点值；matrix：输出 36 个 double 的局部矩阵；

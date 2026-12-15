@@ -206,8 +206,12 @@ int solid_integration_measure(const CcxSolidGeometry *geometry,
  * material：线弹性材料；temperature：积分点温度；point_coordinates：积分点
  * 整体坐标，圆柱材料方向按该点计算径向、环向、轴向局部轴，矩形方向不使用；
  * d_matrix：输出 6x6 扁平矩阵；error：错误对象。
- * 返回值：成功返回 CCX_OK，材料或维数无效、圆柱方向缺少积分点坐标或方向
- * 计算失败返回相应错误码。
+ * 返回值：成功返回 CCX_OK，材料或维数无效、二维实体引用材料方向、圆柱方向
+ * 缺少积分点坐标或方向计算失败返回相应错误码。
+ * 各向异性/正交各向异性/工程常数二维实体按整体材料轴不旋转：平面应变
+ * 返回完整矩阵（εzz=0，σzz 由结果路径按完整矩阵计算），平面应力返回
+ * σzz=0 缩聚的面内 3x3 矩阵（其余分量清零），轴对称使用完整矩阵并把
+ * z 分量作为环向；三维实体的方向旋转/圆柱方向行为保持不变。
  */
 int solid_material_matrix(const CcxSolidGeometry *geometry,
                                  const CcxMaterial *material,
@@ -221,14 +225,21 @@ int solid_material_matrix(const CcxSolidGeometry *geometry,
     double local_matrix[36];
     int status;
 
-    if (ccx_material_is_anisotropic_elastic(material) &&
-        (geometry->dimension != 3 ||
-         ccx_element_type_is_axisymmetric(geometry->type))) {
-        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "各向异性/正交各向异性/工程常数线弹性只支持三维实体单元");
-        return error->code;
-    }
     if (ccx_material_is_anisotropic_elastic(material)) {
+        if (geometry->dimension != 3 &&
+            (geometry->material_rotation_defined ||
+             geometry->material_cylindrical_defined)) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "二维实体的各向异性线弹性不支持材料方向旋转：%s",
+                          material->name);
+            return error->code;
+        }
+        if (!geometry->material_cylindrical_defined &&
+            !geometry->material_rotation_defined) {
+            return ccx_elastic_solid_matrix_temperature(
+                material, temperature, dimension,
+                solid_plane_strain_type(geometry->type), d_matrix, error);
+        }
         status = ccx_material_elastic_matrix_temperature(
             material, temperature, local_matrix, error);
         if (status != CCX_OK) {
@@ -559,6 +570,7 @@ int solid_hourglass_accumulate(const CcxSolidGeometry *geometry,
     CcxSolidShape shape;
     double modes[4][CCX_MAX_ELEMENT_NODES];
     double shear = 0.0;
+    double d_matrix[36];
     double average_temperature = 0.0;
     CcxMaterial resolved_material;
     double weight;
@@ -602,49 +614,80 @@ int solid_hourglass_accumulate(const CcxSolidGeometry *geometry,
     if (status != CCX_OK) {
         return status;
     }
-    if (ccx_material_is_anisotropic_elastic(&resolved_material) &&
-        (geometry->material_rotation_defined ||
-         geometry->material_cylindrical_defined)) {
-        double rotated_matrix[36];
-        double axes[9];
-
-        if (geometry->material_cylindrical_defined) {
-            const CcxQuadratureRule *center_rule =
-                ccx_solid_quadrature(geometry->type);
-            double center_point[3];
-
-            if (center_rule == NULL || center_rule->point_count <= 0) {
-                ccx_error_set(error, CCX_ERR_MODEL, 0,
-                              "圆柱材料方向沙漏控制缺少积分规则");
+    if (ccx_material_is_anisotropic_elastic(&resolved_material)) {
+        if (geometry->dimension == 2) {
+            /*
+             * 二维各向异性减缩单元以对应二维有效材料矩阵的面内剪切刚度
+             * D[3][3] 作为沙漏等效剪切模量：平面应力为 σzz=0 缩聚后的
+             * 面内剪切刚度，平面应变/轴对称为完整矩阵的面内剪切刚度。
+             */
+            status = solid_material_matrix(
+                geometry, &resolved_material, average_temperature, NULL,
+                d_matrix, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            shear = d_matrix[3 * 6 + 3];
+            if (!(shear > 0.0) || !isfinite(shear)) {
+                ccx_error_set(
+                    error, CCX_ERR_MODEL, 0,
+                    "二维各向异性材料没有有效的面内剪切刚度用于沙漏控制");
                 return error->code;
             }
-            status = ccx_solid_shape_evaluate(
-                geometry, &center_rule->points[0], &shape, error);
-            if (status != CCX_OK) {
-                return status;
-            }
-            solid_point_coordinates(geometry, &shape, center_point);
-            status = ccx_solid_orientation_axes_at(
-                geometry, center_point, axes, error);
-            if (status != CCX_OK) {
-                return status;
-            }
         } else {
-            memcpy(axes, geometry->material_rotation, sizeof(axes));
-        }
+            if (geometry->material_rotation_defined ||
+                geometry->material_cylindrical_defined) {
+                double rotated_matrix[36];
+                double axes[9];
 
-        status = ccx_elastic_matrix_rotate(
-            resolved_material.elastic_matrix, axes,
-            rotated_matrix, error);
+                if (geometry->material_cylindrical_defined) {
+                    const CcxQuadratureRule *center_rule =
+                        ccx_solid_quadrature(geometry->type);
+                    double center_point[3];
+
+                    if (center_rule == NULL ||
+                        center_rule->point_count <= 0) {
+                        ccx_error_set(
+                            error, CCX_ERR_MODEL, 0,
+                            "圆柱材料方向沙漏控制缺少积分规则");
+                        return error->code;
+                    }
+                    status = ccx_solid_shape_evaluate(
+                        geometry, &center_rule->points[0], &shape, error);
+                    if (status != CCX_OK) {
+                        return status;
+                    }
+                    solid_point_coordinates(geometry, &shape, center_point);
+                    status = ccx_solid_orientation_axes_at(
+                        geometry, center_point, axes, error);
+                    if (status != CCX_OK) {
+                        return status;
+                    }
+                } else {
+                    memcpy(axes, geometry->material_rotation, sizeof(axes));
+                }
+
+                status = ccx_elastic_matrix_rotate(
+                    resolved_material.elastic_matrix, axes, rotated_matrix,
+                    error);
+                if (status != CCX_OK) {
+                    return status;
+                }
+                memcpy(resolved_material.elastic_matrix, rotated_matrix,
+                       sizeof(rotated_matrix));
+            }
+            status = solid_hourglass_shear_modulus(&resolved_material,
+                                                   &shear, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+        }
+    } else {
+        status = solid_hourglass_shear_modulus(&resolved_material, &shear,
+                                               error);
         if (status != CCX_OK) {
             return status;
         }
-        memcpy(resolved_material.elastic_matrix, rotated_matrix,
-               sizeof(rotated_matrix));
-    }
-    status = solid_hourglass_shear_modulus(&resolved_material, &shear, error);
-    if (status != CCX_OK) {
-        return status;
     }
     memset(modes, 0, sizeof(modes));
     status = solid_hourglass_modes(geometry, modes, &mode_count, error);

@@ -116,5 +116,10 @@ void test_distribution_all_solid_types(void);
 int build_engineering_probe_material(CcxMaterial *material, const double constants[9], CcxError *error);
 void test_engineering_static_inputs(void);
 void test_engineering_all_solid_types(void);
+void test_2d_anisotropic_types_and_stiffness(void);
+void test_2d_anisotropic_integration_results(void);
+void test_2d_anisotropic_static_types(void);
+void test_2d_anisotropic_mass_and_loads(void);
+void test_2d_anisotropic_rejections(void);
 
 #endif /* TEST_SOLIDS_COMMON_H */

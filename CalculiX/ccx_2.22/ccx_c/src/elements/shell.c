@@ -492,6 +492,12 @@ int shell_plane_stress_matrix(const CcxMaterial *material,
     double full[36];
     int status;
 
+    if (ccx_material_is_anisotropic_elastic(material)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "各向异性/正交各向异性/工程常数线弹性不支持壳单元：%s",
+                      material->name);
+        return error->code;
+    }
     status = ccx_elastic_solid_matrix(material, 2, 0, full, error);
     if (status != CCX_OK) {
         return status;

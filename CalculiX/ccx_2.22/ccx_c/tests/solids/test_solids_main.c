@@ -54,6 +54,11 @@ int main(int argc, char **argv)
     test_distribution_all_solid_types();
     test_engineering_static_inputs();
     test_engineering_all_solid_types();
+    test_2d_anisotropic_types_and_stiffness();
+    test_2d_anisotropic_integration_results();
+    test_2d_anisotropic_static_types();
+    test_2d_anisotropic_mass_and_loads();
+    test_2d_anisotropic_rejections();
     if (g_solid_failures != 0) {
         fprintf(stderr, "实体测试失败：%d/%d 项检查未通过\n",
                 g_solid_failures, g_solid_checks);

@@ -123,11 +123,28 @@ int ccx_solid_integration_results(const CcxSolidGeometry *geometry,
         if (geometry->dimension == 2 && !plane_strain &&
             !ccx_element_type_is_axisymmetric(geometry->type)) {
             shape_temperature = thermal_strain[2];
-            result->strain[2] =
-                (1.0 + point_poisson) / (1.0 - point_poisson) *
-                    shape_temperature -
-                point_poisson / (1.0 - point_poisson) *
-                    (result->strain[0] + result->strain[1]);
+            if (ccx_material_is_anisotropic_elastic(material)) {
+                double in_plane_strain[3];
+                double out_of_plane_strain = 0.0;
+
+                in_plane_strain[0] = mechanical_strain[0];
+                in_plane_strain[1] = mechanical_strain[1];
+                in_plane_strain[2] = mechanical_strain[3];
+                status = ccx_material_plane_stress_ezz(
+                    material, point_temperature, in_plane_strain,
+                    &out_of_plane_strain, error);
+                if (status != CCX_OK) {
+                    return status;
+                }
+                result->strain[2] =
+                    out_of_plane_strain + shape_temperature;
+            } else {
+                result->strain[2] =
+                    (1.0 + point_poisson) / (1.0 - point_poisson) *
+                        shape_temperature -
+                    point_poisson / (1.0 - point_poisson) *
+                        (result->strain[0] + result->strain[1]);
+            }
             result->stress[2] = 0.0;
         }
     }
