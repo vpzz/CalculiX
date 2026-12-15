@@ -139,8 +139,9 @@ int parse_surface_data(CcxParserState *state, char *fields[], int count)
 }
 
 /*
- * 解析 *SURFACE BEHAVIOR 的数据行：LINEAR 读取正法向刚度，
- * EXPONENTIAL 读取正的 c0 和 p0，HARD 不接受数据行。
+ * 解析 *SURFACE BEHAVIOR 的数据行：LINEAR 读取正法向刚度及可选张拉值和
+ * c0 系数，EXPONENTIAL 读取正的 c0 和 p0，TABULAR 每行读取压力和过盈量，
+ * HARD/TIED 不接受数据行。
  * state：解析器状态；fields：数据字段；count：字段数量。
  * 返回值：成功返回 CCX_OK，否则返回错误码。
  */
@@ -150,6 +151,10 @@ int parse_surface_behavior_data(CcxParserState *state, char *fields[],
     double c0;
     double p0;
     double stiffness;
+    double tension;
+    double c0_value;
+    double pressure;
+    double overclosure;
     int status;
 
     if (state->surface_behavior_mode == 2 ||
@@ -158,6 +163,20 @@ int parse_surface_behavior_data(CcxParserState *state, char *fields[],
                       "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=HARD/TIED "
                       "不接受数据行");
         return state->error->code;
+    }
+    if (state->surface_behavior_mode == 5) {
+        if (count != 2 || !ccx_parse_double(fields[0], &pressure) ||
+            !ccx_parse_double(fields[1], &overclosure)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=TABULAR "
+                          "每行需要且只能给出压力和过盈量两个有限数");
+            return state->error->code;
+        }
+        status = ccx_model_add_surface_tabular_point(
+            state->model, state->active_interaction, pressure, overclosure,
+            state->error);
+        stamp_error_line(state);
+        return status;
     }
     if (state->surface_behavior_mode == 3) {
         if (count != 2 || !ccx_parse_double(fields[0], &c0) ||
@@ -173,15 +192,38 @@ int parse_surface_behavior_data(CcxParserState *state, char *fields[],
         stamp_error_line(state);
         return status;
     }
-    if (count != 1 || !ccx_parse_double(fields[0], &stiffness) ||
+    if (count < 1 || count > 3 ||
+        !ccx_parse_double(fields[0], &stiffness) ||
         !(stiffness > 0.0)) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR "
-                      "需要且只能给出一个正法向刚度");
+                      "需要正法向刚度及可选的大间隙张拉值和 c0 系数");
         return state->error->code;
     }
-    status = ccx_model_set_surface_behavior_linear(
-        state->model, state->active_interaction, stiffness, state->error);
+    if (count == 1) {
+        status = ccx_model_set_surface_behavior_linear(
+            state->model, state->active_interaction, stiffness,
+            state->error);
+        stamp_error_line(state);
+        return status;
+    }
+    if (!ccx_parse_double(fields[1], &tension) || !(tension > 0.0)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR "
+                      "第二字段大间隙张拉值必须为正的有限数");
+        return state->error->code;
+    }
+    c0_value = 1.0e-3;
+    if (count == 3 &&
+        (!ccx_parse_double(fields[2], &c0_value) || !(c0_value > 0.0))) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR "
+                      "第三字段 c0 系数必须为正的有限数");
+        return state->error->code;
+    }
+    status = ccx_model_set_surface_behavior_linear_fields(
+        state->model, state->active_interaction, stiffness, tension, 1,
+        c0_value, count == 3, state->error);
     stamp_error_line(state);
     return status;
 }
@@ -396,7 +438,8 @@ int handle_surface_interaction(CcxParserState *state,
 }
 
 /*
- * 处理 *SURFACE BEHAVIOR 关键字：只接受线性压力-过盈关系。
+ * 处理 *SURFACE BEHAVIOR 关键字：接受 LINEAR、HARD、EXPONENTIAL、TIED 和
+ * TABULAR 压力-过盈关系，并拒绝同一相互作用重复定义。
  * state：解析器状态；keyword：关键字结构。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
@@ -417,6 +460,14 @@ int handle_surface_behavior(CcxParserState *state,
                       "*SURFACE BEHAVIOR 前缺少 *SURFACE INTERACTION");
         return state->error->code;
     }
+    if (state->model->interactions[state->active_interaction]
+            .behavior_defined) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "相互作用重复定义 *SURFACE BEHAVIOR：%s",
+                      state->model->interactions[state->active_interaction]
+                          .name);
+        return state->error->code;
+    }
     status = validate_options(keyword, allowed,
                               sizeof(allowed) / sizeof(allowed[0]), state);
     if (status != CCX_OK) {
@@ -427,11 +478,12 @@ int handle_surface_behavior(CcxParserState *state,
         (!ccx_names_equal(behavior, "LINEAR") &&
          !ccx_names_equal(behavior, "HARD") &&
          !ccx_names_equal(behavior, "EXPONENTIAL") &&
-         !ccx_names_equal(behavior, "TIED"))) {
+         !ccx_names_equal(behavior, "TIED") &&
+         !ccx_names_equal(behavior, "TABULAR"))) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                       "*SURFACE BEHAVIOR 只支持 "
-                      "PRESSURE-OVERCLOSURE=LINEAR、HARD、EXPONENTIAL "
-                      "或 TIED");
+                      "PRESSURE-OVERCLOSURE=LINEAR、HARD、EXPONENTIAL、"
+                      "TIED 或 TABULAR");
         return state->error->code;
     }
     if (ccx_names_equal(behavior, "LINEAR")) {
@@ -440,6 +492,14 @@ int handle_surface_behavior(CcxParserState *state,
         state->surface_behavior_mode = 2;
     } else if (ccx_names_equal(behavior, "EXPONENTIAL")) {
         state->surface_behavior_mode = 3;
+    } else if (ccx_names_equal(behavior, "TABULAR")) {
+        state->surface_behavior_mode = 5;
+        status = ccx_model_set_surface_behavior_tabular(
+            state->model, state->active_interaction, state->error);
+        stamp_error_line(state);
+        if (status != CCX_OK) {
+            return status;
+        }
     } else {
         state->surface_behavior_mode = 4;
         status = ccx_model_set_surface_behavior_tied(
@@ -450,13 +510,13 @@ int handle_surface_behavior(CcxParserState *state,
         }
     }
     if (state->surface_behavior_mode == 2) {
-        int status;
+        int hard_status;
 
-        status = ccx_model_set_surface_behavior_hard(
+        hard_status = ccx_model_set_surface_behavior_hard(
             state->model, state->active_interaction, state->error);
         stamp_error_line(state);
-        if (status != CCX_OK) {
-            return status;
+        if (hard_status != CCX_OK) {
+            return hard_status;
         }
     }
     begin_block(state, BLOCK_SURFACE_BEHAVIOR);

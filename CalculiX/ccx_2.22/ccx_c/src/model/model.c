@@ -89,6 +89,9 @@ void ccx_model_free(CcxModel *model)
     for (i = 0; i < (size_t)model->amplitude_count; ++i) {
         free(model->amplitudes[i].points);
     }
+    for (i = 0; i < (size_t)model->interaction_count; ++i) {
+        free(model->interactions[i].tabular_points);
+    }
     free(model->amplitudes);
     free(model->equations);
     free(model->rigid_bodies);

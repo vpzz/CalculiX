@@ -375,3 +375,16 @@
 | 屈曲几何刚度零对角正则化 | `src/analysis/analysis_eigen.c`（ARPACK 调用前） | 对 `|diagonal_b| <= 1e-14*max|diagonal_b|` 的自由方程追加对角项 `1e-12*max|diagonal_b|` 到稀疏几何矩阵，避免小秩几何刚度（多零对角）导致 ARPACK `-9999` 不收敛；正则化仅改变零对角方向的无限特征值支路，有限屈曲因子精度不受影响，原矩阵完全为零时仍在 `entry_count_b==0` 明确报错；不改变 ARPACK 适配层接口 |
 | 隐式动力与显式拒绝 | `src/analysis/dynamics.c` | 隐式动力复用既有 SPOOLES/质量方程求解，仅移除刚性体拒绝；显式对角集中质量路径与多点约束产生非对角耦合，入口明确报错，无新增求解器 |
 | 测试 | `tests/test_structures.c`、`tests/test_eigen.c`、`tests/test_dynamics.c` | 仅使用 C 断言、既有模型/结果数组、`ccx_output_write_eigen_results`/`ccx_output_write_results` 文本输出检查和解析公式；不引入新比较库、Python 依赖或数值库 |
+
+## 阶段40接触压力-过盈律扩展后的数值实现登记
+
+阶段40仍只调用 SPOOLES 和 ARPACK，未引入新的外部数值库或线程；LINEAR 第二/第三字段和 TABULAR 表格压力-过盈律均为局部标量/分段解析运算，表格数据由模型动态数组存储（`reserve_array` 倍增扩容），接触力与切线仍通过既有接触装配回调和 SPOOLES/稠密求解路径。
+
+| 计算 | 局部实现位置 | 说明 |
+| --- | --- | --- |
+| LINEAR 扩展压力与切线 | `src/contact/contact.c` 的 `contact_evaluate_node_law`（`pressure_law==2`） | 用 `atan` 计算 `p=K*d*(0.5+atan(d/epsilon)/pi)` 及解析导数 `dp/dd`，无迭代求解或外部库；`epsilon=sigma_inf*pi/K` 在工作区构建时校验有限正性 |
+| TABULAR 分段线性插值与端点外推 | `src/contact/contact.c` 的 `contact_evaluate_node_law`（`pressure_law==3`） | 对严格递增过盈表做 O(log N) 二分定位，局部线性插值和常值端点外推；切线为段斜率，无矩阵求逆或数值库调用 |
+| 表格存储、校验与释放 | `src/model/model_contact.c` 的 `ccx_model_set_surface_behavior_tabular`/`ccx_model_add_surface_tabular_point`、`src/model/model.c` 释放循环、`src/input/input_contact.c` 解析 | `reserve_array` 动态扩容 `CcxContactTabularPoint` 数组（16 起始倍增），逐点检查有限性和严格递增；模型释放时按相互作用释放；无外部库 |
+| 激活阈值与摩擦容量 | `contact_evaluate_node_law` 激活判断 `1e-10*(1+|x|)`/`c0`/`c0*sqrt(area)`/`1e-3*sqrt(area)`；摩擦容量 `mu*|p|`；TABULAR 摩擦缺省刚度取 `0.5*E` | 仅局部标量运算；接触工作区仍由既有 SPOOLES/稠密求解器求解，不改变全局方程规模 |
+| 测试 | `tests/test_contact.c` 新增 6 个测试函数与接触装配回调/工作区辅助 | 仅使用 C 断言、`sqrt`/`atan` 解析公式、接触工作区试验状态、力/切线回调数组和既有结果数组；不引入新比较库、Python 依赖或数值库 |
+

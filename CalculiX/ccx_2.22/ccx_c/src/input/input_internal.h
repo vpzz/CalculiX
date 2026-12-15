@@ -120,7 +120,7 @@ typedef struct CcxParserState {
     ccx_int equation_in_block;                            /* 当前 *EQUATION 块完成的方程数。 */
     ccx_int active_surface;                               /* 当前 *SURFACE 索引，无则为 -1。 */
     ccx_int active_interaction;                           /* 当前接触相互作用索引，无则为 -1。 */
-    int surface_behavior_mode;                            /* 当前 *SURFACE BEHAVIOR：1 线性，2 HARD，3 指数。 */
+    int surface_behavior_mode;                            /* 当前 *SURFACE BEHAVIOR：1 线性，2 HARD，3 指数，4 TIED，5 TABULAR。 */
     char contact_interaction[CCX_NAME_MAX];                /* 当前接触对引用的相互作用名。 */
     char tie_name[CCX_NAME_MAX];                          /* 当前绑定名称。 */
     double tie_tolerance;                                 /* 当前绑定位置容差，0 表示自动。 */

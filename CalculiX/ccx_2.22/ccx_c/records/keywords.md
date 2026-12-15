@@ -1,4 +1,4 @@
-# 阶段1至阶段9及阶段10至阶段38扩展关键字登记表
+# 阶段1至阶段9及阶段10至阶段40扩展关键字登记表
 
 手册位置统一指 CalculiX 2.22 User's Manual 的 "Input deck format" 章节中同名关键字条目。
 
@@ -30,9 +30,9 @@
 | `*SURFACE` | `NAME`、`TYPE=ELEMENT/NODE` | 单元面为“单元或集合,面标签 `S1..Sn`”；节点面为节点号或节点集合名 | `handle_surface`、`parse_surface_data`、`ccx_model_add_surface_face` | 耦合算例、阶段7接触/绑定输入与错误测试 |
 | `*CONTACT PAIR` | `INTERACTION`、`TYPE=NODE TO SURFACE`（可省略，默认 NODE TO SURFACE） | 从面,主面 | `handle_contact_pair`、`parse_contact_pair_data`、`ccx_model_add_contact_pair` | 阶段7接触双立方体与错误输入测试 |
 | `*SURFACE INTERACTION` | `NAME` | 无 | `handle_surface_interaction`、`ccx_model_add_interaction` | 阶段7接触输入解析和错误测试 |
-| `*SURFACE BEHAVIOR` | `PRESSURE-OVERCLOSURE=LINEAR/HARD/EXPONENTIAL/TIED` | LINEAR：一个正法向罚刚度；HARD：无数据行，默认 50E；EXPONENTIAL：正的 c0,p0；TIED：无数据行，接触对按绑定罚函数约束，拒绝与 `*FRICTION`/`*CLEARANCE` 组合 | `handle_surface_behavior`、`parse_surface_behavior_data`、`ccx_model_set_surface_behavior_linear/hard/exponential/tied` | 阶段7法向接触、HARD、指数压力-过盈、投影摩擦；阶段15 TIED 解析、数据行与组合错误、双立方体绑定接触测试 |
+| `*SURFACE BEHAVIOR` | `PRESSURE-OVERCLOSURE=LINEAR/HARD/EXPONENTIAL/TIED/TABULAR`；同一相互作用重复定义明确报错 | LINEAR：正法向刚度[,大间隙张拉值 sigma_inf[,c0 系数]]，正有限数，缺省第二/第三字段时保持阶段7双线性律，显式给出任一字段时按旧程序 `p=K*d*(0.5+atan(d/epsilon)/pi)`（`d=-g`、`epsilon=sigma_inf*pi/K`、缺省 sigma_inf=K/70000、c0=1e-3）和激活阈值 `g<=c0*sqrt(slave_area)`；HARD：无数据行，默认 50E；EXPONENTIAL：正的 c0,p0；TIED：无数据行，接触对按绑定罚函数约束，拒绝与 `*FRICTION`/`*CLEARANCE` 组合；TABULAR：每行“压力,过盈”两有限数，至少 2 点，过盈严格递增且间隔>1e-10，压力/过盈允许负值（张拉/间隙），表格存于相互作用并共享，端点外常值、区间内线性插值，激活阈值固定 `1e-3*sqrt(slave_area)`，TIED 数据行明确拒绝 | `handle_surface_behavior`、`parse_surface_behavior_data`、`ccx_model_set_surface_behavior_linear/linear_fields/tabular/hard/exponential/tied`、`ccx_model_add_surface_tabular_point`、`src/contact/contact.c` 的 `contact_evaluate_node_law` | 阶段7法向接触、HARD、指数压力-过盈、投影摩擦；阶段15 TIED 解析、数据行与组合错误、双立方体绑定接触测试；阶段40 LINEAR 单/两/三字段解析/错误与退化、TABULAR 正例/点数/递增/有限数/字段数/重复定义/未知选项/组合错误、单节点插值/端点外推/切线/激活/张拉解析、双立方体 TABULAR 非线性/线性等效/摩擦/CLEARANCE/NLGEOM/加载-卸载及 LINEAR 字段压缩/张拉/摩擦整体测试 |
 | `*CLEARANCE` | `MASTER`、`SLAVE`、`VALUE`（无数据行，位于 `*STEP` 前） | 选项内联给出主面、从面和目标初始间隙；接触对必须已定义且每对只能定义一次 | `handle_clearance`、`ccx_model_set_contact_clearance`、`src/contact.c` 逐从节点间隙偏移 | 阶段15 CLEARANCE 解析/字段保存/错误输入及位移控制接触解析测试 |
-| `*FRICTION` | 无选项 | 摩擦系数[,切向罚刚度]；切向刚度省略时取法向刚度 | `handle_friction`、`parse_friction_data`、`ccx_model_set_friction` | 阶段7摩擦状态更新和粘着摩擦块测试 |
+| `*FRICTION` | 无选项 | 摩擦系数[,切向罚刚度]；切向刚度省略时取法向刚度（TABULAR 接触无名义法向刚度时按旧程序取首个弹性材料弹性模量的一半） | `handle_friction`、`parse_friction_data`、`ccx_model_set_friction` | 阶段7摩擦状态更新和粘着摩擦块测试；阶段40 TABULAR/LINEAR 扩展字段摩擦组合整体测试 |
 | `*TIE` | `NAME`、`POSITION TOLERANCE`、`ADJUST=NO/YES` | 从面,主面 | `handle_tie`、`parse_tie_data`、`ccx_model_add_tie` | 阶段7绑定双立方体、容差、ADJUST=YES 初始间隙闭合和错误输入测试 |
 | `*COUPLING` | `REF NODE`、`SURFACE`、`CONSTRAINT NAME` | 无 | `handle_coupling` | 线性与非线性运动耦合/方程消元算例 |
 | `*KINEMATIC` | 无选项 | 起始自由度[,终止自由度]，仅 1 到 3 | `handle_kinematic`、`parse_kinematic_data` | 线性与非线性运动耦合算例 |

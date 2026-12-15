@@ -383,6 +383,13 @@ static int finish_block(CcxParserState *state)
                               "PRESSURE-OVERCLOSURE=HARD/TIED 不接受数据行");
                 status = state->error->code;
             }
+        } else if (state->surface_behavior_mode == 5) {
+            if (state->block_data_count < 2) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                              "PRESSURE-OVERCLOSURE=TABULAR "
+                              "至少需要两个数据点");
+                status = state->error->code;
+            }
         } else if (state->block_data_count != 1) {
             ccx_error_set(state->error, CCX_ERR_INPUT, line,
                           "PRESSURE-OVERCLOSURE=LINEAR/EXPONENTIAL "

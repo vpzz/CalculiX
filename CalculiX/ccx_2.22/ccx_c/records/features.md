@@ -1,4 +1,4 @@
-# 阶段1至阶段9功能与模块对应表（含阶段10至阶段39扩展）
+# 阶段1至阶段9功能与模块对应表（含阶段10至阶段40扩展）
 
 阶段1至阶段9各会话完成报告中的限制已合并去重到 `records/limitations.md`；本文件保留按功能模块和阶段的原始登记。
 
@@ -496,3 +496,16 @@
 | 隐式/显式动力学 | `src/analysis/dynamics.c` | 隐式 HHT-α 支持实体节点线性刚性体：质量矩阵、阻尼（Rayleigh/阻尼器）、载荷向量、初始条件/预载初始位移和输出均经既有展开变换装配；显式动力因对角集中质量与多点约束产生非对角耦合而明确拒绝；预载后隐式动力与双自由度广义转角动力测试通过 |
 | 结果与输出 | 复用 `src/output/output_dat.c`、`output_frd.c`、`output_dynamic.c`、`analysis_results.c` | 模态/屈曲振型与动力快照继续按既有 `DISP` 输出，ROT NODE 的 1～3 自由度广义转角在 `U`/`DISP` 中写出；实体刚性体模型 `ROT` 输出按物理转动自由度（零）输出且 `ROT`/`NT` 打印块包含从节点和主节点；动力 `NT` 取节点初始温度并覆盖 REF/ROT 主节点；模态/屈曲仍只支持位移振型 FRD 输出和无新增 DAT 分量打印 |
 | 测试与官方算例 | `tests/test_structures.c`（新增 `test_rigid_body_elset`，扩展 `test_rigid_body_input_and_equations`）、`tests/test_eigen.c`（新增 `test_rigid_body_eigen`）、`tests/test_dynamics.c`（新增 `test_rigid_body_dynamics`） | 覆盖 ELSET 解析/展开/去重/跳过 REF-ROT/多块/重叠冲突/混用单元/与方程冲突/与等价 NSET 静力一致；解析模态特征值 150、预载后 135、双桁架屈曲 10、弹簧稳定模型屈曲 21/13、拉应力预载后屈曲 5500/2600、ELSET/NSET 模态一致；隐式自由振动与预载响应解析、双自由度预载广义转角响应、ROT/NT 输出和显式拒绝；自建断言合计 33413→33642（`test_structures` 11357→11495、`test_eigen` 1432→1465、`test_dynamics` 398→456，其余不变）；阶段39未新增官方自动算例（官方 `beamrb`/`beamrb2` 依赖 NLGEOM 大转动），保持 22 个官方算例、49 项比较与阶段9集成检查 4 组全部回归通过 |
+
+## 阶段40接触压力-过盈律扩展（TABULAR 与 LINEAR 第二/第三字段）
+
+以下功能在阶段39之后新增，当前有效限制以 `records/limitations.md` 的阶段10至阶段40节为准。
+
+| 功能 | 模块/接口 | 说明与验证 |
+| --- | --- | --- |
+| LINEAR 数据行 1～3 字段解析 | `src/input/input_contact.c` 的 `parse_surface_behavior_data`；`include/model.h` 的 `CcxSurfaceInteraction.linear_tension/linear_c0/linear_extended`；`src/model/model_contact.c` 新增 `ccx_model_set_surface_behavior_linear_fields`（旧 `ccx_model_set_surface_behavior_linear` 为单字段包装） | 第一字段正法向刚度 K；可选第二字段大间隙张拉值 sigma_inf 和第三字段 c0 系数，均须为正有限数；缺省值 sigma_inf=K/70000、c0=1e-3；仅第一字段时 `linear_extended=0` 并保持阶段7双线性律，给出任一扩展字段时 `linear_extended=1`；字段数超过 3、非正/非有限、缺失数据行明确报错 |
+| TABULAR 解析与模型存储 | `handle_surface_behavior`、`parse_surface_behavior_data`、`BLOCK_SURFACE_BEHAVIOR` 块结束校验；`include/model.h` 新增 `CcxContactTabularPoint` 和 `CcxSurfaceInteraction.behavior_tabular/tabular_points/tabular_count/tabular_capacity`；`src/model/model_contact.c` 新增 `ccx_model_set_surface_behavior_tabular`、`ccx_model_add_surface_tabular_point`；`src/model/model.c` 释放表格数组 | 每行“压力,过盈”两有限数；至少 2 点；过盈量严格递增且间隔 `>1e-10`；允许负过盈和负压力；表格由模型拥有并在同一相互作用所有接触对共享；同一相互作用重复定义 `*SURFACE BEHAVIOR`、未知选项/取值、空数据、字段数错误、TIED+数据行或 TIED/TABULAR 组合明确报错 |
+| 接触压力-过盈律扩展 | `include/contact.h` 的 `CcxContactPairCache.pressure_law`（0 线性既有、1 指数、2 线性扩展、3 表格）及 `linear_tension/linear_c0/linear_epsilon/tabular_points/tabular_count`；`src/contact/contact.c` 的 `ccx_contact_workspace_build`、`contact_evaluate_node_law`、`ccx_contact_assemble`、`ccx_contact_evaluate_node` | 线性扩展：`d=-g`、`epsilon=sigma_inf*pi/K`、`p=K*d*(0.5+atan(d/epsilon)/pi)`、切线 `dp/dd=K*(f+d/(pi*epsilon*(1+(d/epsilon)^2)))`、激活阈值 `g<=c0*sqrt(slave_area)`；表格：按“压力,过盈”表对 `d=-g` 分段线性插值、区间外端点常值且零切线、激活阈值固定 `1e-3*sqrt(slave_area)`；两者接触力/切线按面积和主面形函数装配，与摩擦容量 `mu*|p|`、CLEARANCE 有效间隙、增量状态提交/回滚和切线对称化路径一致；单字段 LINEAR 行为不变 |
+| 摩擦与缺省切向刚度 | `ccx_contact_workspace_build` 中 `friction_stiffness` 缺省分支 | 非表格行为保持“切向刚度缺省取法向刚度”；TABULAR 无名义法向刚度时按旧程序取首个弹性材料弹性模量的一半，无弹性材料且启用摩擦时明确报错 |
+| 自建测试 | `tests/test_contact.c` 新增 8 个测试函数及接触装配回调/工作区辅助；见 `records/tests.md` | `test_contact` 由 241 增至 379 项（+138），自建断言合计 33642→33780；覆盖 LINEAR 单/两/三字段解析正例与错误、退化与旧行为回归、TABULAR 多点表/字段顺序/点数/严格递增/非有限/重复定义/未知选项/TIED 组合错误、单节点解析压力/切线/端点外推/激活/张拉、双立方体 TABULAR 非线性段/线性等效/摩擦缺省刚度/CLEARANCE/NLGEOM/加载-卸载、LINEAR 扩展字段压缩/张拉/摩擦整分析及各向组合，以及阶段7至阶段39接触与绑定回归；阶段40未新增官方自动算例，保持 22 个官方算例、49 项比较、阶段9集成检查 4 组 |
+

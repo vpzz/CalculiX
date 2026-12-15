@@ -459,18 +459,45 @@ ccx_int ccx_model_find_interaction(const CcxModel *model, const char *name)
 }
 
 /*
- * 为相互作用设置线性压力-过盈关系。
+ * 为相互作用设置线性压力-过盈关系（仅第一字段，保留阶段7既有双线性律）。
  * model：模型；interaction_index：相互作用索引；normal_stiffness：法向罚刚度；
- * error：错误对象。返回值：成功返回 CCX_OK，参数无效返回错误码。
+ * error：错误对象。返回值：成功返回 CCX_OK，参数或重复定义无效返回错误码。
  */
 int ccx_model_set_surface_behavior_linear(CcxModel *model,
                                           ccx_int interaction_index,
                                           double normal_stiffness,
                                           CcxError *error)
 {
+    return ccx_model_set_surface_behavior_linear_fields(
+        model, interaction_index, normal_stiffness, 0.0, 0, 0.0, 0, error);
+}
+
+/*
+ * 为相互作用设置线性压力-过盈关系及可选第二、第三数据字段。
+ * model：模型；interaction_index：相互作用索引；normal_stiffness：法向罚刚度；
+ * tension：大间隙张拉值 sigma_inf（tension_given 为 0 时忽略）；
+ * tension_given：数据行是否给出第二字段；c0：接触弹簧激活阈值系数
+ * （c0_given 为 0 时忽略）；c0_given：数据行是否给出第三字段；error：错误对象。
+ * 返回值：成功返回 CCX_OK，参数无效或重复定义返回错误码。
+ * 修改相互作用的压力-过盈标志、法向刚度、线性扩展字段和表格指针清空状态。
+ */
+int ccx_model_set_surface_behavior_linear_fields(
+    CcxModel *model, ccx_int interaction_index, double normal_stiffness,
+    double tension, int tension_given, double c0, int c0_given,
+    CcxError *error)
+{
+    CcxSurfaceInteraction *interaction;
+
     if (interaction_index < 0 ||
         interaction_index >= model->interaction_count) {
         ccx_error_set(error, CCX_ERR_MODEL, 0, "相互作用索引无效");
+        return error->code;
+    }
+    interaction = &model->interactions[interaction_index];
+    if (interaction->behavior_defined) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "相互作用重复定义 *SURFACE BEHAVIOR：%s",
+                      interaction->name);
         return error->code;
     }
     if (!isfinite(normal_stiffness) || !(normal_stiffness > 0.0)) {
@@ -478,13 +505,134 @@ int ccx_model_set_surface_behavior_linear(CcxModel *model,
                       "线性接触法向刚度必须为正数");
         return error->code;
     }
-    model->interactions[interaction_index].behavior_defined = 1;
-    model->interactions[interaction_index].behavior_linear = 1;
-    model->interactions[interaction_index].behavior_hard = 0;
-    model->interactions[interaction_index].behavior_exponential = 0;
-    model->interactions[interaction_index].behavior_tied = 0;
-    model->interactions[interaction_index].normal_stiffness =
-        normal_stiffness;
+    if (tension_given) {
+        if (!isfinite(tension) || !(tension > 0.0)) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "线性接触大间隙张拉值必须为正的有限数");
+            return error->code;
+        }
+    } else {
+        tension = normal_stiffness / 70000.0;
+    }
+    if (c0_given) {
+        if (!isfinite(c0) || !(c0 > 0.0)) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "线性接触 c0 系数必须为正的有限数");
+            return error->code;
+        }
+    } else {
+        c0 = 1.0e-3;
+    }
+    interaction->behavior_defined = 1;
+    interaction->behavior_linear = 1;
+    interaction->behavior_hard = 0;
+    interaction->behavior_exponential = 0;
+    interaction->behavior_tied = 0;
+    interaction->behavior_tabular = 0;
+    interaction->normal_stiffness = normal_stiffness;
+    interaction->linear_extended = (tension_given || c0_given) ? 1 : 0;
+    interaction->linear_tension = interaction->linear_extended ? tension : 0.0;
+    interaction->linear_c0 = interaction->linear_extended ? c0 : 0.0;
+    return CCX_OK;
+}
+
+/*
+ * 开始表格压力-过盈关系定义。
+ * model：模型；interaction_index：相互作用索引；error：错误对象。
+ * 返回值：成功返回 CCX_OK，索引无效或重复定义返回错误码。
+ * 函数设置表格行为标志、清空旧表格数组并清零其他行为标志；随后由
+ * ccx_model_add_surface_tabular_point 逐行追加数据点。
+ */
+int ccx_model_set_surface_behavior_tabular(CcxModel *model,
+                                           ccx_int interaction_index,
+                                           CcxError *error)
+{
+    CcxSurfaceInteraction *interaction;
+
+    if (interaction_index < 0 ||
+        interaction_index >= model->interaction_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "相互作用索引无效");
+        return error->code;
+    }
+    interaction = &model->interactions[interaction_index];
+    if (interaction->behavior_defined) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "相互作用重复定义 *SURFACE BEHAVIOR：%s",
+                      interaction->name);
+        return error->code;
+    }
+    free(interaction->tabular_points);
+    interaction->tabular_points = NULL;
+    interaction->tabular_count = 0;
+    interaction->tabular_capacity = 0;
+    interaction->behavior_defined = 1;
+    interaction->behavior_linear = 0;
+    interaction->behavior_hard = 0;
+    interaction->behavior_exponential = 0;
+    interaction->behavior_tied = 0;
+    interaction->behavior_tabular = 1;
+    interaction->normal_stiffness = 0.0;
+    interaction->linear_tension = 0.0;
+    interaction->linear_c0 = 0.0;
+    interaction->linear_extended = 0;
+    return CCX_OK;
+}
+
+/*
+ * 向表格压力-过盈关系追加一个数据点。
+ * model：模型；interaction_index：相互作用索引；pressure：数据行第一字段压力；
+ * overclosure：数据行第二字段过盈量；error：错误对象。
+ * 返回值：成功返回 CCX_OK；索引无效、行为不是 TABULAR、数值非有限或过盈量
+ * 未严格递增（且间隔不大于 1e-10）返回错误码。函数修改表格点数组和点数。
+ */
+int ccx_model_add_surface_tabular_point(CcxModel *model,
+                                        ccx_int interaction_index,
+                                        double pressure, double overclosure,
+                                        CcxError *error)
+{
+    CcxSurfaceInteraction *interaction;
+    CcxContactTabularPoint *point;
+    int status;
+
+    if (interaction_index < 0 ||
+        interaction_index >= model->interaction_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "相互作用索引无效");
+        return error->code;
+    }
+    interaction = &model->interactions[interaction_index];
+    if (!interaction->behavior_tabular) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "表格接触数据点缺少 TABULAR 行为定义");
+        return error->code;
+    }
+    if (!isfinite(pressure) || !isfinite(overclosure)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "表格接触压力和过盈量必须为有限数");
+        return error->code;
+    }
+    if (interaction->tabular_count > 0) {
+        double previous =
+            interaction->tabular_points[interaction->tabular_count - 1]
+                .overclosure;
+        if (!(overclosure > previous + 1.0e-10)) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "表格接触过盈量必须严格递增且相邻间隔大于 1e-10");
+            return error->code;
+        }
+    }
+    status = reserve_array(
+        (void **)&interaction->tabular_points,
+        &interaction->tabular_capacity,
+        (size_t)interaction->tabular_count + 1,
+        sizeof(*interaction->tabular_points), "表格接触数据点", error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    point =
+        &interaction->tabular_points[interaction->tabular_count];
+    point->overclosure = overclosure;
+    point->pressure = pressure;
+    ++interaction->tabular_count;
     return CCX_OK;
 }
 
@@ -503,11 +651,19 @@ int ccx_model_set_surface_behavior_hard(CcxModel *model,
         ccx_error_set(error, CCX_ERR_MODEL, 0, "相互作用索引无效");
         return error->code;
     }
+    if (model->interactions[interaction_index].behavior_defined) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "相互作用重复定义 *SURFACE BEHAVIOR：%s",
+                      model->interactions[interaction_index].name);
+        return error->code;
+    }
     model->interactions[interaction_index].behavior_defined = 1;
     model->interactions[interaction_index].behavior_linear = 0;
     model->interactions[interaction_index].behavior_hard = 1;
     model->interactions[interaction_index].behavior_exponential = 0;
     model->interactions[interaction_index].behavior_tied = 0;
+    model->interactions[interaction_index].behavior_tabular = 0;
+    model->interactions[interaction_index].linear_extended = 0;
     model->interactions[interaction_index].normal_stiffness = 0.0;
     return CCX_OK;
 }
@@ -533,11 +689,19 @@ int ccx_model_set_surface_behavior_exponential(CcxModel *model,
                       "指数接触参数 c0 和 p0 必须为正的有限数");
         return error->code;
     }
+    if (model->interactions[interaction_index].behavior_defined) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "相互作用重复定义 *SURFACE BEHAVIOR：%s",
+                      model->interactions[interaction_index].name);
+        return error->code;
+    }
     model->interactions[interaction_index].behavior_defined = 1;
     model->interactions[interaction_index].behavior_linear = 0;
     model->interactions[interaction_index].behavior_hard = 0;
     model->interactions[interaction_index].behavior_exponential = 1;
     model->interactions[interaction_index].behavior_tied = 0;
+    model->interactions[interaction_index].behavior_tabular = 0;
+    model->interactions[interaction_index].linear_extended = 0;
     model->interactions[interaction_index].exponential_c0 = c0;
     model->interactions[interaction_index].exponential_p0 = p0;
     return CCX_OK;
@@ -558,11 +722,19 @@ int ccx_model_set_surface_behavior_tied(CcxModel *model,
         ccx_error_set(error, CCX_ERR_MODEL, 0, "相互作用索引无效");
         return error->code;
     }
+    if (model->interactions[interaction_index].behavior_defined) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "相互作用重复定义 *SURFACE BEHAVIOR：%s",
+                      model->interactions[interaction_index].name);
+        return error->code;
+    }
     model->interactions[interaction_index].behavior_defined = 1;
     model->interactions[interaction_index].behavior_linear = 0;
     model->interactions[interaction_index].behavior_hard = 0;
     model->interactions[interaction_index].behavior_exponential = 0;
     model->interactions[interaction_index].behavior_tied = 1;
+    model->interactions[interaction_index].behavior_tabular = 0;
+    model->interactions[interaction_index].linear_extended = 0;
     model->interactions[interaction_index].normal_stiffness = 0.0;
     return CCX_OK;
 }

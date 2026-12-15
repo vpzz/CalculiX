@@ -102,7 +102,8 @@ int ccx_contact_workspace_build(CcxContactWorkspace *workspace,
             (!cache->interaction->behavior_linear &&
              !cache->interaction->behavior_hard &&
              !cache->interaction->behavior_exponential &&
-             !cache->interaction->behavior_tied)) {
+             !cache->interaction->behavior_tied &&
+             !cache->interaction->behavior_tabular)) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                           "接触相互作用缺少 *SURFACE BEHAVIOR：%s",
                           pair->interaction);
@@ -127,6 +128,11 @@ int ccx_contact_workspace_build(CcxContactWorkspace *workspace,
         }
         cache->normal_stiffness = cache->interaction->normal_stiffness;
         cache->pressure_law = 0;
+        cache->linear_tension = 0.0;
+        cache->linear_c0 = 0.0;
+        cache->linear_epsilon = 0.0;
+        cache->tabular_points = NULL;
+        cache->tabular_count = 0;
         cache->exponential_c0 = 0.0;
         cache->exponential_p0 = 0.0;
         cache->exponential_beta = 0.0;
@@ -160,15 +166,76 @@ int ccx_contact_workspace_build(CcxContactWorkspace *workspace,
                 log(100.0) / cache->exponential_c0;
             cache->normal_stiffness =
                 cache->exponential_beta * cache->exponential_p0;
+        } else if (cache->interaction->behavior_linear &&
+                   cache->interaction->linear_extended) {
+            const double pi = 3.14159265358979323846;
+            cache->pressure_law = 2;
+            cache->linear_tension = cache->interaction->linear_tension;
+            cache->linear_c0 = cache->interaction->linear_c0;
+            cache->linear_epsilon =
+                cache->linear_tension * pi / cache->normal_stiffness;
+            if (!isfinite(cache->linear_epsilon) ||
+                !(cache->linear_epsilon > 0.0) ||
+                !(cache->linear_c0 > 0.0) ||
+                !isfinite(cache->linear_c0)) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "线性扩展接触参数 epsilon 或 c0 无效");
+                goto failed;
+            }
+        } else if (cache->interaction->behavior_tabular) {
+            cache->pressure_law = 3;
+            cache->tabular_points = cache->interaction->tabular_points;
+            cache->tabular_count = cache->interaction->tabular_count;
+            if (cache->tabular_points == NULL ||
+                cache->tabular_count < 2) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "TABULAR 接触至少需要两个数据点");
+                goto failed;
+            }
+            for (i = 0; i < cache->tabular_count; ++i) {
+                if (!isfinite(cache->tabular_points[i].overclosure) ||
+                    !isfinite(cache->tabular_points[i].pressure) ||
+                    (i > 0 &&
+                     !(cache->tabular_points[i].overclosure >
+                       cache->tabular_points[i - 1].overclosure +
+                           1.0e-10))) {
+                    ccx_error_set(error, CCX_ERR_MODEL, 0,
+                                  "TABULAR 接触表格数据无效或过盈量未严格递增");
+                    goto failed;
+                }
+            }
         }
         cache->friction_enabled =
             cache->interaction->friction_defined ? 1 : 0;
         cache->friction_coefficient =
             cache->interaction->friction_coefficient;
-        cache->friction_stiffness =
-            cache->interaction->friction_stiffness > 0.0
-                ? cache->interaction->friction_stiffness
-                : cache->normal_stiffness;
+        if (cache->interaction->friction_stiffness > 0.0) {
+            cache->friction_stiffness =
+                cache->interaction->friction_stiffness;
+        } else if (cache->pressure_law == 3) {
+            ccx_int material_index;
+            double default_stiffness = 0.0;
+            for (material_index = 0;
+                 material_index < model->material_count; ++material_index) {
+                const CcxMaterial *material =
+                    &model->materials[material_index];
+                if (material->elastic_defined &&
+                    material->young > 0.0 &&
+                    isfinite(material->young)) {
+                    default_stiffness = 0.5 * material->young;
+                    break;
+                }
+            }
+            if (cache->friction_enabled &&
+                !(default_stiffness > 0.0)) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "TABULAR 接触摩擦无法从弹性材料确定默认切向刚度");
+                goto failed;
+            }
+            cache->friction_stiffness = default_stiffness;
+        } else {
+            cache->friction_stiffness = cache->normal_stiffness;
+        }
         cache->slave_count = cache->slave_surface->node_count;
         cache->slave_nodes = (ccx_int *)malloc(
             (size_t)cache->slave_count * sizeof(*cache->slave_nodes));
@@ -279,9 +346,11 @@ failed:
  * model：模型；master_surface：主面；slave_node：从节点索引；
  * u_global：整体位移向量；committed：已提交接触状态；finite_sliding：
  * 是否按当前构型搜索主面；slave_area：从节点代表面积；normal_stiffness：
- * 线性法向罚刚度；pressure_law：0 线性，1 指数；exponential_beta：
- * 指数衰减系数 ln(100)/c0；exponential_p0：零间隙压力；exponential_c0：
- * 指数关系作用距离；gap_shift：附加到原始法向间隙上的初始间隙调整量；
+ * 线性法向罚刚度；pressure_law：0 线性既有，1 指数，2 线性扩展，3 表格；
+ * exponential_beta：指数衰减系数 ln(100)/c0；exponential_p0：零间隙压力；
+ * exponential_c0：指数关系作用距离；linear_epsilon：线性扩展平滑长度；
+ * linear_c0：线性扩展接触弹簧阈值系数；tabular_points、tabular_count：
+ * 表格过盈-压力点和点数；gap_shift：附加到原始法向间隙上的初始间隙调整量；
  * friction_enabled：
  * 是否启用摩擦；friction_coefficient：摩擦系数；friction_stiffness：切向罚刚度；
  * symmetric_tangent：是否把局部切线对称化；trial：输出试验状态；
@@ -302,6 +371,10 @@ static int contact_evaluate_node_law(
     double exponential_beta,
     double exponential_p0,
     double exponential_c0,
+    double linear_epsilon,
+    double linear_c0,
+    const CcxContactTabularPoint *tabular_points,
+    ccx_int tabular_count,
     double gap_shift,
     int friction_enabled,
     double friction_coefficient,
@@ -395,6 +468,10 @@ static int contact_evaluate_node_law(
             1.0e-10 * (1.0 + contact_norm3(slave_position));
         if (pressure_law == 1) {
             activation_tolerance = exponential_c0;
+        } else if (pressure_law == 2) {
+            activation_tolerance = linear_c0 * sqrt(slave_area);
+        } else if (pressure_law == 3) {
+            activation_tolerance = 1.0e-3 * sqrt(slave_area);
         }
         if (gap > activation_tolerance) {
         trial->active = 0;
@@ -422,6 +499,55 @@ static int contact_evaluate_node_law(
             pressure = exponential_p0 *
                        exp(-exponential_beta * gap);
             tangent_stiffness = exponential_beta * pressure;
+        } else if (pressure_law == 2) {
+            const double pi = 3.14159265358979323846;
+            double overclosure = -gap;
+            double ratio = overclosure / linear_epsilon;
+            double factor = 0.5 + atan(ratio) / pi;
+            double derivative;
+            pressure = normal_stiffness * overclosure * factor;
+            if (fabs(ratio) > 1.0e150) {
+                derivative = normal_stiffness * factor;
+            } else {
+                derivative =
+                    normal_stiffness *
+                    (factor + ratio / (pi * (1.0 + ratio * ratio)));
+            }
+            tangent_stiffness = derivative;
+        } else if (pressure_law == 3) {
+            double overclosure = -gap;
+            double slope;
+            double first_overclosure = tabular_points[0].overclosure;
+            double last_overclosure =
+                tabular_points[tabular_count - 1].overclosure;
+            if (overclosure < first_overclosure) {
+                pressure = tabular_points[0].pressure;
+                slope = 0.0;
+            } else if (overclosure > last_overclosure) {
+                pressure = tabular_points[tabular_count - 1].pressure;
+                slope = 0.0;
+            } else {
+                ccx_int low = 0;
+                ccx_int high = tabular_count - 1;
+                while (high - low > 1) {
+                    ccx_int middle = low + (high - low) / 2;
+                    if (overclosure < tabular_points[middle].overclosure) {
+                        high = middle;
+                    } else {
+                        low = middle;
+                    }
+                }
+                slope =
+                    (tabular_points[high].pressure -
+                     tabular_points[low].pressure) /
+                    (tabular_points[high].overclosure -
+                     tabular_points[low].overclosure);
+                pressure =
+                    tabular_points[low].pressure +
+                    slope * (overclosure -
+                             tabular_points[low].overclosure);
+            }
+            tangent_stiffness = slope;
         } else {
             pressure = -normal_stiffness * active_gap;
             tangent_stiffness = normal_stiffness;
@@ -440,7 +566,8 @@ static int contact_evaluate_node_law(
             double trial_residual[3] = {0.0, 0.0, 0.0};
             double dot_normal = 0.0;
             double trial_norm;
-            double capacity = friction_coefficient * pressure;
+            double capacity = friction_coefficient * fabs(pressure);
+            double pressure_sign = (pressure >= 0.0) ? 1.0 : -1.0;
 
             for (a = 0; a < 3; ++a) {
                 delta_relative[a] =
@@ -469,13 +596,13 @@ static int contact_evaluate_node_law(
                 for (a = 0; a < 3; ++a) {
                     for (b = 0; b < 3; ++b) {
                         double tangent_part =
-                            friction_coefficient * pressure *
-                            friction_stiffness / trial_norm *
+                            capacity * friction_stiffness / trial_norm *
                             (projection_tangent[a][b] -
                              direction[a] * direction[b]);
                         double coupling =
-                            -friction_coefficient * tangent_stiffness *
-                            direction[a] * projection.normal[b];
+                            -pressure_sign * friction_coefficient *
+                            tangent_stiffness * direction[a] *
+                            projection.normal[b];
                         tangent_relative[a][b] =
                             tangent_stiffness * projection.normal[a] *
                                 projection.normal[b] +
@@ -591,9 +718,9 @@ int ccx_contact_evaluate_node(const CcxModel *model,
     return contact_evaluate_node_law(
         model, master_surface, slave_node, u_global, committed,
         finite_sliding, slave_area, normal_stiffness, 0, 0.0, 0.0, 0.0,
-        0.0, friction_enabled, friction_coefficient, friction_stiffness,
-        symmetric_tangent, trial, local_node_count, local_nodes, force,
-        tangent, error);
+        0.0, 0.0, NULL, 0, 0.0, friction_enabled, friction_coefficient,
+        friction_stiffness, symmetric_tangent, trial, local_node_count,
+        local_nodes, force, tangent, error);
 }
 
 /*
@@ -703,6 +830,8 @@ int ccx_contact_assemble(CcxContactWorkspace *workspace,
                 cache->normal_stiffness,
                 cache->pressure_law, cache->exponential_beta,
                 cache->exponential_p0, cache->exponential_c0,
+                cache->linear_epsilon, cache->linear_c0,
+                cache->tabular_points, cache->tabular_count,
                 cache->slave_gap_shift != NULL
                     ? cache->slave_gap_shift[slave_index]
                     : 0.0,

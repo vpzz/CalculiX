@@ -61,7 +61,12 @@ typedef struct CcxContactPairCache {
     double *slave_gap_shift;            /* 每个从节点的初始间隙调整量，未指定 *CLEARANCE 时为 NULL。 */
     int friction_enabled;               /* 是否启用摩擦。 */
     double normal_stiffness;            /* 法向罚刚度。 */
-    int pressure_law;                   /* 0 线性，1 指数压力-过盈关系。 */
+    int pressure_law;                   /* 0 线性既有，1 指数，2 线性扩展，3 表格。 */
+    double linear_tension;              /* 线性扩展关系大间隙张拉值。 */
+    double linear_c0;                   /* 线性扩展关系接触弹簧阈值系数。 */
+    double linear_epsilon;              /* 线性扩展关系平滑长度 T*pi/K。 */
+    const CcxContactTabularPoint *tabular_points; /* 表格点数组，只读引用模型。 */
+    ccx_int tabular_count;              /* 表格点数量。 */
     double exponential_c0;              /* 指数关系 c0。 */
     double exponential_p0;              /* 指数关系 p0。 */
     double exponential_beta;            /* 指数关系衰减系数 ln(100)/c0。 */

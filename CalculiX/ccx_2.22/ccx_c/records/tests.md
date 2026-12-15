@@ -642,3 +642,20 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | `test_eigen` `test_rigid_body_eigen` | 两根竖向 T3D2（E=100、A=1、L=1、ρ=1、k=100）与刚性体组成 2 自由度系统：直接模态特征值 150（REF_z 质量 2/3、ROT_y 质量 4/3、刚度 200）、振型满足刚性体方程与 `u=u_ref+theta×r`、`.dat` 特征值表与 `.frd` DISP 块；静力预载 20 后特征值 135；双桁架参考压缩 20 的屈曲因子 10；六自由度弹簧稳定模型屈曲因子 21/13 与 `.dat` 屈曲表；预载拉伸 10 后屈曲因子 5500/2600；两 C3D8 堆叠 ELSET 与等价 NSET 模态特征值一致 | 全部通过 |
 | `test_dynamics` `test_rigid_body_dynamics` | 单自由度（自由方程 1，ω²=300）隐式自由振动初始速度 1 的末态位移等于 `sin(ωt)/ω`；静力预载位移 0.1 后隐式自由振动等于 `0.1 cos(ωt)`；双自由度（REF_z、ROT_y，ω²=150）预载力矩使 ROT_y 初始 0.2，动力末态满足 `0.2 cos(sqrt(150)t)` 且从节点满足 `u=u_ref+theta×r`；双自由度动力 `.dat`/`.frd` 的 `U`（ROT NODE 广义转角）、`ROT`（零物理转角）、`NT`（ROT NODE 主节点初始温度 25）输出与数值检查；显式动力+刚性体明确报错 | 全部通过 |
 | 回归与官方算例 | 阶段1至阶段38全部自建测试；22 个官方算例 49 项比较；阶段9集成检查 4 组；阶段39 `make clean` + `make test`、ASan/UBSan 完整 `make test`、恢复普通干净构建后再次完整 `make test` | 全部通过；阶段39未新增官方自动算例（`beamrb`/`beamrb2` 依赖 NLGEOM 大转动），保持 22 个官方算例、49 项比较 |
+
+## 阶段40接触压力-过盈律扩展自建测试
+
+阶段40未新建独立 C 测试程序；在 `tests/test_contact.c` 新增 2 个接触装配回调函数、2 个工作区/间隙装配辅助函数、1 个行为错误期望辅助函数和 6 个测试函数，并更新既有 `test_contact_parser` 中线性字段错误用例（原两字段合法输入改为四字段超限错误）。自建断言总数由 33642 增至 33780（`test_contact` 241→379，+138；`test_core` 427、`test_solids` 5796、`test_structures` 11495、`test_eigen` 1465、`test_nlgeom` 6102、`test_material` 5978、`test_dynamics` 456、`test_beam_section` 78、`test_hyperelastic` 1604 保持不变）；阶段40未新增官方自动算例（官方 `contact1`/`contact2` 等依赖面面接触、`NLGEOM`、多分析步或未支持组合），保持 22 个官方算例、49 项比较与阶段9集成检查 4 组全部回归通过。
+
+| 测试程序/函数 | 新增/更新覆盖 | 结果或关键检查 |
+| --- | --- | --- |
+| 辅助：`ct_law_force_sink`、`ct_law_entry_sink`、`ct_build_contact_workspace`、`ct_assemble_at_gap`、`expect_behavior_error` | 收集接触力/切线到整体自由度数组；解析模型后建立参考构型、绑定刚度 1 的接触工作区；对指定从节点施加法向间隙并装配力与切线；构造标准叠放立方体行为解析错误用例 | 通过 |
+| `test_contact_parser`（更新） | 原“两字段 LINEAR 多余字段”错误用例改为“四字段 LINEAR”；其余解析/错误断言保持 | 通过 |
+| `test_contact_behavior_fields_parser` | LINEAR 两字段/三字段正例保存 `linear_extended`、张拉值、默认/显式 `c0`；单字段正例保持 `linear_extended=0` 与零扩展字段；TABULAR 三点表保存标志/点数/“压力,过盈”顺序及负值；错误：TABULAR 单点、过盈重复/递减、行字段数、非有限数；LINEAR 第二/第三字段非正、第二字段非有限、缺数据行、四字段；TIED 数据行、TIED 后 TABULAR 重复定义、未知选项、未知压力-过盈取值 | 通过；共新增大量解析断言 |
+| `test_contact_tabular_law` | 单节点 TABULAR 表 `(0,0),(10,0.01),(40,0.03)`：中点 `d=0.02` 压力 25/切线 `area*1500`/法向力 `-area*25`；第一段 `d=1e-5` 压力 0.01/切线 `area*1000`；上端点外 `d=0.04` 常值 40/零切线；阈值内负过盈 `g=2e-4` 端点外推 0/零切线；`g=1e-3>5e-4` 失活无接触力 | 通过 |
+| `test_contact_linear_fields_law` | 三字段 LINEAR `K=1e6,T=1,c0=0.01`：压缩 `d=1e-5` 和张拉 `d=-1e-5` 压力/切线/法向力与独立 arctan 解析公式一致；`g=0.004<0.005` 张拉激活、`g=0.006` 分离开；两字段 LINEAR 默认 `c0=1e-3` 阈值 5e-4 内激活/外分离 | 通过 |
+| `test_contact_tabular_block` | 双立方体 TABULAR：非线性表 `(0,0),(20,0.01),(60,0.03)` 得压力 10/gap -0.005/反力平衡；线性等效表 `(0,0),(40000,0.04)` 重现既有 LINEAR 压力 10/gap -1e-5/位移；TABULAR+`*FRICTION` 省略切向刚度（默认 `0.5E=500`）粘着、压力 10、切向合力 -1、反力平衡；TABULAR+`*CLEARANCE` 与等效线性律压力 33.63121/位移一致；TABULAR+`NLGEOM` 重现既有接触压力 100/gap -1e-4/位移 -0.08485687/-0.1696137 | 通过 |
+| `test_contact_tabular_unloading` | `*AMPLITUDE` 三角加载 0→1→0 与 TABULAR 非线性表：末态压力/间隙/位移/反力回零、残差收敛 | 通过 |
+| `test_contact_linear_fields_block` | 三字段 LINEAR 压缩：压力满足扩展公式且合力 10、反力平衡；张拉（上拉总载 0.5）：负压力状态、各节点满足公式、接触合力 +0.5 平衡上拉载荷；三字段 LINEAR+`*FRICTION` 粘着、压力满足扩展公式、切向合力 -1、反力平衡 | 通过 |
+| 回归与完整验证 | 阶段1至阶段39全部自建测试、22 个官方算例 49 项比较、阶段9集成检查 4 组；阶段40 `make clean` + `make test`、ASan/UBSan 完整 `make test`、恢复普通干净构建后再次完整 `make test` | 全部通过；阶段40未新增官方算例 |
+

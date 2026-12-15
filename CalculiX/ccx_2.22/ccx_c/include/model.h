@@ -335,8 +335,19 @@ typedef struct CcxSurface {
 } CcxSurface;
 
 /*
+ * 表格压力-过盈关系的单个数据点。
+ * overclosure 为过盈量（压入为正，间隙为负），pressure 为对应接触压力
+ * （压缩为正，张拉为负）；数据行按“压力, 过盈”顺序读入。
+ */
+typedef struct CcxContactTabularPoint {
+    double overclosure;               /* 过盈量，按数据行严格递增。 */
+    double pressure;                  /* 对应压力，允许为负（张拉）。 */
+} CcxContactTabularPoint;
+
+/*
  * 接触面相互作用定义。
- * 当前只实现线性压力-过盈关系和可选库仑摩擦。
+ * 支持线性（含第二张拉值和第三 c0 字段）、HARD、指数、表格压力-过盈关系
+ * 和 TIED；摩擦为可选库仑摩擦。表格数据由模型拥有。
  */
 typedef struct CcxSurfaceInteraction {
     char name[CCX_NAME_MAX];          /* 相互作用名称。 */
@@ -345,9 +356,16 @@ typedef struct CcxSurfaceInteraction {
     int behavior_hard;                /* 1 表示 HARD，按默认线性罚刚度近似。 */
     int behavior_exponential;         /* 1 表示指数压力-过盈关系。 */
     int behavior_tied;                /* 1 表示 TIED，接触对按绑定罚函数约束。 */
+    int behavior_tabular;             /* 1 表示表格压力-过盈关系。 */
     double normal_stiffness;          /* 法向罚刚度，单位压力/长度。 */
+    double linear_tension;            /* 线性关系大间隙张拉值 sigma_inf，0 表示未启用扩展。 */
+    double linear_c0;                 /* 线性关系接触弹簧生成阈值系数 c0。 */
+    int linear_extended;              /* 1 表示数据行显式给出第二或第三字段。 */
     double exponential_c0;            /* 指数关系 c0，压力降至 1% p0 的距离。 */
     double exponential_p0;            /* 指数关系零间隙压力 p0。 */
+    CcxContactTabularPoint *tabular_points; /* 表格点数组，模型拥有。 */
+    ccx_int tabular_count;            /* 表格点数量。 */
+    size_t tabular_capacity;          /* 表格点数组容量。 */
     int friction_defined;             /* 是否已定义 *FRICTION。 */
     double friction_coefficient;      /* 库仑摩擦系数。 */
     double friction_stiffness;        /* 切向罚刚度，0 表示取法向刚度。 */
@@ -641,6 +659,17 @@ int ccx_model_set_surface_behavior_linear(CcxModel *model,
                                           ccx_int interaction_index,
                                           double normal_stiffness,
                                           CcxError *error);
+int ccx_model_set_surface_behavior_linear_fields(
+    CcxModel *model, ccx_int interaction_index, double normal_stiffness,
+    double tension, int tension_given, double c0, int c0_given,
+    CcxError *error);
+int ccx_model_set_surface_behavior_tabular(CcxModel *model,
+                                           ccx_int interaction_index,
+                                           CcxError *error);
+int ccx_model_add_surface_tabular_point(CcxModel *model,
+                                        ccx_int interaction_index,
+                                        double pressure, double overclosure,
+                                        CcxError *error);
 int ccx_model_set_surface_behavior_hard(CcxModel *model,
                                         ccx_int interaction_index,
                                         CcxError *error);
