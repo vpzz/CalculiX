@@ -1511,11 +1511,14 @@ static ccx_int dyn_output_stride(const CcxAnalysisSpec *spec)
 {
     ccx_int stride = 0;
     ccx_int frequency;
-    int node_file = spec->node_file_u || spec->node_file_v ||
+    int node_file = spec->node_file_u || spec->node_file_rot ||
+                    spec->node_file_v ||
                     spec->node_file_rf;
-    int el_file = spec->el_file_ener;
-    int node_print = spec->node_print_u || spec->node_print_rf ||
-                     spec->node_print_v;
+    int el_file = spec->el_file_ener || spec->el_file_s ||
+                  spec->el_file_e;
+    int node_print = spec->node_print_u || spec->node_print_rot ||
+                     spec->node_print_rf || spec->node_print_v;
+    int el_print = spec->el_print_s || spec->el_print_e;
 
     if (node_file) {
         frequency = spec->node_file_frequency;
@@ -1531,6 +1534,12 @@ static ccx_int dyn_output_stride(const CcxAnalysisSpec *spec)
     }
     if (node_print) {
         frequency = (ccx_int)spec->node_print_frequency;
+        if (frequency > 0) {
+            stride = (stride == 0) ? frequency : dyn_gcd(stride, frequency);
+        }
+    }
+    if (el_print) {
+        frequency = (ccx_int)spec->el_print_frequency;
         if (frequency > 0) {
             stride = (stride == 0) ? frequency : dyn_gcd(stride, frequency);
         }
@@ -2211,10 +2220,15 @@ int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
                       "非零指定位移仅支持静力分析，动力学只支持固定零位移");
         return error->code;
     }
-    if (spec->el_file_s || spec->el_file_e || spec->el_print_s ||
-        spec->el_print_e || spec->el_print_peeq || spec->el_print_cent) {
+    if (spec->el_file_peeq || spec->el_print_peeq ||
+        spec->el_print_cent) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "当前阶段动力学不支持单元应力/应变输出");
+                      "当前阶段动力学不支持 PEEQ 或 CENT 输出");
+        return error->code;
+    }
+    if (spec->node_print_nt) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "当前阶段动力学不支持 NT 温度输出");
         return error->code;
     }
     status = ccx_analysis_validate_model(model, spec, error);

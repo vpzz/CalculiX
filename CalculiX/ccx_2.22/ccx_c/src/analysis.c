@@ -216,6 +216,7 @@ void ccx_static_result_free(CcxStaticResult *result)
     free(result->element_axial_force);
     free(result->nodal_stress);
     free(result->nodal_strain);
+    free(result->nodal_equivalent_plastic_strain);
     free(result->contact_statuses);
     free(result->element_ip_offset);
     free(result->element_ip_count);
@@ -1161,6 +1162,592 @@ static int assemble_element_stiffness(const double *element_stiffness,
 }
 
 /*
+ * 用给定整体位移计算线性静力各单元的积分点应力、总应变和节点平均结果。
+ * model：模型；global_solution：长度 6*node_count 的整体位移向量；
+ * temperature_change：节点温度增量数组；temperature_total：节点总温度数组；
+ * reaction_global：长度 6*node_count 的整体反力数组，供静力求解累加；
+ * free_internal：自由方程内力数组；free_index、expansions：自由度映射；
+ * result：已分配结果数组的静力结果；error：错误对象。
+ * 返回值：成功返回 CCX_OK，几何或材料求值失败返回相应错误码。
+ */
+static int analysis_collect_linear_results(
+    const CcxModel *model,
+    const double *global_solution,
+    const double *temperature_change,
+    const double *temperature_total,
+    double *reaction_global,
+    double *free_internal,
+    const ccx_int *free_index,
+    const CcxDofExpansion *expansions,
+    CcxStaticResult *result,
+    CcxError *error)
+{
+    size_t i;
+    size_t j;
+    double *node_weights = NULL;
+    double *stiffness = NULL;
+    double *local_load = NULL;
+    double *local_displacement = NULL;
+    double *local_internal = NULL;
+    double *global_displacement = NULL;
+    CcxSolidPointResult points[27];
+    double point_stress_values[27 * CCX_SOLID_COMPONENTS];
+    double point_strain_values[27 * CCX_SOLID_COMPONENTS];
+    double local_nodal_stress[CCX_MAX_ELEMENT_NODES * CCX_SOLID_COMPONENTS];
+    double local_nodal_strain[CCX_MAX_ELEMENT_NODES * CCX_SOLID_COMPONENTS];
+    double nodal_temperature[CCX_MAX_ELEMENT_NODES];
+    ccx_int global_dof[CCX_MAX_ELEMENT_DOFS];
+    const CcxElement *element;
+    const CcxSection *section;
+    const CcxElementTypeInfo *info;
+    const CcxMaterial *material;
+    CcxMaterial resolved_material;
+    CcxTrussGeometry truss_geometry;
+    CcxSolidGeometry solid_geometry;
+    CcxBeamGeometry beam_geometry;
+    CcxShellGeometry shell_geometry;
+    double end_force[3];
+    int dof_per_node;
+    int local_dof_count;
+    int a;
+    int b;
+    int c;
+    int ip;
+    int ip_count;
+    int any_temperature;
+    double axial_strain;
+    double axial_stress;
+    double axial_force;
+    double stress[6];
+    double strain[6];
+    double thermal_strain[6];
+    int status = CCX_OK;
+
+    node_weights = (double *)calloc((size_t)model->node_count,
+                                    sizeof(*node_weights));
+    stiffness = (double *)malloc(CCX_MAX_ELEMENT_DOFS *
+                                 CCX_MAX_ELEMENT_DOFS * sizeof(*stiffness));
+    local_load = (double *)malloc(CCX_MAX_ELEMENT_DOFS * sizeof(*local_load));
+    local_displacement = (double *)calloc(CCX_MAX_ELEMENT_DOFS,
+                                          sizeof(*local_displacement));
+    local_internal = (double *)calloc(CCX_MAX_ELEMENT_DOFS,
+                                      sizeof(*local_internal));
+    global_displacement = (double *)calloc(CCX_MAX_ELEMENT_DOFS,
+                                           sizeof(*global_displacement));
+    if (node_weights == NULL || stiffness == NULL || local_load == NULL ||
+        local_displacement == NULL || local_internal == NULL ||
+        global_displacement == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配线性单元结果工作数组失败");
+        status = error->code;
+        goto cleanup;
+    }
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        element = &model->elements[i];
+        info = ccx_element_type_info(element->type);
+        dof_per_node = info->dof_per_node;
+        local_dof_count = element->node_count * dof_per_node;
+        element_global_dofs(element, global_dof);
+        for (a = 0; a < local_dof_count; ++a) {
+            global_displacement[a] = global_solution[global_dof[a]];
+        }
+        if (info->category == CCX_CATEGORY_SPRING ||
+            info->category == CCX_CATEGORY_DASHPOT) {
+            if (info->category == CCX_CATEGORY_DASHPOT) {
+                continue;
+            }
+            {
+                double coordinates[CCX_MAX_ELEMENT_NODES][3];
+                element_coordinates(model, element, coordinates);
+                status = ccx_connection_stiffness(
+                    element, (const double (*)[3])coordinates, stiffness, error);
+                if (status != CCX_OK) {
+                    goto cleanup;
+                }
+            }
+            for (a = 0; a < local_dof_count; ++a) {
+                local_internal[a] = 0.0;
+                for (b = 0; b < local_dof_count; ++b) {
+                    local_internal[a] +=
+                        stiffness[a * local_dof_count + b] *
+                        global_displacement[b];
+                }
+                reaction_global[global_dof[a]] += local_internal[a];
+            }
+            scatter_internal_vector(global_dof, local_internal, local_dof_count,
+                                    free_internal, free_index, expansions);
+            continue;
+        }
+        section = &model->sections[element->section_index];
+        material = &model->materials[section->material_index];
+        for (a = 0; a < element->node_count; ++a) {
+            nodal_temperature[a] = temperature_change[element->node_index[a]];
+        }
+        if (info->category != CCX_CATEGORY_SOLID) {
+            status = analysis_resolve_element_material(
+                model, element, material, temperature_total,
+                &resolved_material, error);
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
+            material = &resolved_material;
+        }
+        if (info->category == CCX_CATEGORY_TRUSS) {
+            status = ccx_truss_geometry(
+                model->nodes[element->node_index[0]].xyz,
+                model->nodes[element->node_index[1]].xyz,
+                &truss_geometry, error);
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
+            axial_strain = 0.0;
+            for (a = 0; a < 3; ++a) {
+                axial_strain +=
+                    (global_displacement[3 + a] - global_displacement[a]) *
+                    truss_geometry.direction[a];
+            }
+            axial_strain /= truss_geometry.length;
+            {
+                double delta_temperature =
+                    0.5 * (nodal_temperature[0] + nodal_temperature[1]);
+                double mechanical_axial_strain = axial_strain;
+                status = ccx_elastic_thermal_strain(
+                    material, delta_temperature, thermal_strain, error);
+                if (status != CCX_OK) {
+                    goto cleanup;
+                }
+                mechanical_axial_strain -= thermal_strain[0];
+                status = ccx_truss_stress(&truss_geometry, material,
+                                          mechanical_axial_strain, stress,
+                                          &axial_stress, error);
+            }
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
+            axial_force = axial_stress * section->area;
+            result->element_axial_stress[i] = axial_stress;
+            result->element_axial_force[i] = axial_force;
+            ip = (int)result->element_ip_offset[i];
+            for (a = 0; a < 6; ++a) {
+                static const int pair_i[6] = {0, 1, 2, 0, 0, 1};
+                static const int pair_j[6] = {0, 1, 2, 1, 2, 2};
+                result->element_stress[(size_t)ip * 6 + (size_t)a] = stress[a];
+                result->element_strain[(size_t)ip * 6 + (size_t)a] =
+                    axial_strain * truss_geometry.direction[pair_i[a]] *
+                    truss_geometry.direction[pair_j[a]];
+            }
+            memset(local_internal, 0, (size_t)local_dof_count * sizeof(*local_internal));
+            for (a = 0; a < 3; ++a) {
+                end_force[a] = axial_force * truss_geometry.direction[a];
+            }
+            for (a = 0; a < 2; ++a) {
+                double sign = (a == 0) ? -1.0 : 1.0;
+                ccx_int node_index = element->node_index[a];
+                for (b = 0; b < 3; ++b) {
+                    local_internal[a * 3 + b] = sign * end_force[b];
+                    reaction_global[node_index * 6 + b] += sign * end_force[b];
+                }
+                for (b = 0; b < 6; ++b) {
+                    result->nodal_stress[node_index * 6 + (size_t)b] += stress[b];
+                    result->nodal_strain[node_index * 6 + (size_t)b] +=
+                        result->element_strain[(size_t)ip * 6 + (size_t)b];
+                }
+                node_weights[node_index] += 1.0;
+            }
+            scatter_internal_vector(global_dof, local_internal, local_dof_count,
+                                    free_internal, free_index, expansions);
+        } else if (info->category == CCX_CATEGORY_BEAM) {
+            status = build_beam_geometry(model, element, section,
+                                         &beam_geometry, error);
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
+            {
+                double local_u[CCX_MAX_ELEMENT_DOFS];
+                double delta_temperature;
+                double thermal_axial_strain = 0.0;
+                ccx_beam_global_to_local(&beam_geometry, global_displacement,
+                                         local_u);
+                if (element->node_count == 2) {
+                    delta_temperature =
+                        0.5 * (nodal_temperature[0] +
+                               nodal_temperature[1]);
+                } else {
+                    delta_temperature = (nodal_temperature[0] +
+                                         4.0 * nodal_temperature[1] +
+                                         nodal_temperature[2]) / 6.0;
+                }
+                status = ccx_elastic_thermal_strain(
+                    material, delta_temperature, thermal_strain, error);
+                if (status != CCX_OK) {
+                    goto cleanup;
+                }
+                thermal_axial_strain = thermal_strain[0];
+                status = ccx_beam_axial_results(element->type, &beam_geometry,
+                                                section, material, local_u,
+                                                thermal_axial_strain,
+                                                stress, strain, error);
+                if (status != CCX_OK) {
+                    goto cleanup;
+                }
+            }
+            ip = (int)result->element_ip_offset[i];
+            for (a = 0; a < 6; ++a) {
+                result->element_stress[(size_t)ip * 6 + (size_t)a] = stress[a];
+                result->element_strain[(size_t)ip * 6 + (size_t)a] = strain[a];
+            }
+            for (a = 0; a < element->node_count; ++a) {
+                ccx_int node_index = element->node_index[a];
+                for (b = 0; b < 6; ++b) {
+                    result->nodal_stress[node_index * 6 + (size_t)b] += stress[b];
+                    result->nodal_strain[node_index * 6 + (size_t)b] += strain[b];
+                }
+                node_weights[node_index] += 1.0;
+            }
+            status = ccx_beam_stiffness(element->type, &beam_geometry, section,
+                                        material, stiffness, error);
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
+            memset(local_internal, 0, (size_t)local_dof_count * sizeof(*local_internal));
+            for (a = 0; a < local_dof_count; ++a) {
+                for (b = 0; b < local_dof_count; ++b) {
+                    local_internal[a] +=
+                        stiffness[a * local_dof_count + b] *
+                        global_displacement[b];
+                }
+                reaction_global[global_dof[a]] += local_internal[a];
+            }
+            scatter_internal_vector(global_dof, local_internal, local_dof_count,
+                                    free_internal, free_index, expansions);
+        } else if (info->category == CCX_CATEGORY_SHELL) {
+            double local_u[CCX_MAX_ELEMENT_DOFS];
+            int shell_ip = 0;
+            status = build_shell_geometry(model, element, section,
+                                          &shell_geometry, error);
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
+            ccx_shell_global_to_local(&shell_geometry, global_displacement,
+                                      local_u);
+            status = ccx_shell_integration_results(&shell_geometry, material,
+                                                   local_u, nodal_temperature,
+                                                   points, 27,
+                                                   &shell_ip, error);
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
+            ip = (int)result->element_ip_offset[i];
+            memset(local_nodal_stress, 0, sizeof(local_nodal_stress));
+            memset(local_nodal_strain, 0, sizeof(local_nodal_strain));
+            for (b = 0; b < shell_ip; ++b) {
+                for (c = 0; c < 6; ++c) {
+                    result->element_stress[((size_t)ip + (size_t)b) * 6 +
+                                           (size_t)c] = points[b].stress[c];
+                    result->element_strain[((size_t)ip + (size_t)b) * 6 +
+                                           (size_t)c] = points[b].strain[c];
+                    local_nodal_stress[c] += points[b].stress[c];
+                    local_nodal_strain[c] += points[b].strain[c];
+                }
+            }
+            for (c = 0; c < 6; ++c) {
+                local_nodal_stress[c] /= (double)shell_ip;
+                local_nodal_strain[c] /= (double)shell_ip;
+            }
+            for (a = 0; a < element->node_count; ++a) {
+                ccx_int node_index = element->node_index[a];
+                for (c = 0; c < 6; ++c) {
+                    result->nodal_stress[node_index * 6 + (size_t)c] +=
+                        local_nodal_stress[c];
+                    result->nodal_strain[node_index * 6 + (size_t)c] +=
+                        local_nodal_strain[c];
+                }
+                node_weights[node_index] += 1.0;
+            }
+            status = ccx_shell_stiffness(&shell_geometry, material, stiffness,
+                                         error);
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
+            memset(local_internal, 0, (size_t)local_dof_count * sizeof(*local_internal));
+            for (a = 0; a < local_dof_count; ++a) {
+                for (b = 0; b < local_dof_count; ++b) {
+                    local_internal[a] +=
+                        stiffness[a * local_dof_count + b] *
+                        global_displacement[b];
+                }
+                reaction_global[global_dof[a]] += local_internal[a];
+            }
+            scatter_internal_vector(global_dof, local_internal, local_dof_count,
+                                    free_internal, free_index, expansions);
+        } else {
+            for (a = 0; a < local_dof_count; ++a) {
+                local_displacement[a] = global_displacement[a];
+            }
+            status = build_solid_geometry(model, element, section,
+                                          &solid_geometry, error);
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
+            status = analysis_set_solid_temperature(
+                model, element, temperature_total, &solid_geometry, error);
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
+            ip = 0;
+            status = ccx_solid_integration_results(
+                &solid_geometry, material, local_displacement, nodal_temperature,
+                points, 27, &ip, error);
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
+            for (b = 0; b < ip; ++b) {
+                for (c = 0; c < 6; ++c) {
+                    point_stress_values[b * 6 + c] = points[b].stress[c];
+                    point_strain_values[b * 6 + c] = points[b].strain[c];
+                }
+            }
+            status = ccx_solid_extrapolate_to_nodes(
+                &solid_geometry, point_stress_values, ip,
+                local_nodal_stress, 6, error);
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
+            status = ccx_solid_extrapolate_to_nodes(
+                &solid_geometry, point_strain_values, ip,
+                local_nodal_strain, 6, error);
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
+            for (a = 0; a < element->node_count; ++a) {
+                ccx_int node_index = element->node_index[a];
+                for (c = 0; c < 6; ++c) {
+                    result->nodal_stress[node_index * 6 + (size_t)c] +=
+                        local_nodal_stress[a * 6 + c];
+                    result->nodal_strain[node_index * 6 + (size_t)c] +=
+                        local_nodal_strain[a * 6 + c];
+                }
+                node_weights[node_index] += 1.0;
+            }
+            ip_count = (int)result->element_ip_offset[i];
+            for (b = 0; b < ip; ++b) {
+                for (c = 0; c < 6; ++c) {
+                    result->element_stress[((size_t)ip_count + (size_t)b) * 6 +
+                                           (size_t)c] = points[b].stress[c];
+                    result->element_strain[((size_t)ip_count + (size_t)b) * 6 +
+                                           (size_t)c] = points[b].strain[c];
+                }
+            }
+            status = ccx_solid_stiffness(&solid_geometry, material, stiffness,
+                                         error);
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
+            memset(local_internal, 0,
+                   (size_t)local_dof_count * sizeof(*local_internal));
+            for (a = 0; a < local_dof_count; ++a) {
+                for (b = 0; b < local_dof_count; ++b) {
+                    local_internal[a] +=
+                        stiffness[a * local_dof_count + b] *
+                        local_displacement[b];
+                }
+            }
+            any_temperature = 0;
+            for (a = 0; a < element->node_count; ++a) {
+                if (nodal_temperature[a] != 0.0) {
+                    any_temperature = 1;
+                }
+            }
+            if (any_temperature) {
+                memset(local_load, 0,
+                       (size_t)local_dof_count * sizeof(*local_load));
+                status = ccx_solid_thermal_load(
+                    &solid_geometry, material, nodal_temperature, local_load,
+                    error);
+                if (status != CCX_OK) {
+                    goto cleanup;
+                }
+                for (a = 0; a < local_dof_count; ++a) {
+                    local_internal[a] -= local_load[a];
+                }
+            }
+            for (a = 0; a < local_dof_count; ++a) {
+                reaction_global[global_dof[a]] += local_internal[a];
+            }
+            scatter_internal_vector(global_dof, local_internal, local_dof_count,
+                                    free_internal, free_index, expansions);
+        }
+    }
+    for (i = 0; i < (size_t)model->node_count; ++i) {
+        if (node_weights[i] > 0.0) {
+            for (j = 0; j < 6; ++j) {
+                result->nodal_stress[i * 6 + j] /= node_weights[i];
+                result->nodal_strain[i * 6 + j] /= node_weights[i];
+            }
+        }
+    }
+
+    status = CCX_OK;
+
+cleanup:
+    free(global_displacement);
+    free(local_internal);
+    free(local_displacement);
+    free(local_load);
+    free(stiffness);
+    free(node_weights);
+    return status;
+}
+
+/*
+ * 由给定整体位移计算线性静力单元应力/应变和节点平均结果。
+ * model：模型；spec：分析请求（提供温度覆盖）；global_solution：长度
+ * 6*node_count 的整体位移向量；result：调用前已初始化且为空的结果结构，调用后
+ * 拥有单元和节点结果数组；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败释放已分配结果数组并返回相应错误码。
+ * 该函数复用线性静力单元结果和节点聚合逻辑，供动力学快照单元输出调用。
+ */
+int ccx_analysis_evaluate_linear_results(const CcxModel *model,
+                                         const CcxAnalysisSpec *spec,
+                                         const double *global_solution,
+                                         CcxStaticResult *result,
+                                         CcxError *error)
+{
+    size_t global_dof_count;
+    size_t total_ip = 0;
+    size_t alloc_ip;
+    size_t i;
+    double *temperature_change = NULL;
+    double *temperature_total = NULL;
+    double *dummy_reaction = NULL;
+    double *dummy_free = NULL;
+    ccx_int *dummy_index = NULL;
+    CcxDofExpansion *dummy_expansions = NULL;
+    int status = CCX_OK;
+
+    if (model == NULL || spec == NULL || global_solution == NULL ||
+        result == NULL || error == NULL) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "线性单元结果计算参数为空");
+        return error->code;
+    }
+    if (result->element_stress != NULL || result->nodal_stress != NULL ||
+        result->element_ip_offset != NULL) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "线性单元结果计算要求结果结构已初始化且为空");
+        return error->code;
+    }
+    global_dof_count = (size_t)model->node_count * 6;
+    temperature_change = (double *)calloc(
+        (size_t)model->node_count > 0 ? (size_t)model->node_count : 1,
+        sizeof(*temperature_change));
+    temperature_total = (double *)calloc(
+        (size_t)model->node_count > 0 ? (size_t)model->node_count : 1,
+        sizeof(*temperature_total));
+    dummy_reaction = (double *)calloc(
+        global_dof_count > 0 ? global_dof_count : 1, sizeof(*dummy_reaction));
+    dummy_free = (double *)calloc(1, sizeof(*dummy_free));
+    dummy_index = (ccx_int *)malloc(
+        (global_dof_count > 0 ? global_dof_count : 1) * sizeof(*dummy_index));
+    dummy_expansions = (CcxDofExpansion *)calloc(
+        global_dof_count > 0 ? global_dof_count : 1,
+        sizeof(*dummy_expansions));
+    result->element_ip_offset = (ccx_int *)calloc(
+        (size_t)model->element_count + 1, sizeof(*result->element_ip_offset));
+    result->element_ip_count = (int *)calloc(
+        (size_t)model->element_count > 0 ? (size_t)model->element_count : 1,
+        sizeof(*result->element_ip_count));
+    result->element_axial_stress = (double *)calloc(
+        (size_t)model->element_count > 0 ? (size_t)model->element_count : 1,
+        sizeof(*result->element_axial_stress));
+    result->element_axial_force = (double *)calloc(
+        (size_t)model->element_count > 0 ? (size_t)model->element_count : 1,
+        sizeof(*result->element_axial_force));
+    result->nodal_stress = (double *)calloc(
+        (size_t)model->node_count * 6 > 0 ? (size_t)model->node_count * 6 : 1,
+        sizeof(*result->nodal_stress));
+    result->nodal_strain = (double *)calloc(
+        (size_t)model->node_count * 6 > 0 ? (size_t)model->node_count * 6 : 1,
+        sizeof(*result->nodal_strain));
+    if (temperature_change == NULL || temperature_total == NULL ||
+        dummy_reaction == NULL || dummy_free == NULL || dummy_index == NULL ||
+        dummy_expansions == NULL || result->element_ip_offset == NULL ||
+        result->element_ip_count == NULL ||
+        result->element_axial_stress == NULL ||
+        result->element_axial_force == NULL ||
+        result->nodal_stress == NULL || result->nodal_strain == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "分配线性单元结果数组失败");
+        status = error->code;
+        goto cleanup;
+    }
+    for (i = 0; i < global_dof_count; ++i) {
+        dummy_index[i] = CCX_INDEX_NONE;
+    }
+    for (i = 0; i < (size_t)model->node_count; ++i) {
+        temperature_total[i] = model->nodes[i].initial_temperature;
+    }
+    for (i = 0; i < (size_t)spec->temperature_count; ++i) {
+        ccx_int node = spec->temperatures[i].node_index;
+        temperature_total[node] = spec->temperatures[i].value;
+    }
+    for (i = 0; i < (size_t)model->node_count; ++i) {
+        temperature_change[i] =
+            temperature_total[i] - model->nodes[i].initial_temperature;
+    }
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        const CcxElement *element = &model->elements[i];
+        const CcxElementTypeInfo *info =
+            ccx_element_type_info(element->type);
+        int ip_count;
+        if (info == NULL) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "单元类型无效");
+            status = error->code;
+            goto cleanup;
+        }
+        if (info->category == CCX_CATEGORY_TRUSS ||
+            info->category == CCX_CATEGORY_BEAM) {
+            ip_count = 1;
+        } else if (info->category == CCX_CATEGORY_SOLID ||
+                   info->category == CCX_CATEGORY_SHELL) {
+            ip_count = info->integration_point_count;
+        } else {
+            ip_count = 0;
+        }
+        result->element_ip_offset[i] = (ccx_int)total_ip;
+        result->element_ip_count[i] = ip_count;
+        total_ip += (size_t)ip_count;
+    }
+    result->element_ip_offset[model->element_count] = (ccx_int)total_ip;
+    alloc_ip = total_ip > 0 ? total_ip : 1;
+    result->element_stress = (double *)calloc(
+        alloc_ip * 6, sizeof(*result->element_stress));
+    result->element_strain = (double *)calloc(
+        alloc_ip * 6, sizeof(*result->element_strain));
+    if (result->element_stress == NULL || result->element_strain == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "分配线性单元积分点结果数组失败");
+        status = error->code;
+        goto cleanup;
+    }
+    status = analysis_collect_linear_results(
+        model, global_solution, temperature_change, temperature_total,
+        dummy_reaction, dummy_free, dummy_index, dummy_expansions, result,
+        error);
+
+cleanup:
+    free(dummy_expansions);
+    free(dummy_index);
+    free(dummy_free);
+    free(dummy_reaction);
+    free(temperature_total);
+    free(temperature_change);
+    if (status != CCX_OK) {
+        ccx_static_result_free(result);
+    }
+    return status;
+}
+
+/*
  * 执行一个线性静力分析步，装配总刚、施加机械与温度载荷、求解并提取结果。
  * model：已解析并校验的模型；spec：分析请求；result：调用前已初始化且调用后拥有
  * 新结果数组的结果对象；error：错误对象。
@@ -1195,18 +1782,9 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
     double *reaction_global = NULL;
     double *temperature_change = NULL;
     double *temperature_total = NULL;
-    double *node_weights = NULL;
     CcxSolverEntry *entries = NULL;
     double *stiffness = NULL;
     double *local_load = NULL;
-    double *local_displacement = NULL;
-    double *local_internal = NULL;
-    double *global_displacement = NULL;
-    CcxSolidPointResult points[27];
-    double point_stress_values[27 * CCX_SOLID_COMPONENTS];
-    double point_strain_values[27 * CCX_SOLID_COMPONENTS];
-    double local_nodal_stress[CCX_MAX_ELEMENT_NODES * CCX_SOLID_COMPONENTS];
-    double local_nodal_strain[CCX_MAX_ELEMENT_NODES * CCX_SOLID_COMPONENTS];
     double nodal_temperature[CCX_MAX_ELEMENT_NODES];
     ccx_int global_dof[CCX_MAX_ELEMENT_DOFS];
     const CcxElement *element;
@@ -1221,22 +1799,13 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
     double truss_stiffness[36];
     double max_diagonal = 0.0;
     double diag_limit;
-    double end_force[3];
     int dof_per_node;
     int local_dof_count;
     int a;
     int b;
-    int c;
-    int ip;
     int ip_count;
     int any_temperature;
     CcxSolverInfo solver_info;
-    double axial_strain;
-    double axial_stress;
-    double axial_force;
-    double stress[6];
-    double strain[6];
-    double thermal_strain[6];
 
     if (spec->nlgeom || ccx_model_has_material_nonlinearity(model) ||
         model->contact_pair_count > 0 || model->tie_count > 0) {
@@ -1388,18 +1957,10 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
     stiffness = (double *)malloc(CCX_MAX_ELEMENT_DOFS *
                                  CCX_MAX_ELEMENT_DOFS * sizeof(*stiffness));
     local_load = (double *)malloc(CCX_MAX_ELEMENT_DOFS * sizeof(*local_load));
-    local_displacement = (double *)calloc(CCX_MAX_ELEMENT_DOFS,
-                                          sizeof(*local_displacement));
-    local_internal = (double *)calloc(CCX_MAX_ELEMENT_DOFS,
-                                      sizeof(*local_internal));
-    global_displacement = (double *)calloc(CCX_MAX_ELEMENT_DOFS,
-                                           sizeof(*global_displacement));
     if (diagonal == NULL || rhs == NULL || rhs_mechanical == NULL ||
         free_size_solution == NULL ||
         global_solution == NULL || external == NULL || free_internal == NULL ||
-        reaction_global == NULL || stiffness == NULL || local_load == NULL ||
-        local_displacement == NULL || local_internal == NULL ||
-        global_displacement == NULL) {
+        reaction_global == NULL || stiffness == NULL || local_load == NULL) {
         ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配分析工作数组失败");
         status = error->code;
         goto cleanup;
@@ -1834,15 +2395,13 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
     result->element_ip_count =
         (int *)calloc((size_t)model->element_count,
                       sizeof(*result->element_ip_count));
-    node_weights = (double *)calloc((size_t)model->node_count,
-                                    sizeof(*node_weights));
     if (result->displacements == NULL || result->rotations == NULL ||
         result->reactions == NULL || result->reaction_moments == NULL ||
         result->nodal_stress == NULL || result->nodal_strain == NULL ||
         result->element_axial_stress == NULL ||
         result->element_axial_force == NULL ||
         result->element_ip_offset == NULL ||
-        result->element_ip_count == NULL || node_weights == NULL) {
+        result->element_ip_count == NULL) {
         ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配静力结果数组失败");
         status = error->code;
         goto cleanup;
@@ -1887,349 +2446,11 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
         }
     }
 
-    for (i = 0; i < (size_t)model->element_count; ++i) {
-        element = &model->elements[i];
-        info = ccx_element_type_info(element->type);
-        dof_per_node = info->dof_per_node;
-        local_dof_count = element->node_count * dof_per_node;
-        element_global_dofs(element, global_dof);
-        for (a = 0; a < local_dof_count; ++a) {
-            global_displacement[a] = global_solution[global_dof[a]];
-        }
-        if (info->category == CCX_CATEGORY_SPRING ||
-            info->category == CCX_CATEGORY_DASHPOT) {
-            if (info->category == CCX_CATEGORY_DASHPOT) {
-                continue;
-            }
-            {
-                double coordinates[CCX_MAX_ELEMENT_NODES][3];
-                element_coordinates(model, element, coordinates);
-                status = ccx_connection_stiffness(
-                    element, (const double (*)[3])coordinates, stiffness, error);
-                if (status != CCX_OK) {
-                    goto cleanup;
-                }
-            }
-            for (a = 0; a < local_dof_count; ++a) {
-                local_internal[a] = 0.0;
-                for (b = 0; b < local_dof_count; ++b) {
-                    local_internal[a] +=
-                        stiffness[a * local_dof_count + b] *
-                        global_displacement[b];
-                }
-                reaction_global[global_dof[a]] += local_internal[a];
-            }
-            scatter_internal_vector(global_dof, local_internal, local_dof_count,
-                                    free_internal, free_index, expansions);
-            continue;
-        }
-        section = &model->sections[element->section_index];
-        material = &model->materials[section->material_index];
-        for (a = 0; a < element->node_count; ++a) {
-            nodal_temperature[a] = temperature_change[element->node_index[a]];
-        }
-        if (info->category != CCX_CATEGORY_SOLID) {
-            status = analysis_resolve_element_material(
-                model, element, material, temperature_total,
-                &resolved_material, error);
-            if (status != CCX_OK) {
-                goto cleanup;
-            }
-            material = &resolved_material;
-        }
-        if (info->category == CCX_CATEGORY_TRUSS) {
-            status = ccx_truss_geometry(
-                model->nodes[element->node_index[0]].xyz,
-                model->nodes[element->node_index[1]].xyz,
-                &truss_geometry, error);
-            if (status != CCX_OK) {
-                goto cleanup;
-            }
-            axial_strain = 0.0;
-            for (a = 0; a < 3; ++a) {
-                axial_strain +=
-                    (global_displacement[3 + a] - global_displacement[a]) *
-                    truss_geometry.direction[a];
-            }
-            axial_strain /= truss_geometry.length;
-            {
-                double delta_temperature =
-                    0.5 * (nodal_temperature[0] + nodal_temperature[1]);
-                double mechanical_axial_strain = axial_strain;
-                status = ccx_elastic_thermal_strain(
-                    material, delta_temperature, thermal_strain, error);
-                if (status != CCX_OK) {
-                    goto cleanup;
-                }
-                mechanical_axial_strain -= thermal_strain[0];
-                status = ccx_truss_stress(&truss_geometry, material,
-                                          mechanical_axial_strain, stress,
-                                          &axial_stress, error);
-            }
-            if (status != CCX_OK) {
-                goto cleanup;
-            }
-            axial_force = axial_stress * section->area;
-            result->element_axial_stress[i] = axial_stress;
-            result->element_axial_force[i] = axial_force;
-            ip = (int)result->element_ip_offset[i];
-            for (a = 0; a < 6; ++a) {
-                static const int pair_i[6] = {0, 1, 2, 0, 0, 1};
-                static const int pair_j[6] = {0, 1, 2, 1, 2, 2};
-                result->element_stress[(size_t)ip * 6 + (size_t)a] = stress[a];
-                result->element_strain[(size_t)ip * 6 + (size_t)a] =
-                    axial_strain * truss_geometry.direction[pair_i[a]] *
-                    truss_geometry.direction[pair_j[a]];
-            }
-            memset(local_internal, 0, (size_t)local_dof_count * sizeof(*local_internal));
-            for (a = 0; a < 3; ++a) {
-                end_force[a] = axial_force * truss_geometry.direction[a];
-            }
-            for (a = 0; a < 2; ++a) {
-                double sign = (a == 0) ? -1.0 : 1.0;
-                ccx_int node_index = element->node_index[a];
-                for (b = 0; b < 3; ++b) {
-                    local_internal[a * 3 + b] = sign * end_force[b];
-                    reaction_global[node_index * 6 + b] += sign * end_force[b];
-                }
-                for (b = 0; b < 6; ++b) {
-                    result->nodal_stress[node_index * 6 + (size_t)b] += stress[b];
-                    result->nodal_strain[node_index * 6 + (size_t)b] +=
-                        result->element_strain[(size_t)ip * 6 + (size_t)b];
-                }
-                node_weights[node_index] += 1.0;
-            }
-            scatter_internal_vector(global_dof, local_internal, local_dof_count,
-                                    free_internal, free_index, expansions);
-        } else if (info->category == CCX_CATEGORY_BEAM) {
-            status = build_beam_geometry(model, element, section,
-                                         &beam_geometry, error);
-            if (status != CCX_OK) {
-                goto cleanup;
-            }
-            {
-                double local_u[CCX_MAX_ELEMENT_DOFS];
-                double delta_temperature;
-                double thermal_axial_strain = 0.0;
-                ccx_beam_global_to_local(&beam_geometry, global_displacement,
-                                         local_u);
-                if (element->node_count == 2) {
-                    delta_temperature =
-                        0.5 * (nodal_temperature[0] +
-                               nodal_temperature[1]);
-                } else {
-                    delta_temperature = (nodal_temperature[0] +
-                                         4.0 * nodal_temperature[1] +
-                                         nodal_temperature[2]) / 6.0;
-                }
-                status = ccx_elastic_thermal_strain(
-                    material, delta_temperature, thermal_strain, error);
-                if (status != CCX_OK) {
-                    goto cleanup;
-                }
-                thermal_axial_strain = thermal_strain[0];
-                status = ccx_beam_axial_results(element->type, &beam_geometry,
-                                                section, material, local_u,
-                                                thermal_axial_strain,
-                                                stress, strain, error);
-                if (status != CCX_OK) {
-                    goto cleanup;
-                }
-            }
-            ip = (int)result->element_ip_offset[i];
-            for (a = 0; a < 6; ++a) {
-                result->element_stress[(size_t)ip * 6 + (size_t)a] = stress[a];
-                result->element_strain[(size_t)ip * 6 + (size_t)a] = strain[a];
-            }
-            for (a = 0; a < element->node_count; ++a) {
-                ccx_int node_index = element->node_index[a];
-                for (b = 0; b < 6; ++b) {
-                    result->nodal_stress[node_index * 6 + (size_t)b] += stress[b];
-                    result->nodal_strain[node_index * 6 + (size_t)b] += strain[b];
-                }
-                node_weights[node_index] += 1.0;
-            }
-            status = ccx_beam_stiffness(element->type, &beam_geometry, section,
-                                        material, stiffness, error);
-            if (status != CCX_OK) {
-                goto cleanup;
-            }
-            memset(local_internal, 0, (size_t)local_dof_count * sizeof(*local_internal));
-            for (a = 0; a < local_dof_count; ++a) {
-                for (b = 0; b < local_dof_count; ++b) {
-                    local_internal[a] +=
-                        stiffness[a * local_dof_count + b] *
-                        global_displacement[b];
-                }
-                reaction_global[global_dof[a]] += local_internal[a];
-            }
-            scatter_internal_vector(global_dof, local_internal, local_dof_count,
-                                    free_internal, free_index, expansions);
-        } else if (info->category == CCX_CATEGORY_SHELL) {
-            double local_u[CCX_MAX_ELEMENT_DOFS];
-            int shell_ip = 0;
-            status = build_shell_geometry(model, element, section,
-                                          &shell_geometry, error);
-            if (status != CCX_OK) {
-                goto cleanup;
-            }
-            ccx_shell_global_to_local(&shell_geometry, global_displacement,
-                                      local_u);
-            status = ccx_shell_integration_results(&shell_geometry, material,
-                                                   local_u, nodal_temperature,
-                                                   points, 27,
-                                                   &shell_ip, error);
-            if (status != CCX_OK) {
-                goto cleanup;
-            }
-            ip = (int)result->element_ip_offset[i];
-            memset(local_nodal_stress, 0, sizeof(local_nodal_stress));
-            memset(local_nodal_strain, 0, sizeof(local_nodal_strain));
-            for (b = 0; b < shell_ip; ++b) {
-                for (c = 0; c < 6; ++c) {
-                    result->element_stress[((size_t)ip + (size_t)b) * 6 +
-                                           (size_t)c] = points[b].stress[c];
-                    result->element_strain[((size_t)ip + (size_t)b) * 6 +
-                                           (size_t)c] = points[b].strain[c];
-                    local_nodal_stress[c] += points[b].stress[c];
-                    local_nodal_strain[c] += points[b].strain[c];
-                }
-            }
-            for (c = 0; c < 6; ++c) {
-                local_nodal_stress[c] /= (double)shell_ip;
-                local_nodal_strain[c] /= (double)shell_ip;
-            }
-            for (a = 0; a < element->node_count; ++a) {
-                ccx_int node_index = element->node_index[a];
-                for (c = 0; c < 6; ++c) {
-                    result->nodal_stress[node_index * 6 + (size_t)c] +=
-                        local_nodal_stress[c];
-                    result->nodal_strain[node_index * 6 + (size_t)c] +=
-                        local_nodal_strain[c];
-                }
-                node_weights[node_index] += 1.0;
-            }
-            status = ccx_shell_stiffness(&shell_geometry, material, stiffness,
-                                         error);
-            if (status != CCX_OK) {
-                goto cleanup;
-            }
-            memset(local_internal, 0, (size_t)local_dof_count * sizeof(*local_internal));
-            for (a = 0; a < local_dof_count; ++a) {
-                for (b = 0; b < local_dof_count; ++b) {
-                    local_internal[a] +=
-                        stiffness[a * local_dof_count + b] *
-                        global_displacement[b];
-                }
-                reaction_global[global_dof[a]] += local_internal[a];
-            }
-            scatter_internal_vector(global_dof, local_internal, local_dof_count,
-                                    free_internal, free_index, expansions);
-        } else {
-            for (a = 0; a < local_dof_count; ++a) {
-                local_displacement[a] = global_displacement[a];
-            }
-            status = build_solid_geometry(model, element, section,
-                                          &solid_geometry, error);
-            if (status != CCX_OK) {
-                goto cleanup;
-            }
-            status = analysis_set_solid_temperature(
-                model, element, temperature_total, &solid_geometry, error);
-            if (status != CCX_OK) {
-                goto cleanup;
-            }
-            ip = 0;
-            status = ccx_solid_integration_results(
-                &solid_geometry, material, local_displacement, nodal_temperature,
-                points, 27, &ip, error);
-            if (status != CCX_OK) {
-                goto cleanup;
-            }
-            for (b = 0; b < ip; ++b) {
-                for (c = 0; c < 6; ++c) {
-                    point_stress_values[b * 6 + c] = points[b].stress[c];
-                    point_strain_values[b * 6 + c] = points[b].strain[c];
-                }
-            }
-            status = ccx_solid_extrapolate_to_nodes(
-                &solid_geometry, point_stress_values, ip,
-                local_nodal_stress, 6, error);
-            if (status != CCX_OK) {
-                goto cleanup;
-            }
-            status = ccx_solid_extrapolate_to_nodes(
-                &solid_geometry, point_strain_values, ip,
-                local_nodal_strain, 6, error);
-            if (status != CCX_OK) {
-                goto cleanup;
-            }
-            for (a = 0; a < element->node_count; ++a) {
-                ccx_int node_index = element->node_index[a];
-                for (c = 0; c < 6; ++c) {
-                    result->nodal_stress[node_index * 6 + (size_t)c] +=
-                        local_nodal_stress[a * 6 + c];
-                    result->nodal_strain[node_index * 6 + (size_t)c] +=
-                        local_nodal_strain[a * 6 + c];
-                }
-                node_weights[node_index] += 1.0;
-            }
-            ip_count = (int)result->element_ip_offset[i];
-            for (b = 0; b < ip; ++b) {
-                for (c = 0; c < 6; ++c) {
-                    result->element_stress[((size_t)ip_count + (size_t)b) * 6 +
-                                           (size_t)c] = points[b].stress[c];
-                    result->element_strain[((size_t)ip_count + (size_t)b) * 6 +
-                                           (size_t)c] = points[b].strain[c];
-                }
-            }
-            status = ccx_solid_stiffness(&solid_geometry, material, stiffness,
-                                         error);
-            if (status != CCX_OK) {
-                goto cleanup;
-            }
-            memset(local_internal, 0,
-                   (size_t)local_dof_count * sizeof(*local_internal));
-            for (a = 0; a < local_dof_count; ++a) {
-                for (b = 0; b < local_dof_count; ++b) {
-                    local_internal[a] +=
-                        stiffness[a * local_dof_count + b] *
-                        local_displacement[b];
-                }
-            }
-            any_temperature = 0;
-            for (a = 0; a < element->node_count; ++a) {
-                if (nodal_temperature[a] != 0.0) {
-                    any_temperature = 1;
-                }
-            }
-            if (any_temperature) {
-                memset(local_load, 0,
-                       (size_t)local_dof_count * sizeof(*local_load));
-                status = ccx_solid_thermal_load(
-                    &solid_geometry, material, nodal_temperature, local_load,
-                    error);
-                if (status != CCX_OK) {
-                    goto cleanup;
-                }
-                for (a = 0; a < local_dof_count; ++a) {
-                    local_internal[a] -= local_load[a];
-                }
-            }
-            for (a = 0; a < local_dof_count; ++a) {
-                reaction_global[global_dof[a]] += local_internal[a];
-            }
-            scatter_internal_vector(global_dof, local_internal, local_dof_count,
-                                    free_internal, free_index, expansions);
-        }
-    }
-    for (i = 0; i < (size_t)model->node_count; ++i) {
-        if (node_weights[i] > 0.0) {
-            for (j = 0; j < 6; ++j) {
-                result->nodal_stress[i * 6 + j] /= node_weights[i];
-                result->nodal_strain[i * 6 + j] /= node_weights[i];
-            }
-        }
+    status = analysis_collect_linear_results(
+        model, global_solution, temperature_change, temperature_total,
+        reaction_global, free_internal, free_index, expansions, result, error);
+    if (status != CCX_OK) {
+        goto cleanup;
     }
     for (i = 0; i < (size_t)model->node_count; ++i) {
         for (j = 0; j < 3; ++j) {
@@ -2252,9 +2473,6 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
     status = CCX_OK;
 
 cleanup:
-    free(global_displacement);
-    free(local_internal);
-    free(local_displacement);
     free(local_load);
     free(stiffness);
     free(entries);
@@ -2280,7 +2498,6 @@ cleanup:
     free(active);
     free(temperature_change);
     free(temperature_total);
-    free(node_weights);
     if (status != CCX_OK) {
         ccx_static_result_free(result);
     }
@@ -2409,13 +2626,15 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
         ccx_error_set(error, CCX_ERR_INPUT, 0, "请求的特征值数量必须为正整数");
         return error->code;
     }
-    if (spec->node_print_u || spec->node_print_rf || spec->el_print_s ||
-        spec->el_print_e || spec->el_print_cent) {
+    if (spec->node_print_u || spec->node_print_rot ||
+        spec->node_print_nt || spec->node_print_rf || spec->el_print_s ||
+        spec->el_print_e || spec->el_print_peeq || spec->el_print_cent) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "阶段4尚未支持模态或屈曲步的 DAT 分量打印");
         return error->code;
     }
-    if (spec->el_file_s || spec->el_file_e || spec->node_file_rf) {
+    if (spec->el_file_s || spec->el_file_e || spec->el_file_peeq ||
+        spec->node_file_rf || spec->node_file_rot) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "阶段4只支持模态振型的节点位移 FRD 输出");
         return error->code;

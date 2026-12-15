@@ -1,4 +1,4 @@
-# 阶段1至阶段9及阶段10至阶段19扩展关键字登记表
+# 阶段1至阶段9及阶段10至阶段20扩展关键字登记表
 
 手册位置统一指 CalculiX 2.22 User's Manual 的 "Input deck format" 章节中同名关键字条目。
 
@@ -35,7 +35,7 @@
 | `*COUPLING` | `REF NODE`、`SURFACE`、`CONSTRAINT NAME` | 无 | `handle_coupling` | 线性与非线性运动耦合/方程消元算例 |
 | `*KINEMATIC` | 无选项 | 起始自由度[,终止自由度]，仅 1 到 3 | `handle_kinematic`、`parse_kinematic_data` | 线性与非线性运动耦合算例 |
 | `*INITIAL CONDITIONS` | `TYPE=TEMPERATURE`、`TYPE=DISPLACEMENT`、`TYPE=VELOCITY` | 温度：节点或节点集名,温度；位移/速度：节点或节点集名,自由度,初值 | `handle_initial_conditions`、`parse_initial_condition_data`、`parse_initial_motion_data` | C3D8 温度输入；阶段8初始位移/速度自由振动和错误输入测试 |
-| `*STEP` | `NLGEOM`、`INC` | 无 | `handle_step` | 全部算例；最多两个分析步；`INC` 现限制动态和非线性静力增量数，用于线性静力时忽略但校验正整数，用于模态或屈曲步时明确报错 |
+| `*STEP` | `NLGEOM`、`INC` | 无 | `handle_step` | 全部算例；最多两个分析步；`INC` 现限制动态和非线性静力增量数，用于线性静力时忽略但校验正整数，用于模态或屈曲步时明确报错；第二阶段开始时复位 `U/ROT/NT/V/RF/S/E/PEEQ/ENER` 等输出标志 |
 | `*STATIC` | `DIRECT` | 可为空；一行最多四个字段：初始增量、总时间、最小增量、最大增量；DIRECT 固定增量不自动调整 | `handle_static`、`parse_static_data` | 全部静力算例；几何非线性增量控制、固定增量与增量历史测试 |
 | `*DYNAMIC` | `ALPHA=`、`DIRECT`、`EXPLICIT` | 2 到 4 个字段：初始增量,总时间[,最小增量[,最大增量]] | `handle_dynamic`、`parse_dynamic_data` | 阶段8隐式/显式解析、错误输入、单自由度解析解和官方 dyncube/dyncubeexp |
 | `*DAMPING` | `ALPHA=`、`BETA=`；`STRUCTURAL` 明确报错 | 无 | `handle_damping` | 阶段8质量/刚度比例阻尼解析解测试 |
@@ -44,10 +44,10 @@
 | `*CLOAD` | 可选 `AMPLITUDE`（静力/非线性静力/动力） | 节点号或节点集名,自由度 1 到 6,集中力或弯矩；静力、动力或屈曲步 | `handle_cload`、`parse_cload_data` | 单杆、梁扭转/弯曲、壳拉伸、屈曲参考载荷、材料非线性循环载荷、阶段8斜坡振幅动力载荷 |
 | `*DLOAD` | 可选 `AMPLITUDE`（静力/非线性静力/动力；动力步拒绝 CENTRIF） | 实体 `P1..P6`（轴对称单元边压力按 `2*pi*r` 积分）；壳 `P`；梁 `P1/P2`；实体/梁/壳 `GRAV`；实体/桁架/梁/壳 `CENTRIF,ω²,x0,y0,z0,ax,ay,az`（9 字段，ω²>0，轴归一化，要求材料 `*DENSITY`，轴限制：平面平行 z、轴对称平行 y 且轴上点 x=0，同一单元仅一个 CENTRIF）；静力或屈曲步参考载荷；动力步 CENTRIF 明确报错 | `handle_dload`、`parse_dload_data`、`apply_dload_to_element`、`ccx_model_add_centrifugal` | 实体压力/重力、楔形压力、壳压力、梁分布载荷、振幅分布载荷解析、轴对称压力载荷、阶段18 CENTRIF 解析/错误边界、模块合力和整体解析测试、官方 `achtelc` |
 | `*TEMPERATURE` | 无选项 | 节点或节点集名,温度 | `handle_temperature`、`parse_temperature_data` | C3D8 温度输入；线性桁架/B31/B32/S4 自由热膨胀；非线性三维实体热膨胀；轴对称自由热膨胀测试 |
-| `*EL PRINT` | `ELSET`、`FREQUENCY`（0 到 `INT_MAX`）、`GLOBAL=YES` | 输出分量 `S`、`E`、`PEEQ`、`CENT`；`*EL PRINT,CENT` 输出与官方兼容的 `centrifugal force(element,omega square)` 块（无载荷元素为 0，位于应力块之后）；`*EL FILE` 的 `CENT` 明确报错；模态/屈曲步只接受 `FREQUENCY=0` 空块；动力步拒绝单元打印 | `handle_el_print`、`parse_el_print_data`、`write_dat_peeq`、`write_dat_centrifugal` | 官方算例、beam8f、shell2 手工运行、阶段9频率范围、塑性 PEEQ 输出测试、阶段18 `S,CENT` 块与顺序测试、官方 `achtelc` |
-| `*NODE PRINT` | `NSET`、`FREQUENCY`（0 到 `INT_MAX`） | 输出分量 `U`、`V`、`RF`；模态/屈曲步只接受 `FREQUENCY=0` 空块（`V` 仅动力步） | `handle_node_print`、`parse_node_print_data` | 阶段1-3 算例、beam8f、阶段8动力位移/速度输出、阶段9频率范围测试 |
-| `*NODE FILE` | `OUTPUT=3D`（可省略）、`FREQUENCY`（0 到 `INT_MAX`） | 输出分量 `U`、`V`、`RF`（`V` 仅动力步） | `handle_node_file`、`parse_node_file_data` | 官方 truss、planestrain、b31、官方 dyncube/dyncubeexp、阶段9频率范围测试 |
-| `*EL FILE` | `OUTPUT=3D`（可省略）、`FREQUENCY`（0 到 `INT_MAX`） | 输出分量 `S`、`E`、`NOE`、`ENER`（`ENER` 仅动力步） | `handle_el_file`、`parse_el_file_data` | 官方 truss、planestrain、b31、官方 dyncube/dyncubeexp、阶段9频率范围测试 |
+| `*EL PRINT` | `ELSET`、`FREQUENCY`（0 到 `INT_MAX`）、`GLOBAL=YES` | 输出分量 `S`、`E`、`PEEQ`、`CENT`；`*EL PRINT,CENT` 输出与官方兼容的 `centrifugal force(element,omega square)` 块（无载荷元素为 0，位于应力块之后）；`*EL FILE` 的 `CENT` 明确报错；模态/屈曲步只接受 `FREQUENCY=0` 空块；动力步支持 `S`、`E`（每个输出时刻由快照位移计算积分点应力/应变，含 ELSET 过滤和单元打印频率），动力 `PEEQ`、`CENT` 明确拒绝 | `handle_el_print`、`parse_el_print_data`、`write_dat_peeq`、`write_dat_centrifugal`、`write_dat_dynamic_file`、`ccx_analysis_evaluate_linear_results` | 官方算例、beam8f、shell2 手工运行、阶段9频率范围、塑性 PEEQ 输出测试、阶段18 `S,CENT` 块与顺序测试、官方 `achtelc`；阶段20单自由度隐式/显式桁架 S/E 解析值、动力 ELSET 过滤及实体/梁/壳快照一致性测试 |
+| `*NODE PRINT` | `NSET`、`FREQUENCY`（0 到 `INT_MAX`） | 输出分量 `U`、`ROT`、`NT`、`V`、`RF`；`ROT` 支持线性/非线性静力和动力快照；`NT` 仅支持线性/非线性静力（取初始温度加 `*TEMPERATURE` 覆盖值，支持 NSET 过滤和集合展开），动力步 `NT` 解析拒绝；模态/屈曲步只接受 `FREQUENCY=0` 空块（`V` 仅动力步） | `handle_node_print`、`parse_node_print_data`、`write_dat_rotation_values`、`write_dat_temperature` | 阶段1-3 算例、beam8f、阶段8动力位移/速度输出、阶段9频率范围测试；阶段20 ROT 解析值/动力 ROT、NT 初温/覆盖/NSET 过滤、非线性 NT 和拒绝测试 |
+| `*NODE FILE` | `OUTPUT=3D`（可省略）、`FREQUENCY`（0 到 `INT_MAX`） | 输出分量 `U`、`ROT`、`V`、`RF`（`V` 仅动力步）；`NT` 明确报错；模态/屈曲步只支持 `U` 振型输出 | `handle_node_file`、`parse_node_file_data`、`write_frd_rotation_values` | 官方 truss、planestrain、b31、官方 dyncube/dyncubeexp、阶段9频率范围测试；阶段20 ROT 块格式/解析值、动力 ROT 和 `*NODE FILE,NT` 拒绝测试 |
+| `*EL FILE` | `OUTPUT=3D`（可省略）、`FREQUENCY`（0 到 `INT_MAX`） | 输出分量 `S`、`E`、`PEEQ`、`NOE`、`ENER`（`ENER` 仅动力步；`PEEQ` 静态输出 FRD 标量块 `-4  PE          1    1` / `-5  PE          1    1    0    0`，线性结果为零；`SDV`、`CENT` 明确报错；动力 `PEEQ` 明确报错，动力支持 `S`/`E`/`ENER`） | `handle_el_file`、`parse_el_file_data`、`write_frd_pe`、`write_frd_dynamic_file` | 官方 truss、planestrain、b31、官方 dyncube/dyncubeexp、阶段9频率范围测试；阶段20塑性/线性立方体 PE 块、动力 S/E 解析值和实体/梁/壳一致性、SDV/动力 PEEQ 拒绝测试 |
 | `*END STEP` | 无选项 | 无 | `handle_end_step` | 全部算例 |
 
 ## 关键字登记检查

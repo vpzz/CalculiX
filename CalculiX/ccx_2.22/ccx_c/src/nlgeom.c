@@ -3423,6 +3423,9 @@ static int nl_prepare_result(CcxNlWorkspace *workspace,
         (size_t)model->node_count * 6, sizeof(*result->nodal_stress));
     result->nodal_strain = (double *)calloc(
         (size_t)model->node_count * 6, sizeof(*result->nodal_strain));
+    result->nodal_equivalent_plastic_strain = (double *)calloc(
+        (size_t)model->node_count,
+        sizeof(*result->nodal_equivalent_plastic_strain));
     result->element_axial_stress = (double *)calloc(
         (size_t)model->element_count, sizeof(*result->element_axial_stress));
     result->element_axial_force = (double *)calloc(
@@ -3434,6 +3437,7 @@ static int nl_prepare_result(CcxNlWorkspace *workspace,
     if (result->displacements == NULL || result->rotations == NULL ||
         result->reactions == NULL || result->reaction_moments == NULL ||
         result->nodal_stress == NULL || result->nodal_strain == NULL ||
+        result->nodal_equivalent_plastic_strain == NULL ||
         result->element_axial_stress == NULL ||
         result->element_axial_force == NULL ||
         result->element_ip_offset == NULL ||
@@ -3517,6 +3521,8 @@ static int nl_collect_element_results(CcxNlWorkspace *workspace,
     double point_strain_values[27 * CCX_SOLID_COMPONENTS];
     double local_nodal_stress[CCX_MAX_ELEMENT_NODES * CCX_SOLID_COMPONENTS];
     double local_nodal_strain[CCX_MAX_ELEMENT_NODES * CCX_SOLID_COMPONENTS];
+    double point_peeq_values[27];
+    double local_nodal_peeq[CCX_MAX_ELEMENT_NODES];
     double local_displacement[CCX_MAX_ELEMENT_DOFS];
     double local_temperature[CCX_MAX_ELEMENT_NODES];
     double local_total_temperature[CCX_MAX_ELEMENT_NODES];
@@ -3593,6 +3599,9 @@ static int nl_collect_element_results(CcxNlWorkspace *workspace,
                         (size_t)offset + (size_t)b] =
                         history[b].equivalent_plastic_strain;
                 }
+                point_peeq_values[b] =
+                    result->element_equivalent_plastic_strain[
+                        (size_t)offset + (size_t)b];
             }
             status = ccx_solid_extrapolate_to_nodes(
                 &cache->solid, point_stress_values, ip_count,
@@ -3601,6 +3610,11 @@ static int nl_collect_element_results(CcxNlWorkspace *workspace,
                 status = ccx_solid_extrapolate_to_nodes(
                     &cache->solid, point_strain_values, ip_count,
                     local_nodal_strain, 6, error);
+            }
+            if (status == CCX_OK) {
+                status = ccx_solid_extrapolate_to_nodes(
+                    &cache->solid, point_peeq_values, ip_count,
+                    local_nodal_peeq, 1, error);
             }
             if (status != CCX_OK) {
                 free(node_weights);
@@ -3614,6 +3628,8 @@ static int nl_collect_element_results(CcxNlWorkspace *workspace,
                     result->nodal_strain[node_index * 6 + (size_t)c] +=
                         local_nodal_strain[a * 6 + c];
                 }
+                result->nodal_equivalent_plastic_strain[node_index] +=
+                    local_nodal_peeq[a];
                 node_weights[node_index] += 1.0;
             }
         } else if (info->category == CCX_CATEGORY_TRUSS) {
@@ -3768,6 +3784,7 @@ static int nl_collect_element_results(CcxNlWorkspace *workspace,
                 result->nodal_strain[(size_t)a * 6 + (size_t)c] /=
                     node_weights[a];
             }
+            result->nodal_equivalent_plastic_strain[a] /= node_weights[a];
         }
     }
     free(node_weights);

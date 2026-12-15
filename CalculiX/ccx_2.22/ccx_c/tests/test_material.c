@@ -83,6 +83,59 @@ static int file_contains(const char *path, const char *needle)
 }
 
 /*
+ * 读取 FRD 文件中最后一次出现的标量节点结果块。
+ * path：文件路径；block：块名；model：模型；values：输出 node_count 数组。
+ * 返回值：找到并读取成功返回 1，否则返回 0。
+ */
+static int read_frd_last_scalar_block(const char *path, const char *block,
+                                      const CcxModel *model, double *values)
+{
+    FILE *file = fopen(path, "r");
+    char line[1024];
+    int in_block = 0;
+    int found = 0;
+    size_t i;
+
+    if (file == NULL) {
+        return 0;
+    }
+    memset(values, 0, (size_t)model->node_count * sizeof(*values));
+    while (fgets(line, sizeof(line), file) != NULL) {
+        if (strncmp(line, " -4", 3) == 0) {
+            char name[32];
+            if (sscanf(line + 3, "%31s", name) == 1 &&
+                strcmp(name, block) == 0) {
+                in_block = 1;
+                found = 1;
+            } else {
+                in_block = 0;
+            }
+            continue;
+        }
+        if (in_block && strncmp(line, " -3", 3) == 0) {
+            in_block = 0;
+            continue;
+        }
+        if (in_block && strncmp(line, " -1", 3) == 0) {
+            long node_id = strtol(line + 3, NULL, 10);
+            char field[16];
+            double value;
+            memcpy(field, line + 13, 12);
+            field[12] = '\0';
+            value = strtod(field, NULL);
+            for (i = 0; i < (size_t)model->node_count; ++i) {
+                if (model->nodes[i].id == (ccx_int)node_id) {
+                    values[i] = value;
+                    break;
+                }
+            }
+        }
+    }
+    fclose(file);
+    return found;
+}
+
+/*
  * 在测试工作目录写出输入文本并解析为模型和分析请求。
  * name：测试文件名；text：输入文本；model：输出模型；spec：输出分析请求；
  * error：错误对象。返回值：成功返回 CCX_OK，失败返回相应错误码。
@@ -2012,6 +2065,105 @@ static void test_peeq_print(void)
 }
 
 /*
+ * 检查 *EL FILE,PEEQ 的 FRD 标量块：塑性立方体节点值与结果数组一致，
+ * 线性弹性立方体输出零。
+ */
+static void test_peeq_file_output(void)
+{
+    static const char *const plastic_material =
+        "*MATERIAL,NAME=M\n*ELASTIC\n200000.,0.3\n"
+        "*PLASTIC\n200.,0.\n300.,0.1\n";
+    static const char *const elastic_material =
+        "*MATERIAL,NAME=M\n*ELASTIC\n200000.,0.3\n";
+    static const char *const old_tail =
+        "*NODE PRINT,NSET=NALL\nU,RF\n*NODE FILE\nU\n"
+        "*EL PRINT,ELSET=EALL\nS,E\n*END STEP\n";
+    static const char *const plastic_tail =
+        "*NODE PRINT,NSET=NALL\nU,RF\n*NODE FILE\nU\n"
+        "*EL PRINT,ELSET=EALL\nS,E,PEEQ\n*EL FILE\nS,E,PEEQ\n*END STEP\n";
+    static const char *const linear_tail =
+        "*NODE PRINT,NSET=NALL\nU,RF\n*NODE FILE\nU\n"
+        "*EL FILE\nPEEQ\n*END STEP\n";
+    char text[8192];
+    char base[1024];
+    char path[1100];
+    char *position;
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double values[8];
+    size_t i;
+    int status;
+
+    MAT_REQUIRE(build_cube_case(text, sizeof(text), plastic_material, "", "",
+                                "0.05,1.,1e-6,0.05", "", 260.0),
+                "构造塑性 PEEQ 文件输出输入失败");
+    position = strstr(text, old_tail);
+    MAT_REQUIRE(position != NULL, "应能找到塑性立方体输出块");
+    snprintf(position, sizeof(text) - (size_t)(position - text), "%s",
+             plastic_tail);
+    status = run_mat_case("mat_peeq_file_plastic.inp", text, &model, &spec,
+                          &result, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    MAT_REQUIRE(result.nodal_equivalent_plastic_strain != NULL,
+                "非线性结果应包含节点等效塑性应变数组");
+    for (i = 0; i < (size_t)model.node_count; ++i) {
+        MAT_CHECK(fabs(result.nodal_equivalent_plastic_strain[i] - 0.06) <
+                      1.0e-6,
+                  "塑性立方体节点等效塑性应变应为 0.06");
+    }
+    for (i = 0; i < (size_t)result.element_ip_offset[model.element_count];
+         ++i) {
+        MAT_CHECK(fabs(result.element_equivalent_plastic_strain[i] - 0.06) <
+                      1.0e-6,
+                  "塑性立方体积分点等效塑性应变应为 0.06");
+    }
+    snprintf(base, sizeof(base), "%s/mat_peeq_file_plastic", g_mat_workdir);
+    status = ccx_output_write_results(&model, &spec, &result, base, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    snprintf(path, sizeof(path), "%s.frd", base);
+    MAT_CHECK(file_contains(path, " -4  PE          1    1") &&
+                  file_contains(path, " -5  PE          1    1    0    0"),
+              "FRD 应包含官方命名的 PE 标量块定义");
+    MAT_REQUIRE(read_frd_last_scalar_block(path, "PE", &model, values),
+                "FRD 应包含 PE 节点数据块");
+    for (i = 0; i < (size_t)model.node_count; ++i) {
+        MAT_CHECK(fabs(values[i] - result.nodal_equivalent_plastic_strain[i]) <
+                      1.0e-5,
+                  "FRD PE 节点值应与结果数组一致");
+        MAT_CHECK(values[i] > 0.05, "塑性 FRD PE 节点值应非零");
+    }
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    MAT_REQUIRE(build_cube_case(text, sizeof(text), elastic_material, "", "",
+                                "0.5,1.,1e-6,0.5", "", 100.0),
+                "构造线性 PEEQ 文件输出输入失败");
+    position = strstr(text, old_tail);
+    MAT_REQUIRE(position != NULL, "应能找到线性立方体输出块");
+    snprintf(position, sizeof(text) - (size_t)(position - text), "%s",
+             linear_tail);
+    status = run_mat_case("mat_peeq_file_linear.inp", text, &model, &spec,
+                          &result, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    snprintf(base, sizeof(base), "%s/mat_peeq_file_linear", g_mat_workdir);
+    status = ccx_output_write_results(&model, &spec, &result, base, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    snprintf(path, sizeof(path), "%s.frd", base);
+    MAT_REQUIRE(read_frd_last_scalar_block(path, "PE", &model, values),
+                "线性 FRD 应包含 PE 零值块");
+    for (i = 0; i < (size_t)model.node_count; ++i) {
+        MAT_CHECK(fabs(values[i]) < 1.0e-12,
+                  "线性弹性 FRD PE 节点值应为零");
+    }
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
  * 检查 C3D8R 单轴立方体在 J2 塑性和 Neo-Hooke 超弹性下的解。
  * 均匀单轴变形不激发沙漏模态，结果应与 C3D8 解析基线一致，同时验证
  * 减缩积分单积分点历史、沙漏刚度分支和超弹性剪切模量回退路径。
@@ -2993,6 +3145,7 @@ int main(int argc, char *argv[])
     test_plastic_cube_hardening();
     test_hyperelastic_cube();
     test_peeq_print();
+    test_peeq_file_output();
     test_reduced_material_cube();
     test_creep_parser_and_errors();
     test_creep_material_point();

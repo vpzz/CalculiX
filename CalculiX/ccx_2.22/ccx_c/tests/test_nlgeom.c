@@ -1403,6 +1403,101 @@ static void test_nlgeom_centrifugal(void)
 }
 
 /*
+ * 检查非线性静力步中初始温度和 *TEMPERATURE 覆盖的节点温度 DAT 输出。
+ */
+static void test_nlgeom_temperature_output(void)
+{
+    static const char *const input =
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n"
+        "*NSET,NSET=X0\n1,4,5,8\n"
+        "*NSET,NSET=TOP\n5,6,7,8\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*EXPANSION\n1e-4\n"
+        "*INITIAL CONDITIONS,TYPE=TEMPERATURE\nNALL,20.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=M\n"
+        "*BOUNDARY\nX0,1,1\n1,2,3\n4,3,3\n5,2,2\n"
+        "*STEP,NLGEOM\n*STATIC\n1.,1.\n"
+        "*TEMPERATURE\nTOP,100.\n"
+        "*CLOAD\n2,1,1.\n"
+        "*NODE PRINT,NSET=TOP\nNT\n*END STEP\n";
+    char base[1024];
+    char path[1100];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    int status;
+
+    status = run_nl_case("nl_temp_nt.inp", input, &model, &spec, &result,
+                         &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    NL_CHECK(result.is_nonlinear == 1,
+             "温度节点输出算例应来自非线性静力分析");
+    snprintf(base, sizeof(base), "%s/nl_temp_nt", g_nl_workdir);
+    status = ccx_output_write_results(&model, &spec, &result, base, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    snprintf(path, sizeof(path), "%s.dat", base);
+    NL_CHECK(file_contains(path, "temperatures for set TOP and time"),
+             "非线性 DAT 应包含节点温度块标题");
+    NL_CHECK(file_contains(path, "         5  1.000000E+02") &&
+                 file_contains(path, "         6  1.000000E+02") &&
+                 file_contains(path, "         7  1.000000E+02") &&
+                 file_contains(path, "         8  1.000000E+02"),
+             "非线性节点温度应输出集合覆盖后的 100");
+    NL_CHECK(!file_contains(path, "         1  2.000000E+01"),
+             "NSET 过滤外的节点 1 不应写入温度块");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 检查几何非线性静力步中节点转角 DAT/FRD 输出。
+ */
+static void test_nlgeom_rotation_output(void)
+{
+    static const char *const input =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0,0,1\n"
+        "*ELEMENT,TYPE=B31,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=M,SECTION=RECT\n"
+        "0.1,0.05\n1.,0.,0.\n"
+        "*BOUNDARY\n1,1,6\n"
+        "*STEP,NLGEOM\n*STATIC\n1.,1.\n"
+        "*CLOAD\n2,1,0.01\n"
+        "*NODE PRINT,NSET=NALL\nU,ROT\n"
+        "*NODE FILE\nROT\n*END STEP\n";
+    char base[1024];
+    char path[1100];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    int status;
+
+    status = run_nl_case("nl_beam_rot.inp", input, &model, &spec, &result,
+                         &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    NL_CHECK(result.is_nonlinear == 1 &&
+                 fabs(result.rotations[1 * 3 + 1]) > 1.0e-6,
+             "非线性梁结果应保存非零节点转角");
+    snprintf(base, sizeof(base), "%s/nl_beam_rot", g_nl_workdir);
+    status = ccx_output_write_results(&model, &spec, &result, base, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    snprintf(path, sizeof(path), "%s.dat", base);
+    NL_CHECK(file_contains(path, "rotations (rotx,roty,rotz) for set NALL"),
+             "非线性 DAT 应包含节点转角块");
+    snprintf(path, sizeof(path), "%s.frd", base);
+    NL_CHECK(file_contains(path, " -4  ROT         4    1"),
+             "非线性 FRD 应包含节点转角块");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
  * 运行全部阶段5几何非线性测试。
  * argc、argv：命令行参数，可选第一个参数为测试工作目录。
  * 返回值：全部通过返回 0，否则返回 1。
@@ -1424,6 +1519,8 @@ int main(int argc, char *argv[])
     test_nlgeom_temperature_dependent();
     test_nlgeom_mpc();
     test_nlgeom_centrifugal();
+    test_nlgeom_temperature_output();
+    test_nlgeom_rotation_output();
     if (g_nl_failures == 0) {
         printf("几何非线性测试通过：%d 项检查\n", g_nl_checks);
     } else {

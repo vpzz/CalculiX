@@ -1,4 +1,4 @@
-# 阶段1至阶段9功能与模块对应表（含阶段10至阶段19扩展）
+# 阶段1至阶段9功能与模块对应表（含阶段10至阶段20扩展）
 
 阶段1至阶段9各会话完成报告中的限制已合并去重到 `records/limitations.md`；本文件保留按功能模块和阶段的原始登记。
 
@@ -189,6 +189,17 @@
 | 积分点结果外推 | `src/solid.c` 的 `extrapolation_basis_family` 为 `CAX8R` 选用 4 项双线性基，`CAX4R` 单点结果常值外推 | `CAX8R` 常数场、双线性场 8 节点外推；`CAX4R` 单点常值外推测试 |
 | 分析路径与整体算例 | 既有轴对称线性静力、自由热膨胀、压力、GRAV/CENTRIF、温度、约束和非零指定位移路径自动覆盖新类型；模态与动力通过既有实体质量/刚度路径接入 | `CAX4R`/`CAX8R` 厚壁圆筒内压与 Lamé 解、旋转厚壁圆筒离心解析解、自由热膨胀、均匀轴向非零指定位移解析应力、`*SOLID SECTION` 厚度行正反例；单自由度模态特征值与 `K_ii/M_ii`、单自由度阶跃动力响应与解析解；二维几何非线性仍明确拒绝 |
 | 官方 `axial` 算例 | `tests/run_official_solids.sh` 新增 `axial`；`tests/compare_solid_examples.py` 增加按算例容差（位移 rel 2e-2/abs 1e-6，应力平均 rel 1e-2/abs 5e-3） | `CAX8R`、`CENTRIF`、`*SOLID SECTION` 厚度行 `1.57d0`；位移最大相对差约 1.0%、单元平均应力最大相对差约 0.46%，2 项比较通过 |
+
+## 阶段20结果输出扩展
+
+以下功能在阶段19之后新增，当前有效限制以 `records/limitations.md` 的阶段10至阶段20节为准。
+
+| 功能 | 新模块/接口 | 验证 |
+| --- | --- | --- |
+| 节点转角 `ROT` 解析与输出 | `include/analysis.h` 的 `node_print_rot`、`node_file_rot`；`src/input.c` 的 `parse_node_print_data`/`parse_node_file_data` 与 `*STEP` 复位；`src/output.c` 的 `write_dat_rotation_values`、`write_frd_rotation_values`、`write_frd_file`、`write_dat_file` | 解析标志与第二分析步复位；B31 扭转 `TL/(GJ)`、B31 悬臂端转角 `FL^2/(2EI)`、S4 壳刚体转角 DAT/FRD 解析值；几何非线性梁 ROT 输出；动力实体/梁/壳快照 ROT 与快照转角自由度一致；模态/屈曲步非空 ROT 请求拒绝 |
+| 节点温度 `NT` 输出 | `include/analysis.h` 的 `node_print_nt`；`src/input.c` 的 `parse_node_print_data`（`*NODE FILE,NT` 明确拒绝、动态步 `*NODE PRINT,NT` 解析拒绝）；`src/output.c` 的 `write_dat_temperature`、`node_total_temperature` | 初始温度 20、`*TEMPERATURE` 覆盖 100、`*NSET,GENERATE` 集合展开、NSET 过滤后的 DAT 数值检查；几何非线性静力温度覆盖 DAT 输出；动力步 NT 拒绝测试 |
+| `*EL FILE,PEEQ` FRD 标量输出 | `include/analysis.h` 的 `el_file_peeq`、`CcxStaticResult.nodal_equivalent_plastic_strain`；`src/input.c` 的 `parse_el_file_data` 和块结束校验；`src/nlgeom.c` 的 `nl_prepare_result`/`nl_collect_element_results` 节点外推；`src/output.c` 的 `write_frd_pe`、`write_frd_file` | 塑性立方体节点/积分点等效塑性应变 0.06 与 FRD `PE` 块逐节点一致；线性立方体 `PE` 块为零；官方块头 `-4  PE          1    1` / `-5  PE          1    1    0    0`；`*EL FILE,SDV` 明确拒绝；动力/模态步 PEEQ 拒绝 |
+| 动力步线性弹性 `S`/`E` 输出 | `src/analysis.c` 的 `analysis_collect_linear_results` 抽取与公开入口 `ccx_analysis_evaluate_linear_results`；`include/analysis.h` 声明；`src/dynamics.c` 解除动力 S/E 拒绝、`dyn_output_stride` 纳入单元输出频率；`src/output.c` 的 `write_dat_dynamic_file`、`write_frd_dynamic_file` | 单自由度桁架隐式/显式解析应力/应变（E=1000、单位长度）DAT/FRD 检查；实体、B31 梁、S4 壳动力快照 S/E 与同一节点位移全约束静力结果逐积分点/节点一致，且 DAT/FRD 输出值与静力结果一致；动力 ELSET 过滤和块标题集合名；动力 PEEQ/CENT 拒绝测试 |
 
 ## 阶段9总体验证与接口清理
 

@@ -34,9 +34,11 @@ typedef struct CcxAnalysisSpec {
     double step_time;                           /* 分析步时间，阶段3固定为 1。 */
 
     int node_file_u;                            /* 是否输出节点位移到 FRD。 */
+    int node_file_rot;                          /* 是否输出节点转角到 FRD。 */
     int node_file_rf;                           /* 是否输出节点反力到 FRD。 */
     int el_file_s;                              /* 是否输出节点平均应力到 FRD。 */
     int el_file_e;                              /* 是否输出节点平均总应变到 FRD。 */
+    int el_file_peeq;                           /* 是否输出节点平均等效塑性应变到 FRD。 */
     int el_file_noe;                            /* *EL FILE 是否请求节点外推。 */
 
     int el_print_s;                             /* 是否在 DAT 打印积分点应力。 */
@@ -47,6 +49,8 @@ typedef struct CcxAnalysisSpec {
     char el_print_elset[CCX_NAME_MAX];          /* 单元打印集合，空串表示全部。 */
 
     int node_print_u;                           /* 是否在 DAT 打印节点位移。 */
+    int node_print_rot;                         /* 是否在 DAT 打印节点转角。 */
+    int node_print_nt;                          /* 是否在 DAT 打印节点温度。 */
     int node_print_rf;                          /* 是否在 DAT 打印节点反力。 */
     double node_print_frequency;                /* 节点打印频率。 */
     char node_print_nset[CCX_NAME_MAX];         /* 节点打印集合，空串表示全部。 */
@@ -143,6 +147,7 @@ typedef struct CcxStaticResult {
     double *element_axial_force;        /* 桁架轴向力，长度 element_count。 */
     double *nodal_stress;               /* 节点平均应力，长度 6*node_count。 */
     double *nodal_strain;               /* 节点平均总应变，长度 6*node_count。 */
+    double *nodal_equivalent_plastic_strain; /* 节点平均等效塑性应变，长度 node_count。 */
     CcxContactStatus *contact_statuses; /* 全部接触对从节点最终状态。 */
     ccx_int *element_ip_offset;         /* 每个单元在积分点数组中的起始偏移。 */
     int *element_ip_count;              /* 每个单元的积分点数量。 */
@@ -190,6 +195,19 @@ int ccx_analysis_spec_add_initial_velocity(CcxAnalysisSpec *spec,
                                            double value, CcxError *error);
 void ccx_static_result_init(CcxStaticResult *result);
 void ccx_static_result_free(CcxStaticResult *result);
+
+/*
+ * 由给定整体位移计算线性静力单元应力/应变和节点平均结果。
+ * model：模型；spec：分析请求（提供温度覆盖）；global_solution：长度
+ * 6*node_count 的整体位移向量；result：调用前已初始化且为空的结果结构，调用后
+ * 拥有单元和节点结果数组；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败释放已分配结果数组并返回相应错误码。
+ */
+int ccx_analysis_evaluate_linear_results(const CcxModel *model,
+                                         const CcxAnalysisSpec *spec,
+                                         const double *global_solution,
+                                         CcxStaticResult *result,
+                                         CcxError *error);
 
 int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
                        CcxStaticResult *result, CcxError *error);

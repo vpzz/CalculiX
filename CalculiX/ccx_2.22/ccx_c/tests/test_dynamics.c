@@ -82,6 +82,234 @@ static int file_contains(const char *path, const char *needle)
 }
 
 /*
+ * 读取 FRD 文件中最后一次出现的指定节点结果块。
+ * path：文件路径；block：块名（如 STRESS、TOSTRAIN、ROT）；model：模型；
+ * components：块分量数；values：输出 node_count*components 数组。
+ * 返回值：找到并读取成功返回 1，否则返回 0。
+ */
+static int read_frd_last_block(const char *path, const char *block,
+                               const CcxModel *model, int components,
+                               double *values)
+{
+    FILE *file = fopen(path, "r");
+    char line[1024];
+    int in_block = 0;
+    int found = 0;
+    size_t i;
+
+    if (file == NULL) {
+        return 0;
+    }
+    memset(values, 0,
+           (size_t)model->node_count * (size_t)components * sizeof(*values));
+    while (fgets(line, sizeof(line), file) != NULL) {
+        if (strncmp(line, " -4", 3) == 0) {
+            char name[32];
+            if (sscanf(line + 3, "%31s", name) == 1 &&
+                strcmp(name, block) == 0) {
+                in_block = 1;
+                found = 1;
+                memset(values, 0,
+                       (size_t)model->node_count * (size_t)components *
+                           sizeof(*values));
+            } else {
+                in_block = 0;
+            }
+            continue;
+        }
+        if (in_block && strncmp(line, " -3", 3) == 0) {
+            in_block = 0;
+            continue;
+        }
+        if (in_block && strncmp(line, " -1", 3) == 0) {
+            long node_id = strtol(line + 3, NULL, 10);
+            int index = -1;
+            int c;
+            for (i = 0; i < (size_t)model->node_count; ++i) {
+                if (model->nodes[i].id == (ccx_int)node_id) {
+                    index = (int)i;
+                    break;
+                }
+            }
+            if (index < 0) {
+                continue;
+            }
+            for (c = 0; c < components; ++c) {
+                char field[16];
+                memcpy(field, line + 13 + 12 * c, 12);
+                field[12] = '\0';
+                values[(size_t)index * (size_t)components + (size_t)c] =
+                    strtod(field, NULL);
+            }
+        }
+    }
+    fclose(file);
+    return found;
+}
+
+/*
+ * 读取 DAT 文件中最后一次出现的指定单元积分点结果块中的一行。
+ * path：文件路径；needle：块标题片段；element_id：单元号；point：从 1 开始的
+ * 积分点号；components：数值分量数（支持 1 到 6）；values：输出数值数组。
+ * 返回值：找到并读取成功返回 1，否则返回 0。
+ */
+static int read_dat_last_element_row(const char *path, const char *needle,
+                                     int element_id, int point,
+                                     int components, double *values)
+{
+    FILE *file = fopen(path, "r");
+    char line[1024];
+    int in_block = 0;
+    int found = 0;
+
+    if (file == NULL) {
+        return 0;
+    }
+    while (fgets(line, sizeof(line), file) != NULL) {
+        if (strstr(line, needle) != NULL) {
+            in_block = 1;
+            continue;
+        }
+        if (in_block &&
+            (strstr(line, " for set ") != NULL ||
+             strstr(line, "INCREMENT") != NULL ||
+             strstr(line, " S T E P") != NULL)) {
+            in_block = 0;
+            continue;
+        }
+        if (in_block) {
+            long long element;
+            int pnt;
+            double data[6];
+            int parsed;
+
+            memset(data, 0, sizeof(data));
+            if (components == 6) {
+                parsed = sscanf(line,
+                                "%lld %d %lf %lf %lf %lf %lf %lf",
+                                &element, &pnt, &data[0], &data[1], &data[2],
+                                &data[3], &data[4], &data[5]);
+            } else if (components == 1) {
+                parsed = sscanf(line, "%lld %d %lf", &element, &pnt,
+                                &data[0]);
+            } else {
+                parsed = 0;
+            }
+            if (parsed == 2 + components &&
+                element == (long long)element_id && pnt == point) {
+                int c;
+                for (c = 0; c < components; ++c) {
+                    values[c] = data[c];
+                }
+                found = 1;
+            }
+        }
+    }
+    fclose(file);
+    return found;
+}
+
+/*
+ * 读取 DAT 文件中最后一次出现的指定节点结果块。
+ * path：文件路径；needle：块标题片段；model：模型；components：分量数（1 或 3）；
+ * values：输出 node_count*components 数组。
+ * 返回值：找到并读取成功返回 1，否则返回 0。
+ */
+static int read_dat_last_nodal_block(const char *path, const char *needle,
+                                     const CcxModel *model, int components,
+                                     double *values)
+{
+    FILE *file = fopen(path, "r");
+    char line[1024];
+    int in_block = 0;
+    int found = 0;
+    size_t i;
+
+    if (file == NULL) {
+        return 0;
+    }
+    memset(values, 0,
+           (size_t)model->node_count * (size_t)components * sizeof(*values));
+    while (fgets(line, sizeof(line), file) != NULL) {
+        if (strstr(line, needle) != NULL) {
+            in_block = 1;
+            found = 1;
+            continue;
+        }
+        if (in_block &&
+            (strstr(line, " for set ") != NULL ||
+             strstr(line, "INCREMENT") != NULL ||
+             strstr(line, " S T E P") != NULL)) {
+            in_block = 0;
+            continue;
+        }
+        if (in_block) {
+            long long node_id;
+            double data[3];
+            int parsed;
+
+            memset(data, 0, sizeof(data));
+            if (components == 3) {
+                parsed = sscanf(line, "%lld %lf %lf %lf", &node_id, &data[0],
+                                &data[1], &data[2]);
+            } else if (components == 1) {
+                parsed = sscanf(line, "%lld %lf", &node_id, &data[0]);
+            } else {
+                parsed = 0;
+            }
+            if (parsed == 1 + components) {
+                for (i = 0; i < (size_t)model->node_count; ++i) {
+                    int c;
+                    if (model->nodes[i].id != (ccx_int)node_id) {
+                        continue;
+                    }
+                    for (c = 0; c < components; ++c) {
+                        values[i * (size_t)components + (size_t)c] = data[c];
+                    }
+                }
+            }
+        }
+    }
+    fclose(file);
+    return found;
+}
+
+/*
+ * 生成与给定模型节点和自由度对应的全约束静力输入文本。
+ * buffer：输出文本；size：缓冲区大小；prefix：网格、材料和截面定义；
+ * model：模型；global_u：长度 6*node_count 的整体位移；active_dofs：活动自由度
+ * 数组（1 到 6）；active_count：活动自由度数量。
+ * 返回值：成功返回 1，缓冲区不足返回 0。
+ */
+static int build_prescribed_static_text(char *buffer, size_t size,
+                                        const char *prefix,
+                                        const CcxModel *model,
+                                        const double *global_u,
+                                        const int *active_dofs,
+                                        int active_count)
+{
+    size_t used = 0;
+    size_t i;
+    int j;
+
+    if (!append_format(buffer, size, &used, "%s*BOUNDARY\n", prefix)) {
+        return 0;
+    }
+    for (i = 0; i < (size_t)model->node_count; ++i) {
+        for (j = 0; j < active_count; ++j) {
+            int dof = active_dofs[j];
+            if (!append_format(buffer, size, &used, "%" PRId64 ",%d,%d,%.17g\n",
+                               model->nodes[i].id, dof, dof,
+                               global_u[i * 6 + (size_t)(dof - 1)])) {
+                return 0;
+            }
+        }
+    }
+    return append_format(buffer, size, &used,
+                         "*STEP\n*STATIC\n*END STEP\n");
+}
+
+/*
  * 在测试工作目录写出输入文本并解析为模型和分析请求。
  * name：测试文件名；text：输入文本；model：输出模型；spec：输出分析请求；
  * error：错误对象。返回值：成功返回 CCX_OK，失败返回相应错误码。
@@ -965,6 +1193,644 @@ static void test_axisym_reduced_dynamics(void)
 }
 
 /*
+ * 检查动力分析中新增输出分量的解析、动态限制和非法分量拒绝。
+ */
+static void test_dynamic_output_parser_errors(void)
+{
+    char text[8192];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    int status;
+
+    DYN_REQUIRE(build_sdof_text(
+                    text, sizeof(text), "",
+                    "*STEP\n"
+                    "*DYNAMIC,ALPHA=0.\n"
+                    "0.001,0.05\n"
+                    "*CLOAD\n"
+                    "2,1,1.\n"
+                    "*NODE FILE\n"
+                    "U,ROT,V\n"
+                    "*EL FILE\n"
+                    "S,E\n"
+                    "*NODE PRINT\n"
+                    "U,ROT,V\n"
+                    "*EL PRINT\n"
+                    "S,E\n"
+                    "*END STEP\n"),
+                "构造动力 S/E/ROT 输出解析输入失败");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    DYN_REQUIRE(parse_dyn_case("dyn_output_valid.inp", text, &model, &spec,
+                               &error) == CCX_OK,
+                "动力 S/E/ROT 输出应解析成功");
+    DYN_CHECK(spec.node_file_rot && spec.node_print_rot &&
+                  spec.el_file_s && spec.el_file_e && spec.el_print_s &&
+                  spec.el_print_e,
+              "应登记动力 ROT、S、E 输出请求");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    DYN_REQUIRE(build_sdof_text(
+                    text, sizeof(text), "",
+                    "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.05\n"
+                    "*NODE PRINT\nNT\n*END STEP\n"),
+                "构造动力 NT 拒绝输入失败");
+    expect_parse_error("dyn_err_node_print_nt.inp", text, "NT",
+                       "动力步 *NODE PRINT NT 应明确报错");
+
+    DYN_REQUIRE(build_sdof_text(
+                    text, sizeof(text), "",
+                    "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.05\n"
+                    "*NODE FILE\nNT\n*END STEP\n"),
+                "构造动力 NODE FILE NT 拒绝输入失败");
+    expect_parse_error("dyn_err_node_file_nt.inp", text, "NT",
+                       "*NODE FILE NT 应明确报错");
+
+    DYN_REQUIRE(build_sdof_text(
+                    text, sizeof(text), "",
+                    "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.05\n"
+                    "*EL FILE\nSDV\n*END STEP\n"),
+                "构造动力 EL FILE SDV 拒绝输入失败");
+    expect_parse_error("dyn_err_el_file_sdv.inp", text, "SDV",
+                       "*EL FILE SDV 应明确报错");
+
+    DYN_REQUIRE(build_sdof_text(
+                    text, sizeof(text), "",
+                    "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.05\n"
+                    "*EL FILE\nCENT\n*END STEP\n"),
+                "构造动力 EL FILE CENT 拒绝输入失败");
+    expect_parse_error("dyn_err_el_file_cent.inp", text, "CENT",
+                       "*EL FILE CENT 应明确报错");
+
+    DYN_REQUIRE(build_sdof_text(
+                    text, sizeof(text), "",
+                    "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.05\n"
+                    "*EL FILE\nPEEQ\n*END STEP\n"),
+                "构造动力 EL FILE PEEQ 输入失败");
+    status = run_dyn_case("dyn_err_el_file_peeq.inp", text, &model, &spec,
+                          &result, &error);
+    DYN_CHECK(status != CCX_OK && strstr(error.message, "PEEQ") != NULL,
+              "动力步 *EL FILE PEEQ 应明确报错");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    DYN_REQUIRE(build_sdof_text(
+                    text, sizeof(text), "",
+                    "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.05\n"
+                    "*EL PRINT\nPEEQ\n*END STEP\n"),
+                "构造动力 EL PRINT PEEQ 输入失败");
+    status = run_dyn_case("dyn_err_el_print_peeq.inp", text, &model, &spec,
+                          &result, &error);
+    DYN_CHECK(status != CCX_OK && strstr(error.message, "PEEQ") != NULL,
+              "动力步 *EL PRINT PEEQ 应明确报错");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    DYN_REQUIRE(build_sdof_text(
+                    text, sizeof(text), "",
+                    "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.05\n"
+                    "*EL PRINT\nCENT\n*END STEP\n"),
+                "构造动力 EL PRINT CENT 输入失败");
+    status = run_dyn_case("dyn_err_el_print_cent.inp", text, &model, &spec,
+                          &result, &error);
+    DYN_CHECK(status != CCX_OK && strstr(error.message, "CENT") != NULL,
+              "动力步 *EL PRINT CENT 应明确报错");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 检查单自由度桁架隐式和显式动力算例的 S/E 输出解析值。
+ */
+static void test_dynamic_sdof_element_output(void)
+{
+    char text[8192];
+    char base[1024];
+    char dat_path[1100];
+    char frd_path[1100];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double omega;
+    double time = 0.05;
+    double analytic_u;
+    double analytic_stress;
+    double analytic_strain;
+    double dat_values[6];
+    double frd_stress[12];
+    double frd_strain[12];
+    double frd_rot[6];
+    double dat_rot[6];
+    int status;
+    int c;
+    int i;
+
+    DYN_REQUIRE(build_sdof_text(
+                    text, sizeof(text), "",
+                    "*STEP\n"
+                    "*DYNAMIC,ALPHA=0.\n"
+                    "0.001,0.05\n"
+                    "*CLOAD\n"
+                    "2,1,1.\n"
+                    "*NODE FILE\n"
+                    "U,ROT\n"
+                    "*EL FILE\n"
+                    "S,E\n"
+                    "*NODE PRINT\n"
+                    "U,ROT\n"
+                    "*EL PRINT\n"
+                    "S,E\n"
+                    "*END STEP\n"),
+                "构造隐式桁架 S/E 输出输入失败");
+    status = run_dyn_case("dyn_sdof_se_implicit.inp", text, &model, &spec,
+                          &result, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    omega = sqrt(1000.0);
+    analytic_u = (1.0 - cos(omega * time)) / 1000.0;
+    analytic_strain = analytic_u;
+    analytic_stress = 1000.0 * analytic_u;
+    DYN_CHECK(fabs(result.displacements[3] - analytic_u) <=
+                  5.0e-4 * fabs(analytic_u),
+              "隐式桁架末态位移应与解析解一致");
+    snprintf(base, sizeof(base), "%s/dyn_sdof_se_implicit", g_dyn_workdir);
+    status = ccx_output_write_results(&model, &spec, &result, base, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    snprintf(dat_path, sizeof(dat_path), "%s.dat", base);
+    snprintf(frd_path, sizeof(frd_path), "%s.frd", base);
+    DYN_CHECK(file_contains(dat_path, "rotations (rotx,roty,rotz)"),
+              "动力 DAT 应包含节点转角块");
+    DYN_REQUIRE(read_dat_last_element_row(dat_path, "stresses (elem", 1, 1,
+                                          6, dat_values),
+                "动力 DAT 应包含单元应力块");
+    DYN_CHECK(fabs(dat_values[0] - analytic_stress) <=
+                  5.0e-4 * fabs(analytic_stress),
+              "动力 DAT 应力应与解析应力一致");
+    for (c = 1; c < 6; ++c) {
+        DYN_CHECK(fabs(dat_values[c]) < 1.0e-6,
+                  "动力 DAT 桁架应力非轴向分量应为零");
+    }
+    DYN_REQUIRE(read_dat_last_element_row(dat_path, "strains (elem", 1, 1, 6,
+                                          dat_values),
+                "动力 DAT 应包含单元应变块");
+    DYN_CHECK(fabs(dat_values[0] - analytic_strain) <=
+                  5.0e-4 * fabs(analytic_strain),
+              "动力 DAT 应变应与解析应变一致");
+    DYN_REQUIRE(read_frd_last_block(frd_path, "STRESS", &model, 6,
+                                    frd_stress),
+                "动力 FRD 应包含应力块");
+    DYN_CHECK(fabs(frd_stress[1 * 6 + 0] - analytic_stress) <=
+                  5.0e-4 * fabs(analytic_stress),
+              "动力 FRD 应力应与解析应力一致");
+    DYN_REQUIRE(read_frd_last_block(frd_path, "TOSTRAIN", &model, 6,
+                                    frd_strain),
+                "动力 FRD 应包含应变块");
+    DYN_CHECK(fabs(frd_strain[1 * 6 + 0] - analytic_strain) <=
+                  5.0e-4 * fabs(analytic_strain),
+              "动力 FRD 应变应与解析应变一致");
+    DYN_REQUIRE(read_frd_last_block(frd_path, "ROT", &model, 3, frd_rot),
+                "动力 FRD 应包含转角块");
+    DYN_REQUIRE(read_dat_last_nodal_block(dat_path, "rotations (rotx",
+                                          &model, 3, dat_rot),
+                "动力 DAT 应包含转角数据块");
+    for (i = 0; i < model.node_count; ++i) {
+        for (c = 0; c < 3; ++c) {
+            DYN_CHECK(fabs(frd_rot[i * 3 + c]) < 1.0e-6 &&
+                          fabs(dat_rot[i * 3 + c]) < 1.0e-6,
+                      "桁架动力转角应为零");
+        }
+    }
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    DYN_REQUIRE(build_sdof_text(
+                    text, sizeof(text),
+                    "*INITIAL CONDITIONS,TYPE=VELOCITY\n2,1,1.\n",
+                    "*STEP,INC=100\n"
+                    "*DYNAMIC,EXPLICIT\n"
+                    "0.0025,0.05\n"
+                    "*NODE PRINT\n"
+                    "U,ROT\n"
+                    "*EL PRINT\n"
+                    "S,E\n"
+                    "*NODE FILE\n"
+                    "U,ROT\n"
+                    "*EL FILE\n"
+                    "S,E\n"
+                    "*END STEP\n"),
+                "构造显式桁架 S/E 输出输入失败");
+    status = run_dyn_case("dyn_sdof_se_explicit.inp", text, &model, &spec,
+                          &result, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    omega = sqrt(1000.0 / 1.5);
+    analytic_u = sin(omega * time) / omega;
+    analytic_strain = analytic_u;
+    analytic_stress = 1000.0 * analytic_u;
+    DYN_CHECK(fabs(result.displacements[3] - analytic_u) <=
+                  3.0e-3 * fabs(analytic_u),
+              "显式桁架末态位移应与解析解一致");
+    snprintf(base, sizeof(base), "%s/dyn_sdof_se_explicit", g_dyn_workdir);
+    status = ccx_output_write_results(&model, &spec, &result, base, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    snprintf(dat_path, sizeof(dat_path), "%s.dat", base);
+    snprintf(frd_path, sizeof(frd_path), "%s.frd", base);
+    DYN_REQUIRE(read_dat_last_element_row(dat_path, "stresses (elem", 1, 1,
+                                          6, dat_values),
+                "显式动力 DAT 应包含应力块");
+    DYN_CHECK(fabs(dat_values[0] - analytic_stress) <=
+                  3.0e-3 * fabs(analytic_stress),
+              "显式动力 DAT 应力应与解析应力一致");
+    DYN_REQUIRE(read_dat_last_element_row(dat_path, "strains (elem", 1, 1, 6,
+                                          dat_values),
+                "显式动力 DAT 应包含应变块");
+    DYN_CHECK(fabs(dat_values[0] - analytic_strain) <=
+                  3.0e-3 * fabs(analytic_strain),
+              "显式动力 DAT 应变应与解析应变一致");
+    DYN_REQUIRE(read_frd_last_block(frd_path, "STRESS", &model, 6,
+                                    frd_stress),
+                "显式动力 FRD 应包含应力块");
+    DYN_CHECK(fabs(frd_stress[1 * 6 + 0] - analytic_stress) <=
+                  3.0e-3 * fabs(analytic_stress),
+              "显式动力 FRD 应力应与解析应力一致");
+    DYN_REQUIRE(read_frd_last_block(frd_path, "TOSTRAIN", &model, 6,
+                                    frd_strain),
+                "显式动力 FRD 应包含应变块");
+    DYN_CHECK(fabs(frd_strain[1 * 6 + 0] - analytic_strain) <=
+                  3.0e-3 * fabs(analytic_strain),
+              "显式动力 FRD 应变应与解析应变一致");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 检查动力 *EL PRINT 的 ELSET 过滤和块标题集合名。
+ */
+static void test_dynamic_element_print_filter(void)
+{
+    static const char *const input =
+        "*NODE\n1,0,0,0\n2,1,0,0\n3,2,0,0\n"
+        "*ELEMENT,TYPE=T3D2,ELSET=E1\n1,1,2\n"
+        "*ELEMENT,TYPE=T3D2,ELSET=E2\n2,2,3\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.\n*DENSITY\n1.\n"
+        "*SOLID SECTION,ELSET=E1,MATERIAL=M\n1.\n"
+        "*SOLID SECTION,ELSET=E2,MATERIAL=M\n1.\n"
+        "*BOUNDARY\n1,1,3\n2,2,3\n3,2,3\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.005\n"
+        "*CLOAD\n3,1,1.\n"
+        "*EL PRINT,ELSET=E1\nS,E\n*END STEP\n";
+    char base[1024];
+    char dat_path[1100];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double values[6];
+    int status;
+
+    status = run_dyn_case("dyn_el_print_elset.inp", input, &model, &spec,
+                          &result, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    snprintf(base, sizeof(base), "%s/dyn_el_print_elset", g_dyn_workdir);
+    status = ccx_output_write_results(&model, &spec, &result, base, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    snprintf(dat_path, sizeof(dat_path), "%s.dat", base);
+    DYN_CHECK(file_contains(dat_path,
+                            "stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz)"
+                            " for set E1 and time"),
+              "动力单元应力块标题应使用 ELSET 名称");
+    DYN_REQUIRE(read_dat_last_element_row(dat_path, "stresses (elem", 1, 1,
+                                          6, values),
+                "动力 DAT 应包含集合内单元应力行");
+    DYN_CHECK(fabs(values[0]) > 1.0e-8,
+              "动力集合内单元应力应非零");
+    DYN_CHECK(!read_dat_last_element_row(dat_path, "stresses (elem", 2, 1,
+                                         6, values),
+              "动力 DAT 不应包含 ELSET 外的单元应力行");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 检查实体、梁和壳动力快照的 S/E 与 ROT 输出和相同位移静力结果一致。
+ */
+static void test_dynamic_element_output_consistency(void)
+{
+    static const int solid_dofs[3] = {1, 2, 3};
+    static const int six_dofs[6] = {1, 2, 3, 4, 5, 6};
+    static const char *const solid_prefix =
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*DENSITY\n1.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=M\n";
+    static const char *const solid_fixed =
+        "*BOUNDARY\n1,1,3\n4,1,3\n5,1,3\n8,1,3\n";
+    static const char *const solid_step =
+        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.01\n"
+        "*CLOAD\n"
+        "2,1,0.25\n3,1,0.25\n6,1,0.25\n7,1,0.25\n"
+        "*NODE PRINT\nU,ROT\n*NODE FILE\nU,ROT\n"
+        "*EL PRINT\nS,E\n*EL FILE\nS,E\n*END STEP\n";
+    static const char *const beam_prefix =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0,0,1\n"
+        "*ELEMENT,TYPE=B31,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*DENSITY\n1.\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=M,SECTION=RECT\n"
+        "0.1,0.05\n1.,0.,0.\n";
+    static const char *const beam_fixed = "*BOUNDARY\n1,1,6\n";
+    static const char *const beam_step =
+        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.01\n"
+        "*CLOAD\n2,1,1.\n2,3,1.\n2,5,0.5\n"
+        "*NODE PRINT\nU,ROT\n*NODE FILE\nU,ROT\n"
+        "*EL PRINT\nS,E\n*EL FILE\nS,E\n*END STEP\n";
+    static const char *const shell_prefix =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,2,3,4\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*DENSITY\n1.\n"
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=M\n0.1\n";
+    static const char *const shell_fixed =
+        "*BOUNDARY\n1,1,6\n4,1,6\n";
+    static const char *const shell_step =
+        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.01\n"
+        "*CLOAD\n2,1,1.\n3,1,1.\n2,3,0.5\n3,3,0.5\n"
+        "*NODE PRINT\nU,ROT\n*NODE FILE\nU,ROT\n"
+        "*EL PRINT\nS,E\n*EL FILE\nS,E\n*END STEP\n";
+    struct ElementCase {
+        const char *name;
+        const char *prefix;
+        const char *fixed_boundary;
+        const char *step;
+        const int *active_dofs;
+        int active_count;
+    };
+    static const struct ElementCase cases[3] = {
+        {"dyn_solid_se", solid_prefix, solid_fixed, solid_step,
+         solid_dofs, 3},
+        {"dyn_beam_se", beam_prefix, beam_fixed, beam_step,
+         six_dofs, 6},
+        {"dyn_shell_se", shell_prefix, shell_fixed, shell_step,
+         six_dofs, 6}
+    };
+    static const int frd_order[6] = {0, 1, 2, 3, 5, 4};
+    size_t case_index;
+
+    for (case_index = 0; case_index < 3; ++case_index) {
+        const struct ElementCase *item = &cases[case_index];
+        char dyn_text[16384];
+        char static_text[16384];
+        char dyn_name[128];
+        char static_name[128];
+        char dyn_base[1024];
+        char static_base[1024];
+        char dyn_dat[1100];
+        char dyn_frd[1100];
+        CcxModel model;
+        CcxAnalysisSpec spec;
+        CcxStaticResult result;
+        CcxModel static_model;
+        CcxAnalysisSpec static_spec;
+        CcxStaticResult static_result;
+        CcxStaticResult eval_result;
+        CcxError error;
+        ccx_int last;
+        const double *u;
+        double max_stress = 0.0;
+        double max_eval_stress_diff = 0.0;
+        double max_eval_strain_diff = 0.0;
+        double max_eval_nodal_stress_diff = 0.0;
+        double max_eval_nodal_strain_diff = 0.0;
+        double max_dat_stress_diff = 0.0;
+        double max_dat_strain_diff = 0.0;
+        double max_frd_stress_diff = 0.0;
+        double max_frd_strain_diff = 0.0;
+        double max_dat_rot_diff = 0.0;
+        double max_frd_rot_diff = 0.0;
+        double scale = 1.0;
+        double frd_stress[8 * 6];
+        double frd_strain[8 * 6];
+        double frd_rot[8 * 3];
+        double dat_rot[8 * 3];
+        double data[6];
+        size_t i;
+        int point;
+        int c;
+        int k;
+        int status;
+
+        snprintf(dyn_text, sizeof(dyn_text), "%s%s%s", item->prefix,
+                 item->fixed_boundary, item->step);
+        snprintf(dyn_name, sizeof(dyn_name), "%s.inp", item->name);
+        ccx_error_init(&error);
+        ccx_model_init(&model);
+        ccx_analysis_spec_init(&spec);
+        ccx_static_result_init(&result);
+        status = parse_dyn_case(dyn_name, dyn_text, &model, &spec, &error);
+        DYN_REQUIRE(status == CCX_OK, error.message);
+        status = ccx_analyze_dynamic(&model, &spec, &result, &error);
+        DYN_REQUIRE(status == CCX_OK, error.message);
+        DYN_REQUIRE(result.dynamic_output_count > 0,
+                    "动力算例应生成输出快照");
+        snprintf(dyn_base, sizeof(dyn_base), "%s/%s", g_dyn_workdir,
+                 item->name);
+        status = ccx_output_write_results(&model, &spec, &result, dyn_base,
+                                          &error);
+        DYN_REQUIRE(status == CCX_OK, error.message);
+        snprintf(dyn_dat, sizeof(dyn_dat), "%s.dat", dyn_base);
+        snprintf(dyn_frd, sizeof(dyn_frd), "%s.frd", dyn_base);
+        last = result.dynamic_output_count - 1;
+        u = &result.dynamic_displacements[
+            (size_t)last * (size_t)model.node_count * 6];
+        snprintf(static_name, sizeof(static_name), "%s_static.inp",
+                 item->name);
+        DYN_REQUIRE(build_prescribed_static_text(
+                        static_text, sizeof(static_text), item->prefix, &model,
+                        u, item->active_dofs, item->active_count),
+                    "构造全约束静力输入失败");
+        ccx_error_init(&error);
+        ccx_model_init(&static_model);
+        ccx_analysis_spec_init(&static_spec);
+        ccx_static_result_init(&static_result);
+        status = parse_dyn_case(static_name, static_text, &static_model,
+                                &static_spec, &error);
+        DYN_REQUIRE(status == CCX_OK, error.message);
+        status = ccx_analyze_static(&static_model, &static_spec,
+                                    &static_result, &error);
+        DYN_REQUIRE(status == CCX_OK, error.message);
+        static_spec.el_file_s = 1;
+        static_spec.el_file_e = 1;
+        static_spec.el_print_s = 1;
+        static_spec.el_print_e = 1;
+        static_spec.el_file_frequency = 1;
+        static_spec.el_print_frequency = 1.0;
+        snprintf(static_base, sizeof(static_base), "%s/%s_static",
+                 g_dyn_workdir, item->name);
+        status = ccx_output_write_results(&static_model, &static_spec,
+                                          &static_result, static_base, &error);
+        DYN_REQUIRE(status == CCX_OK, error.message);
+
+        ccx_static_result_init(&eval_result);
+        status = ccx_analysis_evaluate_linear_results(&model, &spec, u,
+                                                      &eval_result, &error);
+        DYN_REQUIRE(status == CCX_OK, error.message);
+        for (i = 0; i < (size_t)model.element_count; ++i) {
+            ccx_int offset = static_result.element_ip_offset[i];
+            DYN_CHECK(eval_result.element_ip_count[i] ==
+                          static_result.element_ip_count[i],
+                      "动力快照与静力结果的积分点数应一致");
+            for (point = 0; point < static_result.element_ip_count[i];
+                 ++point) {
+                for (c = 0; c < 6; ++c) {
+                    double s_val = static_result.element_stress[
+                        ((size_t)offset + (size_t)point) * 6 + (size_t)c];
+                    double e_val = static_result.element_strain[
+                        ((size_t)offset + (size_t)point) * 6 + (size_t)c];
+                    double diff_s = fabs(eval_result.element_stress[
+                        ((size_t)offset + (size_t)point) * 6 + (size_t)c] -
+                        s_val);
+                    double diff_e = fabs(eval_result.element_strain[
+                        ((size_t)offset + (size_t)point) * 6 + (size_t)c] -
+                        e_val);
+                    if (diff_s > max_eval_stress_diff) {
+                        max_eval_stress_diff = diff_s;
+                    }
+                    if (diff_e > max_eval_strain_diff) {
+                        max_eval_strain_diff = diff_e;
+                    }
+                    if (fabs(s_val) > max_stress) {
+                        max_stress = fabs(s_val);
+                    }
+                    if (fabs(e_val) > scale) {
+                        scale = fabs(e_val);
+                    }
+                    if (fabs(s_val) > scale) {
+                        scale = fabs(s_val);
+                    }
+                }
+            }
+        }
+        for (i = 0; i < (size_t)model.node_count * 6; ++i) {
+            double s_val = static_result.nodal_stress[i];
+            double e_val = static_result.nodal_strain[i];
+            double diff_s = fabs(eval_result.nodal_stress[i] - s_val);
+            double diff_e = fabs(eval_result.nodal_strain[i] - e_val);
+            if (diff_s > max_eval_nodal_stress_diff) {
+                max_eval_nodal_stress_diff = diff_s;
+            }
+            if (diff_e > max_eval_nodal_strain_diff) {
+                max_eval_nodal_strain_diff = diff_e;
+            }
+        }
+        DYN_CHECK(max_stress > 1.0e-8,
+                  "动力实体/梁/壳快照应输出非零应力");
+        DYN_CHECK(max_eval_stress_diff <= 1.0e-9 * scale &&
+                      max_eval_strain_diff <= 1.0e-9 * scale,
+                  "动力快照积分点应力/应变应与同位移静力结果一致");
+        DYN_CHECK(max_eval_nodal_stress_diff <= 1.0e-9 * scale &&
+                      max_eval_nodal_strain_diff <= 1.0e-9 * scale,
+                  "动力快照节点平均应力/应变应与同位移静力结果一致");
+
+        for (i = 0; i < (size_t)model.element_count; ++i) {
+            ccx_int offset = static_result.element_ip_offset[i];
+            for (point = 0; point < static_result.element_ip_count[i];
+                 ++point) {
+                DYN_REQUIRE(read_dat_last_element_row(
+                                dyn_dat, "stresses (elem",
+                                (int)model.elements[i].id, point + 1, 6, data),
+                            "动力 DAT 应包含快照应力行");
+                for (c = 0; c < 6; ++c) {
+                    double ref = static_result.element_stress[
+                        ((size_t)offset + (size_t)point) * 6 + (size_t)c];
+                    double diff = fabs(data[c] - ref);
+                    if (diff > max_dat_stress_diff) {
+                        max_dat_stress_diff = diff;
+                    }
+                }
+                DYN_REQUIRE(read_dat_last_element_row(
+                                dyn_dat, "strains (elem",
+                                (int)model.elements[i].id, point + 1, 6, data),
+                            "动力 DAT 应包含快照应变行");
+                for (c = 0; c < 6; ++c) {
+                    double ref = static_result.element_strain[
+                        ((size_t)offset + (size_t)point) * 6 + (size_t)c];
+                    double diff = fabs(data[c] - ref);
+                    if (diff > max_dat_strain_diff) {
+                        max_dat_strain_diff = diff;
+                    }
+                }
+            }
+        }
+        DYN_CHECK(max_dat_stress_diff <= 1.0e-4 * scale &&
+                      max_dat_strain_diff <= 1.0e-4 * scale,
+                  "动力 DAT 积分点 S/E 应与同位移静力结果一致");
+        DYN_REQUIRE(read_frd_last_block(dyn_frd, "STRESS", &model, 6,
+                                        frd_stress),
+                    "动力 FRD 应包含应力块");
+        DYN_REQUIRE(read_frd_last_block(dyn_frd, "TOSTRAIN", &model, 6,
+                                        frd_strain),
+                    "动力 FRD 应包含应变块");
+        for (i = 0; i < (size_t)model.node_count; ++i) {
+            for (c = 0; c < 6; ++c) {
+                double ref_s = static_result.nodal_stress[
+                    i * 6 + (size_t)frd_order[c]];
+                double ref_e = static_result.nodal_strain[
+                    i * 6 + (size_t)frd_order[c]];
+                double diff_s = fabs(frd_stress[i * 6 + (size_t)c] - ref_s);
+                double diff_e = fabs(frd_strain[i * 6 + (size_t)c] - ref_e);
+                if (diff_s > max_frd_stress_diff) {
+                    max_frd_stress_diff = diff_s;
+                }
+                if (diff_e > max_frd_strain_diff) {
+                    max_frd_strain_diff = diff_e;
+                }
+            }
+        }
+        DYN_CHECK(max_frd_stress_diff <= 1.0e-4 * scale &&
+                      max_frd_strain_diff <= 1.0e-4 * scale,
+                  "动力 FRD 节点 S/E 应与同位移静力结果一致");
+        DYN_REQUIRE(read_dat_last_nodal_block(dyn_dat, "rotations (rotx",
+                                              &model, 3, dat_rot),
+                    "动力 DAT 应包含转角块");
+        DYN_REQUIRE(read_frd_last_block(dyn_frd, "ROT", &model, 3, frd_rot),
+                    "动力 FRD 应包含转角块");
+        for (i = 0; i < (size_t)model.node_count; ++i) {
+            for (k = 0; k < 3; ++k) {
+                double ref = u[i * 6 + 3 + (size_t)k];
+                double diff_dat = fabs(dat_rot[i * 3 + (size_t)k] - ref);
+                double diff_frd = fabs(frd_rot[i * 3 + (size_t)k] - ref);
+                if (diff_dat > max_dat_rot_diff) {
+                    max_dat_rot_diff = diff_dat;
+                }
+                if (diff_frd > max_frd_rot_diff) {
+                    max_frd_rot_diff = diff_frd;
+                }
+            }
+        }
+        DYN_CHECK(max_dat_rot_diff <= 1.0e-4 &&
+                      max_frd_rot_diff <= 1.0e-4,
+                  "动力 DAT/FRD 转角应与快照转角自由度一致");
+
+        ccx_static_result_free(&eval_result);
+        ccx_static_result_free(&static_result);
+        ccx_analysis_spec_free(&static_spec);
+        ccx_model_free(&static_model);
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+}
+
+/*
  * 运行全部阶段8结构动力学测试。
  * argc、argv：命令行参数，可选第一个参数为测试工作目录。
  * 返回值：全部通过返回 0，否则返回 1。
@@ -981,6 +1847,10 @@ int main(int argc, char *argv[])
     test_temperature_dependent_dynamics();
     test_dynamics_centrifugal_rejection();
     test_axisym_reduced_dynamics();
+    test_dynamic_output_parser_errors();
+    test_dynamic_sdof_element_output();
+    test_dynamic_element_print_filter();
+    test_dynamic_element_output_consistency();
     if (g_dyn_failures == 0) {
         printf("结构动力学测试通过：%d 项检查\n", g_dyn_checks);
     } else {

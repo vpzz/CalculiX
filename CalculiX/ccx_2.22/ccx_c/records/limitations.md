@@ -1,4 +1,4 @@
-# 阶段1至阶段9合并限制与阶段10至阶段18扩展后当前限制
+# 阶段1至阶段9合并限制与阶段10至阶段20扩展后当前限制
 
 ## 来源与合并口径
 
@@ -8,7 +8,7 @@
 - 本清单合并了各阶段完成报告中的限制，按当前代码状态去重；后续阶段已经补充或改变了原限制的，在“阶段来源与变化”中注明。
 - 当前有效限制以本清单和 `records/features.md` 为准；会话中的配置、凭据和与工程限制无关的内容未纳入本文件。
 
-## 阶段10至阶段18扩展后的当前有效限制
+## 阶段10至阶段20扩展后的当前有效限制
 
 本节记录阶段9之后新增功能带来的限制变化；下文“阶段1至阶段9原始合并限制”保留为历史基线，与本节冲突处以本节为准。
 
@@ -75,21 +75,22 @@
 - 动力分析步中的 `*DLOAD,CENTRIF` 明确报错，不支持旋转动力学；线性静力预载步仍可包含 CENTRIF，预载快照后接动力步沿用既有预载路径。
 - 仍只支持单个动力步，或一个线性静力预载步后接一个动力步；仍不支持模态叠加动力、稳态/谐响应、频响、谱分析、复特征值和屈曲后动力。
 - 隐式 HHT-α 固定步长、末端压缩、无自动增量回退；显式集中质量、Gershgorin 稳定步长、0.8 安全系数、半步速度阻尼近似、不支持质量缩放/能量平衡/自适应步长等既有动力学限制不变。
-- `*STEP,INC` 仍限制动力学增量上限；`*STEP,INC` 和 `*STATIC,DIRECT` 的组合仍按各自分析类型处理。动力输出仍不支持 S/E/PEEQ。
+- `*STEP,INC` 仍限制动力学增量上限；`*STEP,INC` 和 `*STATIC,DIRECT` 的组合仍按各自分析类型处理。动力输出支持 `S`/`E`（按输出时刻快照位移由线性静力单元结果逻辑计算）和 `ROT`（快照转角自由度），仍明确拒绝 PEEQ、`CENT` 和 `NT` 输出。
 
 ### 8. 输出与结果格式
 
-- `.dat` 新增 `*EL PRINT` 的 `PEEQ` 块（线性结果按零输出）；仍不支持 `SDV` 输出和 `*EL FILE` 的 PEEQ 文本/FRD 标量输出。`PEEQ`/塑性应变输出数组只反映 J2 塑性历史，阶段14 Norton 蠕变历史仅保存在积分点材料历史中用于后续增量，不写入 `.dat`/`.frd` 的蠕变应变或等效蠕变应变块。
+- `.dat` 的 `*EL PRINT` 支持 `S`、`E`、`PEEQ` 和 `CENT`；`*EL FILE` 支持 `S`、`E`、`PEEQ`（FRD 标量块 `PE`）和动态 `ENER`，仍不支持 `SDV` 输出。非线性实体结果的积分点等效塑性应变按应力/应变外推规则外推到节点并平均，线性结果按零输出；`PEEQ`/塑性应变输出数组只反映 J2 塑性历史，阶段14 Norton 蠕变历史仅保存在积分点材料历史中用于后续增量，不写入 `.dat`/`.frd` 的蠕变应变或等效蠕变应变块。
+- 阶段20新增节点转角 `ROT` 和节点温度 `NT` 输出：`.dat` 的 `*NODE PRINT` 支持 `ROT`、`NT`，`.frd` 的 `*NODE FILE` 支持 `ROT`；`NT` 仅支持线性/非线性静力的 `*NODE PRINT`，`*NODE FILE,NT` 和动力步 `NT` 明确报错；模态/屈曲步对非空 `ROT`/`NT` 打印和 `ROT` 文件请求明确拒绝。
 - `.dat` 新增 `*EL PRINT,CENT` 的 `centrifugal force(element,omega square)` 块，位于应力块之后，每个所选元素输出输入 ω²（无离心载荷为 0，不按分析步时间或振幅缩放）；`*EL FILE,CENT` 明确报错，模态/屈曲步拒绝非空 `CENT` 打印请求。
-- 节点转角仍保存在 `CcxStaticResult.rotations` 和 `reaction_moments`，仍不写入 `.dat`/`.frd` 文本文件。
-- 非线性静力 `.sta`/`.cvg` 现逐增量记录；`.dat`/`.frd` 仍只写最终状态。动力学 `.frd` 仍只写 `DISP`、`VELO`、`FORC`、`ENER`，`.dat` 写 `U`、`V`、`RF`。
+- 节点转角保存在 `CcxStaticResult.rotations` 和 `reaction_moments`，并可按 `ROT` 请求写入 `.dat` 和 `.frd`（线性/非线性静力取结果转角，动力取每个快照的后三个自由度分量）；模态/屈曲仍不写转角振型。
+- 非线性静力 `.sta`/`.cvg` 现逐增量记录；`.dat`/`.frd` 仍只写最终状态。动力学的 `.frd` 按快照支持 `DISP`、`ROT`、`VELO`、`FORC`、`ENER`、`STRESS`、`TOSTRAIN`，`.dat` 支持 `U`、`ROT`、`V`、`RF` 以及按单元打印频率输出的 `strain`/`stress` 块（含 ELSET 过滤）；动力 `STRESS`/`TOSTRAIN` 由该时刻快照位移计算，不含材料历史或塑性。
 - 接触状态仍只在 `CcxStaticResult` 和 `.dat` 状态表输出，没有 `*CONTACT PRINT/FILE` 兼容输出。
 
 ### 9. 求解器与验证边界
 
 - 外部数值库仍只有 SPOOLES 和 ARPACK，均为适配调用；未新增并行或线程。
-- 自动测试现包含 `test_beam_section` 和 `test_hyperelastic` 两个独立测试程序；`test_core`、`test_solids`、`test_structures`、`test_eigen`、`test_nlgeom`、`test_material`、`test_contact`、`test_dynamics` 的检查数见 `records/tests.md`。阶段19后 `test_core` 为 179 项、`test_solids` 为 5741 项、`test_structures` 为 8219 项、`test_eigen` 为 1261 项、`test_nlgeom` 为 248 项、`test_material` 为 1424 项、`test_contact` 为 241 项、`test_dynamics` 为 93 项，`test_beam_section` 78 项、`test_hyperelastic` 1604 项，自建断言合计 19088 项。
-- 官方自动算例在阶段16的 16 个基础上新增 `achtelc`（C3D20R 立方体、`*DLOAD,CENTRIF`、`*EL PRINT,S,CENT`），比较位移、单元平均应力和离心力 ω² 块 3 项；阶段19新增 `axial`（CAX8R 圆盘段、`*DLOAD,CENTRIF`、`*SOLID SECTION` 厚度行 `1.57d0`），比较位移和单元平均应力 2 项，当前为 18 个官方算例、42 项比较（统计口径与 `records/tests.md` 一致；脚本 `PASS` 行数加上 simplebeampipe3 的 6 阶频率逐项计数）；`achtelc` 使用 `C3D20R`、`NSET/ELSET,GENERATE`、`DENSITY` 和离心体力，全部与官方参考在既有容差内一致；`axial` 使用按算例容差（位移 rel 2e-2/abs 1e-6，应力平均 rel 1e-2/abs 5e-3），位移最大相对差约 1.0%、单元平均应力最大相对差约 0.46%。阶段12未新增官方自动算例：官方目录中仅有的 `C3D8R` 算例 `anipla_nl_st/dy_exp/dy_imp` 依赖 `*ELASTIC,TYPE=ORTHO`、多分析步/显式动力和 NLGEOM 塑性，`scheibejc` 依赖 Johnson-Cook 硬化和显式动力；`CPS4R/CPE4R` 没有可用的独立官方算例，故阶段12以自建单元和整体测试验证。阶段13未新增官方自动算例：官方 CAX 算例当时依赖未纳入的 `CAX8R`、`CENTRIF` 等；阶段18解除 CENTRIF 输入/输出缺失、阶段19补齐 `CAX8R` 后新增 `axial`，其余官方 CAX 算例仍受 `NLGEOM`、流体网络/耦合温度、预紧、面面接触或未支持卡片限制。自建厚壁圆筒内压算例与旧程序位移差小于 0.03%，自由热膨胀和解析合力测试全部通过。阶段17未新增官方自动算例：官方测试目录中没有仅依赖本实现已纳入功能且带温度相关塑性/循环硬化/蠕变数据的独立算例（检索到的三列 `*PLASTIC` 数据仅用于 Johnson-Cook，未纳入），故以自建解析插值、材料点和整体立方体算例验证。
+- 自动测试现包含 `test_beam_section` 和 `test_hyperelastic` 两个独立测试程序；`test_core`、`test_solids`、`test_structures`、`test_eigen`、`test_nlgeom`、`test_material`、`test_contact`、`test_dynamics` 的检查数见 `records/tests.md`。阶段20后 `test_core` 为 225 项、`test_solids` 为 5741 项、`test_structures` 为 8219 项、`test_eigen` 为 1266 项、`test_nlgeom` 为 259 项、`test_material` 为 1476 项、`test_contact` 为 241 项、`test_dynamics` 为 240 项，`test_beam_section` 78 项、`test_hyperelastic` 1604 项，自建断言合计 19349 项。
+- 官方自动算例在阶段16的 16 个基础上新增 `achtelc`（C3D20R 立方体、`*DLOAD,CENTRIF`、`*EL PRINT,S,CENT`），比较位移、单元平均应力和离心力 ω² 块 3 项；阶段19新增 `axial`（CAX8R 圆盘段、`*DLOAD,CENTRIF`、`*SOLID SECTION` 厚度行 `1.57d0`），比较位移和单元平均应力 2 项，当前为 18 个官方算例、42 项比较（统计口径与 `records/tests.md` 一致；脚本 `PASS` 行数加上 simplebeampipe3 的 6 阶频率逐项计数）；`achtelc` 使用 `C3D20R`、`NSET/ELSET,GENERATE`、`DENSITY` 和离心体力，全部与官方参考在既有容差内一致；`axial` 使用按算例容差（位移 rel 2e-2/abs 1e-6，应力平均 rel 1e-2/abs 5e-3），位移最大相对差约 1.0%、单元平均应力最大相对差约 0.46%。阶段12未新增官方自动算例：官方目录中仅有的 `C3D8R` 算例 `anipla_nl_st/dy_exp/dy_imp` 依赖 `*ELASTIC,TYPE=ORTHO`、多分析步/显式动力和 NLGEOM 塑性，`scheibejc` 依赖 Johnson-Cook 硬化和显式动力；`CPS4R/CPE4R` 没有可用的独立官方算例，故阶段12以自建单元和整体测试验证。阶段13未新增官方自动算例：官方 CAX 算例当时依赖未纳入的 `CAX8R`、`CENTRIF` 等；阶段18解除 CENTRIF 输入/输出缺失、阶段19补齐 `CAX8R` 后新增 `axial`，其余官方 CAX 算例仍受 `NLGEOM`、流体网络/耦合温度、预紧、面面接触或未支持卡片限制。自建厚壁圆筒内压算例与旧程序位移差小于 0.03%，自由热膨胀和解析合力测试全部通过。阶段17未新增官方自动算例：官方测试目录中没有仅依赖本实现已纳入功能且带温度相关塑性/循环硬化/蠕变数据的独立算例（检索到的三列 `*PLASTIC` 数据仅用于 Johnson-Cook，未纳入），故以自建解析插值、材料点和整体立方体算例验证。阶段20未新增官方自动算例：输出扩展通过自建解析值、结果数组和 DAT/FRD 块解析测试验证，官方测试目录中涉及 ROT/NT/PEEQ 或动力 S/E 输出的算例同时依赖多分析步、面面接触、温度-位移耦合、非线性动力或未支持选项，因此保持既有 18 个官方算例、42 项比较回归通过。
 - 阶段11未新增官方自动算例：`beamog.inp` 使用 Ogden N=1 且 `D1=0`（不可压缩，当前要求 `D_i>0`），`beampd.inp`/`beampik.inp` 使用多分析步和 C3D20 等未纳入的组合；相关兼容性已在 `records/tests.md` 登记，阶段11以自建解析和单元/整体测试验证。
 - 既有官方差异（`planestress3`、`section4`、`shell2`、`b31` 约 0.3% 位移差、自建 S4 悬臂约 3.1% 基线差、`beam8b` 高阶模态）仍保留。
 
@@ -229,3 +230,4 @@
 - 阶段17解除旧限制中“`*PLASTIC`/`*CYCLIC HARDENING`/`*CREEP` 温度列仍明确报错”和“`*CREEP` 只接受一行”的部分；三类材料的温度分段数据现按当前有效限制第 2、4 节和 `records/features.md` 阶段17条目执行，`*HYPERELASTIC` 温度依赖、温度相关密度、非实体单元空间温度梯度精确积分、非线性静力二维/轴对称以及塑性/蠕变与温度相关材料之外的模块限制仍有效。
 - 阶段18解除旧限制中“离心力未实现”和“*EL PRINT 缺少 CENT 输出”的部分；`*DLOAD,CENTRIF` 现支持实体（含平面/轴对称/减缩）、桁架、梁和壳的参考构型离心体力，`*EL PRINT,CENT` 写出与官方 `achtelc` 兼容的离心力块，分析路径和限制按当前有效限制第 1、2、4、6、7、8、9 节和 `records/features.md` 阶段18条目执行；动力步 CENTRIF、平面/轴对称轴方向限制、同一单元仅一个 CENTRIF、`*EL FILE,CENT` 未实现和离心屈曲专门验证缺失等限制仍有效。
 - 阶段19解除旧限制中“不支持 `CAX4R`/`CAX8R` 和减缩/轴对称专用官方算例比较”的部分；`CAX4R`/`CAX8R` 的单点/2x2 积分、含环向项沙漏稳定、质量/体力完全积分、热载荷减缩积分、节点外推和官方 `axial` 比较现按当前有效限制第 2、9 节和 `records/features.md` 阶段19条目执行；二维非线性、轴对称接触/绑定、减缩几何刚度沙漏项、沙漏能量输出及轴对称非线性官方算例等限制仍有效。
+- 阶段20解除旧限制中“节点转角不写 `.dat`/`.frd`”“无 `*EL FILE,PEEQ`”“动力输出不支持 S/E”“无节点温度 DAT 输出”的部分；`ROT`、`NT`（静态 `*NODE PRINT`）、`*EL FILE,PEEQ` 的 FRD `PE` 块和动力 `S`/`E` 输出现按当前有效限制第 7、8、9 节和 `records/features.md` 阶段20条目执行；`SDV`、`*NODE FILE,NT`、动力 NT/PEEQ/CENT、模态/屈曲新增输出以及动力非线性/材料历史输出等限制仍有效。

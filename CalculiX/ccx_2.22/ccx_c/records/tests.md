@@ -1,4 +1,4 @@
-# 阶段1至阶段9及阶段10至阶段18扩展测试登记与运行状态
+# 阶段1至阶段9及阶段10至阶段20扩展测试登记与运行状态
 
 当前阶段状态、未提交改动和下一次会话的接续入口见 `records/status.md`。
 
@@ -14,7 +14,7 @@ make -C CalculiX/ccx_2.22/ccx_c test
 
 - 测试程序输出的“X 项检查”是 `test_core.c`、`test_solids.c`、`test_structures.c`、`test_eigen.c`、`test_nlgeom.c`、`test_material.c`、`test_contact.c`、`test_dynamics.c` 中 `CHECK`/`REQUIRE` 宏实际执行的断言次数，以及 `test_beam_section.c` 和 `test_hyperelastic.c` 自身的检查次数；不是测试算例数量，也不是官方算例数量。
 - 很多检查位于单元、节点、自由度或积分点循环内部，因此一次测试函数会累计大量检查。例如 `test_structures.c` 有多个测试函数，当前累计 8219 次断言检查。
-- 当前干净构建后自建测试的断言次数为：`test_core` 179、`test_solids` 5128、`test_structures` 8219、`test_eigen` 1245、`test_nlgeom` 246、`test_material` 1424、`test_contact` 241、`test_dynamics` 79、`test_beam_section` 78、`test_hyperelastic` 1604，合计 18443 次。
+- 当前干净构建后自建测试的断言次数为：`test_core` 225、`test_solids` 5741、`test_structures` 8219、`test_eigen` 1266、`test_nlgeom` 259、`test_material` 1476、`test_contact` 241、`test_dynamics` 240、`test_beam_section` 78、`test_hyperelastic` 1604，合计 19349 次。
 - 官方算例由 `tests/run_official_truss.sh`、`tests/run_official_solids.sh`、`tests/run_official_structures.sh`、`tests/run_official_eigen.sh`、`tests/run_official_nlgeom.sh`、`tests/run_official_dynamics.sh` 和 `tests/run_official_pipe.sh` 单独运行，每个比较项输出独立 `PASS`，不计入上述自建断言次数。
 - 阶段9集成检查由 `tests/check_phase9_integration.py` 运行，输出 4 组 `PASS`，不计入上述 C 断言次数，也不计入官方算例比较项。
 
@@ -280,6 +280,19 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | `test_dynamics`（93 项） | `CAX4R`/`CAX8R` 质量路径与单自由度轴向阶跃动力位移解析响应 | 全部通过 |
 | 官方算例 | 新增 `axial`（`CAX8R`、`CENTRIF`、`*SOLID SECTION` 厚度行 `1.57d0`），位移和单元平均应力 2 项比较通过；当前 18 个官方算例、42 项比较全部通过 | 位移最大相对差约 1.0%、应力平均最大相对差约 0.46%，按算例容差通过 |
 
+## 阶段20结果输出扩展自建测试
+
+阶段20未新建独立测试程序，在 `tests/test_core.c`、`tests/test_eigen.c`、`tests/test_nlgeom.c`、`tests/test_material.c` 和 `tests/test_dynamics.c` 中扩展测试；自建断言总数由 19088 增至 19349（`test_core` +46、`test_eigen` +5、`test_nlgeom` +11、`test_material` +52、`test_dynamics` +147）。
+
+| 测试程序 | 新增覆盖 | 结果或关键检查 |
+| --- | --- | --- |
+| `test_core`（225 项） | `*NODE PRINT` 的 `ROT`、`NT` 与 `*NODE FILE` 的 `ROT`、`*EL FILE` 的 `PEEQ` 解析标志；双分析步 `*STEP` 输出标志复位；非法分量、`*NODE FILE,NT`、`*EL FILE,SDV`、`*EL PRINT,SDV` 拒绝；B31 扭转 `θ=TL/(GJ)`、B31 悬臂端转角 `FL^2/(2EI)`、S4 壳刚体转角在 `.dat`（块标题和行值）与 `.frd`（`ROT`/`ROTX`/`ROTY`/`ROTZ` 块）中的解析值；初始温度 20、`*NSET,GENERATE` 集合展开和 `*TEMPERATURE` 覆盖 100 后的 NT 块标题、数值和 NSET 过滤 | 全部通过 |
+| `test_eigen`（1266 项） | 模态步 `*NODE PRINT` 的 `ROT`/`NT`、`*EL PRINT` 的 `PEEQ`、`*EL FILE` 的 `PEEQ` 和 `*NODE FILE` 的 `ROT` 均明确拒绝 | 全部通过 |
+| `test_nlgeom`（259 项） | 几何非线性静力步中初始温度 20、`*TEMPERATURE` 覆盖 100 的 `NT` DAT 输出（集合内 4 节点为 100、集合外节点不写入）；几何非线性 B31 梁 `ROT` 的 DAT/FRD 块和结果转角 | 全部通过 |
+| `test_material`（1476 项） | 塑性立方体 `*EL FILE,PEEQ` 的 FRD `PE` 块定义、节点值 0.06 与 `nodal_equivalent_plastic_strain`/积分点数组一致；线性弹性立方体 `PE` 块节点值全部为零 | 全部通过 |
+| `test_dynamics`（240 项） | 动力 `ROT`/`S`/`E` 解析、动态 NT/`*NODE FILE,NT`/SDV/CENT/PEEQ 拒绝和 `*EL PRINT`/`*EL FILE` PEEQ 动力学入口拒绝；单自由度桁架隐式与显式解析应力/应变在 `.dat`、`.frd` 终值一致；动力 `*EL PRINT` ELSET 过滤和块标题集合名；实体 C3D8、B31 梁和 S4 壳动力快照的积分点/节点 S/E 与同一节点位移全约束静力结果一致，DAT/FRD 输出值与静力结果一致，ROT 与快照转角自由度一致 | 全部通过 |
+| 官方算例 | 阶段20未新增官方自动算例；既有 18 个官方算例、42 项比较全部回归通过 | 官方测试目录中涉及 ROT/NT/PEEQ 或动力 S/E 输出的算例同时依赖多分析步、面面接触、温度-位移耦合、非线性动力或未支持选项；阶段20以自建解析和输出块解析测试验证 |
+
 ## 官方算例比较
 
 | 算例 | 比较量 | 参考资料 | 状态 |
@@ -303,7 +316,7 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | `test/achtelc.inp` | C3D20R 立方体离心载荷位移、单元平均应力和离心力 ω² 块 | `achtelc.dat.ref` | 通过（阶段18） |
 | `test/axial.inp` | CAX8R 圆盘段离心载荷位移和单元平均应力 | `axial.dat.ref` | 通过（阶段19，位移 rel 2e-2/abs 1e-6，应力平均 rel 1e-2/abs 5e-3；位移最大相对差约 1.0%、应力平均最大相对差约 0.46%） |
 
-阶段10后继续运行上表全部官方算例，并新增 `simplebeampipe1`、`simplebeampipe2`、`simplebeampipe3` 三个 PIPE/B32R 官方算例（静力节点 1 vx 各 1 项、简单梁模态 6 阶频率 6 项）；阶段16新增 `beamt4` 温度相关材料算例 2 项比较（位移和单元平均应力）；阶段18新增 `achtelc` 离心载荷算例 3 项比较（位移、单元平均应力、离心力 ω² 块）；阶段19新增 `axial` 算例 2 项比较（位移、单元平均应力），当前为 18 个官方算例、42 项比较全部通过，PIPE 比较容差 2%，`axial` 比较容差见 `tests/compare_solid_examples.py` 的按算例设置。
+阶段10后继续运行上表全部官方算例，并新增 `simplebeampipe1`、`simplebeampipe2`、`simplebeampipe3` 三个 PIPE/B32R 官方算例（静力节点 1 vx 各 1 项、简单梁模态 6 阶频率 6 项）；阶段16新增 `beamt4` 温度相关材料算例 2 项比较（位移和单元平均应力）；阶段18新增 `achtelc` 离心载荷算例 3 项比较（位移、单元平均应力、离心力 ω² 块）；阶段19新增 `axial` 算例 2 项比较（位移、单元平均应力）；阶段20未新增官方算例并保持当前 18 个官方算例、42 项比较全部通过，PIPE 比较容差 2%，`axial` 比较容差见 `tests/compare_solid_examples.py` 的按算例设置。
 
 ## 阶段8官方算例兼容性与说明
 

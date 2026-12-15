@@ -160,3 +160,14 @@
 | 桁架、梁和壳离心体力积分 | `src/element.c`、`src/beam.c`、`src/shell.c` 的 `ccx_*_centrifugal_load` | 沿/面上用既有形函数和高斯积分得到一致节点力，壳通过新增几何原点和局部轴计算积分点整体坐标；不调用外部积分库 |
 | 线性/非线性静力载荷装配 | `src/analysis.c`、`src/nlgeom.c` 的分布载荷装配分支 | 线性静力与屈曲参考载荷共用装配；非线性静力在参考构型装配并按分析步时间/振幅缩放，不修改刚度、材料或接触算法 |
 | `.dat` 离心力块输出 | `src/output.c` 的 `write_dat_centrifugal` | 从模型 `CCX_DLOAD_CENTRIF` 记录读取 ω² 并按既有单元打印集合写出；无新数值库 |
+
+## 阶段20结果输出扩展后的数值实现登记
+
+阶段20仍只调用 SPOOLES 和 ARPACK，未引入新的外部数值库；结果外推、单元结果重算和文本/FRD 块写出均在 C 代码中实现。
+
+| 计算 | 局部实现位置 | 说明 |
+| --- | --- | --- |
+| 线性单元结果与节点聚合复用 | `src/analysis.c` 的 `analysis_collect_linear_results`、`ccx_analysis_evaluate_linear_results`；`include/analysis.h` | 从原线性静力结果循环抽取共享实现，按给定整体位移、节点温度和材料解析执行单元应力/应变、轴向结果、实体外推、节点权重平均和（静力路径）反力/内力累加；动力输出调用时传入空自由方程映射的哑数组，不调用外部库 |
+| 动力快照 S/E 重算与输出 | `src/output.c` 的 `write_dat_dynamic_file`、`write_frd_dynamic_file`；`src/dynamics.c` 的 `dyn_output_stride` | 每个输出快照调用共享线性结果入口，写出积分点/节点 S/E 块；频率取输出项频率的局部最大公约数，不调用外部后处理库 |
+| 节点等效塑性应变外推 | `src/nlgeom.c` 的 `nl_prepare_result`、`nl_collect_element_results`；`include/analysis.h` 的 `CcxStaticResult.nodal_equivalent_plastic_strain` | 使用既有最小二乘/外推规则处理单分量等效塑性应变，无新增数值库 |
+| ROT/NT/PE 输出块 | `src/output.c` 的 `write_dat_rotation_values`、`write_dat_temperature`、`write_frd_rotation_values`、`write_frd_pe`；`src/input.c` 的分量解析和 `*STEP` 复位 | 固定列宽格式化写出；温度覆盖读取复用 `CcxAnalysisSpec` 温度记录，无新增数值库 |

@@ -108,6 +108,136 @@ static int file_line_with(const char *path, const char *needle)
 }
 
 /*
+ * 读取 DAT 文件中最后一次出现的指定节点结果块中的某节点数值。
+ * path：文件路径；needle：块标题片段；node_id：节点号；components：分量数
+ * （1 或 3）；values：输出数值数组。
+ * 返回值：找到并读取成功返回 1，否则返回 0。
+ */
+static int read_dat_last_node_values(const char *path, const char *needle,
+                                     int node_id, int components,
+                                     double *values)
+{
+    FILE *file = fopen(path, "r");
+    char line[1024];
+    int in_block = 0;
+    int found = 0;
+
+    if (file == NULL) {
+        return 0;
+    }
+    while (fgets(line, sizeof(line), file) != NULL) {
+        if (strstr(line, needle) != NULL) {
+            in_block = 1;
+            continue;
+        }
+        if (in_block &&
+            (strstr(line, " for set ") != NULL ||
+             strstr(line, "INCREMENT") != NULL ||
+             strstr(line, " S T E P") != NULL)) {
+            in_block = 0;
+            continue;
+        }
+        if (in_block) {
+            long long id;
+            double data[3];
+            int parsed;
+
+            memset(data, 0, sizeof(data));
+            if (components == 3) {
+                parsed = sscanf(line, "%lld %lf %lf %lf", &id, &data[0],
+                                &data[1], &data[2]);
+            } else if (components == 1) {
+                parsed = sscanf(line, "%lld %lf", &id, &data[0]);
+            } else {
+                parsed = 0;
+            }
+            if (parsed == 1 + components && id == (long long)node_id) {
+                int c;
+                for (c = 0; c < components; ++c) {
+                    values[c] = data[c];
+                }
+                found = 1;
+            }
+        }
+    }
+    fclose(file);
+    return found;
+}
+
+/*
+ * 读取 FRD 文件中最后一次出现的指定节点结果块中某节点的单个分量。
+ * path：文件路径；block：块名；node_id：节点号；component：从 0 开始的分量号；
+ * value：输出数值。
+ * 返回值：找到并读取成功返回 1，否则返回 0。
+ */
+static int read_frd_last_node_value(const char *path, const char *block,
+                                    int node_id, int component, double *value)
+{
+    FILE *file = fopen(path, "r");
+    char line[1024];
+    int in_block = 0;
+    int found = 0;
+
+    if (file == NULL) {
+        return 0;
+    }
+    while (fgets(line, sizeof(line), file) != NULL) {
+        if (strncmp(line, " -4", 3) == 0) {
+            char name[32];
+            if (sscanf(line + 3, "%31s", name) == 1 &&
+                strcmp(name, block) == 0) {
+                in_block = 1;
+            } else {
+                in_block = 0;
+            }
+            continue;
+        }
+        if (in_block && strncmp(line, " -3", 3) == 0) {
+            in_block = 0;
+            continue;
+        }
+        if (in_block && strncmp(line, " -1", 3) == 0) {
+            long id = strtol(line + 3, NULL, 10);
+            if (id == (long)node_id) {
+                char field[16];
+                memcpy(field, line + 13 + 12 * component, 12);
+                field[12] = '\0';
+                *value = strtod(field, NULL);
+                found = 1;
+            }
+        }
+    }
+    fclose(file);
+    return found;
+}
+
+/*
+ * 解析并求解一个线性静力输入文本算例。
+ * name：测试文件名；text：输入文本；model、spec、result：输出对象；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，解析或求解失败返回相应错误码。
+ */
+static int parse_text_case(const char *name, const char *text, CcxModel *model,
+                           CcxAnalysisSpec *spec, CcxError *error);
+
+static int run_static_text_case(const char *name, const char *text,
+                                CcxModel *model, CcxAnalysisSpec *spec,
+                                CcxStaticResult *result, CcxError *error)
+{
+    int status;
+
+    ccx_error_init(error);
+    ccx_model_init(model);
+    ccx_analysis_spec_init(spec);
+    ccx_static_result_init(result);
+    status = parse_text_case(name, text, model, spec, error);
+    if (status == CCX_OK) {
+        status = ccx_analyze_static(model, spec, result, error);
+    }
+    return status;
+}
+
+/*
  * 解析自建输入文本。
  * name：测试文件名；text：输入内容；model：已初始化模型；spec：已初始化分析请求；
  * error：错误对象。
@@ -851,6 +981,271 @@ static void test_singular_system(void)
 }
 
 /*
+ * 检查 ROT、NT、PEEQ 输出分量解析、非法分量和 *STEP 标志复位。
+ */
+static void test_output_component_parser(void)
+{
+    static const char *const base =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n"
+        "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*DENSITY\n1.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=M\n1.\n"
+        "*BOUNDARY\n1,1,3\n2,2,3\n*STEP\n*STATIC\n";
+    static const char *const blocks =
+        "*NODE PRINT,NSET=NALL\nU,ROT,NT,RF\n"
+        "*NODE FILE\nU,ROT\n"
+        "*EL FILE\nS,E,PEEQ\n"
+        "*EL PRINT,ELSET=EALL\nS,E,PEEQ\n";
+    static const char *const reset_blocks =
+        "*NODE PRINT,NSET=NALL\nU,ROT,NT,RF\n"
+        "*NODE FILE\nU,ROT\n"
+        "*EL FILE\nS,E,PEEQ\n"
+        "*EL PRINT,ELSET=EALL\nS,E,PEEQ\n"
+        "*END STEP\n"
+        "*STEP\n*DYNAMIC\n0.1,1.\n*END STEP\n";
+    char text[4096];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxError error;
+    int status;
+
+    snprintf(text, sizeof(text), "%s%s*END STEP\n", base, blocks);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("output_components.inp", text, &model, &spec,
+                             &error);
+    CHECK(status == CCX_OK, "ROT/NT/PEEQ 输出分量应解析成功");
+    if (status == CCX_OK) {
+        CHECK(spec.node_print_rot && spec.node_print_nt &&
+                  spec.node_print_u && spec.node_print_rf,
+              "应登记节点位移、转角、温度和反力打印");
+        CHECK(spec.node_file_rot && spec.node_file_u,
+              "应登记节点位移和转角文件输出");
+        CHECK(spec.el_file_s && spec.el_file_e && spec.el_file_peeq,
+              "应登记单元应力、应变和等效塑性应变文件输出");
+        CHECK(spec.el_print_s && spec.el_print_e && spec.el_print_peeq,
+              "应登记单元应力、应变和等效塑性应变打印");
+    }
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(text, sizeof(text), "%s%s", base, reset_blocks);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("output_reset.inp", text, &model, &spec, &error);
+    CHECK(status == CCX_OK, "两分析步输出复位输入应解析成功");
+    if (status == CCX_OK) {
+        CHECK(spec.has_dynamic && !spec.node_print_u &&
+                  !spec.node_print_rot && !spec.node_print_nt &&
+                  !spec.node_file_rot && !spec.el_file_s &&
+                  !spec.el_file_peeq && !spec.el_print_s &&
+                  !spec.el_print_peeq,
+              "新分析步应复位全部节点和单元输出标志");
+    }
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(text, sizeof(text), "%s*NODE PRINT,NSET=NALL\nBOGUS\n*END STEP\n",
+             base);
+    expect_parse_failure("output_bad_node_print.inp", text, "不支持");
+    snprintf(text, sizeof(text), "%s*NODE FILE\nNT\n*END STEP\n", base);
+    expect_parse_failure("output_node_file_nt.inp", text, "NT");
+    snprintf(text, sizeof(text), "%s*EL FILE\nSDV\n*END STEP\n", base);
+    expect_parse_failure("output_el_file_sdv.inp", text, "SDV");
+    snprintf(text, sizeof(text), "%s*EL PRINT,ELSET=EALL\nSDV\n*END STEP\n",
+             base);
+    expect_parse_failure("output_el_print_sdv.inp", text, "SDV");
+}
+
+/*
+ * 检查 B31 扭转和悬臂弯曲转角、S4 壳刚体转角的 DAT/FRD 输出解析值。
+ */
+static void test_rotation_output(void)
+{
+    static const char *const torsion =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0,0,1\n"
+        "*ELEMENT,TYPE=B31,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.25\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=CIRC\n"
+        "0.1,0.1\n1.,0.,0.\n"
+        "*BOUNDARY\n1,1,6\n2,1,3\n2,4,5\n"
+        "*STEP\n*STATIC\n*CLOAD\n2,6,1.\n"
+        "*NODE PRINT,NSET=NALL\nU,ROT\n"
+        "*NODE FILE\nROT\n*END STEP\n";
+    static const char *const bending =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0,0,1\n"
+        "*ELEMENT,TYPE=B31,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=RECT\n"
+        "0.1,0.05\n1.,0.,0.\n"
+        "*BOUNDARY\n1,1,6\n"
+        "*STEP\n*STATIC\n*CLOAD\n2,1,1.\n"
+        "*NODE PRINT,NSET=NALL\nU,ROT\n"
+        "*NODE FILE\nROT\n*END STEP\n";
+    static const char *const shell_rotation =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,2,3,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=EL\n0.1\n"
+        "*BOUNDARY\n"
+        "1,1,3,0.\n1,4,4,0.01\n1,5,6,0.\n"
+        "2,1,3,0.\n2,4,4,0.01\n2,5,6,0.\n"
+        "3,1,2,0.\n3,3,3,0.01\n3,4,4,0.01\n3,5,6,0.\n"
+        "4,1,2,0.\n4,3,3,0.01\n4,4,4,0.01\n4,5,6,0.\n"
+        "*STEP\n*STATIC\n"
+        "*NODE PRINT,NSET=NALL\nROT\n"
+        "*NODE FILE\nROT\n*END STEP\n";
+    char base[1024];
+    char dat_path[1100];
+    char frd_path[1100];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double expected;
+    double values[3];
+    double frd_value = 0.0;
+    int status;
+
+    status = run_static_text_case("rot_b31_torsion.inp", torsion, &model,
+                                  &spec, &result, &error);
+    REQUIRE(status == CCX_OK, "B31 扭转转角测试应求解成功");
+    expected = 1.0 / (400.0 * 3.14159265358979323846 * 0.1 * 0.1 * 0.1 *
+                      0.1 / 32.0);
+    CHECK(fabs(result.rotations[1 * 3 + 2] - expected) <
+              1.0e-7 * expected,
+          "B31 圆截面扭转角应为 TL/(GJ)");
+    snprintf(base, sizeof(base), "%s/rot_b31_torsion", g_workdir);
+    status = ccx_output_write_results(&model, &spec, &result, base, &error);
+    REQUIRE(status == CCX_OK, "B31 扭转结果文件应写出");
+    snprintf(dat_path, sizeof(dat_path), "%s.dat", base);
+    snprintf(frd_path, sizeof(frd_path), "%s.frd", base);
+    CHECK(file_contains(dat_path,
+                        "rotations (rotx,roty,rotz) for set NALL and time"),
+          "DAT 应包含官方格式节点转角块标题");
+    REQUIRE(read_dat_last_node_values(dat_path, "rotations (rotx", 2, 3,
+                                      values),
+            "DAT 转角块应包含节点 2");
+    CHECK(fabs(values[2] - expected) < 1.0e-5 * expected,
+          "DAT 输出扭转角应与解析值一致");
+    CHECK(file_contains(frd_path, " -4  ROT         4    1") &&
+              file_contains(frd_path, " -5  ROTX        1    2    1    0") &&
+              file_contains(frd_path, " -5  ROTY        1    2    2    0") &&
+              file_contains(frd_path, " -5  ROTZ        1    2    3    0"),
+          "FRD 应包含 ROT/ROTX/ROTY/ROTZ 块定义");
+    CHECK(read_frd_last_node_value(frd_path, "ROT", 2, 2, &frd_value),
+          "FRD 转角块应包含节点 2");
+    CHECK(fabs(frd_value - expected) < 1.0e-4 * expected,
+          "FRD 输出扭转角应与解析值一致");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_static_text_case("rot_b31_bending.inp", bending, &model,
+                                  &spec, &result, &error);
+    REQUIRE(status == CCX_OK, "B31 悬臂弯曲转角测试应求解成功");
+    expected = 1.0 / (2.0 * 1000.0 * (0.05 * 0.1 * 0.1 * 0.1 / 12.0));
+    CHECK(fabs(result.rotations[1 * 3 + 1] - expected) <
+              1.0e-7 * expected,
+          "B31 悬臂端转角应为 FL^2/(2EI)");
+    snprintf(base, sizeof(base), "%s/rot_b31_bending", g_workdir);
+    status = ccx_output_write_results(&model, &spec, &result, base, &error);
+    REQUIRE(status == CCX_OK, "B31 弯曲结果文件应写出");
+    snprintf(dat_path, sizeof(dat_path), "%s.dat", base);
+    snprintf(frd_path, sizeof(frd_path), "%s.frd", base);
+    REQUIRE(read_dat_last_node_values(dat_path, "rotations (rotx", 2, 3,
+                                      values),
+            "DAT 弯曲转角块应包含节点 2");
+    CHECK(fabs(values[1] - expected) < 1.0e-5 * expected,
+          "DAT 悬臂端转角应与解析值一致");
+    CHECK(read_frd_last_node_value(frd_path, "ROT", 2, 1, &frd_value),
+          "FRD 弯曲转角块应包含节点 2");
+    CHECK(fabs(frd_value - expected) < 1.0e-4 * expected,
+          "FRD 悬臂端转角应与解析值一致");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_static_text_case("rot_s4_rigid.inp", shell_rotation, &model,
+                                  &spec, &result, &error);
+    REQUIRE(status == CCX_OK, "S4 刚体转动测试应求解成功");
+    CHECK(fabs(result.rotations[2 * 3 + 0] - 0.01) < 1.0e-10 &&
+              fabs(result.rotations[0] - 0.01) < 1.0e-10,
+          "S4 壳节点转角应等于指定位移解析转角");
+    snprintf(base, sizeof(base), "%s/rot_s4_rigid", g_workdir);
+    status = ccx_output_write_results(&model, &spec, &result, base, &error);
+    REQUIRE(status == CCX_OK, "S4 刚体转动结果文件应写出");
+    snprintf(dat_path, sizeof(dat_path), "%s.dat", base);
+    snprintf(frd_path, sizeof(frd_path), "%s.frd", base);
+    REQUIRE(read_dat_last_node_values(dat_path, "rotations (rotx", 3, 3,
+                                      values),
+            "DAT 壳转角块应包含节点 3");
+    CHECK(fabs(values[0] - 0.01) < 1.0e-6,
+          "DAT 壳节点转角应与解析转角一致");
+    CHECK(read_frd_last_node_value(frd_path, "ROT", 3, 0, &frd_value),
+          "FRD 壳转角块应包含节点 3");
+    CHECK(fabs(frd_value - 0.01) < 1.0e-6,
+          "FRD 壳节点转角应与解析转角一致");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 检查初始温度和 *TEMPERATURE 覆盖下的节点温度 DAT 输出、NSET 过滤和集合展开。
+ */
+static void test_temperature_output(void)
+{
+    static const char *const input =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,2,0,0\n"
+        "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,2\n2,2,3\n"
+        "*NSET,NSET=HOT,GENERATE\n2,3,1\n"
+        "*NSET,NSET=PART\n1,2\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*EXPANSION\n1e-5\n"
+        "*INITIAL CONDITIONS,TYPE=TEMPERATURE\nNALL,20.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=M\n1.\n"
+        "*BOUNDARY\n1,1,3\n2,2,3\n3,2,3\n"
+        "*STEP\n*STATIC\n*TEMPERATURE\nHOT,100.\n"
+        "*NODE PRINT,NSET=PART\nNT\n*END STEP\n";
+    char base[1024];
+    char dat_path[1100];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double value = 0.0;
+    int status;
+
+    status = run_static_text_case("temp_node_print.inp", input, &model, &spec,
+                                  &result, &error);
+    REQUIRE(status == CCX_OK, "节点温度输出测试应求解成功");
+    snprintf(base, sizeof(base), "%s/temp_node_print", g_workdir);
+    status = ccx_output_write_results(&model, &spec, &result, base, &error);
+    REQUIRE(status == CCX_OK, "节点温度结果文件应写出");
+    snprintf(dat_path, sizeof(dat_path), "%s.dat", base);
+    CHECK(file_contains(dat_path,
+                        "temperatures for set PART and time"),
+          "DAT 应包含官方格式节点温度块标题");
+    REQUIRE(read_dat_last_node_values(dat_path, "temperatures for set", 1, 1,
+                                      &value),
+            "DAT 温度块应包含节点 1");
+    CHECK(fabs(value - 20.0) < 1.0e-6,
+          "未覆盖节点应输出初始温度 20");
+    REQUIRE(read_dat_last_node_values(dat_path, "temperatures for set", 2, 1,
+                                      &value),
+            "DAT 温度块应包含节点 2");
+    CHECK(fabs(value - 100.0) < 1.0e-6,
+          "集合展开后的节点应输出 *TEMPERATURE 覆盖值 100");
+    CHECK(!file_contains(dat_path, "         3  1.000000E+02"),
+          "NSET 过滤外的节点 3 不应写入温度块");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
  * 运行全部阶段1模块测试并汇总检查数量。
  * argc、argv：测试程序命令行参数，可选第一个参数为测试工作目录。
  * 返回值：全部通过返回 0，存在失败返回 1。
@@ -868,6 +1263,9 @@ int main(int argc, char **argv)
     test_centrifugal_dat_output();
     test_dangling_dof();
     test_singular_system();
+    test_output_component_parser();
+    test_rotation_output();
+    test_temperature_output();
     if (g_failures != 0) {
         fprintf(stderr, "模块测试失败：%d/%d 项检查未通过\n", g_failures,
                 g_checks);

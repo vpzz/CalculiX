@@ -551,11 +551,27 @@ static void test_eigen_errors(void)
         "*SOLID SECTION,ELSET=EALL,MATERIAL=MAT\n1.\n"
         "*BOUNDARY\n1,1,3\n2,2,3\n*STEP\n*FREQUENCY\n"
         "9223372036854775807\n*END STEP\n";
+    static const char *const output_base =
+        "*NODE\n1,0,0,0\n2,1,0,0\n"
+        "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=MAT\n*ELASTIC\n1000.,0.3\n*DENSITY\n1.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=MAT\n1.\n"
+        "*BOUNDARY\n1,1,3\n2,2,3\n*STEP\n*FREQUENCY\n1\n";
+    static const char *const output_blocks[5] = {
+        "*NODE PRINT\nROT\n",
+        "*NODE PRINT\nNT\n",
+        "*EL PRINT,ELSET=EALL\nPEEQ\n",
+        "*EL FILE\nPEEQ\n",
+        "*NODE FILE\nROT\n"
+    };
+    char text[4096];
+    char name[128];
     CcxModel model;
     CcxAnalysisSpec spec;
     CcxEigenResult result;
     CcxError error;
     int status;
+    size_t i;
 
     status = run_eigen_case("eigen_missing_density.inp", missing_density,
                             &model, &spec, &result, &error);
@@ -612,6 +628,25 @@ static void test_eigen_errors(void)
     ccx_eigen_result_free(&result);
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
+
+    for (i = 0; i < sizeof(output_blocks) / sizeof(output_blocks[0]); ++i) {
+        snprintf(text, sizeof(text), "%s%s*END STEP\n", output_base,
+                 output_blocks[i]);
+        snprintf(name, sizeof(name), "eigen_output_reject_%zu.inp", i);
+        ccx_error_init(&error);
+        ccx_model_init(&model);
+        ccx_analysis_spec_init(&spec);
+        ccx_eigen_result_init(&result);
+        status = parse_eigen_case(name, text, &model, &spec, &error);
+        if (status == CCX_OK) {
+            status = ccx_analyze_eigen(&model, &spec, &result, &error);
+        }
+        EIGEN_CHECK(status != CCX_OK && strstr(error.message, "模态") != NULL,
+                    "模态步新增 ROT/NT/PEEQ 输出应明确拒绝");
+        ccx_eigen_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
 }
 
 /*

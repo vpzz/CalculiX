@@ -621,24 +621,26 @@ static int finish_block(CcxParserState *state)
     }
     if (status == CCX_OK && state->block == BLOCK_EL_FILE &&
         !state->spec->el_file_s && !state->spec->el_file_e &&
-        !state->spec->el_file_ener) {
+        !state->spec->el_file_peeq && !state->spec->el_file_ener) {
         ccx_error_set(state->error, CCX_ERR_INPUT, line,
-                      "*EL FILE 的输出项必须包含 S、E 或 ENER");
+                      "*EL FILE 的输出项必须包含 S、E、PEEQ 或 ENER");
         status = state->error->code;
     }
     if (status == CCX_OK && state->block == BLOCK_NODE_FILE &&
-        !state->spec->node_file_u && !state->spec->node_file_rf &&
+        !state->spec->node_file_u && !state->spec->node_file_rot &&
+        !state->spec->node_file_rf &&
         !state->spec->node_file_v) {
         ccx_error_set(state->error, CCX_ERR_INPUT, line,
-                      "*NODE FILE 的输出项必须包含 U、V 或 RF");
+                      "*NODE FILE 的输出项必须包含 U、ROT、V 或 RF");
         status = state->error->code;
     }
     if (status == CCX_OK && state->block == BLOCK_NODE_PRINT &&
         state->spec->node_print_frequency != 0.0 &&
-        !state->spec->node_print_u && !state->spec->node_print_rf &&
+        !state->spec->node_print_u && !state->spec->node_print_rot &&
+        !state->spec->node_print_nt && !state->spec->node_print_rf &&
         !state->spec->node_print_v) {
         ccx_error_set(state->error, CCX_ERR_INPUT, line,
-                      "*NODE PRINT 的输出项必须包含 U、V 或 RF");
+                      "*NODE PRINT 的输出项必须包含 U、ROT、NT、V 或 RF");
         status = state->error->code;
     }
     if (status == CCX_OK && state->block == BLOCK_KINEMATIC) {
@@ -1922,7 +1924,7 @@ static int parse_el_print_data(CcxParserState *state, char *fields[], int count)
 }
 
 /*
- * 解析 *NODE PRINT 的一行输出分量，支持 U、V 和 RF。
+ * 解析 *NODE PRINT 的一行输出分量，支持 U、ROT、NT、V 和 RF。
  * state：解析器状态；fields：数据字段；count：字段数量。
  * 返回值：成功返回 CCX_OK，出现未支持分量返回 CCX_ERR_UNSUPPORTED。
  */
@@ -1939,6 +1941,15 @@ static int parse_node_print_data(CcxParserState *state, char *fields[],
     for (i = 0; i < count; ++i) {
         if (ccx_names_equal(fields[i], "U")) {
             state->spec->node_print_u = 1;
+        } else if (ccx_names_equal(fields[i], "ROT")) {
+            state->spec->node_print_rot = 1;
+        } else if (ccx_names_equal(fields[i], "NT")) {
+            if (state->spec->has_dynamic) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                              "动力分析不支持 *NODE PRINT 的 NT 温度输出");
+                return state->error->code;
+            }
+            state->spec->node_print_nt = 1;
         } else if (ccx_names_equal(fields[i], "V")) {
             if (!state->spec->has_dynamic) {
                 ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
@@ -1958,7 +1969,7 @@ static int parse_node_print_data(CcxParserState *state, char *fields[],
 }
 
 /*
- * 解析 *NODE FILE 的一行输出分量，支持 U、V 和 RF。
+ * 解析 *NODE FILE 的一行输出分量，支持 U、ROT、V 和 RF；NT 温度输出明确拒绝。
  * state：解析器状态；fields：数据字段；count：字段数量。
  * 返回值：成功返回 CCX_OK，出现未支持分量返回 CCX_ERR_UNSUPPORTED。
  */
@@ -1975,6 +1986,12 @@ static int parse_node_file_data(CcxParserState *state, char *fields[],
     for (i = 0; i < count; ++i) {
         if (ccx_names_equal(fields[i], "U")) {
             state->spec->node_file_u = 1;
+        } else if (ccx_names_equal(fields[i], "ROT")) {
+            state->spec->node_file_rot = 1;
+        } else if (ccx_names_equal(fields[i], "NT")) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*NODE FILE 不支持温度输出 NT");
+            return state->error->code;
         } else if (ccx_names_equal(fields[i], "V")) {
             if (!state->spec->has_dynamic) {
                 ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
@@ -1994,8 +2011,8 @@ static int parse_node_file_data(CcxParserState *state, char *fields[],
 }
 
 /*
- * 解析 *EL FILE 的一行输出分量，支持 S、E、节点外推标记 NOE 和动态应变能 ENER，
- * CENT 离心力输出明确拒绝。
+ * 解析 *EL FILE 的一行输出分量，支持 S、E、PEEQ、节点外推标记 NOE 和动态
+ * 应变能 ENER，CENT 离心力输出明确拒绝。
  * state：解析器状态；fields：数据字段；count：字段数量。
  * 返回值：成功返回 CCX_OK，出现未支持分量返回 CCX_ERR_UNSUPPORTED。
  */
@@ -2013,6 +2030,8 @@ static int parse_el_file_data(CcxParserState *state, char *fields[], int count)
             state->spec->el_file_s = 1;
         } else if (ccx_names_equal(fields[i], "E")) {
             state->spec->el_file_e = 1;
+        } else if (ccx_names_equal(fields[i], "PEEQ")) {
+            state->spec->el_file_peeq = 1;
         } else if (ccx_names_equal(fields[i], "NOE")) {
             state->spec->el_file_noe = 1;
         } else if (ccx_names_equal(fields[i], "ENER")) {
@@ -4907,15 +4926,19 @@ static int handle_step(CcxParserState *state, const CcxKeyword *keyword)
             return status;
         }
         state->spec->node_file_u = 0;
+        state->spec->node_file_rot = 0;
         state->spec->node_file_rf = 0;
         state->spec->node_file_v = 0;
         state->spec->node_file_frequency = 1;
         state->spec->el_file_s = 0;
         state->spec->el_file_e = 0;
+        state->spec->el_file_peeq = 0;
         state->spec->el_file_noe = 0;
         state->spec->el_file_ener = 0;
         state->spec->el_file_frequency = 1;
         state->spec->node_print_u = 0;
+        state->spec->node_print_rot = 0;
+        state->spec->node_print_nt = 0;
         state->spec->node_print_rf = 0;
         state->spec->node_print_v = 0;
         state->spec->el_print_s = 0;

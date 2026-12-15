@@ -275,6 +275,44 @@ failure:
 }
 
 /*
+ * 写出 FRD 节点转角结果块，按 stride 和 offset 从节点状态数组中读取三个转角。
+ * model：模型；values：节点状态数组；stride：每个节点分量数量；offset：转角
+ * 分量起始偏移；file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+static int write_frd_rotation_values(const CcxModel *model,
+                                     const double *values, size_t stride,
+                                     size_t offset, FILE *file,
+                                     CcxError *error)
+{
+    size_t i;
+
+    if (write_text(file, " -4  ROT         4    1\n"
+                         " -5  ROTX        1    2    1    0\n"
+                         " -5  ROTY        1    2    2    0\n"
+                         " -5  ROTZ        1    2    3    0\n"
+                         " -5  ALL         1    2    0    0    1ALL\n") == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < (size_t)model->node_count; ++i) {
+        const double *value = &values[i * stride + offset];
+        if (write_text(file, " -1%10" PRId64 "%12.5E%12.5E%12.5E\n",
+                       model->nodes[i].id, value[0], value[1], value[2]) ==
+            EOF) {
+            goto failure;
+        }
+    }
+    if (write_text(file, " -3\n") == EOF) {
+        goto failure;
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入 FRD 转角结果失败");
+    return error->code;
+}
+
+/*
  * 写出 FRD 节点反力结果块。
  * model：模型；result：静力结果；file：输出文件；error：错误对象。
  * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
@@ -350,6 +388,40 @@ failure:
 }
 
 /*
+ * 写出 FRD 节点平均等效塑性应变标量块，未提供节点数组时按零输出。
+ * model：模型；result：静力结果；file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+static int write_frd_pe(const CcxModel *model, const CcxStaticResult *result,
+                        FILE *file, CcxError *error)
+{
+    size_t i;
+
+    if (write_text(file, " -4  PE          1    1\n"
+                         " -5  PE          1    1    0    0\n") == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < (size_t)model->node_count; ++i) {
+        double value = 0.0;
+        if (result->nodal_equivalent_plastic_strain != NULL) {
+            value = result->nodal_equivalent_plastic_strain[i];
+        }
+        if (write_text(file, " -1%10" PRId64 "%12.5E\n",
+                       model->nodes[i].id, value) == EOF) {
+            goto failure;
+        }
+    }
+    if (write_text(file, " -3\n") == EOF) {
+        goto failure;
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入 FRD 等效塑性应变结果失败");
+    return error->code;
+}
+
+/*
  * 写出 FRD 节点总应变结果块，分量顺序转换为 EXX、EYY、EZZ、EXY、EYZ、EZX。
  * model：模型；result：静力结果；file：输出文件；error：错误对象。
  * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
@@ -389,7 +461,8 @@ failure:
 }
 
 /*
- * 写出完整 FRD 文件：网格、步长记录以及请求的位移、反力和应力块。
+ * 写出完整 FRD 文件：网格、步长记录以及请求的位移、转角、应力、应变、
+ * 等效塑性应变和反力块。
  * model：模型；spec：分析请求；result：静力结果；file：输出文件；
  * error：错误对象。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
@@ -404,8 +477,8 @@ static int write_frd_file(const CcxModel *model, const CcxAnalysisSpec *spec,
     if (status != CCX_OK) {
         return status;
     }
-    if (spec->node_file_u || spec->node_file_rf || spec->el_file_s ||
-        spec->el_file_e) {
+    if (spec->node_file_u || spec->node_file_rot || spec->node_file_rf ||
+        spec->el_file_s || spec->el_file_e || spec->el_file_peeq) {
         status = write_frd_step_header(model, spec, file, error);
         if (status != CCX_OK) {
             return status;
@@ -413,6 +486,13 @@ static int write_frd_file(const CcxModel *model, const CcxAnalysisSpec *spec,
     }
     if (spec->node_file_u) {
         status = write_frd_displacement(model, result, file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (spec->node_file_rot) {
+        status = write_frd_rotation_values(model, result->rotations, 3, 0,
+                                           file, error);
         if (status != CCX_OK) {
             return status;
         }
@@ -425,6 +505,12 @@ static int write_frd_file(const CcxModel *model, const CcxAnalysisSpec *spec,
     }
     if (spec->el_file_e) {
         status = write_frd_strain(model, result, file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (spec->el_file_peeq) {
+        status = write_frd_pe(model, result, file, error);
         if (status != CCX_OK) {
             return status;
         }
@@ -595,8 +681,16 @@ static int write_frd_dynamic_file(const CcxModel *model,
     ccx_int snapshot;
     ccx_int final_increment = result->dynamic_increment_count;
     int status;
-    int node_file = spec->node_file_u || spec->node_file_v ||
+    int node_file = spec->node_file_u || spec->node_file_rot ||
+                    spec->node_file_v ||
                     spec->node_file_rf;
+    int el_file = spec->el_file_ener || spec->el_file_s || spec->el_file_e;
+
+    if (spec->el_file_peeq) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "动力分析结果不支持 PEEQ 输出");
+        return error->code;
+    }
 
     status = write_frd_mesh(model, file, error);
     if (status != CCX_OK) {
@@ -624,6 +718,13 @@ static int write_frd_dynamic_file(const CcxModel *model,
                     return status;
                 }
             }
+            if (spec->node_file_rot) {
+                status = write_frd_rotation_values(model, u, 6, 3, file,
+                                                   error);
+                if (status != CCX_OK) {
+                    return status;
+                }
+            }
             if (spec->node_file_v) {
                 status = write_frd_dynamic_translation(model, v, 1, file,
                                                        error);
@@ -638,19 +739,44 @@ static int write_frd_dynamic_file(const CcxModel *model,
                 }
             }
         }
-        if (spec->el_file_ener &&
+        if (el_file &&
             dynamic_output_due(increment, final_increment,
                                spec->el_file_frequency)) {
-            const double *energies = &result->dynamic_energies[
-                (size_t)snapshot * (size_t)model->node_count];
+            CcxStaticResult snapshot_result;
+
             status = write_frd_dynamic_step_header(model, increment, time,
                                                    file, error);
             if (status != CCX_OK) {
                 return status;
             }
-            status = write_frd_dynamic_energy(model, energies, file, error);
-            if (status != CCX_OK) {
-                return status;
+            if (spec->el_file_ener) {
+                const double *energies = &result->dynamic_energies[
+                    (size_t)snapshot * (size_t)model->node_count];
+                status = write_frd_dynamic_energy(model, energies, file, error);
+                if (status != CCX_OK) {
+                    return status;
+                }
+            }
+            if (spec->el_file_s || spec->el_file_e) {
+                ccx_static_result_init(&snapshot_result);
+                status = ccx_analysis_evaluate_linear_results(
+                    model, spec, u, &snapshot_result, error);
+                if (status != CCX_OK) {
+                    ccx_static_result_free(&snapshot_result);
+                    return status;
+                }
+                if (spec->el_file_s) {
+                    status = write_frd_stress(model, &snapshot_result, file,
+                                              error);
+                }
+                if (status == CCX_OK && spec->el_file_e) {
+                    status = write_frd_strain(model, &snapshot_result, file,
+                                              error);
+                }
+                ccx_static_result_free(&snapshot_result);
+                if (status != CCX_OK) {
+                    return status;
+                }
             }
         }
     }
@@ -773,6 +899,121 @@ failure:
 }
 
 /*
+ * 在 .dat 文件中按给定时间写出节点转角块，按 stride 和 offset 读取三个转角。
+ * model：模型；spec：分析请求；values：节点状态数组；stride：每个节点分量
+ * 数量；offset：转角起始偏移；time：块标题中的时间；file：输出文件；
+ * error：错误对象。返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+static int write_dat_rotation_values(const CcxModel *model,
+                                     const CcxAnalysisSpec *spec,
+                                     const double *values, size_t stride,
+                                     size_t offset, double time, FILE *file,
+                                     CcxError *error)
+{
+    size_t count = 0;
+    size_t i;
+    ccx_int node_index;
+    const char *set_name;
+    int status;
+
+    status = printed_node_count(model, spec, &count, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    set_name = (spec->node_print_nset[0] != '\0') ? spec->node_print_nset : "ALL";
+    if (write_text(file, "\n rotations (rotx,roty,rotz) for set %s and time"
+                         " %14.7E\n\n"
+                         "        node           rotx           roty"
+                         "           rotz\n",
+                   set_name, time) == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < count; ++i) {
+        const double *value;
+        status = printed_node_at(model, spec, i, &node_index, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        value = &values[(size_t)node_index * stride + offset];
+        if (write_text(file, "%12" PRId64 "%14.6E%14.6E%14.6E\n",
+                       model->nodes[node_index].id, value[0], value[1],
+                       value[2]) == EOF) {
+            goto failure;
+        }
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入 .dat 转角块失败");
+    return error->code;
+}
+
+/*
+ * 取指定节点的当前总温度：初始温度加分析步 *TEMPERATURE 覆盖值，重复覆盖时
+ * 取数组中的最后一个值。
+ * model：模型；spec：分析请求；node_index：节点索引。
+ * 返回值：节点当前总温度。
+ */
+static double node_total_temperature(const CcxModel *model,
+                                     const CcxAnalysisSpec *spec,
+                                     ccx_int node_index)
+{
+    double temperature = model->nodes[node_index].initial_temperature;
+    ccx_int i;
+
+    for (i = 0; i < spec->temperature_count; ++i) {
+        if (spec->temperatures[i].node_index == node_index) {
+            temperature = spec->temperatures[i].value;
+        }
+    }
+    return temperature;
+}
+
+/*
+ * 在 .dat 文件中写出节点温度块，标题与官方 temperatures 块一致。
+ * model：模型；spec：分析请求；file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+static int write_dat_temperature(const CcxModel *model,
+                                 const CcxAnalysisSpec *spec, FILE *file,
+                                 CcxError *error)
+{
+    size_t count = 0;
+    size_t i;
+    ccx_int node_index;
+    const char *set_name;
+    int status;
+
+    status = printed_node_count(model, spec, &count, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    set_name = (spec->node_print_nset[0] != '\0') ? spec->node_print_nset : "ALL";
+    if (write_text(file, "\n temperatures for set %s and time"
+                         " %14.7E\n\n",
+                   set_name, spec->step_time) == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < count; ++i) {
+        status = printed_node_at(model, spec, i, &node_index, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        if (write_text(file, "%10" PRId64 "%14.6E\n",
+                       model->nodes[node_index].id,
+                       node_total_temperature(model, spec, node_index)) ==
+            EOF) {
+            goto failure;
+        }
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入 .dat 温度块失败");
+    return error->code;
+}
+
+/*
  * 在 .dat 文件中写出节点反力块。
  * model：模型；spec：分析请求；result：静力结果；file：输出文件；
  * error：错误对象。
@@ -856,14 +1097,14 @@ static int element_in_print_set(const CcxModel *model,
 
 /*
  * 在 .dat 文件中写出单元积分点应力块，按单元和积分点逐行输出。
- * model：模型；spec：分析请求；result：静力结果；file：输出文件；
- * error：错误对象。
+ * model：模型；spec：分析请求；result：静力结果；time：块标题中的时间；
+ * file：输出文件；error：错误对象。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
 static int write_dat_stress(const CcxModel *model,
                             const CcxAnalysisSpec *spec,
-                            const CcxStaticResult *result, FILE *file,
-                            CcxError *error)
+                            const CcxStaticResult *result, double time,
+                            FILE *file, CcxError *error)
 {
     size_t i;
     size_t point;
@@ -876,7 +1117,7 @@ static int write_dat_stress(const CcxModel *model,
 
     if (write_text(file, "\n stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz)"
                          " for set %s and time %14.7E\n\n",
-                   set_name, spec->step_time) == EOF) {
+                   set_name, time) == EOF) {
         goto failure;
     }
     for (i = 0; i < (size_t)model->element_count; ++i) {
@@ -965,14 +1206,14 @@ failure:
 
 /*
  * 在 .dat 文件中写出单元积分点总应变块，按单元和积分点逐行输出。
- * model：模型；spec：分析请求；result：静力结果；file：输出文件；
- * error：错误对象。
+ * model：模型；spec：分析请求；result：静力结果；time：块标题中的时间；
+ * file：输出文件；error：错误对象。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
 static int write_dat_strain(const CcxModel *model,
                             const CcxAnalysisSpec *spec,
-                            const CcxStaticResult *result, FILE *file,
-                            CcxError *error)
+                            const CcxStaticResult *result, double time,
+                            FILE *file, CcxError *error)
 {
     size_t i;
     size_t point;
@@ -985,7 +1226,7 @@ static int write_dat_strain(const CcxModel *model,
 
     if (write_text(file, "\n strains (elem, integ.pnt.,exx,eyy,ezz,exy,exz,eyz)"
                          " for set %s and time %14.7E\n\n",
-                   set_name, spec->step_time) == EOF) {
+                   set_name, time) == EOF) {
         goto failure;
     }
     for (i = 0; i < (size_t)model->element_count; ++i) {
@@ -1018,14 +1259,14 @@ failure:
 
 /*
  * 在 .dat 文件中写出等效塑性应变块，按单元和积分点逐行输出。
- * model：模型；spec：分析请求；result：静力结果；file：输出文件；
- * error：错误对象。线性弹性结果的等效塑性应变按零输出。
+ * model：模型；spec：分析请求；result：静力结果；time：块标题中的时间；
+ * file：输出文件；error：错误对象。线性弹性结果的等效塑性应变按零输出。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
 static int write_dat_peeq(const CcxModel *model,
                           const CcxAnalysisSpec *spec,
-                          const CcxStaticResult *result, FILE *file,
-                          CcxError *error)
+                          const CcxStaticResult *result, double time,
+                          FILE *file, CcxError *error)
 {
     size_t i;
     size_t point;
@@ -1038,7 +1279,7 @@ static int write_dat_peeq(const CcxModel *model,
 
     if (write_text(file, "\n equivalent plastic strain (elem, integ.pnt.,peeq)"
                          " for set %s and time %14.7E\n\n",
-                   set_name, spec->step_time) == EOF) {
+                   set_name, time) == EOF) {
         goto failure;
     }
     for (i = 0; i < (size_t)model->element_count; ++i) {
@@ -1108,8 +1349,8 @@ static int write_dat_contact(const CcxModel *model,
 }
 
 /*
- * 写出 .dat 文件，按请求包含节点位移、节点反力、单元应变、单元应力和离心力
- * 打印块。
+ * 写出 .dat 文件，按请求包含节点位移、节点转角、节点温度、节点反力、单元
+ * 应变、单元应力、离心力和等效塑性应变打印块。
  * model：模型；spec：分析请求；result：静力结果；file：输出文件；
  * error：错误对象。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
@@ -1120,8 +1361,9 @@ static int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
 {
     int status;
 
-    if (spec->node_print_u || spec->node_print_rf || spec->el_print_s ||
-        spec->el_print_e || spec->el_print_peeq || spec->el_print_cent) {
+    if (spec->node_print_u || spec->node_print_rot || spec->node_print_nt ||
+        spec->node_print_rf || spec->el_print_s || spec->el_print_e ||
+        spec->el_print_peeq || spec->el_print_cent) {
         if (write_text(file, "\n                        S T E P       1\n\n\n"
                              "                                INCREMENT     1\n")
                 == EOF) {
@@ -1135,20 +1377,35 @@ static int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
             return status;
         }
     }
+    if (spec->node_print_rot) {
+        status = write_dat_rotation_values(model, spec, result->rotations, 3, 0,
+                                           spec->step_time, file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
     if (spec->node_print_rf) {
         status = write_dat_reaction(model, spec, result, file, error);
         if (status != CCX_OK) {
             return status;
         }
     }
+    if (spec->node_print_nt) {
+        status = write_dat_temperature(model, spec, file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
     if (spec->el_print_e) {
-        status = write_dat_strain(model, spec, result, file, error);
+        status = write_dat_strain(model, spec, result, spec->step_time, file,
+                                  error);
         if (status != CCX_OK) {
             return status;
         }
     }
     if (spec->el_print_s) {
-        status = write_dat_stress(model, spec, result, file, error);
+        status = write_dat_stress(model, spec, result, spec->step_time, file,
+                                  error);
         if (status != CCX_OK) {
             return status;
         }
@@ -1160,7 +1417,8 @@ static int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
         }
     }
     if (spec->el_print_peeq) {
-        status = write_dat_peeq(model, spec, result, file, error);
+        status = write_dat_peeq(model, spec, result, spec->step_time, file,
+                                error);
         if (status != CCX_OK) {
             return status;
         }
@@ -1270,7 +1528,8 @@ failure:
 }
 
 /*
- * 写出动态分析的 DAT 文件，按节点打印频率输出位移、速度和反力块。
+ * 写出动态分析的 DAT 文件，按节点打印频率输出位移、转角和速度块，按单元打印
+ * 频率输出各时刻由快照位移计算的积分点应变和应力块。
  * model：模型；spec：分析请求；result：动态结果；file：输出文件；
  * error：错误对象。返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
  */
@@ -1281,11 +1540,24 @@ static int write_dat_dynamic_file(const CcxModel *model,
 {
     ccx_int snapshot;
     ccx_int final_increment = result->dynamic_increment_count;
-    int frequency = (int)spec->node_print_frequency;
-    int node_print = spec->node_print_u || spec->node_print_v ||
+    int node_frequency = (int)spec->node_print_frequency;
+    int el_frequency = (int)spec->el_print_frequency;
+    int node_print = spec->node_print_u || spec->node_print_rot ||
+                     spec->node_print_v ||
                      spec->node_print_rf;
+    int el_print = spec->el_print_e || spec->el_print_s;
 
-    if (!node_print) {
+    if (spec->node_print_nt) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "动力分析结果不支持 NT 温度输出");
+        return error->code;
+    }
+    if (spec->el_print_peeq || spec->el_print_cent) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "动力分析结果不支持 PEEQ 或 CENT 单元打印");
+        return error->code;
+    }
+    if (!node_print && !el_print) {
         return CCX_OK;
     }
     for (snapshot = 0; snapshot < result->dynamic_output_count; ++snapshot) {
@@ -1295,9 +1567,15 @@ static int write_dat_dynamic_file(const CcxModel *model,
         const double *u = &result->dynamic_displacements[base];
         const double *v = &result->dynamic_velocities[base];
         const double *r = &result->dynamic_reactions[base];
+        int node_due = node_print &&
+                       dynamic_output_due(increment, final_increment,
+                                          node_frequency);
+        int el_due = el_print &&
+                     dynamic_output_due(increment, final_increment,
+                                        el_frequency);
         int status;
 
-        if (!dynamic_output_due(increment, final_increment, frequency)) {
+        if (!node_due && !el_due) {
             continue;
         }
         if (write_text(file,
@@ -1307,7 +1585,7 @@ static int write_dat_dynamic_file(const CcxModel *model,
             ccx_error_set(error, CCX_ERR_IO, 0, "写入动态 .dat 步长头失败");
             return error->code;
         }
-        if (spec->node_print_u) {
+        if (node_due && spec->node_print_u) {
             status = write_dat_dynamic_nodal_block(
                 model, spec, u, time,
                 "displacements (vx,vy,vz)",
@@ -1317,7 +1595,14 @@ static int write_dat_dynamic_file(const CcxModel *model,
                 return status;
             }
         }
-        if (spec->node_print_v) {
+        if (node_due && spec->node_print_rot) {
+            status = write_dat_rotation_values(model, spec, u, 6, 3, time,
+                                               file, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+        }
+        if (node_due && spec->node_print_v) {
             status = write_dat_dynamic_nodal_block(
                 model, spec, v, time,
                 "velocities (vx,vy,vz)",
@@ -1327,12 +1612,35 @@ static int write_dat_dynamic_file(const CcxModel *model,
                 return status;
             }
         }
-        if (spec->node_print_rf) {
+        if (node_due && spec->node_print_rf) {
             status = write_dat_dynamic_nodal_block(
                 model, spec, r, time,
                 "forces (fx,fy,fz)",
                 "        node            fx            fy            fz",
                 file, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+        }
+        if (el_due) {
+            CcxStaticResult snapshot_result;
+
+            ccx_static_result_init(&snapshot_result);
+            status = ccx_analysis_evaluate_linear_results(
+                model, spec, u, &snapshot_result, error);
+            if (status != CCX_OK) {
+                ccx_static_result_free(&snapshot_result);
+                return status;
+            }
+            if (spec->el_print_e) {
+                status = write_dat_strain(model, spec, &snapshot_result, time,
+                                          file, error);
+            }
+            if (status == CCX_OK && spec->el_print_s) {
+                status = write_dat_stress(model, spec, &snapshot_result, time,
+                                          file, error);
+            }
+            ccx_static_result_free(&snapshot_result);
             if (status != CCX_OK) {
                 return status;
             }
