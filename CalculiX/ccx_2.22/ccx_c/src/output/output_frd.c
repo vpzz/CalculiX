@@ -852,3 +852,150 @@ int write_frd_dynamic_file(const CcxModel *model,
     }
     return CCX_OK;
 }
+
+/*
+ * 写出模态或屈曲模态的 FRD 步长记录头，含模态号、特征值、模态标志和
+ * 用于标识模态的数值（模态分析为频率，屈曲分析为屈曲因子）。
+ * model：模型；result：特征值结果；mode：模态索引（从 0 开始）；file：输出
+ * 文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+static int write_frd_eigen_step_header(const CcxModel *model,
+                                       const CcxEigenResult *result,
+                                       ccx_int mode, FILE *file,
+                                       CcxError *error)
+{
+    double identifier;
+
+    identifier = result->is_buckling ? result->eigenvalues[mode]
+                                     : result->frequencies[mode];
+    if (write_text(file,
+                   "    1PSTEP                         1%12" PRId64
+                   "           1           1          \n"
+                   "    1PGM                1.000000E+00"
+                   "                                  \n"
+                   "    1PGK           %12.6E"
+                   "                                  \n"
+                   "    1PHID                         -1"
+                   "                                  \n"
+                   "    1PSUBC                         0"
+                   "                                  \n"
+                   "    1PMODE%26" PRId64
+                   "                                  \n"
+                   "  100CL  101 %12.5E%12zu"
+                   "                     2    1MODAL      1\n",
+                   mode + 1, result->eigenvalues[mode], mode + 1,
+                   identifier, (size_t)model->node_count) == EOF) {
+        ccx_error_set(error, CCX_ERR_IO, 0, "写入模态 FRD 步长头失败");
+        return error->code;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 写出一个模态振型的 FRD 节点位移块（DISP），值取振型向量的三个平移分量。
+ * model：模型；result：特征值结果；mode：模态索引；file：输出文件；
+ * error：错误对象。返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+static int write_frd_eigen_displacement(const CcxModel *model,
+                                        const CcxEigenResult *result,
+                                        ccx_int mode, FILE *file,
+                                        CcxError *error)
+{
+    size_t i;
+    size_t global_dof_count = (size_t)model->node_count * 6;
+    const double *mode_shape =
+        &result->mode_shapes[(size_t)mode * global_dof_count];
+
+    if (write_text(file, " -4  DISP        4    1\n"
+                         " -5  D1          1    2    1    0\n"
+                         " -5  D2          1    2    2    0\n"
+                         " -5  D3          1    2    3    0\n"
+                         " -5  ALL         1    2    0    0    1ALL\n") == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < (size_t)model->node_count; ++i) {
+        if (write_text(file, " -1%10" PRId64 "%12.5E%12.5E%12.5E\n",
+                       model->nodes[i].id, mode_shape[i * 6],
+                       mode_shape[i * 6 + 1], mode_shape[i * 6 + 2]) == EOF) {
+            goto failure;
+        }
+    }
+    if (write_text(file, " -3\n") == EOF) {
+        goto failure;
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入模态振型失败");
+    return error->code;
+}
+
+/*
+ * 写出指定模态或屈曲模态的 FRD 结果块：按 *NODE FILE 请求写出 DISP、ROT，
+ * 按 *EL FILE 请求写出 STRESS、TOSTRAIN；模态选择使用节点/单元文件输出的
+ * FREQUENCY 选项（每 n 阶输出一次，0 关闭）。STRESS/TOSTRAIN 取自按同一
+ * 振型向量由线性静力单元结果逻辑预先计算的 mode_results。
+ * model：模型；spec：分析请求；result：特征值结果；mode：模态索引（从 0
+ * 开始）；file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，单元结果缺失或写入失败返回相应错误码。
+ */
+int write_frd_eigen_mode(const CcxModel *model,
+                         const CcxAnalysisSpec *spec,
+                         const CcxEigenResult *result, ccx_int mode,
+                         FILE *file, CcxError *error)
+{
+    ccx_int mode_number = mode + 1;
+    int node_due = eigen_mode_output_due(
+        mode_number, (double)spec->node_file_frequency);
+    int element_due = eigen_mode_output_due(
+        mode_number, (double)spec->el_file_frequency);
+    int has_node = node_due && (spec->node_file_u || spec->node_file_rot);
+    int has_element = element_due && (spec->el_file_s || spec->el_file_e);
+    size_t global_dof_count = (size_t)model->node_count * 6;
+    const double *mode_shape;
+    int status;
+
+    if (!has_node && !has_element) {
+        return CCX_OK;
+    }
+    if (has_element && result->mode_results == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "模态或屈曲单元结果数组缺失，无法写出 STRESS/TOSTRAIN 块");
+        return error->code;
+    }
+    mode_shape = &result->mode_shapes[(size_t)mode * global_dof_count];
+    status = write_frd_eigen_step_header(model, result, mode, file, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (has_node && spec->node_file_u) {
+        status = write_frd_eigen_displacement(model, result, mode, file,
+                                              error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (has_node && spec->node_file_rot) {
+        status = write_frd_rotation_values(model, mode_shape, 6, 3, file,
+                                           error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (has_element && spec->el_file_s) {
+        status = write_frd_stress(model, &result->mode_results[mode], file,
+                                  error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (has_element && spec->el_file_e) {
+        status = write_frd_strain(model, &result->mode_results[mode], file,
+                                  error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    return CCX_OK;
+}

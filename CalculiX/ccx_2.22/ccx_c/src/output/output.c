@@ -70,6 +70,26 @@ int write_text(FILE *stream, const char *format, ...)
 }
 
 /*
+ * 判断模态或屈曲步的输出频率是否选中指定模态。
+ * mode_index：从 1 开始的模态号；frequency：输出频率，n 表示从第 1 阶起
+ * 每 n 阶输出一次，0 表示关闭逐模态输出。
+ * 返回值：选中返回 1，否则返回 0。
+ */
+int eigen_mode_output_due(ccx_int mode_index, double frequency)
+{
+    ccx_int step;
+
+    if (!(frequency >= 1.0) || mode_index < 1) {
+        return 0;
+    }
+    step = (ccx_int)frequency;
+    if (step < 1) {
+        return 0;
+    }
+    return ((mode_index - 1) % step == 0) ? 1 : 0;
+}
+
+/*
  * 写出 .sta 静力步摘要文件；非线性静力按收敛增量逐行记录。
  * spec：分析请求；result：静力结果；file：输出文件；error：错误对象。
  * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
@@ -324,46 +344,8 @@ static int write_dat_eigen_file(const CcxModel *model,
 }
 
 /*
- * 写出一个模态振型的 FRD 节点位移块。
- * model：模型；result：特征值结果；mode：模态索引；file：输出文件；
- * error：错误对象。返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
- */
-static int write_frd_mode_displacement(const CcxModel *model,
-                                       const CcxEigenResult *result,
-                                       ccx_int mode, FILE *file,
-                                       CcxError *error)
-{
-    size_t i;
-    size_t global_dof_count = (size_t)model->node_count * 6;
-    const double *mode_shape =
-        &result->mode_shapes[(size_t)mode * global_dof_count];
-
-    if (write_text(file, " -4  DISP        4    1\n"
-                         " -5  D1          1    2    1    0\n"
-                         " -5  D2          1    2    2    0\n"
-                         " -5  D3          1    2    3    0\n"
-                         " -5  ALL         1    2    0    0    1ALL\n") == EOF) {
-        goto failure;
-    }
-    for (i = 0; i < (size_t)model->node_count; ++i) {
-        if (write_text(file, " -1%10" PRId64 "%12.5E%12.5E%12.5E\n",
-                       model->nodes[i].id, mode_shape[i * 6],
-                       mode_shape[i * 6 + 1], mode_shape[i * 6 + 2]) == EOF) {
-            goto failure;
-        }
-    }
-    if (write_text(file, " -3\n") == EOF) {
-        goto failure;
-    }
-    return CCX_OK;
-
-failure:
-    ccx_error_set(error, CCX_ERR_IO, 0, "写入模态振型失败");
-    return error->code;
-}
-
-/*
- * 生成模态或屈曲结果文件：.dat 因子表、.frd 网格与可选振型、.sta 和 .cvg。
+ * 生成模态或屈曲结果文件：.dat 因子表和按模态的 U/ROT/S/E 打印块、.frd 网格
+ * 与按模态的 DISP/ROT/STRESS/TOSTRAIN 块、.sta 和 .cvg。
  * model：模型；spec：分析请求；result：特征值结果；output_base：不含扩展名的输出路径；
  * error：错误对象。返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
@@ -382,6 +364,13 @@ int ccx_output_write_eigen_results(const CcxModel *model,
     }
     status = write_dat_eigen_file(model, spec, result, file, error);
     if (status == CCX_OK) {
+        for (mode = 0; mode < result->mode_count && status == CCX_OK;
+             ++mode) {
+            status = write_dat_eigen_mode(model, spec, result, mode, file,
+                                          error);
+        }
+    }
+    if (status == CCX_OK) {
         status = close_output_file(file, "dat", error);
     } else {
         fclose(file);
@@ -395,13 +384,10 @@ int ccx_output_write_eigen_results(const CcxModel *model,
         return status;
     }
     status = write_frd_mesh(model, file, error);
-    if (status == CCX_OK && spec->node_file_u) {
+    if (status == CCX_OK) {
         for (mode = 0; mode < result->mode_count && status == CCX_OK; ++mode) {
-            status = write_frd_step_header(model, spec, file, error);
-            if (status == CCX_OK) {
-                status = write_frd_mode_displacement(model, result, mode,
-                                                     file, error);
-            }
+            status = write_frd_eigen_mode(model, spec, result, mode, file,
+                                          error);
         }
     }
     if (status == CCX_OK &&

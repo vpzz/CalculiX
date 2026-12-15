@@ -688,3 +688,17 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | `test_dynamics_centrifugal_output` | 动力步同时请求 `*NODE PRINT U,V,RF,ROT,NT`、`*NODE FILE U,V,ROT,NT,RF`、`*EL FILE S,E,ENER`、`*EL PRINT S,E,CENT`：普通步 20 个离心力块、输入 ω²=3 不缩放、DAT 含应变/应力/速度/反力/ROT/NT 块、FRD 含 DISP/VELO/FORC/STRESS/TOSTRAIN/ROT/NDTEMP/ENER 块、末态 S/E 与解析一致、应变能为正；振幅 0.5 步位移为常值一半且 CENT 块仍输出输入 ω²=3 并保持 20 块 | 通过 |
 | `test_dynamic_output_parser_errors`（更新） | 动力 `*EL PRINT,CENT` 由期望报错改为解析成功并检查 `el_print_cent=1`；`*EL FILE,CENT` 拒绝保持 | 通过 |
 | 回归与完整验证 | 阶段1至阶段41全部自建测试、既有线性静力/非线性静力 CENTRIF、22 个官方算例 49 项比较、阶段9集成检查 4 组；阶段42 `make clean` + `make test`、ASan/UBSan 完整 `make test`、恢复普通干净构建后再次完整 `make test` | 全部通过；阶段42未新增官方算例 |
+
+
+## 阶段43模态与屈曲步结果输出扩展自建测试
+
+阶段43未新建独立 C 测试程序；在 `tests/test_eigen.c` 新增 12 个文本解析/比较辅助函数与 3 个测试函数，并更新 `test_eigen_errors` 的模态输出拒绝分量表（移除已支持的 `ROT`，保留 `NT`/`RF`/`PEEQ`/`CENT`）。自建断言总数由 34181 增至 34309（`test_eigen` 1465→1596，+131；`test_core` 427、`test_solids` 5796、`test_structures` 11495、`test_nlgeom` 6102、`test_material` 5978、`test_contact` 493、`test_dynamics` 743、`test_beam_section` 78、`test_hyperelastic` 1604 保持不变）；阶段43未新增官方自动算例（`beam8f`/`beam8b` 仅请求 `FREQUENCY=0` 空打印块，特征值/屈曲因子表和既有 FRD 振型回归通过），保持 22 个官方算例、49 项比较与阶段9集成检查 4 组全部回归通过。
+
+| 测试程序/函数 | 新增/更新覆盖 | 结果或关键检查 |
+| --- | --- | --- |
+| 辅助：`eigen_read_text`、`eigen_count_text`、`eigen_close`、`eigen_dat_rows_start`、`eigen_dat_row_pointer`、`eigen_dat_block_rows`、`eigen_dat_node_row`、`eigen_dat_element_row`、`eigen_frd_row_pointer`、`eigen_frd_node_row`、`eigen_frd_mode_numbers`、`eigen_expect_error` | 整文件读取与子串计数、相对容差比较、DAT 块/数据行定位与三分量节点行/单元积分点行解析、FRD 块 ` -1` 行定位与节点号+分量解析、FRD `    1PMODE` 模态号读取、解析/分析错误消息期望辅助 | 通过 |
+| `test_eigen_output_parser` | 模态步 `*NODE PRINT,NSET=N2,FREQUENCY=2` `U,ROT`、`*NODE FILE,OUTPUT=3D,FREQUENCY=3` `U,ROT`、`*EL PRINT,ELSET=ESET,FREQUENCY=4` `S,E`、`*EL FILE,FREQUENCY=5,OUTPUT=3D` `S,E,NOE` 保存分量/频率/集合；屈曲步 `*BUCKLE` 的节点/单元输出保存；`*NODE PRINT`/`*EL PRINT` 空块 `FREQUENCY=0` 解析成功且分量关闭、打印频率为 0、文件频率保持默认 1；静力预载步后频率步开始复位全部分量、频率与集合过滤；错误：未知分量 `FOO`/`SDV`、`*EL FILE` 非动力 `ENER`、`*NODE PRINT` 非动力 `V`、负频率、未知 NSET/ELSET、重复 `*NODE PRINT` | 通过 |
+| `test_eigen_output_numerical` | 单自由度桁架（`L=2,EA=1000,ρA=1`，λ=750）`*NODE PRINT,NSET=N2` U/ROT + `*NODE FILE` U/ROT + `*EL PRINT` S/E + `*EL FILE` S/E：DAT/FRD 的 U（节点 2 等于振型平移）、零 ROT、积分点/节点平均 `exx=v/2`、`sxx=1000*v/2`、轴力 `=sxx*A`；模态 S/E/节点平均与 `ccx_analysis_evaluate_linear_results(model, spec, mode_shapes, …)` 逐项一致；四阶 B31 悬臂梁 `*NODE PRINT,FREQUENCY=2`（输出模态 1、3）与 `*EL PRINT,FREQUENCY=3`（输出模态 1、4），检查块数量/标题模态号/9 节点与 8 积分点行数及节点 9 位移、单元 1 应力；4 节点 3 单元桁架链 `*EL PRINT,ELSET=E1` 与 `*NODE PRINT`：每阶 1 个应力块且仅单元 1、位移块 4 行；B31 悬臂屈曲模态 `*BUCKLE` + U/ROT/S/E：屈曲因子块标题、位移振型、S/E 与静力位移一致、FRD 含 MODAL/DISP/STRESS/TOSTRAIN 而无 ROT；`FREQUENCY=0` 非空打印/文件请求：`mode_results=NULL`、特征值表保留、DAT 无 U/S 块、FRD 无 `1PMODE`/`DISP` | 通过 |
+| `test_eigen_output_blocks` | 两阶 B31 悬臂梁同时请求 U/ROT/S/E（DAT 与 FRD）：DAT 2 个 `M O D E` 标题、模态 1 块顺序 U→ROT→E→S 后接模态 2、位移/转角 9 行与应变/应力 8 行、模态 2 节点 2 位移等于第二阶振型、应变/应力首行与模态结果一致；FRD 每模态各 2 个 DISP/ROT/STRESS/TOSTRAIN 块、2 个 `MODAL` 头、`1PMODE` 依次为 1 和 2、模态 1 块顺序与随后模态 2 的 DISP、第二阶 DISP 节点 9 数值等于第二阶振型 | 通过 |
+| `test_eigen_errors`（更新） | 模态步不支持的打印/文件分量表改为 `*NODE PRINT` `NT`/`RF`、`*EL PRINT` `PEEQ`/`CENT`、`*EL FILE` `PEEQ`、`*NODE FILE` `NT`/`RF`（7 项），仍检查错误消息含“模态”；屈曲步 `*NODE FILE,NT` 拒绝保持 | 通过 |
+| 回归与完整验证 | 阶段1至阶段42全部自建测试、22 个官方算例 49 项比较、阶段9集成检查 4 组；阶段43 `make clean` + `make test`、ASan/UBSan 完整 `make test`、恢复普通干净构建后再次完整 `make test` | 全部通过；阶段43未新增官方算例 |

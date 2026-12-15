@@ -116,16 +116,31 @@ failure:
 }
 
 /*
- * 在 .dat 文件中按给定时间写出节点转角块，按 stride 和 offset 读取三个转角。
- * model：模型；spec：分析请求；values：节点状态数组；stride：每个节点分量
- * 数量；offset：转角起始偏移；time：块标题中的时间；file：输出文件；
- * error：错误对象。返回值：成功返回 CCX_OK，否则返回相应错误码。
+ * 把分析步时间格式化为 .dat 输出块标题后缀 "and time ..."。
+ * time：分析步时间；buffer：输出缓冲；size：缓冲长度。
  */
-int write_dat_rotation_values(const CcxModel *model,
-                                     const CcxAnalysisSpec *spec,
-                                     const double *values, size_t stride,
-                                     size_t offset, double time, FILE *file,
-                                     CcxError *error)
+static void format_output_time_label(double time, char *buffer, size_t size)
+{
+    if (size == 0) {
+        return;
+    }
+    snprintf(buffer, size, "and time %14.7E", time);
+}
+
+/*
+ * 在 .dat 文件中写出三分量节点向量块（位移或转角），支持 NSET 过滤。
+ * model：模型；spec：分析请求；values：节点状态数组；stride：每个节点分量
+ * 数量；offset：块三分量的起始偏移；title：块标题；columns：含节点列的
+ * 完整列标题行；label：标题后缀（"and time ..." 或模态标识）；file：输出
+ * 文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+static int write_dat_dof3_block(const CcxModel *model,
+                                const CcxAnalysisSpec *spec,
+                                const double *values, size_t stride,
+                                size_t offset, const char *title,
+                                const char *columns, const char *label,
+                                FILE *file, CcxError *error)
 {
     size_t count = 0;
     size_t i;
@@ -137,16 +152,15 @@ int write_dat_rotation_values(const CcxModel *model,
     if (status != CCX_OK) {
         return status;
     }
-    set_name = (spec->node_print_nset[0] != '\0') ? spec->node_print_nset : "ALL";
-    if (write_text(file, "\n rotations (rotx,roty,rotz) for set %s and time"
-                         " %14.7E\n\n"
-                         "        node           rotx           roty"
-                         "           rotz\n",
-                   set_name, time) == EOF) {
+    set_name = (spec->node_print_nset[0] != '\0') ? spec->node_print_nset
+                                                  : "ALL";
+    if (write_text(file, "\n %s for set %s %s\n\n%s\n", title, set_name,
+                   label, columns) == EOF) {
         goto failure;
     }
     for (i = 0; i < count; ++i) {
         const double *value;
+
         status = printed_node_at(model, spec, i, &node_index, error);
         if (status != CCX_OK) {
             return status;
@@ -161,8 +175,30 @@ int write_dat_rotation_values(const CcxModel *model,
     return CCX_OK;
 
 failure:
-    ccx_error_set(error, CCX_ERR_IO, 0, "写入 .dat 转角块失败");
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入 .dat 节点向量块失败");
     return error->code;
+}
+
+/*
+ * 在 .dat 文件中按给定时间写出节点转角块，按 stride 和 offset 读取三个转角。
+ * model：模型；spec：分析请求；values：节点状态数组；stride：每个节点分量
+ * 数量；offset：转角起始偏移；time：块标题中的时间；file：输出文件；
+ * error：错误对象。返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int write_dat_rotation_values(const CcxModel *model,
+                                     const CcxAnalysisSpec *spec,
+                                     const double *values, size_t stride,
+                                     size_t offset, double time, FILE *file,
+                                     CcxError *error)
+{
+    char label[64];
+
+    format_output_time_label(time, label, sizeof(label));
+    return write_dat_dof3_block(
+        model, spec, values, stride, offset,
+        "rotations (rotx,roty,rotz)",
+        "        node           rotx           roty           rotz", label,
+        file, error);
 }
 
 /*
@@ -317,15 +353,16 @@ static int element_in_print_set(const CcxModel *model,
 }
 
 /*
- * 在 .dat 文件中写出单元积分点应力块，按单元和积分点逐行输出。
- * model：模型；spec：分析请求；result：静力结果；time：块标题中的时间；
- * file：输出文件；error：错误对象。
+ * 按给定标题后缀写出单元积分点应力块，按单元和积分点逐行输出。
+ * model：模型；spec：分析请求；result：静力结果；label：块标题后缀
+ * （"and time ..." 或模态标识）；file：输出文件；error：错误对象。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
-int write_dat_stress(const CcxModel *model,
-                            const CcxAnalysisSpec *spec,
-                            const CcxStaticResult *result, double time,
-                            FILE *file, CcxError *error)
+static int write_dat_stress_labeled(const CcxModel *model,
+                                    const CcxAnalysisSpec *spec,
+                                    const CcxStaticResult *result,
+                                    const char *label, FILE *file,
+                                    CcxError *error)
 {
     size_t i;
     size_t point;
@@ -337,8 +374,8 @@ int write_dat_stress(const CcxModel *model,
                                : "ALL";
 
     if (write_text(file, "\n stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz)"
-                         " for set %s and time %14.7E\n\n",
-                   set_name, time) == EOF) {
+                         " for set %s %s\n\n",
+                   set_name, label) == EOF) {
         goto failure;
     }
     for (i = 0; i < (size_t)model->element_count; ++i) {
@@ -367,6 +404,23 @@ int write_dat_stress(const CcxModel *model,
 failure:
     ccx_error_set(error, CCX_ERR_IO, 0, "写入 .dat 应力块失败");
     return error->code;
+}
+
+/*
+ * 在 .dat 文件中按给定时间写出单元积分点应力块。
+ * model：模型；spec：分析请求；result：静力结果；time：块标题中的时间；
+ * file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int write_dat_stress(const CcxModel *model,
+                            const CcxAnalysisSpec *spec,
+                            const CcxStaticResult *result, double time,
+                            FILE *file, CcxError *error)
+{
+    char label[64];
+
+    format_output_time_label(time, label, sizeof(label));
+    return write_dat_stress_labeled(model, spec, result, label, file, error);
 }
 
 /*
@@ -427,15 +481,16 @@ failure:
 }
 
 /*
- * 在 .dat 文件中写出单元积分点总应变块，按单元和积分点逐行输出。
- * model：模型；spec：分析请求；result：静力结果；time：块标题中的时间；
- * file：输出文件；error：错误对象。
+ * 按给定标题后缀写出单元积分点总应变块，按单元和积分点逐行输出。
+ * model：模型；spec：分析请求；result：静力结果；label：块标题后缀
+ * （"and time ..." 或模态标识）；file：输出文件；error：错误对象。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
-int write_dat_strain(const CcxModel *model,
-                            const CcxAnalysisSpec *spec,
-                            const CcxStaticResult *result, double time,
-                            FILE *file, CcxError *error)
+static int write_dat_strain_labeled(const CcxModel *model,
+                                    const CcxAnalysisSpec *spec,
+                                    const CcxStaticResult *result,
+                                    const char *label, FILE *file,
+                                    CcxError *error)
 {
     size_t i;
     size_t point;
@@ -447,8 +502,8 @@ int write_dat_strain(const CcxModel *model,
                                : "ALL";
 
     if (write_text(file, "\n strains (elem, integ.pnt.,exx,eyy,ezz,exy,exz,eyz)"
-                         " for set %s and time %14.7E\n\n",
-                   set_name, time) == EOF) {
+                         " for set %s %s\n\n",
+                   set_name, label) == EOF) {
         goto failure;
     }
     for (i = 0; i < (size_t)model->element_count; ++i) {
@@ -477,6 +532,23 @@ int write_dat_strain(const CcxModel *model,
 failure:
     ccx_error_set(error, CCX_ERR_IO, 0, "写入 .dat 应变块失败");
     return error->code;
+}
+
+/*
+ * 在 .dat 文件中按给定时间写出单元积分点总应变块。
+ * model：模型；spec：分析请求；result：静力结果；time：块标题中的时间；
+ * file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int write_dat_strain(const CcxModel *model,
+                            const CcxAnalysisSpec *spec,
+                            const CcxStaticResult *result, double time,
+                            FILE *file, CcxError *error)
+{
+    char label[64];
+
+    format_output_time_label(time, label, sizeof(label));
+    return write_dat_strain_labeled(model, spec, result, label, file, error);
 }
 
 /*
@@ -777,6 +849,148 @@ int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
     }
     if (contact_print) {
         status = write_dat_contact_print(model, spec, result, file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 写出单个模态或屈曲模态的 .dat 标题：模态号以及特征值、频率或屈曲因子。
+ * result：特征值结果；mode：模态索引（从 0 开始）；file：输出文件；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+static int write_dat_eigen_mode_header(const CcxEigenResult *result,
+                                       ccx_int mode, FILE *file,
+                                       CcxError *error)
+{
+    if (result->is_buckling) {
+        if (write_text(file,
+                       "\n                        S T E P       1\n\n\n"
+                       "                        M O D E %10" PRId64
+                       "  BUCKLING FACTOR %14.7E\n",
+                       mode + 1, result->eigenvalues[mode]) == EOF) {
+            goto failure;
+        }
+    } else {
+        if (write_text(file,
+                       "\n                        S T E P       1\n\n\n"
+                       "                        M O D E %10" PRId64
+                       "  EIGENVALUE %14.7E  FREQUENCY %14.7E\n",
+                       mode + 1, result->eigenvalues[mode],
+                       result->frequencies[mode]) == EOF) {
+            goto failure;
+        }
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入模态或屈曲输出标题失败");
+    return error->code;
+}
+
+/*
+ * 生成模态 .dat 块标题后缀，包含模态号及特征值、频率或屈曲因子。
+ * result：特征值结果；mode：模态索引（从 0 开始）；buffer：输出缓冲；
+ * size：缓冲长度；长度不足时缓冲首字符置零。
+ */
+static void eigen_mode_label(const CcxEigenResult *result, ccx_int mode,
+                             char *buffer, size_t size)
+{
+    int length;
+
+    if (size == 0) {
+        return;
+    }
+    if (result->is_buckling) {
+        length = snprintf(buffer, size,
+                          "and mode %" PRId64 ", buckling factor %14.7E",
+                          mode + 1, result->eigenvalues[mode]);
+    } else {
+        length = snprintf(buffer, size,
+                          "and mode %" PRId64
+                          ", eigenvalue %14.7E, frequency %14.7E",
+                          mode + 1, result->eigenvalues[mode],
+                          result->frequencies[mode]);
+    }
+    if (length < 0 || (size_t)length >= size) {
+        buffer[0] = '\0';
+    }
+}
+
+/*
+ * 写出指定模态或屈曲模态的全部请求 .dat 结果块：按 NSET 过滤的节点位移 U、
+ * 节点转角 ROT 和按 ELSET 过滤的单元总应变 E、单元应力 S。输出频率使用
+ * `*NODE PRINT`/`*EL PRINT` 的 FREQUENCY 选项，每 n 阶输出一次（从第 1 阶起）；
+ * 频率为 0 时不写对应块。单元 S/E 来自按同一振型向量由线性静力单元结果
+ * 逻辑预先计算的 mode_results。
+ * model：模型；spec：分析请求；result：特征值结果；mode：模态索引（从 0
+ * 开始）；file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，单元结果缺失或写入失败返回相应错误码。
+ */
+int write_dat_eigen_mode(const CcxModel *model,
+                         const CcxAnalysisSpec *spec,
+                         const CcxEigenResult *result, ccx_int mode,
+                         FILE *file, CcxError *error)
+{
+    ccx_int mode_number = mode + 1;
+    int node_due = eigen_mode_output_due(mode_number,
+                                         spec->node_print_frequency);
+    int element_due = eigen_mode_output_due(mode_number,
+                                            spec->el_print_frequency);
+    int has_node = node_due && (spec->node_print_u || spec->node_print_rot);
+    int has_element = element_due && (spec->el_print_s || spec->el_print_e);
+    size_t global_dof_count = (size_t)model->node_count * 6;
+    const double *mode_shape;
+    char label[160];
+    int status;
+
+    if (!has_node && !has_element) {
+        return CCX_OK;
+    }
+    if (has_element && result->mode_results == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "模态或屈曲单元结果数组缺失，无法写出 S/E 块");
+        return error->code;
+    }
+    mode_shape = &result->mode_shapes[(size_t)mode * global_dof_count];
+    status = write_dat_eigen_mode_header(result, mode, file, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    eigen_mode_label(result, mode, label, sizeof(label));
+    if (has_node && spec->node_print_u) {
+        status = write_dat_dof3_block(
+            model, spec, mode_shape, 6, 0, "displacements (vx,vy,vz)",
+            "        node            vx            vy            vz", label,
+            file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (has_node && spec->node_print_rot) {
+        status = write_dat_dof3_block(
+            model, spec, mode_shape, 6, 3, "rotations (rotx,roty,rotz)",
+            "        node           rotx           roty           rotz", label,
+            file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (has_element && spec->el_print_e) {
+        status = write_dat_strain_labeled(model, spec,
+                                          &result->mode_results[mode], label,
+                                          file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (has_element && spec->el_print_s) {
+        status = write_dat_stress_labeled(model, spec,
+                                          &result->mode_results[mode], label,
+                                          file, error);
         if (status != CCX_OK) {
             return status;
         }

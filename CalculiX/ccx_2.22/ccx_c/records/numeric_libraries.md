@@ -411,3 +411,15 @@
 | 动力载荷分组与时间缩放 | 既有 `dyn_build_load_set`、`dyn_evaluate_load_vector`、`dyn_dof_terms`、`dyn_scatter_load`；`src/analysis/dynamics.c` 的初末载荷求值；`src/analysis/dynamics_state.c` 的快照载荷 | 无振幅进入第 0 组常值；带振幅进入振幅索引+1组并按 `ccx_model_amplitude_value` 在分析步时间求值；`t=0` 初始加速度、隐式 `t_{n+1}`、显式 `t+h` 和快照反力/能量共用该机制，不新增时间积分或线性求解器 |
 | 动力 `CENT` DAT 输出 | `src/output/output_dat.c` 的 `write_dat_centrifugal`（新增时间参数、供静态/动力共用）；`src/output/output_dynamic.c` 的 `write_dat_dynamic_file`；`src/output/output_internal.h`；`src/analysis/dynamics_state.c` 的 `dyn_output_stride` | 读取模型既有 `CCX_DLOAD_CENTRIF` 记录的输入 ω²，按单元打印频率和 ELSET 过滤写出；输出值不缩放；`dyn_output_stride` 将 `el_print_cent` 纳入快照间隔；仅 `write_text` 格式化，无新数值库 |
 | 测试 | `tests/test_dynamics.c` 的 `read_dat_last_centrifugal`、`compare_centrifugal_static_dynamic` 及 4 个阶段42测试函数 | 仅使用 C 断言、既有解析/单元/结果接口和文本输出检查；不引入 Python 依赖、比较库或数值库 |
+
+## 阶段43模态与屈曲结果输出扩展后的数值实现登记
+
+阶段43仍只调用 SPOOLES 和 ARPACK，未引入新的外部数值库、线程或并行；模态/屈曲求解本身（刚度/质量/几何刚度装配、ARPACK 广义特征值、振型归一化与展开）未改动，新增的 S/E 结果复用既有线性静力单元结果入口，输出只增加按模态的文本格式化与模态选择逻辑。
+
+| 计算 | 局部实现位置 | 说明 |
+| --- | --- | --- |
+| 按模态单元应力/应变 | `src/analysis/analysis_eigen.c` 的 `eigen_mode_results_requested`、`evaluate_eigen_mode_results`；既有 `ccx_analysis_evaluate_linear_results`、`analysis_collect_linear_results`；`include/analysis.h` 的 `CcxEigenResult.mode_results`；`src/analysis/analysis_results.c` 的 `ccx_eigen_result_free` | 对每个模态直接以 `mode_shapes` 中的整体 6 自由度振型向量调用既有线性静力单元结果入口，不新增本构、积分规则、B 矩阵或求逆算法；单元/节点结果数组按模态数分配并用 `ccx_static_result_free` 释放；不调用 LAPACK/BLAS 之外的新库（ARPACK 既有接口不变），未创建线程 |
+| 模态/屈曲输出频率判定 | `src/output/output.c` 的 `eigen_mode_output_due`（输出模块共享，`src/output/output_internal.h` 声明） | 仅整数取模判断 `(mode-1) % n == 0`，`n=0` 关闭；无浮点迭代、无动态分配 |
+| DAT 模态块输出 | `src/output/output_dat.c` 的 `format_output_time_label`、`write_dat_dof3_block`、`write_dat_stress_labeled`、`write_dat_strain_labeled`、`write_dat_eigen_mode_header`、`eigen_mode_label`、`write_dat_eigen_mode`；`write_dat_rotation_values`/`write_dat_stress`/`write_dat_strain` 改为既有标签格式包装 | 仅使用既有 `write_text` 的 `fprintf` 风格格式化、`snprintf` 生成模态标签（长度检查失败时置空）和既有 `printed_node_at`/`element_in_print_set` 过滤；静态/动力调用格式文本不变，模态步把标题后缀替换为模态标识；不引入新数值算法或数值库 |
+| FRD 模态块输出 | `src/output/output_frd.c` 的 `write_frd_eigen_step_header`、`write_frd_eigen_displacement`、`write_frd_eigen_mode`；旧 `src/output/output.c` 静态 `write_frd_mode_displacement` 移入该文件 | `1PSTEP`/`1PGM`/`1PGK`/`1PSTEP` 模态头与 `DISP`/`ROT`/`STRESS`/`TOSTRAIN` 块仅由既有 `write_text` 写出；`DISP` 数值格式化与既有模态振型输出相同（`%12.5E`），`STRESS`/`TOSTRAIN` 复用既有 `write_frd_stress`/`write_frd_strain` 读取 `mode_results` 节点平均数组，不求解或修改结果 |
+| 测试 | `tests/test_eigen.c` 的 12 个文本解析/比较辅助和 `test_eigen_output_parser`、`test_eigen_output_numerical`、`test_eigen_output_blocks`；`test_eigen_errors` 更新拒绝分量表 | 仅使用 C 断言、`sscanf`/`strtod`/`fopen`/`fread` 文本读取和既有结果/输出接口；与 `ccx_analysis_evaluate_linear_results` 的直接调用结果逐项比较以验证复用一致性；不引入 Python、数值比较库或外部依赖 |

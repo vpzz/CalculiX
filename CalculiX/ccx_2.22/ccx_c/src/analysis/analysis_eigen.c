@@ -5,6 +5,72 @@
 #include "analysis_internal.h"
 
 /*
+ * 判断模态或屈曲步是否需要按振型计算单元应力/应变结果数组。
+ * spec：分析请求。
+ * 返回值：请求了 S/E 打印或文件输出且对应输出频率大于等于 1 时返回 1，否则 0。
+ */
+static int eigen_mode_results_requested(const CcxAnalysisSpec *spec)
+{
+    if ((spec->el_print_s || spec->el_print_e) &&
+        spec->el_print_frequency >= 1.0) {
+        return 1;
+    }
+    if ((spec->el_file_s || spec->el_file_e) &&
+        spec->el_file_frequency >= 1) {
+        return 1;
+    }
+    return 0;
+}
+
+/*
+ * 用每个模态或屈曲模态的振型向量计算线性弹性单元应力和应变结果。
+ * model：模型；spec：分析请求；result：已保存振型向量的特征值结果，调用后
+ * 拥有 mode_results 数组（长度 mode_count，可为 NULL 表示无需计算）；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK；失败时释放已分配的全部模态结果并返回相应错误码。
+ * 每个振型向量按整体 6 自由度布局直接作为位移输入复用线性静力单元结果逻辑，
+ * 不改变振型归一化或相位；单元应力/应变和节点平均结果因此与同一向量作为
+ * 静力位移时完全一致。
+ */
+static int evaluate_eigen_mode_results(const CcxModel *model,
+                                       const CcxAnalysisSpec *spec,
+                                       CcxEigenResult *result, CcxError *error)
+{
+    size_t global_dof_count = (size_t)model->node_count * 6;
+    ccx_int mode;
+    ccx_int j;
+    int status = CCX_OK;
+
+    if (result->mode_count <= 0) {
+        return CCX_OK;
+    }
+    result->mode_results = (CcxStaticResult *)calloc(
+        (size_t)result->mode_count, sizeof(*result->mode_results));
+    if (result->mode_results == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配模态单元结果数组失败");
+        return error->code;
+    }
+    for (mode = 0; mode < result->mode_count; ++mode) {
+        ccx_static_result_init(&result->mode_results[mode]);
+        status = ccx_analysis_evaluate_linear_results(
+            model, spec,
+            &result->mode_shapes[(size_t)mode * global_dof_count],
+            &result->mode_results[mode], error);
+        if (status != CCX_OK) {
+            break;
+        }
+    }
+    if (status != CCX_OK) {
+        for (j = 0; j < result->mode_count; ++j) {
+            ccx_static_result_free(&result->mode_results[j]);
+        }
+        free(result->mode_results);
+        result->mode_results = NULL;
+    }
+    return status;
+}
+
+/*
  * 运行模态或线性屈曲特征值分析。
  * model：已解析模型，当前步载荷保存在 model 中；spec：分析请求；
  * result：调用前已初始化、调用后拥有新数组的结果；error：错误对象。
@@ -96,17 +162,13 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
         ccx_error_set(error, CCX_ERR_INPUT, 0, "请求的特征值数量必须为正整数");
         return error->code;
     }
-    if (spec->node_print_u || spec->node_print_rot ||
-        spec->node_print_nt || spec->node_print_rf || spec->el_print_s ||
-        spec->el_print_e || spec->el_print_peeq || spec->el_print_cent) {
+    if (spec->node_print_nt || spec->node_print_rf || spec->node_print_v ||
+        spec->el_print_peeq || spec->el_print_cent || spec->node_file_nt ||
+        spec->node_file_rf || spec->node_file_v || spec->el_file_peeq ||
+        spec->el_file_ener) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "阶段4尚未支持模态或屈曲步的 DAT 分量打印");
-        return error->code;
-    }
-    if (spec->el_file_s || spec->el_file_e || spec->el_file_peeq ||
-        spec->node_file_rf || spec->node_file_rot || spec->node_file_nt) {
-        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "阶段4只支持模态振型的节点位移 FRD 输出");
+                      "模态或屈曲步暂不支持该输出分量：仅支持 *NODE PRINT/FILE "
+                      "的 U、ROT 与 *EL PRINT/FILE 的 S、E");
         return error->code;
     }
     status = ccx_analysis_validate_model(model, spec, error);
@@ -650,6 +712,12 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
     status = CCX_OK;
     (void)node_dof_count;
     (void)requested_values;
+    if (eigen_mode_results_requested(spec)) {
+        status = evaluate_eigen_mode_results(model, spec, result, error);
+        if (status != CCX_OK) {
+            ccx_eigen_result_free(result);
+        }
+    }
 
 cleanup:
     free(final_values);

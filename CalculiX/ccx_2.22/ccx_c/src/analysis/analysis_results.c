@@ -66,13 +66,22 @@ void ccx_eigen_result_init(CcxEigenResult *result)
 }
 
 /*
- * 释放模态或屈曲结果拥有的全部数组并清零。
+ * 释放模态或屈曲结果拥有的全部数组并清零，mode_results 数组按模态逐个释放
+ * 其单元结果数组。
  * result：待释放的结果结构，允许为 NULL。
  */
 void ccx_eigen_result_free(CcxEigenResult *result)
 {
+    ccx_int mode;
+
     if (result == NULL) {
         return;
+    }
+    if (result->mode_results != NULL) {
+        for (mode = 0; mode < result->mode_count; ++mode) {
+            ccx_static_result_free(&result->mode_results[mode]);
+        }
+        free(result->mode_results);
     }
     free(result->eigenvalues);
     free(result->omegas);

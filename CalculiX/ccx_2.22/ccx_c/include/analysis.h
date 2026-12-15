@@ -244,7 +244,9 @@ int ccx_analysis_build_active_mask(const CcxModel *model,
 /*
  * 模态或屈曲结果。
  * eigenvalues 保存模态分析的特征值（角频率平方）或屈曲因子；
- * mode_shapes 按模态连续存放全部节点的 6 个整体自由度。
+ * mode_shapes 按模态连续存放全部节点的 6 个整体自由度；
+ * mode_results 按模态保存用同一振型向量经线性静力单元结果逻辑求得的单元
+ * 应力/应变和节点平均结果，仅在请求 S/E 输出时计算，否则为 NULL。
  */
 typedef struct CcxEigenResult {
     int is_buckling;                    /* 1 表示屈曲，0 表示模态。 */
@@ -254,6 +256,7 @@ typedef struct CcxEigenResult {
     double *omegas;                     /* 模态角频率 rad/time。 */
     double *frequencies;                /* 模态频率 cycles/time。 */
     double *mode_shapes;                /* mode_count*6*node_count 整体振型。 */
+    CcxStaticResult *mode_results;      /* 每个模态的线性弹性单元结果，可为 NULL。 */
 } CcxEigenResult;
 
 void ccx_eigen_result_init(CcxEigenResult *result);
