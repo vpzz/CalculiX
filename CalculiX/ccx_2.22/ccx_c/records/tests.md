@@ -1,4 +1,4 @@
-# 阶段1至阶段9及阶段10至阶段16扩展测试登记与运行状态
+# 阶段1至阶段9及阶段10至阶段17扩展测试登记与运行状态
 
 当前阶段状态、未提交改动和下一次会话的接续入口见 `records/status.md`。
 
@@ -14,7 +14,7 @@ make -C CalculiX/ccx_2.22/ccx_c test
 
 - 测试程序输出的“X 项检查”是 `test_core.c`、`test_solids.c`、`test_structures.c`、`test_eigen.c`、`test_nlgeom.c`、`test_material.c`、`test_contact.c`、`test_dynamics.c` 中 `CHECK`/`REQUIRE` 宏实际执行的断言次数，以及 `test_beam_section.c` 和 `test_hyperelastic.c` 自身的检查次数；不是测试算例数量，也不是官方算例数量。
 - 很多检查位于单元、节点、自由度或积分点循环内部，因此一次测试函数会累计大量检查。例如 `test_structures.c` 有多个测试函数，当前累计 8166 次断言检查。
-- 当前干净构建后自建测试的断言次数为：`test_core` 116、`test_solids` 4835、`test_structures` 8166、`test_eigen` 1242、`test_nlgeom` 236、`test_material` 1328、`test_contact` 241、`test_dynamics` 77、`test_beam_section` 78、`test_hyperelastic` 1604，合计 17923 次。
+- 当前干净构建后自建测试的断言次数为：`test_core` 116、`test_solids` 4835、`test_structures` 8166、`test_eigen` 1242、`test_nlgeom` 236、`test_material` 1424、`test_contact` 241、`test_dynamics` 77、`test_beam_section` 78、`test_hyperelastic` 1604，合计 18019 次。
 - 官方算例由 `tests/run_official_truss.sh`、`tests/run_official_solids.sh`、`tests/run_official_structures.sh`、`tests/run_official_eigen.sh`、`tests/run_official_nlgeom.sh`、`tests/run_official_dynamics.sh` 和 `tests/run_official_pipe.sh` 单独运行，每个比较项输出独立 `PASS`，不计入上述自建断言次数。
 - 阶段9集成检查由 `tests/check_phase9_integration.py` 运行，输出 4 组 `PASS`，不计入上述 C 断言次数，也不计入官方算例比较项。
 
@@ -244,6 +244,15 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | `test_nlgeom`（236 项） | 非线性温度相关自由热膨胀 Green-Lagrange 精确位移与零应力；初始温度 100 下温度相关 E 拉伸与常值 E=500 结果一致；C3D8R 沙漏温度相关结果与常值 E=500 一致 | 全部通过 |
 | `test_dynamics`（77 项） | 初始温度 100 时温度相关弹性单自由度自由振动响应与 ω=sqrt(500) 解析解一致 | 全部通过 |
 | 官方算例 | 新增 `beamt4`（C3D20R、非均匀温度场、温度相关 `*ELASTIC`/`*EXPANSION`），位移和单元平均应力 2 项比较通过；当前 16 个官方算例、37 项比较全部通过 | 全部通过 |
+
+## 阶段17温度相关塑性/循环硬化/蠕变曲线自建测试
+
+阶段17未新建独立测试程序，在 `tests/test_material.c` 中扩展测试；自建断言总数由 17923 增至 18019（`test_material` 由 1328 增至 1424，新增 96 项检查）。
+
+| 测试程序 | 新增覆盖 | 结果或关键检查 |
+| --- | --- | --- |
+| `test_material`（1424 项） | 温度相关 `*PLASTIC` 多温度段三字段解析与字段保存、常值/温度行混用、温度非递增、温度段首点应变非零、超过三字段错误；温度相关 `*CYCLIC HARDENING` 多温度段解析及混用/温度递减错误；温度相关 `*CREEP` 多行四字段解析、单温度点、带温度/无温度行混用、温度乱序、第二温度点非正 A 错误；塑性/循环曲线不同温度段不同应变点插值、温度端点截断、未解析温度报错；蠕变 A/n/m 分别按温度插值及端点截断；各向同性塑性、混合硬化和蠕变材料点单轴解析验证（应力、塑性/蠕变应变、背应力、切线对称）；初始温度 100 塑性立方体、`*TEMPERATURE` 加载到 100 度塑性立方体和初始温度 100 蠕变立方体的整体位移、反力、应力和历史 | 全部通过 |
+| 官方算例 | 阶段17未新增官方自动算例；既有 16 个官方算例、37 项比较全部回归通过 | 官方测试目录中没有仅依赖已纳入功能且使用温度相关塑性/循环硬化/蠕变的独立算例（三字段 `*PLASTIC` 数据仅用于 Johnson-Cook，未纳入） |
 
 ## 官方算例比较
 

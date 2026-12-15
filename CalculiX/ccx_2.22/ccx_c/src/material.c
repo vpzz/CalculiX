@@ -163,8 +163,9 @@ int ccx_material_expansion_coefficient(const CcxMaterial *material,
  * error：错误对象。
  * 返回值：成功返回 CCX_OK，材料缺失或插值失败返回相应错误码。
  * resolved 与原材料共享温度数据点数组指针，调用方不得释放其内部指针；
- * 函数把 young、poisson、expansion 更新为查询温度处的值，供只读取常值字段
- * 的旧接口使用。
+ * 函数把 young、poisson、expansion 更新为查询温度处的值，并在
+ * *CREEP 含温度数据时把 creep_a、creep_n、creep_m 更新为查询温度处的插值，
+ * 同时记录查询温度供塑性/循环硬化曲线的温度插值使用。
  */
 int ccx_material_resolve_temperature(const CcxMaterial *material,
                                      double temperature,
@@ -192,6 +193,109 @@ int ccx_material_resolve_temperature(const CcxMaterial *material,
         if (status != CCX_OK) {
             return status;
         }
+    }
+    if ((material->plastic_temperature_dependent ||
+         material->cyclic_temperature_dependent ||
+         material->creep_temperature_dependent) &&
+        !isfinite(temperature)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "温度相关塑性/蠕变数据查询温度无效：%s",
+                      material->name);
+        return error->code;
+    }
+    if (material->creep_defined && material->creep_temperature_dependent) {
+        status = ccx_material_creep_properties(
+            material, temperature, &resolved->creep_a, &resolved->creep_n,
+            &resolved->creep_m, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    resolved->temperature_resolved = 1;
+    resolved->resolved_temperature = temperature;
+    return CCX_OK;
+}
+
+/*
+ * 按给定温度求 Norton 蠕变参数 A、n、m。
+ * material：材料对象；temperature：查询温度；a：输出系数 A；
+ * n：输出应力指数 n；m：输出时间硬化指数 m；error：错误对象。
+ * 返回值：成功返回 CCX_OK，未定义 *CREEP 或数据无效返回相应错误码。
+ * 无温度数据时返回常值参数；有温度数据时按温度分段线性插值并在区间外
+ * 取端点值，插值后的参数仍须满足 A>0、n>0、m>=0。
+ */
+int ccx_material_creep_properties(const CcxMaterial *material,
+                                  double temperature, double *a, double *n,
+                                  double *m, CcxError *error)
+{
+    const CcxCreepPoint *left;
+    const CcxCreepPoint *right;
+    ccx_int i;
+
+    if (material == NULL || a == NULL || n == NULL || m == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "蠕变参数查询输入为空");
+        return error->code;
+    }
+    if (!material->creep_defined) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "材料缺少 *CREEP 定义");
+        return error->code;
+    }
+    if (!material->creep_temperature_dependent) {
+        *a = material->creep_a;
+        *n = material->creep_n;
+        *m = material->creep_m;
+    } else {
+        if (material->creep_point_count <= 0 ||
+            material->creep_points == NULL) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "温度相关蠕变数据点缺失");
+            return error->code;
+        }
+        if (!isfinite(temperature)) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "蠕变参数温度无效");
+            return error->code;
+        }
+        if (material->creep_point_count == 1 ||
+            temperature <= material->creep_points[0].temperature) {
+            *a = material->creep_points[0].a;
+            *n = material->creep_points[0].n;
+            *m = material->creep_points[0].m;
+        } else if (temperature >=
+                   material->creep_points[material->creep_point_count - 1]
+                       .temperature) {
+            *a = material
+                     ->creep_points[material->creep_point_count - 1]
+                     .a;
+            *n = material
+                     ->creep_points[material->creep_point_count - 1]
+                     .n;
+            *m = material
+                     ->creep_points[material->creep_point_count - 1]
+                     .m;
+        } else {
+            *a = material->creep_points[0].a;
+            *n = material->creep_points[0].n;
+            *m = material->creep_points[0].m;
+            for (i = 0; i + 1 < material->creep_point_count; ++i) {
+                left = &material->creep_points[i];
+                right = &material->creep_points[i + 1];
+                if (temperature <= right->temperature) {
+                    double ratio =
+                        (temperature - left->temperature) /
+                        (right->temperature - left->temperature);
+                    *a = left->a + (right->a - left->a) * ratio;
+                    *n = left->n + (right->n - left->n) * ratio;
+                    *m = left->m + (right->m - left->m) * ratio;
+                    break;
+                }
+            }
+        }
+    }
+    if (!( *a > 0.0) || !isfinite(*a) || !( *n > 0.0) || !isfinite(*n) ||
+        !( *m >= 0.0) || !isfinite(*m)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "蠕变参数无效：%s",
+                      material->name);
+        return error->code;
     }
     return CCX_OK;
 }

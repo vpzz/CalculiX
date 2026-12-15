@@ -37,12 +37,26 @@ typedef struct CcxElement {
 
 /*
  * 塑性硬化曲线数据点。
- * yield_stress 为 von Mises 屈服应力；plastic_strain 为对应的等效塑性应变。
+ * yield_stress 为 von Mises 屈服应力；plastic_strain 为对应的等效塑性应变；
+ * temperature 为数据点所属温度，常值曲线固定为 0。
  */
 typedef struct CcxPlasticPoint {
     double yield_stress;              /* 屈服应力。 */
     double plastic_strain;            /* 等效塑性应变。 */
+    double temperature;               /* 数据点温度；常值曲线为 0。 */
 } CcxPlasticPoint;
+
+/*
+ * 温度相关 Norton 蠕变数据点。
+ * a、n、m 为 Norton 参数 A、应力指数 n 和时间硬化指数 m；
+ * temperature 为该组参数对应的温度。
+ */
+typedef struct CcxCreepPoint {
+    double a;                         /* Norton 系数 A。 */
+    double n;                         /* Norton 应力指数 n。 */
+    double m;                         /* Norton 时间硬化指数 m。 */
+    double temperature;               /* 数据点温度。 */
+} CcxCreepPoint;
 
 /*
  * J2 塑性硬化类型编号。
@@ -105,13 +119,21 @@ typedef struct CcxMaterial {
     ccx_int plastic_point_count;      /* 硬化曲线数据点数量。 */
     size_t plastic_point_capacity;    /* 硬化曲线数组容量。 */
     int plastic_hardening;            /* 塑性硬化类型：0 各向同性，1 随动，2 混合。 */
+    int plastic_temperature_dependent; /* 1 表示 *PLASTIC 含温度列。 */
     CcxPlasticPoint *cyclic_points;   /* *CYCLIC HARDENING 各向同性曲线，由模型拥有。 */
     ccx_int cyclic_point_count;       /* 各向同性硬化曲线数据点数量。 */
     size_t cyclic_point_capacity;     /* 各向同性硬化曲线数组容量。 */
+    int cyclic_temperature_dependent; /* 1 表示 *CYCLIC HARDENING 含温度列。 */
     int creep_defined;                /* 是否已定义 *CREEP。 */
     double creep_a;                   /* Norton 蠕变系数 A。 */
     double creep_n;                   /* Norton 应力指数 n。 */
     double creep_m;                   /* Norton 时间硬化指数 m。 */
+    CcxCreepPoint *creep_points;      /* 温度相关 Norton 蠕变数据点，由模型拥有。 */
+    ccx_int creep_point_count;        /* 蠕变数据点数量。 */
+    size_t creep_point_capacity;      /* 蠕变数据点数组容量。 */
+    int creep_temperature_dependent;  /* 1 表示 *CREEP 含温度列。 */
+    int temperature_resolved;         /* 1 表示本材料副本已按温度解析常值字段。 */
+    double resolved_temperature;      /* 解析副本对应的查询温度。 */
     int hyperelastic_defined;         /* 是否已定义 *HYPERELASTIC。 */
     int hyperelastic_model;           /* 超弹性模型：1 Neo-Hooke，2 Mooney-Rivlin，3 Yeoh，4 Arruda-Boyce，5 Ogden，6 多项式，7 减缩多项式。 */
     double hyperelastic_c10;          /* C10 参数。 */
@@ -427,13 +449,31 @@ int ccx_model_add_expansion_point(CcxModel *model, ccx_int material_index,
 int ccx_model_add_plastic_point(CcxModel *model, ccx_int material_index,
                                 double yield_stress, double plastic_strain,
                                 CcxError *error);
+int ccx_model_add_plastic_point_temperature(CcxModel *model,
+                                            ccx_int material_index,
+                                            double yield_stress,
+                                            double plastic_strain,
+                                            double temperature,
+                                            int has_temperature,
+                                            CcxError *error);
 int ccx_model_set_creep(CcxModel *model, ccx_int material_index,
                         double a, double n, double m, CcxError *error);
+int ccx_model_add_creep_point(CcxModel *model, ccx_int material_index,
+                              double a, double n, double m,
+                              double temperature, int has_temperature,
+                              CcxError *error);
 int ccx_model_set_plastic_hardening(CcxModel *model, ccx_int material_index,
                                     int hardening, CcxError *error);
 int ccx_model_add_cyclic_point(CcxModel *model, ccx_int material_index,
                                double yield_stress, double plastic_strain,
                                CcxError *error);
+int ccx_model_add_cyclic_point_temperature(CcxModel *model,
+                                           ccx_int material_index,
+                                           double yield_stress,
+                                           double plastic_strain,
+                                           double temperature,
+                                           int has_temperature,
+                                           CcxError *error);
 int ccx_model_set_hyperelastic_neo_hooke(CcxModel *model,
                                          ccx_int material_index, double c10,
                                          double d1, CcxError *error);

@@ -2,8 +2,8 @@
 
 ## 当前状态
 
-- 阶段1至阶段8功能、阶段9“总体验证”已完成；阶段10扩展功能、阶段11材料非线性扩展（J2 随动/混合硬化与 `*CYCLIC HARDENING`、Ogden N=1 到 3、完整和减缩高阶多项式 N=1 到 3）、阶段12单点减缩积分与沙漏控制扩展（`CPS4R`、`CPE4R`、`C3D8R`）、阶段13轴对称实体单元扩展（`CAX3`、`CAX4`、`CAX6`、`CAX8`）、阶段14 Norton 蠕变扩展（`*CREEP,LAW=NORTON`）、阶段15接触扩展（`PRESSURE-OVERCLOSURE=TIED`、`*CLEARANCE`）以及阶段16温度相关材料参数扩展（`*ELASTIC`/`*EXPANSION` 温度数据、`*HEADING`、`*NSET`/`*ELSET,GENERATE`）均已实现并通过当前工作区完整测试。
-- 当前分支为 `main`；阶段9至阶段11已提交为 `c52ac79` 并同步到 `origin/main`；阶段12提交为 `89f79f8`；阶段13提交为 `57cc9ad`；阶段14提交见 `git log`；阶段15代码、测试和记录已通过完整验证并随功能包提交到 `main`、推送到 `origin/main`；阶段16代码、测试和记录已通过新的完整验证并随功能包提交到 `main`、推送到 `origin/main`（提交哈希见 `git log`）。
+- 阶段1至阶段8功能、阶段9“总体验证”已完成；阶段10扩展功能、阶段11材料非线性扩展（J2 随动/混合硬化与 `*CYCLIC HARDENING`、Ogden N=1 到 3、完整和减缩高阶多项式 N=1 到 3）、阶段12单点减缩积分与沙漏控制扩展（`CPS4R`、`CPE4R`、`C3D8R`）、阶段13轴对称实体单元扩展（`CAX3`、`CAX4`、`CAX6`、`CAX8`）、阶段14 Norton 蠕变扩展（`*CREEP,LAW=NORTON`）、阶段15接触扩展（`PRESSURE-OVERCLOSURE=TIED`、`*CLEARANCE`）、阶段16温度相关材料参数扩展（`*ELASTIC`/`*EXPANSION` 温度数据、`*HEADING`、`*NSET`/`*ELSET,GENERATE`）以及阶段17温度相关塑性/循环硬化/蠕变曲线扩展均已完成并通过当前工作区完整测试。
+- 当前分支为 `main`；阶段9至阶段11已提交为 `c52ac79` 并同步到 `origin/main`；阶段12提交为 `89f79f8`；阶段13提交为 `57cc9ad`；阶段14提交见 `git log`；阶段15、阶段16代码、测试和记录已分别通过完整验证并随功能包提交到 `main`、推送到 `origin/main`；阶段17代码、测试和记录已通过完整验证并提交到 `main`、推送到 `origin/main`（提交哈希见 `git log`）。
 - 按本次任务约定，功能包完整验证且 records 更新后由执行代理判断是否创建提交或推送；不使用 reset/checkout 丢弃未完成改动。
 - 阶段10扩展覆盖非零指定位移、非线性静力温度、`*STATIC,DIRECT`/静态 `*STEP,INC`、非线性齐次多点约束/运动耦合、`PIPE`/`BOX` 梁截面、`B31R`/`B32R`、`C3D20R`、扩展超弹性模型、HARD/EXPONENTIAL 接触、`*TIE,ADJUST=YES`、线性桁架/梁/壳温度、非线性增量历史和 `*EL PRINT,PEEQ`。
 - 阶段11覆盖 J2 `HARDENING=KINEMATIC`/`HARDENING=COMBINED` 与 `*CYCLIC HARDENING` 各向同性曲线、随动背应力历史、混合硬化解析解验证，以及 `*HYPERELASTIC,OGDEN,N=1..3`、`POLYNOMIAL,N=2..3` 和 `REDUCED POLYNOMIAL,N=2..3`（N=1 保持既有别名）。
@@ -12,6 +12,7 @@
 - 阶段14覆盖 `*CREEP,LAW=NORTON` 时间硬化蠕变：`A,n,m` 参数解析与错误边界、积分点蠕变应变历史、向后欧拉径向回映和中心差分切线、非线性静力增量时间传递以及单轴常应力立方体解析验证。
 - 阶段15覆盖接触扩展：`*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=TIED` 接触对按绑定罚函数约束平动位移，`*CLEARANCE` 按逐从节点参考初始间隙偏移有效间隙；包含输入解析与组合拒绝、双立方体 TIED 位移连续性和 CLEARANCE 位移控制解析验证。
 - 阶段16覆盖温度相关材料参数：`*ELASTIC` 可给多行 `E,nu,温度`，`*EXPANSION` 可给多行 `alpha,温度`，材料参数按温度分段线性插值；固体单元逐积分点按当前总温度求刚度/热应变，非实体单元按单元平均温度求等效 secant 膨胀系数；非线性静力固体按增量总温度解析材料；同时支持 `*HEADING` 与 `*NSET`/`*ELSET,GENERATE`。
+- 阶段17覆盖温度相关塑性/循环硬化/蠕变曲线：`*PLASTIC` 和 `*CYCLIC HARDENING` 支持多行 `屈服应力,等效塑性应变,温度` 分段曲线，按温度段分别插值后对屈服应力和斜率线性插值；`*CREEP` 支持多行 `A,n,m,温度`，对 A、n、m 分别线性插值并在区间外取端点值；材料副本记录解析温度，非线性静力三维实体逐积分点按当前总温度解析材料并执行塑性/混合硬化/蠕变更新。
 
 ## 最近一次验证
 
@@ -24,7 +25,7 @@ make -C CalculiX/ccx_2.22/ccx_c test
 
 结果：
 
-- 自建测试断言：`test_core` 116、`test_solids` 4835、`test_structures` 8166、`test_eigen` 1242、`test_nlgeom` 236、`test_material` 1328、`test_contact` 241、`test_dynamics` 77，合计 16241 次；独立测试 `test_beam_section` 78 项、`test_hyperelastic` 1604 项，全部通过。合计 17923 次自建断言。
+- 自建测试断言：`test_core` 116、`test_solids` 4835、`test_structures` 8166、`test_eigen` 1242、`test_nlgeom` 236、`test_material` 1424、`test_contact` 241、`test_dynamics` 77，合计 16337 次；独立测试 `test_beam_section` 78 项、`test_hyperelastic` 1604 项，全部通过。合计 18019 次自建断言。
 - 官方算例：既有 15 个算例 35 项比较全部通过；新增 `beamt4` 温度相关材料算例 2 项比较（位移和单元平均应力）全部通过，当前合计 16 个官方算例、37 项比较全部通过。
 - 阶段9集成检查 `tests/check_phase9_integration.py` 的 4 组检查全部通过；该脚本由 `make test` 调用，不计入 C 断言次数。
 - 额外执行 ASan/UBSan（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer"`、`CFLAGS="-O1 -g"`）下的完整 `make test`，全部通过，未报告内存或未定义行为错误。
@@ -92,14 +93,23 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 新增测试覆盖：`test_solids` 由 4626 增至 4835 项（新增 209 项），覆盖温度相关材料解析与错误、插值和端点截断、材料解析副本、secant 热应变、实体温度刚度/热载荷/积分点结果一致性、自由与约束热膨胀整体输入；`test_structures` 由 8125 增至 8166 项（新增 41 项），覆盖桁架/梁/壳温度相关刚度与热膨胀、初始温度材料参数、`*HEADING` 和 GENERATE 正反向输入；`test_eigen` 由 1239 增至 1242 项（新增 3 项），覆盖初始温度处模态刚度；`test_nlgeom` 由 175 增至 236 项（新增 61 项），覆盖非线性热膨胀、初始温度弹性模量和 C3D8R 沙漏温度；`test_dynamics` 由 75 增至 77 项（新增 2 项），覆盖初始温度处动力刚度；自建断言合计由 17607 增至 17923 项。
 - 官方算例：新增 `beamt4`（C3D20R 悬臂梁、非均匀温度场、温度相关 `*ELASTIC` 与 `*EXPANSION`），位移和单元平均应力与 `beamt4.dat.ref` 在既有比较容差内一致；当前官方算例 16 个、37 项比较全部通过。完整 ASan/UBSan 测试通过。
 
+## 阶段17温度相关塑性/循环硬化/蠕变曲线
+
+- `*PLASTIC` 和 `*CYCLIC HARDENING`：`CcxPlasticPoint` 新增 `temperature`，`CcxMaterial` 新增 `plastic_temperature_dependent`、`cyclic_temperature_dependent`；`src/model.c` 新增 `ccx_model_add_plastic_point_temperature`、`ccx_model_add_cyclic_point_temperature`，保留原两字段接口作为无温度包装；`src/input.c` 的 `parse_plastic_data`、`parse_cyclic_data` 支持可选第三字段温度，拒绝同材料混用常值行和温度行、温度非递增、新温度段首点应变非零和段内非递增/软化曲线。
+- `*CREEP`：新增 `CcxCreepPoint` 与 `CcxMaterial.creep_points/creep_point_count/creep_temperature_dependent`；`src/model.c` 新增 `ccx_model_add_creep_point`，`ccx_model_set_creep` 保留为单行无温度包装；`src/input.c` 的 `parse_creep_data` 支持多行 `A,n,m,温度` 及无温度单行 `A,n[,m]`，拒绝带温度和无温度行混用、温度非递增、任一点非正 A/n 或负 m，`BLOCK_CREEP` 允许一行或多行数据。
+- 温度求值：`src/material.c` 新增 `ccx_material_creep_properties`，对 A、n、m 按温度分段线性插值并在区间外取端点值；`ccx_material_resolve_temperature` 记录 `temperature_resolved`、`resolved_temperature` 并解析蠕变参数；`src/material_nl.c` 新增温度分段曲线求值辅助函数，使 `*PLASTIC` 和 `*CYCLIC HARDENING` 在不同温度段分别按应变插值后对屈服应力和斜率线性温度插值；未按温度解析的温度相关塑性/蠕变材料点更新明确报错。
+- 非线性静力：沿用阶段16逐积分点 `point_material` 温度解析路径，三维实体在初始温度、`*TEMPERATURE` 增量加载和温度相关 `*ELASTIC` 组合下按积分点当前总温度解析塑性/循环/蠕变参数并执行材料更新。
+- 新增测试覆盖：`test_material` 由 1328 增至 1424 项（新增 96 项），覆盖三类材料温度数据解析与错误边界、不同应变离散温度段插值、端点截断、材料点单轴解析值（各向同性塑性、混合硬化、蠕变）以及初始温度 100 塑性立方体、`*TEMPERATURE` 加载塑性立方体和初始温度 100 蠕变立方体的整体解析结果；自建断言合计由 17923 增至 18019 项。
+- 官方算例未新增；既有 16 个官方算例、37 项比较全部回归通过。官方测试目录中没有可独立使用温度相关塑性/循环/蠕变数据的已纳入算例，阶段17以自建解析测试验证；完整 ASan/UBSan 测试通过。
+
 ## 已知限制
 
-阶段1至阶段13的完整合并限制见 `records/limitations.md`（阶段10至阶段13扩展后的当前有效限制在第 1 节，下文为阶段1至阶段9历史基线）；按模块登记的限制见 `records/features.md`。交接时需要特别注意：
+阶段1至阶段9的完整合并限制见 `records/limitations.md`（阶段10至阶段17扩展后的当前有效限制在第 1 节，下文为阶段1至阶段9历史基线）；按模块登记的限制见 `records/features.md`。交接时需要特别注意：
 
 - 最多仍为两个分析步；非线性、接触、模态、屈曲或动力步后不能继续第二分析步；不支持重启。
 - 非零指定位移与多点约束/运动耦合仍不能组合；非线性静力仅支持齐次多点约束；非线性温度仅支持三维实体。
 - 梁/壳仍为简化力学模型，`B31R/B32R` 和 `PIPE/BOX` 与官方三维扩张存在差异；梁/壳非线性温度、壳非线性/非平面/复合材料等仍未实现。
-- 材料非线性仅三维实体；阶段16已支持 `*ELASTIC` 和 `*EXPANSION` 的温度相关数据（固体逐积分点、非实体单元按单元平均温度、模态/动力按初始温度），但 `*PLASTIC`/`*CYCLIC HARDENING`/`*CREEP`/`*HYPERELASTIC` 的温度相关数据仍明确拒绝；J2 仍支持非软化各向同性、随动和混合硬化，不支持 `USER`/`JOHNSON COOK`、温度相关屈服曲线、软化曲线和累计/背应力 `SDV` 输出；超弹性现支持 4 种原有模型、Ogden（N=1..3）和高阶多项式（N=1..3），仍不支持不可压缩 `D_i=0`、混合单元和温度相关；阶段14新增 Norton 时间硬化蠕变 `*CREEP,LAW=NORTON`，限于各向同性弹性的三维实体，不支持温度相关蠕变、与塑性/超弹性组合、蠕变时间子步误差控制和蠕变应变/SDV 输出；随动/混合、超弹性和蠕变切线均为数值中心差分；接触仍未支持面面接触、`*MODEL CHANGE`、法向/切向接触阻尼和 `*CONTACT PRINT/FILE`，阶段15仅补充 `PRESSURE-OVERCLOSURE=TIED` 节点到主面绑定接触与普通接触的 `*CLEARANCE` 初始间隙偏移。
+- 材料非线性仅三维实体；阶段16已支持 `*ELASTIC` 和 `*EXPANSION` 的温度相关数据（固体逐积分点、非实体单元按单元平均温度、模态/动力按初始温度），阶段17进一步支持 `*PLASTIC`/`*CYCLIC HARDENING`/`*CREEP` 的温度相关分段数据，但 `*HYPERELASTIC` 的温度相关数据仍明确拒绝；J2 仍支持非软化各向同性、随动和混合硬化，不支持 `USER`/`JOHNSON COOK`、软化曲线和累计/背应力/内部变量 `SDV` 输出；超弹性现支持 4 种原有模型、Ogden（N=1..3）和高阶多项式（N=1..3），仍不支持不可压缩 `D_i=0`、混合单元和温度相关；阶段14新增 Norton 时间硬化蠕变 `*CREEP,LAW=NORTON`，限于各向同性弹性的三维实体，不支持与塑性/超弹性组合、蠕变时间子步误差控制和蠕变应变/SDV 输出；随动/混合、超弹性和蠕变切线均为数值中心差分；接触仍未支持面面接触、`*MODEL CHANGE`、法向/切向接触阻尼和 `*CONTACT PRINT/FILE`，阶段15仅补充 `PRESSURE-OVERCLOSURE=TIED` 节点到主面绑定接触与普通接触的 `*CLEARANCE` 初始间隙偏移。
 - 单元扩展新增 `CPS4R`、`CPE4R`、`C3D8R` 单点减缩积分与正交沙漏控制，以及 `CAX3`、`CAX4`、`CAX6`、`CAX8` 轴对称实体；轴对称支持线性静力、自由热膨胀、压力、体力、温度、结果和位移约束，模态频率已手工核对；仍不支持 `CAX4R`/`CAX8R`、非协调单元、二维实体非线性、轴对称非线性/接触、减缩单元几何刚度沙漏项、沙漏能量输出和减缩/轴对称专用官方算例比较。
 - 动力学仍为线性弹性直接积分；无模态叠加、频响、谱分析等；动力输出仍不支持 S/E/PEEQ。
 - 输出仍不写节点转角；无 `SDV`/`*EL FILE,PEEQ`；非线性 `.dat`/`.frd` 仍只写最终状态。
@@ -109,4 +119,4 @@ make -C CalculiX/ccx_2.22/ccx_c test
 1. 先阅读 `CCX_C_REWRITE_PLAN.md`、本文件和 `records/tests.md`。
 2. 检查 `git status`，确认阶段14改动是否已提交；提交前保持完整测试通过。
 3. 确认工作区没有需要保留的临时 `.verify/` 或 `tests/output/` 结果后再继续。
-4. 阶段16之后可优先考虑：温度相关 `*PLASTIC`/`*CYCLIC HARDENING`/`*CREEP` 曲线、超弹性不可压缩/混合单元、接触后续扩展（`*CONTACT PRINT/FILE`、面面接触和 `*MODEL CHANGE`）、梁壳扩展（`GENERAL` 截面、`OFFSET`、`NODAL THICKNESS`、非平面壳）、多分析步/重启、模态叠加与频响、动力 S/E 输出、节点转角输出、`*EL FILE PEEQ/SDV` 和轴对称减缩单元（`CAX4R`/`CAX8R`）及轴对称非线性/接触。
+4. 阶段17之后可优先考虑：超弹性不可压缩/混合单元（`D_i=0`）、接触后续扩展（`*CONTACT PRINT/FILE`、面面接触和 `*MODEL CHANGE`）、梁壳扩展（`GENERAL` 截面、`OFFSET`、`NODAL THICKNESS`、非平面壳）、多分析步/重启、模态叠加与频响、动力 S/E 输出、节点转角输出、`*EL FILE PEEQ/SDV` 和轴对称减缩单元（`CAX4R`/`CAX8R`）及轴对称非线性/接触。

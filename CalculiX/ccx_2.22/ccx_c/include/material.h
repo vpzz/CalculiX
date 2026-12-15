@@ -42,6 +42,9 @@ int ccx_material_elastic_properties(const CcxMaterial *material,
 int ccx_material_expansion_coefficient(const CcxMaterial *material,
                                        double temperature, double *expansion,
                                        CcxError *error);
+int ccx_material_creep_properties(const CcxMaterial *material,
+                                  double temperature, double *a, double *n,
+                                  double *m, CcxError *error);
 int ccx_material_resolve_temperature(const CcxMaterial *material,
                                      double temperature,
                                      CcxMaterial *resolved, CcxError *error);

@@ -1,4 +1,4 @@
-# 阶段1至阶段9功能与模块对应表（含阶段10/11/12/13/14/15扩展）
+# 阶段1至阶段9功能与模块对应表（含阶段10至阶段17扩展）
 
 阶段1至阶段9各会话完成报告中的限制已合并去重到 `records/limitations.md`；本文件保留按功能模块和阶段的原始登记。
 
@@ -149,6 +149,19 @@
 | 非线性静力温度解析 | `src/nlgeom.c` 工作区 `temperature_total`、单元缓存 `resolved_material`、`nl_solid_internal`/`nl_element_internal` 总温度参数、逐积分点材料解析与 C3D8R 沙漏温度 | 非线性自由热膨胀 Green-Lagrange 精确解、初始温度 100 下温度相关 E 与常值 E=500 拉伸结果一致、C3D8R 减缩单元一致 |
 | `*HEADING` 与集合 `GENERATE` 输入 | `src/input.c` 的 `BLOCK_HEADING`/`parse_heading_data`/`handle_heading` 和 `parse_nset_data`/`parse_elset_data` 的 `set_generate` 分支 | 官方 `beamt4` 使用 `*HEADING` 和 `*NSET/ELSET,GENERATE`；自建正反向生成范围/增量/步后标题错误测试 |
 | 官方 `beamt4` 温度相关材料比较 | `tests/run_official_solids.sh` 增加 `beamt4`，复用 `tests/compare_solid_examples.py` | C3D20R 悬臂梁非均匀温度场位移和单元平均应力与官方参考一致 |
+
+## 阶段17温度相关塑性/循环硬化/蠕变曲线
+
+以下功能在阶段16之后新增，当前有效限制以 `records/limitations.md` 的阶段10至阶段17节为准。
+
+| 功能 | 新模块/接口 | 验证 |
+| --- | --- | --- |
+| 温度相关 `*PLASTIC` 数据 | `include/model.h` 的 `CcxPlasticPoint.temperature`、`CcxMaterial.plastic_temperature_dependent`；`src/model.c` 的 `ccx_model_add_plastic_point_temperature`；`src/input.c` 的 `parse_plastic_data` 三字段解析 | 多温度段 `屈服应力,等效塑性应变,温度` 解析与字段保存、混用常值/温度行、温度非递增、每个温度段首点应变非零和超过三字段错误测试 |
+| 温度相关 `*CYCLIC HARDENING` 数据 | `CcxMaterial.cyclic_temperature_dependent`；`src/model.c` 的 `ccx_model_add_cyclic_point_temperature`；`src/input.c` 的 `parse_cyclic_data` 三字段解析 | 混合硬化材料温度相关循环曲线解析、混用和温度非递增错误测试，温度相关混合硬化材料点验证 |
+| 温度相关 `*CREEP` 数据 | `CcxCreepPoint` 和 `CcxMaterial.creep_points/creep_point_count/creep_temperature_dependent`；`src/model.c` 的 `ccx_model_add_creep_point`；`src/input.c` 的 `parse_creep_data` 四字段解析 | 多行 `A,n,m,温度` 解析、单温度点、混用带温度/无温度行、温度非递增、非正 A 错误测试 |
+| 温度插值材料求值 | `src/material.c` 的 `ccx_material_creep_properties` 和 `ccx_material_resolve_temperature` 的温度标志、解析温度与蠕变参数解析；`src/material_nl.c` 的 `material_curve_block_value`、`material_curve_value_temperature`、`material_hardening_value` | 塑性/循环曲线不同温度段不同应变离散时按段求值后温度线性插值、端点截断、未解析温度报错；蠕变 A/n/m 分别温度插值、端点截断；材料点单轴塑性/混合硬化/蠕变解析解验证 |
+| 非线性静力积分点温度接入 | `src/nlgeom.c` 既有逐积分点 `point_material` 温度解析路径与 `ccx_material_solid_update_step` 衔接 | 初始温度 100 的塑性立方体、`*TEMPERATURE` 加载到 100 度的塑性立方体、初始温度 100 的蠕变立方体整体位移、反力、应力和塑性/蠕变历史验证 |
+| 温度相关材料解析与输入错误边界 | `src/model.c`、`src/input.c`、`src/material.c`、`src/material_nl.c` | 温度相关曲线只允许单调温度分段、段内非软化和首点零应变、常值与温度行不可混用；未按温度解析的塑性/蠕变材料点求值明确报错 |
 
 ## 阶段9总体验证与接口清理
 

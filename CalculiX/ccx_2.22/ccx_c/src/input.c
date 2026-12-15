@@ -475,7 +475,6 @@ static int finish_block(CcxParserState *state)
         }
         break;
     case BLOCK_DENSITY:
-    case BLOCK_CREEP:
     case BLOCK_FREQUENCY:
     case BLOCK_BUCKLE:
     case BLOCK_DYNAMIC:
@@ -531,6 +530,7 @@ static int finish_block(CcxParserState *state)
         break;
     case BLOCK_PLASTIC:
     case BLOCK_CYCLIC_HARDENING:
+    case BLOCK_CREEP:
     case BLOCK_AMPLITUDE:
         if (state->block_data_count == 0) {
             ccx_error_set(state->error, CCX_ERR_INPUT, line,
@@ -1163,95 +1163,100 @@ static int parse_heading_data(CcxParserState *state, char *fields[], int count)
 }
 
 /*
- * 解析一行 *PLASTIC 数据：屈服应力和等效塑性应变。
+ * 解析一行 *PLASTIC 数据：屈服应力、等效塑性应变和可选温度。
  * state：解析器状态；fields：数据字段；count：字段数量。
- * 返回值：成功返回 CCX_OK，格式、温度依赖或数值无效返回相应错误码。
+ * 返回值：成功返回 CCX_OK，格式或数值无效返回相应错误码。
+ * count 为 2 表示无温度列常值曲线，为 3 表示第三个字段为温度。
  */
 static int parse_plastic_data(CcxParserState *state, char *fields[], int count)
 {
     double yield_stress;
     double plastic_strain;
+    double temperature = 0.0;
     int status;
 
-    if (count > 2) {
+    if (count > 3) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "当前实现只支持无温度依赖的 *PLASTIC 数据");
+                      "*PLASTIC 每行最多三个字段：屈服应力,等效塑性应变[,温度]");
         return state->error->code;
     }
-    if (count != 2 || !ccx_parse_double(fields[0], &yield_stress) ||
-        !ccx_parse_double(fields[1], &plastic_strain)) {
+    if (count < 2 || !ccx_parse_double(fields[0], &yield_stress) ||
+        !ccx_parse_double(fields[1], &plastic_strain) ||
+        (count == 3 && !ccx_parse_double(fields[2], &temperature))) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*PLASTIC 需要屈服应力和等效塑性应变两个有限数");
+                      "*PLASTIC 需要屈服应力、等效塑性应变和可选温度三个有限数");
         return state->error->code;
     }
-    status = ccx_model_add_plastic_point(state->model, state->active_material,
-                                         yield_stress, plastic_strain,
-                                         state->error);
+    status = ccx_model_add_plastic_point_temperature(
+        state->model, state->active_material, yield_stress, plastic_strain,
+        temperature, count == 3, state->error);
     stamp_error_line(state);
     return status;
 }
 
 /*
- * 解析一行 *CYCLIC HARDENING 数据：屈服应力和等效塑性应变。
+ * 解析一行 *CYCLIC HARDENING 数据：屈服应力、等效塑性应变和可选温度。
  * state：解析器状态；fields：数据字段；count：字段数量。
- * 返回值：成功返回 CCX_OK，格式、温度依赖或数值无效返回相应错误码。
+ * 返回值：成功返回 CCX_OK，格式或数值无效返回相应错误码。
+ * count 为 2 表示无温度列常值曲线，为 3 表示第三个字段为温度。
  */
 static int parse_cyclic_data(CcxParserState *state, char *fields[], int count)
 {
     double yield_stress;
     double plastic_strain;
+    double temperature = 0.0;
     int status;
 
-    if (count > 2) {
+    if (count > 3) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "当前实现只支持无温度依赖的 *CYCLIC HARDENING 数据");
+                      "*CYCLIC HARDENING 每行最多三个字段：屈服应力,等效塑性应变[,温度]");
         return state->error->code;
     }
-    if (count != 2 || !ccx_parse_double(fields[0], &yield_stress) ||
-        !ccx_parse_double(fields[1], &plastic_strain)) {
+    if (count < 2 || !ccx_parse_double(fields[0], &yield_stress) ||
+        !ccx_parse_double(fields[1], &plastic_strain) ||
+        (count == 3 && !ccx_parse_double(fields[2], &temperature))) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*CYCLIC HARDENING 需要屈服应力和等效塑性应变两个有限数");
+                      "*CYCLIC HARDENING 需要屈服应力、等效塑性应变和可选温度三个有限数");
         return state->error->code;
     }
-    status = ccx_model_add_cyclic_point(state->model, state->active_material,
-                                        yield_stress, plastic_strain,
-                                        state->error);
+    status = ccx_model_add_cyclic_point_temperature(
+        state->model, state->active_material, yield_stress, plastic_strain,
+        temperature, count == 3, state->error);
     stamp_error_line(state);
     return status;
 }
 
 /*
- * 解析一行 *CREEP 的 Norton 蠕变数据：A、n 和可选 m。
+ * 解析一行 *CREEP 的 Norton 蠕变数据：A、n、可选 m 和可选温度。
  * state：解析器状态；fields：数据字段；count：字段数量。
- * 返回值：成功返回 CCX_OK，多行、温度依赖、字段数量或数值无效返回相应错误码。
- * 当前实现只支持一行无温度依赖数据，m 省略时按 0 处理。
+ * 返回值：成功返回 CCX_OK，字段数量或数值无效返回相应错误码。
+ * count 为 2 时 m 按 0 处理；count 为 3 时第三个字段为 m；
+ * count 为 4 时第三、四个字段为 m 和温度。支持多行温度相关数据。
  */
 static int parse_creep_data(CcxParserState *state, char *fields[], int count)
 {
     double a;
     double n;
     double m = 0.0;
+    double temperature = 0.0;
     int status;
 
-    if (state->block_data_count >= 1) {
+    if (count > 4) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "当前实现只支持一行无温度依赖的 *CREEP 数据");
-        return state->error->code;
-    }
-    if (count > 3) {
-        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "当前实现只支持无温度依赖的 *CREEP 数据：A,n[,m]");
+                      "*CREEP 每行最多四个字段：A,n[,m[,温度]]");
         return state->error->code;
     }
     if (count < 2 || !ccx_parse_double(fields[0], &a) ||
         !ccx_parse_double(fields[1], &n) ||
-        (count == 3 && !ccx_parse_double(fields[2], &m))) {
+        (count >= 3 && !ccx_parse_double(fields[2], &m)) ||
+        (count == 4 && !ccx_parse_double(fields[3], &temperature))) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*CREEP 需要 A、n 和可选 m 三个有限数");
+                      "*CREEP 需要 A、n 和可选 m、温度有限数");
         return state->error->code;
     }
-    status = ccx_model_set_creep(state->model, state->active_material, a, n,
-                                 m, state->error);
+    status = ccx_model_add_creep_point(
+        state->model, state->active_material, a, n, m, temperature,
+        count == 4, state->error);
     stamp_error_line(state);
     return status;
 }

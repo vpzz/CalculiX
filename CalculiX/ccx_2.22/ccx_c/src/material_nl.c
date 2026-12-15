@@ -6,6 +6,17 @@
 #include <math.h>
 #include <string.h>
 
+static int material_curve_value_temperature(const CcxPlasticPoint *points,
+                                            ccx_int count,
+                                            int temperature_dependent,
+                                            double temperature,
+                                            const char *name, double x,
+                                            double *value, double *slope,
+                                            CcxError *error);
+static int material_hardening_value(const CcxMaterial *material, int cyclic,
+                                    double x, double *value, double *slope,
+                                    CcxError *error);
+
 /*
  * 把材料历史变量清零。
  * history：待初始化的历史变量。
@@ -54,6 +65,7 @@ int ccx_model_has_material_nonlinearity(const CcxModel *model)
  * material：材料对象；equivalent_plastic_strain：等效塑性应变；
  * yield_stress：输出屈服应力；hardening_slope：输出 d屈服应力/d塑性应变；
  * error：错误对象。返回值：成功返回 CCX_OK，缺少曲线返回 CCX_ERR_MODEL。
+ * 温度相关曲线按材料副本记录的解析温度在各温度段之间线性插值；
  * 超过最后一个数据点后按最后一段斜率线性外推。
  */
 int ccx_material_yield_stress(const CcxMaterial *material,
@@ -61,11 +73,9 @@ int ccx_material_yield_stress(const CcxMaterial *material,
                               double *yield_stress, double *hardening_slope,
                               CcxError *error)
 {
-    ccx_int i;
-    ccx_int segment_count;
-    const CcxPlasticPoint *left;
-    const CcxPlasticPoint *right;
     double x;
+    double temperature = 0.0;
+    int status;
 
     if (material == NULL || !material->plastic_defined ||
         material->plastic_point_count <= 0 ||
@@ -73,30 +83,23 @@ int ccx_material_yield_stress(const CcxMaterial *material,
         ccx_error_set(error, CCX_ERR_MODEL, 0, "材料缺少塑性硬化曲线");
         return error->code;
     }
+    if (material->plastic_temperature_dependent) {
+        if (!material->temperature_resolved) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "温度相关 *PLASTIC 曲线需要先按温度解析材料");
+            return error->code;
+        }
+        temperature = material->resolved_temperature;
+    }
     x = equivalent_plastic_strain;
     if (x < 0.0) {
         x = 0.0;
     }
-    if (material->plastic_point_count == 1) {
-        *yield_stress = material->plastic_points[0].yield_stress;
-        *hardening_slope = 0.0;
-        return CCX_OK;
-    }
-    segment_count = material->plastic_point_count - 1;
-    for (i = 0; i < segment_count; ++i) {
-        left = &material->plastic_points[i];
-        right = &material->plastic_points[i + 1];
-        if (i == segment_count - 1 || x <= right->plastic_strain) {
-            double dx = right->plastic_strain - left->plastic_strain;
-            double slope = (right->yield_stress - left->yield_stress) / dx;
-            *yield_stress =
-                left->yield_stress + slope * (x - left->plastic_strain);
-            *hardening_slope = slope;
-            return CCX_OK;
-        }
-    }
-    ccx_error_set(error, CCX_ERR_MODEL, 0, "塑性硬化曲线插值失败");
-    return error->code;
+    status = material_curve_value_temperature(
+        material->plastic_points, material->plastic_point_count,
+        material->plastic_temperature_dependent, temperature, "*PLASTIC", x,
+        yield_stress, hardening_slope, error);
+    return status;
 }
 
 /*
@@ -270,24 +273,25 @@ static int material_j2_update_isotropic(const CcxMaterial *material,
 }
 
 /*
- * 在分段线性硬化曲线上插值屈服应力与切线斜率。
- * points：硬化曲线数据点数组；count：数据点数量；name：用于错误信息的曲线名；
- * x：等效塑性应变，负值按 0 处理；value：输出插值得到的应力；
- * slope：输出当前段斜率；error：错误对象。
+ * 在单个温度段的分段线性硬化曲线上插值屈服应力与斜率。
+ * points：硬化曲线数据点数组；start、end：该温度段的起止索引，end 为开区间；
+ * name：用于错误信息的曲线名；x：等效塑性应变，负值按 0 处理；
+ * value：输出插值得到的应力；slope：输出当前段斜率；error：错误对象。
  * 返回值：成功返回 CCX_OK，曲线缺失或插值失败返回 CCX_ERR_MODEL。
  * 超过最后一点后按最后一段斜率线性外推。
  */
-static int material_hardening_curve_value(const CcxPlasticPoint *points,
-                                          ccx_int count, const char *name,
-                                          double x, double *value,
-                                          double *slope, CcxError *error)
+static int material_curve_block_value(const CcxPlasticPoint *points,
+                                      ccx_int start, ccx_int end,
+                                      const char *name, double x,
+                                      double *value, double *slope,
+                                      CcxError *error)
 {
+    ccx_int count = end - start;
     ccx_int i;
-    ccx_int segment_count;
     const CcxPlasticPoint *left;
     const CcxPlasticPoint *right;
 
-    if (points == NULL || count <= 0) {
+    if (points == NULL || start < 0 || count <= 0) {
         ccx_error_set(error, CCX_ERR_MODEL, 0, "材料缺少%s硬化曲线", name);
         return error->code;
     }
@@ -295,15 +299,14 @@ static int material_hardening_curve_value(const CcxPlasticPoint *points,
         x = 0.0;
     }
     if (count == 1) {
-        *value = points[0].yield_stress;
+        *value = points[start].yield_stress;
         *slope = 0.0;
         return CCX_OK;
     }
-    segment_count = count - 1;
-    for (i = 0; i < segment_count; ++i) {
+    for (i = start; i + 1 < end; ++i) {
         left = &points[i];
         right = &points[i + 1];
-        if (i == segment_count - 1 || x <= right->plastic_strain) {
+        if (i + 2 == end || x <= right->plastic_strain) {
             double dx = right->plastic_strain - left->plastic_strain;
             double local_slope =
                 (right->yield_stress - left->yield_stress) / dx;
@@ -315,6 +318,152 @@ static int material_hardening_curve_value(const CcxPlasticPoint *points,
     }
     ccx_error_set(error, CCX_ERR_MODEL, 0, "%s硬化曲线插值失败", name);
     return error->code;
+}
+
+/*
+ * 求完整硬化曲线（含温度分段）在给定应变和温度处的屈服应力与斜率。
+ * points：数据点数组，按温度严格递增分段，每段首点应变为 0；
+ * count：数据点总数；temperature_dependent：非零表示按温度分段插值；
+ * temperature：查询温度；name：曲线名；x：等效塑性应变；
+ * value：输出应力；slope：输出斜率；error：错误对象。
+ * 返回值：成功返回 CCX_OK，曲线缺失、温度无效或数据顺序错误返回相应错误码。
+ * 单温度段时直接在该段内插值；多温度段时在查询温度两侧温度段分别求值后
+ * 按温度线性插值，查询温度低于首段或高于末段时取端点段值。
+ */
+static int material_curve_value_temperature(const CcxPlasticPoint *points,
+                                            ccx_int count,
+                                            int temperature_dependent,
+                                            double temperature,
+                                            const char *name, double x,
+                                            double *value, double *slope,
+                                            CcxError *error)
+{
+    ccx_int prev_start;
+    ccx_int prev_end;
+    ccx_int block_start;
+    ccx_int block_end;
+    double prev_temperature;
+    double block_temperature;
+    double left_value;
+    double left_slope;
+    double right_value;
+    double right_slope;
+    double ratio;
+    int status;
+
+    if (points == NULL || count <= 0) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "材料缺少%s硬化曲线", name);
+        return error->code;
+    }
+    if (!temperature_dependent) {
+        return material_curve_block_value(points, 0, count, name, x, value,
+                                          slope, error);
+    }
+    if (!isfinite(temperature)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "%s温度无效", name);
+        return error->code;
+    }
+    prev_start = 0;
+    prev_end = 1;
+    while (prev_end < count &&
+           points[prev_end].temperature == points[prev_start].temperature) {
+        ++prev_end;
+    }
+    prev_temperature = points[prev_start].temperature;
+    if (temperature <= prev_temperature) {
+        return material_curve_block_value(points, prev_start, prev_end, name,
+                                          x, value, slope, error);
+    }
+    block_start = prev_end;
+    while (block_start < count) {
+        block_end = block_start + 1;
+        while (block_end < count &&
+               points[block_end].temperature ==
+                   points[block_start].temperature) {
+            ++block_end;
+        }
+        block_temperature = points[block_start].temperature;
+        if (!(block_temperature > prev_temperature)) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "%s数据温度必须严格递增", name);
+            return error->code;
+        }
+        if (temperature <= block_temperature) {
+            status = material_curve_block_value(
+                points, prev_start, prev_end, name, x, &left_value,
+                &left_slope, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            status = material_curve_block_value(
+                points, block_start, block_end, name, x, &right_value,
+                &right_slope, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            ratio = (temperature - prev_temperature) /
+                    (block_temperature - prev_temperature);
+            *value = left_value + (right_value - left_value) * ratio;
+            *slope = left_slope + (right_slope - left_slope) * ratio;
+            return CCX_OK;
+        }
+        prev_start = block_start;
+        prev_end = block_end;
+        prev_temperature = block_temperature;
+        block_start = block_end;
+    }
+    return material_curve_block_value(points, prev_start, prev_end, name, x,
+                                      value, slope, error);
+}
+
+/*
+ * 按材料当前解析温度求 *PLASTIC 或 *CYCLIC HARDENING 曲线值。
+ * material：已按温度解析的材料（或其副本）；cyclic：非零表示查询
+ * *CYCLIC HARDENING 曲线，0 表示查询 *PLASTIC 曲线；x：等效塑性应变；
+ * value：输出屈服应力；slope：输出硬化斜率；error：错误对象。
+ * 返回值：成功返回 CCX_OK，曲线缺失、未按温度解析或数据无效返回相应错误码。
+ */
+static int material_hardening_value(const CcxMaterial *material, int cyclic,
+                                    double x, double *value, double *slope,
+                                    CcxError *error)
+{
+    const CcxPlasticPoint *points;
+    ccx_int count;
+    int temperature_dependent;
+    const char *name;
+    double temperature = 0.0;
+
+    if (material == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "材料为空");
+        return error->code;
+    }
+    if (cyclic) {
+        points = material->cyclic_points;
+        count = material->cyclic_point_count;
+        temperature_dependent = material->cyclic_temperature_dependent;
+        name = "*CYCLIC HARDENING";
+    } else {
+        points = material->plastic_points;
+        count = material->plastic_point_count;
+        temperature_dependent = material->plastic_temperature_dependent;
+        name = "*PLASTIC";
+    }
+    if (points == NULL || count <= 0) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "材料缺少%s硬化曲线", name);
+        return error->code;
+    }
+    if (temperature_dependent) {
+        if (!material->temperature_resolved) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "温度相关%s曲线需要先按温度解析材料", name);
+            return error->code;
+        }
+        temperature = material->resolved_temperature;
+    }
+    return material_curve_value_temperature(points, count,
+                                            temperature_dependent,
+                                            temperature, name, x, value,
+                                            slope, error);
 }
 
 /*
@@ -402,22 +551,19 @@ static int material_j2_evaluate_hardening(
                           2.0 * (relative[3] * relative[3] +
                                  relative[4] * relative[4] +
                                  relative[5] * relative[5])));
-    status = material_hardening_curve_value(
-        material->plastic_points, material->plastic_point_count, "*PLASTIC", 0.0,
-        &h2_zero, &slope, error);
+    status = material_hardening_value(material, 0, 0.0, &h2_zero, &slope,
+                                      error);
     if (status != CCX_OK) {
         return status;
     }
-    status = material_hardening_curve_value(
-        material->plastic_points, material->plastic_point_count, "*PLASTIC",
-        ep_old, &h2_old, &slope, error);
+    status = material_hardening_value(material, 0, ep_old, &h2_old, &slope,
+                                      error);
     if (status != CCX_OK) {
         return status;
     }
     if (material->plastic_hardening == CCX_PLASTIC_HARDENING_COMBINED) {
-        status = material_hardening_curve_value(
-            material->cyclic_points, material->cyclic_point_count,
-            "*CYCLIC HARDENING", ep_old, &h1_old, &slope, error);
+        status = material_hardening_value(material, 1, ep_old, &h1_old,
+                                          &slope, error);
         if (status != CCX_OK) {
             return status;
         }
@@ -444,16 +590,14 @@ static int material_j2_evaluate_hardening(
     }
     for (k = 0; k < 100; ++k) {
         mid = 0.5 * (lo + hi);
-        status = material_hardening_curve_value(
-            material->plastic_points, material->plastic_point_count,
-            "*PLASTIC", ep_old + mid, &h2_mid, &slope, error);
+        status = material_hardening_value(material, 0, ep_old + mid,
+                                          &h2_mid, &slope, error);
         if (status != CCX_OK) {
             return status;
         }
         if (material->plastic_hardening == CCX_PLASTIC_HARDENING_COMBINED) {
-            status = material_hardening_curve_value(
-                material->cyclic_points, material->cyclic_point_count,
-                "*CYCLIC HARDENING", ep_old + mid, &h1_mid, &slope, error);
+            status = material_hardening_value(material, 1, ep_old + mid,
+                                              &h1_mid, &slope, error);
             if (status != CCX_OK) {
                 return status;
             }
@@ -473,16 +617,14 @@ static int material_j2_evaluate_hardening(
         }
     }
     delta = 0.5 * (lo + hi);
-    status = material_hardening_curve_value(
-        material->plastic_points, material->plastic_point_count, "*PLASTIC",
-        ep_old + delta, &h2_new, &slope, error);
+    status = material_hardening_value(material, 0, ep_old + delta, &h2_new,
+                                      &slope, error);
     if (status != CCX_OK) {
         return status;
     }
     if (material->plastic_hardening == CCX_PLASTIC_HARDENING_COMBINED) {
-        status = material_hardening_curve_value(
-            material->cyclic_points, material->cyclic_point_count,
-            "*CYCLIC HARDENING", ep_old + delta, &h1_new, &slope, error);
+        status = material_hardening_value(material, 1, ep_old + delta,
+                                          &h1_new, &slope, error);
         if (status != CCX_OK) {
             return status;
         }
@@ -647,11 +789,31 @@ static int material_norton_creep_evaluate(
     double mid;
     double residual;
     double delta;
+    double creep_a;
+    double creep_n;
+    double creep_m;
     int i;
     int j;
     int k;
     int status;
 
+    if (material->creep_temperature_dependent) {
+        if (!material->temperature_resolved) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "温度相关 *CREEP 数据需要先按温度解析材料");
+            return error->code;
+        }
+        status = ccx_material_creep_properties(
+            material, material->resolved_temperature, &creep_a, &creep_n,
+            &creep_m, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    } else {
+        creep_a = material->creep_a;
+        creep_n = material->creep_n;
+        creep_m = material->creep_m;
+    }
     status = ccx_elastic_solid_matrix(material, 3, 1, d_matrix, error);
     if (status != CCX_OK) {
         return status;
@@ -672,8 +834,8 @@ static int material_norton_creep_evaluate(
         return CCX_OK;
     }
     if (analysis_time > 0.0) {
-        time_factor = pow(analysis_time, material->creep_m);
-    } else if (material->creep_m == 0.0) {
+        time_factor = pow(analysis_time, creep_m);
+    } else if (creep_m == 0.0) {
         time_factor = 1.0;
     } else {
         time_factor = 0.0;
@@ -698,7 +860,7 @@ static int material_norton_creep_evaluate(
         return CCX_OK;
     }
     creep_coefficient =
-        material->creep_a * time_factor * time_increment;
+        creep_a * time_factor * time_increment;
     if (!(creep_coefficient > 0.0) || !isfinite(creep_coefficient)) {
         return CCX_OK;
     }
@@ -715,7 +877,7 @@ static int material_norton_creep_evaluate(
         if (q_new < 0.0) {
             q_new = 0.0;
         }
-        residual = mid - creep_coefficient * pow(q_new, material->creep_n);
+        residual = mid - creep_coefficient * pow(q_new, creep_n);
         if (residual > 0.0) {
             hi = mid;
         } else {
