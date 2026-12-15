@@ -2172,8 +2172,8 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
             status = build_beam_geometry(model, element, section,
                                          &beam_geometry, error);
             if (status == CCX_OK) {
-                status = ccx_beam_distributed_load(
-                    element->type, &beam_geometry, dload->face,
+                status = ccx_beam_distributed_load_section(
+                    element->type, &beam_geometry, section, dload->face,
                     dload->magnitude, local_load, error);
             }
         } else if (dload->kind == CCX_DLOAD_CENTRIF) {

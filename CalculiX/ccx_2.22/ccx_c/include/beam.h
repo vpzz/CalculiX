@@ -34,6 +34,11 @@ void ccx_beam_global_to_local(const CcxBeamGeometry *geometry,
 int ccx_beam_distributed_load(CcxElementType type,
                               const CcxBeamGeometry *geometry, int local_axis,
                               double magnitude, double *load, CcxError *error);
+int ccx_beam_distributed_load_section(CcxElementType type,
+                                      const CcxBeamGeometry *geometry,
+                                      const CcxSection *section,
+                                      int local_axis, double magnitude,
+                                      double *load, CcxError *error);
 int ccx_beam_gravity_load(CcxElementType type, const CcxBeamGeometry *geometry,
                           const CcxSection *section, double density,
                           const double acceleration[3], double *load,

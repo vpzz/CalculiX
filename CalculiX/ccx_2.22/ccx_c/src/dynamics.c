@@ -503,9 +503,9 @@ static int dyn_build_dload_local(const CcxModel *model,
         status = dyn_build_beam_geometry(model, element, section, &beam_geometry,
                                          error);
         if (status == CCX_OK) {
-            status = ccx_beam_distributed_load(element->type, &beam_geometry,
-                                               dload->face, dload->magnitude,
-                                               local_load, error);
+            status = ccx_beam_distributed_load_section(
+                element->type, &beam_geometry, section, dload->face,
+                dload->magnitude, local_load, error);
         }
     } else if (info->category == CCX_CATEGORY_BEAM) {
         status = dyn_build_beam_geometry(model, element, section, &beam_geometry,
@@ -1770,6 +1770,237 @@ static void dyn_system_free(CcxDynamicSystem *system)
 }
 
 /*
+ * 判断模型中是否存在非零偏移的梁截面。
+ * model：模型。
+ * 返回值：存在至少一个 OFFSET1/OFFSET2 非零的梁截面返回 1，否则返回 0。
+ */
+static int model_has_beam_offset(const CcxModel *model)
+{
+    size_t i;
+
+    for (i = 0; i < (size_t)model->section_count; ++i) {
+        if (model->sections[i].kind == CCX_SECTION_BEAM &&
+            (model->sections[i].beam_offset1 != 0.0 ||
+             model->sections[i].beam_offset2 != 0.0)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/*
+ * 构造梁截面重心偏移在整体自由度下的变换矩阵 G（q_c = G*q_ref）。
+ * geometry：梁几何；section：梁截面；G：输出 6*node_count 阶矩阵。
+ */
+static void dyn_beam_offset_transform(const CcxBeamGeometry *geometry,
+                                      const CcxSection *section, double *G)
+{
+    double r1 = -section->beam_offset1 * section->beam_dim1;
+    double r2 = -section->beam_offset2 * section->beam_dim2;
+    double r[3];
+    int n = geometry->node_count * 6;
+    int node;
+    int k;
+    int i;
+
+    for (k = 0; k < 3; ++k) {
+        r[k] = r1 * geometry->axes[1][k] + r2 * geometry->axes[2][k];
+    }
+    memset(G, 0, (size_t)n * (size_t)n * sizeof(*G));
+    for (i = 0; i < n; ++i) {
+        G[i * n + i] = 1.0;
+    }
+    for (node = 0; node < geometry->node_count; ++node) {
+        int base = node * 6;
+        G[(base + 0) * n + base + 3 + 1] = r[2];
+        G[(base + 0) * n + base + 3 + 2] = -r[1];
+        G[(base + 1) * n + base + 3 + 0] = -r[2];
+        G[(base + 1) * n + base + 3 + 2] = r[0];
+        G[(base + 2) * n + base + 3 + 0] = r[1];
+        G[(base + 2) * n + base + 3 + 1] = -r[0];
+    }
+}
+
+/*
+ * 构造显式动力学的集中质量矩阵。
+ * model：模型；system：动力学系统；entries_out：输出稀疏条目数组；
+ * entry_count_out：输出条目数量；diagonal_out：输出自由方程质量对角估计；
+ * error：错误对象。返回值：成功返回 CCX_OK，失败返回相应错误码。
+ * 对非偏梁单元沿用局部质量矩阵行和的集中质量；对非零偏移梁单元先在
+ * 重心轴求零偏移局部质量行和，再按 M_lump = G^T*diag(D_c)*G 变换到参考轴，
+ * 以保持参考自由度下集中质量的正定性和重心坐标动力响应一致性。
+ */
+static int dyn_build_explicit_mass(const CcxModel *model,
+                                   const CcxDynamicSystem *system,
+                                   CcxSolverEntry **entries_out,
+                                   size_t *entry_count_out,
+                                   double **diagonal_out, CcxError *error)
+{
+    CcxSolverEntry *entries = NULL;
+    double *diagonal = NULL;
+    double *local_mass = NULL;
+    double *local_lump = NULL;
+    double *mass_zero = NULL;
+    ccx_int *global_dof = NULL;
+    size_t entry_count = 0;
+    size_t capacity = 0;
+    size_t matrix_size = (size_t)CCX_MAX_ELEMENT_DOFS *
+                         (size_t)CCX_MAX_ELEMENT_DOFS;
+    size_t element_index;
+    int status = CCX_OK;
+
+    local_mass = (double *)malloc(matrix_size * sizeof(*local_mass));
+    local_lump = (double *)malloc(matrix_size * sizeof(*local_lump));
+    mass_zero = (double *)malloc(matrix_size * sizeof(*mass_zero));
+    global_dof = (ccx_int *)malloc((size_t)CCX_MAX_ELEMENT_DOFS *
+                                   sizeof(*global_dof));
+    diagonal = (double *)calloc(
+        system->free_count > 0 ? (size_t)system->free_count : 1,
+        sizeof(*diagonal));
+    if (local_mass == NULL || local_lump == NULL || mass_zero == NULL ||
+        global_dof == NULL || diagonal == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "分配显式集中质量装配数组失败");
+        status = error->code;
+        goto cleanup;
+    }
+    for (element_index = 0; element_index < (size_t)model->element_count;
+         ++element_index) {
+        const CcxElement *element = &model->elements[element_index];
+        const CcxElementTypeInfo *info = ccx_element_type_info(element->type);
+        int local_count = element->node_count * info->dof_per_node;
+        int i;
+        int j;
+        int k;
+
+        dyn_element_global_dofs(element, global_dof);
+        status = dyn_element_local_matrices(model, element, NULL, local_mass,
+                                            NULL, error);
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
+        memset(local_lump, 0,
+               (size_t)local_count * (size_t)local_count *
+                   sizeof(*local_lump));
+        if (info->category == CCX_CATEGORY_BEAM) {
+            const CcxSection *section = &model->sections[element->section_index];
+            if (section->beam_offset1 != 0.0 ||
+                section->beam_offset2 != 0.0) {
+                CcxBeamGeometry geometry;
+                CcxSection zero_section = *section;
+                double transform[18 * 18];
+                double *row_sum;
+                double *centroid_mass;
+
+                zero_section.beam_offset1 = 0.0;
+                zero_section.beam_offset2 = 0.0;
+                status = dyn_build_beam_geometry(model, element, section,
+                                                 &geometry, error);
+                if (status != CCX_OK) {
+                    goto cleanup;
+                }
+                status = ccx_beam_mass(
+                    element->type, &geometry, &zero_section,
+                    &model->materials[section->material_index], mass_zero,
+                    error);
+                if (status != CCX_OK) {
+                    goto cleanup;
+                }
+                row_sum = (double *)calloc((size_t)local_count,
+                                           sizeof(*row_sum));
+                centroid_mass = (double *)calloc(
+                    (size_t)local_count * (size_t)local_count,
+                    sizeof(*centroid_mass));
+                if (row_sum == NULL || centroid_mass == NULL) {
+                    free(row_sum);
+                    free(centroid_mass);
+                    ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                                  "分配显式梁集中质量数组失败");
+                    status = error->code;
+                    goto cleanup;
+                }
+                for (i = 0; i < local_count; ++i) {
+                    for (j = 0; j < local_count; ++j) {
+                        row_sum[i] += mass_zero[i * local_count + j];
+                    }
+                }
+                {
+                    int positive = 1;
+                    for (i = 0; i < local_count; ++i) {
+                        if (!(row_sum[i] > 0.0)) {
+                            positive = 0;
+                            break;
+                        }
+                    }
+                    if (!positive) {
+                        for (i = 0; i < local_count; ++i) {
+                            row_sum[i] = mass_zero[i * local_count + i];
+                        }
+                    }
+                }
+                dyn_beam_offset_transform(&geometry, section, transform);
+                for (i = 0; i < local_count; ++i) {
+                    for (j = 0; j < local_count; ++j) {
+                        double value = 0.0;
+                        for (k = 0; k < local_count; ++k) {
+                            value += transform[k * local_count + i] *
+                                     row_sum[k] *
+                                     transform[k * local_count + j];
+                        }
+                        centroid_mass[i * local_count + j] = value;
+                    }
+                }
+                memcpy(local_lump, centroid_mass,
+                       (size_t)local_count * (size_t)local_count *
+                           sizeof(*local_lump));
+                free(row_sum);
+                free(centroid_mass);
+            } else {
+                for (i = 0; i < local_count; ++i) {
+                    double row_sum = 0.0;
+                    for (j = 0; j < local_count; ++j) {
+                        row_sum += local_mass[i * local_count + j];
+                    }
+                    local_lump[i * local_count + i] = row_sum;
+                }
+            }
+        } else if (info->category != CCX_CATEGORY_SPRING &&
+                   info->category != CCX_CATEGORY_DASHPOT) {
+            for (i = 0; i < local_count; ++i) {
+                double row_sum = 0.0;
+                for (j = 0; j < local_count; ++j) {
+                    row_sum += local_mass[i * local_count + j];
+                }
+                local_lump[i * local_count + i] = row_sum;
+            }
+        }
+        status = dyn_assemble_element_matrix(
+            local_lump, local_count, global_dof, system, &entries,
+            &entry_count, &capacity, diagonal, error);
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
+    }
+    *entries_out = entries;
+    *entry_count_out = entry_count;
+    *diagonal_out = diagonal;
+    free(local_mass);
+    free(local_lump);
+    free(mass_zero);
+    free(global_dof);
+    return CCX_OK;
+
+cleanup:
+    free(entries);
+    free(diagonal);
+    free(local_mass);
+    free(local_lump);
+    free(mass_zero);
+    free(global_dof);
+    return status;
+}
+
+/*
  * 用 SPOOLES 求解 M*a = rhs，得到自由方程初始加速度向量。
  * system：动力学系统；rhs：自由方程右端；acceleration：输出自由方程加速度；
  * error：错误对象。返回值：成功返回 CCX_OK，奇异或内存不足返回相应错误码。
@@ -2014,6 +2245,11 @@ static int dyn_run_explicit(const CcxModel *model,
     double *v_half = NULL;
     double *v_new = NULL;
     double *a_new = NULL;
+    double *rhs_new = NULL;
+    CcxSolverEntry *mass_entries = NULL;
+    size_t mass_entry_count = 0;
+    CcxSolverInfo mass_info;
+    int use_beam_offset_mass = model_has_beam_offset(model);
     double stable;
     double step;
     double time = 0.0;
@@ -2026,9 +2262,18 @@ static int dyn_run_explicit(const CcxModel *model,
     ccx_int i;
     int status = CCX_OK;
 
-    status = dyn_build_lumped_free_mass(system, &mass_diagonal, error);
-    if (status != CCX_OK) {
-        return status;
+    if (use_beam_offset_mass) {
+        status = dyn_build_explicit_mass(model, system, &mass_entries,
+                                         &mass_entry_count, &mass_diagonal,
+                                         error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    } else {
+        status = dyn_build_lumped_free_mass(system, &mass_diagonal, error);
+        if (status != CCX_OK) {
+            return status;
+        }
     }
     stable = dyn_explicit_stable_step(system, mass_diagonal, error);
     if (error->code != CCX_OK) {
@@ -2066,8 +2311,10 @@ static int dyn_run_explicit(const CcxModel *model,
     v_half = (double *)calloc((size_t)system->free_count, sizeof(*v_half));
     v_new = (double *)calloc((size_t)system->free_count, sizeof(*v_new));
     a_new = (double *)calloc((size_t)system->free_count, sizeof(*a_new));
+    rhs_new = (double *)calloc((size_t)system->free_count, sizeof(*rhs_new));
     if (f_new == NULL || kv == NULL || cv == NULL ||
-        u_new == NULL || v_half == NULL || v_new == NULL || a_new == NULL) {
+        u_new == NULL || v_half == NULL || v_new == NULL || a_new == NULL ||
+        rhs_new == NULL) {
         ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配显式动力学工作数组失败");
         status = error->code;
         goto cleanup;
@@ -2104,9 +2351,25 @@ static int dyn_run_explicit(const CcxModel *model,
                    system->free_count, u_new, kv);
         dyn_matvec(system->damping, system->damping_count,
                    system->free_count, v_half, cv);
-        for (i = 0; i < system->free_count; ++i) {
-            a_new[i] = (f_new[i] - cv[i] - kv[i]) / mass_diagonal[i];
-            v_new[i] = v_half[i] + 0.5 * h * a_new[i];
+        if (use_beam_offset_mass) {
+            for (i = 0; i < system->free_count; ++i) {
+                rhs_new[i] = f_new[i] - cv[i] - kv[i];
+            }
+            memset(&mass_info, 0, sizeof(mass_info));
+            status = ccx_solver_spooles_solve(
+                system->free_count, mass_entries, mass_entry_count, rhs_new,
+                a_new, &mass_info, error);
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
+            for (i = 0; i < system->free_count; ++i) {
+                v_new[i] = v_half[i] + 0.5 * h * a_new[i];
+            }
+        } else {
+            for (i = 0; i < system->free_count; ++i) {
+                a_new[i] = (f_new[i] - cv[i] - kv[i]) / mass_diagonal[i];
+                v_new[i] = v_half[i] + 0.5 * h * a_new[i];
+            }
         }
         for (i = 0; i < system->free_count; ++i) {
             u_free[i] = u_new[i];
@@ -2141,6 +2404,8 @@ cleanup:
     free(cv);
     free(kv);
     free(f_new);
+    free(rhs_new);
+    free(mass_entries);
     free(mass_diagonal);
     return status;
 }

@@ -1725,6 +1725,176 @@ static void test_temperature_output(void)
 }
 
 /*
+ * 检查 *BEAM SECTION 的 OFFSET1/OFFSET2 解析、字段保存、正负零值、非法值、
+ * PIPE/BOX 非零偏移拒绝、节点厚度组合拒绝以及接触/绑定组合拒绝。
+ */
+static void test_beam_offset_parser(void)
+{
+    static const char *const format =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0,0,1\n"
+        "*ELEMENT,TYPE=B31,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=RECT%s\n"
+        "0.1,0.05\n1.,0.,0.\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    static const char *const pipe_zero_format =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0,0,1\n"
+        "*ELEMENT,TYPE=B31,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=%s%s\n"
+        "%s\n1.,0.,0.\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    static const char *const nonnumeric =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0,0,1\n"
+        "*ELEMENT,TYPE=B31,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=RECT,OFFSET1=abc\n"
+        "0.1,0.05\n1.,0.,0.\n*STEP\n*STATIC\n*END STEP\n";
+    static const char *const nonfinite_nan =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0,0,1\n"
+        "*ELEMENT,TYPE=B31,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=RECT,OFFSET1=nan\n"
+        "0.1,0.05\n1.,0.,0.\n*STEP\n*STATIC\n*END STEP\n";
+    static const char *const nonfinite_inf =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0,0,1\n"
+        "*ELEMENT,TYPE=B31,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=RECT,OFFSET2=inf\n"
+        "0.1,0.05\n1.,0.,0.\n*STEP\n*STATIC\n*END STEP\n";
+    static const char *const unknown_option =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0,0,1\n"
+        "*ELEMENT,TYPE=B31,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=RECT,OFFSETX=0.1\n"
+        "0.1,0.05\n1.,0.,0.\n*STEP\n*STATIC\n*END STEP\n";
+    static const char *const pipe_nonzero =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0,0,1\n"
+        "*ELEMENT,TYPE=B31,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=PIPE,OFFSET1=0.2\n"
+        "0.05,0.01\n1.,0.,0.\n*STEP\n*STATIC\n*END STEP\n";
+    static const char *const box_nonzero =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0,0,1\n"
+        "*ELEMENT,TYPE=B31,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=BOX,OFFSET2=-0.1\n"
+        "0.1,0.1,0.01,0.01,0.01,0.01\n1.,0.,0.\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    static const char *const nodal_thickness =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0,0,1\n"
+        "*ELEMENT,TYPE=B31,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=RECT,OFFSET1=0.2,"
+        "NODAL THICKNESS\n0.1,0.05\n1.,0.,0.\n*STEP\n*STATIC\n*END STEP\n";
+    static const char *const contact_beam_offset =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,0,0,2\n"
+        "*NSET,NSET=NSLAV\n5\n"
+        "*ELEMENT,TYPE=S4,ELSET=ESHELL\n1,1,2,3,4\n"
+        "*ELEMENT,TYPE=B31,ELSET=EBEAM\n2,5,6\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*SHELL SECTION,ELSET=ESHELL,MATERIAL=EL\n0.5\n"
+        "*BEAM SECTION,ELSET=EBEAM,MATERIAL=EL,SECTION=RECT,OFFSET1=0.2\n"
+        "0.1,0.05\n1.,0.,0.\n"
+        "*SURFACE,NAME=SMAST\n1,S2\n"
+        "*SURFACE,NAME=SSLAV,TYPE=NODE\nNSLAV\n"
+        "*SURFACE INTERACTION,NAME=SI1\n"
+        "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR\n1000.\n"
+        "*CONTACT PAIR,INTERACTION=SI1,TYPE=NODE TO SURFACE\nSSLAV,SMAST\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    static const char *const tie_beam_offset =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,0,0,2\n"
+        "*NSET,NSET=NSLAV\n5\n"
+        "*ELEMENT,TYPE=S4,ELSET=ESHELL\n1,1,2,3,4\n"
+        "*ELEMENT,TYPE=B31,ELSET=EBEAM\n2,5,6\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*SHELL SECTION,ELSET=ESHELL,MATERIAL=EL\n0.5\n"
+        "*BEAM SECTION,ELSET=EBEAM,MATERIAL=EL,SECTION=RECT,OFFSET2=-0.2\n"
+        "0.1,0.05\n1.,0.,0.\n"
+        "*SURFACE,NAME=SMAST\n1,S2\n"
+        "*SURFACE,NAME=SSLAV,TYPE=NODE\nNSLAV\n"
+        "*TIE,NAME=T1,POSITION TOLERANCE=0.01,ADJUST=NO\n"
+        "SSLAV,SMAST\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxError error;
+    char text[2048];
+    int status;
+    int i;
+
+    {
+        static const char *const options[6] = {
+            "", ",OFFSET1=0.25", ",OFFSET1=-0.3", ",OFFSET2=0.2",
+            ",OFFSET1=0.1,OFFSET2=-0.4", ",OFFSET1=0.,OFFSET2=0."
+        };
+        static const double expected1[6] = {0.0, 0.25, -0.3, 0.0, 0.1, 0.0};
+        static const double expected2[6] = {0.0, 0.0, 0.0, 0.2, -0.4, 0.0};
+
+        for (i = 0; i < 6; ++i) {
+            ccx_error_init(&error);
+            ccx_model_init(&model);
+            ccx_analysis_spec_init(&spec);
+            snprintf(text, sizeof(text), format, options[i]);
+            status = parse_text_case("beam_offset_valid.inp", text, &model,
+                                     &spec, &error);
+            REQUIRE(status == CCX_OK, error.message);
+            CHECK(model.section_count == 1,
+                  "带 OFFSET1/OFFSET2 的梁截面应已建立");
+            CHECK(fabs(model.sections[0].beam_offset1 - expected1[i]) <
+                      1.0e-14 &&
+                      fabs(model.sections[0].beam_offset2 - expected2[i]) <
+                          1.0e-14,
+                  "梁截面应保存解析得到的 OFFSET1 和 OFFSET2 数值");
+            CHECK(model.sections[0].offset == 0.0,
+                  "梁截面不应修改壳/实体共用的 offset 字段");
+            ccx_analysis_spec_free(&spec);
+            ccx_model_free(&model);
+        }
+    }
+    {
+        static const char *const sections[2] = {"PIPE", "BOX"};
+        static const char *const data[2] = {
+            "0.05,0.01", "0.1,0.1,0.01,0.01,0.01,0.01"
+        };
+        int s;
+
+        for (s = 0; s < 2; ++s) {
+            ccx_error_init(&error);
+            ccx_model_init(&model);
+            ccx_analysis_spec_init(&spec);
+            snprintf(text, sizeof(text), pipe_zero_format, sections[s],
+                     ",OFFSET1=0.,OFFSET2=0.", data[s]);
+            status = parse_text_case("beam_offset_zero_pipe_box.inp", text,
+                                     &model, &spec, &error);
+            REQUIRE(status == CCX_OK, error.message);
+            CHECK(model.sections[0].beam_offset1 == 0.0 &&
+                      model.sections[0].beam_offset2 == 0.0,
+                  "PIPE/BOX 零偏移应保持支持并保存为零");
+            ccx_analysis_spec_free(&spec);
+            ccx_model_free(&model);
+        }
+    }
+    expect_parse_failure("beam_offset_nonnumeric.inp", nonnumeric,
+                         "有限数值");
+    expect_parse_failure("beam_offset_nan.inp", nonfinite_nan, "有限数值");
+    expect_parse_failure("beam_offset_inf.inp", nonfinite_inf, "有限数值");
+    expect_parse_failure("beam_offset_unknown.inp", unknown_option, "不支持");
+    expect_parse_failure("beam_offset_pipe_nonzero.inp", pipe_nonzero,
+                         "PIPE/BOX");
+    expect_parse_failure("beam_offset_box_nonzero.inp", box_nonzero,
+                         "PIPE/BOX");
+    expect_parse_failure("beam_offset_nodal_thickness.inp", nodal_thickness,
+                         "NODAL THICKNESS");
+    expect_parse_failure("beam_offset_contact.inp", contact_beam_offset,
+                         "接触或绑定");
+    expect_parse_failure("beam_offset_tie.inp", tie_beam_offset,
+                         "接触或绑定");
+}
+
+/*
  * 运行全部阶段1模块测试并汇总检查数量。
  * argc、argv：测试程序命令行参数，可选第一个参数为测试工作目录。
  * 返回值：全部通过返回 0，存在失败返回 1。
@@ -1740,6 +1910,7 @@ int main(int argc, char **argv)
     test_input_errors();
     test_nodal_thickness_parser();
     test_shell_offset_parser();
+    test_beam_offset_parser();
     test_dsload_parser();
     test_centrifugal_parser();
     test_centrifugal_dat_output();

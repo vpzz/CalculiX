@@ -2468,17 +2468,19 @@ int ccx_model_add_element_to_set(CcxModel *model, ccx_int set_index, ccx_int ele
 }
 
 /*
- * 向模型加入梁截面并绑定单元集合。
+ * 向模型加入带截面偏移的梁截面并绑定单元集合。
  * model：模型；elset_name：梁单元集合名称；material_name：材料名称；
  * shape：1 矩形，2 圆/椭圆，3 圆管，4 箱形；parameters：截面参数数组，
- * 含义见 beam_section.h；axis：梁局部 1 方向参考向量；error：错误对象。
- * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ * 含义见 beam_section.h；axis：梁局部 1 方向参考向量；
+ * offset1、offset2：局部 1、2 方向偏移比例（截面尺寸分数，默认 0）；error：
+ * 错误对象。返回值：成功返回 CCX_OK，失败返回相应错误码。
+ * 偏移比例接受任意有限数，PIPE/BOX 非零偏移明确按未支持报错。
  */
-int ccx_model_add_beam_section(CcxModel *model, const char *elset_name,
-                               const char *material_name, int shape,
-                               const double parameters[6],
-                               const double axis[3],
-                               CcxError *error)
+int ccx_model_add_beam_section_offset(CcxModel *model, const char *elset_name,
+                                      const char *material_name, int shape,
+                                      const double parameters[6],
+                                      const double axis[3], double offset1,
+                                      double offset2, CcxError *error)
 {
     ccx_int set_index;
     ccx_int material_index;
@@ -2494,10 +2496,22 @@ int ccx_model_add_beam_section(CcxModel *model, const char *elset_name,
         ccx_error_set(error, CCX_ERR_INPUT, 0, "梁截面参数为空");
         return error->code;
     }
+    if (!isfinite(offset1) || !isfinite(offset2)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "梁截面 OFFSET1 和 OFFSET2 必须为有限数");
+        return error->code;
+    }
     if (shape < (int)CCX_BEAM_SECTION_RECT ||
         shape > (int)CCX_BEAM_SECTION_BOX) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "梁截面形状不支持：%d", shape);
+        return error->code;
+    }
+    if ((shape == (int)CCX_BEAM_SECTION_PIPE ||
+         shape == (int)CCX_BEAM_SECTION_BOX) &&
+        (offset1 != 0.0 || offset2 != 0.0)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "PIPE/BOX 梁截面暂不支持非零 OFFSET1/OFFSET2");
         return error->code;
     }
     status = ccx_beam_section_properties((CcxBeamSectionShape)shape,
@@ -2566,6 +2580,8 @@ int ccx_model_add_beam_section(CcxModel *model, const char *elset_name,
     section->beam_shape = shape;
     section->beam_dim1 = parameters[0];
     section->beam_dim2 = parameters[1];
+    section->beam_offset1 = offset1;
+    section->beam_offset2 = offset2;
     for (i = 0; i < 6; ++i) {
         section->beam_params[i] = parameters[i];
     }
@@ -2580,6 +2596,22 @@ int ccx_model_add_beam_section(CcxModel *model, const char *elset_name,
     }
     ++model->section_count;
     return CCX_OK;
+}
+
+/*
+ * 向模型加入零偏移的梁截面并绑定单元集合。
+ * model：模型；elset_name：梁单元集合名称；material_name：材料名称；
+ * shape：截面形状；parameters：截面参数数组；axis：局部 1 方向参考向量；
+ * error：错误对象。返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_model_add_beam_section(CcxModel *model, const char *elset_name,
+                               const char *material_name, int shape,
+                               const double parameters[6],
+                               const double axis[3], CcxError *error)
+{
+    return ccx_model_add_beam_section_offset(
+        model, elset_name, material_name, shape, parameters, axis, 0.0, 0.0,
+        error);
 }
 
 /*

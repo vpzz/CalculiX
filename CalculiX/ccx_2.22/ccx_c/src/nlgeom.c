@@ -2233,9 +2233,9 @@ static int nl_assemble_external_loads(CcxNlWorkspace *workspace,
             status = ccx_shell_pressure_load(&cache->shell, dload->magnitude,
                                              local_load, error);
         } else if (dload->kind == CCX_DLOAD_BEAM_PRESSURE) {
-            status = ccx_beam_distributed_load(
-                element->type, &cache->beam, dload->face, dload->magnitude,
-                local_load, error);
+            status = ccx_beam_distributed_load_section(
+                element->type, &cache->beam, cache->section, dload->face,
+                dload->magnitude, local_load, error);
         } else if (dload->kind == CCX_DLOAD_CENTRIF) {
             if (cache->info->category == CCX_CATEGORY_TRUSS) {
                 status = ccx_truss_centrifugal_load(
@@ -3825,6 +3825,25 @@ static int model_has_shell_offset(const CcxModel *model)
 }
 
 /*
+ * 判断模型中是否存在非零偏移的梁截面。
+ * model：模型。
+ * 返回值：存在至少一个 OFFSET1 或 OFFSET2 非零的梁截面返回 1，否则返回 0。
+ */
+static int model_has_beam_offset(const CcxModel *model)
+{
+    size_t i;
+
+    for (i = 0; i < (size_t)model->section_count; ++i) {
+        if (model->sections[i].kind == CCX_SECTION_BEAM &&
+            (model->sections[i].beam_offset1 != 0.0 ||
+             model->sections[i].beam_offset2 != 0.0)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/*
  * 执行几何、材料或接触非线性增量静力分析并返回最终收敛状态结果。
  * model：已解析模型；spec：分析请求；result：调用前已初始化、调用后拥有结果
  * 数组的结果结构；error：错误对象。
@@ -3845,6 +3864,11 @@ int ccx_analyze_geometric_static(const CcxModel *model,
     if (model_has_shell_offset(model)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "壳截面非零 OFFSET 暂不支持几何、材料或接触非线性组合");
+        return error->code;
+    }
+    if (model_has_beam_offset(model)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "梁截面非零 OFFSET1/OFFSET2 暂不支持几何、材料或接触非线性组合");
         return error->code;
     }
     status = nl_workspace_init(&workspace, model, spec, error);

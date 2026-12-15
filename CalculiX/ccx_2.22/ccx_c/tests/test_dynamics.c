@@ -2202,6 +2202,72 @@ static void test_shell_offset_dynamics(void)
 }
 
 /*
+ * 检查梁截面偏移在隐式和显式动力路径中与变换关系一致：同一重心横向载荷下
+ * 偏移梁参考轴横向位移与转角应与零偏移梁一致。
+ */
+static void test_beam_offset_dynamics(void)
+{
+    static const char *const prefix =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0,0,0.5\n3,0,0,1\n"
+        "*ELEMENT,TYPE=B32,ELSET=EALL\n1,1,2,3\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*DENSITY\n2.\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=M,SECTION=RECT,"
+        "OFFSET1=%.17g,OFFSET2=%.17g\n"
+        "0.1,0.05\n1.,0.,0.\n"
+        "*BOUNDARY\n1,1,6\n";
+    static const char *const implicit_step =
+        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.01\n"
+        "*CLOAD\n3,1,0.1\n*END STEP\n";
+    static const char *const explicit_step =
+        "*STEP,INC=100\n*DYNAMIC,EXPLICIT\n0.0002,0.002\n"
+        "*CLOAD\n3,1,0.1\n*END STEP\n";
+    double offsets[2][2] = {{0.0, 0.0}, {0.25, 0.0}};
+    int explicit_flag;
+
+    for (explicit_flag = 0; explicit_flag < 2; ++explicit_flag) {
+        double displacement[2] = {0.0, 0.0};
+        double rotation[2] = {0.0, 0.0};
+        int i;
+
+        for (i = 0; i < 2; ++i) {
+            char text[4096];
+            char header[2048];
+            CcxModel model;
+            CcxAnalysisSpec spec;
+            CcxStaticResult result;
+            CcxError error;
+            int status;
+
+            snprintf(header, sizeof(header), prefix, offsets[i][0],
+                     offsets[i][1]);
+            snprintf(text, sizeof(text), "%s%s", header,
+                     explicit_flag ? explicit_step : implicit_step);
+            status = run_dyn_case(
+                explicit_flag ? "dyn_offset_beam_explicit.inp"
+                              : "dyn_offset_beam_implicit.inp",
+                text, &model, &spec, &result, &error);
+            DYN_REQUIRE(status == CCX_OK, error.message);
+            DYN_REQUIRE(result.is_dynamic, "偏移梁动力结果应标记为动力");
+            DYN_CHECK((explicit_flag != 0) == (result.is_explicit != 0),
+                      "偏移梁隐式/显式动力标志应正确");
+            displacement[i] = result.displacements[2 * 3 + 0];
+            rotation[i] = result.rotations[2 * 3 + 1];
+            ccx_static_result_free(&result);
+            ccx_analysis_spec_free(&spec);
+            ccx_model_free(&model);
+        }
+        DYN_CHECK(fabs(displacement[0]) > 1.0e-8,
+                  "零偏移梁动力横向响应应为非零");
+        DYN_CHECK(fabs(displacement[1] - displacement[0]) <
+                      1.0e-8 * fabs(displacement[0]),
+                  "同一重心横向载荷下偏移梁动力横向位移应与零偏移一致");
+        DYN_CHECK(fabs(rotation[1] - rotation[0]) <
+                      1.0e-8 * fmax(fabs(rotation[0]), 1.0e-12),
+                  "同一重心横向载荷下偏移梁动力转角应与零偏移一致");
+    }
+}
+
+/*
  * 运行全部阶段8结构动力学测试。
  * argc、argv：命令行参数，可选第一个参数为测试工作目录。
  * 返回值：全部通过返回 0，否则返回 1。
@@ -2225,6 +2291,7 @@ int main(int argc, char *argv[])
     test_dynamic_element_output_consistency();
     test_nodal_thickness_dynamics();
     test_shell_offset_dynamics();
+    test_beam_offset_dynamics();
     if (g_dyn_failures == 0) {
         printf("结构动力学测试通过：%d 项检查\n", g_dyn_checks);
     } else {

@@ -204,3 +204,16 @@
 | 壳中面偏移变换 | `src/shell.c` 的 `shell_mid_offset`、`shell_apply_offset_matrix`、`shell_apply_offset_load`、`shell_mid_displacement`；`include/shell.h` 的偏移几何初始化接口 | 对每节点局部块执行 `T^T A T`（逐列/逐行稀疏组合）和 `T^T f`（平移-转角耦合），没有通用矩阵乘法库或动态稠密变换矩阵；零偏移直接跳过 |
 | 壳刚度/质量/载荷/结果偏移化 | `src/shell.c` 的 `ccx_shell_stiffness`、`ccx_shell_mass`、`ccx_shell_geometric_stiffness`、`ccx_shell_gravity_load`、`ccx_shell_centrifugal_load`、`ccx_shell_thermal_load`、`ccx_shell_pressure_load`、`ccx_shell_integration_results` | 沿用既有壳高斯积分和平面应力材料矩阵；仅在局部矩阵/载荷/中面位移处插入偏移变换；离心积分点位置加入 `e*e3` |
 | 分析路径与组合校验 | `src/analysis.c`、`src/dynamics.c`、`src/nlgeom.c` 的壳几何构造传入截面偏移；`src/input.c` 解析末接触/绑定拒绝；`src/nlgeom.c` 的 `model_has_shell_offset` | 复用既有线性静力、模态/屈曲、动力、预载和非线性入口；无新增外部求解器或并行 |
+
+
+## 阶段24梁截面偏移扩展后的数值实现登记
+
+阶段24仍只调用 SPOOLES 和 ARPACK，未引入新的外部数值库；梁截面偏移输入解析、偏移几何与矩阵/载荷/结果变换均在 C 代码中实现，显式动力偏移模型求解质量方程复用既有 SPOOLES 适配层。
+
+| 计算 | 局部实现位置 | 说明 |
+| --- | --- | --- |
+| 梁截面偏移输入与模型保存 | `src/input.c` 的 `handle_beam_section`、`CcxParserState.beam_offset1/2`；`src/model.c` 的 `ccx_model_add_beam_section_offset` | 有限数值校验、默认 0、PIPE/BOX 非零拒绝；不调用外部解析或数值库 |
+| 梁重心偏移矩阵/载荷变换 | `src/beam.c` 的 `beam_centroid_offset`、`beam_apply_offset_matrix`、`beam_apply_offset_load`；`include/beam.h` 的 `ccx_beam_distributed_load_section` | 固定最大 18×18 局部矩阵的逐节点 `T^T*K*T`/`T^T*f` 变换；零偏移直接跳过；无通用稠密矩阵库或动态变换矩阵分配 |
+| 梁刚度/质量/几何刚度/载荷/结果偏移化 | `src/beam.c` 的 `ccx_beam_stiffness`、`ccx_beam_mass`、`ccx_beam_geometric_stiffness`、`ccx_beam_gravity_load`、`ccx_beam_centrifugal_load`、`ccx_beam_thermal_load`、`ccx_beam_axial_results` | 复用既有梁两点高斯积分和解析截面性质；仅在局部矩阵/载荷/位移处插入偏移变换；离心积分点位置加入重心偏移向量 |
+| 显式动力偏移块集中质量 | `src/dynamics.c` 的 `model_has_beam_offset`、`dyn_beam_offset_transform`、`dyn_build_explicit_mass`、`dyn_run_explicit` | 偏移梁由零偏移质量行和（必要时局部对角）经 `G^T diag(D_c) G` 变换为节点块质量，非偏移单元沿用行和对角；仅在含梁偏移的显式模型逐增量调用 SPOOLES 求解质量方程，非偏移显式路径保持原对角除法 |
+| 分析路径与组合校验 | `src/analysis.c`、`src/dynamics.c`、`src/nlgeom.c` 的梁几何构造与载荷装配传入截面；`src/input.c` 解析末接触/绑定拒绝；`src/nlgeom.c` 的 `model_has_beam_offset` | 复用既有线性静力、预载、模态/屈曲、动力、温度和非线性入口；无新增外部求解器或并行 |

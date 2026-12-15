@@ -1,4 +1,4 @@
-# 阶段1至阶段9及阶段10至阶段23扩展测试登记与运行状态
+# 阶段1至阶段9及阶段10至阶段24扩展测试登记与运行状态
 
 当前阶段状态、未提交改动和下一次会话的接续入口见 `records/status.md`。
 
@@ -13,8 +13,8 @@ make -C CalculiX/ccx_2.22/ccx_c test
 ## 测试计数口径
 
 - 测试程序输出的“X 项检查”是 `test_core.c`、`test_solids.c`、`test_structures.c`、`test_eigen.c`、`test_nlgeom.c`、`test_material.c`、`test_contact.c`、`test_dynamics.c` 中 `CHECK`/`REQUIRE` 宏实际执行的断言次数，以及 `test_beam_section.c` 和 `test_hyperelastic.c` 自身的检查次数；不是测试算例数量，也不是官方算例数量。
-- 很多检查位于单元、节点、自由度或积分点循环内部，因此一次测试函数会累计大量检查。例如 `test_structures.c` 有多个测试函数，当前累计 9301 次断言检查。
-- 当前干净构建后自建测试的断言次数为：`test_core` 343、`test_solids` 5796、`test_structures` 9301、`test_eigen` 1322、`test_nlgeom` 269、`test_material` 1476、`test_contact` 241、`test_dynamics` 277、`test_beam_section` 78、`test_hyperelastic` 1604，合计 20707 次。
+- 很多检查位于单元、节点、自由度或积分点循环内部，因此一次测试函数会累计大量检查。例如 `test_structures.c` 有多个测试函数，当前累计 9888 次断言检查。
+- 当前干净构建后自建测试的断言次数为：`test_core` 389、`test_solids` 5796、`test_structures` 9888、`test_eigen` 1358、`test_nlgeom` 271、`test_material` 1476、`test_contact` 241、`test_dynamics` 295、`test_beam_section` 78、`test_hyperelastic` 1604，合计 21396 次。
 - 官方算例由 `tests/run_official_truss.sh`、`tests/run_official_solids.sh`、`tests/run_official_structures.sh`、`tests/run_official_eigen.sh`、`tests/run_official_nlgeom.sh`、`tests/run_official_dynamics.sh` 和 `tests/run_official_pipe.sh` 单独运行，每个比较项输出独立 `PASS`，不计入上述自建断言次数。
 - 阶段9集成检查由 `tests/check_phase9_integration.py` 运行，输出 4 组 `PASS`，不计入上述 C 断言次数，也不计入官方算例比较项。
 
@@ -331,6 +331,20 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | `test_nlgeom`（269 项） | 非零壳截面偏移与 `*STEP,NLGEOM` 几何非线性、`*PLASTIC` 材料非线性组合均明确报错并指出 `OFFSET` | 全部通过 |
 | `test_dynamics`（277 项） | 偏移壳横向载荷隐式动力位移/转角与零偏移一致；参考面轴向动力载荷在零偏移时无横向位移、正负偏移产生对称非零横向响应 | 全部通过 |
 | 官方算例 | 阶段23未新增官方自动算例；既有 20 个官方算例、46 项比较全部回归通过 | 官方 `test/` 中带 `*SHELL SECTION` 的算例均为 `OFFSET=0`（或 `NODAL THICKNESS`），无非零壳偏移算例；本阶段以自建全壳类型、解析和一致性测试验证 |
+
+
+## 阶段24梁截面偏移扩展自建测试
+
+阶段24未新建独立测试程序，在 `tests/test_core.c`、`tests/test_structures.c`、`tests/test_eigen.c`、`tests/test_nlgeom.c` 和 `tests/test_dynamics.c` 中扩展测试；自建断言总数由 20707 增至 21396（`test_core` +46、`test_structures` +587、`test_eigen` +36、`test_nlgeom` +2、`test_dynamics` +18）。
+
+| 测试程序 | 新增覆盖 | 结果或关键检查 |
+| --- | --- | --- |
+| `test_core`（389 项） | `*BEAM SECTION,OFFSET1/OFFSET2` 正/负/零/缺省解析与 `CcxSection.beam_offset1/2` 保存、壳/实体 `offset` 字段不受影响；非数值、`nan`、`inf`、未知 `OFFSETX` 选项、PIPE/BOX 非零偏移拒绝且零偏移保持、`NODAL THICKNESS` 组合拒绝；接触/绑定与梁偏移组合在解析末拒绝；既有 `*BEAM SECTION,OFFSET` 仍按未知选项拒绝 | 全部通过 |
+| `test_structures`（9888 项） | 四种梁 B31/B32/B31R/B32R × RECT/CIRC 正负双方向偏移：`K/M/K_geo=G^T K0 G`（对称、非零变化）、刚体平移和绕参考轴/重心轴转动零力、总质量、绕重心轴与参考轴转动动能（平行轴项）；分布载荷 P1/P2、重力、离心、温度载荷 `G^T` 关系与解析合力/力矩、零偏移旧接口一致；纯弯曲两个平面重心轴向应变/应力为零、均匀轴向应变/应力解析；整体 B31/B32 偏心轴载弯曲解析、正负偏移反向/比例、横向 P1 重心载荷位移与转角等价且重心轴向应力为零、自由热膨胀位移/零应力、重力总反力/反力矩解析、离心总反力与重心半径平衡 | 全部通过 |
+| `test_eigen`（1358 项） | B31 悬臂在正/负/双方向偏移下前 3 阶频率与零偏移一致；B31 多单元在重心轴等效轴力+端弯矩下屈曲因子与零偏移一致；静力预载后频率与零偏移一致 | 全部通过 |
+| `test_nlgeom`（271 项） | 非零梁偏移与 `*STEP,NLGEOM` 几何非线性和 `*PLASTIC` 材料非线性组合均明确报错并指出 `OFFSET` | 全部通过 |
+| `test_dynamics`（295 项） | B32 梁在偏移下隐式与显式动力（同一重心横向载荷）末态横向位移/转角与零偏移一致，显式偏移块集中质量路径正常完成；非偏移显式路径保持原对角质量行为 | 全部通过 |
+| 官方算例 | 阶段24未新增官方自动算例；既有 20 个官方算例、46 项比较全部回归通过 | 官方 `beamcom`/`beammix` 依赖 NLGEOM 与复合材料/多材料梁截面，没有独立非零梁偏移线性算例；本阶段以自建全梁类型、解析和一致性测试验证 |
 
 ## 官方算例比较
 

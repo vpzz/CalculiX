@@ -7,6 +7,7 @@
 #include <string.h>
 
 #define CCX_BEAM_GAUSS_POINT 0.57735026918962576451
+#define CCX_BEAM_MAX_DOFS 18
 
 /*
  * 计算截面几何性质：面积、两个方向的惯性矩、扭转常数和剪切面积。
@@ -50,6 +51,149 @@ static int beam_section_properties(const CcxSection *section,
     *inertia2 = properties.inertia2;
     *torsion = properties.torsion;
     *shear_area = properties.shear_area;
+    return CCX_OK;
+}
+
+/*
+ * 计算梁截面重心相对参考轴在局部 1、2 方向的偏移坐标。
+ * section：梁截面，可为 NULL 表示零偏移；r1、r2：输出重心沿局部 1、2 方向
+ * 相对参考轴的坐标分量；error：错误对象。
+ * 返回值：成功返回 CCX_OK，非有限偏移或非零偏移的 PIPE/BOX 返回相应错误码。
+ * 按旧程序展开约定 r1 = -OFFSET1*d1、r2 = -OFFSET2*d2，其中 d1、d2 为
+ * 截面前两项尺寸（RECT/CIRC）。
+ */
+static int beam_centroid_offset(const CcxSection *section, double *r1,
+                                double *r2, CcxError *error)
+{
+    *r1 = 0.0;
+    *r2 = 0.0;
+    if (section == NULL) {
+        return CCX_OK;
+    }
+    if (section->kind != CCX_SECTION_BEAM) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "梁截面类别无效");
+        return error->code;
+    }
+    if (!isfinite(section->beam_offset1) ||
+        !isfinite(section->beam_offset2)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "梁截面 OFFSET1 和 OFFSET2 必须为有限数");
+        return error->code;
+    }
+    if ((section->beam_shape == CCX_BEAM_SECTION_PIPE ||
+         section->beam_shape == CCX_BEAM_SECTION_BOX) &&
+        (section->beam_offset1 != 0.0 || section->beam_offset2 != 0.0)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "PIPE/BOX 梁截面暂不支持非零 OFFSET1/OFFSET2");
+        return error->code;
+    }
+    if (section->beam_shape == CCX_BEAM_SECTION_RECT ||
+        section->beam_shape == CCX_BEAM_SECTION_CIRC) {
+        *r1 = -section->beam_offset1 * section->beam_dim1;
+        *r2 = -section->beam_offset2 * section->beam_dim2;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 把梁局部无偏移矩阵变换为参考轴自由度下的矩阵。
+ * section：梁截面；node_count：梁节点数；matrix：输入输出 6*node_count 阶
+ * 局部扁平矩阵，函数原位写入 T^T*matrix*T；error：错误对象。
+ * 返回值：成功返回 CCX_OK，截面偏移无效返回相应错误码。
+ * 每节点映射为 u_c = u + r2*theta_1 - r1*theta_2、v_c = v - r2*theta_t、
+ * w_c = w + r1*theta_t，转角保持不变。
+ */
+static int beam_apply_offset_matrix(const CcxSection *section, int node_count,
+                                    double *matrix, CcxError *error)
+{
+    double r1;
+    double r2;
+    double transform[CCX_BEAM_MAX_DOFS * CCX_BEAM_MAX_DOFS];
+    double middle[CCX_BEAM_MAX_DOFS * CCX_BEAM_MAX_DOFS];
+    int dof_count;
+    int node;
+    int i;
+    int j;
+    int k;
+    int status;
+
+    status = beam_centroid_offset(section, &r1, &r2, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (r1 == 0.0 && r2 == 0.0) {
+        return CCX_OK;
+    }
+    dof_count = node_count * 6;
+    memset(transform, 0, sizeof(transform));
+    for (i = 0; i < dof_count; ++i) {
+        transform[i * dof_count + i] = 1.0;
+    }
+    for (node = 0; node < node_count; ++node) {
+        int base = node * 6;
+        transform[(base + 0) * dof_count + base + 4] = r2;
+        transform[(base + 0) * dof_count + base + 5] = -r1;
+        transform[(base + 1) * dof_count + base + 3] = -r2;
+        transform[(base + 2) * dof_count + base + 3] = r1;
+    }
+    for (i = 0; i < dof_count; ++i) {
+        for (j = 0; j < dof_count; ++j) {
+            double value = 0.0;
+            for (k = 0; k < dof_count; ++k) {
+                value += matrix[i * dof_count + k] *
+                         transform[k * dof_count + j];
+            }
+            middle[i * dof_count + j] = value;
+        }
+    }
+    for (i = 0; i < dof_count; ++i) {
+        for (j = 0; j < dof_count; ++j) {
+            double value = 0.0;
+            for (k = 0; k < dof_count; ++k) {
+                value += transform[k * dof_count + i] *
+                         middle[k * dof_count + j];
+            }
+            matrix[i * dof_count + j] = value;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 把梁重心轴局部载荷向量变换为参考轴自由度下的广义载荷。
+ * section：梁截面；node_count：梁节点数；load：输入输出长度 6*node_count 的
+ * 局部载荷向量，函数原位写入 T^T*load；error：错误对象。
+ * 返回值：成功返回 CCX_OK，截面偏移无效返回相应错误码。
+ * 平移分量不变，转角广义力叠加重心偏移产生的附加力矩。
+ */
+static int beam_apply_offset_load(const CcxSection *section, int node_count,
+                                  double *load, CcxError *error)
+{
+    double r1;
+    double r2;
+    int node;
+    int status;
+
+    status = beam_centroid_offset(section, &r1, &r2, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (r1 == 0.0 && r2 == 0.0) {
+        return CCX_OK;
+    }
+    for (node = 0; node < node_count; ++node) {
+        int base = node * 6;
+        double fu = load[base + 0];
+        double fv = load[base + 1];
+        double fw = load[base + 2];
+        double mt = load[base + 3];
+        double m1 = load[base + 4];
+        double m2 = load[base + 5];
+
+        load[base + 3] = mt - r2 * fv + r1 * fw;
+        load[base + 4] = m1 + r2 * fu;
+        load[base + 5] = m2 - r1 * fu;
+    }
     return CCX_OK;
 }
 
@@ -393,6 +537,10 @@ int ccx_beam_stiffness(CcxElementType type, const CcxBeamGeometry *geometry,
             }
         }
     }
+    status = beam_apply_offset_matrix(section, n, local, error);
+    if (status != CCX_OK) {
+        return status;
+    }
     memset(transform, 0, sizeof(transform));
     for (i = 0; i < n; ++i) {
         for (k = 0; k < 3; ++k) {
@@ -606,6 +754,11 @@ int ccx_beam_mass(CcxElementType type, const CcxBeamGeometry *geometry,
             }
         }
     }
+    status = beam_apply_offset_matrix(section, geometry->node_count, local,
+                                      error);
+    if (status != CCX_OK) {
+        return status;
+    }
     beam_transform_matrix(geometry, dof_count, local, mass);
     return CCX_OK;
 }
@@ -721,20 +874,29 @@ int ccx_beam_geometric_stiffness(CcxElementType type,
         }
     }
     (void)type;
+    status = beam_apply_offset_matrix(section, geometry->node_count, local,
+                                      error);
+    if (status != CCX_OK) {
+        return status;
+    }
     beam_transform_matrix(geometry, dof_count, local, stiffness);
     return CCX_OK;
 }
 
 /*
- * 计算梁单元沿局部 1 或 2 方向的均布载荷等效节点力。
- * type：B31/B32；geometry：梁几何；local_axis：1 或 2，表示局部 n1 或 n2 方向；
- * magnitude：单位长度载荷，正号沿该局部轴正方向；load：输出整体节点载荷，
- * 长度 6*node_count；error：错误对象。
+ * 计算梁单元重心轴上沿局部 1 或 2 方向的均布载荷等效节点力。
+ * type：B31/B32/B31R/B32R；geometry：梁几何；section：梁截面，可为 NULL 表示
+ * 零偏移；local_axis：1 或 2，表示局部 n1 或 n2 方向；magnitude：单位长度载荷，
+ * 正号沿该局部轴正方向；load：输出整体节点载荷（累加），长度 6*node_count；
+ * error：错误对象。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ * 载荷施加在重心轴后经 T^T 变换到参考轴自由度，产生附加节点力矩。
  */
-int ccx_beam_distributed_load(CcxElementType type,
-                              const CcxBeamGeometry *geometry, int local_axis,
-                              double magnitude, double *load, CcxError *error)
+static int beam_distributed_load_internal(CcxElementType type,
+                                          const CcxBeamGeometry *geometry,
+                                          const CcxSection *section,
+                                          int local_axis, double magnitude,
+                                          double *load, CcxError *error)
 {
     double local[18];
     double global[18];
@@ -744,6 +906,7 @@ int ccx_beam_distributed_load(CcxElementType type,
     int g;
     int i;
     int slot;
+    int status;
 
     (void)type;
     if (local_axis != 1 && local_axis != 2) {
@@ -771,11 +934,46 @@ int ccx_beam_distributed_load(CcxElementType type,
             local[slot] += shape[i] * magnitude * jacobian;
         }
     }
+    status = beam_apply_offset_load(section, n, local, error);
+    if (status != CCX_OK) {
+        return status;
+    }
     ccx_beam_local_to_global(geometry, local, global);
     for (i = 0; i < n * 6; ++i) {
         load[i] += global[i];
     }
     return CCX_OK;
+}
+
+/*
+ * 计算零偏移梁单元沿局部 1 或 2 方向的均布载荷等效节点力。
+ * type：B31/B32；geometry：梁几何；local_axis：1 或 2，表示局部 n1 或 n2 方向；
+ * magnitude：单位长度载荷；load：输出整体节点载荷（累加）；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_beam_distributed_load(CcxElementType type,
+                              const CcxBeamGeometry *geometry, int local_axis,
+                              double magnitude, double *load, CcxError *error)
+{
+    return beam_distributed_load_internal(type, geometry, NULL, local_axis,
+                                          magnitude, load, error);
+}
+
+/*
+ * 计算给定梁截面（含重心偏移）沿局部 1 或 2 方向的均布载荷等效节点力。
+ * type：B31/B32/B31R/B32R；geometry：梁几何；section：梁截面；
+ * local_axis：1 或 2，表示局部 n1 或 n2 方向；magnitude：单位长度载荷；
+ * load：输出整体节点载荷（累加）；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_beam_distributed_load_section(CcxElementType type,
+                                      const CcxBeamGeometry *geometry,
+                                      const CcxSection *section,
+                                      int local_axis, double magnitude,
+                                      double *load, CcxError *error)
+{
+    return beam_distributed_load_internal(type, geometry, section, local_axis,
+                                          magnitude, load, error);
 }
 
 /*
@@ -831,6 +1029,12 @@ int ccx_beam_gravity_load(CcxElementType type, const CcxBeamGeometry *geometry,
             }
         }
     }
+    {
+        int status = beam_apply_offset_load(section, n, local, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
     ccx_beam_local_to_global(geometry, local, global);
     for (i = 0; i < n * 6; ++i) {
         load[i] += global[i];
@@ -846,9 +1050,9 @@ int ccx_beam_gravity_load(CcxElementType type, const CcxBeamGeometry *geometry,
  * axis：旋转轴方向向量，函数内部归一化；load：输出整体节点载荷（累加）；
  * error：错误对象。
  * 返回值：成功返回 CCX_OK，几何、面积、密度、ω² 或轴向无效返回错误码。
- * 沿梁轴按与既有分布载荷/重力相同的形函数和两点高斯积分得到一致节点力
- * ∫ N_i (ρ A ω² r_perp) ds；体力作用于梁轴线，截面零偏移时一致节点力矩为零，
- * 因此只装配平移自由度载荷，不修改转角自由度。
+ * 沿梁重心轴按与既有分布载荷/重力相同的形函数和两点高斯积分得到一致节点力
+ * ∫ N_i (ρ A ω² r_perp) ds；积分点位置计入重心相对参考轴的偏移向量，
+ * 再经 T^T 变换为参考轴自由度载荷；零偏移时退化为只装配平移自由度载荷。
  */
 int ccx_beam_centrifugal_load(CcxElementType type,
                               const CcxBeamGeometry *geometry,
@@ -870,10 +1074,14 @@ int ccx_beam_centrifugal_load(CcxElementType type,
     double projection;
     double body_force[3];
     double local_force[3];
+    double r1 = 0.0;
+    double r2 = 0.0;
+    double centroid_shift[3] = {0.0, 0.0, 0.0};
     int n;
     int g;
     int i;
     int k;
+    int status;
 
     (void)type;
     if (geometry == NULL || section == NULL || node_coordinates == NULL ||
@@ -919,6 +1127,14 @@ int ccx_beam_centrifugal_load(CcxElementType type,
         ccx_error_set(error, CCX_ERR_MODEL, 0, "梁节点数量无效");
         return error->code;
     }
+    status = beam_centroid_offset(section, &r1, &r2, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    for (k = 0; k < 3; ++k) {
+        centroid_shift[k] = r1 * geometry->axes[1][k] +
+                            r2 * geometry->axes[2][k];
+    }
     memset(local, 0, sizeof(local));
     for (g = 0; g < 2; ++g) {
         double xi = gauss[g];
@@ -938,6 +1154,9 @@ int ccx_beam_centrifugal_load(CcxElementType type,
             for (k = 0; k < 3; ++k) {
                 point[k] += shape[i] * node_coordinates[i][k];
             }
+        }
+        for (k = 0; k < 3; ++k) {
+            point[k] += centroid_shift[k];
         }
         projection = 0.0;
         for (k = 0; k < 3; ++k) {
@@ -959,6 +1178,10 @@ int ccx_beam_centrifugal_load(CcxElementType type,
                     shape[i] * local_force[k] * jacobian;
             }
         }
+    }
+    status = beam_apply_offset_load(section, n, local, error);
+    if (status != CCX_OK) {
+        return status;
     }
     ccx_beam_local_to_global(geometry, local, global);
     for (i = 0; i < n * 6; ++i) {
@@ -1033,6 +1256,10 @@ int ccx_beam_thermal_load(CcxElementType type,
         local[6] = 0.0;
         local[12] = axial_force;
     }
+    status = beam_apply_offset_load(section, n, local, error);
+    if (status != CCX_OK) {
+        return status;
+    }
     ccx_beam_local_to_global(geometry, local, load);
     return CCX_OK;
 }
@@ -1055,16 +1282,22 @@ int ccx_beam_axial_results(CcxElementType type, const CcxBeamGeometry *geometry,
     double dshape[3];
     double axial_strain = 0.0;
     double axial_stress;
+    double r1 = 0.0;
+    double r2 = 0.0;
     int n = geometry->node_count;
     int i;
     int j;
     int k;
+    int status;
 
     (void)type;
-    (void)section;
     if (material == NULL || !material->elastic_defined) {
         ccx_error_set(error, CCX_ERR_MODEL, 0, "梁单元材料无效");
         return error->code;
+    }
+    status = beam_centroid_offset(section, &r1, &r2, error);
+    if (status != CCX_OK) {
+        return status;
     }
     if (n == 2) {
         dshape[0] = -1.0 / geometry->length;
@@ -1075,7 +1308,10 @@ int ccx_beam_axial_results(CcxElementType type, const CcxBeamGeometry *geometry,
         dshape[2] = 0.5 / (0.5 * geometry->length);
     }
     for (i = 0; i < n; ++i) {
-        axial_strain += dshape[i] * local_displacement[i * 6];
+        double centroid_axial = local_displacement[i * 6 + 0] +
+                                r2 * local_displacement[i * 6 + 4] -
+                                r1 * local_displacement[i * 6 + 5];
+        axial_strain += dshape[i] * centroid_axial;
     }
     axial_stress = material->young * (axial_strain - thermal_strain);
     memset(stress, 0, 6 * sizeof(*stress));

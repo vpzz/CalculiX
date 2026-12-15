@@ -203,6 +203,8 @@ typedef struct CcxSection {
     int beam_shape;                   /* 1 矩形，2 圆/椭圆，3 圆管，4 箱形。 */
     double beam_dim1;                 /* 梁局部 1 方向尺寸或椭圆第一直径。 */
     double beam_dim2;                 /* 梁局部 2 方向尺寸或椭圆第二直径。 */
+    double beam_offset1;              /* 梁截面局部 1 方向偏移比例（尺寸分数）。 */
+    double beam_offset2;              /* 梁截面局部 2 方向偏移比例（尺寸分数）。 */
     double beam_params[6];            /* 截面参数：RECT/CIRC 前两项，PIPE 半径与壁厚，BOX 六项。 */
     double beam_axis[3];              /* 梁截面局部 1 方向参考向量。 */
     int nodal_thickness;              /* 1 表示 *SHELL SECTION 使用 *NODAL THICKNESS。 */
@@ -508,6 +510,11 @@ int ccx_model_add_beam_section(CcxModel *model, const char *elset_name,
                                const double parameters[6],
                                const double axis[3],
                                CcxError *error);
+int ccx_model_add_beam_section_offset(CcxModel *model, const char *elset_name,
+                                      const char *material_name, int shape,
+                                      const double parameters[6],
+                                      const double axis[3], double offset1,
+                                      double offset2, CcxError *error);
 int ccx_model_add_shell_section(CcxModel *model, const char *elset_name,
                                 const char *material_name, double thickness,
                                 CcxError *error);

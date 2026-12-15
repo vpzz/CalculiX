@@ -1,4 +1,4 @@
-# 阶段1至阶段9功能与模块对应表（含阶段10至阶段23扩展）
+# 阶段1至阶段9功能与模块对应表（含阶段10至阶段24扩展）
 
 阶段1至阶段9各会话完成报告中的限制已合并去重到 `records/limitations.md`；本文件保留按功能模块和阶段的原始登记。
 
@@ -215,7 +215,7 @@
 - 阶段8只支持线性弹性结构动力学；动力步中带 `*STEP,NLGEOM`、`*PLASTIC`、`*HYPERELASTIC`、接触对、绑定约束或 `*TEMPERATURE` 时在动力学入口明确报错。
 - 只支持单个动力分析步，或一个线性静力预载步后接一个动力步；动力步后不能继续第二个分析步。未实现模态叠加动力、模态动力、稳态/谐响应、频响、谱分析、复特征值和屈曲后动力。
 - 隐式动力学采用 HHT-α/Newmark 固定目标步长，末端自动压缩最后一步命中总时间；没有基于平衡残差的自动增量回退或自适应步长控制。`DIRECT` 将步长固定为初始增量，末端不足一个步长时仍压缩命中总时间。
-- 显式动力学采用行和集中质量和速度 Verlet/中心差分；要求多点约束变换后的集中质量保持对角，存在跨自由自由度质量耦合时明确报错。显式阻尼使用半步速度，精度低于隐式路径；不支持质量缩放、单元特征长度自动稳定步长、能量平衡检查和自适应稳定步长。
+- 显式动力学默认采用行和集中质量和速度 Verlet/中心差分；要求多点约束变换后的集中质量保持对角，存在跨自由自由度质量耦合时明确报错。阶段24对含非零偏移梁的模型改用 `G^T diag(D_c) G` 块集中质量和逐增量 SPOOLES 质量方程求解，非偏移模型仍走既有对角质量路径。显式阻尼使用半步速度，精度低于隐式路径；不支持质量缩放、单元特征长度自动稳定步长、能量平衡检查和自适应稳定步长。
 - 显式稳定步长用自由刚度矩阵的 Gershgorin 行和界除以自由对角质量估算 `omega_max`，并乘安全系数 `0.8`；该界偏保守，可能产生较多增量。刚度全为零的刚体模型使用用户步长；没有自动选择用户步长时使用 `period/1000`。
 - `*DAMPING` 只支持位于 `*STEP` 之前的全局 `ALPHA`/`BETA` Rayleigh 阻尼；`STRUCTURAL`、材料相关阻尼、接触阻尼、模态阻尼和频变阻尼尚未实现。
 - 初始条件仅支持节点或节点集的 `TYPE=DISPLACEMENT`/`TYPE=VELOCITY` 数据行，自由度 1 到 6；固定自由度必须为零，不活动自由度和多点约束一致性会被检查。静力预载步后不允许再给出非零初始位移。
@@ -319,3 +319,16 @@
 | 壳载荷与结果偏移化 | `src/shell.c` 的 `ccx_shell_stiffness`、`ccx_shell_mass`、`ccx_shell_geometric_stiffness`、`ccx_shell_gravity_load`、`ccx_shell_centrifugal_load`、`ccx_shell_thermal_load`、`ccx_shell_pressure_load`、`ccx_shell_integration_results` | 重力/离心/热载荷在壳中面积分后按 `T^T` 变换为参考面广义力并产生力矩；离心积分点取中面偏移位置；压力按平壳中面法向载荷处理（法向力对平面壳不产生偏移力矩）；纯弯曲中面膜应变/应力为零，未补偿参考面转动时膜应变为 `e*曲率` |
 | 分析路径接入与组合限制 | `src/analysis.c`、`src/dynamics.c`、`src/nlgeom.c` 壳几何构造传入 `section->offset`；`src/input.c` 解析末接触/绑定与偏移组合拒绝；`src/nlgeom.c` 的 `model_has_shell_offset` 在几何/材料/接触非线性入口拒绝偏移壳 | 线性静力、静力预载、模态、屈曲、隐式/显式动力、线性温度、`GRAV`、`CENTRIF`、`*DLOAD P` 和 `*DSLOAD P` 路径支持；几何/材料/接触非线性与偏移组合明确报错；接触/绑定 + 偏移在解析末明确报错；零偏移路径与既有实现数值一致 |
 | 测试覆盖 | `tests/test_core.c`、`tests/test_structures.c`、`tests/test_eigen.c`、`tests/test_dynamics.c`、`tests/test_nlgeom.c` | `test_core` 343 项（+30）、`test_structures` 9301 项（+779）、`test_eigen` 1322 项（+26）、`test_nlgeom` 269 项（+2）、`test_dynamics` 277 项（+12），合计 20707 项（+849）；覆盖解析错误边界、全壳类型变换等价/对称/正定刚体零力、质量惯量与平行轴项、载荷力/力矩解析与 `G^T` 关系、偏心轴载弯曲解析与正负偏移对称/比例、横向载荷中面位移等价、自由热膨胀零应力、压力/DSLOAD/离心/重力平衡、纯弯曲零膜应变、模态/屈曲一致性和动力响应一致性 |
+
+
+## 阶段24梁截面偏移扩展
+
+以下功能在阶段23之后新增，当前有效限制以 `records/limitations.md` 的阶段10至阶段24节为准。
+
+| 功能 | 新模块/接口 | 验证 |
+| --- | --- | --- |
+| `*BEAM SECTION,OFFSET1/OFFSET2` 输入与模型保存 | `src/input.c` 的 `handle_beam_section`、`CcxParserState.beam_offset1/2`；`include/model.h` 的 `CcxSection.beam_offset1/2`；`src/model.c` 的 `ccx_model_add_beam_section_offset`（旧 `ccx_model_add_beam_section` 为零偏移包装） | 接受任意有限数值（默认 0，正/负/零）；非数值/非有限、未知选项明确报错；`*BEAM SECTION,OFFSET` 仍按未知选项拒绝；PIPE/BOX 非零偏移在输入和模型阶段拒绝，零偏移保持支持；与 `NODAL THICKNESS` 组合仍明确拒绝 |
+| 梁重心偏移与运动学变换 | `src/beam.c` 的 `beam_centroid_offset`、`beam_apply_offset_matrix`、`beam_apply_offset_load`；`include/beam.h` 的 `ccx_beam_distributed_load_section` | 按旧程序展开约定 `r_c=(0,-OFFSET1*d1,-OFFSET2*d2)`；局部自由度 `(u_t,u_1,u_2,θ_t,θ_1,θ_2)` 下 `u_c=u_ref+θ×r_c`；`K/K_geo` 执行 `T^T K0 T`、`M` 执行 `T^T M0 T`，零偏移直接跳过；B31/B32/B31R/B32R 与 RECT/CIRC 全覆盖 |
+| 梁载荷与轴向结果偏移化 | `src/beam.c` 的 `ccx_beam_stiffness`、`ccx_beam_mass`、`ccx_beam_geometric_stiffness`、`ccx_beam_distributed_load_section`、`ccx_beam_gravity_load`、`ccx_beam_centrifugal_load`、`ccx_beam_thermal_load`、`ccx_beam_axial_results` | 分布载荷 P1/P2、重力、热载荷在重心轴形成广义力后按 `T^T` 变换并产生节点力矩；离心积分点位置计入 `r_c`；轴向结果按重心轴向位移计算；零偏移与旧接口数值一致 |
+| 分析路径、显式质量与组合限制 | `src/analysis.c`、`src/dynamics.c`、`src/nlgeom.c`、`src/input.c`；`src/dynamics.c` 的 `model_has_beam_offset`、`dyn_build_explicit_mass`/`dyn_beam_offset_transform`；`src/nlgeom.c` 的 `model_has_beam_offset` | 线性静力、静力预载、模态、屈曲、隐式/显式动力、线性温度、`GRAV`、`CENTRIF`、`*DLOAD P1/P2` 支持偏移；显式动力对偏移梁按 `G^T diag(D_c) G` 构造块集中质量并逐增量用 SPOOLES 求解质量方程（非偏移显式路径不变）；几何/材料/接触非线性与偏移组合明确报错；接触/绑定 + 偏移在解析末拒绝 |
+| 测试覆盖 | `tests/test_core.c`、`tests/test_structures.c`、`tests/test_eigen.c`、`tests/test_nlgeom.c`、`tests/test_dynamics.c` | `test_core` 389 项（+46）、`test_structures` 9888 项（+587）、`test_eigen` 1358 项（+36）、`test_nlgeom` 271 项（+2）、`test_dynamics` 295 项（+18），合计 21396 项（+689）；覆盖解析错误边界、全梁类型变换等价/刚体/质量惯量、四类载荷解析与 `G^T`、偏心弯曲解析与正负偏移对称/比例、纯弯曲零重心轴向应变、自由热膨胀零应力、重力/离心平衡、模态/屈曲/预载一致性和隐式/显式动力一致性 |

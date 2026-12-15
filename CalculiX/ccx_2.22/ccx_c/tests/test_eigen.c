@@ -1068,6 +1068,143 @@ static void test_shell_offset_eigen(void)
 }
 
 /*
+ * 检查梁截面偏移在模态、屈曲和静力预载模态路径中的一致性。
+ * 全固定根部时偏移梁与零偏移梁广义特征值一致；将参考轴载荷连同等价端弯矩
+ * 施加为重心轴轴力时，偏移梁屈曲因子与预载模态应与零偏移梁一致。
+ */
+static void test_beam_offset_eigen(void)
+{
+    static const char *const frequency_format =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0,0,1\n"
+        "*ELEMENT,TYPE=B31,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*DENSITY\n2.\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=M,SECTION=RECT,"
+        "OFFSET1=%.17g,OFFSET2=%.17g\n"
+        "0.1,0.05\n1.,0.,0.\n"
+        "*BOUNDARY\n1,1,6\n"
+        "*STEP\n*FREQUENCY\n3\n*END STEP\n";
+    static const char *const multi_format =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0,0,0.25\n3,0,0,0.5\n"
+        "4,0,0,0.75\n5,0,0,1\n"
+        "*ELEMENT,TYPE=B31,ELSET=EALL\n1,1,2\n2,2,3\n3,3,4\n4,4,5\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*DENSITY\n2.\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=M,SECTION=RECT,"
+        "OFFSET1=%.17g,OFFSET2=%.17g\n"
+        "0.1,0.05\n1.,0.,0.\n"
+        "*BOUNDARY\n1,1,6\n%s";
+    static const char *const buckle_step =
+        "*STEP\n*BUCKLE\n1,1.e-8\n*CLOAD\n5,3,-0.05\n5,5,%.17g\n"
+        "*END STEP\n";
+    static const char *const preload_step =
+        "*STEP\n*STATIC\n*CLOAD\n5,3,0.01\n5,5,%.17g\n*END STEP\n"
+        "*STEP\n*FREQUENCY\n1\n*END STEP\n";
+    double offset_pairs[4][2] = {
+        {0.0, 0.0}, {0.3, 0.0}, {0.0, 0.3}, {-0.3, -0.2}
+    };
+    double baseline_modes[3] = {0.0, 0.0, 0.0};
+    double baseline_buckle = 0.0;
+    double baseline_preload = 0.0;
+    int i;
+    int j;
+
+    for (i = 0; i < 4; ++i) {
+        char text[8192];
+        CcxModel model;
+        CcxAnalysisSpec spec;
+        CcxEigenResult result;
+        CcxError error;
+        int status;
+
+        snprintf(text, sizeof(text), frequency_format, offset_pairs[i][0],
+                 offset_pairs[i][1]);
+        status = run_eigen_case("eigen_offset_beam.inp", text, &model, &spec,
+                                &result, &error);
+        EIGEN_REQUIRE(status == CCX_OK, error.message);
+        EIGEN_REQUIRE(result.mode_count >= 3,
+                      "偏移梁频率分析应返回至少三阶模态");
+        for (j = 0; j < 3; ++j) {
+            if (i == 0) {
+                baseline_modes[j] = result.eigenvalues[j];
+            } else {
+                EIGEN_CHECK(fabs(result.eigenvalues[j] -
+                                 baseline_modes[j]) <=
+                                1.0e-8 * fabs(baseline_modes[j]),
+                            "偏移梁频率特征值应与零偏移一致");
+            }
+        }
+        ccx_eigen_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+
+    for (i = 0; i < 3; ++i) {
+        double offset1 = (i == 0) ? 0.0 : ((i == 1) ? 0.3 : -0.3);
+        double offset2 = 0.0;
+        double r1 = -offset1 * 0.1;
+        double moment = -r1 * (-0.05);
+        char step[1024];
+        char text[8192];
+        CcxModel model;
+        CcxAnalysisSpec spec;
+        CcxEigenResult result;
+        CcxError error;
+        int status;
+
+        snprintf(step, sizeof(step), buckle_step, moment);
+        snprintf(text, sizeof(text), multi_format, offset1, offset2, step);
+        status = run_eigen_case("buckle_offset_beam.inp", text, &model, &spec,
+                                &result, &error);
+        EIGEN_REQUIRE(status == CCX_OK, error.message);
+        EIGEN_REQUIRE(result.mode_count >= 1 && result.is_buckling,
+                      "偏移梁屈曲分析应返回屈曲模态");
+        EIGEN_CHECK(isfinite(result.eigenvalues[0]) &&
+                        result.eigenvalues[0] > 0.0,
+                    "偏移梁屈曲因子应为正的有限数");
+        if (i == 0) {
+            baseline_buckle = result.eigenvalues[0];
+        } else {
+            EIGEN_CHECK(fabs(result.eigenvalues[0] - baseline_buckle) <=
+                            1.0e-8 * fabs(baseline_buckle),
+                        "重心轴载荷下偏移梁屈曲因子应与零偏移一致");
+        }
+        ccx_eigen_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+
+    for (i = 0; i < 3; ++i) {
+        double offset1 = (i == 0) ? 0.0 : ((i == 1) ? 0.3 : -0.3);
+        double r1 = -offset1 * 0.1;
+        double moment = -r1 * 0.01;
+        char step[1024];
+        char text[8192];
+        CcxModel model;
+        CcxAnalysisSpec spec;
+        CcxEigenResult result;
+        CcxError error;
+        int status;
+
+        snprintf(step, sizeof(step), preload_step, moment);
+        snprintf(text, sizeof(text), multi_format, offset1, 0.0, step);
+        status = run_eigen_case("eigen_offset_beam_preload.inp", text, &model,
+                                &spec, &result, &error);
+        EIGEN_REQUIRE(status == CCX_OK, error.message);
+        EIGEN_REQUIRE(result.mode_count >= 1,
+                      "偏移梁静力预载模态分析应返回模态");
+        if (i == 0) {
+            baseline_preload = result.eigenvalues[0];
+        } else {
+            EIGEN_CHECK(fabs(result.eigenvalues[0] - baseline_preload) <=
+                            1.0e-8 * fabs(baseline_preload),
+                        "重心轴预载下偏移梁模态特征值应与零偏移一致");
+        }
+        ccx_eigen_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+}
+
+/*
  * 运行阶段4全部单元和整体算例测试。
  * argc、argv：命令行参数，可选第一个参数为测试工作目录。
  * 返回值：全部通过返回 0，否则返回 1。
@@ -1086,6 +1223,7 @@ int main(int argc, char *argv[])
     test_axisym_reduced_frequency();
     test_nodal_thickness_eigen();
     test_shell_offset_eigen();
+    test_beam_offset_eigen();
     if (g_eigen_failures == 0) {
         printf("模态与屈曲测试通过：%d 项检查\n", g_eigen_checks);
     } else {

@@ -133,6 +133,8 @@ typedef struct CcxParserState {
     int beam_shape;                                       /* 当前梁截面形状：1 矩形，2 圆，3 管，4 箱。 */
     double beam_dim1;                                     /* 梁截面局部 1 方向尺寸。 */
     double beam_dim2;                                     /* 梁截面局部 2 方向尺寸。 */
+    double beam_offset1;                                  /* 当前梁截面局部 1 方向 OFFSET1。 */
+    double beam_offset2;                                  /* 当前梁截面局部 2 方向 OFFSET2。 */
     double beam_params[6];                                /* 当前梁截面参数数组。 */
     double beam_axis[3];                                  /* 梁截面局部 1 方向参考向量。 */
     int shell_nodal_thickness;                            /* 当前 *SHELL SECTION 是否带 NODAL THICKNESS。 */
@@ -576,10 +578,10 @@ static int finish_block(CcxParserState *state)
                           "*BEAM SECTION 缺少截面尺寸行");
             status = state->error->code;
         } else {
-            status = ccx_model_add_beam_section(
+            status = ccx_model_add_beam_section_offset(
                 state->model, state->section_elset, state->section_material,
-                state->beam_shape, state->beam_params,
-                state->beam_axis, state->error);
+                state->beam_shape, state->beam_params, state->beam_axis,
+                state->beam_offset1, state->beam_offset2, state->error);
             if (status != CCX_OK) {
                 stamp_error_line(state);
             }
@@ -4321,16 +4323,23 @@ static int handle_solid_section(CcxParserState *state,
 }
 
 /*
- * 处理 *BEAM SECTION 关键字：支持 RECT/CIRC 截面并开始尺寸/方向数据块。
+ * 处理 *BEAM SECTION 关键字：支持 RECT/CIRC/PIPE/BOX 截面和 OFFSET1/OFFSET2
+ * 截面偏移选项，并开始尺寸/方向数据块。
  * state：解析器状态；keyword：关键字结构。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
 static int handle_beam_section(CcxParserState *state, const CcxKeyword *keyword)
 {
-    static const char *const allowed[] = {"ELSET", "MATERIAL", "SECTION"};
+    static const char *const allowed[] = {
+        "ELSET", "MATERIAL", "SECTION", "OFFSET1", "OFFSET2"
+    };
     const char *elset;
     const char *material;
     const char *section;
+    const char *offset1_option;
+    const char *offset2_option;
+    double offset1 = 0.0;
+    double offset2 = 0.0;
     int status;
 
     if (state->spec->has_step) {
@@ -4356,6 +4365,20 @@ static int handle_beam_section(CcxParserState *state, const CcxKeyword *keyword)
                       "*BEAM SECTION 需要 ELSET、MATERIAL 和 SECTION 选项");
         return state->error->code;
     }
+    offset1_option = find_option(keyword, "OFFSET1");
+    if (offset1_option != NULL &&
+        !ccx_parse_double(offset1_option, &offset1)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "梁截面 OFFSET1 必须为有限数值");
+        return state->error->code;
+    }
+    offset2_option = find_option(keyword, "OFFSET2");
+    if (offset2_option != NULL &&
+        !ccx_parse_double(offset2_option, &offset2)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "梁截面 OFFSET2 必须为有限数值");
+        return state->error->code;
+    }
     if (ccx_names_equal(section, "RECT")) {
         state->beam_shape = 1;
     } else if (ccx_names_equal(section, "CIRC")) {
@@ -4370,6 +4393,12 @@ static int handle_beam_section(CcxParserState *state, const CcxKeyword *keyword)
                       section);
         return state->error->code;
     }
+    if ((state->beam_shape == 3 || state->beam_shape == 4) &&
+        (offset1 != 0.0 || offset2 != 0.0)) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "PIPE/BOX 梁截面暂不支持非零 OFFSET1/OFFSET2");
+        return state->error->code;
+    }
     if (strlen(elset) >= sizeof(state->section_elset) ||
         strlen(material) >= sizeof(state->section_material)) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
@@ -4382,6 +4411,8 @@ static int handle_beam_section(CcxParserState *state, const CcxKeyword *keyword)
     state->beam_dims_read = 0;
     state->beam_dim1 = 0.0;
     state->beam_dim2 = 0.0;
+    state->beam_offset1 = offset1;
+    state->beam_offset2 = offset2;
     memset(state->beam_params, 0, sizeof(state->beam_params));
     state->beam_axis[0] = 0.0;
     state->beam_axis[1] = 0.0;
@@ -6072,6 +6103,13 @@ static int validate_final_state(CcxParserState *state)
                 state->model->sections[i].offset != 0.0) {
                 ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                               "接触或绑定暂不支持壳截面偏移");
+                return state->error->code;
+            }
+            if (state->model->sections[i].kind == CCX_SECTION_BEAM &&
+                (state->model->sections[i].beam_offset1 != 0.0 ||
+                 state->model->sections[i].beam_offset2 != 0.0)) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                              "接触或绑定暂不支持梁截面偏移");
                 return state->error->code;
             }
         }
