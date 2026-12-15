@@ -222,3 +222,14 @@
 | 分析路径与组合校验 | `src/analysis.c`、`src/dynamics.c`、`src/nlgeom.c` 的梁几何构造与载荷装配传入截面；`src/input.c` 解析末接触/绑定拒绝；`src/nlgeom.c` 的 `model_has_beam_offset` | 复用既有线性静力、预载、模态/屈曲、动力、温度和非线性入口；无新增外部求解器或并行 |
 
 阶段25仅复用既有 SPOOLES/ARPACK 适配和局部单元/材料实现，不引入新的外部数值库或线程。
+
+## 阶段27线性刚性体约束后的数值实现登记
+
+阶段27仍只调用 SPOOLES 和 ARPACK，未引入新的外部数值库；`*RIGID BODY` 解析、模型记录、刚性体线性 MPC 方程生成和从节点自由度类别校验均在 C 代码中实现，线性方程求解和依赖自由度消元完全复用既有线性静力路径。
+
+| 计算 | 局部实现位置 | 说明 |
+| --- | --- | --- |
+| `*RIGID BODY` 解析与选项校验 | `src/input/input_rigid.c` 的 `handle_rigid_body`；`src/input/input_internal.h` 声明；`src/input/input.c` 关键字分派和解析末组合校验 | 解析 NSET/REF NODE/ROT NODE、整数节点号和节点集展开，拒绝 ELSET/未知选项/缺项/步内出现；展开节点集后调用模型接口；不调用外部解析库 |
+| 刚性体记录与方程生成 | `src/model/model_rigid.c` 的 `ccx_model_add_rigid_body`、`ccx_model_validate_rigid_bodies`；`include/model.h` 的 `CcxRigidBody`/`CcxModel` 字段和公开声明；`src/model/model.c` 释放记录数组 | 按 `r=x_node-x_ref` 直接计算反对称系数 `c_jk`（线性组合，无通用矩阵库或动态稠密矩阵分配），校验从节点重复依赖；遍历单元检查梁/壳/二维/转动自由度类别，不引入额外数值算法 |
+| 线性静力消元与活动自由度 | 复用 `src/analysis/analysis_static.c` 的依赖自由度递归消元、载荷/温度投影和反力恢复；`src/analysis/analysis.c` 的 `ccx_analysis_build_active_mask` 把刚性体方程引用自由度标为活动；新增线性静力/模态/屈曲/动力/非线性入口的刚性体拒绝检查 | 只生成齐次线性方程，SPOOLES 直接求解消元后的自由方程；没有新的线性求解器、迭代法或并行线程 |
+| 官方 `beamprb` 比较 | `tests/compare_rigidbody_examples.py`、`tests/run_official_solids.sh` | 只读运行官方 `beamprb.inp` 并逐节点比较 FRD `DISP` 块；纯 Python 文本解析，不引入新的比较库 |

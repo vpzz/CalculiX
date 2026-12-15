@@ -234,6 +234,7 @@ int handle_clearance(CcxParserState *state, const CcxKeyword *keyword);
 int handle_tie(CcxParserState *state, const CcxKeyword *keyword);
 int handle_coupling(CcxParserState *state, const CcxKeyword *keyword);
 int handle_kinematic(CcxParserState *state, const CcxKeyword *keyword);
+int handle_rigid_body(CcxParserState *state, const CcxKeyword *keyword);
 int handle_spring(CcxParserState *state, const CcxKeyword *keyword);
 int handle_dashpot(CcxParserState *state, const CcxKeyword *keyword);
 int handle_step(CcxParserState *state, const CcxKeyword *keyword);

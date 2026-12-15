@@ -282,6 +282,21 @@ typedef struct CcxMpcEquation {
 } CcxMpcEquation;
 
 /*
+ * 线性刚性体约束记录（*RIGID BODY）。
+ * nset 为定义的节点集合名称；ref_node_index 为平移参考节点数组索引，同时提供
+ * 转动中心坐标；rot_node_index 为转动广义坐标节点数组索引，其 1 到 3 自由度
+ * 分别作为绕整体 x、y、z 轴的小转动分量；node_indices 为被约束的从节点数组
+ * 索引（已排除 REF NODE 与 ROT NODE），由模型拥有。
+ */
+typedef struct CcxRigidBody {
+    char nset[CCX_NAME_MAX];          /* 节点集合名称。 */
+    ccx_int ref_node_index;           /* REF NODE 的节点数组索引。 */
+    ccx_int rot_node_index;           /* ROT NODE 的节点数组索引。 */
+    ccx_int *node_indices;            /* 被约束从节点数组索引，由模型拥有。 */
+    ccx_int node_count;               /* 被约束从节点数量。 */
+} CcxRigidBody;
+
+/*
  * 面类型。
  * ELEMENT 面由单元面展开并保留面连接；NODE 面由节点或节点集合展开。
  */
@@ -418,6 +433,10 @@ typedef struct CcxModel {
     CcxMpcEquation *equations;        /* 多点约束方程数组。 */
     ccx_int equation_count;           /* 方程数量。 */
     size_t equation_capacity;         /* 方程数组容量。 */
+
+    CcxRigidBody *rigid_bodies;       /* *RIGID BODY 刚性体记录数组。 */
+    ccx_int rigid_body_count;         /* 刚性体记录数量。 */
+    size_t rigid_body_capacity;       /* 刚性体记录数组容量。 */
 
     CcxSurface *surfaces;             /* *SURFACE 定义的面数组。 */
     ccx_int surface_count;            /* 面数量。 */
@@ -595,6 +614,11 @@ int ccx_model_add_element_to_set(CcxModel *model, ccx_int set_index, ccx_int ele
 
 int ccx_model_add_equation(CcxModel *model, const CcxMpcTerm *terms,
                            int term_count, CcxError *error);
+int ccx_model_add_rigid_body(CcxModel *model, const char *nset_name,
+                             ccx_int ref_node_index, ccx_int rot_node_index,
+                             const ccx_int *node_indices, ccx_int node_count,
+                             CcxError *error);
+int ccx_model_validate_rigid_bodies(const CcxModel *model, CcxError *error);
 int ccx_model_add_surface(CcxModel *model, const char *name,
                           ccx_int *surface_index, CcxError *error);
 int ccx_model_set_surface_type(CcxModel *model, ccx_int surface_index,

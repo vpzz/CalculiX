@@ -372,8 +372,9 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | `test/axial.inp` | CAX8R 圆盘段离心载荷位移和单元平均应力 | `axial.dat.ref` | 通过（阶段19，位移 rel 2e-2/abs 1e-6，应力平均 rel 1e-2/abs 5e-3；位移最大相对差约 1.0%、应力平均最大相对差约 0.46%） |
 | `test/shell1lin.inp` | S8R 悬臂壳节点厚度位移和单元平均应力 | `shell1lin.dat.ref` | 通过（阶段21，位移 rel 2e-1/abs 1e-8 且 z 分量按绝对值比较；应力平均 rel 1e-2/abs 5.0；位移最大相对差约 15.95%，面内应力分量最大相对差约 0.66%） |
 | `test/beamd3.inp` | C3D20R 梁表面 `*DSLOAD` 压力位移和单元平均应力 | `beamd3.dat.ref` | 通过（阶段22，默认紧容差；位移最大相对差为 0 量级，单元平均应力最大相对差约 `9.5e-6`） |
+| `test/beamprb.inp` | C3D20R 悬臂梁顶面 `*RIGID BODY`（REF 262、ROT 263、`*CLOAD 263,2,1.`）FRD 全部参考节点位移 | `beamprb.frd.ref` | 通过（阶段27，rel 1e-4/abs 1e-8；最大相对差 `1.025e-6`，最大绝对差 `1.000e-10`） |
 
-阶段10后继续运行上表全部官方算例，并新增 `simplebeampipe1`、`simplebeampipe2`、`simplebeampipe3` 三个 PIPE/B32R 官方算例（静力节点 1 vx 各 1 项、简单梁模态 6 阶频率 6 项）；阶段16新增 `beamt4` 温度相关材料算例 2 项比较（位移和单元平均应力）；阶段18新增 `achtelc` 离心载荷算例 3 项比较（位移、单元平均应力、离心力 ω² 块）；阶段19新增 `axial` 算例 2 项比较（位移、单元平均应力）；阶段20未新增官方算例并保持 18 个官方算例、42 项比较全部通过；阶段21新增官方 `shell1lin` 算例 2 项比较（位移、单元平均应力）；阶段22新增官方 `beamd3` 算例 2 项比较（位移、单元平均应力），当前 20 个官方算例、46 项比较全部通过，PIPE 比较容差 2%，`axial` 比较容差见 `tests/compare_solid_examples.py` 的按算例设置，`shell1lin` 比较容差见 `tests/compare_shell_examples.py` 的按算例设置，`beamd3` 沿用默认紧容差。
+阶段10后继续运行上表全部官方算例，并新增 `simplebeampipe1`、`simplebeampipe2`、`simplebeampipe3` 三个 PIPE/B32R 官方算例（静力节点 1 vx 各 1 项、简单梁模态 6 阶频率 6 项）；阶段16新增 `beamt4` 温度相关材料算例 2 项比较（位移和单元平均应力）；阶段18新增 `achtelc` 离心载荷算例 3 项比较（位移、单元平均应力、离心力 ω² 块）；阶段19新增 `axial` 算例 2 项比较（位移、单元平均应力）；阶段20未新增官方算例并保持 18 个官方算例、42 项比较全部通过；阶段21新增官方 `shell1lin` 算例 2 项比较（位移、单元平均应力）；阶段22新增官方 `beamd3` 算例 2 项比较（位移、单元平均应力）；阶段27新增官方 `beamprb` 算例 1 项 FRD 位移比较，当前 21 个官方算例、47 项比较全部通过，PIPE 比较容差 2%，`axial` 比较容差见 `tests/compare_solid_examples.py` 的按算例设置，`shell1lin` 比较容差见 `tests/compare_shell_examples.py` 的按算例设置，`beamd3` 沿用默认紧容差，`beamprb` 容差见 `tests/compare_rigidbody_examples.py`（rel 1e-4/abs 1e-8）。
 
 ## 阶段8官方算例兼容性与说明
 
@@ -429,3 +430,14 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | 阶段9集成检查 | `tests/check_phase9_integration.py` 4 组检查 | 全部通过 |
 | ASan/UBSan | `CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"` 下干净构建并完整 `make test`，随后恢复普通干净构建并再次完整 `make test` | 全部通过 |
 | 代码等价性 | 逐函数比对拆分前后实现文本，除必要 `static` 去留和一处内部重命名外逐字一致；无 `#include "*.c"`、无重复函数定义；公开接口和 `include/*.h` 未改动 | 通过 |
+
+## 阶段27线性刚性体约束自建测试
+
+阶段27未新建独立 C 测试程序，在 `tests/test_structures.c` 中新增 `test_rigid_body_input_and_equations` 和 `test_rigid_body_overall` 两个测试函数；自建断言总数由 21817 增至 21944（`test_structures` 由 9888 增至 10015，+127）。新增 Python 比较脚本 `tests/compare_rigidbody_examples.py` 并接入 `tests/run_official_solids.sh`。
+
+| 测试程序 | 新增覆盖 | 结果或关键检查 |
+| --- | --- | --- |
+| `test_structures` 解析与方程（10015 项，+127 合计新增断言） | `*RIGID BODY` 单块/多块、节点集展开、REF/ROT 在集合中跳过、REF=ROT 同节点；缺 NSET/REF NODE/ROT NODE、未知集合/节点、非整数节点号、未知选项、ELSET、步内出现、重复依赖自由度、仅含 REF/ROT 的空集合、NLGEOM、材料非线性、接触/绑定、模态/屈曲/动力/预载后续分析组合拒绝、梁节点和二维实体节点拒绝；直接模型接口检查方程 9 个系数符号、仅平移和绕 x/y/z 小转动位移场残差、REF 旋转中心与 ROT 坐标无关、重复定义、空列表和与既有 `*EQUATION` 依赖冲突 | 全部通过 |
+| `test_structures` 整体解析 | 两根竖向桁架 + 刚性体：ROT NODE 广义力矩解析解 `q_y=2M/(k a^2)`、`u_ref_z=P/(2k)`、自由热膨胀 `alpha*dT*L`、链式 `*EQUATION` 位移展开；非零指定位移拒绝、刚性体后重复依赖 `*EQUATION` 拒绝；C3D8 立方体顶面刚性体：力矩下顶面刚体位移关系、固定底面反力矩平衡和 ROT 广义反力，重力下顶面刚体关系及固定底面反力总重量；全部检查自由方程残差和反力/力矩平衡 | 全部通过 |
+| 官方算例 | 新增 `beamprb`（C3D20R 悬臂梁、顶面 `*RIGID BODY,NSET=N1,REF NODE=262,ROT NODE=263`、`*CLOAD 263,2,1.`、`*NODE FILE U`、无 NLGEOM），比较 FRD 全部 261 个参考节点的 3 分量位移 1 项；当前 21 个官方算例、47 项比较全部通过 | 最大相对差 `1.025e-6`，最大绝对差 `1.000e-10`（rel 1e-4/abs 1e-8 容差） |
+| 完整验证 | 干净构建 `make test`、ASan/UBSan 完整 `make test`、随后恢复普通干净构建并再次完整 `make test` 通过；阶段9集成检查 4 组通过 | 全部通过 |

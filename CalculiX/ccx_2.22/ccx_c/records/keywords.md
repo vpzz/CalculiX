@@ -1,4 +1,4 @@
-# 阶段1至阶段9及阶段10至阶段25扩展关键字登记表
+# 阶段1至阶段9及阶段10至阶段27扩展关键字登记表
 
 手册位置统一指 CalculiX 2.22 User's Manual 的 "Input deck format" 章节中同名关键字条目。
 
@@ -26,6 +26,7 @@
 | `*SPRING` | `ELSET` | SPRING1/2 的方向行（整数）和线性刚度行 | `handle_spring`、`parse_spring_data` | SPRINGA/SPRING1/SPRING2 算例 |
 | `*DASHPOT` | `ELSET` | DASHPOTA 的系数行；DASHPOT1/2 的方向行和系数行 | `handle_dashpot`、`parse_dashpot_data` | 阻尼器静态零刚度算例、阶段8 DASHPOT1 动力阻尼测试 |
 | `*EQUATION` | 无选项 | 第一行为项数，后续为 节点,自由度,系数 三元组；非线性静力支持齐次方程消元 | `handle_equation`、`parse_equation_data`、`src/analysis.c`、`src/nlgeom.c` 的依赖自由度消元 | 线性方程约束、非线性多点约束平衡和错误输入 |
+| `*RIGID BODY` | `NSET=节点集名`、`REF NODE=节点号`、`ROT NODE=节点号`，三项均必填；`ELSET` 形式和未知选项明确报错；无数据行；必须位于 `*STEP` 前；本阶段仅支持线性静力单个分析步 | 无数据行；从节点节点集展开，REF/ROT 节点若在集合中按旧语义跳过；`REF NODE` 坐标为刚性体转动中心，`ROT NODE` 的 1～3 自由度为绕整体 x、y、z 轴的小转动广义坐标；对每个从节点三个平移自由度生成 `u_j(node)-u_j(ref)-Σ_k c_jk q_k=0`（`r=x_node-x_ref`，`c_jk` 为 `r×q` 的反对称矩阵分量） | `handle_rigid_body`、`ccx_model_add_rigid_body`、`ccx_model_validate_rigid_bodies`、`src/analysis/analysis_static.c` 的既有 MPC 消元 | 阶段27 正例（单块/多块、节点集展开与跳过 REF/ROT、REF=ROT）、缺项/未知节点或集合/空集合/非整数/未知选项/ELSET/步内/重复依赖错误、NLGEOM/材料非线性/接触绑定/梁壳二维节点/模态屈曲动力组合拒绝、方程系数与刚体位移场、双桁架解析、C3D8 立方体力矩与重力、温度载荷、链式 *EQUATION 和官方 `beamprb` |
 | `*SURFACE` | `NAME`、`TYPE=ELEMENT/NODE` | 单元面为“单元或集合,面标签 `S1..Sn`”；节点面为节点号或节点集合名 | `handle_surface`、`parse_surface_data`、`ccx_model_add_surface_face` | 耦合算例、阶段7接触/绑定输入与错误测试 |
 | `*CONTACT PAIR` | `INTERACTION`、`TYPE=NODE TO SURFACE`（可省略，默认 NODE TO SURFACE） | 从面,主面 | `handle_contact_pair`、`parse_contact_pair_data`、`ccx_model_add_contact_pair` | 阶段7接触双立方体与错误输入测试 |
 | `*SURFACE INTERACTION` | `NAME` | 无 | `handle_surface_interaction`、`ccx_model_add_interaction` | 阶段7接触输入解析和错误测试 |

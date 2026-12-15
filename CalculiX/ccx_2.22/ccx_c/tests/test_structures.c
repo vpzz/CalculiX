@@ -4514,6 +4514,886 @@ static void test_beam_offset_overall(void)
 }
 
 /*
+ * 组装刚性体立方体测试输入。
+ * buffer、size：输出缓冲区及大小；material_extra：*ELASTIC 之后的材料属性行；
+ * pre_rigid：*SOLID SECTION 之后的附加关键字；rigid_lines：*RIGID BODY 行；
+ * step_header：*STEP 及分析类型和载荷行；step_body：分析步结束行。
+ * 返回值：成功返回 1，空间不足返回 0。
+ */
+static int build_rigid_cube(char *buffer, size_t size,
+                            const char *material_extra,
+                            const char *pre_rigid,
+                            const char *rigid_lines,
+                            const char *step_header,
+                            const char *step_body)
+{
+    size_t used = 0;
+
+    return struct_append(
+        buffer, size, &used,
+        "*NODE\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "9,0.5,0.5,1\n10,0,0,0\n11,0.5,0.5,0\n12,2,2,2\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n"
+        "*NSET,NSET=TOP\n5,6,7,8\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n%s"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n%s%s%s%s",
+        material_extra, pre_rigid, rigid_lines, step_header, step_body);
+}
+
+/*
+ * 解析预期失败的输入并检查错误码或错误消息片段。
+ * name：临时输入文件名；text：输入文本；expected_code：期望错误码，0 表示只要求
+ * 失败；needle：期望出现在错误消息中的片段，NULL 表示不检查。
+ * 返回值：解析失败且满足错误码和消息条件返回 1，否则返回 0。
+ */
+static int rigid_parse_expect_error(const char *name, const char *text,
+                                    int expected_code, const char *needle)
+{
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxError error;
+    int status;
+    int matched;
+
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_error_init(&error);
+    status = parse_structure_case(name, text, &model, &spec, &error);
+    matched = (status != CCX_OK);
+    if (matched && expected_code != 0 && status != expected_code) {
+        matched = 0;
+    }
+    if (matched && needle != NULL && strstr(error.message, needle) == NULL) {
+        matched = 0;
+    }
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+    return matched;
+}
+
+/*
+ * 在多点约束方程中查找指定节点、自由度和系数的项。
+ * equation：方程；node：节点数组索引；dof：整体自由度；coefficient：期望系数。
+ * 返回值：找到且系数在容差内返回 1，否则返回 0。
+ */
+static int rigid_equation_has_term(const CcxMpcEquation *equation,
+                                   ccx_int node, int dof, double coefficient)
+{
+    int i;
+
+    for (i = 0; i < equation->term_count; ++i) {
+        if (equation->terms[i].node_index == node &&
+            equation->terms[i].dof == dof &&
+            fabs(equation->terms[i].coefficient - coefficient) < 1.0e-12) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/*
+ * 计算全部刚性体方程在给定整体位移向量下的最大残差绝对值。
+ * model：模型；disp：长度 6*node_count 的整体位移向量。
+ * 返回值：所有方程残差绝对值的最大值。
+ */
+static double rigid_equation_residual(const CcxModel *model,
+                                      const double *disp)
+{
+    double maximum = 0.0;
+    size_t i;
+    int t;
+
+    for (i = 0; i < (size_t)model->equation_count; ++i) {
+        const CcxMpcEquation *equation = &model->equations[i];
+        double residual = 0.0;
+        for (t = 0; t < equation->term_count; ++t) {
+            const CcxMpcTerm *term = &equation->terms[t];
+            residual += term->coefficient *
+                        disp[term->node_index * 6 + term->dof - 1];
+        }
+        if (fabs(residual) > maximum) {
+            maximum = fabs(residual);
+        }
+    }
+    return maximum;
+}
+
+/*
+ * 组装两根竖向桁架连接刚性体的解析测试输入。
+ * buffer、size：输出缓冲区及大小；material_extra：*ELASTIC 之后材料属性行；
+ * pre_rigid：*BOUNDARY 之后和 *RIGID BODY 之前的关键字；post_rigid：
+ * *RIGID BODY 之后的关键字；step_keyword：*STATIC 之后的分析步关键字；
+ * load_lines：载荷行。返回值：成功返回 1，空间不足返回 0。
+ */
+static int build_two_bar_rigid(char *buffer, size_t size,
+                               const char *material_extra,
+                               const char *pre_rigid,
+                               const char *post_rigid,
+                               const char *step_keyword,
+                               const char *load_lines)
+{
+    size_t used = 0;
+
+    return struct_append(
+        buffer, size, &used,
+        "*NODE\n"
+        "1,0,0,0\n2,2,0,0\n3,0,0,1\n4,2,0,1\n5,1,0,1\n"
+        "6,10,20,30\n7,0,0,0.5\n"
+        "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,3\n2,2,4\n"
+        "*NSET,NSET=RIGID\n3,4\n*NSET,NSET=ALLN\n1,2,3,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n100.,0.3\n%s"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n1.\n"
+        "*BOUNDARY\n1,1,3\n2,1,3\n5,1,2\n6,1,1\n6,3,3\n%s"
+        "*RIGID BODY,NSET=RIGID,REF NODE=5,ROT NODE=6\n%s"
+        "*STEP\n*STATIC\n%s%s*END STEP\n",
+        material_extra, pre_rigid, post_rigid, step_keyword, load_lines);
+}
+
+/*
+ * 检查刚性体解析、错误边界以及线性 MPC 方程系数和刚体位移场。
+ */
+static void test_rigid_body_input_and_equations(void)
+{
+    static const char *const rigid_ok =
+        "*RIGID BODY,NSET=TOP,REF NODE=9,ROT NODE=10\n";
+    static const char *const step_static = "*STEP\n*STATIC\n";
+    static const char *const end_step = "*END STEP\n";
+    char text[8192];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxError error;
+    int status;
+    int i;
+
+    /* 单块刚性体定义：节点集展开、方程数量和记录保存。 */
+    STRUCT_REQUIRE(build_rigid_cube(text, sizeof(text), "", "",
+                                    rigid_ok, step_static, end_step),
+                   "构造刚性体正例输入失败");
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_error_init(&error);
+    status = parse_structure_case("rb_positive.inp", text, &model, &spec,
+                                  &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(model.rigid_body_count == 1 &&
+                     model.rigid_bodies[0].node_count == 4 &&
+                     model.equation_count == 12,
+                 "单个刚性体应保存一条记录并生成 3*4 个方程");
+    STRUCT_CHECK(model.rigid_bodies[0].ref_node_index ==
+                     ccx_model_find_node(&model, 9) &&
+                     model.rigid_bodies[0].rot_node_index ==
+                         ccx_model_find_node(&model, 10),
+                 "刚性体应保存 REF NODE 与 ROT NODE 索引");
+    STRUCT_CHECK(model.equations[0].term_count == 3 &&
+                     model.equations[0].terms[0].node_index ==
+                         ccx_model_find_node(&model, 5) &&
+                     model.equations[0].terms[0].dof == 1,
+                 "刚性体方程首项应为从节点平移自由度");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 多块刚性体、节点集包含 REF/ROT 节点时跳过。 */
+    STRUCT_REQUIRE(build_rigid_cube(
+                       text, sizeof(text), "",
+                       "*NSET,NSET=BOT\n1,2,3,4\n"
+                       "*NSET,NSET=TOPRB\n5,6,7,8,9,10\n"
+                       "*NSET,NSET=BOTRB\n1,2,3,4,11,12\n",
+                       "*RIGID BODY,NSET=TOPRB,REF NODE=9,ROT NODE=10\n"
+                       "*RIGID BODY,NSET=BOTRB,REF NODE=11,ROT NODE=12\n",
+                       step_static, end_step),
+                   "构造多块刚性体输入失败");
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_error_init(&error);
+    status = parse_structure_case("rb_multi.inp", text, &model, &spec,
+                                  &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(model.rigid_body_count == 2 && model.equation_count == 24,
+                 "两个刚性体块应保存两条记录并生成 24 个方程");
+    STRUCT_CHECK(model.rigid_bodies[0].node_count == 4 &&
+                     model.rigid_bodies[1].node_count == 4,
+                 "节点集内的 REF/ROT 节点应按旧语义跳过");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* REF NODE 与 ROT NODE 相同节点时按旧语义允许。 */
+    STRUCT_REQUIRE(build_rigid_cube(
+                       text, sizeof(text), "", "",
+                       "*RIGID BODY,NSET=TOP,REF NODE=9,ROT NODE=9\n",
+                       step_static, end_step),
+                   "构造 REF/ROT 同节点输入失败");
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_error_init(&error);
+    status = parse_structure_case("rb_same_node.inp", text, &model, &spec,
+                                  &error);
+    STRUCT_CHECK(status == CCX_OK && model.rigid_body_count == 1 &&
+                     model.equation_count == 12 &&
+                     model.rigid_bodies[0].ref_node_index ==
+                         model.rigid_bodies[0].rot_node_index,
+                 "REF NODE 与 ROT NODE 为同一节点时应按旧语义生成方程");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 解析错误边界。 */
+    STRUCT_REQUIRE(build_rigid_cube(text, sizeof(text), "", "",
+                                    "*RIGID BODY,REF NODE=9,ROT NODE=10\n",
+                                    step_static, end_step),
+                   "构造缺少 NSET 输入失败");
+    STRUCT_CHECK(rigid_parse_expect_error("rb_missing_nset.inp", text, 0,
+                                          "NSET"),
+                 "缺少 NSET 应明确报错");
+    STRUCT_REQUIRE(build_rigid_cube(text, sizeof(text), "", "",
+                                    "*RIGID BODY,NSET=TOP,ROT NODE=10\n",
+                                    step_static, end_step),
+                   "构造缺少 REF NODE 输入失败");
+    STRUCT_CHECK(rigid_parse_expect_error("rb_missing_ref.inp", text, 0,
+                                          "REF NODE"),
+                 "缺少 REF NODE 应明确报错");
+    STRUCT_REQUIRE(build_rigid_cube(text, sizeof(text), "", "",
+                                    "*RIGID BODY,NSET=TOP,REF NODE=9\n",
+                                    step_static, end_step),
+                   "构造缺少 ROT NODE 输入失败");
+    STRUCT_CHECK(rigid_parse_expect_error("rb_missing_rot.inp", text, 0,
+                                          "ROT NODE"),
+                 "缺少 ROT NODE 应明确报错");
+    STRUCT_REQUIRE(build_rigid_cube(
+                       text, sizeof(text), "", "",
+                       "*RIGID BODY,NSET=NOPE,REF NODE=9,ROT NODE=10\n",
+                       step_static, end_step),
+                   "构造未知节点集输入失败");
+    STRUCT_CHECK(rigid_parse_expect_error("rb_bad_nset.inp", text, 0,
+                                          "节点集合"),
+                 "未知节点集应明确报错");
+    STRUCT_REQUIRE(build_rigid_cube(
+                       text, sizeof(text), "", "",
+                       "*RIGID BODY,NSET=TOP,REF NODE=999,ROT NODE=10\n",
+                       step_static, end_step),
+                   "构造未知参考节点输入失败");
+    STRUCT_CHECK(rigid_parse_expect_error("rb_bad_ref.inp", text, 0,
+                                          "参考节点"),
+                 "未知 REF NODE 应明确报错");
+    STRUCT_REQUIRE(build_rigid_cube(
+                       text, sizeof(text), "", "",
+                       "*RIGID BODY,NSET=TOP,REF NODE=9,ROT NODE=999\n",
+                       step_static, end_step),
+                   "构造未知转动节点输入失败");
+    STRUCT_CHECK(rigid_parse_expect_error("rb_bad_rot.inp", text, 0,
+                                          "转动节点"),
+                 "未知 ROT NODE 应明确报错");
+    STRUCT_REQUIRE(build_rigid_cube(
+                       text, sizeof(text), "", "",
+                       "*RIGID BODY,NSET=TOP,REF NODE=abc,ROT NODE=10\n",
+                       step_static, end_step),
+                   "构造非整数 REF NODE 输入失败");
+    STRUCT_CHECK(rigid_parse_expect_error("rb_ref_text.inp", text, 0,
+                                          "REF NODE"),
+                 "非整数 REF NODE 应明确报错");
+    STRUCT_REQUIRE(build_rigid_cube(
+                       text, sizeof(text), "", "",
+                       "*RIGID BODY,NSET=TOP,REF NODE=9,ROT NODE=1.5\n",
+                       step_static, end_step),
+                   "构造非整数 ROT NODE 输入失败");
+    STRUCT_CHECK(rigid_parse_expect_error("rb_rot_text.inp", text, 0,
+                                          "ROT NODE"),
+                 "非整数 ROT NODE 应明确报错");
+    STRUCT_REQUIRE(build_rigid_cube(
+                       text, sizeof(text), "", "",
+                       "*RIGID BODY,NSET=TOP,REF NODE=9,ROT NODE=10,FOO=1\n",
+                       step_static, end_step),
+                   "构造未知选项输入失败");
+    STRUCT_CHECK(rigid_parse_expect_error("rb_bad_option.inp", text,
+                                          CCX_ERR_UNSUPPORTED, "FOO"),
+                 "未知选项应明确报错");
+    STRUCT_REQUIRE(build_rigid_cube(
+                       text, sizeof(text), "", "",
+                       "*RIGID BODY,ELSET=TOP,REF NODE=9,ROT NODE=10\n",
+                       step_static, end_step),
+                   "构造 ELSET 输入失败");
+    STRUCT_CHECK(rigid_parse_expect_error("rb_elset.inp", text,
+                                          CCX_ERR_UNSUPPORTED, "ELSET"),
+                 "ELSET 形式本阶段应明确报错");
+    STRUCT_REQUIRE(build_rigid_cube(
+                       text, sizeof(text), "", "", "",
+                       "*STEP\n*STATIC\n"
+                       "*RIGID BODY,NSET=TOP,REF NODE=9,ROT NODE=10\n",
+                       end_step),
+                   "构造步内刚性体输入失败");
+    STRUCT_CHECK(rigid_parse_expect_error("rb_in_step.inp", text, 0,
+                                          "*STEP"),
+                 "步内 *RIGID BODY 应明确报错");
+    STRUCT_REQUIRE(build_rigid_cube(
+                       text, sizeof(text), "", "",
+                       "*RIGID BODY,NSET=TOP,REF NODE=9,ROT NODE=10\n"
+                       "*RIGID BODY,NSET=TOP,REF NODE=9,ROT NODE=10\n",
+                       step_static, end_step),
+                   "构造重复刚性体输入失败");
+    STRUCT_CHECK(rigid_parse_expect_error("rb_duplicate.inp", text, 0,
+                                          "依赖自由度"),
+                 "同一从节点自由度重复定义应明确报错");
+    STRUCT_REQUIRE(build_rigid_cube(
+                       text, sizeof(text), "",
+                       "*NSET,NSET=ONLY\n9,10\n",
+                       "*RIGID BODY,NSET=ONLY,REF NODE=9,ROT NODE=10\n",
+                       step_static, end_step),
+                   "构造仅含 REF/ROT 节点集输入失败");
+    STRUCT_CHECK(rigid_parse_expect_error("rb_only_ref_rot.inp", text, 0,
+                                          "REF NODE 与 ROT NODE"),
+                 "节点集除 REF/ROT 外为空应明确报错");
+    STRUCT_REQUIRE(build_rigid_cube(text, sizeof(text), "", "",
+                                    rigid_ok, "*STEP,NLGEOM\n*STATIC\n",
+                                    end_step),
+                   "构造 NLGEOM 组合输入失败");
+    STRUCT_CHECK(rigid_parse_expect_error("rb_nlgeom.inp", text,
+                                          CCX_ERR_UNSUPPORTED, "线性静力"),
+                 "刚性体与 NLGEOM 组合应明确报错");
+    STRUCT_REQUIRE(build_rigid_cube(text, sizeof(text), "*PLASTIC\n100.,0.\n",
+                                    "", rigid_ok, step_static, end_step),
+                   "构造塑性组合输入失败");
+    STRUCT_CHECK(rigid_parse_expect_error("rb_plastic.inp", text,
+                                          CCX_ERR_UNSUPPORTED, "材料非线性"),
+                 "刚性体与材料非线性组合应明确报错");
+    STRUCT_REQUIRE(build_rigid_cube(
+                       text, sizeof(text), "",
+                       "*SURFACE,NAME=S1,TYPE=ELEMENT\n1,S1\n"
+                       "*SURFACE,NAME=S2,TYPE=ELEMENT\n1,S2\n"
+                       "*TIE,NAME=T1\nS1,S2\n",
+                       rigid_ok, step_static, end_step),
+                   "构造绑定组合输入失败");
+    STRUCT_CHECK(rigid_parse_expect_error("rb_tie.inp", text,
+                                          CCX_ERR_UNSUPPORTED, "接触/绑定"),
+                 "刚性体与接触/绑定组合应明确报错");
+    STRUCT_REQUIRE(build_rigid_cube(text, sizeof(text), "", "",
+                                    rigid_ok, "*STEP\n*DYNAMIC\n1.,1.\n",
+                                    end_step),
+                   "构造动力组合输入失败");
+    STRUCT_CHECK(rigid_parse_expect_error("rb_dynamic.inp", text,
+                                          CCX_ERR_UNSUPPORTED, "线性静力"),
+                 "刚性体与动力步组合应明确报错");
+    STRUCT_REQUIRE(build_rigid_cube(text, sizeof(text), "", "",
+                                    rigid_ok, "*STEP\n*FREQUENCY\n1\n",
+                                    end_step),
+                   "构造频率步组合输入失败");
+    STRUCT_CHECK(rigid_parse_expect_error("rb_frequency.inp", text,
+                                          CCX_ERR_UNSUPPORTED, "线性静力"),
+                 "刚性体与模态步组合应明确报错");
+    STRUCT_REQUIRE(build_rigid_cube(
+                       text, sizeof(text), "", "", rigid_ok,
+                       "*STEP\n*STATIC\n*END STEP\n*STEP\n*FREQUENCY\n1\n",
+                       end_step),
+                   "构造预载后模态组合输入失败");
+    STRUCT_CHECK(rigid_parse_expect_error("rb_preload_frequency.inp", text,
+                                          CCX_ERR_UNSUPPORTED, "线性静力"),
+                 "刚性体线性静力预载后接模态应明确报错");
+    STRUCT_REQUIRE(build_rigid_cube(
+                       text, sizeof(text), "", "", rigid_ok,
+                       "*STEP\n*STATIC\n*END STEP\n*STEP\n*DYNAMIC\n1.,1.\n",
+                       end_step),
+                   "构造预载后动力组合输入失败");
+    STRUCT_CHECK(rigid_parse_expect_error("rb_preload_dynamic.inp", text,
+                                          CCX_ERR_UNSUPPORTED, "线性静力"),
+                 "刚性体线性静力预载后接动力应明确报错");
+    STRUCT_REQUIRE(build_rigid_cube(
+                       text, sizeof(text), "", "",
+                       "*EQUATION\n2\n5,1,1.,4,1,-1.\n*RIGID BODY,NSET=TOP,"
+                       "REF NODE=9,ROT NODE=10\n",
+                       step_static, end_step),
+                   "构造方程冲突输入失败");
+    STRUCT_CHECK(rigid_parse_expect_error("rb_equation_conflict.inp", text,
+                                          0, "依赖自由度"),
+                 "刚性体从节点已被 *EQUATION 约束时应明确报错");
+
+    /* 梁节点和二维实体节点不支持刚性体从节点。 */
+    {
+        const char *beam_text =
+            "*NODE\n1,0,0,0\n2,1,0,0\n3,0,1,0\n4,0,0,1\n"
+            "*ELEMENT,TYPE=B31,ELSET=EALL\n1,1,2\n"
+            "*NSET,NSET=TOP\n2\n"
+            "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+            "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=RECT\n"
+            "0.1,0.1\n1.,0.,0.\n"
+            "*RIGID BODY,NSET=TOP,REF NODE=3,ROT NODE=4\n"
+            "*STEP\n*STATIC\n*END STEP\n";
+        const char *plane_text =
+            "*NODE\n1,0,0\n2,1,0\n3,1,1\n4,0,1\n5,0,2\n6,0,3\n"
+            "*ELEMENT,TYPE=CPS4,ELSET=EALL\n1,1,2,3,4\n"
+            "*NSET,NSET=TOP\n3\n"
+            "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+            "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n0.1\n"
+            "*RIGID BODY,NSET=TOP,REF NODE=5,ROT NODE=6\n"
+            "*STEP\n*STATIC\n*END STEP\n";
+        STRUCT_CHECK(rigid_parse_expect_error("rb_beam_node.inp", beam_text,
+                                              CCX_ERR_UNSUPPORTED, "梁/壳"),
+                     "梁节点作为刚性体从节点应明确报错");
+        STRUCT_CHECK(rigid_parse_expect_error("rb_plane_node.inp",
+                                              plane_text,
+                                              CCX_ERR_UNSUPPORTED,
+                                              "二维实体"),
+                     "二维实体节点作为刚性体从节点应明确报错");
+    }
+
+    /* 直接模型接口检查方程系数、刚体位移场、旋转中心和冲突处理。 */
+    {
+        static const double coords[4][3] = {
+            {1.0, 2.0, 3.0}, {10.0, 20.0, 30.0},
+            {1.5, 1.0, 5.0}, {-1.0, 5.0, -1.0}
+        };
+        ccx_int node_list[2] = {2, 3};
+        double t[3] = {0.1, -0.2, 0.3};
+        double rotations[4][3] = {
+            {0.0, 0.0, 0.0}, {0.01, 0.0, 0.0},
+            {0.0, -0.02, 0.0}, {0.0, 0.0, 0.03}
+        };
+        double disp[24];
+        int axis;
+        int n;
+
+        ccx_model_init(&model);
+        ccx_error_init(&error);
+        for (i = 0; i < 4; ++i) {
+            STRUCT_REQUIRE(ccx_model_add_node(
+                               &model, i + 1, coords[i], &error) == CCX_OK,
+                           error.message);
+        }
+        status = ccx_model_add_rigid_body(&model, "R", 0, 1, node_list, 2,
+                                          &error);
+        STRUCT_REQUIRE(status == CCX_OK, error.message);
+        STRUCT_CHECK(model.rigid_body_count == 1 &&
+                         model.rigid_bodies[0].node_count == 2 &&
+                         model.equation_count == 6,
+                     "直接接口应保存刚性体记录并生成 6 个方程");
+        STRUCT_CHECK(model.equations[0].term_count == 4 &&
+                         rigid_equation_has_term(&model.equations[0], 2, 1,
+                                                 1.0) &&
+                         rigid_equation_has_term(&model.equations[0], 0, 1,
+                                                 -1.0) &&
+                         rigid_equation_has_term(&model.equations[0], 1, 2,
+                                                 -2.0) &&
+                         rigid_equation_has_term(&model.equations[0], 1, 3,
+                                                 -1.0),
+                     "x 向方程系数应符合 u_x(node)-u_x(ref)-r_z*q_y+r_y*q_z=0");
+        STRUCT_CHECK(model.equations[1].term_count == 4 &&
+                         rigid_equation_has_term(&model.equations[1], 2, 2,
+                                                 1.0) &&
+                         rigid_equation_has_term(&model.equations[1], 0, 2,
+                                                 -1.0) &&
+                         rigid_equation_has_term(&model.equations[1], 1, 1,
+                                                 2.0) &&
+                         rigid_equation_has_term(&model.equations[1], 1, 3,
+                                                 -0.5),
+                     "y 向方程系数应符合 -r_z 系数与叉乘约定");
+        STRUCT_CHECK(model.equations[2].term_count == 4 &&
+                         rigid_equation_has_term(&model.equations[2], 2, 3,
+                                                 1.0) &&
+                         rigid_equation_has_term(&model.equations[2], 0, 3,
+                                                 -1.0) &&
+                         rigid_equation_has_term(&model.equations[2], 1, 1,
+                                                 1.0) &&
+                         rigid_equation_has_term(&model.equations[2], 1, 2,
+                                                 0.5),
+                     "z 向方程系数应符合 r_y 与 -r_x 约定");
+        for (n = 0; n < 4; ++n) {
+            double theta[3];
+            memset(disp, 0, sizeof(disp));
+            for (axis = 0; axis < 3; ++axis) {
+                theta[axis] = rotations[n][axis];
+                disp[0 * 6 + axis] = t[axis];
+                disp[1 * 6 + axis] = theta[axis];
+            }
+            for (i = 2; i < 4; ++i) {
+                double r[3];
+                for (axis = 0; axis < 3; ++axis) {
+                    r[axis] = coords[i][axis] - coords[0][axis];
+                }
+                disp[i * 6 + 0] = t[0] + theta[1] * r[2] -
+                                  theta[2] * r[1];
+                disp[i * 6 + 1] = t[1] + theta[2] * r[0] -
+                                  theta[0] * r[2];
+                disp[i * 6 + 2] = t[2] + theta[0] * r[1] -
+                                  theta[1] * r[0];
+            }
+            STRUCT_CHECK(rigid_equation_residual(&model, disp) < 1.0e-13,
+                         "刚体平移和小转动位移场应精确满足刚性体方程");
+        }
+        status = ccx_model_add_rigid_body(&model, "R", 0, 1, node_list, 2,
+                                          &error);
+        STRUCT_CHECK(status != CCX_OK && model.rigid_body_count == 1 &&
+                         model.equation_count == 6,
+                     "重复刚性体依赖自由度应报错且不追加方程");
+        status = ccx_model_add_rigid_body(&model, "EMPTY", 0, 1, NULL, 0,
+                                          &error);
+        STRUCT_CHECK(status != CCX_OK, "空节点列表应明确报错");
+        ccx_model_free(&model);
+
+        ccx_model_init(&model);
+        ccx_error_init(&error);
+        for (i = 0; i < 3; ++i) {
+            STRUCT_REQUIRE(ccx_model_add_node(
+                               &model, i + 1, coords[i], &error) == CCX_OK,
+                           error.message);
+        }
+        {
+            CcxMpcTerm terms[2];
+            ccx_int single_node[1] = {2};
+            terms[0].node_index = 2;
+            terms[0].dof = 1;
+            terms[0].coefficient = 1.0;
+            terms[1].node_index = 0;
+            terms[1].dof = 1;
+            terms[1].coefficient = -1.0;
+            STRUCT_REQUIRE(ccx_model_add_equation(&model, terms, 2,
+                                                  &error) == CCX_OK,
+                           error.message);
+            status = ccx_model_add_rigid_body(&model, "R", 0, 1,
+                                              single_node, 1, &error);
+            STRUCT_CHECK(status != CCX_OK && model.rigid_body_count == 0 &&
+                             model.equation_count == 1,
+                         "已作为 *EQUATION 依赖自由度的节点不能再加入刚性体");
+        }
+        ccx_model_free(&model);
+    }
+}
+
+/*
+ * 检查刚性体与桁架、实体、温度载荷、*EQUATION 链和错误组合的整体行为。
+ */
+static void test_rigid_body_overall(void)
+{
+    char text[8192];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    int status;
+    int i;
+    int axis;
+    const char *end_step = "*END STEP\n";
+
+    /* 两根竖向桁架：ROT NODE 广义力矩解析解。 */
+    STRUCT_REQUIRE(build_two_bar_rigid(
+                       text, sizeof(text), "", "", "", "",
+                       "*CLOAD\n6,2,1.\n"),
+                   "构造刚性体双桁架力矩输入失败");
+    status = run_structure_case("rb_two_bar_moment.inp", text, &model, &spec,
+                                &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    {
+        ccx_int ref = ccx_model_find_node(&model, 5);
+        ccx_int rot = ccx_model_find_node(&model, 6);
+        double q = result.displacements[rot * 3 + 1];
+        double u_ref[3];
+        double theta[3];
+        double r_data[2][3] = {{-1.0, 0.0, 0.0}, {1.0, 0.0, 0.0}};
+        double my = 0.0;
+        double force_sum = 0.0;
+
+        STRUCT_CHECK(result.free_dof_count == 2,
+                     "双桁架刚性体模型应只有 REF_z 与 ROT_y 两个自由方程");
+        STRUCT_CHECK(fabs(q - 0.005) < 1.0e-12,
+                     "ROT NODE y 广义转动应等于 2*M/(k*a^2)");
+        STRUCT_CHECK(fabs(result.displacements[2 * 3 + 2] - 0.005) < 1.0e-12 &&
+                         fabs(result.displacements[3 * 3 + 2] + 0.005) <
+                             1.0e-12,
+                     "刚性体端节点 z 位移应符合绕 REF 中心的小转动场");
+        STRUCT_CHECK(fabs(result.displacements[2 * 3 + 0]) < 1.0e-12 &&
+                         fabs(result.displacements[2 * 3 + 1]) < 1.0e-12 &&
+                         fabs(result.displacements[3 * 3 + 0]) < 1.0e-12 &&
+                         fabs(result.displacements[3 * 3 + 1]) < 1.0e-12,
+                     "绕 y 轴小转动不产生端节点 x、y 平移");
+        STRUCT_CHECK(fabs(result.displacements[ref * 3 + 2]) < 1.0e-12,
+                     "纯力矩下 REF 节点平移应为零");
+        for (axis = 0; axis < 3; ++axis) {
+            u_ref[axis] = result.displacements[ref * 3 + axis];
+            theta[axis] = result.displacements[rot * 3 + axis];
+        }
+        for (i = 0; i < 2; ++i) {
+            int node_index = i == 0 ? 2 : 3;
+            double expected[3];
+            expected[0] = u_ref[0] + theta[1] * r_data[i][2] -
+                          theta[2] * r_data[i][1];
+            expected[1] = u_ref[1] + theta[2] * r_data[i][0] -
+                          theta[0] * r_data[i][2];
+            expected[2] = u_ref[2] + theta[0] * r_data[i][1] -
+                          theta[1] * r_data[i][0];
+            STRUCT_CHECK(fabs(result.displacements[node_index * 3 + 0] -
+                              expected[0]) < 1.0e-12 &&
+                             fabs(result.displacements[node_index * 3 + 1] -
+                                  expected[1]) < 1.0e-12 &&
+                             fabs(result.displacements[node_index * 3 + 2] -
+                                  expected[2]) < 1.0e-12,
+                         "刚性体从节点位移应精确满足 u=u_ref+theta×r");
+        }
+        for (i = 0; i < 2; ++i) {
+            double x = model.nodes[i].xyz[0];
+            double z = model.nodes[i].xyz[2];
+            double fx = result.reactions[i * 3 + 0];
+            double fz = result.reactions[i * 3 + 2];
+            my += z * fx - x * fz;
+        }
+        for (i = 0; i < 4; ++i) {
+            force_sum += result.reactions[i * 3 + 0] +
+                         result.reactions[i * 3 + 1] +
+                         result.reactions[i * 3 + 2];
+        }
+        STRUCT_CHECK(fabs(my + 1.0) < 1.0e-10,
+                     "固定端反力矩应平衡 ROT NODE 的广义力矩");
+        STRUCT_CHECK(fabs(force_sum) < 1.0e-10,
+                     "全部结构节点反力合力应为零");
+        STRUCT_CHECK(fabs(result.reactions[rot * 3 + 1] + 1.0) < 1.0e-10,
+                     "ROT NODE 广义自由度反力应等于外加力矩的负值");
+        STRUCT_CHECK(fabs(result.reactions[2 * 3 + 2] - 0.5) < 1.0e-10 &&
+                         fabs(result.reactions[3 * 3 + 2] + 0.5) < 1.0e-10,
+                     "刚性体从节点反力应等于杆端约束力");
+        STRUCT_CHECK(result.max_free_residual < 1.0e-10,
+                     "刚性体力矩算例自由方程残差过大");
+    }
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 两根竖向桁架：REF NODE 集中力解析解。 */
+    STRUCT_REQUIRE(build_two_bar_rigid(
+                       text, sizeof(text), "", "", "", "",
+                       "*CLOAD\n5,3,2.\n"),
+                   "构造刚性体双桁架集中力输入失败");
+    status = run_structure_case("rb_two_bar_force.inp", text, &model, &spec,
+                                &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    {
+        ccx_int rot = ccx_model_find_node(&model, 6);
+        double ground_fz = result.reactions[0 * 3 + 2] +
+                           result.reactions[1 * 3 + 2];
+        STRUCT_CHECK(fabs(result.displacements[2 * 3 + 2] - 0.01) < 1.0e-12 &&
+                         fabs(result.displacements[3 * 3 + 2] - 0.01) <
+                             1.0e-12,
+                     "REF 节点竖向集中力应使两端节点产生 P/(2*k) 平移");
+        STRUCT_CHECK(fabs(result.displacements[rot * 3 + 1]) < 1.0e-12,
+                     "对称平移载荷下 ROT NODE 广义转动应为零");
+        STRUCT_CHECK(fabs(ground_fz + 2.0) < 1.0e-10,
+                     "固定端总反力应平衡 REF NODE 集中力");
+    }
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 两根竖向桁架：温度载荷与刚性体组合。 */
+    STRUCT_REQUIRE(build_two_bar_rigid(
+                       text, sizeof(text), "*EXPANSION\n1.e-5\n", "", "", "",
+                       ""),
+                   "构造刚性体双桁架温度输入失败");
+    /* 在分析步内追加温度载荷。 */
+    {
+        size_t used = strlen(text);
+        char *end_marker;
+
+        end_marker = strstr(text, "*END STEP");
+        STRUCT_REQUIRE(end_marker != NULL, "缺少分析步结束标记");
+        *end_marker = '\0';
+        used = strlen(text);
+        STRUCT_REQUIRE(struct_append(text, sizeof(text), &used,
+                                     "*TEMPERATURE\nALLN,100.\n"
+                                     "*END STEP\n"),
+                       "追加刚性体温度载荷失败");
+    }
+    status = run_structure_case("rb_two_bar_thermal.inp", text, &model, &spec,
+                                &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    {
+        STRUCT_CHECK(fabs(result.displacements[2 * 3 + 2] - 0.001) < 1.0e-12 &&
+                         fabs(result.displacements[3 * 3 + 2] - 0.001) <
+                             1.0e-12,
+                     "刚性体两端节点自由热膨胀应为 alpha*dT*L");
+        STRUCT_CHECK(fabs(result.displacements[4 * 3 + 2] - 0.001) < 1.0e-12,
+                     "REF 节点应随刚性体自由热膨胀平移");
+        STRUCT_CHECK(fabs(result.element_stress[0]) < 1.0e-10 &&
+                         fabs(result.element_stress[1]) < 1.0e-10,
+                     "刚性体自由热膨胀杆应力应为零");
+    }
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* *EQUATION 链式依赖：附加节点依赖刚性体从节点。 */
+    STRUCT_REQUIRE(build_two_bar_rigid(
+                       text, sizeof(text), "", "",
+                       "*EQUATION\n2\n7,3,1.,3,3,-1.\n", "",
+                       "*CLOAD\n6,2,1.\n"),
+                   "构造刚性体链式方程输入失败");
+    status = run_structure_case("rb_equation_chain.inp", text, &model, &spec,
+                                &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    {
+        ccx_int node7 = ccx_model_find_node(&model, 7);
+        STRUCT_CHECK(node7 != CCX_INDEX_NONE &&
+                         fabs(result.displacements[node7 * 3 + 2] -
+                              result.displacements[2 * 3 + 2]) < 1.0e-12,
+                     "链式 *EQUATION 应从刚性体从节点位移正确展开");
+        STRUCT_CHECK(result.free_dof_count == 2,
+                     "链式方程不应增加自由方程数");
+    }
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 非零指定位移与刚性体按既有规则拒绝。 */
+    STRUCT_REQUIRE(build_two_bar_rigid(
+                       text, sizeof(text), "",
+                       "*BOUNDARY\n5,3,3,0.01\n", "", "",
+                       "*CLOAD\n6,2,1.\n"),
+                   "构造非零边界组合输入失败");
+    status = run_structure_case("rb_nonzero_boundary.inp", text, &model,
+                                &spec, &result, &error);
+    STRUCT_CHECK(status != CCX_OK && strstr(error.message, "非零指定位移") !=
+                                         NULL,
+                 "刚性体与非零指定位移组合应明确报错");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 刚性体之后追加的同依赖自由度 *EQUATION 应在求解前明确报错。 */
+    STRUCT_REQUIRE(build_two_bar_rigid(
+                       text, sizeof(text), "", "",
+                       "*EQUATION\n2\n3,3,1.,5,3,-1.\n", "",
+                       "*CLOAD\n6,2,1.\n"),
+                   "构造刚性体后方程冲突输入失败");
+    status = run_structure_case("rb_equation_after.inp", text, &model, &spec,
+                                &result, &error);
+    STRUCT_CHECK(status != CCX_OK && strstr(error.message, "依赖自由度") !=
+                                         NULL,
+                 "刚性体后的重复依赖自由度应明确报错");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* C3D8 立方体：顶面刚性体承受绕 y 轴力矩。 */
+    STRUCT_REQUIRE(build_rigid_cube(
+                       text, sizeof(text), "",
+                       "*NSET,NSET=BOT\n1,2,3,4\n*BOUNDARY\nBOT,1,3\n",
+                       "*RIGID BODY,NSET=TOP,REF NODE=9,ROT NODE=10\n",
+                       "*STEP\n*STATIC\n*CLOAD\n10,2,1.\n", end_step),
+                   "构造立方体刚性体力矩输入失败");
+    status = run_structure_case("rb_cube_moment.inp", text, &model, &spec,
+                                &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    {
+        ccx_int ref = ccx_model_find_node(&model, 9);
+        ccx_int rot = ccx_model_find_node(&model, 10);
+        double u_ref[3];
+        double theta[3];
+        double my = 0.0;
+        double fy = 0.0;
+        double fz = 0.0;
+
+        STRUCT_CHECK(result.free_dof_count == 6,
+                     "立方体刚性体顶面应保留 6 个刚性主自由度");
+        for (axis = 0; axis < 3; ++axis) {
+            u_ref[axis] = result.displacements[ref * 3 + axis];
+            theta[axis] = result.displacements[rot * 3 + axis];
+        }
+        STRUCT_CHECK(fabs(theta[1]) > 1.0e-6,
+                     "绕 y 轴力矩应产生非零 y 向小转动");
+        for (i = 5; i <= 8; ++i) {
+            ccx_int node = ccx_model_find_node(&model, i);
+            double r[3];
+            double expected[3];
+            for (axis = 0; axis < 3; ++axis) {
+                r[axis] = model.nodes[node].xyz[axis] -
+                          model.nodes[ref].xyz[axis];
+            }
+            expected[0] = u_ref[0] + theta[1] * r[2] -
+                          theta[2] * r[1];
+            expected[1] = u_ref[1] + theta[2] * r[0] -
+                          theta[0] * r[2];
+            expected[2] = u_ref[2] + theta[0] * r[1] -
+                          theta[1] * r[0];
+            STRUCT_CHECK(fabs(result.displacements[node * 3 + 0] -
+                              expected[0]) < 1.0e-12 &&
+                             fabs(result.displacements[node * 3 + 1] -
+                                  expected[1]) < 1.0e-12 &&
+                             fabs(result.displacements[node * 3 + 2] -
+                                  expected[2]) < 1.0e-12,
+                         "立方体顶面节点应满足刚性小转动位移场");
+        }
+        for (i = 1; i <= 4; ++i) {
+            ccx_int node = ccx_model_find_node(&model, i);
+            double x = model.nodes[node].xyz[0];
+            double z = model.nodes[node].xyz[2];
+            double fx = result.reactions[node * 3 + 0];
+            double fzv = result.reactions[node * 3 + 2];
+            my += z * fx - x * fzv;
+            fy += result.reactions[node * 3 + 1];
+            fz += fzv;
+        }
+        STRUCT_CHECK(fabs(my + 1.0) < 1.0e-9,
+                     "立方体固定底面反力矩应平衡顶面刚性体力矩");
+        STRUCT_CHECK(fabs(fy) < 1.0e-9 && fabs(fz) < 1.0e-9,
+                     "立方体固定底面反力合力应为零");
+        STRUCT_CHECK(fabs(result.reactions[rot * 3 + 1] + 1.0) < 1.0e-9,
+                     "立方体 ROT NODE 广义反力应等于外加力矩负值");
+    }
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* C3D8 立方体：重力体力与顶面刚性体组合。 */
+    STRUCT_REQUIRE(build_rigid_cube(
+                       text, sizeof(text), "*DENSITY\n1.\n",
+                       "*NSET,NSET=BOT\n1,2,3,4\n*BOUNDARY\nBOT,1,3\n",
+                       "*RIGID BODY,NSET=TOP,REF NODE=9,ROT NODE=10\n",
+                       "*STEP\n*STATIC\n*DLOAD\n"
+                       "EALL,GRAV,9.81,0.,0.,-1.\n", end_step),
+                   "构造立方体刚性体重力输入失败");
+    status = run_structure_case("rb_cube_gravity.inp", text, &model, &spec,
+                                &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    {
+        ccx_int ref = ccx_model_find_node(&model, 9);
+        ccx_int rot = ccx_model_find_node(&model, 10);
+        double u_ref[3];
+        double theta[3];
+        double fz = 0.0;
+
+        for (axis = 0; axis < 3; ++axis) {
+            u_ref[axis] = result.displacements[ref * 3 + axis];
+            theta[axis] = result.displacements[rot * 3 + axis];
+        }
+        for (i = 1; i <= 4; ++i) {
+            ccx_int node = ccx_model_find_node(&model, i);
+            fz += result.reactions[node * 3 + 2];
+        }
+        STRUCT_CHECK(fabs(fz - 9.81) < 1.0e-8,
+                     "固定底面竖向反力总和应等于立方体重量");
+        for (i = 5; i <= 8; ++i) {
+            ccx_int node = ccx_model_find_node(&model, i);
+            double r[3];
+            double expected[3];
+            for (axis = 0; axis < 3; ++axis) {
+                r[axis] = model.nodes[node].xyz[axis] -
+                          model.nodes[ref].xyz[axis];
+            }
+            expected[0] = u_ref[0] + theta[1] * r[2] -
+                          theta[2] * r[1];
+            expected[1] = u_ref[1] + theta[2] * r[0] -
+                          theta[0] * r[2];
+            expected[2] = u_ref[2] + theta[0] * r[1] -
+                          theta[1] * r[0];
+            STRUCT_CHECK(fabs(result.displacements[node * 3 + 0] -
+                              expected[0]) < 1.0e-12 &&
+                             fabs(result.displacements[node * 3 + 1] -
+                                  expected[1]) < 1.0e-12 &&
+                             fabs(result.displacements[node * 3 + 2] -
+                                  expected[2]) < 1.0e-12,
+                         "重力作用下顶面节点仍应满足刚性体位移关系");
+        }
+    }
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
  * 运行全部阶段3结构单元和整体算例测试。
  * argc、argv：命令行参数，可选第一个参数为测试工作目录。
  * 返回值：全部通过返回 0，否则返回 1。
@@ -4543,6 +5423,8 @@ int main(int argc, char *argv[])
     test_shell_offset_overall();
     test_beam_offset_modules();
     test_beam_offset_overall();
+    test_rigid_body_input_and_equations();
+    test_rigid_body_overall();
     if (g_struct_failures == 0) {
         printf("结构单元测试通过：%d 项检查\n", g_struct_checks);
     } else {

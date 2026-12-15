@@ -280,7 +280,7 @@
 - 曲线 `B32` 梁、变截面梁和梁温度载荷。
 - 非平面壳、壳截面偏移 `OFFSET`、复合材料壳、节点厚度 `NODAL THICKNESS`、壳 `ORIENTATION`、壳温度载荷和 `S4R` 减缩积分沙漏控制；`S4R` 当前采用 2x2 积分，`S8R` 采用 2x2 积分。
 - 非线性弹簧、弹簧/阻尼器方向 `ORIENTATION`、`*DASHPOT` 频率/温度相关系数和动力学中的阻尼贡献；阻尼器在线性静力中只校验定义并贡献零刚度。
-- `*EQUATION,REMOVE`、`*EQUATION,REMOVE ALL`、非齐次约束、`*DISTRIBUTING`、`*DISTRIBUTING COUPLING`、`*RIGID BODY`、耦合方向 `ORIENTATION` 和耦合自由度 4 到 6。
+- `*EQUATION,REMOVE`、`*EQUATION,REMOVE ALL`、非齐次约束、`*DISTRIBUTING`、`*DISTRIBUTING COUPLING`、耦合方向 `ORIENTATION` 和耦合自由度 4 到 6（`*RIGID BODY` 的线性小变形形式已由阶段27支持，见阶段27条目；非线性组合仍不支持）。
 - 非零指定位移；`*BOUNDARY` 只接受固定零位移，支持自由度 1 到 6。
 - 梁/壳/连接单元上的温度载荷；温度载荷仍只用于实体单元。
 - 梁截面弯曲/剪切应力分布输出、壳弯曲应力和厚度方向应力输出；梁当前输出中点轴向应力，壳当前输出中面各面内积分点的膜应力与膜应变。
@@ -347,3 +347,15 @@
 | 壳非线性膜热应变与内力 | `src/nlgeom.c` 的 `nl_shell_force_only`、`nl_shell_internal`、结果收集；复用 `ccx_shell_thermal_load`/`ccx_shell_global_to_local` | 局部膜内力扣除积分点形函数插值温差乘单元平均 secant 系数的各向同性膜热应变，弯曲/横向剪切不含热应变，S4R/S8R 积分规则和钻转稳定保持既有；自由膨胀面内均匀，约束双轴热应力 `-E*alpha_eff*ΔT/(1-ν)` |
 | 分析路径与组合限制 | `src/nlgeom.c` 的 `nl_validate_geometry`、`nl_assemble_system`、`nl_collect_element_results` | 非线性静力温度扩展到桁架 T3D2、B31/B32/B31R/B32R 和 S3/S4/S4R/S6/S8/S8R；`*TEMPERATURE` ramp、`*STATIC,DIRECT`、`*STEP,INC`、线搜索/回退/收敛提交沿用；温度+机械/离心/重力/压力/分布载荷组合；超弹性温度、二维/轴对称、连接单元、非实体材料非线性以及非实体温度+接触/绑定明确拒绝；三维实体逐积分点温度路径不变 |
 | 测试覆盖 | `tests/test_nlgeom.c` | `test_nlgeom` 271 增至 692 项（+421），合计 21396 增至 21817 项；覆盖解析/错误边界、自由/约束热膨胀、温度相关平均温度与 B32 权重、小载荷线性/非线性一致性、DIRECT 大温差多增量历史、温度相关 E 刚度变化、节点厚度壳和组合限制；阶段25未新增官方算例，既有 20 个官方算例、46 项比较全部回归通过 |
+
+## 阶段27线性刚性体约束扩展
+
+以下功能在阶段26目录重构之后新增，当前有效限制以 `records/limitations.md` 的阶段10至阶段27节为准。
+
+| 功能 | 新模块/接口 | 验证 |
+| --- | --- | --- |
+| `*RIGID BODY` 输入解析与模型保存 | `src/input/input_rigid.c` 的 `handle_rigid_body`；`src/input/input_internal.h` 声明；`src/input/input.c` 关键字分派和解析末组合校验；`include/model.h` 的 `CcxRigidBody` 和 `CcxModel.rigid_bodies/rigid_body_count/rigid_body_capacity`；`src/model/model_rigid.c` 的 `ccx_model_add_rigid_body` | 必须位于 `*STEP` 前，只接受并强制要求 `NSET`、`REF NODE`、`ROT NODE`；`ELSET` 明确报未支持，未知选项/缺项/非整数节点号/未知节点或集合/空集合/数据行/步内出现/重复依赖自由度明确报错；支持多块、节点集展开、集合内 REF/ROT 节点按旧语义跳过、REF 与 ROT 相同节点；记录由模型拥有并在 `ccx_model_free` 释放 |
+| 线性刚性体 MPC 方程生成 | `src/model/model_rigid.c` 的 `ccx_model_add_rigid_body`；`include/model.h` 声明 | 对每个非 REF/ROT 从节点生成 `u_j(node)-u_j(ref)-Σ_k c_jk q_k=0`，`r=x_node-x_ref`、`c q=r×q`（反对称系数矩阵 `[[0,-r_z,r_y],[r_z,0,-r_x],[-r_y,r_x,0]]`），`q` 为 ROT NODE 1～3 自由度；REF 坐标为转动中心、ROT 坐标不进入系数；方程追加到既有 `CcxModel.equations`，依赖自由度重复检查并支持既有链式消元 |
+| 自由度类别与组合校验 | `src/model/model_rigid.c` 的 `ccx_model_validate_rigid_bodies`；`src/input/input.c` 解析末组合校验；`src/analysis/analysis.c` 的 `ccx_analysis_validate_model`；`src/analysis/analysis_static.c`、`analysis_eigen.c`、`dynamics.c`、`nlgeom.c` 入口拒绝 | 从节点必须为仅含三个平移自由度的三维实体/三维桁架节点；梁、壳、二维/轴对称实体节点和使用 4～6 自由度的弹簧/阻尼器节点明确报错；`*STEP,NLGEOM`、材料非线性、接触/绑定、模态、屈曲、动力及线性静力预载后续分析明确报错；非零指定位移与 MPC 既有组合拒绝规则继续生效 |
+| 线性静力路径接入 | 复用 `src/analysis/analysis.c` 的 `ccx_analysis_build_active_mask`/`ccx_model_has_nonzero_constraint` 和 `analysis_static.c` 的依赖自由度递归消元、载荷/温度投影与反力恢复；`src/analysis/analysis_results.c` 的结果恢复 | REF/ROT 主自由度即使没有单元连接也通过方程项进入活动掩码；`*CLOAD`（REF/ROT 节点）、`*DLOAD` 压力/重力/离心、温度和 `*EQUATION` 链均按既有装配经展开系数投影；NSET 节点位移/反力按消元恢复，固定支座反力与力矩满足平衡，ROT 节点 1～3 自由度按广义转角/广义力矩解释 |
+| 测试覆盖 | `tests/test_structures.c` 新增刚性体输入/方程与整体测试、`tests/compare_rigidbody_examples.py`、`tests/run_official_solids.sh` | `test_structures` 由 9888 增至 10015 项（+127），合计 21817 增至 21944 项；覆盖解析正例/错误边界、方程系数与刚体位移场、REF 转动中心、重复/冲突/非法组合、双桁架解析（力矩、REF 集中力、温度、链式方程、非零边界拒绝、方程冲突）、C3D8 立方体顶面刚性体力矩与重力、反力/力矩平衡及官方 `beamprb` 逐节点位移比较（1 项，最大相对差 `1.025e-6`、最大绝对差 `1.000e-10`）；当前 21 个官方算例、47 项比较通过 |

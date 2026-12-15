@@ -24,6 +24,7 @@ COMMON_SOURCES = \
 	src/model/model_section.c \
 	src/model/model_load.c \
 	src/model/model_contact.c \
+	src/model/model_rigid.c \
 	src/elements/element_types.c \
 	src/materials/material.c \
 	src/materials/material_nl.c \
@@ -64,6 +65,7 @@ COMMON_SOURCES = \
 	src/input/input_section.c \
 	src/input/input_load.c \
 	src/input/input_contact.c \
+	src/input/input_rigid.c \
 	src/input/input_step.c \
 	src/input/input_output.c \
 	src/output/output.c \

@@ -32,29 +32,31 @@ src/
 | `src/core/main.c` | 256 | 命令行入口、输入读取、分析调度和结果输出入口 |
 | `src/core/common.c` | 124 | 数值字符串解析、通用辅助和错误处理 |
 
-### src/input（8 个源文件、1 个内部头）
+### src/input（9 个源文件、1 个内部头）
 
 | 文件 | 行数 | 职责 |
 | --- | --- | --- |
-| `src/input/input.c` | 1147 | 解析器核心：关键字行解析、数据块调度、输入文件入口和最终状态校验 |
+| `src/input/input.c` | 1171 | 解析器核心：关键字行解析、数据块调度、输入文件入口和最终状态校验 |
 | `src/input/input_mesh.c` | 463 | 节点、单元、集合和标题数据块解析 |
 | `src/input/input_material.c` | 840 | 材料及弹性、塑性、循环硬化、蠕变、超弹性、密度、膨胀数据块解析 |
 | `src/input/input_section.c` | 690 | 实体/梁/壳截面、节点厚度、弹簧和阻尼器解析 |
 | `src/input/input_load.c` | 1119 | 边界、振幅、集中力、温度、分布载荷、初始条件和约束解析 |
 | `src/input/input_contact.c` | 714 | 表面、表面行为、摩擦、接触对、间隙、绑定和耦合解析 |
+| `src/input/input_rigid.c` | 131 | `*RIGID BODY` 关键字解析、选项校验、节点集展开和刚性体模型接口调用 |
 | `src/input/input_step.c` | 725 | 分析步及静力/动力/频率/屈曲/阻尼/预载控制解析 |
 | `src/input/input_output.c` | 401 | 打印和文件输出请求解析 |
 | `src/input/input_internal.h` | 253 | 输入解析器内部类型、宏和跨源文件解析函数声明 |
 
-### src/model（5 个源文件、1 个内部头）
+### src/model（6 个源文件、1 个内部头）
 
 | 文件 | 行数 | 职责 |
 | --- | --- | --- |
-| `src/model/model.c` | 493 | 模型初始化/释放、节点/单元/材料查找、节点/单元/集合添加和动态数组扩展 |
+| `src/model/model.c` | 497 | 模型初始化/释放、节点/单元/材料查找、节点/单元/集合添加和动态数组扩展 |
 | `src/model/model_material.c` | 1107 | 弹性、塑性、循环硬化、蠕变、超弹性、密度和膨胀材料参数设置 |
 | `src/model/model_section.c` | 639 | 实体/梁/壳截面、梁壳偏移、节点厚度、弹簧和阻尼器模型接口 |
 | `src/model/model_load.c` | 770 | 振幅、约束、集中载荷、压力、重力、离心力和初始温度 |
 | `src/model/model_contact.c` | 751 | 方程、表面、相互作用、表面行为、摩擦、接触对、间隙和绑定 |
+| `src/model/model_rigid.c` | 323 | 刚性体记录保存、线性刚性体多点约束方程生成和从节点自由度类别校验 |
 | `src/model/model_internal.h` | 23 | 模型模块内部跨源文件辅助函数声明 |
 
 ### src/elements（16 个源文件、3 个内部头）
@@ -174,6 +176,13 @@ src/
 - 拆分前：`src/` 根目录 21 个源文件，最大 `input.c` 6209 行、`nlgeom.c` 4215 行、`model.c` 3744 行、`analysis.c` 3180 行。
 - 拆分后：`src/` 下 9 个子目录，共 53 个 `.c` 文件、10 个内部 `.h` 文件；最大 `src/materials/material_nl.c` 1234 行，其次 `src/elements/shell.c` 1209 行、`src/analysis/dynamics_system.c` 1199 行、`src/elements/solid_geometry.c` 1175 行、`src/input/input.c` 1147 行、`src/input/input_load.c` 1119 行、`src/model/model_material.c` 1107 行、`src/analysis/analysis_static.c` 1105 行、`src/analysis/nlgeom.c` 1093 行、`src/materials/hyperelastic.c` 1037 行。
 - 所有源文件均不超过 1500 行；单文件平均行数明显下降，模块边界按职责划分。
+
+## 阶段27新增文件
+
+- 阶段27在线性静力路径实现 `*RIGID BODY`，在阶段26目录结构中新增 `src/input/input_rigid.c` 和 `src/model/model_rigid.c`，并把二者加入 `Makefile` 的 `COMMON_SOURCES`；未改变模块边界、公开头文件位置或构建规则。
+- 修改的已有源文件行数：`src/input/input.c` 1171 行、`src/model/model.c` 497 行、`src/analysis/analysis.c` 770 行、`src/analysis/analysis_static.c` 1112 行、`src/analysis/analysis_eigen.c` 642 行、`src/analysis/dynamics.c` 775 行、`src/analysis/nlgeom.c` 1098 行；其余模块保持不变。
+- 阶段27后 `src/` 下共 55 个 `.c` 文件和 10 个内部 `.h` 文件，所有 `.c` 文件仍不超过 1500 行，最大源文件仍为 `src/materials/material_nl.c` 1234 行。
+- 新增测试比较脚本 `tests/compare_rigidbody_examples.py`（79 行），并在 `tests/run_official_solids.sh` 中接入官方 `beamprb` 逐节点位移比较；`tests/test_structures.c` 增加刚性体解析、方程、整体解析、温度/重力、链式方程和组合拒绝测试。
 
 ## 阶段26验证
 

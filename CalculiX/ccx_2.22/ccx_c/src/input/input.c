@@ -879,6 +879,8 @@ static int process_keyword_line(CcxParserState *state, char *line)
         status = handle_nodal_thickness(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*EQUATION")) {
         status = handle_equation(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*RIGID BODY")) {
+        status = handle_rigid_body(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*SURFACE")) {
         status = handle_surface(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*SURFACE INTERACTION")) {
@@ -1056,6 +1058,28 @@ static int validate_final_state(CcxParserState *state)
                                                     state->error) != CCX_OK) {
         stamp_error_line(state);
         return state->error->code;
+    }
+    if (state->model->rigid_body_count > 0) {
+        if (state->spec->nlgeom || !state->spec->has_static ||
+            state->spec->has_dynamic || state->spec->has_frequency ||
+            state->spec->has_buckle) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*RIGID BODY 本阶段只支持线性静力分析，不支持几何"
+                          "非线性、模态、屈曲或动力组合");
+            return state->error->code;
+        }
+        if (ccx_model_has_material_nonlinearity(state->model) ||
+            state->model->contact_pair_count > 0 ||
+            state->model->tie_count > 0) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*RIGID BODY 暂不支持与材料非线性或接触/绑定组合");
+            return state->error->code;
+        }
+        if (ccx_model_validate_rigid_bodies(state->model,
+                                            state->error) != CCX_OK) {
+            stamp_error_line(state);
+            return state->error->code;
+        }
     }
     return CCX_OK;
 }

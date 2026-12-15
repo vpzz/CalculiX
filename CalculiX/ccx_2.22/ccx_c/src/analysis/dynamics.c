@@ -445,6 +445,11 @@ int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
         ccx_error_set(error, CCX_ERR_INPUT, 0, "当前分析步不是 *DYNAMIC");
         return error->code;
     }
+    if (model->rigid_body_count > 0) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "*RIGID BODY 暂不支持结构动力学分析");
+        return error->code;
+    }
     if (spec->nlgeom) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "当前阶段动力学只支持线性弹性，不接受 NLGEOM");

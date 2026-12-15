@@ -19,3 +19,13 @@ for CASE in planestrain planestrain2 beam8p beam10p beamt4 achtelc axial beamd3;
     python3 "$SCRIPT_DIR/compare_solid_examples.py" "$CASE" \
         "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
 done
+
+OUTPUT_DIR="$PROJECT_DIR/tests/output/solids/beamprb"
+rm -rf "$OUTPUT_DIR"
+mkdir -p "$OUTPUT_DIR"
+(
+    cd "$OUTPUT_DIR"
+    "$CCX_C" "$OFFICIAL_TEST_DIR/beamprb.inp" > run.log
+)
+python3 "$SCRIPT_DIR/compare_rigidbody_examples.py" \
+    "$OFFICIAL_TEST_DIR/beamprb.frd.ref" "$OUTPUT_DIR/beamprb.frd"
