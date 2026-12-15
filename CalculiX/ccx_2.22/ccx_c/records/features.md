@@ -1,4 +1,4 @@
-# 阶段1至阶段9功能与模块对应表（含阶段10至阶段18扩展）
+# 阶段1至阶段9功能与模块对应表（含阶段10至阶段19扩展）
 
 阶段1至阶段9各会话完成报告中的限制已合并去重到 `records/limitations.md`；本文件保留按功能模块和阶段的原始登记。
 
@@ -175,6 +175,20 @@
 | 分析路径 | `src/analysis.c` 线性静力装配与模型校验、`src/nlgeom.c` 非线性静力外载装配、`src/dynamics.c` 动力限制、`src/analysis.c` 频率/屈曲入口 | 线性静力、静力预载后频率（离心预载提高频率）、非线性静力小载荷与线性一致、死载荷按分析步时间/振幅缩放、动力步 CENTRIF 明确报错、频率步沿用不接受新载荷错误 |
 | `*EL PRINT,CENT` 输出 | `include/analysis.h` 的 `el_print_cent`；`src/input.c` 的 `parse_el_print_data` 和 `*EL FILE` CENT 拒绝；`src/output.c` 的 `write_dat_centrifugal` | `S,CENT` 同时输出、应力块之后输出离心力块、无离心载荷单元输出 0、ELSET 过滤、模态/屈曲打印拒绝；官方 `achtelc` 比较 |
 | 官方 `achtelc` 算例 | `tests/run_official_solids.sh` 新增 `achtelc`；`tests/compare_solid_examples.py` 解析并比较离心力 ω² 块 | C3D20R、NSET/ELSET GENERATE、DENSITY、`*DLOAD,CENTRIF`、`*EL PRINT,S,CENT`；位移、单元平均应力和离心力块与 `achtelc.dat.ref` 一致 |
+
+## 阶段19轴对称减缩积分单元 `CAX4R`/`CAX8R`
+
+以下功能在阶段18之后新增，当前有效限制以 `records/limitations.md` 的阶段10至阶段19节为准。
+
+| 功能 | 新模块/接口 | 验证 |
+| --- | --- | --- |
+| `CAX4R`、`CAX8R` 单元类型 | `include/element_types.h` 枚举；`src/element_types.c` 类型表项和 `ccx_element_type_is_axisymmetric`；`src/output.c` FRD 二维类型码 | 类型名称解析、节点数 4/8、二维每节点 2 自由度、轴对称标识、FRD 映射、形状函数单位分解/导数零和/正雅可比测试 |
+| 轴对称减缩积分与刚度 | `src/solid.c` 的 `ccx_solid_quadrature`：`CAX4R` 原点单点积分（权重 4），`CAX8R` 2x2 高斯积分（4 点权重 1）；沿用轴对称 `2*pi*r*det(J)` 测度、环向 `N_i/r` 应变项和三维各向同性材料矩阵 | 积分点坐标与权重和、刚度对称、刚体平移/转动零力、常应变场应变能与三维本构应力、积分点结果、负半径错误测试 |
+| `CAX4R` 轴对称沙漏稳定 | `src/solid.c` 的 `solid_hourglass_accumulate`/`solid_hourglass_modes`：引入 `CAX4R` 单点减缩识别，按 `2*pi*r` 体积测度积分，径向分量包含环向沙漏应变 `u_r/r` 的贡献，系数 0.01 与剪切模量缩放；`CAX8R` 不设置沙漏项 | 沙漏刚度对称、非零、对刚体平移/常应变线性场零作用、畸变几何正交性、径向能量大于轴向以确认环向项参与、随剪切模量缩放、`CAX8R` 零沙漏矩阵测试 |
+| 质量、体力、热载荷与积分规则 | `src/solid.c` 的 `solid_load_quadrature` 为 `CAX4R` 返回 2x2、为 `CAX8R` 返回 3x3 完全积分规则（质量与 GRAV/CENTRIF 使用）；热载荷沿用减缩积分规则 | 畸变几何质量总量、重力合力、离心力合力与完全积分解析积分值比较；自由热膨胀场下内部力与减缩积分热载荷一致 |
+| 积分点结果外推 | `src/solid.c` 的 `extrapolation_basis_family` 为 `CAX8R` 选用 4 项双线性基，`CAX4R` 单点结果常值外推 | `CAX8R` 常数场、双线性场 8 节点外推；`CAX4R` 单点常值外推测试 |
+| 分析路径与整体算例 | 既有轴对称线性静力、自由热膨胀、压力、GRAV/CENTRIF、温度、约束和非零指定位移路径自动覆盖新类型；模态与动力通过既有实体质量/刚度路径接入 | `CAX4R`/`CAX8R` 厚壁圆筒内压与 Lamé 解、旋转厚壁圆筒离心解析解、自由热膨胀、均匀轴向非零指定位移解析应力、`*SOLID SECTION` 厚度行正反例；单自由度模态特征值与 `K_ii/M_ii`、单自由度阶跃动力响应与解析解；二维几何非线性仍明确拒绝 |
+| 官方 `axial` 算例 | `tests/run_official_solids.sh` 新增 `axial`；`tests/compare_solid_examples.py` 增加按算例容差（位移 rel 2e-2/abs 1e-6，应力平均 rel 1e-2/abs 5e-3） | `CAX8R`、`CENTRIF`、`*SOLID SECTION` 厚度行 `1.57d0`；位移最大相对差约 1.0%、单元平均应力最大相对差约 0.46%，2 项比较通过 |
 
 ## 阶段9总体验证与接口清理
 

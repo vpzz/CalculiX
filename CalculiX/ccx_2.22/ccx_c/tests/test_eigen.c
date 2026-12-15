@@ -615,6 +615,103 @@ static void test_eigen_errors(void)
 }
 
 /*
+ * 检查 CAX4R 与 CAX8R 的单自由度轴向模态频率与单元刚度/质量一致性。
+ * 矩形轴对称单元 r∈[1,2]、z∈[0,1] 全部径向约束、除节点 3 轴向自由度外
+ * 其余轴向自由度全部固定，特征值应等于 K_ii/M_ii。
+ */
+static void test_axisym_reduced_frequency(void)
+{
+    static const char *const cax4r_input =
+        "*NODE\n1,1,0,0\n2,2,0,0\n3,2,1,0\n4,1,1,0\n"
+        "*ELEMENT,TYPE=CAX4R,ELSET=EALL\n1,1,2,3,4\n"
+        "*MATERIAL,NAME=MAT\n*ELASTIC\n1000.,0.3\n*DENSITY\n2.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=MAT\n"
+        "*BOUNDARY\n1,1,2\n2,1,2\n4,1,2\n3,1,1\n"
+        "*STEP\n*FREQUENCY\n1\n*END STEP\n";
+    static const char *const cax8r_input =
+        "*NODE\n"
+        "1,1,0,0\n2,2,0,0\n3,2,1,0\n4,1,1,0\n"
+        "5,1.5,0,0\n6,2,0.5,0\n7,1.5,1,0\n8,1,0.5,0\n"
+        "*ELEMENT,TYPE=CAX8R,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n"
+        "*MATERIAL,NAME=MAT\n*ELASTIC\n1000.,0.3\n*DENSITY\n2.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=MAT\n"
+        "*BOUNDARY\n1,1,2\n2,1,2\n4,1,2\n5,1,2\n6,1,2\n7,1,2\n"
+        "8,1,2\n3,1,1\n"
+        "*STEP\n*FREQUENCY\n1\n*END STEP\n";
+    static const double quad_coords[8][3] = {
+        {1.0, 0.0, 0.0}, {2.0, 0.0, 0.0}, {2.0, 1.0, 0.0},
+        {1.0, 1.0, 0.0}, {1.5, 0.0, 0.0}, {2.0, 0.5, 0.0},
+        {1.5, 1.0, 0.0}, {1.0, 0.5, 0.0}
+    };
+    struct {
+        const char *name;
+        const char *input;
+        CcxElementType type;
+    } cases[2] = {
+        {"eigen_cax4r.inp", cax4r_input, CCX_ELEMENT_CAX4R},
+        {"eigen_cax8r.inp", cax8r_input, CCX_ELEMENT_CAX8R}
+    };
+    size_t case_index;
+
+    for (case_index = 0; case_index < 2; ++case_index) {
+        CcxModel model;
+        CcxAnalysisSpec spec;
+        CcxEigenResult result;
+        CcxError error;
+        CcxSolidGeometry geometry;
+        CcxMaterial material;
+        const CcxElementTypeInfo *info;
+        double stiffness[16 * 16];
+        double mass[16 * 16];
+        double expected_eigenvalue;
+        int dof_count;
+        int index;
+        int status;
+
+        status = run_eigen_case(cases[case_index].name,
+                                cases[case_index].input, &model, &spec,
+                                &result, &error);
+        EIGEN_REQUIRE(status == CCX_OK, error.message);
+        EIGEN_REQUIRE(result.mode_count == 1,
+                      "轴对称减缩单元单自由度模型应返回一个模态");
+        info = ccx_element_type_info(cases[case_index].type);
+        EIGEN_REQUIRE(info != NULL, "轴对称减缩单元类型信息缺失");
+        ccx_error_init(&error);
+        status = ccx_solid_geometry_init(
+            cases[case_index].type, (const double (*)[3])quad_coords,
+            info->node_count, 1.0, &geometry, &error);
+        EIGEN_REQUIRE(status == CCX_OK, error.message);
+        memset(&material, 0, sizeof(material));
+        snprintf(material.name, sizeof(material.name), "MAT");
+        material.young = 1000.0;
+        material.poisson = 0.3;
+        material.elastic_defined = 1;
+        material.density = 2.0;
+        material.density_defined = 1;
+        dof_count = info->node_count * 2;
+        memset(stiffness, 0, sizeof(stiffness));
+        memset(mass, 0, sizeof(mass));
+        status = ccx_solid_stiffness(&geometry, &material, stiffness, &error);
+        EIGEN_REQUIRE(status == CCX_OK, error.message);
+        status = ccx_solid_mass(&geometry, &material, mass, &error);
+        EIGEN_REQUIRE(status == CCX_OK, error.message);
+        index = 2 * 2 + 1;
+        expected_eigenvalue = stiffness[index * dof_count + index] /
+                              mass[index * dof_count + index];
+        EIGEN_CHECK(fabs(result.eigenvalues[0] - expected_eigenvalue) <=
+                        1.0e-8 * fabs(expected_eigenvalue),
+                    "CAX4R/CAX8R 单自由度模态特征值应与 K_ii/M_ii 一致");
+        EIGEN_CHECK(fabs(result.omegas[0] -
+                         sqrt(expected_eigenvalue)) <=
+                        1.0e-8 * sqrt(expected_eigenvalue),
+                    "CAX4R/CAX8R 单自由度角频率应与 K_ii/M_ii 一致");
+        ccx_eigen_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+}
+
+/*
  * 运行阶段4全部单元和整体算例测试。
  * argc、argv：命令行参数，可选第一个参数为测试工作目录。
  * 返回值：全部通过返回 0，否则返回 1。
@@ -629,6 +726,7 @@ int main(int argc, char *argv[])
     test_temperature_dependent_eigen();
     test_beam_eigen();
     test_eigen_errors();
+    test_axisym_reduced_frequency();
     if (g_eigen_failures == 0) {
         printf("模态与屈曲测试通过：%d 项检查\n", g_eigen_checks);
     } else {

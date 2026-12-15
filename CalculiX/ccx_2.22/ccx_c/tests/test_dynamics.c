@@ -1,4 +1,5 @@
 #include "analysis.h"
+#include "element.h"
 #include "input.h"
 #include "model.h"
 #include "output.h"
@@ -847,6 +848,123 @@ static void test_dynamics_centrifugal_rejection(void)
 }
 
 /*
+ * 检查 CAX4R 与 CAX8R 的质量路径和单自由度轴向阶跃动力响应。
+ * 矩形轴对称单元 r∈[1,2]、z∈[0,1] 只保留节点 3 轴向自由度，
+ * 由单元刚度/质量得到 ω，阶跃力 F=1 的解析位移为 (F/k)(1-cos(ωt))。
+ */
+static void test_axisym_reduced_dynamics(void)
+{
+    static const double quad_coords[8][3] = {
+        {1.0, 0.0, 0.0}, {2.0, 0.0, 0.0}, {2.0, 1.0, 0.0},
+        {1.0, 1.0, 0.0}, {1.5, 0.0, 0.0}, {2.0, 0.5, 0.0},
+        {1.5, 1.0, 0.0}, {1.0, 0.5, 0.0}
+    };
+    struct {
+        const char *name;
+        const char *type_name;
+        const char *nodes;
+        const char *element;
+        const char *boundary;
+        CcxElementType type;
+    } cases[2] = {
+        {
+            "dyn_cax4r.inp", "CAX4R",
+            "1,1,0,0\n2,2,0,0\n3,2,1,0\n4,1,1,0\n",
+            "1,1,2,3,4\n",
+            "1,1,2\n2,1,2\n4,1,2\n3,1,1\n",
+            CCX_ELEMENT_CAX4R
+        },
+        {
+            "dyn_cax8r.inp", "CAX8R",
+            "1,1,0,0\n2,2,0,0\n3,2,1,0\n4,1,1,0\n"
+            "5,1.5,0,0\n6,2,0.5,0\n7,1.5,1,0\n8,1,0.5,0\n",
+            "1,1,2,3,4,5,6,7,8\n",
+            "1,1,2\n2,1,2\n4,1,2\n5,1,2\n6,1,2\n7,1,2\n"
+            "8,1,2\n3,1,1\n",
+            CCX_ELEMENT_CAX8R
+        }
+    };
+    size_t case_index;
+
+    for (case_index = 0; case_index < 2; ++case_index) {
+        CcxSolidGeometry geometry;
+        CcxMaterial material;
+        CcxError error;
+        const CcxElementTypeInfo *info;
+        double stiffness[16 * 16];
+        double mass[16 * 16];
+        double k;
+        double m;
+        double omega;
+        double period;
+        double dt;
+        double time;
+        double analytic_u;
+        char text[4096];
+        CcxModel model;
+        CcxAnalysisSpec spec;
+        CcxStaticResult result;
+        int dof_count;
+        int index;
+        int status;
+
+        info = ccx_element_type_info(cases[case_index].type);
+        DYN_REQUIRE(info != NULL, "轴对称减缩单元类型信息缺失");
+        ccx_error_init(&error);
+        status = ccx_solid_geometry_init(
+            cases[case_index].type, (const double (*)[3])quad_coords,
+            info->node_count, 1.0, &geometry, &error);
+        DYN_REQUIRE(status == CCX_OK, error.message);
+        memset(&material, 0, sizeof(material));
+        snprintf(material.name, sizeof(material.name), "MAT");
+        material.young = 1000.0;
+        material.poisson = 0.3;
+        material.elastic_defined = 1;
+        material.density = 2.0;
+        material.density_defined = 1;
+        dof_count = info->node_count * 2;
+        memset(stiffness, 0, sizeof(stiffness));
+        memset(mass, 0, sizeof(mass));
+        status = ccx_solid_stiffness(&geometry, &material, stiffness, &error);
+        DYN_REQUIRE(status == CCX_OK, error.message);
+        status = ccx_solid_mass(&geometry, &material, mass, &error);
+        DYN_REQUIRE(status == CCX_OK, error.message);
+        index = 2 * 2 + 1;
+        k = stiffness[index * dof_count + index];
+        m = mass[index * dof_count + index];
+        omega = sqrt(k / m);
+        period = 2.0 * 3.14159265358979323846 / omega;
+        dt = period / 1000.0;
+        time = 250.0 * dt;
+        analytic_u = (1.0 - cos(omega * time)) / k;
+        snprintf(text, sizeof(text),
+                 "*NODE,NSET=NALL\n%s"
+                 "*ELEMENT,TYPE=%s,ELSET=EALL\n%s"
+                 "*MATERIAL,NAME=MAT\n*ELASTIC\n1000.,0.3\n*DENSITY\n2.\n"
+                 "*SOLID SECTION,ELSET=EALL,MATERIAL=MAT\n"
+                 "*BOUNDARY\n%s"
+                 "*STEP\n*DYNAMIC,ALPHA=0.\n%.17g,%.17g\n"
+                 "*CLOAD\n3,2,1.\n"
+                 "*NODE PRINT,NSET=NALL\nU,V\n*END STEP\n",
+                 cases[case_index].nodes, cases[case_index].type_name,
+                 cases[case_index].element, cases[case_index].boundary,
+                 dt, time);
+        status = run_dyn_case(cases[case_index].name, text, &model, &spec,
+                              &result, &error);
+        DYN_REQUIRE(status == CCX_OK, error.message);
+        DYN_CHECK(result.is_dynamic && !result.is_explicit &&
+                      result.free_dof_count == 1,
+                  "轴对称减缩单元动力模型应只有 1 个自由方程");
+        DYN_CHECK(fabs(result.displacements[2 * 3 + 1] - analytic_u) <=
+                      2.0e-3 * fabs(analytic_u),
+                  "CAX4R/CAX8R 单自由度阶跃动力位移应与解析响应一致");
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+}
+
+/*
  * 运行全部阶段8结构动力学测试。
  * argc、argv：命令行参数，可选第一个参数为测试工作目录。
  * 返回值：全部通过返回 0，否则返回 1。
@@ -862,6 +980,7 @@ int main(int argc, char *argv[])
     test_explicit_dynamics();
     test_temperature_dependent_dynamics();
     test_dynamics_centrifugal_rejection();
+    test_axisym_reduced_dynamics();
     if (g_dyn_failures == 0) {
         printf("结构动力学测试通过：%d 项检查\n", g_dyn_checks);
     } else {

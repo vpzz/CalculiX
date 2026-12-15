@@ -1,4 +1,4 @@
-# 阶段1至阶段9及阶段10至阶段18扩展关键字登记表
+# 阶段1至阶段9及阶段10至阶段19扩展关键字登记表
 
 手册位置统一指 CalculiX 2.22 User's Manual 的 "Input deck format" 章节中同名关键字条目。
 
@@ -6,7 +6,7 @@
 | --- | --- | --- | --- | --- |
 | `*HEADING` | 无选项；必须位于 `*STEP` 前 | 标题文本行，至少一行，内容不参与力学计算 | `handle_heading`、`parse_heading_data`、`BLOCK_HEADING` | 官方 `beamt4`；阶段16 `*HEADING` 正反向输入测试 |
 | `*NODE` | `NSET` | 节点号[,x[,y[,z]]] | `handle_node`、`parse_node_data` | 单杆、实体、梁壳、官方 b31 |
-| `*ELEMENT` | `TYPE=T3D2/CPS3/CPE3/CPS4/CPE4/CPS4R/CPE4R/CPS6/CPE6/CPS8/CPE8/CAX3/CAX4/CAX6/CAX8/C3D4/C3D6/C3D8/C3D8R/C3D10/C3D15/C3D20/C3D20R/B31/B32/B31R/B32R/S3/S4/S4R/S6/S8/S8R/SPRINGA/SPRING1/SPRING2/DASHPOTA/DASHPOT1/DASHPOT2`、`ELSET` | 单元号,节点连接，允许逗号续行 | `handle_element`、`parse_element_data` | 全部类型测试、官方算例、阶段12减缩积分单元测试、阶段13轴对称单元测试 |
+| `*ELEMENT` | `TYPE=T3D2/CPS3/CPE3/CPS4/CPE4/CPS4R/CPE4R/CPS6/CPE6/CPS8/CPE8/CAX3/CAX4/CAX6/CAX8/CAX4R/CAX8R/C3D4/C3D6/C3D8/C3D8R/C3D10/C3D15/C3D20/C3D20R/B31/B32/B31R/B32R/S3/S4/S4R/S6/S8/S8R/SPRINGA/SPRING1/SPRING2/DASHPOTA/DASHPOT1/DASHPOT2`、`ELSET` | 单元号,节点连接，允许逗号续行 | `handle_element`、`parse_element_data` | 全部类型测试、官方算例、阶段12减缩积分单元测试、阶段13轴对称单元测试、阶段19轴对称减缩单元测试与官方 `axial` |
 | `*NSET` | `NSET`、`GENERATE` | 普通：节点号列表；GENERATE：起始节点,终止节点[,增量]，要求起始≥1、终止≥起始、增量≥1 | `handle_nset`、`parse_nset_data` | 单杆、实体、梁壳输入；阶段16 GENERATE 正反向测试和官方 `beamt4` |
 | `*ELSET` | `ELSET`、`GENERATE` | 普通：单元号列表；GENERATE：起始单元,终止单元[,增量]，要求起始≥1、终止≥起始、增量≥1 | `handle_elset`、`parse_elset_data` | 单杆、梁壳输入；阶段16 GENERATE 正反向测试和官方 `beamt4` |
 | `*BOUNDARY` | `AMPLITUDE` | 节点号或节点集名,起始自由度[,终止自由度[,指定位移值]]，自由度 1 到 6；非零值支持线性/非线性静力，动态/模态/屈曲仍只接受零值 | `handle_boundary`、`parse_boundary_data`、`apply_boundary` | 单杆、实体、梁扭转、壳弯曲、耦合、非线性指定位移与边界振幅测试 |
@@ -19,7 +19,7 @@
 | `*AMPLITUDE` | `NAME`、`TIME=STEP TIME/TOTAL TIME` | 多行时间,比例数据对，时间严格递增 | `handle_amplitude`、`parse_amplitude_data`、`ccx_model_add_amplitude_point` | 循环加载立方体、振幅插值、线性静力拒绝与错误输入 |
 | `*DENSITY` | 无选项 | 正的常密度值 | `handle_density`、`parse_density_data` | C3D8 重力、梁/壳重力 |
 | `*EXPANSION` | `TYPE=ISO/ISOTROPIC`、`ZERO` | 常值单行：热膨胀系数；温度相关多行：热膨胀系数,温度（温度严格递增，不能与常值行混用，数据点 ZERO 一致） | `handle_expansion`、`parse_expansion_data`、`ccx_model_set_expansion`、`ccx_model_add_expansion_point` | 实体温度测试；阶段16 温度相关解析/插值/错误测试和官方 `beamt4` |
-| `*SOLID SECTION` | `ELSET`、`MATERIAL`、`OFFSET=0` | 桁架面积或平面二维厚度；轴对称单元厚度行可省略（省略按 1 占位，存在时必须为正且计算中忽略）；三维实体无数据行 | `handle_solid_section`、`parse_section_data`、块结束校验 | 单杆、全部实体、官方 planestrain、阶段13轴对称截面测试 |
+| `*SOLID SECTION` | `ELSET`、`MATERIAL`、`OFFSET=0` | 桁架面积或平面二维厚度；轴对称单元（含 `CAX4R`/`CAX8R`）厚度行可省略（省略按 1 占位，存在时必须为正且计算中忽略，超过一行报错）；三维实体无数据行 | `handle_solid_section`、`parse_section_data`、块结束校验 | 单杆、全部实体、官方 planestrain、官方 `axial`、阶段13轴对称截面测试、阶段19 `CAX4R`/`CAX8R` 厚度行正反例测试 |
 | `*BEAM SECTION` | `ELSET`、`MATERIAL`、`SECTION=RECT/CIRC/PIPE/BOX` | RECT/CIRC 一到两个尺寸；PIPE 外半径和壁厚；BOX 六参数 a,b,t1,t2,t3,t4；可选局部 1 方向行 | `handle_beam_section`、`parse_beam_section_data`、`ccx_model_add_beam_section`、`ccx_beam_section_properties` | B31/B32/B31R/B32R、官方 b31、PIPE/BOX 解析和错误截面 |
 | `*SHELL SECTION` | `ELSET`、`MATERIAL`、`OFFSET=0` | 一个正的厚度 | `handle_shell_section`、`parse_shell_section_data` | S4 拉伸、压力和弯曲 |
 | `*SPRING` | `ELSET` | SPRING1/2 的方向行（整数）和线性刚度行 | `handle_spring`、`parse_spring_data` | SPRINGA/SPRING1/SPRING2 算例 |

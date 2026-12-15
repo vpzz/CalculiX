@@ -843,6 +843,22 @@ static void test_nlgeom_errors(void)
         "*SOLID SECTION,ELSET=E,MATERIAL=M\n1.\n"
         "*BOUNDARY\n1,1,2\n4,1,1\n"
         "*STEP,NLGEOM\n*STATIC\n*CLOAD\n2,1,1.\n*END STEP\n";
+    const char *axisymmetric_quad =
+        "*NODE\n1,1,0,0\n2,2,0,0\n3,2,1,0\n4,1,1,0\n"
+        "*ELEMENT,TYPE=CAX4R,ELSET=E\n1,1,2,3,4\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+        "*SOLID SECTION,ELSET=E,MATERIAL=M\n"
+        "*BOUNDARY\n1,2,2\n"
+        "*STEP,NLGEOM\n*STATIC\n*CLOAD\n2,1,1.\n*END STEP\n";
+    const char *axisymmetric_quad8 =
+        "*NODE\n"
+        "1,1,0,0\n2,2,0,0\n3,2,1,0\n4,1,1,0\n"
+        "5,1.5,0,0\n6,2,0.5,0\n7,1.5,1,0\n8,1,0.5,0\n"
+        "*ELEMENT,TYPE=CAX8R,ELSET=E\n1,1,2,3,4,5,6,7,8\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+        "*SOLID SECTION,ELSET=E,MATERIAL=M\n"
+        "*BOUNDARY\n1,2,2\n"
+        "*STEP,NLGEOM\n*STATIC\n*CLOAD\n2,1,1.\n*END STEP\n";
     char text[4096];
     CcxModel model;
     CcxAnalysisSpec spec;
@@ -854,6 +870,22 @@ static void test_nlgeom_errors(void)
                          &error);
     NL_CHECK(status != CCX_OK && strstr(error.message, "二维实体") != NULL,
              "几何非线性暂不支持二维实体时应明确报错");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_nl_case("nl_error_cax4r.inp", axisymmetric_quad, &model,
+                         &spec, &result, &error);
+    NL_CHECK(status != CCX_OK && strstr(error.message, "二维实体") != NULL,
+             "CAX4R 几何非线性应明确报错");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_nl_case("nl_error_cax8r.inp", axisymmetric_quad8, &model,
+                         &spec, &result, &error);
+    NL_CHECK(status != CCX_OK && strstr(error.message, "二维实体") != NULL,
+             "CAX8R 几何非线性应明确报错");
     ccx_static_result_free(&result);
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);

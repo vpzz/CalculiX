@@ -106,6 +106,12 @@ static const CcxQuadraturePoint quad8_rule_points[] = {
      ccx_gauss3_weight_outer * ccx_gauss3_weight_outer}
 };
 
+/* 八节点四边形（含 CAX8R）用于质量和体力积分的 3x3 完全积分规则视图。 */
+static const CcxQuadratureRule quad8_full_rule = {
+    (int)(sizeof(quad8_rule_points) / sizeof(quad8_rule_points[0])),
+    quad8_rule_points
+};
+
 static const CcxQuadraturePoint tet1_rule_points[] = {
     {{0.25, 0.25, 0.25}, 1.0 / 6.0}
 };
@@ -359,11 +365,14 @@ const CcxQuadratureRule *ccx_solid_quadrature(CcxElementType type)
         return &quad4_rule;
     case CCX_ELEMENT_CPS4R:
     case CCX_ELEMENT_CPE4R:
+    case CCX_ELEMENT_CAX4R:
         return &quad1_rule;
     case CCX_ELEMENT_CPS8:
     case CCX_ELEMENT_CPE8:
     case CCX_ELEMENT_CAX8:
         return &quad8_rule;
+    case CCX_ELEMENT_CAX8R:
+        return &quad4_rule;
     case CCX_ELEMENT_C3D4:
         return &tet1_rule;
     case CCX_ELEMENT_C3D10:
@@ -393,7 +402,7 @@ const CcxQuadratureRule *ccx_solid_quadrature(CcxElementType type)
 static int solid_is_reduced_one_point(CcxElementType type)
 {
     return type == CCX_ELEMENT_CPS4R || type == CCX_ELEMENT_CPE4R ||
-           type == CCX_ELEMENT_C3D8R;
+           type == CCX_ELEMENT_C3D8R || type == CCX_ELEMENT_CAX4R;
 }
 
 /*
@@ -412,12 +421,17 @@ static int solid_plane_strain_type(CcxElementType type)
  * 返回用于质量矩阵和体力载荷积分的规则。
  * type：单元类型。减缩积分四节点四边形和八节点六面体的质量与体力使用
  * 完全积分，使单元体积、总质量和总重力载荷保持精确；其他类型沿用其标准规则。
+ * 轴对称 CAX4R 的质量和体力使用 2x2 完全积分，CAX8R 使用 3x3 完全积分；
  * 返回值：积分规则只读视图，无效类型返回 NULL。
  */
 static const CcxQuadratureRule *solid_load_quadrature(CcxElementType type)
 {
-    if (type == CCX_ELEMENT_CPS4R || type == CCX_ELEMENT_CPE4R) {
+    if (type == CCX_ELEMENT_CPS4R || type == CCX_ELEMENT_CPE4R ||
+        type == CCX_ELEMENT_CAX4R) {
         return &quad4_full_rule;
+    }
+    if (type == CCX_ELEMENT_CAX8R) {
+        return &quad8_full_rule;
     }
     if (type == CCX_ELEMENT_C3D8R) {
         return &hex8_full_rule;
@@ -728,6 +742,8 @@ static int solid_hourglass_modes(const CcxSolidGeometry *geometry,
  * 单元刚度矩阵，函数在其上累加沙漏贡献；error：错误对象。
  * 沙漏刚度按各正交模态的物理梯度积分计算，每个模态的缩放为
  * kappa*G*integral(|grad(N*gamma)|^2 dV)，其中 kappa 为沙漏控制系数。
+ * 轴对称 CAX4R 使用 2*pi*r 体积测度，并在径向自由度分量的梯度积分中
+ * 加入环向沙漏应变 u_r/r 的贡献；轴向分量只使用径向和轴向梯度。
  * 返回值：成功返回 CCX_OK，输入无效或积分失败返回相应错误码。
  */
 static int solid_hourglass_accumulate(const CcxSolidGeometry *geometry,
@@ -742,8 +758,12 @@ static int solid_hourglass_accumulate(const CcxSolidGeometry *geometry,
     CcxMaterial resolved_material;
     double weight;
     double gradient;
+    double hoop_gradient;
+    double point_radius = 0.0;
     double integral;
+    double hoop_integral;
     double scale;
+    double radial_scale;
     double value;
     int mode_count = 0;
     int node_count;
@@ -757,6 +777,7 @@ static int solid_hourglass_accumulate(const CcxSolidGeometry *geometry,
     int axis;
     int component;
     int status;
+    int axisymmetric;
 
     if (geometry == NULL || material == NULL || stiffness == NULL) {
         ccx_error_set(error, CCX_ERR_MODEL, 0, "沙漏刚度输入为空");
@@ -789,9 +810,11 @@ static int solid_hourglass_accumulate(const CcxSolidGeometry *geometry,
     dof_per_node = geometry->dof_per_node;
     dof_count = node_count * dof_per_node;
     dimension = geometry->dimension;
+    axisymmetric = ccx_element_type_is_axisymmetric(geometry->type);
     fill_rule = (dimension == 2) ? &quad4_full_rule : &hex8_full_rule;
     for (mode = 0; mode < mode_count; ++mode) {
         integral = 0.0;
+        hoop_integral = 0.0;
         for (point = 0; point < fill_rule->point_count; ++point) {
             status = ccx_solid_shape_evaluate(geometry,
                                               &fill_rule->points[point],
@@ -800,7 +823,19 @@ static int solid_hourglass_accumulate(const CcxSolidGeometry *geometry,
                 return status;
             }
             weight = fill_rule->points[point].weight * shape.jacobian_det;
-            if (dimension == 2) {
+            if (axisymmetric) {
+                point_radius = 0.0;
+                for (node = 0; node < node_count; ++node) {
+                    point_radius += shape.shape[node] *
+                                    geometry->node_coordinates[node][0];
+                }
+                if (!(point_radius > 0.0) || !isfinite(point_radius)) {
+                    ccx_error_set(error, CCX_ERR_MODEL, 0,
+                                  "轴对称单元沙漏积分半径必须为正");
+                    return error->code;
+                }
+                weight *= 2.0 * ccx_pi * point_radius;
+            } else if (dimension == 2) {
                 weight *= geometry->thickness;
             }
             for (axis = 0; axis < dimension; ++axis) {
@@ -811,12 +846,27 @@ static int solid_hourglass_accumulate(const CcxSolidGeometry *geometry,
                 }
                 integral += weight * gradient * gradient;
             }
+            if (axisymmetric) {
+                gradient = 0.0;
+                for (node = 0; node < node_count; ++node) {
+                    gradient += modes[mode][node] * shape.shape[node];
+                }
+                hoop_gradient = gradient / point_radius;
+                hoop_integral += weight * hoop_gradient * hoop_gradient;
+            }
         }
         scale = CCX_HOURGLASS_COEFFICIENT * shear * integral;
+        radial_scale = scale;
+        if (axisymmetric) {
+            radial_scale = CCX_HOURGLASS_COEFFICIENT * shear *
+                           (integral + hoop_integral);
+        }
         for (node = 0; node < node_count; ++node) {
             for (node_j = 0; node_j < node_count; ++node_j) {
-                value = scale * modes[mode][node] * modes[mode][node_j];
                 for (component = 0; component < dof_per_node; ++component) {
+                    value = (axisymmetric && component == 0 ? radial_scale
+                                                            : scale) *
+                            modes[mode][node] * modes[mode][node_j];
                     stiffness[(size_t)(node * dof_per_node + component) *
                                   (size_t)dof_count +
                               (size_t)(node_j * dof_per_node + component)] +=
@@ -2683,13 +2733,17 @@ static int invert_square(const double *matrix, int size, double *inverse,
  * 选择节点外推所用的多项式基函数族。
  * geometry：实体单元几何。C3D20R 虽使用 20 节点形状函数族，但只有 8 个减缩
  * 积分点，因此外推基函数采用与 HEX8 相同的 8 项三线性基；其他类型沿用形状
- * 函数族。返回值：用于多项式基函数的形状函数族。
+ * 函数族。CAX8R 使用 8 节点形状函数族但只有 4 个 2x2 积分点，外推基函数
+ * 采用与 QUAD4 相同的 4 项双线性基。返回值：用于多项式基函数的形状函数族。
  */
 static CcxShapeFamily extrapolation_basis_family(
     const CcxSolidGeometry *geometry)
 {
     if (geometry->type == CCX_ELEMENT_C3D20R) {
         return CCX_SHAPE_HEX8;
+    }
+    if (geometry->type == CCX_ELEMENT_CAX8R) {
+        return CCX_SHAPE_QUAD4;
     }
     return geometry->info->family;
 }

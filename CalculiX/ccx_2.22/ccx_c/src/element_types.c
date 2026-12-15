@@ -44,7 +44,9 @@ static const CcxElementTypeInfo element_type_table[] = {
     {"CAX3", CCX_ELEMENT_CAX3, CCX_SHAPE_TRI3, CCX_CATEGORY_SOLID, 2, 3, 2, 3, 3, 2},
     {"CAX4", CCX_ELEMENT_CAX4, CCX_SHAPE_QUAD4, CCX_CATEGORY_SOLID, 2, 4, 2, 4, 4, 2},
     {"CAX6", CCX_ELEMENT_CAX6, CCX_SHAPE_TRI6, CCX_CATEGORY_SOLID, 2, 6, 2, 3, 3, 3},
-    {"CAX8", CCX_ELEMENT_CAX8, CCX_SHAPE_QUAD8, CCX_CATEGORY_SOLID, 2, 8, 2, 9, 4, 3}
+    {"CAX8", CCX_ELEMENT_CAX8, CCX_SHAPE_QUAD8, CCX_CATEGORY_SOLID, 2, 8, 2, 9, 4, 3},
+    {"CAX4R", CCX_ELEMENT_CAX4R, CCX_SHAPE_QUAD4, CCX_CATEGORY_SOLID, 2, 4, 2, 1, 4, 2},
+    {"CAX8R", CCX_ELEMENT_CAX8R, CCX_SHAPE_QUAD8, CCX_CATEGORY_SOLID, 2, 8, 2, 4, 4, 3}
 };
 
 /*
@@ -88,10 +90,11 @@ int ccx_element_type_from_name(const char *name, CcxElementType *type)
 /*
  * 判断单元类型是否为轴对称实体单元。
  * type：单元类型编号。
- * 返回值：CAX3、CAX4、CAX6 或 CAX8 返回 1，其他类型返回 0。
+ * 返回值：CAX3、CAX4、CAX6、CAX8、CAX4R 或 CAX8R 返回 1，其他类型返回 0。
  */
 int ccx_element_type_is_axisymmetric(CcxElementType type)
 {
     return type == CCX_ELEMENT_CAX3 || type == CCX_ELEMENT_CAX4 ||
-           type == CCX_ELEMENT_CAX6 || type == CCX_ELEMENT_CAX8;
+           type == CCX_ELEMENT_CAX6 || type == CCX_ELEMENT_CAX8 ||
+           type == CCX_ELEMENT_CAX4R || type == CCX_ELEMENT_CAX8R;
 }
