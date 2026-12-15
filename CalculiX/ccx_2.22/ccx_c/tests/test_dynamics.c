@@ -3836,6 +3836,296 @@ static void test_rigid_body_rotational_dynamics(void)
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
 }
+
+/*
+ * 比较两个动力结果前 node_count 个节点的位移与转角最大绝对差。
+ * a、b：待比较结果；node_count：比较的节点数量。
+ * 返回值：最大绝对差。
+ */
+static double kinematic_dynamic_result_difference(const CcxStaticResult *a,
+                                                  const CcxStaticResult *b,
+                                                  ccx_int node_count)
+{
+    double maximum = 0.0;
+    ccx_int i;
+
+    for (i = 0; i < node_count * 3; ++i) {
+        double difference = fabs(a->displacements[i] - b->displacements[i]);
+
+        if (difference > maximum) {
+            maximum = difference;
+        }
+        difference = fabs(a->rotations[i] - b->rotations[i]);
+        if (difference > maximum) {
+            maximum = difference;
+        }
+    }
+    return maximum;
+}
+
+/*
+ * 计算动力结果前 node_count 个节点位移和转角的最大绝对值。
+ * result：动力结果；node_count：节点数量。返回值：最大绝对值。
+ */
+static double kinematic_dynamic_result_scale(const CcxStaticResult *result,
+                                             ccx_int node_count)
+{
+    double scale = 0.0;
+    ccx_int i;
+
+    for (i = 0; i < node_count * 3; ++i) {
+        if (fabs(result->displacements[i]) > scale) {
+            scale = fabs(result->displacements[i]);
+        }
+        if (fabs(result->rotations[i]) > scale) {
+            scale = fabs(result->rotations[i]);
+        }
+    }
+    return scale;
+}
+
+/*
+ * 检查 *KINEMATIC 转动耦合在隐式/显式动力中的响应、参考节点质量/转动
+ * 惯量投影和显式质量限制。
+ */
+static void test_kinematic_rotational_dynamics(void)
+{
+    static const char *const b31_implicit_coupled =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,2,0,0\n"
+        "*ELEMENT,TYPE=B31,ELSET=E1\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n*DENSITY\n1.\n"
+        "*BEAM SECTION,ELSET=E1,MATERIAL=EL,SECTION=RECT\n"
+        "0.1,0.1\n0.,1.,0.\n"
+        "*BOUNDARY\n1,1,6\n"
+        "*SURFACE,TYPE=NODE,NAME=TIP\n2\n"
+        "*COUPLING,REF NODE=3,SURFACE=TIP,CONSTRAINT NAME=C1\n"
+        "*KINEMATIC\n4,6\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.1\n*CLOAD\n3,4,1.\n*END STEP\n";
+    static const char *const b31_implicit_plain =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n"
+        "*ELEMENT,TYPE=B31,ELSET=E1\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n*DENSITY\n1.\n"
+        "*BEAM SECTION,ELSET=E1,MATERIAL=EL,SECTION=RECT\n"
+        "0.1,0.1\n0.,1.,0.\n"
+        "*BOUNDARY\n1,1,6\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.1\n*CLOAD\n2,4,1.\n*END STEP\n";
+    static const char *const s4_explicit_coupled =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n5,2,0,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=E1\n1,1,2,3,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n*DENSITY\n1.\n"
+        "*SHELL SECTION,ELSET=E1,MATERIAL=EL\n0.1\n"
+        "*BOUNDARY\n1,1,6\n4,1,6\n"
+        "*SURFACE,TYPE=NODE,NAME=TIP\n2\n"
+        "*COUPLING,REF NODE=5,SURFACE=TIP,CONSTRAINT NAME=C1\n"
+        "*KINEMATIC\n4,6\n"
+        "*STEP\n*DYNAMIC,EXPLICIT\n0.001,0.1\n*CLOAD\n5,5,1.\n*END STEP\n";
+    static const char *const s4_explicit_plain =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n5,2,0,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=E1\n1,1,2,3,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n*DENSITY\n1.\n"
+        "*SHELL SECTION,ELSET=E1,MATERIAL=EL\n0.1\n"
+        "*BOUNDARY\n1,1,6\n4,1,6\n"
+        "*STEP\n*DYNAMIC,EXPLICIT\n0.001,0.1\n*CLOAD\n2,5,1.\n*END STEP\n";
+    static const char *const b32_explicit_coupled =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0.5,0,0\n3,1,0,0\n4,2,0,0\n"
+        "*ELEMENT,TYPE=B32,ELSET=E1\n1,1,2,3\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n*DENSITY\n1.\n"
+        "*BEAM SECTION,ELSET=E1,MATERIAL=EL,SECTION=RECT\n"
+        "0.1,0.1\n0.,1.,0.\n"
+        "*BOUNDARY\n1,1,6\n"
+        "*SURFACE,TYPE=NODE,NAME=TIP\n3\n"
+        "*COUPLING,REF NODE=4,SURFACE=TIP,CONSTRAINT NAME=C1\n"
+        "*KINEMATIC\n4,6\n"
+        "*STEP\n*DYNAMIC,EXPLICIT\n0.001,0.1\n*CLOAD\n4,4,1.\n*END STEP\n";
+    static const char *const b32_explicit_plain =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0.5,0,0\n3,1,0,0\n"
+        "*ELEMENT,TYPE=B32,ELSET=E1\n1,1,2,3\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n*DENSITY\n1.\n"
+        "*BEAM SECTION,ELSET=E1,MATERIAL=EL,SECTION=RECT\n"
+        "0.1,0.1\n0.,1.,0.\n"
+        "*BOUNDARY\n1,1,6\n"
+        "*STEP\n*DYNAMIC,EXPLICIT\n0.001,0.1\n*CLOAD\n3,4,1.\n*END STEP\n";
+    static const char *const b31_explicit =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,2,0,0\n"
+        "*ELEMENT,TYPE=B31,ELSET=E1\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n*DENSITY\n1.\n"
+        "*BEAM SECTION,ELSET=E1,MATERIAL=EL,SECTION=RECT\n"
+        "0.1,0.1\n0.,1.,0.\n"
+        "*BOUNDARY\n1,1,6\n"
+        "*SURFACE,TYPE=NODE,NAME=TIP\n2\n"
+        "*COUPLING,REF NODE=3,SURFACE=TIP,CONSTRAINT NAME=C1\n"
+        "*KINEMATIC\n4,6\n"
+        "*STEP\n*DYNAMIC,EXPLICIT\n0.001,0.1\n*CLOAD\n3,4,1.\n*END STEP\n";
+    static const char *const b31_preload_coupled =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,0,0\n"
+        "*ELEMENT,TYPE=B31,ELSET=E1\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n*DENSITY\n1.\n"
+        "*BEAM SECTION,ELSET=E1,MATERIAL=EL,SECTION=RECT\n"
+        "0.1,0.1\n0.,1.,0.\n"
+        "*BOUNDARY\n1,1,6\n"
+        "*SURFACE,TYPE=NODE,NAME=TIP\n2\n"
+        "*COUPLING,REF NODE=3,SURFACE=TIP,CONSTRAINT NAME=C1\n"
+        "*KINEMATIC\n1,6\n"
+        "*STEP\n*STATIC\n*CLOAD\n3,1,-0.01\n*END STEP\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.02\n"
+        "*CLOAD\n3,3,0.001\n*END STEP\n";
+    static const char *const b31_preload_plain =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n"
+        "*ELEMENT,TYPE=B31,ELSET=E1\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n*DENSITY\n1.\n"
+        "*BEAM SECTION,ELSET=E1,MATERIAL=EL,SECTION=RECT\n"
+        "0.1,0.1\n0.,1.,0.\n"
+        "*BOUNDARY\n1,1,6\n"
+        "*STEP\n*STATIC\n*CLOAD\n2,1,-0.01\n*END STEP\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.02\n"
+        "*CLOAD\n2,3,0.001\n*END STEP\n";
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxStaticResult reference;
+    CcxError error;
+    double difference;
+    double scale;
+    int status;
+
+    /* 隐式 B31 纯转动耦合与直接端部力矩响应一致。 */
+    status = run_dyn_case("kin_b31_imp_plain.inp", b31_implicit_plain, &model,
+                          &spec, &reference, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    DYN_REQUIRE(reference.is_dynamic && !reference.is_explicit,
+                "直接 B31 隐式动力标志错误");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_dyn_case("kin_b31_imp_coupled.inp", b31_implicit_coupled,
+                          &model, &spec, &result, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    DYN_REQUIRE(result.is_dynamic && !result.is_explicit,
+                "耦合 B31 隐式动力标志错误");
+    DYN_CHECK(result.free_dof_count == reference.free_dof_count &&
+                  result.free_dof_count == 6,
+              "纯转动耦合隐式动力应激活参考节点 3 个转动自由度");
+    {
+        ccx_int node2 = ccx_model_find_node(&model, 2);
+        ccx_int ref = ccx_model_find_node(&model, 3);
+        DYN_CHECK(fabs(result.rotations[node2 * 3 + 0] -
+                       result.rotations[ref * 3 + 0]) < 1.0e-10 &&
+                      fabs(result.rotations[node2 * 3 + 1] -
+                           result.rotations[ref * 3 + 1]) < 1.0e-10 &&
+                      fabs(result.rotations[node2 * 3 + 2] -
+                           result.rotations[ref * 3 + 2]) < 1.0e-10 &&
+                      fabs(result.rotations[ref * 3 + 0]) > 1.0e-6,
+                  "隐式动力耦合表面节点转角应等于参考节点转角");
+    }
+    difference = kinematic_dynamic_result_difference(&result, &reference, 2);
+    scale = kinematic_dynamic_result_scale(&reference, 2);
+    DYN_CHECK(difference <= 1.0e-8 * (scale > 1.0 ? scale : 1.0),
+              "隐式 B31 转动耦合动力响应应与直接模型一致");
+    ccx_static_result_free(&result);
+    ccx_static_result_free(&reference);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 显式 S4 纯转动耦合与直接节点力矩响应一致。 */
+    status = run_dyn_case("kin_s4_exp_plain.inp", s4_explicit_plain, &model,
+                          &spec, &reference, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    DYN_REQUIRE(reference.is_explicit, "直接 S4 显式动力标志错误");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_dyn_case("kin_s4_exp_coupled.inp", s4_explicit_coupled,
+                          &model, &spec, &result, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    DYN_REQUIRE(result.is_explicit, "耦合 S4 显式动力标志错误");
+    {
+        ccx_int node2 = ccx_model_find_node(&model, 2);
+        ccx_int ref = ccx_model_find_node(&model, 5);
+        DYN_CHECK(fabs(result.rotations[node2 * 3 + 0] -
+                       result.rotations[ref * 3 + 0]) < 1.0e-10 &&
+                      fabs(result.rotations[node2 * 3 + 1] -
+                           result.rotations[ref * 3 + 1]) < 1.0e-10 &&
+                      fabs(result.rotations[node2 * 3 + 2] -
+                           result.rotations[ref * 3 + 2]) < 1.0e-10 &&
+                      fabs(result.rotations[ref * 3 + 1]) > 1.0e-3,
+                  "显式动力 S4 耦合表面节点转角应等于参考节点转角");
+        difference = kinematic_dynamic_result_difference(&result, &reference,
+                                                        4);
+        scale = kinematic_dynamic_result_scale(&reference, 4);
+        DYN_CHECK(difference <= 1.0e-7 * (scale > 1.0 ? scale : 1.0),
+                  "显式 S4 转动耦合动力响应应与直接模型一致");
+    }
+    ccx_static_result_free(&result);
+    ccx_static_result_free(&reference);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 显式 B32 纯转动耦合与直接端部扭矩响应一致。 */
+    status = run_dyn_case("kin_b32_exp_plain.inp", b32_explicit_plain, &model,
+                          &spec, &reference, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    DYN_REQUIRE(reference.is_explicit, "直接 B32 显式动力标志错误");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_dyn_case("kin_b32_exp_coupled.inp", b32_explicit_coupled,
+                          &model, &spec, &result, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    DYN_REQUIRE(result.is_explicit, "耦合 B32 显式动力标志错误");
+    {
+        ccx_int tip = ccx_model_find_node(&model, 3);
+        ccx_int ref = ccx_model_find_node(&model, 4);
+        DYN_CHECK(fabs(result.rotations[tip * 3 + 0] -
+                       result.rotations[ref * 3 + 0]) < 1.0e-10 &&
+                      fabs(result.rotations[tip * 3 + 1] -
+                           result.rotations[ref * 3 + 1]) < 1.0e-10 &&
+                      fabs(result.rotations[tip * 3 + 2] -
+                           result.rotations[ref * 3 + 2]) < 1.0e-10,
+                  "显式动力 B32 耦合表面节点转角应等于参考节点转角");
+        difference = kinematic_dynamic_result_difference(&result, &reference,
+                                                        3);
+        scale = kinematic_dynamic_result_scale(&reference, 3);
+        DYN_CHECK(difference <= 1.0e-7 * (scale > 1.0 ? scale : 1.0),
+                  "显式 B32 转动耦合动力响应应与直接模型一致");
+    }
+    ccx_static_result_free(&result);
+    ccx_static_result_free(&reference);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* B31 显式路径缺少转动集中质量，应保持既有明确报错。 */
+    status = run_dyn_case("kin_b31_exp.inp", b31_explicit, &model, &spec,
+                          &result, &error);
+    DYN_CHECK(status != CCX_OK && strstr(error.message, "质量") != NULL,
+              "B31 显式动力转动耦合缺少转动集中质量应明确报错");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 线性静力预载后接隐式动力：组合耦合与直接模型响应一致。 */
+    status = run_dyn_case("kin_preload_plain.inp", b31_preload_plain, &model,
+                          &spec, &reference, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    DYN_REQUIRE(reference.is_dynamic && !reference.is_explicit,
+                "直接预载动力标志错误");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_dyn_case("kin_preload_coupled.inp", b31_preload_coupled,
+                          &model, &spec, &result, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    DYN_REQUIRE(result.is_dynamic && !result.is_explicit,
+                "耦合预载动力标志错误");
+    difference = kinematic_dynamic_result_difference(&result, &reference, 2);
+    scale = kinematic_dynamic_result_scale(&reference, 2);
+    DYN_CHECK(difference <= 1.0e-8 * (scale > 1.0 ? scale : 1.0) &&
+                  scale > 1.0e-8,
+              "静力预载后组合耦合隐式动力响应应与直接模型一致");
+    ccx_static_result_free(&result);
+    ccx_static_result_free(&reference);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
 /*
  * 运行全部阶段8结构动力学测试。
  * argc、argv：命令行参数，可选第一个参数为测试工作目录。
@@ -3870,6 +4160,7 @@ int main(int argc, char *argv[])
     test_dynamic_peeq_output();
     test_rigid_body_dynamics();
     test_rigid_body_rotational_dynamics();
+    test_kinematic_rotational_dynamics();
     if (g_dyn_failures == 0) {
         printf("结构动力学测试通过：%d 项检查\n", g_dyn_checks);
     } else {

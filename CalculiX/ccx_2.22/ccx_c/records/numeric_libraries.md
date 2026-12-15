@@ -447,3 +447,15 @@
 | 泡沫材料切线 | 复用 `src/materials/hyperelastic.c` 的 `ccx_hyperelastic_stress_tangent` | 既有对右 Cauchy-Green 张量各分量的中心差分（步长 `1e-7*scale`，每次扰动 2 次应力求值）、6x6 对称化；不新增解析切线、矩阵求逆或迭代算法 |
 | 3D/2D 分派与沙漏剪切模量 | `src/materials/material_nl.c` 的 `material_hyperelastic_parameters` 模型 8 分支；`src/elements/solid_geometry.c` 的 `solid_hourglass_shear_modulus` 模型 8 分支；既有 `nlgeom_solid.c` 二维/三维超弹性单元路径 | 参数结构复制与 `Σμ_i` 求和；二维平面应力沿用既有二分法求厚度伸长、面内切线缩聚；单点单元沿用既有参考构型沙漏刚度；线性代数仍经既有装配调用 SPOOLES，没有新增求解器 |
 | 官方 `beamhf` 比较与测试 | `tests/run_official_solids.sh`、`tests/compare_solid_examples.py`（未改比较逻辑）、`tests/test_hyperelastic.c`、`tests/test_material.c`、`tests/test_nlgeom.c` | 仅用既有 Python 标准库 `.dat` 文本解析和 C 断言；自建泡沫公式参考实现只用 `math` 基础函数，无新比较库或数值依赖 |
+
+
+## 阶段46 `*KINEMATIC` 转动自由度 4～6 后的数值实现登记
+
+阶段46仍只调用 SPOOLES 和 ARPACK，未引入新的外部数值库、线程或并行计算。自由度解析和方程生成仅使用整数范围校验和既有多点约束项结构，转动方程为整数自由度索引与 ±1 系数；求解、质量/刚度/几何刚度/阻尼投影、模态/屈曲和动力学时间积分全部复用既有适配层和装配代码。
+
+| 功能 | 文件/接口 | 数值实现 |
+| --- | --- | --- |
+| 自由度范围与重复检查 | `src/input/input_load.c` 的 `parse_kinematic_data`、`handle_kinematic`；`src/input/input_internal.h` 的 `kinematic_dofs[6]` | 仅 64 位整数解析、1～6 边界和已置位检查；无浮点运算或外部库 |
+| 表面节点转动支持判断 | `src/input/input.c` 的 `kinematic_node_has_rotation` | 遍历既有单元类型表与节点连接判断类别为 BEAM/SHELL，返回 0/1；复杂度为单元数×节点数，无动态分配或数值库 |
+| 转动方程生成 | `src/input/input.c` 的 `BLOCK_KINEMATIC` 方程生成 | 直接构造 `CcxMpcTerm` 项（节点自由度 4～6 系数 +1、参考节点同自由度系数 -1）并调用既有 `ccx_model_add_equation`；平移方程保持既有 2～5 项叉乘系数；全部后续消元/装配/输出复用既有代码，不新增线性代数例程 |
+| 测试 | `tests/test_core.c`、`tests/test_structures.c`、`tests/test_eigen.c`、`tests/test_dynamics.c`、`tests/test_nlgeom.c` | 全部为 C 断言和自建输入文本，直接调用既有模型/分析/输出接口；未引入 Python 或外部数值依赖，未创建线程 |

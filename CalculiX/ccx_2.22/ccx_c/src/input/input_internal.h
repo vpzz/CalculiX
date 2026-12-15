@@ -133,7 +133,7 @@ typedef struct CcxParserState {
     ccx_int coupling_ref_node;                            /* *COUPLING 参考节点索引。 */
     ccx_int coupling_surface;                             /* *COUPLING 引用的面索引。 */
     int coupling_pending;                                 /* 是否等待紧随的 *KINEMATIC。 */
-    int kinematic_dofs[3];                                /* *KINEMATIC 选择的行进方向自由度。 */
+    int kinematic_dofs[6];                                /* *KINEMATIC 选择的自由度 1 到 6。 */
     char coupling_name[CCX_NAME_MAX];                     /* *COUPLING 约束名。 */
     char property_elset[CCX_NAME_MAX];                    /* 当前 SPRING 或 DASHPOT 属性的单元集合名。 */
     int connection_has_dofs;                              /* SPRING1/2、DASHPOT1/2 是否已读自由度行。 */

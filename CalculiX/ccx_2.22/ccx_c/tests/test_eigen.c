@@ -3276,6 +3276,295 @@ static void test_rigid_body_rotational_eigen(void)
                     "壳单角刚性体预载模态频率应与等价无刚性体模型一致");
     }
 }
+
+/*
+ * 检查 *KINEMATIC 转动/组合耦合在模态、屈曲振型和模态 ROT 输出中的行为。
+ */
+static void test_kinematic_rotational_eigen(void)
+{
+    static const char *const b31_rot_prefix =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,2,0,0\n"
+        "*ELEMENT,TYPE=B31,ELSET=E1\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n*DENSITY\n1.\n"
+        "*BEAM SECTION,ELSET=E1,MATERIAL=EL,SECTION=RECT\n"
+        "0.1,0.1\n0.,1.,0.\n"
+        "*BOUNDARY\n1,1,6\n"
+        "*SURFACE,TYPE=NODE,NAME=TIP\n2\n"
+        "*COUPLING,REF NODE=3,SURFACE=TIP,CONSTRAINT NAME=C1\n"
+        "*KINEMATIC\n4,6\n";
+    static const char *const b31_rot_plain =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n"
+        "*ELEMENT,TYPE=B31,ELSET=E1\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n*DENSITY\n1.\n"
+        "*BEAM SECTION,ELSET=E1,MATERIAL=EL,SECTION=RECT\n"
+        "0.1,0.1\n0.,1.,0.\n"
+        "*BOUNDARY\n1,1,6\n";
+    static const char *const b31_combined_prefix =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,0,0\n"
+        "*ELEMENT,TYPE=B31,ELSET=E1\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n*DENSITY\n1.\n"
+        "*BEAM SECTION,ELSET=E1,MATERIAL=EL,SECTION=RECT\n"
+        "0.1,0.1\n0.,1.,0.\n"
+        "*BOUNDARY\n1,1,6\n"
+        "*SURFACE,TYPE=NODE,NAME=TIP\n2\n"
+        "*COUPLING,REF NODE=3,SURFACE=TIP,CONSTRAINT NAME=C1\n"
+        "*KINEMATIC\n1,6\n";
+    static const char *const b31_combined_plain =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n"
+        "*ELEMENT,TYPE=B31,ELSET=E1\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n*DENSITY\n1.\n"
+        "*BEAM SECTION,ELSET=E1,MATERIAL=EL,SECTION=RECT\n"
+        "0.1,0.1\n0.,1.,0.\n"
+        "*BOUNDARY\n1,1,6\n";
+    static const char *const frequency_step =
+        "*STEP\n*FREQUENCY\n3\n*END STEP\n";
+    static const char *const frequency_one_step =
+        "*STEP\n*FREQUENCY\n1\n*END STEP\n";
+    static const char *const output_step =
+        "*STEP\n*FREQUENCY\n1\n"
+        "*NODE PRINT,NSET=NALL\nROT\n"
+        "*NODE FILE\nROT\n*END STEP\n";
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxEigenResult result;
+    CcxEigenResult reference;
+    CcxError error;
+    char text[4096];
+    char base[1024];
+    char dat_path[1100];
+    char frd_path[1100];
+    char *dat;
+    char *frd;
+    double scale;
+    int mode;
+    int axis;
+    int status;
+
+    /* 纯转动耦合 B31 模态自由度、特征值及振型耦合关系。 */
+    snprintf(text, sizeof(text), "%s%s", b31_rot_plain, frequency_step);
+    status = run_eigen_case("kin_rot_eigen_direct.inp", text, &model, &spec,
+                            &reference, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(reference.mode_count == 3, "直接 B31 模态数量错误");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(text, sizeof(text), "%s%s", b31_rot_prefix, frequency_step);
+    status = run_eigen_case("kin_rot_eigen.inp", text, &model, &spec, &result,
+                            &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 3, "耦合 B31 模态数量错误");
+    EIGEN_CHECK(result.free_dof_count == reference.free_dof_count &&
+                    result.free_dof_count == 6,
+                "纯转动耦合应激活参考节点 3 个转动自由度并保持 6 个自由方程");
+    for (mode = 0; mode < 3; ++mode) {
+        EIGEN_CHECK(fabs(result.eigenvalues[mode] -
+                          reference.eigenvalues[mode]) <=
+                        1.0e-8 * fmax(fabs(reference.eigenvalues[mode]), 1.0),
+                    "转动耦合 B31 特征值应与直接模型一致");
+    }
+    for (mode = 0; mode < result.mode_count; ++mode) {
+        const double *shape =
+            &result.mode_shapes[(size_t)mode * (size_t)model.node_count * 6];
+        double difference = 0.0;
+
+        scale = 0.0;
+        for (axis = 0; axis < model.node_count * 6; ++axis) {
+            if (fabs(shape[axis]) > scale) {
+                scale = fabs(shape[axis]);
+            }
+        }
+        for (axis = 3; axis < 6; ++axis) {
+            double d = fabs(shape[1 * 6 + axis] - shape[2 * 6 + axis]);
+            if (d > difference) {
+                difference = d;
+            }
+        }
+        EIGEN_CHECK(scale > 1.0e-12 && difference <= 1.0e-8 * scale,
+                    "每阶转动耦合振型应满足表面节点转角等于参考节点转角");
+    }
+    ccx_eigen_result_free(&reference);
+    /* 模态 ROT 输出：DAT 与 FRD 都应按模态写出耦合节点与参考节点转角。 */
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(text, sizeof(text), "%s%s", b31_rot_prefix, output_step);
+    status = run_eigen_case("kin_rot_eigen_output.inp", text, &model, &spec,
+                            &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1, "耦合模态输出模型应返回 1 阶");
+    snprintf(base, sizeof(base), "%s/kin_rot_eigen_output", g_eigen_workdir);
+    status = ccx_output_write_eigen_results(&model, &spec, &result, base,
+                                            &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    snprintf(dat_path, sizeof(dat_path), "%s.dat", base);
+    snprintf(frd_path, sizeof(frd_path), "%s.frd", base);
+    dat = eigen_read_text(dat_path);
+    EIGEN_REQUIRE(dat != NULL, "耦合模态 .dat 读取失败");
+    frd = eigen_read_text(frd_path);
+    EIGEN_REQUIRE(frd != NULL, "耦合模态 .frd 读取失败");
+    {
+        static const char *const dat_header =
+            "rotations (rotx,roty,rotz) for set NALL and mode 1, eigenvalue";
+        ccx_int node_id;
+        double values[3];
+        double ref_values[3];
+        double frd_values[3];
+        double frd_ref_values[3];
+
+        EIGEN_CHECK(eigen_count_text(dat, "M O D E") == 1 &&
+                        eigen_dat_node_row(dat, dat_header, 1, &node_id,
+                                           values) &&
+                        node_id == 2 &&
+                        eigen_dat_node_row(dat, dat_header, 2, &node_id,
+                                           ref_values) &&
+                        node_id == 3 &&
+                        eigen_close(values[0], ref_values[0], 1.0e-10) &&
+                        eigen_close(values[1], ref_values[1], 1.0e-10) &&
+                        eigen_close(values[2], ref_values[2], 1.0e-10) &&
+                        fabs(values[1]) > 1.0e-12,
+                    "耦合模态 DAT ROT 块应写出相等且非零的表面/参考节点转角");
+        EIGEN_CHECK(eigen_count_text(frd, "MODAL") == 1 &&
+                        eigen_count_text(frd, " -4  ROT         4    1") == 1 &&
+                        eigen_frd_node_row(frd, " -4  ROT         4    1", 1,
+                                           &node_id, frd_values, 3) &&
+                        node_id == 2 &&
+                        eigen_frd_node_row(frd, " -4  ROT         4    1", 2,
+                                           &node_id, frd_ref_values, 3) &&
+                        node_id == 3 &&
+                        eigen_close(frd_values[0], frd_ref_values[0], 1.0e-8) &&
+                        eigen_close(frd_values[1], frd_ref_values[1], 1.0e-8) &&
+                        eigen_close(frd_values[2], frd_ref_values[2], 1.0e-8),
+                    "耦合模态 FRD ROT 块应写出相等且非零的表面/参考节点转角");
+    }
+    free(dat);
+    free(frd);
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 组合 1～6 耦合模态频率与屈曲因子应与直接模型一致。 */
+    snprintf(text, sizeof(text), "%s%s", b31_combined_plain,
+             frequency_one_step);
+    status = run_eigen_case("kin_comb_eigen_direct.inp", text, &model, &spec,
+                            &reference, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(reference.mode_count == 1, "直接组合模态数量错误");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(text, sizeof(text), "%s%s", b31_combined_prefix,
+             frequency_one_step);
+    status = run_eigen_case("kin_comb_eigen.inp", text, &model, &spec,
+                            &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1, "组合耦合模态数量错误");
+    EIGEN_CHECK(eigen_close(result.eigenvalues[0], reference.eigenvalues[0],
+                            1.0e-8) &&
+                    eigen_close(result.omegas[0], reference.omegas[0], 1.0e-8),
+                "组合平移+转动耦合模态频率应与直接模型一致");
+    {
+        const double *shape = result.mode_shapes;
+        double difference = 0.0;
+
+        scale = 0.0;
+        for (axis = 0; axis < model.node_count * 6; ++axis) {
+            if (fabs(shape[axis]) > scale) {
+                scale = fabs(shape[axis]);
+            }
+        }
+        for (axis = 0; axis < 6; ++axis) {
+            double d = fabs(shape[1 * 6 + axis] - shape[2 * 6 + axis]);
+            if (d > difference) {
+                difference = d;
+            }
+        }
+        EIGEN_CHECK(scale > 1.0e-12 && difference <= 1.0e-8 * scale,
+                    "组合耦合模态振型应满足表面节点平移与转动等于参考节点");
+    }
+    ccx_eigen_result_free(&result);
+    ccx_eigen_result_free(&reference);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 组合耦合屈曲因子与屈曲模态。 */
+    snprintf(text, sizeof(text),
+             "%s*STEP\n*BUCKLE\n1,1.e-8\n*CLOAD\n2,1,-0.05\n*END STEP\n",
+             b31_combined_plain);
+    status = run_eigen_case("kin_comb_buckle_direct.inp", text, &model, &spec,
+                            &reference, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(reference.is_buckling && reference.mode_count == 1,
+                  "直接组合屈曲结果数量或标志错误");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(text, sizeof(text),
+             "%s*STEP\n*BUCKLE\n1,1.e-8\n*CLOAD\n3,1,-0.05\n*END STEP\n",
+             b31_combined_prefix);
+    status = run_eigen_case("kin_comb_buckle.inp", text, &model, &spec,
+                            &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.is_buckling && result.mode_count == 1,
+                  "组合耦合屈曲结果数量或标志错误");
+    EIGEN_CHECK(eigen_close(result.eigenvalues[0], reference.eigenvalues[0],
+                            1.0e-8) &&
+                    result.eigenvalues[0] > 0.0,
+                "组合耦合屈曲因子应与直接模型一致且为正");
+    {
+        const double *shape = result.mode_shapes;
+        double difference = 0.0;
+
+        scale = 0.0;
+        for (axis = 0; axis < model.node_count * 6; ++axis) {
+            if (fabs(shape[axis]) > scale) {
+                scale = fabs(shape[axis]);
+            }
+        }
+        for (axis = 0; axis < 6; ++axis) {
+            double d = fabs(shape[1 * 6 + axis] - shape[2 * 6 + axis]);
+            if (d > difference) {
+                difference = d;
+            }
+        }
+        EIGEN_CHECK(scale > 1.0e-12 && difference <= 1.0e-8 * scale,
+                    "组合耦合屈曲振型应满足表面节点平移与转动等于参考节点");
+    }
+    ccx_eigen_result_free(&result);
+    ccx_eigen_result_free(&reference);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 线性静力预载后接模态：转动/组合耦合与直接模型一致。 */
+    snprintf(text, sizeof(text),
+             "%s*STEP\n*STATIC\n*CLOAD\n2,1,-0.05\n*END STEP\n"
+             "*STEP\n*FREQUENCY\n1\n*END STEP\n",
+             b31_combined_plain);
+    status = run_eigen_case("kin_comb_preload_direct.inp", text, &model,
+                            &spec, &reference, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(reference.mode_count == 1, "直接预载模态数量错误");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(text, sizeof(text),
+             "%s*STEP\n*STATIC\n*CLOAD\n3,1,-0.05\n*END STEP\n"
+             "*STEP\n*FREQUENCY\n1\n*END STEP\n",
+             b31_combined_prefix);
+    status = run_eigen_case("kin_comb_preload.inp", text, &model, &spec,
+                            &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1, "组合耦合预载模态数量错误");
+    EIGEN_CHECK(eigen_close(result.eigenvalues[0], reference.eigenvalues[0],
+                            1.0e-8) &&
+                    result.eigenvalues[0] > 0.0,
+                "线性静力预载后组合耦合模态应与直接模型一致");
+    ccx_eigen_result_free(&result);
+    ccx_eigen_result_free(&reference);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
 /*
  * 运行阶段4全部单元和整体算例测试。
  * argc、argv：命令行参数，可选第一个参数为测试工作目录。
@@ -3303,6 +3592,7 @@ int main(int argc, char *argv[])
     test_beam_pipe_box_offset_eigen();
     test_rigid_body_eigen();
     test_rigid_body_rotational_eigen();
+    test_kinematic_rotational_eigen();
     if (g_eigen_failures == 0) {
         printf("模态与屈曲测试通过：%d 项检查\n", g_eigen_checks);
     } else {

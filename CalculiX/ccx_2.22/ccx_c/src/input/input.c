@@ -290,6 +290,37 @@ void begin_block(CcxParserState *state, CcxBlock block)
 }
 
 /*
+ * 判断节点是否通过梁或壳单元获得整体转动自由度 4～6。
+ * model：模型；node_index：节点数组索引。
+ * 返回值：节点至少连接一个梁或壳单元时返回 1，否则返回 0。实体、
+ * 二维/轴对称实体、桁架、连接单元以及无单元连接的节点均返回 0。
+ */
+static int kinematic_node_has_rotation(const CcxModel *model,
+                                       ccx_int node_index)
+{
+    size_t i;
+    int j;
+
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        const CcxElement *element = &model->elements[i];
+        const CcxElementTypeInfo *info;
+
+        info = ccx_element_type_info(element->type);
+        if (info == NULL ||
+            (info->category != CCX_CATEGORY_BEAM &&
+             info->category != CCX_CATEGORY_SHELL)) {
+            continue;
+        }
+        for (j = 0; j < element->node_count; ++j) {
+            if (element->node_index[j] == node_index) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+/*
  * 结束当前关键字数据块，检查该块是否缺少必需数据或多出数据行。
  * state：解析器状态。
  * 返回值：有效返回 CCX_OK，否则返回相应错误码。
@@ -557,10 +588,34 @@ static int finish_block(CcxParserState *state)
     if (status == CCX_OK && state->block == BLOCK_KINEMATIC) {
         const CcxSurface *surface;
         const CcxNode *ref_node;
+        int has_rotation;
         int d;
         int node_pos;
         surface = &state->model->surfaces[state->coupling_surface];
         ref_node = &state->model->nodes[state->coupling_ref_node];
+        has_rotation = state->kinematic_dofs[3] ||
+                       state->kinematic_dofs[4] ||
+                       state->kinematic_dofs[5];
+        if (has_rotation) {
+            for (node_pos = 0;
+                 node_pos < (int)surface->node_count && status == CCX_OK;
+                 ++node_pos) {
+                ccx_int node_index = surface->node_indices[node_pos];
+
+                if (node_index == state->coupling_ref_node) {
+                    continue;
+                }
+                if (!kinematic_node_has_rotation(state->model,
+                                                 node_index)) {
+                    ccx_error_set(
+                        state->error, CCX_ERR_UNSUPPORTED, line,
+                        "耦合表面节点 %" PRId64
+                        " 不支持转动自由度（仅支持梁或壳等 6 自由度节点）",
+                        state->model->nodes[node_index].id);
+                    status = state->error->code;
+                }
+            }
+        }
         for (node_pos = 0;
              node_pos < (int)surface->node_count && status == CCX_OK;
              ++node_pos) {
@@ -634,6 +689,27 @@ static int finish_block(CcxParserState *state)
                     if (status != CCX_OK) {
                         stamp_error_line(state);
                     }
+                }
+            }
+            for (d = 3; d < 6 && status == CCX_OK; ++d) {
+                CcxMpcTerm terms[2];
+                int term_count = 0;
+
+                if (!state->kinematic_dofs[d]) {
+                    continue;
+                }
+                terms[term_count].node_index = node_index;
+                terms[term_count].dof = d + 1;
+                terms[term_count].coefficient = 1.0;
+                ++term_count;
+                terms[term_count].node_index = state->coupling_ref_node;
+                terms[term_count].dof = d + 1;
+                terms[term_count].coefficient = -1.0;
+                ++term_count;
+                status = ccx_model_add_equation(state->model, terms,
+                                                term_count, state->error);
+                if (status != CCX_OK) {
+                    stamp_error_line(state);
                 }
             }
         }

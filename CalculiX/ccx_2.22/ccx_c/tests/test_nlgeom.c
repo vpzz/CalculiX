@@ -11125,6 +11125,219 @@ static void test_hyperfoam_solid_overall(void)
     }
 }
 
+
+/*
+ * 比较两个非线性静力结果在全部节点上的位移、转角和积分点应力最大绝对差。
+ * a、b：结果；node_count：节点数量；element_count：单元数量。
+ * 返回值：最大绝对差。
+ */
+static double nl_kinematic_result_difference(const CcxStaticResult *a,
+                                             const CcxStaticResult *b,
+                                             ccx_int node_count,
+                                             ccx_int element_count)
+{
+    double maximum = 0.0;
+    ccx_int i;
+    ccx_int e;
+
+    for (i = 0; i < node_count * 3; ++i) {
+        double difference;
+
+        difference = fabs(a->displacements[i] - b->displacements[i]);
+        if (difference > maximum) {
+            maximum = difference;
+        }
+        difference = fabs(a->rotations[i] - b->rotations[i]);
+        if (difference > maximum) {
+            maximum = difference;
+        }
+    }
+    for (e = 0; e < element_count; ++e) {
+        ccx_int offset = a->element_ip_offset[e];
+        ccx_int offset_b = b->element_ip_offset[e];
+        int ip;
+
+        for (ip = 0; ip < a->element_ip_count[e]; ++ip) {
+            int component;
+
+            for (component = 0; component < 6; ++component) {
+                double difference =
+                    fabs(a->element_stress[(offset + ip) * 6 + component] -
+                         b->element_stress[(offset_b + ip) * 6 + component]);
+                if (difference > maximum) {
+                    maximum = difference;
+                }
+            }
+        }
+    }
+    return maximum;
+}
+
+/*
+ * 计算非线性静力结果全部节点位移和转角的最大绝对值。
+ * result：结果；node_count：节点数量。返回值：最大绝对值。
+ */
+static double nl_kinematic_result_scale(const CcxStaticResult *result,
+                                        ccx_int node_count)
+{
+    double scale = 0.0;
+    ccx_int i;
+
+    for (i = 0; i < node_count * 3; ++i) {
+        if (fabs(result->displacements[i]) > scale) {
+            scale = fabs(result->displacements[i]);
+        }
+        if (fabs(result->rotations[i]) > scale) {
+            scale = fabs(result->rotations[i]);
+        }
+    }
+    return scale;
+}
+
+/*
+ * 检查 *KINEMATIC 转动/组合耦合在几何非线性齐次 MPC 路径中的小载荷
+ * 线性一致性、参考节点转动自由度激活和方程关系。
+ */
+static void test_kinematic_rotational_nonlinear(void)
+{
+    static const char *const combined_prefix =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,2,0,0\n"
+        "*ELEMENT,TYPE=B31,ELSET=E1\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*BEAM SECTION,ELSET=E1,MATERIAL=EL,SECTION=RECT\n"
+        "0.1,0.1\n0.,1.,0.\n"
+        "*BOUNDARY\n1,1,6\n"
+        "*SURFACE,TYPE=NODE,NAME=TIP\n2\n"
+        "*COUPLING,REF NODE=3,SURFACE=TIP,CONSTRAINT NAME=C1\n"
+        "*KINEMATIC\n1,6\n";
+    static const char *const rotation_prefix =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,2,0,0\n"
+        "*ELEMENT,TYPE=B31,ELSET=E1\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*BEAM SECTION,ELSET=E1,MATERIAL=EL,SECTION=RECT\n"
+        "0.1,0.1\n0.,1.,0.\n"
+        "*BOUNDARY\n1,1,6\n"
+        "*SURFACE,TYPE=NODE,NAME=TIP\n2\n"
+        "*COUPLING,REF NODE=3,SURFACE=TIP,CONSTRAINT NAME=C1\n"
+        "*KINEMATIC\n4,6\n";
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxStaticResult linear;
+    CcxError error;
+    char text[4096];
+    double difference;
+    double scale;
+    ccx_int node2;
+    ccx_int ref_node;
+    int axis;
+    int status;
+
+    /* 组合 1～6 耦合小载荷几何非线性应与线性静力和方程关系一致。 */
+    snprintf(text, sizeof(text),
+             "%s*STEP\n*STATIC\n*CLOAD\n3,3,1.e-6\n*END STEP\n",
+             combined_prefix);
+    status = run_nl_case("nl_kin_combined_linear.inp", text, &model, &spec,
+                         &linear, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    NL_CHECK(linear.is_nonlinear == 0,
+             "线性静力对照结果不应标记为非线性");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(text, sizeof(text),
+             "%s*STEP,NLGEOM\n*STATIC\n*CLOAD\n3,3,1.e-6\n*END STEP\n",
+             combined_prefix);
+    status = run_nl_case("nl_kin_combined.inp", text, &model, &spec, &result,
+                         &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    NL_CHECK(result.is_nonlinear != 0,
+             "几何非线性耦合结果应标记为非线性");
+    node2 = ccx_model_find_node(&model, 2);
+    ref_node = ccx_model_find_node(&model, 3);
+    {
+        double r[3] = {model.nodes[node2].xyz[0] -
+                           model.nodes[ref_node].xyz[0],
+                       model.nodes[node2].xyz[1] -
+                           model.nodes[ref_node].xyz[1],
+                       model.nodes[node2].xyz[2] -
+                           model.nodes[ref_node].xyz[2]};
+        double theta[3] = {result.rotations[ref_node * 3 + 0],
+                           result.rotations[ref_node * 3 + 1],
+                           result.rotations[ref_node * 3 + 2]};
+
+        NL_CHECK(fabs(result.rotations[node2 * 3 + 0] - theta[0]) <
+                     1.0e-10 &&
+                     fabs(result.rotations[node2 * 3 + 1] - theta[1]) <
+                         1.0e-10 &&
+                     fabs(result.rotations[node2 * 3 + 2] - theta[2]) <
+                         1.0e-10,
+                 "非线性组合耦合表面节点转动应等于参考节点转动");
+        for (axis = 0; axis < 3; ++axis) {
+            double cross[3];
+            cross[0] = theta[1] * r[2] - theta[2] * r[1];
+            cross[1] = theta[2] * r[0] - theta[0] * r[2];
+            cross[2] = theta[0] * r[1] - theta[1] * r[0];
+            NL_CHECK(fabs(result.displacements[node2 * 3 + axis] -
+                          (result.displacements[ref_node * 3 + axis] +
+                           cross[axis])) < 1.0e-10,
+                     "非线性组合耦合位移应满足 u_node=u_ref+theta×r");
+        }
+        NL_CHECK(fabs(theta[1]) > 1.0e-8 &&
+                     fabs(result.max_free_residual) < 1.0e-8,
+                 "非线性耦合参考节点转动应非零且残差收敛");
+    }
+    difference = nl_kinematic_result_difference(&result, &linear,
+                                                model.node_count,
+                                                model.element_count);
+    scale = nl_kinematic_result_scale(&linear, model.node_count);
+    NL_CHECK(difference <= 1.0e-4 * (scale > 1.0 ? scale : 1.0),
+             "小载荷非线性组合耦合结果应与线性静力一致");
+    ccx_static_result_free(&result);
+    ccx_static_result_free(&linear);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 纯转动耦合小载荷几何非线性应与线性静力一致。 */
+    snprintf(text, sizeof(text),
+             "%s*STEP\n*STATIC\n*CLOAD\n3,4,1.e-6\n*END STEP\n",
+             rotation_prefix);
+    status = run_nl_case("nl_kin_rotation_linear.inp", text, &model, &spec,
+                         &linear, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(text, sizeof(text),
+             "%s*STEP,NLGEOM\n*STATIC\n*CLOAD\n3,4,1.e-6\n*END STEP\n",
+             rotation_prefix);
+    status = run_nl_case("nl_kin_rotation.inp", text, &model, &spec, &result,
+                         &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    node2 = ccx_model_find_node(&model, 2);
+    ref_node = ccx_model_find_node(&model, 3);
+    NL_CHECK(fabs(result.rotations[node2 * 3 + 0] -
+                  result.rotations[ref_node * 3 + 0]) < 1.0e-10 &&
+                 fabs(result.rotations[node2 * 3 + 1]) < 1.0e-10 &&
+                 fabs(result.rotations[node2 * 3 + 2]) < 1.0e-10,
+             "非线性纯转动耦合表面节点应只产生与参考节点相同的绕轴转角");
+    NL_CHECK(fabs(result.displacements[node2 * 3 + 0]) < 1.0e-10 &&
+                 fabs(result.displacements[node2 * 3 + 1]) < 1.0e-10 &&
+                 fabs(result.displacements[node2 * 3 + 2]) < 1.0e-10,
+             "非线性纯转动耦合不应产生平移位移");
+    difference = nl_kinematic_result_difference(&result, &linear,
+                                                model.node_count,
+                                                model.element_count);
+    scale = nl_kinematic_result_scale(&linear, model.node_count);
+    NL_CHECK(difference <= 1.0e-4 * (scale > 1.0 ? scale : 1.0),
+             "小载荷非线性纯转动耦合结果应与线性静力一致");
+    ccx_static_result_free(&result);
+    ccx_static_result_free(&linear);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+
 /*
  * 运行全部阶段5几何非线性测试。
  * argc、argv：命令行参数，可选第一个参数为测试工作目录。
@@ -11202,6 +11415,7 @@ int main(int argc, char *argv[])
     test_2d_reduced_hyperelastic_output();
     test_2d_reduced_hyperelastic_rejections();
     test_hyperfoam_solid_overall();
+    test_kinematic_rotational_nonlinear();
     if (g_nl_failures == 0) {
         printf("几何非线性测试通过：%d 项检查\n", g_nl_checks);
     } else {

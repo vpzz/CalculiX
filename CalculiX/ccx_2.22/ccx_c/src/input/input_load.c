@@ -673,10 +673,17 @@ int parse_kinematic_data(CcxParserState *state, char *fields[],
     if (count == 1) {
         last = first;
     }
-    if (first < 1 || first > 3 || last < first || last > 3) {
+    if (first < 1 || first > 6 || last < first || last > 6) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*KINEMATIC 自由度范围必须位于 1 到 3");
+                      "*KINEMATIC 自由度范围必须位于 1 到 6");
         return state->error->code;
+    }
+    for (d = (int)first; d <= (int)last; ++d) {
+        if (state->kinematic_dofs[d - 1]) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*KINEMATIC 自由度范围重复定义");
+            return state->error->code;
+        }
     }
     for (d = (int)first; d <= (int)last; ++d) {
         state->kinematic_dofs[d - 1] = 1;
@@ -1067,6 +1074,9 @@ int handle_kinematic(CcxParserState *state, const CcxKeyword *keyword)
     state->kinematic_dofs[0] = 0;
     state->kinematic_dofs[1] = 0;
     state->kinematic_dofs[2] = 0;
+    state->kinematic_dofs[3] = 0;
+    state->kinematic_dofs[4] = 0;
+    state->kinematic_dofs[5] = 0;
     begin_block(state, BLOCK_KINEMATIC);
     return CCX_OK;
 }
