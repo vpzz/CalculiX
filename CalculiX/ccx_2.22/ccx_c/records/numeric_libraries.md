@@ -58,6 +58,7 @@
 | 库仑摩擦返回与接触状态更新 | `src/contact.c` | 局部粘着/滑动返回、切向应力限制、滑移累积；增量收敛后提交试验状态 |
 | 绑定投影与罚函数约束 | `src/contact.c`、`src/nlgeom.c` | 参考构型最近点投影和形函数权重罚函数；初始结构切线最大对角值估算绑定罚刚度 |
 | 接触/绑定全局装配回调 | `src/nlgeom.c` | 将接触局部节点力和切线映射到自由方程；SPOOLES 回退路径对局部切线对称化 |
+| 非实体非线性温度材料平均解析与热应变 | `src/nlgeom.c` | 按与线性静力一致的单元平均总温度（B32/B32R 使用 (1,4,1)/6 权重，其余算术平均）更新桁架/梁/壳材料副本，温度相关膨胀转换为平均温度区间 secant 等效系数，壳刚度按温度相关材料重建；桁架 Green-Lagrange、梁共旋局部轴向、壳局部膜内力和结果中扣除热应变，不新增外部数值库依赖 |
 | 隐式 HHT-α 时间积分 | `src/dynamics.c` | 一致质量、Rayleigh/阻尼器阻尼和 HHT-α 有效刚度/右端组合；每步调用 SPOOLES 求解 |
 | 显式中心差分与稳定步长 | `src/dynamics.c` | 集中质量行和、速度 Verlet/中心差分、Gershgorin 最大频率界和 `0.8` 稳定安全系数 |
 | 动力学载荷分组与振幅求值 | `src/dynamics.c` | 按 `*AMPLITUDE` 分组预装配载荷向量并在分析步时间线性组合；无振幅动载荷保持常值 |
@@ -217,3 +218,5 @@
 | 梁刚度/质量/几何刚度/载荷/结果偏移化 | `src/beam.c` 的 `ccx_beam_stiffness`、`ccx_beam_mass`、`ccx_beam_geometric_stiffness`、`ccx_beam_gravity_load`、`ccx_beam_centrifugal_load`、`ccx_beam_thermal_load`、`ccx_beam_axial_results` | 复用既有梁两点高斯积分和解析截面性质；仅在局部矩阵/载荷/位移处插入偏移变换；离心积分点位置加入重心偏移向量 |
 | 显式动力偏移块集中质量 | `src/dynamics.c` 的 `model_has_beam_offset`、`dyn_beam_offset_transform`、`dyn_build_explicit_mass`、`dyn_run_explicit` | 偏移梁由零偏移质量行和（必要时局部对角）经 `G^T diag(D_c) G` 变换为节点块质量，非偏移单元沿用行和对角；仅在含梁偏移的显式模型逐增量调用 SPOOLES 求解质量方程，非偏移显式路径保持原对角除法 |
 | 分析路径与组合校验 | `src/analysis.c`、`src/dynamics.c`、`src/nlgeom.c` 的梁几何构造与载荷装配传入截面；`src/input.c` 解析末接触/绑定拒绝；`src/nlgeom.c` 的 `model_has_beam_offset` | 复用既有线性静力、预载、模态/屈曲、动力、温度和非线性入口；无新增外部求解器或并行 |
+
+阶段25仅复用既有 SPOOLES/ARPACK 适配和局部单元/材料实现，不引入新的外部数值库或线程。

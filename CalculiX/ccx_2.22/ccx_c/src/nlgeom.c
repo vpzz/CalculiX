@@ -23,8 +23,12 @@
 typedef struct CcxNlElementCache {
     const CcxElement *element;              /* 单元指针，不拥有内存。 */
     const CcxSection *section;              /* 截面指针，不拥有内存。 */
-    const CcxMaterial *material;            /* 材料指针，不拥有内存。 */
-    CcxMaterial resolved_material;          /* 按单元平均初始温度解析的材料副本。 */
+    const CcxMaterial *base_material;       /* 模型原始材料指针，不拥有内存。 */
+    const CcxMaterial *material;            /* 当前使用的材料指针，指向解析副本。 */
+    CcxMaterial resolved_material;          /* 按单元平均温度解析的材料副本。 */
+    double average_initial_temperature;     /* 单元节点初始温度加权平均值。 */
+    double material_temperature;            /* 解析副本当前对应的单元平均总温度。 */
+    int material_temperature_valid;         /* 解析副本是否已按当前平均温度更新。 */
     const CcxElementTypeInfo *info;         /* 单元类型静态信息。 */
     int node_count;                         /* 单元节点数量。 */
     int local_dof_count;                    /* 单元局部自由度数。 */
@@ -761,7 +765,8 @@ static int nl_build_element_cache(const CcxModel *model, ccx_int element_index,
         return CCX_OK;
     }
     cache->section = &model->sections[element->section_index];
-    cache->material = &model->materials[cache->section->material_index];
+    cache->base_material = &model->materials[cache->section->material_index];
+    cache->material = cache->base_material;
     {
         double average_temperature = 0.0;
         double weight;
@@ -779,12 +784,16 @@ static int nl_build_element_cache(const CcxModel *model, ccx_int element_index,
                 model->nodes[element->node_index[i]].initial_temperature;
         }
         status = ccx_material_resolve_temperature(
-            cache->material, average_temperature, &cache->resolved_material,
+            cache->base_material, average_temperature,
+            &cache->resolved_material,
             error);
         if (status != CCX_OK) {
             return status;
         }
         cache->material = &cache->resolved_material;
+        cache->average_initial_temperature = average_temperature;
+        cache->material_temperature = average_temperature;
+        cache->material_temperature_valid = 1;
     }
     if (info->category == CCX_CATEGORY_SOLID) {
         double temperatures[CCX_MAX_ELEMENT_NODES];
@@ -890,6 +899,111 @@ static int nl_build_element_cache(const CcxModel *model, ccx_int element_index,
             nl_transform_matrix_to_local(
                 cache->shell.axes, element->node_count, cache->local_dof_count,
                 global_stiffness, cache->local_stiffness);
+        }
+        free(global_stiffness);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 按节点当前总温度更新非实体单元的单元平均温度材料副本。
+ * cache：桁架、梁或壳单元缓存；model：模型；temperature_total：长度
+ * node_count 的节点总温度数组；error：错误对象。
+ * 返回值：成功返回 CCX_OK，材料温度解析或壳局部刚度重建失败返回相应错误码。
+ * 平均温度权重与线性静力一致：B32/B32R 使用 (1,4,1)/6，其余单元使用节点
+ * 算术平均；温度相关 *ELASTIC 与 *EXPANSION 按平均温度解析，后者转换为平均温度
+ * 区间上的 secant 等效膨胀系数。材料或温度无关时保持既有常值副本；壳单元
+ * 在温度相关材料重新解析后重建参考局部刚度，梁和桁架的内力实时读取当前材料。
+ */
+static int nl_update_element_temperature_material(
+    CcxNlElementCache *cache, const double *temperature_total,
+    CcxError *error)
+{
+    const CcxMaterial *base = cache->base_material;
+    const CcxElement *element = cache->element;
+    double average_temperature = 0.0;
+    double weight;
+    int i;
+    int status;
+    double *global_stiffness;
+
+    if (base == NULL || element == NULL) {
+        return CCX_OK;
+    }
+    if (!(base->elastic_temperature_dependent ||
+          base->expansion_temperature_dependent)) {
+        return CCX_OK;
+    }
+    for (i = 0; i < element->node_count; ++i) {
+        if ((element->type == CCX_ELEMENT_B32 ||
+             element->type == CCX_ELEMENT_B32R) &&
+            element->node_count == 3) {
+            weight = (i == 1) ? (4.0 / 6.0) : (1.0 / 6.0);
+        } else {
+            weight = 1.0 / (double)element->node_count;
+        }
+        average_temperature +=
+            weight * temperature_total[element->node_index[i]];
+    }
+    if (cache->material_temperature_valid &&
+        average_temperature == cache->material_temperature) {
+        return CCX_OK;
+    }
+    status = ccx_material_resolve_temperature(
+        base, average_temperature, &cache->resolved_material, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    cache->material = &cache->resolved_material;
+    if (base->expansion_defined &&
+        base->expansion_temperature_dependent) {
+        double alpha_current;
+        double alpha_initial;
+        double thermal;
+        double delta;
+
+        status = ccx_material_expansion_coefficient(
+            base, average_temperature, &alpha_current, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        status = ccx_material_expansion_coefficient(
+            base, cache->average_initial_temperature, &alpha_initial,
+            error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        thermal = alpha_current *
+                      (average_temperature - base->expansion_zero) -
+                  alpha_initial *
+                      (cache->average_initial_temperature -
+                       base->expansion_zero);
+        delta = average_temperature - cache->average_initial_temperature;
+        cache->resolved_material.expansion =
+            (delta != 0.0) ? (thermal / delta) : alpha_current;
+    }
+    cache->material_temperature = average_temperature;
+    cache->material_temperature_valid = 1;
+    if (cache->info->category == CCX_CATEGORY_SHELL) {
+        global_stiffness = (double *)calloc(
+            (size_t)cache->local_dof_count *
+                (size_t)cache->local_dof_count,
+            sizeof(*global_stiffness));
+        if (global_stiffness == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配壳温度材料局部刚度失败");
+            return error->code;
+        }
+        status = ccx_shell_stiffness(&cache->shell, cache->material,
+                                     global_stiffness, error);
+        if (status == CCX_OK) {
+            nl_transform_matrix_to_local(
+                cache->shell.axes, element->node_count,
+                cache->local_dof_count, global_stiffness,
+                cache->local_stiffness);
         }
         free(global_stiffness);
         if (status != CCX_OK) {
@@ -1281,12 +1395,18 @@ static int nl_solid_internal(const CcxNlElementCache *cache,
 /*
  * 用总拉格朗日格式计算两节点桁架的当前位置内力和切线刚度。
  * cache：单元缓存；u_local：长度 6 的局部自由度位移；f_local：输出局部内力；
- * k_local：输出 6x6 局部切线矩阵，传 NULL 时跳过；error：错误对象。
- * 返回值：成功返回 CCX_OK，长度无效返回 CCX_ERR_MODEL。
+ * k_local：输出 6x6 局部切线矩阵，传 NULL 时跳过；
+ * nodal_temperature_change：两节点当前温差数组，传 NULL 表示无温差；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，长度无效或材料热应变求值失败返回相应错误码。
+ * 机械 Green-Lagrange 应变取总 Green-Lagrange 应变减去单元平均热应变
+ * alpha_eff*ΔT，轴力由机械应变乘弹性模量得到，切线对位移的导数保持一致。
  */
 static int nl_truss_internal(const CcxNlElementCache *cache,
                              const double *u_local, double *f_local,
-                             double *k_local, CcxError *error)
+                             double *k_local,
+                             const double *nodal_temperature_change,
+                             CcxError *error)
 {
     const CcxElement *element = cache->element;
     const CcxSection *section = cache->section;
@@ -1297,12 +1417,15 @@ static int nl_truss_internal(const CcxNlElementCache *cache,
     double stretch;
     double green_strain;
     double second_pk;
+    double thermal_strain[6];
+    double mechanical_strain;
     double force_vector[3];
     double tangent[3][3];
     double coefficient;
     double identity[3][3];
     int i;
     int j;
+    int status;
 
     memset(f_local, 0, 6 * sizeof(*f_local));
     if (k_local != NULL) {
@@ -1325,7 +1448,19 @@ static int nl_truss_internal(const CcxNlElementCache *cache,
     }
     stretch = length / length0;
     green_strain = 0.5 * (stretch * stretch - 1.0);
-    second_pk = material->young * green_strain;
+    mechanical_strain = green_strain;
+    if (nodal_temperature_change != NULL) {
+        double delta_temperature =
+            0.5 * (nodal_temperature_change[0] +
+                   nodal_temperature_change[1]);
+        status = ccx_elastic_thermal_strain(
+            material, delta_temperature, thermal_strain, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        mechanical_strain -= thermal_strain[0];
+    }
+    second_pk = material->young * mechanical_strain;
     coefficient = second_pk * section->area / length0;
     for (i = 0; i < 3; ++i) {
         force_vector[i] = coefficient * dx[i];
@@ -1618,14 +1753,19 @@ static int nl_beam_current_local_stiffness(const CcxNlElementCache *cache,
 /*
  * 用共旋梁局部刚度计算当前整体内力。
  * cache：梁单元缓存；u_local：整体局部自由度向量；f_local：输出整体内力；
+ * nodal_temperature_change：节点当前温差数组，传 NULL 表示无温差；
  * error：错误对象。返回值：成功返回 CCX_OK，几何或刚度错误返回相应错误码。
+ * 局部内力扣除按单元温度加权的轴向热等效节点力后再变换到当前局部坐标轴，
+ * 热轴力为 E*A*alpha_eff*ΔT，弯曲项不含热应变。
  */
 static int nl_beam_force_only(const CcxNlElementCache *cache,
                               const double *u_local, double *f_local,
+                              const double *nodal_temperature_change,
                               CcxError *error)
 {
     double d_local[CCX_MAX_ELEMENT_DOFS];
     double local_force[CCX_MAX_ELEMENT_DOFS];
+    double thermal_local[18];
     double current_stiffness[18 * 18];
     double axes_current[3][3];
     double chord[3];
@@ -1666,6 +1806,23 @@ static int nl_beam_force_only(const CcxNlElementCache *cache,
                      d_local[j];
         }
         local_force[i] = value;
+    }
+    if (nodal_temperature_change != NULL) {
+        CcxBeamGeometry identity_geometry = cache->beam;
+        memset(identity_geometry.axes, 0, sizeof(identity_geometry.axes));
+        identity_geometry.axes[0][0] = 1.0;
+        identity_geometry.axes[1][1] = 1.0;
+        identity_geometry.axes[2][2] = 1.0;
+        memset(thermal_local, 0, sizeof(thermal_local));
+        status = ccx_beam_thermal_load(
+            cache->element->type, &identity_geometry, cache->section,
+            cache->material, nodal_temperature_change, thermal_local, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        for (i = 0; i < dof_count; ++i) {
+            local_force[i] -= thermal_local[i];
+        }
     }
     nl_transform_vector_to_global(axes_current, cache->node_count,
                                   local_force, f_local);
@@ -1792,14 +1949,20 @@ static int nl_shell_local_deformation(const CcxNlElementCache *cache,
 /*
  * 用共旋壳局部刚度计算当前整体内力。
  * cache：壳单元缓存；u_local：整体局部自由度向量；f_local：输出整体内力；
+ * nodal_temperature_change：节点当前温差数组，传 NULL 表示无温差；
  * error：错误对象。返回值：成功返回 CCX_OK，几何或刚度错误返回相应错误码。
+ * 局部膜内力扣除按形函数积分得到的各向同性膜热等效节点力后再变换到当前
+ * 局部坐标轴；弯曲和横向剪切分量不含热应变。
  */
 static int nl_shell_force_only(const CcxNlElementCache *cache,
                                const double *u_local, double *f_local,
+                               const double *nodal_temperature_change,
                                CcxError *error)
 {
     double d_local[CCX_MAX_ELEMENT_DOFS];
     double local_force[CCX_MAX_ELEMENT_DOFS];
+    double global_thermal[CCX_MAX_ELEMENT_DOFS];
+    double local_thermal[CCX_MAX_ELEMENT_DOFS];
     double axes_current[3][3];
     int dof_count = cache->local_dof_count;
     int i;
@@ -1820,6 +1983,20 @@ static int nl_shell_force_only(const CcxNlElementCache *cache,
         }
         local_force[i] = value;
     }
+    if (nodal_temperature_change != NULL) {
+        memset(global_thermal, 0, sizeof(global_thermal));
+        status = ccx_shell_thermal_load(
+            &cache->shell, cache->material, nodal_temperature_change,
+            global_thermal, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        ccx_shell_global_to_local(&cache->shell, global_thermal,
+                                  local_thermal);
+        for (i = 0; i < dof_count; ++i) {
+            local_force[i] -= local_thermal[i];
+        }
+    }
     nl_transform_vector_to_global(axes_current, cache->node_count,
                                   local_force, f_local);
     return CCX_OK;
@@ -1835,7 +2012,8 @@ static int nl_numerical_tangent(
     const CcxNlElementCache *cache, const double *u_local, double *f_local,
     double *k_local,
     int (*force_function)(const CcxNlElementCache *, const double *, double *,
-                          CcxError *),
+                          const double *, CcxError *),
+    const double *nodal_temperature_change,
     CcxError *error)
 {
     int dof_count = cache->local_dof_count;
@@ -1855,7 +2033,8 @@ static int nl_numerical_tangent(
         ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配数值切线工作数组失败");
         return error->code;
     }
-    status = force_function(cache, u_local, f_local, error);
+    status = force_function(cache, u_local, f_local,
+                            nodal_temperature_change, error);
     if (status != CCX_OK) {
         free(perturbed);
         free(plus);
@@ -1866,7 +2045,8 @@ static int nl_numerical_tangent(
         memcpy(perturbed, u_local, (size_t)dof_count * sizeof(*perturbed));
         step = ((j % 6) < 3) ? 1.0e-8 * cache->length_scale : 1.0e-8;
         perturbed[j] += step;
-        status = force_function(cache, perturbed, plus, error);
+        status = force_function(cache, perturbed, plus,
+                                nodal_temperature_change, error);
         if (status != CCX_OK) {
             free(perturbed);
             free(plus);
@@ -1875,7 +2055,8 @@ static int nl_numerical_tangent(
         }
         memcpy(perturbed, u_local, (size_t)dof_count * sizeof(*perturbed));
         perturbed[j] -= step;
-        status = force_function(cache, perturbed, minus, error);
+        status = force_function(cache, perturbed, minus,
+                                nodal_temperature_change, error);
         if (status != CCX_OK) {
             free(perturbed);
             free(plus);
@@ -1907,35 +2088,47 @@ static int nl_numerical_tangent(
 /*
  * 计算梁单元的当前位置内力和切线刚度。
  * cache：梁单元缓存；u_local：整体局部自由度向量；f_local：输出内力；
- * k_local：输出切线，传 NULL 时跳过；error：错误对象。
+ * k_local：输出切线，传 NULL 时跳过；
+ * nodal_temperature_change：节点当前温差数组，传 NULL 表示无温差；
+ * error：错误对象。
  * 返回值：成功返回 CCX_OK，几何或求解错误返回相应错误码。
  */
 static int nl_beam_internal(const CcxNlElementCache *cache,
                             const double *u_local, double *f_local,
-                            double *k_local, CcxError *error)
+                            double *k_local,
+                            const double *nodal_temperature_change,
+                            CcxError *error)
 {
     if (k_local == NULL) {
-        return nl_beam_force_only(cache, u_local, f_local, error);
+        return nl_beam_force_only(cache, u_local, f_local,
+                                  nodal_temperature_change, error);
     }
     return nl_numerical_tangent(cache, u_local, f_local, k_local,
-                                nl_beam_force_only, error);
+                                nl_beam_force_only, nodal_temperature_change,
+                                error);
 }
 
 /*
  * 计算壳单元的当前位置内力和切线刚度。
  * cache：壳单元缓存；u_local：整体局部自由度向量；f_local：输出内力；
- * k_local：输出切线，传 NULL 时跳过；error：错误对象。
+ * k_local：输出切线，传 NULL 时跳过；
+ * nodal_temperature_change：节点当前温差数组，传 NULL 表示无温差；
+ * error：错误对象。
  * 返回值：成功返回 CCX_OK，几何或求解错误返回相应错误码。
  */
 static int nl_shell_internal(const CcxNlElementCache *cache,
                              const double *u_local, double *f_local,
-                             double *k_local, CcxError *error)
+                             double *k_local,
+                             const double *nodal_temperature_change,
+                             CcxError *error)
 {
     if (k_local == NULL) {
-        return nl_shell_force_only(cache, u_local, f_local, error);
+        return nl_shell_force_only(cache, u_local, f_local,
+                                   nodal_temperature_change, error);
     }
     return nl_numerical_tangent(cache, u_local, f_local, k_local,
-                                nl_shell_force_only, error);
+                                nl_shell_force_only,
+                                nodal_temperature_change, error);
 }
 
 /*
@@ -1966,13 +2159,16 @@ static int nl_element_internal(const CcxNlElementCache *cache,
                                  time_increment, step_time, error);
     }
     if (category == CCX_CATEGORY_TRUSS) {
-        return nl_truss_internal(cache, u_local, f_local, k_local, error);
+        return nl_truss_internal(cache, u_local, f_local, k_local,
+                                 nodal_temperature, error);
     }
     if (category == CCX_CATEGORY_BEAM) {
-        return nl_beam_internal(cache, u_local, f_local, k_local, error);
+        return nl_beam_internal(cache, u_local, f_local, k_local,
+                                nodal_temperature, error);
     }
     if (category == CCX_CATEGORY_SHELL) {
-        return nl_shell_internal(cache, u_local, f_local, k_local, error);
+        return nl_shell_internal(cache, u_local, f_local, k_local,
+                                 nodal_temperature, error);
     }
     if (category == CCX_CATEGORY_SPRING ||
         category == CCX_CATEGORY_DASHPOT) {
@@ -1980,6 +2176,23 @@ static int nl_element_internal(const CcxNlElementCache *cache,
     }
     ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "几何非线性单元类别不支持");
     return error->code;
+}
+
+/*
+ * 判断模型中是否存在绑定的接触面相互作用。
+ * model：模型。
+ * 返回值：存在 PRESSURE-OVERCLOSURE=TIED 的相互作用返回 1，否则返回 0。
+ */
+static int model_has_tied_interaction(const CcxModel *model)
+{
+    ccx_int i;
+
+    for (i = 0; i < model->interaction_count; ++i) {
+        if (model->interactions[i].behavior_tied) {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 /*
@@ -1995,6 +2208,9 @@ static int nl_validate_geometry(const CcxModel *model,
     int status;
     int has_material_nonlinear = ccx_model_has_material_nonlinearity(model);
     int small_strain_material = (!spec->nlgeom && has_material_nonlinear);
+    int has_contact_constraint =
+        (model->contact_pair_count > 0 || model->tie_count > 0 ||
+         model_has_tied_interaction(model)) ? 1 : 0;
 
     status = ccx_analysis_validate_model(model, spec, error);
     if (status != CCX_OK) {
@@ -2049,10 +2265,23 @@ static int nl_validate_geometry(const CcxModel *model,
             return error->code;
         }
         if (spec->temperature_count > 0) {
-            if (info->category != CCX_CATEGORY_SOLID ||
-                info->dimension != 3) {
+            int temperature_category_supported =
+                ((info->category == CCX_CATEGORY_SOLID &&
+                  info->dimension == 3) ||
+                 info->category == CCX_CATEGORY_TRUSS ||
+                 info->category == CCX_CATEGORY_BEAM ||
+                 info->category == CCX_CATEGORY_SHELL) ? 1 : 0;
+
+            if (!temperature_category_supported) {
                 ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                              "非线性静力温度载荷只支持三维实体单元：%" PRId64,
+                              "非线性静力温度载荷暂不支持该单元类型或连接单元：%" PRId64,
+                              element->id);
+                return error->code;
+            }
+            if (info->category != CCX_CATEGORY_SOLID &&
+                has_contact_constraint) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "非线性静力非实体单元温度载荷暂不支持与接触或绑定组合：%" PRId64,
                               element->id);
                 return error->code;
             }
@@ -2790,6 +3019,15 @@ static int nl_assemble_system(CcxNlWorkspace *workspace,
                 workspace->temperature_change[cache->element->node_index[a]];
             local_total_temperature[a] =
                 workspace->temperature_total[cache->element->node_index[a]];
+        }
+        if (cache->info->category == CCX_CATEGORY_TRUSS ||
+            cache->info->category == CCX_CATEGORY_BEAM ||
+            cache->info->category == CCX_CATEGORY_SHELL) {
+            status = nl_update_element_temperature_material(
+                cache, workspace->temperature_total, error);
+            if (status != CCX_OK) {
+                return status;
+            }
         }
         status = nl_element_internal(
             cache, workspace->local_u, workspace->local_f,
@@ -3558,7 +3796,7 @@ static int nl_collect_element_results(CcxNlWorkspace *workspace,
     for (element_index = 0; element_index < model->element_count;
          ++element_index) {
         const CcxElement *element = &model->elements[element_index];
-        const CcxNlElementCache *cache = &workspace->elements[element_index];
+        CcxNlElementCache *cache = &workspace->elements[element_index];
         const CcxElementTypeInfo *info = cache->info;
         int local_dof_count = cache->local_dof_count;
         int offset = (int)result->element_ip_offset[element_index];
@@ -3571,19 +3809,28 @@ static int nl_collect_element_results(CcxNlWorkspace *workspace,
         for (a = 0; a < local_dof_count; ++a) {
             local_displacement[a] = workspace->u_global[global_dof[a]];
         }
+        for (a = 0; a < element->node_count; ++a) {
+            local_temperature[a] =
+                workspace->temperature_change[element->node_index[a]];
+            local_total_temperature[a] =
+                workspace->temperature_total[element->node_index[a]];
+        }
+        if (info->category == CCX_CATEGORY_TRUSS ||
+            info->category == CCX_CATEGORY_BEAM ||
+            info->category == CCX_CATEGORY_SHELL) {
+            status = nl_update_element_temperature_material(
+                cache, workspace->temperature_total, error);
+            if (status != CCX_OK) {
+                free(node_weights);
+                return status;
+            }
+        }
         if (info->category == CCX_CATEGORY_SOLID) {
             const CcxMaterialHistory *history = NULL;
             CcxMaterialHistory *trial_history = NULL;
             if (cache->integration_point_count > 0) {
                 history = &workspace->history[cache->state_offset];
                 trial_history = &workspace->trial_history[cache->state_offset];
-            }
-            for (a = 0; a < element->node_count; ++a) {
-                local_temperature[a] =
-                    workspace->temperature_change[
-                        element->node_index[a]];
-                local_total_temperature[a] =
-                    workspace->temperature_total[element->node_index[a]];
             }
             status = nl_solid_internal(
                 cache, local_displacement, workspace->local_f, NULL, points,
@@ -3655,6 +3902,16 @@ static int nl_collect_element_results(CcxNlWorkspace *workspace,
             double second_pk;
             double axial_stress;
             double axial_force;
+            double mechanical_strain;
+            double thermal_strain[6];
+            double delta_temperature =
+                0.5 * (local_temperature[0] + local_temperature[1]);
+            status = ccx_elastic_thermal_strain(
+                cache->material, delta_temperature, thermal_strain, error);
+            if (status != CCX_OK) {
+                free(node_weights);
+                return status;
+            }
             for (a = 0; a < 3; ++a) {
                 dx[a] = cache->reference_coordinates[1][a] -
                         cache->reference_coordinates[0][a] +
@@ -3663,7 +3920,8 @@ static int nl_collect_element_results(CcxNlWorkspace *workspace,
             length = sqrt(dx[0] * dx[0] + dx[1] * dx[1] + dx[2] * dx[2]);
             stretch = length / cache->truss.length;
             green_strain = 0.5 * (stretch * stretch - 1.0);
-            second_pk = cache->material->young * green_strain;
+            mechanical_strain = green_strain - thermal_strain[0];
+            second_pk = cache->material->young * mechanical_strain;
             axial_stress = second_pk * stretch;
             axial_force = axial_stress * cache->section->area;
             result->element_axial_stress[element_index] = axial_stress;
@@ -3713,6 +3971,24 @@ static int nl_collect_element_results(CcxNlWorkspace *workspace,
         } else if (info->category == CCX_CATEGORY_BEAM) {
             double local_deformation[CCX_MAX_ELEMENT_DOFS];
             double axes_current[3][3];
+            double thermal_strain[6];
+            double delta_temperature;
+            status = CCX_OK;
+            if (element->node_count == 2) {
+                delta_temperature =
+                    0.5 * (local_temperature[0] + local_temperature[1]);
+            } else {
+                delta_temperature =
+                    (local_temperature[0] +
+                     4.0 * local_temperature[1] +
+                     local_temperature[2]) / 6.0;
+            }
+            status = ccx_elastic_thermal_strain(
+                cache->material, delta_temperature, thermal_strain, error);
+            if (status != CCX_OK) {
+                free(node_weights);
+                return status;
+            }
             status = nl_beam_local_deformation(
                 cache, local_displacement, local_deformation, axes_current,
                 error);
@@ -3722,7 +3998,8 @@ static int nl_collect_element_results(CcxNlWorkspace *workspace,
             }
             status = ccx_beam_axial_results(
                 element->type, &cache->beam, cache->section, cache->material,
-                local_deformation, 0.0, local_stress, local_strain, error);
+                local_deformation, thermal_strain[0], local_stress,
+                local_strain, error);
             if (status != CCX_OK) {
                 free(node_weights);
                 return status;
@@ -3755,7 +4032,8 @@ static int nl_collect_element_results(CcxNlWorkspace *workspace,
                 return status;
             }
             status = ccx_shell_integration_results(
-                &cache->shell, cache->material, local_deformation, NULL,
+                &cache->shell, cache->material, local_deformation,
+                local_temperature,
                 points, 27, &shell_ip, error);
             if (status != CCX_OK) {
                 free(node_weights);

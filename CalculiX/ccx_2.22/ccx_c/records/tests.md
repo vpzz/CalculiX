@@ -1,4 +1,4 @@
-# 阶段1至阶段9及阶段10至阶段24扩展测试登记与运行状态
+# 阶段1至阶段9及阶段10至阶段25扩展测试登记与运行状态
 
 当前阶段状态、未提交改动和下一次会话的接续入口见 `records/status.md`。
 
@@ -14,7 +14,7 @@ make -C CalculiX/ccx_2.22/ccx_c test
 
 - 测试程序输出的“X 项检查”是 `test_core.c`、`test_solids.c`、`test_structures.c`、`test_eigen.c`、`test_nlgeom.c`、`test_material.c`、`test_contact.c`、`test_dynamics.c` 中 `CHECK`/`REQUIRE` 宏实际执行的断言次数，以及 `test_beam_section.c` 和 `test_hyperelastic.c` 自身的检查次数；不是测试算例数量，也不是官方算例数量。
 - 很多检查位于单元、节点、自由度或积分点循环内部，因此一次测试函数会累计大量检查。例如 `test_structures.c` 有多个测试函数，当前累计 9888 次断言检查。
-- 当前干净构建后自建测试的断言次数为：`test_core` 389、`test_solids` 5796、`test_structures` 9888、`test_eigen` 1358、`test_nlgeom` 271、`test_material` 1476、`test_contact` 241、`test_dynamics` 295、`test_beam_section` 78、`test_hyperelastic` 1604，合计 21396 次。
+- 当前干净构建后自建测试的断言次数为：`test_core` 389、`test_solids` 5796、`test_structures` 9888、`test_eigen` 1358、`test_nlgeom` 692、`test_material` 1476、`test_contact` 241、`test_dynamics` 295、`test_beam_section` 78、`test_hyperelastic` 1604，合计 21817 次。
 - 官方算例由 `tests/run_official_truss.sh`、`tests/run_official_solids.sh`、`tests/run_official_structures.sh`、`tests/run_official_eigen.sh`、`tests/run_official_nlgeom.sh`、`tests/run_official_dynamics.sh` 和 `tests/run_official_pipe.sh` 单独运行，每个比较项输出独立 `PASS`，不计入上述自建断言次数。
 - 阶段9集成检查由 `tests/check_phase9_integration.py` 运行，输出 4 组 `PASS`，不计入上述 C 断言次数，也不计入官方算例比较项。
 
@@ -408,3 +408,11 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 自建 4x2 网格 S4 悬臂弯曲算例旧程序端部节点 15 的 z 位移为 239.3256，本实现为 246.7153，相对差约 3.1%，已在 `tests/test_structures.c` 中按 5% 容差作为基线记录。
 - 旧程序只用于生成上述比较基线，新程序的构建和运行不依赖旧程序，也不依赖其 `Lib/`、`Solver/` 封装。
 - `beam8b.inp` 旧程序参考中第 3 阶及以后屈曲因子与本实现差异较大（例如官方第 3 阶 442.5644，本实现第 3、6 阶分别为 207.5481、442.5644）。本实现使用独立 8 节点 C3D8 完全积分，较高局部屈曲模态受离散格式影响明显；前两阶全局模态屈曲因子与官方参考一致，因此阶段4自动比较采用前两阶，并在 `features.md` 登记该限制。
+
+## 阶段25非线性静力非实体温度载荷自建测试
+
+| 测试程序 | 覆盖范围 | 状态 |
+| --- | --- | --- |
+| `test_nlgeom`（692 项，+421） | 桁架 T3D2、B31/B32/B31R/B32R 梁、S3/S4/S4R/S6/S8/S8R 壳非线性温度自由热膨胀（Green-Lagrange/局部小应变精确解）与约束热应力/反力解析；零温差；温度相关 `*ELASTIC`/`*EXPANSION` 单元平均温度解析、secant 等效膨胀系数和 B32 (1,4,1)/6 加权平均；温度相关 E 刚度变化；温度+机械/离心/重力/压力/分布载荷小载荷线性/非线性一致性；`*STATIC,DIRECT` 大温差多增量历史、残差与平衡；节点厚度壳热膨胀；SPRINGA/超弹性/平面/轴对称/接触绑定组合拒绝及缺失膨胀系数错误边界；既有三维实体非线性温度与材料相关测试回归 | 全部通过 |
+| 官方算例 | 阶段25未新增官方自动算例；既有 20 个官方算例、46 项比较全部回归通过 | 官方 `test/` 中非线性温度算例仍依赖未支持卡片/多步/流体网络/耦合温度/面面接触或未纳入功能；阶段25以自建解析、一致性、增量与错误边界测试验证 |
+| 完整验证 | 干净构建 `make test`、ASan/UBSan 完整 `make test`、随后恢复普通干净构建并再次完整 `make test` 通过；阶段9集成检查 4 组通过 | 全部通过 |

@@ -1,4 +1,4 @@
-# 阶段1至阶段9功能与模块对应表（含阶段10至阶段24扩展）
+# 阶段1至阶段9功能与模块对应表（含阶段10至阶段25扩展）
 
 阶段1至阶段9各会话完成报告中的限制已合并去重到 `records/limitations.md`；本文件保留按功能模块和阶段的原始登记。
 
@@ -332,3 +332,16 @@
 | 梁载荷与轴向结果偏移化 | `src/beam.c` 的 `ccx_beam_stiffness`、`ccx_beam_mass`、`ccx_beam_geometric_stiffness`、`ccx_beam_distributed_load_section`、`ccx_beam_gravity_load`、`ccx_beam_centrifugal_load`、`ccx_beam_thermal_load`、`ccx_beam_axial_results` | 分布载荷 P1/P2、重力、热载荷在重心轴形成广义力后按 `T^T` 变换并产生节点力矩；离心积分点位置计入 `r_c`；轴向结果按重心轴向位移计算；零偏移与旧接口数值一致 |
 | 分析路径、显式质量与组合限制 | `src/analysis.c`、`src/dynamics.c`、`src/nlgeom.c`、`src/input.c`；`src/dynamics.c` 的 `model_has_beam_offset`、`dyn_build_explicit_mass`/`dyn_beam_offset_transform`；`src/nlgeom.c` 的 `model_has_beam_offset` | 线性静力、静力预载、模态、屈曲、隐式/显式动力、线性温度、`GRAV`、`CENTRIF`、`*DLOAD P1/P2` 支持偏移；显式动力对偏移梁按 `G^T diag(D_c) G` 构造块集中质量并逐增量用 SPOOLES 求解质量方程（非偏移显式路径不变）；几何/材料/接触非线性与偏移组合明确报错；接触/绑定 + 偏移在解析末拒绝 |
 | 测试覆盖 | `tests/test_core.c`、`tests/test_structures.c`、`tests/test_eigen.c`、`tests/test_nlgeom.c`、`tests/test_dynamics.c` | `test_core` 389 项（+46）、`test_structures` 9888 项（+587）、`test_eigen` 1358 项（+36）、`test_nlgeom` 271 项（+2）、`test_dynamics` 295 项（+18），合计 21396 项（+689）；覆盖解析错误边界、全梁类型变换等价/刚体/质量惯量、四类载荷解析与 `G^T`、偏心弯曲解析与正负偏移对称/比例、纯弯曲零重心轴向应变、自由热膨胀零应力、重力/离心平衡、模态/屈曲/预载一致性和隐式/显式动力一致性 |
+
+## 阶段25非线性静力非实体温度载荷扩展
+
+以下功能在阶段24之后新增，当前有效限制以 `records/limitations.md` 的阶段10至阶段25节为准。
+
+| 功能 | 新模块/接口 | 验证 |
+| --- | --- | --- |
+| 非实体单元平均温度与温度相关材料更新 | `src/nlgeom.c` 的 `CcxNlElementCache` 新增 `base_material`、`average_initial_temperature`、`material_temperature`、`material_temperature_valid`；新增 `nl_update_element_temperature_material` | 按单元平均总温度更新温度相关 `*ELASTIC`/`*EXPANSION`（B32/B32R 使用 (1,4,1)/6 权重，其余算术平均），膨胀系数转换为平均温度区间 secant 等效系数；壳在材料温度变化后重建参考局部刚度，梁/桁架内力实时使用当前材料；常材料路径与初始温度解析保持原行为 |
+| 桁架非线性热应变与切线 | `src/nlgeom.c` 的 `nl_truss_internal`、结果收集 | 机械 Green-Lagrange 应变扣除两节点平均热应变，`S=E*(e_GL-alpha_eff*ΔT)`，解析切线含当前第二 Piola-Kirchhoff 应力；自由热膨胀精确解 `λ=sqrt(1+2*alpha_eff*ΔT)`，约束热应力 `-E*alpha_eff*ΔT` |
+| 梁非线性热应变与内力 | `src/nlgeom.c` 的 `nl_beam_force_only`、`nl_numerical_tangent`、`nl_beam_internal`、结果收集 | 共旋局部小应变中扣除加权平均温差热应变，仅轴向项；局部热轴力 `N=E*A*alpha_eff*ΔT` 一致节点力（B31 两端、B32 两端加中点零），按当前共旋轴变换并进入数值切线；自由膨胀端部位移 `alpha_eff*ΔT*L0`，约束轴向应力 `-E*alpha_eff*ΔT` |
+| 壳非线性膜热应变与内力 | `src/nlgeom.c` 的 `nl_shell_force_only`、`nl_shell_internal`、结果收集；复用 `ccx_shell_thermal_load`/`ccx_shell_global_to_local` | 局部膜内力扣除积分点形函数插值温差乘单元平均 secant 系数的各向同性膜热应变，弯曲/横向剪切不含热应变，S4R/S8R 积分规则和钻转稳定保持既有；自由膨胀面内均匀，约束双轴热应力 `-E*alpha_eff*ΔT/(1-ν)` |
+| 分析路径与组合限制 | `src/nlgeom.c` 的 `nl_validate_geometry`、`nl_assemble_system`、`nl_collect_element_results` | 非线性静力温度扩展到桁架 T3D2、B31/B32/B31R/B32R 和 S3/S4/S4R/S6/S8/S8R；`*TEMPERATURE` ramp、`*STATIC,DIRECT`、`*STEP,INC`、线搜索/回退/收敛提交沿用；温度+机械/离心/重力/压力/分布载荷组合；超弹性温度、二维/轴对称、连接单元、非实体材料非线性以及非实体温度+接触/绑定明确拒绝；三维实体逐积分点温度路径不变 |
+| 测试覆盖 | `tests/test_nlgeom.c` | `test_nlgeom` 271 增至 692 项（+421），合计 21396 增至 21817 项；覆盖解析/错误边界、自由/约束热膨胀、温度相关平均温度与 B32 权重、小载荷线性/非线性一致性、DIRECT 大温差多增量历史、温度相关 E 刚度变化、节点厚度壳和组合限制；阶段25未新增官方算例，既有 20 个官方算例、46 项比较全部回归通过 |
