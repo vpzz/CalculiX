@@ -32,6 +32,7 @@ int ccx_solid_integration_results(const CcxSolidGeometry *geometry,
     CcxMaterial resolved_material;
     double volume_weight = 0.0;
     double radius = 0.0;
+    double point_coordinates[3];
     int dof_count;
     int point;
     int i;
@@ -70,8 +71,9 @@ int ccx_solid_integration_results(const CcxSolidGeometry *geometry,
             return status;
         }
         point_temperature = solid_point_temperature(geometry, &shape);
+        solid_point_coordinates(geometry, &shape, point_coordinates);
         status = solid_material_matrix(geometry, material, point_temperature,
-                                       d_matrix, error);
+                                       point_coordinates, d_matrix, error);
         if (status != CCX_OK) {
             return status;
         }

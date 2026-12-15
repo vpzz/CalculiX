@@ -194,11 +194,19 @@ static int dyn_build_solid_geometry(const CcxModel *model,
     }
     if (section->orientation_index != CCX_INDEX_NONE) {
         double axes[9];
+        double axis_origin[3];
+        double axis_direction[3];
+        int system = 1;
 
-        status = ccx_model_orientation_axes_for_element(
-            model, section->orientation_index, element->id, axes, error);
+        status = ccx_model_orientation_definition_for_element(
+            model, section->orientation_index, element->id, &system, axes,
+            axis_origin, axis_direction, error);
         if (status != CCX_OK) {
             return status;
+        }
+        if (system == 2) {
+            return ccx_solid_geometry_set_cylindrical_orientation(
+                geometry, axis_origin, axis_direction, error);
         }
         return ccx_solid_geometry_set_orientation(geometry, axes, error);
     }

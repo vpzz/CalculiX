@@ -501,11 +501,68 @@ void test_orientation_and_anisotropic_temperature_parser(void)
              "%s%s*ORIENTATION,NAME=OR\n1.,0.,0.,0.,1.,0.\n3,90.\n1,0.\n%s",
              mesh3d, iso_material, section_step);
     expect_parse_failure("orientation_extra_line.inp", text, "最多两行");
+    /* 圆柱坐标系方向：两点定义轴，保存轴点和归一化轴向。 */
     snprintf(text, sizeof(text),
-             "%s%s*ORIENTATION,NAME=OR,SYSTEM=CYLINDRICAL\n"
-             "0.,0.,0.,0.,0.,1.\n%s",
+             "%s%s*ORIENTATION,NAME=CYL,SYSTEM=CYLINDRICAL\n"
+             "0.,0.,0.,0.,0.,2.\n"
+             "*SOLID SECTION,ELSET=EALL,MATERIAL=EL,ORIENTATION=CYL\n"
+             "*STEP\n*STATIC\n*END STEP\n",
+             mesh3d, iso_material);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("orientation_cylindrical.inp", text, &model,
+                             &spec, &error);
+    REQUIRE(status == CCX_OK, error.message);
+    REQUIRE(model.orientation_count == 1, "应解析一个圆柱材料方向");
+    CHECK(model.orientations[0].system == 2 &&
+              fabs(model.orientations[0].cylindrical_origin[0]) < 1.0e-12 &&
+              fabs(model.orientations[0].cylindrical_origin[1]) < 1.0e-12 &&
+              fabs(model.orientations[0].cylindrical_origin[2]) < 1.0e-12 &&
+              fabs(model.orientations[0].cylindrical_axis[0]) < 1.0e-12 &&
+              fabs(model.orientations[0].cylindrical_axis[1]) < 1.0e-12 &&
+              fabs(model.orientations[0].cylindrical_axis[2] - 1.0) <
+                  1.0e-12,
+          "圆柱方向应保存轴点和归一化轴向");
+    {
+        double axes[9];
+        double origin[3];
+        double direction[3];
+        int system = 0;
+
+        status = ccx_model_orientation_definition_for_element(
+            &model, 0, 1, &system, axes, origin, direction, &error);
+        CHECK(status == CCX_OK && system == 2 &&
+                  fabs(direction[2] - 1.0) < 1.0e-12,
+              "圆柱方向应通过定义查询返回坐标系和轴向");
+        status = ccx_model_orientation_axes_for_element(
+            &model, 0, 1, axes, &error);
+        CHECK(status != CCX_OK && strstr(error.message, "按点") != NULL,
+              "圆柱方向不应通过常量方向查询接口返回固定正交基");
+    }
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 圆柱方向轴退化、额外旋转和分布引用错误边界。 */
+    snprintf(text, sizeof(text),
+             "%s%s*ORIENTATION,NAME=CYL,SYSTEM=CYLINDRICAL\n"
+             "0.,0.,0.,0.,0.,0.\n%s",
              mesh3d, iso_material, section_step);
-    expect_parse_failure("orientation_cylindrical.inp", text, "圆柱");
+    expect_parse_failure("orientation_cylindrical_zero_axis.inp", text,
+                         "轴向退化");
+    snprintf(text, sizeof(text),
+             "%s%s*ORIENTATION,NAME=CYL,SYSTEM=CYLINDRICAL\n"
+             "0.,0.,0.,0.,0.,1.\n3,90.\n%s",
+             mesh3d, iso_material, section_step);
+    expect_parse_failure("orientation_cylindrical_rotation.inp", text,
+                         "不支持额外旋转");
+    snprintf(text, sizeof(text),
+             "%s%s*DISTRIBUTION,NAME=DI\n"
+             ",1.,0.,0.,0.,1.,0.\nEALL,0.,1.,0.,-1.,0.,0.\n"
+             "*ORIENTATION,NAME=CYL,SYSTEM=CYLINDRICAL\nDI\n%s",
+             mesh3d, iso_material, section_step);
+    expect_parse_failure("orientation_cylindrical_distribution.inp", text,
+                         "分布");
     snprintf(text, sizeof(text),
              "%s%s*ORIENTATION,NAME=OR,SYSTEM=SPHERICAL\n"
              "0.,0.,1.,1.,0.,0.\n%s",
@@ -1025,4 +1082,3 @@ void test_coord_output(void)
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
 }
-

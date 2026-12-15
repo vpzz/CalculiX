@@ -33,6 +33,7 @@ int main(int argc, char *argv[])
     test_orientation_anisotropic_eigen();
     test_distribution_eigen();
     test_engineering_eigen();
+    test_cylindrical_orientation_eigen();
     if (g_eigen_failures == 0) {
         printf("模态与屈曲测试通过：%d 项检查\n", g_eigen_checks);
     } else {

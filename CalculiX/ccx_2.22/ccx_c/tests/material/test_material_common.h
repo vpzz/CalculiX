@@ -280,5 +280,6 @@ void test_2d_creep_plane_strain_fixed_lateral(void);
 void test_anisotropic_elastic_materials(void);
 void test_anisotropic_temperature_and_orientation(void);
 void test_engineering_constants_materials(void);
+void test_cylindrical_orientation_materials(void);
 
 #endif /* TEST_MATERIAL_COMMON_H */

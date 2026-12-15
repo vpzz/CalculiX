@@ -890,3 +890,141 @@ void test_orientation_anisotropic_eigen(void)
     ccx_eigen_result_free(&reference);
 }
 
+/*
+ * 检查圆柱材料方向在模态、静力预载后模态和屈曲路径中的结果：C3D8R 单点
+ * 柱坐标方向与中心点等价矩形方向的所有刚度、沙漏和预应力一致，因此频率与
+ * 屈曲因子应相同；同时未定向材料的频率应不同以确认方向实际生效。
+ */
+void test_cylindrical_orientation_eigen(void)
+{
+    static const char *const prefix =
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "*ELEMENT,TYPE=C3D8R,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n"
+        "*NSET,NSET=BOT\n1,2,3,4\n";
+    static const char *const material =
+        "*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ORTHO\n"
+        "1000,300,2000,200,250,3000,400,500,600\n"
+        "*DENSITY\n1.\n";
+    static const char *const cylindrical =
+        "*ORIENTATION,NAME=CYL,SYSTEM=CYLINDRICAL\n"
+        "0.,0.,0.,0.,0.,1.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL,ORIENTATION=CYL\n"
+        "*BOUNDARY\nBOT,1,6\n";
+    static const char *const rectangular_center =
+        "*ORIENTATION,NAME=OR\n"
+        "1.,1.,0.,-1.,1.,0.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL,ORIENTATION=OR\n"
+        "*BOUNDARY\nBOT,1,6\n";
+    static const char *const unoriented =
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n"
+        "*BOUNDARY\nBOT,1,6\n";
+    static const char *const step_frequency =
+        "*STEP\n*FREQUENCY\n1\n*END STEP\n";
+    static const char *const step_preload =
+        "*STEP\n*STATIC\n*DLOAD\n1,P2,100.\n*END STEP\n"
+        "*STEP\n*FREQUENCY\n1\n*END STEP\n";
+    static const char *const step_buckle =
+        "*STEP\n*BUCKLE\n1,1.e-8\n*DLOAD\n1,P2,1.\n*END STEP\n";
+    char text[4096];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxEigenResult result;
+    CcxEigenResult reference;
+    CcxEigenResult base;
+    CcxError error;
+    double omega_base;
+    int status;
+
+    /* 自由振动模态：圆柱方向与中心点矩形方向一致，而未定向结果不同。 */
+    snprintf(text, sizeof(text), "%s%s%s%s", prefix, material,
+             rectangular_center, step_frequency);
+    status = run_eigen_case("cyl_eigen_rect.inp", text, &model, &spec,
+                            &reference, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(reference.mode_count == 1,
+                  "圆柱方向矩形参考模态应返回一个模态");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(text, sizeof(text), "%s%s%s%s", prefix, material, unoriented,
+             step_frequency);
+    status = run_eigen_case("cyl_eigen_base.inp", text, &model, &spec, &base,
+                            &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(base.mode_count == 1, "未定向参考模态应返回一个模态");
+    omega_base = base.omegas[0];
+    ccx_eigen_result_free(&base);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(text, sizeof(text), "%s%s%s%s", prefix, material, cylindrical,
+             step_frequency);
+    status = run_eigen_case("cyl_eigen_cyl.inp", text, &model, &spec, &result,
+                            &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1, "圆柱方向模态应返回一个模态");
+    EIGEN_CHECK(fabs(result.omegas[0] - reference.omegas[0]) <=
+                    1.0e-9 * fabs(reference.omegas[0]),
+                "圆柱方向模态频率应与中心点等价矩形方向一致");
+    EIGEN_CHECK(fabs(result.omegas[0] - omega_base) >
+                    1.0e-6 * fabs(omega_base),
+                "圆柱材料方向应改变单元刚度与模态频率");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+    ccx_eigen_result_free(&reference);
+
+    /* 静力预载后模态。 */
+    snprintf(text, sizeof(text), "%s%s%s%s", prefix, material,
+             rectangular_center, step_preload);
+    status = run_eigen_case("cyl_preload_rect.inp", text, &model, &spec,
+                            &reference, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(reference.mode_count == 1,
+                  "圆柱方向预载参考模态应返回一个模态");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(text, sizeof(text), "%s%s%s%s", prefix, material, cylindrical,
+             step_preload);
+    status = run_eigen_case("cyl_preload_cyl.inp", text, &model, &spec,
+                            &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1, "圆柱方向预载模态应返回一个模态");
+    EIGEN_CHECK(fabs(result.omegas[0] - reference.omegas[0]) <=
+                    1.0e-8 * fabs(reference.omegas[0]),
+                "圆柱方向预载后模态频率应与等价矩形方向一致");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+    ccx_eigen_result_free(&reference);
+
+    /* 屈曲因子。 */
+    snprintf(text, sizeof(text), "%s%s%s%s", prefix, material,
+             rectangular_center, step_buckle);
+    status = run_eigen_case("cyl_buckle_rect.inp", text, &model, &spec,
+                            &reference, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(reference.mode_count == 1,
+                  "圆柱方向屈曲参考应返回一个屈曲因子");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(text, sizeof(text), "%s%s%s%s", prefix, material, cylindrical,
+             step_buckle);
+    status = run_eigen_case("cyl_buckle_cyl.inp", text, &model, &spec,
+                            &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1, "圆柱方向屈曲应返回一个屈曲因子");
+    EIGEN_CHECK(result.is_buckling == 1 && reference.is_buckling == 1,
+                "圆柱方向屈曲分析应返回屈曲因子");
+    EIGEN_CHECK(fabs(result.eigenvalues[0] - reference.eigenvalues[0]) <=
+                    1.0e-8 * (1.0 + fabs(reference.eigenvalues[0])),
+                "圆柱方向屈曲因子应与等价矩形方向一致");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+    ccx_eigen_result_free(&reference);
+}

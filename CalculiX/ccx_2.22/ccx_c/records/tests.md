@@ -1,4 +1,4 @@
-# 阶段1至阶段9及阶段10至阶段52扩展测试登记与运行状态
+# 阶段1至阶段9及阶段10至阶段53扩展测试登记与运行状态
 
 当前阶段状态、未提交改动和下一次会话的接续入口见 `records/status.md`。
 
@@ -16,7 +16,7 @@ make -C CalculiX/ccx_2.22/ccx_c test
 
 - 测试程序输出的“X 项检查”是 `tests/core/`、`tests/solids/`、`tests/structures/`、`tests/eigen/`、`tests/nlgeom/`、`tests/material/`、`tests/contact/`、`tests/dynamics/` 各测试程序（阶段52前为单个 `test_<name>.c`）中 `CHECK`/`REQUIRE` 宏实际执行的断言次数，以及 `tests/beam_section/test_beam_section.c` 和 `tests/hyperelastic/test_hyperelastic.c` 自身的检查次数；不是测试算例数量，也不是官方算例数量。
 - 很多检查位于单元、节点、自由度或积分点循环内部，因此一次测试函数会累计大量检查。例如 `test_structures` 程序有多个测试函数，当前累计 11693 次断言检查。
-- 当前干净构建后自建测试的断言次数为：`test_core` 851、`test_solids` 6341、`test_structures` 11693、`test_eigen` 1761、`test_nlgeom` 6351、`test_material` 6166、`test_contact` 493、`test_dynamics` 834、`test_beam_section` 78、`test_hyperelastic` 2511，合计 37079 次（阶段52更新；阶段51后计数不变）。
+- 当前干净构建后自建测试的断言次数为：`test_core` 860、`test_solids` 6640、`test_structures` 11693、`test_eigen` 1780、`test_nlgeom` 6351、`test_material` 6218、`test_contact` 493、`test_dynamics` 840、`test_beam_section` 78、`test_hyperelastic` 2511，合计 37464 次（阶段53更新）。
 - 官方算例由 `tests/run_official_truss.sh`、`tests/run_official_solids.sh`、`tests/run_official_structures.sh`、`tests/run_official_eigen.sh`、`tests/run_official_nlgeom.sh`、`tests/run_official_dynamics.sh` 和 `tests/run_official_pipe.sh` 单独运行，每个比较项输出独立 `PASS`，不计入上述自建断言次数。
 - 阶段9集成检查由 `tests/check_phase9_integration.py` 运行，输出 4 组 `PASS`，不计入上述 C 断言次数，也不计入官方算例比较项。
 
@@ -804,3 +804,12 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 测试入口与编译：入口命令仍为 `make -C CalculiX/ccx_2.22/ccx_c test`，二进制仍为 `build/tests/test_<name>`，运行顺序和参数不变。`Makefile` 为每个程序列出分目录源文件并直接编译链接到二进制，同时把 `test_<name>_common.h` 列为依赖；`make clean` 行为不变。`tests/run_official_*.sh`、`tests/compare_*.py`、`tests/check_phase9_integration.py` 未修改。
 - 计数不变：拆分前后所有测试函数体逐字比对一致；自建断言仍为 37079 项（`test_core` 851、`test_solids` 6341、`test_structures` 11693、`test_eigen` 1761、`test_nlgeom` 6351、`test_material` 6166、`test_contact` 493、`test_dynamics` 834、`test_beam_section` 78、`test_hyperelastic` 2511），官方算例 33 个、脚本实际 PASS 比较 64 项、`make test` 总 PASS 行 68（含阶段9集成检查 4 行）全部通过；阶段9集成检查 4 组通过。
 - 验证：干净构建 `make -C CalculiX/ccx_2.22/ccx_c clean` 后完整 `make test` 无警告通过；`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"` 完整 `make test` 通过（退出码 0）；随后恢复普通干净构建并再次完整 `make test` 通过。按本阶段约定未创建提交或推送。
+
+## 阶段53圆柱材料方向 `*ORIENTATION,SYSTEM=CYLINDRICAL` 测试
+
+- 自建测试程序变化：`tests/core/test_core_advanced_parsers.c` 在 `test_orientation_and_anisotropic_temperature_parser` 中把原“圆柱未支持”负例改为正例并新增错误边界（`test_core` 851→860，+9）；新建 `tests/solids/test_solids_cylindrical.c` 并加入 `SOLID_TEST_SOURCES`，新增 `test_cylindrical_orientation_axes`、`test_cylindrical_orientation_elements`、`test_cylindrical_orientation_static_inputs`、`test_cylindrical_orientation_loads_and_rejections`（`test_solids` 6341→6640，+299）；`tests/material/test_material_anisotropic.c` 新增 `test_cylindrical_orientation_materials`（`test_material` 6166→6218，+52）；`tests/eigen/test_eigen_rotational_anisotropic.c` 新增 `test_cylindrical_orientation_eigen`（`test_eigen` 1761→1780，+19）；`tests/dynamics/test_dynamics_advanced.c` 新增 `test_cylindrical_orientation_dynamics`（`test_dynamics` 834→840，+6）；同步更新各测试内部共享头和入口。`test_structures` 11693、`test_nlgeom` 6351、`test_contact` 493、`test_beam_section` 78、`test_hyperelastic` 2511 不变。按 10 个测试程序实际输出汇总，自建断言合计 37079→37464 项（+385）。
+- 解析与方向覆盖：`*ORIENTATION,SYSTEM=CYLINDRICAL` 六数轴两点正例（保存轴点和归一化轴向）、轴点/轴向定义查询、圆柱方向不能通过常量方向查询接口返回固定基；轴方向零长度/退化、轴点或方向非有限、圆柱方向带额外旋转、圆柱方向引用 `*DISTRIBUTION` 分布、重复定义、未知 SYSTEM 均明确报错；矩形方向和分布方向既有解析/选择回归通过。几何级覆盖 `ccx_solid_geometry_set_cylindrical_orientation`/`ccx_solid_orientation_axes_at`：z/x/y 轴及非原点轴的径向/环向/轴向轴列、轴上点与近轴点（垂直距离 `<1e-10`）按旧程序回退、x 轴近轴点径向随偏移变化、方向设置重复/非有限/零轴向/与矩形方向混设错误。
+- 材料与单元覆盖：全部 8 种三维实体（C3D4/C3D6/C3D8/C3D8R/C3D10/C3D15/C3D20/C3D20R）圆柱方向刚度与测试内独立逐积分点旋转参考刚度一致（C3D8R 与中心点等价矩形方向一致并包含沙漏），各向同性材料圆柱方向刚度不变，C3D8 多积分点圆柱刚度不同于中心固定方向，轴线上 C3D8R 回退方向与整体 x/y/z 方向一致；温度相关正交各向异性在 200 度中点矩阵逐积分点旋转刚度与参考一致；工程常数圆柱方向刚度与等价正交各向异性一致；材料级验证圆柱方向旋转与温度线性插值可交换且旋转后矩阵对称、对角元为正。线性位移场解析静力测试验证每个积分点应力为局部径向/环向/轴向应力经该点方向旋转到整体，积分点总应变保持整体常应变，C3D8R 中心在 x 轴时径向/环向分别对应局部 1/2；高重力/离心静力位移与反力与中心点等价矩形方向一致；圆柱方向各向异性与温度载荷组合明确拒绝。
+- 模态/屈曲/动力覆盖：C3D8R 圆柱方向与中心点等价矩形方向的自由振动频率、静力预载后频率和屈曲因子一致，且与未定向材料频率不同以确认方向生效；隐式 HHT-α 和显式中心差分位移与等价矩形方向一致。
+- 官方算例：阶段53未新增官方自动算例。官方 `test/` 中含 `SYSTEM=CYLINDRICAL` 的输入仅 `cyl.inp` 与 `coupling3.inp`，二者都把圆柱方向用于 `*COUPLING,ORIENTATION` 而不是材料 `*ORIENTATION` 引用，且本实现不实现耦合 `ORIENTATION`；因此保持 33 个官方算例、脚本实际 PASS 比较 64 项（`make test` 总 PASS 行 68，含阶段9集成检查 4 行），阶段9集成检查 4 组全部通过。
+- 回归与验证：阶段1至阶段52全部自建测试、官方算例 33 个 64 项实际 PASS 比较、阶段9集成检查 4 组全部回归通过。阶段53 干净构建 `make -C CalculiX/ccx_2.22/ccx_c clean` 后完整 `make test` 无警告通过；`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"` 完整 `make test` 通过（退出码 0）；随后恢复普通干净构建并再次完整 `make test` 通过。按本阶段约定未创建提交或推送。

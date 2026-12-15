@@ -98,6 +98,7 @@ SOLID_TEST_SOURCES = \
 	tests/solids/test_solids_inputs.c \
 	tests/solids/test_solids_axisym_reduced.c \
 	tests/solids/test_solids_anisotropic_orientation.c \
+	tests/solids/test_solids_cylindrical.c \
 	tests/solids/test_solids_distribution_engineering.c \
 	tests/solids/test_solids_main.c
 SOLID_TEST_BIN = $(TEST_DIR)/test_solids

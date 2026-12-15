@@ -249,18 +249,23 @@ typedef struct CcxSection {
 } CcxSection;
 
 /*
- * 矩形材料方向定义。
- * name 为方向名称；system 为坐标系类型，当前 1 表示矩形；
- * axes 为行主序 3x3 正交基矩阵，第 j 列是局部轴 j 在整体坐标中的单位向量。
+ * 材料方向定义。
+ * name 为方向名称；system 为坐标系类型，1 表示矩形，2 表示圆柱；
+ * 矩形方向用 axes 保存行主序 3x3 正交基矩阵，第 j 列是局部轴 j 在整体
+ * 坐标中的单位向量；圆柱方向用 cylindrical_origin 和 cylindrical_axis
+ * 保存轴线上一点和归一化轴向，逐积分点的径向、环向、轴向局部轴按整体
+ * 坐标计算。
  */
 typedef struct CcxOrientation {
     char name[CCX_NAME_MAX];          /* 方向名称，比较时不区分大小写。 */
-    int system;                       /* 坐标系类型：1 矩形。 */
+    int system;                       /* 坐标系类型：1 矩形，2 圆柱。 */
     ccx_int distribution_index;       /* 分布方向索引，-1 表示普通常量方向。 */
-    double raw[6];                    /* 输入的两个方向向量。 */
+    double raw[6];                    /* 输入的两个方向向量或圆柱轴两点。 */
     int rotation_axis;                /* 额外旋转轴 1 到 3，0 表示无额外旋转。 */
     double rotation_angle;            /* 额外旋转角度，单位为度。 */
     double axes[9];                   /* 行主序局部轴在整体坐标中的方向余弦。 */
+    double cylindrical_origin[3];     /* 圆柱轴线上第一点（整体坐标）。 */
+    double cylindrical_axis[3];       /* 圆柱轴向单位向量，由第二点减第一点归一化。 */
 } CcxOrientation;
 
 /*
@@ -628,6 +633,13 @@ int ccx_model_orientation_axes_for_element(const CcxModel *model,
                                            ccx_int orientation_index,
                                            ccx_int element_id,
                                            double axes[9], CcxError *error);
+int ccx_model_orientation_definition_for_element(const CcxModel *model,
+                                                 ccx_int orientation_index,
+                                                 ccx_int element_id,
+                                                 int *system, double axes[9],
+                                                 double axis_origin[3],
+                                                 double axis_direction[3],
+                                                 CcxError *error);
 int ccx_model_set_density(CcxModel *model, ccx_int material_index, double density,
                           CcxError *error);
 int ccx_model_set_expansion(CcxModel *model, ccx_int material_index, double expansion,

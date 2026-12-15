@@ -596,10 +596,11 @@ int parse_orientation_data(CcxParserState *state, char *fields[],
 }
 
 /*
- * 处理 *ORIENTATION 关键字：支持 NAME 和 SYSTEM=RECTANGULAR。
+ * 处理 *ORIENTATION 关键字：支持 NAME 和 SYSTEM=RECTANGULAR/CYLINDRICAL。
  * state：解析器状态；keyword：关键字结构。
  * 返回值：成功返回 CCX_OK，位置、选项、名称或坐标系无效返回相应错误码。
- * *ORIENTATION 必须位于所有分析步之前；SYSTEM=CYLINDRICAL 明确报未支持。
+ * *ORIENTATION 必须位于所有分析步之前；SYSTEM 缺省为矩形，圆柱坐标系的
+ * 轴定义与额外旋转校验在模型方向添加接口中完成。
  */
 int handle_orientation(CcxParserState *state, const CcxKeyword *keyword)
 {
@@ -629,9 +630,7 @@ int handle_orientation(CcxParserState *state, const CcxKeyword *keyword)
         if (ccx_names_equal(system, "RECTANGULAR")) {
             state->orientation_system = 1;
         } else if (ccx_names_equal(system, "CYLINDRICAL")) {
-            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "圆柱坐标系 *ORIENTATION 暂不支持");
-            return state->error->code;
+            state->orientation_system = 2;
         } else {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                           "不支持的 *ORIENTATION,SYSTEM 选项：%s", system);

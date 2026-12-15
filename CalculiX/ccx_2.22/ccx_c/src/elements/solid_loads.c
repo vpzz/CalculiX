@@ -515,6 +515,7 @@ int ccx_solid_thermal_load(const CcxSolidGeometry *geometry,
     double thermal_stress[CCX_SOLID_COMPONENTS];
     double volume_weight;
     double radius = 0.0;
+    double point_coordinates[3];
     double delta_temperature;
     int dof_count;
     int point;
@@ -556,8 +557,10 @@ int ccx_solid_thermal_load(const CcxSolidGeometry *geometry,
                               "温度相关热膨胀需要设置实体节点温度");
                 return error->code;
             }
+            solid_point_coordinates(geometry, &shape, point_coordinates);
             status = solid_material_matrix(
-                geometry, material, point_temperature, d_matrix, error);
+                geometry, material, point_temperature, point_coordinates,
+                d_matrix, error);
             if (status != CCX_OK) {
                 return status;
             }

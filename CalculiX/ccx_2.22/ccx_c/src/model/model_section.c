@@ -133,13 +133,60 @@ static int orientation_build_axes(const double raw[6], int rotation_axis,
 }
 
 /*
- * 向模型加入矩形材料方向定义，并计算局部轴在整体坐标中的方向余弦。
- * model：模型；name：方向名称；system：坐标系类型，当前只支持 1（矩形）；
- * raw：六个输入数，前三个为局部 1 轴方向向量，后三个为确定局部 1-2 平面
- * 的向量；rotation_axis：额外旋转轴 1 到 3，0 表示无额外旋转；
- * rotation_angle：额外旋转角度（度）；error：错误对象。
+ * 校验并保存圆柱坐标系方向的轴定义。
+ * raw：六个输入数，前三个为圆柱轴线上第一点，后三个为轴线上第二点；
+ * origin：输出轴线上第一点；direction：输出归一化轴向单位向量；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK；数据非有限或轴方向退化返回相应错误码。
+ * 轴向由第二点减第一点并归一化，长度不大于 1e-12 视为退化。
+ */
+static int orientation_build_cylindrical(const double raw[6],
+                                         double origin[3],
+                                         double direction[3],
+                                         CcxError *error)
+{
+    double length;
+    int j;
+
+    if (raw == NULL || origin == NULL || direction == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "圆柱材料方向输入为空");
+        return error->code;
+    }
+    for (j = 0; j < 6; ++j) {
+        if (!isfinite(raw[j])) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "圆柱材料方向数据必须为有限数");
+            return error->code;
+        }
+    }
+    for (j = 0; j < 3; ++j) {
+        origin[j] = raw[j];
+        direction[j] = raw[3 + j] - raw[j];
+    }
+    length = sqrt(direction[0] * direction[0] +
+                  direction[1] * direction[1] +
+                  direction[2] * direction[2]);
+    if (!(length > 1.0e-12) || !isfinite(length)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "圆柱材料方向轴向退化或长度为零");
+        return error->code;
+    }
+    for (j = 0; j < 3; ++j) {
+        direction[j] /= length;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 向模型加入材料方向定义，并计算矩形方向的局部轴或圆柱方向的轴定义。
+ * model：模型；name：方向名称；system：坐标系类型，1 为矩形、2 为圆柱；
+ * raw：矩形时前三个为局部 1 轴方向向量、后三个为确定局部 1-2 平面的向量；
+ * 圆柱时前三个为轴线上第一点、后三个为轴线上第二点；rotation_axis：额外
+ * 旋转轴 1 到 3，0 表示无额外旋转；rotation_angle：额外旋转角度（度）；
+ * error：错误对象。
  * 返回值：成功返回 CCX_OK；名称无效/重复、坐标系不支持、数值非有限、
- * 向量退化或旋转轴无效返回相应错误码。
+ * 向量或圆柱轴向退化、旋转轴无效或圆柱方向带额外旋转返回相应错误码。
+ * 旧程序只允许矩形方向追加旋转，圆柱方向带旋转明确报错。
  */
 int ccx_model_add_orientation(CcxModel *model, const char *name, int system,
                               const double raw[6], int rotation_axis,
@@ -147,6 +194,8 @@ int ccx_model_add_orientation(CcxModel *model, const char *name, int system,
 {
     CcxOrientation *orientation;
     double axes[9];
+    double cylindrical_origin[3];
+    double cylindrical_axis[3];
     int j;
     int status;
 
@@ -158,19 +207,42 @@ int ccx_model_add_orientation(CcxModel *model, const char *name, int system,
         ccx_error_set(error, CCX_ERR_INPUT, 0, "材料方向名称长度无效");
         return error->code;
     }
+    if (!isfinite(rotation_angle) || rotation_axis < 0 || rotation_axis > 3) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "材料方向额外旋转参数无效");
+        return error->code;
+    }
     if (ccx_model_find_orientation(model, name) != CCX_INDEX_NONE) {
         ccx_error_set(error, CCX_ERR_INPUT, 0, "材料方向重复定义：%s", name);
         return error->code;
     }
-    if (system != 1) {
+    if (system != 1 && system != 2) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "材料方向坐标系类型不支持：%d", system);
         return error->code;
     }
-    status = orientation_build_axes(raw, rotation_axis, rotation_angle, axes,
-                                    error);
-    if (status != CCX_OK) {
-        return status;
+    if (system == 2) {
+        if (rotation_axis != 0) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "圆柱坐标系材料方向不支持额外旋转");
+            return error->code;
+        }
+        status = orientation_build_cylindrical(raw, cylindrical_origin,
+                                               cylindrical_axis, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        memset(axes, 0, sizeof(axes));
+        axes[0] = 1.0;
+        axes[4] = 1.0;
+        axes[8] = 1.0;
+    } else {
+        status = orientation_build_axes(raw, rotation_axis, rotation_angle,
+                                        axes, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        memset(cylindrical_origin, 0, sizeof(cylindrical_origin));
+        memset(cylindrical_axis, 0, sizeof(cylindrical_axis));
     }
     status = reserve_array((void **)&model->orientations,
                            &model->orientation_capacity,
@@ -191,6 +263,10 @@ int ccx_model_add_orientation(CcxModel *model, const char *name, int system,
     }
     for (j = 0; j < 9; ++j) {
         orientation->axes[j] = axes[j];
+    }
+    for (j = 0; j < 3; ++j) {
+        orientation->cylindrical_origin[j] = cylindrical_origin[j];
+        orientation->cylindrical_axis[j] = cylindrical_axis[j];
     }
     ++model->orientation_count;
     return CCX_OK;
@@ -391,7 +467,7 @@ int ccx_model_validate_distributions(CcxModel *model, CcxError *error)
 /*
  * 向模型加入引用分布方向的方向定义。
  * model：模型；name：方向名称；distribution_name：分布名称；system：
- * 坐标系类型，当前只支持 1（矩形）；rotation_axis：额外旋转轴 1 到 3，
+ * 坐标系类型，只支持 1（矩形），圆柱坐标系方向引用分布明确报错；rotation_axis：额外旋转轴 1 到 3，
  * 0 表示无额外旋转；rotation_angle：额外旋转角度（度）；error：错误对象。
  * 返回值：成功返回 CCX_OK；名称重复、分布未定义、坐标系不支持、旋转参数
  * 无效或分配失败返回相应错误码。
@@ -433,7 +509,7 @@ int ccx_model_add_orientation_distribution(CcxModel *model, const char *name,
     }
     if (system != 1) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "材料方向坐标系类型不支持：%d", system);
+                      "圆柱坐标系材料方向不支持 *DISTRIBUTION 分布名称引用");
         return error->code;
     }
     distribution = &model->distributions[distribution_index];
@@ -506,6 +582,11 @@ int ccx_model_orientation_axes_for_element(const CcxModel *model,
         return error->code;
     }
     orientation = &model->orientations[orientation_index];
+    if (orientation->system != 1) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "圆柱坐标系材料方向随积分点变化，需按点查询方向");
+        return error->code;
+    }
     if (orientation->distribution_index == CCX_INDEX_NONE) {
         for (j = 0; j < 9; ++j) {
             axes[j] = orientation->axes[j];
@@ -552,6 +633,65 @@ int ccx_model_orientation_axes_for_element(const CcxModel *model,
     status = orientation_build_axes(selected_raw, orientation->rotation_axis,
                                     orientation->rotation_angle, axes, error);
     return status;
+}
+
+/*
+ * 查询指定单元的材料方向定义，区分常量矩形方向和随点变化的圆柱方向。
+ * model：模型；orientation_index：方向索引；element_id：单元用户编号；
+ * system：输出坐标系类型，1 矩形、2 圆柱；axes：矩形方向输出行主序 3x3
+ * 方向余弦；axis_origin：圆柱方向输出轴线上一点；axis_direction：圆柱方向
+ * 输出归一化轴向；error：错误对象。
+ * 返回值：成功返回 CCX_OK；方向索引无效、方向用于分布时返回相应错误码。
+ * 圆柱方向不使用分布索引；矩形方向按分布规则解析并返回逐单元正交基，
+ * 圆柱方向直接返回轴定义，局部轴由实体单元按积分点整体坐标计算。
+ */
+int ccx_model_orientation_definition_for_element(
+    const CcxModel *model, ccx_int orientation_index, ccx_int element_id,
+    int *system, double axes[9], double axis_origin[3],
+    double axis_direction[3], CcxError *error)
+{
+    const CcxOrientation *orientation;
+    int j;
+    int status;
+
+    if (model == NULL || system == NULL || axes == NULL ||
+        axis_origin == NULL || axis_direction == NULL ||
+        orientation_index < 0 ||
+        orientation_index >= model->orientation_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "单元材料方向查询输入无效");
+        return error->code;
+    }
+    orientation = &model->orientations[orientation_index];
+    if (orientation->system == 2) {
+        *system = 2;
+        for (j = 0; j < 9; ++j) {
+            axes[j] = 0.0;
+        }
+        axes[0] = 1.0;
+        axes[4] = 1.0;
+        axes[8] = 1.0;
+        for (j = 0; j < 3; ++j) {
+            axis_origin[j] = orientation->cylindrical_origin[j];
+            axis_direction[j] = orientation->cylindrical_axis[j];
+        }
+        return CCX_OK;
+    }
+    if (orientation->system != 1) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "材料方向坐标系类型不支持：%d", orientation->system);
+        return error->code;
+    }
+    *system = 1;
+    status = ccx_model_orientation_axes_for_element(
+        model, orientation_index, element_id, axes, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    for (j = 0; j < 3; ++j) {
+        axis_origin[j] = 0.0;
+        axis_direction[j] = 0.0;
+    }
+    return CCX_OK;
 }
 
 /*

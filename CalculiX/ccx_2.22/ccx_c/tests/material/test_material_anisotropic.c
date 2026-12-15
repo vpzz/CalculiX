@@ -256,6 +256,98 @@ void test_anisotropic_elastic_materials(void)
 }
 
 /*
+ * 检查圆柱材料方向的材料级行为：温度相关正交各向异性矩阵在圆柱轴点处
+ * 的旋转与温度线性插值可交换，且方向旋转结果为对称正定矩阵。
+ */
+void test_cylindrical_orientation_materials(void)
+{
+    static const double constants_low[9] = {
+        1000.0, 200.0, 2000.0, 100.0, 150.0, 3000.0, 400.0, 500.0, 600.0
+    };
+    static const double constants_high[9] = {
+        2000.0, 400.0, 4000.0, 200.0, 300.0, 6000.0, 800.0, 1000.0, 1200.0
+    };
+    static const double angle = 0.52359877559829887308;
+    CcxModel model;
+    CcxMaterial material;
+    CcxMaterial low_resolved;
+    CcxMaterial high_resolved;
+    CcxError error;
+    double axes[9];
+    double midpoint[36];
+    double low[36];
+    double high[36];
+    double rotated_mid[36];
+    double rotated_low[36];
+    double rotated_high[36];
+    double average_rotated[36];
+    double c;
+    double s;
+    double max_diff = 0.0;
+    int i;
+    int j;
+    int status;
+
+    c = cos(angle);
+    s = sin(angle);
+    axes[0] = c;
+    axes[1] = -s;
+    axes[2] = 0.0;
+    axes[3] = s;
+    axes[4] = c;
+    axes[5] = 0.0;
+    axes[6] = 0.0;
+    axes[7] = 0.0;
+    axes[8] = 1.0;
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    MAT_REQUIRE(ccx_model_add_material(&model, "CYL", &error) == CCX_OK,
+                error.message);
+    status = ccx_model_add_elastic_orthotropic_point(
+        &model, 0, constants_low, 100.0, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    status = ccx_model_add_elastic_orthotropic_point(
+        &model, 0, constants_high, 300.0, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    material = model.materials[0];
+    status = ccx_material_elastic_matrix_temperature(&material, 200.0,
+                                                     midpoint, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    status = ccx_material_resolve_temperature(&material, 100.0,
+                                              &low_resolved, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    status = ccx_material_resolve_temperature(&material, 300.0,
+                                              &high_resolved, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    memcpy(low, low_resolved.elastic_matrix, sizeof(low));
+    memcpy(high, high_resolved.elastic_matrix, sizeof(high));
+    status = ccx_elastic_matrix_rotate(midpoint, axes, rotated_mid, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    status = ccx_elastic_matrix_rotate(low, axes, rotated_low, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    status = ccx_elastic_matrix_rotate(high, axes, rotated_high, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    for (i = 0; i < 36; ++i) {
+        average_rotated[i] = 0.5 * (rotated_low[i] + rotated_high[i]);
+        if (fabs(rotated_mid[i] - average_rotated[i]) > max_diff) {
+            max_diff = fabs(rotated_mid[i] - average_rotated[i]);
+        }
+    }
+    MAT_CHECK(max_diff < 1.0e-8,
+              "圆柱方向旋转应与温度线性插值可交换");
+    for (i = 0; i < 6; ++i) {
+        MAT_CHECK(rotated_mid[i * 6 + i] > 0.0,
+                  "圆柱方向旋转后的材料矩阵对角元应为正");
+        for (j = 0; j < 6; ++j) {
+            MAT_CHECK(fabs(rotated_mid[i * 6 + j] -
+                           rotated_mid[j * 6 + i]) < 1.0e-9,
+                      "圆柱方向旋转后的材料矩阵应保持对称");
+        }
+    }
+    ccx_model_free(&model);
+}
+
+/*
  * 检查各向异性/正交各向异性材料方向旋转、各向同性不变性、90 度方向
  * 性质交换以及温度数据点的分量插值、端点截断和解析副本。
  */
@@ -837,4 +929,3 @@ void test_engineering_constants_materials(void)
               "工程常数线弹性应拒绝热应变温度载荷");
     ccx_model_free(&model);
 }
-

@@ -187,7 +187,7 @@ typedef struct CcxParserState {
     int elastic_points_completed;                         /* 当前 *ELASTIC 块已完成的常数点数量。 */
     int elastic_temperature_data;                         /* 当前块弹性数据模式：1 温度数据，-1 常值，0 尚无。 */
     char orientation_name[CCX_NAME_MAX];                  /* 当前 *ORIENTATION 名称。 */
-    int orientation_system;                               /* 当前 *ORIENTATION 坐标系类型：1 矩形。 */
+    int orientation_system;                               /* 当前 *ORIENTATION 坐标系类型：1 矩形，2 圆柱。 */
     int orientation_has_data;                             /* 当前 *ORIENTATION 是否已读第一行六个数。 */
     int orientation_is_distribution;                      /* 当前 *ORIENTATION 是否引用分布名称。 */
     char orientation_distribution[CCX_NAME_MAX];          /* 当前引用的分布名称。 */

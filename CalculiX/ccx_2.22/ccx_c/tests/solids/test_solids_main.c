@@ -46,6 +46,10 @@ int main(int argc, char **argv)
     test_anisotropic_static_inputs();
     test_orientation_solid_elements();
     test_orientation_static_inputs();
+    test_cylindrical_orientation_axes();
+    test_cylindrical_orientation_elements();
+    test_cylindrical_orientation_static_inputs();
+    test_cylindrical_orientation_loads_and_rejections();
     test_distribution_static_inputs();
     test_distribution_all_solid_types();
     test_engineering_static_inputs();

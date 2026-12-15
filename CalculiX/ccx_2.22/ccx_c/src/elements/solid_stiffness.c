@@ -63,6 +63,7 @@ int ccx_solid_stiffness(const CcxSolidGeometry *geometry,
     double db_matrix[CCX_SOLID_COMPONENTS][CCX_MAX_ELEMENT_DOFS];
     double volume_weight;
     double radius = 0.0;
+    double point_coordinates[3];
     double value;
     int dof_count;
     int point;
@@ -95,9 +96,10 @@ int ccx_solid_stiffness(const CcxSolidGeometry *geometry,
         if (status != CCX_OK) {
             return status;
         }
+        solid_point_coordinates(geometry, &shape, point_coordinates);
         status = solid_material_matrix(
             geometry, material, solid_point_temperature(geometry, &shape),
-            d_matrix, error);
+            point_coordinates, d_matrix, error);
         if (status != CCX_OK) {
             return status;
         }

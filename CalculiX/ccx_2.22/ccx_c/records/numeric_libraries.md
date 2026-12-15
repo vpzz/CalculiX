@@ -532,3 +532,14 @@
 | 测试构建入口 | `Makefile` 的 `CORE_TEST_SOURCES`、`SOLID_TEST_SOURCES`、`STRUCT_TEST_SOURCES`、`EIGEN_TEST_SOURCES`、`NLGEOM_TEST_SOURCES`、`MATERIAL_TEST_SOURCES`、`CONTACT_TEST_SOURCES`、`DYNAMICS_TEST_SOURCES` 及 `BEAM_SECTION_TEST_SOURCE`、`HYPERELASTIC_TEST_SOURCE` | 测试源直接编译链接到原 `build/tests/test_<name>` 二进制，链接的库对象、SPOOLES/ARPACK 库和 `LDLIBS` 不变；未新增数值库或测试运行时算法 |
 | 测试共享代码 | 各 `tests/<name>/test_<name>_common.h`、`test_<name>_support.c`、`test_<name>_helpers.c` | 仅重新组织宏、计数/工作目录、共享常量和测试辅助函数；测试函数体与原实现逐字一致，输入文本和解析/输出辅助流程不变，不涉及新的数值计算 |
 | 官方比较与阶段9检查 | `tests/run_official_*.sh`、`tests/compare_*.py`、`tests/check_phase9_integration.py` | 路径、比较逻辑、容差和 Python 标准库文本解析未改动；数值比较项与阶段9检查组数保持不变 |
+
+## 阶段53圆柱材料方向的数值实现登记
+
+阶段53未引入新的外部数值库、线程或并行计算，仍只调用 SPOOLES 和 ARPACK。圆柱方向计算只使用标量双精度平方根、绝对值、加减乘除、叉乘和既有四阶张量 6x6 旋转循环；每个积分点的方向基和旋转矩阵均按需进行 9/36 元素的小数组计算，无矩阵分解、动态分配或新的迭代算法。模型方向记录仅增加轴点和归一化轴向两个 3 元素数组。
+
+| 功能 | 文件/接口 | 数值实现 |
+| --- | --- | --- |
+| 圆柱轴定义与解析 | `src/model/model_section.c` 的 `orientation_build_cylindrical`、`ccx_model_add_orientation`；`src/input/input_section.c` 的 `handle_orientation` | 由两点差做 3 分量 `sqrt` 归一化并检查长度阈值 `1e-12`；复用既有字符串到 double 解析和 `isfinite` 检查；无新数值库或矩阵运算 |
+| 逐积分点方向基 | `src/elements/solid_geometry.c` 的 `ccx_solid_orientation_axes_at`、`solid_point_coordinates` | 标量点积、投影、3 分量 `sqrt` 归一化、叉乘和旧程序轴上回退分支；积分点坐标由既有形状函数线性插值；每积分点计算 9 元素方向余弦，不保存额外积分点数组 |
+| 材料矩阵旋转与单元路径 | `solid_material_matrix` 新增积分点坐标并调用既有 `ccx_elastic_matrix_rotate`；`solid_hourglass_accumulate` 在 C3D8R 中心点调用同一方向查询；`src/analysis/analysis.c`/`dynamics_system.c` 按方向定义查询结果设置几何 | 每积分点一次 6x6 局部矩阵（含温度插值）与 3x3 方向余弦的既有四阶张量旋转（36 元素输出，内部 3^4/6^2 标量循环和对称化/Cholesky 校验）；刚度、结果、热载荷、沙漏、模态/屈曲、隐式和显式动力装配及 SPOOLES/ARPACK 求解均复用既有实现；无新增分配、线程或外部库 |
+| 测试与验证 | `tests/core/test_core_advanced_parsers.c`、`tests/solids/test_solids_cylindrical.c`、`tests/material/test_material_anisotropic.c`、`tests/eigen/test_eigen_rotational_anisotropic.c`、`tests/dynamics/test_dynamics_advanced.c` | 自建测试只使用 C 标准库数学函数与既有断言框架；参考刚度在测试内用独立标量装配；官方比较脚本、容差和阶段9脚本未修改；未创建线程或引入新数值库 |

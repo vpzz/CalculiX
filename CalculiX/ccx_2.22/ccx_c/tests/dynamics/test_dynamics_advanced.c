@@ -684,6 +684,105 @@ void test_orientation_anisotropic_dynamics(void)
 }
 
 /*
+ * 检查圆柱材料方向在隐式 HHT-α 和显式中心差分动力路径中的结果：C3D8R
+ * 单点柱坐标方向与中心点等价矩形方向的刚度、沙漏和质量相同，动力位移应
+ * 一致；该测试同时覆盖圆柱方向在单元刚度逐积分点计算后的动力装配。
+ */
+void test_cylindrical_orientation_dynamics(void)
+{
+    static const char *const prefix =
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "*ELEMENT,TYPE=C3D8R,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n"
+        "*NSET,NSET=BOT\n1,2,3,4\n";
+    static const char *const material =
+        "*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ORTHO\n"
+        "1000,300,2000,200,250,3000,400,500,600\n"
+        "*DENSITY\n1.\n";
+    static const char *const cylindrical =
+        "*ORIENTATION,NAME=CYL,SYSTEM=CYLINDRICAL\n"
+        "0.,0.,0.,0.,0.,1.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL,ORIENTATION=CYL\n"
+        "*BOUNDARY\nBOT,1,6\n";
+    static const char *const rectangular_center =
+        "*ORIENTATION,NAME=OR\n"
+        "1.,1.,0.,-1.,1.,0.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL,ORIENTATION=OR\n"
+        "*BOUNDARY\nBOT,1,6\n";
+    static const char *const implicit_step =
+        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.02\n"
+        "*CLOAD\n7,1,1.\n*END STEP\n";
+    static const char *const explicit_step =
+        "*STEP\n*DYNAMIC,EXPLICIT\n0.0001,0.0002\n"
+        "*CLOAD\n7,1,1.\n*END STEP\n";
+    char text[4096];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxStaticResult reference;
+    CcxError error;
+    double diff;
+    double scale;
+    int i;
+    int status;
+
+    /* 隐式 HHT-α。 */
+    snprintf(text, sizeof(text), "%s%s%s%s", prefix, material,
+             rectangular_center, implicit_step);
+    status = run_dyn_case("cyl_dyn_imp_ref.inp", text, &model, &spec,
+                          &reference, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+    snprintf(text, sizeof(text), "%s%s%s%s", prefix, material, cylindrical,
+             implicit_step);
+    status = run_dyn_case("cyl_dyn_imp.inp", text, &model, &spec, &result,
+                          &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    diff = dynamic_disp_difference(&result, &reference, model.node_count * 3);
+    scale = 0.0;
+    for (i = 0; i < model.node_count * 3; ++i) {
+        if (fabs(reference.displacements[i]) > scale) {
+            scale = fabs(reference.displacements[i]);
+        }
+    }
+    DYN_CHECK(diff <= 1.0e-8 * (scale + 1.0),
+              "隐式动力圆柱方向位移应与等价矩形方向一致");
+    ccx_static_result_free(&result);
+    ccx_static_result_free(&reference);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 显式中心差分。 */
+    snprintf(text, sizeof(text), "%s%s%s%s", prefix, material,
+             rectangular_center, explicit_step);
+    status = run_dyn_case("cyl_dyn_exp_ref.inp", text, &model, &spec,
+                          &reference, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+    snprintf(text, sizeof(text), "%s%s%s%s", prefix, material, cylindrical,
+             explicit_step);
+    status = run_dyn_case("cyl_dyn_exp.inp", text, &model, &spec, &result,
+                          &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    diff = dynamic_disp_difference(&result, &reference, model.node_count * 3);
+    scale = 0.0;
+    for (i = 0; i < model.node_count * 3; ++i) {
+        if (fabs(reference.displacements[i]) > scale) {
+            scale = fabs(reference.displacements[i]);
+        }
+    }
+    DYN_CHECK(diff <= 1.0e-8 * (scale + 1.0),
+              "显式动力圆柱方向位移应与等价矩形方向一致");
+    ccx_static_result_free(&result);
+    ccx_static_result_free(&reference);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
  * 检查分布方向覆盖单元集在隐式 HHT-α 和显式中心差分动力路径中的逐单元
  * 方向选择，与直接方向定义结果一致。
  */
@@ -943,4 +1042,3 @@ void test_engineering_dynamics(void)
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
 }
-

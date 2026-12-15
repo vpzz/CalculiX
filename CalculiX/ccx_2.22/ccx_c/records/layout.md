@@ -466,3 +466,10 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 自建断言：`test_core` 851、`test_solids` 6341、`test_structures` 11693、`test_eigen` 1761、`test_nlgeom` 6351、`test_material` 6166、`test_contact` 493、`test_dynamics` 834、`test_beam_section` 78、`test_hyperelastic` 2511，合计 37079 项，全部通过。
 - 官方算例 33 个、脚本实际 PASS 比较 64 项、`make test` 总 PASS 行 68（含阶段9集成检查 4 行），全部通过。
 - 普通干净构建 `make test` 无警告通过；ASan/UBSan 完整 `make test` 通过；恢复普通干净构建后再次完整 `make test` 通过；未创建提交或推送。
+
+## 阶段53新增测试源文件
+
+- 阶段53新增 `tests/solids/test_solids_cylindrical.c`（1068 行），实现圆柱材料方向测试 `test_cylindrical_orientation_axes`、`test_cylindrical_orientation_elements`、`test_cylindrical_orientation_static_inputs`、`test_cylindrical_orientation_loads_and_rejections`，以及测试内独立的圆柱方向基/整体应力旋转/形函数坐标/B 矩阵/逐积分点参考刚度辅助函数；文件已加入 `Makefile` 的 `SOLID_TEST_SOURCES`，并在 `tests/solids/test_solids_common.h` 声明、`tests/solids/test_solids_main.c` 调用。
+- 现有测试源文件扩展：`tests/core/test_core_advanced_parsers.c`（圆柱解析正例与错误边界）、`tests/material/test_material_anisotropic.c`（圆柱方向旋转与温度插值一致性）、`tests/eigen/test_eigen_rotational_anisotropic.c`（圆柱模态/预载/屈曲）、`tests/dynamics/test_dynamics_advanced.c`（圆柱隐式/显式动力）；对应 `common.h` 与 `main.c` 仅新增原型/调用，未改变原有测试顺序。
+- 目录规模：阶段52的 71 个测试 `.c` 文件与 8 个内部 `.h` 文件（79 个文件）在阶段53后为 72 个测试 `.c` 文件与 8 个内部 `.h` 文件（80 个文件）；最大测试源文件仍为 `tests/nlgeom/test_nlgeom_support.c` 1348 行，新文件 1068 行，所有测试源文件仍不超过 1500 行。源码文件规模：`src/model/model_section.c` 1417 行、`src/elements/solid_geometry.c` 1464 行，仍不超过 1500 行。
+- 阶段53验证：自建断言合计 37464 项（`test_core` 860、`test_solids` 6640、`test_structures` 11693、`test_eigen` 1780、`test_nlgeom` 6351、`test_material` 6218、`test_contact` 493、`test_dynamics` 840、`test_beam_section` 78、`test_hyperelastic` 2511）；官方算例 33 个、脚本实际 PASS 比较 64 项、`make test` 总 PASS 行 68（含阶段9集成检查 4 行）全部通过；普通和 ASan/UBSan 干净构建完整测试均通过。

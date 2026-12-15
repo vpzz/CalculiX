@@ -88,5 +88,6 @@ void test_anisotropic_dynamics(void);
 void test_orientation_anisotropic_dynamics(void);
 void test_distribution_dynamics(void);
 void test_engineering_dynamics(void);
+void test_cylindrical_orientation_dynamics(void);
 
 #endif /* TEST_DYNAMICS_COMMON_H */
