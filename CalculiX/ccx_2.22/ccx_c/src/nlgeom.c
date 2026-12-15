@@ -854,18 +854,19 @@ static int nl_build_element_cache(const CcxModel *model, ccx_int element_index,
             status = ccx_model_element_nodal_thickness(
                 model, element, nodal_thickness, error);
             if (status == CCX_OK) {
-                status = ccx_shell_geometry_init_nodal(
+                status = ccx_shell_geometry_init_nodal_offset(
                     element->type,
                     (const double (*)[3])cache->reference_coordinates,
                     element->node_count, cache->section->area,
-                    nodal_thickness, &cache->shell, error);
+                    nodal_thickness, cache->section->offset, &cache->shell,
+                    error);
             }
         } else {
-            status = ccx_shell_geometry_init(
+            status = ccx_shell_geometry_init_offset(
                 element->type,
                 (const double (*)[3])cache->reference_coordinates,
-                element->node_count, cache->section->area, &cache->shell,
-                error);
+                element->node_count, cache->section->area,
+                cache->section->offset, &cache->shell, error);
         }
         if (status != CCX_OK) {
             return status;
@@ -3806,10 +3807,29 @@ static int nl_collect_element_results(CcxNlWorkspace *workspace,
 }
 
 /*
- * 执行几何或材料非线性增量静力分析并返回最终收敛状态结果。
+ * 判断模型中是否存在非零偏移的壳截面。
+ * model：模型。
+ * 返回值：存在至少一个 offset 非零的壳截面返回 1，否则返回 0。
+ */
+static int model_has_shell_offset(const CcxModel *model)
+{
+    size_t i;
+
+    for (i = 0; i < (size_t)model->section_count; ++i) {
+        if (model->sections[i].kind == CCX_SECTION_SHELL &&
+            model->sections[i].offset != 0.0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/*
+ * 执行几何、材料或接触非线性增量静力分析并返回最终收敛状态结果。
  * model：已解析模型；spec：分析请求；result：调用前已初始化、调用后拥有结果
  * 数组的结果结构；error：错误对象。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ * 非零壳截面偏移与非线性路径组合暂不支持，进入工作区前明确报错。
  */
 int ccx_analyze_geometric_static(const CcxModel *model,
                                  const CcxAnalysisSpec *spec,
@@ -3822,6 +3842,11 @@ int ccx_analyze_geometric_static(const CcxModel *model,
     ccx_int iterations = 0;
 
     memset(&workspace, 0, sizeof(workspace));
+    if (model_has_shell_offset(model)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "壳截面非零 OFFSET 暂不支持几何、材料或接触非线性组合");
+        return error->code;
+    }
     status = nl_workspace_init(&workspace, model, spec, error);
     if (status != CCX_OK) {
         nl_workspace_free(&workspace);

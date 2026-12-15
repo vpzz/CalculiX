@@ -10,12 +10,15 @@
  * node_xy 保存节点在壳中面局部坐标系中的两个平面坐标；
  * node_thickness 保存各节点厚度，variable_thickness 非零表示厚度随面内坐标
  * 按形函数线性插值，否则使用统一的 thickness。
+ * offset 保存中面相对参考面的有符号偏移比例（厚度分数），正号沿局部 z 轴
+ * （壳正法向）偏移，几何偏移距离为 offset * thickness。
  */
 typedef struct CcxShellGeometry {
     CcxElementType type;                    /* S3、S4、S4R、S6、S8 或 S8R。 */
     const CcxElementTypeInfo *info;         /* 单元类型静态信息。 */
     int node_count;                         /* 壳节点数。 */
     double thickness;                       /* 壳厚度。 */
+    double offset;                          /* 中面偏移比例（厚度分数）。 */
     int variable_thickness;                 /* 非零表示使用逐节点插值厚度。 */
     double node_thickness[CCX_MAX_ELEMENT_NODES]; /* 各节点壳厚度。 */
     double axes[3][3];                      /* 局部坐标轴。 */
@@ -27,12 +30,24 @@ int ccx_shell_geometry_init(CcxElementType type,
                             const double coordinates[][3], int node_count,
                             double thickness, CcxShellGeometry *geometry,
                             CcxError *error);
+int ccx_shell_geometry_init_offset(CcxElementType type,
+                                   const double coordinates[][3],
+                                   int node_count, double thickness,
+                                   double offset, CcxShellGeometry *geometry,
+                                   CcxError *error);
 int ccx_shell_geometry_init_nodal(CcxElementType type,
                                   const double coordinates[][3],
                                   int node_count, double thickness,
                                   const double *nodal_thickness,
                                   CcxShellGeometry *geometry,
                                   CcxError *error);
+int ccx_shell_geometry_init_nodal_offset(CcxElementType type,
+                                         const double coordinates[][3],
+                                         int node_count, double thickness,
+                                         const double *nodal_thickness,
+                                         double offset,
+                                         CcxShellGeometry *geometry,
+                                         CcxError *error);
 int ccx_shell_thickness_at(const CcxShellGeometry *geometry,
                            double r, double s, double *thickness,
                            CcxError *error);

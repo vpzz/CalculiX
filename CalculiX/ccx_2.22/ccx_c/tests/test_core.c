@@ -706,6 +706,132 @@ static void test_nodal_thickness_parser(void)
 }
 
 /*
+ * 检查 *SHELL SECTION 的 OFFSET 解析、字段保存及与节点厚度、实体和梁截面的
+ * 组合限制。
+ */
+static void test_shell_offset_parser(void)
+{
+    static const char *const format =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,2,3,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=EL%s\n0.5\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    static const char *const nonnumeric =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,2,3,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=EL,OFFSET=abc\n0.5\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    static const char *const nonfinite_nan =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,2,3,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=EL,OFFSET=nan\n0.5\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    static const char *const nonfinite_inf =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,2,3,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=EL,OFFSET=inf\n0.5\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    static const char *const unknown_option =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,2,3,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=EL,OFFSETX=0.1\n0.5\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    static const char *const negative_nodal =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,2,3,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=EL,OFFSET=-0.2,"
+        "NODAL THICKNESS\n0.5\n"
+        "*NODAL THICKNESS\nNALL,0.1\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    static const char *const solid_nonzero_offset =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "*ELEMENT,TYPE=CAX4,ELSET=EALL\n1,1,2,3,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL,OFFSET=0.2\n"
+        "1.\n*STEP\n*STATIC\n*END STEP\n";
+    static const char *const beam_offset =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0,0,1\n"
+        "*ELEMENT,TYPE=B31,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=RECT,OFFSET=0.2\n"
+        "0.1,0.05\n1.,0.,0.\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    static const char *const contact_offset =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0.5,0.5,0.1\n"
+        "*NSET,NSET=NSLAV\n5\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,2,3,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=EL,OFFSET=0.2\n0.5\n"
+        "*SURFACE,NAME=SMAST\n1,S2\n"
+        "*SURFACE,NAME=SSLAV,TYPE=NODE\nNSLAV\n"
+        "*SURFACE INTERACTION,NAME=SI1\n"
+        "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR\n1000.\n"
+        "*CONTACT PAIR,INTERACTION=SI1,TYPE=NODE TO SURFACE\nSSLAV,SMAST\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    static const char *const tie_offset =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0.5,0.5,0.1\n"
+        "*NSET,NSET=NSLAV\n5\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,2,3,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=EL,OFFSET=0.2\n0.5\n"
+        "*SURFACE,NAME=SMAST\n1,S2\n"
+        "*SURFACE,NAME=SSLAV,TYPE=NODE\nNSLAV\n"
+        "*TIE,NAME=T1,POSITION TOLERANCE=0.01,ADJUST=NO\n"
+        "SSLAV,SMAST\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxError error;
+    char text[1024];
+    int status;
+
+    {
+        static const char *const options[4] = {
+            ",OFFSET=0.25", ",OFFSET=-0.3", ",OFFSET=0.", ""
+        };
+        static const double expected[4] = {0.25, -0.3, 0.0, 0.0};
+        int i;
+
+        for (i = 0; i < 4; ++i) {
+            ccx_error_init(&error);
+            ccx_model_init(&model);
+            ccx_analysis_spec_init(&spec);
+            snprintf(text, sizeof(text), format, options[i]);
+            status = parse_text_case("shell_offset_valid.inp", text, &model,
+                                     &spec, &error);
+            REQUIRE(status == CCX_OK, error.message);
+            CHECK(model.section_count == 1,
+                  "带 OFFSET 的壳截面应已建立");
+            CHECK(fabs(model.sections[0].offset - expected[i]) < 1.0e-14,
+                  "壳截面应保存解析得到的 OFFSET 数值");
+            ccx_analysis_spec_free(&spec);
+            ccx_model_free(&model);
+        }
+    }
+    expect_parse_failure("shell_offset_nonnumeric.inp", nonnumeric,
+                         "有限数值");
+    expect_parse_failure("shell_offset_nan.inp", nonfinite_nan, "有限数值");
+    expect_parse_failure("shell_offset_inf.inp", nonfinite_inf, "有限数值");
+    expect_parse_failure("shell_offset_unknown.inp", unknown_option, "不支持");
+    expect_parse_failure("shell_offset_negative_nodal.inp", negative_nodal,
+                         "OFFSET");
+    expect_parse_failure("solid_section_offset_nonzero.inp",
+                         solid_nonzero_offset, "OFFSET");
+    expect_parse_failure("beam_section_offset.inp", beam_offset, "不支持");
+    expect_parse_failure("contact_shell_offset.inp", contact_offset,
+                         "接触或绑定");
+    expect_parse_failure("tie_shell_offset.inp", tie_offset, "接触或绑定");
+}
+
+/*
  * 检查 *DSLOAD 的解析、表面展开、振幅关联、壳面 1/2 约定和错误边界。
  */
 static void test_dsload_parser(void)
@@ -1613,6 +1739,7 @@ int main(int argc, char **argv)
     test_two_bar_truss();
     test_input_errors();
     test_nodal_thickness_parser();
+    test_shell_offset_parser();
     test_dsload_parser();
     test_centrifugal_parser();
     test_centrifugal_dat_output();

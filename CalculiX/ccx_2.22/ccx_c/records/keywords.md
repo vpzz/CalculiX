@@ -1,4 +1,4 @@
-# 阶段1至阶段9及阶段10至阶段22扩展关键字登记表
+# 阶段1至阶段9及阶段10至阶段23扩展关键字登记表
 
 手册位置统一指 CalculiX 2.22 User's Manual 的 "Input deck format" 章节中同名关键字条目。
 
@@ -20,8 +20,8 @@
 | `*DENSITY` | 无选项 | 正的常密度值 | `handle_density`、`parse_density_data` | C3D8 重力、梁/壳重力 |
 | `*EXPANSION` | `TYPE=ISO/ISOTROPIC`、`ZERO` | 常值单行：热膨胀系数；温度相关多行：热膨胀系数,温度（温度严格递增，不能与常值行混用，数据点 ZERO 一致） | `handle_expansion`、`parse_expansion_data`、`ccx_model_set_expansion`、`ccx_model_add_expansion_point` | 实体温度测试；阶段16 温度相关解析/插值/错误测试和官方 `beamt4` |
 | `*SOLID SECTION` | `ELSET`、`MATERIAL`、`OFFSET=0` | 桁架面积或平面二维厚度；轴对称单元（含 `CAX4R`/`CAX8R`）厚度行可省略（省略按 1 占位，存在时必须为正且计算中忽略，超过一行报错）；三维实体无数据行 | `handle_solid_section`、`parse_section_data`、块结束校验 | 单杆、全部实体、官方 planestrain、官方 `axial`、阶段13轴对称截面测试、阶段19 `CAX4R`/`CAX8R` 厚度行正反例测试 |
-| `*BEAM SECTION` | `ELSET`、`MATERIAL`、`SECTION=RECT/CIRC/PIPE/BOX`；`NODAL THICKNESS` 明确拒绝 | RECT/CIRC 一到两个尺寸；PIPE 外半径和壁厚；BOX 六参数 a,b,t1,t2,t3,t4；可选局部 1 方向行 | `handle_beam_section`、`parse_beam_section_data`、`ccx_model_add_beam_section`、`ccx_beam_section_properties` | B31/B32/B31R/B32R、官方 b31、PIPE/BOX 解析、错误截面及阶段21梁节点厚度拒绝测试 |
-| `*SHELL SECTION` | `ELSET`、`MATERIAL`、`OFFSET=0`、`NODAL THICKNESS`（无值布尔选项） | 一个正的名义厚度；使用 `NODAL THICKNESS` 时名义厚度仍须给出但不作为实际厚度，截面内每个壳单元全部节点必须已由 `*NODAL THICKNESS` 给出厚度，否则明确报错；非零 `OFFSET` 仍拒绝 | `handle_shell_section`、`parse_shell_section_data`、`ccx_model_add_shell_section_nodal`、`ccx_shell_geometry_init_nodal` | S4 拉伸、压力和弯曲；阶段21解析字段/标志、等厚等价、变厚度刚度和载荷测试、官方 `shell1lin` |
+| `*BEAM SECTION` | `ELSET`、`MATERIAL`、`SECTION=RECT/CIRC/PIPE/BOX`；`NODAL THICKNESS`、`OFFSET` 明确拒绝 | RECT/CIRC 一到两个尺寸；PIPE 外半径和壁厚；BOX 六参数 a,b,t1,t2,t3,t4；可选局部 1 方向行 | `handle_beam_section`、`parse_beam_section_data`、`ccx_model_add_beam_section`、`ccx_beam_section_properties` | B31/B32/B31R/B32R、官方 b31、PIPE/BOX 解析、错误截面及阶段21梁节点厚度、阶段23梁偏移拒绝测试 |
+| `*SHELL SECTION` | `ELSET`、`MATERIAL`、`OFFSET=value`（任意有限数值，默认 0）、`NODAL THICKNESS`（无值布尔选项） | 一个正的名义厚度；`OFFSET` 为壳中面相对参考面的有符号厚度分数（正号沿壳局部正法向，偏移距离 `offset*thickness`），非零 `OFFSET` 支持等厚平壳，与 `NODAL THICKNESS` 组合明确拒绝；使用 `NODAL THICKNESS` 时名义厚度仍须给出但不作为实际厚度，截面内每个壳单元全部节点必须已由 `*NODAL THICKNESS` 给出厚度，否则明确报错；非数值/非有限 `OFFSET`、未知选项和 `OFFSET` 与节点厚度组合明确报错 | `handle_shell_section`、`parse_shell_section_data`、`ccx_model_add_shell_section_nodal_offset`、`ccx_shell_geometry_init_offset`、`ccx_shell_geometry_init_nodal_offset` | S4 拉伸、压力和弯曲；阶段21解析字段/标志、等厚等价、变厚度刚度和载荷测试、官方 `shell1lin`；阶段23正/负/零偏移保存、错误边界、全壳类型变换等价性、偏心弯曲/自由热膨胀/载荷平衡/模态/屈曲/动力测试 |
 | `*NODAL THICKNESS` | 无选项；必须位于 `*STEP` 前 | 节点号或节点集名,厚度；可多行并展开节点集；厚度必须为正的有限数；只支持壳单厚度形式，多于一个厚度值按未支持梁节点厚度格式报错；重复节点、未知节点/集合、空数据、步内出现和未知选项报错 | `handle_nodal_thickness`、`parse_nodal_thickness_data`、`ccx_model_set_nodal_thickness`、`ccx_model_validate_nodal_thickness_sections` | 阶段21正例（节点、节点集、多行）和错误边界测试、官方 `shell1lin` |
 | `*SPRING` | `ELSET` | SPRING1/2 的方向行（整数）和线性刚度行 | `handle_spring`、`parse_spring_data` | SPRINGA/SPRING1/SPRING2 算例 |
 | `*DASHPOT` | `ELSET` | DASHPOTA 的系数行；DASHPOT1/2 的方向行和系数行 | `handle_dashpot`、`parse_dashpot_data` | 阻尼器静态零刚度算例、阶段8 DASHPOT1 动力阻尼测试 |

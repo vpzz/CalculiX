@@ -1,4 +1,4 @@
-# 阶段1至阶段9及阶段10至阶段22扩展测试登记与运行状态
+# 阶段1至阶段9及阶段10至阶段23扩展测试登记与运行状态
 
 当前阶段状态、未提交改动和下一次会话的接续入口见 `records/status.md`。
 
@@ -13,8 +13,8 @@ make -C CalculiX/ccx_2.22/ccx_c test
 ## 测试计数口径
 
 - 测试程序输出的“X 项检查”是 `test_core.c`、`test_solids.c`、`test_structures.c`、`test_eigen.c`、`test_nlgeom.c`、`test_material.c`、`test_contact.c`、`test_dynamics.c` 中 `CHECK`/`REQUIRE` 宏实际执行的断言次数，以及 `test_beam_section.c` 和 `test_hyperelastic.c` 自身的检查次数；不是测试算例数量，也不是官方算例数量。
-- 很多检查位于单元、节点、自由度或积分点循环内部，因此一次测试函数会累计大量检查。例如 `test_structures.c` 有多个测试函数，当前累计 8522 次断言检查。
-- 当前干净构建后自建测试的断言次数为：`test_core` 313、`test_solids` 5796、`test_structures` 8522、`test_eigen` 1296、`test_nlgeom` 267、`test_material` 1476、`test_contact` 241、`test_dynamics` 265、`test_beam_section` 78、`test_hyperelastic` 1604，合计 19858 次。
+- 很多检查位于单元、节点、自由度或积分点循环内部，因此一次测试函数会累计大量检查。例如 `test_structures.c` 有多个测试函数，当前累计 9301 次断言检查。
+- 当前干净构建后自建测试的断言次数为：`test_core` 343、`test_solids` 5796、`test_structures` 9301、`test_eigen` 1322、`test_nlgeom` 269、`test_material` 1476、`test_contact` 241、`test_dynamics` 277、`test_beam_section` 78、`test_hyperelastic` 1604，合计 20707 次。
 - 官方算例由 `tests/run_official_truss.sh`、`tests/run_official_solids.sh`、`tests/run_official_structures.sh`、`tests/run_official_eigen.sh`、`tests/run_official_nlgeom.sh`、`tests/run_official_dynamics.sh` 和 `tests/run_official_pipe.sh` 单独运行，每个比较项输出独立 `PASS`，不计入上述自建断言次数。
 - 阶段9集成检查由 `tests/check_phase9_integration.py` 运行，输出 4 组 `PASS`，不计入上述 C 断言次数，也不计入官方算例比较项。
 
@@ -318,6 +318,19 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | `test_nlgeom`（267 项） | C3D8 立方体 `*DSLOAD` 线性静力解析位移、几何非线性小载荷一致性与收敛、总反力平衡、`*AMPLITUDE` 0.5 缩放 | 全部通过 |
 | `test_dynamics`（265 项） | C3D8 立方体动力步 `*DSLOAD` 常值路径 20 个增量、与等价 `*DLOAD P2` 位移/速度一致、常值振幅 0.5 响应等于常值载荷结果一半 | 全部通过 |
 | 官方算例 | 新增 `beamd3`（C3D20R 梁、`*SURFACE` 的 `LAST,S2` 面和 `*DSLOAD` `SUR1,P,-1.`），比较 `.dat` 位移和单元平均应力 2 项；当前 20 个官方算例、46 项比较全部通过 | 沿用默认紧容差（位移 rel 1e-4/abs 1e-8，应力平均 rel 1e-4/abs 5e-3）；位移最大相对差为 0 量级，单元平均应力最大相对差约 `9.5e-6` |
+
+## 阶段23壳截面偏移扩展自建测试
+
+阶段23未新建独立测试程序，在 `tests/test_core.c`、`tests/test_structures.c`、`tests/test_eigen.c`、`tests/test_nlgeom.c` 和 `tests/test_dynamics.c` 中扩展测试；自建断言总数由 19858 增至 20707（`test_core` +30、`test_structures` +779、`test_eigen` +26、`test_nlgeom` +2、`test_dynamics` +12）。
+
+| 测试程序 | 新增覆盖 | 结果或关键检查 |
+| --- | --- | --- |
+| `test_core`（343 项） | `*SHELL SECTION,OFFSET` 正/负/零/缺省解析与 `CcxSection.offset` 保存；非数值、`nan`、`inf`、未知 `OFFSETX` 选项、负偏移 + `NODAL THICKNESS`、`*SOLID SECTION,OFFSET=0.2` 仍拒绝、`*BEAM SECTION,OFFSET` 未知选项拒绝；接触/绑定与偏移组合在解析末拒绝 | 全部通过 |
+| `test_structures`（9301 项） | 六种壳 S3/S4/S4R/S6/S8/S8R：偏移几何字段/距离、非有限偏移与节点厚度组合几何报错、`K=G^T K0 G` 与零偏移等价性/对称性/非零变化、刚体平移和绕参考面/中面转动零力、非刚体应变能正定、`M=G^T M0 G`、总质量不变、绕中面/参考面转动动能与转动惯量/平行轴项；重力、离心、热、压力载荷 `f=G^T f0` 关系与合力/力矩解析值、零偏移无节点力矩、纯弯曲中面膜应变/应力为零及未补偿参考面转动时膜应变 `e*κ`；整体条带偏心轴载弯曲解析（正负偏移反向、与偏移成正比、零偏移为零）、横向中面载荷位移和转角等价、自由热膨胀位移与零应力、压力总反力与偏移无关、`*DSLOAD` 与 `*DLOAD` 等价、重力反力/反力矩解析、绕法向轴离心平衡、几何非线性偏移组合报错 | 全部通过 |
+| `test_eigen`（1322 项） | S4 悬臂壳左边界全固定的偏移壳前 3 阶频率特征值与零偏移一致（正、负偏移）；`*BUCKLE` 偏移壳屈曲因子为正且与零偏移一致 | 全部通过 |
+| `test_nlgeom`（269 项） | 非零壳截面偏移与 `*STEP,NLGEOM` 几何非线性、`*PLASTIC` 材料非线性组合均明确报错并指出 `OFFSET` | 全部通过 |
+| `test_dynamics`（277 项） | 偏移壳横向载荷隐式动力位移/转角与零偏移一致；参考面轴向动力载荷在零偏移时无横向位移、正负偏移产生对称非零横向响应 | 全部通过 |
+| 官方算例 | 阶段23未新增官方自动算例；既有 20 个官方算例、46 项比较全部回归通过 | 官方 `test/` 中带 `*SHELL SECTION` 的算例均为 `OFFSET=0`（或 `NODAL THICKNESS`），无非零壳偏移算例；本阶段以自建全壳类型、解析和一致性测试验证 |
 
 ## 官方算例比较
 

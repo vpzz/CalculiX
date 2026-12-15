@@ -2119,6 +2119,89 @@ static void test_nodal_thickness_dynamics(void)
 }
 
 /*
+ * 检查壳截面偏移的动力响应一致性：横向载荷下偏移壳与零偏移壳的中面位移
+ * 与转角一致，参考面轴向载荷经偏移耦合产生不同的横向动力响应。
+ */
+static void test_shell_offset_dynamics(void)
+{
+    static const char *const prefix =
+        "*NODE\n1,0,0,0\n2,0,1,0\n3,1,0,0\n4,1,1,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,3,4,2\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*DENSITY\n2.\n";
+    static const char *const boundary =
+        "*BOUNDARY\n1,1,6\n2,1,6\n";
+    static const char *const transverse_step =
+        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.01\n"
+        "*CLOAD\n3,3,0.1\n4,3,0.1\n*END STEP\n";
+    static const char *const axial_step =
+        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.01\n"
+        "*CLOAD\n3,1,0.1\n4,1,0.1\n*END STEP\n";
+    double offsets[3] = {0.0, 0.25, -0.25};
+    double transverse_w[2] = {0.0, 0.0};
+    double transverse_rot[2] = {0.0, 0.0};
+    double axial_w[3] = {0.0, 0.0, 0.0};
+    int i;
+
+    for (i = 0; i < 2; ++i) {
+        char text[4096];
+        CcxModel model;
+        CcxAnalysisSpec spec;
+        CcxStaticResult result;
+        CcxError error;
+        int status;
+
+        snprintf(text, sizeof(text),
+                 "%s*SHELL SECTION,ELSET=EALL,MATERIAL=M,OFFSET=%.17g\n"
+                 "0.1\n%s%s",
+                 prefix, offsets[i], boundary, transverse_step);
+        status = run_dyn_case("dyn_offset_transverse.inp", text, &model,
+                              &spec, &result, &error);
+        DYN_REQUIRE(status == CCX_OK, error.message);
+        DYN_REQUIRE(result.is_dynamic, "偏移壳动力结果应标记为动力");
+        transverse_w[i] = result.displacements[2 * 3 + 2];
+        transverse_rot[i] = result.rotations[2 * 3 + 1];
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+    DYN_CHECK(fabs(transverse_w[0]) > 1.0e-8,
+              "零偏移壳横向动力响应应为非零");
+    DYN_CHECK(fabs(transverse_w[1] - transverse_w[0]) <
+                  1.0e-10 * fabs(transverse_w[0]),
+              "同一横向载荷下偏移壳动力中面位移应与零偏移一致");
+    DYN_CHECK(fabs(transverse_rot[1] - transverse_rot[0]) <
+                  1.0e-10 * fmax(fabs(transverse_rot[0]), 1.0e-12),
+              "同一横向载荷下偏移壳动力转角应与零偏移一致");
+
+    for (i = 0; i < 3; ++i) {
+        char text[4096];
+        CcxModel model;
+        CcxAnalysisSpec spec;
+        CcxStaticResult result;
+        CcxError error;
+        int status;
+
+        snprintf(text, sizeof(text),
+                 "%s*SHELL SECTION,ELSET=EALL,MATERIAL=M,OFFSET=%.17g\n"
+                 "0.1\n%s%s",
+                 prefix, offsets[i], boundary, axial_step);
+        status = run_dyn_case("dyn_offset_axial.inp", text, &model, &spec,
+                              &result, &error);
+        DYN_REQUIRE(status == CCX_OK, error.message);
+        axial_w[i] = result.displacements[2 * 3 + 2];
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+    DYN_CHECK(fabs(axial_w[0]) < 1.0e-12,
+              "零偏移壳参考面轴向动力载荷不应产生横向位移");
+    DYN_CHECK(fabs(axial_w[1]) > 1.0e-10 &&
+                  fabs(axial_w[1] + axial_w[2]) <
+                      1.0e-10 * fabs(axial_w[1]),
+              "偏移壳轴向动力载荷应产生正负偏移对称的横向响应");
+}
+
+/*
  * 运行全部阶段8结构动力学测试。
  * argc、argv：命令行参数，可选第一个参数为测试工作目录。
  * 返回值：全部通过返回 0，否则返回 1。
@@ -2141,6 +2224,7 @@ int main(int argc, char *argv[])
     test_dynamic_element_print_filter();
     test_dynamic_element_output_consistency();
     test_nodal_thickness_dynamics();
+    test_shell_offset_dynamics();
     if (g_dyn_failures == 0) {
         printf("结构动力学测试通过：%d 项检查\n", g_dyn_checks);
     } else {

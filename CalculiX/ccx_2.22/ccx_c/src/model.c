@@ -2583,17 +2583,22 @@ int ccx_model_add_beam_section(CcxModel *model, const char *elset_name,
 }
 
 /*
- * 向模型加入壳截面并绑定壳单元集合。
+ * 向模型加入带偏移的壳截面并绑定壳单元集合。
  * model：模型；elset_name：壳单元集合名称；material_name：材料名称；
  * thickness：截面名义厚度；nodal_thickness：非零表示截面使用
- * *NODAL THICKNESS 的逐节点厚度；error：错误对象。
+ * *NODAL THICKNESS 的逐节点厚度；offset：中面相对参考面的有符号偏移比例
+ * （厚度分数）；error：错误对象。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
- * 名义厚度始终保存并校验为正，节点厚度模式下由节点表决定实际厚度。
+ * 名义厚度始终保存并校验为正，节点厚度模式下由节点表决定实际厚度；
+ * 非零偏移只支持等厚壳，与逐节点厚度组合明确报错。
  */
-int ccx_model_add_shell_section_nodal(CcxModel *model, const char *elset_name,
-                                      const char *material_name,
-                                      double thickness, int nodal_thickness,
-                                      CcxError *error)
+int ccx_model_add_shell_section_nodal_offset(CcxModel *model,
+                                             const char *elset_name,
+                                             const char *material_name,
+                                             double thickness,
+                                             int nodal_thickness,
+                                             double offset,
+                                             CcxError *error)
 {
     ccx_int set_index;
     ccx_int material_index;
@@ -2605,6 +2610,15 @@ int ccx_model_add_shell_section_nodal(CcxModel *model, const char *elset_name,
 
     if (!(thickness > 0.0) || !isfinite(thickness)) {
         ccx_error_set(error, CCX_ERR_INPUT, 0, "壳厚度必须为正的有限数");
+        return error->code;
+    }
+    if (!isfinite(offset)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "壳截面偏移必须为有限数");
+        return error->code;
+    }
+    if (nodal_thickness != 0 && offset != 0.0) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "壳截面非零 OFFSET 暂不支持与 NODAL THICKNESS 组合");
         return error->code;
     }
     set_index = ccx_model_find_element_set(model, elset_name);
@@ -2652,7 +2666,7 @@ int ccx_model_add_shell_section_nodal(CcxModel *model, const char *elset_name,
     section->kind = CCX_SECTION_SHELL;
     section->dimension = 2;
     section->area = thickness;
-    section->offset = 0.0;
+    section->offset = offset;
     section->nodal_thickness = (nodal_thickness != 0) ? 1 : 0;
     snprintf(section->elset, sizeof(section->elset), "%s", elset_name);
     for (i = 0; i < (size_t)model->element_sets[set_index].count; ++i) {
@@ -2662,6 +2676,23 @@ int ccx_model_add_shell_section_nodal(CcxModel *model, const char *elset_name,
     }
     ++model->section_count;
     return CCX_OK;
+}
+
+/*
+ * 向模型加入零偏移的壳截面并绑定壳单元集合。
+ * model：模型；elset_name：壳单元集合名称；material_name：材料名称；
+ * thickness：截面名义厚度；nodal_thickness：非零表示截面使用
+ * *NODAL THICKNESS 的逐节点厚度；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_model_add_shell_section_nodal(CcxModel *model, const char *elset_name,
+                                      const char *material_name,
+                                      double thickness, int nodal_thickness,
+                                      CcxError *error)
+{
+    return ccx_model_add_shell_section_nodal_offset(
+        model, elset_name, material_name, thickness, nodal_thickness, 0.0,
+        error);
 }
 
 /*

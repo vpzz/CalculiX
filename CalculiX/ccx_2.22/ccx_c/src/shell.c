@@ -270,18 +270,21 @@ int ccx_shell_thickness_at(const CcxShellGeometry *geometry,
 }
 
 /*
- * 初始化平壳单元几何并计算局部坐标轴与节点平面坐标。
+ * 初始化平壳单元几何并计算局部坐标轴、节点平面坐标和截面偏移。
  * type：壳单元类型；coordinates：节点整体坐标；node_count：节点数；
  * thickness：截面名义厚度；nodal_thickness：可选的逐节点厚度数组，传 NULL
- * 表示等厚壳；geometry：输出几何；error：错误对象。
+ * 表示等厚壳；offset：中面相对参考面的有符号偏移比例（厚度分数）；
+ * geometry：输出几何；error：错误对象。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ * 非零偏移要求等厚壳，与逐节点厚度组合按未支持报错。
  */
-int ccx_shell_geometry_init_nodal(CcxElementType type,
-                                  const double coordinates[][3],
-                                  int node_count, double thickness,
-                                  const double *nodal_thickness,
-                                  CcxShellGeometry *geometry,
-                                  CcxError *error)
+int ccx_shell_geometry_init_nodal_offset(CcxElementType type,
+                                         const double coordinates[][3],
+                                         int node_count, double thickness,
+                                         const double *nodal_thickness,
+                                         double offset,
+                                         CcxShellGeometry *geometry,
+                                         CcxError *error)
 {
     const CcxElementTypeInfo *info;
     double e1[3] = {0.0, 0.0, 0.0};
@@ -311,6 +314,15 @@ int ccx_shell_geometry_init_nodal(CcxElementType type,
         ccx_error_set(error, CCX_ERR_INPUT, 0, "壳厚度必须为正的有限数");
         return error->code;
     }
+    if (!isfinite(offset)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "壳截面偏移必须为有限数");
+        return error->code;
+    }
+    if (nodal_thickness != NULL && offset != 0.0) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "壳截面非零 OFFSET 暂不支持与节点厚度组合");
+        return error->code;
+    }
     if (nodal_thickness != NULL) {
         for (i = 0; i < node_count; ++i) {
             if (!(nodal_thickness[i] > 0.0) ||
@@ -326,6 +338,7 @@ int ccx_shell_geometry_init_nodal(CcxElementType type,
     geometry->info = info;
     geometry->node_count = node_count;
     geometry->thickness = thickness;
+    geometry->offset = offset;
     if (nodal_thickness != NULL) {
         uniform = 1;
         for (i = 0; i < node_count; ++i) {
@@ -410,7 +423,26 @@ int ccx_shell_geometry_init_nodal(CcxElementType type,
 }
 
 /*
- * 初始化等厚度平壳单元几何。
+ * 初始化带逐节点厚度的零偏移平壳单元几何。
+ * type：壳单元类型；coordinates：节点整体坐标；node_count：节点数；
+ * thickness：截面名义厚度；nodal_thickness：逐节点厚度数组；
+ * geometry：输出几何；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_shell_geometry_init_nodal(CcxElementType type,
+                                  const double coordinates[][3],
+                                  int node_count, double thickness,
+                                  const double *nodal_thickness,
+                                  CcxShellGeometry *geometry,
+                                  CcxError *error)
+{
+    return ccx_shell_geometry_init_nodal_offset(
+        type, coordinates, node_count, thickness, nodal_thickness, 0.0,
+        geometry, error);
+}
+
+/*
+ * 初始化等厚度零偏移平壳单元几何。
  * type：壳单元类型；coordinates：节点整体坐标；node_count：节点数；
  * thickness：壳厚度；geometry：输出几何；error：错误对象。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
@@ -420,8 +452,27 @@ int ccx_shell_geometry_init(CcxElementType type,
                             double thickness, CcxShellGeometry *geometry,
                             CcxError *error)
 {
-    return ccx_shell_geometry_init_nodal(type, coordinates, node_count,
-                                         thickness, NULL, geometry, error);
+    return ccx_shell_geometry_init_nodal_offset(
+        type, coordinates, node_count, thickness, NULL, 0.0, geometry,
+        error);
+}
+
+/*
+ * 初始化带偏移的等厚度平壳单元几何。
+ * type：壳单元类型；coordinates：节点整体坐标；node_count：节点数；
+ * thickness：壳厚度；offset：中面相对参考面的有符号偏移比例；
+ * geometry：输出几何；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_shell_geometry_init_offset(CcxElementType type,
+                                   const double coordinates[][3],
+                                   int node_count, double thickness,
+                                   double offset, CcxShellGeometry *geometry,
+                                   CcxError *error)
+{
+    return ccx_shell_geometry_init_nodal_offset(
+        type, coordinates, node_count, thickness, NULL, offset, geometry,
+        error);
 }
 
 /*
@@ -548,6 +599,109 @@ static int shell_strain_matrices(const CcxShellGeometry *geometry,
         bs[1][col + 3] = -shape[i];
     }
     return CCX_OK;
+}
+
+/*
+ * 返回壳中面相对参考面的偏移距离。
+ * geometry：已初始化的壳几何。
+ * 返回值：offset * thickness，正号沿壳局部正法向。
+ */
+static double shell_mid_offset(const CcxShellGeometry *geometry)
+{
+    return geometry->offset * geometry->thickness;
+}
+
+/*
+ * 把局部无偏移矩阵变换为参考面位移自由度下的矩阵。
+ * geometry：壳几何；dof_count：自由度数；matrix：输入输出 6*node_count 阶
+ * 扁平局部矩阵，函数原位写入 T^T * matrix * T。
+ * 每节点映射为 u_m = u + e*thetay、v_m = v - e*thetax，其余自由度不变；
+ * 参考面矩阵与中面矩阵由此变换保持等价。
+ */
+static void shell_apply_offset_matrix(const CcxShellGeometry *geometry,
+                                      int dof_count, double *matrix)
+{
+    double e;
+    int node;
+    int row;
+    int col;
+    int base;
+
+    if (geometry->offset == 0.0) {
+        return;
+    }
+    e = shell_mid_offset(geometry);
+    for (node = 0; node < geometry->node_count; ++node) {
+        base = node * 6;
+        for (row = 0; row < dof_count; ++row) {
+            double old_x = matrix[row * dof_count + base + 3];
+            double old_y = matrix[row * dof_count + base + 4];
+            matrix[row * dof_count + base + 3] =
+                old_x - e * matrix[row * dof_count + base + 1];
+            matrix[row * dof_count + base + 4] =
+                old_y + e * matrix[row * dof_count + base + 0];
+        }
+    }
+    for (node = 0; node < geometry->node_count; ++node) {
+        base = node * 6;
+        for (col = 0; col < dof_count; ++col) {
+            double old_rx = matrix[(base + 3) * dof_count + col];
+            double old_ry = matrix[(base + 4) * dof_count + col];
+            matrix[(base + 3) * dof_count + col] =
+                old_rx - e * matrix[(base + 1) * dof_count + col];
+            matrix[(base + 4) * dof_count + col] =
+                old_ry + e * matrix[(base + 0) * dof_count + col];
+        }
+    }
+}
+
+/*
+ * 把中面局部载荷向量变换为参考面自由度下的广义载荷。
+ * geometry：壳几何；dof_count：自由度数；load：输入输出局部载荷向量，
+ * 函数原位写入 T^T * load。
+ * 平移载荷保持不变，转角广义力叠加偏移偏心产生的力矩。
+ */
+static void shell_apply_offset_load(const CcxShellGeometry *geometry,
+                                    int dof_count, double *load)
+{
+    double e;
+    int node;
+    int base;
+
+    (void)dof_count;
+    if (geometry->offset == 0.0) {
+        return;
+    }
+    e = shell_mid_offset(geometry);
+    for (node = 0; node < geometry->node_count; ++node) {
+        base = node * 6;
+        load[base + 3] -= e * load[base + 1];
+        load[base + 4] += e * load[base + 0];
+    }
+}
+
+/*
+ * 把局部中面广义位移由参考面自由度线性映射得到。
+ * geometry：壳几何；reference：参考面局部位移；middle：输出中面局部位移。
+ * 映射为 u_m = u + e*thetay、v_m = v - e*thetax，其余分量不变。
+ */
+static void shell_mid_displacement(const CcxShellGeometry *geometry,
+                                   const double *reference, double *middle)
+{
+    double e;
+    int node;
+    int base;
+    int component;
+
+    e = shell_mid_offset(geometry);
+    for (node = 0; node < geometry->node_count; ++node) {
+        base = node * 6;
+        for (component = 0; component < 6; ++component) {
+            middle[base + component] = reference[base + component];
+        }
+        middle[base + 0] += e * reference[base + 4];
+        middle[base + 1] -= e * reference[base + 3];
+    }
 }
 
 /*
@@ -687,6 +841,7 @@ int ccx_shell_stiffness(const CcxShellGeometry *geometry,
             }
         }
     }
+    shell_apply_offset_matrix(geometry, dof_count, local);
     memset(transform, 0,
            (size_t)dof_count * (size_t)dof_count * sizeof(*transform));
     for (i = 0; i < geometry->node_count; ++i) {
@@ -845,6 +1000,7 @@ int ccx_shell_mass(const CcxShellGeometry *geometry,
             }
         }
     }
+    shell_apply_offset_matrix(geometry, dof_count, local);
     shell_transform_matrix(geometry, dof_count, local, mass);
     return CCX_OK;
 }
@@ -937,6 +1093,7 @@ int ccx_shell_geometric_stiffness(const CcxShellGeometry *geometry,
         }
     }
     (void)material;
+    shell_apply_offset_matrix(geometry, dof_count, local);
     shell_transform_matrix(geometry, dof_count, local, stiffness);
     return CCX_OK;
 }
@@ -981,6 +1138,7 @@ int ccx_shell_pressure_load(const CcxShellGeometry *geometry, double pressure,
                                 points[p].weight * jacobian;
         }
     }
+    shell_apply_offset_load(geometry, geometry->node_count * 6, local);
     ccx_shell_local_to_global(geometry, local, global);
     for (i = 0; i < geometry->node_count * 6; ++i) {
         load[i] += global[i];
@@ -1043,6 +1201,7 @@ int ccx_shell_gravity_load(const CcxShellGeometry *geometry, double density,
             }
         }
     }
+    shell_apply_offset_load(geometry, geometry->node_count * 6, local);
     ccx_shell_local_to_global(geometry, local, global);
     for (i = 0; i < geometry->node_count * 6; ++i) {
         load[i] += global[i];
@@ -1081,6 +1240,7 @@ int ccx_shell_centrifugal_load(const CcxShellGeometry *geometry,
     double weight;
     double local_x;
     double local_y;
+    double mid_offset;
     int count = 0;
     int p;
     int i;
@@ -1118,6 +1278,7 @@ int ccx_shell_centrifugal_load(const CcxShellGeometry *geometry,
         normalized[k] = axis[k] / norm;
     }
     memset(local, 0, sizeof(local));
+    mid_offset = shell_mid_offset(geometry);
     if (!shell_rule(geometry->type, 0, &points, &count)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "壳单元类型不支持");
         return error->code;
@@ -1140,7 +1301,8 @@ int ccx_shell_centrifugal_load(const CcxShellGeometry *geometry,
         for (k = 0; k < 3; ++k) {
             point[k] = geometry->origin[k] +
                        local_x * geometry->axes[0][k] +
-                       local_y * geometry->axes[1][k];
+                       local_y * geometry->axes[1][k] +
+                       mid_offset * geometry->axes[2][k];
         }
         projection = 0.0;
         for (k = 0; k < 3; ++k) {
@@ -1163,6 +1325,7 @@ int ccx_shell_centrifugal_load(const CcxShellGeometry *geometry,
             }
         }
     }
+    shell_apply_offset_load(geometry, geometry->node_count * 6, local);
     ccx_shell_local_to_global(geometry, local, global);
     for (i = 0; i < geometry->node_count * 6; ++i) {
         load[i] += global[i];
@@ -1263,6 +1426,7 @@ int ccx_shell_thermal_load(const CcxShellGeometry *geometry,
             }
         }
     }
+    shell_apply_offset_load(geometry, dof_count, local);
     ccx_shell_local_to_global(geometry, local, global);
     for (i = 0; i < dof_count; ++i) {
         load[i] += global[i];
@@ -1337,6 +1501,7 @@ int ccx_shell_integration_results(const CcxShellGeometry *geometry,
     double dshape[CCX_MAX_ELEMENT_NODES][2];
     double delta_temperature;
     double jacobian;
+    double middle_displacement[CCX_MAX_ELEMENT_DOFS];
     int rule_count = 0;
     int p;
     int i;
@@ -1351,6 +1516,7 @@ int ccx_shell_integration_results(const CcxShellGeometry *geometry,
         ccx_error_set(error, CCX_ERR_MEMORY, 0, "壳积分点结果容量不足");
         return error->code;
     }
+    shell_mid_displacement(geometry, local_displacement, middle_displacement);
     status = shell_plane_stress_matrix(material, dm, error);
     if (status != CCX_OK) {
         return status;
@@ -1366,7 +1532,7 @@ int ccx_shell_integration_results(const CcxShellGeometry *geometry,
         memset(local_strain, 0, sizeof(local_strain));
         for (i = 0; i < 3; ++i) {
             for (j = 0; j < geometry->node_count * 6; ++j) {
-                local_strain[i] += bm[i][j] * local_displacement[j];
+                local_strain[i] += bm[i][j] * middle_displacement[j];
             }
         }
         for (i = 0; i < 3; ++i) {

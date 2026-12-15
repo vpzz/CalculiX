@@ -981,6 +981,93 @@ static void test_nodal_thickness_eigen(void)
 }
 
 /*
+ * 检查壳截面偏移在模态与屈曲路径中的一致性：全固定左边界时偏移壳的
+ * 广义特征值与零偏移壳一致，屈曲因子与零偏移壳一致且为正。
+ */
+static void test_shell_offset_eigen(void)
+{
+    static const char *const frequency_format =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0,1,0\n3,1,0,0\n4,1,1,0\n"
+        "5,2,0,0\n6,2,1,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,3,4,2\n2,3,5,6,4\n"
+        "*NSET,NSET=LEFT\n1,2\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*DENSITY\n2.\n"
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=M,OFFSET=%.17g\n0.1\n"
+        "*BOUNDARY\nLEFT,1,6\n"
+        "*STEP\n*FREQUENCY\n3\n*END STEP\n";
+    static const char *const buckle_format =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0,1,0\n3,1,0,0\n4,1,1,0\n"
+        "5,2,0,0\n6,2,1,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,3,4,2\n2,3,5,6,4\n"
+        "*NSET,NSET=LEFT\n1,2\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*DENSITY\n2.\n"
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=M,OFFSET=%.17g\n0.1\n"
+        "*BOUNDARY\nLEFT,1,6\n"
+        "*STEP\n*BUCKLE\n1,1.e-8\n*CLOAD\n5,1,-0.05\n6,1,-0.05\n"
+        "*END STEP\n";
+    double offsets[3] = {0.0, 0.3, -0.3};
+    double baseline_modes[3] = {0.0, 0.0, 0.0};
+    double baseline_buckle = 0.0;
+    int i;
+    int j;
+
+    for (i = 0; i < 3; ++i) {
+        char text[8192];
+        CcxModel model;
+        CcxAnalysisSpec spec;
+        CcxEigenResult result;
+        CcxError error;
+        int status;
+
+        snprintf(text, sizeof(text), frequency_format, offsets[i]);
+        status = run_eigen_case("eigen_offset_shell.inp", text, &model, &spec,
+                                &result, &error);
+        EIGEN_REQUIRE(status == CCX_OK, error.message);
+        EIGEN_REQUIRE(result.mode_count >= 3,
+                      "偏移壳频率分析应返回至少三阶模态");
+        for (j = 0; j < 3; ++j) {
+            if (i == 0) {
+                baseline_modes[j] = result.eigenvalues[j];
+            } else {
+                EIGEN_CHECK(fabs(result.eigenvalues[j] -
+                                 baseline_modes[j]) <=
+                                1.0e-8 * fabs(baseline_modes[j]),
+                            "偏移壳频率特征值应与零偏移一致");
+            }
+        }
+        ccx_eigen_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+
+        ccx_error_init(&error);
+        ccx_model_init(&model);
+        ccx_analysis_spec_init(&spec);
+        ccx_eigen_result_init(&result);
+        snprintf(text, sizeof(text), buckle_format, offsets[i]);
+        status = parse_eigen_case("buckle_offset_shell.inp", text, &model,
+                                  &spec, &error);
+        EIGEN_REQUIRE(status == CCX_OK, error.message);
+        status = ccx_analyze_eigen(&model, &spec, &result, &error);
+        EIGEN_REQUIRE(status == CCX_OK, error.message);
+        EIGEN_REQUIRE(result.mode_count >= 1 && result.is_buckling,
+                      "偏移壳屈曲分析应返回屈曲模态");
+        EIGEN_CHECK(isfinite(result.eigenvalues[0]) &&
+                        result.eigenvalues[0] > 0.0,
+                    "偏移壳屈曲因子应为正的有限数");
+        if (i == 0) {
+            baseline_buckle = result.eigenvalues[0];
+        } else {
+            EIGEN_CHECK(fabs(result.eigenvalues[0] - baseline_buckle) <=
+                            1.0e-8 * fabs(baseline_buckle),
+                        "偏移壳屈曲因子应与零偏移一致");
+        }
+        ccx_eigen_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+}
+
+/*
  * 运行阶段4全部单元和整体算例测试。
  * argc、argv：命令行参数，可选第一个参数为测试工作目录。
  * 返回值：全部通过返回 0，否则返回 1。
@@ -998,6 +1085,7 @@ int main(int argc, char *argv[])
     test_eigen_errors();
     test_axisym_reduced_frequency();
     test_nodal_thickness_eigen();
+    test_shell_offset_eigen();
     if (g_eigen_failures == 0) {
         printf("模态与屈曲测试通过：%d 项检查\n", g_eigen_checks);
     } else {

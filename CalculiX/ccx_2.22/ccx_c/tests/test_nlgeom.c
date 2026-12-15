@@ -786,6 +786,51 @@ static void test_shell_nlgeom(void)
 }
 
 /*
+ * 检查非零壳截面偏移与几何非线性、材料非线性增量静力路径的组合拒绝。
+ */
+static void test_shell_offset_nonlinear_rejection(void)
+{
+    static const char *const nlgeom_input =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0,1,0\n3,1,0,0\n4,1,1,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,3,4,2\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=M,OFFSET=0.25\n0.1\n"
+        "*BOUNDARY\n1,1,6\n2,1,6\n"
+        "*STEP,NLGEOM\n*STATIC\n*CLOAD\n3,3,0.01\n4,3,0.01\n"
+        "*END STEP\n";
+    static const char *const plastic_input =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0,1,0\n3,1,0,0\n4,1,1,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,3,4,2\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+        "*PLASTIC\n200.,0.\n"
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=M,OFFSET=0.25\n0.1\n"
+        "*BOUNDARY\n1,1,6\n2,1,6\n"
+        "*STEP\n*STATIC\n*CLOAD\n3,1,0.001\n4,1,0.001\n"
+        "*END STEP\n";
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    int status;
+
+    status = run_nl_case("nl_offset_nlgeom.inp", nlgeom_input, &model, &spec,
+                         &result, &error);
+    NL_CHECK(status != CCX_OK && strstr(error.message, "OFFSET") != NULL,
+             "几何非线性与壳偏移组合应明确报错");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_nl_case("nl_offset_plastic.inp", plastic_input, &model,
+                         &spec, &result, &error);
+    NL_CHECK(status != CCX_OK && strstr(error.message, "OFFSET") != NULL,
+             "材料非线性与壳偏移组合应明确报错");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
  * 测试 SPRINGA 有限长度大变形和 SPRING1 在 NLGEOM 下的固定方向刚度。
  */
 static void test_spring_nlgeom(void)
@@ -1611,6 +1656,7 @@ int main(int argc, char *argv[])
     test_beam_nlgeom();
     test_solid_nlgeom();
     test_shell_nlgeom();
+    test_shell_offset_nonlinear_rejection();
     test_spring_nlgeom();
     test_nlgeom_errors();
     test_nlgeom_prescribed();

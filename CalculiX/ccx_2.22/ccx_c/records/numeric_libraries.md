@@ -193,3 +193,14 @@
 | 表面压力逐单元展开 | `src/model.c` 的 `ccx_model_add_surface_pressure`、`include/model.h` 声明 | 遍历 `CcxSurface.faces`，按单元类别调用既有 `ccx_model_add_pressure` 或 `ccx_model_add_shell_pressure`，写入面编号/振幅索引；不新增数值库或矩阵运算 |
 | 压力等效节点力与装配 | 复用 `src/solid.c` 的 `ccx_solid_pressure_load`、`src/shell.c` 的 `ccx_shell_pressure_load` 以及 `src/analysis.c`、`src/nlgeom.c`、`src/dynamics.c` 的既有分布载荷装配分支 | 不修改单元积分、装配和求解算法；线性/非线性/模态/屈曲/动力共用同一压力记录路径 |
 | 官方 `beamd3` 比较 | `tests/run_official_solids.sh`、`tests/compare_solid_examples.py` | 只做 `.dat` 位移和单元平均应力的文本比较，沿用默认容差，不引入新的比较库 |
+
+## 阶段23壳截面偏移扩展后的数值实现登记
+
+阶段23仍只调用 SPOOLES 和 ARPACK，未引入新的外部数值库；壳截面偏移的输入解析、几何变换和矩阵/载荷/结果修改均在 C 代码中实现。
+
+| 计算 | 局部实现位置 | 说明 |
+| --- | --- | --- |
+| 壳截面偏移输入与模型保存 | `src/input.c` 的 `handle_shell_section`/`parse_shell_section_data`；`src/model.c` 的 `ccx_model_add_shell_section_nodal_offset` | 有限数值校验、默认 0、与节点厚度组合拒绝；不调用外部解析或数值库 |
+| 壳中面偏移变换 | `src/shell.c` 的 `shell_mid_offset`、`shell_apply_offset_matrix`、`shell_apply_offset_load`、`shell_mid_displacement`；`include/shell.h` 的偏移几何初始化接口 | 对每节点局部块执行 `T^T A T`（逐列/逐行稀疏组合）和 `T^T f`（平移-转角耦合），没有通用矩阵乘法库或动态稠密变换矩阵；零偏移直接跳过 |
+| 壳刚度/质量/载荷/结果偏移化 | `src/shell.c` 的 `ccx_shell_stiffness`、`ccx_shell_mass`、`ccx_shell_geometric_stiffness`、`ccx_shell_gravity_load`、`ccx_shell_centrifugal_load`、`ccx_shell_thermal_load`、`ccx_shell_pressure_load`、`ccx_shell_integration_results` | 沿用既有壳高斯积分和平面应力材料矩阵；仅在局部矩阵/载荷/中面位移处插入偏移变换；离心积分点位置加入 `e*e3` |
+| 分析路径与组合校验 | `src/analysis.c`、`src/dynamics.c`、`src/nlgeom.c` 的壳几何构造传入截面偏移；`src/input.c` 解析末接触/绑定拒绝；`src/nlgeom.c` 的 `model_has_shell_offset` | 复用既有线性静力、模态/屈曲、动力、预载和非线性入口；无新增外部求解器或并行 |

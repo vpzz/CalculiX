@@ -2,8 +2,8 @@
 
 ## 当前状态
 
-- 阶段1至阶段8功能、阶段9“总体验证”已完成；阶段10扩展功能、阶段11材料非线性扩展（J2 随动/混合硬化与 `*CYCLIC HARDENING`、Ogden N=1 到 3、完整和减缩高阶多项式 N=1 到 3）、阶段12单点减缩积分与沙漏控制扩展（`CPS4R`、`CPE4R`、`C3D8R`）、阶段13轴对称实体单元扩展（`CAX3`、`CAX4`、`CAX6`、`CAX8`）、阶段14 Norton 蠕变扩展（`*CREEP,LAW=NORTON`）、阶段15接触扩展（`PRESSURE-OVERCLOSURE=TIED`、`*CLEARANCE`）、阶段16温度相关材料参数扩展（`*ELASTIC`/`*EXPANSION` 温度数据、`*HEADING`、`*NSET`/`*ELSET,GENERATE`）、阶段17温度相关塑性/循环硬化/蠕变曲线扩展、阶段18离心体力载荷 `*DLOAD,CENTRIF` 与 `*EL PRINT,CENT` 输出扩展、阶段19轴对称减缩积分单元 `CAX4R`/`CAX8R` 扩展、阶段20结果输出扩展（节点转角 `ROT`、节点温度 `NT`、`*EL FILE,PEEQ` 和动力 S/E 输出）、阶段21壳节点厚度 `*NODAL THICKNESS` 与 `*SHELL SECTION,NODAL THICKNESS` 扩展以及阶段22表面分布压力载荷 `*DSLOAD` 扩展均已完成并通过当前工作区完整测试。
-- 当前分支为 `main`；阶段9至阶段11已提交为 `c52ac79` 并同步到 `origin/main`；阶段12提交为 `89f79f8`；阶段13提交为 `57cc9ad`；阶段14提交见 `git log`；阶段15、阶段16代码、测试和记录已分别通过完整验证并随功能包提交到 `main`、推送到 `origin/main`；阶段17代码、测试和记录已通过完整验证并提交到 `main`、推送到 `origin/main`（提交哈希见 `git log`）；阶段18、阶段19、阶段20、阶段21和阶段22代码、测试和记录已完成并通过完整验证，按本次任务约定暂未创建提交或推送。
+- 阶段1至阶段8功能、阶段9“总体验证”已完成；阶段10扩展功能、阶段11材料非线性扩展（J2 随动/混合硬化与 `*CYCLIC HARDENING`、Ogden N=1 到 3、完整和减缩高阶多项式 N=1 到 3）、阶段12单点减缩积分与沙漏控制扩展（`CPS4R`、`CPE4R`、`C3D8R`）、阶段13轴对称实体单元扩展（`CAX3`、`CAX4`、`CAX6`、`CAX8`）、阶段14 Norton 蠕变扩展（`*CREEP,LAW=NORTON`）、阶段15接触扩展（`PRESSURE-OVERCLOSURE=TIED`、`*CLEARANCE`）、阶段16温度相关材料参数扩展（`*ELASTIC`/`*EXPANSION` 温度数据、`*HEADING`、`*NSET`/`*ELSET,GENERATE`）、阶段17温度相关塑性/循环硬化/蠕变曲线扩展、阶段18离心体力载荷 `*DLOAD,CENTRIF` 与 `*EL PRINT,CENT` 输出扩展、阶段19轴对称减缩积分单元 `CAX4R`/`CAX8R` 扩展、阶段20结果输出扩展（节点转角 `ROT`、节点温度 `NT`、`*EL FILE,PEEQ` 和动力 S/E 输出）、阶段21壳节点厚度 `*NODAL THICKNESS` 与 `*SHELL SECTION,NODAL THICKNESS` 扩展、阶段22表面分布压力载荷 `*DSLOAD` 扩展以及阶段23壳截面偏移 `*SHELL SECTION,OFFSET` 扩展均已完成并通过当前工作区完整测试。
+- 当前分支为 `main`；阶段9至阶段11已提交为 `c52ac79` 并同步到 `origin/main`；阶段12提交为 `89f79f8`；阶段13提交为 `57cc9ad`；阶段14提交见 `git log`；阶段15、阶段16代码、测试和记录已分别通过完整验证并随功能包提交到 `main`、推送到 `origin/main`；阶段17代码、测试和记录已通过完整验证并提交到 `main`、推送到 `origin/main`（提交哈希见 `git log`）；阶段18、阶段19、阶段20、阶段21、阶段22和阶段23代码、测试和记录已完成并通过完整验证，按本次任务约定暂未创建提交或推送。
 - 按本次任务约定，功能包完整验证且 records 更新后由执行代理判断是否创建提交或推送；不使用 reset/checkout 丢弃未完成改动。
 - 阶段10扩展覆盖非零指定位移、非线性静力温度、`*STATIC,DIRECT`/静态 `*STEP,INC`、非线性齐次多点约束/运动耦合、`PIPE`/`BOX` 梁截面、`B31R`/`B32R`、`C3D20R`、扩展超弹性模型、HARD/EXPONENTIAL 接触、`*TIE,ADJUST=YES`、线性桁架/梁/壳温度、非线性增量历史和 `*EL PRINT,PEEQ`。
 - 阶段11覆盖 J2 `HARDENING=KINEMATIC`/`HARDENING=COMBINED` 与 `*CYCLIC HARDENING` 各向同性曲线、随动背应力历史、混合硬化解析解验证，以及 `*HYPERELASTIC,OGDEN,N=1..3`、`POLYNOMIAL,N=2..3` 和 `REDUCED POLYNOMIAL,N=2..3`（N=1 保持既有别名）。
@@ -17,6 +17,7 @@
 - 阶段19覆盖 `CAX4R`/`CAX8R` 轴对称减缩积分单元：类型表、轴对称标识、FRD 二维映射；`CAX4R` 原点单点（权重 4）与含环向 `u_r/r` 项沙漏稳定，`CAX8R` 2x2（4 点）不设沙漏；质量/GRAV/CENTRIF 完全积分（2x2/3x3）、热载荷减缩积分、压力边积分；`CAX8R` 双线性外推与 `CAX4R` 常值外推；线性静力、热、压力、离心、位移约束、非零指定位移、模态与动力路径覆盖新类型，二维非线性仍拒绝；官方 `axial` 比较通过。
 - 阶段20覆盖结果输出扩展：`*NODE PRINT`/`*NODE FILE` 支持节点转角 `ROT`（`.dat` 块标题 `rotations (rotx,roty,rotz) for set ...`，`.frd` 独立 `ROT` 块含 `ROTX/ROTY/ROTZ`，静态线性/非线性及动力快照均可输出）；`*NODE PRINT` 支持节点温度 `NT`（`.dat` 块标题 `temperatures for set ...`，取初始温度加 `*TEMPERATURE` 覆盖、支持 NSET 过滤和集合展开，动力步与 `*NODE FILE,NT` 明确报错）；`*EL FILE` 支持 `PEEQ` 并写出官方命名 FRD 标量块 `-4  PE          1    1` / `-5  PE          1    1    0    0`，节点值由积分点等效塑性应变外推/平均；动力隐式和显式步支持 `*EL PRINT`/`*EL FILE` 的 `S`、`E`，在每个输出快照由该时刻位移复用线性静力单元结果逻辑计算，覆盖实体、平面/轴对称实体、桁架、梁和壳；动力 PEEQ 与 NT 仍明确拒绝；模态/屈曲步非空打印块规则扩展覆盖新增分量。
 - 阶段21覆盖壳节点厚度：`*NODAL THICKNESS` 在 `*STEP` 前按节点/节点集定义壳单厚度，模型节点保存厚度与定义标志，新增节点厚度查询/校验接口；`*SHELL SECTION,NODAL THICKNESS` 为无值布尔选项，仍要求正的名义厚度行并保存标志，解析末校验截面内每个壳单元的全部节点都已定义厚度；`*BEAM SECTION,NODAL THICKNESS`、梁节点厚度多值格式、接触/绑定与壳节点厚度组合明确报错。壳几何新增逐节点厚度和变厚度标志，新增 `ccx_shell_geometry_init_nodal` 与 `ccx_shell_thickness_at`，在积分点按形函数插值有效厚度；膜/钻转/横向剪切/质量平动/重力/离心/热载荷/几何刚度按局部 `t` 积分，弯曲刚度和转动惯量按局部 `t³/12`，压力载荷保持按面积且不依赖厚度，膜应力结果定义不变，等厚壳路径与既有实现一致。线性静力、模态、屈曲、动力和几何非线性壳均接入局部厚度，接触/绑定组合在解析末拒绝；官方 `shell1lin` 接入自动比较（位移和单元平均应力 2 项），自建测试覆盖解析错误、六种壳等厚等价、变厚度解析插值/质量/体力/热/膜弯剪刚度、整体条带膜位移、自由热膨胀、离心/压力平衡、非线性一致性、模态 Rayleigh 商和动力缩放一致性。 为运行官方 `shell1lin` 的冗余约束定义，`*BOUNDARY` 对完全包含于既有约束且值/振幅相同的重复约束按幂等接受，部分重叠或值冲突仍明确报错；已有 `duplicate_boundary` 错误边界保持拒绝。
+- 阶段23覆盖壳截面偏移：`*SHELL SECTION,OFFSET=value` 接受任意有限厚度分数（默认 0，正/负/零），语义为壳中面相对参考面沿局部正法向偏移 `e=offset*thickness`；`CcxSection.offset` 保存偏移，新增 `ccx_model_add_shell_section_nodal_offset` 及 `ccx_shell_geometry_init_offset`/`ccx_shell_geometry_init_nodal_offset`，旧接口保留为零偏移包装。`src/shell.c` 新增局部位移/矩阵/载荷变换：`u_m=u+eθy`、`v_m=v-eθx`，刚度/质量/几何刚度做 `T^T(·)T`，重力/离心/热/压力载荷做 `T^T`，积分点膜应变按中面位移计算；离心积分点位置计入中面偏移，压力按平壳中面法向载荷处理。线性静力、预载、模态、屈曲、隐式/显式动力、线性温度、`GRAV`、`CENTRIF`、`*DLOAD P`、`*DSLOAD P` 路径均传入截面偏移；非零 `OFFSET` 与 `NODAL THICKNESS` 组合在解析/模型/几何阶段拒绝，接触/绑定组合在解析末拒绝，几何/材料/接触非线性入口拒绝偏移壳；`*SOLID SECTION` 偏移仍只接受 0，`*BEAM SECTION,OFFSET` 仍不支持。自建测试覆盖解析错误、六种壳 `K/M` 变换等价、刚体零力、质量总质量与平行轴惯量、载荷 `G^T` 关系与解析力/力矩、偏心轴载弯曲解析与正负偏移反向/比例、横向中面载荷位移等价、自由热膨胀零应力、压力/DSLOAD/重力/离心平衡、纯弯曲零膜应变、模态/屈曲一致性和动力响应一致性；官方算例未新增（官方 `test/` 无非零壳偏移算例），保持 20 个官方算例、46 项比较全部回归通过。
 
 ## 最近一次验证
 
@@ -29,7 +30,7 @@ make -C CalculiX/ccx_2.22/ccx_c test
 
 结果：
 
-- 自建测试断言：`test_core` 313、`test_solids` 5796、`test_structures` 8522、`test_eigen` 1296、`test_nlgeom` 267、`test_material` 1476、`test_contact` 241、`test_dynamics` 265、`test_beam_section` 78、`test_hyperelastic` 1604，合计 19858 次自建断言，全部通过。
+- 自建测试断言：`test_core` 343、`test_solids` 5796、`test_structures` 9301、`test_eigen` 1322、`test_nlgeom` 269、`test_material` 1476、`test_contact` 241、`test_dynamics` 277、`test_beam_section` 78、`test_hyperelastic` 1604，合计 20707 次自建断言，全部通过。
 - 官方算例：阶段17时 16 个算例 37 项比较全部通过；阶段18新增 `achtelc` 离心载荷算例 3 项比较（位移、单元平均应力、离心力 ω² 块）全部通过；阶段19新增 `axial`（CAX8R、CENTRIF）2 项比较（位移、单元平均应力，位移最大相对差约 1.0%、应力平均最大相对差约 0.46%）全部通过；阶段21新增官方 `shell1lin`（S8R 悬臂壳、`*SHELL SECTION,...NODAL THICKNESS`、`*NODAL THICKNESS`、温度和压力载荷）2 项比较（位移最大相对差约 16%，主要为 S8R 壳离散差异；单元平均应力中面内分量最大相对差约 0.66%，横向剪切/厚度方向平均小分量由本实现按中面膜应力输出为零，按绝对容差 5.0 通过）；阶段22新增官方 `beamd3`（C3D20R 悬臂梁、`*SURFACE,NAME=SUR1` 的 `LAST,S2` 面和 `*DSLOAD` 的 `SUR1,P,-1.`），比较 `.dat` 位移和单元平均应力 2 项，位移最大相对差为 0 量级、单元平均应力最大相对差约 `9.5e-6`（按默认紧容差通过），当前合计 20 个官方算例、46 项比较全部通过（与 `records/tests.md` 的统计口径一致）。
 - 阶段9集成检查 `tests/check_phase9_integration.py` 的 4 组检查全部通过；该脚本由 `make test` 调用，不计入 C 断言次数。
 - 额外执行 ASan/UBSan（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer"`、`CFLAGS="-O1 -g"`）下的完整 `make test`，全部通过，未报告内存或未定义行为错误。
@@ -146,9 +147,17 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 测试与比较：`test_core` 由 265 增至 313 项，`test_solids` 由 5741 增至 5796 项，`test_structures` 由 8497 增至 8522 项，`test_eigen` 由 1279 增至 1296 项，`test_nlgeom` 由 259 增至 267 项，`test_dynamics` 由 255 增至 265 项，合计由 19695 增至 19858 项；`tests/run_official_solids.sh` 新增 `beamd3`，官方算例由 19 个/44 项增至 20 个/46 项；`make test`、ASan/UBSan 完整测试均通过。
 - 已知限制：`*DSLOAD` 目前只支持标签 `P`，`P1..P6`、`TRVEC`、`GRAV`、`CENTRIF`、`PR` 等标签明确报错；只支持 `*SURFACE,TYPE=ELEMENT` 的实体（含二维/轴对称/减缩/楔形）和壳面压力，节点面、梁/桁架/弹簧/阻尼器表面及其他单元类别明确报错；壳面 S1/S2 方向按本实现既有壳法向约定区分，不区分壳面 1/2 的旧程序行为未沿用；不支持面面接触压力或表面压力随变形更新（非线性静力为参考构型死载荷）。
 
+## 阶段23壳截面偏移扩展
+
+- 输入与模型：`*SHELL SECTION,OFFSET=value` 支持任意有限厚度分数（默认 0，正/负/零均保存），非数值、非有限和未知选项明确报错；`CcxSection.offset` 保存截面偏移，新增 `ccx_model_add_shell_section_nodal_offset`（旧 `ccx_model_add_shell_section_nodal`/`ccx_model_add_shell_section` 为零偏移包装）；非零偏移与 `NODAL THICKNESS` 组合在输入解析、模型截面添加和几何初始化三处明确报错；`*SOLID SECTION` 偏移仍只接受 0，`*BEAM SECTION,OFFSET` 仍按未知选项拒绝；接触/绑定模型与壳偏移在解析末明确拒绝。
+- 壳几何与运动学：`CcxShellGeometry` 新增 `offset` 字段并提供 `ccx_shell_geometry_init_offset`/`ccx_shell_geometry_init_nodal_offset`；偏移距离 `e=offset*thickness`，正号沿局部正法向。`src/shell.c` 新增 `shell_mid_offset`、`shell_apply_offset_matrix`、`shell_apply_offset_load` 和 `shell_mid_displacement`；每节点局部变换 `u_m=u+eθy`、`v_m=v-eθx`，其余自由度不变。刚度/质量/几何刚度在局部无偏移矩阵上执行 `T^T(·)T`，重力/离心/热载荷在局部中面载荷上执行 `T^T`，离心积分点整体位置计入 `e*e3`，压力按平壳中面法向载荷处理；积分点膜应变/应力由中面位移计算，纯弯曲中面膜应变/应力为零。
+- 分析路径：`src/analysis.c`、`src/dynamics.c`、`src/nlgeom.c` 的壳几何构造传入 `section->offset`，线性静力、静力预载、模态、屈曲、隐式/显式动力、线性温度、`GRAV`、`CENTRIF`、`*DLOAD P`、`*DSLOAD P` 均支持偏移；`src/nlgeom.c` 新增 `model_has_shell_offset`，在几何/材料/接触非线性静力入口明确拒绝偏移壳（接触/绑定在解析末已有拒绝）。
+- 测试与比较：`test_core` 由 313 增至 343 项（+30），`test_structures` 由 8522 增至 9301 项（+779），`test_eigen` 由 1296 增至 1322 项（+26），`test_nlgeom` 由 267 增至 269 项（+2），`test_dynamics` 由 265 增至 277 项（+12），合计由 19858 增至 20707 项；测试覆盖解析/错误边界、六种壳变换等价、质量/载荷解析、偏心弯曲解析、自由热膨胀、压力/DSLOAD/重力/离心平衡、模态/屈曲/动力一致性及非线性/接触组合拒绝。阶段23未新增官方算例，官方 `test/` 无非零壳偏移算例，既有 20 个官方算例、46 项比较全部回归通过；`make test`、ASan/UBSan 完整测试均通过。
+- 已知限制：非零壳偏移与 `NODAL THICKNESS`、几何/材料/接触非线性及接触/绑定组合仍明确不支持；非平面壳、复合材料、梁/实体偏移、壳 `ORIENTATION` 和壳沙漏控制仍未实现；压力按平壳中面法向载荷处理（法向力不产生偏移力矩）；离心中面位置仅计入 `e*e3`，未实现旋转系动力学/科氏力；壳结果仍只输出中面膜应力/应变。
+
 ## 已知限制
 
-阶段1至阶段9的完整合并限制见 `records/limitations.md`（阶段10至阶段22扩展后的当前有效限制在第 1 节，下文为阶段1至阶段9历史基线）；按模块登记的限制见 `records/features.md`。交接时需要特别注意：
+阶段1至阶段9的完整合并限制见 `records/limitations.md`（阶段10至阶段23扩展后的当前有效限制在第 1 节，下文为阶段1至阶段9历史基线）；按模块登记的限制见 `records/features.md`。交接时需要特别注意：
 
 - 最多仍为两个分析步；非线性、接触、模态、屈曲或动力步后不能继续第二分析步；不支持重启。
 - 非零指定位移与多点约束/运动耦合仍不能组合；非线性静力仅支持齐次多点约束；非线性温度仅支持三维实体。
@@ -157,12 +166,12 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 单元扩展新增 `CPS4R`、`CPE4R`、`C3D8R` 单点减缩积分与正交沙漏控制，`CAX3`、`CAX4`、`CAX6`、`CAX8` 轴对称实体，以及阶段19的 `CAX4R`、`CAX8R` 轴对称减缩积分实体；轴对称支持线性静力、自由热膨胀、压力、体力、温度、结果、位移约束、非零指定位移和单自由度模态/动力一致性测试；仍不支持非协调单元、二维实体几何/材料非线性（含新类型）、轴对称接触/绑定、二维非线性温度、减缩单元几何刚度沙漏项和沙漏能量输出。
 - 动力学仍为线性弹性直接积分；无模态叠加、频响、谱分析等；动力输出支持 `S`/`E`（由快照位移计算）和 `ROT`，仍明确拒绝动力 PEEQ、`CENT` 和 `NT` 输出。
 - 节点转角 `ROT`、节点温度 `NT`（`*NODE PRINT`）、`*EL FILE,PEEQ` 的 FRD 标量块已实现；仍无 `SDV` 输出和 `*NODE FILE,NT`，非线性 `.dat`/`.frd` 仍只写最终状态；模态/屈曲步仍只支持节点位移振型文件输出。
-- 壳几何仍只支持平面、零偏移和各向同性材料，节点厚度按壳中面形函数线性插值且仅用于壳单元；壳结果仍只输出中面膜应力/应变，不含弯曲/厚度方向应力，`S4R`/`S8R` 仍为 2x2 积分且不设沙漏控制。
-- 阶段18离心载荷仍只支持当前参考构型体力与静态/预载路径：动力步 CENTRIF 明确拒绝、平面单元要求轴平行 z、轴对称要求轴平行 y 且轴上点 x=0、每单元最多一个 CENTRIF、`*EL FILE,CENT` 未实现；不支持旋转系动力学/科氏力、离心刚化（需先静力预载）、非零梁/壳截面偏移下的离心力矩，也未新增离心屈曲正因子官方算例。
+- 壳几何仍只支持平面和各向同性材料，阶段23支持等厚壳非零截面偏移（厚度分数，`e=offset*thickness`），但非零偏移与节点厚度、几何/材料/接触非线性、接触/绑定组合仍明确拒绝；节点厚度按壳中面形函数线性插值且仅用于壳单元；壳结果仍只输出中面膜应力/应变，不含弯曲/厚度方向应力，`S4R`/`S8R` 仍为 2x2 积分且不设沙漏控制。
+- 阶段18离心载荷仍只支持当前参考构型体力与静态/预载路径：动力步 CENTRIF 明确拒绝、平面单元要求轴平行 z、轴对称要求轴平行 y 且轴上点 x=0、每单元最多一个 CENTRIF、`*EL FILE,CENT` 未实现；不支持旋转系动力学/科氏力、离心刚化（需先静力预载）和梁截面偏移下的离心力矩（壳偏移离心力矩已由阶段23支持），也未新增离心屈曲正因子官方算例。
 
 ## 下一会话接续建议
 
 1. 先阅读 `CCX_C_REWRITE_PLAN.md`、本文件和 `records/tests.md`。
-2. 检查 `git status`，确认阶段18至阶段22改动是否已提交；提交前保持完整测试通过。
+2. 检查 `git status`，确认阶段18至阶段23改动是否已提交；提交前保持完整测试通过。
 3. 确认工作区没有需要保留的临时 `.verify/` 或 `tests/output/` 结果后再继续。
-4. 阶段22之后可优先考虑：`*DSLOAD` 的更多载荷标签和表面类别（如 `P1..P6`、`CENTRIF`、`GRAV`、梁/桁架表面）、超弹性不可压缩/混合单元（`D_i=0`）、接触后续扩展（`*CONTACT PRINT/FILE`、面面接触、`*MODEL CHANGE` 和壳节点厚度接触组合）、梁扩展（`GENERAL` 截面、`OFFSET`、梁节点厚度、非平面壳）、多分析步/重启、模态叠加与频响、`SDV` 输出、`*NODE FILE,NT` 与动力 NT/温度输出、动力 PEEQ、轴对称非线性/接触、减缩单元几何刚度沙漏项与沙漏能量输出、旋转系动力学/离心刚化直接模态路径，以及 `*EL FILE,CENT` 输出；其余官方 CAX/壳算例仍受 `NLGEOM`、流体网络/耦合温度、预紧、面面接触或未支持卡片限制。
+4. 阶段23之后可优先考虑：壳偏移与节点厚度、非线性/接触组合的一致实现，非平面壳/壳沙漏控制，梁/实体偏移，`*DSLOAD` 的更多载荷标签和表面类别，超弹性不可压缩/混合单元（`D_i=0`），接触后续扩展（`*CONTACT PRINT/FILE`、面面接触、`*MODEL CHANGE`），梁扩展（`GENERAL` 截面、`OFFSET`、梁节点厚度）、多分析步/重启、模态叠加与频响、`SDV` 输出、`*NODE FILE,NT` 与动力 NT/温度输出、动力 PEEQ、轴对称非线性/接触、减缩单元几何刚度沙漏项与沙漏能量输出、旋转系动力学/离心刚化直接模态路径，以及 `*EL FILE,CENT` 输出；其余官方 CAX/壳算例仍受 `NLGEOM`、流体网络/耦合温度、预紧、面面接触或未支持卡片限制。

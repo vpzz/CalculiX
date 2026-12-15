@@ -1,4 +1,4 @@
-# 阶段1至阶段9功能与模块对应表（含阶段10至阶段22扩展）
+# 阶段1至阶段9功能与模块对应表（含阶段10至阶段23扩展）
 
 阶段1至阶段9各会话完成报告中的限制已合并去重到 `records/limitations.md`；本文件保留按功能模块和阶段的原始登记。
 
@@ -307,3 +307,15 @@
 | 表面压力展开与添加 | `src/model.c` 的 `ccx_model_add_surface_pressure`、`include/model.h` 声明 | 按 `*SURFACE,TYPE=ELEMENT` 面记录逐单元生成实体/壳压力结果；实体用 `CCX_DLOAD_PRESSURE`，壳用 `CCX_DLOAD_SHELL_PRESSURE`，面 1/2 方向约定和 `face` 字段保存；重叠表面/重复载荷累加，振幅索引写入；不支持类别和空面列表明确报错 | `test_core` 字段/数量检查、`test_solids` C3D8/C3D20R、`test_structures` C3D15/S4/S8 合力与等价 DLOAD 测试 |
 | 分析路径复用 | `src/analysis.c`、`src/nlgeom.c`、`src/dynamics.c`（复用既有分布载荷记录和装配路径） | 线性静力、静力预载、屈曲参考载荷、几何非线性参考构型死载荷/时间/振幅缩放、动力常值/振幅均自动覆盖；不新增载荷类型分支 | `test_solids` 线性解析、`test_structures` 线性、`test_nlgeom` 小载荷/振幅、`test_eigen` 预载/屈曲、`test_dynamics` 常值/振幅与 DLOAD 等价测试 |
 | 官方 `beamd3` 比较 | `tests/run_official_solids.sh`、`tests/compare_solid_examples.py` | 只读运行官方 `beamd3`（C3D20R 梁、`*SURFACE` 的 `LAST,S2`、`*DSLOAD` `SUR1,P,-1.`），比较 `.dat` 位移和单元平均应力；沿用默认紧容差 rel 1e-4/abs 1e-8（位移）和 rel 1e-4/abs 5e-3（应力平均） | 当前 20 个官方算例、46 项比较通过；`beamd3` 位移最大相对差 0 量级，单元平均应力最大相对差约 `9.5e-6` |
+
+## 阶段23壳截面偏移扩展
+
+以下功能在阶段22之后新增，当前有效限制以 `records/limitations.md` 的阶段10至阶段23节为准。
+
+| 功能 | 新模块/接口 | 验证 |
+| --- | --- | --- |
+| `*SHELL SECTION,OFFSET=value` 输入与模型保存 | `src/input.c` 的 `handle_shell_section`/`parse_shell_section_data`、`CcxParserState.section_offset`；`include/model.h` 的 `CcxSection.offset`；`src/model.c` 的 `ccx_model_add_shell_section_nodal_offset`（旧 `_nodal`/`_shell_section` 作为零偏移包装） | 接受任意有限数值（默认 0，正/负/零），非数值/非有限、未知选项明确报错；非零 `OFFSET` + `NODAL THICKNESS` 在解析/模型/几何阶段拒绝；`*SOLID SECTION` 非零 `OFFSET` 仍拒绝；`*BEAM SECTION` 的 `OFFSET` 选项仍按未知选项拒绝 |
+| 壳几何偏移与运动学变换 | `include/shell.h` 的 `CcxShellGeometry.offset`、`ccx_shell_geometry_init_offset`、`ccx_shell_geometry_init_nodal_offset`；`src/shell.c` 的 `shell_mid_offset`、`shell_apply_offset_matrix`、`shell_apply_offset_load`、`shell_mid_displacement` | 中面相对参考面沿局部正法向偏移 `e=offset*thickness`；每节点局部变换 `u_m=u+eθ_y`、`v_m=v-eθ_x`，其余自由度不变；刚度 `K=T^T K0 T`、质量 `M=T^T M0 T`、中面载荷 `f=T^T f0`，积分点膜应变按中面位移计算；六种壳 S3/S4/S4R/S6/S8/S8R 全部覆盖 |
+| 壳载荷与结果偏移化 | `src/shell.c` 的 `ccx_shell_stiffness`、`ccx_shell_mass`、`ccx_shell_geometric_stiffness`、`ccx_shell_gravity_load`、`ccx_shell_centrifugal_load`、`ccx_shell_thermal_load`、`ccx_shell_pressure_load`、`ccx_shell_integration_results` | 重力/离心/热载荷在壳中面积分后按 `T^T` 变换为参考面广义力并产生力矩；离心积分点取中面偏移位置；压力按平壳中面法向载荷处理（法向力对平面壳不产生偏移力矩）；纯弯曲中面膜应变/应力为零，未补偿参考面转动时膜应变为 `e*曲率` |
+| 分析路径接入与组合限制 | `src/analysis.c`、`src/dynamics.c`、`src/nlgeom.c` 壳几何构造传入 `section->offset`；`src/input.c` 解析末接触/绑定与偏移组合拒绝；`src/nlgeom.c` 的 `model_has_shell_offset` 在几何/材料/接触非线性入口拒绝偏移壳 | 线性静力、静力预载、模态、屈曲、隐式/显式动力、线性温度、`GRAV`、`CENTRIF`、`*DLOAD P` 和 `*DSLOAD P` 路径支持；几何/材料/接触非线性与偏移组合明确报错；接触/绑定 + 偏移在解析末明确报错；零偏移路径与既有实现数值一致 |
+| 测试覆盖 | `tests/test_core.c`、`tests/test_structures.c`、`tests/test_eigen.c`、`tests/test_dynamics.c`、`tests/test_nlgeom.c` | `test_core` 343 项（+30）、`test_structures` 9301 项（+779）、`test_eigen` 1322 项（+26）、`test_nlgeom` 269 项（+2）、`test_dynamics` 277 项（+12），合计 20707 项（+849）；覆盖解析错误边界、全壳类型变换等价/对称/正定刚体零力、质量惯量与平行轴项、载荷力/力矩解析与 `G^T` 关系、偏心轴载弯曲解析与正负偏移对称/比例、横向载荷中面位移等价、自由热膨胀零应力、压力/DSLOAD/离心/重力平衡、纯弯曲零膜应变、模态/屈曲一致性和动力响应一致性 |

@@ -100,7 +100,7 @@ typedef struct CcxParserState {
     ccx_int element_pending[CCX_MAX_ELEMENT_NODES + 1];   /* 续接单元字段缓存。 */
     int section_needs_data;                               /* 截面是否需要面积/厚度行。 */
     int section_data_optional;                            /* 轴对称截面厚度行是否可省略。 */
-    double section_offset;                                /* 当前 *SOLID SECTION 的 OFFSET。 */
+    double section_offset;                                /* 当前 *SOLID SECTION 或 *SHELL SECTION 的 OFFSET。 */
     double expansion_zero;                                /* 当前 *EXPANSION 的 ZERO 参考温度。 */
     char section_elset[CCX_NAME_MAX];                     /* 当前截面单元集合名。 */
     char section_material[CCX_NAME_MAX];                  /* 当前截面材料名。 */
@@ -2183,9 +2183,10 @@ static int parse_shell_section_data(CcxParserState *state, char *fields[],
                       "*SHELL SECTION 需要且只能给出正的厚度");
         return state->error->code;
     }
-    status = ccx_model_add_shell_section_nodal(
+    status = ccx_model_add_shell_section_nodal_offset(
         state->model, state->section_elset, state->section_material,
-        thickness, state->shell_nodal_thickness, state->error);
+        thickness, state->shell_nodal_thickness, state->section_offset,
+        state->error);
     stamp_error_line(state);
     return status;
 }
@@ -4390,9 +4391,10 @@ static int handle_beam_section(CcxParserState *state, const CcxKeyword *keyword)
 }
 
 /*
- * 处理 *SHELL SECTION 关键字：支持等厚度各向同性壳截面，OFFSET 只接受 0。
+ * 处理 *SHELL SECTION 关键字：支持等厚度各向同性壳截面和厚度分数 OFFSET。
  * state：解析器状态；keyword：关键字结构。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ * OFFSET 必须为有限数，默认 0；非零 OFFSET 与 NODAL THICKNESS 组合拒绝。
  */
 static int handle_shell_section(CcxParserState *state, const CcxKeyword *keyword)
 {
@@ -4424,16 +4426,20 @@ static int handle_shell_section(CcxParserState *state, const CcxKeyword *keyword
         return state->error->code;
     }
     offset = find_option(keyword, "OFFSET");
-    if (offset != NULL &&
-        (!ccx_parse_double(offset, &offset_value) || offset_value != 0.0)) {
-        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "阶段3壳截面只支持 OFFSET=0");
+    if (offset != NULL && !ccx_parse_double(offset, &offset_value)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "壳截面 OFFSET 必须为有限数值");
         return state->error->code;
     }
     nodal_thickness = find_option(keyword, "NODAL THICKNESS");
     if (nodal_thickness != NULL && *nodal_thickness != '\0') {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*SHELL SECTION 的 NODAL THICKNESS 是无值选项");
+        return state->error->code;
+    }
+    if (nodal_thickness != NULL && offset_value != 0.0) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "壳截面非零 OFFSET 暂不支持与 NODAL THICKNESS 组合");
         return state->error->code;
     }
     if (strlen(elset) >= sizeof(state->section_elset) ||
@@ -4446,6 +4452,7 @@ static int handle_shell_section(CcxParserState *state, const CcxKeyword *keyword
     snprintf(state->section_material, sizeof(state->section_material), "%s",
              material);
     state->shell_nodal_thickness = (nodal_thickness != NULL) ? 1 : 0;
+    state->section_offset = offset_value;
     begin_block(state, BLOCK_SHELL_SECTION);
     return CCX_OK;
 }
@@ -6059,6 +6066,12 @@ static int validate_final_state(CcxParserState *state)
                 state->model->sections[i].nodal_thickness) {
                 ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                               "接触或绑定暂不支持壳节点厚度");
+                return state->error->code;
+            }
+            if (state->model->sections[i].kind == CCX_SECTION_SHELL &&
+                state->model->sections[i].offset != 0.0) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                              "接触或绑定暂不支持壳截面偏移");
                 return state->error->code;
             }
         }

@@ -2574,6 +2574,1068 @@ static void test_dsload_structures(void)
 }
 
 /*
+ * 形成壳参考面整体自由度到中面整体自由度的线性变换矩阵 G。
+ * geometry：壳几何；G：输出 6*node_count 阶扁平矩阵。
+ * G 为单位矩阵并在每节点平移行、转角列加入偏移耦合块 B，
+ * 满足中面平移 = 参考面平移 + B*参考面转角。
+ */
+static void shell_offset_global_transform(const CcxShellGeometry *geometry,
+                                          double *G)
+{
+    int n = geometry->node_count * 6;
+    double e = geometry->offset * geometry->thickness;
+    int node;
+    int row;
+    int col;
+    int i;
+
+    memset(G, 0, (size_t)n * (size_t)n * sizeof(*G));
+    for (i = 0; i < n; ++i) {
+        G[i * n + i] = 1.0;
+    }
+    for (node = 0; node < geometry->node_count; ++node) {
+        int base = node * 6;
+        for (row = 0; row < 3; ++row) {
+            for (col = 0; col < 3; ++col) {
+                double value =
+                    e * (geometry->axes[0][row] *
+                             geometry->axes[1][col] -
+                         geometry->axes[1][row] *
+                             geometry->axes[0][col]);
+                G[(base + row) * n + base + 3 + col] = value;
+            }
+        }
+    }
+}
+
+/*
+ * 计算矩阵相似变换 G^T*A*G。
+ * G、A：n 阶扁平矩阵；out：输出 n 阶扁平矩阵；n：阶数。
+ */
+static void shell_offset_similarity(const double *G, const double *A,
+                                    double *out, int n)
+{
+    double *middle = (double *)calloc((size_t)n * (size_t)n,
+                                      sizeof(*middle));
+    int i;
+    int j;
+    int k;
+
+    if (middle == NULL) {
+        memset(out, 0, (size_t)n * (size_t)n * sizeof(*out));
+        return;
+    }
+    for (i = 0; i < n; ++i) {
+        for (j = 0; j < n; ++j) {
+            double value = 0.0;
+            for (k = 0; k < n; ++k) {
+                value += A[i * n + k] * G[k * n + j];
+            }
+            middle[i * n + j] = value;
+        }
+    }
+    for (i = 0; i < n; ++i) {
+        for (j = 0; j < n; ++j) {
+            double value = 0.0;
+            for (k = 0; k < n; ++k) {
+                value += G[k * n + i] * middle[k * n + j];
+            }
+            out[i * n + j] = value;
+        }
+    }
+    free(middle);
+}
+
+/*
+ * 计算变换向量 G^T*v。
+ * G：n 阶扁平矩阵；v：长度 n 向量；out：输出长度 n 向量；n：阶数。
+ */
+static void shell_offset_transpose_vector(const double *G, const double *v,
+                                          double *out, int n)
+{
+    int i;
+    int j;
+
+    for (i = 0; i < n; ++i) {
+        double value = 0.0;
+        for (j = 0; j < n; ++j) {
+            value += G[j * n + i] * v[j];
+        }
+        out[i] = value;
+    }
+}
+
+/*
+ * 返回数组元素的最大绝对值。
+ * values：数组；count：元素数量。返回值：最大绝对值，空数组返回 0。
+ */
+static double shell_offset_max_abs(const double *values, int count)
+{
+    double maximum = 0.0;
+    int i;
+
+    for (i = 0; i < count; ++i) {
+        if (fabs(values[i]) > maximum) {
+            maximum = fabs(values[i]);
+        }
+    }
+    return maximum;
+}
+
+/*
+ * 计算二次型 v^T*A*v。
+ * A：n 阶扁平矩阵；v：长度 n 向量；n：阶数。返回值：二次型数值。
+ */
+static double shell_offset_quadratic(const double *A, const double *v, int n)
+{
+    double value = 0.0;
+    int i;
+    int j;
+
+    for (i = 0; i < n; ++i) {
+        double product = 0.0;
+        for (j = 0; j < n; ++j) {
+            product += A[i * n + j] * v[j];
+        }
+        value += v[i] * product;
+    }
+    return value;
+}
+
+/*
+ * 检查全部壳类型的偏移刚度/质量变换等价性、刚体零力、质量惯量、体力/温度/
+ * 离心/压力载荷变换和偏移积分点膜结果。
+ */
+static void test_shell_offset_modules(void)
+{
+    CcxElementType types[6] = {
+        CCX_ELEMENT_S3, CCX_ELEMENT_S4, CCX_ELEMENT_S4R,
+        CCX_ELEMENT_S6, CCX_ELEMENT_S8, CCX_ELEMENT_S8R
+    };
+    double offsets[2] = {0.25, -0.3};
+    CcxError error;
+    CcxMaterial material;
+    int type_index;
+    int offset_index;
+
+    init_test_material(&material, 1000.0, 0.3);
+    material.density_defined = 1;
+    material.density = 2.0;
+    material.expansion_defined = 1;
+    material.expansion = 1.0e-5;
+    {
+        CcxShellGeometry bad_geometry;
+        double nodal_thickness[4] = {0.2, 0.2, 0.2, 0.2};
+        double square[4][3] = {
+            {0.0, 0.0, 0.0}, {1.0, 0.0, 0.0},
+            {1.0, 1.0, 0.0}, {0.0, 1.0, 0.0}
+        };
+        int bad_status;
+
+        ccx_error_init(&error);
+        bad_status = ccx_shell_geometry_init_offset(
+            CCX_ELEMENT_S4, (const double (*)[3])square, 4, 0.2, NAN,
+            &bad_geometry, &error);
+        STRUCT_CHECK(bad_status != CCX_OK &&
+                         strstr(error.message, "有限") != NULL,
+                     "壳几何非有限偏移应明确报错");
+        ccx_error_init(&error);
+        bad_status = ccx_shell_geometry_init_nodal_offset(
+            CCX_ELEMENT_S4, (const double (*)[3])square, 4, 0.2,
+            nodal_thickness, 0.2, &bad_geometry, &error);
+        STRUCT_CHECK(bad_status != CCX_OK &&
+                         strstr(error.message, "OFFSET") != NULL,
+                     "壳几何偏移与节点厚度组合应明确报错");
+    }
+    for (type_index = 0; type_index < 6; ++type_index) {
+        CcxElementType type = types[type_index];
+        const CcxElementTypeInfo *info = ccx_element_type_info(type);
+        const double (*source)[3];
+        double coords[8][3];
+        int node_count = info->node_count;
+        int dof_count = node_count * 6;
+        double area;
+        double centroid_x;
+        double centroid_y;
+        int i;
+        int j;
+
+        source = (info->family == CCX_SHAPE_TRI3 ||
+                  info->family == CCX_SHAPE_TRI6) ? tri_unit_coords
+                                                   : quad_unit_coords;
+        if (info->family == CCX_SHAPE_TRI3 ||
+            info->family == CCX_SHAPE_TRI6) {
+            area = 0.5;
+            centroid_x = 1.0 / 3.0;
+            centroid_y = 1.0 / 3.0;
+        } else {
+            area = 1.0;
+            centroid_x = 0.5;
+            centroid_y = 0.5;
+        }
+        for (i = 0; i < node_count; ++i) {
+            coords[i][0] = source[i][0];
+            coords[i][1] = source[i][1];
+            coords[i][2] = source[i][2];
+        }
+        for (offset_index = 0; offset_index < 2; ++offset_index) {
+            double offset = offsets[offset_index];
+            double thickness = 0.2;
+            double e = offset * thickness;
+            CcxShellGeometry geometry;
+            CcxShellGeometry geometry_zero;
+            double *K0 = (double *)calloc((size_t)dof_count * (size_t)dof_count,
+                                          sizeof(*K0));
+            double *Ke = (double *)calloc((size_t)dof_count * (size_t)dof_count,
+                                          sizeof(*Ke));
+            double *M0 = (double *)calloc((size_t)dof_count * (size_t)dof_count,
+                                          sizeof(*M0));
+            double *Me = (double *)calloc((size_t)dof_count * (size_t)dof_count,
+                                          sizeof(*Me));
+            double *G = (double *)calloc((size_t)dof_count * (size_t)dof_count,
+                                         sizeof(*G));
+            double *expected = (double *)calloc(
+                (size_t)dof_count * (size_t)dof_count, sizeof(*expected));
+            double zero_load[CCX_MAX_ELEMENT_DOFS];
+            double offset_load[CCX_MAX_ELEMENT_DOFS];
+            double transformed[CCX_MAX_ELEMENT_DOFS];
+            double vector[CCX_MAX_ELEMENT_DOFS];
+            double displacement[CCX_MAX_ELEMENT_DOFS];
+            double rigid[CCX_MAX_ELEMENT_DOFS];
+            int status;
+            int n2 = dof_count * dof_count;
+            double scale;
+            double max_diff;
+
+            STRUCT_REQUIRE(K0 != NULL && Ke != NULL && M0 != NULL &&
+                               Me != NULL && G != NULL && expected != NULL,
+                           "分配壳偏移模块测试数组失败");
+            status = ccx_shell_geometry_init(
+                type, (const double (*)[3])coords, node_count, thickness,
+                &geometry_zero, &error);
+            STRUCT_REQUIRE(status == CCX_OK, error.message);
+            status = ccx_shell_geometry_init_offset(
+                type, (const double (*)[3])coords, node_count, thickness,
+                offset, &geometry, &error);
+            STRUCT_REQUIRE(status == CCX_OK, error.message);
+            STRUCT_CHECK(fabs(geometry.offset - offset) < 1.0e-14,
+                         "壳几何应保存偏移比例");
+            STRUCT_CHECK(fabs(geometry.offset * geometry.thickness - e) <
+                             1.0e-14,
+                         "壳几何偏移距离应为 offset*thickness");
+            STRUCT_CHECK(geometry_zero.offset == 0.0,
+                         "默认壳几何偏移应为零");
+
+            memset(K0, 0, (size_t)n2 * sizeof(*K0));
+            memset(Ke, 0, (size_t)n2 * sizeof(*Ke));
+            memset(M0, 0, (size_t)n2 * sizeof(*M0));
+            memset(Me, 0, (size_t)n2 * sizeof(*Me));
+            status = ccx_shell_stiffness(&geometry_zero, &material, K0,
+                                         &error);
+            STRUCT_REQUIRE(status == CCX_OK, error.message);
+            status = ccx_shell_stiffness(&geometry, &material, Ke, &error);
+            STRUCT_REQUIRE(status == CCX_OK, error.message);
+            shell_offset_global_transform(&geometry, G);
+            shell_offset_similarity(G, K0, expected, dof_count);
+            scale = shell_offset_max_abs(K0, n2);
+            if (scale < 1.0) {
+                scale = 1.0;
+            }
+            max_diff = 0.0;
+            for (i = 0; i < n2; ++i) {
+                double diff = fabs(Ke[i] - expected[i]);
+                if (diff > max_diff) {
+                    max_diff = diff;
+                }
+            }
+            STRUCT_CHECK(max_diff < 1.0e-8 * scale,
+                         "偏移壳刚度应等于 G^T*K0*G");
+            max_diff = 0.0;
+            for (i = 0; i < dof_count; ++i) {
+                for (j = 0; j < dof_count; ++j) {
+                    double diff = fabs(Ke[i * dof_count + j] -
+                                       Ke[j * dof_count + i]);
+                    if (diff > max_diff) {
+                        max_diff = diff;
+                    }
+                }
+            }
+            STRUCT_CHECK(max_diff < 1.0e-9 * scale,
+                         "偏移壳刚度矩阵应保持对称");
+            max_diff = 0.0;
+            for (i = 0; i < n2; ++i) {
+                double diff = fabs(Ke[i] - K0[i]);
+                if (diff > max_diff) {
+                    max_diff = diff;
+                }
+            }
+            STRUCT_CHECK(max_diff > 1.0e-6 * scale,
+                         "非零偏移壳刚度应不同于零偏移刚度");
+
+            for (j = 0; j < 3; ++j) {
+                double translation[3] = {0.0, 0.0, 0.0};
+                memset(rigid, 0, sizeof(rigid));
+                translation[j] = 1.0;
+                for (i = 0; i < node_count; ++i) {
+                    for (int c = 0; c < 3; ++c) {
+                        rigid[i * 6 + c] = translation[c];
+                    }
+                }
+                for (i = 0; i < dof_count; ++i) {
+                    double product = 0.0;
+                    for (int k = 0; k < dof_count; ++k) {
+                        product += Ke[i * dof_count + k] * rigid[k];
+                    }
+                    if (fabs(product) > 1.0e-9 * scale) {
+                        break;
+                    }
+                }
+                STRUCT_CHECK(i == dof_count,
+                             "偏移壳刚体平移应产生零内力");
+            }
+            {
+                double axes[3][3] = {
+                    {1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}
+                };
+                int center_index;
+                for (center_index = 0; center_index < 2; ++center_index) {
+                    double center[3] = {0.0, 0.0, 0.0};
+                    if (center_index == 1) {
+                        center[0] = geometry.origin[0] +
+                                    e * geometry.axes[2][0];
+                        center[1] = geometry.origin[1] +
+                                    e * geometry.axes[2][1];
+                        center[2] = geometry.origin[2] +
+                                    e * geometry.axes[2][2];
+                    }
+                    for (j = 0; j < 3; ++j) {
+                        double omega[3] = {axes[j][0], axes[j][1],
+                                           axes[j][2]};
+                        memset(rigid, 0, sizeof(rigid));
+                        for (i = 0; i < node_count; ++i) {
+                            double r[3];
+                            r[0] = coords[i][0] - center[0];
+                            r[1] = coords[i][1] - center[1];
+                            r[2] = coords[i][2] - center[2];
+                            rigid[i * 6 + 0] =
+                                omega[1] * r[2] - omega[2] * r[1];
+                            rigid[i * 6 + 1] =
+                                omega[2] * r[0] - omega[0] * r[2];
+                            rigid[i * 6 + 2] =
+                                omega[0] * r[1] - omega[1] * r[0];
+                            rigid[i * 6 + 3] = omega[0];
+                            rigid[i * 6 + 4] = omega[1];
+                            rigid[i * 6 + 5] = omega[2];
+                        }
+                        for (i = 0; i < dof_count; ++i) {
+                            double product = 0.0;
+                            for (int k = 0; k < dof_count; ++k) {
+                                product +=
+                                    Ke[i * dof_count + k] * rigid[k];
+                            }
+                            if (fabs(product) > 1.0e-9 * scale) {
+                                break;
+                            }
+                        }
+                        STRUCT_CHECK(i == dof_count,
+                                     "偏移壳刚体转动应产生零内力");
+                    }
+                }
+            }
+            memset(displacement, 0, sizeof(displacement));
+            for (i = 0; i < node_count; ++i) {
+                displacement[i * 6 + 0] = 0.001 * coords[i][0];
+            }
+            STRUCT_CHECK(shell_offset_quadratic(Ke, displacement, dof_count) >
+                             0.0,
+                         "偏移壳非刚体位移应变能应为正");
+
+            memset(M0, 0, (size_t)n2 * sizeof(*M0));
+            memset(Me, 0, (size_t)n2 * sizeof(*Me));
+            status = ccx_shell_mass(&geometry_zero, &material, M0, &error);
+            STRUCT_REQUIRE(status == CCX_OK, error.message);
+            status = ccx_shell_mass(&geometry, &material, Me, &error);
+            STRUCT_REQUIRE(status == CCX_OK, error.message);
+            shell_offset_similarity(G, M0, expected, dof_count);
+            scale = shell_offset_max_abs(M0, n2);
+            if (scale < 1.0) {
+                scale = 1.0;
+            }
+            max_diff = 0.0;
+            for (i = 0; i < n2; ++i) {
+                double diff = fabs(Me[i] - expected[i]);
+                if (diff > max_diff) {
+                    max_diff = diff;
+                }
+            }
+            STRUCT_CHECK(max_diff < 1.0e-9 * scale,
+                         "偏移壳质量矩阵应等于 G^T*M0*G");
+            {
+                double total_mass = 0.0;
+                double expected_mass = 2.0 * thickness * area;
+                for (i = 0; i < node_count; ++i) {
+                    for (j = 0; j < node_count; ++j) {
+                        total_mass +=
+                            Me[(i * 6 + 0) * dof_count + (j * 6 + 0)];
+                    }
+                }
+                STRUCT_CHECK(fabs(total_mass - expected_mass) <
+                                 1.0e-10 * expected_mass,
+                             "偏移壳总质量应保持不变");
+            }
+            {
+                double omega = 0.7;
+                double expected_mid = (2.0 * thickness *
+                                       thickness * thickness / 12.0) *
+                                      area * omega * omega;
+                double expected_ref =
+                    (2.0 * (thickness * e * e +
+                            thickness * thickness * thickness / 12.0)) *
+                    area * omega * omega;
+                int node;
+                memset(vector, 0, sizeof(vector));
+                for (node = 0; node < node_count; ++node) {
+                    int base = node * 6;
+                    vector[base + 4] = omega;
+                    vector[base + 0] =
+                        -(e * geometry.axes[2][2] * omega);
+                }
+                STRUCT_CHECK(fabs(shell_offset_quadratic(Me, vector,
+                                                         dof_count) -
+                                  expected_mid) < 1.0e-9 * expected_mid,
+                             "绕中面转动动能应等于中面转动惯量");
+                memset(vector, 0, sizeof(vector));
+                for (node = 0; node < node_count; ++node) {
+                    vector[node * 6 + 4] = omega;
+                }
+                STRUCT_CHECK(fabs(shell_offset_quadratic(Me, vector,
+                                                         dof_count) -
+                                  expected_ref) < 1.0e-9 * expected_ref,
+                             "绕参考面转动动能应包含平行轴项");
+            }
+
+            memset(zero_load, 0, sizeof(zero_load));
+            memset(offset_load, 0, sizeof(offset_load));
+            {
+                double acceleration[3] = {9.81, 0.0, 0.0};
+                double total_force = 0.0;
+                double total_moment_y = 0.0;
+                status = ccx_shell_gravity_load(&geometry_zero, 2.0,
+                                                acceleration, zero_load,
+                                                &error);
+                STRUCT_REQUIRE(status == CCX_OK, error.message);
+                status = ccx_shell_gravity_load(&geometry, 2.0,
+                                                acceleration, offset_load,
+                                                &error);
+                STRUCT_REQUIRE(status == CCX_OK, error.message);
+                shell_offset_transpose_vector(G, zero_load, transformed,
+                                              dof_count);
+                max_diff = 0.0;
+                for (i = 0; i < dof_count; ++i) {
+                    double diff = fabs(offset_load[i] - transformed[i]);
+                    if (diff > max_diff) {
+                        max_diff = diff;
+                    }
+                }
+                scale = shell_offset_max_abs(zero_load, dof_count);
+                STRUCT_CHECK(max_diff < 1.0e-9 * fmax(scale, 1.0e-12),
+                             "偏移壳重力载荷应等于 G^T 乘中面载荷");
+                for (i = 0; i < node_count; ++i) {
+                    total_force += offset_load[i * 6 + 0];
+                    total_moment_y += offset_load[i * 6 + 4];
+                }
+                STRUCT_CHECK(fabs(total_force -
+                                  2.0 * thickness * area * acceleration[0]) <
+                                 1.0e-9,
+                             "偏移壳重力合力应等于密度乘体积乘加速度");
+                STRUCT_CHECK(fabs(total_moment_y - e * total_force) <
+                                 1.0e-9 * fmax(fabs(total_force), 1.0),
+                             "偏移壳重力转角载荷应等于偏移乘合力");
+                for (i = 0; i < node_count; ++i) {
+                    STRUCT_CHECK(fabs(zero_load[i * 6 + 3]) < 1.0e-12 &&
+                                     fabs(zero_load[i * 6 + 4]) < 1.0e-12,
+                                 "零偏移重力载荷不应产生节点力矩");
+                }
+            }
+            memset(zero_load, 0, sizeof(zero_load));
+            memset(offset_load, 0, sizeof(offset_load));
+            {
+                double center[3] = {0.0, 0.0, 0.0};
+                double axis[3] = {0.0, 0.0, 1.0};
+                double force[3] = {0.0, 0.0, 0.0};
+                double moment[3] = {0.0, 0.0, 0.0};
+                double expected_fx;
+                double expected_fy;
+                status = ccx_shell_centrifugal_load(
+                    &geometry_zero, 2.0, 3.0, center, axis, zero_load,
+                    &error);
+                STRUCT_REQUIRE(status == CCX_OK, error.message);
+                status = ccx_shell_centrifugal_load(
+                    &geometry, 2.0, 3.0, center, axis, offset_load, &error);
+                STRUCT_REQUIRE(status == CCX_OK, error.message);
+                shell_offset_transpose_vector(G, zero_load, transformed,
+                                              dof_count);
+                max_diff = 0.0;
+                for (i = 0; i < dof_count; ++i) {
+                    double diff = fabs(offset_load[i] - transformed[i]);
+                    if (diff > max_diff) {
+                        max_diff = diff;
+                    }
+                }
+                scale = shell_offset_max_abs(zero_load, dof_count);
+                STRUCT_CHECK(max_diff < 1.0e-9 * fmax(scale, 1.0e-12),
+                             "绕法向轴离心力偏移载荷应等于 G^T 乘中面载荷");
+                for (i = 0; i < node_count; ++i) {
+                    double f[3];
+                    int c;
+                    for (c = 0; c < 3; ++c) {
+                        f[c] = offset_load[i * 6 + c];
+                        force[c] += f[c];
+                    }
+                    moment[0] += coords[i][1] * f[2] -
+                                 coords[i][2] * f[1] +
+                                 offset_load[i * 6 + 3];
+                    moment[1] += coords[i][2] * f[0] -
+                                 coords[i][0] * f[2] +
+                                 offset_load[i * 6 + 4];
+                    moment[2] += coords[i][0] * f[1] -
+                                 coords[i][1] * f[0] +
+                                 offset_load[i * 6 + 5];
+                }
+                expected_fx = 2.0 * thickness * 3.0 * area * centroid_x;
+                expected_fy = 2.0 * thickness * 3.0 * area * centroid_y;
+                STRUCT_CHECK(fabs(force[0] - expected_fx) <
+                                 1.0e-9 * fmax(expected_fx, 1.0),
+                             "离心合力 x 分量应与解析值一致");
+                STRUCT_CHECK(fabs(force[1] - expected_fy) <
+                                 1.0e-9 * fmax(expected_fy, 1.0),
+                             "离心合力 y 分量应与解析值一致");
+                STRUCT_CHECK(fabs(moment[0] + e * force[1]) <
+                                 1.0e-9 * fmax(fabs(force[1]), 1.0),
+                             "离心力矩 x 分量应等于偏移叉乘合力");
+                STRUCT_CHECK(fabs(moment[1] - e * force[0]) <
+                                 1.0e-9 * fmax(fabs(force[0]), 1.0),
+                             "离心力矩 y 分量应等于偏移叉乘合力");
+                STRUCT_CHECK(fabs(moment[2]) <
+                                 1.0e-9 * fmax(fabs(force[0]), 1.0),
+                             "绕法向轴离心力矩 z 分量应为零");
+            }
+            memset(zero_load, 0, sizeof(zero_load));
+            memset(offset_load, 0, sizeof(offset_load));
+            {
+                double nodal_change[CCX_MAX_ELEMENT_NODES];
+                for (i = 0; i < node_count; ++i) {
+                    nodal_change[i] = 100.0;
+                }
+                status = ccx_shell_thermal_load(
+                    &geometry_zero, &material, nodal_change, zero_load,
+                    &error);
+                STRUCT_REQUIRE(status == CCX_OK, error.message);
+                status = ccx_shell_thermal_load(
+                    &geometry, &material, nodal_change, offset_load, &error);
+                STRUCT_REQUIRE(status == CCX_OK, error.message);
+                shell_offset_transpose_vector(G, zero_load, transformed,
+                                              dof_count);
+                max_diff = 0.0;
+                for (i = 0; i < dof_count; ++i) {
+                    double diff = fabs(offset_load[i] - transformed[i]);
+                    if (diff > max_diff) {
+                        max_diff = diff;
+                    }
+                }
+                scale = shell_offset_max_abs(zero_load, dof_count);
+                STRUCT_CHECK(max_diff < 1.0e-9 * fmax(scale, 1.0e-12),
+                             "偏移壳热载荷应等于 G^T 乘中面热载荷");
+                {
+                    double total_fx = 0.0;
+                    double total_fy = 0.0;
+                    double total_mx = 0.0;
+                    double total_my = 0.0;
+                    for (i = 0; i < node_count; ++i) {
+                        total_fx += offset_load[i * 6 + 0];
+                        total_fy += offset_load[i * 6 + 1];
+                        total_mx += offset_load[i * 6 + 3];
+                        total_my += offset_load[i * 6 + 4];
+                    }
+                    STRUCT_CHECK(fabs(total_fx) < 1.0e-8 &&
+                                     fabs(total_fy) < 1.0e-8 &&
+                                     fabs(total_mx) < 1.0e-8 &&
+                                     fabs(total_my) < 1.0e-8,
+                                 "均匀温差热载荷合力与合力矩应为零");
+                }
+            }
+            memset(zero_load, 0, sizeof(zero_load));
+            memset(offset_load, 0, sizeof(offset_load));
+            {
+                status = ccx_shell_pressure_load(&geometry_zero, 1.5,
+                                                 zero_load, &error);
+                STRUCT_REQUIRE(status == CCX_OK, error.message);
+                status = ccx_shell_pressure_load(&geometry, 1.5,
+                                                 offset_load, &error);
+                STRUCT_REQUIRE(status == CCX_OK, error.message);
+                shell_offset_transpose_vector(G, zero_load, transformed,
+                                              dof_count);
+                max_diff = 0.0;
+                for (i = 0; i < dof_count; ++i) {
+                    double diff = fabs(offset_load[i] - transformed[i]);
+                    if (diff > max_diff) {
+                        max_diff = diff;
+                    }
+                }
+                scale = shell_offset_max_abs(zero_load, dof_count);
+                STRUCT_CHECK(max_diff < 1.0e-9 * fmax(scale, 1.0e-12),
+                             "偏移壳压力载荷应等于 G^T 乘中面载荷");
+                {
+                    double total_z = 0.0;
+                    for (i = 0; i < node_count; ++i) {
+                        total_z += offset_load[i * 6 + 2];
+                    }
+                    STRUCT_CHECK(fabs(total_z + 1.5 * area) < 1.0e-9,
+                                 "偏移壳压力合力应等于压力乘面积");
+                }
+            }
+            {
+                double local_displacement[CCX_MAX_ELEMENT_DOFS];
+                CcxSolidPointResult points[27];
+                int point_count = 0;
+                double kappa = 0.01;
+                memset(local_displacement, 0,
+                       sizeof(local_displacement));
+                for (i = 0; i < node_count; ++i) {
+                    double theta_y = kappa * geometry.node_xy[i][0];
+                    local_displacement[i * 6 + 0] = -e * theta_y;
+                    local_displacement[i * 6 + 4] = theta_y;
+                }
+                status = ccx_shell_integration_results(
+                    &geometry, &material, local_displacement, NULL, points, 27,
+                    &point_count, &error);
+                STRUCT_REQUIRE(status == CCX_OK, error.message);
+                max_diff = 0.0;
+                {
+                    double stress_max = 0.0;
+                    for (i = 0; i < point_count; ++i) {
+                        for (j = 0; j < 6; ++j) {
+                            if (fabs(points[i].strain[j]) > max_diff) {
+                                max_diff = fabs(points[i].strain[j]);
+                            }
+                        }
+                        for (j = 0; j < 3; ++j) {
+                            if (fabs(points[i].stress[j]) > stress_max) {
+                                stress_max =
+                                    fabs(points[i].stress[j]);
+                            }
+                        }
+                    }
+                    STRUCT_CHECK(stress_max < 1.0e-7,
+                                 "偏移壳纯弯曲中面膜应力应为零");
+                }
+                STRUCT_CHECK(max_diff < 1.0e-8,
+                             "偏移壳纯弯曲中面膜应变应为零");
+                memset(local_displacement, 0,
+                       sizeof(local_displacement));
+                for (i = 0; i < node_count; ++i) {
+                    local_displacement[i * 6 + 4] =
+                        kappa * geometry.node_xy[i][0];
+                }
+                status = ccx_shell_integration_results(
+                    &geometry, &material, local_displacement, NULL, points, 27,
+                    &point_count, &error);
+                STRUCT_REQUIRE(status == CCX_OK, error.message);
+                max_diff = 0.0;
+                for (i = 0; i < point_count; ++i) {
+                    double diff = fabs(points[i].strain[0] - e * kappa);
+                    if (diff > max_diff) {
+                        max_diff = diff;
+                    }
+                }
+                STRUCT_CHECK(max_diff < 1.0e-9,
+                             "参考面转动引起的偏移中面膜应变应为 e*曲率");
+            }
+            free(K0);
+            free(Ke);
+            free(M0);
+            free(Me);
+            free(G);
+            free(expected);
+        }
+    }
+}
+
+/*
+ * 生成带指定壳截面偏移的 S4 条带输入前缀。
+ * buffer、size、used：输出文本缓冲区及其大小和已用长度；elements：沿 x 的
+ * 单元数；length、width：条带长度和宽度；thickness：壳厚度；offset：壳截面
+ * 偏移比例；young、poisson：弹性常数；density：正数时写入 *DENSITY；
+ * expansion：正数时写入 *EXPANSION。
+ * 节点编号为每截面 1 底、2 顶；返回成功 1，空间不足返回 0。
+ */
+static int build_shell_offset_strip(char *buffer, size_t size, size_t *used,
+                                    int elements, double length, double width,
+                                    double thickness, double offset,
+                                    double young, double poisson,
+                                    double density, double expansion)
+{
+    int i;
+
+    if (!struct_append(buffer, size, used, "*NODE,NSET=NALL\n")) {
+        return 0;
+    }
+    for (i = 0; i <= elements; ++i) {
+        double x = length * (double)i / (double)elements;
+        if (!struct_append(buffer, size, used,
+                           "%d,%.17g,0,0\n%d,%.17g,%.17g,0\n",
+                           2 * i + 1, x, 2 * i + 2, x, width)) {
+            return 0;
+        }
+    }
+    if (!struct_append(buffer, size, used,
+                       "*ELEMENT,TYPE=S4,ELSET=EALL\n")) {
+        return 0;
+    }
+    for (i = 0; i < elements; ++i) {
+        if (!struct_append(buffer, size, used, "%d,%d,%d,%d,%d\n", i + 1,
+                           2 * i + 1, 2 * i + 3, 2 * i + 4, 2 * i + 2)) {
+            return 0;
+        }
+    }
+    if (!struct_append(buffer, size, used,
+                       "*NSET,NSET=LEFT\n1,2\n*NSET,NSET=RIGHT\n%d,%d\n"
+                       "*MATERIAL,NAME=EL\n*ELASTIC\n%.17g,%.17g\n",
+                       2 * elements + 1, 2 * elements + 2, young, poisson)) {
+        return 0;
+    }
+    if (density > 0.0 &&
+        !struct_append(buffer, size, used, "*DENSITY\n%.17g\n", density)) {
+        return 0;
+    }
+    if (expansion > 0.0 &&
+        !struct_append(buffer, size, used, "*EXPANSION\n%.17g\n",
+                       expansion)) {
+        return 0;
+    }
+    if (!struct_append(buffer, size, used,
+                       "*SHELL SECTION,ELSET=EALL,MATERIAL=EL,OFFSET=%.17g\n"
+                       "%.17g\n",
+                       offset, thickness)) {
+        return 0;
+    }
+    return 1;
+}
+
+/*
+ * 检查壳截面偏移的整体静力行为：偏心轴载弯曲解析对比、偏移符号与比例、
+ * 横向载荷中面位移等价、自由热膨胀零应力、压力与离心平衡、DSLOAD 等价性
+ * 以及几何非线性组合拒绝。
+ */
+static void test_shell_offset_overall(void)
+{
+    char text[65536];
+    size_t used = 0;
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    int elements = 4;
+    double length = 1.0;
+    double width = 1.0;
+    double thickness = 0.1;
+    double offset_values[4] = {0.0, 0.25, -0.25, 0.5};
+    double tip_w[4] = {0.0, 0.0, 0.0, 0.0};
+    double force_total = 0.01;
+    double bending_stiffness =
+        1000.0 * thickness * thickness * thickness / 12.0;
+    int status;
+    int i;
+    int j;
+
+    ccx_error_init(&error);
+    for (i = 0; i < 4; ++i) {
+        double e = offset_values[i] * thickness;
+        double expected = e * force_total * length * length /
+                          (2.0 * bending_stiffness);
+        used = 0;
+        STRUCT_REQUIRE(build_shell_offset_strip(
+                           text, sizeof(text), &used, elements, length, width,
+                           thickness, offset_values[i], 1000.0, 0.0, 0.0,
+                           0.0),
+                       "构造偏移弯曲条带输入失败");
+        STRUCT_REQUIRE(struct_append(
+                           text, sizeof(text), &used,
+                           "*BOUNDARY\nLEFT,1,6\n*STEP\n*STATIC\n*CLOAD\n"
+                           "%d,1,%.17g\n%d,1,%.17g\n*END STEP\n",
+                           2 * elements + 1, 0.5 * force_total,
+                           2 * elements + 2, 0.5 * force_total),
+                       "追加偏移弯曲载荷失败");
+        status = run_structure_case("offset_bending.inp", text, &model, &spec,
+                                    &result, &error);
+        STRUCT_REQUIRE(status == CCX_OK, error.message);
+        tip_w[i] = result.displacements[(2 * elements) * 3 + 2];
+        STRUCT_CHECK(fabs(tip_w[i] - expected) <
+                         1.0e-6 * fmax(fabs(expected), 1.0e-9),
+                     "偏心轴载下偏移壳端部位移应与解析弯曲解一致");
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+    STRUCT_CHECK(fabs(tip_w[0]) < 1.0e-12,
+                 "零偏移壳在参考面轴载下不应产生横向弯曲");
+    STRUCT_CHECK(tip_w[1] > 0.0 && tip_w[2] < 0.0 &&
+                     fabs(tip_w[1] + tip_w[2]) < 1.0e-9 * fabs(tip_w[1]),
+                 "正负偏移应产生符号相反、幅值相同的横向弯曲");
+    STRUCT_CHECK(fabs(tip_w[3] - 2.0 * tip_w[1]) <
+                     1.0e-9 * fabs(tip_w[1]),
+                 "横向弯曲应与偏移比例成正比");
+
+    {
+        double transverse_w[2] = {0.0, 0.0};
+        double transverse_theta[2] = {0.0, 0.0};
+        double offsets[2] = {0.0, 0.25};
+        for (i = 0; i < 2; ++i) {
+            used = 0;
+            STRUCT_REQUIRE(build_shell_offset_strip(
+                               text, sizeof(text), &used, elements, length,
+                               width, thickness, offsets[i], 1000.0, 0.0, 0.0,
+                               0.0),
+                           "构造偏移横向载荷条带输入失败");
+            STRUCT_REQUIRE(struct_append(
+                               text, sizeof(text), &used,
+                               "*BOUNDARY\nLEFT,1,6\n*STEP\n*STATIC\n"
+                               "*CLOAD\n%d,3,0.005\n%d,3,0.005\n"
+                               "*END STEP\n",
+                               2 * elements + 1, 2 * elements + 2),
+                           "追加偏移横向载荷失败");
+            status = run_structure_case("offset_transverse.inp", text, &model,
+                                        &spec, &result, &error);
+            STRUCT_REQUIRE(status == CCX_OK, error.message);
+            transverse_w[i] = result.displacements[(2 * elements) * 3 + 2];
+            transverse_theta[i] =
+                result.rotations[(2 * elements) * 3 + 1];
+            ccx_static_result_free(&result);
+            ccx_analysis_spec_free(&spec);
+            ccx_model_free(&model);
+        }
+        STRUCT_CHECK(fabs(transverse_w[0]) > 1.0e-8,
+                     "横向载荷条带应产生非零弯曲位移");
+        STRUCT_CHECK(fabs(transverse_w[1] - transverse_w[0]) <
+                         1.0e-10 * fabs(transverse_w[0]),
+                     "同一横向中面载荷下偏移壳中面位移应与无偏移一致");
+        STRUCT_CHECK(fabs(transverse_theta[1] - transverse_theta[0]) <
+                         1.0e-10 * fmax(fabs(transverse_theta[0]), 1.0e-12),
+                     "同一横向载荷下偏移壳转角应与无偏移一致");
+    }
+
+    {
+        size_t total_ip;
+        used = 0;
+        STRUCT_REQUIRE(build_shell_offset_strip(
+                           text, sizeof(text), &used, 2, 1.0, 1.0, 0.1, 0.25,
+                           1000.0, 0.3, 0.0, 1.0e-5),
+                       "构造偏移热膨胀输入失败");
+        STRUCT_REQUIRE(struct_append(
+                           text, sizeof(text), &used,
+                           "*INITIAL CONDITIONS,TYPE=TEMPERATURE\nNALL,0.\n"
+                           "*BOUNDARY\n1,1,2\n2,1,1\nNALL,3,6\n"
+                           "*STEP\n*STATIC\n"
+                           "*TEMPERATURE\nNALL,100.\n*END STEP\n"),
+                       "追加偏移热膨胀边界失败");
+        status = run_structure_case("offset_thermal.inp", text, &model, &spec,
+                                    &result, &error);
+        STRUCT_REQUIRE(status == CCX_OK, error.message);
+        STRUCT_CHECK(fabs(result.displacements[4 * 3 + 0] - 1.0e-3) <
+                         1.0e-12 &&
+                         fabs(result.displacements[5 * 3 + 0] - 1.0e-3) <
+                             1.0e-12 &&
+                         fabs(result.displacements[5 * 3 + 1] - 1.0e-3) <
+                             1.0e-12,
+                     "偏移壳自由热膨胀位移应为 alpha*T*坐标");
+        total_ip = (size_t)result.element_ip_offset[model.element_count];
+        for (j = 0; (size_t)j < total_ip * 6; ++j) {
+            if (fabs(result.element_stress[j]) > 1.0e-8) {
+                break;
+            }
+        }
+        STRUCT_CHECK((size_t)j == total_ip * 6,
+                     "偏移壳自由热膨胀应力应接近零");
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+
+    {
+        double offsets[3] = {0.0, 0.25, -0.25};
+        double reactions[3] = {0.0, 0.0, 0.0};
+        for (i = 0; i < 3; ++i) {
+            double sum_x = 0.0;
+            double sum_y = 0.0;
+            double sum_z = 0.0;
+            used = 0;
+            STRUCT_REQUIRE(build_shell_offset_strip(
+                               text, sizeof(text), &used, 2, 1.0, 1.0, 0.1,
+                               offsets[i], 1000.0, 0.3, 0.0, 0.0),
+                           "构造偏移压力条带输入失败");
+            STRUCT_REQUIRE(struct_append(
+                               text, sizeof(text), &used,
+                               "*BOUNDARY\nNALL,1,6\n*STEP\n*STATIC\n"
+                               "*DLOAD\nEALL,P,1.5\n*END STEP\n"),
+                           "追加偏移压力载荷失败");
+            status = run_structure_case("offset_pressure.inp", text, &model,
+                                        &spec, &result, &error);
+            STRUCT_REQUIRE(status == CCX_OK, error.message);
+            for (j = 0; j < model.node_count; ++j) {
+                sum_x += result.reactions[j * 3 + 0];
+                sum_y += result.reactions[j * 3 + 1];
+                sum_z += result.reactions[j * 3 + 2];
+            }
+            STRUCT_CHECK(fabs(sum_x) < 1.0e-9 && fabs(sum_y) < 1.0e-9 &&
+                             fabs(sum_z - 1.5) < 1.0e-9,
+                         "偏移壳压力总反力应等于压力乘面积");
+            reactions[i] = sum_z;
+            ccx_static_result_free(&result);
+            ccx_analysis_spec_free(&spec);
+            ccx_model_free(&model);
+        }
+        STRUCT_CHECK(fabs(reactions[1] - reactions[0]) < 1.0e-10 &&
+                         fabs(reactions[2] - reactions[0]) < 1.0e-10,
+                     "偏移不应改变壳压力总反力");
+    }
+
+    {
+        static const char *const shell_prefix =
+            "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+            "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,2,3,4\n"
+            "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+            "*SHELL SECTION,ELSET=EALL,MATERIAL=EL,OFFSET=0.25\n0.1\n";
+        static const char *const dsload =
+            "*SURFACE,NAME=TOP\n1,S1\n"
+            "*BOUNDARY\nNALL,1,6\n*STEP\n*STATIC\n"
+            "*DSLOAD\nTOP,P,1.5\n*END STEP\n";
+        static const char *const dload =
+            "*BOUNDARY\nNALL,1,6\n*STEP\n*STATIC\n"
+            "*DLOAD\n1,P,1.5\n*END STEP\n";
+        double reaction_sum[2] = {0.0, 0.0};
+        for (i = 0; i < 2; ++i) {
+            used = 0;
+            STRUCT_REQUIRE(struct_append(text, sizeof(text), &used, "%s%s",
+                                         shell_prefix,
+                                         (i == 0) ? dsload : dload),
+                           "构造偏移 DSLOAD 输入失败");
+            status = run_structure_case(
+                (i == 0) ? "offset_dsload.inp" : "offset_dload.inp", text,
+                &model, &spec, &result, &error);
+            STRUCT_REQUIRE(status == CCX_OK, error.message);
+            for (j = 0; j < model.node_count; ++j) {
+                reaction_sum[i] += result.reactions[j * 3 + 2];
+            }
+            ccx_static_result_free(&result);
+            ccx_analysis_spec_free(&spec);
+            ccx_model_free(&model);
+        }
+        STRUCT_CHECK(fabs(reaction_sum[0] - 1.5) < 1.0e-9 &&
+                         fabs(reaction_sum[1] - 1.5) < 1.0e-9 &&
+                         fabs(reaction_sum[0] - reaction_sum[1]) < 1.0e-12,
+                     "偏移壳 DSLOAD 压力应与 DLOAD 等价");
+    }
+
+    {
+        double offsets[2] = {0.0, 0.25};
+        double total_force = 2.0 * 0.1 * 1.0 * 1.0 * 9.81;
+        for (i = 0; i < 2; ++i) {
+            double e = offsets[i] * 0.1;
+            double sum_fx = 0.0;
+            double sum_my = 0.0;
+            used = 0;
+            STRUCT_REQUIRE(build_shell_offset_strip(
+                               text, sizeof(text), &used, 2, 1.0, 1.0, 0.1,
+                               offsets[i], 1000.0, 0.3, 2.0, 0.0),
+                           "构造偏移重力条带输入失败");
+            STRUCT_REQUIRE(struct_append(
+                               text, sizeof(text), &used,
+                               "*BOUNDARY\nNALL,1,6\n*STEP\n*STATIC\n"
+                               "*DLOAD\nEALL,GRAV,9.81,1.,0.,0.\n"
+                               "*END STEP\n"),
+                           "追加偏移重力载荷失败");
+            status = run_structure_case("offset_gravity.inp", text, &model,
+                                        &spec, &result, &error);
+            STRUCT_REQUIRE(status == CCX_OK, error.message);
+            for (j = 0; j < model.node_count; ++j) {
+                sum_fx += result.reactions[j * 3 + 0];
+                sum_my += result.reaction_moments[j * 3 + 1];
+            }
+            STRUCT_CHECK(fabs(sum_fx + total_force) < 1.0e-8,
+                         "偏移壳重力总反力应等于体力合力");
+            STRUCT_CHECK(fabs(sum_my + e * total_force) < 1.0e-8,
+                         "偏移壳重力反力矩应等于偏移叉乘合力");
+            ccx_static_result_free(&result);
+            ccx_analysis_spec_free(&spec);
+            ccx_model_free(&model);
+        }
+    }
+
+    {
+        double offsets[2] = {0.0, 0.25};
+        double reaction_x[2] = {0.0, 0.0};
+        double reaction_y[2] = {0.0, 0.0};
+        for (i = 0; i < 2; ++i) {
+            double sum_x = 0.0;
+            double sum_y = 0.0;
+            used = 0;
+            STRUCT_REQUIRE(build_shell_offset_strip(
+                               text, sizeof(text), &used, 4, 1.0, 1.0, 0.1,
+                               offsets[i], 1000.0, 0.3, 2.0, 0.0),
+                           "构造偏移离心条带输入失败");
+            STRUCT_REQUIRE(struct_append(
+                               text, sizeof(text), &used,
+                               "*BOUNDARY\nNALL,2,2\nNALL,3,6\nLEFT,1,1\n"
+                               "*STEP\n*STATIC\n*DLOAD\n"
+                               "EALL,CENTRIF,3.,0.,0.,0.,0.,0.,1.\n"
+                               "*END STEP\n"),
+                           "追加偏移离心载荷失败");
+            status = run_structure_case("offset_centrif.inp", text, &model,
+                                        &spec, &result, &error);
+            STRUCT_REQUIRE(status == CCX_OK, error.message);
+            for (j = 0; j < model.node_count; ++j) {
+                sum_x += result.reactions[j * 3 + 0];
+                sum_y += result.reactions[j * 3 + 1];
+            }
+            STRUCT_CHECK(fabs(sum_x + 0.3) < 1.0e-8 &&
+                             fabs(sum_y + 0.3) < 1.0e-8,
+                         "偏移壳离心总反力应与解析体力合力平衡");
+            STRUCT_CHECK(result.max_free_residual < 1.0e-8,
+                         "偏移壳离心自由方程残差过大");
+            reaction_x[i] = sum_x;
+            reaction_y[i] = sum_y;
+            ccx_static_result_free(&result);
+            ccx_analysis_spec_free(&spec);
+            ccx_model_free(&model);
+        }
+        STRUCT_CHECK(fabs(reaction_x[1] - reaction_x[0]) < 1.0e-9 &&
+                         fabs(reaction_y[1] - reaction_y[0]) < 1.0e-9,
+                     "绕法向轴离心反力应与偏移无关");
+    }
+
+    {
+        used = 0;
+        STRUCT_REQUIRE(build_shell_offset_strip(
+                           text, sizeof(text), &used, 1, 1.0, 1.0, 0.1, 0.25,
+                           1000.0, 0.3, 0.0, 0.0),
+                       "构造偏移非线性拒绝输入失败");
+        STRUCT_REQUIRE(struct_append(
+                           text, sizeof(text), &used,
+                           "*BOUNDARY\nLEFT,1,6\n*STEP,NLGEOM\n*STATIC\n"
+                           "*CLOAD\n3,1,0.001\n4,1,0.001\n*END STEP\n"),
+                       "追加偏移非线性分析步失败");
+        status = run_structure_case("offset_nlgeom.inp", text, &model, &spec,
+                                    &result, &error);
+        STRUCT_CHECK(status != CCX_OK &&
+                         strstr(error.message, "OFFSET") != NULL,
+                     "几何非线性与壳偏移组合应明确报错");
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+}
+
+/*
  * 运行全部阶段3结构单元和整体算例测试。
  * argc、argv：命令行参数，可选第一个参数为测试工作目录。
  * 返回值：全部通过返回 0，否则返回 1。
@@ -2599,6 +3661,8 @@ int main(int argc, char *argv[])
     test_nodal_thickness_shell_modules();
     test_nodal_thickness_analytic_quad();
     test_nodal_thickness_overall();
+    test_shell_offset_modules();
+    test_shell_offset_overall();
     if (g_struct_failures == 0) {
         printf("结构单元测试通过：%d 项检查\n", g_struct_checks);
     } else {
