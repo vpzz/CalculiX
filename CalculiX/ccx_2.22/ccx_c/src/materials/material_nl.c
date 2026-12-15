@@ -1210,6 +1210,52 @@ static int material_hyperelastic_parameters(
 }
 
 /*
+ * 计算超弹性材料在当前变形梯度下的第二 Piola-Kirchhoff 应力。
+ * material：含 *HYPERELASTIC 定义的材料；
+ * deformation：变形梯度 F，行 i 列 j 表示 dx_i/dX_j；
+ * stress：输出 xx、yy、zz、xy、xz、yz 六分量第二 Piola-Kirchhoff 应力；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，材料缺少超弹性定义、参数或变形梯度无效时
+ * 返回相应错误码。
+ * 本函数只做应力求值，不形成切线，供平面应力面外伸长标量求解等需要
+ * 多次重复应力求值的路径使用；模型参数提取和应力公式与
+ * ccx_neo_hooke_stress_tangent 完全一致。
+ */
+int ccx_material_hyperelastic_stress(const CcxMaterial *material,
+                                     const double deformation[3][3],
+                                     double stress[6], CcxError *error)
+{
+    CcxHyperelasticParameters parameters;
+    double right_cauchy[3][3];
+    double value;
+    int i;
+    int j;
+    int k;
+    int status;
+
+    if (deformation == NULL || stress == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "超弹性应力输入或输出指针为空");
+        return error->code;
+    }
+    status = material_hyperelastic_parameters(material, &parameters, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    for (i = 0; i < 3; ++i) {
+        for (j = 0; j < 3; ++j) {
+            value = 0.0;
+            for (k = 0; k < 3; ++k) {
+                value += deformation[k][i] * deformation[k][j];
+            }
+            right_cauchy[i][j] = value;
+        }
+    }
+    return ccx_hyperelastic_stress(
+        &parameters, (const double (*)[3])right_cauchy, stress, error);
+}
+
+/*
  * 计算超弹性材料在当前变形梯度下的第二 Piola-Kirchhoff 应力
  * 和关于 Green-Lagrange 工程应变的一致材料切线。
  * material：材料对象；deformation：变形梯度 F，行 i 列 j 表示 dx_i/dX_j；

@@ -55,6 +55,9 @@ int ccx_material_plane_stress_update(const CcxMaterial *material,
                                      double *out_of_plane_strain,
                                      CcxMaterialPointResult *result,
                                      CcxError *error);
+int ccx_material_hyperelastic_stress(const CcxMaterial *material,
+                                     const double deformation[3][3],
+                                     double stress[6], CcxError *error);
 int ccx_neo_hooke_stress_tangent(const CcxMaterial *material,
                                  double deformation[3][3],
                                  double stress[6], double tangent[36],

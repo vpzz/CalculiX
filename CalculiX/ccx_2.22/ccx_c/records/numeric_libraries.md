@@ -338,3 +338,16 @@
 | 壳变厚度/偏移运动学与积分 | `src/elements/shell.c` 的 `shell_strain_matrices`、`ccx_shell_stiffness`、`ccx_shell_mass`、`ccx_shell_geometric_stiffness`、`ccx_shell_integration_results`；`src/elements/shell_loads.c` 的载荷函数 | 在既有面内/剪切/钻转积分点循环内计算 `t(ξ)`、`e(ξ)`、`de/dx/de/dy` 和相应膜/钻转矩阵，直接装配刚度与一致质量（含耦合/平行轴项），载荷在积分点直接形成平移与偏移力矩；全部为局部小矩阵运算，无新增线性代数库或动态分配 |
 | 显式动力壳偏移质量 | `src/analysis/dynamics_state.c` 的 `dyn_build_explicit_mass` 对非零偏移壳复制局部一致质量块；`src/analysis/dynamics.c` 的 `use_offset_mass` 选择块质量路径 | 质量方程仍由既有 SPOOLES 适配接口求解，与阶段24偏移梁块质量共用同一装配/求解路径；零偏移壳仍使用既有对角集中质量路径，不改变数值库调用 |
 | 测试 | `tests/test_core.c`、`tests/test_structures.c`、`tests/test_eigen.c`、`tests/test_dynamics.c`、`tests/test_nlgeom.c` | 仅使用 C 断言、既有单元/结果接口和既有输出检查；未引入新的比较库、Python 依赖或数值库 |
+
+## 阶段37二维完全积分超弹性后的数值实现登记
+
+阶段37仍只调用 SPOOLES 和 ARPACK，未引入新的外部数值库或线程；二维超弹性的变形梯度构造、平面应力厚度伸长标量求解、切线缩聚和单元装配均在既有 C 代码中完成。
+
+| 计算 | 局部实现位置 | 说明 |
+| --- | --- | --- |
+| 超弹性应力只求值接口 | `include/material_nl.h`、`src/materials/material_nl.c` 的 `ccx_material_hyperelastic_stress` | 由材料记录提取通用参数并调用既有 `ccx_hyperelastic_stress`；只做应力求值，不形成切线，供平面应力标量求根重复调用；无新增数值库或动态分配 |
+| 二维平面应力厚度伸长求解 | `src/analysis/nlgeom_solid.c` 的局部 `nl_solid_hyperelastic_szz`、`nl_solid_plane_stress_hyperelastic_solve` | 以 `1/det(F_in)` 为初值，按倍增/减半扩展 `Szz=0` 异号区间，再以二分法求根；局部标量运算和 3x3 矩阵复制，检查有限性、正性与收敛容差；不调用外部非线性求解器 |
+| 平面应力切线缩聚 | 复用 `src/analysis/nlgeom_solid.c` 的 `nl_solid_plane_stress_tangent` | 完整 6x6 超弹性材料切线按 `D_ab-D_a2 D_2b/D_22` 局部缩聚，检查 `D_22` 正且有限；矩阵为 6x6 局部小数组 |
+| 二维超弹性装配、几何刚度与输出 | `src/analysis/nlgeom_solid.c` 的 `nl_solid_internal` 二维大变形分支；复用既有 B 矩阵、积分测度、`nl_mat3_det` 和 Cauchy/Green-Lagrange 输出 | 平面应变 `Fzz=1`、轴对称环向伸长 `λθ`、平面应力 `Fzz=λz` 构造 `C=F^T F` 后调用既有 `ccx_hyperelastic_stress_tangent`；`B^T D B`、`B^T S`、面内/环向几何切线和 `F*S*F^T/J` 均为单元内局部乘加；无新增全局求解流程 |
+| 类型校验与求解复用 | `nl_solid_2d_hyperelastic_supported`、`nl_validate_geometry`、`nl_solid_internal` 入口校验；`src/analysis/nlgeom.c`/`nlgeom_assembly.c` 既有增量、线搜索、回退、载荷和输出路径 | 仅类型集合、错误消息和材料组合检查扩展；二维超弹性复用既有 Newton、稠密/SPOOLES 求解和结果外推路径 |
+| 测试 | `tests/test_nlgeom.c` 新增阶段37辅助函数与测试 | 独立解析参考解、二分横向伸长、内部单元缓存调用和既有结果数组检查；不引入新比较库、Python 依赖或数值库 |

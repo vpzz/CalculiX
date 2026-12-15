@@ -1,4 +1,4 @@
-# 阶段1至阶段9及阶段10至阶段36扩展测试登记与运行状态
+# 阶段1至阶段9及阶段10至阶段37扩展测试登记与运行状态
 
 当前阶段状态、未提交改动和下一次会话的接续入口见 `records/status.md`。
 
@@ -16,7 +16,7 @@ make -C CalculiX/ccx_2.22/ccx_c test
 
 - 测试程序输出的“X 项检查”是 `test_core.c`、`test_solids.c`、`test_structures.c`、`test_eigen.c`、`test_nlgeom.c`、`test_material.c`、`test_contact.c`、`test_dynamics.c` 中 `CHECK`/`REQUIRE` 宏实际执行的断言次数，以及 `test_beam_section.c` 和 `test_hyperelastic.c` 自身的检查次数；不是测试算例数量，也不是官方算例数量。
 - 很多检查位于单元、节点、自由度或积分点循环内部，因此一次测试函数会累计大量检查。例如 `test_structures.c` 有多个测试函数，当前累计 11357 次断言检查。
-- 当前干净构建后自建测试的断言次数为：`test_core` 427、`test_solids` 5796、`test_structures` 11357、`test_eigen` 1432、`test_nlgeom` 2460、`test_material` 5978、`test_contact` 241、`test_dynamics` 398、`test_beam_section` 78、`test_hyperelastic` 1604，合计 29771 次（阶段36更新）。
+- 当前干净构建后自建测试的断言次数为：`test_core` 427、`test_solids` 5796、`test_structures` 11357、`test_eigen` 1432、`test_nlgeom` 4250、`test_material` 5978、`test_contact` 241、`test_dynamics` 398、`test_beam_section` 78、`test_hyperelastic` 1604，合计 31561 次（阶段37更新）。
 - 官方算例由 `tests/run_official_truss.sh`、`tests/run_official_solids.sh`、`tests/run_official_structures.sh`、`tests/run_official_eigen.sh`、`tests/run_official_nlgeom.sh`、`tests/run_official_dynamics.sh` 和 `tests/run_official_pipe.sh` 单独运行，每个比较项输出独立 `PASS`，不计入上述自建断言次数。
 - 阶段9集成检查由 `tests/check_phase9_integration.py` 运行，输出 4 组 `PASS`，不计入上述 C 断言次数，也不计入官方算例比较项。
 
@@ -592,3 +592,24 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | `test_dynamics`：`test_beam_pipe_box_offset_dynamics`（新增） | PIPE/BOX B32 隐式与显式动力：在重心轴施加横向载荷（含等效 `θz` 力矩），偏移梁重心横向位移与转角与同截面零偏移一致（1e-7） | 通过；`test_dynamics` 增至 398 项（+66） |
 | `test_nlgeom`：`test_shell_offset_nonlinear_rejection`、`test_beam_offset_nonlinear_rejection`（更新） | 新增壳偏移 + `NODAL THICKNESS` 与 `NLGEOM` 组合拒绝；新增 PIPE 偏移 + `NLGEOM` 与 BOX 偏移 + `*PLASTIC` 组合拒绝，错误信息均包含 `OFFSET` | 通过；`test_nlgeom` 增至 2460 项（+3） |
 | 回归与完整验证 | 阶段1至阶段35全部自建测试、22 个官方算例 49 项比较、阶段9集成检查 4 组；阶段36 `make test`、ASan/UBSan 完整 `make test`、恢复普通干净构建后再次完整 `make test` | 全部通过；阶段36未新增官方算例（官方 `beamcom`/`beammix` 依赖 `NLGEOM` 或复合材料/多材料梁截面，壳无非零偏移独立官方算例） |
+
+## 阶段37二维完全积分超弹性扩展自建测试
+
+阶段37未新建独立 C 测试程序；在 `tests/test_nlgeom.c` 中新增超弹性参考解析辅助函数、单单元超弹性输入/缓存辅助函数、等效模量提取、切线能量检查 helper 和 12 个二维超弹性测试函数，并更新 `test_2d_nlgeom_rejections`。自建断言总数由 29771 增至 31561（`test_nlgeom` 2460→4250；`test_core` 427、`test_solids` 5796、`test_structures` 11357、`test_eigen` 1432、`test_material` 5978、`test_contact` 241、`test_dynamics` 398、`test_beam_section` 78、`test_hyperelastic` 1604 保持不变）；阶段37未新增官方算例，保持 22 个官方算例、49 项比较与阶段9集成检查 4 组全部回归通过。
+
+| 测试程序/函数 | 新增/更新覆盖 | 结果或关键检查 |
+| --- | --- | --- |
+| 测试辅助：`nl_test_neohooke_reference`、`nl_test_neohooke_lateral_stretch`、`nl_test_parse_hyper_element`、`nl_hyperelastic_material_texts`、`nl_test_hyperelastic_moduli`、`check_2d_hyperelastic_tangent_energy` | 独立 Neo-Hooke 解析应力/Cauchy 应力（不调用被测实现）、平面应变/平面应力横向伸长二分参考解、单单元缓存构造、13 组覆盖全部模型和 N 范围的超弹性材料文本、单位变形切线提取等效 `E,nu`、二维超弹性切线对称/中心差分/能量共轭检查 | 通过 |
+| `test_2d_hyperelastic_element_types` | 12 种完全积分二维实体 + Neo-Hooke 小载荷正例；与等效线弹性 `E=295.08196721311475`、`nu=0.47540983606557374` 的位移/反力一致；平面应力积分点 `σzz≈0`；非零有限应力 | 通过 |
+| `test_2d_hyperelastic_models` | 13 组超弹性材料文本（NEO、MOONEY、YEOH、ARRUDA、OGDEN N=1/2/3、POLY N=1/2/3、REDUCED N=1/2/3）在 CPE4、CPS4、CAX4 上的小载荷正例；由单位变形切线提取等效 `E,nu` 后运行线弹性对照，比较位移/反力；平面应力 `σzz≈0` | 通过 |
+| `test_2d_hyperelastic_3d_consistency` | 13 组超弹性材料在 CPE4 与同构 C3D8 均质有限变形下比较 2D/3D 积分点 Green-Lagrange 应变与 Cauchy 应力、平面内节点力叠加、按厚度叠加的切线子块 `P^T K_3D P` 与 2D 切线，以及 `f·u` 与参考材料应力能量导数 | 通过 |
+| `test_2d_hyperelastic_plane_strain_analytical` | CPE4 Neo-Hooke 双轴规定位移解析、单轴横向自由伸缩解析（独立二分横向伸长）、简单剪切 `F=[[1,γ],[0,γ]]` 解析；Green-Lagrange 应变、Cauchy 应力、边界反力与残差 | 通过 |
+| `test_2d_hyperelastic_plane_stress_analytical` | CPS4 Neo-Hooke 单轴有限变形（轴向伸长 0.9/1.1/1.3）：独立解析求 `λz`，检查 `Ezz=0.5(λz²-1)`、`σzz≈0`、厚度收缩位移、侧面自由反力与顶边 `λy*Syy*W*t` | 通过 |
+| `test_2d_hyperelastic_axisymmetric_analytical` | CAX4 Neo-Hooke 均匀变形 `u_r=a r,u_z=b z`、`F=diag(λr,λ轴向,λθ=λr)`：径向/轴向/环向 Green-Lagrange 应变、Cauchy 应力、`ΣR_r r=λr(Srr+Sθθ)V0` 与 `ΣR_z z=λz*Szz*V0` 虚功恒等式、残差 | 通过 |
+| `test_2d_hyperelastic_objectivity` | CPE4/CPS4 Neo-Hooke 块体绕 z 轴 0.5 rad 有限刚体转动：节点位移 `(R-I)X`、零 Green-Lagrange 应变、零 Cauchy 应力/反力 | 通过 |
+| `test_2d_hyperelastic_tangent_energy` | CPE4/CPS4/CAX4 与 Ogden N=3 的均质有限变形：切线对称、中心差分一致、`f·u` 与参考材料应力虚功一致（含平面应力 Ezz 反算） | 通过 |
+| `test_2d_hyperelastic_large_deformation_types` | 12 种完全积分二维实体 Neo-Hooke 大变形规定位移：收敛、位移达到规定值、残差、积分点应变/应力有限非零、平面应力 `σzz≈0` 与面外应变、反力非零 | 通过 |
+| `test_2d_hyperelastic_loads_increments` | CPE4 超弹性压力 + 振幅 + `*STEP,INC=2`/`*STATIC,DIRECT` 两固定增量与合力 20；`INC=1` 上限拒绝；重力总反力 78.48；离心死载荷 (-0.08,-0.08)；大压缩自动增量回退达到 -1.2 与残差 | 通过 |
+| `test_2d_hyperelastic_output` | CPS4 超弹性单轴两增量：积分点应变/Cauchy 解析一致、节点外推一致、`.dat`/`.frd` 的 `U/RF/ROT/NT/S/E` 块和 `.sta`/`.cvg` 摘要 | 通过 |
+| `test_2d_hyperelastic_rejections` | 12 种完全积分类型与 `*PLASTIC`/`*CREEP` 材料共存拒绝；二维超弹性 + 温度、二维超弹性 + 绑定/接触拒绝；`D_i=0`、温度相关数据、`N=4`、多项式温度数据等既有拒绝；未启用 `NLGEOM` 拒绝；同时旧 `test_2d_nlgeom_rejections` 更新减缩超弹性、塑性/蠕变材料共存与超弹性温度消息 | 通过；`test_nlgeom` 共 4250 项检查（+1790），自建断言合计 31561 项 |
+| 回归与完整验证 | 阶段1至阶段36全部自建测试、22 个官方算例 49 项比较、阶段9集成检查 4 组；阶段37 `make clean` + `make test`、ASan/UBSan 完整 `make test`、恢复普通干净构建后再次完整 `make test` | 全部通过；阶段37未新增官方算例 |

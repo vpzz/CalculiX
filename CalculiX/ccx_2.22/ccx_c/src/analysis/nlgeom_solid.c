@@ -49,6 +49,25 @@ int nl_solid_2d_nlgeom_supported(CcxElementType type)
 }
 
 /*
+ * 判断二维实体单元类型是否属于完全积分超弹性支持范围。
+ * type：单元类型。
+ * 返回值：平面应变 CPE3/CPE4/CPE6/CPE8、平面应力
+ * CPS3/CPS4/CPS6/CPS8 或轴对称 CAX3/CAX4/CAX6/CAX8 返回 1，
+ * 二维减缩积分单元 CPS4R/CPE4R/CAX4R/CAX8R 及其他类型返回 0。
+ * 二维超弹性沿用总拉格朗日格式，只开放完全积分单元；减缩单元涉及沙漏
+ * 稳定与超弹性材料的大变形组合，本阶段不静默忽略沙漏，而由调用处明确报错。
+ */
+int nl_solid_2d_hyperelastic_supported(CcxElementType type)
+{
+    return type == CCX_ELEMENT_CPE3 || type == CCX_ELEMENT_CPE4 ||
+           type == CCX_ELEMENT_CPE6 || type == CCX_ELEMENT_CPE8 ||
+           type == CCX_ELEMENT_CPS3 || type == CCX_ELEMENT_CPS4 ||
+           type == CCX_ELEMENT_CPS6 || type == CCX_ELEMENT_CPS8 ||
+           type == CCX_ELEMENT_CAX3 || type == CCX_ELEMENT_CAX4 ||
+           type == CCX_ELEMENT_CAX6 || type == CCX_ELEMENT_CAX8;
+}
+
+/*
  * 判断二维实体单元是否按平面应力条件求解面外应变。
  * type：单元类型。
  * 返回值：CPS3/CPS4/CPS4R/CPS6/CPS8 返回 1，其余类型返回 0。
@@ -138,6 +157,208 @@ static void nl_solid_b_matrix_2d(const CcxSolidGeometry *geometry,
 }
 
 /*
+ * 计算给定厚度伸长下超弹性平面应力条件的面外第二 Piola 应力。
+ * material：已按温度解析的超弹性材料；
+ * deformation：当前面内变形梯度，仅使用左上 2x2 块与单位厚度分量；
+ * stretch：候选厚度伸长 lambda_z；
+ * stress：输出六分量第二 Piola-Kirchhoff 应力；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，材料应力求值失败返回相应错误码。
+ * 构造 Fzz=stretch 且其余面外分量为零的 3x3 变形梯度，调用材料层超弹性
+ * 应力函数，结果中的 zz 分量即平面应力约束函数 Szz(lambda_z)。
+ */
+static int nl_solid_hyperelastic_szz(const CcxMaterial *material,
+                                     double deformation[3][3],
+                                     double stretch, double stress[6],
+                                     CcxError *error)
+{
+    double local[3][3];
+    int i;
+    int j;
+
+    for (i = 0; i < 3; ++i) {
+        for (j = 0; j < 3; ++j) {
+            local[i][j] = deformation[i][j];
+        }
+    }
+    local[2][2] = stretch;
+    return ccx_material_hyperelastic_stress(
+        material, (const double (*)[3])local, stress, error);
+}
+
+/*
+ * 求解超弹性平面应力条件 Szz(lambda_z)=0 的厚度伸长。
+ * material：已按温度解析的超弹性材料；
+ * deformation：当前面内变形梯度（左上 2x2 块有效）；
+ * stretch：输出满足 Szz=0 的正厚度伸长 lambda_z；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK；面内变形梯度行列式非正、Szz 无法确定符号
+ * 变化区间、应力求值失败或二分未达到收敛要求时返回相应错误码。
+ * 面内变形固定而厚度方向变形梯度取 Fzz=lambda_z。以近乎不可压缩估计
+ * 1/det(F_in) 为初值，若 Szz>0 说明试算拉伸过大则向下减半扩展区间，若
+ * Szz<0 则向上倍增扩展区间；确定异号区间后用二分法求根。最终检查应力
+ * 有限以及 |Szz| 相对应力尺度收敛，避免求解失败后继续计算。
+ */
+static int nl_solid_plane_stress_hyperelastic_solve(
+    const CcxMaterial *material, double deformation[3][3],
+    double *stretch, CcxError *error)
+{
+    double stress[6];
+    double in_plane_det;
+    double guess;
+    double low = 0.0;
+    double high = 0.0;
+    double mid;
+    double f_mid;
+    double floor;
+    double scale;
+    double value;
+    int found = 0;
+    int iteration;
+    int i;
+    int status;
+
+    in_plane_det = deformation[0][0] * deformation[1][1] -
+                   deformation[0][1] * deformation[1][0];
+    if (!(in_plane_det > 1.0e-12) || !isfinite(in_plane_det)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "平面应力超弹性面内变形梯度行列式非正");
+        return error->code;
+    }
+    guess = 1.0 / in_plane_det;
+    if (!(guess > 0.0) || !isfinite(guess)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "平面应力超弹性厚度伸长初值无效");
+        return error->code;
+    }
+    status = nl_solid_hyperelastic_szz(material, deformation, guess, stress,
+                                       error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    f_mid = stress[2];
+    if (!isfinite(f_mid)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "平面应力超弹性 Szz 非有限");
+        return error->code;
+    }
+    if (f_mid == 0.0) {
+        *stretch = guess;
+        return CCX_OK;
+    }
+    if (f_mid > 0.0) {
+        high = guess;
+        low = guess;
+        floor = 1.0e-6 * guess;
+        if (!(floor > 0.0) || !isfinite(floor)) {
+            floor = 1.0e-12;
+        }
+        for (iteration = 0; iteration < 200; ++iteration) {
+            low *= 0.5;
+            if (low < floor) {
+                low = floor;
+            }
+            status = nl_solid_hyperelastic_szz(material, deformation, low,
+                                               stress, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            if (!isfinite(stress[2])) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "平面应力超弹性 Szz 非有限");
+                return error->code;
+            }
+            if (stress[2] <= 0.0) {
+                found = 1;
+                break;
+            }
+            if (low <= floor) {
+                break;
+            }
+        }
+        if (!found) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "平面应力超弹性 Szz=0 无法确定下限区间");
+            return error->code;
+        }
+    } else {
+        low = guess;
+        high = guess;
+        for (iteration = 0; iteration < 200; ++iteration) {
+            high *= 2.0;
+            if (!isfinite(high) || high > 1.0e15) {
+                break;
+            }
+            status = nl_solid_hyperelastic_szz(material, deformation, high,
+                                               stress, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            if (!isfinite(stress[2])) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "平面应力超弹性 Szz 非有限");
+                return error->code;
+            }
+            if (stress[2] >= 0.0) {
+                found = 1;
+                break;
+            }
+        }
+        if (!found) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "平面应力超弹性 Szz=0 无法确定上限区间");
+            return error->code;
+        }
+    }
+    for (iteration = 0; iteration < 120; ++iteration) {
+        mid = 0.5 * (low + high);
+        if (!(mid > low && mid < high)) {
+            break;
+        }
+        status = nl_solid_hyperelastic_szz(material, deformation, mid,
+                                           stress, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        f_mid = stress[2];
+        if (!isfinite(f_mid)) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "平面应力超弹性 Szz 非有限");
+            return error->code;
+        }
+        if (f_mid > 0.0) {
+            high = mid;
+        } else {
+            low = mid;
+        }
+        if (high - low <= 1.0e-14 * fmax(1.0, fabs(mid))) {
+            break;
+        }
+    }
+    mid = 0.5 * (low + high);
+    status = nl_solid_hyperelastic_szz(material, deformation, mid, stress,
+                                       error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    f_mid = stress[2];
+    scale = 1.0;
+    for (i = 0; i < CCX_SOLID_COMPONENTS; ++i) {
+        value = fabs(stress[i]);
+        if (value > scale) {
+            scale = value;
+        }
+    }
+    if (!isfinite(f_mid) || fabs(f_mid) > 1.0e-7 * scale) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "平面应力超弹性 Szz=0 求解未收敛");
+        return error->code;
+    }
+    *stretch = mid;
+    return CCX_OK;
+}
+
+/*
  * 按 StVK 平面应力条件 Szz=0 计算面外 Green-Lagrange 应变与厚度伸长。
  * material：已按温度解析的各向同性线弹性材料；exx、eyy：面内 Green-Lagrange
  * 正应变；ezz：输出面外 Green-Lagrange 应变；stretch：输出厚度伸长
@@ -185,12 +406,13 @@ static int nl_solid_plane_stress_stvk(const CcxMaterial *material, double exx,
 }
 
 /*
- * 把三维各向同性弹性切线缩聚为平面应力面内一致切线。
+ * 把三维材料切线缩聚为平面应力面内一致切线。
  * d_matrix：输入 6x6 全三维材料切线，输出缩聚后的 6x6 切线，仅保留
  * xx、yy、xy 工程剪应变对应行列，面外与横向剪切行列清零；error：错误对象。
  * 返回值：成功返回 CCX_OK，Dzz 非正或非有限返回 CCX_ERR_MODEL。
  * 缩聚公式为 D_ab - D_a2*D_2b/D_22（a、b 取 xx、yy、xy 工程剪分量），
- * 对应 Szz=0 约束下 S 对面内 Green-Lagrange 应变的导数。
+ * 对应 Szz=0 约束下 S 对面内 Green-Lagrange 应变的导数；线弹性 StVK 和
+ * 超弹性平面应力路径均使用该缩聚。
  */
 static int nl_solid_plane_stress_tangent(double d_matrix[36],
                                          CcxError *error)
@@ -207,7 +429,7 @@ static int nl_solid_plane_stress_tangent(double d_matrix[36],
     d22 = full[2 * CCX_SOLID_COMPONENTS + 2];
     if (!(d22 > 0.0) || !isfinite(d22)) {
         ccx_error_set(error, CCX_ERR_MODEL, 0,
-                      "平面应力 StVK 切线缩聚 Dzz 无效");
+                      "平面应力切线缩聚 Dzz 无效");
         return error->code;
     }
     memset(d_matrix, 0, 36 * sizeof(*d_matrix));
@@ -246,8 +468,12 @@ static int nl_solid_plane_stress_tangent(double d_matrix[36],
  * StVK 线弹性，并装配材料切线加几何切线（轴对称含 Sθθ*N_a*N_b/R² 环向项）；
  * 单点减缩单元 CPS4R/CPE4R/CAX4R 在这一 StVK 内力和切线基础上叠加参考构型
  * 沙漏项（内力加 K_hg*u、切线加 K_hg，CAX4R 含环向 u_r/r 项与 2*pi*r 测度），
- * CAX8R 的 2x2 四点减缩积分不设沙漏项；二维塑性/蠕变/超弹性、温度载荷和
- * 二维接触/绑定在大变形模式明确拒绝。小应变模式支持全部二维材料非线性：平面应变按
+ * CAX8R 的 2x2 四点减缩积分不设沙漏项。二维大变形模式还支持完全积分
+ * CPE3/CPE4/CPE6/CPE8、CPS3/CPS4/CPS6/CPS8、CAX3/CAX4/CAX6/CAX8 的
+ * 可压缩超弹性：平面应变/轴对称构造三维变形梯度后调用既有超弹性应力
+ * 与材料切线，平面应力以标量二分求 Szz=0 的厚度伸长 λz 并缩聚面内切线；
+ * 二维塑性/蠕变、二维减缩超弹性、温度载荷和二维接触/绑定在大变形模式
+ * 明确拒绝。小应变模式支持全部二维材料非线性：平面应变按
  * [xx,yy,0,xy,0,0] 应变装配，轴对称使用 [rr,轴向,环向,rz,0,0] 应变和
  * 2*pi*r 体积测度，平面应力把面外应变作为未知量求解 σzz=0 并缩聚面内一致
  * 切线；二维装配仅使用与二维自由度对应的 B 行，但材料更新始终使用完整六分量
@@ -322,10 +548,18 @@ int nl_solid_internal(const CcxNlElementCache *cache,
                               cache->element->id);
                 return error->code;
             }
-            if (hyperelastic || cache->material->plastic_defined ||
+            if (cache->material->plastic_defined ||
                 cache->material->creep_defined) {
                 ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                              "二维实体的几何非线性暂不支持塑性、蠕变或"
+                              "二维实体的几何非线性暂不支持塑性或蠕变材料：%"
+                              PRId64,
+                              cache->element->id);
+                return error->code;
+            }
+            if (hyperelastic &&
+                !nl_solid_2d_hyperelastic_supported(cache->element->type)) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "二维减缩积分实体的几何非线性暂不支持"
                               "超弹性材料：%" PRId64,
                               cache->element->id);
                 return error->code;
@@ -582,9 +816,17 @@ int nl_solid_internal(const CcxNlElementCache *cache,
             double out_of_plane = 0.0;
             double stretch = 1.0;
 
-            status = nl_solid_plane_stress_stvk(
-                &point_material, strain[0], strain[1], &out_of_plane,
-                &stretch, error);
+            if (hyperelastic) {
+                status = nl_solid_plane_stress_hyperelastic_solve(
+                    &point_material, deformation, &stretch, error);
+                if (status == CCX_OK) {
+                    out_of_plane = 0.5 * (stretch * stretch - 1.0);
+                }
+            } else {
+                status = nl_solid_plane_stress_stvk(
+                    &point_material, strain[0], strain[1], &out_of_plane,
+                    &stretch, error);
+            }
             if (status != CCX_OK) {
                 return status;
             }
@@ -604,6 +846,9 @@ int nl_solid_internal(const CcxNlElementCache *cache,
         if (hyperelastic) {
             status = ccx_neo_hooke_stress_tangent(
                 &point_material, deformation, stress, d_matrix, error);
+            if (status == CCX_OK && plane_stress_large) {
+                status = nl_solid_plane_stress_tangent(d_matrix, error);
+            }
             if (status == CCX_OK && trial_history != NULL) {
                 trial_history[point] = (history != NULL) ? history[point]
                                                          : zero_history;

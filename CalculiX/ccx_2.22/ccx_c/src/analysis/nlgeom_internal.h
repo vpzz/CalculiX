@@ -148,6 +148,7 @@ int nl_build_element_cache(const CcxModel *model, ccx_int element_index, CcxNlEl
 int nl_update_element_temperature_material( CcxNlElementCache *cache, const double *temperature_total, CcxError *error);
 int nl_solid_2d_material_supported(CcxElementType type);
 int nl_solid_2d_nlgeom_supported(CcxElementType type);
+int nl_solid_2d_hyperelastic_supported(CcxElementType type);
 int nl_solid_internal(const CcxNlElementCache *cache, const double *u_local, double *f_local, double *k_local, CcxSolidPointResult *points, int *point_count, const CcxMaterialHistory *history, CcxMaterialHistory *trial_history, const double *nodal_temperature, const double *nodal_total_temperature, double time_increment, double step_time, CcxError *error);
 int nl_truss_internal(const CcxNlElementCache *cache, const double *u_local, double *f_local, double *k_local, const double *nodal_temperature_change, CcxError *error);
 int nl_connection_internal(const CcxNlElementCache *cache, const double *u_local, double *f_local, double *k_local, CcxError *error);

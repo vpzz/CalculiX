@@ -1,4 +1,4 @@
-# 阶段1至阶段9功能与模块对应表（含阶段10至阶段34扩展）
+# 阶段1至阶段9功能与模块对应表（含阶段10至阶段37扩展）
 
 阶段1至阶段9各会话完成报告中的限制已合并去重到 `records/limitations.md`；本文件保留按功能模块和阶段的原始登记。
 
@@ -460,3 +460,14 @@
 | 壳非零 `OFFSET` 与 `NODAL THICKNESS` 组合 | 移除 `src/input/input_section.c`、`src/model/model_section.c`、`src/elements/shell.c` 的 OFFSET + 节点厚度拒绝；`src/elements/shell.c` 的 `shell_strain_matrices`、`ccx_shell_stiffness`、`ccx_shell_mass`、`ccx_shell_geometric_stiffness`、`ccx_shell_integration_results`、`ccx_shell_centrifugal_load` 等改为积分点局部 `t(ξ)`、`e(ξ)=offset*t(ξ)` 直接积分；`src/elements/shell_loads.c` 的重力/离心/热/压力载荷 | 变厚度壳 `u_m=u+eθy`、`v_m=v-eθx`，膜应变及钻转偏移矩阵按乘积法则包含 `de/dx`、`de/dy` 项；弯曲/横向剪切约定不变；质量含 `ρt`、`ρt³/12`、`ρt e` 耦合和 `ρt e²` 平行轴项；重力/离心产生偏移力矩，离心位置计 `e(ξ)e3`，热载荷按含偏移膜矩阵积分，压力仍按平壳中面法向载荷且不产生偏移力矩；结果仍输出中面膜应力/总膜应变；均匀节点厚度偏移退化为阶段23，零偏移退化为阶段21 |
 | 壳组合分析路径与显式动力质量 | `src/analysis/analysis.c`、`src/analysis/dynamics_system.c` 既有壳几何构造传入 `offset` 与节点厚度；`src/analysis/dynamics.c` 新增 `ccx_dynamics_model_has_shell_offset` 联合偏移质量路径，`src/analysis/dynamics_state.c` 对含非零壳偏移的单元使用局部一致质量块装配 | 线性静力、线性静力预载、模态、屈曲、隐式/显式动力、线性温度、`GRAV`、`CENTRIF`、`*DLOAD P`、`*DSLOAD P` 路径一致；存在非零壳偏移时显式动力经 SPOOLES 求解一致质量方程，零偏移保持既有对角质量路径；几何/材料/接触非线性与壳偏移组合及接触/绑定与壳偏移/节点厚度组合仍明确拒绝 |
 | 测试与官方算例 | `tests/test_core.c`、`tests/test_structures.c`、`tests/test_eigen.c`、`tests/test_dynamics.c`、`tests/test_nlgeom.c`（阶段36新增/更新函数见 `records/tests.md`） | 自建断言由 28268 增至 29771（`test_core` 407→427、`test_structures` 10015→11357、`test_eigen` 1360→1432、`test_dynamics` 332→398、`test_nlgeom` 2457→2460，其余不变）；覆盖解析字段/错误、全梁类型与 RECT/CIRC/PIPE/BOX 变换等价/刚体/质量/载荷/纯弯结果、PIPE/BOX 偏心轴载/温度/重力/离心整体、模态/屈曲/隐式与显式动力一致性，全壳型均匀节点厚度偏移等价、变厚度偏移 `de/dx` 解析能量与结果、质量/平行轴、载荷力/力矩、整体热膨胀/重力/离心/压力/DSLOAD，以及非线性组合拒绝；阶段36未新增官方算例，保持 22 个官方算例、49 项比较和阶段9集成检查 4 组全部回归通过 |
+
+## 阶段37二维完全积分超弹性扩展
+
+以下功能在阶段36之后新增，当前有效限制以 `records/limitations.md` 的阶段10至阶段37节为准。
+
+| 功能 | 新模块/接口 | 验证 |
+| --- | --- | --- |
+| 二维完全积分超弹性类型与校验 | `src/analysis/nlgeom_solid.c` 的 `nl_solid_2d_hyperelastic_supported`；`src/analysis/nlgeom.c` 的 `model_has_plastic_or_creep` 与 `nl_validate_geometry`；`src/analysis/nlgeom_solid.c` 的 `nl_solid_internal` 入口校验 | 完全积分平面应变 `CPE3/CPE4/CPE6/CPE8`、平面应力 `CPS3/CPS4/CPS6/CPS8` 和轴对称 `CAX3/CAX4/CAX6/CAX8` 支持 `*STEP,NLGEOM` + 全部现有可压缩 `*HYPERELASTIC` 模型（Neo-Hooke/Mooney-Rivlin/Yeoh/Arruda-Boyce/Ogden N=1..3/POLYNOMIAL N=1..3/REDUCED POLYNOMIAL N=1..3）；二维减缩积分 `CPS4R/CPE4R/CAX4R/CAX8R` 超弹性、二维超弹性与 `*PLASTIC`/`*CREEP` 材料共存、温度场、接触/绑定均明确报错；未启用 `*STEP,NLGEOM`、`D_i=0`、温度依赖数据、`N>3` 等既有拒绝保持；三维/非实体原有超弹性路径不变 |
+| 二维超弹性变形梯度与平面应力 λz | `include/material_nl.h`、`src/materials/material_nl.c` 新增 `ccx_material_hyperelastic_stress`；`src/analysis/nlgeom_solid.c` 新增局部 `nl_solid_hyperelastic_szz`、`nl_solid_plane_stress_hyperelastic_solve` 并复用 `nl_solid_plane_stress_tangent` | 平面应变取面内 2x2 变形梯度与 `Fzz=1`；轴对称取 `r_cur=ΣN_i(r_i+u_ri)`、`Fzz=λθ=r_cur/r_ref`；均由 3D `C=F^T F` 调用既有超弹性应力和材料切线；平面应力以 `1/det(F_in)` 为初值按倍增/减半扩展区间并用二分法求解 `Szz(λz)=0`，检查区间、`λz>0`、有限与收敛，失败明确报错；面内应力用完整切线按 `D_ab-D_a2 D_2b/D_22` 缩聚，与二维几何刚度组成总切线；积分点输出 Green-Lagrange 应变（平面应力含 `Ezz=0.5(λz²-1)`）和 Cauchy 应力 `F*S*F^T/J`（`σzz≈0`），节点外推与 `.dat`/`.frd`/`.sta`/`.cvg` 沿用既有路径 |
+| 二维超弹性单元装配与载荷 | `src/analysis/nlgeom_solid.c` 的 `nl_solid_internal` 二维大变形分支和既有装配/外推路径；`src/analysis/nlgeom.c` 增量、线搜索、回退、载荷与输出路径 | 沿用二维 B 矩阵、参考构型厚度或 `2*pi*r` 测度、面内材料加几何切线（轴对称含环向项）；压力/重力/离心死载荷、振幅、`*STATIC,DIRECT`、多增量、`*STEP,INC` 上限、自动增量回退、齐次 MPC/非零指定位移和结果输出复用既有框架 |
+| 测试与官方算例 | `tests/test_nlgeom.c` 新增阶段37测试函数（详细列表见 `records/tests.md`）并更新 `test_2d_nlgeom_rejections` | 覆盖 12 种类型正例与小应变线弹性等效、全部现有超弹性模型及 N=1..3（CPE4/CPS4/CAX4）、二维与同构 C3D8 的应变/应力/节点力/切线子块及能量一致、平面应变双轴/单轴/简单剪切解析、平面应力单轴多伸长解析与厚度收缩、轴对称均匀拉伸解析、有限刚体转动客观性、切线对称/中心差分/能量共轭、12 种类型大变形规定位移、压力/重力/离心/振幅/增量上限/回退与结果输出、错误边界；`test_nlgeom` 2460→4250 项（+1790），自建断言合计 29771→31561 项；阶段37未新增官方算例（官方 `test/` 中 `beamnh.inp`/`beamog.inp` 为三维 C3D20R 超弹性，其余无二维超弹性独立算例），保持 22 个官方算例、49 项比较和阶段9集成检查 4 组全部回归通过 |

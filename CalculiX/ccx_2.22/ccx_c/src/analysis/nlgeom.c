@@ -22,6 +22,26 @@ static int model_has_tied_interaction(const CcxModel *model)
 }
 
 /*
+ * 判断模型中是否存在塑性或蠕变材料定义。
+ * model：模型。
+ * 返回值：存在 *PLASTIC 或 *CREEP 材料返回 1，否则返回 0。
+ * 二维实体的几何非线性只新开放超弹性材料，模型中出现塑性或蠕变材料时
+ * 仍需明确拒绝，避免与二维超弹性或线弹性大变形路径静默混合。
+ */
+static int model_has_plastic_or_creep(const CcxModel *model)
+{
+    ccx_int i;
+
+    for (i = 0; i < model->material_count; ++i) {
+        if (model->materials[i].plastic_defined ||
+            model->materials[i].creep_defined) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/*
  * 检查模型在几何或材料非线性增量静力分析下的适用条件。
  * model：模型；spec：分析请求；error：错误对象。
  * 返回值：适用返回 CCX_OK，否则返回相应错误码。
@@ -33,6 +53,7 @@ static int nl_validate_geometry(const CcxModel *model,
     ccx_int i;
     int status;
     int has_material_nonlinear = ccx_model_has_material_nonlinearity(model);
+    int has_plastic_or_creep = model_has_plastic_or_creep(model);
     int small_strain_material = (!spec->nlgeom && has_material_nonlinear);
     int has_contact_constraint =
         (model->contact_pair_count > 0 || model->tie_count > 0 ||
@@ -96,9 +117,17 @@ static int nl_validate_geometry(const CcxModel *model,
                                   element->id);
                     return error->code;
                 }
-                if (has_material_nonlinear) {
+                if (has_plastic_or_creep) {
                     ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                                  "二维实体的几何非线性暂不支持塑性、蠕变或"
+                                  "二维实体的几何非线性暂不支持塑性或蠕变"
+                                  "材料：%" PRId64,
+                                  element->id);
+                    return error->code;
+                }
+                if (material != NULL && material->hyperelastic_defined &&
+                    !nl_solid_2d_hyperelastic_supported(element->type)) {
+                    ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                                  "二维减缩积分实体的几何非线性暂不支持"
                                   "超弹性材料：%" PRId64,
                                   element->id);
                     return error->code;
@@ -191,10 +220,13 @@ static int nl_validate_geometry(const CcxModel *model,
                 return error->code;
             }
             if (material != NULL && material->hyperelastic_defined) {
-                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                              "二维实体暂不支持 *HYPERELASTIC 材料：%" PRId64,
-                              element->id);
-                return error->code;
+                if (!nl_solid_2d_hyperelastic_supported(element->type)) {
+                    ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                                  "二维减缩积分实体暂不支持 *HYPERELASTIC "
+                                  "材料：%" PRId64,
+                                  element->id);
+                    return error->code;
+                }
             }
         }
         if (material != NULL && material->hyperelastic_defined &&

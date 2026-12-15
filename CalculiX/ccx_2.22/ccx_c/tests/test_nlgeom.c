@@ -15,6 +15,9 @@ static int g_nl_checks = 0;
 static int g_nl_failures = 0;
 static const char *g_nl_workdir = ".";
 
+static int parse_nl_case(const char *name, const char *text, CcxModel *model,
+                         CcxAnalysisSpec *spec, CcxError *error);
+
 #define NL_REQUIRE(condition, message)                                       \
     do {                                                                      \
         ++g_nl_checks;                                                        \
@@ -282,6 +285,246 @@ static const char *const nl_2d_cps_block_mesh_text =
     "*NSET,NSET=RIGHT\n3,6,9\n"
     "*NSET,NSET=BOT\n1,2,3\n"
     "*NSET,NSET=TOP\n7,8,9\n";
+
+/*
+ * 独立计算三维可压缩 Neo-Hooke 模型的第二 Piola-Kirchhoff 应力和 Cauchy 应力。
+ * c10：Neo-Hooke 参数 C10；d1：体积参数 D1；
+ * deformation：3x3 变形梯度 F，行 i 列 j 表示 dx_i/dX_j；
+ * second_piola：输出六分量第二 Piola-Kirchhoff 应力；
+ * cauchy：输出六分量 Cauchy 应力。
+ * 无返回值；按 U=C10*(I1_bar-3)+(J-1)^2/D1 解析公式
+ * S=2*C10*J^(-2/3)*I - (2/3)*C10*J^(-2/3)*I1*C^(-1)
+ *   + 2*J*(J-1)/D1*C^(-1)，sigma=F*S*F^T/J 计算，供二维超弹性解析
+ * 和厚度伸长参考解使用，不调用被测实现。
+ */
+static void nl_test_neohooke_reference(const double c10, const double d1,
+                                       const double deformation[3][3],
+                                       double second_piola[6],
+                                       double cauchy[6])
+{
+    double c[3][3];
+    double inverse[3][3];
+    double s[3][3];
+    double sigma[3][3];
+    double det_c;
+    double jacobian;
+    double i1;
+    double jm23;
+    double a;
+    double volume;
+    double value;
+    int i;
+    int j;
+    int k;
+    int l;
+
+    for (i = 0; i < 3; ++i) {
+        for (j = 0; j < 3; ++j) {
+            value = 0.0;
+            for (k = 0; k < 3; ++k) {
+                value += deformation[k][i] * deformation[k][j];
+            }
+            c[i][j] = value;
+        }
+    }
+    det_c = nl_mat3_det(c);
+    jacobian = sqrt(det_c);
+    inverse[0][0] = (c[1][1] * c[2][2] - c[1][2] * c[2][1]) / det_c;
+    inverse[0][1] = (c[0][2] * c[2][1] - c[0][1] * c[2][2]) / det_c;
+    inverse[0][2] = (c[0][1] * c[1][2] - c[0][2] * c[1][1]) / det_c;
+    inverse[1][0] = inverse[0][1];
+    inverse[1][1] = (c[0][0] * c[2][2] - c[0][2] * c[2][0]) / det_c;
+    inverse[1][2] = (c[0][2] * c[1][0] - c[0][0] * c[1][2]) / det_c;
+    inverse[2][0] = inverse[0][2];
+    inverse[2][1] = inverse[1][2];
+    inverse[2][2] = (c[0][0] * c[1][1] - c[0][1] * c[1][0]) / det_c;
+    i1 = c[0][0] + c[1][1] + c[2][2];
+    jm23 = pow(jacobian, -2.0 / 3.0);
+    a = 2.0 * c10 * jm23;
+    volume = -(2.0 / 3.0) * c10 * jm23 * i1 +
+             2.0 * jacobian * (jacobian - 1.0) / d1;
+    for (i = 0; i < 3; ++i) {
+        for (j = 0; j < 3; ++j) {
+            s[i][j] = a * ((i == j) ? 1.0 : 0.0) + volume * inverse[i][j];
+        }
+    }
+    second_piola[0] = s[0][0];
+    second_piola[1] = s[1][1];
+    second_piola[2] = s[2][2];
+    second_piola[3] = s[0][1];
+    second_piola[4] = s[0][2];
+    second_piola[5] = s[1][2];
+    for (i = 0; i < 3; ++i) {
+        for (j = 0; j < 3; ++j) {
+            value = 0.0;
+            for (k = 0; k < 3; ++k) {
+                for (l = 0; l < 3; ++l) {
+                    value += deformation[i][k] * s[k][l] *
+                             deformation[j][l];
+                }
+            }
+            sigma[i][j] = value / jacobian;
+        }
+    }
+    cauchy[0] = sigma[0][0];
+    cauchy[1] = sigma[1][1];
+    cauchy[2] = sigma[2][2];
+    cauchy[3] = sigma[0][1];
+    cauchy[4] = sigma[0][2];
+    cauchy[5] = sigma[1][2];
+}
+
+/*
+ * 用独立解析公式求 Neo-Hooke 平面应变或平面应力单轴拉伸的横向伸长。
+ * c10、d1：Neo-Hooke 参数；lambda_y：轴向伸长；
+ * plane_strain：非零表示平面应变（Fzz=1），零表示平面应力（Fzz=横向伸长）；
+ * 返回值：满足 Sxx=0 的横向正伸长。
+ * 对 Sxx(lambda_x) 在 [1e-4,10] 内用二分法求根，不调用被测求解器。
+ */
+static double nl_test_neohooke_lateral_stretch(double c10, double d1,
+                                               double lambda_y,
+                                               int plane_strain)
+{
+    double low = 1.0e-4;
+    double high = 10.0;
+    double mid;
+    double deformation[3][3];
+    double second_piola[6];
+    double cauchy[6];
+    int iteration;
+
+    for (iteration = 0; iteration < 120; ++iteration) {
+        mid = 0.5 * (low + high);
+        memset(deformation, 0, sizeof(deformation));
+        deformation[0][0] = mid;
+        deformation[1][1] = lambda_y;
+        deformation[2][2] = plane_strain ? 1.0 : mid;
+        nl_test_neohooke_reference(c10, d1,
+                                   (const double (*)[3])deformation,
+                                   second_piola, cauchy);
+        if (second_piola[0] > 0.0) {
+            high = mid;
+        } else {
+            low = mid;
+        }
+    }
+    return 0.5 * (low + high);
+}
+
+/*
+ * 解析包含单个二维超弹性单元的测试输入并建立单元缓存。
+ * name：测试输入文件名；mesh：单单元网格文本；section：*SOLID SECTION 数据行；
+ * hyper_text：材料非线性文本；model、spec、cache：输出模型、分析请求和缓存；
+ * error：错误对象。返回值：成功返回 CCX_OK，否则返回相应错误码。
+ * 分析步固定为 *STEP,NLGEOM 和空 *STATIC，用于直接调用内部单元接口。
+ */
+static int nl_test_parse_hyper_element(const char *name, const char *mesh,
+                                       const char *section,
+                                       const char *hyper_text,
+                                       CcxModel *model, CcxAnalysisSpec *spec,
+                                       CcxNlElementCache *cache,
+                                       CcxError *error)
+{
+    char text[8192];
+    size_t used = 0;
+    int status;
+
+    if (!append_format(text, sizeof(text), &used, "%s", mesh) ||
+        !append_format(text, sizeof(text), &used,
+                       "*MATERIAL,NAME=M\n%s"
+                       "*SOLID SECTION,ELSET=E,MATERIAL=M\n%s"
+                       "*BOUNDARY\n1,2,2\n"
+                       "*STEP,NLGEOM\n*STATIC\n*END STEP\n",
+                       hyper_text, section)) {
+        ccx_error_set(error, CCX_ERR_IO, 0, "构造二维超弹性单元输入失败");
+        return error->code;
+    }
+    ccx_model_init(model);
+    ccx_analysis_spec_init(spec);
+    ccx_error_init(error);
+    status = parse_nl_case(name, text, model, spec, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = nl_build_element_cache(model, 0, cache, error);
+    if (status == CCX_OK) {
+        cache->small_strain = 0;
+        cache->symmetrize_tangent = 0;
+    }
+    return status;
+}
+
+/*
+ * 阶段37二维超弹性测试覆盖的可压缩超弹性材料文本。
+ * 依次覆盖 Neo-Hooke、Mooney-Rivlin、Yeoh、Arruda-Boyce、Ogden N=1/2/3、
+ * 多项式 N=1/2/3 和减缩多项式 N=1/2/3，全部采用正的 D 参数。
+ */
+static const char *const nl_hyperelastic_material_texts[13] = {
+    "*HYPERELASTIC,NEO HOOKE\n50.,0.001\n",
+    "*HYPERELASTIC,MOONEY-RIVLIN\n30.,20.,0.002\n",
+    "*HYPERELASTIC,YEOH\n50.,10.,5.,0.001,0.002,0.003\n",
+    "*HYPERELASTIC,ARRUDA-BOYCE\n100.,1000.,0.001\n",
+    "*HYPERELASTIC,OGDEN,N=1\n3.4,2.1,0.001\n",
+    "*HYPERELASTIC,OGDEN,N=2\n3.4,2.1,0.5,3.0,0.001,0.002\n",
+    "*HYPERELASTIC,OGDEN,N=3\n"
+    "3.4,2.1,0.5,3.0,0.2,4.0,0.001,0.002\n0.003\n",
+    "*HYPERELASTIC,POLYNOMIAL,N=1\n30.,20.,0.001\n",
+    "*HYPERELASTIC,POLYNOMIAL,N=2\n"
+    "30.,20.,1.,1.,1.,0.001,0.002\n",
+    "*HYPERELASTIC,POLYNOMIAL,N=3\n"
+    "30.,20.,0.,0.,0.,0.,0.,0.,0.,0.001,0.002,0.003\n",
+    "*HYPERELASTIC,REDUCED POLYNOMIAL,N=1\n30.,0.001\n",
+    "*HYPERELASTIC,REDUCED POLYNOMIAL,N=2\n30.,1.,0.001,0.002\n",
+    "*HYPERELASTIC,REDUCED POLYNOMIAL,N=3\n"
+    "30.,1.,0.1,0.001,0.002,0.003\n"
+};
+
+/*
+ * 由超弹性材料在单位变形处的切线提取小应变等效线弹性模量和泊松比。
+ * material：含超弹性定义的材料；young、poisson：输出等效 E 和 nu；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，切线或推导的弹性常数无效返回相应错误码。
+ * 在 F=I 处调用超弹性应力切线，取 D[xx][yy] 为 Lamé 常数 lambda、
+ * D[xy][xy] 为剪切模量 mu，再由 E=mu(3*lambda+2*mu)/(lambda+mu)、
+ * nu=lambda/(2*(lambda+mu)) 换算；该换算只用于二维小载荷线弹性对照。
+ */
+static int nl_test_hyperelastic_moduli(const CcxMaterial *material,
+                                       double *young, double *poisson,
+                                       CcxError *error)
+{
+    double deformation[3][3] = {
+        {1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}
+    };
+    double stress[6];
+    double tangent[36];
+    double lambda;
+    double shear;
+    double denominator;
+    int status;
+
+    status = ccx_neo_hooke_stress_tangent(material, deformation, stress,
+                                          tangent, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    lambda = tangent[0 * 6 + 1];
+    shear = tangent[3 * 6 + 3];
+    denominator = lambda + shear;
+    if (!(shear > 0.0) || !isfinite(shear) || !(denominator > 0.0) ||
+        !isfinite(denominator) || !isfinite(lambda)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "超弹性小应变等效弹性常数无效：%s", material->name);
+        return error->code;
+    }
+    *young = shear * (3.0 * lambda + 2.0 * shear) / denominator;
+    *poisson = lambda / (2.0 * denominator);
+    if (!(*young > 0.0) || !isfinite(*young) || !isfinite(*poisson)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "超弹性小应变等效模量无效：%s", material->name);
+        return error->code;
+    }
+    return CCX_OK;
+}
 
 /*
  * 在测试工作目录写出输入文本并解析为模型和分析请求。
@@ -3606,6 +3849,8 @@ static void test_2d_nlgeom_rejections(void)
         "*ELASTIC\n1000.,0.3\n*CREEP,LAW=NORTON\n1.e-5,1.,0.\n";
     static const char *const hyper_material =
         "*HYPERELASTIC,NEO HOOKE\n50.,0.001\n";
+    static const char *const hyper_temp_material =
+        "*HYPERELASTIC,NEO HOOKE\n50.,0.001\n*EXPANSION\n1.e-5\n";
     static const char *const elastic_material =
         "*ELASTIC\n1000.,0.3\n*EXPANSION\n1.e-5\n";
     static const char *const tie_input =
@@ -3657,8 +3902,7 @@ static void test_2d_nlgeom_rejections(void)
             plastic_material, creep_material, hyper_material
         };
         const char *material_tokens[3] = {
-            "塑性、蠕变或超弹性", "塑性、蠕变或超弹性",
-            "塑性、蠕变或超弹性"
+            "塑性或蠕变", "塑性或蠕变", "减缩"
         };
         for (i = 0; i < 4; ++i) {
             int material_index;
@@ -3709,10 +3953,11 @@ static void test_2d_nlgeom_rejections(void)
         }
     }
 
-    /* 二维几何非线性与塑性、蠕变、超弹性、温度及接触/绑定组合应拒绝。 */
+    /* 二维几何非线性与塑性、蠕变、超弹性温度及接触/绑定组合应拒绝。 */
     {
         const char *material_texts[4] = {
-            plastic_material, creep_material, hyper_material, elastic_material
+            plastic_material, creep_material, hyper_temp_material,
+            elastic_material
         };
         const char *mesh_texts[4] = {
             nl_2d_meshes[1], nl_2d_meshes[5], nl_2d_meshes[1],
@@ -3727,12 +3972,11 @@ static void test_2d_nlgeom_rejections(void)
             nl_2d_loads[1]
         };
         const char *extras[4] = {
-            "", "", "",
+            "", "", "*TEMPERATURE\nNALL,100.\n",
             "*TEMPERATURE\nNALL,100.\n"
         };
         const char *tokens[4] = {
-            "塑性、蠕变或超弹性", "塑性、蠕变或超弹性",
-            "塑性、蠕变或超弹性", "温度载荷"
+            "塑性或蠕变", "塑性或蠕变", "温度载荷", "温度载荷"
         };
         for (i = 0; i < 4; ++i) {
             snprintf(text, sizeof(text),
@@ -3755,15 +3999,15 @@ static void test_2d_nlgeom_rejections(void)
     }
     {
         const char *material_texts[4] = {
-            plastic_material, creep_material, hyper_material, elastic_material
+            plastic_material, creep_material, hyper_temp_material,
+            elastic_material
         };
         const char *extras[4] = {
-            "", "", "",
+            "", "", "*TEMPERATURE\nNALL,100.\n",
             "*TEMPERATURE\nNALL,100.\n"
         };
         const char *tokens[4] = {
-            "塑性、蠕变或超弹性", "塑性、蠕变或超弹性",
-            "塑性、蠕变或超弹性", "温度载荷"
+            "塑性或蠕变", "塑性或蠕变", "温度载荷", "温度载荷"
         };
 
         /* 平面应力 CPS4 与塑性、蠕变、超弹性、温度组合也应拒绝。 */
@@ -6725,6 +6969,1768 @@ static void test_2d_reduced_nlgeom_results_output(void)
 }
 
 /*
+ * 测试十二种二维完全积分实体在 *STEP,NLGEOM 下的 Neo-Hooke 超弹性正例
+ * 和小应变极限：每种单元分别运行超弹性小载荷与等效线弹性静力，比较位移
+ * 和反力，检查平面应力单元 σzz 近似为零。
+ */
+static void test_2d_hyperelastic_element_types(void)
+{
+    static const char *const names[12] = {
+        "CPE3", "CPE4", "CPE6", "CPE8",
+        "CPS3", "CPS4", "CPS6", "CPS8",
+        "CAX3", "CAX4", "CAX6", "CAX8"
+    };
+    const char *hyper_material =
+        "*MATERIAL,NAME=M\n*HYPERELASTIC,NEO HOOKE\n50.,0.001\n";
+    const double young = 295.08196721311475;
+    const double poisson = 0.47540983606557374;
+    char linear_material[256];
+    char section_text[256];
+    char load_text[256];
+    char hyper_input[8192];
+    char linear_input[8192];
+    char name[128];
+    const char *print_text =
+        "*NODE PRINT,NSET=NALL\nU,RF\n"
+        "*EL PRINT,ELSET=E\nS,E\n";
+    int type_index;
+    int status;
+
+    snprintf(linear_material, sizeof(linear_material),
+             "*MATERIAL,NAME=M\n*ELASTIC\n%.17g,%.17g\n", young, poisson);
+    for (type_index = 0; type_index < 12; ++type_index) {
+        CcxModel hyper_model;
+        CcxAnalysisSpec hyper_spec;
+        CcxStaticResult hyper_result;
+        CcxModel linear_model;
+        CcxAnalysisSpec linear_spec;
+        CcxStaticResult linear_result;
+        CcxError error;
+        const char *mesh;
+        const char *section;
+        const char *boundary;
+        const char *load;
+        size_t dof_count;
+        size_t stress_count;
+        double scale;
+        double difference;
+        size_t i;
+
+        if (type_index < 4) {
+            mesh = nl_2d_meshes[type_index];
+            section = nl_2d_sections[type_index];
+            boundary = nl_2d_boundaries[type_index];
+            load = nl_2d_loads[type_index];
+        } else if (type_index < 8) {
+            int index = type_index - 4;
+
+            mesh = nl_2d_cps_meshes[index];
+            section = nl_2d_sections[index];
+            boundary = nl_2d_boundaries[index];
+            load = nl_2d_loads[index];
+        } else {
+            int index = type_index - 4;
+
+            mesh = nl_2d_meshes[index];
+            section = nl_2d_sections[index];
+            boundary = nl_2d_boundaries[index];
+            load = nl_2d_loads[index];
+        }
+        snprintf(load_text, sizeof(load_text), "*CLOAD\n%s", load);
+        snprintf(section_text, sizeof(section_text),
+                 "*SOLID SECTION,ELSET=E,MATERIAL=M\n%s", section);
+        NL_REQUIRE(build_2d_nl_case_text(
+                       hyper_input, sizeof(hyper_input), mesh, NULL, NULL,
+                       hyper_material, section_text, boundary, "", ",NLGEOM",
+                       "*STATIC\n1.,1.\n", "", load_text, print_text),
+                   "构造二维超弹性单元输入失败");
+        snprintf(name, sizeof(name), "nl_2d_hyper_type_%s.inp",
+                 names[type_index]);
+        status = run_nl_case(name, hyper_input, &hyper_model, &hyper_spec,
+                             &hyper_result, &error);
+        NL_REQUIRE(status == CCX_OK, error.message);
+        NL_REQUIRE(build_2d_nl_case_text(
+                       linear_input, sizeof(linear_input), mesh, NULL, NULL,
+                       linear_material, section_text, boundary, "", "",
+                       "*STATIC\n1.,1.\n", "", load_text, print_text),
+                   "构造二维等效线弹性单元输入失败");
+        snprintf(name, sizeof(name), "nl_2d_hyper_type_%s_linear.inp",
+                 names[type_index]);
+        status = run_nl_case(name, linear_input, &linear_model, &linear_spec,
+                             &linear_result, &error);
+        NL_REQUIRE(status == CCX_OK, error.message);
+        NL_CHECK(hyper_result.is_nonlinear == 1 &&
+                     linear_result.is_nonlinear == 0,
+                 "二维超弹性单元应走非线性静力路径");
+        dof_count = (size_t)hyper_model.node_count * 3;
+        stress_count =
+            (size_t)hyper_result.element_ip_offset[hyper_model.element_count] *
+            6;
+        scale = array_max_abs_value(linear_result.displacements, dof_count);
+        NL_CHECK(scale > 0.0, "二维超弹性小载荷应产生非零位移");
+        difference = array_max_abs_difference(
+            linear_result.displacements, hyper_result.displacements,
+            dof_count);
+        NL_CHECK(difference <= 1.0e-3 * fmax(scale, 1.0e-12) + 1.0e-12,
+                 "二维超弹性小载荷位移应与等效线弹性一致");
+        scale = array_max_abs_value(linear_result.reactions, dof_count);
+        difference = array_max_abs_difference(
+            linear_result.reactions, hyper_result.reactions, dof_count);
+        NL_CHECK(difference <= 1.0e-3 * fmax(scale, 1.0e-12) + 1.0e-12,
+                 "二维超弹性小载荷反力应与等效线弹性一致");
+        scale = array_max_abs_value(hyper_result.element_stress,
+                                    stress_count);
+        NL_CHECK(scale > 0.0 && isfinite(scale),
+                 "二维超弹性积分点应力应为有限非零值");
+        if (type_index >= 4 && type_index < 8) {
+            double max_zz = 0.0;
+
+            for (i = 0; i < stress_count / 6; ++i) {
+                max_zz = fmax(max_zz,
+                              fabs(hyper_result.element_stress[i * 6 + 2]));
+            }
+            NL_CHECK(max_zz <= 1.0e-6 * fmax(1.0, scale),
+                     "平面应力超弹性积分点 σzz 应近似为零");
+        }
+        ccx_static_result_free(&linear_result);
+        ccx_analysis_spec_free(&linear_spec);
+        ccx_model_free(&linear_model);
+        ccx_static_result_free(&hyper_result);
+        ccx_analysis_spec_free(&hyper_spec);
+        ccx_model_free(&hyper_model);
+    }
+}
+
+/*
+ * 测试全部现有可压缩超弹性模型及 N 取值在 CPE4、CPS4、CAX4 上的小应变
+ * 极限：由单位变形处切线提取等效 E、nu，再运行相同网格和载荷的线弹性
+ * 对照，比较位移和反力；同时检查平面应力 σzz 近似为零。
+ */
+static void test_2d_hyperelastic_models(void)
+{
+    const char *print_text =
+        "*NODE PRINT,NSET=NALL\nU,RF\n"
+        "*EL PRINT,ELSET=E\nS,E\n";
+    char hyper_material[512];
+    char linear_material[256];
+    char section_text[256];
+    char load_text[256];
+    char hyper_input[8192];
+    char linear_input[8192];
+    char name[128];
+    size_t material_index;
+    int model_type;
+    int status;
+
+    for (material_index = 0;
+         material_index <
+         sizeof(nl_hyperelastic_material_texts) /
+             sizeof(nl_hyperelastic_material_texts[0]);
+         ++material_index) {
+        for (model_type = 0; model_type < 3; ++model_type) {
+            CcxModel hyper_model;
+            CcxAnalysisSpec hyper_spec;
+            CcxStaticResult hyper_result;
+            CcxModel linear_model;
+            CcxAnalysisSpec linear_spec;
+            CcxStaticResult linear_result;
+            CcxError error;
+            const char *mesh;
+            const char *section;
+            const char *boundary;
+            const char *load;
+            double young = 0.0;
+            double poisson = 0.0;
+            size_t dof_count;
+            size_t stress_count;
+            double scale;
+            double difference;
+            size_t i;
+
+            if (model_type == 0) {
+                mesh = nl_2d_meshes[1];
+                section = "1.\n";
+                boundary = nl_2d_boundaries[1];
+                load = nl_2d_loads[1];
+            } else if (model_type == 1) {
+                mesh = nl_2d_cps_meshes[1];
+                section = "1.\n";
+                boundary = nl_2d_boundaries[1];
+                load = nl_2d_loads[1];
+            } else {
+                mesh = nl_2d_meshes[5];
+                section = "";
+                boundary = nl_2d_boundaries[5];
+                load = nl_2d_loads[5];
+            }
+            snprintf(hyper_material, sizeof(hyper_material),
+                     "*MATERIAL,NAME=M\n%s",
+                     nl_hyperelastic_material_texts[material_index]);
+            snprintf(section_text, sizeof(section_text),
+                     "*SOLID SECTION,ELSET=E,MATERIAL=M\n%s", section);
+            snprintf(load_text, sizeof(load_text), "*CLOAD\n%s", load);
+            NL_REQUIRE(build_2d_nl_case_text(
+                           hyper_input, sizeof(hyper_input), mesh, NULL,
+                           NULL, hyper_material, section_text, boundary, "",
+                           ",NLGEOM", "*STATIC\n1.,1.\n", "", load_text,
+                           print_text),
+                       "构造多模型二维超弹性输入失败");
+            snprintf(name, sizeof(name),
+                     "nl_2d_hyper_model%zu_type%d.inp", material_index,
+                     model_type);
+            status = run_nl_case(name, hyper_input, &hyper_model,
+                                 &hyper_spec, &hyper_result, &error);
+            NL_REQUIRE(status == CCX_OK, error.message);
+            status = nl_test_hyperelastic_moduli(
+                &hyper_model.materials[0], &young, &poisson, &error);
+            NL_REQUIRE(status == CCX_OK, error.message);
+            snprintf(linear_material, sizeof(linear_material),
+                     "*MATERIAL,NAME=M\n*ELASTIC\n%.17g,%.17g\n", young,
+                     poisson);
+            NL_REQUIRE(build_2d_nl_case_text(
+                           linear_input, sizeof(linear_input), mesh, NULL,
+                           NULL, linear_material, section_text, boundary,
+                           "", "",
+                           "*STATIC\n1.,1.\n", "", load_text, print_text),
+                       "构造多模型等效线弹性输入失败");
+            snprintf(name, sizeof(name),
+                     "nl_2d_hyper_model%zu_type%d_linear.inp",
+                     material_index, model_type);
+            status = run_nl_case(name, linear_input, &linear_model,
+                                 &linear_spec, &linear_result, &error);
+            NL_REQUIRE(status == CCX_OK, error.message);
+            NL_CHECK(hyper_result.is_nonlinear == 1 &&
+                         linear_result.is_nonlinear == 0,
+                     "多模型二维超弹性应走非线性静力路径");
+            dof_count = (size_t)hyper_model.node_count * 3;
+            stress_count =
+                (size_t)hyper_result
+                    .element_ip_offset[hyper_model.element_count] *
+                6;
+            scale = array_max_abs_value(linear_result.displacements,
+                                        dof_count);
+            NL_CHECK(scale > 0.0,
+                     "多模型二维超弹性小载荷应产生非零位移");
+            difference = array_max_abs_difference(
+                linear_result.displacements, hyper_result.displacements,
+                dof_count);
+            NL_CHECK(difference <= 2.0e-3 * fmax(scale, 1.0e-12) +
+                                       1.0e-12,
+                     "多模型二维超弹性小载荷位移应与等效线弹性一致");
+            scale = array_max_abs_value(linear_result.reactions, dof_count);
+            difference = array_max_abs_difference(
+                linear_result.reactions, hyper_result.reactions, dof_count);
+            NL_CHECK(difference <= 2.0e-3 * fmax(scale, 1.0e-12) +
+                                       1.0e-12,
+                     "多模型二维超弹性小载荷反力应与等效线弹性一致");
+            scale = array_max_abs_value(hyper_result.element_stress,
+                                        stress_count);
+            NL_CHECK(scale > 0.0 && isfinite(scale),
+                     "多模型二维超弹性应力应为有限非零值");
+            if (model_type == 1) {
+                double max_zz = 0.0;
+
+                for (i = 0; i < stress_count / 6; ++i) {
+                    max_zz = fmax(
+                        max_zz,
+                        fabs(hyper_result.element_stress[i * 6 + 2]));
+                }
+                NL_CHECK(max_zz <= 1.0e-6 * fmax(1.0, scale),
+                         "多模型平面应力超弹性 σzz 应近似为零");
+            }
+            ccx_static_result_free(&linear_result);
+            ccx_analysis_spec_free(&linear_spec);
+            ccx_model_free(&linear_model);
+            ccx_static_result_free(&hyper_result);
+            ccx_analysis_spec_free(&hyper_spec);
+            ccx_model_free(&hyper_model);
+        }
+    }
+}
+
+/*
+ * 测试 CPE4 平面应变超弹性单元与同构 C3D8 三维单元在相同均质变形下
+ *的一致性和能量共轭：比较积分点 Green-Lagrange 应变/Cauchy 应力、平面内
+ * 节点力、切线子块和 f·u 与参考材料应力虚功。覆盖全部现有超弹性模型。
+ */
+static void test_2d_hyperelastic_3d_consistency(void)
+{
+    static const char *const cube_mesh =
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=E\n1,1,2,3,4,5,6,7,8\n";
+    const double f11 = 1.12;
+    const double f12 = 0.08;
+    const double f21 = -0.03;
+    const double f22 = 1.06;
+    size_t material_index;
+
+    for (material_index = 0;
+         material_index <
+         sizeof(nl_hyperelastic_material_texts) /
+             sizeof(nl_hyperelastic_material_texts[0]);
+         ++material_index) {
+        CcxModel model2;
+        CcxAnalysisSpec spec2;
+        CcxNlElementCache cache2;
+        CcxModel model3;
+        CcxAnalysisSpec spec3;
+        CcxNlElementCache cache3;
+        CcxError error;
+        CcxSolidPointResult points2[27];
+        CcxSolidPointResult points3[27];
+        double u2[CCX_MAX_ELEMENT_DOFS];
+        double u3[CCX_MAX_ELEMENT_DOFS];
+        double f2[CCX_MAX_ELEMENT_DOFS];
+        double f3[CCX_MAX_ELEMENT_DOFS];
+        double k2[CCX_MAX_ELEMENT_DOFS * CCX_MAX_ELEMENT_DOFS];
+        double k3[CCX_MAX_ELEMENT_DOFS * CCX_MAX_ELEMENT_DOFS];
+        double deformation[3][3];
+        double reference_stress[6];
+        double reference_tangent[36];
+        double h[3][3];
+        double dc[3][3];
+        double de[6];
+        double f_dot_u = 0.0;
+        double energy_derivative = 0.0;
+        double scale;
+        double max_difference;
+        int point_count2 = 0;
+        int point_count3 = 0;
+        int node;
+        int i;
+        int j;
+        int k;
+        int status;
+
+        status = nl_test_parse_hyper_element(
+            "nl_2d_hyper_3d2.inp", nl_2d_meshes[1], "1.\n",
+            nl_hyperelastic_material_texts[material_index], &model2, &spec2,
+            &cache2, &error);
+        NL_REQUIRE(status == CCX_OK, error.message);
+        NL_REQUIRE(cache2.solid.dimension == 2 &&
+                       cache2.node_count == 4,
+                   "二维超弹性对照单元缓存无效");
+        status = nl_test_parse_hyper_element(
+            "nl_2d_hyper_3d3.inp", cube_mesh, "",
+            nl_hyperelastic_material_texts[material_index], &model3, &spec3,
+            &cache3, &error);
+        NL_REQUIRE(status == CCX_OK, error.message);
+        NL_REQUIRE(cache3.solid.dimension == 3 &&
+                       cache3.node_count == 8,
+                   "三维超弹性对照单元缓存无效");
+        memset(u2, 0, sizeof(u2));
+        memset(u3, 0, sizeof(u3));
+        for (node = 0; node < 4; ++node) {
+            double x = cache2.reference_coordinates[node][0];
+            double y = cache2.reference_coordinates[node][1];
+            double ux = (f11 - 1.0) * x + f12 * y;
+            double uy = f21 * x + (f22 - 1.0) * y;
+
+            u2[node * 2] = ux;
+            u2[node * 2 + 1] = uy;
+            u3[node * 3] = ux;
+            u3[node * 3 + 1] = uy;
+            u3[(node + 4) * 3] = ux;
+            u3[(node + 4) * 3 + 1] = uy;
+        }
+        status = nl_solid_internal(&cache2, u2, f2, k2, points2,
+                                   &point_count2, NULL, NULL, NULL, NULL,
+                                   0.0, 0.0, &error);
+        NL_REQUIRE(status == CCX_OK, error.message);
+        status = nl_solid_internal(&cache3, u3, f3, k3, points3,
+                                   &point_count3, NULL, NULL, NULL, NULL,
+                                   0.0, 0.0, &error);
+        NL_REQUIRE(status == CCX_OK, error.message);
+        NL_CHECK(point_count2 == 4 && point_count3 == 8,
+                 "CPE4 与 C3D8 积分点数量应符合积分规则");
+        max_difference = 0.0;
+        scale = 1.0;
+        for (i = 0; i < 6; ++i) {
+            scale = fmax(scale, fabs(points2[0].strain[i]));
+            scale = fmax(scale, fabs(points2[0].stress[i]));
+        }
+        for (i = 0; i < point_count2; ++i) {
+            for (j = 0; j < 6; ++j) {
+                max_difference = fmax(
+                    max_difference,
+                    fabs(points2[i].strain[j] - points2[0].strain[j]));
+                max_difference = fmax(
+                    max_difference,
+                    fabs(points2[i].stress[j] - points2[0].stress[j]));
+            }
+        }
+        for (i = 0; i < point_count3; ++i) {
+            for (j = 0; j < 6; ++j) {
+                max_difference = fmax(
+                    max_difference,
+                    fabs(points3[i].strain[j] - points2[0].strain[j]));
+                max_difference = fmax(
+                    max_difference,
+                    fabs(points3[i].stress[j] - points2[0].stress[j]));
+            }
+        }
+        NL_CHECK(max_difference <= 1.0e-8 * scale,
+                 "二维与三维同构变形的应变和 Cauchy 应力应一致");
+        max_difference = 0.0;
+        scale = 0.0;
+        for (node = 0; node < 4; ++node) {
+            for (i = 0; i < 2; ++i) {
+                double combined = f3[node * 3 + i] +
+                                  f3[(node + 4) * 3 + i];
+
+                scale = fmax(scale, fabs(f2[node * 2 + i]));
+                max_difference = fmax(
+                    max_difference,
+                    fabs(combined - f2[node * 2 + i]));
+            }
+        }
+        NL_CHECK(max_difference <= 1.0e-7 * fmax(1.0, scale),
+                 "二维平面应变节点力应与三维同构路径叠加结果一致");
+        max_difference = 0.0;
+        scale = 0.0;
+        for (i = 0; i < 8; ++i) {
+            int node_i = i / 2;
+            int direction_i = i % 2;
+            int dof_i0 = node_i * 3 + direction_i;
+            int dof_i1 = (node_i + 4) * 3 + direction_i;
+
+            for (j = 0; j < 8; ++j) {
+                int node_j = j / 2;
+                int direction_j = j % 2;
+                int dof_j0 = node_j * 3 + direction_j;
+                int dof_j1 = (node_j + 4) * 3 + direction_j;
+                double candidate =
+                    k3[(size_t)dof_i0 * 24 + (size_t)dof_j0] +
+                    k3[(size_t)dof_i0 * 24 + (size_t)dof_j1] +
+                    k3[(size_t)dof_i1 * 24 + (size_t)dof_j0] +
+                    k3[(size_t)dof_i1 * 24 + (size_t)dof_j1];
+
+                scale = fmax(scale,
+                             fabs(k2[(size_t)i * 8 + (size_t)j]));
+                max_difference = fmax(
+                    max_difference,
+                    fabs(candidate -
+                         k2[(size_t)i * 8 + (size_t)j]));
+            }
+        }
+        NL_CHECK(max_difference <= 1.0e-7 * fmax(1.0, scale),
+                 "二维平面应变切线应与三维同构路径子块一致");
+        for (i = 0; i < 3; ++i) {
+            for (j = 0; j < 3; ++j) {
+                deformation[i][j] = (i == j) ? 1.0 : 0.0;
+            }
+        }
+        deformation[0][0] = f11;
+        deformation[0][1] = f12;
+        deformation[1][0] = f21;
+        deformation[1][1] = f22;
+        status = ccx_neo_hooke_stress_tangent(cache2.material, deformation,
+                                              reference_stress,
+                                              reference_tangent, &error);
+        NL_REQUIRE(status == CCX_OK, error.message);
+        for (i = 0; i < 3; ++i) {
+            for (j = 0; j < 3; ++j) {
+                h[i][j] = deformation[i][j] - ((i == j) ? 1.0 : 0.0);
+            }
+        }
+        for (i = 0; i < 3; ++i) {
+            for (j = 0; j < 3; ++j) {
+                dc[i][j] = 0.0;
+                for (k = 0; k < 3; ++k) {
+                    dc[i][j] += h[k][i] * deformation[k][j] +
+                                deformation[k][i] * h[k][j];
+                }
+            }
+        }
+        de[0] = 0.5 * dc[0][0];
+        de[1] = 0.5 * dc[1][1];
+        de[2] = 0.5 * dc[2][2];
+        de[3] = dc[0][1];
+        de[4] = dc[0][2];
+        de[5] = dc[1][2];
+        for (i = 0; i < 8; ++i) {
+            f_dot_u += f2[i] * u2[i];
+        }
+        for (i = 0; i < 6; ++i) {
+            energy_derivative += reference_stress[i] * de[i];
+        }
+        NL_CHECK(fabs(f_dot_u - energy_derivative) <=
+                     1.0e-7 * fmax(1.0, fabs(energy_derivative)),
+                 "二维超弹性内力虚功 f·u 应等于材料应力能量导数");
+        free(cache2.local_stiffness);
+        free(cache3.local_stiffness);
+        ccx_analysis_spec_free(&spec2);
+        ccx_model_free(&model2);
+        ccx_analysis_spec_free(&spec3);
+        ccx_model_free(&model3);
+    }
+}
+
+/*
+ * 测试平面应变 CPE4 块体 Neo-Hooke 超弹性大变形解析解：双轴规定位移、
+ * 单轴横向自由伸缩和简单剪切三种工况，检查 Green-Lagrange 应变、
+ * Cauchy 应力、反力虚功和自由方程残差；横向伸长由测试内独立解析公式求得。
+ */
+static void test_2d_hyperelastic_plane_strain_analytical(void)
+{
+    const double c10 = 50.0;
+    const double d1 = 0.001;
+    char input[8192];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double deformation[3][3];
+    double second_piola[6];
+    double cauchy[6];
+    double sum_right;
+    double sum_left;
+    double sum_top;
+    double expected;
+    double scale;
+    double lambda_x;
+    double lambda_y;
+    double lateral;
+    const int right_nodes[3] = {3, 6, 9};
+    const int left_nodes[3] = {1, 4, 7};
+    const int top_nodes[3] = {7, 8, 9};
+    int status;
+    int i;
+
+    lambda_x = 1.075;
+    lambda_y = 0.95;
+    snprintf(input, sizeof(input),
+             "%s*MATERIAL,NAME=M\n*HYPERELASTIC,NEO HOOKE\n"
+             "50.,0.001\n"
+             "*SOLID SECTION,ELSET=E,MATERIAL=M\n1.\n"
+             "*BOUNDARY\nLEFT,1,1\nBOT,2,2\n"
+             "*STEP,NLGEOM\n*STATIC,DIRECT\n1.,1.,1.e-6,1.\n"
+             "*BOUNDARY\nRIGHT,1,1,0.15\nTOP,2,2,-0.1\n"
+             "*NODE PRINT,NSET=NALL\nU,RF\n"
+             "*EL PRINT,ELSET=E\nS,E\n*END STEP\n",
+             nl_2d_block_mesh_text);
+    status = run_nl_case("nl_2d_hyper_plane_biaxial.inp", input, &model,
+                         &spec, &result, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    memset(deformation, 0, sizeof(deformation));
+    deformation[0][0] = lambda_x;
+    deformation[1][1] = lambda_y;
+    deformation[2][2] = 1.0;
+    nl_test_neohooke_reference(c10, d1,
+                               (const double (*)[3])deformation,
+                               second_piola, cauchy);
+    NL_CHECK(fabs(result.element_strain[0] -
+                  0.5 * (lambda_x * lambda_x - 1.0)) < 1.0e-9 &&
+                 fabs(result.element_strain[1] -
+                      0.5 * (lambda_y * lambda_y - 1.0)) < 1.0e-9 &&
+                 fabs(result.element_strain[2]) < 1.0e-12 &&
+                 fabs(result.element_strain[3]) < 1.0e-9 &&
+                 fabs(result.element_strain[4]) < 1.0e-12 &&
+                 fabs(result.element_strain[5]) < 1.0e-12,
+             "平面应变超弹性双轴 Green-Lagrange 应变应与解析解一致");
+    scale = 1.0;
+    for (i = 0; i < 6; ++i) {
+        scale = fmax(scale, fabs(cauchy[i]));
+    }
+    for (i = 0; i < 6; ++i) {
+        NL_CHECK(fabs(result.element_stress[i] - cauchy[i]) <=
+                     1.0e-7 * scale,
+                 "平面应变超弹性双轴 Cauchy 应力应与解析解一致");
+    }
+    sum_right = 0.0;
+    sum_left = 0.0;
+    sum_top = 0.0;
+    for (i = 0; i < 3; ++i) {
+        sum_right += result.reactions[(right_nodes[i] - 1) * 3 + 0];
+        sum_left += result.reactions[(left_nodes[i] - 1) * 3 + 0];
+        sum_top += result.reactions[(top_nodes[i] - 1) * 3 + 1];
+    }
+    expected = lambda_x * second_piola[0] * 2.0;
+    NL_CHECK(fabs(sum_right - expected) <
+                 1.0e-7 * fmax(1.0, fabs(expected)),
+             "平面应变超弹性双轴右边界反力应等于 λx*Sxx*H*t");
+    NL_CHECK(fabs(sum_left + expected) <
+                 1.0e-7 * fmax(1.0, fabs(expected)),
+             "平面应变超弹性双轴左右边界反力应平衡");
+    expected = lambda_y * second_piola[1] * 2.0;
+    NL_CHECK(fabs(sum_top - expected) <
+                 1.0e-7 * fmax(1.0, fabs(expected)),
+             "平面应变超弹性双轴顶边反力应等于 λy*Syy*W*t");
+    NL_CHECK(result.max_free_residual < 1.0e-8,
+             "平面应变超弹性双轴自由方程残差应收敛");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    lambda_y = 1.1;
+    snprintf(input, sizeof(input),
+             "%s*MATERIAL,NAME=M\n*HYPERELASTIC,NEO HOOKE\n"
+             "50.,0.001\n"
+             "*SOLID SECTION,ELSET=E,MATERIAL=M\n1.\n"
+             "*BOUNDARY\nLEFT,1,1\nBOT,2,2\n"
+             "*STEP,NLGEOM\n*STATIC,DIRECT\n1.,1.,1.e-6,1.\n"
+             "*BOUNDARY\nTOP,2,2,0.2\n"
+             "*NODE PRINT,NSET=NALL\nU,RF\n"
+             "*EL PRINT,ELSET=E\nS,E\n*END STEP\n",
+             nl_2d_block_mesh_text);
+    status = run_nl_case("nl_2d_hyper_plane_uniaxial.inp", input, &model,
+                         &spec, &result, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    lateral = nl_test_neohooke_lateral_stretch(c10, d1, lambda_y, 1);
+    memset(deformation, 0, sizeof(deformation));
+    deformation[0][0] = lateral;
+    deformation[1][1] = lambda_y;
+    deformation[2][2] = 1.0;
+    nl_test_neohooke_reference(c10, d1,
+                               (const double (*)[3])deformation,
+                               second_piola, cauchy);
+    NL_CHECK(fabs(result.displacements[(6 - 1) * 3 + 0] -
+                  (lateral - 1.0) * 2.0) < 1.0e-9,
+             "平面应变超弹性单轴横向自由伸缩位移应与解析横向伸长一致");
+    NL_CHECK(fabs(result.element_strain[0] -
+                  0.5 * (lateral * lateral - 1.0)) < 1.0e-9 &&
+                 fabs(result.element_strain[1] - 0.105) < 1.0e-9 &&
+                 fabs(result.element_strain[2]) < 1.0e-12,
+             "平面应变超弹性单轴 Green-Lagrange 应变应与解析解一致");
+    scale = 1.0;
+    for (i = 0; i < 6; ++i) {
+        scale = fmax(scale, fabs(cauchy[i]));
+    }
+    for (i = 0; i < 6; ++i) {
+        NL_CHECK(fabs(result.element_stress[i] - cauchy[i]) <=
+                     1.0e-7 * scale,
+                 "平面应变超弹性单轴 Cauchy 应力应与解析解一致");
+    }
+    sum_right = 0.0;
+    sum_top = 0.0;
+    for (i = 0; i < 3; ++i) {
+        sum_right += result.reactions[(right_nodes[i] - 1) * 3 + 0];
+        sum_top += result.reactions[(top_nodes[i] - 1) * 3 + 1];
+    }
+    NL_CHECK(fabs(sum_right) < 1.0e-7,
+             "平面应变超弹性单轴自由侧边 x 反力应为零");
+    expected = lambda_y * second_piola[1] * 2.0;
+    NL_CHECK(fabs(sum_top - expected) <
+                 1.0e-7 * fmax(1.0, fabs(expected)),
+             "平面应变超弹性单轴顶边反力应与解析解一致");
+    NL_CHECK(result.max_free_residual < 1.0e-8,
+             "平面应变超弹性单轴自由方程残差应收敛");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    {
+        char shear_input[16384];
+        size_t used = 0;
+        const double gamma = 0.2;
+        int node;
+        int i;
+        int j;
+
+        append_format(shear_input, sizeof(shear_input), &used, "%s",
+                      nl_2d_block_mesh_text);
+        append_format(shear_input, sizeof(shear_input), &used,
+                      "*MATERIAL,NAME=M\n*HYPERELASTIC,NEO HOOKE\n"
+                      "50.,0.001\n"
+                      "*SOLID SECTION,ELSET=E,MATERIAL=M\n1.\n"
+                      "*STEP,NLGEOM\n*STATIC,DIRECT\n1.,1.,1.e-6,1.\n"
+                      "*BOUNDARY\n");
+        for (j = 0; j < 3; ++j) {
+            for (i = 0; i < 3; ++i) {
+                double ux = gamma * (double)j;
+
+                node = j * 3 + i + 1;
+                if (node == 5) {
+                    continue;
+                }
+                append_format(shear_input, sizeof(shear_input), &used,
+                              "%d,1,1,%.12f\n%d,2,2,0.\n", node, ux, node);
+            }
+        }
+        append_format(shear_input, sizeof(shear_input), &used,
+                      "*NODE PRINT,NSET=NALL\nU,RF\n"
+                      "*EL PRINT,ELSET=E\nS,E\n*END STEP\n");
+        status = run_nl_case("nl_2d_hyper_plane_shear.inp", shear_input,
+                             &model, &spec, &result, &error);
+        NL_REQUIRE(status == CCX_OK, error.message);
+        memset(deformation, 0, sizeof(deformation));
+        deformation[0][0] = 1.0;
+        deformation[0][1] = gamma;
+        deformation[1][1] = 1.0;
+        deformation[2][2] = 1.0;
+        nl_test_neohooke_reference(c10, d1,
+                                   (const double (*)[3])deformation,
+                                   second_piola, cauchy);
+        NL_CHECK(fabs(result.element_strain[0]) < 1.0e-10 &&
+                     fabs(result.element_strain[1] -
+                          0.5 * gamma * gamma) < 1.0e-10 &&
+                     fabs(result.element_strain[2]) < 1.0e-12 &&
+                     fabs(result.element_strain[3] - gamma) < 1.0e-10 &&
+                     fabs(result.element_strain[4]) < 1.0e-12 &&
+                     fabs(result.element_strain[5]) < 1.0e-12,
+                 "平面应变超弹性简单剪切 Green-Lagrange 应变应与解析解一致");
+        scale = 1.0;
+        for (i = 0; i < 6; ++i) {
+            scale = fmax(scale, fabs(cauchy[i]));
+        }
+        for (i = 0; i < 6; ++i) {
+            NL_CHECK(fabs(result.element_stress[i] - cauchy[i]) <=
+                         1.0e-7 * scale,
+                     "平面应变超弹性简单剪切 Cauchy 应力应与解析解一致");
+        }
+        NL_CHECK(result.max_free_residual < 1.0e-8,
+                 "平面应变超弹性简单剪切残差应收敛");
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+}
+
+/*
+ * 测试平面应力 CPS4 块体 Neo-Hooke 超弹性单轴有限变形：对多个轴向伸长
+ * 求解满足 Szz=0 的厚度伸长，检查 λz、Ezz、厚度收缩、Cauchy 应力
+ * σzz=0、侧向自由位移和反力平衡；参考解由测试内独立解析公式二分求得。
+ */
+static void test_2d_hyperelastic_plane_stress_analytical(void)
+{
+    static const double stretches[3] = {0.9, 1.1, 1.3};
+    const double c10 = 50.0;
+    const double d1 = 0.001;
+    char input[8192];
+    char name[128];
+    const int right_nodes[3] = {3, 6, 9};
+    const int top_nodes[3] = {7, 8, 9};
+    int level;
+
+    for (level = 0; level < 3; ++level) {
+        CcxModel model;
+        CcxAnalysisSpec spec;
+        CcxStaticResult result;
+        CcxError error;
+        double lambda_y = stretches[level];
+        double lateral;
+        double deformation[3][3];
+        double second_piola[6];
+        double cauchy[6];
+        double sum_right;
+        double sum_top;
+        double expected;
+        double scale;
+        int i;
+        int status;
+
+        snprintf(input, sizeof(input),
+                 "%s*MATERIAL,NAME=M\n*HYPERELASTIC,NEO HOOKE\n"
+                 "50.,0.001\n"
+                 "*SOLID SECTION,ELSET=E,MATERIAL=M\n1.\n"
+                 "*BOUNDARY\nLEFT,1,1\nBOT,2,2\n"
+                 "*STEP,NLGEOM\n*STATIC,DIRECT\n1.,1.,1.e-6,1.\n"
+                 "*BOUNDARY\nTOP,2,2,%.17g\n"
+                 "*NODE PRINT,NSET=NALL\nU,RF\n"
+                 "*EL PRINT,ELSET=E\nS,E\n*END STEP\n",
+                 nl_2d_cps_block_mesh_text, (lambda_y - 1.0) * 2.0);
+        snprintf(name, sizeof(name),
+                 "nl_2d_hyper_plane_stress_%d.inp", level);
+        status = run_nl_case(name, input, &model, &spec, &result, &error);
+        NL_REQUIRE(status == CCX_OK, error.message);
+        lateral = nl_test_neohooke_lateral_stretch(c10, d1, lambda_y, 0);
+        memset(deformation, 0, sizeof(deformation));
+        deformation[0][0] = lateral;
+        deformation[1][1] = lambda_y;
+        deformation[2][2] = lateral;
+        nl_test_neohooke_reference(c10, d1,
+                                   (const double (*)[3])deformation,
+                                   second_piola, cauchy);
+        NL_CHECK(fabs(result.element_strain[0] -
+                      0.5 * (lateral * lateral - 1.0)) < 1.0e-8 &&
+                     fabs(result.element_strain[1] -
+                          0.5 * (lambda_y * lambda_y - 1.0)) < 1.0e-8 &&
+                     fabs(result.element_strain[2] -
+                          0.5 * (lateral * lateral - 1.0)) < 1.0e-8 &&
+                     fabs(result.element_strain[3]) < 1.0e-9,
+                 "平面应力超弹性单轴 Green-Lagrange 应变应含 Szz=0 确定的 Ezz");
+        scale = 1.0;
+        for (i = 0; i < 6; ++i) {
+            scale = fmax(scale, fabs(cauchy[i]));
+        }
+        for (i = 0; i < 6; ++i) {
+            NL_CHECK(fabs(result.element_stress[i] - cauchy[i]) <=
+                         1.0e-6 * scale,
+                     "平面应力超弹性 Cauchy 应力应与解析解一致");
+        }
+        NL_CHECK(fabs(result.element_stress[2]) <= 1.0e-6 * scale,
+                 "平面应力超弹性 Cauchy σzz 应约为零");
+        NL_CHECK(fabs(result.displacements[(6 - 1) * 3 + 0] -
+                      (lateral - 1.0) * 2.0) < 1.0e-8,
+                 "平面应力超弹性单轴横向厚度收缩位移应与解析 λz 一致");
+        NL_CHECK(fabs(1.0 + 2.0 * result.element_strain[2] -
+                      lateral * lateral) < 1.0e-9 &&
+                     lateral > 0.0,
+                 "平面应力超弹性厚度伸长应满足 λz=sqrt(1+2*Ezz)");
+        sum_right = 0.0;
+        sum_top = 0.0;
+        for (i = 0; i < 3; ++i) {
+            sum_right += result.reactions[(right_nodes[i] - 1) * 3 + 0];
+            sum_top += result.reactions[(top_nodes[i] - 1) * 3 + 1];
+        }
+        NL_CHECK(fabs(sum_right) < 1.0e-7,
+                 "平面应力超弹性单轴侧边自由反力应为零");
+        expected = lambda_y * second_piola[1] * 2.0;
+        NL_CHECK(fabs(sum_top - expected) <
+                     1.0e-7 * fmax(1.0, fabs(expected)),
+                 "平面应力超弹性单轴顶边反力应与解析解一致");
+        NL_CHECK(result.max_free_residual < 1.0e-8,
+                 "平面应力超弹性单轴自由方程残差应收敛");
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+}
+
+/*
+ * 测试轴对称 CAX4 均质大变形 Neo-Hooke 超弹性解析解：u_r=a*r、u_z=b*z
+ * 对应 F=diag(λr,λ轴向,λθ=λr)，检查 Green-Lagrange 应变、Cauchy 应力
+ * （含环向分量）和径向/轴向反力虚功恒等式，参考应力由独立解析公式计算。
+ */
+static void test_2d_hyperelastic_axisymmetric_analytical(void)
+{
+    static const char *const homogeneous_input =
+        "*NODE,NSET=NALL\n"
+        "1,1,0\n2,1.5,0\n3,2,0\n"
+        "4,1,0.5\n5,1.5,0.5\n6,2,0.5\n"
+        "7,1,1\n8,1.5,1\n9,2,1\n"
+        "*ELEMENT,TYPE=CAX4,ELSET=E\n"
+        "1,1,2,5,4\n2,2,3,6,5\n3,4,5,8,7\n4,5,6,9,8\n"
+        "*MATERIAL,NAME=M\n*HYPERELASTIC,NEO HOOKE\n50.,0.001\n"
+        "*SOLID SECTION,ELSET=E,MATERIAL=M\n"
+        "*BOUNDARY\n"
+        "1,1,1,0.1\n2,1,1,0.15\n3,1,1,0.2\n4,1,1,0.1\n"
+        "6,1,1,0.2\n7,1,1,0.1\n8,1,1,0.15\n9,1,1,0.2\n"
+        "1,2,2,0.\n2,2,2,0.\n3,2,2,0.\n4,2,2,0.025\n"
+        "6,2,2,0.025\n7,2,2,0.05\n8,2,2,0.05\n9,2,2,0.05\n"
+        "*STEP,NLGEOM\n*STATIC,DIRECT\n1.,1.,1.e-6,1.\n"
+        "*NODE PRINT,NSET=NALL\nU,RF\n"
+        "*EL PRINT,ELSET=E\nS,E\n*END STEP\n";
+    const double pi = 3.14159265358979323846;
+    const double c10 = 50.0;
+    const double d1 = 0.001;
+    const double lambda_r = 1.1;
+    const double lambda_axial = 1.05;
+    const double volume0 = 3.0 * pi;
+    const double node_radius[9] = {1.0, 1.5, 2.0, 1.0, 1.5, 2.0,
+                                   1.0, 1.5, 2.0};
+    const double node_z[9] = {0.0, 0.0, 0.0, 0.5, 0.5, 0.5,
+                              1.0, 1.0, 1.0};
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double deformation[3][3];
+    double second_piola[6];
+    double cauchy[6];
+    double radial_sum = 0.0;
+    double axial_sum = 0.0;
+    double expected_radial;
+    double expected_axial;
+    double scale;
+    int status;
+    int i;
+
+    status = run_nl_case("nl_2d_hyper_axisym_homogeneous.inp",
+                         homogeneous_input, &model, &spec, &result, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    memset(deformation, 0, sizeof(deformation));
+    deformation[0][0] = lambda_r;
+    deformation[1][1] = lambda_axial;
+    deformation[2][2] = lambda_r;
+    nl_test_neohooke_reference(c10, d1,
+                               (const double (*)[3])deformation,
+                               second_piola, cauchy);
+    NL_CHECK(fabs(result.element_strain[0] -
+                  0.5 * (lambda_r * lambda_r - 1.0)) < 1.0e-10 &&
+                 fabs(result.element_strain[1] -
+                      0.5 * (lambda_axial * lambda_axial - 1.0)) <
+                     1.0e-10 &&
+                 fabs(result.element_strain[2] -
+                      0.5 * (lambda_r * lambda_r - 1.0)) < 1.0e-10 &&
+                 fabs(result.element_strain[3]) < 1.0e-10 &&
+                 fabs(result.element_strain[4]) < 1.0e-12 &&
+                 fabs(result.element_strain[5]) < 1.0e-12,
+             "轴对称超弹性均匀变形应变应含径向、轴向和环向分量");
+    scale = 1.0;
+    for (i = 0; i < 6; ++i) {
+        scale = fmax(scale, fabs(cauchy[i]));
+    }
+    for (i = 0; i < 6; ++i) {
+        NL_CHECK(fabs(result.element_stress[i] - cauchy[i]) <=
+                     1.0e-7 * scale,
+                 "轴对称超弹性 Cauchy 应力应与解析解一致");
+    }
+    for (i = 0; i < 9; ++i) {
+        radial_sum += result.reactions[i * 3 + 0] * node_radius[i];
+        axial_sum += result.reactions[i * 3 + 1] * node_z[i];
+    }
+    expected_radial =
+        lambda_r * (second_piola[0] + second_piola[2]) * volume0;
+    NL_CHECK(fabs(radial_sum - expected_radial) <
+                 1.0e-7 * fmax(1.0, fabs(expected_radial)),
+             "轴对称超弹性径向反力应满足 ΣR_r*r=λr(Srr+Sθθ)V0 虚功恒等式");
+    expected_axial = lambda_axial * second_piola[1] * volume0;
+    NL_CHECK(fabs(axial_sum - expected_axial) <
+                 1.0e-7 * fmax(1.0, fabs(expected_axial)),
+             "轴对称超弹性轴向反力应满足 ΣR_z*z=λz*Szz*V0 虚功恒等式");
+    NL_CHECK(result.max_free_residual < 1.0e-8,
+             "轴对称超弹性均匀大变形自由方程残差应收敛");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 测试平面应变 CPE4 与平面应力 CPS4 块体在 Neo-Hooke 超弹性下的有限刚体
+ * 转动客观性：绕原点转动 0.5 弧度并约束除中心节点外的全部节点，检查位移
+ * 等于 (R-I)X、Green-Lagrange 应变、Cauchy 应力和反力均为零。
+ */
+static void test_2d_hyperelastic_objectivity(void)
+{
+    const double angle = 0.5;
+    const double cosine = cos(angle);
+    const double sine = sin(angle);
+    const char *meshes[2] = {
+        nl_2d_block_mesh_text, nl_2d_cps_block_mesh_text
+    };
+    const char *names[2] = {"CPE4", "CPS4"};
+    char text[16384];
+    char name[128];
+    int mesh_index;
+
+    for (mesh_index = 0; mesh_index < 2; ++mesh_index) {
+        CcxModel model;
+        CcxAnalysisSpec spec;
+        CcxStaticResult result;
+        CcxError error;
+        size_t used = 0;
+        double max_displacement_error = 0.0;
+        int node;
+        int i;
+        int j;
+        int status;
+
+        append_format(text, sizeof(text), &used, "%s", meshes[mesh_index]);
+        append_format(text, sizeof(text), &used,
+                      "*MATERIAL,NAME=M\n*HYPERELASTIC,NEO HOOKE\n"
+                      "50.,0.001\n"
+                      "*SOLID SECTION,ELSET=E,MATERIAL=M\n1.\n"
+                      "*STEP,NLGEOM\n*STATIC,DIRECT\n1.,1.,1.e-6,1.\n"
+                      "*BOUNDARY\n");
+        for (j = 0; j < 3; ++j) {
+            for (i = 0; i < 3; ++i) {
+                double node_x = (double)i;
+                double node_y = (double)j;
+                double ux =
+                    (cosine - 1.0) * node_x - sine * node_y;
+                double uy =
+                    sine * node_x + (cosine - 1.0) * node_y;
+
+                node = j * 3 + i + 1;
+                if (node == 5) {
+                    continue;
+                }
+                append_format(text, sizeof(text), &used,
+                              "%d,1,1,%.12f\n%d,2,2,%.12f\n", node, ux,
+                              node, uy);
+            }
+        }
+        append_format(text, sizeof(text), &used,
+                      "*NODE PRINT,NSET=NALL\nU,RF\n"
+                      "*EL PRINT,ELSET=E\nS,E\n*END STEP\n");
+        snprintf(name, sizeof(name), "nl_2d_hyper_rotation_%s.inp",
+                 names[mesh_index]);
+        status = run_nl_case(name, text, &model, &spec, &result, &error);
+        NL_REQUIRE(status == CCX_OK, error.message);
+        for (j = 0; j < 3; ++j) {
+            for (i = 0; i < 3; ++i) {
+                double node_x = (double)i;
+                double node_y = (double)j;
+                double expected_x =
+                    (cosine - 1.0) * node_x - sine * node_y;
+                double expected_y =
+                    sine * node_x + (cosine - 1.0) * node_y;
+                double error_x;
+                double error_y;
+
+                node = j * 3 + i + 1;
+                error_x = fabs(result.displacements[(node - 1) * 3 + 0] -
+                               expected_x);
+                error_y = fabs(result.displacements[(node - 1) * 3 + 1] -
+                               expected_y);
+                max_displacement_error =
+                    fmax(max_displacement_error, fmax(error_x, error_y));
+            }
+        }
+        NL_CHECK(max_displacement_error < 1.0e-10,
+                 "超弹性有限刚体转动下节点位移应等于 (R-I)X");
+        NL_CHECK(array_max_abs_value(
+                     result.element_strain,
+                     6 * result.element_ip_offset[model.element_count]) <
+                     1.0e-10,
+                 "超弹性有限刚体转动下 Green-Lagrange 应变应为零");
+        NL_CHECK(array_max_abs_value(
+                     result.element_stress,
+                     6 * result.element_ip_offset[model.element_count]) <
+                     1.0e-6 &&
+                     array_max_abs_value(
+                         result.reactions, (size_t)model.node_count * 3) <
+                         1.0e-6,
+                 "超弹性有限刚体转动下应力和反力应为零");
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+}
+
+/*
+ * 检查二维超弹性单元在均质变形下的切线对称性、中心差分一致性、能量共轭。
+ * name：测试输入文件名；mesh、section：单单元网格和截面厚度行；
+ * hyper_text：超弹性材料文本；plane_stress：是否平面应力单元；
+ * axisymmetric：是否轴对称单元；volume：参考构型体积（含厚度或 2*pi*r）；
+ * deformation：预期 3x3 变形梯度（平面应力时厚度分量由积分点 Ezz 反算）。
+ * 无返回值；检查结果直接累计到测试计数。
+ */
+static void check_2d_hyperelastic_tangent_energy(
+    const char *name, const char *mesh, const char *section,
+    const char *hyper_text, int plane_stress, int axisymmetric,
+    double volume, const double deformation[3][3])
+{
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxNlElementCache cache;
+    CcxError error;
+    CcxSolidPointResult points[27];
+    double u_local[CCX_MAX_ELEMENT_DOFS];
+    double f_local[CCX_MAX_ELEMENT_DOFS];
+    double k_local[CCX_MAX_ELEMENT_DOFS * CCX_MAX_ELEMENT_DOFS];
+    double f_plus[CCX_MAX_ELEMENT_DOFS];
+    double f_minus[CCX_MAX_ELEMENT_DOFS];
+    double perturbed[CCX_MAX_ELEMENT_DOFS];
+    double f_used[3][3];
+    double f_copy[3][3];
+    double h[3][3];
+    double dc[3][3];
+    double de[6];
+    double reference_stress[6];
+    double reference_tangent[36];
+    double f_dot_u = 0.0;
+    double energy_derivative = 0.0;
+    double max_stiffness = 0.0;
+    double max_difference;
+    double step = 1.0e-7;
+    int point_count = 0;
+    int dof_count;
+    int node;
+    int i;
+    int j;
+    int k;
+    int status;
+
+    status = nl_test_parse_hyper_element(name, mesh, section, hyper_text,
+                                         &model, &spec, &cache, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    dof_count = cache.local_dof_count;
+    NL_REQUIRE(dof_count <= CCX_MAX_ELEMENT_DOFS,
+               "二维超弹性单元自由度数超限");
+    memset(u_local, 0, sizeof(u_local));
+    for (node = 0; node < cache.node_count; ++node) {
+        double x = cache.reference_coordinates[node][0];
+        double y = cache.reference_coordinates[node][1];
+
+        if (axisymmetric) {
+            u_local[node * 2] = (deformation[0][0] - 1.0) * x;
+            u_local[node * 2 + 1] = (deformation[1][1] - 1.0) * y;
+        } else {
+            u_local[node * 2] = (deformation[0][0] - 1.0) * x +
+                                deformation[0][1] * y;
+            u_local[node * 2 + 1] = deformation[1][0] * x +
+                                    (deformation[1][1] - 1.0) * y;
+        }
+    }
+    status = nl_solid_internal(&cache, u_local, f_local, k_local, points,
+                               &point_count, NULL, NULL, NULL, NULL, 0.0,
+                               0.0, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    for (i = 0; i < dof_count; ++i) {
+        for (j = 0; j < dof_count; ++j) {
+            max_stiffness =
+                fmax(max_stiffness,
+                     fabs(k_local[(size_t)i * (size_t)dof_count +
+                                  (size_t)j]));
+        }
+    }
+    NL_CHECK(max_stiffness > 0.0, "二维超弹性切线刚度应为非零");
+    for (i = 0; i < dof_count; ++i) {
+        for (j = i + 1; j < dof_count; ++j) {
+            NL_CHECK(
+                fabs(k_local[(size_t)i * (size_t)dof_count + (size_t)j] -
+                     k_local[(size_t)j * (size_t)dof_count + (size_t)i]) <=
+                    1.0e-8 * fmax(1.0, max_stiffness),
+                "二维超弹性切线刚度应保持对称");
+        }
+    }
+    for (j = 0; j < dof_count; ++j) {
+        memcpy(perturbed, u_local,
+               (size_t)dof_count * sizeof(*perturbed));
+        perturbed[j] += step;
+        status = nl_solid_internal(&cache, perturbed, f_plus, NULL, NULL,
+                                   NULL, NULL, NULL, NULL, NULL, 0.0, 0.0,
+                                   &error);
+        NL_REQUIRE(status == CCX_OK, error.message);
+        memcpy(perturbed, u_local,
+               (size_t)dof_count * sizeof(*perturbed));
+        perturbed[j] -= step;
+        status = nl_solid_internal(&cache, perturbed, f_minus, NULL, NULL,
+                                   NULL, NULL, NULL, NULL, NULL, 0.0, 0.0,
+                                   &error);
+        NL_REQUIRE(status == CCX_OK, error.message);
+        for (i = 0; i < dof_count; ++i) {
+            double derivative =
+                (f_plus[i] - f_minus[i]) / (2.0 * step);
+            NL_CHECK(
+                fabs(derivative -
+                     k_local[(size_t)i * (size_t)dof_count + (size_t)j]) <=
+                    1.0e-3 * fmax(1.0, max_stiffness),
+                "二维超弹性切线应与内力中心差分一致");
+        }
+    }
+    for (i = 0; i < 3; ++i) {
+        for (j = 0; j < 3; ++j) {
+            f_used[i][j] = deformation[i][j];
+        }
+    }
+    if (plane_stress) {
+        double factor = 1.0 + 2.0 * points[0].strain[2];
+
+        NL_REQUIRE(factor > 0.0 && isfinite(factor),
+                   "平面应力超弹性积分点 Ezz 应给出正厚度伸长");
+        f_used[2][2] = sqrt(factor);
+    }
+    for (i = 0; i < 3; ++i) {
+        for (j = 0; j < 3; ++j) {
+            f_copy[i][j] = f_used[i][j];
+        }
+    }
+    status = ccx_neo_hooke_stress_tangent(cache.material, f_copy,
+                                          reference_stress,
+                                          reference_tangent, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    for (i = 0; i < 3; ++i) {
+        for (j = 0; j < 3; ++j) {
+            h[i][j] = f_used[i][j] - ((i == j) ? 1.0 : 0.0);
+        }
+    }
+    if (!axisymmetric) {
+        h[2][2] = 0.0;
+    }
+    for (i = 0; i < 3; ++i) {
+        for (j = 0; j < 3; ++j) {
+            dc[i][j] = 0.0;
+            for (k = 0; k < 3; ++k) {
+                dc[i][j] += h[k][i] * f_used[k][j] +
+                            f_used[k][i] * h[k][j];
+            }
+        }
+    }
+    de[0] = 0.5 * dc[0][0];
+    de[1] = 0.5 * dc[1][1];
+    de[2] = 0.5 * dc[2][2];
+    de[3] = dc[0][1];
+    de[4] = dc[0][2];
+    de[5] = dc[1][2];
+    for (i = 0; i < dof_count; ++i) {
+        f_dot_u += f_local[i] * u_local[i];
+    }
+    for (i = 0; i < 6; ++i) {
+        energy_derivative += reference_stress[i] * de[i];
+    }
+    energy_derivative *= volume;
+    max_difference = fabs(f_dot_u - energy_derivative);
+    NL_CHECK(max_difference <=
+                 1.0e-6 * fmax(1.0, fabs(energy_derivative)),
+             "二维超弹性内力虚功 f·u 应等于参考材料应力虚功");
+    free(cache.local_stiffness);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 测试二维超弹性切线对称、中心差分一致和能量共轭：平面应变 CPE4、
+ * 平面应力 CPS4 和轴对称 CAX4 均取均质有限变形，分别覆盖 Neo-Hooke
+ * 及 Ogden N=3 材料。
+ */
+static void test_2d_hyperelastic_tangent_energy(void)
+{
+    const double plane_deformation[3][3] = {
+        {1.12, 0.06, 0.0}, {-0.02, 0.97, 0.0}, {0.0, 0.0, 1.0}
+    };
+    const double axisym_deformation[3][3] = {
+        {1.1, 0.0, 0.0}, {0.0, 1.05, 0.0}, {0.0, 0.0, 1.1}
+    };
+    const double pi = 3.14159265358979323846;
+    const char *neo = nl_hyperelastic_material_texts[0];
+    const char *ogden3 = nl_hyperelastic_material_texts[6];
+
+    check_2d_hyperelastic_tangent_energy(
+        "nl_2d_hyper_tan_cpe4.inp", nl_2d_meshes[1], "1.\n", neo, 0, 0,
+        1.0, plane_deformation);
+    check_2d_hyperelastic_tangent_energy(
+        "nl_2d_hyper_tan_cps4.inp", nl_2d_cps_meshes[1], "1.\n", neo, 1,
+        0, 1.0, plane_deformation);
+    check_2d_hyperelastic_tangent_energy(
+        "nl_2d_hyper_tan_cax4.inp", nl_2d_meshes[5], "", neo, 0, 1,
+        3.0 * pi, axisym_deformation);
+    check_2d_hyperelastic_tangent_energy(
+        "nl_2d_hyper_tan_ogden_cpe4.inp", nl_2d_meshes[1], "1.\n", ogden3,
+        0, 0, 1.0, plane_deformation);
+    check_2d_hyperelastic_tangent_energy(
+        "nl_2d_hyper_tan_ogden_cps4.inp", nl_2d_cps_meshes[1], "1.\n",
+        ogden3, 1, 0, 1.0, plane_deformation);
+}
+
+/*
+ * 测试十二种二维完全积分实体在 Neo-Hooke 超弹性下的大变形规定位移：
+ * 在各自自由自由度边界上增加一个非零指定位移，检查计算收敛、位移达到
+ * 规定值、积分点 Green-Lagrange 应变/Cauchy 应力有限非零、平面应力
+ * σzz≈0 和反力非零。
+ */
+static void test_2d_hyperelastic_large_deformation_types(void)
+{
+    static const char *const names[12] = {
+        "CPE3", "CPE4", "CPE6", "CPE8",
+        "CPS3", "CPS4", "CPS6", "CPS8",
+        "CAX3", "CAX4", "CAX6", "CAX8"
+    };
+    static const int prescribed_nodes[12] = {
+        3, 3, 3, 3, 3, 3, 3, 3, 2, 3, 5, 3
+    };
+    static const int prescribed_dofs[12] = {
+        2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1
+    };
+    static const double prescribed_values[12] = {
+        0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2,
+        0.1, 0.1, 0.1, 0.1
+    };
+    char text[16384];
+    char name[128];
+    int type_index;
+
+    for (type_index = 0; type_index < 12; ++type_index) {
+        CcxModel model;
+        CcxAnalysisSpec spec;
+        CcxStaticResult result;
+        CcxError error;
+        const char *mesh;
+        const char *section;
+        const char *boundary;
+        size_t used = 0;
+        size_t stress_count;
+        double max_stress = 0.0;
+        double max_displacement;
+        size_t entry;
+        int status;
+
+        if (type_index < 4) {
+            mesh = nl_2d_meshes[type_index];
+            section = nl_2d_sections[type_index];
+            boundary = nl_2d_boundaries[type_index];
+        } else if (type_index < 8) {
+            int index = type_index - 4;
+
+            mesh = nl_2d_cps_meshes[index];
+            section = nl_2d_sections[index];
+            boundary = nl_2d_boundaries[index];
+        } else {
+            int index = type_index - 4;
+
+            mesh = nl_2d_meshes[index];
+            section = nl_2d_sections[index];
+            boundary = nl_2d_boundaries[index];
+        }
+        append_format(text, sizeof(text), &used, "%s", mesh);
+        append_format(text, sizeof(text), &used,
+                      "*MATERIAL,NAME=M\n*HYPERELASTIC,NEO HOOKE\n"
+                      "50.,0.001\n"
+                      "*SOLID SECTION,ELSET=E,MATERIAL=M\n%s"
+                      "*BOUNDARY\n%s"
+                      "*STEP,NLGEOM\n*STATIC\n"
+                      "*BOUNDARY\n"
+                      "%d,%d,%d,%.17g\n"
+                      "*NODE PRINT,NSET=NALL\nU,RF\n"
+                      "*EL PRINT,ELSET=E\nS,E\n*END STEP\n",
+                      section, boundary, prescribed_nodes[type_index],
+                      prescribed_dofs[type_index],
+                      prescribed_dofs[type_index],
+                      prescribed_values[type_index]);
+        snprintf(name, sizeof(name), "nl_2d_hyper_large_%s.inp",
+                 names[type_index]);
+        status = run_nl_case(name, text, &model, &spec, &result, &error);
+        NL_REQUIRE(status == CCX_OK, error.message);
+        NL_CHECK(result.is_nonlinear == 1,
+                 "二维超弹性大变形应走非线性静力路径");
+        max_displacement = array_max_abs_value(
+            result.displacements, (size_t)model.node_count * 3);
+        NL_CHECK(max_displacement >=
+                     0.9 * fabs(prescribed_values[type_index]),
+                 "二维超弹性大变形应达到规定位移并产生明显变形");
+        NL_CHECK(result.max_free_residual < 1.0e-6,
+                 "二维超弹性大变形自由方程残差应收敛");
+        stress_count =
+            (size_t)result.element_ip_offset[model.element_count] * 6;
+        max_stress = array_max_abs_value(result.element_stress,
+                                         stress_count);
+        NL_CHECK(max_stress > 0.0 && isfinite(max_stress),
+                 "二维超弹性大变形积分点应力应为有限非零值");
+        for (entry = 0; entry < stress_count; ++entry) {
+            NL_CHECK(isfinite(result.element_strain[entry]) &&
+                         isfinite(result.element_stress[entry]),
+                     "二维超弹性大变形应变和应力应为有限数");
+        }
+        if (type_index >= 4 && type_index < 8) {
+            NL_CHECK(array_max_abs_value(
+                         result.element_strain,
+                         (size_t)result.element_ip_offset
+                                 [model.element_count] *
+                             6) > 0.0 &&
+                         fabs(result.element_stress[2]) <=
+                             1.0e-6 * fmax(1.0, max_stress),
+                     "平面应力超弹性大变形应产生面外应变且 σzz≈0");
+        }
+        NL_CHECK(array_max_abs_value(result.reactions,
+                                     (size_t)model.node_count * 3) > 0.0,
+                 "二维超弹性大变形应产生非零反力");
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+}
+
+/*
+ * 测试二维超弹性参考构型死载荷、增量控制和回退：压力振幅与
+ * *STEP,INC=2 与 *STATIC,DIRECT 联动、INC 上限拒绝、重力与离心合力平衡，
+ * 以及大压缩下自动增量回退和线搜索收敛。
+ */
+static void test_2d_hyperelastic_loads_increments(void)
+{
+    char pressure_input[8192];
+    char limited_input[8192];
+    char gravity_input[8192];
+    char centrifugal_input[8192];
+    char compression_input[8192];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double sum_x;
+    double sum_y;
+    int status;
+    int i;
+
+    snprintf(pressure_input, sizeof(pressure_input),
+             "%s*MATERIAL,NAME=M\n*HYPERELASTIC,NEO HOOKE\n"
+             "50.,0.001\n"
+             "*SOLID SECTION,ELSET=E,MATERIAL=M\n1.\n"
+             "*BOUNDARY\nLEFT,1,1\nBOT,2,2\n"
+             "*AMPLITUDE,NAME=A1\n0.,0.,0.5,1.,1.,1.\n"
+             "*STEP,NLGEOM,INC=2\n*STATIC,DIRECT\n0.5,1.,1.e-6,1.\n"
+             "*DLOAD,AMPLITUDE=A1\nTOPEL,P3,10.\n"
+             "*NODE PRINT,NSET=NALL\nU,RF\n"
+             "*EL PRINT,ELSET=E\nS,E\n*END STEP\n",
+             nl_2d_block_mesh_text);
+    status = run_nl_case("nl_2d_hyper_pressure_inc.inp", pressure_input,
+                         &model, &spec, &result, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    NL_CHECK(result.increment_count == 2 && result.history_count == 2 &&
+                 fabs(result.history_times[0] - 0.5) < 1.0e-12 &&
+                 fabs(result.history_times[1] - 1.0) < 1.0e-12,
+             "超弹性 *STEP,INC=2 与 *STATIC,DIRECT 应完成两个固定增量");
+    sum_y = 0.0;
+    for (i = 0; i < model.node_count; ++i) {
+        sum_y += result.reactions[i * 3 + 1];
+    }
+    NL_CHECK(fabs(sum_y - 20.0) < 1.0e-5,
+             "超弹性死压力顶边合力应与参考构型 2*p*t 面积积分平衡");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    NL_REQUIRE(replace_substring_copy(limited_input,
+                                      sizeof(limited_input),
+                                      pressure_input,
+                                      "*STEP,NLGEOM,INC=2",
+                                      "*STEP,NLGEOM,INC=1"),
+               "构造超弹性 INC 上限输入失败");
+    status = run_nl_case("nl_2d_hyper_inc_limit.inp", limited_input,
+                         &model, &spec, &result, &error);
+    NL_CHECK(status != CCX_OK && strstr(error.message, "INC") != NULL,
+             "二维超弹性应遵守 *STEP,INC 增量上限并明确报错");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(gravity_input, sizeof(gravity_input),
+             "%s*MATERIAL,NAME=M\n*HYPERELASTIC,NEO HOOKE\n"
+             "50.,0.001\n*DENSITY\n2.\n"
+             "*SOLID SECTION,ELSET=E,MATERIAL=M\n1.\n"
+             "*BOUNDARY\nLEFT,1,1\nBOT,2,2\n"
+             "*STEP,NLGEOM\n*STATIC\n"
+             "*DLOAD\nE,GRAV,9.81,0.,-1.,0.\n"
+             "*NODE PRINT,NSET=NALL\nU,RF\n*END STEP\n",
+             nl_2d_block_mesh_text);
+    status = run_nl_case("nl_2d_hyper_gravity.inp", gravity_input, &model,
+                         &spec, &result, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    sum_y = 0.0;
+    for (i = 0; i < model.node_count; ++i) {
+        sum_y += result.reactions[i * 3 + 1];
+    }
+    NL_CHECK(fabs(sum_y - 78.48) < 1.0e-5,
+             "二维超弹性重力总反力应等于参考体积 rho*g*V");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(centrifugal_input, sizeof(centrifugal_input),
+             "%s*MATERIAL,NAME=M\n*HYPERELASTIC,NEO HOOKE\n"
+             "50.,0.001\n*DENSITY\n2.\n"
+             "*SOLID SECTION,ELSET=E,MATERIAL=M\n1.\n"
+             "*BOUNDARY\nLEFT,1,1\nBOT,2,2\n"
+             "*STEP,NLGEOM\n*STATIC\n"
+             "*DLOAD\nE,CENTRIF,0.01,0.,0.,0.,0.,0.,1.\n"
+             "*NODE PRINT,NSET=NALL\nU,RF\n*END STEP\n",
+             nl_2d_block_mesh_text);
+    status = run_nl_case("nl_2d_hyper_centrifugal.inp", centrifugal_input,
+                         &model, &spec, &result, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    sum_x = 0.0;
+    sum_y = 0.0;
+    for (i = 0; i < model.node_count; ++i) {
+        sum_x += result.reactions[i * 3 + 0];
+        sum_y += result.reactions[i * 3 + 1];
+    }
+    NL_CHECK(fabs(sum_x + 0.08) < 1.0e-7 &&
+                 fabs(sum_y + 0.08) < 1.0e-7,
+             "二维超弹性离心死载荷总反力应等于参考体力积分的相反数");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(compression_input, sizeof(compression_input),
+             "%s*MATERIAL,NAME=M\n*HYPERELASTIC,NEO HOOKE\n"
+             "50.,0.001\n"
+             "*SOLID SECTION,ELSET=E,MATERIAL=M\n1.\n"
+             "*BOUNDARY\nLEFT,1,1\nBOT,2,2\n"
+             "*STEP,NLGEOM\n*STATIC\n1.,1.,1.e-6,1.\n"
+             "*BOUNDARY\nTOP,2,2,-1.2\n"
+             "*NODE PRINT,NSET=NALL\nU,RF\n*END STEP\n",
+             nl_2d_block_mesh_text);
+    status = run_nl_case("nl_2d_hyper_large_compression.inp",
+                         compression_input, &model, &spec, &result, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    NL_CHECK(result.increment_count >= 2,
+             "二维超弹性大压缩未单增量收敛时应自动回退增量");
+    NL_CHECK(fabs(result.displacements[(9 - 1) * 3 + 1] + 1.2) < 1.0e-8,
+             "二维超弹性大压缩最终顶边位移应达到规定值");
+    NL_CHECK(result.max_free_residual < 1.0e-8,
+             "二维超弹性大压缩回退收敛后残差应满足容差");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 测试二维平面应力超弹性结果输出：积分点 Green-Lagrange 应变含 Ezz、
+ * Cauchy 应力 σzz≈0、节点外推平均与解析值一致，以及 .dat/.frd/.sta/.cvg
+ * 的位移、反力、应力、应变和增量历史块。
+ */
+static void test_2d_hyperelastic_output(void)
+{
+    char input[8192];
+    char base[1024];
+    char path[1100];
+    const double lambda_y = 1.1;
+    const double lateral =
+        nl_test_neohooke_lateral_stretch(50.0, 0.001, lambda_y, 0);
+    double deformation[3][3];
+    double second_piola[6];
+    double cauchy[6];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double nodal_error = 0.0;
+    double scale;
+    int node;
+    int i;
+    int status;
+
+    memset(deformation, 0, sizeof(deformation));
+    deformation[0][0] = lateral;
+    deformation[1][1] = lambda_y;
+    deformation[2][2] = lateral;
+    nl_test_neohooke_reference(50.0, 0.001,
+                               (const double (*)[3])deformation,
+                               second_piola, cauchy);
+    snprintf(input, sizeof(input),
+             "%s*MATERIAL,NAME=M\n*HYPERELASTIC,NEO HOOKE\n"
+             "50.,0.001\n"
+             "*SOLID SECTION,ELSET=E,MATERIAL=M\n1.\n"
+             "*BOUNDARY\nLEFT,1,1\nBOT,2,2\n"
+             "*STEP,NLGEOM\n*STATIC,DIRECT\n0.5,1.,1.e-6,1.\n"
+             "*BOUNDARY\nTOP,2,2,0.2\n"
+             "*NODE PRINT,NSET=NALL\nU,RF,ROT,NT\n"
+             "*EL PRINT,ELSET=E\nS,E\n"
+             "*NODE FILE\nU,RF,ROT,NT\n"
+             "*EL FILE\nS,E\n*END STEP\n",
+             nl_2d_cps_block_mesh_text);
+    status = run_nl_case("nl_2d_hyper_output.inp", input, &model, &spec,
+                         &result, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    NL_CHECK(result.increment_count == 2 && result.history_count == 2 &&
+                 result.is_nonlinear == 1,
+             "二维超弹性输出算例应完成两个增量并保存历史");
+    scale = 1.0;
+    for (i = 0; i < 6; ++i) {
+        scale = fmax(scale, fabs(cauchy[i]));
+    }
+    NL_CHECK(fabs(result.element_strain[0] -
+                  0.5 * (lateral * lateral - 1.0)) < 1.0e-8 &&
+                 fabs(result.element_strain[1] - 0.105) < 1.0e-8 &&
+                 fabs(result.element_strain[2] -
+                      0.5 * (lateral * lateral - 1.0)) < 1.0e-8,
+             "二维平面应力超弹性积分点应变应与解析解一致");
+    for (i = 0; i < 6; ++i) {
+        NL_CHECK(fabs(result.element_stress[i] - cauchy[i]) <=
+                     1.0e-6 * scale,
+                 "二维平面应力超弹性积分点 Cauchy 应力应与解析解一致");
+    }
+    for (node = 0; node < model.node_count; ++node) {
+        double difference =
+            fabs(result.nodal_strain[node * 6 + 2] -
+                 0.5 * (lateral * lateral - 1.0));
+        double stress_difference =
+            fabs(result.nodal_stress[node * 6 + 2]);
+
+        nodal_error = fmax(nodal_error, difference);
+        nodal_error = fmax(nodal_error, stress_difference);
+        stress_difference =
+            fabs(result.nodal_stress[node * 6 + 1] - cauchy[1]);
+        nodal_error =
+            fmax(nodal_error, stress_difference / fmax(1.0, scale));
+    }
+    NL_CHECK(nodal_error < 1.0e-6,
+             "二维超弹性节点外推应变和 Cauchy 应力应与解析值一致");
+    snprintf(base, sizeof(base), "%s/nl_2d_hyper_output", g_nl_workdir);
+    status = ccx_output_write_results(&model, &spec, &result, base, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    snprintf(path, sizeof(path), "%s.dat", base);
+    NL_CHECK(file_contains(path,
+                           "displacements (vx,vy,vz) for set NALL") &&
+                 file_contains(path,
+                               "forces (fx,fy,fz) for set NALL") &&
+                 file_contains(
+                     path, "rotations (rotx,roty,rotz) for set NALL") &&
+                 file_contains(path, "temperatures for set NALL") &&
+                 file_contains(path, "stresses (elem, integ.pnt.") &&
+                 file_contains(path, "strains (elem, integ.pnt."),
+             "二维超弹性 DAT 应包含位移、反力、转角、温度、应力和应变块");
+    snprintf(path, sizeof(path), "%s.frd", base);
+    NL_CHECK(file_contains(path, " -4  DISP        4    1") &&
+                 file_contains(path, " -4  FORC        4    1") &&
+                 file_contains(path, " -4  ROT         4    1") &&
+                 file_contains(path, " -4  NDTEMP      1    1") &&
+                 file_contains(path, " -4  STRESS      6    1") &&
+                 file_contains(path, " -4  TOSTRAIN    6    1"),
+             "二维超弹性 FRD 应包含 DISP/FORC/ROT/NDTEMP/STRESS/TOSTRAIN 块");
+    snprintf(path, sizeof(path), "%s.sta", base);
+    NL_CHECK(file_contains(path, "SUMMARY OF JOB INFORMATION"),
+             "二维超弹性应写出 .sta 增量摘要");
+    snprintf(path, sizeof(path), "%s.cvg", base);
+    NL_CHECK(file_contains(path, "SUMMARY OF C0NVERGENCE INFORMATION"),
+             "二维超弹性应写出 .cvg 收敛摘要");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 测试二维完全积分超弹性错误边界：二维超弹性与塑性/蠕变材料共存、
+ * 温度场、接触/绑定组合明确报错；减缩积分二维超弹性拒绝；未启用
+ * NLGEOM、D_i=0、温度相关超弹性数据和 N>3 等既有拒绝保持。
+ */
+static void test_2d_hyperelastic_rejections(void)
+{
+    static const char *const extra_materials[2] = {
+        "*ELASTIC\n1000.,0.3\n*PLASTIC\n10.,0.\n20.,0.1\n",
+        "*ELASTIC\n1000.,0.3\n*CREEP,LAW=NORTON\n1.e-5,1.,0.\n"
+    };
+    static const char *const type_names[12] = {
+        "CPE3", "CPE4", "CPE6", "CPE8",
+        "CPS3", "CPS4", "CPS6", "CPS8",
+        "CAX3", "CAX4", "CAX6", "CAX8"
+    };
+    static const char *const tie_input =
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "9,5,0,0\n10,6,0,0\n11,6,1,0\n12,5,1,0\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=E3\n1,1,2,3,4,5,6,7,8\n"
+        "*ELEMENT,TYPE=CPE4,ELSET=E2\n2,9,10,11,12\n"
+        "*NSET,NSET=NSLAV\n5,6,7,8\n"
+        "*SURFACE,NAME=SMAST\n1,S2\n"
+        "*SURFACE,NAME=SSLAV,TYPE=NODE\nNSLAV\n"
+        "*TIE,NAME=T1,ADJUST=NO\nSSLAV,SMAST\n"
+        "*MATERIAL,NAME=M3\n*ELASTIC\n1000.,0.3\n"
+        "*MATERIAL,NAME=H2\n*HYPERELASTIC,NEO HOOKE\n50.,0.001\n"
+        "*SOLID SECTION,ELSET=E3,MATERIAL=M3\n"
+        "*SOLID SECTION,ELSET=E2,MATERIAL=H2\n1.\n"
+        "*BOUNDARY\n1,1,3\n2,2,2\n4,1,1\n9,1,2\n12,1,1\n"
+        "*STEP,NLGEOM\n*STATIC\n*END STEP\n";
+    char text[8192];
+    char name[128];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    int type_index;
+    int material_index;
+    int status;
+
+    for (type_index = 0; type_index < 12; ++type_index) {
+        const char *mesh;
+        const char *section;
+
+        if (type_index < 4) {
+            mesh = nl_2d_meshes[type_index];
+            section = nl_2d_sections[type_index];
+        } else if (type_index < 8) {
+            int index = type_index - 4;
+
+            mesh = nl_2d_cps_meshes[index];
+            section = nl_2d_sections[index];
+        } else {
+            int index = type_index - 4;
+
+            mesh = nl_2d_meshes[index];
+            section = nl_2d_sections[index];
+        }
+        for (material_index = 0; material_index < 2; ++material_index) {
+            snprintf(text, sizeof(text),
+                     "%s*MATERIAL,NAME=M\n*HYPERELASTIC,NEO HOOKE\n"
+                     "50.,0.001\n"
+                     "*MATERIAL,NAME=P\n%s"
+                     "*SOLID SECTION,ELSET=E,MATERIAL=M\n%s"
+                     "*BOUNDARY\n1,2,2\n"
+                     "*STEP,NLGEOM\n*STATIC\n*END STEP\n",
+                     mesh, extra_materials[material_index], section);
+            snprintf(name, sizeof(name),
+                     "nl_2d_hyper_reject_%s_mat%d.inp",
+                     type_names[type_index], material_index);
+            status = run_nl_case(name, text, &model, &spec, &result,
+                                 &error);
+            NL_CHECK(status != CCX_OK &&
+                         strstr(error.message, "塑性或蠕变") != NULL,
+                     "二维超弹性与塑性或蠕变材料组合应明确报错");
+            ccx_static_result_free(&result);
+            ccx_analysis_spec_free(&spec);
+            ccx_model_free(&model);
+        }
+    }
+
+    {
+        static const char *const temperature_input =
+            "*NODE,NSET=NALL\n1,0,0\n2,1,0\n3,1,1\n4,0,1\n"
+            "*ELEMENT,TYPE=CPE4,ELSET=E\n1,1,2,3,4\n"
+            "*MATERIAL,NAME=M\n*HYPERELASTIC,NEO HOOKE\n"
+            "50.,0.001\n*EXPANSION\n1.e-5\n"
+            "*SOLID SECTION,ELSET=E,MATERIAL=M\n1.\n"
+            "*BOUNDARY\n1,1,2\n2,2,2\n4,1,1\n"
+            "*STEP,NLGEOM\n*STATIC\n"
+            "*TEMPERATURE\nNALL,100.\n*END STEP\n";
+
+        status = run_nl_case("nl_2d_hyper_reject_temperature.inp",
+                             temperature_input, &model, &spec, &result,
+                             &error);
+        NL_CHECK(status != CCX_OK &&
+                     strstr(error.message, "温度载荷") != NULL,
+                 "二维超弹性与温度场组合应明确报错");
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+
+        status = run_nl_case("nl_2d_hyper_reject_tie.inp", tie_input,
+                             &model, &spec, &result, &error);
+        NL_CHECK(status != CCX_OK &&
+                     strstr(error.message, "接触或绑定") != NULL,
+                 "二维超弹性与接触/绑定组合应明确报错");
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+
+    {
+        static const char *const invalid_materials[4] = {
+            "*HYPERELASTIC,NEO HOOKE\n50.,0.\n",
+            "*HYPERELASTIC,NEO HOOKE\n50.,0.001,300.\n",
+            "*HYPERELASTIC,OGDEN,N=4\n"
+            "1.,2.,1.,2.,1.,2.,0.001,0.002,0.003\n",
+            "*HYPERELASTIC,POLYNOMIAL,N=2\n"
+            "30.,20.,1.,1.,1.,0.001,0.002,300.\n"
+        };
+        const char *tokens[4] = {"D1", "温度", "N 必须", "温度"};
+        int invalid_index;
+
+        for (invalid_index = 0; invalid_index < 4; ++invalid_index) {
+            snprintf(text, sizeof(text),
+                     "%s*MATERIAL,NAME=M\n%s"
+                     "*SOLID SECTION,ELSET=E,MATERIAL=M\n1.\n"
+                     "*BOUNDARY\n1,1,2\n2,2,2\n4,1,1\n"
+                     "*STEP,NLGEOM\n*STATIC\n*END STEP\n",
+                     nl_2d_meshes[1], invalid_materials[invalid_index]);
+            snprintf(name, sizeof(name),
+                     "nl_2d_hyper_reject_material%d.inp", invalid_index);
+            status = run_nl_case(name, text, &model, &spec, &result,
+                                 &error);
+            NL_CHECK(status != CCX_OK &&
+                         strstr(error.message, tokens[invalid_index]) !=
+                             NULL,
+                     "二维超弹性应按既有规则拒绝无效参数/温度/N>3");
+            ccx_static_result_free(&result);
+            ccx_analysis_spec_free(&spec);
+            ccx_model_free(&model);
+        }
+    }
+    {
+        static const char *const no_nlgeom_input =
+            "*NODE,NSET=NALL\n1,0,0\n2,1,0\n3,1,1\n4,0,1\n"
+            "*ELEMENT,TYPE=CPE4,ELSET=E\n1,1,2,3,4\n"
+            "*MATERIAL,NAME=M\n*HYPERELASTIC,NEO HOOKE\n50.,0.001\n"
+            "*SOLID SECTION,ELSET=E,MATERIAL=M\n1.\n"
+            "*BOUNDARY\n1,1,2\n2,2,2\n4,1,1\n"
+            "*STEP\n*STATIC\n*END STEP\n";
+
+        status = run_nl_case("nl_2d_hyper_reject_no_nlgeom.inp",
+                             no_nlgeom_input, &model, &spec, &result,
+                             &error);
+        NL_CHECK(status != CCX_OK &&
+                     strstr(error.message, "NLGEOM") != NULL,
+                 "二维超弹性未启用 *STEP,NLGEOM 应明确报错");
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+}
+
+/*
  * 运行全部阶段5几何非线性测试。
  * argc、argv：命令行参数，可选第一个参数为测试工作目录。
  * 返回值：全部通过返回 0，否则返回 1。
@@ -6779,6 +8785,18 @@ int main(int argc, char *argv[])
     test_2d_reduced_nlgeom_loads_increments();
     test_2d_reduced_nlgeom_cylinder();
     test_2d_reduced_nlgeom_results_output();
+    test_2d_hyperelastic_element_types();
+    test_2d_hyperelastic_models();
+    test_2d_hyperelastic_3d_consistency();
+    test_2d_hyperelastic_plane_strain_analytical();
+    test_2d_hyperelastic_plane_stress_analytical();
+    test_2d_hyperelastic_axisymmetric_analytical();
+    test_2d_hyperelastic_objectivity();
+    test_2d_hyperelastic_tangent_energy();
+    test_2d_hyperelastic_large_deformation_types();
+    test_2d_hyperelastic_loads_increments();
+    test_2d_hyperelastic_output();
+    test_2d_hyperelastic_rejections();
     if (g_nl_failures == 0) {
         printf("几何非线性测试通过：%d 项检查\n", g_nl_checks);
     } else {

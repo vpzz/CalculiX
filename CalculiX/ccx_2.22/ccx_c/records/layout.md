@@ -214,3 +214,12 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 阶段34未新增源文件、内部头文件或测试程序，仍在阶段26目录结构下工作：`src/analysis/nlgeom_solid.c` 在 `nl_solid_internal` 中新增平面应力 StVK 局部辅助函数 `nl_solid_plane_stress_stvk`（由 `Szz=0` 求 Ezz 与 λz）和 `nl_solid_plane_stress_tangent`（面内切线缩聚），并把 `CPS3/CPS4/CPS6/CPS8` 加入 `nl_solid_2d_nlgeom_supported`；`src/analysis/nlgeom.c` 的 `nl_validate_geometry` 错误消息同步列出平面应力完全积分类型。
 - `tests/test_nlgeom.c` 新增平面应力 CPS 网格/块体辅助表和 4 个测试函数（`test_2d_nlgeom_plane_stress_types`、`test_2d_nlgeom_plane_stress_analytical`、`test_2d_nlgeom_plane_stress_loads_and_increments`、`test_2d_nlgeom_plane_stress_results_output`）并扩展拒绝、客观性、切线能量和几何错误测试；`tests/run_official_solids.sh` 在既有实体算例循环中加入 `ax6`；`tests/compare_solid_examples.py` 仅新增 `ax6` 按算例容差条目，既有算例容差与比较逻辑未改动。
 - 目录结构、`Makefile` 和公开头文件不变，仍为 56 个 `.c` 文件和 10 个内部 `.h` 文件；未新增外部依赖或线程。
+
+## 阶段37源文件与模块变化
+
+- 阶段37未新增源文件、内部头文件或测试程序；仍在阶段26目录结构下工作，`src/` 下保持 56 个 `.c` 文件和 10 个内部 `.h` 文件，所有 `.c` 文件不超过 1500 行。
+- 修改 `include/material_nl.h`、`src/materials/material_nl.c`：新增超弹性应力只求值公开接口 `ccx_material_hyperelastic_stress`，供二维平面应力厚度伸长标量求根重复调用。
+- 修改 `src/analysis/nlgeom_solid.c`：新增 `nl_solid_2d_hyperelastic_supported`、局部 `nl_solid_hyperelastic_szz`、`nl_solid_plane_stress_hyperelastic_solve`，在 `nl_solid_internal` 二维大变形分支中接入平面应变/轴对称/平面应力超弹性路径、平面应力切线缩聚和类型/材料组合校验；复用既有 `nl_solid_plane_stress_tangent`、B 矩阵、积分测度和结果输出。
+- 修改 `src/analysis/nlgeom.c`：新增 `model_has_plastic_or_creep` 辅助，`nl_validate_geometry` 对二维 NLGEOM 超弹性开放完全积分类型，仍拒绝二维减缩超弹性、二维超弹性与塑性/蠕变材料共存、温度、接触/绑定组合；`src/analysis/nlgeom_internal.h` 增加 `nl_solid_2d_hyperelastic_supported` 声明。
+- 修改 `tests/test_nlgeom.c`：新增阶段37超弹性解析参考、单单元缓存/等效模量/切线能量辅助和 12 个测试函数，更新 `test_2d_nlgeom_rejections` 中减缩与材料/温度组合消息；`test_nlgeom` 增至 4250 项检查。
+- 阶段37未改动 `Makefile`、公开头文件位置、旧 `src/`、旧 `test/` 或其他模块源文件；三维/非实体原有超弹性路径和既有拆分布局不变。
