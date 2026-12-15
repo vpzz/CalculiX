@@ -1611,7 +1611,8 @@ static void test_nlgeom_temperature_output(void)
         "*STEP,NLGEOM\n*STATIC\n1.,1.\n"
         "*TEMPERATURE\nTOP,100.\n"
         "*CLOAD\n2,1,1.\n"
-        "*NODE PRINT,NSET=TOP\nNT\n*END STEP\n";
+        "*NODE PRINT,NSET=TOP\nNT\n"
+        "*NODE FILE\nNT\n*END STEP\n";
     char base[1024];
     char path[1100];
     CcxModel model;
@@ -1638,6 +1639,15 @@ static void test_nlgeom_temperature_output(void)
              "非线性节点温度应输出集合覆盖后的 100");
     NL_CHECK(!file_contains(path, "         1  2.000000E+01"),
              "NSET 过滤外的节点 1 不应写入温度块");
+    snprintf(path, sizeof(path), "%s.frd", base);
+    NL_CHECK(file_contains(path, " -4  NDTEMP      1    1") &&
+                 file_contains(path, " -5  NDTEMP      1    1    0    0"),
+             "非线性 FRD 应包含官方命名 NDTEMP 温度块头");
+    NL_CHECK(file_contains(path, " -1         5 1.00000E+02") &&
+                 file_contains(path, " -1         8 1.00000E+02"),
+             "非线性 NDTEMP 应输出目标温度 100");
+    NL_CHECK(file_contains(path, " -1         1 2.00000E+01"),
+             "非线性 NDTEMP 未覆盖节点应输出初始温度 20");
     ccx_static_result_free(&result);
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);

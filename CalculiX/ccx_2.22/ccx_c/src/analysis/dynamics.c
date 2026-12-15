@@ -487,15 +487,9 @@ int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
                       "非零指定位移仅支持静力分析，动力学只支持固定零位移");
         return error->code;
     }
-    if (spec->el_file_peeq || spec->el_print_peeq ||
-        spec->el_print_cent) {
+    if (spec->el_print_cent) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "当前阶段动力学不支持 PEEQ 或 CENT 输出");
-        return error->code;
-    }
-    if (spec->node_print_nt) {
-        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "当前阶段动力学不支持 NT 温度输出");
+                      "当前阶段动力学不支持 CENT 输出");
         return error->code;
     }
     status = ccx_analysis_validate_model(model, spec, error);

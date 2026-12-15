@@ -357,6 +357,7 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
         }
         state->spec->node_file_u = 0;
         state->spec->node_file_rot = 0;
+        state->spec->node_file_nt = 0;
         state->spec->node_file_rf = 0;
         state->spec->node_file_v = 0;
         state->spec->node_file_frequency = 1;

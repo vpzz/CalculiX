@@ -171,7 +171,7 @@ failure:
  * model：模型；spec：分析请求；node_index：节点索引。
  * 返回值：节点当前总温度。
  */
-static double node_total_temperature(const CcxModel *model,
+double output_node_total_temperature(const CcxModel *model,
                                      const CcxAnalysisSpec *spec,
                                      ccx_int node_index)
 {
@@ -187,13 +187,15 @@ static double node_total_temperature(const CcxModel *model,
 }
 
 /*
- * 在 .dat 文件中写出节点温度块，标题与官方 temperatures 块一致。
- * model：模型；spec：分析请求；file：输出文件；error：错误对象。
+ * 在 .dat 文件中按给定时间写出节点温度块，标题与官方 temperatures 块一致；
+ * initial_only 为 1 时仅取模型节点初始温度，否则取初始温度加 *TEMPERATURE 覆盖。
+ * model：模型；spec：分析请求；time：块标题中的时间；initial_only：是否仅用
+ * 初始温度；file：输出文件；error：错误对象。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
-static int write_dat_temperature(const CcxModel *model,
-                                 const CcxAnalysisSpec *spec, FILE *file,
-                                 CcxError *error)
+int write_dat_temperature(const CcxModel *model,
+                          const CcxAnalysisSpec *spec, double time,
+                          int initial_only, FILE *file, CcxError *error)
 {
     size_t count = 0;
     size_t i;
@@ -208,7 +210,7 @@ static int write_dat_temperature(const CcxModel *model,
     set_name = (spec->node_print_nset[0] != '\0') ? spec->node_print_nset : "ALL";
     if (write_text(file, "\n temperatures for set %s and time"
                          " %14.7E\n\n",
-                   set_name, spec->step_time) == EOF) {
+                   set_name, time) == EOF) {
         goto failure;
     }
     for (i = 0; i < count; ++i) {
@@ -216,10 +218,12 @@ static int write_dat_temperature(const CcxModel *model,
         if (status != CCX_OK) {
             return status;
         }
+        double value = initial_only
+                           ? model->nodes[node_index].initial_temperature
+                           : output_node_total_temperature(model, spec,
+                                                           node_index);
         if (write_text(file, "%10" PRId64 "%14.6E\n",
-                       model->nodes[node_index].id,
-                       node_total_temperature(model, spec, node_index)) ==
-            EOF) {
+                       model->nodes[node_index].id, value) == EOF) {
             goto failure;
         }
     }
@@ -480,10 +484,10 @@ failure:
  * file：输出文件；error：错误对象。线性弹性结果的等效塑性应变按零输出。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
-static int write_dat_peeq(const CcxModel *model,
-                          const CcxAnalysisSpec *spec,
-                          const CcxStaticResult *result, double time,
-                          FILE *file, CcxError *error)
+int write_dat_peeq(const CcxModel *model,
+                   const CcxAnalysisSpec *spec,
+                   const CcxStaticResult *result, double time,
+                   FILE *file, CcxError *error)
 {
     size_t i;
     size_t point;
@@ -608,7 +612,8 @@ int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
         }
     }
     if (spec->node_print_nt) {
-        status = write_dat_temperature(model, spec, file, error);
+        status = write_dat_temperature(model, spec, spec->step_time, 0, file,
+                                       error);
         if (status != CCX_OK) {
             return status;
         }

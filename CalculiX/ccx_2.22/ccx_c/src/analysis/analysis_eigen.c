@@ -109,7 +109,7 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
         return error->code;
     }
     if (spec->el_file_s || spec->el_file_e || spec->el_file_peeq ||
-        spec->node_file_rf || spec->node_file_rot) {
+        spec->node_file_rf || spec->node_file_rot || spec->node_file_nt) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "阶段4只支持模态振型的节点位移 FRD 输出");
         return error->code;

@@ -322,7 +322,8 @@ failure:
 }
 
 /*
- * 写出 FRD 节点平均等效塑性应变标量块，未提供节点数组时按零输出。
+ * 写出 FRD 节点平均等效塑性应变标量块，result 为 NULL 或未提供节点数组时
+ * 按零输出。
  * model：模型；result：静力结果；file：输出文件；error：错误对象。
  * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
  */
@@ -337,7 +338,8 @@ static int write_frd_pe(const CcxModel *model, const CcxStaticResult *result,
     }
     for (i = 0; i < (size_t)model->node_count; ++i) {
         double value = 0.0;
-        if (result->nodal_equivalent_plastic_strain != NULL) {
+        if (result != NULL &&
+            result->nodal_equivalent_plastic_strain != NULL) {
             value = result->nodal_equivalent_plastic_strain[i];
         }
         if (write_text(file, " -1%10" PRId64 "%12.5E\n",
@@ -352,6 +354,43 @@ static int write_frd_pe(const CcxModel *model, const CcxStaticResult *result,
 
 failure:
     ccx_error_set(error, CCX_ERR_IO, 0, "写入 FRD 等效塑性应变结果失败");
+    return error->code;
+}
+
+/*
+ * 写出 FRD 节点温度标量块，块头使用官方 NDTEMP 命名。
+ * model：模型；spec：分析请求；initial_only：为 1 时仅取模型节点初始温度，
+ * 为 0 时取初始温度加 *TEMPERATURE 覆盖值；file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+static int write_frd_ndtemperature(const CcxModel *model,
+                                   const CcxAnalysisSpec *spec,
+                                   int initial_only, FILE *file,
+                                   CcxError *error)
+{
+    size_t i;
+
+    if (write_text(file, " -4  NDTEMP      1    1\n"
+                         " -5  NDTEMP      1    1    0    0\n") == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < (size_t)model->node_count; ++i) {
+        double value = initial_only
+                           ? model->nodes[i].initial_temperature
+                           : output_node_total_temperature(model, spec,
+                                                           (ccx_int)i);
+        if (write_text(file, " -1%10" PRId64 "%12.5E\n",
+                       model->nodes[i].id, value) == EOF) {
+            goto failure;
+        }
+    }
+    if (write_text(file, " -3\n") == EOF) {
+        goto failure;
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入 FRD 节点温度结果失败");
     return error->code;
 }
 
@@ -411,8 +450,9 @@ int write_frd_file(const CcxModel *model, const CcxAnalysisSpec *spec,
     if (status != CCX_OK) {
         return status;
     }
-    if (spec->node_file_u || spec->node_file_rot || spec->node_file_rf ||
-        spec->el_file_s || spec->el_file_e || spec->el_file_peeq) {
+    if (spec->node_file_u || spec->node_file_rot || spec->node_file_nt ||
+        spec->node_file_rf || spec->el_file_s || spec->el_file_e ||
+        spec->el_file_peeq) {
         status = write_frd_step_header(model, spec, file, error);
         if (status != CCX_OK) {
             return status;
@@ -427,6 +467,12 @@ int write_frd_file(const CcxModel *model, const CcxAnalysisSpec *spec,
     if (spec->node_file_rot) {
         status = write_frd_rotation_values(model, result->rotations, 3, 0,
                                            file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (spec->node_file_nt) {
+        status = write_frd_ndtemperature(model, spec, 0, file, error);
         if (status != CCX_OK) {
             return status;
         }
@@ -602,15 +648,10 @@ int write_frd_dynamic_file(const CcxModel *model,
     ccx_int final_increment = result->dynamic_increment_count;
     int status;
     int node_file = spec->node_file_u || spec->node_file_rot ||
-                    spec->node_file_v ||
+                    spec->node_file_nt || spec->node_file_v ||
                     spec->node_file_rf;
-    int el_file = spec->el_file_ener || spec->el_file_s || spec->el_file_e;
-
-    if (spec->el_file_peeq) {
-        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "动力分析结果不支持 PEEQ 输出");
-        return error->code;
-    }
+    int el_file = spec->el_file_ener || spec->el_file_s || spec->el_file_e ||
+                  spec->el_file_peeq;
 
     status = write_frd_mesh(model, file, error);
     if (status != CCX_OK) {
@@ -641,6 +682,12 @@ int write_frd_dynamic_file(const CcxModel *model,
             if (spec->node_file_rot) {
                 status = write_frd_rotation_values(model, u, 6, 3, file,
                                                    error);
+                if (status != CCX_OK) {
+                    return status;
+                }
+            }
+            if (spec->node_file_nt) {
+                status = write_frd_ndtemperature(model, spec, 1, file, error);
                 if (status != CCX_OK) {
                     return status;
                 }
@@ -694,6 +741,12 @@ int write_frd_dynamic_file(const CcxModel *model,
                                               error);
                 }
                 ccx_static_result_free(&snapshot_result);
+                if (status != CCX_OK) {
+                    return status;
+                }
+            }
+            if (spec->el_file_peeq) {
+                status = write_frd_pe(model, NULL, file, error);
                 if (status != CCX_OK) {
                     return status;
                 }

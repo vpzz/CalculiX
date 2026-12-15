@@ -662,12 +662,20 @@ static void test_eigen_errors(void)
         "*MATERIAL,NAME=MAT\n*ELASTIC\n1000.,0.3\n*DENSITY\n1.\n"
         "*SOLID SECTION,ELSET=EALL,MATERIAL=MAT\n1.\n"
         "*BOUNDARY\n1,1,3\n2,2,3\n*STEP\n*FREQUENCY\n1\n";
-    static const char *const output_blocks[5] = {
+    static const char *const buckle_output =
+        "*NODE\n1,0,0,0\n2,1,0,0\n"
+        "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=MAT\n*ELASTIC\n1000.,0.3\n*DENSITY\n1.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=MAT\n1.\n"
+        "*BOUNDARY\n1,1,3\n2,2,3\n*STEP\n*BUCKLE\n1\n"
+        "*CLOAD\n2,1,1.\n*NODE FILE\nNT\n*END STEP\n";
+    static const char *const output_blocks[6] = {
         "*NODE PRINT\nROT\n",
         "*NODE PRINT\nNT\n",
         "*EL PRINT,ELSET=EALL\nPEEQ\n",
         "*EL FILE\nPEEQ\n",
-        "*NODE FILE\nROT\n"
+        "*NODE FILE\nROT\n",
+        "*NODE FILE\nNT\n"
     };
     char text[4096];
     char name[128];
@@ -752,6 +760,14 @@ static void test_eigen_errors(void)
         ccx_analysis_spec_free(&spec);
         ccx_model_free(&model);
     }
+
+    status = run_eigen_case("eigen_buckle_node_file_nt.inp", buckle_output,
+                            &model, &spec, &result, &error);
+    EIGEN_CHECK(status != CCX_OK && strstr(error.message, "模态") != NULL,
+                "屈曲步 *NODE FILE,NT 应明确拒绝");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
 }
 
 /*

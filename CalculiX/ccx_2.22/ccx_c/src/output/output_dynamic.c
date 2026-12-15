@@ -69,8 +69,9 @@ failure:
 }
 
 /*
- * 写出动态分析的 DAT 文件，按节点打印频率输出位移、转角和速度块，按单元打印
- * 频率输出各时刻由快照位移计算的积分点应变和应力块。
+ * 写出动态分析的 DAT 文件，按节点打印频率输出位移、转角、速度、反力和节点
+ * 温度块，按单元打印频率输出各时刻由快照位移计算的积分点应变、应力和零等效
+ * 塑性应变块。
  * model：模型；spec：分析请求；result：动态结果；file：输出文件；
  * error：错误对象。返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
  */
@@ -84,18 +85,14 @@ int write_dat_dynamic_file(const CcxModel *model,
     int node_frequency = (int)spec->node_print_frequency;
     int el_frequency = (int)spec->el_print_frequency;
     int node_print = spec->node_print_u || spec->node_print_rot ||
-                     spec->node_print_v ||
+                     spec->node_print_nt || spec->node_print_v ||
                      spec->node_print_rf;
-    int el_print = spec->el_print_e || spec->el_print_s;
+    int el_print = spec->el_print_e || spec->el_print_s ||
+                   spec->el_print_peeq;
 
-    if (spec->node_print_nt) {
+    if (spec->el_print_cent) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "动力分析结果不支持 NT 温度输出");
-        return error->code;
-    }
-    if (spec->el_print_peeq || spec->el_print_cent) {
-        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "动力分析结果不支持 PEEQ 或 CENT 单元打印");
+                      "动力分析结果不支持 CENT 单元打印");
         return error->code;
     }
     if (!node_print && !el_print) {
@@ -163,6 +160,12 @@ int write_dat_dynamic_file(const CcxModel *model,
                 return status;
             }
         }
+        if (node_due && spec->node_print_nt) {
+            status = write_dat_temperature(model, spec, time, 1, file, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+        }
         if (el_due) {
             CcxStaticResult snapshot_result;
 
@@ -180,6 +183,10 @@ int write_dat_dynamic_file(const CcxModel *model,
             if (status == CCX_OK && spec->el_print_s) {
                 status = write_dat_stress(model, spec, &snapshot_result, time,
                                           file, error);
+            }
+            if (status == CCX_OK && spec->el_print_peeq) {
+                status = write_dat_peeq(model, spec, &snapshot_result, time,
+                                        file, error);
             }
             ccx_static_result_free(&snapshot_result);
             if (status != CCX_OK) {

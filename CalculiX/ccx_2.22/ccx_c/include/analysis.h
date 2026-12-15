@@ -35,10 +35,11 @@ typedef struct CcxAnalysisSpec {
 
     int node_file_u;                            /* 是否输出节点位移到 FRD。 */
     int node_file_rot;                          /* 是否输出节点转角到 FRD。 */
+    int node_file_nt;                           /* 是否输出节点温度到 FRD。 */
     int node_file_rf;                           /* 是否输出节点反力到 FRD。 */
     int el_file_s;                              /* 是否输出节点平均应力到 FRD。 */
     int el_file_e;                              /* 是否输出节点平均总应变到 FRD。 */
-    int el_file_peeq;                           /* 是否输出节点平均等效塑性应变到 FRD。 */
+    int el_file_peeq;                           /* 是否输出节点平均等效塑性应变到 FRD（动力按零）。 */
     int el_file_noe;                            /* *EL FILE 是否请求节点外推。 */
 
     int el_print_s;                             /* 是否在 DAT 打印积分点应力。 */
@@ -50,7 +51,7 @@ typedef struct CcxAnalysisSpec {
 
     int node_print_u;                           /* 是否在 DAT 打印节点位移。 */
     int node_print_rot;                         /* 是否在 DAT 打印节点转角。 */
-    int node_print_nt;                          /* 是否在 DAT 打印节点温度。 */
+    int node_print_nt;                          /* 是否在 DAT 打印节点温度（静力/动力）。 */
     int node_print_rf;                          /* 是否在 DAT 打印节点反力。 */
     double node_print_frequency;                /* 节点打印频率。 */
     char node_print_nset[CCX_NAME_MAX];         /* 节点打印集合，空串表示全部。 */

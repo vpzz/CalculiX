@@ -83,6 +83,28 @@ static int file_contains(const char *path, const char *needle)
 }
 
 /*
+ * 统计文本文件中包含指定子串的行数。
+ * path：文件路径；needle：待统计的子串；返回值：匹配行数，打开失败返回 0。
+ */
+static int count_lines_with(const char *path, const char *needle)
+{
+    FILE *file = fopen(path, "r");
+    char line[1024];
+    int count = 0;
+
+    if (file == NULL) {
+        return 0;
+    }
+    while (fgets(line, sizeof(line), file) != NULL) {
+        if (strstr(line, needle) != NULL) {
+            ++count;
+        }
+    }
+    fclose(file);
+    return count;
+}
+
+/*
  * 读取 FRD 文件中最后一次出现的指定节点结果块。
  * path：文件路径；block：块名（如 STRESS、TOSTRAIN、ROT）；model：模型；
  * components：块分量数；values：输出 node_count*components 数组。
@@ -1325,43 +1347,28 @@ static void test_dynamic_output_parser_errors(void)
                     "*CLOAD\n"
                     "2,1,1.\n"
                     "*NODE FILE\n"
-                    "U,ROT,V\n"
+                    "U,ROT,NT,V\n"
                     "*EL FILE\n"
-                    "S,E\n"
+                    "S,E,PEEQ\n"
                     "*NODE PRINT\n"
-                    "U,ROT,V\n"
+                    "U,ROT,NT,V\n"
                     "*EL PRINT\n"
-                    "S,E\n"
+                    "S,E,PEEQ\n"
                     "*END STEP\n"),
-                "构造动力 S/E/ROT 输出解析输入失败");
+                "构造动力 S/E/ROT/NT/PEEQ 输出解析输入失败");
     ccx_error_init(&error);
     ccx_model_init(&model);
     ccx_analysis_spec_init(&spec);
     DYN_REQUIRE(parse_dyn_case("dyn_output_valid.inp", text, &model, &spec,
                                &error) == CCX_OK,
-                "动力 S/E/ROT 输出应解析成功");
+                "动力 S/E/ROT/NT/PEEQ 输出应解析成功");
     DYN_CHECK(spec.node_file_rot && spec.node_print_rot &&
                   spec.el_file_s && spec.el_file_e && spec.el_print_s &&
-                  spec.el_print_e,
-              "应登记动力 ROT、S、E 输出请求");
+                  spec.el_print_e && spec.node_file_nt && spec.node_print_nt &&
+                  spec.el_file_peeq && spec.el_print_peeq,
+              "应登记动力 ROT、NT、S、E、PEEQ 输出请求");
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
-
-    DYN_REQUIRE(build_sdof_text(
-                    text, sizeof(text), "",
-                    "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.05\n"
-                    "*NODE PRINT\nNT\n*END STEP\n"),
-                "构造动力 NT 拒绝输入失败");
-    expect_parse_error("dyn_err_node_print_nt.inp", text, "NT",
-                       "动力步 *NODE PRINT NT 应明确报错");
-
-    DYN_REQUIRE(build_sdof_text(
-                    text, sizeof(text), "",
-                    "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.05\n"
-                    "*NODE FILE\nNT\n*END STEP\n"),
-                "构造动力 NODE FILE NT 拒绝输入失败");
-    expect_parse_error("dyn_err_node_file_nt.inp", text, "NT",
-                       "*NODE FILE NT 应明确报错");
 
     DYN_REQUIRE(build_sdof_text(
                     text, sizeof(text), "",
@@ -1378,32 +1385,6 @@ static void test_dynamic_output_parser_errors(void)
                 "构造动力 EL FILE CENT 拒绝输入失败");
     expect_parse_error("dyn_err_el_file_cent.inp", text, "CENT",
                        "*EL FILE CENT 应明确报错");
-
-    DYN_REQUIRE(build_sdof_text(
-                    text, sizeof(text), "",
-                    "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.05\n"
-                    "*EL FILE\nPEEQ\n*END STEP\n"),
-                "构造动力 EL FILE PEEQ 输入失败");
-    status = run_dyn_case("dyn_err_el_file_peeq.inp", text, &model, &spec,
-                          &result, &error);
-    DYN_CHECK(status != CCX_OK && strstr(error.message, "PEEQ") != NULL,
-              "动力步 *EL FILE PEEQ 应明确报错");
-    ccx_static_result_free(&result);
-    ccx_analysis_spec_free(&spec);
-    ccx_model_free(&model);
-
-    DYN_REQUIRE(build_sdof_text(
-                    text, sizeof(text), "",
-                    "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.05\n"
-                    "*EL PRINT\nPEEQ\n*END STEP\n"),
-                "构造动力 EL PRINT PEEQ 输入失败");
-    status = run_dyn_case("dyn_err_el_print_peeq.inp", text, &model, &spec,
-                          &result, &error);
-    DYN_CHECK(status != CCX_OK && strstr(error.message, "PEEQ") != NULL,
-              "动力步 *EL PRINT PEEQ 应明确报错");
-    ccx_static_result_free(&result);
-    ccx_analysis_spec_free(&spec);
-    ccx_model_free(&model);
 
     DYN_REQUIRE(build_sdof_text(
                     text, sizeof(text), "",
@@ -2268,6 +2249,228 @@ static void test_beam_offset_dynamics(void)
 }
 
 /*
+ * 检查隐式和显式动力步 *NODE PRINT 与 *NODE FILE NT 温度块与值：按节点打印/文件频率
+ * 输出快照，值取模型节点初始温度（未设置节点为零），并检查显式步零 PEEQ 输出。
+ */
+static void test_dynamic_temperature_output(void)
+{
+    char text[8192];
+    char base[1024];
+    char dat_path[1100];
+    char frd_path[1100];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double dat_temp[2];
+    double frd_temp[2];
+    double pe_value = 0.0;
+    ccx_int snapshot;
+    ccx_int final_increment;
+    int expected_blocks = 0;
+    int status;
+    size_t i;
+
+    DYN_REQUIRE(build_sdof_text(
+                    text, sizeof(text),
+                    "*NSET,NSET=HOT\n2\n"
+                    "*INITIAL CONDITIONS,TYPE=TEMPERATURE\nHOT,40.\n",
+                    "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.005\n"
+                    "*NODE PRINT,NSET=HOT,FREQUENCY=2\nNT\n"
+                    "*NODE FILE,FREQUENCY=2\nNT\n*END STEP\n"),
+                "构造隐式动力温度输出输入失败");
+    status = run_dyn_case("dyn_implicit_nt.inp", text, &model, &spec,
+                          &result, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    DYN_CHECK(spec.node_print_nt && spec.node_file_nt,
+              "隐式动力应登记节点温度和文件温度输出");
+    final_increment = result.dynamic_increment_count;
+    for (snapshot = 0; snapshot < result.dynamic_output_count; ++snapshot) {
+        ccx_int increment = result.dynamic_increments[snapshot];
+        if (increment == final_increment || (increment % 2) == 0) {
+            ++expected_blocks;
+        }
+    }
+    DYN_CHECK(expected_blocks >= 2,
+              "隐式动力 NT 应按频率保存多个输出快照");
+    snprintf(base, sizeof(base), "%s/dyn_implicit_nt", g_dyn_workdir);
+    status = ccx_output_write_results(&model, &spec, &result, base, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    snprintf(dat_path, sizeof(dat_path), "%s.dat", base);
+    snprintf(frd_path, sizeof(frd_path), "%s.frd", base);
+    DYN_CHECK(file_contains(dat_path,
+                            "temperatures for set HOT and time"),
+              "隐式动力 DAT 应包含使用 NSET 名称的节点温度块标题");
+    DYN_CHECK(count_lines_with(dat_path,
+                               "temperatures for set HOT and time") ==
+                  expected_blocks,
+              "隐式动力 DAT 温度块数量应匹配输出快照数");
+    DYN_CHECK(!file_contains(dat_path, "         1  0.000000E+00"),
+              "隐式动力 DAT 温度块应按 NSET 过滤节点");
+    DYN_REQUIRE(read_dat_last_nodal_block(dat_path, "temperatures for set",
+                                          &model, 1, dat_temp),
+                "隐式动力 DAT 应包含节点温度数据");
+    DYN_CHECK(fabs(dat_temp[0]) < 1.0e-12 &&
+                  fabs(dat_temp[1] - 40.0) < 1.0e-6,
+              "隐式动力 DAT 温度应为节点初始温度 0 和 40");
+    DYN_CHECK(count_lines_with(frd_path, " -4  NDTEMP      1    1") ==
+                  expected_blocks,
+              "隐式动力 FRD 应按快照写出 NDTEMP 块");
+    DYN_CHECK(file_contains(frd_path, " -5  NDTEMP      1    1    0    0"),
+              "隐式动力 FRD 应包含 NDTEMP 分量行");
+    DYN_REQUIRE(read_frd_last_block(frd_path, "NDTEMP", &model, 1, frd_temp),
+                "隐式动力 FRD 应包含 NDTEMP 块");
+    DYN_CHECK(fabs(frd_temp[0]) < 1.0e-12 &&
+                  fabs(frd_temp[1] - 40.0) < 1.0e-6,
+              "隐式动力 FRD 温度应为节点初始温度 0 和 40");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    DYN_REQUIRE(build_sdof_text(
+                    text, sizeof(text),
+                    "*NSET,NSET=HOT\n2\n"
+                    "*INITIAL CONDITIONS,TYPE=TEMPERATURE\nHOT,40.\n",
+                    "*STEP,INC=100\n*DYNAMIC,EXPLICIT\n0.0025,0.01\n"
+                    "*NODE PRINT\nNT\n*NODE FILE\nNT\n"
+                    "*EL PRINT\nPEEQ\n*EL FILE\nPEEQ\n*END STEP\n"),
+                "构造显式动力温度/PEEQ 输出输入失败");
+    status = run_dyn_case("dyn_explicit_nt_peeq.inp", text, &model, &spec,
+                          &result, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    DYN_CHECK(result.is_dynamic && result.is_explicit,
+              "显式动力温度/PEEQ 结果应标记为显式动力");
+    snprintf(base, sizeof(base), "%s/dyn_explicit_nt_peeq", g_dyn_workdir);
+    status = ccx_output_write_results(&model, &spec, &result, base, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    snprintf(dat_path, sizeof(dat_path), "%s.dat", base);
+    snprintf(frd_path, sizeof(frd_path), "%s.frd", base);
+    DYN_CHECK(file_contains(dat_path,
+                            "temperatures for set ALL and time"),
+              "显式动力 DAT 应包含节点温度块标题");
+    DYN_REQUIRE(read_dat_last_nodal_block(dat_path, "temperatures for set",
+                                          &model, 1, dat_temp),
+                "显式动力 DAT 应包含节点温度数据");
+    DYN_CHECK(fabs(dat_temp[0]) < 1.0e-12 &&
+                  fabs(dat_temp[1] - 40.0) < 1.0e-6,
+              "显式动力 DAT 温度应为节点初始温度 0 和 40");
+    DYN_CHECK(file_contains(frd_path, " -4  NDTEMP      1    1"),
+              "显式动力 FRD 应包含 NDTEMP 块");
+    DYN_REQUIRE(read_frd_last_block(frd_path, "NDTEMP", &model, 1, frd_temp),
+                "显式动力 FRD 应包含 NDTEMP 数据");
+    DYN_CHECK(fabs(frd_temp[0]) < 1.0e-12 &&
+                  fabs(frd_temp[1] - 40.0) < 1.0e-6,
+              "显式动力 FRD 温度应为节点初始温度 0 和 40");
+    DYN_REQUIRE(read_dat_last_element_row(dat_path, "equivalent plastic strain",
+                                          1, 1, 1, &pe_value),
+                "显式动力 DAT 应包含 PEEQ 零块");
+    DYN_CHECK(fabs(pe_value) < 1.0e-12,
+              "显式动力 DAT PEEQ 应为零");
+    DYN_CHECK(file_contains(frd_path, " -4  PE          1    1"),
+              "显式动力 FRD 应包含 PEEQ 零块");
+    {
+        double pe_values[2];
+        DYN_REQUIRE(read_frd_last_block(frd_path, "PE", &model, 1,
+                                        pe_values),
+                    "显式动力 FRD 应包含 PE 数据");
+        for (i = 0; i < 2; ++i) {
+            DYN_CHECK(fabs(pe_values[i]) < 1.0e-12,
+                      "显式动力 FRD PEEQ 节点值应为零");
+        }
+    }
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 检查隐式动力多快照 *EL PRINT 与 *EL FILE PEEQ 零块、ELSET 过滤和频率控制。
+ */
+static void test_dynamic_peeq_output(void)
+{
+    static const char *const input =
+        "*NODE\n1,0,0,0\n2,1,0,0\n3,2,0,0\n"
+        "*ELEMENT,TYPE=T3D2,ELSET=E1\n1,1,2\n"
+        "*ELEMENT,TYPE=T3D2,ELSET=E2\n2,2,3\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.\n*DENSITY\n1.\n"
+        "*SOLID SECTION,ELSET=E1,MATERIAL=M\n1.\n"
+        "*SOLID SECTION,ELSET=E2,MATERIAL=M\n1.\n"
+        "*BOUNDARY\n1,1,3\n2,2,3\n3,2,3\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.005\n"
+        "*CLOAD\n3,1,1.\n"
+        "*EL PRINT,ELSET=E1,FREQUENCY=2\nPEEQ\n"
+        "*EL FILE,FREQUENCY=2\nPEEQ\n*END STEP\n";
+    char base[1024];
+    char dat_path[1100];
+    char frd_path[1100];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double value = 0.0;
+    double pe_values[3];
+    ccx_int snapshot;
+    ccx_int final_increment;
+    int expected_blocks = 0;
+    int status;
+    size_t i;
+
+    status = run_dyn_case("dyn_el_peeq_multi.inp", input, &model, &spec,
+                          &result, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    DYN_CHECK(spec.el_print_peeq && spec.el_file_peeq,
+              "动力应登记 PEEQ 打印和文件输出");
+    final_increment = result.dynamic_increment_count;
+    for (snapshot = 0; snapshot < result.dynamic_output_count; ++snapshot) {
+        ccx_int increment = result.dynamic_increments[snapshot];
+        if (increment == final_increment || (increment % 2) == 0) {
+            ++expected_blocks;
+        }
+    }
+    DYN_CHECK(expected_blocks >= 2,
+              "动力 PEEQ 应按频率保存多个输出快照");
+    snprintf(base, sizeof(base), "%s/dyn_el_peeq_multi", g_dyn_workdir);
+    status = ccx_output_write_results(&model, &spec, &result, base, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    snprintf(dat_path, sizeof(dat_path), "%s.dat", base);
+    snprintf(frd_path, sizeof(frd_path), "%s.frd", base);
+    DYN_CHECK(file_contains(
+                  dat_path,
+                  "equivalent plastic strain (elem, integ.pnt.,peeq)"
+                  " for set E1 and time"),
+              "动力 DAT PEEQ 块标题应使用 ELSET 名称");
+    DYN_CHECK(count_lines_with(
+                  dat_path,
+                  "equivalent plastic strain (elem, integ.pnt.,peeq)") ==
+                  expected_blocks,
+              "动力 DAT PEEQ 块数量应匹配输出快照数");
+    DYN_REQUIRE(read_dat_last_element_row(dat_path,
+                                          "equivalent plastic strain",
+                                          1, 1, 1, &value),
+                "动力 DAT PEEQ 块应包含 ELSET 内单元 1");
+    DYN_CHECK(fabs(value) < 1.0e-12,
+              "动力 DAT PEEQ 零块应输出零值");
+    DYN_CHECK(!read_dat_last_element_row(dat_path,
+                                         "equivalent plastic strain",
+                                         2, 1, 1, &value),
+              "动力 DAT PEEQ 块不应包含 ELSET 外单元 2");
+    DYN_CHECK(count_lines_with(frd_path, " -4  PE          1    1") ==
+                  expected_blocks,
+              "动力 FRD 应按快照写出 PE 零块");
+    DYN_CHECK(file_contains(frd_path, " -5  PE          1    1    0    0"),
+              "动力 FRD 应包含 PE 分量行");
+    DYN_REQUIRE(read_frd_last_block(frd_path, "PE", &model, 1, pe_values),
+                "动力 FRD 应包含 PE 数据块");
+    for (i = 0; i < 3; ++i) {
+        DYN_CHECK(fabs(pe_values[i]) < 1.0e-12,
+                  "动力 FRD PE 节点值应为零");
+    }
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
  * 运行全部阶段8结构动力学测试。
  * argc、argv：命令行参数，可选第一个参数为测试工作目录。
  * 返回值：全部通过返回 0，否则返回 1。
@@ -2292,6 +2495,8 @@ int main(int argc, char *argv[])
     test_nodal_thickness_dynamics();
     test_shell_offset_dynamics();
     test_beam_offset_dynamics();
+    test_dynamic_temperature_output();
+    test_dynamic_peeq_output();
     if (g_dyn_failures == 0) {
         printf("结构动力学测试通过：%d 项检查\n", g_dyn_checks);
     } else {

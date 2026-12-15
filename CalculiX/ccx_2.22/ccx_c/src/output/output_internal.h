@@ -24,6 +24,9 @@ int printed_node_count(const CcxModel *model, const CcxAnalysisSpec *spec, size_
 int write_dat_rotation_values(const CcxModel *model, const CcxAnalysisSpec *spec, const double *values, size_t stride, size_t offset, double time, FILE *file, CcxError *error);
 int write_dat_stress(const CcxModel *model, const CcxAnalysisSpec *spec, const CcxStaticResult *result, double time, FILE *file, CcxError *error);
 int write_dat_strain(const CcxModel *model, const CcxAnalysisSpec *spec, const CcxStaticResult *result, double time, FILE *file, CcxError *error);
+double output_node_total_temperature(const CcxModel *model, const CcxAnalysisSpec *spec, ccx_int node_index);
+int write_dat_temperature(const CcxModel *model, const CcxAnalysisSpec *spec, double time, int initial_only, FILE *file, CcxError *error);
+int write_dat_peeq(const CcxModel *model, const CcxAnalysisSpec *spec, const CcxStaticResult *result, double time, FILE *file, CcxError *error);
 int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec, const CcxStaticResult *result, FILE *file, CcxError *error);
 int write_dat_dynamic_file(const CcxModel *model, const CcxAnalysisSpec *spec, const CcxStaticResult *result, FILE *file, CcxError *error);
 

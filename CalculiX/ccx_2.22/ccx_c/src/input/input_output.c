@@ -57,11 +57,6 @@ int parse_node_print_data(CcxParserState *state, char *fields[],
         } else if (ccx_names_equal(fields[i], "ROT")) {
             state->spec->node_print_rot = 1;
         } else if (ccx_names_equal(fields[i], "NT")) {
-            if (state->spec->has_dynamic) {
-                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                              "动力分析不支持 *NODE PRINT 的 NT 温度输出");
-                return state->error->code;
-            }
             state->spec->node_print_nt = 1;
         } else if (ccx_names_equal(fields[i], "V")) {
             if (!state->spec->has_dynamic) {
@@ -82,7 +77,7 @@ int parse_node_print_data(CcxParserState *state, char *fields[],
 }
 
 /*
- * 解析 *NODE FILE 的一行输出分量，支持 U、ROT、V 和 RF；NT 温度输出明确拒绝。
+ * 解析 *NODE FILE 的一行输出分量，支持 U、ROT、NT、V 和 RF。
  * state：解析器状态；fields：数据字段；count：字段数量。
  * 返回值：成功返回 CCX_OK，出现未支持分量返回 CCX_ERR_UNSUPPORTED。
  */
@@ -102,9 +97,7 @@ int parse_node_file_data(CcxParserState *state, char *fields[],
         } else if (ccx_names_equal(fields[i], "ROT")) {
             state->spec->node_file_rot = 1;
         } else if (ccx_names_equal(fields[i], "NT")) {
-            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "*NODE FILE 不支持温度输出 NT");
-            return state->error->code;
+            state->spec->node_file_nt = 1;
         } else if (ccx_names_equal(fields[i], "V")) {
             if (!state->spec->has_dynamic) {
                 ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,

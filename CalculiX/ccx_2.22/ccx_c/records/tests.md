@@ -1,4 +1,4 @@
-# 阶段1至阶段9及阶段10至阶段26扩展测试登记与运行状态
+# 阶段1至阶段9及阶段10至阶段28扩展测试登记与运行状态
 
 当前阶段状态、未提交改动和下一次会话的接续入口见 `records/status.md`。
 
@@ -15,8 +15,8 @@ make -C CalculiX/ccx_2.22/ccx_c test
 ## 测试计数口径
 
 - 测试程序输出的“X 项检查”是 `test_core.c`、`test_solids.c`、`test_structures.c`、`test_eigen.c`、`test_nlgeom.c`、`test_material.c`、`test_contact.c`、`test_dynamics.c` 中 `CHECK`/`REQUIRE` 宏实际执行的断言次数，以及 `test_beam_section.c` 和 `test_hyperelastic.c` 自身的检查次数；不是测试算例数量，也不是官方算例数量。
-- 很多检查位于单元、节点、自由度或积分点循环内部，因此一次测试函数会累计大量检查。例如 `test_structures.c` 有多个测试函数，当前累计 9888 次断言检查。
-- 当前干净构建后自建测试的断言次数为：`test_core` 389、`test_solids` 5796、`test_structures` 9888、`test_eigen` 1358、`test_nlgeom` 692、`test_material` 1476、`test_contact` 241、`test_dynamics` 295、`test_beam_section` 78、`test_hyperelastic` 1604，合计 21817 次。
+- 很多检查位于单元、节点、自由度或积分点循环内部，因此一次测试函数会累计大量检查。例如 `test_structures.c` 有多个测试函数，当前累计 10015 次断言检查。
+- 当前干净构建后自建测试的断言次数为：`test_core` 407、`test_solids` 5796、`test_structures` 10015、`test_eigen` 1360、`test_nlgeom` 695、`test_material` 1476、`test_contact` 241、`test_dynamics` 332、`test_beam_section` 78、`test_hyperelastic` 1604，合计 22004 次。
 - 官方算例由 `tests/run_official_truss.sh`、`tests/run_official_solids.sh`、`tests/run_official_structures.sh`、`tests/run_official_eigen.sh`、`tests/run_official_nlgeom.sh`、`tests/run_official_dynamics.sh` 和 `tests/run_official_pipe.sh` 单独运行，每个比较项输出独立 `PASS`，不计入上述自建断言次数。
 - 阶段9集成检查由 `tests/check_phase9_integration.py` 运行，输出 4 组 `PASS`，不计入上述 C 断言次数，也不计入官方算例比较项。
 
@@ -440,4 +440,17 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | `test_structures` 解析与方程（10015 项，+127 合计新增断言） | `*RIGID BODY` 单块/多块、节点集展开、REF/ROT 在集合中跳过、REF=ROT 同节点；缺 NSET/REF NODE/ROT NODE、未知集合/节点、非整数节点号、未知选项、ELSET、步内出现、重复依赖自由度、仅含 REF/ROT 的空集合、NLGEOM、材料非线性、接触/绑定、模态/屈曲/动力/预载后续分析组合拒绝、梁节点和二维实体节点拒绝；直接模型接口检查方程 9 个系数符号、仅平移和绕 x/y/z 小转动位移场残差、REF 旋转中心与 ROT 坐标无关、重复定义、空列表和与既有 `*EQUATION` 依赖冲突 | 全部通过 |
 | `test_structures` 整体解析 | 两根竖向桁架 + 刚性体：ROT NODE 广义力矩解析解 `q_y=2M/(k a^2)`、`u_ref_z=P/(2k)`、自由热膨胀 `alpha*dT*L`、链式 `*EQUATION` 位移展开；非零指定位移拒绝、刚性体后重复依赖 `*EQUATION` 拒绝；C3D8 立方体顶面刚性体：力矩下顶面刚体位移关系、固定底面反力矩平衡和 ROT 广义反力，重力下顶面刚体关系及固定底面反力总重量；全部检查自由方程残差和反力/力矩平衡 | 全部通过 |
 | 官方算例 | 新增 `beamprb`（C3D20R 悬臂梁、顶面 `*RIGID BODY,NSET=N1,REF NODE=262,ROT NODE=263`、`*CLOAD 263,2,1.`、`*NODE FILE U`、无 NLGEOM），比较 FRD 全部 261 个参考节点的 3 分量位移 1 项；当前 21 个官方算例、47 项比较全部通过 | 最大相对差 `1.025e-6`，最大绝对差 `1.000e-10`（rel 1e-4/abs 1e-8 容差） |
+| 完整验证 | 干净构建 `make test`、ASan/UBSan 完整 `make test`、随后恢复普通干净构建并再次完整 `make test` 通过；阶段9集成检查 4 组通过 | 全部通过 |
+
+## 阶段28结果输出补全自建测试
+
+阶段28未新建独立 C 测试程序；在 `tests/test_core.c`、`tests/test_eigen.c`、`tests/test_nlgeom.c`、`tests/test_dynamics.c` 中更新和新增输出测试。自建断言总数由 21944 增至 22004（`test_core` 389→407、`test_eigen` 1358→1360、`test_nlgeom` 692→695、`test_dynamics` 295→332，合计 +60）。阶段28未新增官方算例并保持 21 个官方算例、47 项比较全部回归通过（官方相关算例依赖未支持组合）。
+
+| 测试程序 | 新增/更新覆盖 | 结果或关键检查 |
+| --- | --- | --- |
+| `test_core`（407 项，+18） | `test_output_component_parser` 更新 `*NODE FILE,NT` 接受、标志登记与新分析步复位，未知分量 `BOGUS` 报错；新增 `test_node_file_temperature_output` 检查线性静力 FRD `NDTEMP` 块头/分量行、初始温度 20 与 `*TEMPERATURE` 覆盖 100、无温度场默认零值、仅请求 NT 时步长记录头、与 `DISP` 共存 | 全部通过 |
+| `test_eigen`（1360 项，+2） | 模态拒绝列表新增 `*NODE FILE,NT`；新增屈曲步 `*NODE FILE,NT` 明确拒绝检查 | 全部通过 |
+| `test_nlgeom`（695 项，+3） | `test_nlgeom_temperature_output` 增加 `*NODE FILE,NT`，检查非线性静力 FRD `NDTEMP` 块头、目标温度 100 和未覆盖节点初始温度 20，与 `*NODE PRINT,NT` 目标温度一致 | 全部通过 |
+| `test_dynamics`（332 项，+37） | `test_dynamic_output_parser_errors` 移除动力 NT/PEEQ 拒绝并登记其请求，保留 SDV/CENT 拒绝；新增 `test_dynamic_temperature_output` 检查隐式/显式动力 `*NODE PRINT,NT` 与 `*NODE FILE,NT` 温度块数量、快照频率、NSET 过滤和初始温度值 0/40；新增 `test_dynamic_peeq_output` 检查多快照/频率/ELSET 动力 `*EL PRINT,PEEQ` 与 `*EL FILE,PEEQ` 零块、ELSET 外单元不输出、节点零值 | 全部通过 |
+| 官方算例 | 阶段28未新增官方自动算例；既有 21 个官方算例、47 项比较全部回归通过 | 官方相关算例依赖未支持的输出/分析组合，阶段28以自建解析与格式测试验证 |
 | 完整验证 | 干净构建 `make test`、ASan/UBSan 完整 `make test`、随后恢复普通干净构建并再次完整 `make test` 通过；阶段9集成检查 4 组通过 | 全部通过 |

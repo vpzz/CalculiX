@@ -233,3 +233,14 @@
 | 刚性体记录与方程生成 | `src/model/model_rigid.c` 的 `ccx_model_add_rigid_body`、`ccx_model_validate_rigid_bodies`；`include/model.h` 的 `CcxRigidBody`/`CcxModel` 字段和公开声明；`src/model/model.c` 释放记录数组 | 按 `r=x_node-x_ref` 直接计算反对称系数 `c_jk`（线性组合，无通用矩阵库或动态稠密矩阵分配），校验从节点重复依赖；遍历单元检查梁/壳/二维/转动自由度类别，不引入额外数值算法 |
 | 线性静力消元与活动自由度 | 复用 `src/analysis/analysis_static.c` 的依赖自由度递归消元、载荷/温度投影和反力恢复；`src/analysis/analysis.c` 的 `ccx_analysis_build_active_mask` 把刚性体方程引用自由度标为活动；新增线性静力/模态/屈曲/动力/非线性入口的刚性体拒绝检查 | 只生成齐次线性方程，SPOOLES 直接求解消元后的自由方程；没有新的线性求解器、迭代法或并行线程 |
 | 官方 `beamprb` 比较 | `tests/compare_rigidbody_examples.py`、`tests/run_official_solids.sh` | 只读运行官方 `beamprb.inp` 并逐节点比较 FRD `DISP` 块；纯 Python 文本解析，不引入新的比较库 |
+
+## 阶段28结果输出补全后的数值实现登记
+
+阶段28仍只调用 SPOOLES 和 ARPACK，未引入新的外部数值库或线程；输出分量解析、温度/塑性标量块写出和动力输出频率控制均在 C 代码中实现，不改变求解器调用。
+
+| 计算 | 局部实现位置 | 说明 |
+| --- | --- | --- |
+| `*NODE FILE,NT` 解析与标志复位 | `src/input/input_output.c` 的 `parse_node_file_data`；`src/input/input.c` 的 `BLOCK_NODE_FILE` 校验；`src/input/input_step.c` 的新步复位；`include/analysis.h` 的 `node_file_nt` | 仅登记布尔输出标志并复用既有选项校验，不调用外部解析库 |
+| FRD `NDTEMP` 与 DAT 温度块 | `src/output/output_frd.c` 的 `write_frd_ndtemperature`；`src/output/output_dat.c` 的 `output_node_total_temperature`、`write_dat_temperature`；`src/output/output_internal.h` 声明 | 复用既有节点初始温度数组和 `*TEMPERATURE` 覆盖数组，按固定列宽格式化写出；无新增数值算法或库 |
+| 动力 NT 与 PEEQ 输出 | `src/output/output_dynamic.c` 的 `write_dat_dynamic_file`、`src/output/output_frd.c` 的 `write_frd_dynamic_file`、`write_frd_pe`；`src/analysis/dynamics_state.c` 的 `dyn_output_stride`；`src/analysis/dynamics.c` 的输出拒绝检查 | 温度取节点初始温度，PEEQ 复用线性弹性零输出规则；输出频率纳入快照间隔最大公约数计算；不改变时间积分、材料或求解器路径 |
+| 测试 | `tests/test_core.c`、`tests/test_eigen.c`、`tests/test_nlgeom.c`、`tests/test_dynamics.c` | 自建 C 断言与文本块检查，不引入新的比较库 |

@@ -349,13 +349,15 @@ ccx_int dyn_output_stride(const CcxAnalysisSpec *spec)
     ccx_int stride = 0;
     ccx_int frequency;
     int node_file = spec->node_file_u || spec->node_file_rot ||
-                    spec->node_file_v ||
+                    spec->node_file_nt || spec->node_file_v ||
                     spec->node_file_rf;
     int el_file = spec->el_file_ener || spec->el_file_s ||
-                  spec->el_file_e;
+                  spec->el_file_e || spec->el_file_peeq;
     int node_print = spec->node_print_u || spec->node_print_rot ||
-                     spec->node_print_rf || spec->node_print_v;
-    int el_print = spec->el_print_s || spec->el_print_e;
+                     spec->node_print_nt || spec->node_print_rf ||
+                     spec->node_print_v;
+    int el_print = spec->el_print_s || spec->el_print_e ||
+                   spec->el_print_peeq;
 
     if (node_file) {
         frequency = spec->node_file_frequency;

@@ -1472,12 +1472,12 @@ static void test_output_component_parser(void)
         "*BOUNDARY\n1,1,3\n2,2,3\n*STEP\n*STATIC\n";
     static const char *const blocks =
         "*NODE PRINT,NSET=NALL\nU,ROT,NT,RF\n"
-        "*NODE FILE\nU,ROT\n"
+        "*NODE FILE\nU,ROT,NT\n"
         "*EL FILE\nS,E,PEEQ\n"
         "*EL PRINT,ELSET=EALL\nS,E,PEEQ\n";
     static const char *const reset_blocks =
         "*NODE PRINT,NSET=NALL\nU,ROT,NT,RF\n"
-        "*NODE FILE\nU,ROT\n"
+        "*NODE FILE\nU,ROT,NT\n"
         "*EL FILE\nS,E,PEEQ\n"
         "*EL PRINT,ELSET=EALL\nS,E,PEEQ\n"
         "*END STEP\n"
@@ -1499,8 +1499,8 @@ static void test_output_component_parser(void)
         CHECK(spec.node_print_rot && spec.node_print_nt &&
                   spec.node_print_u && spec.node_print_rf,
               "应登记节点位移、转角、温度和反力打印");
-        CHECK(spec.node_file_rot && spec.node_file_u,
-              "应登记节点位移和转角文件输出");
+        CHECK(spec.node_file_rot && spec.node_file_u && spec.node_file_nt,
+              "应登记节点位移、转角和温度文件输出");
         CHECK(spec.el_file_s && spec.el_file_e && spec.el_file_peeq,
               "应登记单元应力、应变和等效塑性应变文件输出");
         CHECK(spec.el_print_s && spec.el_print_e && spec.el_print_peeq,
@@ -1518,7 +1518,8 @@ static void test_output_component_parser(void)
     if (status == CCX_OK) {
         CHECK(spec.has_dynamic && !spec.node_print_u &&
                   !spec.node_print_rot && !spec.node_print_nt &&
-                  !spec.node_file_rot && !spec.el_file_s &&
+                  !spec.node_file_rot && !spec.node_file_nt &&
+                  !spec.el_file_s &&
                   !spec.el_file_peeq && !spec.el_print_s &&
                   !spec.el_print_peeq,
               "新分析步应复位全部节点和单元输出标志");
@@ -1529,8 +1530,8 @@ static void test_output_component_parser(void)
     snprintf(text, sizeof(text), "%s*NODE PRINT,NSET=NALL\nBOGUS\n*END STEP\n",
              base);
     expect_parse_failure("output_bad_node_print.inp", text, "不支持");
-    snprintf(text, sizeof(text), "%s*NODE FILE\nNT\n*END STEP\n", base);
-    expect_parse_failure("output_node_file_nt.inp", text, "NT");
+    snprintf(text, sizeof(text), "%s*NODE FILE\nBOGUS\n*END STEP\n", base);
+    expect_parse_failure("output_node_file_bogus.inp", text, "不支持");
     snprintf(text, sizeof(text), "%s*EL FILE\nSDV\n*END STEP\n", base);
     expect_parse_failure("output_el_file_sdv.inp", text, "SDV");
     snprintf(text, sizeof(text), "%s*EL PRINT,ELSET=EALL\nSDV\n*END STEP\n",
@@ -1719,6 +1720,90 @@ static void test_temperature_output(void)
           "集合展开后的节点应输出 *TEMPERATURE 覆盖值 100");
     CHECK(!file_contains(dat_path, "         3  1.000000E+02"),
           "NSET 过滤外的节点 3 不应写入温度块");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 检查 *NODE FILE,NT 的 FRD NDTEMP 标量块：初始温度与 *TEMPERATURE 覆盖值、
+ * 无温度场默认零值、与节点位移块共存以及块头和步长记录头格式。
+ */
+static void test_node_file_temperature_output(void)
+{
+    static const char *const override_input =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,2,0,0\n"
+        "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,2\n2,2,3\n"
+        "*NSET,NSET=HOT,GENERATE\n2,3,1\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*EXPANSION\n1e-5\n"
+        "*INITIAL CONDITIONS,TYPE=TEMPERATURE\nNALL,20.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=M\n1.\n"
+        "*BOUNDARY\n1,1,3\n2,2,3\n3,2,3\n"
+        "*STEP\n*STATIC\n*TEMPERATURE\nHOT,100.\n"
+        "*NODE FILE\nU,NT\n*END STEP\n";
+    static const char *const zero_input =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n"
+        "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=M\n1.\n"
+        "*BOUNDARY\n1,1,3\n2,2,3\n"
+        "*STEP\n*STATIC\n*NODE FILE\nNT\n*END STEP\n";
+    char base[1024];
+    char frd_path[1100];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double value = 0.0;
+    int status;
+
+    status = run_static_text_case("temp_node_file_override.inp",
+                                  override_input, &model, &spec, &result,
+                                  &error);
+    REQUIRE(status == CCX_OK, "节点温度文件输出覆盖测试应求解成功");
+    snprintf(base, sizeof(base), "%s/temp_node_file_override", g_workdir);
+    status = ccx_output_write_results(&model, &spec, &result, base, &error);
+    REQUIRE(status == CCX_OK, "节点温度文件结果应写出");
+    snprintf(frd_path, sizeof(frd_path), "%s.frd", base);
+    CHECK(file_contains(frd_path, " -4  NDTEMP      1    1") &&
+              file_contains(frd_path, " -5  NDTEMP      1    1    0    0"),
+          "FRD 应包含官方命名 NDTEMP 温度块头");
+    CHECK(file_contains(frd_path, " -4  DISP"),
+          "NDTEMP 块应与节点位移块共存");
+    REQUIRE(read_frd_last_node_value(frd_path, "NDTEMP", 1, 0, &value),
+            "FRD NDTEMP 块应包含节点 1");
+    CHECK(fabs(value - 20.0) < 1.0e-6,
+          "未覆盖节点应输出初始温度 20");
+    REQUIRE(read_frd_last_node_value(frd_path, "NDTEMP", 2, 0, &value),
+            "FRD NDTEMP 块应包含节点 2");
+    CHECK(fabs(value - 100.0) < 1.0e-6,
+          "集合展开后的节点应输出 *TEMPERATURE 覆盖值 100");
+    REQUIRE(read_frd_last_node_value(frd_path, "NDTEMP", 3, 0, &value),
+            "FRD NDTEMP 块应包含节点 3");
+    CHECK(fabs(value - 100.0) < 1.0e-6,
+          "覆盖集合内末节点应输出 *TEMPERATURE 目标值 100");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_static_text_case("temp_node_file_zero.inp", zero_input,
+                                  &model, &spec, &result, &error);
+    REQUIRE(status == CCX_OK, "无温度场节点温度文件测试应求解成功");
+    snprintf(base, sizeof(base), "%s/temp_node_file_zero", g_workdir);
+    status = ccx_output_write_results(&model, &spec, &result, base, &error);
+    REQUIRE(status == CCX_OK, "无温度场节点温度文件应写出");
+    snprintf(frd_path, sizeof(frd_path), "%s.frd", base);
+    CHECK(file_contains(frd_path, " -4  NDTEMP      1    1") &&
+              file_contains(frd_path, " -5  NDTEMP      1    1    0    0"),
+          "无温度场时仍应写出 NDTEMP 块");
+    CHECK(file_contains(frd_path, " 1PSTEP"),
+          "仅请求 NT 时应写出 FRD 步长记录头");
+    REQUIRE(read_frd_last_node_value(frd_path, "NDTEMP", 1, 0, &value),
+            "无温度场 NDTEMP 块应包含节点 1");
+    CHECK(fabs(value) < 1.0e-12, "无温度场节点 1 温度应为零");
+    REQUIRE(read_frd_last_node_value(frd_path, "NDTEMP", 2, 0, &value),
+            "无温度场 NDTEMP 块应包含节点 2");
+    CHECK(fabs(value) < 1.0e-12, "无温度场节点 2 温度应为零");
     ccx_static_result_free(&result);
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
@@ -1919,6 +2004,7 @@ int main(int argc, char **argv)
     test_output_component_parser();
     test_rotation_output();
     test_temperature_output();
+    test_node_file_temperature_output();
     if (g_failures != 0) {
         fprintf(stderr, "模块测试失败：%d/%d 项检查未通过\n", g_failures,
                 g_checks);
