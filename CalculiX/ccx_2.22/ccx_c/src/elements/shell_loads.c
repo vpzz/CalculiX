@@ -44,7 +44,6 @@ int ccx_shell_pressure_load(const CcxShellGeometry *geometry, double pressure,
                                 points[p].weight * jacobian;
         }
     }
-    shell_apply_offset_load(geometry, geometry->node_count * 6, local);
     ccx_shell_local_to_global(geometry, local, global);
     for (i = 0; i < geometry->node_count * 6; ++i) {
         load[i] += global[i];
@@ -92,6 +91,7 @@ int ccx_shell_gravity_load(const CcxShellGeometry *geometry, double density,
     }
     for (p = 0; p < count; ++p) {
         double point_thickness;
+        double point_offset;
         status = shell_point_basis(geometry, points[p].natural[0],
                                    points[p].natural[1], shape, dshape,
                                    &jacobian, error);
@@ -99,15 +99,20 @@ int ccx_shell_gravity_load(const CcxShellGeometry *geometry, double density,
             return status;
         }
         point_thickness = shell_shape_thickness(geometry, shape);
+        point_offset = geometry->offset * point_thickness;
         for (i = 0; i < geometry->node_count; ++i) {
-            for (k = 0; k < 3; ++k) {
-                local[i * 6 + k] += density * point_thickness *
-                                    local_acceleration[k] * shape[i] *
-                                    points[p].weight * jacobian;
-            }
+            double factor = density * point_thickness * shape[i] *
+                            points[p].weight * jacobian;
+
+            local[i * 6 + 0] += factor * local_acceleration[0];
+            local[i * 6 + 1] += factor * local_acceleration[1];
+            local[i * 6 + 2] += factor * local_acceleration[2];
+            local[i * 6 + 3] -=
+                point_offset * factor * local_acceleration[1];
+            local[i * 6 + 4] +=
+                point_offset * factor * local_acceleration[0];
         }
     }
-    shell_apply_offset_load(geometry, geometry->node_count * 6, local);
     ccx_shell_local_to_global(geometry, local, global);
     for (i = 0; i < geometry->node_count * 6; ++i) {
         load[i] += global[i];
@@ -146,7 +151,6 @@ int ccx_shell_centrifugal_load(const CcxShellGeometry *geometry,
     double weight;
     double local_x;
     double local_y;
-    double mid_offset;
     int count = 0;
     int p;
     int i;
@@ -184,13 +188,13 @@ int ccx_shell_centrifugal_load(const CcxShellGeometry *geometry,
         normalized[k] = axis[k] / norm;
     }
     memset(local, 0, sizeof(local));
-    mid_offset = shell_mid_offset(geometry);
     if (!shell_rule(geometry->type, 0, &points, &count)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "壳单元类型不支持");
         return error->code;
     }
     for (p = 0; p < count; ++p) {
         double point_thickness;
+        double point_offset;
         status = shell_point_basis(geometry, points[p].natural[0],
                                    points[p].natural[1], shape, dshape,
                                    &jacobian, error);
@@ -198,6 +202,7 @@ int ccx_shell_centrifugal_load(const CcxShellGeometry *geometry,
             return status;
         }
         point_thickness = shell_shape_thickness(geometry, shape);
+        point_offset = geometry->offset * point_thickness;
         local_x = 0.0;
         local_y = 0.0;
         for (i = 0; i < geometry->node_count; ++i) {
@@ -208,7 +213,7 @@ int ccx_shell_centrifugal_load(const CcxShellGeometry *geometry,
             point[k] = geometry->origin[k] +
                        local_x * geometry->axes[0][k] +
                        local_y * geometry->axes[1][k] +
-                       mid_offset * geometry->axes[2][k];
+                       point_offset * geometry->axes[2][k];
         }
         projection = 0.0;
         for (k = 0; k < 3; ++k) {
@@ -226,12 +231,15 @@ int ccx_shell_centrifugal_load(const CcxShellGeometry *geometry,
         }
         weight = points[p].weight * jacobian;
         for (i = 0; i < geometry->node_count; ++i) {
-            for (k = 0; k < 3; ++k) {
-                local[i * 6 + k] += shape[i] * local_force[k] * weight;
-            }
+            double factor = shape[i] * weight;
+
+            local[i * 6 + 0] += factor * local_force[0];
+            local[i * 6 + 1] += factor * local_force[1];
+            local[i * 6 + 2] += factor * local_force[2];
+            local[i * 6 + 3] -= point_offset * factor * local_force[1];
+            local[i * 6 + 4] += point_offset * factor * local_force[0];
         }
     }
-    shell_apply_offset_load(geometry, geometry->node_count * 6, local);
     ccx_shell_local_to_global(geometry, local, global);
     for (i = 0; i < geometry->node_count * 6; ++i) {
         load[i] += global[i];
@@ -332,7 +340,6 @@ int ccx_shell_thermal_load(const CcxShellGeometry *geometry,
             }
         }
     }
-    shell_apply_offset_load(geometry, dof_count, local);
     ccx_shell_local_to_global(geometry, local, global);
     for (i = 0; i < dof_count; ++i) {
         load[i] += global[i];

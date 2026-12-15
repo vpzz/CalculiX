@@ -232,7 +232,8 @@ static int dyn_run_explicit(const CcxModel *model,
     CcxSolverEntry *mass_entries = NULL;
     size_t mass_entry_count = 0;
     CcxSolverInfo mass_info;
-    int use_beam_offset_mass = ccx_dynamics_model_has_beam_offset(model);
+    int use_offset_mass = ccx_dynamics_model_has_beam_offset(model) ||
+                          ccx_dynamics_model_has_shell_offset(model);
     double stable;
     double step;
     double time = 0.0;
@@ -245,7 +246,7 @@ static int dyn_run_explicit(const CcxModel *model,
     ccx_int i;
     int status = CCX_OK;
 
-    if (use_beam_offset_mass) {
+    if (use_offset_mass) {
         status = dyn_build_explicit_mass(model, system, &mass_entries,
                                          &mass_entry_count, &mass_diagonal,
                                          error);
@@ -334,7 +335,7 @@ static int dyn_run_explicit(const CcxModel *model,
                    system->free_count, u_new, kv);
         dyn_matvec(system->damping, system->damping_count,
                    system->free_count, v_half, cv);
-        if (use_beam_offset_mass) {
+        if (use_offset_mass) {
             for (i = 0; i < system->free_count; ++i) {
                 rhs_new[i] = f_new[i] - cv[i] - kv[i];
             }

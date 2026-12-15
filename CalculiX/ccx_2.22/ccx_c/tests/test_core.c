@@ -677,6 +677,18 @@ static void test_nodal_thickness_parser(void)
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
 
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("shell_section_nodal_offset_ok.inp",
+                             nonzero_offset, &model, &spec, &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(model.sections[0].nodal_thickness == 1 &&
+              fabs(model.sections[0].offset - 0.1) < 1.0e-14,
+          "壳截面 OFFSET 与 NODAL THICKNESS 组合应解析成功并保存字段");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
     expect_parse_failure("nodal_thickness_missing_node.inp", missing_node,
                          "缺少节点");
     expect_parse_failure("nodal_thickness_duplicate.inp", duplicate, "重复");
@@ -693,8 +705,6 @@ static void test_nodal_thickness_parser(void)
                          "未支持");
     expect_parse_failure("beam_section_nodal_thickness.inp",
                          beam_section_option, "未支持");
-    expect_parse_failure("shell_section_nodal_offset.inp", nonzero_offset,
-                         "OFFSET");
     expect_parse_failure("shell_section_nodal_value.inp", option_with_value,
                          "无值选项");
     expect_parse_failure("nodal_thickness_option.inp", unknown_option,
@@ -740,14 +750,6 @@ static void test_shell_offset_parser(void)
         "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,2,3,4\n"
         "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
         "*SHELL SECTION,ELSET=EALL,MATERIAL=EL,OFFSETX=0.1\n0.5\n"
-        "*STEP\n*STATIC\n*END STEP\n";
-    static const char *const negative_nodal =
-        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
-        "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,2,3,4\n"
-        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
-        "*SHELL SECTION,ELSET=EALL,MATERIAL=EL,OFFSET=-0.2,"
-        "NODAL THICKNESS\n0.5\n"
-        "*NODAL THICKNESS\nNALL,0.1\n"
         "*STEP\n*STATIC\n*END STEP\n";
     static const char *const solid_nonzero_offset =
         "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
@@ -816,13 +818,43 @@ static void test_shell_offset_parser(void)
             ccx_model_free(&model);
         }
     }
+    {
+        static const char *const combined[2] = {
+            "*SHELL SECTION,ELSET=EALL,MATERIAL=EL,OFFSET=-0.2,"
+            "NODAL THICKNESS\n0.5\n*NODAL THICKNESS\nNALL,0.1\n",
+            "*SHELL SECTION,ELSET=EALL,MATERIAL=EL,OFFSET=0.25,"
+            "NODAL THICKNESS\n0.5\n*NODAL THICKNESS\nNALL,0.1\n"
+        };
+        static const double expected_combined[2] = {-0.2, 0.25};
+        int i;
+        static const char *const prefix =
+            "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+            "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,2,3,4\n"
+            "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n";
+
+        for (i = 0; i < 2; ++i) {
+            ccx_error_init(&error);
+            ccx_model_init(&model);
+            ccx_analysis_spec_init(&spec);
+            snprintf(text, sizeof(text), "%s%s*STEP\n*STATIC\n*END STEP\n",
+                     prefix, combined[i]);
+            status = parse_text_case("shell_offset_nodal_combined.inp", text,
+                                     &model, &spec, &error);
+            REQUIRE(status == CCX_OK, error.message);
+            CHECK(model.section_count == 1 &&
+                      fabs(model.sections[0].offset -
+                           expected_combined[i]) < 1.0e-14 &&
+                      model.sections[0].nodal_thickness == 1,
+                  "壳截面 OFFSET 与 NODAL THICKNESS 组合应解析并保存两项字段");
+            ccx_analysis_spec_free(&spec);
+            ccx_model_free(&model);
+        }
+    }
     expect_parse_failure("shell_offset_nonnumeric.inp", nonnumeric,
                          "有限数值");
     expect_parse_failure("shell_offset_nan.inp", nonfinite_nan, "有限数值");
     expect_parse_failure("shell_offset_inf.inp", nonfinite_inf, "有限数值");
     expect_parse_failure("shell_offset_unknown.inp", unknown_option, "不支持");
-    expect_parse_failure("shell_offset_negative_nodal.inp", negative_nodal,
-                         "OFFSET");
     expect_parse_failure("solid_section_offset_nonzero.inp",
                          solid_nonzero_offset, "OFFSET");
     expect_parse_failure("beam_section_offset.inp", beam_offset, "不支持");
@@ -1811,7 +1843,7 @@ static void test_node_file_temperature_output(void)
 
 /*
  * 检查 *BEAM SECTION 的 OFFSET1/OFFSET2 解析、字段保存、正负零值、非法值、
- * PIPE/BOX 非零偏移拒绝、节点厚度组合拒绝以及接触/绑定组合拒绝。
+ * PIPE/BOX 非零偏移解析与字段保存、非有限与未知选项错误、节点厚度拒绝以及接触/绑定组合拒绝。
  */
 static void test_beam_offset_parser(void)
 {
@@ -1853,17 +1885,17 @@ static void test_beam_offset_parser(void)
         "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
         "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=RECT,OFFSETX=0.1\n"
         "0.1,0.05\n1.,0.,0.\n*STEP\n*STATIC\n*END STEP\n";
-    static const char *const pipe_nonzero =
+    static const char *const pipe_nonfinite =
         "*NODE,NSET=NALL\n1,0,0,0\n2,0,0,1\n"
         "*ELEMENT,TYPE=B31,ELSET=EALL\n1,1,2\n"
         "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
-        "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=PIPE,OFFSET1=0.2\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=PIPE,OFFSET1=nan\n"
         "0.05,0.01\n1.,0.,0.\n*STEP\n*STATIC\n*END STEP\n";
-    static const char *const box_nonzero =
+    static const char *const box_unknown =
         "*NODE,NSET=NALL\n1,0,0,0\n2,0,0,1\n"
         "*ELEMENT,TYPE=B31,ELSET=EALL\n1,1,2\n"
         "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
-        "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=BOX,OFFSET2=-0.1\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=BOX,OFFSETX=0.1\n"
         "0.1,0.1,0.01,0.01,0.01,0.01\n1.,0.,0.\n"
         "*STEP\n*STATIC\n*END STEP\n";
     static const char *const nodal_thickness =
@@ -1898,6 +1930,37 @@ static void test_beam_offset_parser(void)
         "*SHELL SECTION,ELSET=ESHELL,MATERIAL=EL\n0.5\n"
         "*BEAM SECTION,ELSET=EBEAM,MATERIAL=EL,SECTION=RECT,OFFSET2=-0.2\n"
         "0.1,0.05\n1.,0.,0.\n"
+        "*SURFACE,NAME=SMAST\n1,S2\n"
+        "*SURFACE,NAME=SSLAV,TYPE=NODE\nNSLAV\n"
+        "*TIE,NAME=T1,POSITION TOLERANCE=0.01,ADJUST=NO\n"
+        "SSLAV,SMAST\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    static const char *const contact_pipe_offset =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,0,0,2\n"
+        "*NSET,NSET=NSLAV\n5\n"
+        "*ELEMENT,TYPE=S4,ELSET=ESHELL\n1,1,2,3,4\n"
+        "*ELEMENT,TYPE=B31,ELSET=EBEAM\n2,5,6\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*SHELL SECTION,ELSET=ESHELL,MATERIAL=EL\n0.5\n"
+        "*BEAM SECTION,ELSET=EBEAM,MATERIAL=EL,SECTION=PIPE,OFFSET1=0.2\n"
+        "0.05,0.01\n1.,0.,0.\n"
+        "*SURFACE,NAME=SMAST\n1,S2\n"
+        "*SURFACE,NAME=SSLAV,TYPE=NODE\nNSLAV\n"
+        "*SURFACE INTERACTION,NAME=SI1\n"
+        "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR\n1000.\n"
+        "*CONTACT PAIR,INTERACTION=SI1,TYPE=NODE TO SURFACE\nSSLAV,SMAST\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    static const char *const tie_box_offset =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,0,0,2\n"
+        "*NSET,NSET=NSLAV\n5\n"
+        "*ELEMENT,TYPE=S4,ELSET=ESHELL\n1,1,2,3,4\n"
+        "*ELEMENT,TYPE=B31,ELSET=EBEAM\n2,5,6\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*SHELL SECTION,ELSET=ESHELL,MATERIAL=EL\n0.5\n"
+        "*BEAM SECTION,ELSET=EBEAM,MATERIAL=EL,SECTION=BOX,OFFSET2=-0.1\n"
+        "0.1,0.1,0.01,0.01,0.01,0.01\n1.,0.,0.\n"
         "*SURFACE,NAME=SMAST\n1,S2\n"
         "*SURFACE,NAME=SSLAV,TYPE=NODE\nNSLAV\n"
         "*TIE,NAME=T1,POSITION TOLERANCE=0.01,ADJUST=NO\n"
@@ -1944,22 +2007,37 @@ static void test_beam_offset_parser(void)
         static const char *const data[2] = {
             "0.05,0.01", "0.1,0.1,0.01,0.01,0.01,0.01"
         };
+        static const char *const options[3] = {
+            ",OFFSET1=0.,OFFSET2=0.",
+            ",OFFSET1=0.2",
+            ",OFFSET1=-0.1,OFFSET2=0.25"
+        };
+        static const double expected1[3] = {0.0, 0.2, -0.1};
+        static const double expected2[3] = {0.0, 0.0, 0.25};
         int s;
+        int o;
 
         for (s = 0; s < 2; ++s) {
-            ccx_error_init(&error);
-            ccx_model_init(&model);
-            ccx_analysis_spec_init(&spec);
-            snprintf(text, sizeof(text), pipe_zero_format, sections[s],
-                     ",OFFSET1=0.,OFFSET2=0.", data[s]);
-            status = parse_text_case("beam_offset_zero_pipe_box.inp", text,
-                                     &model, &spec, &error);
-            REQUIRE(status == CCX_OK, error.message);
-            CHECK(model.sections[0].beam_offset1 == 0.0 &&
-                      model.sections[0].beam_offset2 == 0.0,
-                  "PIPE/BOX 零偏移应保持支持并保存为零");
-            ccx_analysis_spec_free(&spec);
-            ccx_model_free(&model);
+            for (o = 0; o < 3; ++o) {
+                ccx_error_init(&error);
+                ccx_model_init(&model);
+                ccx_analysis_spec_init(&spec);
+                snprintf(text, sizeof(text), pipe_zero_format, sections[s],
+                         options[o], data[s]);
+                status = parse_text_case("beam_offset_pipe_box.inp", text,
+                                         &model, &spec, &error);
+                REQUIRE(status == CCX_OK, error.message);
+                CHECK(model.sections[0].beam_offset1 ==
+                          expected1[o] &&
+                          model.sections[0].beam_offset2 == expected2[o],
+                      "PIPE/BOX 应保存解析得到的 OFFSET1 和 OFFSET2");
+                CHECK(model.sections[0].beam_shape == (s == 0 ? 3 : 4) &&
+                          model.sections[0].beam_dim1 ==
+                              model.sections[0].beam_params[0],
+                      "PIPE/BOX 偏移截面应保留形状与尺寸参数");
+                ccx_analysis_spec_free(&spec);
+                ccx_model_free(&model);
+            }
         }
     }
     expect_parse_failure("beam_offset_nonnumeric.inp", nonnumeric,
@@ -1967,15 +2045,19 @@ static void test_beam_offset_parser(void)
     expect_parse_failure("beam_offset_nan.inp", nonfinite_nan, "有限数值");
     expect_parse_failure("beam_offset_inf.inp", nonfinite_inf, "有限数值");
     expect_parse_failure("beam_offset_unknown.inp", unknown_option, "不支持");
-    expect_parse_failure("beam_offset_pipe_nonzero.inp", pipe_nonzero,
-                         "PIPE/BOX");
-    expect_parse_failure("beam_offset_box_nonzero.inp", box_nonzero,
-                         "PIPE/BOX");
+    expect_parse_failure("beam_offset_pipe_nan.inp", pipe_nonfinite,
+                         "有限数值");
+    expect_parse_failure("beam_offset_box_unknown.inp", box_unknown,
+                         "不支持");
     expect_parse_failure("beam_offset_nodal_thickness.inp", nodal_thickness,
                          "NODAL THICKNESS");
     expect_parse_failure("beam_offset_contact.inp", contact_beam_offset,
                          "接触或绑定");
     expect_parse_failure("beam_offset_tie.inp", tie_beam_offset,
+                         "接触或绑定");
+    expect_parse_failure("beam_offset_pipe_contact.inp", contact_pipe_offset,
+                         "接触或绑定");
+    expect_parse_failure("beam_offset_box_tie.inp", tie_box_offset,
                          "接触或绑定");
 }
 

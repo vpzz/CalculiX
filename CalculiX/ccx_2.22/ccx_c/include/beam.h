@@ -63,5 +63,7 @@ int ccx_beam_axial_results(CcxElementType type, const CcxBeamGeometry *geometry,
                            double thermal_strain,
                            double stress[6], double strain[6],
                            CcxError *error);
+int beam_centroid_offset(const CcxSection *section, double *r1,
+                         double *r2, CcxError *error);
 
 #endif

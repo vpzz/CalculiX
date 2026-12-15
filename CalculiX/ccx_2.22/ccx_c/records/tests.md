@@ -1,4 +1,4 @@
-# 阶段1至阶段9及阶段10至阶段34扩展测试登记与运行状态
+# 阶段1至阶段9及阶段10至阶段36扩展测试登记与运行状态
 
 当前阶段状态、未提交改动和下一次会话的接续入口见 `records/status.md`。
 
@@ -15,8 +15,8 @@ make -C CalculiX/ccx_2.22/ccx_c test
 ## 测试计数口径
 
 - 测试程序输出的“X 项检查”是 `test_core.c`、`test_solids.c`、`test_structures.c`、`test_eigen.c`、`test_nlgeom.c`、`test_material.c`、`test_contact.c`、`test_dynamics.c` 中 `CHECK`/`REQUIRE` 宏实际执行的断言次数，以及 `test_beam_section.c` 和 `test_hyperelastic.c` 自身的检查次数；不是测试算例数量，也不是官方算例数量。
-- 很多检查位于单元、节点、自由度或积分点循环内部，因此一次测试函数会累计大量检查。例如 `test_structures.c` 有多个测试函数，当前累计 10015 次断言检查。
-- 当前干净构建后自建测试的断言次数为：`test_core` 407、`test_solids` 5796、`test_structures` 10015、`test_eigen` 1360、`test_nlgeom` 1399、`test_material` 5978、`test_contact` 241、`test_dynamics` 332、`test_beam_section` 78、`test_hyperelastic` 1604，合计 27210 次（阶段34更新）。
+- 很多检查位于单元、节点、自由度或积分点循环内部，因此一次测试函数会累计大量检查。例如 `test_structures.c` 有多个测试函数，当前累计 11357 次断言检查。
+- 当前干净构建后自建测试的断言次数为：`test_core` 427、`test_solids` 5796、`test_structures` 11357、`test_eigen` 1432、`test_nlgeom` 2460、`test_material` 5978、`test_contact` 241、`test_dynamics` 398、`test_beam_section` 78、`test_hyperelastic` 1604，合计 29771 次（阶段36更新）。
 - 官方算例由 `tests/run_official_truss.sh`、`tests/run_official_solids.sh`、`tests/run_official_structures.sh`、`tests/run_official_eigen.sh`、`tests/run_official_nlgeom.sh`、`tests/run_official_dynamics.sh` 和 `tests/run_official_pipe.sh` 单独运行，每个比较项输出独立 `PASS`，不计入上述自建断言次数。
 - 阶段9集成检查由 `tests/check_phase9_integration.py` 运行，输出 4 组 `PASS`，不计入上述 C 断言次数，也不计入官方算例比较项。
 
@@ -571,3 +571,24 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | `test_2d_reduced_nlgeom_objectivity`（扩展） | CPE4R/CPS4R 加入 3x3 网格绕 z 轴 0.5 rad 有限刚体转动客观性检查（保留 CPE4/CPS4） | 全部通过 |
 | `test_2d_reduced_nlgeom_results_output` | CPE4R 双轴两增量：单点 Green-Lagrange/Cauchy、常值外推节点一致性、`.dat`/`.frd`/`.sta`/`.cvg` 块；CAX8R 均匀场四点积分与节点外推、文件输出；CAX8R 单元素二次径向位移直接调用内部接口验证四点双线性外推节点径向/环向应变 | 全部通过 |
 | 回归与完整验证 | 阶段33/34 完全积分二维几何非线性、全部既有三维/梁/壳/桁架非线性、二维材料非线性与蠕变、其他模块测试、22 个官方算例 49 项比较、阶段9集成检查 4 组；干净构建 `make clean` + `make test`、ASan/UBSan 完整 `make test`、随后恢复普通干净构建并再次完整 `make test` | 全部通过 |
+
+## 阶段36截面偏移组合扩展自建测试
+
+阶段36未新建独立 C 测试程序；在 `tests/test_core.c`、`tests/test_structures.c`、`tests/test_eigen.c`、`tests/test_dynamics.c` 和 `tests/test_nlgeom.c` 中新增/更新测试函数。自建断言总数由 28268 增至 29771（`test_core` 407→427、`test_structures` 10015→11357、`test_eigen` 1360→1432、`test_dynamics` 332→398、`test_nlgeom` 2457→2460；`test_solids` 5796、`test_material` 5978、`test_contact` 241、`test_beam_section` 78、`test_hyperelastic` 1604 保持不变）；阶段36未新增官方算例，保持 22 个官方算例、49 项比较与阶段9集成检查 4 组全部回归通过。
+
+| 测试程序/函数 | 新增/更新覆盖 | 结果或关键检查 |
+| --- | --- | --- |
+| `test_core`：`test_shell_offset_parser`（更新） | 移除旧“负偏移 + 节点厚度拒绝”断言；新增负/正偏移与 `NODAL THICKNESS` 组合解析（`OFFSET=-0.2/0.25` + `NALL,0.1`），检查 `CcxSection.offset` 与 `nodal_thickness` 字段保存；保留非数值/非有限/未知选项、`*SOLID SECTION` 非零偏移拒绝、`*BEAM SECTION,OFFSET` 未知选项拒绝、接触/绑定与壳偏移组合拒绝 | 通过；共 427 项检查（+20） |
+| `test_core`：`test_nodal_thickness_parser`（更新） | 将 `OFFSET=0.1,NODAL THICKNESS` 正例解析为成功并检查偏移与节点厚度标志；保留缺节点/重复/非正/非有限厚度、未知节点/集合、空数据、步内、梁节点厚度多值、`*BEAM SECTION,NODAL THICKNESS`、接触绑定拒绝 | 通过 |
+| `test_core`：`test_beam_offset_parser`（更新） | PIPE/BOX 非零偏移由拒绝改为正例：PIPE/BOX 零、`OFFSET1=0.2`、`OFFSET1=-0.1,OFFSET2=0.25` 解析字段保存与形状/参数保留；保留 RECT 非数值/NaN/Inf/未知选项拒绝、PIPE NaN/BOX 未知选项拒绝、梁节点厚度拒绝、接触/绑定与 PIPE/BOX 偏移组合拒绝 | 通过 |
+| `test_structures`：`test_shell_variable_offset_modules`（新增） | 六种壳型 S3/S4/S4R/S6/S8/S8R 与正负偏移：均匀节点厚度偏移与阶段23等厚偏移刚度/质量/重力/离心/热/压力/膜结果一致；变厚度偏移几何字段与错误厚度/偏移；刚度/质量对称、非刚体能量正；刚体平移与绕法向轴转动零力；含 `e` 的 `de/dx` 项膜应变解析能量与积分点结果；双线性/二次壳纯弯扭转面膜应变零（S3 保留单点规则）；总质量、绕中面/参考面转动动能与 `1+12*offset²` 平行轴比；重力/离心力与偏移力矩、热载荷平移合力、压力不依赖厚度 | 通过；`test_structures` 增至 11357 项（+1342） |
+| `test_structures`：`test_shell_variable_offset_overall`（新增） | 均匀节点厚度偏移与阶段23等厚偏移偏心轴载弯曲端部位移/转角解析一致；变厚度偏移自由热膨胀位移与零应力；单 S4 变厚度偏移固定全约束重力总反力与 `θy` 反力矩解析；离心总反力与 `θx/θy` 反力矩解析；变厚度偏移压力总反力及 `*DSLOAD` 与 `*DLOAD` 等价 | 通过 |
+| `test_structures`：`test_shell_offset_modules`（更新） | 旧“壳偏移与节点厚度组合几何拒绝”改为正例，检查均匀节点厚度与偏移组合几何成功并退化为等厚偏移 | 通过 |
+| `test_structures`：`test_beam_offset_modules`（更新） | 梁偏移案例由 RECT/CIRC 扩展为 RECT/CIRC/PIPE/BOX（含正负偏移），覆盖 B31/B32/B31R/B32R：`r_c`/`K/M/K_geo=G^T(·)G`、对称、刚体平移与绕参考/重心转动零力、总质量与平行轴惯量、分布载荷/重力/离心/温度 `G^T` 关系与解析合力、纯弯零重心轴向应变；`beam_offset_global_transform` 改为调用 `beam_centroid_offset` | 通过 |
+| `test_structures`：`test_beam_pipe_box_offset_overall`（新增） | PIPE/BOX 悬臂 B31：偏心轴载弯曲端部横向位移解析、零偏移无弯曲、正负偏移反向对称、随偏移比例；自由热膨胀端部伸长与零应力；固定全约束重力总反力；绕梁轴离心总反力按重心半径平衡 | 通过 |
+| `test_eigen`：`test_shell_variable_offset_eigen`（新增） | 壳 S4 两单元悬臂：等厚偏移、均匀节点厚度偏移、变厚度节点厚度偏移的频率（3 阶）与屈曲因子；均匀节点厚度偏移与阶段23等厚偏移一致（1e-8），变厚度偏移为正有限且不同于等厚结果（>1e-4） | 通过 |
+| `test_eigen`：`test_beam_pipe_box_offset_eigen`（新增） | PIPE/BOX B31 四单元悬臂：偏移与零偏移频率（3 阶）和屈曲因子均正且一致（1e-8） | 通过；`test_eigen` 增至 1432 项（+72） |
+| `test_dynamics`：`test_shell_variable_offset_dynamics`（新增） | 壳 S4 隐式与显式动力：等厚偏移、均匀节点厚度偏移、变厚度节点厚度偏移；均匀节点厚度偏移位移/横向响应与阶段23一致（1e-8），变厚度偏移有限且与等厚结果不同；显式标志正确 | 通过 |
+| `test_dynamics`：`test_beam_pipe_box_offset_dynamics`（新增） | PIPE/BOX B32 隐式与显式动力：在重心轴施加横向载荷（含等效 `θz` 力矩），偏移梁重心横向位移与转角与同截面零偏移一致（1e-7） | 通过；`test_dynamics` 增至 398 项（+66） |
+| `test_nlgeom`：`test_shell_offset_nonlinear_rejection`、`test_beam_offset_nonlinear_rejection`（更新） | 新增壳偏移 + `NODAL THICKNESS` 与 `NLGEOM` 组合拒绝；新增 PIPE 偏移 + `NLGEOM` 与 BOX 偏移 + `*PLASTIC` 组合拒绝，错误信息均包含 `OFFSET` | 通过；`test_nlgeom` 增至 2460 项（+3） |
+| 回归与完整验证 | 阶段1至阶段35全部自建测试、22 个官方算例 49 项比较、阶段9集成检查 4 组；阶段36 `make test`、ASan/UBSan 完整 `make test`、恢复普通干净构建后再次完整 `make test` | 全部通过；阶段36未新增官方算例（官方 `beamcom`/`beammix` 依赖 `NLGEOM` 或复合材料/多材料梁截面，壳无非零偏移独立官方算例） |

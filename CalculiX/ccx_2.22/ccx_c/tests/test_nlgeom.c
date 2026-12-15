@@ -1423,6 +1423,15 @@ static void test_shell_offset_nonlinear_rejection(void)
         "*BOUNDARY\n1,1,6\n2,1,6\n"
         "*STEP\n*STATIC\n*CLOAD\n3,1,0.001\n4,1,0.001\n"
         "*END STEP\n";
+    static const char *const nodal_offset_input =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0,1,0\n3,1,0,0\n4,1,1,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,3,4,2\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=M,OFFSET=0.25,"
+        "NODAL THICKNESS\n0.5\n*NODAL THICKNESS\nNALL,0.1\n"
+        "*BOUNDARY\n1,1,6\n2,1,6\n"
+        "*STEP,NLGEOM\n*STATIC\n*CLOAD\n3,3,0.01\n4,3,0.01\n"
+        "*END STEP\n";
     CcxModel model;
     CcxAnalysisSpec spec;
     CcxStaticResult result;
@@ -1441,6 +1450,14 @@ static void test_shell_offset_nonlinear_rejection(void)
                          &spec, &result, &error);
     NL_CHECK(status != CCX_OK && strstr(error.message, "OFFSET") != NULL,
              "材料非线性与壳偏移组合应明确报错");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_nl_case("nl_offset_nodal_nlgeom.inp", nodal_offset_input,
+                         &model, &spec, &result, &error);
+    NL_CHECK(status != CCX_OK && strstr(error.message, "OFFSET") != NULL,
+             "几何非线性与壳偏移加节点厚度组合应明确报错");
     ccx_static_result_free(&result);
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
@@ -1468,6 +1485,23 @@ static void test_beam_offset_nonlinear_rejection(void)
         "0.1,0.05\n0.,1.,0.\n"
         "*BOUNDARY\n1,1,6\n"
         "*STEP\n*STATIC\n*CLOAD\n2,2,0.5\n*END STEP\n";
+    static const char *const pipe_nlgeom_input =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n"
+        "*ELEMENT,TYPE=B31,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=M,SECTION=PIPE,OFFSET1=0.2\n"
+        "0.05,0.01\n0.,1.,0.\n"
+        "*BOUNDARY\n1,1,6\n"
+        "*STEP,NLGEOM\n*STATIC\n*CLOAD\n2,2,1.\n*END STEP\n";
+    static const char *const box_plastic_input =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n"
+        "*ELEMENT,TYPE=B31,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+        "*PLASTIC\n200.,0.\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=M,SECTION=BOX,OFFSET2=-0.1\n"
+        "0.1,0.08,0.01,0.012,0.009,0.011\n0.,1.,0.\n"
+        "*BOUNDARY\n1,1,6\n"
+        "*STEP\n*STATIC\n*CLOAD\n2,2,0.5\n*END STEP\n";
     CcxModel model;
     CcxAnalysisSpec spec;
     CcxStaticResult result;
@@ -1486,6 +1520,22 @@ static void test_beam_offset_nonlinear_rejection(void)
                          &spec, &result, &error);
     NL_CHECK(status != CCX_OK && strstr(error.message, "OFFSET") != NULL,
              "材料非线性与梁偏移组合应明确报错");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_nl_case("nl_pipe_offset_nlgeom.inp", pipe_nlgeom_input,
+                         &model, &spec, &result, &error);
+    NL_CHECK(status != CCX_OK && strstr(error.message, "OFFSET") != NULL,
+             "几何非线性与 PIPE 梁偏移组合应明确报错");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_nl_case("nl_box_offset_plastic.inp", box_plastic_input,
+                         &model, &spec, &result, &error);
+    NL_CHECK(status != CCX_OK && strstr(error.message, "OFFSET") != NULL,
+             "材料非线性与 BOX 梁偏移组合应明确报错");
     ccx_static_result_free(&result);
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);

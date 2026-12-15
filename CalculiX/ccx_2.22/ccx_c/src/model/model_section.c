@@ -115,7 +115,8 @@ int ccx_model_add_section_full(CcxModel *model, const char *elset_name,
  * 含义见 beam_section.h；axis：梁局部 1 方向参考向量；
  * offset1、offset2：局部 1、2 方向偏移比例（截面尺寸分数，默认 0）；error：
  * 错误对象。返回值：成功返回 CCX_OK，失败返回相应错误码。
- * 偏移比例接受任意有限数，PIPE/BOX 非零偏移明确按未支持报错。
+ * 偏移比例接受任意有限数；PIPE 使用外径 2R、BOX 使用外尺寸 a、b 作为尺寸
+ * 基准，与 RECT/CIRC 采用相同的重心偏移约定。
  */
 int ccx_model_add_beam_section_offset(CcxModel *model, const char *elset_name,
                                       const char *material_name, int shape,
@@ -146,13 +147,6 @@ int ccx_model_add_beam_section_offset(CcxModel *model, const char *elset_name,
         shape > (int)CCX_BEAM_SECTION_BOX) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "梁截面形状不支持：%d", shape);
-        return error->code;
-    }
-    if ((shape == (int)CCX_BEAM_SECTION_PIPE ||
-         shape == (int)CCX_BEAM_SECTION_BOX) &&
-        (offset1 != 0.0 || offset2 != 0.0)) {
-        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "PIPE/BOX 梁截面暂不支持非零 OFFSET1/OFFSET2");
         return error->code;
     }
     status = ccx_beam_section_properties((CcxBeamSectionShape)shape,
@@ -263,7 +257,7 @@ int ccx_model_add_beam_section(CcxModel *model, const char *elset_name,
  * （厚度分数）；error：错误对象。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
  * 名义厚度始终保存并校验为正，节点厚度模式下由节点表决定实际厚度；
- * 非零偏移只支持等厚壳，与逐节点厚度组合明确报错。
+ * 非零偏移可与节点厚度组合，积分点偏移距离为 offset 乘局部插值厚度。
  */
 int ccx_model_add_shell_section_nodal_offset(CcxModel *model,
                                              const char *elset_name,
@@ -287,11 +281,6 @@ int ccx_model_add_shell_section_nodal_offset(CcxModel *model,
     }
     if (!isfinite(offset)) {
         ccx_error_set(error, CCX_ERR_INPUT, 0, "壳截面偏移必须为有限数");
-        return error->code;
-    }
-    if (nodal_thickness != 0 && offset != 0.0) {
-        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "壳截面非零 OFFSET 暂不支持与 NODAL THICKNESS 组合");
         return error->code;
     }
     set_index = ccx_model_find_element_set(model, elset_name);

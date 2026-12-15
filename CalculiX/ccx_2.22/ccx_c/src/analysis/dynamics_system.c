@@ -1166,19 +1166,48 @@ int ccx_dynamics_model_has_beam_offset(const CcxModel *model)
 }
 
 /*
- * 构造梁截面重心偏移在整体自由度下的变换矩阵 G（q_c = G*q_ref）。
- * geometry：梁几何；section：梁截面；G：输出 6*node_count 阶矩阵。
+ * 判断模型中是否存在非零偏移的壳截面。
+ * model：模型。
+ * 返回值：存在至少一个 OFFSET 非零的壳截面返回 1，否则返回 0。
  */
-void dyn_beam_offset_transform(const CcxBeamGeometry *geometry,
-                                      const CcxSection *section, double *G)
+int ccx_dynamics_model_has_shell_offset(const CcxModel *model)
 {
-    double r1 = -section->beam_offset1 * section->beam_dim1;
-    double r2 = -section->beam_offset2 * section->beam_dim2;
+    size_t i;
+
+    for (i = 0; i < (size_t)model->section_count; ++i) {
+        if (model->sections[i].kind == CCX_SECTION_SHELL &&
+            model->sections[i].offset != 0.0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/*
+ * 构造梁截面重心偏移在整体自由度下的变换矩阵 G（q_c = G*q_ref）。
+ * geometry：梁几何；section：梁截面；G：输出 6*node_count 阶矩阵；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，截面偏移无效返回相应错误码。
+ * 重心局部偏移坐标由 beam_centroid_offset 按截面形状统一计算，PIPE/BOX 使用
+ * 外径或外尺寸比例。
+ */
+int dyn_beam_offset_transform(const CcxBeamGeometry *geometry,
+                              const CcxSection *section, double *G,
+                              CcxError *error)
+{
+    double r1 = 0.0;
+    double r2 = 0.0;
     double r[3];
     int n = geometry->node_count * 6;
     int node;
     int k;
     int i;
+    int status;
+
+    status = beam_centroid_offset(section, &r1, &r2, error);
+    if (status != CCX_OK) {
+        return status;
+    }
 
     for (k = 0; k < 3; ++k) {
         r[k] = r1 * geometry->axes[1][k] + r2 * geometry->axes[2][k];
@@ -1196,4 +1225,5 @@ void dyn_beam_offset_transform(const CcxBeamGeometry *geometry,
         G[(base + 2) * n + base + 3 + 0] = r[1];
         G[(base + 2) * n + base + 3 + 1] = -r[0];
     }
+    return CCX_OK;
 }

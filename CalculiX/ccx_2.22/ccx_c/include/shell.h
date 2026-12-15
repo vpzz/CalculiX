@@ -11,7 +11,8 @@
  * node_thickness 保存各节点厚度，variable_thickness 非零表示厚度随面内坐标
  * 按形函数线性插值，否则使用统一的 thickness。
  * offset 保存中面相对参考面的有符号偏移比例（厚度分数），正号沿局部 z 轴
- * （壳正法向）偏移，几何偏移距离为 offset * thickness。
+ * （壳正法向）偏移，积分点几何偏移距离为 offset * t(ξ)，等厚时退化为
+ * offset * thickness。
  */
 typedef struct CcxShellGeometry {
     CcxElementType type;                    /* S3、S4、S4R、S6、S8 或 S8R。 */

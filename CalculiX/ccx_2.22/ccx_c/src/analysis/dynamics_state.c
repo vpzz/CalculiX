@@ -572,7 +572,9 @@ int dyn_prepare_initial_state(const CcxModel *model,
  * error：错误对象。返回值：成功返回 CCX_OK，失败返回相应错误码。
  * 对非偏梁单元沿用局部质量矩阵行和的集中质量；对非零偏移梁单元先在
  * 重心轴求零偏移局部质量行和，再按 M_lump = G^T*diag(D_c)*G 变换到参考轴，
- * 以保持参考自由度下集中质量的正定性和重心坐标动力响应一致性。
+ * 以保持参考自由度下集中质量的正定性和重心坐标动力响应一致性；
+ * 对含非零偏移的壳单元保留局部一致质量块，避免偏移耦合导致转角行和
+ * 非正，由调用方通过 SPOOLES 求解质量方程。
  */
 int dyn_build_explicit_mass(const CcxModel *model,
                                    const CcxDynamicSystem *system,
@@ -682,7 +684,13 @@ int dyn_build_explicit_mass(const CcxModel *model,
                         }
                     }
                 }
-                dyn_beam_offset_transform(&geometry, section, transform);
+                status = dyn_beam_offset_transform(&geometry, section,
+                                                   transform, error);
+                if (status != CCX_OK) {
+                    free(row_sum);
+                    free(centroid_mass);
+                    goto cleanup;
+                }
                 for (i = 0; i < local_count; ++i) {
                     for (j = 0; j < local_count; ++j) {
                         double value = 0.0;
@@ -708,6 +716,16 @@ int dyn_build_explicit_mass(const CcxModel *model,
                     local_lump[i * local_count + i] = row_sum;
                 }
             }
+        } else if (info->category == CCX_CATEGORY_SHELL &&
+                   model->sections[element->section_index].offset != 0.0) {
+            /*
+             * 偏移壳采用一致质量块装配：偏移引起的平动-转角耦合会使
+             * 质量行和的转角分量可能非正，直接对角集中会失去正性；
+             * 保留局部一致质量矩阵并由 SPOOLES 求解质量方程。
+             */
+            memcpy(local_lump, local_mass,
+                   (size_t)local_count * (size_t)local_count *
+                       sizeof(*local_lump));
         } else if (info->category != CCX_CATEGORY_SPRING &&
                    info->category != CCX_CATEGORY_DASHPOT) {
             for (i = 0; i < local_count; ++i) {

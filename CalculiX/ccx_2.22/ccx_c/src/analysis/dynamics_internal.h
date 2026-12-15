@@ -93,7 +93,8 @@ int dyn_initial_from_preload(const CcxModel *model, double *free_u, const CcxSta
 int dyn_prepare_initial_state(const CcxModel *model, const CcxAnalysisSpec *spec, const CcxDynamicSystem *system, int has_preload, double *u_free, double *v_free, CcxError *error);
 void dyn_system_free(CcxDynamicSystem *system);
 int ccx_dynamics_model_has_beam_offset(const CcxModel *model);
-void dyn_beam_offset_transform(const CcxBeamGeometry *geometry, const CcxSection *section, double *G);
+int ccx_dynamics_model_has_shell_offset(const CcxModel *model);
+int dyn_beam_offset_transform(const CcxBeamGeometry *geometry, const CcxSection *section, double *G, CcxError *error);
 int dyn_build_explicit_mass(const CcxModel *model, const CcxDynamicSystem *system, CcxSolverEntry **entries_out, size_t *entry_count_out, double **diagonal_out, CcxError *error);
 int dyn_solve_mass_acceleration(const CcxDynamicSystem *system, const double *rhs, double *acceleration, CcxError *error);
 

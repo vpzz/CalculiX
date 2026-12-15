@@ -327,3 +327,14 @@
 | 非线性沙漏项 | `nl_solid_internal` 既有单点沙漏累加块调用 `ccx_solid_hourglass_stiffness` | 按参考构型累加 `K_hg*u` 与 `K_hg`，与线性静力 `ccx_solid_stiffness` 的沙漏项一致；矩阵规模为单元自由度平方，不改变全局求解 |
 | 类型校验 | `nl_solid_2d_nlgeom_supported`、`nl_validate_geometry` | 仅类型集合与错误消息扩展，无新增求解流程 |
 | 测试 | `tests/test_nlgeom.c` 新增阶段35测试与辅助函数 | 仅使用 C 断言、内部单元接口、既有结果数组和文本输出检查；不引入新 Python 依赖或比较库 |
+
+## 阶段36截面偏移组合扩展后的数值实现登记
+
+阶段36仍只调用 SPOOLES 和 ARPACK，未引入新的外部数值库或线程；新增的梁偏移尺寸计算、壳变厚度偏移积分和显式动力壳偏移质量路径均由既有 C 代码完成。
+
+| 计算 | 局部实现位置 | 说明 |
+| --- | --- | --- |
+| PIPE/BOX 梁偏移尺寸与重心偏移 | `src/elements/beam.c` 的 `beam_centroid_offset`；`src/analysis/dynamics_system.c` 的 `dyn_beam_offset_transform` | 根据截面形状将 `OFFSET1/OFFSET2` 乘以尺寸基准（RECT/CIRC `d1,d2`，PIPE 外径 `2R`，BOX `a,b`）得到局部 `r1,r2`；纯标量运算，无外部库 |
+| 壳变厚度/偏移运动学与积分 | `src/elements/shell.c` 的 `shell_strain_matrices`、`ccx_shell_stiffness`、`ccx_shell_mass`、`ccx_shell_geometric_stiffness`、`ccx_shell_integration_results`；`src/elements/shell_loads.c` 的载荷函数 | 在既有面内/剪切/钻转积分点循环内计算 `t(ξ)`、`e(ξ)`、`de/dx/de/dy` 和相应膜/钻转矩阵，直接装配刚度与一致质量（含耦合/平行轴项），载荷在积分点直接形成平移与偏移力矩；全部为局部小矩阵运算，无新增线性代数库或动态分配 |
+| 显式动力壳偏移质量 | `src/analysis/dynamics_state.c` 的 `dyn_build_explicit_mass` 对非零偏移壳复制局部一致质量块；`src/analysis/dynamics.c` 的 `use_offset_mass` 选择块质量路径 | 质量方程仍由既有 SPOOLES 适配接口求解，与阶段24偏移梁块质量共用同一装配/求解路径；零偏移壳仍使用既有对角集中质量路径，不改变数值库调用 |
+| 测试 | `tests/test_core.c`、`tests/test_structures.c`、`tests/test_eigen.c`、`tests/test_dynamics.c`、`tests/test_nlgeom.c` | 仅使用 C 断言、既有单元/结果接口和既有输出检查；未引入新的比较库、Python 依赖或数值库 |

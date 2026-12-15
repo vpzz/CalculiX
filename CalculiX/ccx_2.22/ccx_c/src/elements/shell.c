@@ -232,7 +232,7 @@ int ccx_shell_thickness_at(const CcxShellGeometry *geometry,
  * 表示等厚壳；offset：中面相对参考面的有符号偏移比例（厚度分数）；
  * geometry：输出几何；error：错误对象。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
- * 非零偏移要求等厚壳，与逐节点厚度组合按未支持报错。
+ * 非零偏移可与逐节点厚度组合，偏移距离在积分点按 offset*t(ξ) 计算。
  */
 int ccx_shell_geometry_init_nodal_offset(CcxElementType type,
                                          const double coordinates[][3],
@@ -272,11 +272,6 @@ int ccx_shell_geometry_init_nodal_offset(CcxElementType type,
     }
     if (!isfinite(offset)) {
         ccx_error_set(error, CCX_ERR_INPUT, 0, "壳截面偏移必须为有限数");
-        return error->code;
-    }
-    if (nodal_thickness != NULL && offset != 0.0) {
-        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "壳截面非零 OFFSET 暂不支持与节点厚度组合");
         return error->code;
     }
     if (nodal_thickness != NULL) {
@@ -518,6 +513,10 @@ int shell_plane_stress_matrix(const CcxMaterial *material,
  * geometry：壳几何；r、s：自然坐标；bm：输出 3x(6n) 膜矩阵；
  * bb：输出 3x(6n) 弯曲矩阵；bs：输出 2x(6n) 剪切矩阵；jacobian：输出面内雅可比；
  * error：错误对象。返回值：成功返回 CCX_OK，失败返回相应错误码。
+ * 膜矩阵按积分点插值厚度 t(ξ) 与偏移距离 e(ξ)=offset*t(ξ) 形成：中面
+ * 面内位移为 u_m=u+e*θy、v_m=v-e*θx，因此膜应变对 e(ξ) 按乘积法则
+ * 求导，包含 de/dx、de/dy 与 θ 的乘积项。弯曲、横向剪切和钻转约定保持
+ * 不变；等厚常偏移时可退化为阶段23的常偏移变换，零偏移退化为阶段21。
  */
 int shell_strain_matrices(const CcxShellGeometry *geometry,
                                  double r, double s,
@@ -528,6 +527,9 @@ int shell_strain_matrices(const CcxShellGeometry *geometry,
 {
     double shape[CCX_MAX_ELEMENT_NODES];
     double dshape[CCX_MAX_ELEMENT_NODES][2];
+    double point_thickness;
+    double point_offset;
+    double offset_gradient[2] = {0.0, 0.0};
     int i;
     int col;
     int status;
@@ -536,15 +538,36 @@ int shell_strain_matrices(const CcxShellGeometry *geometry,
     if (status != CCX_OK) {
         return status;
     }
+    point_thickness = shell_shape_thickness(geometry, shape);
+    point_offset = geometry->offset * point_thickness;
+    if (geometry->variable_thickness && geometry->offset != 0.0) {
+        double thickness_x = 0.0;
+        double thickness_y = 0.0;
+
+        for (i = 0; i < geometry->node_count; ++i) {
+            thickness_x += dshape[i][0] * geometry->node_thickness[i];
+            thickness_y += dshape[i][1] * geometry->node_thickness[i];
+        }
+        offset_gradient[0] = geometry->offset * thickness_x;
+        offset_gradient[1] = geometry->offset * thickness_y;
+    }
     memset(bm, 0, 3 * CCX_MAX_ELEMENT_DOFS * sizeof(**bm));
     memset(bb, 0, 3 * CCX_MAX_ELEMENT_DOFS * sizeof(**bb));
     memset(bs, 0, 2 * CCX_MAX_ELEMENT_DOFS * sizeof(**bs));
     for (i = 0; i < geometry->node_count; ++i) {
         col = i * 6;
         bm[0][col + 0] = dshape[i][0];
+        bm[0][col + 4] = point_offset * dshape[i][0] +
+                         offset_gradient[0] * shape[i];
         bm[1][col + 1] = dshape[i][1];
+        bm[1][col + 3] = -point_offset * dshape[i][1] -
+                         offset_gradient[1] * shape[i];
         bm[2][col + 0] = dshape[i][1];
         bm[2][col + 1] = dshape[i][0];
+        bm[2][col + 3] = -point_offset * dshape[i][0] -
+                         offset_gradient[0] * shape[i];
+        bm[2][col + 4] = point_offset * dshape[i][1] +
+                         offset_gradient[1] * shape[i];
         bb[0][col + 4] = dshape[i][0];
         bb[1][col + 3] = -dshape[i][1];
         bb[2][col + 4] = dshape[i][1];
@@ -558,112 +581,11 @@ int shell_strain_matrices(const CcxShellGeometry *geometry,
 }
 
 /*
- * 返回壳中面相对参考面的偏移距离。
- * geometry：已初始化的壳几何。
- * 返回值：offset * thickness，正号沿壳局部正法向。
- */
-double shell_mid_offset(const CcxShellGeometry *geometry)
-{
-    return geometry->offset * geometry->thickness;
-}
-
-/*
- * 把局部无偏移矩阵变换为参考面位移自由度下的矩阵。
- * geometry：壳几何；dof_count：自由度数；matrix：输入输出 6*node_count 阶
- * 扁平局部矩阵，函数原位写入 T^T * matrix * T。
- * 每节点映射为 u_m = u + e*thetay、v_m = v - e*thetax，其余自由度不变；
- * 参考面矩阵与中面矩阵由此变换保持等价。
- */
-static void shell_apply_offset_matrix(const CcxShellGeometry *geometry,
-                                      int dof_count, double *matrix)
-{
-    double e;
-    int node;
-    int row;
-    int col;
-    int base;
-
-    if (geometry->offset == 0.0) {
-        return;
-    }
-    e = shell_mid_offset(geometry);
-    for (node = 0; node < geometry->node_count; ++node) {
-        base = node * 6;
-        for (row = 0; row < dof_count; ++row) {
-            double old_x = matrix[row * dof_count + base + 3];
-            double old_y = matrix[row * dof_count + base + 4];
-            matrix[row * dof_count + base + 3] =
-                old_x - e * matrix[row * dof_count + base + 1];
-            matrix[row * dof_count + base + 4] =
-                old_y + e * matrix[row * dof_count + base + 0];
-        }
-    }
-    for (node = 0; node < geometry->node_count; ++node) {
-        base = node * 6;
-        for (col = 0; col < dof_count; ++col) {
-            double old_rx = matrix[(base + 3) * dof_count + col];
-            double old_ry = matrix[(base + 4) * dof_count + col];
-            matrix[(base + 3) * dof_count + col] =
-                old_rx - e * matrix[(base + 1) * dof_count + col];
-            matrix[(base + 4) * dof_count + col] =
-                old_ry + e * matrix[(base + 0) * dof_count + col];
-        }
-    }
-}
-
-/*
- * 把中面局部载荷向量变换为参考面自由度下的广义载荷。
- * geometry：壳几何；dof_count：自由度数；load：输入输出局部载荷向量，
- * 函数原位写入 T^T * load。
- * 平移载荷保持不变，转角广义力叠加偏移偏心产生的力矩。
- */
-void shell_apply_offset_load(const CcxShellGeometry *geometry,
-                                    int dof_count, double *load)
-{
-    double e;
-    int node;
-    int base;
-
-    (void)dof_count;
-    if (geometry->offset == 0.0) {
-        return;
-    }
-    e = shell_mid_offset(geometry);
-    for (node = 0; node < geometry->node_count; ++node) {
-        base = node * 6;
-        load[base + 3] -= e * load[base + 1];
-        load[base + 4] += e * load[base + 0];
-    }
-}
-
-/*
- * 把局部中面广义位移由参考面自由度线性映射得到。
- * geometry：壳几何；reference：参考面局部位移；middle：输出中面局部位移。
- * 映射为 u_m = u + e*thetay、v_m = v - e*thetax，其余分量不变。
- */
-static void shell_mid_displacement(const CcxShellGeometry *geometry,
-                                   const double *reference, double *middle)
-{
-    double e;
-    int node;
-    int base;
-    int component;
-
-    e = shell_mid_offset(geometry);
-    for (node = 0; node < geometry->node_count; ++node) {
-        base = node * 6;
-        for (component = 0; component < 6; ++component) {
-            middle[base + component] = reference[base + component];
-        }
-        middle[base + 0] += e * reference[base + 4];
-        middle[base + 1] -= e * reference[base + 3];
-    }
-}
-
-/*
  * 计算壳单元整体坐标下的线性静力刚度矩阵。
  * geometry：壳几何；material：线弹性材料；stiffness：输出 6*node_count 阶扁平矩阵；
  * error：错误对象。返回值：成功返回 CCX_OK，失败返回相应错误码。
+ * 刚度在积分点按局部厚度 t(ξ)、偏移距离 e(ξ) 及膜/钻转矩阵的 de/dx、de/dy
+ * 项直接装配，再变换到整体坐标；零偏移和常偏移分别退化为阶段21/23结果。
  */
 int ccx_shell_stiffness(const CcxShellGeometry *geometry,
                         const CcxMaterial *material, double *stiffness,
@@ -727,6 +649,8 @@ int ccx_shell_stiffness(const CcxShellGeometry *geometry,
             double dshape[CCX_MAX_ELEMENT_NODES][2];
             double jacobian_check = 0.0;
             double point_thickness;
+            double point_offset;
+            double offset_gradient[2] = {0.0, 0.0};
             status = shell_point_basis(geometry, points[p].natural[0],
                                        points[p].natural[1], shape, dshape,
                                        &jacobian_check, error);
@@ -734,6 +658,20 @@ int ccx_shell_stiffness(const CcxShellGeometry *geometry,
                 return status;
             }
             point_thickness = shell_shape_thickness(geometry, shape);
+            point_offset = geometry->offset * point_thickness;
+            if (geometry->variable_thickness && geometry->offset != 0.0) {
+                double thickness_x = 0.0;
+                double thickness_y = 0.0;
+
+                for (i = 0; i < geometry->node_count; ++i) {
+                    thickness_x +=
+                        dshape[i][0] * geometry->node_thickness[i];
+                    thickness_y +=
+                        dshape[i][1] * geometry->node_thickness[i];
+                }
+                offset_gradient[0] = geometry->offset * thickness_x;
+                offset_gradient[1] = geometry->offset * thickness_y;
+            }
             for (i = 0; i < 3; ++i) {
                 for (j = 0; j < 3; ++j) {
                     db[i][j] = dm[i][j] * point_thickness *
@@ -744,6 +682,12 @@ int ccx_shell_stiffness(const CcxShellGeometry *geometry,
             for (i = 0; i < geometry->node_count; ++i) {
                 drill_basis[i * 6 + 0] = 0.5 * dshape[i][1];
                 drill_basis[i * 6 + 1] = -0.5 * dshape[i][0];
+                drill_basis[i * 6 + 3] =
+                    0.5 * (point_offset * dshape[i][0] +
+                           offset_gradient[0] * shape[i]);
+                drill_basis[i * 6 + 4] =
+                    0.5 * (point_offset * dshape[i][1] +
+                           offset_gradient[1] * shape[i]);
                 drill_basis[i * 6 + 5] = shape[i];
             }
             for (i = 0; i < dof_count; ++i) {
@@ -797,7 +741,6 @@ int ccx_shell_stiffness(const CcxShellGeometry *geometry,
             }
         }
     }
-    shell_apply_offset_matrix(geometry, dof_count, local);
     memset(transform, 0,
            (size_t)dof_count * (size_t)dof_count * sizeof(*transform));
     for (i = 0; i < geometry->node_count; ++i) {
@@ -891,6 +834,8 @@ static void shell_transform_matrix(const CcxShellGeometry *geometry,
  * 计算平壳单元的一致质量矩阵，包括平动质量与转动惯量。
  * geometry：壳几何；material：含密度材料；mass：输出 6*node_count 阶整体矩阵；
  * error：错误对象。返回值：成功返回 CCX_OK，输入无效返回相应错误码。
+ * 积分点包含局部 t(ξ) 的平动/转动质量、偏移耦合 ρt e 与平行轴项 ρt e²，
+ * 随变厚度和偏移直接积分。
  */
 int ccx_shell_mass(const CcxShellGeometry *geometry,
                    const CcxMaterial *material, double *mass,
@@ -901,9 +846,10 @@ int ccx_shell_mass(const CcxShellGeometry *geometry,
     double shape[CCX_MAX_ELEMENT_NODES];
     double dshape[CCX_MAX_ELEMENT_NODES][2];
     double jacobian;
-    double rho_h;
-    double rho_h3;
-    double weight;
+        double rho_h;
+        double rho_h3;
+        double point_offset;
+        double weight;
     int count = 0;
     int dof_count;
     int p;
@@ -938,6 +884,7 @@ int ccx_shell_mass(const CcxShellGeometry *geometry,
             return status;
         }
         point_thickness = shell_shape_thickness(geometry, shape);
+        point_offset = geometry->offset * point_thickness;
         rho_h = material->density * point_thickness;
         rho_h3 = material->density * point_thickness *
                  point_thickness * point_thickness / 12.0;
@@ -949,6 +896,23 @@ int ccx_shell_mass(const CcxShellGeometry *geometry,
                     local[(i * 6 + component) * dof_count +
                           (j * 6 + component)] += rho_h * product;
                 }
+                if (point_offset != 0.0) {
+                    double coupling = rho_h * point_offset * product;
+                    double parallel = coupling * point_offset;
+
+                    local[(i * 6 + 0) * dof_count + (j * 6 + 4)] +=
+                        coupling;
+                    local[(i * 6 + 4) * dof_count + (j * 6 + 0)] +=
+                        coupling;
+                    local[(i * 6 + 1) * dof_count + (j * 6 + 3)] -=
+                        coupling;
+                    local[(i * 6 + 3) * dof_count + (j * 6 + 1)] -=
+                        coupling;
+                    local[(i * 6 + 3) * dof_count + (j * 6 + 3)] +=
+                        parallel;
+                    local[(i * 6 + 4) * dof_count + (j * 6 + 4)] +=
+                        parallel;
+                }
                 for (component = 3; component < 6; ++component) {
                     local[(i * 6 + component) * dof_count +
                           (j * 6 + component)] += rho_h3 * product;
@@ -956,7 +920,6 @@ int ccx_shell_mass(const CcxShellGeometry *geometry,
             }
         }
     }
-    shell_apply_offset_matrix(geometry, dof_count, local);
     shell_transform_matrix(geometry, dof_count, local, mass);
     return CCX_OK;
 }
@@ -1049,7 +1012,6 @@ int ccx_shell_geometric_stiffness(const CcxShellGeometry *geometry,
         }
     }
     (void)material;
-    shell_apply_offset_matrix(geometry, dof_count, local);
     shell_transform_matrix(geometry, dof_count, local, stiffness);
     return CCX_OK;
 }
@@ -1100,6 +1062,8 @@ static void shell_transform_result(const double axes[3][3],
  * geometry：壳几何；material：材料；local_displacement：局部节点位移；
  * points：输出积分点结果数组；point_capacity：数组容量；point_count：输出积分点数；
  * error：错误对象。返回值：成功返回 CCX_OK，失败返回相应错误码。
+ * 膜应变由含偏移和厚度导数项的膜矩阵直接作用于参考面局部节点位移求得，
+ * 因此对变厚度偏移壳仍保持中面膜应力/总膜应变定义。
  */
 int ccx_shell_integration_results(const CcxShellGeometry *geometry,
                                   const CcxMaterial *material,
@@ -1121,7 +1085,6 @@ int ccx_shell_integration_results(const CcxShellGeometry *geometry,
     double dshape[CCX_MAX_ELEMENT_NODES][2];
     double delta_temperature;
     double jacobian;
-    double middle_displacement[CCX_MAX_ELEMENT_DOFS];
     int rule_count = 0;
     int p;
     int i;
@@ -1136,7 +1099,6 @@ int ccx_shell_integration_results(const CcxShellGeometry *geometry,
         ccx_error_set(error, CCX_ERR_MEMORY, 0, "壳积分点结果容量不足");
         return error->code;
     }
-    shell_mid_displacement(geometry, local_displacement, middle_displacement);
     status = shell_plane_stress_matrix(material, dm, error);
     if (status != CCX_OK) {
         return status;
@@ -1152,7 +1114,7 @@ int ccx_shell_integration_results(const CcxShellGeometry *geometry,
         memset(local_strain, 0, sizeof(local_strain));
         for (i = 0; i < 3; ++i) {
             for (j = 0; j < geometry->node_count * 6; ++j) {
-                local_strain[i] += bm[i][j] * middle_displacement[j];
+                local_strain[i] += bm[i][j] * local_displacement[j];
             }
         }
         for (i = 0; i < 3; ++i) {

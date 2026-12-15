@@ -499,12 +499,6 @@ int handle_beam_section(CcxParserState *state, const CcxKeyword *keyword)
                       section);
         return state->error->code;
     }
-    if ((state->beam_shape == 3 || state->beam_shape == 4) &&
-        (offset1 != 0.0 || offset2 != 0.0)) {
-        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "PIPE/BOX 梁截面暂不支持非零 OFFSET1/OFFSET2");
-        return state->error->code;
-    }
     if (strlen(elset) >= sizeof(state->section_elset) ||
         strlen(material) >= sizeof(state->section_material)) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
@@ -531,7 +525,7 @@ int handle_beam_section(CcxParserState *state, const CcxKeyword *keyword)
  * 处理 *SHELL SECTION 关键字：支持等厚度各向同性壳截面和厚度分数 OFFSET。
  * state：解析器状态；keyword：关键字结构。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
- * OFFSET 必须为有限数，默认 0；非零 OFFSET 与 NODAL THICKNESS 组合拒绝。
+ * OFFSET 必须为有限数，默认 0；非零 OFFSET 可与 NODAL THICKNESS 组合。
  */
 int handle_shell_section(CcxParserState *state, const CcxKeyword *keyword)
 {
@@ -572,11 +566,6 @@ int handle_shell_section(CcxParserState *state, const CcxKeyword *keyword)
     if (nodal_thickness != NULL && *nodal_thickness != '\0') {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*SHELL SECTION 的 NODAL THICKNESS 是无值选项");
-        return state->error->code;
-    }
-    if (nodal_thickness != NULL && offset_value != 0.0) {
-        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "壳截面非零 OFFSET 暂不支持与 NODAL THICKNESS 组合");
         return state->error->code;
     }
     if (strlen(elset) >= sizeof(state->section_elset) ||

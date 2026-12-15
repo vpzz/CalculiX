@@ -29,7 +29,5 @@ int shell_point_basis(const CcxShellGeometry *geometry, double r, double s, doub
 void ccx_shell_local_to_global(const CcxShellGeometry *geometry, const double *local_values, double *global_values);
 int shell_plane_stress_matrix(const CcxMaterial *material, double matrix[3][3], CcxError *error);
 int shell_strain_matrices(const CcxShellGeometry *geometry, double r, double s, double bm[3][CCX_MAX_ELEMENT_DOFS], double bb[3][CCX_MAX_ELEMENT_DOFS], double bs[2][CCX_MAX_ELEMENT_DOFS], double *jacobian, CcxError *error);
-double shell_mid_offset(const CcxShellGeometry *geometry);
-void shell_apply_offset_load(const CcxShellGeometry *geometry, int dof_count, double *load);
 
 #endif /* SHELL_INTERNAL_H */

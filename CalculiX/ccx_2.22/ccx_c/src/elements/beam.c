@@ -53,13 +53,17 @@ int beam_section_properties(const CcxSection *section,
  * 计算梁截面重心相对参考轴在局部 1、2 方向的偏移坐标。
  * section：梁截面，可为 NULL 表示零偏移；r1、r2：输出重心沿局部 1、2 方向
  * 相对参考轴的坐标分量；error：错误对象。
- * 返回值：成功返回 CCX_OK，非有限偏移或非零偏移的 PIPE/BOX 返回相应错误码。
- * 按旧程序展开约定 r1 = -OFFSET1*d1、r2 = -OFFSET2*d2，其中 d1、d2 为
- * 截面前两项尺寸（RECT/CIRC）。
+ * 返回值：成功返回 CCX_OK，截面类别、形状或偏移无效返回相应错误码。
+ * 按旧程序展开约定 r1 = -OFFSET1*d1、r2 = -OFFSET2*d2。RECT 使用 d1、d2；
+ * CIRC 使用两个直径；PIPE 按旧程序父截面尺寸取 d1=d2=2*外半径（外径）；
+ * BOX 使用外尺寸 d1=a、d2=b。因此 PIPE/BOX 的偏移同样是相应截面尺寸的比例。
  */
 int beam_centroid_offset(const CcxSection *section, double *r1,
                                 double *r2, CcxError *error)
 {
+    double d1 = 0.0;
+    double d2 = 0.0;
+
     *r1 = 0.0;
     *r2 = 0.0;
     if (section == NULL) {
@@ -75,18 +79,32 @@ int beam_centroid_offset(const CcxSection *section, double *r1,
                       "梁截面 OFFSET1 和 OFFSET2 必须为有限数");
         return error->code;
     }
-    if ((section->beam_shape == CCX_BEAM_SECTION_PIPE ||
-         section->beam_shape == CCX_BEAM_SECTION_BOX) &&
-        (section->beam_offset1 != 0.0 || section->beam_offset2 != 0.0)) {
+    switch (section->beam_shape) {
+    case CCX_BEAM_SECTION_RECT:
+    case CCX_BEAM_SECTION_CIRC:
+        d1 = section->beam_dim1;
+        d2 = section->beam_dim2;
+        break;
+    case CCX_BEAM_SECTION_PIPE:
+        d1 = 2.0 * section->beam_params[0];
+        d2 = d1;
+        break;
+    case CCX_BEAM_SECTION_BOX:
+        d1 = section->beam_params[0];
+        d2 = section->beam_params[1];
+        break;
+    default:
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "PIPE/BOX 梁截面暂不支持非零 OFFSET1/OFFSET2");
+                      "梁截面形状不支持偏移计算");
         return error->code;
     }
-    if (section->beam_shape == CCX_BEAM_SECTION_RECT ||
-        section->beam_shape == CCX_BEAM_SECTION_CIRC) {
-        *r1 = -section->beam_offset1 * section->beam_dim1;
-        *r2 = -section->beam_offset2 * section->beam_dim2;
+    if (!(d1 > 0.0) || !(d2 > 0.0) || !isfinite(d1) || !isfinite(d2)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "梁截面偏移使用的截面尺寸必须为有限正数");
+        return error->code;
     }
+    *r1 = -section->beam_offset1 * d1;
+    *r2 = -section->beam_offset2 * d2;
     return CCX_OK;
 }
 

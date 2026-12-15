@@ -198,7 +198,7 @@ typedef struct CcxSection {
     CcxSectionKind kind;              /* 截面类别。 */
     int dimension;                    /* 1 为桁架/梁，2 为平面/壳，3 为三维实体。 */
     double area;                      /* 截面积、厚度或三维占位值。 */
-    double offset;                    /* 壳截面偏移比例（厚度分数，等厚壳）；实体/梁仍只接受 0。 */
+    double offset;                    /* 壳截面偏移比例（厚度分数，乘积分点局部厚度）；实体/梁仍只接受 0。 */
     char elset[CCX_NAME_MAX];         /* 所属单元集合名称。 */
     int beam_shape;                   /* 1 矩形，2 圆/椭圆，3 圆管，4 箱形。 */
     double beam_dim1;                 /* 梁局部 1 方向尺寸或椭圆第一直径。 */

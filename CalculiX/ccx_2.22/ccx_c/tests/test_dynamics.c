@@ -2183,6 +2183,84 @@ static void test_shell_offset_dynamics(void)
 }
 
 /*
+ * 检查壳非零偏移与节点厚度组合在隐式和显式动力路径中的一致性：
+ * 均匀节点厚度偏移与阶段23等厚偏移响应一致，变厚度偏移响应有限且不同于
+ * 等厚结果。
+ */
+static void test_shell_variable_offset_dynamics(void)
+{
+    static const char *const prefix =
+        "*NODE\n1,0,0,0\n2,0,1,0\n3,1,0,0\n4,1,1,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,3,4,2\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*DENSITY\n2.\n";
+    static const char *const sections[3] = {
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=M,OFFSET=0.25\n0.1\n",
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=M,OFFSET=0.25,"
+        "NODAL THICKNESS\n0.5\n*NODAL THICKNESS\n"
+        "1,0.1\n2,0.1\n3,0.1\n4,0.1\n",
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=M,OFFSET=0.25,"
+        "NODAL THICKNESS\n0.5\n*NODAL THICKNESS\n"
+        "1,0.1\n2,0.1\n3,0.2\n4,0.2\n"
+    };
+    static const char *const boundary =
+        "*BOUNDARY\n1,1,6\n2,1,6\n";
+    static const char *const implicit_step =
+        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.01\n"
+        "*CLOAD\n3,1,0.1\n4,1,0.1\n*END STEP\n";
+    static const char *const explicit_step =
+        "*STEP,INC=100\n*DYNAMIC,EXPLICIT\n0.0002,0.002\n"
+        "*CLOAD\n3,1,0.1\n4,1,0.1\n*END STEP\n";
+    const char *const names[3] = {"equal", "nodal_uniform", "nodal_variable"};
+    int explicit_flag;
+    int s;
+
+    for (explicit_flag = 0; explicit_flag < 2; ++explicit_flag) {
+        double displacement[3] = {0.0, 0.0, 0.0};
+        double lateral[3] = {0.0, 0.0, 0.0};
+        for (s = 0; s < 3; ++s) {
+            char text[4096];
+            char name[128];
+            CcxModel model;
+            CcxAnalysisSpec spec;
+            CcxStaticResult result;
+            CcxError error;
+            int status;
+
+            snprintf(text, sizeof(text), "%s%s%s%s", prefix, sections[s],
+                     boundary,
+                     explicit_flag ? explicit_step : implicit_step);
+            snprintf(name, sizeof(name),
+                     "dyn_offset_shell_nodal_%s_%s.inp", names[s],
+                     explicit_flag ? "explicit" : "implicit");
+            status = run_dyn_case(name, text, &model, &spec, &result, &error);
+            DYN_REQUIRE(status == CCX_OK, error.message);
+            DYN_REQUIRE(result.is_dynamic, "壳偏移节点厚度动力结果应标记为动力");
+            DYN_CHECK((explicit_flag != 0) == (result.is_explicit != 0),
+                      "壳偏移节点厚度隐式/显式动力标志应正确");
+            displacement[s] = result.displacements[2 * 3 + 0];
+            lateral[s] = result.displacements[2 * 3 + 2];
+            DYN_CHECK(isfinite(displacement[s]) && isfinite(lateral[s]),
+                      "壳偏移节点厚度动力响应应为有限数");
+            ccx_static_result_free(&result);
+            ccx_analysis_spec_free(&spec);
+            ccx_model_free(&model);
+        }
+        DYN_CHECK(fabs(displacement[0]) > 1.0e-9,
+                  "壳偏移动力轴向响应应为非零");
+        DYN_CHECK(fabs(displacement[1] - displacement[0]) <
+                      1.0e-8 * fmax(fabs(displacement[0]), 1.0e-12) &&
+                      fabs(lateral[1] - lateral[0]) <
+                          1.0e-8 * fmax(fabs(lateral[0]), 1.0e-12),
+                  "均匀节点厚度偏移壳动力响应应与阶段23等厚偏移一致");
+        DYN_CHECK(fabs(displacement[2] - displacement[0]) >
+                          1.0e-6 * fmax(fabs(displacement[0]), 1.0e-12) ||
+                      fabs(lateral[2] - lateral[0]) >
+                          1.0e-6 * fmax(fabs(lateral[0]), 1.0e-12),
+                  "变厚度偏移壳动力响应应不同于等厚偏移结果");
+    }
+}
+
+/*
  * 检查梁截面偏移在隐式和显式动力路径中与变换关系一致：同一重心横向载荷下
  * 偏移梁参考轴横向位移与转角应与零偏移梁一致。
  */
@@ -2471,6 +2549,91 @@ static void test_dynamic_peeq_output(void)
 }
 
 /*
+ * 检查 PIPE/BOX 梁截面非零偏移在隐式和显式动力路径中的变换一致性：
+ * 在重心轴施加横向载荷时，偏移梁重心横向位移与转角应与同截面零偏移一致。
+ */
+static void test_beam_pipe_box_offset_dynamics(void)
+{
+    static const char *const prefix =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0,0,0.5\n3,0,0,1\n"
+        "*ELEMENT,TYPE=B32,ELSET=EALL\n1,1,2,3\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*DENSITY\n2.\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=M,%s"
+        "*BOUNDARY\n1,1,6\n";
+    static const char *const implicit_step =
+        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.01\n"
+        "*CLOAD\n3,1,0.1\n3,6,%.17g\n*END STEP\n";
+    static const char *const explicit_step =
+        "*STEP,INC=100\n*DYNAMIC,EXPLICIT\n0.0002,0.002\n"
+        "*CLOAD\n3,1,0.1\n3,6,%.17g\n*END STEP\n";
+    static const char *const sections[4] = {
+        "SECTION=PIPE,OFFSET1=0.,OFFSET2=0.\n0.05,0.01\n1.,0.,0.\n",
+        "SECTION=PIPE,OFFSET1=0.25,OFFSET2=0.2\n0.05,0.01\n"
+        "1.,0.,0.\n",
+        "SECTION=BOX,OFFSET1=0.,OFFSET2=0.\n"
+        "0.1,0.08,0.01,0.012,0.009,0.011\n1.,0.,0.\n",
+        "SECTION=BOX,OFFSET1=-0.15,OFFSET2=0.2\n"
+        "0.1,0.08,0.01,0.012,0.009,0.011\n1.,0.,0.\n"
+    };
+    double offset2_dim[2] = {0.1, 0.08};
+    double offset2_values[2] = {0.2, 0.2};
+    int section_index;
+    int explicit_flag;
+    int variant;
+
+    for (section_index = 0; section_index < 2; ++section_index) {
+        double r2 = -offset2_values[section_index] *
+                    offset2_dim[section_index];
+        for (explicit_flag = 0; explicit_flag < 2; ++explicit_flag) {
+            double centroid_lateral[2] = {0.0, 0.0};
+            double rotation[2] = {0.0, 0.0};
+            for (variant = 0; variant < 2; ++variant) {
+                char text[4096];
+                char header[2048];
+                char step[1024];
+                CcxModel model;
+                CcxAnalysisSpec spec;
+                CcxStaticResult result;
+                CcxError error;
+                int status;
+                double local_r2 = (variant == 0) ? 0.0 : r2;
+
+                snprintf(step, sizeof(step),
+                         explicit_flag ? explicit_step : implicit_step,
+                         -0.1 * local_r2);
+                snprintf(header, sizeof(header), prefix,
+                         sections[section_index * 2 + variant]);
+                snprintf(text, sizeof(text), "%s%s", header, step);
+                status = run_dyn_case(
+                    explicit_flag ? "dyn_pipe_box_offset_explicit.inp"
+                                  : "dyn_pipe_box_offset_implicit.inp",
+                    text, &model, &spec, &result, &error);
+                DYN_REQUIRE(status == CCX_OK, error.message);
+                DYN_REQUIRE(result.is_dynamic,
+                            "PIPE/BOX 偏移梁动力结果应标记为动力");
+                DYN_CHECK((explicit_flag != 0) == (result.is_explicit != 0),
+                          "PIPE/BOX 偏移梁隐式/显式动力标志应正确");
+                centroid_lateral[variant] =
+                    result.displacements[2 * 3 + 0] -
+                    local_r2 * result.rotations[2 * 3 + 2];
+                rotation[variant] = result.rotations[2 * 3 + 1];
+                ccx_static_result_free(&result);
+                ccx_analysis_spec_free(&spec);
+                ccx_model_free(&model);
+            }
+            DYN_CHECK(fabs(centroid_lateral[0]) > 1.0e-9,
+                      "PIPE/BOX 零偏移梁动力横向响应应为非零");
+            DYN_CHECK(fabs(centroid_lateral[1] - centroid_lateral[0]) <
+                          1.0e-7 * fmax(fabs(centroid_lateral[0]), 1.0e-12),
+                      "PIPE/BOX 偏移梁动力重心横向位移应与零偏移一致");
+            DYN_CHECK(fabs(rotation[1] - rotation[0]) <
+                          1.0e-7 * fmax(fabs(rotation[0]), 1.0e-12),
+                      "PIPE/BOX 偏移梁动力转角应与零偏移一致");
+        }
+    }
+}
+
+/*
  * 运行全部阶段8结构动力学测试。
  * argc、argv：命令行参数，可选第一个参数为测试工作目录。
  * 返回值：全部通过返回 0，否则返回 1。
@@ -2494,7 +2657,9 @@ int main(int argc, char *argv[])
     test_dynamic_element_output_consistency();
     test_nodal_thickness_dynamics();
     test_shell_offset_dynamics();
+    test_shell_variable_offset_dynamics();
     test_beam_offset_dynamics();
+    test_beam_pipe_box_offset_dynamics();
     test_dynamic_temperature_output();
     test_dynamic_peeq_output();
     if (g_dyn_failures == 0) {
