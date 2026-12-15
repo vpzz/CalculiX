@@ -2,8 +2,8 @@
 
 ## 当前状态
 
-- 阶段1至阶段8功能、阶段9“总体验证”已完成；阶段10扩展功能、阶段11材料非线性扩展（J2 随动/混合硬化与 `*CYCLIC HARDENING`、Ogden N=1 到 3、完整和减缩高阶多项式 N=1 到 3）、阶段12单点减缩积分与沙漏控制扩展（`CPS4R`、`CPE4R`、`C3D8R`）、阶段13轴对称实体单元扩展（`CAX3`、`CAX4`、`CAX6`、`CAX8`）、阶段14 Norton 蠕变扩展（`*CREEP,LAW=NORTON`）、阶段15接触扩展（`PRESSURE-OVERCLOSURE=TIED`、`*CLEARANCE`）、阶段16温度相关材料参数扩展（`*ELASTIC`/`*EXPANSION` 温度数据、`*HEADING`、`*NSET`/`*ELSET,GENERATE`）、阶段17温度相关塑性/循环硬化/蠕变曲线扩展、阶段18离心体力载荷 `*DLOAD,CENTRIF` 与 `*EL PRINT,CENT` 输出扩展、阶段19轴对称减缩积分单元 `CAX4R`/`CAX8R` 扩展、阶段20结果输出扩展（节点转角 `ROT`、节点温度 `NT`、`*EL FILE,PEEQ` 和动力 S/E 输出）、阶段21壳节点厚度 `*NODAL THICKNESS` 与 `*SHELL SECTION,NODAL THICKNESS` 扩展、阶段22表面分布压力载荷 `*DSLOAD` 扩展、阶段23壳截面偏移 `*SHELL SECTION,OFFSET` 扩展阶段24梁截面偏移 `*BEAM SECTION,OFFSET1/OFFSET2` 扩展以及阶段25非线性静力温度载荷扩展到桁架、梁和壳扩展均已完成并通过当前工作区完整测试。
-- 当前分支为 `main`；阶段9至阶段11已提交为 `c52ac79` 并同步到 `origin/main`；阶段12提交为 `89f79f8`；阶段13提交为 `57cc9ad`；阶段14提交见 `git log`；阶段15、阶段16代码、测试和记录已分别通过完整验证并随功能包提交到 `main`、推送到 `origin/main`；阶段17代码、测试和记录已通过完整验证并提交到 `main`、推送到 `origin/main`（提交哈希见 `git log`）；阶段18、阶段19、阶段20、阶段21、阶段22、阶段23、阶段24和阶段25代码、测试和记录已完成并通过完整验证，按本次任务约定暂未创建提交或推送。
+- 阶段1至阶段8功能、阶段9“总体验证”已完成；阶段10扩展功能、阶段11材料非线性扩展（J2 随动/混合硬化与 `*CYCLIC HARDENING`、Ogden N=1 到 3、完整和减缩高阶多项式 N=1 到 3）、阶段12单点减缩积分与沙漏控制扩展（`CPS4R`、`CPE4R`、`C3D8R`）、阶段13轴对称实体单元扩展（`CAX3`、`CAX4`、`CAX6`、`CAX8`）、阶段14 Norton 蠕变扩展（`*CREEP,LAW=NORTON`）、阶段15接触扩展（`PRESSURE-OVERCLOSURE=TIED`、`*CLEARANCE`）、阶段16温度相关材料参数扩展（`*ELASTIC`/`*EXPANSION` 温度数据、`*HEADING`、`*NSET`/`*ELSET,GENERATE`）、阶段17温度相关塑性/循环硬化/蠕变曲线扩展、阶段18离心体力载荷 `*DLOAD,CENTRIF` 与 `*EL PRINT,CENT` 输出扩展、阶段19轴对称减缩积分单元 `CAX4R`/`CAX8R` 扩展、阶段20结果输出扩展（节点转角 `ROT`、节点温度 `NT`、`*EL FILE,PEEQ` 和动力 S/E 输出）、阶段21壳节点厚度 `*NODAL THICKNESS` 与 `*SHELL SECTION,NODAL THICKNESS` 扩展、阶段22表面分布压力载荷 `*DSLOAD` 扩展、阶段23壳截面偏移 `*SHELL SECTION,OFFSET` 扩展阶段24梁截面偏移 `*BEAM SECTION,OFFSET1/OFFSET2` 扩展、阶段25非线性静力温度载荷扩展到桁架、梁和壳扩展以及阶段26源码目录拆分重构均已完成并通过当前工作区完整测试。
+- 当前分支为 `main`；阶段9至阶段11已提交为 `c52ac79` 并同步到 `origin/main`；阶段12提交为 `89f79f8`；阶段13提交为 `57cc9ad`；阶段14提交见 `git log`；阶段15、阶段16代码、测试和记录已分别通过完整验证并随功能包提交到 `main`、推送到 `origin/main`；阶段17代码、测试和记录已通过完整验证并提交到 `main`、推送到 `origin/main`（提交哈希见 `git log`）；阶段18、阶段19、阶段20、阶段21、阶段22、阶段23、阶段24、阶段25和阶段26代码、测试和记录已完成并通过完整验证，按本次任务约定暂未创建提交或推送。
 - 按本次任务约定，功能包完整验证且 records 更新后由执行代理判断是否创建提交或推送；不使用 reset/checkout 丢弃未完成改动。
 - 阶段10扩展覆盖非零指定位移、非线性静力温度、`*STATIC,DIRECT`/静态 `*STEP,INC`、非线性齐次多点约束/运动耦合、`PIPE`/`BOX` 梁截面、`B31R`/`B32R`、`C3D20R`、扩展超弹性模型、HARD/EXPONENTIAL 接触、`*TIE,ADJUST=YES`、线性桁架/梁/壳温度、非线性增量历史和 `*EL PRINT,PEEQ`。
 - 阶段11覆盖 J2 `HARDENING=KINEMATIC`/`HARDENING=COMBINED` 与 `*CYCLIC HARDENING` 各向同性曲线、随动背应力历史、混合硬化解析解验证，以及 `*HYPERELASTIC,OGDEN,N=1..3`、`POLYNOMIAL,N=2..3` 和 `REDUCED POLYNOMIAL,N=2..3`（N=1 保持既有别名）。
@@ -32,7 +32,7 @@ make -C CalculiX/ccx_2.22/ccx_c test
 
 结果：
 
-- 自建测试断言：`test_core` 343、`test_solids` 5796、`test_structures` 9301、`test_eigen` 1322、`test_nlgeom` 269、`test_material` 1476、`test_contact` 241、`test_dynamics` 277、`test_beam_section` 78、`test_hyperelastic` 1604，合计 20707 次自建断言，全部通过。
+- 自建测试断言：`test_core` 389、`test_solids` 5796、`test_structures` 9888、`test_eigen` 1358、`test_nlgeom` 692、`test_material` 1476、`test_contact` 241、`test_dynamics` 295、`test_beam_section` 78、`test_hyperelastic` 1604，合计 21817 次自建断言，全部通过。
 - 官方算例：阶段17时 16 个算例 37 项比较全部通过；阶段18新增 `achtelc` 离心载荷算例 3 项比较（位移、单元平均应力、离心力 ω² 块）全部通过；阶段19新增 `axial`（CAX8R、CENTRIF）2 项比较（位移、单元平均应力，位移最大相对差约 1.0%、应力平均最大相对差约 0.46%）全部通过；阶段21新增官方 `shell1lin`（S8R 悬臂壳、`*SHELL SECTION,...NODAL THICKNESS`、`*NODAL THICKNESS`、温度和压力载荷）2 项比较（位移最大相对差约 16%，主要为 S8R 壳离散差异；单元平均应力中面内分量最大相对差约 0.66%，横向剪切/厚度方向平均小分量由本实现按中面膜应力输出为零，按绝对容差 5.0 通过）；阶段22新增官方 `beamd3`（C3D20R 悬臂梁、`*SURFACE,NAME=SUR1` 的 `LAST,S2` 面和 `*DSLOAD` 的 `SUR1,P,-1.`），比较 `.dat` 位移和单元平均应力 2 项，位移最大相对差为 0 量级、单元平均应力最大相对差约 `9.5e-6`（按默认紧容差通过），当前合计 20 个官方算例、46 项比较全部通过（与 `records/tests.md` 的统计口径一致）。
 - 阶段9集成检查 `tests/check_phase9_integration.py` 的 4 组检查全部通过；该脚本由 `make test` 调用，不计入 C 断言次数。
 - 额外执行 ASan/UBSan（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer"`、`CFLAGS="-O1 -g"`）下的完整 `make test`，全部通过，未报告内存或未定义行为错误。
@@ -184,7 +184,7 @@ make -C CalculiX/ccx_2.22/ccx_c test
 ## 下一会话接续建议
 
 1. 先阅读 `CCX_C_REWRITE_PLAN.md`、本文件和 `records/tests.md`。
-2. 检查 `git status`，确认阶段18至阶段24改动是否已提交；提交前保持完整测试通过。
+2. 检查 `git status`，确认阶段18至阶段26改动是否已提交；提交前保持完整测试通过。
 3. 确认工作区没有需要保留的临时 `.verify/` 或 `tests/output/` 结果后再继续。
 4. 阶段25之后可优先考虑：梁偏移与几何/材料非线性及接触组合的一致实现、PIPE/BOX 梁偏移、梁节点厚度、`*BEAM SECTION` 的 `GENERAL` 截面/梁弯曲应力输出；二维/轴对称非线性温度、超弹性温度、连接单元非线性温度和非实体非线性温度与接触/绑定组合的一致实现；温度相关材料在非实体单元空间温度梯度的积分点解析；壳偏移与节点厚度、非线性/接触组合；非平面壳/壳沙漏控制；实体偏移；`*DSLOAD` 的更多载荷标签和表面类别；超弹性不可压缩/混合单元（`D_i=0`）；接触后续扩展（`*CONTACT PRINT/FILE`、面面接触、`*MODEL CHANGE`）；多分析步/重启、模态叠加与频响、`SDV` 输出、`*NODE FILE,NT` 与动力 NT/温度输出、动力 PEEQ、轴对称非线性/接触、减缩单元几何刚度沙漏项与沙漏能量输出、旋转系动力学/离心刚化直接模态路径，以及 `*EL FILE,CENT` 输出；其余官方 CAX/壳/梁算例仍受 `NLGEOM`、流体网络/耦合温度、预紧、面面接触或未支持卡片限制。
 
@@ -196,3 +196,12 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 测试与比较：`test_nlgeom` 由 271 增至 692 项（+421），覆盖桁架/B31/B32/B31R/B32R/S3/S4/S4R/S6/S8/S8R 自由与约束热膨胀解析解、温度相关材料平均温度与 B32 权重、零温差、温度+机械/离心/重力/压力/分布载荷线性和非线性小载荷一致性、`*STATIC,DIRECT` 大温差增量历史、温度相关 E 刚度变化、节点厚度壳和错误边界；既有三维实体非线性温度、线性非实体温度、基础测试和官方算例全部回归通过；自建断言合计由 21396 增至 21817 项。
 - 官方算例与验证：阶段25未新增官方自动算例；官方 `test/` 中的非线性温度算例仍依赖未支持的 `NLGEOM` 组合卡片、多分析步、流体网络/耦合温度、面面接触或未纳入单元/材料，以自建解析与一致性测试验证；保持 20 个官方算例、46 项比较全部通过。`make test`、ASan/UBSan 完整测试通过，随后恢复普通干净构建并再次完整测试通过。
 - 已知限制：二维/轴对称实体非线性温度、超弹性温度、连接单元非线性温度、非实体非线性温度与接触/绑定组合、非实体单元空间温度梯度精确积分、材料非线性（塑性/超弹性/蠕变）仅三维实体、壳/梁非零截面偏移与非线性组合等限制仍有效。
+
+## 阶段26源码目录拆分重构
+
+- 目录与模块拆分：把原 `src/` 根目录 21 个源文件按职责移入 `src/core/`、`src/input/`、`src/model/`、`src/elements/`、`src/materials/`、`src/contact/`、`src/analysis/`、`src/output/`、`src/solver/` 共 9 个子目录；拆分后为 53 个 `.c` 文件和 10 个模块内部 `.h` 文件，最大源文件 `src/materials/material_nl.c` 1234 行，所有 `.c` 不超过 1500 行（拆分前最大 `src/input.c` 6209 行）。
+- 拆分边界：`input.c` 拆为核心/网格/材料/截面/载荷/接触/分析步/输出解析；`model.c` 拆为核心/材料/截面/载荷/接触；`solid.c` 拆为几何/刚度/载荷/结果/常量表；`beam.c`、`shell.c` 拆为单元核心/载荷（壳另有常量表）；`contact.c` 拆为几何与装配/接触律；`analysis.c` 拆为模型与校验/结果/线性静力/模态屈曲；`nlgeom.c` 拆为主循环/装配/运动学/固体/杆梁壳/结果；`dynamics.c` 拆为入口时间积分/系统装配/状态与输出辅助；`output.c` 拆为总入口/FRD/DAT/动力输出。
+- 内部接口与构建：原 `static` 跨文件辅助函数改为模块内部可见并在 `src/<模块>/<模块>_internal.h` 中声明（带包含保护和中文说明），仅单文件使用的辅助函数仍为 `static`；公开头文件 `include/*.h` 和接口签名不变；`solid`/`shell` 常量表通过数据源文件 `extern const` 定义；`Makefile` 的 `COMMON_SOURCES` 改用子目录路径，对象规则自动创建 `build/obj/<子目录>/` 并保持 `-MMD -MP` 依赖生成，`make clean` 清理完整。
+- 行为不变验证：逐函数比对确认原函数实现文本除必要 `static` 去留和一处内部重命名（`dynamics.c` 中 `model_has_beam_offset` 改为 `ccx_dynamics_model_has_beam_offset` 以避免与非线模块外部符号冲突）外逐字一致；未改变算法、输入解析、输出格式、错误语义或公开接口。
+- 测试与比较：干净构建 `make test` 通过；自建断言 21817 项（`test_core` 389、`test_solids` 5796、`test_structures` 9888、`test_eigen` 1358、`test_nlgeom` 692、`test_material` 1476、`test_contact` 241、`test_dynamics` 295、`test_beam_section` 78、`test_hyperelastic` 1604）、官方算例 20 个/46 项比较、阶段9集成检查 4 组全部不变并通过；ASan/UBSan 完整 `make test` 通过，随后恢复普通干净构建并再次完整 `make test` 通过。
+- 记录：新增 `records/layout.md` 记录目录结构、各源文件职责、内部头、构建规则和旧路径对应；同步更新 `records/status.md`、`records/tests.md`、`records/numeric_libraries.md`、`records/features.md`、`records/limitations.md` 和 `CCX_C_REWRITE_PLAN.md` 第5、10节。

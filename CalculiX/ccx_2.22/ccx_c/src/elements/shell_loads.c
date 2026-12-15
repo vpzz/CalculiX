@@ -1,0 +1,341 @@
+/*
+ * 壳单元：shell_loads 源文件。
+ */
+
+#include "shell_internal.h"
+
+/*
+ * 计算壳单元法向均布压力的等效节点力。
+ * geometry：壳几何；pressure：压力，正号沿壳法向反方向；load：输出整体节点载荷；
+ * error：错误对象。返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_shell_pressure_load(const CcxShellGeometry *geometry, double pressure,
+                            double *load, CcxError *error)
+{
+    const CcxQuadraturePoint *points = NULL;
+    double shape[CCX_MAX_ELEMENT_NODES];
+    double dshape[CCX_MAX_ELEMENT_NODES][2];
+    double local[CCX_MAX_ELEMENT_DOFS];
+    double global[CCX_MAX_ELEMENT_DOFS];
+    double jacobian;
+    int count = 0;
+    int p;
+    int i;
+    int status;
+
+    if (!isfinite(pressure)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "壳压力必须为有限数");
+        return error->code;
+    }
+    memset(local, 0, sizeof(local));
+    if (!shell_rule(geometry->type, 0, &points, &count)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "壳单元类型不支持");
+        return error->code;
+    }
+    for (p = 0; p < count; ++p) {
+        status = shell_point_basis(geometry, points[p].natural[0],
+                                   points[p].natural[1], shape, dshape,
+                                   &jacobian, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        for (i = 0; i < geometry->node_count; ++i) {
+            local[i * 6 + 2] += -pressure * shape[i] *
+                                points[p].weight * jacobian;
+        }
+    }
+    shell_apply_offset_load(geometry, geometry->node_count * 6, local);
+    ccx_shell_local_to_global(geometry, local, global);
+    for (i = 0; i < geometry->node_count * 6; ++i) {
+        load[i] += global[i];
+    }
+    return CCX_OK;
+}
+
+/*
+ * 计算壳单元重力等效节点力。
+ * geometry：壳几何；density：材料密度；acceleration：整体加速度向量（含幅值）；
+ * load：输出整体节点载荷；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_shell_gravity_load(const CcxShellGeometry *geometry, double density,
+                           const double acceleration[3], double *load,
+                           CcxError *error)
+{
+    const CcxQuadraturePoint *points = NULL;
+    double shape[CCX_MAX_ELEMENT_NODES];
+    double dshape[CCX_MAX_ELEMENT_NODES][2];
+    double local_acceleration[3] = {0.0, 0.0, 0.0};
+    double local[CCX_MAX_ELEMENT_DOFS];
+    double global[CCX_MAX_ELEMENT_DOFS];
+    double jacobian;
+    int count = 0;
+    int p;
+    int i;
+    int k;
+    int status;
+
+    if (!(density > 0.0) || !isfinite(density)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "壳重力需要正的有限密度");
+        return error->code;
+    }
+    for (k = 0; k < 3; ++k) {
+        local_acceleration[k] =
+            geometry->axes[k][0] * acceleration[0] +
+            geometry->axes[k][1] * acceleration[1] +
+            geometry->axes[k][2] * acceleration[2];
+    }
+    memset(local, 0, sizeof(local));
+    if (!shell_rule(geometry->type, 0, &points, &count)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "壳单元类型不支持");
+        return error->code;
+    }
+    for (p = 0; p < count; ++p) {
+        double point_thickness;
+        status = shell_point_basis(geometry, points[p].natural[0],
+                                   points[p].natural[1], shape, dshape,
+                                   &jacobian, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        point_thickness = shell_shape_thickness(geometry, shape);
+        for (i = 0; i < geometry->node_count; ++i) {
+            for (k = 0; k < 3; ++k) {
+                local[i * 6 + k] += density * point_thickness *
+                                    local_acceleration[k] * shape[i] *
+                                    points[p].weight * jacobian;
+            }
+        }
+    }
+    shell_apply_offset_load(geometry, geometry->node_count * 6, local);
+    ccx_shell_local_to_global(geometry, local, global);
+    for (i = 0; i < geometry->node_count * 6; ++i) {
+        load[i] += global[i];
+    }
+    return CCX_OK;
+}
+
+/*
+ * 计算壳单元离心体力对应的整体一致等效节点力。
+ * geometry：平壳几何（含中面局部原点、局部轴和节点面内坐标）；
+ * density：材料密度；omega_squared：角速度平方 ω²；center：旋转轴上参考点；
+ * axis：旋转轴方向向量，函数内部归一化；load：输出整体节点载荷（累加）；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，几何、密度、ω² 或轴向无效返回相应错误码。
+ * 在中面上按既有重力载荷的积分点规则计算 ∫ N_i ρ h ω² r_perp dA，并把体力
+ * 投影到壳局部平移自由度后变换到整体坐标；不产生转角自由度载荷。
+ */
+int ccx_shell_centrifugal_load(const CcxShellGeometry *geometry,
+                               double density, double omega_squared,
+                               const double center[3], const double axis[3],
+                               double *load, CcxError *error)
+{
+    const CcxQuadraturePoint *points = NULL;
+    double shape[CCX_MAX_ELEMENT_NODES];
+    double dshape[CCX_MAX_ELEMENT_NODES][2];
+    double normalized[3];
+    double local[CCX_MAX_ELEMENT_DOFS];
+    double global[CCX_MAX_ELEMENT_DOFS];
+    double point[3];
+    double relative[3];
+    double projection;
+    double body_force[3];
+    double local_force[3];
+    double norm;
+    double jacobian;
+    double weight;
+    double local_x;
+    double local_y;
+    double mid_offset;
+    int count = 0;
+    int p;
+    int i;
+    int k;
+    int status;
+
+    if (geometry == NULL || center == NULL || axis == NULL || load == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "壳离心载荷输入为空");
+        return error->code;
+    }
+    if (!(density > 0.0) || !isfinite(density)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "壳离心载荷需要正的有限密度");
+        return error->code;
+    }
+    if (!isfinite(omega_squared) || !(omega_squared > 0.0)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "壳离心载荷的 ω² 必须为正的有限数");
+        return error->code;
+    }
+    for (k = 0; k < 3; ++k) {
+        if (!isfinite(center[k]) || !isfinite(axis[k])) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "壳离心载荷的轴上点和轴向分量必须为有限数");
+            return error->code;
+        }
+    }
+    norm = sqrt(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]);
+    if (!isfinite(norm) || !(norm > CCX_CENTRIF_AXIS_NORM_TOL)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "壳离心载荷的旋转轴向量长度必须大于 1e-14");
+        return error->code;
+    }
+    for (k = 0; k < 3; ++k) {
+        normalized[k] = axis[k] / norm;
+    }
+    memset(local, 0, sizeof(local));
+    mid_offset = shell_mid_offset(geometry);
+    if (!shell_rule(geometry->type, 0, &points, &count)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "壳单元类型不支持");
+        return error->code;
+    }
+    for (p = 0; p < count; ++p) {
+        double point_thickness;
+        status = shell_point_basis(geometry, points[p].natural[0],
+                                   points[p].natural[1], shape, dshape,
+                                   &jacobian, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        point_thickness = shell_shape_thickness(geometry, shape);
+        local_x = 0.0;
+        local_y = 0.0;
+        for (i = 0; i < geometry->node_count; ++i) {
+            local_x += shape[i] * geometry->node_xy[i][0];
+            local_y += shape[i] * geometry->node_xy[i][1];
+        }
+        for (k = 0; k < 3; ++k) {
+            point[k] = geometry->origin[k] +
+                       local_x * geometry->axes[0][k] +
+                       local_y * geometry->axes[1][k] +
+                       mid_offset * geometry->axes[2][k];
+        }
+        projection = 0.0;
+        for (k = 0; k < 3; ++k) {
+            relative[k] = point[k] - center[k];
+            projection += relative[k] * normalized[k];
+        }
+        for (k = 0; k < 3; ++k) {
+            body_force[k] = density * point_thickness * omega_squared *
+                            (relative[k] - projection * normalized[k]);
+        }
+        for (k = 0; k < 3; ++k) {
+            local_force[k] = geometry->axes[k][0] * body_force[0] +
+                             geometry->axes[k][1] * body_force[1] +
+                             geometry->axes[k][2] * body_force[2];
+        }
+        weight = points[p].weight * jacobian;
+        for (i = 0; i < geometry->node_count; ++i) {
+            for (k = 0; k < 3; ++k) {
+                local[i * 6 + k] += shape[i] * local_force[k] * weight;
+            }
+        }
+    }
+    shell_apply_offset_load(geometry, geometry->node_count * 6, local);
+    ccx_shell_local_to_global(geometry, local, global);
+    for (i = 0; i < geometry->node_count * 6; ++i) {
+        load[i] += global[i];
+    }
+    return CCX_OK;
+}
+
+/*
+ * 计算壳单元由节点温度变化产生的等效膜热载荷。
+ * geometry：壳几何；material：含热膨胀系数的材料；
+ * nodal_temperature_change：各节点温差；load：输出整体节点载荷；
+ * error：错误对象。返回值：成功返回 CCX_OK，输入或材料无效返回错误码。
+ * 热应变只作用于膜分量，等效载荷为积分点膜矩阵转置乘热应力再乘厚度。
+ */
+int ccx_shell_thermal_load(const CcxShellGeometry *geometry,
+                           const CcxMaterial *material,
+                           const double nodal_temperature_change[],
+                           double *load, CcxError *error)
+{
+    const CcxQuadraturePoint *points = NULL;
+    double dm[3][3];
+    double bm[3][CCX_MAX_ELEMENT_DOFS];
+    double bb[3][CCX_MAX_ELEMENT_DOFS];
+    double bs[2][CCX_MAX_ELEMENT_DOFS];
+    double shape[CCX_MAX_ELEMENT_NODES];
+    double dshape[CCX_MAX_ELEMENT_NODES][2];
+    double thermal_strain[6];
+    double thermal_membrane[3];
+    double thermal_stress[3] = {0.0, 0.0, 0.0};
+    double local[CCX_MAX_ELEMENT_DOFS];
+    double global[CCX_MAX_ELEMENT_DOFS];
+    double delta_temperature;
+    double jacobian;
+    int dof_count;
+    int count = 0;
+    int p;
+    int i;
+    int j;
+    int status;
+
+    if (geometry == NULL || material == NULL ||
+        nodal_temperature_change == NULL || load == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "壳温度载荷输入为空");
+        return error->code;
+    }
+    status = shell_plane_stress_matrix(material, dm, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (!shell_rule(geometry->type, 0, &points, &count)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "壳单元类型不支持");
+        return error->code;
+    }
+    dof_count = geometry->node_count * 6;
+    memset(local, 0, (size_t)dof_count * sizeof(*local));
+    for (p = 0; p < count; ++p) {
+        double weight;
+        double jacobian_check = 0.0;
+
+        status = shell_strain_matrices(geometry, points[p].natural[0],
+                                       points[p].natural[1], bm, bb, bs,
+                                       &jacobian, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        status = shell_point_basis(geometry, points[p].natural[0],
+                                   points[p].natural[1], shape, dshape,
+                                   &jacobian_check, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        (void)jacobian_check;
+        delta_temperature = 0.0;
+        for (i = 0; i < geometry->node_count; ++i) {
+            delta_temperature += shape[i] * nodal_temperature_change[i];
+        }
+        status = ccx_elastic_thermal_strain(material, delta_temperature,
+                                            thermal_strain, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        thermal_membrane[0] = thermal_strain[0];
+        thermal_membrane[1] = thermal_strain[1];
+        thermal_membrane[2] = 0.0;
+        thermal_stress[0] = 0.0;
+        thermal_stress[1] = 0.0;
+        thermal_stress[2] = 0.0;
+        for (i = 0; i < 3; ++i) {
+            for (j = 0; j < 3; ++j) {
+                thermal_stress[i] += dm[i][j] * thermal_membrane[j];
+            }
+        }
+        weight = points[p].weight * jacobian *
+                 shell_shape_thickness(geometry, shape);
+        for (j = 0; j < dof_count; ++j) {
+            for (i = 0; i < 3; ++i) {
+                local[j] += bm[i][j] * thermal_stress[i] * weight;
+            }
+        }
+    }
+    shell_apply_offset_load(geometry, dof_count, local);
+    ccx_shell_local_to_global(geometry, local, global);
+    for (i = 0; i < dof_count; ++i) {
+        load[i] += global[i];
+    }
+    return CCX_OK;
+}

@@ -1,0 +1,253 @@
+/*
+ * 输入解析模块内部头文件。
+ * 声明拆分后的模块内部共享类型、常量和跨源文件辅助函数，不对外公开。
+ */
+
+#ifndef INPUT_INTERNAL_H
+#define INPUT_INTERNAL_H
+
+#include "input.h"
+#include "material_nl.h"
+#include <ctype.h>
+#include <limits.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define CCX_LINE_MAX 4096
+#define CCX_FIELD_MAX 256
+#define CCX_OPTION_MAX 16
+#define CCX_OPTION_NAME_MAX 64
+#define CCX_EQUATION_TERM_MAX 512
+
+/*
+ * 一行关键字的解析结果。
+ * keyword 为规范化的大写关键字正文，选项按名称和值分别保存。
+ */
+typedef struct CcxKeyword {
+    char keyword[CCX_NAME_MAX];                              /* 关键字正文。 */
+    char option_name[CCX_OPTION_MAX][CCX_OPTION_NAME_MAX];   /* 选项名称。 */
+    char option_value[CCX_OPTION_MAX][CCX_NAME_MAX];         /* 选项值。 */
+    int option_count;                                        /* 实际选项数量。 */
+} CcxKeyword;
+
+/*
+ * 解析器当前正在读取的数据块类型。
+ * 每个需要数据行的关键字对应一个块，用于检查缺行和多行。
+ */
+typedef enum CcxBlock {
+    BLOCK_NONE = 0,
+    BLOCK_HEADING,
+    BLOCK_NODE,
+    BLOCK_ELEMENT,
+    BLOCK_NSET,
+    BLOCK_ELSET,
+    BLOCK_BOUNDARY,
+    BLOCK_MATERIAL,
+    BLOCK_ELASTIC,
+    BLOCK_PLASTIC,
+    BLOCK_CYCLIC_HARDENING,
+    BLOCK_HYPERELASTIC,
+    BLOCK_CREEP,
+    BLOCK_AMPLITUDE,
+    BLOCK_SOLID_SECTION,
+    BLOCK_STEP,
+    BLOCK_STATIC,
+    BLOCK_DYNAMIC,
+    BLOCK_FREQUENCY,
+    BLOCK_BUCKLE,
+    BLOCK_CLOAD,
+    BLOCK_EL_PRINT,
+    BLOCK_NODE_PRINT,
+    BLOCK_NODE_FILE,
+    BLOCK_EL_FILE,
+    BLOCK_DLOAD,
+    BLOCK_DSLOAD,
+    BLOCK_TEMPERATURE,
+    BLOCK_INITIAL_CONDITIONS,
+    BLOCK_EXPANSION,
+    BLOCK_DENSITY,
+    BLOCK_BEAM_SECTION,
+    BLOCK_SHELL_SECTION,
+    BLOCK_NODAL_THICKNESS,
+    BLOCK_EQUATION,
+    BLOCK_SURFACE,
+    BLOCK_SURFACE_INTERACTION,
+    BLOCK_SURFACE_BEHAVIOR,
+    BLOCK_FRICTION,
+    BLOCK_CONTACT_PAIR,
+    BLOCK_TIE,
+    BLOCK_COUPLING,
+    BLOCK_KINEMATIC,
+    BLOCK_SPRING,
+    BLOCK_DASHPOT
+} CcxBlock;
+
+/*
+ * 输入文件解析过程中的临时状态。
+ * 该结构只保存当前关键字块、活动材料和续行缓存，不拥有模型内存。
+ */
+typedef struct CcxParserState {
+    CcxModel *model;                                      /* 目标模型，不拥有其内存。 */
+    CcxAnalysisSpec *spec;                                /* 目标分析请求，不拥有其内存。 */
+    CcxError *error;                                      /* 当前错误对象。 */
+    size_t line;                                          /* 当前输入行号。 */
+    size_t block_line;                                    /* 当前块起始行号。 */
+    size_t block_data_count;                              /* 当前块已完成的数据行数。 */
+    CcxBlock block;                                       /* 当前块类型。 */
+    char last_keyword[CCX_NAME_MAX];                      /* 上一个成功处理的关键字。 */
+    ccx_int active_material;                              /* 当前材料索引，无则为 -1。 */
+    ccx_int active_node_set;                              /* 当前节点集合索引，无则为 -1。 */
+    ccx_int active_element_set;                           /* 当前单元集合索引，无则为 -1。 */
+    int set_generate;                                     /* 当前 NSET 或 ELSET 是否使用 GENERATE。 */
+    CcxElementType active_element_type;                   /* 当前 *ELEMENT 的单元类型。 */
+    int element_pending_count;                            /* 续接单元已缓存字段数。 */
+    ccx_int element_pending[CCX_MAX_ELEMENT_NODES + 1];   /* 续接单元字段缓存。 */
+    int section_needs_data;                               /* 截面是否需要面积/厚度行。 */
+    int section_data_optional;                            /* 轴对称截面厚度行是否可省略。 */
+    double section_offset;                                /* 当前 *SOLID SECTION 或 *SHELL SECTION 的 OFFSET。 */
+    double expansion_zero;                                /* 当前 *EXPANSION 的 ZERO 参考温度。 */
+    char section_elset[CCX_NAME_MAX];                     /* 当前截面单元集合名。 */
+    char section_material[CCX_NAME_MAX];                  /* 当前截面材料名。 */
+    int node_file_seen;                                   /* 是否已出现 *NODE FILE。 */
+    int el_file_seen;                                     /* 是否已出现 *EL FILE。 */
+    int node_print_seen;                                  /* 是否已出现 *NODE PRINT。 */
+    int el_print_seen;                                    /* 是否已出现 *EL PRINT。 */
+    ccx_int equation_expected;                            /* 当前方程期待的总项数，0 表示等待下一方程。 */
+    ccx_int equation_collected;                           /* 当前方程已读取的项数。 */
+    CcxMpcTerm equation_terms[CCX_EQUATION_TERM_MAX];     /* 当前方程项缓存。 */
+    ccx_int equation_in_block;                            /* 当前 *EQUATION 块完成的方程数。 */
+    ccx_int active_surface;                               /* 当前 *SURFACE 索引，无则为 -1。 */
+    ccx_int active_interaction;                           /* 当前接触相互作用索引，无则为 -1。 */
+    int surface_behavior_mode;                            /* 当前 *SURFACE BEHAVIOR：1 线性，2 HARD，3 指数。 */
+    char contact_interaction[CCX_NAME_MAX];                /* 当前接触对引用的相互作用名。 */
+    char tie_name[CCX_NAME_MAX];                          /* 当前绑定名称。 */
+    double tie_tolerance;                                 /* 当前绑定位置容差，0 表示自动。 */
+    int tie_adjust;                                       /* 当前绑定是否调整从节点到主面。 */
+    ccx_int coupling_ref_node;                            /* *COUPLING 参考节点索引。 */
+    ccx_int coupling_surface;                             /* *COUPLING 引用的面索引。 */
+    int coupling_pending;                                 /* 是否等待紧随的 *KINEMATIC。 */
+    int kinematic_dofs[3];                                /* *KINEMATIC 选择的行进方向自由度。 */
+    char coupling_name[CCX_NAME_MAX];                     /* *COUPLING 约束名。 */
+    char property_elset[CCX_NAME_MAX];                    /* 当前 SPRING 或 DASHPOT 属性的单元集合名。 */
+    int connection_has_dofs;                              /* SPRING1/2、DASHPOT1/2 是否已读自由度行。 */
+    int connection_dof1;                                  /* 当前连接单元第一方向自由度。 */
+    int connection_dof2;                                  /* 当前连接单元第二方向自由度。 */
+    int connection_completed;                             /* 当前连接属性是否已写入模型。 */
+    int beam_dims_read;                                   /* 梁截面尺寸行是否已读。 */
+    int beam_shape;                                       /* 当前梁截面形状：1 矩形，2 圆，3 管，4 箱。 */
+    double beam_dim1;                                     /* 梁截面局部 1 方向尺寸。 */
+    double beam_dim2;                                     /* 梁截面局部 2 方向尺寸。 */
+    double beam_offset1;                                  /* 当前梁截面局部 1 方向 OFFSET1。 */
+    double beam_offset2;                                  /* 当前梁截面局部 2 方向 OFFSET2。 */
+    double beam_params[6];                                /* 当前梁截面参数数组。 */
+    double beam_axis[3];                                  /* 梁截面局部 1 方向参考向量。 */
+    int shell_nodal_thickness;                            /* 当前 *SHELL SECTION 是否带 NODAL THICKNESS。 */
+    ccx_int active_amplitude;                             /* 当前振幅索引，无则为 -1。 */
+    ccx_int load_amplitude;                               /* 当前载荷块的振幅索引，无则为 -1。 */
+    ccx_int boundary_amplitude;                           /* 当前 *BOUNDARY 的振幅索引，无则为 -1。 */
+    int initial_condition_type;                           /* 0 温度，1 位移，2 速度。 */
+    int hyperelastic_model;                               /* 当前 *HYPERELASTIC 模型编号。 */
+    int hyperelastic_order;                               /* 当前 Ogden 或多项式阶数。 */
+    int hyperelastic_required;                            /* 当前 *HYPERELASTIC 需要的总字段数。 */
+    int hyperelastic_pending_count;                       /* 已累计的 *HYPERELASTIC 字段数。 */
+    double hyperelastic_pending[12];                      /* 跨行累计的 *HYPERELASTIC 字段。 */
+} CcxParserState;
+
+/* 模块内部跨文件函数声明。 */
+void stamp_error_line(CcxParserState *state);
+const char *find_option(const CcxKeyword *keyword, const char *name);
+int in_material_context(const CcxParserState *state);
+int validate_options(const CcxKeyword *keyword, const char *const allowed[], size_t allowed_count, CcxParserState *state);
+void begin_block(CcxParserState *state, CcxBlock block);
+int parse_node_data(CcxParserState *state, char *fields[], int count);
+int parse_element_data(CcxParserState *state, char *fields[], int count, int trailing_comma);
+int parse_nset_data(CcxParserState *state, char *fields[], int count);
+int parse_elset_data(CcxParserState *state, char *fields[], int count);
+int parse_boundary_data(CcxParserState *state, char *fields[], int count);
+int parse_elastic_data(CcxParserState *state, char *fields[], int count);
+int parse_heading_data(CcxParserState *state, char *fields[], int count);
+int parse_plastic_data(CcxParserState *state, char *fields[], int count);
+int parse_cyclic_data(CcxParserState *state, char *fields[], int count);
+int parse_creep_data(CcxParserState *state, char *fields[], int count);
+int parse_hyperelastic_data(CcxParserState *state, char *fields[], int count);
+int parse_amplitude_data(CcxParserState *state, char *fields[], int count);
+int parse_section_data(CcxParserState *state, char *fields[], int count);
+int parse_cload_data(CcxParserState *state, char *fields[], int count);
+int parse_density_data(CcxParserState *state, char *fields[], int count);
+int parse_expansion_data(CcxParserState *state, char *fields[], int count);
+int parse_temperature_data(CcxParserState *state, char *fields[], int count);
+int parse_dload_data(CcxParserState *state, char *fields[], int count);
+int parse_dsload_data(CcxParserState *state, char *fields[], int count);
+int parse_el_print_data(CcxParserState *state, char *fields[], int count);
+int parse_node_print_data(CcxParserState *state, char *fields[], int count);
+int parse_node_file_data(CcxParserState *state, char *fields[], int count);
+int parse_el_file_data(CcxParserState *state, char *fields[], int count);
+int parse_beam_section_data(CcxParserState *state, char *fields[], int count);
+int parse_shell_section_data(CcxParserState *state, char *fields[], int count);
+int parse_nodal_thickness_data(CcxParserState *state, char *fields[], int count);
+int parse_equation_data(CcxParserState *state, char *fields[], int count);
+int parse_surface_data(CcxParserState *state, char *fields[], int count);
+int parse_surface_behavior_data(CcxParserState *state, char *fields[], int count);
+int parse_friction_data(CcxParserState *state, char *fields[], int count);
+int parse_contact_pair_data(CcxParserState *state, char *fields[], int count);
+int parse_tie_data(CcxParserState *state, char *fields[], int count);
+int parse_kinematic_data(CcxParserState *state, char *fields[], int count);
+int parse_spring_data(CcxParserState *state, char *fields[], int count);
+int parse_dashpot_data(CcxParserState *state, char *fields[], int count);
+int parse_frequency_data(CcxParserState *state, char *fields[], int count);
+int parse_buckle_data(CcxParserState *state, char *fields[], int count);
+int parse_static_data(CcxParserState *state, char *fields[], int count);
+int parse_dynamic_data(CcxParserState *state, char *fields[], int count);
+int parse_initial_condition_data(CcxParserState *state, char *fields[], int count);
+int handle_node(CcxParserState *state, const CcxKeyword *keyword);
+int handle_element(CcxParserState *state, const CcxKeyword *keyword);
+int handle_nset(CcxParserState *state, const CcxKeyword *keyword);
+int handle_elset(CcxParserState *state, const CcxKeyword *keyword);
+int handle_boundary(CcxParserState *state, const CcxKeyword *keyword);
+int handle_material(CcxParserState *state, const CcxKeyword *keyword);
+int handle_elastic(CcxParserState *state, const CcxKeyword *keyword);
+int handle_heading(CcxParserState *state, const CcxKeyword *keyword);
+int handle_plastic(CcxParserState *state, const CcxKeyword *keyword);
+int handle_creep(CcxParserState *state, const CcxKeyword *keyword);
+int handle_cyclic_hardening(CcxParserState *state, const CcxKeyword *keyword);
+int handle_hyperelastic(CcxParserState *state, const CcxKeyword *keyword);
+int handle_amplitude(CcxParserState *state, const CcxKeyword *keyword);
+int handle_density(CcxParserState *state, const CcxKeyword *keyword);
+int handle_expansion(CcxParserState *state, const CcxKeyword *keyword);
+int handle_initial_conditions(CcxParserState *state, const CcxKeyword *keyword);
+int handle_temperature(CcxParserState *state, const CcxKeyword *keyword);
+int handle_dload(CcxParserState *state, const CcxKeyword *keyword);
+int handle_dsload(CcxParserState *state, const CcxKeyword *keyword);
+int handle_solid_section(CcxParserState *state, const CcxKeyword *keyword);
+int handle_beam_section(CcxParserState *state, const CcxKeyword *keyword);
+int handle_shell_section(CcxParserState *state, const CcxKeyword *keyword);
+int handle_nodal_thickness(CcxParserState *state, const CcxKeyword *keyword);
+int handle_equation(CcxParserState *state, const CcxKeyword *keyword);
+int handle_surface(CcxParserState *state, const CcxKeyword *keyword);
+int handle_surface_interaction(CcxParserState *state, const CcxKeyword *keyword);
+int handle_surface_behavior(CcxParserState *state, const CcxKeyword *keyword);
+int handle_friction(CcxParserState *state, const CcxKeyword *keyword);
+int handle_contact_pair(CcxParserState *state, const CcxKeyword *keyword);
+int handle_clearance(CcxParserState *state, const CcxKeyword *keyword);
+int handle_tie(CcxParserState *state, const CcxKeyword *keyword);
+int handle_coupling(CcxParserState *state, const CcxKeyword *keyword);
+int handle_kinematic(CcxParserState *state, const CcxKeyword *keyword);
+int handle_spring(CcxParserState *state, const CcxKeyword *keyword);
+int handle_dashpot(CcxParserState *state, const CcxKeyword *keyword);
+int handle_step(CcxParserState *state, const CcxKeyword *keyword);
+int handle_static(CcxParserState *state, const CcxKeyword *keyword);
+int handle_dynamic(CcxParserState *state, const CcxKeyword *keyword);
+int handle_damping(CcxParserState *state, const CcxKeyword *keyword);
+int handle_frequency(CcxParserState *state, const CcxKeyword *keyword);
+int handle_buckle(CcxParserState *state, const CcxKeyword *keyword);
+int handle_cload(CcxParserState *state, const CcxKeyword *keyword);
+int parse_frequency_option(const char *text, double *value, CcxParserState *state);
+int handle_el_print(CcxParserState *state, const CcxKeyword *keyword);
+int handle_node_print(CcxParserState *state, const CcxKeyword *keyword);
+int handle_node_file(CcxParserState *state, const CcxKeyword *keyword);
+int handle_el_file(CcxParserState *state, const CcxKeyword *keyword);
+int handle_end_step(CcxParserState *state, const CcxKeyword *keyword);
+
+#endif /* INPUT_INTERNAL_H */

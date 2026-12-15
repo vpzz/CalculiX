@@ -1,11 +1,13 @@
 # 阶段1至阶段9数值库使用与替代登记表
 
+阶段26源码目录拆分后，下列历史条目中的 `src/*.c` 概念路径按 `records/layout.md` 的旧新路径对应关系映射到 `src/<模块>/` 下的源文件；外部数值库仍只有 SPOOLES 和 ARPACK，适配逻辑和调用方式不变。当前 SPOOLES/ARPACK 适配文件位于 `src/solver/solver_spooles.c`、`src/solver/solver_arpack.c`，非线性静力和动力学入口位于 `src/analysis/nlgeom*.c`、`src/analysis/dynamics*.c`。
+
 ## 允许调用的外部数值库
 
 | 库 | 用途 | 适配位置 | 状态 |
 | --- | --- | --- | --- |
-| SPOOLES 2.2 | 线性静力方程组、模态/屈曲位移反迭代中移位刚度方程的稀疏直接求解；非线性自由方程数大于 800 时的对称切线回退求解；隐式动力质量初始加速度和每步有效动力刚度求解 | `src/solver_spooles.c`、`src/solver_arpack.c`、`src/nlgeom.c`、`src/dynamics.c` | 阶段1至阶段8已使用 |
-| ARPACK 2.1 | 对称广义特征值问题的隐式重启 Lanczos | `src/solver_arpack.c` | 阶段4已使用 |
+| SPOOLES 2.2 | 线性静力方程组、模态/屈曲位移反迭代中移位刚度方程的稀疏直接求解；非线性自由方程数大于 800 时的对称切线回退求解；隐式动力质量初始加速度和每步有效动力刚度求解 | `src/solver/solver_spooles.c`、`src/solver/solver_arpack.c`、`src/analysis/nlgeom*.c`、`src/analysis/dynamics*.c` | 阶段1至阶段8已使用 |
+| ARPACK 2.1 | 对称广义特征值问题的隐式重启 Lanczos | `src/solver/solver_arpack.c` | 阶段4已使用 |
 
 ## SPOOLES 适配约定
 

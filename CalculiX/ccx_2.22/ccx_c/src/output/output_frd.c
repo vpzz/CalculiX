@@ -1,0 +1,708 @@
+/*
+ * 结果输出：output_frd 源文件。
+ */
+
+#include "output_internal.h"
+
+/*
+ * 写出 FRD 网格节点块、单元块和材料表头。
+ * model：模型；file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+/*
+ * 返回单元对应的 FRD 单元类型码；弹簧和阻尼器没有几何单元。
+ * type：单元类型。
+ * 返回值：FRD 类型码，无几何单元返回 0。
+ */
+static int frd_element_type(CcxElementType type)
+{
+    switch (type) {
+    case CCX_ELEMENT_T3D2:
+    case CCX_ELEMENT_B31:
+    case CCX_ELEMENT_B31R:
+        return 11;
+    case CCX_ELEMENT_B32:
+    case CCX_ELEMENT_B32R:
+        return 12;
+    case CCX_ELEMENT_CPS3:
+    case CCX_ELEMENT_CPE3:
+    case CCX_ELEMENT_CAX3:
+    case CCX_ELEMENT_S3:
+        return 8;
+    case CCX_ELEMENT_CPS4:
+    case CCX_ELEMENT_CPE4:
+    case CCX_ELEMENT_CPS4R:
+    case CCX_ELEMENT_CPE4R:
+    case CCX_ELEMENT_CAX4:
+    case CCX_ELEMENT_CAX4R:
+    case CCX_ELEMENT_S4:
+    case CCX_ELEMENT_S4R:
+        return 7;
+    case CCX_ELEMENT_CPS6:
+    case CCX_ELEMENT_CPE6:
+    case CCX_ELEMENT_CAX6:
+    case CCX_ELEMENT_S6:
+        return 10;
+    case CCX_ELEMENT_CPS8:
+    case CCX_ELEMENT_CPE8:
+    case CCX_ELEMENT_CAX8:
+    case CCX_ELEMENT_CAX8R:
+    case CCX_ELEMENT_S8:
+    case CCX_ELEMENT_S8R:
+        return 9;
+    case CCX_ELEMENT_C3D4:
+        return 3;
+    case CCX_ELEMENT_C3D8:
+    case CCX_ELEMENT_C3D8R:
+        return 1;
+    case CCX_ELEMENT_C3D10:
+        return 6;
+    case CCX_ELEMENT_C3D20:
+    case CCX_ELEMENT_C3D20R:
+        return 4;
+    case CCX_ELEMENT_C3D6:
+        return 2;
+    case CCX_ELEMENT_C3D15:
+        return 5;
+    default:
+        return 0;
+    }
+}
+
+/*
+ * 写出 FRD 网格节点块、单元块和材料表头。
+ * model：模型；file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+int write_frd_mesh(const CcxModel *model, FILE *file, CcxError *error)
+{
+    size_t i;
+    size_t j;
+    size_t written_elements = 0;
+
+    if (write_text(file, "    1C\n") == EOF) {
+        goto failure;
+    }
+    if (write_text(file, "    1UPGM               CCX-C\n") == EOF ||
+        write_text(file, "    1UVERSION           PHASE 3\n") == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < (size_t)model->material_count; ++i) {
+        if (write_text(file, "    1UMAT%5zu%-56s\n", i + 1,
+                       model->materials[i].name) == EOF) {
+            goto failure;
+        }
+    }
+    if (write_text(file, "    2C%30zu%38d\n", (size_t)model->node_count, 1) == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < (size_t)model->node_count; ++i) {
+        if (write_text(file, " -1%10" PRId64 "%12.5E%12.5E%12.5E\n",
+                       model->nodes[i].id, model->nodes[i].xyz[0],
+                       model->nodes[i].xyz[1], model->nodes[i].xyz[2]) == EOF) {
+            goto failure;
+        }
+    }
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        if (frd_element_type(model->elements[i].type) != 0) {
+            ++written_elements;
+        }
+    }
+    if (write_text(file, " -3\n") == EOF ||
+        write_text(file, "    3C%30zu%38d\n", written_elements, 1) == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        const CcxElement *element = &model->elements[i];
+        int frd_type = frd_element_type(element->type);
+        if (frd_type == 0) {
+            continue;
+        }
+        if (write_text(file, " -1%10" PRId64 "%5d%5d%5d\n",
+                       element->id, frd_type, 0, 1) == EOF) {
+            goto failure;
+        }
+        for (j = 0; j < (size_t)element->node_count; j += 10) {
+            size_t k;
+            size_t limit = j + 10;
+            if (write_text(file, " -2") == EOF) {
+                goto failure;
+            }
+            if (limit > (size_t)element->node_count) {
+                limit = (size_t)element->node_count;
+            }
+            for (k = j; k < limit; ++k) {
+                if (write_text(file, "%10" PRId64,
+                               model->nodes[element->node_index[k]].id) == EOF) {
+                    goto failure;
+                }
+            }
+            if (write_text(file, "\n") == EOF) {
+                goto failure;
+            }
+        }
+    }
+    if (write_text(file, " -3\n") == EOF) {
+        goto failure;
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入 FRD 网格失败");
+    return error->code;
+}
+
+/*
+ * 写出 FRD 步长记录头，之后的每个结果块都引用该步。
+ * spec：分析请求；model：模型；file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+int write_frd_step_header(const CcxModel *model,
+                                 const CcxAnalysisSpec *spec, FILE *file,
+                                 CcxError *error)
+{
+    if (write_text(file, "    1PSTEP                         1           1"
+                         "           1          \n") == EOF ||
+        write_text(file, "  100CL  101 %11.9f%12zu                     0"
+                         "    1           1\n",
+                   spec->step_time, (size_t)model->node_count) == EOF) {
+        ccx_error_set(error, CCX_ERR_IO, 0, "写入 FRD 步长头失败");
+        return error->code;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 写出 FRD 节点位移结果块。
+ * model：模型；result：静力结果；file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+static int write_frd_displacement(const CcxModel *model,
+                                  const CcxStaticResult *result, FILE *file,
+                                  CcxError *error)
+{
+    size_t i;
+
+    if (write_text(file, " -4  DISP        4    1\n"
+                         " -5  D1          1    2    1    0\n"
+                         " -5  D2          1    2    2    0\n"
+                         " -5  D3          1    2    3    0\n"
+                         " -5  ALL         1    2    0    0    1ALL\n") == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < (size_t)model->node_count; ++i) {
+        if (write_text(file, " -1%10" PRId64 "%12.5E%12.5E%12.5E\n",
+                       model->nodes[i].id, result->displacements[i * 3],
+                       result->displacements[i * 3 + 1],
+                       result->displacements[i * 3 + 2]) == EOF) {
+            goto failure;
+        }
+    }
+    if (write_text(file, " -3\n") == EOF) {
+        goto failure;
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入 FRD 位移结果失败");
+    return error->code;
+}
+
+/*
+ * 写出 FRD 节点转角结果块，按 stride 和 offset 从节点状态数组中读取三个转角。
+ * model：模型；values：节点状态数组；stride：每个节点分量数量；offset：转角
+ * 分量起始偏移；file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+static int write_frd_rotation_values(const CcxModel *model,
+                                     const double *values, size_t stride,
+                                     size_t offset, FILE *file,
+                                     CcxError *error)
+{
+    size_t i;
+
+    if (write_text(file, " -4  ROT         4    1\n"
+                         " -5  ROTX        1    2    1    0\n"
+                         " -5  ROTY        1    2    2    0\n"
+                         " -5  ROTZ        1    2    3    0\n"
+                         " -5  ALL         1    2    0    0    1ALL\n") == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < (size_t)model->node_count; ++i) {
+        const double *value = &values[i * stride + offset];
+        if (write_text(file, " -1%10" PRId64 "%12.5E%12.5E%12.5E\n",
+                       model->nodes[i].id, value[0], value[1], value[2]) ==
+            EOF) {
+            goto failure;
+        }
+    }
+    if (write_text(file, " -3\n") == EOF) {
+        goto failure;
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入 FRD 转角结果失败");
+    return error->code;
+}
+
+/*
+ * 写出 FRD 节点反力结果块。
+ * model：模型；result：静力结果；file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+static int write_frd_reaction(const CcxModel *model,
+                              const CcxStaticResult *result, FILE *file,
+                              CcxError *error)
+{
+    size_t i;
+
+    if (write_text(file, " -4  FORC        4    1\n"
+                         " -5  F1          1    2    1    0\n"
+                         " -5  F2          1    2    2    0\n"
+                         " -5  F3          1    2    3    0\n"
+                         " -5  ALL         1    2    0    0    1ALL\n") == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < (size_t)model->node_count; ++i) {
+        if (write_text(file, " -1%10" PRId64 "%12.5E%12.5E%12.5E\n",
+                       model->nodes[i].id, result->reactions[i * 3],
+                       result->reactions[i * 3 + 1],
+                       result->reactions[i * 3 + 2]) == EOF) {
+            goto failure;
+        }
+    }
+    if (write_text(file, " -3\n") == EOF) {
+        goto failure;
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入 FRD 反力结果失败");
+    return error->code;
+}
+
+/*
+ * 写出 FRD 节点应力结果块，内部顺序转换为 SXX、SYY、SZZ、SXY、SYZ、SZX。
+ * model：模型；result：静力结果；file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+static int write_frd_stress(const CcxModel *model, const CcxStaticResult *result,
+                            FILE *file, CcxError *error)
+{
+    size_t i;
+    const double *stress;
+
+    if (write_text(file, " -4  STRESS      6    1\n"
+                         " -5  SXX         1    4    1    1\n"
+                         " -5  SYY         1    4    2    2\n"
+                         " -5  SZZ         1    4    3    3\n"
+                         " -5  SXY         1    4    1    2\n"
+                         " -5  SYZ         1    4    2    3\n"
+                         " -5  SZX         1    4    3    1\n") == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < (size_t)model->node_count; ++i) {
+        stress = &result->nodal_stress[i * 6];
+        if (write_text(file, " -1%10" PRId64 "%12.5E%12.5E%12.5E%12.5E"
+                             "%12.5E%12.5E\n",
+                       model->nodes[i].id, stress[0], stress[1], stress[2],
+                       stress[3], stress[5], stress[4]) == EOF) {
+            goto failure;
+        }
+    }
+    if (write_text(file, " -3\n") == EOF) {
+        goto failure;
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入 FRD 应力结果失败");
+    return error->code;
+}
+
+/*
+ * 写出 FRD 节点平均等效塑性应变标量块，未提供节点数组时按零输出。
+ * model：模型；result：静力结果；file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+static int write_frd_pe(const CcxModel *model, const CcxStaticResult *result,
+                        FILE *file, CcxError *error)
+{
+    size_t i;
+
+    if (write_text(file, " -4  PE          1    1\n"
+                         " -5  PE          1    1    0    0\n") == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < (size_t)model->node_count; ++i) {
+        double value = 0.0;
+        if (result->nodal_equivalent_plastic_strain != NULL) {
+            value = result->nodal_equivalent_plastic_strain[i];
+        }
+        if (write_text(file, " -1%10" PRId64 "%12.5E\n",
+                       model->nodes[i].id, value) == EOF) {
+            goto failure;
+        }
+    }
+    if (write_text(file, " -3\n") == EOF) {
+        goto failure;
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入 FRD 等效塑性应变结果失败");
+    return error->code;
+}
+
+/*
+ * 写出 FRD 节点总应变结果块，分量顺序转换为 EXX、EYY、EZZ、EXY、EYZ、EZX。
+ * model：模型；result：静力结果；file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+static int write_frd_strain(const CcxModel *model, const CcxStaticResult *result,
+                            FILE *file, CcxError *error)
+{
+    size_t i;
+    const double *strain;
+
+    if (write_text(file, " -4  TOSTRAIN    6    1\n"
+                         " -5  EXX         1    4    1    1\n"
+                         " -5  EYY         1    4    2    2\n"
+                         " -5  EZZ         1    4    3    3\n"
+                         " -5  EXY         1    4    1    2\n"
+                         " -5  EYZ         1    4    2    3\n"
+                         " -5  EZX         1    4    3    1\n") == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < (size_t)model->node_count; ++i) {
+        strain = &result->nodal_strain[i * 6];
+        if (write_text(file, " -1%10" PRId64 "%12.5E%12.5E%12.5E%12.5E"
+                             "%12.5E%12.5E\n",
+                       model->nodes[i].id, strain[0], strain[1], strain[2],
+                       strain[3], strain[5], strain[4]) == EOF) {
+            goto failure;
+        }
+    }
+    if (write_text(file, " -3\n") == EOF) {
+        goto failure;
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入 FRD 应变结果失败");
+    return error->code;
+}
+
+/*
+ * 写出完整 FRD 文件：网格、步长记录以及请求的位移、转角、应力、应变、
+ * 等效塑性应变和反力块。
+ * model：模型；spec：分析请求；result：静力结果；file：输出文件；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int write_frd_file(const CcxModel *model, const CcxAnalysisSpec *spec,
+                          const CcxStaticResult *result, FILE *file,
+                          CcxError *error)
+{
+    int status;
+
+    status = write_frd_mesh(model, file, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (spec->node_file_u || spec->node_file_rot || spec->node_file_rf ||
+        spec->el_file_s || spec->el_file_e || spec->el_file_peeq) {
+        status = write_frd_step_header(model, spec, file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (spec->node_file_u) {
+        status = write_frd_displacement(model, result, file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (spec->node_file_rot) {
+        status = write_frd_rotation_values(model, result->rotations, 3, 0,
+                                           file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (spec->el_file_s) {
+        status = write_frd_stress(model, result, file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (spec->el_file_e) {
+        status = write_frd_strain(model, result, file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (spec->el_file_peeq) {
+        status = write_frd_pe(model, result, file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (spec->node_file_rf) {
+        status = write_frd_reaction(model, result, file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (write_text(file, " 9999\n") == EOF) {
+        ccx_error_set(error, CCX_ERR_IO, 0, "写入 FRD 结束标记失败");
+        return error->code;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 写出动力学时间快照对应的 FRD 步长记录头。
+ * model：模型；increment：增量序号；time：分析步时间；file：输出文件；
+ * error：错误对象。返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+static int write_frd_dynamic_step_header(const CcxModel *model,
+                                         ccx_int increment, double time,
+                                         FILE *file, CcxError *error)
+{
+    if (write_text(file, "    1PSTEP                         1%12" PRId64
+                         "           1          \n", increment) == EOF ||
+        write_text(file, "  100CL  101 %11.9f%12zu                     1"
+                         "%12" PRId64 "           1\n",
+                   time, (size_t)model->node_count, increment) == EOF) {
+        ccx_error_set(error, CCX_ERR_IO, 0, "写入动力学 FRD 步长头失败");
+        return error->code;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 写出动力学快照的平移位移或速度 FRD 结果块。
+ * model：模型；values：按 6 自由度连续存放的快照状态；velocity：1 写速度，
+ * 0 写位移；file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+static int write_frd_dynamic_translation(const CcxModel *model,
+                                         const double *values, int velocity,
+                                         FILE *file, CcxError *error)
+{
+    size_t i;
+    const char *block = velocity ? "VELO" : "DISP";
+    const char *prefix = velocity ? "V" : "D";
+
+    if (write_text(file,
+                   " -4  %-8s    4    1\n"
+                   " -5  %s1          1    2    1    0\n"
+                   " -5  %s2          1    2    2    0\n"
+                   " -5  %s3          1    2    3    0\n"
+                   " -5  ALL         1    2    0    0    1ALL\n",
+                   block, prefix, prefix, prefix) == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < (size_t)model->node_count; ++i) {
+        if (write_text(file, " -1%10" PRId64 "%12.5E%12.5E%12.5E\n",
+                       model->nodes[i].id, values[i * 6],
+                       values[i * 6 + 1], values[i * 6 + 2]) == EOF) {
+            goto failure;
+        }
+    }
+    if (write_text(file, " -3\n") == EOF) {
+        goto failure;
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入动力学 FRD 位移/速度块失败");
+    return error->code;
+}
+
+/*
+ * 写出动力学快照的节点残差力 FRD 结果块。
+ * model：模型；reactions：按 6 自由度连续存放的残差；file：输出文件；
+ * error：错误对象。返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+static int write_frd_dynamic_reaction(const CcxModel *model,
+                                      const double *reactions, FILE *file,
+                                      CcxError *error)
+{
+    size_t i;
+
+    if (write_text(file, " -4  FORC        4    1\n"
+                         " -5  F1          1    2    1    0\n"
+                         " -5  F2          1    2    2    0\n"
+                         " -5  F3          1    2    3    0\n"
+                         " -5  ALL         1    2    0    0    1ALL\n") == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < (size_t)model->node_count; ++i) {
+        if (write_text(file, " -1%10" PRId64 "%12.5E%12.5E%12.5E\n",
+                       model->nodes[i].id, reactions[i * 6],
+                       reactions[i * 6 + 1], reactions[i * 6 + 2]) == EOF) {
+            goto failure;
+        }
+    }
+    if (write_text(file, " -3\n") == EOF) {
+        goto failure;
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入动力学 FRD 反力块失败");
+    return error->code;
+}
+
+/*
+ * 写出动力学快照的节点分配单元应变能 FRD 结果块。
+ * model：模型；energies：每个节点的应变能；file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+static int write_frd_dynamic_energy(const CcxModel *model,
+                                    const double *energies, FILE *file,
+                                    CcxError *error)
+{
+    size_t i;
+
+    if (write_text(file, " -4  ENER        1    1\n"
+                         " -5  ALL         1    2    0    0    1ALL\n") == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < (size_t)model->node_count; ++i) {
+        if (write_text(file, " -1%10" PRId64 "%12.5E\n",
+                       model->nodes[i].id, energies[i]) == EOF) {
+            goto failure;
+        }
+    }
+    if (write_text(file, " -3\n") == EOF) {
+        goto failure;
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入动力学 FRD 能量块失败");
+    return error->code;
+}
+
+/*
+ * 写出完整动态 FRD 文件，按输出频率遍历快照和节点/单元输出项。
+ * model：模型；spec：分析请求；result：动态结果；file：输出文件；
+ * error：错误对象。返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+int write_frd_dynamic_file(const CcxModel *model,
+                                  const CcxAnalysisSpec *spec,
+                                  const CcxStaticResult *result, FILE *file,
+                                  CcxError *error)
+{
+    ccx_int snapshot;
+    ccx_int final_increment = result->dynamic_increment_count;
+    int status;
+    int node_file = spec->node_file_u || spec->node_file_rot ||
+                    spec->node_file_v ||
+                    spec->node_file_rf;
+    int el_file = spec->el_file_ener || spec->el_file_s || spec->el_file_e;
+
+    if (spec->el_file_peeq) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "动力分析结果不支持 PEEQ 输出");
+        return error->code;
+    }
+
+    status = write_frd_mesh(model, file, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    for (snapshot = 0; snapshot < result->dynamic_output_count; ++snapshot) {
+        ccx_int increment = result->dynamic_increments[snapshot];
+        double time = result->dynamic_times[snapshot];
+        size_t base = (size_t)snapshot * (size_t)model->node_count * 6;
+        const double *u = &result->dynamic_displacements[base];
+        const double *v = &result->dynamic_velocities[base];
+        const double *r = &result->dynamic_reactions[base];
+
+        if (node_file && dynamic_output_due(increment, final_increment,
+                                            spec->node_file_frequency)) {
+            status = write_frd_dynamic_step_header(model, increment, time,
+                                                   file, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            if (spec->node_file_u) {
+                status = write_frd_dynamic_translation(model, u, 0, file,
+                                                       error);
+                if (status != CCX_OK) {
+                    return status;
+                }
+            }
+            if (spec->node_file_rot) {
+                status = write_frd_rotation_values(model, u, 6, 3, file,
+                                                   error);
+                if (status != CCX_OK) {
+                    return status;
+                }
+            }
+            if (spec->node_file_v) {
+                status = write_frd_dynamic_translation(model, v, 1, file,
+                                                       error);
+                if (status != CCX_OK) {
+                    return status;
+                }
+            }
+            if (spec->node_file_rf) {
+                status = write_frd_dynamic_reaction(model, r, file, error);
+                if (status != CCX_OK) {
+                    return status;
+                }
+            }
+        }
+        if (el_file &&
+            dynamic_output_due(increment, final_increment,
+                               spec->el_file_frequency)) {
+            CcxStaticResult snapshot_result;
+
+            status = write_frd_dynamic_step_header(model, increment, time,
+                                                   file, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            if (spec->el_file_ener) {
+                const double *energies = &result->dynamic_energies[
+                    (size_t)snapshot * (size_t)model->node_count];
+                status = write_frd_dynamic_energy(model, energies, file, error);
+                if (status != CCX_OK) {
+                    return status;
+                }
+            }
+            if (spec->el_file_s || spec->el_file_e) {
+                ccx_static_result_init(&snapshot_result);
+                status = ccx_analysis_evaluate_linear_results(
+                    model, spec, u, &snapshot_result, error);
+                if (status != CCX_OK) {
+                    ccx_static_result_free(&snapshot_result);
+                    return status;
+                }
+                if (spec->el_file_s) {
+                    status = write_frd_stress(model, &snapshot_result, file,
+                                              error);
+                }
+                if (status == CCX_OK && spec->el_file_e) {
+                    status = write_frd_strain(model, &snapshot_result, file,
+                                              error);
+                }
+                ccx_static_result_free(&snapshot_result);
+                if (status != CCX_OK) {
+                    return status;
+                }
+            }
+        }
+    }
+    if (write_text(file, " 9999\n") == EOF) {
+        ccx_error_set(error, CCX_ERR_IO, 0, "写入动力学 FRD 结束标记失败");
+        return error->code;
+    }
+    return CCX_OK;
+}

@@ -1,0 +1,751 @@
+/*
+ * 模型数据：model_contact 源文件。
+ */
+
+#include "model_internal.h"
+
+/*
+ * 加入一条多点约束方程并复制方程项。
+ * model：模型；terms：方程项数组，node_index 为节点索引，dof 为 1 到 6；
+ * term_count：方程项数；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_model_add_equation(CcxModel *model, const CcxMpcTerm *terms,
+                           int term_count, CcxError *error)
+{
+    int status;
+    int i;
+    int j;
+    CcxMpcEquation *equation;
+
+    if (terms == NULL || term_count < 2) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "多点约束方程至少需要两项");
+        return error->code;
+    }
+    for (i = 0; i < term_count; ++i) {
+        if (terms[i].node_index < 0 || terms[i].node_index >= model->node_count) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "多点约束引用了不存在的节点");
+            return error->code;
+        }
+        if (terms[i].dof < 1 || terms[i].dof > 6 ||
+            !isfinite(terms[i].coefficient)) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0, "多点约束项的自由度或系数无效");
+            return error->code;
+        }
+        for (j = 0; j < i; ++j) {
+            if (terms[j].node_index == terms[i].node_index &&
+                terms[j].dof == terms[i].dof) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "多点约束同一方程中自由度重复");
+                return error->code;
+            }
+        }
+    }
+    if (fabs(terms[0].coefficient) <= 1.0e-300) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "多点约束依赖自由度系数为零");
+        return error->code;
+    }
+    status = reserve_array((void **)&model->equations, &model->equation_capacity,
+                           model->equation_count + 1, sizeof(*model->equations),
+                           "多点约束方程数组", error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    equation = &model->equations[model->equation_count];
+    equation->terms = (CcxMpcTerm *)calloc((size_t)term_count,
+                                           sizeof(*equation->terms));
+    if (equation->terms == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配多点约束项失败");
+        return error->code;
+    }
+    equation->term_count = term_count;
+    for (i = 0; i < term_count; ++i) {
+        equation->terms[i] = terms[i];
+    }
+    ++model->equation_count;
+    return CCX_OK;
+}
+
+/*
+ * 创建节点面；名称已存在时直接返回其索引。
+ * model：模型；name：面名称；surface_index：输出面索引；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_model_add_surface(CcxModel *model, const char *name,
+                          ccx_int *surface_index, CcxError *error)
+{
+    ccx_int existing;
+    int status;
+    CcxSurface *surface;
+    size_t length;
+
+    length = strlen(name);
+    if (length == 0 || length >= CCX_NAME_MAX) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "面名称长度无效");
+        return error->code;
+    }
+    existing = ccx_model_find_surface(model, name);
+    if (existing != CCX_INDEX_NONE) {
+        if (surface_index != NULL) {
+            *surface_index = existing;
+        }
+        return CCX_OK;
+    }
+    status = reserve_array((void **)&model->surfaces, &model->surface_capacity,
+                           model->surface_count + 1, sizeof(*model->surfaces),
+                           "面数组", error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    surface = &model->surfaces[model->surface_count];
+    memset(surface, 0, sizeof(*surface));
+    snprintf(surface->name, sizeof(surface->name), "%s", name);
+    if (surface_index != NULL) {
+        *surface_index = (ccx_int)model->surface_count;
+    }
+    ++model->surface_count;
+    return CCX_OK;
+}
+
+/*
+ * 设置面的类型；同一面重复给出不同类型时报错。
+ * model：模型；surface_index：面索引；type：目标面类型；error：错误对象。
+ * 返回值：成功返回 CCX_OK，索引或类型冲突返回相应错误码。
+ */
+int ccx_model_set_surface_type(CcxModel *model, ccx_int surface_index,
+                               CcxSurfaceType type, CcxError *error)
+{
+    CcxSurface *surface;
+
+    if (surface_index < 0 || surface_index >= model->surface_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "面索引无效");
+        return error->code;
+    }
+    if (type != CCX_SURFACE_ELEMENT && type != CCX_SURFACE_NODE) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "面类型无效");
+        return error->code;
+    }
+    surface = &model->surfaces[surface_index];
+    if (surface->face_count > 0 && type != CCX_SURFACE_ELEMENT) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "单元面不能改为节点面：%s",
+                      surface->name);
+        return error->code;
+    }
+    surface->type = type;
+    return CCX_OK;
+}
+
+/*
+ * 按名称查找面定义。
+ * model：模型；name：面名称。
+ * 返回值：找到返回面索引，找不到返回 CCX_INDEX_NONE。
+ */
+ccx_int ccx_model_find_surface(const CcxModel *model, const char *name)
+{
+    size_t i;
+
+    for (i = 0; i < (size_t)model->surface_count; ++i) {
+        if (ccx_names_equal(model->surfaces[i].name, name)) {
+            return (ccx_int)i;
+        }
+    }
+    return CCX_INDEX_NONE;
+}
+
+/*
+ * 向面加入一个节点索引，重复节点忽略。
+ * model：模型；surface_index：面索引；node_index：节点索引；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_model_add_surface_node(CcxModel *model, ccx_int surface_index,
+                               ccx_int node_index, CcxError *error)
+{
+    int status;
+    CcxSurface *surface;
+    size_t i;
+
+    if (surface_index < 0 || surface_index >= model->surface_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "面索引无效");
+        return error->code;
+    }
+    if (node_index < 0 || node_index >= model->node_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "面引用了不存在的节点");
+        return error->code;
+    }
+    surface = &model->surfaces[surface_index];
+    for (i = 0; i < (size_t)surface->node_count; ++i) {
+        if (surface->node_indices[i] == node_index) {
+            return CCX_OK;
+        }
+    }
+    status = reserve_array((void **)&surface->node_indices,
+                           &surface->node_capacity, surface->node_count + 1,
+                           sizeof(*surface->node_indices), "面节点数组", error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    surface->node_indices[surface->node_count++] = node_index;
+    return CCX_OK;
+}
+
+/*
+ * 向单元面加入一个单元面记录，并把其节点加入面节点列表。
+ * model：模型；surface_index：面索引；element_index：单元索引；
+ * face：单元面编号；node_indices、node_count：有序面节点与数量；error：错误对象。
+ * 返回值：成功返回 CCX_OK，内存、索引或面节点数量错误返回相应错误码。
+ */
+int ccx_model_add_surface_face(CcxModel *model, ccx_int surface_index,
+                               ccx_int element_index, int face,
+                               const ccx_int *node_indices, int node_count,
+                               CcxError *error)
+{
+    CcxSurface *surface;
+    CcxSurfaceFace *record;
+    const CcxElement *element;
+    double face_center[3] = {0.0, 0.0, 0.0};
+    double element_center[3] = {0.0, 0.0, 0.0};
+    double normal[3] = {0.0, 0.0, 0.0};
+    double outward[3];
+    int orientation = 1;
+    int status;
+    int i;
+
+    if (surface_index < 0 || surface_index >= model->surface_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "面索引无效");
+        return error->code;
+    }
+    surface = &model->surfaces[surface_index];
+    if (surface->type != CCX_SURFACE_ELEMENT) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "节点面不能加入单元面：%s",
+                      surface->name);
+        return error->code;
+    }
+    if (element_index < 0 || element_index >= model->element_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "面引用了不存在的单元");
+        return error->code;
+    }
+    if (node_count < 3 || node_count > 8 ||
+        node_indices == NULL) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "接触面只支持 3、4、6、8 节点面：%s", surface->name);
+        return error->code;
+    }
+    element = &model->elements[element_index];
+    for (i = 0; i < node_count; ++i) {
+        if (node_indices[i] < 0 || node_indices[i] >= model->node_count) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "面引用了不存在的节点");
+            return error->code;
+        }
+        face_center[0] += model->nodes[node_indices[i]].xyz[0];
+        face_center[1] += model->nodes[node_indices[i]].xyz[1];
+        face_center[2] += model->nodes[node_indices[i]].xyz[2];
+    }
+    for (i = 0; i < element->node_count; ++i) {
+        const CcxNode *node = &model->nodes[element->node_index[i]];
+        element_center[0] += node->xyz[0];
+        element_center[1] += node->xyz[1];
+        element_center[2] += node->xyz[2];
+    }
+    for (i = 0; i < 3; ++i) {
+        face_center[i] /= (double)node_count;
+        element_center[i] /= (double)element->node_count;
+        outward[i] = face_center[i] - element_center[i];
+    }
+    element = &model->elements[element_index];
+    {
+        const CcxElementTypeInfo *info = ccx_element_type_info(element->type);
+        if (info != NULL && info->category == CCX_CATEGORY_SOLID) {
+            const double *p0 = model->nodes[node_indices[0]].xyz;
+            const double *p1 = model->nodes[node_indices[1]].xyz;
+            const double *p2 = model->nodes[node_indices[2]].xyz;
+            double e1[3];
+            double e2[3];
+            double dot;
+            for (i = 0; i < 3; ++i) {
+                e1[i] = p1[i] - p0[i];
+                e2[i] = p2[i] - p0[i];
+            }
+            normal[0] = e1[1] * e2[2] - e1[2] * e2[1];
+            normal[1] = e1[2] * e2[0] - e1[0] * e2[2];
+            normal[2] = e1[0] * e2[1] - e1[1] * e2[0];
+            dot = normal[0] * outward[0] + normal[1] * outward[1] +
+                  normal[2] * outward[2];
+            if (dot < 0.0) {
+                orientation = -1;
+            }
+        }
+    }
+    status = reserve_array((void **)&surface->faces, &surface->face_capacity,
+                           (size_t)surface->face_count + 1,
+                           sizeof(*surface->faces), "面记录数组", error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    record = &surface->faces[surface->face_count];
+    memset(record, 0, sizeof(*record));
+    record->element_index = element_index;
+    record->face = face;
+    record->node_count = node_count;
+    record->orientation = orientation;
+    for (i = 0; i < node_count; ++i) {
+        record->node_indices[i] = node_indices[i];
+    }
+    ++surface->face_count;
+    for (i = 0; i < node_count; ++i) {
+        status = ccx_model_add_surface_node(model, surface_index,
+                                            node_indices[i], error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 返回实体或壳单元某个面的节点索引。
+ * model：模型；element：模型内单元；face：从 1 开始的面编号；
+ * node_indices：输出节点索引数组，容量至少为 20；node_count：输出节点数量；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，面无效或单元类别不支持返回相应错误码。
+ */
+int ccx_model_element_face_nodes(const CcxModel *model, const CcxElement *element,
+                                 int face, ccx_int *node_indices,
+                                 int *node_count, CcxError *error)
+{
+    static const int tri3[3][2] = {{0, 1}, {1, 2}, {2, 0}};
+    static const int tri6[3][3] = {{0, 1, 3}, {1, 2, 4}, {2, 0, 5}};
+    static const int quad4[4][2] = {{0, 1}, {1, 2}, {2, 3}, {3, 0}};
+    static const int quad8[4][3] = {{0, 1, 4}, {1, 2, 5}, {2, 3, 6}, {3, 0, 7}};
+    static const int tet4[4][3] = {{0, 1, 2}, {0, 3, 1}, {1, 3, 2}, {2, 3, 0}};
+    static const int tet10[4][6] = {
+        {0, 1, 2, 4, 5, 6}, {0, 3, 1, 7, 8, 4},
+        {1, 3, 2, 8, 9, 5}, {2, 3, 0, 9, 7, 6}};
+    static const int hex8[6][4] = {
+        {0, 3, 2, 1}, {4, 5, 6, 7}, {0, 1, 5, 4},
+        {1, 2, 6, 5}, {2, 3, 7, 6}, {3, 0, 4, 7}};
+    static const int hex20[6][8] = {
+        {0, 3, 2, 1, 11, 10, 9, 8}, {4, 5, 6, 7, 12, 13, 14, 15},
+        {0, 1, 5, 4, 8, 17, 12, 16}, {1, 2, 6, 5, 9, 18, 13, 17},
+        {2, 3, 7, 6, 10, 19, 14, 18}, {3, 0, 4, 7, 11, 16, 15, 19}};
+    static const int wedge6[5][4] = {
+        {0, 2, 1, -1}, {3, 4, 5, -1}, {0, 1, 4, 3},
+        {1, 2, 5, 4}, {2, 0, 3, 5}};
+    static const int wedge15[5][8] = {
+        {0, 2, 1, 8, 7, 6, -1, -1}, {3, 4, 5, 9, 10, 11, -1, -1},
+        {0, 1, 4, 3, 6, 13, 9, 12}, {1, 2, 5, 4, 7, 14, 10, 13},
+        {2, 0, 3, 5, 8, 12, 11, 14}};
+    static const int shell_tri3[2][3] = {{0, 1, 2}, {0, 2, 1}};
+    static const int shell_quad4[2][4] = {{0, 1, 2, 3}, {0, 3, 2, 1}};
+    static const int shell_tri6[2][6] = {{0, 1, 2, 3, 4, 5}, {0, 2, 1, 5, 4, 3}};
+    static const int shell_quad8[2][8] = {
+        {0, 1, 2, 3, 4, 5, 6, 7}, {0, 3, 2, 1, 7, 6, 5, 4}};
+    const CcxElementTypeInfo *info = ccx_element_type_info(element->type);
+    const int *mapping = NULL;
+    int count = 0;
+    int i;
+
+    (void)model;
+    if (info == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "单元类型无效");
+        return error->code;
+    }
+    if (info->category == CCX_CATEGORY_SHELL) {
+        if (face < 1 || face > 2) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0, "壳单元面编号无效：%d", face);
+            return error->code;
+        }
+        switch (info->family) {
+        case CCX_SHAPE_TRI3: mapping = shell_tri3[face - 1]; count = 3; break;
+        case CCX_SHAPE_QUAD4: mapping = shell_quad4[face - 1]; count = 4; break;
+        case CCX_SHAPE_TRI6: mapping = shell_tri6[face - 1]; count = 6; break;
+        case CCX_SHAPE_QUAD8: mapping = shell_quad8[face - 1]; count = 8; break;
+        default: break;
+        }
+    } else if (info->category == CCX_CATEGORY_SOLID) {
+        if (face < 1 || face > info->face_count) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0, "实体单元面编号无效：%d", face);
+            return error->code;
+        }
+        switch (info->family) {
+        case CCX_SHAPE_TRI3: mapping = tri3[face - 1]; count = 2; break;
+        case CCX_SHAPE_TRI6: mapping = tri6[face - 1]; count = 3; break;
+        case CCX_SHAPE_QUAD4: mapping = quad4[face - 1]; count = 2; break;
+        case CCX_SHAPE_QUAD8: mapping = quad8[face - 1]; count = 3; break;
+        case CCX_SHAPE_TET4: mapping = tet4[face - 1]; count = 3; break;
+        case CCX_SHAPE_TET10: mapping = tet10[face - 1]; count = 6; break;
+        case CCX_SHAPE_HEX8: mapping = hex8[face - 1]; count = 4; break;
+        case CCX_SHAPE_HEX20: mapping = hex20[face - 1]; count = 8; break;
+        case CCX_SHAPE_WEDGE6: mapping = wedge6[face - 1]; count = 3;
+            if (face > 2) { count = 4; }
+            break;
+        case CCX_SHAPE_WEDGE15: mapping = wedge15[face - 1]; count = 6;
+            if (face > 2) { count = 8; }
+            break;
+        default: break;
+        }
+    }
+    if (mapping == NULL || count == 0) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "单元类别不支持面定义");
+        return error->code;
+    }
+    for (i = 0; i < count; ++i) {
+        if (mapping[i] < 0 || mapping[i] >= element->node_count) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "单元面节点映射无效");
+            return error->code;
+        }
+        node_indices[i] = element->node_index[mapping[i]];
+    }
+    *node_count = count;
+    return CCX_OK;
+}
+
+/*
+ * 创建接触面相互作用；名称已存在时返回已有索引。
+ * model：模型；name：相互作用名称；interaction_index：输出索引；
+ * error：错误对象。返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_model_add_interaction(CcxModel *model, const char *name,
+                              ccx_int *interaction_index, CcxError *error)
+{
+    ccx_int existing;
+    int status;
+    size_t length;
+    CcxSurfaceInteraction *interaction;
+
+    length = strlen(name);
+    if (length == 0 || length >= CCX_NAME_MAX) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "相互作用名称长度无效");
+        return error->code;
+    }
+    existing = ccx_model_find_interaction(model, name);
+    if (existing != CCX_INDEX_NONE) {
+        if (interaction_index != NULL) {
+            *interaction_index = existing;
+        }
+        return CCX_OK;
+    }
+    status = reserve_array((void **)&model->interactions,
+                           &model->interaction_capacity,
+                           (size_t)model->interaction_count + 1,
+                           sizeof(*model->interactions), "相互作用数组", error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    interaction = &model->interactions[model->interaction_count];
+    memset(interaction, 0, sizeof(*interaction));
+    snprintf(interaction->name, sizeof(interaction->name), "%s", name);
+    if (interaction_index != NULL) {
+        *interaction_index = model->interaction_count;
+    }
+    ++model->interaction_count;
+    return CCX_OK;
+}
+
+/*
+ * 按名称查找接触面相互作用。
+ * model：模型；name：相互作用名称。
+ * 返回值：找到返回索引，否则返回 CCX_INDEX_NONE。
+ */
+ccx_int ccx_model_find_interaction(const CcxModel *model, const char *name)
+{
+    size_t i;
+
+    for (i = 0; i < (size_t)model->interaction_count; ++i) {
+        if (ccx_names_equal(model->interactions[i].name, name)) {
+            return (ccx_int)i;
+        }
+    }
+    return CCX_INDEX_NONE;
+}
+
+/*
+ * 为相互作用设置线性压力-过盈关系。
+ * model：模型；interaction_index：相互作用索引；normal_stiffness：法向罚刚度；
+ * error：错误对象。返回值：成功返回 CCX_OK，参数无效返回错误码。
+ */
+int ccx_model_set_surface_behavior_linear(CcxModel *model,
+                                          ccx_int interaction_index,
+                                          double normal_stiffness,
+                                          CcxError *error)
+{
+    if (interaction_index < 0 ||
+        interaction_index >= model->interaction_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "相互作用索引无效");
+        return error->code;
+    }
+    if (!isfinite(normal_stiffness) || !(normal_stiffness > 0.0)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "线性接触法向刚度必须为正数");
+        return error->code;
+    }
+    model->interactions[interaction_index].behavior_defined = 1;
+    model->interactions[interaction_index].behavior_linear = 1;
+    model->interactions[interaction_index].behavior_hard = 0;
+    model->interactions[interaction_index].behavior_exponential = 0;
+    model->interactions[interaction_index].behavior_tied = 0;
+    model->interactions[interaction_index].normal_stiffness =
+        normal_stiffness;
+    return CCX_OK;
+}
+
+/*
+ * 为相互作用设置 HARD 压力-过盈行为，罚刚度在接触求解初始化时按首个弹性
+ * 材料的弹性模量 50 倍确定。
+ * model：模型；interaction_index：相互作用索引；error：错误对象。
+ * 返回值：成功返回 CCX_OK，索引无效返回错误码。
+ */
+int ccx_model_set_surface_behavior_hard(CcxModel *model,
+                                        ccx_int interaction_index,
+                                        CcxError *error)
+{
+    if (interaction_index < 0 ||
+        interaction_index >= model->interaction_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "相互作用索引无效");
+        return error->code;
+    }
+    model->interactions[interaction_index].behavior_defined = 1;
+    model->interactions[interaction_index].behavior_linear = 0;
+    model->interactions[interaction_index].behavior_hard = 1;
+    model->interactions[interaction_index].behavior_exponential = 0;
+    model->interactions[interaction_index].behavior_tied = 0;
+    model->interactions[interaction_index].normal_stiffness = 0.0;
+    return CCX_OK;
+}
+
+/*
+ * 为相互作用设置指数压力-过盈行为。
+ * model：模型；interaction_index：相互作用索引；c0：压力降至 p0 的 1% 时的
+ * 距离；p0：零间隙接触压力；error：错误对象。
+ * 返回值：成功返回 CCX_OK，索引或参数无效返回错误码。
+ */
+int ccx_model_set_surface_behavior_exponential(CcxModel *model,
+                                               ccx_int interaction_index,
+                                               double c0, double p0,
+                                               CcxError *error)
+{
+    if (interaction_index < 0 ||
+        interaction_index >= model->interaction_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "相互作用索引无效");
+        return error->code;
+    }
+    if (!isfinite(c0) || !(c0 > 0.0) || !isfinite(p0) || !(p0 > 0.0)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "指数接触参数 c0 和 p0 必须为正的有限数");
+        return error->code;
+    }
+    model->interactions[interaction_index].behavior_defined = 1;
+    model->interactions[interaction_index].behavior_linear = 0;
+    model->interactions[interaction_index].behavior_hard = 0;
+    model->interactions[interaction_index].behavior_exponential = 1;
+    model->interactions[interaction_index].behavior_tied = 0;
+    model->interactions[interaction_index].exponential_c0 = c0;
+    model->interactions[interaction_index].exponential_p0 = p0;
+    return CCX_OK;
+}
+
+/*
+ * 为相互作用设置 TIED 绑定型压力-过盈行为。
+ * model：模型；interaction_index：相互作用索引；error：错误对象。
+ * 返回值：成功返回 CCX_OK，索引无效返回错误码。
+ * TIED 不使用罚刚度数据行和摩擦，接触对在求解时按绑定罚函数约束处理。
+ */
+int ccx_model_set_surface_behavior_tied(CcxModel *model,
+                                        ccx_int interaction_index,
+                                        CcxError *error)
+{
+    if (interaction_index < 0 ||
+        interaction_index >= model->interaction_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "相互作用索引无效");
+        return error->code;
+    }
+    model->interactions[interaction_index].behavior_defined = 1;
+    model->interactions[interaction_index].behavior_linear = 0;
+    model->interactions[interaction_index].behavior_hard = 0;
+    model->interactions[interaction_index].behavior_exponential = 0;
+    model->interactions[interaction_index].behavior_tied = 1;
+    model->interactions[interaction_index].normal_stiffness = 0.0;
+    return CCX_OK;
+}
+
+/*
+ * 为相互作用设置库仑摩擦参数。
+ * model：模型；interaction_index：相互作用索引；friction_coefficient：
+ * 摩擦系数；friction_stiffness：切向罚刚度，0 表示采用法向刚度；
+ * error：错误对象。返回值：成功返回 CCX_OK，参数无效返回错误码。
+ */
+int ccx_model_set_friction(CcxModel *model, ccx_int interaction_index,
+                           double friction_coefficient,
+                           double friction_stiffness, CcxError *error)
+{
+    if (interaction_index < 0 ||
+        interaction_index >= model->interaction_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "相互作用索引无效");
+        return error->code;
+    }
+    if (!isfinite(friction_coefficient) ||
+        !(friction_coefficient > 0.0) ||
+        !isfinite(friction_stiffness) || friction_stiffness < 0.0) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "摩擦系数必须为正数，切向刚度必须为非负数");
+        return error->code;
+    }
+    model->interactions[interaction_index].friction_defined = 1;
+    model->interactions[interaction_index].friction_coefficient =
+        friction_coefficient;
+    model->interactions[interaction_index].friction_stiffness =
+        friction_stiffness;
+    return CCX_OK;
+}
+
+/*
+ * 向模型加入一个节点到面接触对。
+ * model：模型；slave_surface、master_surface：从面和主面索引；
+ * interaction_name：相互作用名称；error：错误对象。
+ * 返回值：成功返回 CCX_OK，面或名称无效返回相应错误码。
+ */
+int ccx_model_add_contact_pair(CcxModel *model, ccx_int slave_surface,
+                               ccx_int master_surface,
+                               const char *interaction_name,
+                               CcxError *error)
+{
+    CcxContactPair *pair;
+    int status;
+    size_t length;
+
+    if (slave_surface < 0 || slave_surface >= model->surface_count ||
+        master_surface < 0 || master_surface >= model->surface_count) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "接触对引用了不存在的面");
+        return error->code;
+    }
+    if (slave_surface == master_surface) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "接触对从面和主面不能相同");
+        return error->code;
+    }
+    length = strlen(interaction_name);
+    if (length == 0 || length >= CCX_NAME_MAX) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "接触对相互作用名称无效");
+        return error->code;
+    }
+    status = reserve_array((void **)&model->contact_pairs,
+                           &model->contact_pair_capacity,
+                           (size_t)model->contact_pair_count + 1,
+                           sizeof(*model->contact_pairs), "接触对数组", error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    pair = &model->contact_pairs[model->contact_pair_count++];
+    memset(pair, 0, sizeof(*pair));
+    pair->slave_surface = slave_surface;
+    pair->master_surface = master_surface;
+    pair->type = 1;
+    snprintf(pair->interaction, sizeof(pair->interaction), "%s",
+             interaction_name);
+    return CCX_OK;
+}
+
+/*
+ * 为已定义的接触对设置 *CLEARANCE 初始间隙调整值。
+ * model：模型；slave_surface、master_surface：从面和主面索引；
+ * clearance：目标初始间隙；error：错误对象。
+ * 返回值：成功返回 CCX_OK，面索引无效、找不到匹配接触对或重复设置返回错误码。
+ */
+int ccx_model_set_contact_clearance(CcxModel *model, ccx_int slave_surface,
+                                    ccx_int master_surface, double clearance,
+                                    CcxError *error)
+{
+    ccx_int i;
+
+    if (model == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "接触间隙设置模型为空");
+        return error->code;
+    }
+    if (slave_surface < 0 || slave_surface >= model->surface_count ||
+        master_surface < 0 || master_surface >= model->surface_count) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "接触间隙引用了不存在的面");
+        return error->code;
+    }
+    if (!isfinite(clearance)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "*CLEARANCE 的 VALUE 必须为有限数");
+        return error->code;
+    }
+    for (i = 0; i < model->contact_pair_count; ++i) {
+        CcxContactPair *pair = &model->contact_pairs[i];
+        if (pair->slave_surface == slave_surface &&
+            pair->master_surface == master_surface) {
+            if (pair->clearance_defined) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "*CLEARANCE 对同一接触对重复定义");
+                return error->code;
+            }
+            pair->clearance = clearance;
+            pair->clearance_defined = 1;
+            return CCX_OK;
+        }
+    }
+    ccx_error_set(error, CCX_ERR_INPUT, 0,
+                  "*CLEARANCE 没有匹配的接触对");
+    return error->code;
+}
+
+/*
+ * 向模型加入绑定定义。
+ * model：模型；name：绑定名称；slave_surface、master_surface：从面和主面索引；
+ * position_tolerance：初始投影允许距离，0 表示自动；error：错误对象。
+ * 返回值：成功返回 CCX_OK，面或参数无效返回相应错误码。
+ */
+int ccx_model_add_tie(CcxModel *model, const char *name,
+                      ccx_int slave_surface, ccx_int master_surface,
+                      double position_tolerance, int adjust, CcxError *error)
+{
+    CcxTie *tie;
+    int status;
+    size_t length;
+
+    if (slave_surface < 0 || slave_surface >= model->surface_count ||
+        master_surface < 0 || master_surface >= model->surface_count) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "绑定引用了不存在的面");
+        return error->code;
+    }
+    if (slave_surface == master_surface) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "绑定从面和主面不能相同");
+        return error->code;
+    }
+    length = strlen(name);
+    if (length >= CCX_NAME_MAX ||
+        !isfinite(position_tolerance) || position_tolerance < 0.0) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "绑定名称或位置容差无效");
+        return error->code;
+    }
+    status = reserve_array((void **)&model->ties, &model->tie_capacity,
+                           (size_t)model->tie_count + 1, sizeof(*model->ties),
+                           "绑定数组", error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    tie = &model->ties[model->tie_count++];
+    memset(tie, 0, sizeof(*tie));
+    snprintf(tie->name, sizeof(tie->name), "%s", name);
+    tie->slave_surface = slave_surface;
+    tie->master_surface = master_surface;
+    tie->position_tolerance = position_tolerance;
+    tie->adjust = (adjust != 0) ? 1 : 0;
+    return CCX_OK;
+}
+
+/*
+ * 按名称查找绑定定义。
+ * model：模型；name：绑定名称。
+ * 返回值：找到返回索引，否则返回 CCX_INDEX_NONE。
+ */
+ccx_int ccx_model_find_tie(const CcxModel *model, const char *name)
+{
+    size_t i;
+
+    for (i = 0; i < (size_t)model->tie_count; ++i) {
+        if (ccx_names_equal(model->ties[i].name, name)) {
+            return (ccx_int)i;
+        }
+    }
+    return CCX_INDEX_NONE;
+}

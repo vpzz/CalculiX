@@ -1,0 +1,725 @@
+/*
+ * 输入解析：input_step 源文件。
+ */
+
+#include "input_internal.h"
+
+/*
+ * 解析 *FREQUENCY 的数据行：特征值数量、可选频率下界和上界。
+ * state：解析器状态；fields：字段数组；count：字段数量。
+ * 返回值：成功返回 CCX_OK，格式或范围错误返回相应错误码。
+ */
+int parse_frequency_data(CcxParserState *state, char *fields[], int count)
+{
+    ccx_int eigen_count;
+    double lower = 0.0;
+    double upper = 0.0;
+
+    if (count < 1 || count > 3) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*FREQUENCY 数据行需要 1 到 3 个字段");
+        return state->error->code;
+    }
+    if (!ccx_parse_int64(fields[0], &eigen_count) || eigen_count <= 0) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*FREQUENCY 特征值数量必须为正整数");
+        return state->error->code;
+    }
+    if (count >= 2) {
+        if (!ccx_parse_double(fields[1], &lower) || !isfinite(lower) ||
+            lower < 0.0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*FREQUENCY 频率下界必须为非负有限数");
+            return state->error->code;
+        }
+    }
+    if (count >= 3) {
+        if (!ccx_parse_double(fields[2], &upper) || !isfinite(upper) ||
+            upper < 0.0 || (upper > 0.0 && upper < lower)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*FREQUENCY 频率上界必须为非负且不小于下界");
+            return state->error->code;
+        }
+    }
+    state->spec->eigen_count = eigen_count;
+    state->spec->frequency_lower = lower;
+    state->spec->frequency_upper = upper;
+    return CCX_OK;
+}
+
+/*
+ * 解析 *BUCKLE 的数据行：屈曲因子数量和可选求解容差。
+ * state：解析器状态；fields：字段数组；count：字段数量。
+ * 返回值：成功返回 CCX_OK，格式或范围错误返回相应错误码。
+ */
+int parse_buckle_data(CcxParserState *state, char *fields[], int count)
+{
+    ccx_int eigen_count;
+    double tolerance = 1.0e-8;
+
+    if (count < 1 || count > 2) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*BUCKLE 数据行需要 1 到 2 个字段");
+        return state->error->code;
+    }
+    if (!ccx_parse_int64(fields[0], &eigen_count) || eigen_count <= 0) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*BUCKLE 屈曲因子数量必须为正整数");
+        return state->error->code;
+    }
+    if (count >= 2) {
+        if (!ccx_parse_double(fields[1], &tolerance) ||
+            !(tolerance > 0.0) || !(tolerance < 1.0)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*BUCKLE 容差必须位于 0 和 1 之间");
+            return state->error->code;
+        }
+    }
+    state->spec->eigen_count = eigen_count;
+    state->spec->buckle_tolerance = tolerance;
+    return CCX_OK;
+}
+
+/*
+ * 解析 *STATIC 数据行：初始增量、总时间、最小增量和最大增量。
+ * state：解析器状态；fields：字段数组；count：字段数量。
+ * 返回值：成功返回 CCX_OK，格式或范围错误返回相应错误码。
+ */
+int parse_static_data(CcxParserState *state, char *fields[], int count)
+{
+    double initial = 1.0;
+    double period = 1.0;
+    double minimum = 1.0e-6;
+    double maximum = 1.0;
+
+    if (state->block_data_count >= 1) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*STATIC 最多允许一行数据");
+        return state->error->code;
+    }
+    if (count < 1 || count > 4) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*STATIC 数据行需要 1 到 4 个字段");
+        return state->error->code;
+    }
+    if (!ccx_parse_double(fields[0], &initial) || !(initial > 0.0)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*STATIC 初始增量必须为正数");
+        return state->error->code;
+    }
+    if (count >= 2 &&
+        (!ccx_parse_double(fields[1], &period) || !(period > 0.0))) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*STATIC 分析步总时间必须为正数");
+        return state->error->code;
+    }
+    if (count >= 3 &&
+        (!ccx_parse_double(fields[2], &minimum) || !(minimum > 0.0))) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*STATIC 最小增量必须为正数");
+        return state->error->code;
+    }
+    if (count >= 4 &&
+        (!ccx_parse_double(fields[3], &maximum) || !(maximum > 0.0))) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*STATIC 最大增量必须为正数");
+        return state->error->code;
+    }
+    if (maximum < minimum || initial < minimum || initial > maximum) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*STATIC 初始增量必须位于最小和最大增量之间");
+        return state->error->code;
+    }
+    state->spec->static_initial_increment = initial;
+    state->spec->static_time_period = period;
+    state->spec->static_min_increment = minimum;
+    state->spec->static_max_increment = maximum;
+    return CCX_OK;
+}
+
+/*
+ * 解析 *DYNAMIC 数据行：初始增量、总时间、最小增量和最大增量。
+ * state：解析器状态；fields：字段数组；count：字段数量。
+ * 返回值：成功返回 CCX_OK，格式或范围错误返回相应错误码。
+ */
+int parse_dynamic_data(CcxParserState *state, char *fields[], int count)
+{
+    double initial;
+    double period;
+    double minimum = 0.0;
+    double maximum = 0.0;
+
+    if (state->block_data_count >= 1) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*DYNAMIC 最多允许一行数据");
+        return state->error->code;
+    }
+    if (count < 2 || count > 4) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*DYNAMIC 数据行需要 2 到 4 个字段");
+        return state->error->code;
+    }
+    if (!ccx_parse_double(fields[0], &initial) || !(initial > 0.0)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*DYNAMIC 初始增量必须为正数");
+        return state->error->code;
+    }
+    if (!ccx_parse_double(fields[1], &period) || !(period > 0.0)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*DYNAMIC 分析步总时间必须为正数");
+        return state->error->code;
+    }
+    if (count >= 3 &&
+        (!ccx_parse_double(fields[2], &minimum) || !(minimum > 0.0))) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*DYNAMIC 最小增量必须为正数");
+        return state->error->code;
+    }
+    if (count >= 4 &&
+        (!ccx_parse_double(fields[3], &maximum) || !(maximum > 0.0))) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*DYNAMIC 最大增量必须为正数");
+        return state->error->code;
+    }
+    if (minimum > 0.0 && maximum > 0.0 && minimum > maximum) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*DYNAMIC 最小增量不能大于最大增量");
+        return state->error->code;
+    }
+    if (state->spec->dynamic_explicit) {
+        if (minimum == 0.0) {
+            minimum = 1.0e-10;
+        }
+    } else if (state->spec->dynamic_direct) {
+        minimum = initial;
+        maximum = initial;
+    } else {
+        if (minimum == 0.0) {
+            minimum = 1.0e-10 * period;
+        }
+        if (maximum == 0.0) {
+            maximum = period;
+        }
+        if (initial > maximum) {
+            initial = maximum;
+        }
+        if (initial < minimum) {
+            initial = minimum;
+        }
+    }
+    if (minimum > 0.0 && initial < minimum) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*DYNAMIC 初始增量小于最小增量");
+        return state->error->code;
+    }
+    if (maximum > 0.0 && initial > maximum) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*DYNAMIC 初始增量大于最大增量");
+        return state->error->code;
+    }
+    state->spec->dynamic_initial_increment = initial;
+    state->spec->dynamic_time_period = period;
+    state->spec->dynamic_min_increment = minimum;
+    state->spec->dynamic_max_increment = maximum;
+    state->spec->step_time = period;
+    return CCX_OK;
+}
+
+/*
+ * 把第一静力步的载荷和温度复制为预载快照，并清空当前步容器。
+ * state：解析器状态。
+ * 返回值：成功返回 CCX_OK，内存不足返回 CCX_ERR_MEMORY。
+ */
+static int snapshot_preload(CcxParserState *state)
+{
+    CcxAnalysisSpec *spec = state->spec;
+    CcxModel *model = state->model;
+
+    if (model->load_count > 0) {
+        spec->preload_loads = (CcxLoad *)malloc(
+            (size_t)model->load_count * sizeof(*spec->preload_loads));
+        if (spec->preload_loads == NULL) {
+            ccx_error_set(state->error, CCX_ERR_MEMORY, state->line,
+                          "分配预载集中力快照失败");
+            return state->error->code;
+        }
+        memcpy(spec->preload_loads, model->loads,
+               (size_t)model->load_count * sizeof(*spec->preload_loads));
+        spec->preload_load_count = model->load_count;
+        spec->preload_load_capacity = (size_t)model->load_count;
+        model->load_count = 0;
+    }
+    if (model->dload_count > 0) {
+        spec->preload_dloads = (CcxDistributedLoad *)malloc(
+            (size_t)model->dload_count * sizeof(*spec->preload_dloads));
+        if (spec->preload_dloads == NULL) {
+            ccx_error_set(state->error, CCX_ERR_MEMORY, state->line,
+                          "分配预载分布载荷快照失败");
+            return state->error->code;
+        }
+        memcpy(spec->preload_dloads, model->dloads,
+               (size_t)model->dload_count * sizeof(*spec->preload_dloads));
+        spec->preload_dload_count = model->dload_count;
+        spec->preload_dload_capacity = (size_t)model->dload_count;
+        model->dload_count = 0;
+    }
+    if (spec->temperature_count > 0) {
+        spec->preload_temperatures = (CcxTemperatureEntry *)malloc(
+            (size_t)spec->temperature_count *
+            sizeof(*spec->preload_temperatures));
+        if (spec->preload_temperatures == NULL) {
+            ccx_error_set(state->error, CCX_ERR_MEMORY, state->line,
+                          "分配预载温度快照失败");
+            return state->error->code;
+        }
+        memcpy(spec->preload_temperatures, spec->temperatures,
+               (size_t)spec->temperature_count *
+                   sizeof(*spec->preload_temperatures));
+        spec->preload_temperature_count = spec->temperature_count;
+        spec->preload_temperature_capacity = (size_t)spec->temperature_count;
+        spec->temperature_count = 0;
+    }
+    spec->has_preload = 1;
+    return CCX_OK;
+}
+
+/*
+ * 处理 *STEP 关键字：允许一个静力预载步后接模态、屈曲或动力步。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int handle_step(CcxParserState *state, const CcxKeyword *keyword)
+{
+    static const char *const allowed[] = {"NLGEOM", "INC"};
+    const char *increment_limit;
+    ccx_int max_increments = 0;
+    int status;
+
+    status = validate_options(keyword, allowed,
+                              sizeof(allowed) / sizeof(allowed[0]), state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    increment_limit = find_option(keyword, "INC");
+    if (increment_limit != NULL &&
+        (*increment_limit == '\0' ||
+         !ccx_parse_int64(increment_limit, &max_increments) ||
+         max_increments <= 0)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*STEP,INC 必须为正整数");
+        return state->error->code;
+    }
+    if (state->spec->has_step && !state->spec->step_closed) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "嵌套的 *STEP 无效");
+        return state->error->code;
+    }
+    if (state->spec->step_count >= 2) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "当前实现只支持一个静力预载步和一个后续分析步");
+        return state->error->code;
+    }
+    if (state->spec->step_count == 1) {
+        if (!state->spec->has_static) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "只有静力分析步后可以继续第二个分析步");
+            return state->error->code;
+        }
+        if (find_option(keyword, "NLGEOM") != NULL) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "第二分析步暂不支持几何非线性");
+            return state->error->code;
+        }
+        if (state->spec->nlgeom) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "几何非线性静力步后暂不支持继续第二个分析步");
+            return state->error->code;
+        }
+        if (ccx_model_has_material_nonlinearity(state->model)) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "材料非线性静力步后暂不支持继续第二个分析步");
+            return state->error->code;
+        }
+        if (state->model->amplitude_count > 0) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "使用 *AMPLITUDE 的静力步后暂不支持继续第二个分析步");
+            return state->error->code;
+        }
+        if (state->model->contact_pair_count > 0 ||
+            state->model->tie_count > 0) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "接触或绑定静力步后暂不支持继续第二个分析步");
+            return state->error->code;
+        }
+        status = snapshot_preload(state);
+        if (status != CCX_OK) {
+            return status;
+        }
+        state->spec->node_file_u = 0;
+        state->spec->node_file_rot = 0;
+        state->spec->node_file_rf = 0;
+        state->spec->node_file_v = 0;
+        state->spec->node_file_frequency = 1;
+        state->spec->el_file_s = 0;
+        state->spec->el_file_e = 0;
+        state->spec->el_file_peeq = 0;
+        state->spec->el_file_noe = 0;
+        state->spec->el_file_ener = 0;
+        state->spec->el_file_frequency = 1;
+        state->spec->node_print_u = 0;
+        state->spec->node_print_rot = 0;
+        state->spec->node_print_nt = 0;
+        state->spec->node_print_rf = 0;
+        state->spec->node_print_v = 0;
+        state->spec->el_print_s = 0;
+        state->spec->el_print_e = 0;
+        state->spec->el_print_peeq = 0;
+        state->spec->el_print_cent = 0;
+        state->spec->el_print_frequency = 1.0;
+        state->spec->node_print_frequency = 1.0;
+        state->spec->el_print_elset[0] = '\0';
+        state->spec->node_print_nset[0] = '\0';
+        state->node_print_seen = 0;
+        state->el_print_seen = 0;
+        state->node_file_seen = 0;
+        state->el_file_seen = 0;
+    }
+    ++state->spec->step_count;
+    state->spec->has_step = 1;
+    state->spec->step_closed = 0;
+    state->spec->has_static = 0;
+    state->spec->has_dynamic = 0;
+    state->spec->has_frequency = 0;
+    state->spec->has_buckle = 0;
+    state->spec->nlgeom = (find_option(keyword, "NLGEOM") != NULL) ? 1 : 0;
+    state->spec->dynamic_explicit = 0;
+    state->spec->dynamic_direct = 0;
+    state->spec->dynamic_alpha = -0.05;
+    state->spec->dynamic_initial_increment = 1.0;
+    state->spec->dynamic_time_period = 1.0;
+    state->spec->dynamic_min_increment = 1.0e-10;
+    state->spec->dynamic_max_increment = 1.0;
+    state->spec->step_max_increments = max_increments;
+    state->spec->static_initial_increment = 1.0;
+    state->spec->static_time_period = 1.0;
+    state->spec->static_min_increment = 1.0e-6;
+    state->spec->static_max_increment = 1.0;
+    state->spec->static_direct = 0;
+    state->spec->step_time = 1.0;
+    begin_block(state, BLOCK_STEP);
+    return CCX_OK;
+}
+
+/*
+ * 处理 *STATIC 关键字：标记当前分析步为静力，并初始化增量控制默认值。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int handle_static(CcxParserState *state, const CcxKeyword *keyword)
+{
+    static const char *const allowed[] = {"DIRECT"};
+    const char *direct_text;
+    int status;
+
+    status = validate_options(keyword, allowed,
+                              sizeof(allowed) / sizeof(allowed[0]), state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (!state->spec->has_step || state->spec->step_closed) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*STATIC 必须位于未结束的 *STEP 内");
+        return state->error->code;
+    }
+    if (state->spec->has_static || state->spec->has_dynamic) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "同一分析步中 *STATIC 重复定义");
+        return state->error->code;
+    }
+    if (state->spec->has_preload) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "第二分析步不支持再次定义 *STATIC");
+        return state->error->code;
+    }
+    state->spec->has_static = 1;
+    direct_text = find_option(keyword, "DIRECT");
+    if (direct_text != NULL && *direct_text != '\0') {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*STATIC 的 DIRECT 选项不接受取值");
+        return state->error->code;
+    }
+    state->spec->static_direct = (direct_text != NULL) ? 1 : 0;
+    state->spec->static_initial_increment = 1.0;
+    state->spec->static_time_period = 1.0;
+    state->spec->static_min_increment = 1.0e-6;
+    state->spec->static_max_increment = 1.0;
+    begin_block(state, BLOCK_STATIC);
+    return CCX_OK;
+}
+
+/*
+ * 处理 *DYNAMIC 关键字：解析隐式 HHT 或显式中心差分动力步选项。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int handle_dynamic(CcxParserState *state, const CcxKeyword *keyword)
+{
+    static const char *const allowed[] = {"ALPHA", "EXPLICIT", "DIRECT"};
+    const char *alpha_text;
+    const char *explicit_text;
+    const char *direct_text;
+    double alpha = -0.05;
+    int status;
+
+    status = validate_options(keyword, allowed,
+                              sizeof(allowed) / sizeof(allowed[0]), state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (!state->spec->has_step || state->spec->step_closed) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*DYNAMIC 必须位于未结束的 *STEP 内");
+        return state->error->code;
+    }
+    if (state->spec->has_static || state->spec->has_dynamic ||
+        state->spec->has_frequency || state->spec->has_buckle) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "同一分析步中分析类型重复定义");
+        return state->error->code;
+    }
+    explicit_text = find_option(keyword, "EXPLICIT");
+    direct_text = find_option(keyword, "DIRECT");
+    if (explicit_text != NULL && *explicit_text != '\0') {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*DYNAMIC 的 EXPLICIT 选项不接受取值");
+        return state->error->code;
+    }
+    if (direct_text != NULL && *direct_text != '\0') {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*DYNAMIC 的 DIRECT 选项不接受取值");
+        return state->error->code;
+    }
+    alpha_text = find_option(keyword, "ALPHA");
+    if (alpha_text != NULL) {
+        if (explicit_text != NULL) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*DYNAMIC,EXPLICIT 不接受 ALPHA 选项");
+            return state->error->code;
+        }
+        if (*alpha_text == '\0' ||
+            !ccx_parse_double(alpha_text, &alpha) ||
+            alpha < -1.0 / 3.0 - 1.0e-12 || alpha > 1.0e-12) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*DYNAMIC ALPHA 必须位于 [-1/3,0]");
+            return state->error->code;
+        }
+        if (alpha < -1.0 / 3.0) {
+            alpha = -1.0 / 3.0;
+        } else if (alpha > 0.0) {
+            alpha = 0.0;
+        }
+    }
+    state->spec->has_dynamic = 1;
+    state->spec->dynamic_explicit = (explicit_text != NULL) ? 1 : 0;
+    state->spec->dynamic_direct = (direct_text != NULL) ? 1 : 0;
+    state->spec->dynamic_alpha = alpha;
+    state->spec->dynamic_initial_increment = 1.0;
+    state->spec->dynamic_time_period = 1.0;
+    state->spec->dynamic_min_increment = 1.0e-10;
+    state->spec->dynamic_max_increment = 1.0;
+    begin_block(state, BLOCK_DYNAMIC);
+    return CCX_OK;
+}
+
+/*
+ * 处理 *DAMPING 关键字：解析全局 Rayleigh 阻尼系数。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int handle_damping(CcxParserState *state, const CcxKeyword *keyword)
+{
+    static const char *const allowed[] = {"ALPHA", "BETA", "STRUCTURAL"};
+    const char *alpha_text;
+    const char *beta_text;
+    const char *structural_text;
+    double alpha = state->spec->rayleigh_alpha;
+    double beta = state->spec->rayleigh_beta;
+    int status;
+    int has_value = 0;
+
+    if (state->spec->has_step) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*DAMPING 必须位于 *STEP 之前");
+        return state->error->code;
+    }
+    status = validate_options(keyword, allowed,
+                              sizeof(allowed) / sizeof(allowed[0]), state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    structural_text = find_option(keyword, "STRUCTURAL");
+    if (structural_text != NULL) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*DAMPING,STRUCTURAL 尚未纳入，当前只支持 ALPHA/BETA "
+                      "Rayleigh 阻尼");
+        return state->error->code;
+    }
+    alpha_text = find_option(keyword, "ALPHA");
+    beta_text = find_option(keyword, "BETA");
+    if (alpha_text == NULL && beta_text == NULL) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*DAMPING 需要 ALPHA 或 BETA 选项");
+        return state->error->code;
+    }
+    if (alpha_text != NULL) {
+        if (*alpha_text == '\0' || !ccx_parse_double(alpha_text, &alpha) ||
+            alpha < 0.0 || !isfinite(alpha)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*DAMPING ALPHA 必须为非负有限数");
+            return state->error->code;
+        }
+        has_value = 1;
+    }
+    if (beta_text != NULL) {
+        if (*beta_text == '\0' || !ccx_parse_double(beta_text, &beta) ||
+            beta < 0.0 || !isfinite(beta)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*DAMPING BETA 必须为非负有限数");
+            return state->error->code;
+        }
+        has_value = 1;
+    }
+    if (has_value) {
+        state->spec->rayleigh_alpha = alpha;
+        state->spec->rayleigh_beta = beta;
+        state->spec->rayleigh_damping_defined = 1;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 处理 *FREQUENCY 关键字：标记当前分析步为模态分析。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int handle_frequency(CcxParserState *state, const CcxKeyword *keyword)
+{
+    int status;
+
+    status = validate_options(keyword, NULL, 0, state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (!state->spec->has_step || state->spec->step_closed) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*FREQUENCY 必须位于未结束的 *STEP 内");
+        return state->error->code;
+    }
+    if (state->spec->has_static || state->spec->has_dynamic ||
+        state->spec->has_frequency ||
+        state->spec->has_buckle) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "同一分析步中分析类型重复定义");
+        return state->error->code;
+    }
+    if (state->spec->step_max_increments != 0) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*STEP,INC 仅支持 *DYNAMIC 分析步");
+        return state->error->code;
+    }
+    state->spec->has_frequency = 1;
+    state->spec->eigen_count = 1;
+    state->spec->frequency_lower = 0.0;
+    state->spec->frequency_upper = 0.0;
+    begin_block(state, BLOCK_FREQUENCY);
+    return CCX_OK;
+}
+
+/*
+ * 处理 *BUCKLE 关键字：标记当前分析步为线性屈曲分析。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int handle_buckle(CcxParserState *state, const CcxKeyword *keyword)
+{
+    int status;
+
+    status = validate_options(keyword, NULL, 0, state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (!state->spec->has_step || state->spec->step_closed) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*BUCKLE 必须位于未结束的 *STEP 内");
+        return state->error->code;
+    }
+    if (state->spec->has_static || state->spec->has_dynamic ||
+        state->spec->has_frequency ||
+        state->spec->has_buckle) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "同一分析步中分析类型重复定义");
+        return state->error->code;
+    }
+    if (state->spec->step_max_increments != 0) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*STEP,INC 仅支持 *DYNAMIC 分析步");
+        return state->error->code;
+    }
+    state->spec->has_buckle = 1;
+    state->spec->eigen_count = 1;
+    state->spec->buckle_tolerance = 1.0e-8;
+    begin_block(state, BLOCK_BUCKLE);
+    return CCX_OK;
+}
+
+/*
+ * 解析频率选项文本为非负整数；缺省时保留默认值 1，0 表示关闭该打印。
+ * text：选项文本；value：输出频率；state：解析器状态。
+ * 返回值：成功返回 CCX_OK，否则返回 CCX_ERR_INPUT。
+ */
+int parse_frequency_option(const char *text, double *value,
+                                  CcxParserState *state)
+{
+    ccx_int frequency;
+
+    if (!ccx_parse_int64(text, &frequency) || frequency < 0 ||
+        frequency > INT_MAX) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "FREQUENCY 必须为非负整数且不超过 INT_MAX");
+        return state->error->code;
+    }
+    *value = (double)frequency;
+    return CCX_OK;
+}
+
+/*
+ * 处理 *END STEP 关键字：检查先前块完整性并结束当前分析步。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int handle_end_step(CcxParserState *state, const CcxKeyword *keyword)
+{
+    int status;
+
+    status = validate_options(keyword, NULL, 0, state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (!state->spec->has_step ||
+        !(state->spec->has_static || state->spec->has_frequency ||
+          state->spec->has_buckle || state->spec->has_dynamic)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*END STEP 前缺少 *STEP 或分析类型");
+        return state->error->code;
+    }
+    if (state->spec->step_closed) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*END STEP 重复定义");
+        return state->error->code;
+    }
+    state->spec->step_closed = 1;
+    state->block = BLOCK_NONE;
+    state->block_line = 0;
+    state->block_data_count = 0;
+    return CCX_OK;
+}

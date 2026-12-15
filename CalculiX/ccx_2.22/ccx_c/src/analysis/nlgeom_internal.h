@@ -1,0 +1,163 @@
+/*
+ * 几何非线性静力分析模块内部头文件。
+ * 声明拆分后的模块内部共享类型、常量和跨源文件辅助函数，不对外公开。
+ */
+
+#ifndef NLGEOM_INTERNAL_H
+#define NLGEOM_INTERNAL_H
+
+#include "analysis.h"
+#include "beam.h"
+#include "connection.h"
+#include "contact.h"
+#include "element.h"
+#include "material.h"
+#include "material_nl.h"
+#include "shell.h"
+#include "solver.h"
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define CCX_NL_PI 3.14159265358979323846
+
+/*
+ * 几何非线性分析中每个单元的缓存数据。
+ * 单元、截面、材料指针只读引用模型；参考几何、局部刚度和局部刚度矩阵由缓存拥有。
+ */
+typedef struct CcxNlElementCache {
+    const CcxElement *element;              /* 单元指针，不拥有内存。 */
+    const CcxSection *section;              /* 截面指针，不拥有内存。 */
+    const CcxMaterial *base_material;       /* 模型原始材料指针，不拥有内存。 */
+    const CcxMaterial *material;            /* 当前使用的材料指针，指向解析副本。 */
+    CcxMaterial resolved_material;          /* 按单元平均温度解析的材料副本。 */
+    double average_initial_temperature;     /* 单元节点初始温度加权平均值。 */
+    double material_temperature;            /* 解析副本当前对应的单元平均总温度。 */
+    int material_temperature_valid;         /* 解析副本是否已按当前平均温度更新。 */
+    const CcxElementTypeInfo *info;         /* 单元类型静态信息。 */
+    int node_count;                         /* 单元节点数量。 */
+    int local_dof_count;                    /* 单元局部自由度数。 */
+    double length_scale;                    /* 数值切线差分使用的长度尺度。 */
+    double reference_coordinates[CCX_MAX_ELEMENT_NODES][3]; /* 参考节点坐标。 */
+    CcxSolidGeometry solid;                 /* 三维实体参考几何。 */
+    CcxTrussGeometry truss;                 /* 桁架参考几何。 */
+    CcxBeamGeometry beam;                   /* 梁参考几何。 */
+    CcxShellGeometry shell;                 /* 壳参考几何。 */
+    double *local_stiffness;                /* 梁/壳参考局部刚度，行主序存储。 */
+    int symmetrize_tangent;                 /* 是否把数值切线对称化。 */
+    int integration_point_count;            /* 实体单元积分点数量，非实体为 0。 */
+    ccx_int state_offset;                   /* 该单元在积分点历史数组中的起始偏移。 */
+    int small_strain;                       /* 是否采用小应变材料非线性运动学。 */
+} CcxNlElementCache;
+
+/*
+ * 多点约束展开式中的单项。
+ * index 为自由方程索引；coefficient 为展开系数。
+ */
+typedef struct NlDofTerm {
+    ccx_int index;
+    double coefficient;
+} NlDofTerm;
+
+/*
+ * 依赖自由度相对于基本自由方程的稀疏展开式。
+ */
+typedef struct NlDofExpansion {
+    int count;
+    int capacity;
+    NlDofTerm *terms;
+} NlDofExpansion;
+
+/*
+ * 几何非线性静力求解工作区。
+ * 拥有自由度映射、载荷/残差向量、稀疏切线矩阵条目和单元缓存。
+ */
+typedef struct CcxNlWorkspace {
+    const CcxModel *model;                  /* 模型指针，不拥有内存。 */
+    const CcxAnalysisSpec *spec;            /* 分析请求指针，不拥有内存。 */
+    CcxNlElementCache *elements;            /* 单元缓存数组。 */
+    ccx_int element_count;                  /* 单元缓存数量。 */
+    unsigned char *active;                  /* 全局自由度活动掩码。 */
+    unsigned char *fixed;                   /* 全局自由度固定掩码。 */
+    ccx_int *free_index;                    /* 全局自由度到自由方程的映射。 */
+    NlDofExpansion *expansions;             /* 依赖自由度的自由方程展开式。 */
+    size_t global_dof_count;                /* 全部 6 自由度节点总数。 */
+    size_t free_count;                      /* 自由方程数量。 */
+    double *u_free;                         /* 当前自由方程位移。 */
+    double *work_u;                         /* 单次增量尝试的工作位移。 */
+    double *u_global;                       /* 当前整体自由度向量。 */
+    double *prescribed_global;              /* 各整体自由度的指定位移参考值。 */
+    ccx_int *prescribed_amplitude;          /* 各整体自由度的振幅索引，-1 表示无振幅。 */
+    double *temperature_target;             /* 各节点目标温度。 */
+    double *temperature_change;             /* 各节点当前温度相对初始温度的变化。 */
+    double *temperature_total;              /* 各节点当前总温度。 */
+    int has_temperature;                    /* 是否读取了节点温度目标。 */
+    double committed_time;                  /* 上一个收敛增量结束时的分析步时间。 */
+    double *external_global;                /* 参考构型全量外载荷。 */
+    double *external_free;                  /* 参考构型自由方程外载荷。 */
+    double *internal_global;                /* 当前构型整体内力。 */
+    double *internal_free;                  /* 当前构型自由方程内力。 */
+    double *residual;                       /* 自由方程平衡残差。 */
+    double *correction;                     /* 当前 Newton 修正向量。 */
+    double *trial_u;                        /* 线搜索试验位移。 */
+    double *local_f;                        /* 单元局部内力工作数组。 */
+    double *local_k;                        /* 单元局部切线工作数组。 */
+    double *local_u;                        /* 单元局部位移工作数组。 */
+    ccx_int *global_dof;                    /* 单元局部到整体自由度映射。 */
+    CcxSolverEntry *entries;                /* 稀疏切线矩阵条目。 */
+    size_t entry_count;                     /* 当前稀疏条目数量。 */
+    size_t entry_capacity;                  /* 稀疏条目数组容量。 */
+    double *diagonal;                       /* 自由方程切线对角线。 */
+    int use_dense;                          /* 是否使用稠密非对称线性求解器。 */
+    CcxMaterialHistory *history;            /* 已提交的积分点材料历史。 */
+    CcxMaterialHistory *trial_history;      /* 当前试验位移下的积分点材料历史。 */
+    size_t state_count;                     /* 实体积分点历史总数。 */
+    ccx_int history_count;                  /* 已记录的收敛增量数。 */
+    ccx_int history_capacity;               /* 增量历史数组容量。 */
+    ccx_int *history_increments;            /* 每个收敛增量的序号。 */
+    double *history_times;                  /* 每个收敛增量的分析步时间。 */
+    ccx_int *history_iterations;            /* 每个收敛增量的迭代次数。 */
+    double *history_residuals;              /* 每个收敛增量的相对自由方程残差。 */
+    CcxContactWorkspace contact;            /* 接触与绑定求解工作区。 */
+} CcxNlWorkspace;
+
+/*
+ * 接触装配回调上下文。
+ * 保存求解工作区、错误对象和稀疏条目追加失败标志。
+ */
+typedef struct CcxNlContactSink {
+    CcxNlWorkspace *workspace;              /* 目标求解工作区。 */
+    CcxError *error;                        /* 矩阵条目分配错误对象。 */
+    int failed;                             /* 稀疏条目追加失败时为 1。 */
+} CcxNlContactSink;
+
+/* 模块内部跨文件函数声明。 */
+int nl_resolve_dependent_dof(const CcxModel *model, ccx_int dof, const ccx_int *dep_equation, const ccx_int *free_index, const unsigned char *active, const unsigned char *fixed, NlDofExpansion *expansions, unsigned char *state, CcxError *error);
+void nl_element_global_dofs(const CcxElement *element, ccx_int *global_dof);
+void nl_mat3_vec(double matrix[3][3], const double vector[3], double result[3]);
+void nl_mat3_mul(double left[3][3], double right[3][3], double result[3][3]);
+void nl_mat3_transpose(double matrix[3][3], double result[3][3]);
+double nl_mat3_det(double matrix[3][3]);
+void nl_rotation_exp(const double rotation_vector[3], double result[3][3]);
+void nl_rotation_log(double rotation[3][3], double rotation_vector[3]);
+int nl_rotation_between(const double from[3], const double to[3], double result[3][3], CcxError *error);
+void nl_transform_vector_to_global(double axes[3][3], int node_count, const double *local_values, double *global_values);
+void nl_transform_matrix_to_local(double axes[3][3], int node_count, int dof_count, const double *global_matrix, double *local_matrix);
+int nl_build_element_cache(const CcxModel *model, ccx_int element_index, CcxNlElementCache *cache, CcxError *error);
+int nl_update_element_temperature_material( CcxNlElementCache *cache, const double *temperature_total, CcxError *error);
+int nl_solid_internal(const CcxNlElementCache *cache, const double *u_local, double *f_local, double *k_local, CcxSolidPointResult *points, int *point_count, const CcxMaterialHistory *history, CcxMaterialHistory *trial_history, const double *nodal_temperature, const double *nodal_total_temperature, double time_increment, double step_time, CcxError *error);
+int nl_truss_internal(const CcxNlElementCache *cache, const double *u_local, double *f_local, double *k_local, const double *nodal_temperature_change, CcxError *error);
+int nl_connection_internal(const CcxNlElementCache *cache, const double *u_local, double *f_local, double *k_local, CcxError *error);
+int nl_beam_local_deformation(const CcxNlElementCache *cache, const double *u_local, double *d_local, double axes_current[3][3], CcxError *error);
+int nl_shell_local_deformation(const CcxNlElementCache *cache, const double *u_local, double *d_local, double axes_current[3][3], CcxError *error);
+int nl_numerical_tangent( const CcxNlElementCache *cache, const double *u_local, double *f_local, double *k_local, int (*force_function)(const CcxNlElementCache *, const double *, double *, const double *, CcxError *), const double *nodal_temperature_change, CcxError *error);
+int nl_element_internal(const CcxNlElementCache *cache, const double *u_local, double *f_local, double *k_local, const CcxMaterialHistory *history, CcxMaterialHistory *trial_history, const double *nodal_temperature, const double *nodal_total_temperature, double time_increment, double step_time, CcxError *error);
+int nl_assemble_external_loads(CcxNlWorkspace *workspace, double time, CcxError *error);
+int nl_assemble_system(CcxNlWorkspace *workspace, const double *u_free, double time, int tangent_needed, double *residual_norm, CcxError *error);
+double nl_vector_norm(const double *vector, size_t count);
+int nl_dense_solve(size_t equation_count, const CcxSolverEntry *entries, size_t entry_count, const double *rhs, double *solution, CcxError *error);
+int nl_prepare_result(CcxNlWorkspace *workspace, CcxStaticResult *result, CcxError *error);
+int nl_collect_element_results(CcxNlWorkspace *workspace, CcxStaticResult *result, CcxError *error);
+
+#endif /* NLGEOM_INTERNAL_H */

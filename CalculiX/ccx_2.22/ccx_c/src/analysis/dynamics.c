@@ -1,0 +1,770 @@
+/*
+ * 结构动力学：dynamics 源文件。
+ */
+
+#include "dynamics_internal.h"
+
+/*
+ * 执行隐式 HHT-α / Newmark 结构动力学时间积分。
+ * model：模型；spec：分析请求；system：动力系统；result：结果；u_free、v_free、
+ * a_free：初始自由方程状态；time_period：分析步总时间；stride：快照间隔；
+ * store_energy：是否保存能量；error：错误对象。
+ * 返回值：成功返回 CCX_OK，求解或输入失败返回相应错误码。
+ */
+static int dyn_run_implicit(const CcxModel *model,
+                            const CcxAnalysisSpec *spec,
+                            CcxDynamicSystem *system,
+                            CcxStaticResult *result, double *u_free,
+                            double *v_free, double *a_free,
+                            double time_period, ccx_int stride,
+                            int store_energy, CcxError *error)
+{
+    const double alpha = spec->dynamic_alpha;
+    const double gamma = 0.5 - alpha;
+    const double beta = 0.25 * (1.0 - alpha) * (1.0 - alpha);
+    double time = 0.0;
+    double increment_size = spec->dynamic_initial_increment;
+    double min_time_step = 0.0;
+    double max_time_step = 0.0;
+    ccx_int increment = 0;
+    ccx_int max_increments = spec->step_max_increments > 0
+                                 ? spec->step_max_increments
+                                 : 100000;
+    double *f_old = NULL;
+    double *f_new = NULL;
+    double *rhs = NULL;
+    double *u_pred = NULL;
+    double *v_pred = NULL;
+    double *u_new = NULL;
+    double *a_new = NULL;
+    double *v_new = NULL;
+    double *temp = NULL;
+    double *ma_pred = NULL;
+    double *c_temp = NULL;
+    double *k_uold = NULL;
+    double *k_eff_solution = NULL;
+    CcxSolverEntry *k_effective = NULL;
+    size_t k_effective_count = 0;
+    CcxSolverInfo solver_info;
+    int status = CCX_OK;
+    ccx_int i;
+
+    if (!(increment_size > 0.0)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "隐式动力学初始增量必须为正");
+        return error->code;
+    }
+    increment_size = spec->dynamic_initial_increment;
+    if (spec->dynamic_max_increment > 0.0 &&
+        increment_size > spec->dynamic_max_increment) {
+        increment_size = spec->dynamic_max_increment;
+    }
+    if (spec->dynamic_min_increment > 0.0 &&
+        increment_size < spec->dynamic_min_increment) {
+        increment_size = spec->dynamic_min_increment;
+    }
+    if (increment_size > time_period) {
+        increment_size = time_period;
+    }
+    f_old = (double *)calloc((size_t)system->free_count, sizeof(*f_old));
+    f_new = (double *)calloc((size_t)system->free_count, sizeof(*f_new));
+    rhs = (double *)calloc((size_t)system->free_count, sizeof(*rhs));
+    u_pred = (double *)calloc((size_t)system->free_count, sizeof(*u_pred));
+    v_pred = (double *)calloc((size_t)system->free_count, sizeof(*v_pred));
+    u_new = (double *)calloc((size_t)system->free_count, sizeof(*u_new));
+    a_new = (double *)calloc((size_t)system->free_count, sizeof(*a_new));
+    v_new = (double *)calloc((size_t)system->free_count, sizeof(*v_new));
+    temp = (double *)calloc((size_t)system->free_count, sizeof(*temp));
+    ma_pred = (double *)calloc((size_t)system->free_count, sizeof(*ma_pred));
+    c_temp = (double *)calloc((size_t)system->free_count, sizeof(*c_temp));
+    k_uold = (double *)calloc((size_t)system->free_count, sizeof(*k_uold));
+    k_eff_solution = (double *)calloc((size_t)system->free_count,
+                                      sizeof(*k_eff_solution));
+    if (f_old == NULL || f_new == NULL || rhs == NULL || u_pred == NULL ||
+        v_pred == NULL || u_new == NULL || a_new == NULL || v_new == NULL ||
+        temp == NULL || ma_pred == NULL || c_temp == NULL || k_uold == NULL ||
+        k_eff_solution == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配隐式动力学工作数组失败");
+        status = error->code;
+        goto cleanup;
+    }
+    dyn_evaluate_load_vector(model, &system->loads, 0.0, system->free_count,
+                             system->global_dof_count, f_old, NULL);
+    while (time < time_period - 1.0e-12 * time_period) {
+        double step = increment_size;
+        double remaining = time_period - time;
+        double cm;
+        double cc;
+        double ck;
+        double gamma_over_beta_h;
+
+        if (remaining < step) {
+            step = remaining;
+        }
+        if (increment >= max_increments) {
+            ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                          "隐式动力学达到 *STEP,INC 增量上限");
+            status = error->code;
+            goto cleanup;
+        }
+        if (increment == 0 || step < min_time_step) {
+            min_time_step = step;
+        }
+        if (step > max_time_step) {
+            max_time_step = step;
+        }
+        cm = 1.0 / (beta * step * step);
+        cc = (1.0 + alpha) * gamma / (beta * step);
+        ck = 1.0 + alpha;
+        gamma_over_beta_h = gamma / (beta * step);
+        for (i = 0; i < system->free_count; ++i) {
+            u_pred[i] = u_free[i] + step * v_free[i] +
+                        step * step * (0.5 - beta) * a_free[i];
+            v_pred[i] = v_free[i] + step * (1.0 - gamma) * a_free[i];
+        }
+        dyn_evaluate_load_vector(model, &system->loads, time + step,
+                                 system->free_count,
+                                 system->global_dof_count, f_new, NULL);
+        dyn_matvec(system->mass, system->mass_count, system->free_count,
+                   u_pred, ma_pred);
+        for (i = 0; i < system->free_count; ++i) {
+            temp[i] = (1.0 + alpha) *
+                          (gamma_over_beta_h * u_pred[i] - v_pred[i]) +
+                      alpha * v_free[i];
+        }
+        dyn_matvec(system->damping, system->damping_count, system->free_count,
+                   temp, c_temp);
+        dyn_matvec(system->stiffness, system->stiffness_count,
+                   system->free_count, u_free, k_uold);
+        for (i = 0; i < system->free_count; ++i) {
+            rhs[i] = (1.0 + alpha) * f_new[i] - alpha * f_old[i] +
+                     cm * ma_pred[i] + c_temp[i] + alpha * k_uold[i];
+        }
+        status = dyn_combine_entries(
+            system->mass, system->mass_count, cm, system->damping,
+            system->damping_count, cc, system->stiffness,
+            system->stiffness_count, ck, &k_effective, &k_effective_count,
+            error);
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
+        memset(&solver_info, 0, sizeof(solver_info));
+        status = ccx_solver_spooles_solve(system->free_count, k_effective,
+                                          k_effective_count, rhs,
+                                          k_eff_solution, &solver_info, error);
+        free(k_effective);
+        k_effective = NULL;
+        k_effective_count = 0;
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
+        for (i = 0; i < system->free_count; ++i) {
+            u_new[i] = k_eff_solution[i];
+            a_new[i] = (u_new[i] - u_pred[i]) / (beta * step * step);
+            v_new[i] = v_pred[i] + gamma * step * a_new[i];
+            u_free[i] = u_new[i];
+            v_free[i] = v_new[i];
+            a_free[i] = a_new[i];
+        }
+        time += step;
+        if (step == remaining) {
+            time = time_period;
+        }
+        memcpy(f_old, f_new, (size_t)system->free_count * sizeof(*f_old));
+        ++increment;
+        if ((stride > 0 && (increment % stride) == 0) ||
+            time >= time_period - 1.0e-12 * time_period) {
+            status = dyn_store_snapshot(model, system, result, u_free, v_free,
+                                        a_free, time, increment, store_energy,
+                                        error);
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
+        }
+    }
+    result->dynamic_increment_count = increment;
+    result->dynamic_min_time_step = min_time_step;
+    result->dynamic_max_time_step = max_time_step;
+    result->dynamic_critical_time_step = 0.0;
+    status = CCX_OK;
+
+cleanup:
+    free(k_effective);
+    free(k_eff_solution);
+    free(k_uold);
+    free(c_temp);
+    free(ma_pred);
+    free(temp);
+    free(v_new);
+    free(a_new);
+    free(u_new);
+    free(v_pred);
+    free(u_pred);
+    free(rhs);
+    free(f_new);
+    free(f_old);
+    return status;
+}
+
+/*
+ * 执行显式中心差分结构动力学时间积分。
+ * model：模型；spec：分析请求；system：动力系统；result：结果；u_free、v_free、
+ * a_free：初始自由方程状态；time_period：分析步总时间；stride：快照间隔；
+ * store_energy：是否保存能量；error：错误对象。
+ * 返回值：成功返回 CCX_OK，求解或输入失败返回相应错误码。
+ */
+static int dyn_run_explicit(const CcxModel *model,
+                            const CcxAnalysisSpec *spec,
+                            CcxDynamicSystem *system,
+                            CcxStaticResult *result, double *u_free,
+                            double *v_free, double *a_free,
+                            double time_period, ccx_int stride,
+                            int store_energy, CcxError *error)
+{
+    double *mass_diagonal = NULL;
+    double *f_new = NULL;
+    double *kv = NULL;
+    double *cv = NULL;
+    double *u_new = NULL;
+    double *v_half = NULL;
+    double *v_new = NULL;
+    double *a_new = NULL;
+    double *rhs_new = NULL;
+    CcxSolverEntry *mass_entries = NULL;
+    size_t mass_entry_count = 0;
+    CcxSolverInfo mass_info;
+    int use_beam_offset_mass = ccx_dynamics_model_has_beam_offset(model);
+    double stable;
+    double step;
+    double time = 0.0;
+    double min_time_step = 0.0;
+    double max_time_step = 0.0;
+    ccx_int increment = 0;
+    ccx_int max_increments = spec->step_max_increments > 0
+                                 ? spec->step_max_increments
+                                 : 1000000;
+    ccx_int i;
+    int status = CCX_OK;
+
+    if (use_beam_offset_mass) {
+        status = dyn_build_explicit_mass(model, system, &mass_entries,
+                                         &mass_entry_count, &mass_diagonal,
+                                         error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    } else {
+        status = dyn_build_lumped_free_mass(system, &mass_diagonal, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    stable = dyn_explicit_stable_step(system, mass_diagonal, error);
+    if (error->code != CCX_OK) {
+        free(mass_diagonal);
+        return error->code;
+    }
+    result->dynamic_critical_time_step = stable;
+    if (stable > 0.0) {
+        step = 0.8 * stable;
+        if (spec->dynamic_initial_increment > 0.0 &&
+            spec->dynamic_initial_increment < step) {
+            step = spec->dynamic_initial_increment;
+        }
+    } else {
+        step = spec->dynamic_initial_increment;
+        if (!(step > 0.0)) {
+            step = time_period / 1000.0;
+        }
+    }
+    if (spec->dynamic_max_increment > 0.0 && step > spec->dynamic_max_increment) {
+        step = spec->dynamic_max_increment;
+    }
+    if (step > time_period) {
+        step = time_period;
+    }
+    if (!(step > 0.0)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "显式动力学时间增量必须为正");
+        free(mass_diagonal);
+        return error->code;
+    }
+    f_new = (double *)calloc((size_t)system->free_count, sizeof(*f_new));
+    kv = (double *)calloc((size_t)system->free_count, sizeof(*kv));
+    cv = (double *)calloc((size_t)system->free_count, sizeof(*cv));
+    u_new = (double *)calloc((size_t)system->free_count, sizeof(*u_new));
+    v_half = (double *)calloc((size_t)system->free_count, sizeof(*v_half));
+    v_new = (double *)calloc((size_t)system->free_count, sizeof(*v_new));
+    a_new = (double *)calloc((size_t)system->free_count, sizeof(*a_new));
+    rhs_new = (double *)calloc((size_t)system->free_count, sizeof(*rhs_new));
+    if (f_new == NULL || kv == NULL || cv == NULL ||
+        u_new == NULL || v_half == NULL || v_new == NULL || a_new == NULL ||
+        rhs_new == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配显式动力学工作数组失败");
+        status = error->code;
+        goto cleanup;
+    }
+    while (time < time_period - 1.0e-12 * time_period) {
+        double h = step;
+        double remaining = time_period - time;
+
+        if (remaining < h) {
+            h = remaining;
+        }
+        if (increment >= max_increments) {
+            ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                          "显式动力学达到 *STEP,INC 增量上限");
+            status = error->code;
+            goto cleanup;
+        }
+        if (increment == 0 || h < min_time_step) {
+            min_time_step = h;
+        }
+        if (h > max_time_step) {
+            max_time_step = h;
+        }
+        for (i = 0; i < system->free_count; ++i) {
+            v_half[i] = v_free[i] + 0.5 * h * a_free[i];
+        }
+        for (i = 0; i < system->free_count; ++i) {
+            u_new[i] = u_free[i] + h * v_half[i];
+        }
+        dyn_evaluate_load_vector(model, &system->loads, time + h,
+                                 system->free_count,
+                                 system->global_dof_count, f_new, NULL);
+        dyn_matvec(system->stiffness, system->stiffness_count,
+                   system->free_count, u_new, kv);
+        dyn_matvec(system->damping, system->damping_count,
+                   system->free_count, v_half, cv);
+        if (use_beam_offset_mass) {
+            for (i = 0; i < system->free_count; ++i) {
+                rhs_new[i] = f_new[i] - cv[i] - kv[i];
+            }
+            memset(&mass_info, 0, sizeof(mass_info));
+            status = ccx_solver_spooles_solve(
+                system->free_count, mass_entries, mass_entry_count, rhs_new,
+                a_new, &mass_info, error);
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
+            for (i = 0; i < system->free_count; ++i) {
+                v_new[i] = v_half[i] + 0.5 * h * a_new[i];
+            }
+        } else {
+            for (i = 0; i < system->free_count; ++i) {
+                a_new[i] = (f_new[i] - cv[i] - kv[i]) / mass_diagonal[i];
+                v_new[i] = v_half[i] + 0.5 * h * a_new[i];
+            }
+        }
+        for (i = 0; i < system->free_count; ++i) {
+            u_free[i] = u_new[i];
+            v_free[i] = v_new[i];
+            a_free[i] = a_new[i];
+        }
+        time += h;
+        if (h == remaining) {
+            time = time_period;
+        }
+        ++increment;
+        if ((stride > 0 && (increment % stride) == 0) ||
+            time >= time_period - 1.0e-12 * time_period) {
+            status = dyn_store_snapshot(model, system, result, u_free, v_free,
+                                        a_free, time, increment, store_energy,
+                                        error);
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
+        }
+    }
+    result->dynamic_increment_count = increment;
+    result->dynamic_min_time_step = min_time_step;
+    result->dynamic_max_time_step = max_time_step;
+    status = CCX_OK;
+
+cleanup:
+    free(a_new);
+    free(v_new);
+    free(v_half);
+    free(u_new);
+    free(cv);
+    free(kv);
+    free(f_new);
+    free(rhs_new);
+    free(mass_entries);
+    free(mass_diagonal);
+    return status;
+}
+
+/*
+ * 执行一个线性隐式或显式结构动力学分析步。
+ * model：已解析模型；spec：分析请求；result：调用前初始化的结果；
+ * error：错误对象。返回值：成功返回 CCX_OK，失败返回相应错误码。
+ * 该入口支持线性弹性单元、*EQUATION 多点约束、零位移固定边界、
+ * 初始位移/速度、Rayleigh 阻尼、阻尼器单元和 *AMPLITUDE 载荷。
+ */
+int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
+                        CcxStaticResult *result, CcxError *error)
+{
+    CcxDynamicSystem system;
+    CcxStaticResult preload_result;
+    double *u_free = NULL;
+    double *v_free = NULL;
+    double *a_free = NULL;
+    double *f0 = NULL;
+    double *rhs = NULL;
+    double *kv = NULL;
+    double *cv = NULL;
+    double *local_stiffness = NULL;
+    double *local_mass = NULL;
+    double *local_damping = NULL;
+    ccx_int *global_dof = NULL;
+    CcxSolverEntry *dash_entries = NULL;
+    size_t dash_count = 0;
+    size_t dash_capacity = 0;
+    size_t k_capacity = 0;
+    size_t m_capacity = 0;
+    ccx_int global_dof_count;
+    size_t global_dof_size;
+    ccx_int free_count;
+    ccx_int stride;
+    int store_energy;
+    int has_preload;
+    int status = CCX_OK;
+    int i;
+    size_t element_index;
+    ccx_int q;
+    double max_mass = 0.0;
+    double mass_tolerance;
+    double time_period;
+
+    memset(&system, 0, sizeof(system));
+    ccx_static_result_init(&preload_result);
+    if (spec == NULL || model == NULL || result == NULL || error == NULL) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "动力学分析参数为空");
+        return error->code;
+    }
+    if (!spec->has_dynamic) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "当前分析步不是 *DYNAMIC");
+        return error->code;
+    }
+    if (spec->nlgeom) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "当前阶段动力学只支持线性弹性，不接受 NLGEOM");
+        return error->code;
+    }
+    if (ccx_model_has_material_nonlinearity(model)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "当前阶段动力学不支持 *PLASTIC 或 *HYPERELASTIC");
+        return error->code;
+    }
+    if (model->contact_pair_count > 0 || model->tie_count > 0) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "当前阶段动力学不支持接触或绑定");
+        return error->code;
+    }
+    if (spec->temperature_count > 0) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "当前阶段动力学不支持温度载荷");
+        return error->code;
+    }
+    {
+        size_t dload_index;
+
+        for (dload_index = 0;
+             dload_index < (size_t)model->dload_count; ++dload_index) {
+            if (model->dloads[dload_index].kind == CCX_DLOAD_CENTRIF) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "动力分析不支持 *DLOAD CENTRIF 离心载荷");
+                return error->code;
+            }
+        }
+    }
+    if (ccx_model_has_nonzero_constraint(model)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "非零指定位移仅支持静力分析，动力学只支持固定零位移");
+        return error->code;
+    }
+    if (spec->el_file_peeq || spec->el_print_peeq ||
+        spec->el_print_cent) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "当前阶段动力学不支持 PEEQ 或 CENT 输出");
+        return error->code;
+    }
+    if (spec->node_print_nt) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "当前阶段动力学不支持 NT 温度输出");
+        return error->code;
+    }
+    status = ccx_analysis_validate_model(model, spec, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = ccx_analysis_build_active_mask(model, &system.active, error);
+    if (status != CCX_OK) {
+        goto cleanup;
+    }
+    global_dof_count = model->node_count * 6;
+    global_dof_size = (size_t)global_dof_count;
+    system.node_count = model->node_count;
+    system.global_dof_count = global_dof_count;
+    system.rayleigh_alpha = spec->rayleigh_alpha;
+    system.rayleigh_beta = spec->rayleigh_beta;
+    system.fixed = (unsigned char *)calloc(
+        global_dof_size > 0 ? global_dof_size : 1, sizeof(*system.fixed));
+    if (system.fixed == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配固定自由度掩码失败");
+        status = error->code;
+        goto cleanup;
+    }
+    for (element_index = 0; element_index < (size_t)model->constraint_count;
+         ++element_index) {
+        ccx_int node = model->constraints[element_index].node_index;
+        for (i = 0; i < 6; ++i) {
+            if ((model->constraints[element_index].dof_mask &
+                 (1U << (unsigned int)i)) != 0) {
+                system.fixed[node * 6 + i] = 1;
+            }
+        }
+    }
+    status = dyn_build_dof_map(model, system.active, system.fixed,
+                               &system.free_index, &system.expansions,
+                               &system.free_count, error);
+    if (status != CCX_OK) {
+        goto cleanup;
+    }
+    free_count = system.free_count;
+    system.mass_diagonal = (double *)calloc((size_t)free_count,
+                                            sizeof(*system.mass_diagonal));
+    system.lumped_global = (double *)calloc(
+        global_dof_size > 0 ? global_dof_size : 1, sizeof(*system.lumped_global));
+    local_stiffness = (double *)malloc(
+        CCX_MAX_ELEMENT_DOFS * CCX_MAX_ELEMENT_DOFS * sizeof(*local_stiffness));
+    local_mass = (double *)malloc(
+        CCX_MAX_ELEMENT_DOFS * CCX_MAX_ELEMENT_DOFS * sizeof(*local_mass));
+    local_damping = (double *)malloc(
+        CCX_MAX_ELEMENT_DOFS * CCX_MAX_ELEMENT_DOFS * sizeof(*local_damping));
+    global_dof = (ccx_int *)malloc(CCX_MAX_ELEMENT_DOFS * sizeof(*global_dof));
+    if (system.mass_diagonal == NULL || system.lumped_global == NULL ||
+        local_stiffness == NULL || local_mass == NULL ||
+        local_damping == NULL || global_dof == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配动力学装配数组失败");
+        status = error->code;
+        goto cleanup;
+    }
+    for (element_index = 0; element_index < (size_t)model->element_count;
+         ++element_index) {
+        const CcxElement *element = &model->elements[element_index];
+        const CcxElementTypeInfo *info = ccx_element_type_info(element->type);
+        int local_count = element->node_count * info->dof_per_node;
+        int local_i;
+        int local_j;
+        double row_sum;
+
+        dyn_element_global_dofs(element, global_dof);
+        status = dyn_element_local_matrices(model, element, local_stiffness,
+                                            local_mass, local_damping, error);
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
+        status = dyn_assemble_element_matrix(
+            local_stiffness, local_count, global_dof, &system,
+            &system.stiffness, &system.stiffness_count, &k_capacity, NULL,
+            error);
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
+        status = dyn_assemble_element_matrix(
+            local_mass, local_count, global_dof, &system, &system.mass,
+            &system.mass_count, &m_capacity, system.mass_diagonal, error);
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
+        status = dyn_assemble_element_matrix(
+            local_damping, local_count, global_dof, &system, &dash_entries,
+            &dash_count, &dash_capacity, NULL, error);
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
+        for (local_i = 0; local_i < local_count; ++local_i) {
+            row_sum = 0.0;
+            for (local_j = 0; local_j < local_count; ++local_j) {
+                row_sum += local_mass[local_i * local_count + local_j];
+            }
+            system.lumped_global[global_dof[local_i]] += row_sum;
+        }
+    }
+    status = dyn_combine_entries(
+        system.mass, system.mass_count, spec->rayleigh_alpha,
+        system.stiffness, system.stiffness_count, spec->rayleigh_beta,
+        dash_entries, dash_count, 1.0, &system.damping, &system.damping_count,
+        error);
+    free(dash_entries);
+    dash_entries = NULL;
+    dash_count = 0;
+    if (status != CCX_OK) {
+        goto cleanup;
+    }
+    for (q = 0; q < free_count; ++q) {
+        if (fabs(system.mass_diagonal[q]) > max_mass) {
+            max_mass = fabs(system.mass_diagonal[q]);
+        }
+    }
+    mass_tolerance = 1.0e-12 * (max_mass > 1.0 ? max_mass : 1.0);
+    if (!(max_mass > 0.0)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "动力学质量矩阵为空");
+        status = error->code;
+        goto cleanup;
+    }
+    for (q = 0; q < free_count; ++q) {
+        if (!(system.mass_diagonal[q] > mass_tolerance)) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "动力自由度 %" PRId64 " 缺少质量", q + 1);
+            status = error->code;
+            goto cleanup;
+        }
+    }
+    status = dyn_build_load_set(model, &system, &system.loads, error);
+    if (status != CCX_OK) {
+        goto cleanup;
+    }
+    u_free = (double *)calloc((size_t)free_count, sizeof(*u_free));
+    v_free = (double *)calloc((size_t)free_count, sizeof(*v_free));
+    a_free = (double *)calloc((size_t)free_count, sizeof(*a_free));
+    f0 = (double *)calloc((size_t)free_count, sizeof(*f0));
+    rhs = (double *)calloc((size_t)free_count, sizeof(*rhs));
+    kv = (double *)calloc((size_t)free_count, sizeof(*kv));
+    cv = (double *)calloc((size_t)free_count, sizeof(*cv));
+    if (u_free == NULL || v_free == NULL || a_free == NULL || f0 == NULL ||
+        rhs == NULL || kv == NULL || cv == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配动力学状态向量失败");
+        status = error->code;
+        goto cleanup;
+    }
+    has_preload = spec->has_preload;
+    if (has_preload) {
+        CcxModel preload_model = *model;
+        CcxAnalysisSpec preload_spec = *spec;
+
+        preload_model.loads = spec->preload_loads;
+        preload_model.load_count = spec->preload_load_count;
+        preload_model.dloads = spec->preload_dloads;
+        preload_model.dload_count = spec->preload_dload_count;
+        preload_spec.temperatures = spec->preload_temperatures;
+        preload_spec.temperature_count = spec->preload_temperature_count;
+        preload_spec.has_preload = 0;
+        status = ccx_analyze_static(&preload_model, &preload_spec,
+                                    &preload_result, error);
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
+        status = dyn_initial_from_preload(
+            model, u_free, &preload_result, system.free_index,
+            system.expansions, global_dof_count, error);
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
+    }
+    status = dyn_prepare_initial_state(model, spec, &system, has_preload,
+                                       u_free, v_free, error);
+    if (status != CCX_OK) {
+        goto cleanup;
+    }
+    dyn_evaluate_load_vector(model, &system.loads, 0.0, free_count,
+                             global_dof_count, f0, NULL);
+    dyn_matvec(system.stiffness, system.stiffness_count, free_count, u_free, kv);
+    dyn_matvec(system.damping, system.damping_count, free_count, v_free, cv);
+    for (q = 0; q < free_count; ++q) {
+        rhs[q] = f0[q] - cv[q] - kv[q];
+    }
+    status = dyn_solve_mass_acceleration(&system, rhs, a_free, error);
+    if (status != CCX_OK) {
+        goto cleanup;
+    }
+    result->free_dof_count = free_count;
+    result->increment_count = 0;
+    result->iteration_count = 0;
+    result->final_load_factor = 1.0;
+    stride = dyn_output_stride(spec);
+    store_energy = spec->el_file_ener;
+    time_period = spec->dynamic_time_period;
+    if (spec->dynamic_explicit) {
+        status = dyn_run_explicit(model, spec, &system, result, u_free, v_free,
+                                  a_free, time_period, stride, store_energy,
+                                  error);
+    } else {
+        status = dyn_run_implicit(model, spec, &system, result, u_free, v_free,
+                                  a_free, time_period, stride, store_energy,
+                                  error);
+    }
+    if (status != CCX_OK) {
+        goto cleanup;
+    }
+    if (result->dynamic_output_count <= 0) {
+        ccx_error_set(error, CCX_ERR_SOLVER, 0, "动力学分析没有生成结果快照");
+        status = error->code;
+        goto cleanup;
+    }
+    result->displacements = (double *)calloc(
+        (size_t)model->node_count * 3, sizeof(*result->displacements));
+    result->rotations = (double *)calloc((size_t)model->node_count * 3,
+                                         sizeof(*result->rotations));
+    result->reactions = (double *)calloc((size_t)model->node_count * 3,
+                                         sizeof(*result->reactions));
+    result->reaction_moments = (double *)calloc(
+        (size_t)model->node_count * 3, sizeof(*result->reaction_moments));
+    if (result->displacements == NULL || result->rotations == NULL ||
+        result->reactions == NULL || result->reaction_moments == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配动力学最终结果数组失败");
+        status = error->code;
+        goto cleanup;
+    }
+    {
+        ccx_int last = result->dynamic_output_count - 1;
+        const double *u_last = &result->dynamic_displacements[
+            (size_t)last * (size_t)model->node_count * 6];
+        const double *r_last = &result->dynamic_reactions[
+            (size_t)last * (size_t)model->node_count * 6];
+
+        for (element_index = 0; element_index < (size_t)model->node_count;
+             ++element_index) {
+            for (i = 0; i < 3; ++i) {
+                result->displacements[element_index * 3 + (size_t)i] =
+                    u_last[element_index * 6 + (size_t)i];
+                result->rotations[element_index * 3 + (size_t)i] =
+                    u_last[element_index * 6 + 3 + (size_t)i];
+                result->reactions[element_index * 3 + (size_t)i] =
+                    r_last[element_index * 6 + (size_t)i];
+                result->reaction_moments[element_index * 3 + (size_t)i] =
+                    r_last[element_index * 6 + 3 + (size_t)i];
+            }
+        }
+    }
+    result->max_free_residual = 0.0;
+    result->is_dynamic = 1;
+    result->is_explicit = spec->dynamic_explicit;
+    result->is_nonlinear = 0;
+    result->is_material_nonlinear = 0;
+    result->is_contact_nonlinear = 0;
+    result->increment_count = result->dynamic_increment_count;
+    result->iteration_count = result->dynamic_increment_count;
+    result->final_load_factor = 1.0;
+    status = CCX_OK;
+
+cleanup:
+    if (status != CCX_OK) {
+        ccx_static_result_free(result);
+    }
+    ccx_static_result_free(&preload_result);
+    free(dash_entries);
+    free(cv);
+    free(kv);
+    free(rhs);
+    free(f0);
+    free(a_free);
+    free(v_free);
+    free(u_free);
+    free(global_dof);
+    free(local_damping);
+    free(local_mass);
+    free(local_stiffness);
+    dyn_system_free(&system);
+    return status;
+}

@@ -1,0 +1,1105 @@
+/*
+ * 线性静力、模态与屈曲分析：analysis_static 源文件。
+ */
+
+#include "analysis_internal.h"
+
+/*
+ * 在装配过程中追加一个稀疏矩阵条目并按需扩展数组。
+ * entries：条目数组地址；count：当前条目数地址；capacity：容量地址；
+ * row、col：方程行列索引，0 基；value：条目值；error：错误对象。
+ * 返回值：成功返回 CCX_OK，内存不足返回 CCX_ERR_MEMORY。
+ */
+static int append_solver_entry(CcxSolverEntry **entries, size_t *count,
+                               size_t *capacity, ccx_int row, ccx_int col,
+                               double value, CcxError *error)
+{
+    CcxSolverEntry *new_entries;
+    size_t new_capacity;
+
+    if (value == 0.0) {
+        return CCX_OK;
+    }
+    if (*count == *capacity) {
+        new_capacity = (*capacity == 0) ? 256 : *capacity * 2;
+        if (new_capacity < *capacity ||
+            new_capacity > SIZE_MAX / sizeof(**entries)) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0, "稀疏矩阵条目过多");
+            return error->code;
+        }
+        new_entries = (CcxSolverEntry *)realloc(
+            *entries, new_capacity * sizeof(**entries));
+        if (new_entries == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配稀疏矩阵条目失败");
+            return error->code;
+        }
+        *entries = new_entries;
+        *capacity = new_capacity;
+    }
+    (*entries)[*count].row = row;
+    (*entries)[*count].col = col;
+    (*entries)[*count].value = value;
+    ++*count;
+    return CCX_OK;
+}
+
+/*
+ * 向展开式加入一项，已有同一自由方程索引时累加系数。
+ * expansion：目标展开式；index：自由方程索引；coefficient：系数；
+ * error：错误对象。返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+static int expansion_add(CcxDofExpansion *expansion, ccx_int index,
+                         double coefficient, CcxError *error)
+{
+    int i;
+    CcxDofTerm *new_terms;
+    int new_capacity;
+
+    if (coefficient == 0.0) {
+        return CCX_OK;
+    }
+    for (i = 0; i < expansion->count; ++i) {
+        if (expansion->terms[i].index == index) {
+            expansion->terms[i].coefficient += coefficient;
+            return CCX_OK;
+        }
+    }
+    if (expansion->count == expansion->capacity) {
+        new_capacity = (expansion->capacity == 0) ? 4 : expansion->capacity * 2;
+        new_terms = (CcxDofTerm *)realloc(
+            expansion->terms, (size_t)new_capacity * sizeof(*new_terms));
+        if (new_terms == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配多点约束展开项失败");
+            return error->code;
+        }
+        expansion->terms = new_terms;
+        expansion->capacity = new_capacity;
+    }
+    expansion->terms[expansion->count].index = index;
+    expansion->terms[expansion->count].coefficient = coefficient;
+    ++expansion->count;
+    return CCX_OK;
+}
+
+/*
+ * 递归消去依赖自由度，生成其相对于基本自由方程的展开式。
+ * model：模型；dof：当前全局自由度；dep_equation：自由度到方程索引映射；
+ * free_index：基本自由方程映射；active、fixed：活动与固定掩码；
+ * expansions：全部依赖自由度展开式；state：递归状态数组；error：错误对象。
+ * 返回值：成功返回 CCX_OK，循环依赖或内存不足返回相应错误码。
+ */
+int resolve_dependent_dof(const CcxModel *model, ccx_int dof,
+                                 const ccx_int *dep_equation,
+                                 const ccx_int *free_index,
+                                 const unsigned char *active,
+                                 const unsigned char *fixed,
+                                 CcxDofExpansion *expansions,
+                                 unsigned char *state, CcxError *error)
+{
+    ccx_int equation_index;
+    const CcxMpcEquation *equation;
+    double dependent_coefficient;
+    int i;
+    int j;
+    int status;
+
+    if (state[dof] == 2) {
+        return CCX_OK;
+    }
+    if (state[dof] == 1) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "多点约束形成循环依赖");
+        return error->code;
+    }
+    state[dof] = 1;
+    equation_index = dep_equation[dof];
+    if (equation_index < 0 || equation_index >= model->equation_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "多点约束方程索引无效");
+        return error->code;
+    }
+    equation = &model->equations[equation_index];
+    dependent_coefficient = equation->terms[0].coefficient;
+    for (i = 1; i < equation->term_count; ++i) {
+        ccx_int other = equation->terms[i].node_index * 6 +
+                        (equation->terms[i].dof - 1);
+        double coefficient = -equation->terms[i].coefficient /
+                             dependent_coefficient;
+        if (coefficient == 0.0 || fixed[other]) {
+            continue;
+        }
+        if (!active[other]) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "多点约束引用了不活动的自由度");
+            return error->code;
+        }
+        if (dep_equation[other] == -1) {
+            status = expansion_add(&expansions[dof], free_index[other],
+                                   coefficient, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+        } else {
+            status = resolve_dependent_dof(model, other, dep_equation,
+                                           free_index, active, fixed,
+                                           expansions, state, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            for (j = 0; j < expansions[other].count; ++j) {
+                status = expansion_add(&expansions[dof],
+                                       expansions[other].terms[j].index,
+                                       coefficient *
+                                           expansions[other].terms[j].coefficient,
+                                       error);
+                if (status != CCX_OK) {
+                    return status;
+                }
+            }
+        }
+    }
+    state[dof] = 2;
+    return CCX_OK;
+}
+
+/*
+ * 取一个全局自由度在基本自由方程上的展开项。
+ * free_index：基本自由方程映射；expansions：依赖展开式；dof：全局自由度；
+ * single：用于直接自由度的单元素存储；terms：输出展开项指针；count：输出项数。
+ * 返回值：无。固定或不活动自由度返回 0 项。
+ */
+static void dof_terms(const ccx_int *free_index,
+                      const CcxDofExpansion *expansions, ccx_int dof,
+                      CcxDofTerm *single, const CcxDofTerm **terms, int *count)
+{
+    if (free_index[dof] != CCX_INDEX_NONE) {
+        single->index = free_index[dof];
+        single->coefficient = 1.0;
+        *terms = single;
+        *count = 1;
+    } else if (expansions[dof].count > 0) {
+        *terms = expansions[dof].terms;
+        *count = expansions[dof].count;
+    } else {
+        *terms = NULL;
+        *count = 0;
+    }
+}
+
+/*
+ * 把整体坐标载荷向量按多点约束变换到基本自由方程右端，同时记录外力。
+ * local_load：局部载荷向量；global_dof：局部到整体自由度映射；
+ * local_dof_count：局部自由度数；external：整体节点外力数组；rhs：自由方程右端；
+ * free_index、expansions：自由度映射；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+static int scatter_load_vector(const double *local_load,
+                               const ccx_int *global_dof,
+                               int local_dof_count,
+                               double *external, double *rhs,
+                               const ccx_int *free_index,
+                               const CcxDofExpansion *expansions,
+                               CcxError *error)
+{
+    int i;
+    int j;
+    CcxDofTerm single;
+    const CcxDofTerm *terms;
+    int count;
+
+    (void)error;
+    for (i = 0; i < local_dof_count; ++i) {
+        ccx_int global = global_dof[i];
+        if (local_load[i] == 0.0) {
+            continue;
+        }
+        if (external != NULL) {
+            external[global] += local_load[i];
+        }
+        dof_terms(free_index, expansions, global, &single, &terms, &count);
+        for (j = 0; j < count; ++j) {
+            rhs[terms[j].index] += terms[j].coefficient * local_load[i];
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 把整体节点内力投影到基本自由方程空间。
+ * global_dof：局部到整体自由度映射；local_internal：局部内力向量；
+ * local_dof_count：局部自由度数；free_internal：自由方程空间内力；
+ * free_index、expansions：自由度映射。
+ */
+void scatter_internal_vector(const ccx_int *global_dof,
+                                    const double *local_internal,
+                                    int local_dof_count,
+                                    double *free_internal,
+                                    const ccx_int *free_index,
+                                    const CcxDofExpansion *expansions)
+{
+    int i;
+    int j;
+    CcxDofTerm single;
+    const CcxDofTerm *terms;
+    int count;
+
+    for (i = 0; i < local_dof_count; ++i) {
+        dof_terms(free_index, expansions, global_dof[i], &single, &terms, &count);
+        for (j = 0; j < count; ++j) {
+            free_internal[terms[j].index] +=
+                terms[j].coefficient * local_internal[i];
+        }
+    }
+}
+
+/*
+ * 装配一个单元刚度矩阵到全局自由方程空间并累积对角线。
+ * element_stiffness：整体坐标局部刚度；local_dof_count：局部自由度数；
+ * global_dof：局部自由度映射；free_index、expansions：受约束自由度映射；
+ * entries、entry_count、entry_capacity：稀疏条目数组及容量；
+ * diagonal：自由方程空间对角线；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int assemble_element_stiffness(const double *element_stiffness,
+                                      int local_dof_count,
+                                      const ccx_int *global_dof,
+                                      const ccx_int *free_index,
+                                      const CcxDofExpansion *expansions,
+                                      CcxSolverEntry **entries,
+                                      size_t *entry_count, size_t *entry_capacity,
+                                      double *diagonal, CcxError *error)
+{
+    int a;
+    int b;
+    int ia;
+    int ib;
+    CcxDofTerm single_a;
+    CcxDofTerm single_b;
+    const CcxDofTerm *terms_a;
+    const CcxDofTerm *terms_b;
+    int count_a;
+    int count_b;
+    int status;
+    double value;
+
+    for (a = 0; a < local_dof_count; ++a) {
+        dof_terms(free_index, expansions, global_dof[a], &single_a,
+                  &terms_a, &count_a);
+        if (count_a == 0) {
+            continue;
+        }
+        for (b = 0; b < local_dof_count; ++b) {
+            value = element_stiffness[a * local_dof_count + b];
+            if (value == 0.0) {
+                continue;
+            }
+            dof_terms(free_index, expansions, global_dof[b], &single_b,
+                      &terms_b, &count_b);
+            if (count_b == 0) {
+                continue;
+            }
+            for (ia = 0; ia < count_a; ++ia) {
+                for (ib = 0; ib < count_b; ++ib) {
+                    double transformed = value * terms_a[ia].coefficient *
+                                         terms_b[ib].coefficient;
+                    status = append_solver_entry(
+                        entries, entry_count, entry_capacity,
+                        terms_a[ia].index, terms_b[ib].index,
+                        transformed, error);
+                    if (status != CCX_OK) {
+                        return status;
+                    }
+                    if (terms_a[ia].index == terms_b[ib].index) {
+                        diagonal[terms_a[ia].index] += transformed;
+                    }
+                }
+            }
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 执行一个线性静力分析步，装配总刚、施加机械与温度载荷、求解并提取结果。
+ * model：已解析并校验的模型；spec：分析请求；result：调用前已初始化且调用后拥有
+ * 新结果数组的结果对象；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
+                       CcxStaticResult *result, CcxError *error)
+{
+    int status;
+    size_t node_dof_count;
+    size_t global_dof_count;
+    size_t i;
+    size_t j;
+    size_t entry_count = 0;
+    size_t entry_capacity = 0;
+    size_t free_count = 0;
+    size_t total_ip = 0;
+    ccx_int *free_index = NULL;
+    ccx_int *dep_equation = NULL;
+    CcxDofExpansion *expansions = NULL;
+    unsigned char *state = NULL;
+    unsigned char *active = NULL;
+    unsigned char *fixed = NULL;
+    double *diagonal = NULL;
+    double *rhs = NULL;
+    double *rhs_mechanical = NULL;
+    double *free_size_solution = NULL;
+    double *global_solution = NULL;
+    double *external = NULL;
+    double *prescribed_value = NULL;
+    double *free_internal = NULL;
+    double *reaction_global = NULL;
+    double *temperature_change = NULL;
+    double *temperature_total = NULL;
+    CcxSolverEntry *entries = NULL;
+    double *stiffness = NULL;
+    double *local_load = NULL;
+    double nodal_temperature[CCX_MAX_ELEMENT_NODES];
+    ccx_int global_dof[CCX_MAX_ELEMENT_DOFS];
+    const CcxElement *element;
+    const CcxSection *section;
+    const CcxElementTypeInfo *info;
+    const CcxMaterial *material;
+    CcxMaterial resolved_material;
+    CcxTrussGeometry truss_geometry;
+    CcxSolidGeometry solid_geometry;
+    CcxBeamGeometry beam_geometry;
+    CcxShellGeometry shell_geometry;
+    double truss_stiffness[36];
+    double max_diagonal = 0.0;
+    double diag_limit;
+    int dof_per_node;
+    int local_dof_count;
+    int a;
+    int b;
+    int ip_count;
+    int any_temperature;
+    CcxSolverInfo solver_info;
+
+    if (spec->nlgeom || ccx_model_has_material_nonlinearity(model) ||
+        model->contact_pair_count > 0 || model->tie_count > 0) {
+        return ccx_analyze_geometric_static(model, spec, result, error);
+    }
+    if (model->amplitude_count > 0) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "*AMPLITUDE 仅支持几何/材料非线性增量静力分析");
+        return error->code;
+    }
+    status = ccx_analysis_validate_model(model, spec, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (model->equation_count > 0 && ccx_model_has_nonzero_constraint(model)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "非零指定位移暂不支持与多点约束或运动耦合同时使用");
+        return error->code;
+    }
+    node_dof_count = (size_t)model->node_count * 3;
+    global_dof_count = (size_t)model->node_count * 6;
+    status = ccx_analysis_build_active_mask(model, &active, error);
+    if (status != CCX_OK) {
+        goto cleanup;
+    }
+    fixed = (unsigned char *)calloc(global_dof_count > 0 ? global_dof_count : 1,
+                                    sizeof(*fixed));
+    prescribed_value = (double *)calloc(
+        global_dof_count > 0 ? global_dof_count : 1, sizeof(*prescribed_value));
+    free_index = (ccx_int *)malloc((global_dof_count > 0 ? global_dof_count : 1) *
+                                   sizeof(*free_index));
+    dep_equation = (ccx_int *)malloc((global_dof_count > 0 ? global_dof_count : 1) *
+                                     sizeof(*dep_equation));
+    expansions = (CcxDofExpansion *)calloc(
+        global_dof_count > 0 ? global_dof_count : 1, sizeof(*expansions));
+    state = (unsigned char *)calloc(global_dof_count > 0 ? global_dof_count : 1,
+                                    sizeof(*state));
+    if (fixed == NULL || prescribed_value == NULL || free_index == NULL ||
+        dep_equation == NULL ||
+        expansions == NULL || state == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配自由度映射数组失败");
+        status = error->code;
+        goto cleanup;
+    }
+    for (i = 0; i < (size_t)model->constraint_count; ++i) {
+        ccx_int node = model->constraints[i].node_index;
+        for (a = 0; a < 6; ++a) {
+            if ((model->constraints[i].dof_mask & (1U << (unsigned int)a)) != 0) {
+                size_t global = (size_t)node * 6 + (size_t)a;
+                fixed[(size_t)node * 6 + (size_t)a] = 1;
+                prescribed_value[global] =
+                    model->constraints[i].prescribed[a];
+                if (!active[global] &&
+                    model->constraints[i].prescribed[a] != 0.0) {
+                    ccx_error_set(error, CCX_ERR_INPUT, 0,
+                                  "非零指定位移作用在非活动的自由度：节点 %" PRId64
+                                  " 第 %d 自由度",
+                                  model->nodes[node].id, a + 1);
+                    status = error->code;
+                    goto cleanup;
+                }
+            }
+        }
+    }
+    for (i = 0; i < global_dof_count; ++i) {
+        free_index[i] = CCX_INDEX_NONE;
+        dep_equation[i] = -1;
+    }
+    for (i = 0; i < (size_t)model->equation_count; ++i) {
+        ccx_int dependent;
+        if (model->equations[i].term_count < 2) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "多点约束方程项数无效");
+            status = error->code;
+            goto cleanup;
+        }
+        dependent = model->equations[i].terms[0].node_index * 6 +
+                    (model->equations[i].terms[0].dof - 1);
+        if (dependent < 0 || (size_t)dependent >= global_dof_count ||
+            !active[dependent]) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "多点约束依赖自由度不活动或不存在");
+            status = error->code;
+            goto cleanup;
+        }
+        if (fixed[dependent]) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "多点约束依赖自由度同时被 *BOUNDARY 固定");
+            status = error->code;
+            goto cleanup;
+        }
+        if (dep_equation[dependent] != -1) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0, "多点约束依赖自由度重复定义");
+            status = error->code;
+            goto cleanup;
+        }
+        for (a = 1; a < model->equations[i].term_count; ++a) {
+            ccx_int other = model->equations[i].terms[a].node_index * 6 +
+                            (model->equations[i].terms[a].dof - 1);
+            if (other < 0 || (size_t)other >= global_dof_count ||
+                !active[other]) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "多点约束引用了不活动的自由度");
+                status = error->code;
+                goto cleanup;
+            }
+        }
+        dep_equation[dependent] = (ccx_int)i;
+    }
+    for (i = 0; i < global_dof_count; ++i) {
+        if (active[i] && !fixed[i] && dep_equation[i] == -1) {
+            free_index[i] = (ccx_int)free_count++;
+        }
+    }
+    for (i = 0; i < global_dof_count; ++i) {
+        if (dep_equation[i] != -1) {
+            status = resolve_dependent_dof(model, (ccx_int)i, dep_equation,
+                                           free_index, active, fixed,
+                                           expansions, state, error);
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
+        }
+    }
+    for (i = 0; i < (size_t)model->load_count; ++i) {
+        ccx_int g = model->loads[i].node_index * 6 +
+                    (ccx_int)(model->loads[i].dof - 1);
+        if (!active[g]) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "集中载荷作用在非活动的自由度上");
+            status = error->code;
+            goto cleanup;
+        }
+    }
+    diagonal = (double *)calloc(free_count > 0 ? free_count : 1,
+                                sizeof(*diagonal));
+    rhs = (double *)calloc(free_count > 0 ? free_count : 1, sizeof(*rhs));
+    rhs_mechanical = (double *)calloc(free_count > 0 ? free_count : 1,
+                                      sizeof(*rhs_mechanical));
+    free_size_solution = (double *)calloc(free_count > 0 ? free_count : 1,
+                                          sizeof(*free_size_solution));
+    global_solution = (double *)calloc(global_dof_count > 0 ? global_dof_count : 1,
+                                       sizeof(*global_solution));
+    external = (double *)calloc(global_dof_count > 0 ? global_dof_count : 1,
+                                sizeof(*external));
+    free_internal = (double *)calloc(free_count > 0 ? free_count : 1,
+                                     sizeof(*free_internal));
+    reaction_global = (double *)calloc(global_dof_count > 0 ? global_dof_count : 1,
+                                       sizeof(*reaction_global));
+    stiffness = (double *)malloc(CCX_MAX_ELEMENT_DOFS *
+                                 CCX_MAX_ELEMENT_DOFS * sizeof(*stiffness));
+    local_load = (double *)malloc(CCX_MAX_ELEMENT_DOFS * sizeof(*local_load));
+    if (diagonal == NULL || rhs == NULL || rhs_mechanical == NULL ||
+        free_size_solution == NULL ||
+        global_solution == NULL || external == NULL || free_internal == NULL ||
+        reaction_global == NULL || stiffness == NULL || local_load == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配分析工作数组失败");
+        status = error->code;
+        goto cleanup;
+    }
+    temperature_change = (double *)calloc((size_t)model->node_count,
+                                          sizeof(*temperature_change));
+    temperature_total = (double *)calloc((size_t)model->node_count,
+                                         sizeof(*temperature_total));
+    if (temperature_change == NULL || temperature_total == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配温度数组失败");
+        status = error->code;
+        goto cleanup;
+    }
+    for (i = 0; i < (size_t)model->node_count; ++i) {
+        temperature_total[i] = model->nodes[i].initial_temperature;
+    }
+    for (i = 0; i < (size_t)spec->temperature_count; ++i) {
+        ccx_int node = spec->temperatures[i].node_index;
+        temperature_total[node] = spec->temperatures[i].value;
+    }
+    for (i = 0; i < (size_t)model->node_count; ++i) {
+        temperature_change[i] =
+            temperature_total[i] - model->nodes[i].initial_temperature;
+    }
+
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        element = &model->elements[i];
+        info = ccx_element_type_info(element->type);
+        dof_per_node = info->dof_per_node;
+        local_dof_count = element->node_count * dof_per_node;
+        element_global_dofs(element, global_dof);
+        memset(stiffness, 0,
+               (size_t)local_dof_count * (size_t)local_dof_count *
+                   sizeof(*stiffness));
+        if (info->category == CCX_CATEGORY_SPRING ||
+            info->category == CCX_CATEGORY_DASHPOT) {
+            double coordinates[CCX_MAX_ELEMENT_NODES][3];
+            element_coordinates(model, element, coordinates);
+            status = ccx_connection_stiffness(element,
+                                              (const double (*)[3])coordinates,
+                                              stiffness, error);
+        } else {
+            section = &model->sections[element->section_index];
+            material = &model->materials[section->material_index];
+            if (info->category == CCX_CATEGORY_TRUSS) {
+                status = analysis_resolve_element_material(
+                    model, element, material, temperature_total,
+                    &resolved_material, error);
+                if (status == CCX_OK) {
+                    status = ccx_truss_geometry(
+                        model->nodes[element->node_index[0]].xyz,
+                        model->nodes[element->node_index[1]].xyz,
+                        &truss_geometry, error);
+                }
+                if (status == CCX_OK) {
+                    status = ccx_truss_stiffness(&truss_geometry,
+                                                 &resolved_material,
+                                                 section->area,
+                                                 truss_stiffness, error);
+                }
+                if (status == CCX_OK) {
+                    memcpy(stiffness, truss_stiffness, 36 * sizeof(*stiffness));
+                }
+            } else if (info->category == CCX_CATEGORY_BEAM) {
+                status = analysis_resolve_element_material(
+                    model, element, material, temperature_total,
+                    &resolved_material, error);
+                if (status == CCX_OK) {
+                    status = build_beam_geometry(model, element, section,
+                                                 &beam_geometry, error);
+                }
+                if (status == CCX_OK) {
+                    status = ccx_beam_stiffness(element->type, &beam_geometry,
+                                                section, &resolved_material,
+                                                stiffness, error);
+                }
+            } else if (info->category == CCX_CATEGORY_SHELL) {
+                status = analysis_resolve_element_material(
+                    model, element, material, temperature_total,
+                    &resolved_material, error);
+                if (status == CCX_OK) {
+                    status = build_shell_geometry(model, element, section,
+                                                  &shell_geometry, error);
+                }
+                if (status == CCX_OK) {
+                    status = ccx_shell_stiffness(&shell_geometry,
+                                                 &resolved_material,
+                                                 stiffness, error);
+                }
+            } else {
+                status = build_solid_geometry(model, element, section,
+                                              &solid_geometry, error);
+                if (status == CCX_OK) {
+                    status = analysis_set_solid_temperature(
+                        model, element, temperature_total, &solid_geometry,
+                        error);
+                }
+                if (status == CCX_OK) {
+                    status = ccx_solid_stiffness(&solid_geometry, material,
+                                                 stiffness, error);
+                }
+            }
+        }
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
+        status = assemble_element_stiffness(stiffness, local_dof_count,
+                                            global_dof, free_index, expansions,
+                                            &entries, &entry_count,
+                                            &entry_capacity, diagonal, error);
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
+        for (a = 0; a < local_dof_count; ++a) {
+            ccx_int free_row = free_index[global_dof[a]];
+            if (free_row == CCX_INDEX_NONE) {
+                continue;
+            }
+            for (b = 0; b < local_dof_count; ++b) {
+                ccx_int column_dof = global_dof[b];
+                double fixed_value;
+                if (fixed[column_dof] == 0 ||
+                    dep_equation[column_dof] != -1) {
+                    continue;
+                }
+                fixed_value = prescribed_value[column_dof];
+                if (fixed_value == 0.0) {
+                    continue;
+                }
+                rhs[free_row] -=
+                    stiffness[a * local_dof_count + b] * fixed_value;
+            }
+        }
+    }
+    for (i = 0; i < free_count; ++i) {
+        if (fabs(diagonal[i]) > max_diagonal) {
+            max_diagonal = fabs(diagonal[i]);
+        }
+    }
+    diag_limit = max_diagonal * 1.0e-14;
+    if (max_diagonal == 0.0) {
+        diag_limit = 0.0;
+    }
+    for (i = 0; i < global_dof_count; ++i) {
+        if (free_index[i] != CCX_INDEX_NONE &&
+            fabs(diagonal[free_index[i]]) <= diag_limit) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "悬空自由度：节点 %" PRId64 " 的第 %d 自由度",
+                          model->nodes[i / 6].id,
+                          (int)(i % 6) + 1);
+            status = error->code;
+            goto cleanup;
+        }
+    }
+
+    for (i = 0; i < (size_t)model->load_count; ++i) {
+        ccx_int dof = model->loads[i].node_index * 6 +
+                      (ccx_int)(model->loads[i].dof - 1);
+        double local_value[1];
+        ccx_int local_dof[1];
+        local_value[0] = model->loads[i].value;
+        local_dof[0] = dof;
+        scatter_load_vector(local_value, local_dof, 1, external, rhs,
+                            free_index, expansions, error);
+        scatter_load_vector(local_value, local_dof, 1, NULL, rhs_mechanical,
+                            free_index, expansions, error);
+    }
+    for (i = 0; i < (size_t)model->dload_count; ++i) {
+        const CcxDistributedLoad *dload = &model->dloads[i];
+        element = &model->elements[dload->element_index];
+        info = ccx_element_type_info(element->type);
+        section = &model->sections[element->section_index];
+        material = &model->materials[section->material_index];
+        local_dof_count = element->node_count * info->dof_per_node;
+        element_global_dofs(element, global_dof);
+        memset(local_load, 0,
+               (size_t)local_dof_count * sizeof(*local_load));
+        status = CCX_OK;
+        if (dload->kind == CCX_DLOAD_PRESSURE) {
+            status = build_solid_geometry(model, element, section,
+                                          &solid_geometry, error);
+            if (status == CCX_OK) {
+                status = ccx_solid_pressure_load(&solid_geometry, dload->face,
+                                                 dload->magnitude, local_load,
+                                                 error);
+            }
+        } else if (dload->kind == CCX_DLOAD_SHELL_PRESSURE) {
+            status = build_shell_geometry(model, element, section,
+                                          &shell_geometry, error);
+            if (status == CCX_OK) {
+                status = ccx_shell_pressure_load(&shell_geometry,
+                                                 dload->magnitude, local_load,
+                                                 error);
+            }
+        } else if (dload->kind == CCX_DLOAD_BEAM_PRESSURE) {
+            status = build_beam_geometry(model, element, section,
+                                         &beam_geometry, error);
+            if (status == CCX_OK) {
+                status = ccx_beam_distributed_load_section(
+                    element->type, &beam_geometry, section, dload->face,
+                    dload->magnitude, local_load, error);
+            }
+        } else if (dload->kind == CCX_DLOAD_CENTRIF) {
+            double coordinates[CCX_MAX_ELEMENT_NODES][3];
+            element_coordinates(model, element, coordinates);
+            if (info->category == CCX_CATEGORY_TRUSS) {
+                status = ccx_truss_geometry(
+                    model->nodes[element->node_index[0]].xyz,
+                    model->nodes[element->node_index[1]].xyz,
+                    &truss_geometry, error);
+                if (status == CCX_OK) {
+                    status = ccx_truss_centrifugal_load(
+                        (const double (*)[3])coordinates, &truss_geometry,
+                        material, section->area, dload->omega_squared,
+                        dload->center, dload->axis, local_load, error);
+                }
+            } else if (info->category == CCX_CATEGORY_BEAM) {
+                status = build_beam_geometry(model, element, section,
+                                             &beam_geometry, error);
+                if (status == CCX_OK) {
+                    status = ccx_beam_centrifugal_load(
+                        element->type, &beam_geometry, section,
+                        (const double (*)[3])coordinates, material->density,
+                        dload->omega_squared, dload->center, dload->axis,
+                        local_load, error);
+                }
+            } else if (info->category == CCX_CATEGORY_SHELL) {
+                status = build_shell_geometry(model, element, section,
+                                              &shell_geometry, error);
+                if (status == CCX_OK) {
+                    status = ccx_shell_centrifugal_load(
+                        &shell_geometry, material->density,
+                        dload->omega_squared, dload->center, dload->axis,
+                        local_load, error);
+                }
+            } else {
+                status = build_solid_geometry(model, element, section,
+                                              &solid_geometry, error);
+                if (status == CCX_OK) {
+                    status = ccx_solid_centrifugal_load(
+                        &solid_geometry, material->density,
+                        dload->omega_squared, dload->center, dload->axis,
+                        local_load, error);
+                }
+            }
+        } else if (info->category == CCX_CATEGORY_BEAM) {
+            double acceleration[3];
+            status = build_beam_geometry(model, element, section,
+                                         &beam_geometry, error);
+            for (a = 0; a < 3 && status == CCX_OK; ++a) {
+                acceleration[a] = dload->magnitude * dload->direction[a];
+            }
+            if (status == CCX_OK) {
+                status = ccx_beam_gravity_load(
+                    element->type, &beam_geometry, section, material->density,
+                    acceleration, local_load, error);
+            }
+        } else if (info->category == CCX_CATEGORY_SHELL) {
+            double acceleration[3];
+            status = build_shell_geometry(model, element, section,
+                                          &shell_geometry, error);
+            for (a = 0; a < 3 && status == CCX_OK; ++a) {
+                acceleration[a] = dload->magnitude * dload->direction[a];
+            }
+            if (status == CCX_OK) {
+                status = ccx_shell_gravity_load(
+                    &shell_geometry, material->density, acceleration,
+                    local_load, error);
+            }
+        } else {
+            double acceleration[3];
+            status = build_solid_geometry(model, element, section,
+                                          &solid_geometry, error);
+            for (a = 0; a < 3 && status == CCX_OK; ++a) {
+                acceleration[a] = dload->magnitude * dload->direction[a];
+            }
+            if (status == CCX_OK) {
+                status = ccx_solid_body_load(&solid_geometry, material->density,
+                                             acceleration, local_load, error);
+            }
+        }
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
+        scatter_load_vector(local_load, global_dof, local_dof_count,
+                            external, rhs, free_index, expansions, error);
+        scatter_load_vector(local_load, global_dof, local_dof_count, NULL,
+                            rhs_mechanical, free_index, expansions, error);
+    }
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        element = &model->elements[i];
+        info = ccx_element_type_info(element->type);
+        any_temperature = 0;
+        for (a = 0; a < element->node_count; ++a) {
+            nodal_temperature[a] = temperature_change[element->node_index[a]];
+            if (nodal_temperature[a] != 0.0) {
+                any_temperature = 1;
+            }
+        }
+        if (!any_temperature) {
+            continue;
+        }
+        if (info->category == CCX_CATEGORY_SPRING ||
+            info->category == CCX_CATEGORY_DASHPOT) {
+            continue;
+        }
+        if (info->category != CCX_CATEGORY_SOLID &&
+            info->category != CCX_CATEGORY_TRUSS &&
+            info->category != CCX_CATEGORY_BEAM &&
+            info->category != CCX_CATEGORY_SHELL) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "温度载荷只支持实体、桁架、梁和壳单元");
+            status = error->code;
+            goto cleanup;
+        }
+        section = &model->sections[element->section_index];
+        material = &model->materials[section->material_index];
+        local_dof_count = element->node_count * info->dof_per_node;
+        element_global_dofs(element, global_dof);
+        memset(local_load, 0,
+               (size_t)local_dof_count * sizeof(*local_load));
+        if (info->category == CCX_CATEGORY_SOLID) {
+            status = build_solid_geometry(model, element, section,
+                                          &solid_geometry, error);
+            if (status == CCX_OK) {
+                status = analysis_set_solid_temperature(
+                    model, element, temperature_total, &solid_geometry,
+                    error);
+            }
+            if (status == CCX_OK) {
+                status = ccx_solid_thermal_load(&solid_geometry, material,
+                                                nodal_temperature, local_load,
+                                                error);
+            }
+        } else if (info->category == CCX_CATEGORY_TRUSS) {
+            status = analysis_resolve_element_material(
+                model, element, material, temperature_total,
+                &resolved_material, error);
+            if (status == CCX_OK) {
+                status = ccx_truss_geometry(
+                    model->nodes[element->node_index[0]].xyz,
+                    model->nodes[element->node_index[1]].xyz,
+                    &truss_geometry, error);
+            }
+            if (status == CCX_OK) {
+                status = ccx_truss_thermal_load(
+                    &truss_geometry, &resolved_material, section->area,
+                    nodal_temperature, local_load, error);
+            }
+        } else if (info->category == CCX_CATEGORY_BEAM) {
+            status = analysis_resolve_element_material(
+                model, element, material, temperature_total,
+                &resolved_material, error);
+            if (status == CCX_OK) {
+                status = build_beam_geometry(model, element, section,
+                                             &beam_geometry, error);
+            }
+            if (status == CCX_OK) {
+                status = ccx_beam_thermal_load(
+                    element->type, &beam_geometry, section,
+                    &resolved_material,
+                    nodal_temperature, local_load, error);
+            }
+        } else {
+            status = analysis_resolve_element_material(
+                model, element, material, temperature_total,
+                &resolved_material, error);
+            if (status == CCX_OK) {
+                status = build_shell_geometry(model, element, section,
+                                              &shell_geometry, error);
+            }
+            if (status == CCX_OK) {
+                status = ccx_shell_thermal_load(
+                    &shell_geometry, &resolved_material, nodal_temperature,
+                    local_load, error);
+            }
+        }
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
+        scatter_load_vector(local_load, global_dof, local_dof_count,
+                            NULL, rhs, free_index, expansions, error);
+    }
+
+    memset(&solver_info, 0, sizeof(solver_info));
+    if (free_count > 0) {
+        status = ccx_solver_spooles_solve((ccx_int)free_count, entries,
+                                          entry_count, rhs,
+                                          free_size_solution, &solver_info,
+                                          error);
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
+    }
+    for (i = 0; i < global_dof_count; ++i) {
+        if (free_index[i] != CCX_INDEX_NONE) {
+            global_solution[i] = free_size_solution[free_index[i]];
+        } else if (expansions[i].count > 0) {
+            double value = 0.0;
+            for (j = 0; j < (size_t)expansions[i].count; ++j) {
+                value += expansions[i].terms[j].coefficient *
+                         free_size_solution[expansions[i].terms[j].index];
+            }
+            global_solution[i] = value;
+        } else if (fixed[i]) {
+            global_solution[i] = prescribed_value[i];
+        }
+    }
+    result->free_dof_count = (ccx_int)free_count;
+    result->displacements = (double *)calloc(node_dof_count > 0 ? node_dof_count : 1,
+                                              sizeof(*result->displacements));
+    result->rotations = (double *)calloc(node_dof_count > 0 ? node_dof_count : 1,
+                                         sizeof(*result->rotations));
+    result->reactions = (double *)calloc(node_dof_count > 0 ? node_dof_count : 1,
+                                         sizeof(*result->reactions));
+    result->reaction_moments =
+        (double *)calloc(node_dof_count > 0 ? node_dof_count : 1,
+                         sizeof(*result->reaction_moments));
+    result->nodal_stress = (double *)calloc((size_t)model->node_count * 6,
+                                            sizeof(*result->nodal_stress));
+    result->nodal_strain = (double *)calloc((size_t)model->node_count * 6,
+                                            sizeof(*result->nodal_strain));
+    result->element_axial_stress =
+        (double *)calloc((size_t)model->element_count,
+                         sizeof(*result->element_axial_stress));
+    result->element_axial_force =
+        (double *)calloc((size_t)model->element_count,
+                         sizeof(*result->element_axial_force));
+    result->element_ip_offset =
+        (ccx_int *)calloc((size_t)model->element_count + 1,
+                          sizeof(*result->element_ip_offset));
+    result->element_ip_count =
+        (int *)calloc((size_t)model->element_count,
+                      sizeof(*result->element_ip_count));
+    if (result->displacements == NULL || result->rotations == NULL ||
+        result->reactions == NULL || result->reaction_moments == NULL ||
+        result->nodal_stress == NULL || result->nodal_strain == NULL ||
+        result->element_axial_stress == NULL ||
+        result->element_axial_force == NULL ||
+        result->element_ip_offset == NULL ||
+        result->element_ip_count == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配静力结果数组失败");
+        status = error->code;
+        goto cleanup;
+    }
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        element = &model->elements[i];
+        info = ccx_element_type_info(element->type);
+        if (info->category == CCX_CATEGORY_TRUSS) {
+            ip_count = 1;
+        } else if (info->category == CCX_CATEGORY_BEAM) {
+            ip_count = 1;
+        } else if (info->category == CCX_CATEGORY_SOLID ||
+                   info->category == CCX_CATEGORY_SHELL) {
+            ip_count = info->integration_point_count;
+        } else {
+            ip_count = 0;
+        }
+        result->element_ip_offset[i] = (ccx_int)total_ip;
+        result->element_ip_count[i] = ip_count;
+        total_ip += (size_t)ip_count;
+    }
+    result->element_ip_offset[model->element_count] = (ccx_int)total_ip;
+    {
+        size_t alloc_ip = total_ip > 0 ? total_ip : 1;
+        result->element_stress =
+            (double *)calloc(alloc_ip * 6, sizeof(*result->element_stress));
+        result->element_strain =
+            (double *)calloc(alloc_ip * 6, sizeof(*result->element_strain));
+    }
+    if (result->element_stress == NULL || result->element_strain == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配单元积分点结果数组失败");
+        status = error->code;
+        goto cleanup;
+    }
+    for (i = 0; i < global_dof_count; ++i) {
+        reaction_global[i] = -external[i];
+    }
+    for (i = 0; i < (size_t)model->node_count; ++i) {
+        for (j = 0; j < 3; ++j) {
+            result->displacements[i * 3 + j] = global_solution[i * 6 + j];
+            result->rotations[i * 3 + j] = global_solution[i * 6 + 3 + j];
+        }
+    }
+
+    status = analysis_collect_linear_results(
+        model, global_solution, temperature_change, temperature_total,
+        reaction_global, free_internal, free_index, expansions, result, error);
+    if (status != CCX_OK) {
+        goto cleanup;
+    }
+    for (i = 0; i < (size_t)model->node_count; ++i) {
+        for (j = 0; j < 3; ++j) {
+            result->reactions[i * 3 + j] = reaction_global[i * 6 + j];
+            result->reaction_moments[i * 3 + j] =
+                reaction_global[i * 6 + 3 + j];
+        }
+    }
+    result->max_free_residual = 0.0;
+    result->is_nonlinear = 0;
+    result->increment_count = 1;
+    result->iteration_count = 0;
+    result->final_load_factor = 1.0;
+    for (i = 0; i < free_count; ++i) {
+        double residual = free_internal[i] - rhs_mechanical[i];
+        if (fabs(residual) > result->max_free_residual) {
+            result->max_free_residual = fabs(residual);
+        }
+    }
+    status = CCX_OK;
+
+cleanup:
+    free(local_load);
+    free(stiffness);
+    free(entries);
+    free(reaction_global);
+    free(free_internal);
+    free(external);
+    free(global_solution);
+    free(free_size_solution);
+    free(rhs);
+    free(rhs_mechanical);
+    free(prescribed_value);
+    free(diagonal);
+    if (expansions != NULL) {
+        for (i = 0; i < global_dof_count; ++i) {
+            free(expansions[i].terms);
+        }
+        free(expansions);
+    }
+    free(state);
+    free(dep_equation);
+    free(free_index);
+    free(fixed);
+    free(active);
+    free(temperature_change);
+    free(temperature_total);
+    if (status != CCX_OK) {
+        ccx_static_result_free(result);
+    }
+    return status;
+}
+
+/*
+ * 把一个自由方程向量通过约束和多点约束消元展开为整体自由度向量。
+ * free_vector：长度 free_count 的自由向量；free_index、expansions：
+ * 自由度映射；global_dof_count：整体自由度数；global_vector：输出向量。
+ */
+void expand_free_vector(const double *free_vector,
+                               const ccx_int *free_index,
+                               const CcxDofExpansion *expansions,
+                               size_t global_dof_count,
+                               double *global_vector)
+{
+    size_t i;
+    size_t j;
+
+    for (i = 0; i < global_dof_count; ++i) {
+        if (free_index[i] != CCX_INDEX_NONE) {
+            global_vector[i] = free_vector[free_index[i]];
+        } else if (expansions[i].count > 0) {
+            double value = 0.0;
+            for (j = 0; j < (size_t)expansions[i].count; ++j) {
+                value += expansions[i].terms[j].coefficient *
+                         free_vector[expansions[i].terms[j].index];
+            }
+            global_vector[i] = value;
+        } else {
+            global_vector[i] = 0.0;
+        }
+    }
+}

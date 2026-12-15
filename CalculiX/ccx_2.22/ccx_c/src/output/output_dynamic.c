@@ -1,0 +1,191 @@
+/*
+ * 结果输出：output_dynamic 源文件。
+ */
+
+#include "output_internal.h"
+
+/*
+ * 判断某增量是否达到指定输出频率；频率为 0 时只在最终增量输出。
+ * increment：当前增量；final_increment：最终增量；frequency：输出频率。
+ * 返回值：需要输出返回 1，否则返回 0。
+ */
+int dynamic_output_due(ccx_int increment, ccx_int final_increment,
+                              int frequency)
+{
+    if (frequency <= 0) {
+        return increment == final_increment;
+    }
+    return increment == final_increment || (increment % frequency) == 0;
+}
+
+/*
+ * 写出动态结果中某个时间快照的节点位移、速度或反力 DAT 块。
+ * model：模型；spec：分析请求；values：6 自由度连续存放的快照值；
+ * time：分析步时间；title：块标题；columns：列标题；file：输出文件；
+ * error：错误对象。返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+static int write_dat_dynamic_nodal_block(const CcxModel *model,
+                                         const CcxAnalysisSpec *spec,
+                                         const double *values, double time,
+                                         const char *title,
+                                         const char *columns, FILE *file,
+                                         CcxError *error)
+{
+    size_t count = 0;
+    size_t i;
+    ccx_int node_index;
+    const char *set_name;
+    int status;
+
+    status = printed_node_count(model, spec, &count, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    set_name = (spec->node_print_nset[0] != '\0') ? spec->node_print_nset
+                                                  : "ALL";
+    if (write_text(file, "\n %s for set %s and time"
+                         " %14.7E\n\n%s\n",
+                   title, set_name, time, columns) == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < count; ++i) {
+        status = printed_node_at(model, spec, i, &node_index, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        if (write_text(file, "%12" PRId64 "%14.6E%14.6E%14.6E\n",
+                       model->nodes[node_index].id,
+                       values[(size_t)node_index * 6],
+                       values[(size_t)node_index * 6 + 1],
+                       values[(size_t)node_index * 6 + 2]) == EOF) {
+            goto failure;
+        }
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入动态 .dat 节点结果块失败");
+    return error->code;
+}
+
+/*
+ * 写出动态分析的 DAT 文件，按节点打印频率输出位移、转角和速度块，按单元打印
+ * 频率输出各时刻由快照位移计算的积分点应变和应力块。
+ * model：模型；spec：分析请求；result：动态结果；file：输出文件；
+ * error：错误对象。返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+int write_dat_dynamic_file(const CcxModel *model,
+                                  const CcxAnalysisSpec *spec,
+                                  const CcxStaticResult *result, FILE *file,
+                                  CcxError *error)
+{
+    ccx_int snapshot;
+    ccx_int final_increment = result->dynamic_increment_count;
+    int node_frequency = (int)spec->node_print_frequency;
+    int el_frequency = (int)spec->el_print_frequency;
+    int node_print = spec->node_print_u || spec->node_print_rot ||
+                     spec->node_print_v ||
+                     spec->node_print_rf;
+    int el_print = spec->el_print_e || spec->el_print_s;
+
+    if (spec->node_print_nt) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "动力分析结果不支持 NT 温度输出");
+        return error->code;
+    }
+    if (spec->el_print_peeq || spec->el_print_cent) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "动力分析结果不支持 PEEQ 或 CENT 单元打印");
+        return error->code;
+    }
+    if (!node_print && !el_print) {
+        return CCX_OK;
+    }
+    for (snapshot = 0; snapshot < result->dynamic_output_count; ++snapshot) {
+        ccx_int increment = result->dynamic_increments[snapshot];
+        double time = result->dynamic_times[snapshot];
+        size_t base = (size_t)snapshot * (size_t)model->node_count * 6;
+        const double *u = &result->dynamic_displacements[base];
+        const double *v = &result->dynamic_velocities[base];
+        const double *r = &result->dynamic_reactions[base];
+        int node_due = node_print &&
+                       dynamic_output_due(increment, final_increment,
+                                          node_frequency);
+        int el_due = el_print &&
+                     dynamic_output_due(increment, final_increment,
+                                        el_frequency);
+        int status;
+
+        if (!node_due && !el_due) {
+            continue;
+        }
+        if (write_text(file,
+                       "\n                        S T E P       1\n\n\n"
+                       "                                INCREMENT %" PRId64 "\n",
+                       increment) == EOF) {
+            ccx_error_set(error, CCX_ERR_IO, 0, "写入动态 .dat 步长头失败");
+            return error->code;
+        }
+        if (node_due && spec->node_print_u) {
+            status = write_dat_dynamic_nodal_block(
+                model, spec, u, time,
+                "displacements (vx,vy,vz)",
+                "        node            vx            vy            vz",
+                file, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+        }
+        if (node_due && spec->node_print_rot) {
+            status = write_dat_rotation_values(model, spec, u, 6, 3, time,
+                                               file, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+        }
+        if (node_due && spec->node_print_v) {
+            status = write_dat_dynamic_nodal_block(
+                model, spec, v, time,
+                "velocities (vx,vy,vz)",
+                "        node            vx            vy            vz",
+                file, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+        }
+        if (node_due && spec->node_print_rf) {
+            status = write_dat_dynamic_nodal_block(
+                model, spec, r, time,
+                "forces (fx,fy,fz)",
+                "        node            fx            fy            fz",
+                file, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+        }
+        if (el_due) {
+            CcxStaticResult snapshot_result;
+
+            ccx_static_result_init(&snapshot_result);
+            status = ccx_analysis_evaluate_linear_results(
+                model, spec, u, &snapshot_result, error);
+            if (status != CCX_OK) {
+                ccx_static_result_free(&snapshot_result);
+                return status;
+            }
+            if (spec->el_print_e) {
+                status = write_dat_strain(model, spec, &snapshot_result, time,
+                                          file, error);
+            }
+            if (status == CCX_OK && spec->el_print_s) {
+                status = write_dat_stress(model, spec, &snapshot_result, time,
+                                          file, error);
+            }
+            ccx_static_result_free(&snapshot_result);
+            if (status != CCX_OK) {
+                return status;
+            }
+        }
+    }
+    return CCX_OK;
+}

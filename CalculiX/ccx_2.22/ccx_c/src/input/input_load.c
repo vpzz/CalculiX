@@ -1,0 +1,1119 @@
+/*
+ * 输入解析：input_load 源文件。
+ */
+
+#include "input_internal.h"
+
+/*
+ * 为指定节点添加自由度约束并保存指定位移值与振幅索引。
+ * state：解析器状态；node_index：节点索引；first_dof：起始自由度；
+ * last_dof：终止自由度；value：指定位移值。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+static int apply_boundary(CcxParserState *state, ccx_int node_index,
+                          int first_dof, int last_dof, double value)
+{
+    int status;
+
+    status = ccx_model_add_constraint(state->model, node_index, first_dof,
+                                      last_dof, value,
+                                      state->boundary_amplitude, state->error);
+    stamp_error_line(state);
+    return status;
+}
+
+/*
+ * 解析一行 *BOUNDARY 数据，输入可以是节点号或节点集合名称。
+ * state：解析器状态；fields：数据字段；count：字段数量。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int parse_boundary_data(CcxParserState *state, char *fields[], int count)
+{
+    ccx_int token_id;
+    ccx_int node_index;
+    ccx_int set_index;
+    ccx_int first_value;
+    ccx_int last_value;
+    size_t i;
+    int first_dof;
+    int last_dof;
+    double prescribed = 0.0;
+    int status;
+
+    if (count < 2 || count > 4) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*BOUNDARY 数据行需要 节点或集合,起始自由度[,终止自由度[,数值]]");
+        return state->error->code;
+    }
+    if (count == 4) {
+        if (!ccx_parse_double(fields[3], &prescribed)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*BOUNDARY 指定位移数值无效");
+            return state->error->code;
+        }
+        if (!isfinite(prescribed)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*BOUNDARY 指定位移数值必须为有限数");
+            return state->error->code;
+        }
+    }
+    if (!ccx_parse_int64(fields[1], &first_value) ||
+        (count >= 3 && !ccx_parse_int64(fields[2], &last_value))) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*BOUNDARY 自由度编号无效");
+        return state->error->code;
+    }
+    if (count == 2) {
+        last_value = first_value;
+    }
+    if (first_value < 1 || first_value > 6 ||
+        last_value < first_value || last_value > 6) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*BOUNDARY 自由度范围必须位于 1 到 6");
+        return state->error->code;
+    }
+    first_dof = (int)first_value;
+    last_dof = (int)last_value;
+    if (ccx_parse_int64(fields[0], &token_id)) {
+        node_index = ccx_model_find_node(state->model, token_id);
+        if (node_index == CCX_INDEX_NONE) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*BOUNDARY 引用了不存在的节点：%" PRId64, token_id);
+            return state->error->code;
+        }
+        return apply_boundary(state, node_index, first_dof, last_dof,
+                              prescribed);
+    }
+    set_index = ccx_model_find_node_set(state->model, fields[0]);
+    if (set_index == CCX_INDEX_NONE) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*BOUNDARY 引用了不存在的节点集合：%s", fields[0]);
+        return state->error->code;
+    }
+    if (state->model->node_sets[set_index].count == 0) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*BOUNDARY 引用的节点集合为空：%s", fields[0]);
+        return state->error->code;
+    }
+    for (i = 0; i < (size_t)state->model->node_sets[set_index].count; ++i) {
+        token_id = state->model->node_sets[set_index].ids[i];
+        node_index = ccx_model_find_node(state->model, token_id);
+        status = apply_boundary(state, node_index, first_dof, last_dof,
+                                prescribed);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 解析一行 *AMPLITUDE 数据：由一个或多个时间-比例数据对组成。
+ * state：解析器状态；fields：数据字段；count：字段数量。
+ * 返回值：成功返回 CCX_OK，字段数、时间顺序或数值无效返回相应错误码。
+ */
+int parse_amplitude_data(CcxParserState *state, char *fields[],
+                                int count)
+{
+    double time;
+    double value;
+    int i;
+    int status;
+
+    if (count < 2 || count % 2 != 0) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*AMPLITUDE 数据行需要成对的时间、比例值");
+        return state->error->code;
+    }
+    for (i = 0; i < count; i += 2) {
+        if (!ccx_parse_double(fields[i], &time) ||
+            !ccx_parse_double(fields[i + 1], &value)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*AMPLITUDE 数据必须为有限数");
+            return state->error->code;
+        }
+        status = ccx_model_add_amplitude_point(
+            state->model, state->active_amplitude, time, value,
+            state->error);
+        stamp_error_line(state);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 解析一行 *CLOAD 数据：节点号、自由度和集中力值。
+ * state：解析器状态；fields：数据字段；count：字段数量。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int parse_cload_data(CcxParserState *state, char *fields[], int count)
+{
+    ccx_int token_id;
+    ccx_int dof_value;
+    ccx_int node_index;
+    ccx_int set_index;
+    double value;
+    int status;
+    size_t i;
+
+    if (count != 3 || !ccx_parse_int64(fields[1], &dof_value) ||
+        !ccx_parse_double(fields[2], &value)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*CLOAD 数据行需要 节点号或集合,自由度,集中力值");
+        return state->error->code;
+    }
+    if (dof_value < 1 || dof_value > 6) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*CLOAD 自由度必须为 1 到 6");
+        return state->error->code;
+    }
+    if (ccx_parse_int64(fields[0], &token_id)) {
+        node_index = ccx_model_find_node(state->model, token_id);
+        if (node_index == CCX_INDEX_NONE) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*CLOAD 引用了不存在的节点：%" PRId64, token_id);
+            return state->error->code;
+        }
+        status = ccx_model_add_load(state->model, node_index, (int)dof_value,
+                                    value, state->error);
+        stamp_error_line(state);
+        if (status == CCX_OK) {
+            state->model->loads[state->model->load_count - 1].amplitude_index =
+                state->load_amplitude;
+        }
+        return status;
+    }
+    set_index = ccx_model_find_node_set(state->model, fields[0]);
+    if (set_index == CCX_INDEX_NONE) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*CLOAD 引用了不存在的节点集合：%s", fields[0]);
+        return state->error->code;
+    }
+    if (state->model->node_sets[set_index].count == 0) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*CLOAD 引用的节点集合为空：%s", fields[0]);
+        return state->error->code;
+    }
+    for (i = 0; i < (size_t)state->model->node_sets[set_index].count; ++i) {
+        node_index = ccx_model_find_node(
+            state->model, state->model->node_sets[set_index].ids[i]);
+        status = ccx_model_add_load(state->model, node_index, (int)dof_value,
+                                    value, state->error);
+        stamp_error_line(state);
+        if (status == CCX_OK) {
+            state->model->loads[state->model->load_count - 1].amplitude_index =
+                state->load_amplitude;
+        }
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 向节点或节点集合写入初始温度或当前步温度。
+ * state：解析器状态；target：节点号或节点集合名称；value：温度值；
+ * initial：1 表示初始温度，0 表示当前步温度；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+static int apply_temperature_target(CcxParserState *state, const char *target,
+                                    double value, int initial, CcxError *error)
+{
+    ccx_int id;
+    ccx_int node_index;
+    ccx_int set_index;
+    size_t i;
+    int status;
+
+    if (ccx_parse_int64(target, &id)) {
+        node_index = ccx_model_find_node(state->model, id);
+        if (node_index == CCX_INDEX_NONE) {
+            ccx_error_set(error, CCX_ERR_INPUT, state->line,
+                          "温度载荷引用了不存在的节点：%" PRId64, id);
+            return error->code;
+        }
+        if (initial) {
+            status = ccx_model_set_initial_temperature(
+                state->model, node_index, value, error);
+        } else {
+            status = ccx_analysis_spec_add_temperature(
+                state->spec, node_index, value, error);
+        }
+        stamp_error_line(state);
+        return status;
+    }
+    set_index = ccx_model_find_node_set(state->model, target);
+    if (set_index == CCX_INDEX_NONE) {
+        ccx_error_set(error, CCX_ERR_INPUT, state->line,
+                      "温度载荷引用了不存在的节点集合：%s", target);
+        return error->code;
+    }
+    if (state->model->node_sets[set_index].count == 0) {
+        ccx_error_set(error, CCX_ERR_INPUT, state->line,
+                      "温度载荷引用的节点集合为空：%s", target);
+        return error->code;
+    }
+    for (i = 0; i < (size_t)state->model->node_sets[set_index].count; ++i) {
+        node_index = ccx_model_find_node(
+            state->model, state->model->node_sets[set_index].ids[i]);
+        if (initial) {
+            status = ccx_model_set_initial_temperature(
+                state->model, node_index, value, error);
+        } else {
+            status = ccx_analysis_spec_add_temperature(
+                state->spec, node_index, value, error);
+        }
+        stamp_error_line(state);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 解析 *TEMPERATURE 一行数据：节点号或集合名称以及温度值。
+ * state：解析器状态；fields：数据字段；count：字段数量。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int parse_temperature_data(CcxParserState *state, char *fields[], int count)
+{
+    double value;
+
+    if (count != 2 || !ccx_parse_double(fields[1], &value)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*TEMPERATURE 数据行需要 节点或集合,温度值");
+        return state->error->code;
+    }
+    return apply_temperature_target(state, fields[0], value, 0, state->error);
+}
+
+/*
+ * 解析 *INITIAL CONDITIONS,TYPE=TEMPERATURE 一行数据。
+ * state：解析器状态；fields：数据字段；count：字段数量。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+static int parse_initial_temperature_data(CcxParserState *state,
+                                          char *fields[], int count)
+{
+    double value;
+
+    if (count != 2 || !ccx_parse_double(fields[1], &value)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*INITIAL CONDITIONS 温度数据需要 节点或集合,温度值");
+        return state->error->code;
+    }
+    return apply_temperature_target(state, fields[0], value, 1, state->error);
+}
+
+/*
+ * 为一个具体单元添加 *DLOAD 记录，按单元类别解释载荷标签。
+ * state：解析器状态；element：目标单元；label：载荷标签；face：P1..P6 中的面号，
+ * P 为 0；magnitude：载荷幅值；direction：GRAV 方向；gravity：是否为重力；
+ * error：错误对象。返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+static int add_dload_for_element(CcxParserState *state, const CcxElement *element,
+                                 const char *label, int face, double magnitude,
+                                 const double direction[3], int gravity,
+                                 CcxError *error)
+{
+    const CcxElementTypeInfo *info = ccx_element_type_info(element->type);
+    int status;
+
+    if (info == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "分布载荷目标单元类型无效");
+        return error->code;
+    }
+    if (gravity) {
+        status = ccx_model_add_gravity(state->model, element, magnitude,
+                                       direction, error);
+        if (status != CCX_OK) {
+            stamp_error_line(state);
+        }
+        return status;
+    }
+    if (ccx_names_equal(label, "P")) {
+        if (info->category != CCX_CATEGORY_SHELL) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, state->line,
+                          "标签 P 只用于壳单元");
+            return error->code;
+        }
+        status = ccx_model_add_shell_pressure(state->model, element, magnitude,
+                                              error);
+        if (status != CCX_OK) {
+            stamp_error_line(state);
+        }
+        return status;
+    }
+    if (info->category == CCX_CATEGORY_BEAM) {
+        if (face != 1 && face != 2) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, state->line,
+                          "梁单元只支持 P1 和 P2 分布载荷");
+            return error->code;
+        }
+        status = ccx_model_add_beam_pressure(state->model, element, face,
+                                             magnitude, error);
+        if (status != CCX_OK) {
+            stamp_error_line(state);
+        }
+        return status;
+    }
+    if (info->category != CCX_CATEGORY_SOLID) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, state->line,
+                      "该单元类别不支持 *DLOAD 标签 %s", label);
+        return error->code;
+    }
+    status = ccx_model_add_pressure(state->model, element, face, magnitude,
+                                    error);
+    if (status != CCX_OK) {
+        stamp_error_line(state);
+    }
+    return status;
+}
+
+/*
+ * 把一个已解析的 *DLOAD 载荷记录施加到单个单元并关联当前振幅。
+ * state：解析器状态；element：目标单元；centrifugal：1 表示 CENTRIF 离心载荷；
+ * label：载荷标签；face：面号；magnitude：幅值；direction：GRAV 方向；
+ * gravity：1 表示 GRAV；omega_squared：离心角速度平方；center：旋转轴参考点；
+ * axis：旋转轴方向向量。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码并补记输入行号。
+ */
+static int apply_dload_to_element(CcxParserState *state,
+                                  const CcxElement *element, int centrifugal,
+                                  const char *label, int face, double magnitude,
+                                  const double direction[3], int gravity,
+                                  double omega_squared, const double center[3],
+                                  const double axis[3])
+{
+    int status;
+
+    if (centrifugal) {
+        status = ccx_model_add_centrifugal(state->model, element,
+                                           omega_squared, center, axis,
+                                           state->error);
+        if (status != CCX_OK) {
+            stamp_error_line(state);
+            return status;
+        }
+    } else {
+        status = add_dload_for_element(state, element, label, face, magnitude,
+                                       direction, gravity, state->error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    state->model->dloads[state->model->dload_count - 1].amplitude_index =
+        state->load_amplitude;
+    return CCX_OK;
+}
+
+/*
+ * 解析 *DLOAD 一行数据，支持实体 P1..P6、壳 P、梁 P1/P2、GRAV 重力和
+ * CENTRIF 离心体力。
+ * state：解析器状态；fields：数据字段；count：字段数量。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int parse_dload_data(CcxParserState *state, char *fields[], int count)
+{
+    const char *label;
+    ccx_int target_id;
+    ccx_int element_index;
+    ccx_int set_index;
+    double magnitude = 0.0;
+    double direction[3] = {0.0, 0.0, 0.0};
+    double omega_squared = 0.0;
+    double center[3] = {0.0, 0.0, 0.0};
+    double axis[3] = {0.0, 0.0, 0.0};
+    int gravity = 0;
+    int centrifugal;
+    int face = 0;
+    int status;
+    size_t i;
+    int is_shell_pressure;
+    const CcxElement *element;
+
+    if (count < 2) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*DLOAD 数据行需要 单元或集合,类型,...");
+        return state->error->code;
+    }
+    label = fields[1];
+    centrifugal = ccx_names_equal(label, "CENTRIF");
+    if (centrifugal) {
+        if (count != 9 ||
+            !ccx_parse_double(fields[2], &omega_squared) ||
+            !ccx_parse_double(fields[3], &center[0]) ||
+            !ccx_parse_double(fields[4], &center[1]) ||
+            !ccx_parse_double(fields[5], &center[2]) ||
+            !ccx_parse_double(fields[6], &axis[0]) ||
+            !ccx_parse_double(fields[7], &axis[1]) ||
+            !ccx_parse_double(fields[8], &axis[2])) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*DLOAD CENTRIF 需要 9 个有限数字字段："
+                          "单元或集合,CENTRIF,ω²,x0,y0,z0,ax,ay,az");
+            return state->error->code;
+        }
+        if (!(omega_squared > 0.0)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*DLOAD CENTRIF 的 ω² 必须为正的有限数");
+            return state->error->code;
+        }
+        if (state->spec->has_dynamic) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*DLOAD CENTRIF 不支持动力分析");
+            return state->error->code;
+        }
+    } else if (count < 3 || !ccx_parse_double(fields[2], &magnitude)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*DLOAD 数据行需要 单元或集合,类型,幅值");
+        return state->error->code;
+    }
+    gravity = ccx_names_equal(label, "GRAV");
+    is_shell_pressure = ccx_names_equal(label, "P");
+    if (gravity) {
+        if (count != 6 ||
+            !ccx_parse_double(fields[3], &direction[0]) ||
+            !ccx_parse_double(fields[4], &direction[1]) ||
+            !ccx_parse_double(fields[5], &direction[2])) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*DLOAD GRAV 需要 集合或单元,GRAV,幅值,dx,dy,dz");
+            return state->error->code;
+        }
+    } else if (!centrifugal && count == 3 &&
+               (label[0] == 'P' || label[0] == 'p') &&
+               label[1] >= '1' && label[1] <= '6' && label[2] == '\0') {
+        face = label[1] - '0';
+    } else if (!centrifugal && !(is_shell_pressure && count == 3)) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*DLOAD 不支持载荷类型：%s", label);
+        return state->error->code;
+    }
+    if (ccx_parse_int64(fields[0], &target_id)) {
+        element_index = ccx_model_find_element(state->model, target_id);
+        if (element_index == CCX_INDEX_NONE) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*DLOAD 引用了不存在的单元：%" PRId64, target_id);
+            return state->error->code;
+        }
+        element = &state->model->elements[element_index];
+        status = apply_dload_to_element(state, element, centrifugal, label,
+                                        face, magnitude, direction, gravity,
+                                        omega_squared, center, axis);
+        return status;
+    }
+    set_index = ccx_model_find_element_set(state->model, fields[0]);
+    if (set_index == CCX_INDEX_NONE) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*DLOAD 引用了不存在的单元集合：%s", fields[0]);
+        return state->error->code;
+    }
+    if (state->model->element_sets[set_index].count == 0) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*DLOAD 引用的单元集合为空：%s", fields[0]);
+        return state->error->code;
+    }
+    for (i = 0; i < (size_t)state->model->element_sets[set_index].count; ++i) {
+        element_index = ccx_model_find_element(
+            state->model, state->model->element_sets[set_index].ids[i]);
+        element = &state->model->elements[element_index];
+        status = apply_dload_to_element(state, element, centrifugal, label,
+                                        face, magnitude, direction, gravity,
+                                        omega_squared, center, axis);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 解析 *DSLOAD 一行数据：表面名,P,压力值。
+ * state：解析器状态；fields：数据字段；count：字段数量。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ * 只支持载荷标签 P（大小写不敏感）；其他标签按未支持报错。压力和表面校验
+ * 由 ccx_model_add_surface_pressure 完成，并把逐单元压力记录关联当前振幅。
+ */
+int parse_dsload_data(CcxParserState *state, char *fields[], int count)
+{
+    const char *label;
+    ccx_int surface_index;
+    double pressure;
+    int status;
+
+    if (count < 2) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*DSLOAD 数据行需要 表面名,P,压力值");
+        return state->error->code;
+    }
+    label = fields[1];
+    if (!ccx_names_equal(label, "P")) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*DSLOAD 不支持载荷标签 %s（只支持 P）", label);
+        return state->error->code;
+    }
+    if (count != 3) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*DSLOAD 数据行需要且只能有 3 个字段：表面名,P,压力值");
+        return state->error->code;
+    }
+    if (!ccx_parse_double(fields[2], &pressure) || !isfinite(pressure)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*DSLOAD 压力值必须为有限数");
+        return state->error->code;
+    }
+    surface_index = ccx_model_find_surface(state->model, fields[0]);
+    if (surface_index == CCX_INDEX_NONE) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*DSLOAD 引用了不存在的表面：%s", fields[0]);
+        return state->error->code;
+    }
+    status = ccx_model_add_surface_pressure(state->model, surface_index,
+                                            pressure, state->load_amplitude,
+                                            state->error);
+    if (status != CCX_OK) {
+        stamp_error_line(state);
+    }
+    return status;
+}
+
+/*
+ * 解析 *EQUATION 的项数行和方程项数据行。
+ * state：解析器状态；fields：数据字段；count：字段数量。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int parse_equation_data(CcxParserState *state, char *fields[],
+                               int count)
+{
+    int i;
+    ccx_int value;
+    ccx_int node_index;
+    ccx_int dof_value;
+    double coefficient;
+    int status;
+
+    if (state->equation_expected == 0) {
+        if (count != 1 || !ccx_parse_int64(fields[0], &value) ||
+            value < 2 || value > CCX_EQUATION_TERM_MAX) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*EQUATION 项数必须为 2 到 %d 的整数",
+                          CCX_EQUATION_TERM_MAX);
+            return state->error->code;
+        }
+        state->equation_expected = value;
+        state->equation_collected = 0;
+        return CCX_OK;
+    }
+    if (count == 0 || count % 3 != 0) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*EQUATION 方程项需要 节点,自由度,系数 三元组");
+        return state->error->code;
+    }
+    for (i = 0; i < count; i += 3) {
+        if (!ccx_parse_int64(fields[i], &node_index) ||
+            !ccx_parse_int64(fields[i + 1], &dof_value) ||
+            !ccx_parse_double(fields[i + 2], &coefficient)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*EQUATION 方程项格式无效");
+            return state->error->code;
+        }
+        if (dof_value < 1 || dof_value > 6) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*EQUATION 自由度必须为 1 到 6");
+            return state->error->code;
+        }
+        if (state->equation_collected >= state->equation_expected) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*EQUATION 方程项多于声明数量");
+            return state->error->code;
+        }
+        node_index = ccx_model_find_node(state->model, node_index);
+        if (node_index == CCX_INDEX_NONE) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*EQUATION 引用了不存在的节点");
+            return state->error->code;
+        }
+        state->equation_terms[state->equation_collected].node_index = node_index;
+        state->equation_terms[state->equation_collected].dof = (int)dof_value;
+        state->equation_terms[state->equation_collected].coefficient = coefficient;
+        ++state->equation_collected;
+    }
+    if (state->equation_collected == state->equation_expected) {
+        status = ccx_model_add_equation(state->model, state->equation_terms,
+                                        (int)state->equation_expected,
+                                        state->error);
+        stamp_error_line(state);
+        if (status != CCX_OK) {
+            return status;
+        }
+        state->equation_expected = 0;
+        state->equation_collected = 0;
+        ++state->equation_in_block;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 解析 *KINEMATIC 的自由度范围数据行。
+ * state：解析器状态；fields：数据字段；count：字段数量。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int parse_kinematic_data(CcxParserState *state, char *fields[],
+                                int count)
+{
+    ccx_int first;
+    ccx_int last;
+    int d;
+
+    if (count < 1 || count > 2 ||
+        !ccx_parse_int64(fields[0], &first) ||
+        (count == 2 && !ccx_parse_int64(fields[1], &last))) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*KINEMATIC 数据行需要 起始自由度[,终止自由度]");
+        return state->error->code;
+    }
+    if (count == 1) {
+        last = first;
+    }
+    if (first < 1 || first > 3 || last < first || last > 3) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*KINEMATIC 自由度范围必须位于 1 到 3");
+        return state->error->code;
+    }
+    for (d = (int)first; d <= (int)last; ++d) {
+        state->kinematic_dofs[d - 1] = 1;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 向节点或节点集合写入一条初始位移或初始速度记录。
+ * state：解析器状态；target：节点号或节点集合名称；dof：整体自由度；
+ * value：初始值；velocity：1 速度，0 位移；error：错误对象。
+ * 返回值：成功返回 CCX_OK，节点不存在或内存不足返回相应错误码。
+ */
+static int apply_initial_motion_target(CcxParserState *state,
+                                        const char *target, int dof,
+                                        double value, int velocity,
+                                        CcxError *error)
+{
+    ccx_int id;
+    ccx_int node_index;
+    ccx_int set_index;
+    size_t i;
+    int status;
+
+    if (ccx_parse_int64(target, &id)) {
+        node_index = ccx_model_find_node(state->model, id);
+        if (node_index == CCX_INDEX_NONE) {
+            ccx_error_set(error, CCX_ERR_INPUT, state->line,
+                          "初始条件引用了不存在的节点：%" PRId64, id);
+            return error->code;
+        }
+        if (velocity) {
+            status = ccx_analysis_spec_add_initial_velocity(
+                state->spec, node_index, dof, value, error);
+        } else {
+            status = ccx_analysis_spec_add_initial_displacement(
+                state->spec, node_index, dof, value, error);
+        }
+        stamp_error_line(state);
+        return status;
+    }
+    set_index = ccx_model_find_node_set(state->model, target);
+    if (set_index == CCX_INDEX_NONE) {
+        ccx_error_set(error, CCX_ERR_INPUT, state->line,
+                      "初始条件引用了不存在的节点集合：%s", target);
+        return error->code;
+    }
+    if (state->model->node_sets[set_index].count == 0) {
+        ccx_error_set(error, CCX_ERR_INPUT, state->line,
+                      "初始条件引用的节点集合为空：%s", target);
+        return error->code;
+    }
+    for (i = 0; i < (size_t)state->model->node_sets[set_index].count; ++i) {
+        node_index = ccx_model_find_node(
+            state->model, state->model->node_sets[set_index].ids[i]);
+        if (velocity) {
+            status = ccx_analysis_spec_add_initial_velocity(
+                state->spec, node_index, dof, value, error);
+        } else {
+            status = ccx_analysis_spec_add_initial_displacement(
+                state->spec, node_index, dof, value, error);
+        }
+        stamp_error_line(state);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 解析 *INITIAL CONDITIONS,TYPE=DISPLACEMENT/VELOCITY 的一行数据。
+ * state：解析器状态；fields：字段数组；count：字段数量。
+ * 返回值：成功返回 CCX_OK，格式或范围错误返回相应错误码。
+ */
+static int parse_initial_motion_data(CcxParserState *state, char *fields[],
+                                     int count)
+{
+    ccx_int dof_value;
+    double value;
+    int velocity = (state->initial_condition_type == 2) ? 1 : 0;
+
+    if (count != 3 || !ccx_parse_int64(fields[1], &dof_value) ||
+        dof_value < 1 || dof_value > 6 ||
+        !ccx_parse_double(fields[2], &value)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*INITIAL CONDITIONS 运动数据需要 节点或集合,自由度,初值，"
+                      "自由度范围为 1 到 6");
+        return state->error->code;
+    }
+    return apply_initial_motion_target(state, fields[0], (int)dof_value, value,
+                                      velocity, state->error);
+}
+
+/*
+ * 按当前 *INITIAL CONDITIONS 类型解析温度、位移或速度数据行。
+ * state：解析器状态；fields：字段数组；count：字段数量。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int parse_initial_condition_data(CcxParserState *state, char *fields[],
+                                        int count)
+{
+    if (state->initial_condition_type == 1 ||
+        state->initial_condition_type == 2) {
+        return parse_initial_motion_data(state, fields, count);
+    }
+    return parse_initial_temperature_data(state, fields, count);
+}
+
+/*
+ * 处理 *BOUNDARY 关键字：只接受固定约束，并开始约束数据块。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int handle_boundary(CcxParserState *state, const CcxKeyword *keyword)
+{
+    static const char *const allowed[] = {"AMPLITUDE"};
+    const char *amplitude_name;
+    ccx_int amplitude_index = CCX_INDEX_NONE;
+    int status;
+
+    status = validate_options(keyword, allowed,
+                              sizeof(allowed) / sizeof(allowed[0]), state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    amplitude_name = find_option(keyword, "AMPLITUDE");
+    if (amplitude_name != NULL) {
+        amplitude_index = ccx_model_find_amplitude(state->model,
+                                                   amplitude_name);
+        if (amplitude_index == CCX_INDEX_NONE) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*BOUNDARY 引用了不存在的振幅：%s", amplitude_name);
+            return state->error->code;
+        }
+    }
+    state->boundary_amplitude = amplitude_index;
+    begin_block(state, BLOCK_BOUNDARY);
+    return CCX_OK;
+}
+
+/*
+ * 处理 *AMPLITUDE 关键字：建立按分析步时间插值的载荷振幅曲线。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，位置、名称、振幅重复或 TIME 选项无效返回
+ * 相应错误码。
+ */
+int handle_amplitude(CcxParserState *state, const CcxKeyword *keyword)
+{
+    static const char *const allowed[] = {"NAME", "TIME"};
+    const char *name;
+    const char *time_option;
+    ccx_int amplitude_index;
+    int status;
+
+    if (state->spec->has_step) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*AMPLITUDE 必须位于 *STEP 之前");
+        return state->error->code;
+    }
+    status = validate_options(keyword, allowed,
+                              sizeof(allowed) / sizeof(allowed[0]), state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    name = find_option(keyword, "NAME");
+    if (name == NULL) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*AMPLITUDE 缺少 NAME 选项");
+        return state->error->code;
+    }
+    time_option = find_option(keyword, "TIME");
+    if (time_option != NULL &&
+        !ccx_names_equal(time_option, "STEP TIME") &&
+        !ccx_names_equal(time_option, "TOTAL TIME")) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*AMPLITUDE,TIME 只支持 STEP TIME 或 TOTAL TIME");
+        return state->error->code;
+    }
+    status = ccx_model_add_amplitude(state->model, name, &amplitude_index,
+                                     state->error);
+    stamp_error_line(state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    state->active_amplitude = amplitude_index;
+    begin_block(state, BLOCK_AMPLITUDE);
+    return CCX_OK;
+}
+
+/*
+ * 处理 *INITIAL CONDITIONS 关键字：支持温度和动力学位移/速度初值。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int handle_initial_conditions(CcxParserState *state,
+                                     const CcxKeyword *keyword)
+{
+    static const char *const allowed[] = {"TYPE"};
+    const char *type;
+    int status;
+
+    if (state->spec->has_step) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*INITIAL CONDITIONS 必须位于 *STEP 之前");
+        return state->error->code;
+    }
+    status = validate_options(keyword, allowed,
+                              sizeof(allowed) / sizeof(allowed[0]), state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    type = find_option(keyword, "TYPE");
+    if (type == NULL) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*INITIAL CONDITIONS 缺少 TYPE 选项");
+        return state->error->code;
+    }
+    if (ccx_names_equal(type, "TEMPERATURE")) {
+        state->initial_condition_type = 0;
+    } else if (ccx_names_equal(type, "DISPLACEMENT")) {
+        state->initial_condition_type = 1;
+    } else if (ccx_names_equal(type, "VELOCITY")) {
+        state->initial_condition_type = 2;
+    } else {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*INITIAL CONDITIONS 只支持 TYPE=TEMPERATURE、"
+                      "TYPE=DISPLACEMENT 和 TYPE=VELOCITY");
+        return state->error->code;
+    }
+    begin_block(state, BLOCK_INITIAL_CONDITIONS);
+    return CCX_OK;
+}
+
+/*
+ * 处理 *TEMPERATURE 关键字：要求位于未结束的静力步内。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int handle_temperature(CcxParserState *state,
+                              const CcxKeyword *keyword)
+{
+    int status;
+
+    if (!state->spec->has_step || !state->spec->has_static ||
+        state->spec->step_closed) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*TEMPERATURE 必须位于未结束的 *STATIC 分析步内");
+        return state->error->code;
+    }
+    status = validate_options(keyword, NULL, 0, state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    begin_block(state, BLOCK_TEMPERATURE);
+    return CCX_OK;
+}
+
+/*
+ * 处理 *DLOAD 关键字：要求位于未结束的静力或屈曲步内。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int handle_dload(CcxParserState *state, const CcxKeyword *keyword)
+{
+    static const char *const allowed[] = {"AMPLITUDE"};
+    const char *amplitude_name;
+    ccx_int amplitude_index;
+    int status;
+
+    if (!state->spec->has_step ||
+        !(state->spec->has_static || state->spec->has_buckle ||
+          state->spec->has_dynamic) ||
+        state->spec->step_closed) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*DLOAD 必须位于未结束的 *STATIC、*DYNAMIC 或 "
+                      "*BUCKLE 分析步内");
+        return state->error->code;
+    }
+    status = validate_options(keyword, allowed,
+                              sizeof(allowed) / sizeof(allowed[0]), state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    state->load_amplitude = CCX_INDEX_NONE;
+    amplitude_name = find_option(keyword, "AMPLITUDE");
+    if (amplitude_name != NULL) {
+        amplitude_index = ccx_model_find_amplitude(state->model,
+                                                   amplitude_name);
+        if (amplitude_index == CCX_INDEX_NONE) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*DLOAD 引用了不存在的振幅：%s", amplitude_name);
+            return state->error->code;
+        }
+        state->load_amplitude = amplitude_index;
+    }
+    begin_block(state, BLOCK_DLOAD);
+    return CCX_OK;
+}
+
+/*
+ * 处理 *DSLOAD 关键字：要求位于未结束的静力、屈曲或动力步内，
+ * 支持与 *DLOAD 相同的 AMPLITUDE 选项和位置规则。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int handle_dsload(CcxParserState *state, const CcxKeyword *keyword)
+{
+    static const char *const allowed[] = {"AMPLITUDE"};
+    const char *amplitude_name;
+    ccx_int amplitude_index;
+    int status;
+
+    if (!state->spec->has_step ||
+        !(state->spec->has_static || state->spec->has_buckle ||
+          state->spec->has_dynamic) ||
+        state->spec->step_closed) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*DSLOAD 必须位于未结束的 *STATIC、*DYNAMIC 或 "
+                      "*BUCKLE 分析步内");
+        return state->error->code;
+    }
+    status = validate_options(keyword, allowed,
+                              sizeof(allowed) / sizeof(allowed[0]), state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    state->load_amplitude = CCX_INDEX_NONE;
+    amplitude_name = find_option(keyword, "AMPLITUDE");
+    if (amplitude_name != NULL) {
+        amplitude_index = ccx_model_find_amplitude(state->model,
+                                                   amplitude_name);
+        if (amplitude_index == CCX_INDEX_NONE) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*DSLOAD 引用了不存在的振幅：%s", amplitude_name);
+            return state->error->code;
+        }
+        state->load_amplitude = amplitude_index;
+    }
+    begin_block(state, BLOCK_DSLOAD);
+    return CCX_OK;
+}
+
+/*
+ * 处理 *EQUATION 关键字：开始读取一组齐次线性多点约束方程。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int handle_equation(CcxParserState *state, const CcxKeyword *keyword)
+{
+    int status;
+
+    if (state->spec->has_step) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*EQUATION 必须位于 *STEP 之前");
+        return state->error->code;
+    }
+    status = validate_options(keyword, NULL, 0, state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    state->equation_expected = 0;
+    state->equation_collected = 0;
+    state->equation_in_block = 0;
+    begin_block(state, BLOCK_EQUATION);
+    return CCX_OK;
+}
+
+/*
+ * 处理 *KINEMATIC 关键字：校验其紧跟 *COUPLING 并开始读取自由度范围。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int handle_kinematic(CcxParserState *state, const CcxKeyword *keyword)
+{
+    int status;
+
+    status = validate_options(keyword, NULL, 0, state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (!state->coupling_pending) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*KINEMATIC 必须紧跟在 *COUPLING 之后");
+        return state->error->code;
+    }
+    state->coupling_pending = 0;
+    state->kinematic_dofs[0] = 0;
+    state->kinematic_dofs[1] = 0;
+    state->kinematic_dofs[2] = 0;
+    begin_block(state, BLOCK_KINEMATIC);
+    return CCX_OK;
+}
+
+/*
+ * 处理 *CLOAD 关键字：要求位于已开始静力步内，并开始载荷数据块。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int handle_cload(CcxParserState *state, const CcxKeyword *keyword)
+{
+    static const char *const allowed[] = {"AMPLITUDE"};
+    const char *amplitude_name;
+    ccx_int amplitude_index;
+    int status;
+
+    status = validate_options(keyword, allowed,
+                              sizeof(allowed) / sizeof(allowed[0]), state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (!state->spec->has_step ||
+        !(state->spec->has_static || state->spec->has_buckle ||
+          state->spec->has_dynamic) ||
+        state->spec->step_closed) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*CLOAD 必须位于未结束的 *STATIC、*DYNAMIC 或 "
+                      "*BUCKLE 分析步内");
+        return state->error->code;
+    }
+    state->load_amplitude = CCX_INDEX_NONE;
+    amplitude_name = find_option(keyword, "AMPLITUDE");
+    if (amplitude_name != NULL) {
+        amplitude_index = ccx_model_find_amplitude(state->model,
+                                                   amplitude_name);
+        if (amplitude_index == CCX_INDEX_NONE) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*CLOAD 引用了不存在的振幅：%s", amplitude_name);
+            return state->error->code;
+        }
+        state->load_amplitude = amplitude_index;
+    }
+    begin_block(state, BLOCK_CLOAD);
+    return CCX_OK;
+}

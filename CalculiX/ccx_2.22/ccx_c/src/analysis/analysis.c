@@ -1,0 +1,758 @@
+/*
+ * 线性静力、模态与屈曲分析：analysis 源文件。
+ */
+
+#include "analysis_internal.h"
+
+/*
+ * 初始化分析请求结构，设置默认步时间和输出标记。
+ * spec：待初始化的分析请求。
+ */
+void ccx_analysis_spec_init(CcxAnalysisSpec *spec)
+{
+    if (spec == NULL) {
+        return;
+    }
+    memset(spec, 0, sizeof(*spec));
+    spec->step_time = 1.0;
+    spec->static_initial_increment = 1.0;
+    spec->static_time_period = 1.0;
+    spec->static_min_increment = 1.0e-6;
+    spec->static_max_increment = 1.0;
+    spec->dynamic_alpha = -0.05;
+    spec->dynamic_initial_increment = 1.0;
+    spec->dynamic_time_period = 1.0;
+    spec->dynamic_min_increment = 1.0e-10;
+    spec->dynamic_max_increment = 1.0;
+    spec->el_print_frequency = 1.0;
+    spec->node_print_frequency = 1.0;
+    spec->node_file_frequency = 1;
+    spec->el_file_frequency = 1;
+}
+
+/*
+ * 释放分析请求拥有的温度记录数组并清零。
+ * spec：待释放的分析请求，允许为 NULL。
+ */
+void ccx_analysis_spec_free(CcxAnalysisSpec *spec)
+{
+    if (spec == NULL) {
+        return;
+    }
+    free(spec->temperatures);
+    free(spec->preload_loads);
+    free(spec->preload_dloads);
+    free(spec->preload_temperatures);
+    free(spec->initial_displacements);
+    free(spec->initial_velocities);
+    ccx_analysis_spec_init(spec);
+}
+
+/*
+ * 向分析请求追加一条当前步的节点温度记录。
+ * spec：分析请求；node_index：节点索引；value：温度值；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_analysis_spec_add_temperature(CcxAnalysisSpec *spec, ccx_int node_index,
+                                      double value, CcxError *error)
+{
+    CcxTemperatureEntry *new_entries;
+    size_t new_capacity;
+
+    if (!isfinite(value)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "温度值必须为有限数");
+        return error->code;
+    }
+    if ((size_t)spec->temperature_count == spec->temperature_capacity) {
+        new_capacity = (spec->temperature_capacity == 0)
+                           ? 16
+                           : spec->temperature_capacity * 2;
+        new_entries = (CcxTemperatureEntry *)realloc(
+            spec->temperatures, new_capacity * sizeof(*new_entries));
+        if (new_entries == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配温度记录数组失败");
+            return error->code;
+        }
+        spec->temperatures = new_entries;
+        spec->temperature_capacity = new_capacity;
+    }
+    spec->temperatures[spec->temperature_count].node_index = node_index;
+    spec->temperatures[spec->temperature_count].value = value;
+    ++spec->temperature_count;
+    return CCX_OK;
+}
+
+/*
+ * 向分析请求追加一条动力学初始位移或初始速度记录。
+ * spec：分析请求；node_index：节点索引；dof：1 到 6 的整体自由度；
+ * value：初始值；velocity：1 表示初始速度，0 表示初始位移；error：错误对象。
+ * 返回值：成功返回 CCX_OK，输入无效或内存不足返回相应错误码。
+ */
+static int analysis_spec_add_initial_condition(CcxAnalysisSpec *spec,
+                                               ccx_int node_index, int dof,
+                                               double value, int velocity,
+                                               CcxError *error)
+{
+    CcxInitialCondition **entries;
+    ccx_int *count;
+    size_t *capacity;
+    CcxInitialCondition *new_entries;
+    size_t new_capacity;
+
+    if (node_index < 0 || dof < 1 || dof > 6 || !isfinite(value)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "初始条件记录无效");
+        return error->code;
+    }
+    if (velocity) {
+        entries = &spec->initial_velocities;
+        count = &spec->initial_velocity_count;
+        capacity = &spec->initial_velocity_capacity;
+    } else {
+        entries = &spec->initial_displacements;
+        count = &spec->initial_displacement_count;
+        capacity = &spec->initial_displacement_capacity;
+    }
+    if ((size_t)*count == *capacity) {
+        new_capacity = (*capacity == 0) ? 16 : *capacity * 2;
+        new_entries = (CcxInitialCondition *)realloc(
+            *entries, new_capacity * sizeof(*new_entries));
+        if (new_entries == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配动力学初始条件数组失败");
+            return error->code;
+        }
+        *entries = new_entries;
+        *capacity = new_capacity;
+    }
+    (*entries)[*count].node_index = node_index;
+    (*entries)[*count].dof = dof;
+    (*entries)[*count].value = value;
+    ++*count;
+    return CCX_OK;
+}
+
+/*
+ * 向分析请求追加一条初始位移记录。
+ * spec：分析请求；node_index：节点索引；dof：整体自由度；value：初始位移；
+ * error：错误对象。返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int ccx_analysis_spec_add_initial_displacement(CcxAnalysisSpec *spec,
+                                               ccx_int node_index, int dof,
+                                               double value, CcxError *error)
+{
+    return analysis_spec_add_initial_condition(spec, node_index, dof, value, 0,
+                                               error);
+}
+
+/*
+ * 向分析请求追加一条初始速度记录。
+ * spec：分析请求；node_index：节点索引；dof：整体自由度；value：初始速度；
+ * error：错误对象。返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int ccx_analysis_spec_add_initial_velocity(CcxAnalysisSpec *spec,
+                                           ccx_int node_index, int dof,
+                                           double value, CcxError *error)
+{
+    return analysis_spec_add_initial_condition(spec, node_index, dof, value, 1,
+                                               error);
+}
+
+/*
+ * 计算单元局部自由度对应的整体 6 自由度节点索引。
+ * element：单元；global_dof：输出局部自由度到整体自由度的映射。
+ */
+void element_global_dofs(const CcxElement *element, ccx_int *global_dof)
+{
+    const CcxElementTypeInfo *info = ccx_element_type_info(element->type);
+    int i;
+    int j;
+
+    for (i = 0; i < element->node_count; ++i) {
+        for (j = 0; j < info->dof_per_node; ++j) {
+            global_dof[i * info->dof_per_node + j] =
+                element->node_index[i] * 6 + j;
+        }
+    }
+}
+
+/*
+ * 由模型节点和截面构造当前实体单元的局部几何对象。
+ * model：模型；element：实体单元；section：所属截面；geometry：输出几何；
+ * error：错误对象。返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int build_solid_geometry(const CcxModel *model, const CcxElement *element,
+                                const CcxSection *section,
+                                CcxSolidGeometry *geometry, CcxError *error)
+{
+    double coordinates[CCX_MAX_ELEMENT_NODES][3];
+    double temperatures[CCX_MAX_ELEMENT_NODES];
+    int status;
+    int i;
+
+    for (i = 0; i < element->node_count; ++i) {
+        coordinates[i][0] = model->nodes[element->node_index[i]].xyz[0];
+        coordinates[i][1] = model->nodes[element->node_index[i]].xyz[1];
+        coordinates[i][2] = model->nodes[element->node_index[i]].xyz[2];
+        temperatures[i] = model->nodes[element->node_index[i]]
+                              .initial_temperature;
+    }
+    status = ccx_solid_geometry_init(element->type,
+                                     (const double (*)[3])coordinates,
+                                     element->node_count, section->area,
+                                     geometry, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    return ccx_solid_geometry_set_temperature(geometry, temperatures,
+                                              element->node_count, error);
+}
+
+/*
+ * 用节点总温度数组覆盖实体单元几何的节点温度。
+ * model：模型；element：实体单元；total_temperature：长度 node_count 的节点总
+ * 温度数组，传 NULL 时取模型节点的初始温度；geometry：目标几何；error：错误
+ * 对象。返回值：成功返回 CCX_OK，节点温度无效返回相应错误码。
+ */
+int analysis_set_solid_temperature(const CcxModel *model,
+                                          const CcxElement *element,
+                                          const double *total_temperature,
+                                          CcxSolidGeometry *geometry,
+                                          CcxError *error)
+{
+    double temperatures[CCX_MAX_ELEMENT_NODES];
+    int i;
+
+    for (i = 0; i < element->node_count; ++i) {
+        temperatures[i] =
+            (total_temperature != NULL)
+                ? total_temperature[element->node_index[i]]
+                : model->nodes[element->node_index[i]].initial_temperature;
+    }
+    return ccx_solid_geometry_set_temperature(geometry, temperatures,
+                                              element->node_count, error);
+}
+
+/*
+ * 按单元平均温度解析非实体单元材料常值字段。
+ * model：模型；element：单元；material：原始材料；total_temperature：长度
+ * node_count 的节点总温度数组，传 NULL 时使用初始温度；resolved：输出只读浅
+ * 拷贝；error：错误对象。
+ * 返回值：成功返回 CCX_OK，材料温度插值失败返回相应错误码。
+ * 温度平均权重与单元热载荷一致：B32 按 (1,4,1)/6 加权，其余单元按节点算术
+ * 平均；温度相关热膨胀系数转换为该平均温度区间上的 secant 等效系数，使既有
+ * 温差热载荷接口可直接使用。
+ */
+int analysis_resolve_element_material(const CcxModel *model,
+                                             const CcxElement *element,
+                                             const CcxMaterial *material,
+                                             const double *total_temperature,
+                                             CcxMaterial *resolved,
+                                             CcxError *error)
+{
+    double current_temperature = 0.0;
+    double initial_temperature = 0.0;
+    double alpha_current;
+    double alpha_initial;
+    double thermal;
+    double delta;
+    double weight;
+    int i;
+    int status;
+
+    for (i = 0; i < element->node_count; ++i) {
+        if ((element->type == CCX_ELEMENT_B32 ||
+             element->type == CCX_ELEMENT_B32R) &&
+            element->node_count == 3) {
+            weight = (i == 1) ? (4.0 / 6.0) : (1.0 / 6.0);
+        } else {
+            weight = 1.0 / (double)element->node_count;
+        }
+        current_temperature +=
+            weight *
+            ((total_temperature != NULL)
+                 ? total_temperature[element->node_index[i]]
+                 : model->nodes[element->node_index[i]].initial_temperature);
+        initial_temperature +=
+            weight * model->nodes[element->node_index[i]].initial_temperature;
+    }
+    status = ccx_material_resolve_temperature(
+        material, current_temperature, resolved, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (material->expansion_defined &&
+        material->expansion_temperature_dependent) {
+        status = ccx_material_expansion_coefficient(
+            material, current_temperature, &alpha_current, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        status = ccx_material_expansion_coefficient(
+            material, initial_temperature, &alpha_initial, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        thermal = alpha_current *
+                      (current_temperature - material->expansion_zero) -
+                  alpha_initial *
+                      (initial_temperature - material->expansion_zero);
+        delta = current_temperature - initial_temperature;
+        resolved->expansion = (delta != 0.0) ? (thermal / delta)
+                                             : alpha_current;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 由模型节点、梁截面和材料构造当前梁单元的几何对象。
+ * model：模型；element：梁单元；section：梁截面；geometry：输出几何；
+ * error：错误对象。返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int build_beam_geometry(const CcxModel *model, const CcxElement *element,
+                               const CcxSection *section,
+                               CcxBeamGeometry *geometry, CcxError *error)
+{
+    double coordinates[CCX_MAX_ELEMENT_NODES][3];
+    int i;
+
+    for (i = 0; i < element->node_count; ++i) {
+        coordinates[i][0] = model->nodes[element->node_index[i]].xyz[0];
+        coordinates[i][1] = model->nodes[element->node_index[i]].xyz[1];
+        coordinates[i][2] = model->nodes[element->node_index[i]].xyz[2];
+    }
+    return ccx_beam_geometry(element->type,
+                             (const double (*)[3])coordinates,
+                             element->node_count, section->beam_axis,
+                             geometry, error);
+}
+
+/*
+ * 由模型节点和壳截面构造当前壳单元的几何对象。
+ * model：模型；element：壳单元；section：壳截面；geometry：输出几何；
+ * error：错误对象。返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int build_shell_geometry(const CcxModel *model, const CcxElement *element,
+                                const CcxSection *section,
+                                CcxShellGeometry *geometry, CcxError *error)
+{
+    double coordinates[CCX_MAX_ELEMENT_NODES][3];
+    double nodal_thickness[CCX_MAX_ELEMENT_NODES];
+    int status;
+    int i;
+
+    for (i = 0; i < element->node_count; ++i) {
+        coordinates[i][0] = model->nodes[element->node_index[i]].xyz[0];
+        coordinates[i][1] = model->nodes[element->node_index[i]].xyz[1];
+        coordinates[i][2] = model->nodes[element->node_index[i]].xyz[2];
+    }
+    if (section->nodal_thickness) {
+        status = ccx_model_element_nodal_thickness(model, element,
+                                                   nodal_thickness, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        return ccx_shell_geometry_init_nodal_offset(
+            element->type, (const double (*)[3])coordinates,
+            element->node_count, section->area, nodal_thickness,
+            section->offset, geometry, error);
+    }
+    return ccx_shell_geometry_init_offset(
+        element->type, (const double (*)[3])coordinates,
+        element->node_count, section->area, section->offset, geometry,
+        error);
+}
+
+/*
+ * 取当前单元节点整体坐标数组。
+ * model：模型；element：单元；coordinates：输出坐标数组。
+ */
+void element_coordinates(const CcxModel *model, const CcxElement *element,
+                                double coordinates[CCX_MAX_ELEMENT_NODES][3])
+{
+    int i;
+    for (i = 0; i < element->node_count; ++i) {
+        coordinates[i][0] = model->nodes[element->node_index[i]].xyz[0];
+        coordinates[i][1] = model->nodes[element->node_index[i]].xyz[1];
+        coordinates[i][2] = model->nodes[element->node_index[i]].xyz[2];
+    }
+}
+
+/*
+ * 校验模型在静力分析前的完整性，包括材料、截面、几何、载荷和连接定义。
+ * model：模型；spec：分析请求；error：错误对象。
+ * 返回值：模型有效返回 CCX_OK，否则返回相应错误码。
+ */
+int ccx_analysis_validate_model(const CcxModel *model,
+                                const CcxAnalysisSpec *spec,
+                                CcxError *error)
+{
+    size_t i;
+    CcxTrussGeometry truss_geometry;
+    CcxSolidGeometry solid_geometry;
+    CcxBeamGeometry beam_geometry;
+    CcxShellGeometry shell_geometry;
+    const CcxElement *element;
+    const CcxSection *section;
+    const CcxElementTypeInfo *info;
+    const CcxMaterial *material;
+
+    if (model->node_count == 0) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "模型中没有节点");
+        return error->code;
+    }
+    if (model->element_count == 0) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "模型中没有单元");
+        return error->code;
+    }
+    for (i = 0; i < (size_t)model->material_count; ++i) {
+        if (!model->materials[i].elastic_defined &&
+            !model->materials[i].hyperelastic_defined) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "材料缺少 *ELASTIC 或 *HYPERELASTIC：%s",
+                          model->materials[i].name);
+            return error->code;
+        }
+        if (model->materials[i].plastic_defined &&
+            model->materials[i].plastic_hardening ==
+                CCX_PLASTIC_HARDENING_COMBINED &&
+            (model->materials[i].cyclic_point_count == 0 ||
+             model->materials[i].cyclic_points == NULL)) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "HARDENING=COMBINED 需要 *CYCLIC HARDENING 曲线：%s",
+                          model->materials[i].name);
+            return error->code;
+        }
+    }
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        element = &model->elements[i];
+        info = ccx_element_type_info(element->type);
+        if (info == NULL) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "单元类型无效");
+            return error->code;
+        }
+        if (info->category == CCX_CATEGORY_SPRING ||
+            info->category == CCX_CATEGORY_DASHPOT) {
+            if (info->category == CCX_CATEGORY_SPRING && !element->spring_defined) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "弹簧单元缺少 *SPRING 定义：%" PRId64, element->id);
+                return error->code;
+            }
+            if (info->category == CCX_CATEGORY_DASHPOT && !element->dashpot_defined) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "阻尼器单元缺少 *DASHPOT 定义：%" PRId64, element->id);
+                return error->code;
+            }
+            if (element->type == CCX_ELEMENT_SPRINGA ||
+                element->type == CCX_ELEMENT_DASHPOTA) {
+                double dx = model->nodes[element->node_index[1]].xyz[0] -
+                            model->nodes[element->node_index[0]].xyz[0];
+                double dy = model->nodes[element->node_index[1]].xyz[1] -
+                            model->nodes[element->node_index[0]].xyz[1];
+                double dz = model->nodes[element->node_index[1]].xyz[2] -
+                            model->nodes[element->node_index[0]].xyz[2];
+                if (!(dx * dx + dy * dy + dz * dz > 0.0)) {
+                    ccx_error_set(error, CCX_ERR_MODEL, 0,
+                                  "轴向弹簧或阻尼器长度为零：%" PRId64, element->id);
+                    return error->code;
+                }
+            }
+            continue;
+        }
+        if (element->section_index < 0 ||
+            element->section_index >= model->section_count) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0, "单元缺少截面：%" PRId64,
+                          element->id);
+            return error->code;
+        }
+        section = &model->sections[element->section_index];
+        if (section->material_index < 0 ||
+            section->material_index >= model->material_count) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "截面引用了不存在的材料");
+            return error->code;
+        }
+        material = &model->materials[section->material_index];
+        if (!material->elastic_defined && !material->hyperelastic_defined) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "单元材料无效：%" PRId64,
+                          element->id);
+            return error->code;
+        }
+        if (info->category == CCX_CATEGORY_TRUSS) {
+            if (section->kind != CCX_SECTION_SOLID ||
+                section->dimension != info->dimension ||
+                !(section->area > 0.0)) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0, "桁架截面类型或面积无效");
+                return error->code;
+            }
+            if (ccx_truss_geometry(model->nodes[element->node_index[0]].xyz,
+                                   model->nodes[element->node_index[1]].xyz,
+                                   &truss_geometry, error) != CCX_OK) {
+                return error->code;
+            }
+        } else if (info->category == CCX_CATEGORY_SOLID) {
+            if (section->kind != CCX_SECTION_SOLID ||
+                section->dimension != info->dimension) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "单元 %" PRId64 " 与截面类别或维数不一致", element->id);
+                return error->code;
+            }
+            if (build_solid_geometry(model, element, section, &solid_geometry,
+                                     error) != CCX_OK) {
+                return error->code;
+            }
+        } else if (info->category == CCX_CATEGORY_BEAM) {
+            if (section->kind != CCX_SECTION_BEAM) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "梁单元缺少梁截面：%" PRId64, element->id);
+                return error->code;
+            }
+            if (build_beam_geometry(model, element, section, &beam_geometry,
+                                    error) != CCX_OK) {
+                return error->code;
+            }
+        } else if (info->category == CCX_CATEGORY_SHELL) {
+            if (section->kind != CCX_SECTION_SHELL) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "壳单元缺少壳截面：%" PRId64, element->id);
+                return error->code;
+            }
+            if (build_shell_geometry(model, element, section, &shell_geometry,
+                                     error) != CCX_OK) {
+                return error->code;
+            }
+        } else {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "单元类别不支持");
+            return error->code;
+        }
+    }
+    for (i = 0; i < (size_t)model->load_count; ++i) {
+        if (model->loads[i].node_index < 0 ||
+            model->loads[i].node_index >= model->node_count ||
+            model->loads[i].dof < 1 || model->loads[i].dof > 6 ||
+            !isfinite(model->loads[i].value)) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "集中载荷记录无效");
+            return error->code;
+        }
+    }
+    for (i = 0; i < (size_t)model->dload_count; ++i) {
+        const CcxDistributedLoad *load = &model->dloads[i];
+        if (load->element_index < 0 ||
+            load->element_index >= model->element_count) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "分布载荷单元索引无效");
+            return error->code;
+        }
+        element = &model->elements[load->element_index];
+        info = ccx_element_type_info(element->type);
+        if (info == NULL) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "分布载荷单元类型无效");
+            return error->code;
+        }
+        section = &model->sections[element->section_index];
+        material = &model->materials[section->material_index];
+        if (load->kind == CCX_DLOAD_PRESSURE) {
+            if (info->category != CCX_CATEGORY_SOLID ||
+                load->face < 1 || load->face > info->face_count ||
+                !isfinite(load->magnitude)) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0, "实体压力载荷记录无效");
+                return error->code;
+            }
+        } else if (load->kind == CCX_DLOAD_SHELL_PRESSURE) {
+            if (info->category != CCX_CATEGORY_SHELL ||
+                !isfinite(load->magnitude)) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0, "壳压力载荷记录无效");
+                return error->code;
+            }
+        } else if (load->kind == CCX_DLOAD_BEAM_PRESSURE) {
+            if (info->category != CCX_CATEGORY_BEAM ||
+                (load->face != 1 && load->face != 2) ||
+                !isfinite(load->magnitude)) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0, "梁分布载荷记录无效");
+                return error->code;
+            }
+        } else if (load->kind == CCX_DLOAD_GRAVITY) {
+            if (info->category != CCX_CATEGORY_SOLID &&
+                info->category != CCX_CATEGORY_BEAM &&
+                info->category != CCX_CATEGORY_SHELL) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "GRAV 体力只作用于实体、梁和壳单元");
+                return error->code;
+            }
+            if (!material->density_defined || !(material->density > 0.0) ||
+                !isfinite(load->magnitude)) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "GRAV 体力需要材料定义 *DENSITY");
+                return error->code;
+            }
+        } else if (load->kind == CCX_DLOAD_CENTRIF) {
+            double norm;
+            double ax[3];
+            int k;
+            size_t j;
+
+            if (info->category != CCX_CATEGORY_SOLID &&
+                info->category != CCX_CATEGORY_TRUSS &&
+                info->category != CCX_CATEGORY_BEAM &&
+                info->category != CCX_CATEGORY_SHELL) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "CENTRIF 离心载荷只作用于实体、桁架、梁和壳单元");
+                return error->code;
+            }
+            if (!material->density_defined || !(material->density > 0.0) ||
+                !isfinite(material->density)) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "CENTRIF 载荷需要材料定义正的 *DENSITY");
+                return error->code;
+            }
+            if (!isfinite(load->omega_squared) ||
+                !(load->omega_squared > 0.0)) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "CENTRIF 的 ω² 必须为正的有限数");
+                return error->code;
+            }
+            norm = 0.0;
+            for (k = 0; k < 3; ++k) {
+                if (!isfinite(load->center[k]) ||
+                    !isfinite(load->axis[k])) {
+                    ccx_error_set(error, CCX_ERR_INPUT, 0,
+                                  "CENTRIF 轴上点和轴向分量必须为有限数");
+                    return error->code;
+                }
+                norm += load->axis[k] * load->axis[k];
+            }
+            norm = sqrt(norm);
+            if (!isfinite(norm) || !(norm > CCX_CENTRIF_AXIS_NORM_TOL)) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "CENTRIF 旋转轴向量长度必须大于 1e-14");
+                return error->code;
+            }
+            for (k = 0; k < 3; ++k) {
+                ax[k] = load->axis[k] / norm;
+            }
+            if (info->category == CCX_CATEGORY_SOLID &&
+                info->dimension == 2) {
+                if (ccx_element_type_is_axisymmetric(element->type)) {
+                    if (fabs(ax[0]) > CCX_CENTRIF_AXIS_PARALLEL_TOL ||
+                        fabs(ax[2]) > CCX_CENTRIF_AXIS_PARALLEL_TOL) {
+                        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                                      "轴对称单元 CENTRIF 旋转轴必须平行全局 y 轴");
+                        return error->code;
+                    }
+                    if (fabs(load->center[0]) >
+                        CCX_CENTRIF_AXIS_PARALLEL_TOL) {
+                        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                                      "轴对称单元 CENTRIF 旋转轴必须通过 r=0");
+                        return error->code;
+                    }
+                } else if (fabs(ax[0]) > CCX_CENTRIF_AXIS_PARALLEL_TOL ||
+                           fabs(ax[1]) > CCX_CENTRIF_AXIS_PARALLEL_TOL) {
+                    ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                                  "平面单元 CENTRIF 旋转轴必须平行全局 z 轴");
+                    return error->code;
+                }
+            }
+            for (j = 0; j < i; ++j) {
+                if (model->dloads[j].kind == CCX_DLOAD_CENTRIF &&
+                    model->dloads[j].element_index == load->element_index) {
+                    ccx_error_set(error, CCX_ERR_INPUT, 0,
+                                  "同一单元不能定义多个 CENTRIF 载荷");
+                    return error->code;
+                }
+            }
+        } else {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "分布载荷类型无效");
+            return error->code;
+        }
+    }
+    for (i = 0; i < (size_t)spec->temperature_count; ++i) {
+        if (spec->temperatures[i].node_index < 0 ||
+            spec->temperatures[i].node_index >= model->node_count) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "温度载荷引用了不存在的节点");
+            return error->code;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 根据单元类别和引用自由度建立全局 6 自由度活动掩码。
+ * model：模型；active：输出长度 6*node_count 的掩码数组；error：错误对象。
+ * 返回值：成功返回 CCX_OK，内存不足返回 CCX_ERR_MEMORY。
+ */
+int ccx_analysis_build_active_mask(const CcxModel *model,
+                                   unsigned char **active,
+                                   CcxError *error)
+{
+    size_t global_dof = (size_t)model->node_count * 6;
+    unsigned char *mask;
+    size_t i;
+    int j;
+
+    mask = (unsigned char *)calloc(global_dof > 0 ? global_dof : 1, sizeof(*mask));
+    if (mask == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配自由度活动掩码失败");
+        return error->code;
+    }
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        const CcxElement *element = &model->elements[i];
+        const CcxElementTypeInfo *info = ccx_element_type_info(element->type);
+        if (info->category == CCX_CATEGORY_SPRING ||
+            info->category == CCX_CATEGORY_DASHPOT) {
+            int first = (info->category == CCX_CATEGORY_SPRING)
+                            ? element->spring_dof1 : element->dashpot_dof1;
+            int second = (info->category == CCX_CATEGORY_SPRING)
+                             ? element->spring_dof2 : element->dashpot_dof2;
+            if (element->type == CCX_ELEMENT_SPRINGA ||
+                element->type == CCX_ELEMENT_DASHPOTA) {
+                for (j = 0; j < element->node_count; ++j) {
+                    int k;
+                    for (k = 0; k < 3; ++k) {
+                        mask[element->node_index[j] * 6 + k] = 1;
+                    }
+                }
+            } else if (element->type == CCX_ELEMENT_SPRING1 ||
+                       element->type == CCX_ELEMENT_DASHPOT1) {
+                if (first >= 1 && first <= 6) {
+                    mask[element->node_index[0] * 6 + first - 1] = 1;
+                }
+            } else {
+                if (first >= 1 && first <= 6) {
+                    mask[element->node_index[0] * 6 + first - 1] = 1;
+                }
+                if (second >= 1 && second <= 6) {
+                    mask[element->node_index[1] * 6 + second - 1] = 1;
+                }
+            }
+            continue;
+        }
+        for (j = 0; j < element->node_count; ++j) {
+            size_t base = (size_t)element->node_index[j] * 6;
+            if (info->category == CCX_CATEGORY_SOLID) {
+                if (info->dimension == 2) {
+                    mask[base + 0] = 1;
+                    mask[base + 1] = 1;
+                } else {
+                    mask[base + 0] = 1;
+                    mask[base + 1] = 1;
+                    mask[base + 2] = 1;
+                }
+            } else if (info->category == CCX_CATEGORY_TRUSS) {
+                mask[base + 0] = 1;
+                mask[base + 1] = 1;
+                mask[base + 2] = 1;
+            } else {
+                int k;
+                for (k = 0; k < 6; ++k) {
+                    mask[base + k] = 1;
+                }
+            }
+        }
+    }
+    for (i = 0; i < (size_t)model->equation_count; ++i) {
+        int t;
+        for (t = 0; t < model->equations[i].term_count; ++t) {
+            const CcxMpcTerm *term = &model->equations[i].terms[t];
+            mask[term->node_index * 6 + (term->dof - 1)] = 1;
+        }
+    }
+    *active = mask;
+    return CCX_OK;
+}

@@ -18,29 +18,62 @@ OBJ_DIR = $(BUILD_DIR)/obj
 TEST_DIR = $(BUILD_DIR)/tests
 
 COMMON_SOURCES = \
-	src/common.c \
-	src/model.c \
-	src/element_types.c \
-	src/material.c \
-	src/material_nl.c \
-	src/hyperelastic.c \
-	src/element.c \
-	src/solid.c \
-	src/beam.c \
-	src/beam_section.c \
-	src/shell.c \
-	src/connection.c \
-	src/contact.c \
-	src/dynamics.c \
-	src/solver_spooles.c \
-	src/solver_arpack.c \
-	src/analysis.c \
-	src/nlgeom.c \
-	src/input.c \
-	src/output.c
+	src/core/common.c \
+	src/model/model.c \
+	src/model/model_material.c \
+	src/model/model_section.c \
+	src/model/model_load.c \
+	src/model/model_contact.c \
+	src/elements/element_types.c \
+	src/materials/material.c \
+	src/materials/material_nl.c \
+	src/materials/hyperelastic.c \
+	src/elements/element.c \
+	src/elements/solid_geometry.c \
+	src/elements/solid_stiffness.c \
+	src/elements/solid_loads.c \
+	src/elements/solid_results.c \
+	src/elements/solid_data.c \
+	src/elements/beam.c \
+	src/elements/beam_loads.c \
+	src/elements/beam_section.c \
+	src/elements/shell.c \
+	src/elements/shell_loads.c \
+	src/elements/shell_data.c \
+	src/elements/connection.c \
+	src/contact/contact.c \
+	src/contact/contact_geometry.c \
+	src/analysis/dynamics.c \
+	src/analysis/dynamics_system.c \
+	src/analysis/dynamics_state.c \
+	src/solver/solver_spooles.c \
+	src/solver/solver_arpack.c \
+	src/analysis/analysis.c \
+	src/analysis/analysis_results.c \
+	src/analysis/analysis_static.c \
+	src/analysis/analysis_eigen.c \
+	src/analysis/nlgeom.c \
+	src/analysis/nlgeom_assembly.c \
+	src/analysis/nlgeom_kinematics.c \
+	src/analysis/nlgeom_solid.c \
+	src/analysis/nlgeom_beam_shell.c \
+	src/analysis/nlgeom_results.c \
+	src/input/input.c \
+	src/input/input_mesh.c \
+	src/input/input_material.c \
+	src/input/input_section.c \
+	src/input/input_load.c \
+	src/input/input_contact.c \
+	src/input/input_step.c \
+	src/input/input_output.c \
+	src/output/output.c \
+	src/output/output_frd.c \
+	src/output/output_dat.c \
+	src/output/output_dynamic.c
 
 LIB_OBJECTS = $(patsubst src/%.c,$(OBJ_DIR)/%.o,$(COMMON_SOURCES))
-MAIN_OBJECT = $(OBJ_DIR)/main.o
+MAIN_SOURCE = src/core/main.c
+MAIN_OBJECT = $(patsubst src/%.c,$(OBJ_DIR)/%.o,$(MAIN_SOURCE))
 DEPENDENCIES = $(LIB_OBJECTS:.o=.d) $(MAIN_OBJECT:.o=.d)
 
 TEST_SOURCE = tests/test_core.c
@@ -77,7 +110,8 @@ $(OBJ_DIR):
 $(TEST_DIR):
 	mkdir -p $@
 
-$(OBJ_DIR)/%.o: src/%.c | $(OBJ_DIR)
+$(OBJ_DIR)/%.o: src/%.c
+	@mkdir -p $(dir $@)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
 
 $(BIN): $(LIB_OBJECTS) $(MAIN_OBJECT) $(SPOOLES_LIB) $(ARPACK_LIB)

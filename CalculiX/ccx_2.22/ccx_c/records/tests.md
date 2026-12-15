@@ -1,4 +1,4 @@
-# 阶段1至阶段9及阶段10至阶段25扩展测试登记与运行状态
+# 阶段1至阶段9及阶段10至阶段26扩展测试登记与运行状态
 
 当前阶段状态、未提交改动和下一次会话的接续入口见 `records/status.md`。
 
@@ -9,6 +9,8 @@ make -C CalculiX/ccx_2.22/ccx_c test
 ```
 
 `make test` 先构建 `ccx_c`、`build/tests/test_core`、`build/tests/test_solids`、`build/tests/test_structures`、`build/tests/test_eigen`、`build/tests/test_nlgeom`、`build/tests/test_material`、`build/tests/test_contact`、`build/tests/test_dynamics`、`build/tests/test_beam_section` 和 `build/tests/test_hyperelastic`，运行自建模块和整体测试，再只读调用原 `CalculiX/ccx_2.22/test/` 中的既有官方算例，最后运行阶段9集成检查脚本 `tests/check_phase9_integration.py`。运行结果写入 `CalculiX/ccx_2.22/ccx_c/tests/output/`，不修改旧 `src/` 和 `test/`。
+
+阶段26源码目录拆分后，测试程序源码、`tests/` 下的运行和比较脚本以及 `make test` 入口不变；构建入口 `Makefile` 改为编译 `src/` 子目录下的源文件（对象目录为 `build/obj/<子目录>/`），源文件位置和职责对应见 `records/layout.md`。测试断言数、官方算例/比较项数和阶段9集成检查组数不受目录重构影响。
 
 ## 测试计数口径
 
@@ -416,3 +418,14 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | `test_nlgeom`（692 项，+421） | 桁架 T3D2、B31/B32/B31R/B32R 梁、S3/S4/S4R/S6/S8/S8R 壳非线性温度自由热膨胀（Green-Lagrange/局部小应变精确解）与约束热应力/反力解析；零温差；温度相关 `*ELASTIC`/`*EXPANSION` 单元平均温度解析、secant 等效膨胀系数和 B32 (1,4,1)/6 加权平均；温度相关 E 刚度变化；温度+机械/离心/重力/压力/分布载荷小载荷线性/非线性一致性；`*STATIC,DIRECT` 大温差多增量历史、残差与平衡；节点厚度壳热膨胀；SPRINGA/超弹性/平面/轴对称/接触绑定组合拒绝及缺失膨胀系数错误边界；既有三维实体非线性温度与材料相关测试回归 | 全部通过 |
 | 官方算例 | 阶段25未新增官方自动算例；既有 20 个官方算例、46 项比较全部回归通过 | 官方 `test/` 中非线性温度算例仍依赖未支持卡片/多步/流体网络/耦合温度/面面接触或未纳入功能；阶段25以自建解析、一致性、增量与错误边界测试验证 |
 | 完整验证 | 干净构建 `make test`、ASan/UBSan 完整 `make test`、随后恢复普通干净构建并再次完整 `make test` 通过；阶段9集成检查 4 组通过 | 全部通过 |
+
+## 阶段26源码目录拆分重构验证
+
+| 验证项 | 内容 | 结果 |
+| --- | --- | --- |
+| 构建 | `make -C CalculiX/ccx_2.22/ccx_c clean` 后 `make -C CalculiX/ccx_2.22/ccx_c test`；`COMMON_SOURCES` 使用 `src/<模块>/*.c`，对象写入 `build/obj/<模块>/`，依赖文件 `-MMD -MP` 正常生成，`make clean` 清理完整 | 通过 |
+| 自建测试断言 | `test_core` 389、`test_solids` 5796、`test_structures` 9888、`test_eigen` 1358、`test_nlgeom` 692、`test_material` 1476、`test_contact` 241、`test_dynamics` 295、`test_beam_section` 78、`test_hyperelastic` 1604，合计 21817 项，与阶段25一致 | 全部通过 |
+| 官方算例 | 20 个官方算例、46 项比较，与阶段25一致 | 全部通过 |
+| 阶段9集成检查 | `tests/check_phase9_integration.py` 4 组检查 | 全部通过 |
+| ASan/UBSan | `CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"` 下干净构建并完整 `make test`，随后恢复普通干净构建并再次完整 `make test` | 全部通过 |
+| 代码等价性 | 逐函数比对拆分前后实现文本，除必要 `static` 去留和一处内部重命名外逐字一致；无 `#include "*.c"`、无重复函数定义；公开接口和 `include/*.h` 未改动 | 通过 |

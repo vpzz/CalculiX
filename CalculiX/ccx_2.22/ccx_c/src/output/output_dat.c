@@ -1,0 +1,650 @@
+/*
+ * 结果输出：output_dat 源文件。
+ */
+
+#include "output_internal.h"
+
+/*
+ * 遍历节点打印的节点范围，返回指定序号对应的节点索引。
+ * model：模型；spec：分析请求；position：范围内序号；node_index：输出节点索引；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，集合无效或索引越界返回相应错误码。
+ */
+int printed_node_at(const CcxModel *model, const CcxAnalysisSpec *spec,
+                           size_t position, ccx_int *node_index,
+                           CcxError *error)
+{
+    ccx_int set_index;
+    ccx_int node_id;
+
+    if (spec->node_print_nset[0] != '\0') {
+        set_index = ccx_model_find_node_set(model, spec->node_print_nset);
+        if (set_index == CCX_INDEX_NONE) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "节点打印集合不存在");
+            return error->code;
+        }
+        if (position >= (size_t)model->node_sets[set_index].count) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "节点打印集合索引越界");
+            return error->code;
+        }
+        node_id = model->node_sets[set_index].ids[position];
+        *node_index = ccx_model_find_node(model, node_id);
+    } else {
+        if (position >= (size_t)model->node_count) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "节点打印索引越界");
+            return error->code;
+        }
+        *node_index = (ccx_int)position;
+    }
+    if (*node_index == CCX_INDEX_NONE) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "节点打印引用了不存在的节点");
+        return error->code;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 获取节点打印范围内的节点数量。
+ * model：模型；spec：分析请求；count：输出节点数量；error：错误对象。
+ * 返回值：成功返回 CCX_OK，集合无效返回相应错误码。
+ */
+int printed_node_count(const CcxModel *model,
+                              const CcxAnalysisSpec *spec, size_t *count,
+                              CcxError *error)
+{
+    ccx_int set_index;
+
+    if (spec->node_print_nset[0] != '\0') {
+        set_index = ccx_model_find_node_set(model, spec->node_print_nset);
+        if (set_index == CCX_INDEX_NONE) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "节点打印集合不存在");
+            return error->code;
+        }
+        *count = model->node_sets[set_index].count;
+    } else {
+        *count = model->node_count;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 在 .dat 文件中写出节点位移块。
+ * model：模型；spec：分析请求；result：静力结果；file：输出文件；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+static int write_dat_displacement(const CcxModel *model,
+                                  const CcxAnalysisSpec *spec,
+                                  const CcxStaticResult *result, FILE *file,
+                                  CcxError *error)
+{
+    size_t count = 0;
+    size_t i;
+    ccx_int node_index;
+    const char *set_name;
+    int status;
+
+    status = printed_node_count(model, spec, &count, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    set_name = (spec->node_print_nset[0] != '\0') ? spec->node_print_nset : "ALL";
+    if (write_text(file, "\n displacements (vx,vy,vz) for set %s and time"
+                         " %14.7E\n\n"
+                         "        node            vx            vy            vz\n",
+                   set_name, spec->step_time) == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < count; ++i) {
+        status = printed_node_at(model, spec, i, &node_index, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        if (write_text(file, "%12" PRId64 "%14.6E%14.6E%14.6E\n",
+                       model->nodes[node_index].id,
+                       result->displacements[node_index * 3],
+                       result->displacements[node_index * 3 + 1],
+                       result->displacements[node_index * 3 + 2]) == EOF) {
+            goto failure;
+        }
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入 .dat 位移块失败");
+    return error->code;
+}
+
+/*
+ * 在 .dat 文件中按给定时间写出节点转角块，按 stride 和 offset 读取三个转角。
+ * model：模型；spec：分析请求；values：节点状态数组；stride：每个节点分量
+ * 数量；offset：转角起始偏移；time：块标题中的时间；file：输出文件；
+ * error：错误对象。返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int write_dat_rotation_values(const CcxModel *model,
+                                     const CcxAnalysisSpec *spec,
+                                     const double *values, size_t stride,
+                                     size_t offset, double time, FILE *file,
+                                     CcxError *error)
+{
+    size_t count = 0;
+    size_t i;
+    ccx_int node_index;
+    const char *set_name;
+    int status;
+
+    status = printed_node_count(model, spec, &count, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    set_name = (spec->node_print_nset[0] != '\0') ? spec->node_print_nset : "ALL";
+    if (write_text(file, "\n rotations (rotx,roty,rotz) for set %s and time"
+                         " %14.7E\n\n"
+                         "        node           rotx           roty"
+                         "           rotz\n",
+                   set_name, time) == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < count; ++i) {
+        const double *value;
+        status = printed_node_at(model, spec, i, &node_index, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        value = &values[(size_t)node_index * stride + offset];
+        if (write_text(file, "%12" PRId64 "%14.6E%14.6E%14.6E\n",
+                       model->nodes[node_index].id, value[0], value[1],
+                       value[2]) == EOF) {
+            goto failure;
+        }
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入 .dat 转角块失败");
+    return error->code;
+}
+
+/*
+ * 取指定节点的当前总温度：初始温度加分析步 *TEMPERATURE 覆盖值，重复覆盖时
+ * 取数组中的最后一个值。
+ * model：模型；spec：分析请求；node_index：节点索引。
+ * 返回值：节点当前总温度。
+ */
+static double node_total_temperature(const CcxModel *model,
+                                     const CcxAnalysisSpec *spec,
+                                     ccx_int node_index)
+{
+    double temperature = model->nodes[node_index].initial_temperature;
+    ccx_int i;
+
+    for (i = 0; i < spec->temperature_count; ++i) {
+        if (spec->temperatures[i].node_index == node_index) {
+            temperature = spec->temperatures[i].value;
+        }
+    }
+    return temperature;
+}
+
+/*
+ * 在 .dat 文件中写出节点温度块，标题与官方 temperatures 块一致。
+ * model：模型；spec：分析请求；file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+static int write_dat_temperature(const CcxModel *model,
+                                 const CcxAnalysisSpec *spec, FILE *file,
+                                 CcxError *error)
+{
+    size_t count = 0;
+    size_t i;
+    ccx_int node_index;
+    const char *set_name;
+    int status;
+
+    status = printed_node_count(model, spec, &count, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    set_name = (spec->node_print_nset[0] != '\0') ? spec->node_print_nset : "ALL";
+    if (write_text(file, "\n temperatures for set %s and time"
+                         " %14.7E\n\n",
+                   set_name, spec->step_time) == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < count; ++i) {
+        status = printed_node_at(model, spec, i, &node_index, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        if (write_text(file, "%10" PRId64 "%14.6E\n",
+                       model->nodes[node_index].id,
+                       node_total_temperature(model, spec, node_index)) ==
+            EOF) {
+            goto failure;
+        }
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入 .dat 温度块失败");
+    return error->code;
+}
+
+/*
+ * 在 .dat 文件中写出节点反力块。
+ * model：模型；spec：分析请求；result：静力结果；file：输出文件；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+static int write_dat_reaction(const CcxModel *model,
+                              const CcxAnalysisSpec *spec,
+                              const CcxStaticResult *result, FILE *file,
+                              CcxError *error)
+{
+    size_t count = 0;
+    size_t i;
+    ccx_int node_index;
+    const char *set_name;
+    int status;
+
+    status = printed_node_count(model, spec, &count, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    set_name = (spec->node_print_nset[0] != '\0') ? spec->node_print_nset : "ALL";
+    if (write_text(file, "\n forces (fx,fy,fz) for set %s and time"
+                         " %14.7E\n\n"
+                         "        node            fx            fy            fz\n",
+                   set_name, spec->step_time) == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < count; ++i) {
+        status = printed_node_at(model, spec, i, &node_index, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        if (write_text(file, "%12" PRId64 "%14.6E%14.6E%14.6E\n",
+                       model->nodes[node_index].id,
+                       result->reactions[node_index * 3],
+                       result->reactions[node_index * 3 + 1],
+                       result->reactions[node_index * 3 + 2]) == EOF) {
+            goto failure;
+        }
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入 .dat 反力块失败");
+    return error->code;
+}
+
+/*
+ * 判断单元是否属于 .dat 应力打印的筛选集合。
+ * model：模型；spec：分析请求；element_index：单元索引；include：输出是否包含；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，集合无效返回相应错误码。
+ */
+static int element_in_print_set(const CcxModel *model,
+                                const CcxAnalysisSpec *spec,
+                                ccx_int element_index, int *include,
+                                CcxError *error)
+{
+    ccx_int set_index;
+    size_t i;
+
+    if (spec->el_print_elset[0] == '\0') {
+        *include = 1;
+        return CCX_OK;
+    }
+    set_index = ccx_model_find_element_set(model, spec->el_print_elset);
+    if (set_index == CCX_INDEX_NONE) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "单元打印集合不存在");
+        return error->code;
+    }
+    *include = 0;
+    for (i = 0; i < (size_t)model->element_sets[set_index].count; ++i) {
+        if (model->elements[element_index].id ==
+            model->element_sets[set_index].ids[i]) {
+            *include = 1;
+            break;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 在 .dat 文件中写出单元积分点应力块，按单元和积分点逐行输出。
+ * model：模型；spec：分析请求；result：静力结果；time：块标题中的时间；
+ * file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int write_dat_stress(const CcxModel *model,
+                            const CcxAnalysisSpec *spec,
+                            const CcxStaticResult *result, double time,
+                            FILE *file, CcxError *error)
+{
+    size_t i;
+    size_t point;
+    ccx_int offset;
+    int include = 0;
+    int status;
+    const char *set_name = (spec->el_print_elset[0] != '\0')
+                               ? spec->el_print_elset
+                               : "ALL";
+
+    if (write_text(file, "\n stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz)"
+                         " for set %s and time %14.7E\n\n",
+                   set_name, time) == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        status = element_in_print_set(model, spec, (ccx_int)i, &include, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        if (!include) {
+            continue;
+        }
+        offset = result->element_ip_offset[i];
+        for (point = 0; point < (size_t)result->element_ip_count[i]; ++point) {
+            const double *value =
+                &result->element_stress[((size_t)offset + point) * 6];
+            if (write_text(file, "%10" PRId64 " %3zu%14.6E%14.6E%14.6E"
+                                 "%14.6E%14.6E%14.6E\n",
+                           model->elements[i].id, point + 1,
+                           value[0], value[1], value[2], value[3], value[4],
+                           value[5]) == EOF) {
+                goto failure;
+            }
+        }
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入 .dat 应力块失败");
+    return error->code;
+}
+
+/*
+ * 在 .dat 文件中写出离心力块，按所选单元逐行输出元素号和 ω²。
+ * model：模型；spec：分析请求；file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，写入失败或单元打印集合无效返回相应错误码。
+ * 未施加 CENTRIF 载荷的单元输出 0；输出值为输入的角速度平方，不按分析步时间
+ * 或振幅缩放；输出格式与官方 centrifugal force 块兼容。
+ */
+static int write_dat_centrifugal(const CcxModel *model,
+                                 const CcxAnalysisSpec *spec, FILE *file,
+                                 CcxError *error)
+{
+    size_t i;
+    ccx_int dload_index;
+    int include = 0;
+    int status;
+    const char *set_name = (spec->el_print_elset[0] != '\0')
+                               ? spec->el_print_elset
+                               : "ALL";
+
+    if (write_text(file, "\n centrifugal force(element,omega square) for set %s"
+                         " and time %14.7E\n\n",
+                   set_name, spec->step_time) == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        double omega_squared = 0.0;
+
+        status = element_in_print_set(model, spec, (ccx_int)i, &include,
+                                      error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        if (!include) {
+            continue;
+        }
+        for (dload_index = 0; dload_index < model->dload_count;
+             ++dload_index) {
+            const CcxDistributedLoad *load = &model->dloads[dload_index];
+            if (load->kind == CCX_DLOAD_CENTRIF &&
+                load->element_index == (ccx_int)i) {
+                omega_squared = load->omega_squared;
+                break;
+            }
+        }
+        if (write_text(file, "%10" PRId64 "%14.6E\n",
+                       model->elements[i].id, omega_squared) == EOF) {
+            goto failure;
+        }
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入 .dat 离心力块失败");
+    return error->code;
+}
+
+/*
+ * 在 .dat 文件中写出单元积分点总应变块，按单元和积分点逐行输出。
+ * model：模型；spec：分析请求；result：静力结果；time：块标题中的时间；
+ * file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int write_dat_strain(const CcxModel *model,
+                            const CcxAnalysisSpec *spec,
+                            const CcxStaticResult *result, double time,
+                            FILE *file, CcxError *error)
+{
+    size_t i;
+    size_t point;
+    ccx_int offset;
+    int include = 0;
+    int status;
+    const char *set_name = (spec->el_print_elset[0] != '\0')
+                               ? spec->el_print_elset
+                               : "ALL";
+
+    if (write_text(file, "\n strains (elem, integ.pnt.,exx,eyy,ezz,exy,exz,eyz)"
+                         " for set %s and time %14.7E\n\n",
+                   set_name, time) == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        status = element_in_print_set(model, spec, (ccx_int)i, &include, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        if (!include) {
+            continue;
+        }
+        offset = result->element_ip_offset[i];
+        for (point = 0; point < (size_t)result->element_ip_count[i]; ++point) {
+            const double *value =
+                &result->element_strain[((size_t)offset + point) * 6];
+            if (write_text(file, "%10" PRId64 " %3zu%14.6E%14.6E%14.6E"
+                                 "%14.6E%14.6E%14.6E\n",
+                           model->elements[i].id, point + 1,
+                           value[0], value[1], value[2], value[3], value[4],
+                           value[5]) == EOF) {
+                goto failure;
+            }
+        }
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入 .dat 应变块失败");
+    return error->code;
+}
+
+/*
+ * 在 .dat 文件中写出等效塑性应变块，按单元和积分点逐行输出。
+ * model：模型；spec：分析请求；result：静力结果；time：块标题中的时间；
+ * file：输出文件；error：错误对象。线性弹性结果的等效塑性应变按零输出。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+static int write_dat_peeq(const CcxModel *model,
+                          const CcxAnalysisSpec *spec,
+                          const CcxStaticResult *result, double time,
+                          FILE *file, CcxError *error)
+{
+    size_t i;
+    size_t point;
+    ccx_int offset;
+    int include = 0;
+    int status;
+    const char *set_name = (spec->el_print_elset[0] != '\0')
+                               ? spec->el_print_elset
+                               : "ALL";
+
+    if (write_text(file, "\n equivalent plastic strain (elem, integ.pnt.,peeq)"
+                         " for set %s and time %14.7E\n\n",
+                   set_name, time) == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        status = element_in_print_set(model, spec, (ccx_int)i, &include, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        if (!include) {
+            continue;
+        }
+        offset = result->element_ip_offset[i];
+        for (point = 0; point < (size_t)result->element_ip_count[i]; ++point) {
+            double value = 0.0;
+            if (result->element_equivalent_plastic_strain != NULL) {
+                value = result->element_equivalent_plastic_strain[
+                    (size_t)offset + point];
+            }
+            if (write_text(file, "%10" PRId64 " %3zu%14.6E\n",
+                           model->elements[i].id, point + 1, value) == EOF) {
+                goto failure;
+            }
+        }
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入 .dat 等效塑性应变块失败");
+    return error->code;
+}
+
+/*
+ * 把接触从节点最终状态写入 .dat 文件。
+ * model：模型；result：静力结果；file：输出文件；error：错误对象。
+ * 每条记录包含从节点号、激活/粘着标志、间隙、压力、物理切向应力和滑移。
+ * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+static int write_dat_contact(const CcxModel *model,
+                             const CcxStaticResult *result, FILE *file,
+                             CcxError *error)
+{
+    ccx_int i;
+
+    if (write_text(file,
+                   "\n contact status (slave node, active, stick, gap, "
+                   "pressure, tx, ty, tz, slip)\n"
+                   "     slave active stick          gap     pressure"
+                   "            tx            ty            tz        slip\n")
+        == EOF) {
+        ccx_error_set(error, CCX_ERR_IO, 0, "写入接触状态表失败");
+        return error->code;
+    }
+    for (i = 0; i < result->contact_status_count; ++i) {
+        const CcxContactStatus *status = &result->contact_statuses[i];
+        ccx_int node_id = model->nodes[status->slave_node_index].id;
+        if (write_text(file,
+                       "%10" PRId64 " %6d %5d %12.6E %12.6E"
+                       " %12.6E %12.6E %12.6E %12.6E\n",
+                       node_id, status->active, status->stick,
+                       status->gap, status->pressure, status->traction[0],
+                       status->traction[1], status->traction[2],
+                       status->slip) == EOF) {
+            ccx_error_set(error, CCX_ERR_IO, 0, "写入接触状态失败");
+            return error->code;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 写出 .dat 文件，按请求包含节点位移、节点转角、节点温度、节点反力、单元
+ * 应变、单元应力、离心力和等效塑性应变打印块。
+ * model：模型；spec：分析请求；result：静力结果；file：输出文件；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
+                          const CcxStaticResult *result, FILE *file,
+                          CcxError *error)
+{
+    int status;
+
+    if (spec->node_print_u || spec->node_print_rot || spec->node_print_nt ||
+        spec->node_print_rf || spec->el_print_s || spec->el_print_e ||
+        spec->el_print_peeq || spec->el_print_cent) {
+        if (write_text(file, "\n                        S T E P       1\n\n\n"
+                             "                                INCREMENT     1\n")
+                == EOF) {
+            ccx_error_set(error, CCX_ERR_IO, 0, "写入 .dat 步长头失败");
+            return error->code;
+        }
+    }
+    if (spec->node_print_u) {
+        status = write_dat_displacement(model, spec, result, file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (spec->node_print_rot) {
+        status = write_dat_rotation_values(model, spec, result->rotations, 3, 0,
+                                           spec->step_time, file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (spec->node_print_rf) {
+        status = write_dat_reaction(model, spec, result, file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (spec->node_print_nt) {
+        status = write_dat_temperature(model, spec, file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (spec->el_print_e) {
+        status = write_dat_strain(model, spec, result, spec->step_time, file,
+                                  error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (spec->el_print_s) {
+        status = write_dat_stress(model, spec, result, spec->step_time, file,
+                                  error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (spec->el_print_cent) {
+        status = write_dat_centrifugal(model, spec, file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (spec->el_print_peeq) {
+        status = write_dat_peeq(model, spec, result, spec->step_time, file,
+                                error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (result->contact_status_count > 0) {
+        status = write_dat_contact(model, result, file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    return CCX_OK;
+}

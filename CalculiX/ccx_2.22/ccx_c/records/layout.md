@@ -1,0 +1,191 @@
+# 阶段26源码目录结构与模块映射
+
+## 重构性质
+
+- 阶段26为纯结构重构：把原 `src/*.c` 按职责拆分为子目录和较小的源文件，并新增模块内部头文件。
+- 不改变任何数值算法、输入解析行为、输出格式、错误消息语义、公开接口函数签名和测试结果；自建断言保持 21817 项、官方算例保持 20 个/46 项比较、阶段9集成检查保持 4 组。
+- 原 `static` 函数若被拆分后的不同源文件调用，改为模块内部可见并在 `src/<模块>/<模块>_internal.h` 中声明；仅在单个源文件内使用的辅助函数仍保持 `static`。
+- 原 `src/solid.c`、`src/shell.c` 的积分常量表移至模块数据源文件并通过内部头声明为 `extern const`；标量浮点常量仍以 `static const` 定义在内部头中，保证函数内静态局部初始化仍是常量表达式。
+- 拆分后每个源文件只包含必要的模块内部头，不使用 `#include "xxx.c"` 拼接源文件，不复制函数实现。
+
+## 目录结构
+
+```text
+src/
+  core/       main.c、common.c
+  input/      输入解析器核心、网格、材料、截面、载荷、接触、分析步和输出关键字解析
+  model/      模型核心、材料参数、截面、载荷/振幅/约束、表面/接触/绑定
+  elements/   单元类型表、桁架、实体、梁、壳、连接单元和梁截面几何
+  materials/  线弹性材料、非线性材料（J2/蠕变）和超弹性
+  contact/    接触几何投影、工作区构建、接触律/绑定装配和结果填充
+  analysis/   线性静力、模态/屈曲、几何非线性、结构动力学
+  output/     DAT/FRD/静态/动力/特征值结果输出
+  solver/     SPOOLES 和 ARPACK 适配层
+```
+
+## 目录与源文件职责
+
+### src/core（2 个源文件）
+
+| 文件 | 行数 | 职责 |
+| --- | --- | --- |
+| `src/core/main.c` | 256 | 命令行入口、输入读取、分析调度和结果输出入口 |
+| `src/core/common.c` | 124 | 数值字符串解析、通用辅助和错误处理 |
+
+### src/input（8 个源文件、1 个内部头）
+
+| 文件 | 行数 | 职责 |
+| --- | --- | --- |
+| `src/input/input.c` | 1147 | 解析器核心：关键字行解析、数据块调度、输入文件入口和最终状态校验 |
+| `src/input/input_mesh.c` | 463 | 节点、单元、集合和标题数据块解析 |
+| `src/input/input_material.c` | 840 | 材料及弹性、塑性、循环硬化、蠕变、超弹性、密度、膨胀数据块解析 |
+| `src/input/input_section.c` | 690 | 实体/梁/壳截面、节点厚度、弹簧和阻尼器解析 |
+| `src/input/input_load.c` | 1119 | 边界、振幅、集中力、温度、分布载荷、初始条件和约束解析 |
+| `src/input/input_contact.c` | 714 | 表面、表面行为、摩擦、接触对、间隙、绑定和耦合解析 |
+| `src/input/input_step.c` | 725 | 分析步及静力/动力/频率/屈曲/阻尼/预载控制解析 |
+| `src/input/input_output.c` | 401 | 打印和文件输出请求解析 |
+| `src/input/input_internal.h` | 253 | 输入解析器内部类型、宏和跨源文件解析函数声明 |
+
+### src/model（5 个源文件、1 个内部头）
+
+| 文件 | 行数 | 职责 |
+| --- | --- | --- |
+| `src/model/model.c` | 493 | 模型初始化/释放、节点/单元/材料查找、节点/单元/集合添加和动态数组扩展 |
+| `src/model/model_material.c` | 1107 | 弹性、塑性、循环硬化、蠕变、超弹性、密度和膨胀材料参数设置 |
+| `src/model/model_section.c` | 639 | 实体/梁/壳截面、梁壳偏移、节点厚度、弹簧和阻尼器模型接口 |
+| `src/model/model_load.c` | 770 | 振幅、约束、集中载荷、压力、重力、离心力和初始温度 |
+| `src/model/model_contact.c` | 751 | 方程、表面、相互作用、表面行为、摩擦、接触对、间隙和绑定 |
+| `src/model/model_internal.h` | 23 | 模型模块内部跨源文件辅助函数声明 |
+
+### src/elements（16 个源文件、3 个内部头）
+
+| 文件 | 行数 | 职责 |
+| --- | --- | --- |
+| `src/elements/element.c` | 362 | T3D2 桁架几何、刚度、质量、几何刚度和轴向结果 |
+| `src/elements/element_types.c` | 100 | 单元类型表和名称解析 |
+| `src/elements/solid_geometry.c` | 1175 | 实体积分规则、沙漏模态、形状函数、几何初始化和位移-应变矩阵 |
+| `src/elements/solid_stiffness.c` | 323 | 实体刚度、质量、几何刚度 |
+| `src/elements/solid_loads.c` | 594 | 实体压力、体力、离心和热载荷 |
+| `src/elements/solid_results.c` | 537 | 实体积分点结果和节点外推 |
+| `src/elements/solid_data.c` | 278 | 实体积分规则和节点自然坐标常量表 |
+| `src/elements/solid_internal.h` | 67 | 实体模块内部共享常量声明和函数声明 |
+| `src/elements/beam.c` | 956 | 梁几何、局部/整体变换、刚度、质量、几何刚度和轴向结果 |
+| `src/elements/beam_loads.c` | 386 | 梁分布载荷、重力、离心和热载荷 |
+| `src/elements/beam_section.c` | 190 | RECT/CIRC/PIPE/BOX 梁截面几何性质 |
+| `src/elements/beam_internal.h` | 24 | 梁模块内部函数声明 |
+| `src/elements/shell.c` | 1209 | 壳积分规则、几何、偏移变换、刚度、质量、几何刚度和结果 |
+| `src/elements/shell_loads.c` | 341 | 壳压力、重力、离心和热载荷 |
+| `src/elements/shell_data.c` | 48 | 壳积分点常量表 |
+| `src/elements/shell_internal.h` | 35 | 壳模块内部共享常量声明和函数声明 |
+| `src/elements/connection.c` | 200 | 线性弹簧和阻尼器单元 |
+
+### src/materials（3 个源文件）
+
+| 文件 | 行数 | 职责 |
+| --- | --- | --- |
+| `src/materials/material.c` | 539 | 线弹性、温度相关材料解析和热应变 |
+| `src/materials/material_nl.c` | 1234 | J2 塑性、循环硬化、Norton 蠕变、材料状态更新和 Neo-Hooke 切线 |
+| `src/materials/hyperelastic.c` | 1037 | 超弹性参数校验、能量、应力、切线及 Ogden 特征分解 |
+
+### src/contact（2 个源文件、1 个内部头）
+
+| 文件 | 行数 | 职责 |
+| --- | --- | --- |
+| `src/contact/contact_geometry.c` | 939 | 接触面形函数、投影、候选点、参考几何、从节点面积和绑定缓存 |
+| `src/contact/contact.c` | 829 | 接触工作区、压力-过盈律、接触/绑定装配、提交和结果填充 |
+| `src/contact/contact_internal.h` | 22 | 接触模块内部函数声明 |
+
+### src/analysis（14 个源文件、3 个内部头）
+
+| 文件 | 行数 | 职责 |
+| --- | --- | --- |
+| `src/analysis/analysis.c` | 758 | 分析请求/结果生命周期、模型校验、活动自由度掩码、几何构造和单元材料解析 |
+| `src/analysis/analysis_results.c` | 668 | 线性静力结果收集、求值和结果结构释放 |
+| `src/analysis/analysis_static.c` | 1105 | 线性静力装配、约束消元、求解和预载路径 |
+| `src/analysis/analysis_eigen.c` | 637 | 模态和屈曲特征值求解 |
+| `src/analysis/analysis_internal.h` | 61 | 线性分析模块内部函数声明 |
+| `src/analysis/nlgeom.c` | 1093 | 几何/材料/接触非线性静力工作区、增量循环、线搜索和收敛控制 |
+| `src/analysis/nlgeom_assembly.c` | 785 | 非线性自由度展开、外载/残差/切线装配和稠密非对称求解 |
+| `src/analysis/nlgeom_kinematics.c` | 706 | 旋转/坐标变换、单元缓存、温度材料解析和数值切线 |
+| `src/analysis/nlgeom_solid.c` | 605 | 实体、桁架和连接单元非线性内力和切线 |
+| `src/analysis/nlgeom_beam_shell.c` | 487 | 梁/壳共旋局部变形、内力和切线，单元非线性分派 |
+| `src/analysis/nlgeom_results.c` | 442 | 非线性静力结果准备和单元结果收集 |
+| `src/analysis/nlgeom_internal.h` | 163 | 非线性静力内部类型、宏和跨源文件函数声明 |
+| `src/analysis/dynamics.c` | 770 | 动力分析入口、隐式 HHT-α 和显式中心差分时间循环 |
+| `src/analysis/dynamics_system.c` | 1199 | 动力系统自由度映射、刚度/质量/阻尼装配和载荷分组 |
+| `src/analysis/dynamics_state.c` | 764 | 动力初始状态、稳定步长、全局残差、快照和显式质量 |
+| `src/analysis/dynamics_internal.h` | 100 | 动力分析内部类型和跨源文件函数声明 |
+
+### src/output（4 个源文件、1 个内部头）
+
+| 文件 | 行数 | 职责 |
+| --- | --- | --- |
+| `src/output/output.c` | 446 | 输出文件打开/关闭、`.sta`/`.cvg`、结果输出总入口和特征值输出入口 |
+| `src/output/output_frd.c` | 708 | FRD 网格、静力/动力节点和单元结果块及特征值振型输出 |
+| `src/output/output_dat.c` | 650 | DAT 位移、转角、温度、反力、应力、应变、PEEQ、接触和离心力块输出 |
+| `src/output/output_dynamic.c` | 191 | 动力输出时间判断和 DAT 动力快照块输出 |
+| `src/output/output_internal.h` | 30 | 输出模块内部函数声明 |
+
+### src/solver（2 个源文件）
+
+| 文件 | 行数 | 职责 |
+| --- | --- | --- |
+| `src/solver/solver_spooles.c` | 296 | SPOOLES 稀疏对称方程组适配 |
+| `src/solver/solver_arpack.c` | 277 | ARPACK 对称广义特征值适配 |
+
+## 内部头文件约定
+
+- 每个内部头文件均有包含保护（如 `SOLID_INTERNAL_H`）和中文模块说明；内部头只被同一模块的源文件包含，不加入公共 `include/`。
+- 拆分前为 `static`、拆分后被不同源文件调用的函数去掉 `static`，在内部头中给出与定义一致的声明；调用点不改变参数和语义。
+- 公开接口仍在 `include/*.h` 中声明且签名不变；公开头文件未改动。
+- 内部头声明的常量表在数据源文件中定义一次（`extern const`）；标量常量在内部头中保持 `static const` 定义。
+- 模块内同名 `model_has_beam_offset` 在动力学模块改名为 `ccx_dynamics_model_has_beam_offset` 以避免与非线性模块外部可见符号冲突；其他跨文件辅助函数保留原名且经检查无全局冲突。
+
+## 构建规则
+
+- `Makefile` 的 `COMMON_SOURCES` 列出全部子目录源文件，主程序源为 `src/core/main.c`；对象文件按 `build/obj/<子目录>/<源文件名>.o` 生成。
+- 编译规则为 `$(OBJ_DIR)/%.o: src/%.c`，配方内 `mkdir -p $(dir $@)` 自动创建子目录对象目录，并使用 `-MMD -MP` 生成依赖文件；`-include $(DEPENDENCIES)` 读取子目录 `.d` 文件和内部头依赖。
+- `make clean` 删除 `build`、`ccx_c` 和 `tests/output`，不保留子目录对象残留。
+- 测试程序源文件和 `tests/` 入口脚本未改动，仍通过 `make test` 构建并链接同一组库对象。
+
+## 与阶段25及以前记录中的旧路径对应
+
+| 旧路径（阶段25及以前） | 新路径 |
+| --- | --- |
+| `src/main.c`、`src/common.c` | `src/core/main.c`、`src/core/common.c` |
+| `src/input.c` | `src/input/input*.c`（核心、网格、材料、截面、载荷、接触、分析步、输出） |
+| `src/model.c` | `src/model/model.c`、`model_material.c`、`model_section.c`、`model_load.c`、`model_contact.c` |
+| `src/solid.c` | `src/elements/solid_geometry.c`、`solid_stiffness.c`、`solid_loads.c`、`solid_results.c`、`solid_data.c` |
+| `src/beam.c` | `src/elements/beam.c`、`beam_loads.c` |
+| `src/shell.c` | `src/elements/shell.c`、`shell_loads.c`、`shell_data.c` |
+| `src/element.c`、`src/element_types.c`、`src/connection.c`、`src/beam_section.c` | 原文件移入 `src/elements/` |
+| `src/material.c`、`src/material_nl.c`、`src/hyperelastic.c` | 原文件移入 `src/materials/` |
+| `src/contact.c` | `src/contact/contact.c`、`contact_geometry.c` |
+| `src/analysis.c` | `src/analysis/analysis.c`、`analysis_results.c`、`analysis_static.c`、`analysis_eigen.c` |
+| `src/nlgeom.c` | `src/analysis/nlgeom.c`、`nlgeom_assembly.c`、`nlgeom_kinematics.c`、`nlgeom_solid.c`、`nlgeom_beam_shell.c`、`nlgeom_results.c` |
+| `src/dynamics.c` | `src/analysis/dynamics.c`、`dynamics_system.c`、`dynamics_state.c` |
+| `src/output.c` | `src/output/output.c`、`output_frd.c`、`output_dat.c`、`output_dynamic.c` |
+| `src/solver_spooles.c`、`src/solver_arpack.c` | `src/solver/solver_spooles.c`、`src/solver/solver_arpack.c` |
+
+阶段1至阶段25的 `records/features.md`、`records/numeric_libraries.md` 等历史条目保留旧路径概念名，按上表对应到当前拆分文件；功能归属不变。
+
+## 拆分前后规模对比
+
+- 拆分前：`src/` 根目录 21 个源文件，最大 `input.c` 6209 行、`nlgeom.c` 4215 行、`model.c` 3744 行、`analysis.c` 3180 行。
+- 拆分后：`src/` 下 9 个子目录，共 53 个 `.c` 文件、10 个内部 `.h` 文件；最大 `src/materials/material_nl.c` 1234 行，其次 `src/elements/shell.c` 1209 行、`src/analysis/dynamics_system.c` 1199 行、`src/elements/solid_geometry.c` 1175 行、`src/input/input.c` 1147 行、`src/input/input_load.c` 1119 行、`src/model/model_material.c` 1107 行、`src/analysis/analysis_static.c` 1105 行、`src/analysis/nlgeom.c` 1093 行、`src/materials/hyperelastic.c` 1037 行。
+- 所有源文件均不超过 1500 行；单文件平均行数明显下降，模块边界按职责划分。
+
+## 阶段26验证
+
+```sh
+make -C CalculiX/ccx_2.22/ccx_c clean
+make -C CalculiX/ccx_2.22/ccx_c test
+CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g" make -C CalculiX/ccx_2.22/ccx_c clean test
+make -C CalculiX/ccx_2.22/ccx_c clean
+make -C CalculiX/ccx_2.22/ccx_c test
+```
+
+- 自建测试断言：`test_core` 389、`test_solids` 5796、`test_structures` 9888、`test_eigen` 1358、`test_nlgeom` 692、`test_material` 1476、`test_contact` 241、`test_dynamics` 295、`test_beam_section` 78、`test_hyperelastic` 1604，合计 21817 项，全部通过。
+- 官方算例 20 个、46 项比较全部通过；阶段9集成检查 4 组全部通过。
+- ASan/UBSan 完整 `make test` 通过；随后恢复普通干净构建并再次完整 `make test` 通过。
+- 逐函数比对确认原函数实现文本除必要 `static` 去留和一处内部重命名外逐字一致，未改变数值算法或公开接口。

@@ -1,0 +1,30 @@
+/*
+ * 结果输出模块内部头文件。
+ * 声明拆分后的模块内部共享类型、常量和跨源文件辅助函数，不对外公开。
+ */
+
+#ifndef OUTPUT_INTERNAL_H
+#define OUTPUT_INTERNAL_H
+
+#include "output.h"
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* 模块内部跨文件函数声明。 */
+int write_text(FILE *stream, const char *format, ...);
+int write_frd_mesh(const CcxModel *model, FILE *file, CcxError *error);
+int write_frd_step_header(const CcxModel *model, const CcxAnalysisSpec *spec, FILE *file, CcxError *error);
+int write_frd_file(const CcxModel *model, const CcxAnalysisSpec *spec, const CcxStaticResult *result, FILE *file, CcxError *error);
+int dynamic_output_due(ccx_int increment, ccx_int final_increment, int frequency);
+int write_frd_dynamic_file(const CcxModel *model, const CcxAnalysisSpec *spec, const CcxStaticResult *result, FILE *file, CcxError *error);
+int printed_node_at(const CcxModel *model, const CcxAnalysisSpec *spec, size_t position, ccx_int *node_index, CcxError *error);
+int printed_node_count(const CcxModel *model, const CcxAnalysisSpec *spec, size_t *count, CcxError *error);
+int write_dat_rotation_values(const CcxModel *model, const CcxAnalysisSpec *spec, const double *values, size_t stride, size_t offset, double time, FILE *file, CcxError *error);
+int write_dat_stress(const CcxModel *model, const CcxAnalysisSpec *spec, const CcxStaticResult *result, double time, FILE *file, CcxError *error);
+int write_dat_strain(const CcxModel *model, const CcxAnalysisSpec *spec, const CcxStaticResult *result, double time, FILE *file, CcxError *error);
+int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec, const CcxStaticResult *result, FILE *file, CcxError *error);
+int write_dat_dynamic_file(const CcxModel *model, const CcxAnalysisSpec *spec, const CcxStaticResult *result, FILE *file, CcxError *error);
+
+#endif /* OUTPUT_INTERNAL_H */

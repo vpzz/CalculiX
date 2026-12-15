@@ -1,0 +1,1147 @@
+/*
+ * 输入解析：input 源文件。
+ */
+
+#include "input_internal.h"
+
+/*
+ * 去除字符串首尾的 ASCII 空白字符。
+ * text：待处理字符串，函数会就地修改。
+ * 返回值：指向第一个非空白字符的指针。
+ */
+static char *trim_whitespace(char *text)
+{
+    char *end;
+
+    while (*text != '\0' && isspace((unsigned char)*text)) {
+        ++text;
+    }
+    end = text + strlen(text);
+    while (end > text && isspace((unsigned char)end[-1])) {
+        --end;
+    }
+    *end = '\0';
+    return text;
+}
+
+/*
+ * 如果错误对象尚未记录行号，则补记为当前输入行号。
+ * state：解析器状态。
+ */
+void stamp_error_line(CcxParserState *state)
+{
+    if (state->error->line == 0) {
+        state->error->line = state->line;
+    }
+}
+
+/*
+ * 把关键字文本规范为大写并压缩内部空白为单个空格。
+ * source：原始关键字；destination：输出缓冲区；capacity：输出缓冲区容量；
+ * state：解析器状态。
+ * 返回值：成功返回 CCX_OK，长度超限或格式错误返回相应错误码。
+ */
+static int canonicalize_keyword(const char *source, char *destination,
+                                size_t capacity, CcxParserState *state)
+{
+    size_t used = 0;
+    int pending_space = 0;
+
+    while (*source != '\0') {
+        unsigned char ch = (unsigned char)*source;
+        if (isspace(ch)) {
+            pending_space = (used > 0);
+            ++source;
+            continue;
+        }
+        if (pending_space) {
+            if (used + 1 >= capacity) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "关键字过长");
+                return state->error->code;
+            }
+            destination[used++] = ' ';
+            pending_space = 0;
+        }
+        if (used + 1 >= capacity) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "关键字过长");
+            return state->error->code;
+        }
+        destination[used++] = (char)toupper(ch);
+        ++source;
+    }
+    destination[used] = '\0';
+    if (used == 0 || destination[0] != '*') {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "关键字必须以 * 开头");
+        return state->error->code;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 解析关键字行，分离关键字正文和逗号分隔的 key=value 选项。
+ * line：已去首尾空白的可修改文本；keyword：输出关键字结构；
+ * state：解析器状态。
+ * 返回值：成功返回 CCX_OK，语法错误返回 CCX_ERR_INPUT。
+ */
+static int parse_keyword_line(char *line, CcxKeyword *keyword,
+                              CcxParserState *state)
+{
+    char *cursor = line;
+    char *comma;
+    char *piece;
+    char *equal;
+    char *key;
+    char *value;
+    int index = 0;
+    int i;
+
+    memset(keyword, 0, sizeof(*keyword));
+    for (;;) {
+        comma = strchr(cursor, ',');
+        if (comma != NULL) {
+            *comma = '\0';
+        }
+        piece = trim_whitespace(cursor);
+        if (index == 0) {
+            if (canonicalize_keyword(piece, keyword->keyword,
+                                     sizeof(keyword->keyword), state) != CCX_OK) {
+                return state->error->code;
+            }
+        } else {
+            if (*piece == '\0') {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "关键字选项为空");
+                return state->error->code;
+            }
+            equal = strchr(piece, '=');
+            if (equal == NULL) {
+                key = trim_whitespace(piece);
+                if (*key == '\0') {
+                    ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                                  "关键字选项名称不能为空");
+                    return state->error->code;
+                }
+                value = key + strlen(key);
+            } else {
+                *equal = '\0';
+                key = trim_whitespace(piece);
+                value = trim_whitespace(equal + 1);
+                if (*key == '\0' || *value == '\0') {
+                    ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                                  "关键字选项必须为 名称=值 形式");
+                    return state->error->code;
+                }
+            }
+            if (keyword->option_count >= CCX_OPTION_MAX) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                              "同一关键字选项过多");
+                return state->error->code;
+            }
+            if (strlen(key) >= CCX_OPTION_NAME_MAX ||
+                strlen(value) >= CCX_NAME_MAX) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "关键字选项名称或数值过长");
+                return state->error->code;
+            }
+            for (i = 0; i < keyword->option_count; ++i) {
+                if (ccx_names_equal(keyword->option_name[i], key)) {
+                    ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                                  "关键字选项重复：%s", key);
+                    return state->error->code;
+                }
+            }
+            for (i = 0; key[i] != '\0'; ++i) {
+                keyword->option_name[keyword->option_count][i] =
+                    (char)toupper((unsigned char)key[i]);
+            }
+            keyword->option_name[keyword->option_count][i] = '\0';
+            snprintf(keyword->option_value[keyword->option_count],
+                     sizeof(keyword->option_value[0]), "%s", value);
+            ++keyword->option_count;
+        }
+        if (comma == NULL) {
+            break;
+        }
+        cursor = comma + 1;
+        ++index;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 在已解析关键字中按名称查找选项值。
+ * keyword：关键字结构；name：选项名称，不区分大小写。
+ * 返回值：找到返回选项值指针，找不到返回 NULL。
+ */
+const char *find_option(const CcxKeyword *keyword, const char *name)
+{
+    int i;
+
+    for (i = 0; i < keyword->option_count; ++i) {
+        if (ccx_names_equal(keyword->option_name[i], name)) {
+            return keyword->option_value[i];
+        }
+    }
+    return NULL;
+}
+
+/*
+ * 判断当前关键字是否仍处于同一材料的属性定义序列中。
+ * state：解析器状态。
+ * 返回值：上一关键字为材料或材料属性且活动材料有效时返回 1。
+ */
+int in_material_context(const CcxParserState *state)
+{
+    if (state->active_material == CCX_INDEX_NONE) {
+        return 0;
+    }
+    return ccx_names_equal(state->last_keyword, "*MATERIAL") ||
+           ccx_names_equal(state->last_keyword, "*ELASTIC") ||
+           ccx_names_equal(state->last_keyword, "*EXPANSION") ||
+           ccx_names_equal(state->last_keyword, "*DENSITY") ||
+           ccx_names_equal(state->last_keyword, "*PLASTIC") ||
+           ccx_names_equal(state->last_keyword, "*CYCLIC HARDENING") ||
+           ccx_names_equal(state->last_keyword, "*HYPERELASTIC") ||
+           ccx_names_equal(state->last_keyword, "*CREEP");
+}
+
+/*
+ * 校验关键字只含有允许的选项，拒绝任何未支持的选项。
+ * keyword：关键字结构；allowed：允许选项名称数组；allowed_count：名称数量；
+ * state：解析器状态。
+ * 返回值：全部允许返回 CCX_OK，否则返回 CCX_ERR_UNSUPPORTED。
+ */
+int validate_options(const CcxKeyword *keyword,
+                            const char *const allowed[], size_t allowed_count,
+                            CcxParserState *state)
+{
+    int i;
+    size_t j;
+    int known;
+
+    for (i = 0; i < keyword->option_count; ++i) {
+        known = 0;
+        for (j = 0; j < allowed_count; ++j) {
+            if (ccx_names_equal(keyword->option_name[i], allowed[j])) {
+                known = 1;
+                break;
+            }
+        }
+        if (!known) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "关键字 %s 不支持选项 %s", keyword->keyword,
+                          keyword->option_name[i]);
+            return state->error->code;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 把数据行按逗号和空白切分为字段指针数组，直接修改输入缓冲区。
+ * line：可修改数据行；fields：输出字段指针数组；max_fields：数组容量；
+ * state：解析器状态。
+ * 返回值：字段数量，语法错误时返回 -1。
+ */
+static int split_data_fields(char *line, char *fields[], int max_fields,
+                             CcxParserState *state)
+{
+    char *cursor = line;
+    int count = 0;
+
+    while (*cursor != '\0') {
+        while (*cursor != '\0' &&
+               (isspace((unsigned char)*cursor) || *cursor == ',')) {
+            ++cursor;
+        }
+        if (*cursor == '\0') {
+            break;
+        }
+        if (count >= max_fields) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "数据行字段过多");
+            return -1;
+        }
+        fields[count++] = cursor;
+        while (*cursor != '\0' &&
+               !isspace((unsigned char)*cursor) && *cursor != ',') {
+            ++cursor;
+        }
+        if (*cursor != '\0') {
+            *cursor++ = '\0';
+        }
+    }
+    return count;
+}
+
+/*
+ * 开始一个新的关键字数据块，记录块类型和起始行。
+ * state：解析器状态；block：块类型。
+ */
+void begin_block(CcxParserState *state, CcxBlock block)
+{
+    state->block = block;
+    state->block_line = state->line;
+    state->block_data_count = 0;
+}
+
+/*
+ * 结束当前关键字数据块，检查该块是否缺少必需数据或多出数据行。
+ * state：解析器状态。
+ * 返回值：有效返回 CCX_OK，否则返回相应错误码。
+ */
+static int finish_block(CcxParserState *state)
+{
+    int status = CCX_OK;
+    size_t line = (state->block_line != 0) ? state->block_line : state->line;
+
+    switch (state->block) {
+    case BLOCK_NODE:
+    case BLOCK_ELEMENT:
+    case BLOCK_NSET:
+    case BLOCK_ELSET:
+    case BLOCK_BOUNDARY:
+    case BLOCK_CLOAD:
+    case BLOCK_NODE_FILE:
+    case BLOCK_EL_FILE:
+    case BLOCK_DLOAD:
+    case BLOCK_DSLOAD:
+    case BLOCK_TEMPERATURE:
+    case BLOCK_INITIAL_CONDITIONS:
+    case BLOCK_SURFACE:
+    case BLOCK_KINEMATIC:
+    case BLOCK_NODAL_THICKNESS:
+        if (state->block_data_count == 0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "关键字 %s 缺少数据行", state->last_keyword);
+            status = state->error->code;
+        }
+        break;
+    case BLOCK_EL_PRINT:
+        if (state->block_data_count == 0 &&
+            state->spec->el_print_frequency != 0.0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "*EL PRINT 缺少输出分量行");
+            status = state->error->code;
+        }
+        break;
+    case BLOCK_NODE_PRINT:
+        if (state->block_data_count == 0 &&
+            state->spec->node_print_frequency != 0.0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "*NODE PRINT 缺少输出分量行");
+            status = state->error->code;
+        }
+        break;
+    case BLOCK_DENSITY:
+    case BLOCK_FREQUENCY:
+    case BLOCK_BUCKLE:
+    case BLOCK_DYNAMIC:
+    case BLOCK_FRICTION:
+    case BLOCK_CONTACT_PAIR:
+    case BLOCK_TIE:
+        if (state->block_data_count != 1) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "关键字 %s 需要且只能有一行数据",
+                          state->last_keyword);
+            status = state->error->code;
+        }
+        break;
+    case BLOCK_ELASTIC:
+    case BLOCK_EXPANSION:
+        if (state->block_data_count == 0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "关键字 %s 缺少数据行", state->last_keyword);
+            status = state->error->code;
+        }
+        break;
+    case BLOCK_HEADING:
+        if (state->block_data_count == 0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "*HEADING 缺少标题文本行");
+            status = state->error->code;
+        }
+        break;
+    case BLOCK_HYPERELASTIC:
+        if (state->block_data_count == 0 ||
+            state->hyperelastic_pending_count !=
+                state->hyperelastic_required) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "关键字 %s 的数据不完整或参数数量不符",
+                          state->last_keyword);
+            status = state->error->code;
+        }
+        break;
+    case BLOCK_SURFACE_BEHAVIOR:
+        if (state->surface_behavior_mode == 2 ||
+            state->surface_behavior_mode == 4) {
+            if (state->block_data_count != 0) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                              "PRESSURE-OVERCLOSURE=HARD/TIED 不接受数据行");
+                status = state->error->code;
+            }
+        } else if (state->block_data_count != 1) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "PRESSURE-OVERCLOSURE=LINEAR/EXPONENTIAL "
+                          "需要且只能有一行数据");
+            status = state->error->code;
+        }
+        break;
+    case BLOCK_PLASTIC:
+    case BLOCK_CYCLIC_HARDENING:
+    case BLOCK_CREEP:
+    case BLOCK_AMPLITUDE:
+        if (state->block_data_count == 0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "关键字 %s 缺少数据行", state->last_keyword);
+            status = state->error->code;
+        }
+        break;
+    case BLOCK_SOLID_SECTION:
+        if (state->section_data_optional) {
+            if (state->block_data_count > 1) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                              "*SOLID SECTION 轴对称截面最多一行厚度数据");
+                status = state->error->code;
+            } else if (state->block_data_count == 0) {
+                status = ccx_model_add_section_full(
+                    state->model, state->section_elset,
+                    state->section_material, 1.0, state->section_offset,
+                    state->error);
+                if (status != CCX_OK) {
+                    stamp_error_line(state);
+                }
+            }
+        } else if ((state->section_needs_data && state->block_data_count != 1) ||
+            (!state->section_needs_data && state->block_data_count != 0)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "关键字 %s 的数据行数量与单元维数不符",
+                          state->last_keyword);
+            status = state->error->code;
+        }
+        break;
+    case BLOCK_BEAM_SECTION:
+        if (state->block_data_count < 1 || state->block_data_count > 2) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "*BEAM SECTION 需要 1 或 2 行数据");
+            status = state->error->code;
+        } else if (!state->beam_dims_read) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "*BEAM SECTION 缺少截面尺寸行");
+            status = state->error->code;
+        } else {
+            status = ccx_model_add_beam_section_offset(
+                state->model, state->section_elset, state->section_material,
+                state->beam_shape, state->beam_params, state->beam_axis,
+                state->beam_offset1, state->beam_offset2, state->error);
+            if (status != CCX_OK) {
+                stamp_error_line(state);
+            }
+        }
+        break;
+    case BLOCK_SHELL_SECTION:
+        if (state->block_data_count != 1) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "*SHELL SECTION 需要且只能有一行厚度数据");
+            status = state->error->code;
+        }
+        break;
+    case BLOCK_EQUATION:
+        if (state->equation_expected != 0 || state->equation_in_block == 0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "*EQUATION 数据不完整或没有方程");
+            status = state->error->code;
+        }
+        break;
+    case BLOCK_COUPLING:
+    case BLOCK_SPRING:
+    case BLOCK_DASHPOT:
+        if (state->block == BLOCK_SPRING || state->block == BLOCK_DASHPOT) {
+            if (!state->connection_completed) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                              "关键字 %s 缺少完整的属性数据",
+                              state->last_keyword);
+                status = state->error->code;
+            }
+        }
+        break;
+    case BLOCK_MATERIAL:
+    case BLOCK_STEP:
+    case BLOCK_STATIC:
+    case BLOCK_SURFACE_INTERACTION:
+    case BLOCK_NONE:
+        break;
+    }
+    if (status == CCX_OK && state->block == BLOCK_ELEMENT &&
+        state->element_pending_count != 0) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                      "单元数据行不完整，缺少节点连接");
+        status = state->error->code;
+    }
+    if (status == CCX_OK && state->block == BLOCK_EL_FILE &&
+        !state->spec->el_file_s && !state->spec->el_file_e &&
+        !state->spec->el_file_peeq && !state->spec->el_file_ener) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                      "*EL FILE 的输出项必须包含 S、E、PEEQ 或 ENER");
+        status = state->error->code;
+    }
+    if (status == CCX_OK && state->block == BLOCK_NODE_FILE &&
+        !state->spec->node_file_u && !state->spec->node_file_rot &&
+        !state->spec->node_file_rf &&
+        !state->spec->node_file_v) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                      "*NODE FILE 的输出项必须包含 U、ROT、V 或 RF");
+        status = state->error->code;
+    }
+    if (status == CCX_OK && state->block == BLOCK_NODE_PRINT &&
+        state->spec->node_print_frequency != 0.0 &&
+        !state->spec->node_print_u && !state->spec->node_print_rot &&
+        !state->spec->node_print_nt && !state->spec->node_print_rf &&
+        !state->spec->node_print_v) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                      "*NODE PRINT 的输出项必须包含 U、ROT、NT、V 或 RF");
+        status = state->error->code;
+    }
+    if (status == CCX_OK && state->block == BLOCK_KINEMATIC) {
+        const CcxSurface *surface;
+        const CcxNode *ref_node;
+        int d;
+        int node_pos;
+        surface = &state->model->surfaces[state->coupling_surface];
+        ref_node = &state->model->nodes[state->coupling_ref_node];
+        for (node_pos = 0;
+             node_pos < (int)surface->node_count && status == CCX_OK;
+             ++node_pos) {
+            ccx_int node_index = surface->node_indices[node_pos];
+            const CcxNode *node;
+            double r[3];
+            if (node_index == state->coupling_ref_node) {
+                continue;
+            }
+            node = &state->model->nodes[node_index];
+            for (d = 0; d < 3; ++d) {
+                r[d] = node->xyz[d] - ref_node->xyz[d];
+            }
+            for (d = 0; d < 3 && status == CCX_OK; ++d) {
+                CcxMpcTerm terms[5];
+                int term_count = 0;
+                if (!state->kinematic_dofs[d]) {
+                    continue;
+                }
+                terms[term_count].node_index = node_index;
+                terms[term_count].dof = d + 1;
+                terms[term_count].coefficient = 1.0;
+                ++term_count;
+                terms[term_count].node_index = state->coupling_ref_node;
+                terms[term_count].dof = d + 1;
+                terms[term_count].coefficient = -1.0;
+                ++term_count;
+                if (d == 0) {
+                    if (r[2] != 0.0) {
+                        terms[term_count].node_index = state->coupling_ref_node;
+                        terms[term_count].dof = 5;
+                        terms[term_count].coefficient = -r[2];
+                        ++term_count;
+                    }
+                    if (r[1] != 0.0) {
+                        terms[term_count].node_index = state->coupling_ref_node;
+                        terms[term_count].dof = 6;
+                        terms[term_count].coefficient = r[1];
+                        ++term_count;
+                    }
+                } else if (d == 1) {
+                    if (r[0] != 0.0) {
+                        terms[term_count].node_index = state->coupling_ref_node;
+                        terms[term_count].dof = 6;
+                        terms[term_count].coefficient = -r[0];
+                        ++term_count;
+                    }
+                    if (r[2] != 0.0) {
+                        terms[term_count].node_index = state->coupling_ref_node;
+                        terms[term_count].dof = 4;
+                        terms[term_count].coefficient = r[2];
+                        ++term_count;
+                    }
+                } else {
+                    if (r[1] != 0.0) {
+                        terms[term_count].node_index = state->coupling_ref_node;
+                        terms[term_count].dof = 4;
+                        terms[term_count].coefficient = -r[1];
+                        ++term_count;
+                    }
+                    if (r[0] != 0.0) {
+                        terms[term_count].node_index = state->coupling_ref_node;
+                        terms[term_count].dof = 5;
+                        terms[term_count].coefficient = r[0];
+                        ++term_count;
+                    }
+                }
+                if (term_count >= 2) {
+                    status = ccx_model_add_equation(state->model, terms,
+                                                    term_count, state->error);
+                    if (status != CCX_OK) {
+                        stamp_error_line(state);
+                    }
+                }
+            }
+        }
+    }
+    state->block = BLOCK_NONE;
+    state->block_line = 0;
+    state->block_data_count = 0;
+    return status;
+}
+
+/*
+ * 根据当前数据块类型分派一行普通数据。
+ * state：解析器状态；line：数据行文本。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+static int process_data_line(CcxParserState *state, char *line)
+{
+    char *fields[CCX_FIELD_MAX];
+    int count;
+    int status;
+    int trailing_comma;
+    size_t line_length;
+
+    if (state->block == BLOCK_NONE || state->block == BLOCK_MATERIAL ||
+        state->block == BLOCK_STEP ||
+        state->block == BLOCK_SURFACE_INTERACTION ||
+        state->block == BLOCK_COUPLING) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "关键字 %s 不接受数据行", state->last_keyword);
+        return state->error->code;
+    }
+    line_length = strlen(line);
+    trailing_comma = (line_length > 0 && line[line_length - 1] == ',');
+    count = split_data_fields(line, fields, CCX_FIELD_MAX, state);
+    if (count < 0) {
+        return state->error->code;
+    }
+    switch (state->block) {
+    case BLOCK_NODE:
+        status = parse_node_data(state, fields, count);
+        break;
+    case BLOCK_ELEMENT:
+        status = parse_element_data(state, fields, count, trailing_comma);
+        break;
+    case BLOCK_NSET:
+        status = parse_nset_data(state, fields, count);
+        break;
+    case BLOCK_ELSET:
+        status = parse_elset_data(state, fields, count);
+        break;
+    case BLOCK_BOUNDARY:
+        status = parse_boundary_data(state, fields, count);
+        break;
+    case BLOCK_ELASTIC:
+        status = parse_elastic_data(state, fields, count);
+        break;
+    case BLOCK_HEADING:
+        status = parse_heading_data(state, fields, count);
+        break;
+    case BLOCK_PLASTIC:
+        status = parse_plastic_data(state, fields, count);
+        break;
+    case BLOCK_CYCLIC_HARDENING:
+        status = parse_cyclic_data(state, fields, count);
+        break;
+    case BLOCK_HYPERELASTIC:
+        status = parse_hyperelastic_data(state, fields, count);
+        break;
+    case BLOCK_CREEP:
+        status = parse_creep_data(state, fields, count);
+        break;
+    case BLOCK_AMPLITUDE:
+        status = parse_amplitude_data(state, fields, count);
+        break;
+    case BLOCK_SOLID_SECTION:
+        if (!state->section_needs_data) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "三维实体截面不接受数据行");
+            status = state->error->code;
+        } else {
+            status = parse_section_data(state, fields, count);
+        }
+        break;
+    case BLOCK_FREQUENCY:
+        status = parse_frequency_data(state, fields, count);
+        break;
+    case BLOCK_BUCKLE:
+        status = parse_buckle_data(state, fields, count);
+        break;
+    case BLOCK_STATIC:
+        status = parse_static_data(state, fields, count);
+        break;
+    case BLOCK_DYNAMIC:
+        status = parse_dynamic_data(state, fields, count);
+        break;
+    case BLOCK_CLOAD:
+        status = parse_cload_data(state, fields, count);
+        break;
+    case BLOCK_EL_PRINT:
+        status = parse_el_print_data(state, fields, count);
+        break;
+    case BLOCK_NODE_PRINT:
+        status = parse_node_print_data(state, fields, count);
+        break;
+    case BLOCK_NODE_FILE:
+        status = parse_node_file_data(state, fields, count);
+        break;
+    case BLOCK_EL_FILE:
+        status = parse_el_file_data(state, fields, count);
+        break;
+    case BLOCK_DLOAD:
+        status = parse_dload_data(state, fields, count);
+        break;
+    case BLOCK_DSLOAD:
+        status = parse_dsload_data(state, fields, count);
+        break;
+    case BLOCK_TEMPERATURE:
+        status = parse_temperature_data(state, fields, count);
+        break;
+    case BLOCK_INITIAL_CONDITIONS:
+        status = parse_initial_condition_data(state, fields, count);
+        break;
+    case BLOCK_EXPANSION:
+        status = parse_expansion_data(state, fields, count);
+        break;
+    case BLOCK_DENSITY:
+        status = parse_density_data(state, fields, count);
+        break;
+    case BLOCK_BEAM_SECTION:
+        status = parse_beam_section_data(state, fields, count);
+        break;
+    case BLOCK_SHELL_SECTION:
+        status = parse_shell_section_data(state, fields, count);
+        break;
+    case BLOCK_NODAL_THICKNESS:
+        status = parse_nodal_thickness_data(state, fields, count);
+        break;
+    case BLOCK_EQUATION:
+        status = parse_equation_data(state, fields, count);
+        break;
+    case BLOCK_SURFACE:
+        status = parse_surface_data(state, fields, count);
+        break;
+    case BLOCK_SURFACE_BEHAVIOR:
+        status = parse_surface_behavior_data(state, fields, count);
+        break;
+    case BLOCK_FRICTION:
+        status = parse_friction_data(state, fields, count);
+        break;
+    case BLOCK_CONTACT_PAIR:
+        status = parse_contact_pair_data(state, fields, count);
+        break;
+    case BLOCK_TIE:
+        status = parse_tie_data(state, fields, count);
+        break;
+    case BLOCK_KINEMATIC:
+        status = parse_kinematic_data(state, fields, count);
+        break;
+    case BLOCK_SPRING:
+        status = parse_spring_data(state, fields, count);
+        break;
+    case BLOCK_DASHPOT:
+        status = parse_dashpot_data(state, fields, count);
+        break;
+    default:
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "内部数据块状态无效");
+        status = state->error->code;
+        break;
+    }
+    if (status == CCX_OK && state->block != BLOCK_ELEMENT) {
+        ++state->block_data_count;
+    }
+    return status;
+}
+
+/*
+ * 解析并分派一个关键字行，先结束前一个数据块再校验新关键字。
+ * state：解析器状态；line：已去首尾空白的可修改关键字行。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+static int process_keyword_line(CcxParserState *state, char *line)
+{
+    CcxKeyword keyword;
+    int status;
+
+    status = parse_keyword_line(line, &keyword, state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (state->spec->step_closed &&
+        !ccx_names_equal(keyword.keyword, "*STEP")) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "分析步结束后出现未支持的关键字：%s", keyword.keyword);
+        return state->error->code;
+    }
+    status = finish_block(state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (state->coupling_pending &&
+        !ccx_names_equal(keyword.keyword, "*KINEMATIC")) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*COUPLING 之后必须紧跟 *KINEMATIC");
+        return state->error->code;
+    }
+    if (!ccx_names_equal(keyword.keyword, "*MATERIAL") &&
+        !ccx_names_equal(keyword.keyword, "*ELASTIC") &&
+        !ccx_names_equal(keyword.keyword, "*DENSITY") &&
+        !ccx_names_equal(keyword.keyword, "*EXPANSION") &&
+        !ccx_names_equal(keyword.keyword, "*PLASTIC") &&
+        !ccx_names_equal(keyword.keyword, "*CYCLIC HARDENING") &&
+        !ccx_names_equal(keyword.keyword, "*HYPERELASTIC") &&
+        !ccx_names_equal(keyword.keyword, "*CREEP")) {
+        state->active_material = CCX_INDEX_NONE;
+    }
+    if (!ccx_names_equal(keyword.keyword, "*AMPLITUDE")) {
+        state->active_amplitude = CCX_INDEX_NONE;
+    }
+    if (!ccx_names_equal(keyword.keyword, "*SURFACE INTERACTION") &&
+        !ccx_names_equal(keyword.keyword, "*SURFACE BEHAVIOR") &&
+        !ccx_names_equal(keyword.keyword, "*FRICTION")) {
+        state->active_interaction = CCX_INDEX_NONE;
+    }
+    if (ccx_names_equal(keyword.keyword, "*NODE")) {
+        status = handle_node(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*HEADING")) {
+        status = handle_heading(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*ELEMENT")) {
+        status = handle_element(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*NSET")) {
+        status = handle_nset(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*ELSET")) {
+        status = handle_elset(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*BOUNDARY")) {
+        status = handle_boundary(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*MATERIAL")) {
+        status = handle_material(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*ELASTIC")) {
+        status = handle_elastic(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*PLASTIC")) {
+        status = handle_plastic(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*CYCLIC HARDENING")) {
+        status = handle_cyclic_hardening(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*HYPERELASTIC")) {
+        status = handle_hyperelastic(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*CREEP")) {
+        status = handle_creep(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*AMPLITUDE")) {
+        status = handle_amplitude(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*DENSITY")) {
+        status = handle_density(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*EXPANSION")) {
+        status = handle_expansion(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*INITIAL CONDITIONS")) {
+        status = handle_initial_conditions(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*SOLID SECTION")) {
+        status = handle_solid_section(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*STEP")) {
+        status = handle_step(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*STATIC")) {
+        status = handle_static(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*DYNAMIC")) {
+        status = handle_dynamic(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*DAMPING")) {
+        status = handle_damping(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*FREQUENCY")) {
+        status = handle_frequency(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*BUCKLE")) {
+        status = handle_buckle(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*CLOAD")) {
+        status = handle_cload(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*DLOAD")) {
+        status = handle_dload(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*DSLOAD")) {
+        status = handle_dsload(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*TEMPERATURE")) {
+        status = handle_temperature(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*EL PRINT")) {
+        status = handle_el_print(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*NODE PRINT")) {
+        status = handle_node_print(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*NODE FILE")) {
+        status = handle_node_file(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*EL FILE")) {
+        status = handle_el_file(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*BEAM SECTION")) {
+        status = handle_beam_section(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*SHELL SECTION")) {
+        status = handle_shell_section(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*NODAL THICKNESS")) {
+        status = handle_nodal_thickness(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*EQUATION")) {
+        status = handle_equation(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*SURFACE")) {
+        status = handle_surface(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*SURFACE INTERACTION")) {
+        status = handle_surface_interaction(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*SURFACE BEHAVIOR")) {
+        status = handle_surface_behavior(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*FRICTION")) {
+        status = handle_friction(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*CONTACT PAIR")) {
+        status = handle_contact_pair(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*TIE")) {
+        status = handle_tie(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*CLEARANCE")) {
+        status = handle_clearance(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*COUPLING")) {
+        status = handle_coupling(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*KINEMATIC")) {
+        status = handle_kinematic(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*SPRING")) {
+        status = handle_spring(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*DASHPOT")) {
+        status = handle_dashpot(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*END STEP")) {
+        status = handle_end_step(state, &keyword);
+    } else {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "未支持的关键字：%s", keyword.keyword);
+        status = state->error->code;
+    }
+    if (status == CCX_OK) {
+        snprintf(state->last_keyword, sizeof(state->last_keyword), "%s",
+                 keyword.keyword);
+    }
+    return status;
+}
+
+/*
+ * 在输入结束时检查模型语义和当前实现必需的分析步结构。
+ * state：解析器状态。
+ * 返回值：完整有效返回 CCX_OK，否则返回相应错误码。
+ */
+static int validate_final_state(CcxParserState *state)
+{
+    size_t i;
+
+    if (!state->spec->has_step) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "输入缺少 *STEP");
+        return state->error->code;
+    }
+    if (!state->spec->has_static && !state->spec->has_dynamic &&
+        !state->spec->has_frequency && !state->spec->has_buckle) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "分析步缺少 *STATIC、*DYNAMIC、*FREQUENCY 或 *BUCKLE");
+        return state->error->code;
+    }
+    if (!state->spec->step_closed) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "输入缺少 *END STEP");
+        return state->error->code;
+    }
+    if (state->model->node_count == 0) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "模型中没有节点");
+        return state->error->code;
+    }
+    if (state->model->element_count == 0) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "模型中没有单元");
+        return state->error->code;
+    }
+    for (i = 0; i < (size_t)state->model->material_count; ++i) {
+        if (!state->model->materials[i].elastic_defined &&
+            !state->model->materials[i].hyperelastic_defined) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "材料缺少 *ELASTIC 或 *HYPERELASTIC：%s",
+                          state->model->materials[i].name);
+            return state->error->code;
+        }
+        if (state->model->materials[i].plastic_defined &&
+            state->model->materials[i].plastic_point_count == 0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "材料 *PLASTIC 缺少硬化曲线数据：%s",
+                          state->model->materials[i].name);
+            return state->error->code;
+        }
+        if (state->model->materials[i].plastic_defined &&
+            state->model->materials[i].plastic_hardening ==
+                CCX_PLASTIC_HARDENING_COMBINED &&
+            state->model->materials[i].cyclic_point_count == 0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "HARDENING=COMBINED 需要 *CYCLIC HARDENING 曲线：%s",
+                          state->model->materials[i].name);
+            return state->error->code;
+        }
+    }
+    for (i = 0; i < (size_t)state->model->element_count; ++i) {
+        const CcxElementTypeInfo *info =
+            ccx_element_type_info(state->model->elements[i].type);
+        if (info == NULL) {
+            ccx_error_set(state->error, CCX_ERR_MODEL, state->line,
+                          "单元类型无效");
+            return state->error->code;
+        }
+        if (info->category == CCX_CATEGORY_SPRING ||
+            info->category == CCX_CATEGORY_DASHPOT) {
+            continue;
+        }
+        if (state->model->elements[i].section_index == CCX_INDEX_NONE) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "单元缺少截面：%" PRId64,
+                          state->model->elements[i].id);
+            return state->error->code;
+        }
+    }
+    if (state->coupling_pending) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*COUPLING 之后缺少 *KINEMATIC");
+        return state->error->code;
+    }
+    if (state->spec->rayleigh_damping_defined && !state->spec->has_dynamic) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*DAMPING 仅支持 *DYNAMIC 结构动力学分析");
+        return state->error->code;
+    }
+    if (!state->spec->has_dynamic &&
+        (state->spec->initial_displacement_count > 0 ||
+         state->spec->initial_velocity_count > 0)) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "位移/速度 *INITIAL CONDITIONS 仅支持 *DYNAMIC 分析");
+        return state->error->code;
+    }
+    if (!state->spec->has_dynamic &&
+        (state->spec->node_file_v || state->spec->node_print_v ||
+         state->spec->el_file_ener)) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "速度或 ENER 输出仅支持 *DYNAMIC 分析");
+        return state->error->code;
+    }
+    for (i = 0; i < (size_t)state->model->contact_pair_count; ++i) {
+        const CcxContactPair *pair = &state->model->contact_pairs[i];
+        if (ccx_model_find_interaction(state->model, pair->interaction) ==
+            CCX_INDEX_NONE) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "接触对引用了未定义的相互作用：%s",
+                          pair->interaction);
+            return state->error->code;
+        }
+    }
+    if (state->model->contact_pair_count > 0 ||
+        state->model->tie_count > 0) {
+        for (i = 0; i < (size_t)state->model->section_count; ++i) {
+            if (state->model->sections[i].kind == CCX_SECTION_SHELL &&
+                state->model->sections[i].nodal_thickness) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                              "接触或绑定暂不支持壳节点厚度");
+                return state->error->code;
+            }
+            if (state->model->sections[i].kind == CCX_SECTION_SHELL &&
+                state->model->sections[i].offset != 0.0) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                              "接触或绑定暂不支持壳截面偏移");
+                return state->error->code;
+            }
+            if (state->model->sections[i].kind == CCX_SECTION_BEAM &&
+                (state->model->sections[i].beam_offset1 != 0.0 ||
+                 state->model->sections[i].beam_offset2 != 0.0)) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                              "接触或绑定暂不支持梁截面偏移");
+                return state->error->code;
+            }
+        }
+    }
+    if (ccx_model_validate_nodal_thickness_sections(state->model,
+                                                    state->error) != CCX_OK) {
+        stamp_error_line(state);
+        return state->error->code;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 从输入文件解析节点、单元、材料、截面、约束、载荷、静力步和输出请求。
+ * path：输入文件路径；model：调用前已初始化的目标模型；spec：调用前已初始化的
+ * 分析请求；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_input_parse_file(const char *path, CcxModel *model, CcxAnalysisSpec *spec,
+                         CcxError *error)
+{
+    FILE *file;
+    char buffer[CCX_LINE_MAX];
+    char *line;
+    size_t line_number = 0;
+    int status = CCX_OK;
+    CcxParserState state;
+
+    if (path == NULL || model == NULL || spec == NULL) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "输入解析参数为空");
+        return error->code;
+    }
+    file = fopen(path, "r");
+    if (file == NULL) {
+        ccx_error_set(error, CCX_ERR_IO, 0, "打开输入文件失败：%s", path);
+        return error->code;
+    }
+    memset(&state, 0, sizeof(state));
+    state.model = model;
+    state.spec = spec;
+    state.error = error;
+    state.block = BLOCK_NONE;
+    state.active_material = CCX_INDEX_NONE;
+    state.active_node_set = CCX_INDEX_NONE;
+    state.active_element_set = CCX_INDEX_NONE;
+    state.active_surface = CCX_INDEX_NONE;
+    state.active_interaction = CCX_INDEX_NONE;
+    state.coupling_ref_node = CCX_INDEX_NONE;
+    state.coupling_surface = CCX_INDEX_NONE;
+    state.active_amplitude = CCX_INDEX_NONE;
+    state.load_amplitude = CCX_INDEX_NONE;
+    state.boundary_amplitude = CCX_INDEX_NONE;
+
+    while (fgets(buffer, sizeof(buffer), file) != NULL) {
+        int next_char;
+
+        ++line_number;
+        state.line = line_number;
+        if (strchr(buffer, '\n') == NULL) {
+            next_char = fgetc(file);
+            if (next_char != EOF && next_char != '\n') {
+                ccx_error_set(error, CCX_ERR_INPUT, line_number,
+                              "输入行超过 %d 字节", CCX_LINE_MAX);
+                status = error->code;
+                goto cleanup;
+            }
+        }
+        line = trim_whitespace(buffer);
+        if (*line == '\0') {
+            continue;
+        }
+        if (line[0] == '*' && line[1] == '*') {
+            continue;
+        }
+        if (line[0] == '*') {
+            status = process_keyword_line(&state, line);
+        } else {
+            status = process_data_line(&state, line);
+        }
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
+    }
+    if (ferror(file)) {
+        ccx_error_set(error, CCX_ERR_IO, line_number, "读取输入文件失败");
+        status = error->code;
+        goto cleanup;
+    }
+    status = finish_block(&state);
+    if (status == CCX_OK) {
+        status = validate_final_state(&state);
+    }
+
+cleanup:
+    fclose(file);
+    return status;
+}

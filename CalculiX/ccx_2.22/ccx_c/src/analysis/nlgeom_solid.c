@@ -1,0 +1,605 @@
+/*
+ * 几何非线性静力分析：nlgeom_solid 源文件。
+ */
+
+#include "nlgeom_internal.h"
+
+/*
+ * 计算三维实体单元的当前位置内力和切线刚度，并更新积分点试验材料状态。
+ * cache：单元缓存；u_local：单元局部自由度总位移；f_local：输出局部内力；
+ * k_local：输出局部切线矩阵，传 NULL 时跳过；points：可选积分点结果数组；
+ * point_count：可选输出积分点数量；history：增量开始时已提交的积分点材料历史；
+ * trial_history：输出当前试验位移下的材料历史，传 NULL 时跳过；
+ * nodal_temperature：节点当前温差数组，传 NULL 表示无温度载荷；
+ * nodal_total_temperature：节点当前总温度数组，传 NULL 时按温差作为总温度；
+ * time_increment：当前增量的时间增量；step_time：增量结束时的分析步时间；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，变形梯度非正或材料更新失败返回相应错误码。
+ * 小应变模式下应变取位移梯度的对称部分且不装配几何刚度；大变形模式采用
+ * 总拉格朗日 Green-Lagrange 应变和第二 Piola-Kirchhoff 应力。
+ */
+int nl_solid_internal(const CcxNlElementCache *cache,
+                             const double *u_local, double *f_local,
+                             double *k_local, CcxSolidPointResult *points,
+                             int *point_count,
+                             const CcxMaterialHistory *history,
+                             CcxMaterialHistory *trial_history,
+                             const double *nodal_temperature,
+                             const double *nodal_total_temperature,
+                             double time_increment, double step_time,
+                             CcxError *error)
+{
+    const CcxQuadratureRule *rule;
+    CcxSolidShape shape;
+    CcxMaterialHistory zero_history;
+    CcxMaterialPointResult material_result;
+    CcxMaterial point_material;
+    double d_matrix[36];
+    double deformation[3][3];
+    double right_cauchy[3][3];
+    double strain[6];
+    double mechanical_strain[6];
+    double thermal_strain[6];
+    double stress[6];
+    double stress_matrix[3][3];
+    double b_matrix[CCX_SOLID_COMPONENTS][CCX_MAX_ELEMENT_DOFS];
+    double db_matrix[CCX_SOLID_COMPONENTS][CCX_MAX_ELEMENT_DOFS];
+    double volume_weight;
+    double determinant;
+    double value;
+    int dof_count;
+    int small_strain = cache->small_strain;
+    int hyperelastic = cache->material->hyperelastic_defined;
+    int point;
+    double delta_temperature;
+    double point_temperature;
+    int a;
+    int b;
+    int i;
+    int j;
+    int k;
+    int status;
+
+    if (cache->info->category != CCX_CATEGORY_SOLID ||
+        cache->solid.dimension != 3) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "非线性实体单元只支持三维实体");
+        return error->code;
+    }
+    rule = ccx_solid_quadrature(cache->element->type);
+    if (rule == NULL) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "实体单元没有积分规则");
+        return error->code;
+    }
+    ccx_material_history_init(&zero_history);
+    dof_count = cache->node_count * 3;
+    memset(f_local, 0, (size_t)dof_count * sizeof(*f_local));
+    if (k_local != NULL) {
+        memset(k_local, 0,
+               (size_t)dof_count * (size_t)dof_count * sizeof(*k_local));
+    }
+    for (point = 0; point < rule->point_count; ++point) {
+        status = ccx_solid_shape_evaluate(&cache->solid, &rule->points[point],
+                                          &shape, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        for (i = 0; i < 3; ++i) {
+            for (j = 0; j < 3; ++j) {
+                deformation[i][j] = (i == j) ? 1.0 : 0.0;
+            }
+        }
+        for (a = 0; a < cache->node_count; ++a) {
+            for (i = 0; i < 3; ++i) {
+                for (j = 0; j < 3; ++j) {
+                    deformation[i][j] += u_local[a * 3 + i] *
+                                         shape.derivative_global[a][j];
+                }
+            }
+        }
+        determinant = nl_mat3_det(deformation);
+        if (!(determinant > 1.0e-12) || !isfinite(determinant)) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "实体单元变形梯度行列式非正：%" PRId64,
+                          cache->element->id);
+            return error->code;
+        }
+        memset(b_matrix, 0, sizeof(b_matrix));
+        if (small_strain) {
+            strain[0] = deformation[0][0] - 1.0;
+            strain[1] = deformation[1][1] - 1.0;
+            strain[2] = deformation[2][2] - 1.0;
+            strain[3] = deformation[0][1] + deformation[1][0];
+            strain[4] = deformation[0][2] + deformation[2][0];
+            strain[5] = deformation[1][2] + deformation[2][1];
+            for (a = 0; a < cache->node_count; ++a) {
+                int col_x = a * 3;
+                int col_y = a * 3 + 1;
+                int col_z = a * 3 + 2;
+                double n0 = shape.derivative_global[a][0];
+                double n1 = shape.derivative_global[a][1];
+                double n2 = shape.derivative_global[a][2];
+                b_matrix[0][col_x] = n0;
+                b_matrix[1][col_y] = n1;
+                b_matrix[2][col_z] = n2;
+                b_matrix[3][col_x] = n1;
+                b_matrix[3][col_y] = n0;
+                b_matrix[4][col_x] = n2;
+                b_matrix[4][col_z] = n0;
+                b_matrix[5][col_y] = n2;
+                b_matrix[5][col_z] = n1;
+            }
+        } else {
+            for (i = 0; i < 3; ++i) {
+                for (j = 0; j < 3; ++j) {
+                    right_cauchy[i][j] = 0.0;
+                    for (k = 0; k < 3; ++k) {
+                        right_cauchy[i][j] += deformation[k][i] *
+                                              deformation[k][j];
+                    }
+                }
+            }
+            strain[0] = 0.5 * (right_cauchy[0][0] - 1.0);
+            strain[1] = 0.5 * (right_cauchy[1][1] - 1.0);
+            strain[2] = 0.5 * (right_cauchy[2][2] - 1.0);
+            strain[3] = right_cauchy[0][1];
+            strain[4] = right_cauchy[0][2];
+            strain[5] = right_cauchy[1][2];
+            for (a = 0; a < cache->node_count; ++a) {
+                for (i = 0; i < 3; ++i) {
+                    int col = a * 3 + i;
+                    double n0 = shape.derivative_global[a][0];
+                    double n1 = shape.derivative_global[a][1];
+                    double n2 = shape.derivative_global[a][2];
+                    b_matrix[0][col] = deformation[i][0] * n0;
+                    b_matrix[1][col] = deformation[i][1] * n1;
+                    b_matrix[2][col] = deformation[i][2] * n2;
+                    b_matrix[3][col] = deformation[i][0] * n1 +
+                                       deformation[i][1] * n0;
+                    b_matrix[4][col] = deformation[i][0] * n2 +
+                                       deformation[i][2] * n0;
+                    b_matrix[5][col] = deformation[i][1] * n2 +
+                                       deformation[i][2] * n1;
+                }
+            }
+        }
+        memset(thermal_strain, 0, sizeof(thermal_strain));
+        delta_temperature = 0.0;
+        if (nodal_temperature != NULL) {
+            for (a = 0; a < cache->node_count; ++a) {
+                delta_temperature +=
+                    shape.shape[a] * nodal_temperature[a];
+            }
+        }
+        point_temperature = delta_temperature;
+        if (nodal_total_temperature != NULL) {
+            point_temperature = 0.0;
+            for (a = 0; a < cache->node_count; ++a) {
+                point_temperature +=
+                    shape.shape[a] * nodal_total_temperature[a];
+            }
+        }
+        status = ccx_material_resolve_temperature(
+            cache->material, point_temperature, &point_material, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        if (nodal_temperature != NULL) {
+            status = ccx_elastic_thermal_strain_temperature(
+                cache->material, point_temperature,
+                point_temperature - delta_temperature, thermal_strain,
+                error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            if (hyperelastic && delta_temperature != 0.0) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "超弹性材料暂不支持温度载荷");
+                return error->code;
+            }
+        }
+        for (i = 0; i < CCX_SOLID_COMPONENTS; ++i) {
+            mechanical_strain[i] = strain[i] - thermal_strain[i];
+        }
+        if (hyperelastic) {
+            status = ccx_neo_hooke_stress_tangent(
+                &point_material, deformation, stress, d_matrix, error);
+            if (status == CCX_OK && trial_history != NULL) {
+                trial_history[point] = (history != NULL) ? history[point]
+                                                         : zero_history;
+            }
+        } else {
+            const CcxMaterialHistory *old =
+                (history != NULL) ? &history[point] : &zero_history;
+            status = ccx_material_solid_update_step(
+                &point_material, mechanical_strain, old, time_increment,
+                step_time, &material_result, error);
+            if (status == CCX_OK) {
+                memcpy(stress, material_result.stress, sizeof(stress));
+                memcpy(d_matrix, material_result.tangent, sizeof(d_matrix));
+                if (trial_history != NULL) {
+                    trial_history[point] = material_result.history;
+                }
+            }
+        }
+        if (status != CCX_OK) {
+            return status;
+        }
+        stress_matrix[0][0] = stress[0];
+        stress_matrix[1][1] = stress[1];
+        stress_matrix[2][2] = stress[2];
+        stress_matrix[0][1] = stress[3];
+        stress_matrix[1][0] = stress[3];
+        stress_matrix[0][2] = stress[4];
+        stress_matrix[2][0] = stress[4];
+        stress_matrix[1][2] = stress[5];
+        stress_matrix[2][1] = stress[5];
+        volume_weight = rule->points[point].weight * shape.jacobian_det;
+        for (i = 0; i < CCX_SOLID_COMPONENTS; ++i) {
+            for (j = 0; j < dof_count; ++j) {
+                value = 0.0;
+                for (k = 0; k < CCX_SOLID_COMPONENTS; ++k) {
+                    value += d_matrix[i * CCX_SOLID_COMPONENTS + k] *
+                             b_matrix[k][j];
+                }
+                db_matrix[i][j] = value;
+            }
+        }
+        for (j = 0; j < dof_count; ++j) {
+            value = 0.0;
+            for (k = 0; k < CCX_SOLID_COMPONENTS; ++k) {
+                value += b_matrix[k][j] * stress[k];
+            }
+            f_local[j] += value * volume_weight;
+        }
+        if (k_local != NULL) {
+            for (i = 0; i < dof_count; ++i) {
+                for (j = 0; j < dof_count; ++j) {
+                    value = 0.0;
+                    for (k = 0; k < CCX_SOLID_COMPONENTS; ++k) {
+                        value += b_matrix[k][i] * db_matrix[k][j];
+                    }
+                    k_local[(size_t)i * (size_t)dof_count + (size_t)j] +=
+                        value * volume_weight;
+                }
+            }
+            if (!small_strain) {
+                for (a = 0; a < cache->node_count; ++a) {
+                    for (b = 0; b < cache->node_count; ++b) {
+                        value = 0.0;
+                        for (i = 0; i < 3; ++i) {
+                            for (j = 0; j < 3; ++j) {
+                                value += shape.derivative_global[a][i] *
+                                         stress_matrix[i][j] *
+                                         shape.derivative_global[b][j];
+                            }
+                        }
+                        for (i = 0; i < 3; ++i) {
+                            k_local[(size_t)(a * 3 + i) * (size_t)dof_count +
+                                    (size_t)(b * 3 + i)] +=
+                                value * volume_weight;
+                        }
+                    }
+                }
+            }
+        }
+        if (points != NULL) {
+            double cauchy[3][3];
+            points[point].natural[0] = rule->points[point].natural[0];
+            points[point].natural[1] = rule->points[point].natural[1];
+            points[point].natural[2] = rule->points[point].natural[2];
+            points[point].weight = rule->points[point].weight;
+            for (i = 0; i < CCX_SOLID_COMPONENTS; ++i) {
+                points[point].strain[i] = strain[i];
+            }
+            if (small_strain) {
+                for (i = 0; i < CCX_SOLID_COMPONENTS; ++i) {
+                    points[point].stress[i] = stress[i];
+                }
+            } else {
+                for (i = 0; i < 3; ++i) {
+                    for (j = 0; j < 3; ++j) {
+                        cauchy[i][j] = 0.0;
+                        for (a = 0; a < 3; ++a) {
+                            for (b = 0; b < 3; ++b) {
+                                cauchy[i][j] += deformation[i][a] *
+                                                 stress_matrix[a][b] *
+                                                 deformation[j][b];
+                            }
+                        }
+                        cauchy[i][j] /= determinant;
+                    }
+                }
+                points[point].stress[0] = cauchy[0][0];
+                points[point].stress[1] = cauchy[1][1];
+                points[point].stress[2] = cauchy[2][2];
+                points[point].stress[3] = cauchy[0][1];
+                points[point].stress[4] = cauchy[0][2];
+                points[point].stress[5] = cauchy[1][2];
+            }
+        }
+    }
+    if (cache->element->type == CCX_ELEMENT_C3D8R) {
+        double *hourglass;
+        double hourglass_temperature = 0.0;
+        CcxMaterial hourglass_material;
+        CcxSolidGeometry hourglass_geometry = cache->solid;
+        size_t entry;
+        size_t entry_count = (size_t)dof_count * (size_t)dof_count;
+
+        hourglass = (double *)calloc(entry_count, sizeof(*hourglass));
+        if (hourglass == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配沙漏稳定刚度失败");
+            return error->code;
+        }
+        if (nodal_total_temperature != NULL) {
+            status = ccx_solid_geometry_set_temperature(
+                &hourglass_geometry, nodal_total_temperature,
+                cache->node_count, error);
+            if (status != CCX_OK) {
+                free(hourglass);
+                return status;
+            }
+        }
+        if (hourglass_geometry.temperature_defined) {
+            for (a = 0; a < cache->node_count; ++a) {
+                hourglass_temperature +=
+                    hourglass_geometry.node_temperature[a];
+            }
+            hourglass_temperature /= (double)cache->node_count;
+        }
+        status = ccx_material_resolve_temperature(
+            cache->material, hourglass_temperature, &hourglass_material,
+            error);
+        if (status == CCX_OK) {
+            status = ccx_solid_hourglass_stiffness(
+                &hourglass_geometry, &hourglass_material, hourglass, error);
+        }
+        if (status == CCX_OK) {
+            for (i = 0; i < dof_count; ++i) {
+                value = 0.0;
+                for (j = 0; j < dof_count; ++j) {
+                    value += hourglass[(size_t)i * (size_t)dof_count +
+                                       (size_t)j] *
+                             u_local[j];
+                }
+                f_local[i] += value;
+            }
+            if (k_local != NULL) {
+                for (entry = 0; entry < entry_count; ++entry) {
+                    k_local[entry] += hourglass[entry];
+                }
+            }
+        }
+        free(hourglass);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (point_count != NULL) {
+        *point_count = rule->point_count;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 用总拉格朗日格式计算两节点桁架的当前位置内力和切线刚度。
+ * cache：单元缓存；u_local：长度 6 的局部自由度位移；f_local：输出局部内力；
+ * k_local：输出 6x6 局部切线矩阵，传 NULL 时跳过；
+ * nodal_temperature_change：两节点当前温差数组，传 NULL 表示无温差；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，长度无效或材料热应变求值失败返回相应错误码。
+ * 机械 Green-Lagrange 应变取总 Green-Lagrange 应变减去单元平均热应变
+ * alpha_eff*ΔT，轴力由机械应变乘弹性模量得到，切线对位移的导数保持一致。
+ */
+int nl_truss_internal(const CcxNlElementCache *cache,
+                             const double *u_local, double *f_local,
+                             double *k_local,
+                             const double *nodal_temperature_change,
+                             CcxError *error)
+{
+    const CcxElement *element = cache->element;
+    const CcxSection *section = cache->section;
+    const CcxMaterial *material = cache->material;
+    double length0 = cache->truss.length;
+    double dx[3];
+    double length;
+    double stretch;
+    double green_strain;
+    double second_pk;
+    double thermal_strain[6];
+    double mechanical_strain;
+    double force_vector[3];
+    double tangent[3][3];
+    double coefficient;
+    double identity[3][3];
+    int i;
+    int j;
+    int status;
+
+    memset(f_local, 0, 6 * sizeof(*f_local));
+    if (k_local != NULL) {
+        memset(k_local, 0, 36 * sizeof(*k_local));
+    }
+    if (!(length0 > 0.0) || !(material->young > 0.0)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "桁架参考长度或弹性模量无效");
+        return error->code;
+    }
+    for (i = 0; i < 3; ++i) {
+        dx[i] = cache->reference_coordinates[1][i] -
+                cache->reference_coordinates[0][i] +
+                u_local[3 + i] - u_local[i];
+    }
+    length = sqrt(dx[0] * dx[0] + dx[1] * dx[1] + dx[2] * dx[2]);
+    if (!(length > 1.0e-14) || !isfinite(length)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "桁架当前长度非正：%" PRId64,
+                      element->id);
+        return error->code;
+    }
+    stretch = length / length0;
+    green_strain = 0.5 * (stretch * stretch - 1.0);
+    mechanical_strain = green_strain;
+    if (nodal_temperature_change != NULL) {
+        double delta_temperature =
+            0.5 * (nodal_temperature_change[0] +
+                   nodal_temperature_change[1]);
+        status = ccx_elastic_thermal_strain(
+            material, delta_temperature, thermal_strain, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        mechanical_strain -= thermal_strain[0];
+    }
+    second_pk = material->young * mechanical_strain;
+    coefficient = second_pk * section->area / length0;
+    for (i = 0; i < 3; ++i) {
+        force_vector[i] = coefficient * dx[i];
+        f_local[i] = -force_vector[i];
+        f_local[3 + i] = force_vector[i];
+    }
+    if (k_local != NULL) {
+        for (i = 0; i < 3; ++i) {
+            for (j = 0; j < 3; ++j) {
+                identity[i][j] = (i == j) ? 1.0 : 0.0;
+            }
+        }
+        for (i = 0; i < 3; ++i) {
+            for (j = 0; j < 3; ++j) {
+                tangent[i][j] =
+                    (section->area / length0) *
+                    (second_pk * identity[i][j] +
+                     material->young * dx[i] * dx[j] /
+                         (length0 * length0));
+            }
+        }
+        for (i = 0; i < 3; ++i) {
+            for (j = 0; j < 3; ++j) {
+                k_local[i * 6 + j] = tangent[i][j];
+                k_local[i * 6 + (3 + j)] = -tangent[i][j];
+                k_local[(3 + i) * 6 + j] = -tangent[i][j];
+                k_local[(3 + i) * 6 + (3 + j)] = tangent[i][j];
+            }
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 计算弹簧或阻尼器单元的当前位置内力和切线刚度。
+ * cache：单元缓存；u_local：长度 6*node_count 的局部位移；f_local：输出局部内力；
+ * k_local：输出局部切线，传 NULL 时跳过；error：错误对象。
+ * 返回值：成功返回 CCX_OK，长度无效或材料/截面缺失返回相应错误码。
+ * SPRINGA 按当前长度计算轴向力，SPRING1/SPRING2 保持固定方向线性刚度。
+ */
+int nl_connection_internal(const CcxNlElementCache *cache,
+                                  const double *u_local, double *f_local,
+                                  double *k_local, CcxError *error)
+{
+    const CcxElement *element = cache->element;
+    const CcxElementTypeInfo *info = cache->info;
+    int dof_count = cache->local_dof_count;
+    int i;
+    int j;
+    double stiffness[CCX_MAX_ELEMENT_DOFS * CCX_MAX_ELEMENT_DOFS];
+    double dx[3];
+    double length0;
+    double length;
+    double direction[3];
+    double force[3];
+    double k3[3][3];
+    double axial_force;
+    double k;
+    int status;
+
+    memset(f_local, 0, (size_t)dof_count * sizeof(*f_local));
+    if (k_local != NULL) {
+        memset(k_local, 0,
+               (size_t)dof_count * (size_t)dof_count * sizeof(*k_local));
+    }
+    if (info->category == CCX_CATEGORY_DASHPOT) {
+        return CCX_OK;
+    }
+    if (element->type == CCX_ELEMENT_SPRINGA) {
+        k = element->spring_stiffness;
+        if (!(k >= 0.0) || !isfinite(k)) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "SPRINGA 刚度无效");
+            return error->code;
+        }
+        for (i = 0; i < 3; ++i) {
+            dx[i] = cache->reference_coordinates[1][i] -
+                    cache->reference_coordinates[0][i] +
+                    u_local[6 + i] - u_local[i];
+        }
+        length0 = sqrt(
+            (cache->reference_coordinates[1][0] -
+             cache->reference_coordinates[0][0]) *
+                (cache->reference_coordinates[1][0] -
+                 cache->reference_coordinates[0][0]) +
+            (cache->reference_coordinates[1][1] -
+             cache->reference_coordinates[0][1]) *
+                (cache->reference_coordinates[1][1] -
+                 cache->reference_coordinates[0][1]) +
+            (cache->reference_coordinates[1][2] -
+             cache->reference_coordinates[0][2]) *
+                (cache->reference_coordinates[1][2] -
+                 cache->reference_coordinates[0][2]));
+        length = sqrt(dx[0] * dx[0] + dx[1] * dx[1] + dx[2] * dx[2]);
+        if (!(length0 > 0.0) || !(length > 1.0e-14) || !isfinite(length)) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "SPRINGA 当前或参考长度非正：%" PRId64,
+                          element->id);
+            return error->code;
+        }
+        for (i = 0; i < 3; ++i) {
+            direction[i] = dx[i] / length;
+        }
+        axial_force = k * (length - length0);
+        for (i = 0; i < 3; ++i) {
+            force[i] = axial_force * direction[i];
+            f_local[i] = -force[i];
+            f_local[6 + i] = force[i];
+        }
+        if (k_local != NULL) {
+            for (i = 0; i < 3; ++i) {
+                for (j = 0; j < 3; ++j) {
+                    k3[i][j] = k * direction[i] * direction[j];
+                    if (i == j) {
+                        k3[i][j] += k * (length - length0) / length;
+                    } else {
+                        k3[i][j] -= k * (length - length0) / length *
+                                    direction[i] * direction[j];
+                    }
+                }
+            }
+            for (i = 0; i < 3; ++i) {
+                for (j = 0; j < 3; ++j) {
+                    k_local[i * dof_count + j] = k3[i][j];
+                    k_local[i * dof_count + (6 + j)] = -k3[i][j];
+                    k_local[(6 + i) * dof_count + j] = -k3[i][j];
+                    k_local[(6 + i) * dof_count + (6 + j)] = k3[i][j];
+                }
+            }
+        }
+        return CCX_OK;
+    }
+    status = ccx_connection_stiffness(
+        element, (const double (*)[3])cache->reference_coordinates, stiffness,
+        error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    for (i = 0; i < dof_count; ++i) {
+        double value = 0.0;
+        for (j = 0; j < dof_count; ++j) {
+            value += stiffness[(size_t)i * (size_t)dof_count + (size_t)j] *
+                     u_local[j];
+        }
+        f_local[i] = value;
+    }
+    if (k_local != NULL) {
+        memcpy(k_local, stiffness,
+               (size_t)dof_count * (size_t)dof_count * sizeof(*k_local));
+    }
+    return CCX_OK;
+}

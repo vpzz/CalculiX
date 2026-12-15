@@ -1,6 +1,8 @@
-# 阶段1至阶段9功能与模块对应表（含阶段10至阶段25扩展）
+# 阶段1至阶段9功能与模块对应表（含阶段10至阶段26扩展）
 
 阶段1至阶段9各会话完成报告中的限制已合并去重到 `records/limitations.md`；本文件保留按功能模块和阶段的原始登记。
+
+阶段26为纯目录结构重构：原 `src/*.c` 路径现按职责分布于 `src/core/`、`src/input/`、`src/model/`、`src/elements/`、`src/materials/`、`src/contact/`、`src/analysis/`、`src/output/`、`src/solver/` 子目录，模块内部辅助函数声明在 `src/<模块>/<模块>_internal.h`。功能、公开接口、数值算法和测试结果均不变；下表历史条目中的旧路径按 `records/layout.md` 的对应关系理解。
 
 ## 已实现功能
 
