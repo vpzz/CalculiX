@@ -17,3 +17,13 @@ mkdir -p "$OUTPUT_DIR"
 )
 python3 "$SCRIPT_DIR/compare_stage3_examples.py" \
     "$OFFICIAL_TEST_DIR/b31.frd.ref" "$OUTPUT_DIR/b31.frd"
+
+OUTPUT_DIR="$PROJECT_DIR/tests/output/structures/shell1lin"
+rm -rf "$OUTPUT_DIR"
+mkdir -p "$OUTPUT_DIR"
+(
+    cd "$OUTPUT_DIR"
+    "$CCX_C" "$OFFICIAL_TEST_DIR/shell1lin.inp" > run.log
+)
+python3 "$SCRIPT_DIR/compare_shell_examples.py" shell1lin \
+    "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"

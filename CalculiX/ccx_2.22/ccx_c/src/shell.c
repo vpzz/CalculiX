@@ -178,6 +178,26 @@ static void shell_shape_values(CcxShapeFamily family, int node_count,
 }
 
 /*
+ * 按当前积分点形函数计算有效壳厚度。
+ * geometry：壳几何；shape：长度为 node_count 的形状函数数组。
+ * 返回值：等厚壳返回统一厚度，变厚度壳返回 Σ N_i t_i。
+ */
+static double shell_shape_thickness(const CcxShellGeometry *geometry,
+                                    const double *shape)
+{
+    double thickness = 0.0;
+    int i;
+
+    if (!geometry->variable_thickness) {
+        return geometry->thickness;
+    }
+    for (i = 0; i < geometry->node_count; ++i) {
+        thickness += shape[i] * geometry->node_thickness[i];
+    }
+    return thickness;
+}
+
+/*
  * 计算壳单元某个自然坐标点处的形状函数、整体导数和面积雅可比。
  * geometry：壳几何；r、s：自然坐标；shape：输出形状函数；dshape：输出对局部 x、y
  * 的导数；jacobian：输出局部平面雅可比行列式；error：错误对象。
@@ -217,15 +237,51 @@ static int shell_point_basis(const CcxShellGeometry *geometry, double r, double 
 }
 
 /*
+ * 查询壳单元在自然坐标 (r,s) 处的有效厚度。
+ * geometry：壳几何；r、s：自然坐标；thickness：输出插值厚度；
+ * error：错误对象。返回值：成功返回 CCX_OK，几何或厚度无效返回错误码。
+ */
+int ccx_shell_thickness_at(const CcxShellGeometry *geometry,
+                           double r, double s, double *thickness,
+                           CcxError *error)
+{
+    double shape[CCX_MAX_ELEMENT_NODES];
+    double dshape[CCX_MAX_ELEMENT_NODES][2];
+    double jacobian = 0.0;
+    double value;
+    int status;
+
+    if (geometry == NULL || thickness == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "壳厚度查询输入为空");
+        return error->code;
+    }
+    status = shell_point_basis(geometry, r, s, shape, dshape, &jacobian,
+                               error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    value = shell_shape_thickness(geometry, shape);
+    if (!(value > 0.0) || !isfinite(value)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "壳插值厚度必须为正的有限数");
+        return error->code;
+    }
+    *thickness = value;
+    return CCX_OK;
+}
+
+/*
  * 初始化平壳单元几何并计算局部坐标轴与节点平面坐标。
  * type：壳单元类型；coordinates：节点整体坐标；node_count：节点数；
- * thickness：壳厚度；geometry：输出几何；error：错误对象。
+ * thickness：截面名义厚度；nodal_thickness：可选的逐节点厚度数组，传 NULL
+ * 表示等厚壳；geometry：输出几何；error：错误对象。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
  */
-int ccx_shell_geometry_init(CcxElementType type,
-                            const double coordinates[][3], int node_count,
-                            double thickness, CcxShellGeometry *geometry,
-                            CcxError *error)
+int ccx_shell_geometry_init_nodal(CcxElementType type,
+                                  const double coordinates[][3],
+                                  int node_count, double thickness,
+                                  const double *nodal_thickness,
+                                  CcxShellGeometry *geometry,
+                                  CcxError *error)
 {
     const CcxElementTypeInfo *info;
     double e1[3] = {0.0, 0.0, 0.0};
@@ -238,6 +294,7 @@ int ccx_shell_geometry_init(CcxElementType type,
     double max_offset = 0.0;
     int corner_second;
     int corner_third;
+    int uniform;
     int i;
     int j;
 
@@ -254,11 +311,41 @@ int ccx_shell_geometry_init(CcxElementType type,
         ccx_error_set(error, CCX_ERR_INPUT, 0, "壳厚度必须为正的有限数");
         return error->code;
     }
+    if (nodal_thickness != NULL) {
+        for (i = 0; i < node_count; ++i) {
+            if (!(nodal_thickness[i] > 0.0) ||
+                !isfinite(nodal_thickness[i])) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "壳节点厚度必须为正的有限数");
+                return error->code;
+            }
+        }
+    }
     memset(geometry, 0, sizeof(*geometry));
     geometry->type = type;
     geometry->info = info;
     geometry->node_count = node_count;
     geometry->thickness = thickness;
+    if (nodal_thickness != NULL) {
+        uniform = 1;
+        for (i = 0; i < node_count; ++i) {
+            geometry->node_thickness[i] = nodal_thickness[i];
+            if (nodal_thickness[i] != nodal_thickness[0]) {
+                uniform = 0;
+            }
+        }
+        if (uniform) {
+            geometry->thickness = nodal_thickness[0];
+            geometry->variable_thickness = 0;
+        } else {
+            geometry->variable_thickness = 1;
+        }
+    } else {
+        for (i = 0; i < node_count; ++i) {
+            geometry->node_thickness[i] = thickness;
+        }
+        geometry->variable_thickness = 0;
+    }
     for (i = 0; i < 3; ++i) {
         geometry->origin[i] = coordinates[0][i];
     }
@@ -320,6 +407,21 @@ int ccx_shell_geometry_init(CcxElementType type,
         return error->code;
     }
     return CCX_OK;
+}
+
+/*
+ * 初始化等厚度平壳单元几何。
+ * type：壳单元类型；coordinates：节点整体坐标；node_count：节点数；
+ * thickness：壳厚度；geometry：输出几何；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_shell_geometry_init(CcxElementType type,
+                            const double coordinates[][3], int node_count,
+                            double thickness, CcxShellGeometry *geometry,
+                            CcxError *error)
+{
+    return ccx_shell_geometry_init_nodal(type, coordinates, node_count,
+                                         thickness, NULL, geometry, error);
 }
 
 /*
@@ -491,14 +593,10 @@ int ccx_shell_stiffness(const CcxShellGeometry *geometry,
     }
     for (i = 0; i < 3; ++i) {
         for (j = 0; j < 3; ++j) {
-            db[i][j] = dm[i][j] * geometry->thickness *
-                       geometry->thickness * geometry->thickness / 12.0;
             ds[i][j] = 0.0;
         }
     }
     shear_modulus = material->young / (2.0 * (1.0 + material->poisson));
-    ds[0][0] = (5.0 / 6.0) * shear_modulus * geometry->thickness;
-    ds[1][1] = ds[0][0];
     dof_count = geometry->node_count * 6;
     memset(local, 0, sizeof(local));
     if (!shell_rule(geometry->type, 0, &points, &count)) {
@@ -518,11 +616,19 @@ int ccx_shell_stiffness(const CcxShellGeometry *geometry,
             double shape[CCX_MAX_ELEMENT_NODES];
             double dshape[CCX_MAX_ELEMENT_NODES][2];
             double jacobian_check = 0.0;
+            double point_thickness;
             status = shell_point_basis(geometry, points[p].natural[0],
                                        points[p].natural[1], shape, dshape,
                                        &jacobian_check, error);
             if (status != CCX_OK) {
                 return status;
+            }
+            point_thickness = shell_shape_thickness(geometry, shape);
+            for (i = 0; i < 3; ++i) {
+                for (j = 0; j < 3; ++j) {
+                    db[i][j] = dm[i][j] * point_thickness *
+                               point_thickness * point_thickness / 12.0;
+                }
             }
             memset(drill_basis, 0, sizeof(drill_basis));
             for (i = 0; i < geometry->node_count; ++i) {
@@ -530,20 +636,20 @@ int ccx_shell_stiffness(const CcxShellGeometry *geometry,
                 drill_basis[i * 6 + 1] = -0.5 * dshape[i][0];
                 drill_basis[i * 6 + 5] = shape[i];
             }
-        }
-        for (i = 0; i < dof_count; ++i) {
-            for (j = 0; j < dof_count; ++j) {
-                double value = 0.0;
-                for (k = 0; k < 3; ++k) {
-                    for (l = 0; l < 3; ++l) {
-                        value += bm[k][i] * dm[k][l] * bm[l][j] *
-                                 geometry->thickness;
-                        value += bb[k][i] * db[k][l] * bb[l][j];
+            for (i = 0; i < dof_count; ++i) {
+                for (j = 0; j < dof_count; ++j) {
+                    double value = 0.0;
+                    for (k = 0; k < 3; ++k) {
+                        for (l = 0; l < 3; ++l) {
+                            value += bm[k][i] * dm[k][l] * bm[l][j] *
+                                     point_thickness;
+                            value += bb[k][i] * db[k][l] * bb[l][j];
+                        }
                     }
+                    value += 1.0e-3 * shear_modulus * point_thickness *
+                             drill_basis[i] * drill_basis[j];
+                    local[i * dof_count + j] += value * weight;
                 }
-                value += 1.0e-3 * shear_modulus * geometry->thickness *
-                         drill_basis[i] * drill_basis[j];
-                local[i * dof_count + j] += value * weight;
             }
         }
     }
@@ -553,12 +659,25 @@ int ccx_shell_stiffness(const CcxShellGeometry *geometry,
     }
     for (p = 0; p < shear_count; ++p) {
         double weight;
+        double shape[CCX_MAX_ELEMENT_NODES];
+        double dshape[CCX_MAX_ELEMENT_NODES][2];
+        double jacobian_check = 0.0;
+        double point_thickness;
         status = shell_strain_matrices(geometry, points[p].natural[0],
                                        points[p].natural[1], bm, bb, bs,
                                        &jacobian, error);
         if (status != CCX_OK) {
             return status;
         }
+        status = shell_point_basis(geometry, points[p].natural[0],
+                                   points[p].natural[1], shape, dshape,
+                                   &jacobian_check, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        point_thickness = shell_shape_thickness(geometry, shape);
+        ds[0][0] = (5.0 / 6.0) * shear_modulus * point_thickness;
+        ds[1][1] = ds[0][0];
         weight = points[p].weight * jacobian;
         for (i = 0; i < dof_count; ++i) {
             for (j = 0; j < dof_count; ++j) {
@@ -699,16 +818,18 @@ int ccx_shell_mass(const CcxShellGeometry *geometry,
     }
     dof_count = geometry->node_count * 6;
     memset(local, 0, (size_t)dof_count * (size_t)dof_count * sizeof(*local));
-    rho_h = material->density * geometry->thickness;
-    rho_h3 = material->density * geometry->thickness *
-             geometry->thickness * geometry->thickness / 12.0;
     for (p = 0; p < count; ++p) {
+        double point_thickness;
         status = shell_point_basis(geometry, points[p].natural[0],
                                    points[p].natural[1], shape, dshape,
                                    &jacobian, error);
         if (status != CCX_OK) {
             return status;
         }
+        point_thickness = shell_shape_thickness(geometry, shape);
+        rho_h = material->density * point_thickness;
+        rho_h3 = material->density * point_thickness *
+                 point_thickness * point_thickness / 12.0;
         weight = points[p].weight * jacobian;
         for (i = 0; i < geometry->node_count; ++i) {
             for (j = 0; j < geometry->node_count; ++j) {
@@ -801,7 +922,8 @@ int ccx_shell_geometric_stiffness(const CcxShellGeometry *geometry,
                 }
             }
         }
-        weight = points[p].weight * jacobian * geometry->thickness;
+        weight = points[p].weight * jacobian *
+                 shell_shape_thickness(geometry, shape);
         for (i = 0; i < geometry->node_count; ++i) {
             for (j = 0; j < geometry->node_count; ++j) {
                 double value =
@@ -905,15 +1027,17 @@ int ccx_shell_gravity_load(const CcxShellGeometry *geometry, double density,
         return error->code;
     }
     for (p = 0; p < count; ++p) {
+        double point_thickness;
         status = shell_point_basis(geometry, points[p].natural[0],
                                    points[p].natural[1], shape, dshape,
                                    &jacobian, error);
         if (status != CCX_OK) {
             return status;
         }
+        point_thickness = shell_shape_thickness(geometry, shape);
         for (i = 0; i < geometry->node_count; ++i) {
             for (k = 0; k < 3; ++k) {
-                local[i * 6 + k] += density * geometry->thickness *
+                local[i * 6 + k] += density * point_thickness *
                                     local_acceleration[k] * shape[i] *
                                     points[p].weight * jacobian;
             }
@@ -999,12 +1123,14 @@ int ccx_shell_centrifugal_load(const CcxShellGeometry *geometry,
         return error->code;
     }
     for (p = 0; p < count; ++p) {
+        double point_thickness;
         status = shell_point_basis(geometry, points[p].natural[0],
                                    points[p].natural[1], shape, dshape,
                                    &jacobian, error);
         if (status != CCX_OK) {
             return status;
         }
+        point_thickness = shell_shape_thickness(geometry, shape);
         local_x = 0.0;
         local_y = 0.0;
         for (i = 0; i < geometry->node_count; ++i) {
@@ -1022,7 +1148,7 @@ int ccx_shell_centrifugal_load(const CcxShellGeometry *geometry,
             projection += relative[k] * normalized[k];
         }
         for (k = 0; k < 3; ++k) {
-            body_force[k] = density * geometry->thickness * omega_squared *
+            body_force[k] = density * point_thickness * omega_squared *
                             (relative[k] - projection * normalized[k]);
         }
         for (k = 0; k < 3; ++k) {
@@ -1129,7 +1255,8 @@ int ccx_shell_thermal_load(const CcxShellGeometry *geometry,
                 thermal_stress[i] += dm[i][j] * thermal_membrane[j];
             }
         }
-        weight = points[p].weight * jacobian * geometry->thickness;
+        weight = points[p].weight * jacobian *
+                 shell_shape_thickness(geometry, shape);
         for (j = 0; j < dof_count; ++j) {
             for (i = 0; i < 3; ++i) {
                 local[j] += bm[i][j] * thermal_stress[i] * weight;

@@ -7,13 +7,17 @@
 /*
  * 平壳单元几何。
  * axes 三行为局部 x、y、z 轴在整体坐标中的分量，局部 z 轴为壳法向；
- * node_xy 保存节点在壳中面局部坐标系中的两个平面坐标。
+ * node_xy 保存节点在壳中面局部坐标系中的两个平面坐标；
+ * node_thickness 保存各节点厚度，variable_thickness 非零表示厚度随面内坐标
+ * 按形函数线性插值，否则使用统一的 thickness。
  */
 typedef struct CcxShellGeometry {
     CcxElementType type;                    /* S3、S4、S4R、S6、S8 或 S8R。 */
     const CcxElementTypeInfo *info;         /* 单元类型静态信息。 */
     int node_count;                         /* 壳节点数。 */
     double thickness;                       /* 壳厚度。 */
+    int variable_thickness;                 /* 非零表示使用逐节点插值厚度。 */
+    double node_thickness[CCX_MAX_ELEMENT_NODES]; /* 各节点壳厚度。 */
     double axes[3][3];                      /* 局部坐标轴。 */
     double origin[3];                       /* 壳局部坐标原点，即第一个节点的整体坐标。 */
     double node_xy[CCX_MAX_ELEMENT_NODES][2]; /* 节点局部平面坐标。 */
@@ -23,6 +27,15 @@ int ccx_shell_geometry_init(CcxElementType type,
                             const double coordinates[][3], int node_count,
                             double thickness, CcxShellGeometry *geometry,
                             CcxError *error);
+int ccx_shell_geometry_init_nodal(CcxElementType type,
+                                  const double coordinates[][3],
+                                  int node_count, double thickness,
+                                  const double *nodal_thickness,
+                                  CcxShellGeometry *geometry,
+                                  CcxError *error);
+int ccx_shell_thickness_at(const CcxShellGeometry *geometry,
+                           double r, double s, double *thickness,
+                           CcxError *error);
 int ccx_shell_stiffness(const CcxShellGeometry *geometry,
                         const CcxMaterial *material, double *stiffness,
                         CcxError *error);

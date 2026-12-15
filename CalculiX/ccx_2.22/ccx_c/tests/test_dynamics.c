@@ -3,6 +3,7 @@
 #include "input.h"
 #include "model.h"
 #include "output.h"
+#include "shell.h"
 
 #include <math.h>
 #include <stdarg.h>
@@ -1830,6 +1831,181 @@ static void test_dynamic_element_output_consistency(void)
     }
 }
 
+
+/*
+ * 检查壳节点厚度的动力一致性：均匀节点厚度与等厚截面响应一致，
+ * 变厚度响应不同；单自由度壳的双倍厚度阶跃响应与刚度/质量同比例缩放一致。
+ */
+static void test_nodal_thickness_dynamics(void)
+{
+    static const char *const full_uniform_nodal =
+        "*NODE\n1,0,0,0\n2,0,1,0\n3,1,0,0\n4,1,1,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,3,4,2\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*DENSITY\n2.\n"
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=M,NODAL THICKNESS\n0.5\n"
+        "*NODAL THICKNESS\n1,0.1\n2,0.1\n3,0.1\n4,0.1\n"
+        "*BOUNDARY\n1,1,6\n2,1,6\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.01\n"
+        "*CLOAD\n3,3,0.1\n4,3,0.1\n*END STEP\n";
+    static const char *const full_uniform_section =
+        "*NODE\n1,0,0,0\n2,0,1,0\n3,1,0,0\n4,1,1,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,3,4,2\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*DENSITY\n2.\n"
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=M\n0.1\n"
+        "*BOUNDARY\n1,1,6\n2,1,6\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.01\n"
+        "*CLOAD\n3,3,0.1\n4,3,0.1\n*END STEP\n";
+    static const char *const full_variable =
+        "*NODE\n1,0,0,0\n2,0,1,0\n3,1,0,0\n4,1,1,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,3,4,2\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*DENSITY\n2.\n"
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=M,NODAL THICKNESS\n0.5\n"
+        "*NODAL THICKNESS\n1,0.1\n2,0.1\n3,0.2\n4,0.2\n"
+        "*BOUNDARY\n1,1,6\n2,1,6\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.01\n"
+        "*CLOAD\n3,3,0.1\n4,3,0.1\n*END STEP\n";
+    static const char *const sdof_prefix =
+        "*NODE\n1,0,0,0\n2,0,1,0\n3,1,0,0\n4,1,1,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,3,4,2\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*DENSITY\n2.\n";
+    static const char *const sdof_boundary =
+        "*BOUNDARY\n1,1,6\n2,1,6\n3,1,2\n3,4,6\n4,1,6\n";
+    static const char *const sdof_step =
+        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.01\n"
+        "*CLOAD\n3,3,1.\n*END STEP\n";
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double uniform_nodal_value;
+    double uniform_section_value;
+    double variable_value;
+    double response_small;
+    double response_large;
+    double expected_analytic;
+    double nodal_thickness[4];
+    double coordinates[4][3];
+    double stiffness[24 * 24];
+    double mass[24 * 24];
+    const CcxSection *section;
+    const CcxElement *element;
+    const CcxMaterial *material;
+    CcxShellGeometry geometry;
+    double omega;
+    int local_free_dof = 0;
+    int status;
+    int i;
+    int j;
+    int thickness_case;
+
+    status = run_dyn_case("dyn_shell_nodal_uniform.inp", full_uniform_nodal,
+                          &model, &spec, &result, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    DYN_REQUIRE(result.is_dynamic, "壳节点厚度动态结果应标记为动力");
+    uniform_nodal_value = result.displacements[2 * 3 + 2];
+    DYN_CHECK(result.dynamic_output_count >= 1 &&
+                  result.dynamic_displacements != NULL,
+              "壳节点厚度动态结果应包含快照");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_dyn_case("dyn_shell_section_uniform.inp",
+                          full_uniform_section, &model, &spec, &result,
+                          &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    uniform_section_value = result.displacements[2 * 3 + 2];
+    DYN_CHECK(fabs(uniform_nodal_value - uniform_section_value) <
+                  1.0e-10,
+              "均匀节点厚度动力响应应与等厚截面一致");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_dyn_case("dyn_shell_nodal_variable.inp", full_variable,
+                          &model, &spec, &result, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    variable_value = result.displacements[2 * 3 + 2];
+    DYN_CHECK(fabs(variable_value - uniform_section_value) >
+                  1.0e-5 * fabs(variable_value),
+              "变厚度壳动力响应应不同于名义厚度等厚壳");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    for (thickness_case = 0; thickness_case < 2; ++thickness_case) {
+        char text[4096];
+        char name[64];
+        double thickness = (thickness_case == 0) ? 0.1 : 0.2;
+        size_t used = 0;
+
+        if (!append_format(text, sizeof(text), &used, "%s", sdof_prefix) ||
+            !append_format(
+                text, sizeof(text), &used,
+                "*SHELL SECTION,ELSET=EALL,MATERIAL=M,NODAL THICKNESS\n"
+                "0.5\n*NODAL THICKNESS\n"
+                "1,%.17g\n2,%.17g\n3,%.17g\n4,%.17g\n%s%s",
+                thickness, thickness, thickness, thickness, sdof_boundary,
+                sdof_step)) {
+            DYN_CHECK(0, "构造单自由度壳动力输入失败");
+            continue;
+        }
+        snprintf(name, sizeof(name), "dyn_shell_sdof_nodal_%d.inp",
+                 thickness_case);
+        status = run_dyn_case(name, text, &model, &spec, &result, &error);
+        DYN_REQUIRE(status == CCX_OK, error.message);
+        if (thickness_case == 0) {
+            response_small = result.displacements[2 * 3 + 2];
+            section = &model.sections[0];
+            element = &model.elements[0];
+            material = &model.materials[section->material_index];
+            for (i = 0; i < 4; ++i) {
+                ccx_int node_index = element->node_index[i];
+                coordinates[i][0] = model.nodes[node_index].xyz[0];
+                coordinates[i][1] = model.nodes[node_index].xyz[1];
+                coordinates[i][2] = model.nodes[node_index].xyz[2];
+                if (node_index == 2) {
+                    local_free_dof = i * 6 + 2;
+                }
+            }
+            status = ccx_model_element_nodal_thickness(
+                &model, element, nodal_thickness, &error);
+            DYN_REQUIRE(status == CCX_OK, error.message);
+            status = ccx_shell_geometry_init_nodal(
+                element->type, (const double (*)[3])coordinates, 4,
+                section->area, nodal_thickness, &geometry, &error);
+            DYN_REQUIRE(status == CCX_OK, error.message);
+            memset(stiffness, 0, sizeof(stiffness));
+            memset(mass, 0, sizeof(mass));
+            status = ccx_shell_stiffness(&geometry, material, stiffness,
+                                         &error);
+            DYN_REQUIRE(status == CCX_OK, error.message);
+            status = ccx_shell_mass(&geometry, material, mass, &error);
+            DYN_REQUIRE(status == CCX_OK, error.message);
+            omega = sqrt(stiffness[local_free_dof * 24 + local_free_dof] /
+                         mass[local_free_dof * 24 + local_free_dof]);
+            expected_analytic =
+                (1.0 / stiffness[local_free_dof * 24 + local_free_dof]) *
+                (1.0 - cos(omega * 0.01));
+            DYN_CHECK(fabs(response_small - expected_analytic) <=
+                          5.0e-4 * fabs(expected_analytic),
+                      "单自由度壳节点厚度动力响应应与解析解一致");
+            ccx_static_result_free(&result);
+            ccx_analysis_spec_free(&spec);
+            ccx_model_free(&model);
+        } else {
+            response_large = result.displacements[2 * 3 + 2];
+            DYN_CHECK(fabs(response_small - 2.0 * response_large) <=
+                          1.0e-9 * fabs(response_small),
+                      "双倍厚度壳 K/M 同比缩放时阶跃位移幅值应减半且频率不变");
+            ccx_static_result_free(&result);
+            ccx_analysis_spec_free(&spec);
+            ccx_model_free(&model);
+        }
+    }
+    (void)j;
+}
+
 /*
  * 运行全部阶段8结构动力学测试。
  * argc、argv：命令行参数，可选第一个参数为测试工作目录。
@@ -1851,6 +2027,7 @@ int main(int argc, char *argv[])
     test_dynamic_sdof_element_output();
     test_dynamic_element_print_filter();
     test_dynamic_element_output_consistency();
+    test_nodal_thickness_dynamics();
     if (g_dyn_failures == 0) {
         printf("结构动力学测试通过：%d 项检查\n", g_dyn_checks);
     } else {

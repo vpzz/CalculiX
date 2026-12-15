@@ -17,6 +17,8 @@ typedef struct CcxNode {
     double xyz[3];                    /* 整体坐标 x、y、z。 */
     double initial_temperature;       /* 初始温度，未定义时为 0。 */
     int initial_temperature_defined;  /* 是否显式设置了初始温度。 */
+    double nodal_thickness;           /* *NODAL THICKNESS 给出的节点壳厚度。 */
+    int nodal_thickness_defined;      /* 是否显式定义了节点壳厚度。 */
 } CcxNode;
 
 /*
@@ -203,6 +205,7 @@ typedef struct CcxSection {
     double beam_dim2;                 /* 梁局部 2 方向尺寸或椭圆第二直径。 */
     double beam_params[6];            /* 截面参数：RECT/CIRC 前两项，PIPE 半径与壁厚，BOX 六项。 */
     double beam_axis[3];              /* 梁截面局部 1 方向参考向量。 */
+    int nodal_thickness;              /* 1 表示 *SHELL SECTION 使用 *NODAL THICKNESS。 */
 } CcxSection;
 
 /*
@@ -508,6 +511,20 @@ int ccx_model_add_beam_section(CcxModel *model, const char *elset_name,
 int ccx_model_add_shell_section(CcxModel *model, const char *elset_name,
                                 const char *material_name, double thickness,
                                 CcxError *error);
+int ccx_model_add_shell_section_nodal(CcxModel *model, const char *elset_name,
+                                      const char *material_name,
+                                      double thickness, int nodal_thickness,
+                                      CcxError *error);
+int ccx_model_set_nodal_thickness(CcxModel *model, ccx_int node_index,
+                                  double thickness, CcxError *error);
+int ccx_model_get_nodal_thickness(const CcxModel *model, ccx_int node_index,
+                                  double *thickness);
+int ccx_model_element_nodal_thickness(const CcxModel *model,
+                                      const CcxElement *element,
+                                      double *thicknesses,
+                                      CcxError *error);
+int ccx_model_validate_nodal_thickness_sections(const CcxModel *model,
+                                                CcxError *error);
 int ccx_model_set_spring(CcxModel *model, const char *elset_name,
                          int dof1, int dof2, double stiffness, CcxError *error);
 int ccx_model_set_dashpot(CcxModel *model, const char *elset_name,

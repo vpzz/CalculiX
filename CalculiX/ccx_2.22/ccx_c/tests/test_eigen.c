@@ -746,6 +746,135 @@ static void test_axisym_reduced_frequency(void)
     }
 }
 
+
+/*
+ * 检查壳节点厚度的模态一致性：均匀节点厚度与等厚截面一致，
+ * 变厚度模态特征值等于直接装配刚度/质量矩阵的 Rayleigh 商。
+ */
+static void test_nodal_thickness_eigen(void)
+{
+    static const char *const variable =
+        "*NODE\n1,0,0,0\n2,0,1,0\n3,1,0,0\n4,1,1,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,3,4,2\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*DENSITY\n2.\n"
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=M,NODAL THICKNESS\n0.5\n"
+        "*NODAL THICKNESS\n1,0.1\n2,0.1\n3,0.2\n4,0.2\n"
+        "*BOUNDARY\n1,1,6\n2,1,6\n"
+        "*STEP\n*FREQUENCY\n1\n*END STEP\n";
+    static const char *const uniform_nodal =
+        "*NODE\n1,0,0,0\n2,0,1,0\n3,1,0,0\n4,1,1,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,3,4,2\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*DENSITY\n2.\n"
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=M,NODAL THICKNESS\n0.5\n"
+        "*NODAL THICKNESS\n1,0.1\n2,0.1\n3,0.1\n4,0.1\n"
+        "*BOUNDARY\n1,1,6\n2,1,6\n"
+        "*STEP\n*FREQUENCY\n1\n*END STEP\n";
+    static const char *const uniform_section =
+        "*NODE\n1,0,0,0\n2,0,1,0\n3,1,0,0\n4,1,1,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,3,4,2\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*DENSITY\n2.\n"
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=M\n0.1\n"
+        "*BOUNDARY\n1,1,6\n2,1,6\n"
+        "*STEP\n*FREQUENCY\n1\n*END STEP\n";
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxEigenResult result;
+    CcxError error;
+    double variable_value;
+    double uniform_value;
+    double section_value;
+    double stiffness[24 * 24];
+    double mass[24 * 24];
+    double nodal_thickness[4];
+    double coordinates[4][3];
+    double vector[24];
+    double quot_num = 0.0;
+    double quot_den = 0.0;
+    const CcxSection *section;
+    const CcxElement *element;
+    const CcxMaterial *material;
+    CcxShellGeometry geometry;
+    int status;
+    int i;
+    int j;
+
+    status = run_eigen_case("eigen_shell_nodal_variable.inp", variable,
+                            &model, &spec, &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count >= 1, "变厚度壳应返回至少一阶模态");
+    variable_value = result.eigenvalues[0];
+    section = &model.sections[0];
+    element = &model.elements[0];
+    material = &model.materials[section->material_index];
+    for (i = 0; i < 4; ++i) {
+        ccx_int node_index = element->node_index[i];
+        coordinates[i][0] = model.nodes[node_index].xyz[0];
+        coordinates[i][1] = model.nodes[node_index].xyz[1];
+        coordinates[i][2] = model.nodes[node_index].xyz[2];
+    }
+    status = ccx_model_element_nodal_thickness(&model, element,
+                                               nodal_thickness, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    status = ccx_shell_geometry_init_nodal(
+        element->type, (const double (*)[3])coordinates, 4, section->area,
+        nodal_thickness, &geometry, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    memset(stiffness, 0, sizeof(stiffness));
+    memset(mass, 0, sizeof(mass));
+    status = ccx_shell_stiffness(&geometry, material, stiffness, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    status = ccx_shell_mass(&geometry, material, mass, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    for (i = 0; i < 4; ++i) {
+        ccx_int node_index = element->node_index[i];
+        for (j = 0; j < 6; ++j) {
+            vector[i * 6 + j] = result.mode_shapes[node_index * 6 + j];
+        }
+    }
+    for (i = 0; i < 24; ++i) {
+        double k_product = 0.0;
+        double m_product = 0.0;
+        for (j = 0; j < 24; ++j) {
+            k_product += stiffness[i * 24 + j] * vector[j];
+            m_product += mass[i * 24 + j] * vector[j];
+        }
+        quot_num += vector[i] * k_product;
+        quot_den += vector[i] * m_product;
+    }
+    EIGEN_CHECK(quot_den > 0.0 &&
+                    fabs(quot_num / quot_den - variable_value) <=
+                        1.0e-8 * fabs(variable_value),
+                "变厚度壳模态特征值应与直接刚度/质量 Rayleigh 商一致");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_eigen_case("eigen_shell_nodal_uniform.inp", uniform_nodal,
+                            &model, &spec, &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count >= 1, "均匀节点厚度壳应返回模态");
+    uniform_value = result.eigenvalues[0];
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_eigen_case("eigen_shell_section_uniform.inp",
+                            uniform_section, &model, &spec, &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count >= 1, "等厚截面壳应返回模态");
+    section_value = result.eigenvalues[0];
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    EIGEN_CHECK(fabs(uniform_value - section_value) <=
+                    1.0e-9 * fabs(section_value),
+                "均匀节点厚度模态应与等厚截面一致");
+    EIGEN_CHECK(fabs(variable_value - section_value) >
+                    1.0e-4 * fabs(section_value),
+                "变厚度壳模态应不同于名义厚度等厚壳");
+}
+
 /*
  * 运行阶段4全部单元和整体算例测试。
  * argc、argv：命令行参数，可选第一个参数为测试工作目录。
@@ -762,6 +891,7 @@ int main(int argc, char *argv[])
     test_beam_eigen();
     test_eigen_errors();
     test_axisym_reduced_frequency();
+    test_nodal_thickness_eigen();
     if (g_eigen_failures == 0) {
         printf("模态与屈曲测试通过：%d 项检查\n", g_eigen_checks);
     } else {

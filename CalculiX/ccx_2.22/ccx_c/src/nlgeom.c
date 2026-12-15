@@ -849,10 +849,24 @@ static int nl_build_element_cache(const CcxModel *model, ccx_int element_index,
             return status;
         }
     } else if (info->category == CCX_CATEGORY_SHELL) {
-        status = ccx_shell_geometry_init(
-            element->type,
-            (const double (*)[3])cache->reference_coordinates,
-            element->node_count, cache->section->area, &cache->shell, error);
+        if (cache->section->nodal_thickness) {
+            double nodal_thickness[CCX_MAX_ELEMENT_NODES];
+            status = ccx_model_element_nodal_thickness(
+                model, element, nodal_thickness, error);
+            if (status == CCX_OK) {
+                status = ccx_shell_geometry_init_nodal(
+                    element->type,
+                    (const double (*)[3])cache->reference_coordinates,
+                    element->node_count, cache->section->area,
+                    nodal_thickness, &cache->shell, error);
+            }
+        } else {
+            status = ccx_shell_geometry_init(
+                element->type,
+                (const double (*)[3])cache->reference_coordinates,
+                element->node_count, cache->section->area, &cache->shell,
+                error);
+        }
         if (status != CCX_OK) {
             return status;
         }

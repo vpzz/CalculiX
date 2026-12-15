@@ -1,4 +1,4 @@
-# 阶段1至阶段9功能与模块对应表（含阶段10至阶段20扩展）
+# 阶段1至阶段9功能与模块对应表（含阶段10至阶段21扩展）
 
 阶段1至阶段9各会话完成报告中的限制已合并去重到 `records/limitations.md`；本文件保留按功能模块和阶段的原始登记。
 
@@ -286,3 +286,15 @@
 - 阶段2未纳入的其余功能（如温度相关材料、非零平面偏移、离心力、非均匀压力、接触、绑定、动力学和频响等）仍以本文件后续阶段的登记为准。
 
 遇到未列出的关键字、选项、单元类型、截面类型、载荷类别或自由度时，解析器或模型校验返回错误并停止，不忽略后继续计算。
+
+
+## 阶段21壳节点厚度扩展
+
+| 功能 | 新模块 | 主要接口 | 验证 |
+| --- | --- | --- | --- |
+| `*NODAL THICKNESS` 输入与模型节点厚度 | `include/model.h` 的 `CcxNode.nodal_thickness`/`nodal_thickness_defined`；`src/model.c` 的 `ccx_model_set_nodal_thickness`、`ccx_model_get_nodal_thickness`、`ccx_model_element_nodal_thickness`、`ccx_model_validate_nodal_thickness_sections`；`src/input.c` 的 `*NODAL THICKNESS` 块解析 | 支持节点号和节点集展开、多行、厚度正且有限、重复节点和未知引用报错、步内出现/空数据/未知选项拒绝、梁节点厚度多值格式拒绝；解析与字段保存测试 |
+| `*SHELL SECTION,NODAL THICKNESS` | `include/model.h` 的 `CcxSection.nodal_thickness`；`src/model.c` 的 `ccx_model_add_shell_section_nodal`；`src/input.c` 的 `handle_shell_section`/`parse_shell_section_data` | 无值布尔选项，仍要求正的名义厚度行并保存标志；解析末要求截面内每个壳单元全部节点都已定义节点厚度；`*BEAM SECTION,NODAL THICKNESS` 明确拒绝；接触/绑定与壳节点厚度组合在解析末拒绝 |
+| 壳逐节点厚度几何与局部厚度插值 | `include/shell.h` 的 `CcxShellGeometry.variable_thickness`/`node_thickness`、`ccx_shell_geometry_init_nodal`、`ccx_shell_thickness_at`；`src/shell.c` 的 `shell_shape_thickness` | 全部节点厚度相同时退化为统一厚度（等厚路径数值不变），否则积分点按 `t(ξ,η)=ΣN_i t_i` 插值；全部壳类型 S3/S4/S4R/S6/S8/S8R 覆盖 |
+| 壳局部厚度刚度、质量、载荷与结果 | `src/shell.c` 的 `ccx_shell_stiffness`、`ccx_shell_mass`、`ccx_shell_geometric_stiffness`、`ccx_shell_gravity_load`、`ccx_shell_centrifugal_load`、`ccx_shell_thermal_load` | 膜/钻转/剪切/重力/离心/热/几何刚度按局部 `t`，弯曲刚度和转动惯量按局部 `t³/12`，压力仍只按面积积分，膜应力/应变结果定义不变；六种壳等厚等价、变厚度解析插值/解析能量/合力测试 |
+| 壳分析路径接入 | `src/analysis.c`、`src/dynamics.c`、`src/nlgeom.c` 的壳几何构造分支 | 线性静力、模态、屈曲、动力和几何非线性静力壳均读取逐节点厚度；整体条带膜位移、自由热膨胀、离心/压力平衡、NLGEOM 小载荷一致性和模态/动力一致性测试 |
+| 官方 `shell1lin` 比较 | `tests/compare_shell_examples.py`、`tests/run_official_structures.sh` | 比较 `.dat` 位移和单元平均应力 2 项；位移按绝对值处理壳法向/压力符号约定并采用算例容差，应力平均按算例容差；当前 19 个官方算例、44 项比较通过 |

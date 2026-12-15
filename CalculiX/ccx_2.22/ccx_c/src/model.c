@@ -227,6 +227,8 @@ int ccx_model_add_node(CcxModel *model, ccx_int id, const double xyz[3], CcxErro
     node->xyz[2] = xyz[2];
     node->initial_temperature = 0.0;
     node->initial_temperature_defined = 0;
+    node->nodal_thickness = 0.0;
+    node->nodal_thickness_defined = 0;
     return CCX_OK;
 }
 
@@ -1733,8 +1735,23 @@ int ccx_model_add_constraint(CcxModel *model, ccx_int node_index, int first_dof,
     for (i = 0; i < (size_t)model->constraint_count; ++i) {
         if (model->constraints[i].node_index == node_index) {
             if ((model->constraints[i].dof_mask & mask) != 0) {
+                if ((model->constraints[i].dof_mask & mask) == mask) {
+                    int identical = 1;
+                    for (dof = first_dof; dof <= last_dof; ++dof) {
+                        slot = dof - 1;
+                        if (model->constraints[i].prescribed[slot] != value ||
+                            model->constraints[i].amplitude_index[slot] !=
+                                amplitude_index) {
+                            identical = 0;
+                        }
+                    }
+                    if (identical) {
+                        return CCX_OK;
+                    }
+                }
                 ccx_error_set(error, CCX_ERR_INPUT, 0,
-                              "节点约束重复定义：%" PRId64, model->nodes[node_index].id);
+                              "节点约束重复定义：%" PRId64,
+                              model->nodes[node_index].id);
                 return error->code;
             }
             model->constraints[i].dof_mask |= mask;
@@ -2470,14 +2487,17 @@ int ccx_model_add_beam_section(CcxModel *model, const char *elset_name,
 }
 
 /*
- * 向模型加入等厚度壳截面并绑定壳单元集合。
+ * 向模型加入壳截面并绑定壳单元集合。
  * model：模型；elset_name：壳单元集合名称；material_name：材料名称；
- * thickness：壳厚度；error：错误对象。
+ * thickness：截面名义厚度；nodal_thickness：非零表示截面使用
+ * *NODAL THICKNESS 的逐节点厚度；error：错误对象。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ * 名义厚度始终保存并校验为正，节点厚度模式下由节点表决定实际厚度。
  */
-int ccx_model_add_shell_section(CcxModel *model, const char *elset_name,
-                                const char *material_name, double thickness,
-                                CcxError *error)
+int ccx_model_add_shell_section_nodal(CcxModel *model, const char *elset_name,
+                                      const char *material_name,
+                                      double thickness, int nodal_thickness,
+                                      CcxError *error)
 {
     ccx_int set_index;
     ccx_int material_index;
@@ -2537,6 +2557,7 @@ int ccx_model_add_shell_section(CcxModel *model, const char *elset_name,
     section->dimension = 2;
     section->area = thickness;
     section->offset = 0.0;
+    section->nodal_thickness = (nodal_thickness != 0) ? 1 : 0;
     snprintf(section->elset, sizeof(section->elset), "%s", elset_name);
     for (i = 0; i < (size_t)model->element_sets[set_index].count; ++i) {
         element_index = ccx_model_find_element(
@@ -2544,6 +2565,143 @@ int ccx_model_add_shell_section(CcxModel *model, const char *elset_name,
         model->elements[element_index].section_index = (ccx_int)model->section_count;
     }
     ++model->section_count;
+    return CCX_OK;
+}
+
+/*
+ * 向模型加入等厚度壳截面并绑定壳单元集合。
+ * model：模型；elset_name：壳单元集合名称；material_name：材料名称；
+ * thickness：壳厚度；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_model_add_shell_section(CcxModel *model, const char *elset_name,
+                                const char *material_name, double thickness,
+                                CcxError *error)
+{
+    return ccx_model_add_shell_section_nodal(model, elset_name, material_name,
+                                             thickness, 0, error);
+}
+
+/*
+ * 为单个节点设置 *NODAL THICKNESS 厚度，同一节点重复定义时报错。
+ * model：模型；node_index：节点 0 基索引；thickness：节点厚度；
+ * error：错误对象。返回值：成功返回 CCX_OK，输入无效或重复返回错误码。
+ */
+int ccx_model_set_nodal_thickness(CcxModel *model, ccx_int node_index,
+                                  double thickness, CcxError *error)
+{
+    CcxNode *node;
+
+    if (node_index < 0 || node_index >= model->node_count) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "节点厚度引用了不存在的节点");
+        return error->code;
+    }
+    if (!(thickness > 0.0) || !isfinite(thickness)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "节点厚度必须为正的有限数：%" PRId64,
+                      model->nodes[node_index].id);
+        return error->code;
+    }
+    node = &model->nodes[node_index];
+    if (node->nodal_thickness_defined) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "节点厚度重复定义：%" PRId64, node->id);
+        return error->code;
+    }
+    node->nodal_thickness = thickness;
+    node->nodal_thickness_defined = 1;
+    return CCX_OK;
+}
+
+/*
+ * 查询节点厚度。
+ * model：模型；node_index：节点 0 基索引；thickness：输出节点厚度；
+ * 返回值：节点已定义厚度返回 1，未定义或索引无效返回 0。
+ */
+int ccx_model_get_nodal_thickness(const CcxModel *model, ccx_int node_index,
+                                  double *thickness)
+{
+    if (node_index < 0 || node_index >= model->node_count ||
+        !model->nodes[node_index].nodal_thickness_defined) {
+        return 0;
+    }
+    if (thickness != NULL) {
+        *thickness = model->nodes[node_index].nodal_thickness;
+    }
+    return 1;
+}
+
+/*
+ * 取出一个单元各节点的 *NODAL THICKNESS 厚度。
+ * model：模型；element：单元；thicknesses：输出按节点顺序排列的厚度数组；
+ * error：错误对象。返回值：全部节点已定义返回 CCX_OK，否则返回错误码。
+ */
+int ccx_model_element_nodal_thickness(const CcxModel *model,
+                                      const CcxElement *element,
+                                      double *thicknesses,
+                                      CcxError *error)
+{
+    int i;
+
+    if (model == NULL || element == NULL || thicknesses == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "节点厚度查询输入为空");
+        return error->code;
+    }
+    for (i = 0; i < element->node_count; ++i) {
+        ccx_int node_index = element->node_index[i];
+        if (node_index < 0 || node_index >= model->node_count) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "单元节点索引无效");
+            return error->code;
+        }
+        if (!model->nodes[node_index].nodal_thickness_defined) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "使用 NODAL THICKNESS 的壳截面缺少节点 %" PRId64
+                          " 的厚度定义（单元 %" PRId64 "）",
+                          model->nodes[node_index].id, element->id);
+            return error->code;
+        }
+        thicknesses[i] = model->nodes[node_index].nodal_thickness;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 校验所有启用 NODAL THICKNESS 的壳截面：截面内每个壳单元的全部节点必须
+ * 已由 *NODAL THICKNESS 定义厚度。
+ * model：模型；error：错误对象。
+ * 返回值：全部满足返回 CCX_OK，否则返回 CCX_ERR_INPUT。
+ */
+int ccx_model_validate_nodal_thickness_sections(const CcxModel *model,
+                                                CcxError *error)
+{
+    size_t i;
+    size_t j;
+    int k;
+
+    for (i = 0; i < (size_t)model->section_count; ++i) {
+        const CcxSection *section = &model->sections[i];
+        if (section->kind != CCX_SECTION_SHELL ||
+            !section->nodal_thickness) {
+            continue;
+        }
+        for (j = 0; j < (size_t)model->element_count; ++j) {
+            const CcxElement *element = &model->elements[j];
+            if ((size_t)element->section_index != i) {
+                continue;
+            }
+            for (k = 0; k < element->node_count; ++k) {
+                ccx_int node_index = element->node_index[k];
+                if (!model->nodes[node_index].nodal_thickness_defined) {
+                    ccx_error_set(
+                        error, CCX_ERR_INPUT, 0,
+                        "使用 NODAL THICKNESS 的壳截面缺少节点 %" PRId64
+                        " 的厚度定义（单元 %" PRId64 "）",
+                        model->nodes[node_index].id, element->id);
+                    return error->code;
+                }
+            }
+        }
+    }
     return CCX_OK;
 }
 

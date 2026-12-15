@@ -479,12 +479,25 @@ static int build_shell_geometry(const CcxModel *model, const CcxElement *element
                                 CcxShellGeometry *geometry, CcxError *error)
 {
     double coordinates[CCX_MAX_ELEMENT_NODES][3];
+    double nodal_thickness[CCX_MAX_ELEMENT_NODES];
+    int status;
     int i;
 
     for (i = 0; i < element->node_count; ++i) {
         coordinates[i][0] = model->nodes[element->node_index[i]].xyz[0];
         coordinates[i][1] = model->nodes[element->node_index[i]].xyz[1];
         coordinates[i][2] = model->nodes[element->node_index[i]].xyz[2];
+    }
+    if (section->nodal_thickness) {
+        status = ccx_model_element_nodal_thickness(model, element,
+                                                   nodal_thickness, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        return ccx_shell_geometry_init_nodal(
+            element->type, (const double (*)[3])coordinates,
+            element->node_count, section->area, nodal_thickness, geometry,
+            error);
     }
     return ccx_shell_geometry_init(element->type,
                                    (const double (*)[3])coordinates,

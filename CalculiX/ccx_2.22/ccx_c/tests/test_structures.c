@@ -7,6 +7,7 @@
 #include "shell.h"
 
 #include <math.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1606,6 +1607,820 @@ static void test_centrifugal_structures(void)
     ccx_model_free(&model);
 }
 
+
+/*
+ * 向文本缓冲区追加格式化内容。
+ * buffer：目标缓冲区；size：缓冲区大小；used：已用长度地址；format：格式串；
+ * 后续参数：格式参数。返回值：成功返回 1，空间不足返回 0。
+ */
+static int struct_append(char *buffer, size_t size, size_t *used,
+                         const char *format, ...)
+{
+    va_list args;
+    int written;
+
+    if (*used >= size) {
+        return 0;
+    }
+    va_start(args, format);
+    written = vsnprintf(buffer + *used, size - *used, format, args);
+    va_end(args);
+    if (written < 0 || (size_t)written >= size - *used) {
+        return 0;
+    }
+    *used += (size_t)written;
+    return 1;
+}
+
+/*
+ * 生成沿 x 方向厚度线性变化的 S4 壳条带输入前缀。
+ * buffer、size、used：输出文本缓冲区及其大小和已用长度；elements：沿 x 的
+ * 单元数；length、width：条带长度和宽度；t0、t1：两端节点厚度；nominal：
+ * 截面名义厚度；use_nodal：非零表示使用 *NODAL THICKNESS；young、poisson：
+ * 弹性常数；density：正数时写入 *DENSITY；expansion：正数时写入 *EXPANSION。
+ * 节点编号为每截面 1 底、2 顶；返回成功 1，空间不足返回 0。
+ */
+static int build_shell_strip(char *buffer, size_t size, size_t *used,
+                             int elements, double length, double width,
+                             double t0, double t1, double nominal,
+                             int use_nodal, double young, double poisson,
+                             double density, double expansion)
+{
+    int i;
+
+    if (!struct_append(buffer, size, used, "*NODE,NSET=NALL\n")) {
+        return 0;
+    }
+    for (i = 0; i <= elements; ++i) {
+        double x = length * (double)i / (double)elements;
+        if (!struct_append(buffer, size, used,
+                           "%d,%.17g,0,0\n%d,%.17g,%.17g,0\n",
+                           2 * i + 1, x, 2 * i + 2, x, width)) {
+            return 0;
+        }
+    }
+    if (!struct_append(buffer, size, used,
+                       "*ELEMENT,TYPE=S4,ELSET=EALL\n")) {
+        return 0;
+    }
+    for (i = 0; i < elements; ++i) {
+        if (!struct_append(buffer, size, used, "%d,%d,%d,%d,%d\n", i + 1,
+                           2 * i + 1, 2 * i + 3, 2 * i + 4, 2 * i + 2)) {
+            return 0;
+        }
+    }
+    if (!struct_append(buffer, size, used,
+                       "*NSET,NSET=LEFT\n1,2\n*NSET,NSET=RIGHT\n%d,%d\n"
+                       "*MATERIAL,NAME=EL\n*ELASTIC\n%.17g,%.17g\n",
+                       2 * elements + 1, 2 * elements + 2, young, poisson)) {
+        return 0;
+    }
+    if (density > 0.0 &&
+        !struct_append(buffer, size, used, "*DENSITY\n%.17g\n", density)) {
+        return 0;
+    }
+    if (expansion > 0.0 &&
+        !struct_append(buffer, size, used, "*EXPANSION\n%.17g\n",
+                       expansion)) {
+        return 0;
+    }
+    if (use_nodal) {
+        if (!struct_append(buffer, size, used,
+                           "*SHELL SECTION,ELSET=EALL,MATERIAL=EL,"
+                           "OFFSET=0.,NODAL THICKNESS\n%.17g\n"
+                           "*NODAL THICKNESS\n", nominal)) {
+            return 0;
+        }
+        for (i = 0; i <= elements; ++i) {
+            double x = length * (double)i / (double)elements;
+            double thickness = t0 + (t1 - t0) * x / length;
+            if (!struct_append(buffer, size, used, "%d,%.17g\n",
+                               2 * i + 1, thickness) ||
+                !struct_append(buffer, size, used, "%d,%.17g\n",
+                               2 * i + 2, thickness)) {
+                return 0;
+            }
+        }
+    } else if (!struct_append(buffer, size, used,
+                              "*SHELL SECTION,ELSET=EALL,MATERIAL=EL\n"
+                              "%.17g\n", nominal)) {
+        return 0;
+    }
+    return 1;
+}
+
+/*
+ * 返回两个同长度数组的最大绝对差。
+ * first、second：数组；count：元素数量。返回值：最大绝对差。
+ */
+static double max_array_difference(const double *first, const double *second,
+                                   int count)
+{
+    double maximum = 0.0;
+    int i;
+
+    for (i = 0; i < count; ++i) {
+        double difference = fabs(first[i] - second[i]);
+        if (difference > maximum) {
+            maximum = difference;
+        }
+    }
+    return maximum;
+}
+
+/*
+ * 计算给定壳几何和材料在位移向量下的应变能 0.5*u^T*K*u。
+ * geometry、material：壳几何和材料；displacement：自由度位移；
+ * energy：输出应变能；error：错误对象。返回值：成功返回 CCX_OK。
+ */
+static int shell_quadratic_energy(const CcxShellGeometry *geometry,
+                                  const CcxMaterial *material,
+                                  const double *displacement, double *energy,
+                                  CcxError *error)
+{
+    int dof_count = geometry->node_count * 6;
+    double *stiffness = (double *)calloc(
+        (size_t)dof_count * (size_t)dof_count, sizeof(*stiffness));
+    double value = 0.0;
+    int status;
+    int i;
+    int j;
+
+    if (stiffness == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配壳测试刚度失败");
+        return error->code;
+    }
+    status = ccx_shell_stiffness(geometry, material, stiffness, error);
+    if (status != CCX_OK) {
+        free(stiffness);
+        return status;
+    }
+    for (i = 0; i < dof_count; ++i) {
+        double product = 0.0;
+        for (j = 0; j < dof_count; ++j) {
+            product += stiffness[i * dof_count + j] * displacement[j];
+        }
+        value += 0.5 * displacement[i] * product;
+    }
+    free(stiffness);
+    *energy = value;
+    return CCX_OK;
+}
+
+/*
+ * 检查全部壳单元类型的等厚节点厚度等价性和变厚度插值、质量、载荷、
+ * 几何刚度、压力与结果行为。
+ */
+static void test_nodal_thickness_shell_modules(void)
+{
+    CcxElementType types[6] = {
+        CCX_ELEMENT_S3, CCX_ELEMENT_S4, CCX_ELEMENT_S4R,
+        CCX_ELEMENT_S6, CCX_ELEMENT_S8, CCX_ELEMENT_S8R
+    };
+    int type_index;
+    CcxError error;
+    CcxMaterial material;
+
+    memset(&material, 0, sizeof(material));
+    init_test_material(&material, 1000.0, 0.3);
+    material.density = 2.0;
+    material.density_defined = 1;
+    material.expansion = 1.0e-5;
+    material.expansion_defined = 1;
+    for (type_index = 0; type_index < 6; ++type_index) {
+        CcxElementType type = types[type_index];
+        const CcxElementTypeInfo *info = ccx_element_type_info(type);
+        const double (*source)[3] =
+            (info->family == CCX_SHAPE_TRI3 ||
+             info->family == CCX_SHAPE_TRI6)
+                ? tri_unit_coords
+                : quad_unit_coords;
+        int node_count = info->node_count;
+        int dof_count = node_count * 6;
+        double coords[8][3];
+        double uniform_thickness[CCX_MAX_ELEMENT_NODES];
+        double variable_thickness[CCX_MAX_ELEMENT_NODES];
+        double pressure_uniform[CCX_MAX_ELEMENT_DOFS];
+        double pressure_variable[CCX_MAX_ELEMENT_DOFS];
+        double geometric_uniform[CCX_MAX_ELEMENT_DOFS *
+                                  CCX_MAX_ELEMENT_DOFS];
+        double geometric_variable[CCX_MAX_ELEMENT_DOFS *
+                                   CCX_MAX_ELEMENT_DOFS];
+        double point_stresses[27 * 6];
+        double gravity[CCX_MAX_ELEMENT_DOFS];
+        double centrifugal[CCX_MAX_ELEMENT_DOFS];
+        double thermal[CCX_MAX_ELEMENT_DOFS];
+        double displacement[CCX_MAX_ELEMENT_DOFS];
+        double stiffness[CCX_MAX_ELEMENT_DOFS * CCX_MAX_ELEMENT_DOFS];
+        double mass[CCX_MAX_ELEMENT_DOFS * CCX_MAX_ELEMENT_DOFS];
+        double stiffness_uniform[CCX_MAX_ELEMENT_DOFS *
+                                 CCX_MAX_ELEMENT_DOFS];
+        double mass_uniform[CCX_MAX_ELEMENT_DOFS * CCX_MAX_ELEMENT_DOFS];
+        double thickness;
+        double energy = 0.0;
+        double expected_mass;
+        double expected_gravity;
+        double expected_centrif_x;
+        double expected_centrif_y;
+        double sum_x = 0.0;
+        double sum_y = 0.0;
+        double centroid_x;
+        double second_moment;
+        double area = (info->family == CCX_SHAPE_TRI3 ||
+                       info->family == CCX_SHAPE_TRI6)
+                          ? 0.5
+                          : 1.0;
+        int status;
+        int i;
+        int j;
+
+        ccx_error_init(&error);
+        for (i = 0; i < node_count; ++i) {
+            coords[i][0] = source[i][0];
+            coords[i][1] = source[i][1];
+            coords[i][2] = source[i][2];
+            uniform_thickness[i] = 0.1;
+            variable_thickness[i] = 0.1 + 0.2 * source[i][0];
+            for (j = 0; j < 6; ++j) {
+                point_stresses[i * 6 + j] = 0.0;
+            }
+            point_stresses[i * 6] = 1.0;
+        }
+        {
+            CcxShellGeometry uniform;
+            CcxShellGeometry nodal_uniform;
+            CcxShellGeometry nominal;
+            CcxShellGeometry variable;
+            double pressure[CCX_MAX_ELEMENT_DOFS] = {0.0};
+            double temperature_change[CCX_MAX_ELEMENT_NODES];
+            int geometry_stress_count = info->integration_point_count;
+
+            status = ccx_shell_geometry_init(
+                type, (const double (*)[3])coords, node_count, 0.1,
+                &uniform, &error);
+            STRUCT_REQUIRE(status == CCX_OK, error.message);
+            status = ccx_shell_geometry_init_nodal(
+                type, (const double (*)[3])coords, node_count, 0.5,
+                uniform_thickness, &nodal_uniform, &error);
+            STRUCT_REQUIRE(status == CCX_OK, error.message);
+            STRUCT_CHECK(nodal_uniform.variable_thickness == 0 &&
+                             fabs(nodal_uniform.thickness - 0.1) < 1.0e-14,
+                         "均匀节点厚度应退化为统一厚度");
+            for (i = 0; i < node_count; ++i) {
+                temperature_change[i] = 10.0;
+            }
+            status = ccx_shell_geometry_init(
+                type, (const double (*)[3])coords, node_count, 0.5,
+                &nominal, &error);
+            STRUCT_REQUIRE(status == CCX_OK, error.message);
+            status = ccx_shell_geometry_init_nodal(
+                type, (const double (*)[3])coords, node_count, 0.5,
+                variable_thickness, &variable, &error);
+            STRUCT_REQUIRE(status == CCX_OK, error.message);
+            STRUCT_CHECK(variable.variable_thickness == 1 &&
+                             fabs(variable.thickness - 0.5) < 1.0e-14,
+                         "非均匀节点厚度应保留名义厚度并启用插值");
+            status = ccx_shell_thickness_at(
+                &variable, 0.2, 0.3, &thickness, &error);
+            STRUCT_REQUIRE(status == CCX_OK, error.message);
+            {
+                double physical_x = (info->family == CCX_SHAPE_TRI3 ||
+                                     info->family == CCX_SHAPE_TRI6)
+                                        ? 0.2
+                                        : 0.6;
+                STRUCT_CHECK(fabs(thickness - (0.1 + 0.2 * physical_x)) <
+                                 1.0e-12,
+                             "变厚度壳自然坐标厚度插值应准确");
+            }
+            {
+                double corner_r = (info->family == CCX_SHAPE_TRI3 ||
+                                   info->family == CCX_SHAPE_TRI6)
+                                      ? 0.0
+                                      : -1.0;
+                double corner_s = corner_r;
+                status = ccx_shell_thickness_at(
+                    &variable, corner_r, corner_s, &thickness, &error);
+            }
+            STRUCT_REQUIRE(status == CCX_OK, error.message);
+            STRUCT_CHECK(fabs(thickness - (0.1 + 0.2 * source[0][0])) <
+                             1.0e-12,
+                         "壳节点角点厚度应等于节点定义值");
+
+            memset(stiffness, 0, sizeof(stiffness));
+            memset(stiffness_uniform, 0, sizeof(stiffness_uniform));
+            memset(mass, 0, sizeof(mass));
+            memset(mass_uniform, 0, sizeof(mass_uniform));
+            memset(gravity, 0, sizeof(gravity));
+            memset(centrifugal, 0, sizeof(centrifugal));
+            memset(thermal, 0, sizeof(thermal));
+            memset(pressure_uniform, 0, sizeof(pressure_uniform));
+            memset(pressure_variable, 0, sizeof(pressure_variable));
+            memset(displacement, 0, sizeof(displacement));
+            status = ccx_shell_stiffness(&uniform, &material,
+                                         stiffness_uniform, &error);
+            STRUCT_REQUIRE(status == CCX_OK, error.message);
+            status = ccx_shell_stiffness(&nodal_uniform, &material,
+                                         stiffness, &error);
+            STRUCT_REQUIRE(status == CCX_OK, error.message);
+            STRUCT_CHECK(max_array_difference(
+                             stiffness, stiffness_uniform,
+                             dof_count * dof_count) < 1.0e-14,
+                         "均匀节点厚度刚度应与等厚壳一致");
+            memset(stiffness, 0, sizeof(stiffness));
+            status = ccx_shell_stiffness(&variable, &material, stiffness,
+                                         &error);
+            STRUCT_REQUIRE(status == CCX_OK, error.message);
+            STRUCT_CHECK(max_array_difference(
+                             stiffness, stiffness_uniform,
+                             dof_count * dof_count) > 1.0e-6,
+                         "变厚度壳刚度应与名义厚度等厚壳不同");
+            {
+                int symmetric = 1;
+                int diagonal_positive = 1;
+                for (i = 0; i < dof_count; ++i) {
+                    if (!(stiffness[i * dof_count + i] > 0.0)) {
+                        diagonal_positive = 0;
+                    }
+                    for (j = 0; j < dof_count; ++j) {
+                        if (fabs(stiffness[i * dof_count + j] -
+                                 stiffness[j * dof_count + i]) >
+                            1.0e-9) {
+                            symmetric = 0;
+                        }
+                    }
+                }
+                STRUCT_CHECK(symmetric, "变厚度壳刚度应保持对称");
+                STRUCT_CHECK(diagonal_positive, "变厚度壳刚度对角分量应为正");
+            }
+            for (i = 0; i < node_count; ++i) {
+                displacement[i * 6 + 0] = 0.001 * source[i][0];
+                displacement[i * 6 + 1] = 0.0005 * source[i][1];
+            }
+            status = ccx_shell_stiffness(&variable, &material, stiffness,
+                                         &error);
+            STRUCT_REQUIRE(status == CCX_OK, error.message);
+            energy = 0.0;
+            for (i = 0; i < dof_count; ++i) {
+                double product = 0.0;
+                for (j = 0; j < dof_count; ++j) {
+                    product += stiffness[i * dof_count + j] *
+                               displacement[j];
+                }
+                energy += 0.5 * displacement[i] * product;
+            }
+            STRUCT_CHECK(energy > 0.0, "变厚度壳非刚体位移应变能应为正");
+
+            status = ccx_shell_mass(&uniform, &material, mass_uniform,
+                                    &error);
+            STRUCT_REQUIRE(status == CCX_OK, error.message);
+            status = ccx_shell_mass(&nodal_uniform, &material, mass, &error);
+            STRUCT_REQUIRE(status == CCX_OK, error.message);
+            STRUCT_CHECK(max_array_difference(
+                             mass, mass_uniform,
+                             dof_count * dof_count) < 1.0e-14,
+                         "均匀节点厚度质量应与等厚壳一致");
+            memset(mass, 0, sizeof(mass));
+            status = ccx_shell_mass(&variable, &material, mass, &error);
+            STRUCT_REQUIRE(status == CCX_OK, error.message);
+            centroid_x = (info->family == CCX_SHAPE_TRI3 ||
+                          info->family == CCX_SHAPE_TRI6)
+                             ? 1.0 / 3.0
+                             : 0.5;
+            expected_mass = material.density * area *
+                            (0.1 + 0.2 * centroid_x);
+            sum_x = 0.0;
+            for (i = 0; i < node_count; ++i) {
+                for (j = 0; j < node_count; ++j) {
+                    sum_x += mass[(i * 6) * dof_count + (j * 6)];
+                }
+            }
+            STRUCT_CHECK(fabs(sum_x - expected_mass) < 1.0e-10,
+                         "线性变厚度壳总质量应等于密度乘厚度面积分");
+
+            status = ccx_shell_gravity_load(
+                &variable, material.density,
+                (const double[3]){10.0, 0.0, 0.0}, gravity, &error);
+            STRUCT_REQUIRE(status == CCX_OK, error.message);
+            expected_gravity = material.density * area *
+                               (0.1 + 0.2 * centroid_x) * 10.0;
+            sum_x = 0.0;
+            for (i = 0; i < node_count * 6; ++i) {
+                if (i % 6 == 0) {
+                    sum_x += gravity[i];
+                }
+            }
+            STRUCT_CHECK(fabs(sum_x - expected_gravity) < 1.0e-10,
+                         "变厚度壳重力合力应等于密度乘厚度面积分");
+
+            status = ccx_shell_centrifugal_load(
+                &variable, material.density, 3.0,
+                (const double[3]){0.0, 0.0, 0.0},
+                (const double[3]){0.0, 0.0, 1.0}, centrifugal, &error);
+            STRUCT_REQUIRE(status == CCX_OK, error.message);
+            second_moment = (info->family == CCX_SHAPE_TRI3 ||
+                             info->family == CCX_SHAPE_TRI6)
+                                ? 1.0 / 12.0
+                                : 1.0 / 3.0;
+            if (type == CCX_ELEMENT_S3) {
+                /* S3 使用单点质心规则，二次被积函数按规则值比较。 */
+                double t_centroid = 0.1 + 0.2 * centroid_x;
+                expected_centrif_x = material.density * 3.0 * area *
+                                     t_centroid * centroid_x;
+                expected_centrif_y = expected_centrif_x;
+            } else {
+                expected_centrif_x = material.density * 3.0 *
+                                     (0.1 * area * centroid_x +
+                                      0.2 * second_moment);
+                {
+                    double cross_moment =
+                        (info->family == CCX_SHAPE_TRI3 ||
+                         info->family == CCX_SHAPE_TRI6)
+                            ? 1.0 / 24.0
+                            : 1.0 / 4.0;
+                    expected_centrif_y = material.density * 3.0 *
+                                         (0.1 * area * centroid_x +
+                                          0.2 * cross_moment);
+                }
+            }
+            sum_x = 0.0;
+            sum_y = 0.0;
+            for (i = 0; i < node_count * 6; ++i) {
+                if (i % 6 == 0) {
+                    sum_x += centrifugal[i];
+                } else if (i % 6 == 1) {
+                    sum_y += centrifugal[i];
+                }
+            }
+            STRUCT_CHECK(fabs(sum_x - expected_centrif_x) < 1.0e-10 &&
+                             fabs(sum_y - expected_centrif_y) < 1.0e-10,
+                         "变厚度壳离心体力合力应等于解析积分");
+
+            status = ccx_shell_thermal_load(
+                &variable, &material, temperature_change, thermal, &error);
+            STRUCT_REQUIRE(status == CCX_OK, error.message);
+            sum_x = 0.0;
+            sum_y = 0.0;
+            for (i = 0; i < node_count * 6; ++i) {
+                if (i % 6 == 0) {
+                    sum_x += thermal[i];
+                } else if (i % 6 == 1) {
+                    sum_y += thermal[i];
+                }
+            }
+            STRUCT_CHECK(fabs(sum_x) < 1.0e-9 && fabs(sum_y) < 1.0e-9,
+                         "变厚度壳均匀升温热载荷合力应为零");
+
+            status = ccx_shell_pressure_load(&variable, 0.7, pressure,
+                                             &error);
+            STRUCT_REQUIRE(status == CCX_OK, error.message);
+            status = ccx_shell_pressure_load(&uniform, 0.7,
+                                             pressure_uniform, &error);
+            STRUCT_REQUIRE(status == CCX_OK, error.message);
+            status = ccx_shell_pressure_load(&variable, 0.7,
+                                             pressure_variable, &error);
+            STRUCT_REQUIRE(status == CCX_OK, error.message);
+            STRUCT_CHECK(max_array_difference(
+                             pressure_uniform, pressure_variable,
+                             dof_count) < 1.0e-14,
+                         "壳压力载荷不应依赖厚度");
+
+            memset(geometric_uniform, 0, sizeof(geometric_uniform));
+            memset(geometric_variable, 0, sizeof(geometric_variable));
+            status = ccx_shell_geometric_stiffness(
+                &nominal, &material, point_stresses,
+                geometry_stress_count, geometric_uniform, &error);
+            STRUCT_REQUIRE(status == CCX_OK, error.message);
+            status = ccx_shell_geometric_stiffness(
+                &variable, &material, point_stresses,
+                geometry_stress_count, geometric_variable, &error);
+            STRUCT_REQUIRE(status == CCX_OK, error.message);
+            STRUCT_CHECK(max_array_difference(
+                             geometric_uniform, geometric_variable,
+                             dof_count * dof_count) > 1.0e-6,
+                         "变厚度壳几何刚度应使用局部厚度");
+        }
+    }
+}
+
+/*
+ * 检查 S8/S8R 变厚度壳的膜、弯曲和横向剪切应变能解析值。
+ */
+static void test_nodal_thickness_analytic_quad(void)
+{
+    CcxElementType types[2] = {CCX_ELEMENT_S8, CCX_ELEMENT_S8R};
+    int type_index;
+    CcxError error;
+    CcxMaterial material;
+    double thickness_values[8];
+    int i;
+
+    memset(&material, 0, sizeof(material));
+    init_test_material(&material, 1000.0, 0.3);
+    for (i = 0; i < 8; ++i) {
+        thickness_values[i] = 0.1 + 0.2 * quad_unit_coords[i][0];
+    }
+    for (type_index = 0; type_index < 2; ++type_index) {
+        CcxShellGeometry geometry;
+        double displacement[48];
+        double energy = 0.0;
+        double d00 = material.young /
+                     (1.0 - material.poisson * material.poisson);
+        double shear_modulus = material.young /
+                               (2.0 * (1.0 + material.poisson));
+        double integral_t = 0.2;
+        double integral_t3 = 0.01;
+        double epsilon_membrane = 0.001;
+        double curvature = 0.01;
+        double gamma = 0.001;
+        int status;
+
+        ccx_error_init(&error);
+        status = ccx_shell_geometry_init_nodal(
+            types[type_index], (const double (*)[3])quad_unit_coords, 8,
+            0.5, thickness_values, &geometry, &error);
+        STRUCT_REQUIRE(status == CCX_OK, error.message);
+        STRUCT_CHECK(geometry.variable_thickness == 1,
+                     "S8/S8R 变厚度几何应启用厚度插值");
+
+        memset(displacement, 0, sizeof(displacement));
+        for (i = 0; i < 8; ++i) {
+            displacement[i * 6 + 0] = epsilon_membrane * quad_unit_coords[i][0];
+        }
+        status = shell_quadratic_energy(&geometry, &material, displacement,
+                                        &energy, &error);
+        STRUCT_REQUIRE(status == CCX_OK, error.message);
+        STRUCT_CHECK(fabs(energy - 0.5 * d00 * epsilon_membrane *
+                                      epsilon_membrane * integral_t) <
+                         1.0e-12,
+                     "变厚度壳膜应变能应与解析膜刚度一致");
+
+        memset(displacement, 0, sizeof(displacement));
+        for (i = 0; i < 8; ++i) {
+            double x = quad_unit_coords[i][0];
+            displacement[i * 6 + 2] = -0.5 * curvature * x * x;
+            displacement[i * 6 + 4] = curvature * x;
+        }
+        status = shell_quadratic_energy(&geometry, &material, displacement,
+                                        &energy, &error);
+        STRUCT_REQUIRE(status == CCX_OK, error.message);
+        STRUCT_CHECK(fabs(energy - 0.5 * d00 * curvature * curvature *
+                                      integral_t3 / 12.0) <
+                         1.0e-12,
+                     "变厚度壳弯曲应变能应与解析弯曲刚度一致");
+
+        memset(displacement, 0, sizeof(displacement));
+        for (i = 0; i < 8; ++i) {
+            displacement[i * 6 + 4] = gamma;
+        }
+        status = shell_quadratic_energy(&geometry, &material, displacement,
+                                        &energy, &error);
+        STRUCT_REQUIRE(status == CCX_OK, error.message);
+        STRUCT_CHECK(fabs(energy - 0.5 * (5.0 / 6.0) * shear_modulus *
+                                      gamma * gamma * integral_t) <
+                         1.0e-12,
+                     "变厚度壳横向剪切应变能应与解析剪切刚度一致");
+    }
+}
+
+/*
+ * 检查变厚度壳整体算例：膜条带解析位移、均匀厚度等价性、自由热膨胀、
+ * 离心/压力平衡、非线性几何一致性和均匀厚度缩放。
+ */
+static void test_nodal_thickness_overall(void)
+{
+    char text[65536];
+    char ngeom[65536];
+    size_t used = 0;
+    size_t used_nl = 0;
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double expected_discrete;
+    double expected_continuous;
+    double uniform_displacement;
+    double nl_displacement;
+    double reaction_sum;
+    int elements = 16;
+    int i;
+    int status;
+
+    ccx_error_init(&error);
+    STRUCT_REQUIRE(build_shell_strip(text, sizeof(text), &used, elements, 2.0,
+                                     1.0, 0.1, 0.2, 0.5, 1, 1000.0, 0.0,
+                                     0.0, 0.0),
+                   "构造变厚度膜条带输入失败");
+    STRUCT_REQUIRE(struct_append(
+                       text, sizeof(text), &used,
+                       "*BOUNDARY\nLEFT,1,6\n*STEP\n*STATIC\n*CLOAD\n"
+                       "%d,1,0.5\n%d,1,0.5\n*END STEP\n",
+                       2 * elements + 1, 2 * elements + 2),
+                   "追加膜条带边界和载荷失败");
+    status = run_structure_case("nodal_strip_membrane.inp", text, &model,
+                                &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    expected_discrete = 0.0;
+    for (i = 0; i < elements; ++i) {
+        double t_mid = 0.1 + 0.05 * (2.0 * i + 1.0) / (double)elements;
+        expected_discrete += (2.0 / (double)elements) / (1000.0 * t_mid);
+    }
+    expected_continuous = 2.0 / (1000.0 * 0.1) * log(0.2 / 0.1);
+    STRUCT_CHECK(fabs(result.displacements[(2 * elements) * 3] -
+                      expected_discrete) < 1.0e-9,
+                 "变厚度膜条带端部位移应与离散解析值一致");
+    STRUCT_CHECK(fabs(result.displacements[(2 * elements) * 3] /
+                          expected_continuous - 1.0) < 1.0e-3,
+                 "变厚度膜条带端部位移应收敛于连续解析值");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    used = 0;
+    STRUCT_REQUIRE(build_shell_strip(text, sizeof(text), &used, elements, 2.0,
+                                     1.0, 0.1, 0.2, 0.5, 0, 1000.0, 0.0,
+                                     0.0, 0.0),
+                   "构造名义厚度膜条带输入失败");
+    STRUCT_REQUIRE(struct_append(
+                       text, sizeof(text), &used,
+                       "*BOUNDARY\nLEFT,1,6\n*STEP\n*STATIC\n*CLOAD\n"
+                       "%d,1,0.5\n%d,1,0.5\n*END STEP\n",
+                       2 * elements + 1, 2 * elements + 2),
+                   "追加名义厚度条带载荷失败");
+    status = run_structure_case("nominal_strip_membrane.inp", text, &model,
+                                &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    uniform_displacement = result.displacements[(2 * elements) * 3];
+    STRUCT_CHECK(fabs(uniform_displacement -
+                      result.displacements[(2 * elements + 1) * 3]) <
+                     1.0e-12,
+                 "等厚条带两节点位移应相同");
+    STRUCT_CHECK(fabs(uniform_displacement -
+                      expected_discrete) > 0.5 * expected_discrete,
+                 "变厚度结果不应静默使用截面名义厚度");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    for (i = 0; i < 2; ++i) {
+        char name[64];
+        int use_nodal = (i == 0);
+        double section_thickness = use_nodal ? 0.5 : 0.2;
+        double target_thickness = use_nodal ? 0.2 : 0.2;
+        used = 0;
+        STRUCT_REQUIRE(build_shell_strip(
+                           text, sizeof(text), &used, 4, 2.0, 1.0,
+                           target_thickness, target_thickness,
+                           section_thickness, use_nodal, 1000.0, 0.0, 0.0,
+                           0.0),
+                       "构造均匀厚度等价性输入失败");
+        STRUCT_REQUIRE(struct_append(
+                           text, sizeof(text), &used,
+                           "*BOUNDARY\nLEFT,1,6\n*STEP\n*STATIC\n*CLOAD\n"
+                           "9,1,0.5\n10,1,0.5\n*END STEP\n"),
+                       "追加均匀厚度等价性载荷失败");
+        snprintf(name, sizeof(name), "nodal_uniform_%d.inp", i);
+        status = run_structure_case(name, text, &model, &spec, &result,
+                                    &error);
+        STRUCT_REQUIRE(status == CCX_OK, error.message);
+        if (i == 0) {
+            nl_displacement = result.displacements[8 * 3];
+            STRUCT_CHECK(fabs(result.element_stress[0] - 5.0) < 1.0e-6,
+                         "均匀节点厚度应力应与解析值一致");
+            ccx_static_result_free(&result);
+            ccx_analysis_spec_free(&spec);
+            ccx_model_free(&model);
+        } else {
+            STRUCT_CHECK(fabs(result.displacements[8 * 3] -
+                              nl_displacement) < 1.0e-10,
+                         "均匀节点厚度与等厚截面位移应一致");
+            STRUCT_CHECK(result.element_stress != NULL &&
+                             fabs(result.element_stress[0] - 5.0) < 1.0e-6,
+                         "等厚截面应力应与解析值一致");
+            ccx_static_result_free(&result);
+            ccx_analysis_spec_free(&spec);
+            ccx_model_free(&model);
+        }
+    }
+
+    used = 0;
+    STRUCT_REQUIRE(build_shell_strip(text, sizeof(text), &used, 1, 1.0, 0.5,
+                                     0.1, 0.2, 0.5, 1, 1000.0, 0.3, 0.0,
+                                     1.0e-5),
+                   "构造变厚度热膨胀输入失败");
+    STRUCT_REQUIRE(struct_append(
+                       text, sizeof(text), &used,
+                       "*INITIAL CONDITIONS,TYPE=TEMPERATURE\nNALL,0.\n"
+                       "*BOUNDARY\n1,1,2\n2,1,1\n3,2,2\nNALL,3,6\n"
+                       "*STEP\n*STATIC\n*TEMPERATURE\nNALL,100.\n"
+                       "*END STEP\n"),
+                   "追加热膨胀边界和温度失败");
+    status = run_structure_case("nodal_shell_thermal.inp", text, &model,
+                                &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(fabs(result.displacements[2 * 3] - 1.0e-3) < 1.0e-12 &&
+                     fabs(result.displacements[3 * 3] - 1.0e-3) < 1.0e-12 &&
+                     fabs(result.displacements[3 * 3 + 1] - 5.0e-4) <
+                         1.0e-12 &&
+                     fabs(result.displacements[1 * 3 + 1] - 5.0e-4) <
+                         1.0e-12,
+                 "变厚度壳自由热膨胀位移应为 alpha*T*x/y");
+    for (i = 0; i < 24; ++i) {
+        if (fabs(result.element_stress[i]) > 1.0e-9) {
+            break;
+        }
+    }
+    STRUCT_CHECK(i == 24, "变厚度壳自由热膨胀应力应接近零");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    used = 0;
+    STRUCT_REQUIRE(build_shell_strip(text, sizeof(text), &used, 4, 2.0, 0.5,
+                                     0.1, 0.2, 0.5, 1, 1000.0, 0.3, 2.0,
+                                     0.0),
+                   "构造变厚度离心条带输入失败");
+    STRUCT_REQUIRE(struct_append(
+                       text, sizeof(text), &used,
+                       "*BOUNDARY\nNALL,2,2\nNALL,3,6\nLEFT,1,1\n"
+                       "*STEP\n*STATIC\n*DLOAD\n"
+                       "EALL,CENTRIF,3.,0.,0.,0.,0.,0.,1.\n*END STEP\n"),
+                   "追加离心条带边界和载荷失败");
+    status = run_structure_case("nodal_shell_centrif.inp", text, &model,
+                                &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    reaction_sum = 0.0;
+    for (i = 0; i < model.node_count; ++i) {
+        reaction_sum += result.reactions[i * 3];
+    }
+    STRUCT_CHECK(fabs(reaction_sum + 1.0) < 1.0e-8,
+                 "变厚度壳离心总反力应等于解析体力合力");
+    STRUCT_CHECK(result.max_free_residual < 1.0e-8,
+                 "变厚度壳离心自由方程残差过大");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    used = 0;
+    STRUCT_REQUIRE(build_shell_strip(text, sizeof(text), &used, 1, 1.0, 1.0,
+                                     0.1, 0.2, 0.5, 1, 1000.0, 0.3, 0.0,
+                                     0.0),
+                   "构造变厚度压力方块输入失败");
+    STRUCT_REQUIRE(struct_append(
+                       text, sizeof(text), &used,
+                       "*BOUNDARY\nNALL,1,6\n*STEP\n*STATIC\n*DLOAD\n"
+                       "1,P,1.\n*END STEP\n"),
+                   "追加压力方块边界和载荷失败");
+    status = run_structure_case("nodal_shell_pressure.inp", text, &model,
+                                &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    reaction_sum = 0.0;
+    for (i = 0; i < model.node_count * 3; ++i) {
+        reaction_sum += result.reactions[i];
+    }
+    STRUCT_CHECK(fabs(reaction_sum - 1.0) < 1.0e-9,
+                 "变厚度壳压力总反力应等于压力乘面积");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    used = 0;
+    STRUCT_REQUIRE(build_shell_strip(text, sizeof(text), &used, 2, 2.0, 1.0,
+                                     0.1, 0.2, 0.5, 1, 1000.0, 0.0, 0.0,
+                                     0.0),
+                   "构造变厚度非线性壳输入失败");
+    STRUCT_REQUIRE(struct_append(
+                       text, sizeof(text), &used,
+                       "*BOUNDARY\nLEFT,1,6\n*STEP\n*STATIC\n*CLOAD\n"
+                       "5,1,0.005\n6,1,0.005\n*END STEP\n"),
+                   "追加线性壳载荷失败");
+    status = run_structure_case("nodal_shell_linear.inp", text, &model,
+                                &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    nl_displacement = result.displacements[4 * 3];
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+    used_nl = 0;
+    STRUCT_REQUIRE(build_shell_strip(ngeom, sizeof(ngeom), &used_nl, 2, 2.0,
+                                     1.0, 0.1, 0.2, 0.5, 1, 1000.0, 0.0, 0.0,
+                                     0.0),
+                   "构造变厚度非线性壳输入失败");
+    STRUCT_REQUIRE(struct_append(
+                       ngeom, sizeof(ngeom), &used_nl,
+                       "*BOUNDARY\nLEFT,1,6\n*STEP,NLGEOM\n*STATIC\n"
+                       "*CLOAD\n5,1,0.005\n6,1,0.005\n*END STEP\n"),
+                   "追加非线性壳载荷失败");
+    status = run_structure_case("nodal_shell_nlgeom.inp", ngeom, &model,
+                                &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(fabs(result.displacements[4 * 3] - nl_displacement) <
+                     1.0e-3 * fabs(nl_displacement),
+                 "小载荷下变厚度壳几何非线性结果应与线性一致");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
 /*
  * 运行全部阶段3结构单元和整体算例测试。
  * argc、argv：命令行参数，可选第一个参数为测试工作目录。
@@ -1628,6 +2443,9 @@ int main(int argc, char *argv[])
     test_thermal_extended();
     test_temperature_dependent_structures();
     test_centrifugal_structures();
+    test_nodal_thickness_shell_modules();
+    test_nodal_thickness_analytic_quad();
+    test_nodal_thickness_overall();
     if (g_struct_failures == 0) {
         printf("结构单元测试通过：%d 项检查\n", g_struct_checks);
     } else {

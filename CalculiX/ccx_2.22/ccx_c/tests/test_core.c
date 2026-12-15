@@ -523,6 +523,189 @@ static void expect_parse_failure(const char *name, const char *text,
 }
 
 /*
+ * 检查 *NODAL THICKNESS 与 *SHELL SECTION,NODAL THICKNESS 的解析、字段保存
+ * 和错误边界。
+ */
+static void test_nodal_thickness_parser(void)
+{
+    static const char *const valid =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,2,3,4\n"
+        "*NSET,NSET=NS1\n2,3\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=EL,OFFSET=0.,NODAL THICKNESS\n"
+        "0.5\n"
+        "*NODAL THICKNESS\n"
+        "1,0.1\nNS1,0.2\n4,0.4\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    static const char *const missing_node =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,2,3,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=EL,NODAL THICKNESS\n0.5\n"
+        "*NODAL THICKNESS\n1,0.1\n2,0.1\n3,0.1\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    static const char *const duplicate =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,2,3,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=EL,NODAL THICKNESS\n0.5\n"
+        "*NODAL THICKNESS\n1,0.1\n1,0.2\n2,0.1\n3,0.1\n4,0.1\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    static const char *const nonpositive =
+        "*NODE,NSET=NALL\n1,0,0,0\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*NODAL THICKNESS\n1,0.\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    static const char *const nonfinite =
+        "*NODE,NSET=NALL\n1,0,0,0\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*NODAL THICKNESS\n1,nan\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    static const char *const unknown_node =
+        "*NODE,NSET=NALL\n1,0,0,0\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*NODAL THICKNESS\n9,0.1\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    static const char *const unknown_set =
+        "*NODE,NSET=NALL\n1,0,0,0\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*NODAL THICKNESS\nMISSING,0.1\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    static const char *const empty_data =
+        "*NODE,NSET=NALL\n1,0,0,0\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*NODAL THICKNESS\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    static const char *const inside_step =
+        "*NODE,NSET=NALL\n1,0,0,0\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*STEP\n*STATIC\n*NODAL THICKNESS\n1,0.1\n*END STEP\n";
+    static const char *const beam_multi_value =
+        "*NODE,NSET=NALL\n1,0,0,0\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*NODAL THICKNESS\n1,0.1,0.2\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    static const char *const beam_section_option =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0,0,1\n"
+        "*ELEMENT,TYPE=B31,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=RECT,"
+        "NODAL THICKNESS\n0.1,0.05\n1.,0.,0.\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    static const char *const nonzero_offset =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,2,3,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=EL,OFFSET=0.1,"
+        "NODAL THICKNESS\n0.5\n"
+        "*NODAL THICKNESS\nNALL,0.1\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    static const char *const option_with_value =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,2,3,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=EL,NODAL THICKNESS=1\n0.5\n"
+        "*NODAL THICKNESS\nNALL,0.1\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    static const char *const unknown_option =
+        "*NODE,NSET=NALL\n1,0,0,0\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*NODAL THICKNESS,FOO=1\n1,0.1\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    static const char *const missing_thickness =
+        "*NODE,NSET=NALL\n1,0,0,0\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*NODAL THICKNESS\n1\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    static const char *const section_before_nodal =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,2,3,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=EL,NODAL THICKNESS\n0.5\n"
+        "*NODAL THICKNESS\nNALL,0.2\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    static const char *const contact_nodal =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n5,0.5,0.5,0.1\n"
+        "*NSET,NSET=NSLAV\n5\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,2,3,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=EL,NODAL THICKNESS\n0.5\n"
+        "*NODAL THICKNESS\nNALL,0.2\n"
+        "*SURFACE,NAME=SMAST\n1,S2\n"
+        "*SURFACE,NAME=SSLAV,TYPE=NODE\nNSLAV\n"
+        "*SURFACE INTERACTION,NAME=SI1\n"
+        "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR\n1000.\n"
+        "*CONTACT PAIR,INTERACTION=SI1,TYPE=NODE TO SURFACE\nSSLAV,SMAST\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxError error;
+    int status;
+    int i;
+
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("nodal_thickness_valid.inp", valid, &model,
+                             &spec, &error);
+    REQUIRE(status == CCX_OK, error.message);
+    REQUIRE(model.section_count == 1, "壳截面应已建立");
+    CHECK(model.sections[0].nodal_thickness == 1,
+          "壳截面应保存 NODAL THICKNESS 标志");
+    CHECK(fabs(model.sections[0].area - 0.5) < 1.0e-14,
+          "壳截面名义厚度应保留");
+    CHECK(ccx_model_get_nodal_thickness(&model, 0, NULL) == 1 &&
+              fabs(model.nodes[0].nodal_thickness - 0.1) < 1.0e-14,
+          "节点 1 厚度应为 0.1");
+    for (i = 1; i <= 2; ++i) {
+        CHECK(model.nodes[i].nodal_thickness_defined &&
+                  fabs(model.nodes[i].nodal_thickness - 0.2) < 1.0e-14,
+              "节点集展开后的节点厚度应为 0.2");
+    }
+    CHECK(model.nodes[3].nodal_thickness_defined &&
+              fabs(model.nodes[3].nodal_thickness - 0.4) < 1.0e-14,
+          "节点 4 厚度应为 0.4");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = parse_text_case("nodal_thickness_before_section.inp",
+                             section_before_nodal, &model, &spec, &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(model.sections[0].nodal_thickness == 1,
+          "节点厚度置于截面之前也应解析成功");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    expect_parse_failure("nodal_thickness_missing_node.inp", missing_node,
+                         "缺少节点");
+    expect_parse_failure("nodal_thickness_duplicate.inp", duplicate, "重复");
+    expect_parse_failure("nodal_thickness_nonpositive.inp", nonpositive, "正");
+    expect_parse_failure("nodal_thickness_nonfinite.inp", nonfinite, "有限");
+    expect_parse_failure("nodal_thickness_unknown_node.inp", unknown_node,
+                         "不存在");
+    expect_parse_failure("nodal_thickness_unknown_set.inp", unknown_set,
+                         "不存在");
+    expect_parse_failure("nodal_thickness_empty.inp", empty_data, "缺少数据");
+    expect_parse_failure("nodal_thickness_inside_step.inp", inside_step,
+                         "*STEP 之前");
+    expect_parse_failure("nodal_thickness_beam_multi.inp", beam_multi_value,
+                         "未支持");
+    expect_parse_failure("beam_section_nodal_thickness.inp",
+                         beam_section_option, "未支持");
+    expect_parse_failure("shell_section_nodal_offset.inp", nonzero_offset,
+                         "OFFSET");
+    expect_parse_failure("shell_section_nodal_value.inp", option_with_value,
+                         "无值选项");
+    expect_parse_failure("nodal_thickness_option.inp", unknown_option,
+                         "不支持");
+    expect_parse_failure("nodal_thickness_missing_value.inp", missing_thickness,
+                         "需要");
+    expect_parse_failure("nodal_thickness_contact.inp", contact_nodal,
+                         "接触或绑定");
+}
+
+/*
  * 检查缺失材料、非法截面、缺失弹性常数、重复定义和未支持关键字或选项。
  */
 static void test_input_errors(void)
@@ -1259,6 +1442,7 @@ int main(int argc, char **argv)
     test_single_bar();
     test_two_bar_truss();
     test_input_errors();
+    test_nodal_thickness_parser();
     test_centrifugal_parser();
     test_centrifugal_dat_output();
     test_dangling_dof();

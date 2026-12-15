@@ -63,6 +63,7 @@ typedef enum CcxBlock {
     BLOCK_DENSITY,
     BLOCK_BEAM_SECTION,
     BLOCK_SHELL_SECTION,
+    BLOCK_NODAL_THICKNESS,
     BLOCK_EQUATION,
     BLOCK_SURFACE,
     BLOCK_SURFACE_INTERACTION,
@@ -133,6 +134,7 @@ typedef struct CcxParserState {
     double beam_dim2;                                     /* 梁截面局部 2 方向尺寸。 */
     double beam_params[6];                                /* 当前梁截面参数数组。 */
     double beam_axis[3];                                  /* 梁截面局部 1 方向参考向量。 */
+    int shell_nodal_thickness;                            /* 当前 *SHELL SECTION 是否带 NODAL THICKNESS。 */
     ccx_int active_amplitude;                             /* 当前振幅索引，无则为 -1。 */
     ccx_int load_amplitude;                               /* 当前载荷块的振幅索引，无则为 -1。 */
     ccx_int boundary_amplitude;                           /* 当前 *BOUNDARY 的振幅索引，无则为 -1。 */
@@ -452,6 +454,7 @@ static int finish_block(CcxParserState *state)
     case BLOCK_INITIAL_CONDITIONS:
     case BLOCK_SURFACE:
     case BLOCK_KINEMATIC:
+    case BLOCK_NODAL_THICKNESS:
         if (state->block_data_count == 0) {
             ccx_error_set(state->error, CCX_ERR_INPUT, line,
                           "关键字 %s 缺少数据行", state->last_keyword);
@@ -2128,11 +2131,85 @@ static int parse_shell_section_data(CcxParserState *state, char *fields[],
                       "*SHELL SECTION 需要且只能给出正的厚度");
         return state->error->code;
     }
-    status = ccx_model_add_shell_section(state->model, state->section_elset,
-                                         state->section_material, thickness,
-                                         state->error);
+    status = ccx_model_add_shell_section_nodal(
+        state->model, state->section_elset, state->section_material,
+        thickness, state->shell_nodal_thickness, state->error);
     stamp_error_line(state);
     return status;
+}
+
+/*
+ * 解析 *NODAL THICKNESS 数据行：节点号或节点集、壳厚度。
+ * state：解析器状态；fields：数据字段；count：字段数量。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ * 仅支持壳使用的单厚度形式；多于一个厚度值按未支持的梁节点厚度格式报错。
+ */
+static int parse_nodal_thickness_data(CcxParserState *state, char *fields[],
+                                      int count)
+{
+    ccx_int token_id;
+    ccx_int node_index;
+    ccx_int set_index;
+    double thickness;
+    int status;
+    size_t i;
+
+    if (count < 2) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*NODAL THICKNESS 数据行需要 节点或集合,厚度");
+        return state->error->code;
+    }
+    if (count > 2) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*NODAL THICKNESS 只支持壳的单厚度形式；"
+                      "梁节点厚度多值格式未支持");
+        return state->error->code;
+    }
+    if (!ccx_parse_double(fields[1], &thickness) ||
+        !(thickness > 0.0) || !isfinite(thickness)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*NODAL THICKNESS 厚度必须为正的有限数");
+        return state->error->code;
+    }
+    if (ccx_parse_int64(fields[0], &token_id)) {
+        node_index = ccx_model_find_node(state->model, token_id);
+        if (node_index == CCX_INDEX_NONE) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*NODAL THICKNESS 引用了不存在的节点：%" PRId64,
+                          token_id);
+            return state->error->code;
+        }
+        return ccx_model_set_nodal_thickness(state->model, node_index,
+                                             thickness, state->error);
+    }
+    set_index = ccx_model_find_node_set(state->model, fields[0]);
+    if (set_index == CCX_INDEX_NONE) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*NODAL THICKNESS 引用了不存在的节点集合：%s",
+                      fields[0]);
+        return state->error->code;
+    }
+    if (state->model->node_sets[set_index].count == 0) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*NODAL THICKNESS 引用的节点集合为空：%s", fields[0]);
+        return state->error->code;
+    }
+    for (i = 0; i < (size_t)state->model->node_sets[set_index].count; ++i) {
+        node_index = ccx_model_find_node(
+            state->model, state->model->node_sets[set_index].ids[i]);
+        if (node_index == CCX_INDEX_NONE) {
+            ccx_error_set(state->error, CCX_ERR_MODEL, state->line,
+                          "*NODAL THICKNESS 节点集合引用了不存在的节点");
+            return state->error->code;
+        }
+        status = ccx_model_set_nodal_thickness(state->model, node_index,
+                                               thickness, state->error);
+        stamp_error_line(state);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    return CCX_OK;
 }
 
 /*
@@ -3138,6 +3215,9 @@ static int process_data_line(CcxParserState *state, char *line)
         break;
     case BLOCK_SHELL_SECTION:
         status = parse_shell_section_data(state, fields, count);
+        break;
+    case BLOCK_NODAL_THICKNESS:
+        status = parse_nodal_thickness_data(state, fields, count);
         break;
     case BLOCK_EQUATION:
         status = parse_equation_data(state, fields, count);
@@ -4159,6 +4239,11 @@ static int handle_beam_section(CcxParserState *state, const CcxKeyword *keyword)
                       "*BEAM SECTION 必须位于 *STEP 之前");
         return state->error->code;
     }
+    if (find_option(keyword, "NODAL THICKNESS") != NULL) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*BEAM SECTION 的 NODAL THICKNESS 节点厚度未支持");
+        return state->error->code;
+    }
     status = validate_options(keyword, allowed,
                               sizeof(allowed) / sizeof(allowed[0]), state);
     if (status != CCX_OK) {
@@ -4213,10 +4298,13 @@ static int handle_beam_section(CcxParserState *state, const CcxKeyword *keyword)
  */
 static int handle_shell_section(CcxParserState *state, const CcxKeyword *keyword)
 {
-    static const char *const allowed[] = {"ELSET", "MATERIAL", "OFFSET"};
+    static const char *const allowed[] = {
+        "ELSET", "MATERIAL", "OFFSET", "NODAL THICKNESS"
+    };
     const char *elset;
     const char *material;
     const char *offset;
+    const char *nodal_thickness;
     double offset_value = 0.0;
     int status;
 
@@ -4244,6 +4332,12 @@ static int handle_shell_section(CcxParserState *state, const CcxKeyword *keyword
                       "阶段3壳截面只支持 OFFSET=0");
         return state->error->code;
     }
+    nodal_thickness = find_option(keyword, "NODAL THICKNESS");
+    if (nodal_thickness != NULL && *nodal_thickness != '\0') {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*SHELL SECTION 的 NODAL THICKNESS 是无值选项");
+        return state->error->code;
+    }
     if (strlen(elset) >= sizeof(state->section_elset) ||
         strlen(material) >= sizeof(state->section_material)) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
@@ -4253,7 +4347,31 @@ static int handle_shell_section(CcxParserState *state, const CcxKeyword *keyword
     snprintf(state->section_elset, sizeof(state->section_elset), "%s", elset);
     snprintf(state->section_material, sizeof(state->section_material), "%s",
              material);
+    state->shell_nodal_thickness = (nodal_thickness != NULL) ? 1 : 0;
     begin_block(state, BLOCK_SHELL_SECTION);
+    return CCX_OK;
+}
+
+/*
+ * 处理 *NODAL THICKNESS 关键字：定义壳节点厚度表。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+static int handle_nodal_thickness(CcxParserState *state,
+                                  const CcxKeyword *keyword)
+{
+    int status;
+
+    if (state->spec->has_step) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*NODAL THICKNESS 必须位于 *STEP 之前");
+        return state->error->code;
+    }
+    status = validate_options(keyword, NULL, 0, state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    begin_block(state, BLOCK_NODAL_THICKNESS);
     return CCX_OK;
 }
 
@@ -5681,6 +5799,8 @@ static int process_keyword_line(CcxParserState *state, char *line)
         status = handle_beam_section(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*SHELL SECTION")) {
         status = handle_shell_section(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*NODAL THICKNESS")) {
+        status = handle_nodal_thickness(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*EQUATION")) {
         status = handle_equation(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*SURFACE")) {
@@ -5831,6 +5951,22 @@ static int validate_final_state(CcxParserState *state)
                           pair->interaction);
             return state->error->code;
         }
+    }
+    if (state->model->contact_pair_count > 0 ||
+        state->model->tie_count > 0) {
+        for (i = 0; i < (size_t)state->model->section_count; ++i) {
+            if (state->model->sections[i].kind == CCX_SECTION_SHELL &&
+                state->model->sections[i].nodal_thickness) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                              "接触或绑定暂不支持壳节点厚度");
+                return state->error->code;
+            }
+        }
+    }
+    if (ccx_model_validate_nodal_thickness_sections(state->model,
+                                                    state->error) != CCX_OK) {
+        stamp_error_line(state);
+        return state->error->code;
     }
     return CCX_OK;
 }

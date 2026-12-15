@@ -171,3 +171,14 @@
 | 动力快照 S/E 重算与输出 | `src/output.c` 的 `write_dat_dynamic_file`、`write_frd_dynamic_file`；`src/dynamics.c` 的 `dyn_output_stride` | 每个输出快照调用共享线性结果入口，写出积分点/节点 S/E 块；频率取输出项频率的局部最大公约数，不调用外部后处理库 |
 | 节点等效塑性应变外推 | `src/nlgeom.c` 的 `nl_prepare_result`、`nl_collect_element_results`；`include/analysis.h` 的 `CcxStaticResult.nodal_equivalent_plastic_strain` | 使用既有最小二乘/外推规则处理单分量等效塑性应变，无新增数值库 |
 | ROT/NT/PE 输出块 | `src/output.c` 的 `write_dat_rotation_values`、`write_dat_temperature`、`write_frd_rotation_values`、`write_frd_pe`；`src/input.c` 的分量解析和 `*STEP` 复位 | 固定列宽格式化写出；温度覆盖读取复用 `CcxAnalysisSpec` 温度记录，无新增数值库 |
+
+## 阶段21壳节点厚度扩展后的数值实现登记
+
+阶段21仍只调用 SPOOLES 和 ARPACK，未引入新的外部数值库；节点厚度表、壳局部厚度插值和所有壳刚度/质量/载荷/几何刚度修改均在 C 代码中实现。
+
+| 计算 | 局部实现位置 | 说明 |
+| --- | --- | --- |
+| 节点厚度存储与校验 | `src/model.c` 的 `ccx_model_set_nodal_thickness`、`ccx_model_get_nodal_thickness`、`ccx_model_element_nodal_thickness`、`ccx_model_validate_nodal_thickness_sections` | 逐节点正有限厚度、重复定义检查和截面节点完整性检查，不使用外部库 |
+| 壳厚度插值 | `include/shell.h` 的 `ccx_shell_geometry_init_nodal`、`ccx_shell_thickness_at`；`src/shell.c` 的 `shell_shape_thickness` | 复用既有壳形函数在积分点加权节点厚度；均匀节点厚度退化为统一厚度 |
+| 局部厚度壳单元积分 | `src/shell.c` 的 `ccx_shell_stiffness`、`ccx_shell_mass`、`ccx_shell_geometric_stiffness`、`ccx_shell_gravity_load`、`ccx_shell_centrifugal_load`、`ccx_shell_thermal_load` | 各积分点按局部 `t`/`t³/12` 缩放既有矩阵和载荷积分，不改变壳高斯规则 |
+| 壳几何构造与分析路径 | `src/analysis.c`、`src/dynamics.c`、`src/nlgeom.c` 的壳几何构造分支 | 从模型逐节点厚度构造 `CcxShellGeometry`，接入线性静力、模态/屈曲、动力和几何非线性；不改动 SPOOLES/ARPACK 适配层 |
