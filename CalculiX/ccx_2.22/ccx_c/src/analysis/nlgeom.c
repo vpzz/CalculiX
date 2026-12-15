@@ -84,16 +84,29 @@ static int nl_validate_geometry(const CcxModel *model,
                 material_nonlinear = ccx_material_is_nonlinear(material);
             }
         }
-        if (info->category == CCX_CATEGORY_SOLID && info->dimension != 3) {
+        if (info->category == CCX_CATEGORY_SOLID && info->dimension == 2 &&
+            spec->nlgeom) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                           "非线性静力暂不支持二维实体单元：%" PRId64,
+                          element->id);
+            return error->code;
+        }
+        if (info->category == CCX_CATEGORY_SOLID && info->dimension == 2 &&
+            !spec->nlgeom && has_material_nonlinear &&
+            !nl_solid_2d_material_supported(element->type)) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "二维实体的材料非线性静力只支持平面应变 "
+                          "CPE3/CPE4/CPE6/CPE8 或轴对称 "
+                          "CAX3/CAX4/CAX6/CAX8 完全积分单元：%" PRId64,
                           element->id);
             return error->code;
         }
         if (spec->temperature_count > 0) {
             int temperature_category_supported =
                 ((info->category == CCX_CATEGORY_SOLID &&
-                  info->dimension == 3) ||
+                  (info->dimension == 3 ||
+                   (info->dimension == 2 &&
+                    nl_solid_2d_material_supported(element->type)))) ||
                  info->category == CCX_CATEGORY_TRUSS ||
                  info->category == CCX_CATEGORY_BEAM ||
                  info->category == CCX_CATEGORY_SHELL) ? 1 : 0;
@@ -135,11 +148,34 @@ static int nl_validate_geometry(const CcxModel *model,
         }
         if (material_nonlinear &&
             (info->category != CCX_CATEGORY_SOLID ||
-             info->dimension != 3)) {
+             (info->dimension != 3 && info->dimension != 2))) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                           "材料非线性（塑性、超弹性或蠕变）只支持三维实体单元：%" PRId64,
                           element->id);
             return error->code;
+        }
+        if (material_nonlinear && info->category == CCX_CATEGORY_SOLID &&
+            info->dimension == 2) {
+            if (!nl_solid_2d_material_supported(element->type)) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "二维实体的材料非线性只支持平面应变 "
+                              "CPE3/CPE4/CPE6/CPE8 或轴对称 "
+                              "CAX3/CAX4/CAX6/CAX8 完全积分单元：%" PRId64,
+                              element->id);
+                return error->code;
+            }
+            if (material != NULL && material->hyperelastic_defined) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "二维实体暂不支持 *HYPERELASTIC 材料：%" PRId64,
+                              element->id);
+                return error->code;
+            }
+            if (material != NULL && material->creep_defined) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "二维实体暂不支持 *CREEP 材料：%" PRId64,
+                              element->id);
+                return error->code;
+            }
         }
         if (material != NULL && material->hyperelastic_defined &&
             !spec->nlgeom) {
@@ -150,7 +186,7 @@ static int nl_validate_geometry(const CcxModel *model,
         if (small_strain_material &&
             info->category != CCX_CATEGORY_SOLID) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "材料非线性静力未启用 *NLGEOM 时只支持三维实体单元：%" PRId64,
+                          "材料非线性静力未启用 *NLGEOM 时只支持实体单元：%" PRId64,
                           element->id);
             return error->code;
         }

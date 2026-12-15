@@ -5,7 +5,87 @@
 #include "nlgeom_internal.h"
 
 /*
- * 计算三维实体单元的当前位置内力和切线刚度，并更新积分点试验材料状态。
+ * 判断二维实体单元类型是否属于小应变材料非线性支持范围。
+ * type：单元类型。
+ * 返回值：平面应变 CPE3/CPE4/CPE6/CPE8 或轴对称 CAX3/CAX4/CAX6/CAX8
+ * 完全积分单元返回 1，其余类型（含 CPS* 和二维减缩单元）返回 0。
+ */
+int nl_solid_2d_material_supported(CcxElementType type)
+{
+    return type == CCX_ELEMENT_CPE3 || type == CCX_ELEMENT_CPE4 ||
+           type == CCX_ELEMENT_CPE6 || type == CCX_ELEMENT_CPE8 ||
+           type == CCX_ELEMENT_CAX3 || type == CCX_ELEMENT_CAX4 ||
+           type == CCX_ELEMENT_CAX6 || type == CCX_ELEMENT_CAX8;
+}
+
+/*
+ * 计算二维实体单元积分点的体积权重和轴对称半径。
+ * geometry：实体单元几何；shape：当前积分点形状函数；rule_weight：积分规则
+ * 权重；volume_weight：输出面积乘厚度或 2*pi*r 的体积权重；radius：输出轴对称
+ * 半径，非轴对称单元写 0；error：错误对象。
+ * 返回值：成功返回 CCX_OK，轴对称积分点半径非正或非有限返回 CCX_ERR_MODEL。
+ * 平面应变单元使用截面厚度，轴对称单元使用 2*pi*r 体积测度。
+ */
+static int nl_solid_measure_2d(const CcxSolidGeometry *geometry,
+                               const CcxSolidShape *shape, double rule_weight,
+                               double *volume_weight, double *radius,
+                               CcxError *error)
+{
+    double point_radius = 0.0;
+    int i;
+
+    if (ccx_element_type_is_axisymmetric(geometry->type)) {
+        for (i = 0; i < geometry->node_count; ++i) {
+            point_radius += shape->shape[i] * geometry->node_coordinates[i][0];
+        }
+        if (!(point_radius > 0.0) || !isfinite(point_radius)) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "轴对称单元积分点半径必须为正");
+            return error->code;
+        }
+        *volume_weight = rule_weight * shape->jacobian_det * 2.0 * CCX_NL_PI *
+                         point_radius;
+    } else {
+        *volume_weight = rule_weight * shape->jacobian_det *
+                         geometry->thickness;
+    }
+    *radius = point_radius;
+    return CCX_OK;
+}
+
+/*
+ * 形成二维实体单元积分点的应变-位移矩阵 B，列顺序为节点径向/水平与轴向/
+ * 竖向自由度交替排列。
+ * geometry：二维实体几何；shape：形状函数；radius：轴对称半径；b_matrix：
+ * 输出 6x60 矩阵，行顺序为 xx、yy、zz、xy、xz、yz。
+ * 平面应变固定 zz 与 xz、yz 应变为零；轴对称把 zz 作为环向应变并对径向自由度
+ * 填入形状函数除以半径的项。
+ */
+static void nl_solid_b_matrix_2d(const CcxSolidGeometry *geometry,
+                                 const CcxSolidShape *shape, double radius,
+                                 double b_matrix[CCX_SOLID_COMPONENTS]
+                                                 [CCX_MAX_ELEMENT_DOFS])
+{
+    int node;
+    int col;
+    int axisymmetric = ccx_element_type_is_axisymmetric(geometry->type);
+
+    memset(b_matrix, 0,
+           CCX_SOLID_COMPONENTS * CCX_MAX_ELEMENT_DOFS * sizeof(**b_matrix));
+    for (node = 0; node < geometry->node_count; ++node) {
+        col = node * 2;
+        b_matrix[0][col] = shape->derivative_global[node][0];
+        b_matrix[1][col + 1] = shape->derivative_global[node][1];
+        b_matrix[3][col] = shape->derivative_global[node][1];
+        b_matrix[3][col + 1] = shape->derivative_global[node][0];
+        if (axisymmetric) {
+            b_matrix[2][col] = shape->shape[node] / radius;
+        }
+    }
+}
+
+/*
+ * 计算三维或二维实体单元的当前位置内力和切线刚度，并更新积分点试验材料状态。
  * cache：单元缓存；u_local：单元局部自由度总位移；f_local：输出局部内力；
  * k_local：输出局部切线矩阵，传 NULL 时跳过；points：可选积分点结果数组；
  * point_count：可选输出积分点数量；history：增量开始时已提交的积分点材料历史；
@@ -15,8 +95,11 @@
  * time_increment：当前增量的时间增量；step_time：增量结束时的分析步时间；
  * error：错误对象。
  * 返回值：成功返回 CCX_OK，变形梯度非正或材料更新失败返回相应错误码。
- * 小应变模式下应变取位移梯度的对称部分且不装配几何刚度；大变形模式采用
- * 总拉格朗日 Green-Lagrange 应变和第二 Piola-Kirchhoff 应力。
+ * 小应变模式下三维应变取位移梯度的对称部分且不装配几何刚度；大变形模式采用
+ * 总拉格朗日 Green-Lagrange 应变和第二 Piola-Kirchhoff 应力。二维实体仅支持
+ * 小应变材料非线性：平面应变按 [xx,yy,0,xy,0,0] 应变装配，轴对称使用
+ * [rr,轴向,环向,rz,0,0] 应变和 2*pi*r 体积测度；二维装配仅使用与二维自由度
+ * 对应的 B 行，但材料更新始终使用完整六分量应变和切线。
  */
 int nl_solid_internal(const CcxNlElementCache *cache,
                              const double *u_local, double *f_local,
@@ -44,9 +127,11 @@ int nl_solid_internal(const CcxNlElementCache *cache,
     double stress_matrix[3][3];
     double b_matrix[CCX_SOLID_COMPONENTS][CCX_MAX_ELEMENT_DOFS];
     double db_matrix[CCX_SOLID_COMPONENTS][CCX_MAX_ELEMENT_DOFS];
-    double volume_weight;
-    double determinant;
+    double volume_weight = 0.0;
+    double radius = 0.0;
+    double determinant = 0.0;
     double value;
+    int dimension = cache->solid.dimension;
     int dof_count;
     int small_strain = cache->small_strain;
     int hyperelastic = cache->material->hyperelastic_defined;
@@ -61,9 +146,32 @@ int nl_solid_internal(const CcxNlElementCache *cache,
     int status;
 
     if (cache->info->category != CCX_CATEGORY_SOLID ||
-        cache->solid.dimension != 3) {
+        (dimension != 2 && dimension != 3)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "非线性实体单元只支持三维实体");
+                      "非线性实体单元只支持二维或三维实体");
+        return error->code;
+    }
+    if (dimension == 2 && !small_strain) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "二维实体非线性静力只支持小应变材料非线性");
+        return error->code;
+    }
+    if (dimension == 2 &&
+        !nl_solid_2d_material_supported(cache->element->type)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "二维实体的材料非线性只支持平面应变和轴对称完全积分"
+                      "实体单元：%" PRId64,
+                      cache->element->id);
+        return error->code;
+    }
+    if (dimension == 2 && hyperelastic) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "二维实体暂不支持 *HYPERELASTIC 材料");
+        return error->code;
+    }
+    if (dimension == 2 && cache->material->creep_defined) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "二维实体暂不支持 *CREEP 材料");
         return error->code;
     }
     rule = ccx_solid_quadrature(cache->element->type);
@@ -72,7 +180,7 @@ int nl_solid_internal(const CcxNlElementCache *cache,
         return error->code;
     }
     ccx_material_history_init(&zero_history);
-    dof_count = cache->node_count * 3;
+    dof_count = cache->node_count * cache->solid.dof_per_node;
     memset(f_local, 0, (size_t)dof_count * sizeof(*f_local));
     if (k_local != NULL) {
         memset(k_local, 0,
@@ -84,84 +192,101 @@ int nl_solid_internal(const CcxNlElementCache *cache,
         if (status != CCX_OK) {
             return status;
         }
-        for (i = 0; i < 3; ++i) {
-            for (j = 0; j < 3; ++j) {
-                deformation[i][j] = (i == j) ? 1.0 : 0.0;
-            }
-        }
-        for (a = 0; a < cache->node_count; ++a) {
-            for (i = 0; i < 3; ++i) {
-                for (j = 0; j < 3; ++j) {
-                    deformation[i][j] += u_local[a * 3 + i] *
-                                         shape.derivative_global[a][j];
-                }
-            }
-        }
-        determinant = nl_mat3_det(deformation);
-        if (!(determinant > 1.0e-12) || !isfinite(determinant)) {
-            ccx_error_set(error, CCX_ERR_MODEL, 0,
-                          "实体单元变形梯度行列式非正：%" PRId64,
-                          cache->element->id);
-            return error->code;
-        }
         memset(b_matrix, 0, sizeof(b_matrix));
-        if (small_strain) {
-            strain[0] = deformation[0][0] - 1.0;
-            strain[1] = deformation[1][1] - 1.0;
-            strain[2] = deformation[2][2] - 1.0;
-            strain[3] = deformation[0][1] + deformation[1][0];
-            strain[4] = deformation[0][2] + deformation[2][0];
-            strain[5] = deformation[1][2] + deformation[2][1];
-            for (a = 0; a < cache->node_count; ++a) {
-                int col_x = a * 3;
-                int col_y = a * 3 + 1;
-                int col_z = a * 3 + 2;
-                double n0 = shape.derivative_global[a][0];
-                double n1 = shape.derivative_global[a][1];
-                double n2 = shape.derivative_global[a][2];
-                b_matrix[0][col_x] = n0;
-                b_matrix[1][col_y] = n1;
-                b_matrix[2][col_z] = n2;
-                b_matrix[3][col_x] = n1;
-                b_matrix[3][col_y] = n0;
-                b_matrix[4][col_x] = n2;
-                b_matrix[4][col_z] = n0;
-                b_matrix[5][col_y] = n2;
-                b_matrix[5][col_z] = n1;
+        if (dimension == 2) {
+            status = nl_solid_measure_2d(&cache->solid, &shape,
+                                         rule->points[point].weight,
+                                         &volume_weight, &radius, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            nl_solid_b_matrix_2d(&cache->solid, &shape, radius, b_matrix);
+            for (i = 0; i < CCX_SOLID_COMPONENTS; ++i) {
+                strain[i] = 0.0;
+                for (j = 0; j < dof_count; ++j) {
+                    strain[i] += b_matrix[i][j] * u_local[j];
+                }
             }
         } else {
             for (i = 0; i < 3; ++i) {
                 for (j = 0; j < 3; ++j) {
-                    right_cauchy[i][j] = 0.0;
-                    for (k = 0; k < 3; ++k) {
-                        right_cauchy[i][j] += deformation[k][i] *
-                                              deformation[k][j];
+                    deformation[i][j] = (i == j) ? 1.0 : 0.0;
+                }
+            }
+            for (a = 0; a < cache->node_count; ++a) {
+                for (i = 0; i < 3; ++i) {
+                    for (j = 0; j < 3; ++j) {
+                        deformation[i][j] += u_local[a * 3 + i] *
+                                             shape.derivative_global[a][j];
                     }
                 }
             }
-            strain[0] = 0.5 * (right_cauchy[0][0] - 1.0);
-            strain[1] = 0.5 * (right_cauchy[1][1] - 1.0);
-            strain[2] = 0.5 * (right_cauchy[2][2] - 1.0);
-            strain[3] = right_cauchy[0][1];
-            strain[4] = right_cauchy[0][2];
-            strain[5] = right_cauchy[1][2];
-            for (a = 0; a < cache->node_count; ++a) {
-                for (i = 0; i < 3; ++i) {
-                    int col = a * 3 + i;
+            determinant = nl_mat3_det(deformation);
+            if (!(determinant > 1.0e-12) || !isfinite(determinant)) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "实体单元变形梯度行列式非正：%" PRId64,
+                              cache->element->id);
+                return error->code;
+            }
+            if (small_strain) {
+                strain[0] = deformation[0][0] - 1.0;
+                strain[1] = deformation[1][1] - 1.0;
+                strain[2] = deformation[2][2] - 1.0;
+                strain[3] = deformation[0][1] + deformation[1][0];
+                strain[4] = deformation[0][2] + deformation[2][0];
+                strain[5] = deformation[1][2] + deformation[2][1];
+                for (a = 0; a < cache->node_count; ++a) {
+                    int col_x = a * 3;
+                    int col_y = a * 3 + 1;
+                    int col_z = a * 3 + 2;
                     double n0 = shape.derivative_global[a][0];
                     double n1 = shape.derivative_global[a][1];
                     double n2 = shape.derivative_global[a][2];
-                    b_matrix[0][col] = deformation[i][0] * n0;
-                    b_matrix[1][col] = deformation[i][1] * n1;
-                    b_matrix[2][col] = deformation[i][2] * n2;
-                    b_matrix[3][col] = deformation[i][0] * n1 +
-                                       deformation[i][1] * n0;
-                    b_matrix[4][col] = deformation[i][0] * n2 +
-                                       deformation[i][2] * n0;
-                    b_matrix[5][col] = deformation[i][1] * n2 +
-                                       deformation[i][2] * n1;
+                    b_matrix[0][col_x] = n0;
+                    b_matrix[1][col_y] = n1;
+                    b_matrix[2][col_z] = n2;
+                    b_matrix[3][col_x] = n1;
+                    b_matrix[3][col_y] = n0;
+                    b_matrix[4][col_x] = n2;
+                    b_matrix[4][col_z] = n0;
+                    b_matrix[5][col_y] = n2;
+                    b_matrix[5][col_z] = n1;
+                }
+            } else {
+                for (i = 0; i < 3; ++i) {
+                    for (j = 0; j < 3; ++j) {
+                        right_cauchy[i][j] = 0.0;
+                        for (k = 0; k < 3; ++k) {
+                            right_cauchy[i][j] += deformation[k][i] *
+                                                  deformation[k][j];
+                        }
+                    }
+                }
+                strain[0] = 0.5 * (right_cauchy[0][0] - 1.0);
+                strain[1] = 0.5 * (right_cauchy[1][1] - 1.0);
+                strain[2] = 0.5 * (right_cauchy[2][2] - 1.0);
+                strain[3] = right_cauchy[0][1];
+                strain[4] = right_cauchy[0][2];
+                strain[5] = right_cauchy[1][2];
+                for (a = 0; a < cache->node_count; ++a) {
+                    for (i = 0; i < 3; ++i) {
+                        int col = a * 3 + i;
+                        double n0 = shape.derivative_global[a][0];
+                        double n1 = shape.derivative_global[a][1];
+                        double n2 = shape.derivative_global[a][2];
+                        b_matrix[0][col] = deformation[i][0] * n0;
+                        b_matrix[1][col] = deformation[i][1] * n1;
+                        b_matrix[2][col] = deformation[i][2] * n2;
+                        b_matrix[3][col] = deformation[i][0] * n1 +
+                                           deformation[i][1] * n0;
+                        b_matrix[4][col] = deformation[i][0] * n2 +
+                                           deformation[i][2] * n0;
+                        b_matrix[5][col] = deformation[i][1] * n2 +
+                                           deformation[i][2] * n1;
+                    }
                 }
             }
+            volume_weight = rule->points[point].weight * shape.jacobian_det;
         }
         memset(thermal_strain, 0, sizeof(thermal_strain));
         delta_temperature = 0.0;
@@ -234,7 +359,6 @@ int nl_solid_internal(const CcxNlElementCache *cache,
         stress_matrix[2][0] = stress[4];
         stress_matrix[1][2] = stress[5];
         stress_matrix[2][1] = stress[5];
-        volume_weight = rule->points[point].weight * shape.jacobian_det;
         for (i = 0; i < CCX_SOLID_COMPONENTS; ++i) {
             for (j = 0; j < dof_count; ++j) {
                 value = 0.0;

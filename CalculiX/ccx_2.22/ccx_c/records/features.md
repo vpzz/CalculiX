@@ -1,4 +1,4 @@
-# 阶段1至阶段9功能与模块对应表（含阶段10至阶段26扩展）
+# 阶段1至阶段9功能与模块对应表（含阶段10至阶段29扩展）
 
 阶段1至阶段9各会话完成报告中的限制已合并去重到 `records/limitations.md`；本文件保留按功能模块和阶段的原始登记。
 
@@ -371,3 +371,15 @@
 | 动力 `*NODE FILE,NT` 与 `*NODE PRINT,NT` | `src/output/output_frd.c` 的 `write_frd_dynamic_file`；`src/output/output_dynamic.c` 的 `write_dat_dynamic_file`；`src/analysis/dynamics.c` 移除动力 NT 拒绝；`src/analysis/dynamics_state.c` 的 `dyn_output_stride` 纳入节点温度输出 | 隐式/显式动力按节点文件/节点打印频率在每个输出快照写出 NDTEMP 块和 `temperatures` DAT 块，值取模型节点初始温度（与动力刚度按初始温度解析一致）；线性静力预载含温度时预载温度只影响预载分析，动力阶段仍按节点初始温度输出并在 records 说明；节点打印 `NSET` 过滤沿用 `write_dat_temperature` |
 | 动力 `*EL PRINT,PEEQ` 与 `*EL FILE,PEEQ` | `src/output/output_dynamic.c` 的 `write_dat_peeq` 调用；`src/output/output_frd.c` 的 `write_frd_pe` 支持无结果数组时零块；`src/analysis/dynamics.c` 移除动力 PEEQ 拒绝；`src/analysis/dynamics_state.c` 的 `dyn_output_stride` 纳入单元 PEEQ 输出 | 动力仅线性弹性、无塑性/材料历史，`.frd` 每个单元文件输出快照写出零 `PE` 块，`.dat` 按单元打印频率和 ELSET 过滤写出零 `equivalent plastic strain` 块；`CENT` 动力仍明确拒绝，`SDV` 仍明确报错；模态/屈曲步拒绝新增判断沿用既有规则 |
 | 测试覆盖 | `tests/test_core.c`、`tests/test_eigen.c`、`tests/test_nlgeom.c`、`tests/test_dynamics.c` | `test_core` 389 增至 407（+18）、`test_eigen` 1358 增至 1360（+2）、`test_nlgeom` 692 增至 695（+3）、`test_dynamics` 295 增至 332（+37），合计 21944 增至 22004 项（+60）；覆盖静态初始/覆盖/默认零值 NDTEMP、非线性目标温度 NDTEMP、模态/屈曲拒绝、未知分量错误、隐式/显式动力 NT 值与多快照及 NSET 过滤、动力 PEEQ 多快照/频率/ELSET 零块及 CENT/SDV 拒绝；阶段28未新增官方算例，既有 21 个官方算例、47 项比较全部回归通过 |
+
+## 阶段29二维平面应变与轴对称小应变 J2 塑性扩展
+
+以下功能在阶段28之后新增，当前有效限制以 `records/limitations.md` 的阶段10至阶段29节为准。
+
+| 功能 | 新模块/接口 | 验证 |
+| --- | --- | --- |
+| 二维实体类型与校验扩展 | `src/analysis/nlgeom_solid.c` 的 `nl_solid_2d_material_supported`；`src/analysis/nlgeom.c` 的 `nl_validate_geometry`；`src/analysis/nlgeom_internal.h` 声明 | 允许 `CPE3/CPE4/CPE6/CPE8` 和 `CAX3/CAX4/CAX6/CAX8` 的 `*PLASTIC`（各向同性/随动/混合、`*CYCLIC HARDENING`、温度相关曲线）；`*STEP,NLGEOM` 二维仍以“二维实体”报错；`CPS*`、`CPE4R`/`CAX4R`/`CAX8R` 等二维减缩单元材料非线性明确报错；二维 `*HYPERELASTIC`、二维 `*CREEP` 明确报错；二维接触/绑定仍明确报错；`nl_solid_internal` 入口再次拒绝非支持二维类型 |
+| 二维应变构造与 B 矩阵 | `src/analysis/nlgeom_solid.c` 的 `nl_solid_measure_2d`、`nl_solid_b_matrix_2d`、`nl_solid_internal` | 平面应变构造 `[εxx,εyy,0,γxy,0,0]` 应变并按厚度积分；轴对称构造 `[εrr,εyy(轴向),εrr(环向),γr z,0,0]`（环向 `N_i/r` 填入径向自由度）并按 `rule_weight*detJ*2*pi*r` 积分，积分点半径必须为正且有限；二维实体调用既有三维 `ccx_material_solid_update_step` 完成 J2 更新 |
+| 二维内力、切线与测度装配 | `src/analysis/nlgeom_solid.c` 的 `nl_solid_internal`；复用 `src/analysis/nlgeom_assembly.c` 的二维自由度映射和增量/线搜索框架 | `f_j += Σ_k B[k][j] σ_k * weight`、`K_ij += Σ_k B[k][i] D_kl B[l][j] * weight`；平面应变仅平面内 B 行/3x3 子块参与内力切线但完整计算并输出 σzz，轴对称含环向项和 `2*pi*r` 权重；`*STATIC,DIRECT`、`*STEP,INC`、振幅、收敛/回退和材料历史提交/回滚沿用既有框架 |
+| 二维温度、热应变、历史与结果输出 | `src/analysis/nlgeom_solid.c` 的逐积分点温度解析与 `ccx_elastic_thermal_strain_temperature` 调用；`src/analysis/nlgeom.c`、`nlgeom_results.c` 的历史/结果路径；`src/output/output_*.c` 既有输出 | 初始温度和 `*TEMPERATURE` ramp 按积分点总温度解析温度相关 `*ELASTIC`/`*EXPANSION`/`*PLASTIC`/`*CYCLIC HARDENING`，热应变从机械应变扣除（平面应变 `εzz=0` 与轴对称环向同理）；材料历史按二维积分点数 `state_offset` 正确提交/回滚；积分点应力/应变/塑性应变/PEEQ、节点外推/平均、`.dat`/`.frd`、`ROT`/`NT`、`*NODE PRINT`/`*EL FILE` 覆盖二维实体 |
+| 测试与官方算例 | `tests/test_material.c` 新增 `test_2d_plastic_element_types`、`test_plane_strain_plastic_cycle_and_output`、`test_plane_strain_vs_3d_cyclic`、`test_axisymmetric_plastic_uniaxial_and_hoop`、`test_2d_plastic_temperature`、`test_2d_plastic_rejections`、`test_2d_plastic_linear_regression` | `test_material` 由 1476 增至 2557 项（+1081），自建断言合计由 22004 增至 23085 项；覆盖全部 8 种二维实体正例与材料点一致性、平面应变条带加载-卸载-再加载/卸载残余/切线/输出、与三维同构循环路径的随动/混合硬化对比、轴对称单轴拉伸/压缩与 `2*pi*sigma_theta` 环向反力、初始温度/温度 ramp 与重放、二维错误边界及线性/未屈服非线性回归；阶段29未新增官方算例，保持 21 个官方算例、47 项比较全部回归通过；阶段9集成检查 4 组通过 |

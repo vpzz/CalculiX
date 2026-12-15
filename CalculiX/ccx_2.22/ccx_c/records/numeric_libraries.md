@@ -244,3 +244,15 @@
 | FRD `NDTEMP` 与 DAT 温度块 | `src/output/output_frd.c` 的 `write_frd_ndtemperature`；`src/output/output_dat.c` 的 `output_node_total_temperature`、`write_dat_temperature`；`src/output/output_internal.h` 声明 | 复用既有节点初始温度数组和 `*TEMPERATURE` 覆盖数组，按固定列宽格式化写出；无新增数值算法或库 |
 | 动力 NT 与 PEEQ 输出 | `src/output/output_dynamic.c` 的 `write_dat_dynamic_file`、`src/output/output_frd.c` 的 `write_frd_dynamic_file`、`write_frd_pe`；`src/analysis/dynamics_state.c` 的 `dyn_output_stride`；`src/analysis/dynamics.c` 的输出拒绝检查 | 温度取节点初始温度，PEEQ 复用线性弹性零输出规则；输出频率纳入快照间隔最大公约数计算；不改变时间积分、材料或求解器路径 |
 | 测试 | `tests/test_core.c`、`tests/test_eigen.c`、`tests/test_nlgeom.c`、`tests/test_dynamics.c` | 自建 C 断言与文本块检查，不引入新的比较库 |
+
+## 阶段29二维平面应变与轴对称小应变 J2 塑性后的数值实现登记
+
+阶段29仍只调用 SPOOLES 和 ARPACK，未引入新的外部数值库或线程；二维完全积分实体的应变构造、体积测度、内力/切线装配、温度材料解析和结果收集全部在既有 C 代码中实现，求解器调用与阶段28相同。
+
+| 计算 | 局部实现位置 | 说明 |
+| --- | --- | --- |
+| 二维实体类型范围校验 | `src/analysis/nlgeom_solid.c` 的 `nl_solid_2d_material_supported`；`src/analysis/nlgeom.c` 的 `nl_validate_geometry`；`src/analysis/nlgeom_internal.h` 声明 | 仅登记型判断和错误分支，不引入数值库或动态分配 |
+| 二维积分测度与 B 矩阵 | `src/analysis/nlgeom_solid.c` 的局部 `nl_solid_measure_2d`、`nl_solid_b_matrix_2d` | 直接复用既有形函数/雅可比结果；平面应变乘厚度，轴对称按 `2*pi*r` 局部积分，B 矩阵行顺序与三维六分量一致，不调用外部线性代数库 |
+| 二维 J2 内力/切线装配 | `src/analysis/nlgeom_solid.c` 的 `nl_solid_internal` | 复用既有三维 `ccx_material_solid_update_step` 材料更新，按二维自由度和 B 行组装的直接稠密小矩阵循环；二维切线进入既有稠密（≤800 方程）或 SPOOLES 对称回退求解路径 |
+| 二维温度与热应变 | `src/analysis/nlgeom_solid.c` 逐积分点调用 `ccx_material_resolve_temperature`、`ccx_elastic_thermal_strain_temperature` | 复用既有温度分段插值和 secant 热应变函数，无新增数值算法 |
+| 二维历史、结果与测试 | `src/analysis/nlgeom.c`、`nlgeom_results.c` 的既有历史/积分点结果路径；`tests/test_material.c` | 按 `ccx_solid_quadrature` 点数分配历史；结果外推复用 `ccx_solid_extrapolate_to_nodes`；测试仅用 C 断言与既有文本输出解析，不引入新的比较库 |
