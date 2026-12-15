@@ -1201,6 +1201,10 @@ static void test_hyperfoam_reference_and_moduli(void)
     }
 }
 
+/*
+ * 运行全部超弹性/泡沫材料测试并汇总检查数量和失败数量。
+ * 无参数；检查结果打印到标准输出，返回值：全部通过返回 0，否则返回 1。
+ */
 int main(void)
 {
     test_stress_energy_consistency();

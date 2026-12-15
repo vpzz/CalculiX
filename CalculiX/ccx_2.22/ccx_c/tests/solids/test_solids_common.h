@@ -1,0 +1,116 @@
+/*
+ * solids 测试程序内部共享声明。
+ * 集中放置头文件包含、测试断言宏、共享计数与工作目录声明、
+ * 共享测试常量和数据、测试辅助函数及测试函数声明。
+ */
+#ifndef TEST_SOLIDS_COMMON_H
+#define TEST_SOLIDS_COMMON_H
+
+#include "analysis.h"
+#include "element.h"
+#include "input.h"
+#include "material.h"
+#include "model.h"
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define SOLID_REQUIRE(condition, message)                                     \
+    do {                                                                      \
+        ++g_solid_checks;                                                     \
+        if (!(condition)) {                                                   \
+            ++g_solid_failures;                                               \
+            fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, message); \
+            return;                                                           \
+        }                                                                     \
+    } while (0)
+#define SOLID_CHECK(condition, message)                                       \
+    do {                                                                      \
+        ++g_solid_checks;                                                     \
+        if (!(condition)) {                                                   \
+            ++g_solid_failures;                                               \
+            fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, message); \
+        }                                                                     \
+    } while (0)
+
+/* 当前测试累计检查数和失败数，用于汇总测试结果。 */
+extern int g_solid_checks;
+extern int g_solid_failures;
+/* 测试工作目录，默认使用当前目录。 */
+extern const char *g_solid_workdir;
+/* 轴对称实体单元测试使用的类型，含完全积分和减缩积分类型。 */
+extern const CcxElementType axisym_test_types[6];
+/* 测试中使用的圆周率常数。 */
+extern const double solid_test_pi;
+/* 单元测试覆盖的全部实体类型。 */
+extern const CcxElementType solid_test_types[16];
+/* 标准单位三角形、四边形、四面体和六面体节点坐标表。 */
+extern const double tri_unit_coords[6][3];
+extern const double quad_unit_coords[8][3];
+extern const double tet_unit_coords[10][3];
+extern const double hex_unit_coords[20][3];
+/* C3D6/C3D15 楔形单元节点坐标表，与单元类型节点顺序一致。 */
+extern const double wedge6_coords[6][3];
+extern const double wedge15_coords[15][3];
+/* C3D20R 外推检查使用的 20 节点自然坐标表，与 HEX20 节点顺序一致。 */
+extern const double c3d20r_node_natural[20][3];
+
+int solid_test_is_plane_strain(CcxElementType type);
+int create_unit_geometry(CcxElementType type, double thickness, CcxSolidGeometry *geometry);
+int create_axisym_geometry(CcxElementType type, double radial_offset, double thickness, CcxSolidGeometry *geometry);
+void test_axisym_types_and_shape(void);
+void test_axisym_patch_and_stiffness(void);
+void run_axisym_thermal_case(const char *case_name, CcxElementType type);
+void test_axisym_thermal_static_inputs(void);
+void run_axisym_cylinder_case(const char *case_name, const char *input, int node_count, double tolerance);
+void test_axisym_pressure_static_inputs(void);
+void run_centrifugal_plane_bar(const char *case_name, const char *type_name, int plane_strain);
+void test_centrifugal_plane_bar(void);
+void run_centrifugal_axisym_case(const char *case_name, const char *input, int node_count, double tolerance);
+void test_centrifugal_axisym_cylinder(void);
+void test_axisym_errors(void);
+double max_matrix_vector_product(const double *matrix, const double *vector, int n);
+void test_shape_partition(void);
+void test_rigid_body_modes(void);
+void test_constant_strain_patch(void);
+void test_pressure_resultants(void);
+void test_body_load_resultants(void);
+void test_centrifugal_solid_modules(void);
+void test_thermal_expansion_patch(void);
+void test_node_extrapolation_constant(void);
+void test_c3d20r_reduced_integration(void);
+void test_c3d20r_extrapolation_field(void);
+int parse_solid_case(const char *name, const char *text, CcxModel *model, CcxAnalysisSpec *spec, CcxError *error);
+void test_c3d8_pressure_input(void);
+void test_dsload_solid_inputs(void);
+void test_c3d8_gravity_input(void);
+void test_c3d8_temperature_input(void);
+void test_reduced_hourglass_stiffness(void);
+void test_reduced_static_inputs(void);
+double geometry_component(const CcxModel *model, int node, int axis);
+int solid_parse_material_block(const char *name, const char *material_block);
+void test_temperature_dependent_parser(void);
+void test_solid_temperature_properties(void);
+void test_temperature_dependent_static_inputs(void);
+void test_axisym_reduced_hourglass_and_extrapolation(void);
+void check_axisym_section_input(const char *case_name, CcxElementType type, const char *data_lines, int expect_success);
+void test_axisym_section_and_prescribed_displacement(void);
+void test_axisym_reduced_load_quadrature(void);
+void test_mass_solid_input(void);
+int create_anisotropic_test_geometry(CcxElementType type, CcxSolidGeometry *geometry, CcxError *error);
+void test_anisotropic_elastic_elements(void);
+void test_anisotropic_element_results(void);
+void test_anisotropic_solid_loads_and_rejections(void);
+void test_anisotropic_static_inputs(void);
+int build_orientation_probe_material(CcxMaterial *material, const double constants[9], CcxError *error);
+void test_orientation_solid_elements(void);
+void test_orientation_static_inputs(void);
+double distribution_result_difference(const CcxModel *model, const CcxStaticResult *left, const CcxStaticResult *right);
+void test_distribution_static_inputs(void);
+void test_distribution_all_solid_types(void);
+int build_engineering_probe_material(CcxMaterial *material, const double constants[9], CcxError *error);
+void test_engineering_static_inputs(void);
+void test_engineering_all_solid_types(void);
+
+#endif /* TEST_SOLIDS_COMMON_H */

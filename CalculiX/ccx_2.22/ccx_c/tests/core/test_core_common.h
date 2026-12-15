@@ -1,0 +1,75 @@
+/*
+ * core 测试程序内部共享声明。
+ * 集中放置头文件包含、测试断言宏、共享计数与工作目录声明、
+ * 共享测试常量和数据、测试辅助函数及测试函数声明。
+ */
+#ifndef TEST_CORE_COMMON_H
+#define TEST_CORE_COMMON_H
+
+#include "analysis.h"
+#include "element.h"
+#include "input.h"
+#include "model.h"
+#include "output.h"
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define REQUIRE(condition, message)                                           \
+    do {                                                                      \
+        ++g_checks;                                                           \
+        if (!(condition)) {                                                   \
+            ++g_failures;                                                     \
+            fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, message); \
+            return;                                                           \
+        }                                                                     \
+    } while (0)
+#define CHECK(condition, message)                                             \
+    do {                                                                      \
+        ++g_checks;                                                           \
+        if (!(condition)) {                                                   \
+            ++g_failures;                                                     \
+            fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, message); \
+        }                                                                     \
+    } while (0)
+
+extern int g_checks;
+extern int g_failures;
+extern const char *g_workdir;
+
+int write_input_text(const char *name, const char *text, char *path, size_t path_size);
+int file_contains(const char *path, const char *needle);
+int file_line_with(const char *path, const char *needle);
+int read_dat_last_node_values(const char *path, const char *needle, int node_id, int components, double *values);
+int read_frd_last_node_value(const char *path, const char *block, int node_id, int component, double *value);
+int run_static_text_case(const char *name, const char *text, CcxModel *model, CcxAnalysisSpec *spec, CcxStaticResult *result, CcxError *error);
+int parse_text_case(const char *name, const char *text, CcxModel *model, CcxAnalysisSpec *spec, CcxError *error);
+void test_truss_stiffness(void);
+void test_single_bar(void);
+void test_two_bar_truss(void);
+void expect_parse_failure(const char *name, const char *text, const char *needle);
+void test_nodal_thickness_parser(void);
+void test_shell_offset_parser(void);
+void test_dsload_parser(void);
+void test_input_errors(void);
+int build_centrifugal_cube(char *text, size_t size, const char *pre_step, const char *density, const char *dload_block, const char *print_block);
+void test_centrifugal_parser(void);
+void test_centrifugal_dat_output(void);
+void test_dangling_dof(void);
+void test_singular_system(void);
+void test_output_component_parser(void);
+void test_rotation_output(void);
+void test_temperature_output(void);
+void test_node_file_temperature_output(void);
+void test_beam_offset_parser(void);
+void test_rigid_body_rotational_parser(void);
+void test_kinematic_rotational_parser(void);
+void test_mass_parser(void);
+void test_anisotropic_elastic_parser(void);
+void test_engineering_constants_parser(void);
+void test_orientation_and_anisotropic_temperature_parser(void);
+void test_distribution_parser(void);
+void test_coord_output(void);
+
+#endif /* TEST_CORE_COMMON_H */

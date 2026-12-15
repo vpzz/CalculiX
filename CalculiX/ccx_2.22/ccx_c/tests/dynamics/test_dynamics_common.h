@@ -1,0 +1,92 @@
+/*
+ * dynamics 测试程序内部共享声明。
+ * 集中放置头文件包含、测试断言宏、共享计数与工作目录声明、
+ * 共享测试常量和数据、测试辅助函数及测试函数声明。
+ */
+#ifndef TEST_DYNAMICS_COMMON_H
+#define TEST_DYNAMICS_COMMON_H
+
+#include "analysis.h"
+#include "element.h"
+#include "input.h"
+#include "model.h"
+#include "output.h"
+#include "shell.h"
+#include <math.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define DYN_REQUIRE(condition, message)                                     \
+    do {                                                                    \
+        ++g_dyn_checks;                                                     \
+        if (!(condition)) {                                                 \
+            ++g_dyn_failures;                                               \
+            fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, message); \
+            return;                                                         \
+        }                                                                   \
+    } while (0)
+#define DYN_CHECK(condition, message)                                       \
+    do {                                                                    \
+        ++g_dyn_checks;                                                     \
+        if (!(condition)) {                                                 \
+            ++g_dyn_failures;                                               \
+            fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, message); \
+        }                                                                   \
+    } while (0)
+
+/* 当前测试累计检查数和失败数。 */
+extern int g_dyn_checks;
+extern int g_dyn_failures;
+extern const char *g_dyn_workdir;
+
+int append_format(char *buffer, size_t size, size_t *used, const char *format, ...);
+int file_contains(const char *path, const char *needle);
+int count_lines_with(const char *path, const char *needle);
+int read_frd_last_block(const char *path, const char *block, const CcxModel *model, int components, double *values);
+int read_dat_last_element_row(const char *path, const char *needle, int element_id, int point, int components, double *values);
+int read_dat_last_nodal_block(const char *path, const char *needle, const CcxModel *model, int components, double *values);
+int read_dat_last_centrifugal(const char *path, int element_id, double *omega);
+int build_prescribed_static_text(char *buffer, size_t size, const char *prefix, const CcxModel *model, const double *global_u, const int *active_dofs, int active_count);
+int parse_dyn_case(const char *name, const char *text, CcxModel *model, CcxAnalysisSpec *spec, CcxError *error);
+int run_dyn_case(const char *name, const char *text, CcxModel *model, CcxAnalysisSpec *spec, CcxStaticResult *result, CcxError *error);
+void compare_centrifugal_static_dynamic(const char *name, const char *prefix, const char *static_step, const char *dynamic_step, double tolerance, double total_force[3], double total_moment[3], const char *description);
+int build_sdof_text(char *buffer, size_t size, const char *pre_step, const char *step_block);
+int build_parser_text(char *buffer, size_t size, const char *step_block);
+void expect_parse_error(const char *name, const char *text, const char *needle, const char *description);
+void test_dynamics_parser(void);
+void test_implicit_dynamics(void);
+void test_dashpot_and_preload(void);
+void test_explicit_dynamics(void);
+void test_temperature_dependent_dynamics(void);
+void test_dynamics_centrifugal_parser(void);
+void test_dynamics_centrifugal_truss_response(void);
+void test_dynamics_centrifugal_element_loads(void);
+void test_dynamics_centrifugal_output(void);
+void test_dynamics_dsload_pressure(void);
+void test_axisym_reduced_dynamics(void);
+void test_dynamic_output_parser_errors(void);
+void test_dynamic_sdof_element_output(void);
+void test_dynamic_element_print_filter(void);
+void test_dynamic_element_output_consistency(void);
+void test_nodal_thickness_dynamics(void);
+void test_shell_offset_dynamics(void);
+void test_shell_variable_offset_dynamics(void);
+void test_beam_offset_dynamics(void);
+void test_dynamic_temperature_output(void);
+void test_dynamic_peeq_output(void);
+void test_beam_pipe_box_offset_dynamics(void);
+void test_rigid_body_dynamics(void);
+void test_rigid_body_rotational_dynamics(void);
+double kinematic_dynamic_result_difference(const CcxStaticResult *a, const CcxStaticResult *b, ccx_int node_count);
+double kinematic_dynamic_result_scale(const CcxStaticResult *result, ccx_int node_count);
+void test_kinematic_rotational_dynamics(void);
+void test_mass_dynamics(void);
+double dynamic_disp_difference(const CcxStaticResult *a, const CcxStaticResult *b, int count);
+void test_anisotropic_dynamics(void);
+void test_orientation_anisotropic_dynamics(void);
+void test_distribution_dynamics(void);
+void test_engineering_dynamics(void);
+
+#endif /* TEST_DYNAMICS_COMMON_H */

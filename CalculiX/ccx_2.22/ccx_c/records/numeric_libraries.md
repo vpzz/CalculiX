@@ -522,3 +522,13 @@
 | 输入与温度数据 | `src/input/input_material.c` 的 `parse_elastic_data`/`elastic_store_constants`/`elastic_store_point`；`src/model/model_elastic.c` 温度点接口；既有 `ccx_material_elastic_matrix_temperature` | 沿用既有字符串解析、跨行累计与严格递增温度检查；每个温度点一组 9 常数转换后复制入动态数据点数组（模型 `realloc` 拥有），插值仍为既有逐分量线性公式和端点截断，插值后复用既有 Cholesky 校验 |
 | 单元/分析与求解 | 既有 `solid_material_matrix`、`ccx_solid_geometry_set_orientation`、`solid_hourglass_accumulate`、`ccx_solid_stiffness`、`src/analysis` 装配与 `src/solver/solver_spooles.c`/`solver_arpack.c` | 仅把工程常数转换后的 6x6 矩阵交给既有 `K=B^T D B`、积分点应力/应变、沙漏、质量和集中/一致质量动力装配；方向旋转与温度插值复用既有函数；未修改求解器、时间积分或输出数值算法 |
 | 测试与验证 | `tests/test_core.c`、`tests/test_solids.c`、`tests/test_material.c`、`tests/test_eigen.c`、`tests/test_dynamics.c` | 自建测试只使用 C 标准库 `math.h` 与既有断言框架；官方比较脚本未修改；未创建线程或引入 NumPy/SciPy 等库 |
+
+## 阶段52测试源码拆分后的数值实现登记
+
+阶段52未改动 `src/`、`include/` 或任何数值算法，仍只调用 SPOOLES 和 ARPACK，未引入新的外部数值库、线程或并行计算。测试源码仅按测试程序/主题拆分到 `tests/<name>/` 子目录，共享断言宏、计数、工作目录、常量和辅助函数声明移入各程序内部共享头与支持源；共享字符串常量改为共享头宏仅为保持静态局部数组初值常量表达式，值不变。官方比较脚本和阶段9集成检查脚本未修改，测试仍只使用 C 标准库与既有断言框架。
+
+| 功能 | 文件/接口 | 数值实现 |
+| --- | --- | --- |
+| 测试构建入口 | `Makefile` 的 `CORE_TEST_SOURCES`、`SOLID_TEST_SOURCES`、`STRUCT_TEST_SOURCES`、`EIGEN_TEST_SOURCES`、`NLGEOM_TEST_SOURCES`、`MATERIAL_TEST_SOURCES`、`CONTACT_TEST_SOURCES`、`DYNAMICS_TEST_SOURCES` 及 `BEAM_SECTION_TEST_SOURCE`、`HYPERELASTIC_TEST_SOURCE` | 测试源直接编译链接到原 `build/tests/test_<name>` 二进制，链接的库对象、SPOOLES/ARPACK 库和 `LDLIBS` 不变；未新增数值库或测试运行时算法 |
+| 测试共享代码 | 各 `tests/<name>/test_<name>_common.h`、`test_<name>_support.c`、`test_<name>_helpers.c` | 仅重新组织宏、计数/工作目录、共享常量和测试辅助函数；测试函数体与原实现逐字一致，输入文本和解析/输出辅助流程不变，不涉及新的数值计算 |
+| 官方比较与阶段9检查 | `tests/run_official_*.sh`、`tests/compare_*.py`、`tests/check_phase9_integration.py` | 路径、比较逻辑、容差和 Python 标准库文本解析未改动；数值比较项与阶段9检查组数保持不变 |

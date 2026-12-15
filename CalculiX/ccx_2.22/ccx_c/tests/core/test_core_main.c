@@ -1,0 +1,44 @@
+#include "test_core_common.h"
+
+/*
+ * 运行全部阶段1模块测试并汇总检查数量。
+ * argc、argv：测试程序命令行参数，可选第一个参数为测试工作目录。
+ * 返回值：全部通过返回 0，存在失败返回 1。
+ */
+int main(int argc, char **argv)
+{
+    if (argc > 1) {
+        g_workdir = argv[1];
+    }
+    test_truss_stiffness();
+    test_single_bar();
+    test_two_bar_truss();
+    test_input_errors();
+    test_nodal_thickness_parser();
+    test_shell_offset_parser();
+    test_beam_offset_parser();
+    test_dsload_parser();
+    test_centrifugal_parser();
+    test_centrifugal_dat_output();
+    test_dangling_dof();
+    test_singular_system();
+    test_output_component_parser();
+    test_rotation_output();
+    test_temperature_output();
+    test_node_file_temperature_output();
+    test_rigid_body_rotational_parser();
+    test_kinematic_rotational_parser();
+    test_mass_parser();
+    test_anisotropic_elastic_parser();
+    test_engineering_constants_parser();
+    test_orientation_and_anisotropic_temperature_parser();
+    test_distribution_parser();
+    test_coord_output();
+    if (g_failures != 0) {
+        fprintf(stderr, "模块测试失败：%d/%d 项检查未通过\n", g_failures,
+                g_checks);
+        return 1;
+    }
+    printf("模块测试通过：%d 项检查\n", g_checks);
+    return 0;
+}

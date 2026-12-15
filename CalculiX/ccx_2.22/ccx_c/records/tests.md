@@ -1,4 +1,4 @@
-# 阶段1至阶段9及阶段10至阶段39扩展测试登记与运行状态
+# 阶段1至阶段9及阶段10至阶段52扩展测试登记与运行状态
 
 当前阶段状态、未提交改动和下一次会话的接续入口见 `records/status.md`。
 
@@ -10,13 +10,13 @@ make -C CalculiX/ccx_2.22/ccx_c test
 
 `make test` 先构建 `ccx_c`、`build/tests/test_core`、`build/tests/test_solids`、`build/tests/test_structures`、`build/tests/test_eigen`、`build/tests/test_nlgeom`、`build/tests/test_material`、`build/tests/test_contact`、`build/tests/test_dynamics`、`build/tests/test_beam_section` 和 `build/tests/test_hyperelastic`，运行自建模块和整体测试，再只读调用原 `CalculiX/ccx_2.22/test/` 中的既有官方算例，最后运行阶段9集成检查脚本 `tests/check_phase9_integration.py`。运行结果写入 `CalculiX/ccx_2.22/ccx_c/tests/output/`，不修改旧 `src/` 和 `test/`。
 
-阶段26源码目录拆分后，测试程序源码、`tests/` 下的运行和比较脚本以及 `make test` 入口不变；构建入口 `Makefile` 改为编译 `src/` 子目录下的源文件（对象目录为 `build/obj/<子目录>/`），源文件位置和职责对应见 `records/layout.md`。测试断言数、官方算例/比较项数和阶段9集成检查组数不受目录重构影响。
+阶段26源码目录拆分后，`tests/` 下的运行和比较脚本以及 `make test` 入口不变；构建入口 `Makefile` 改为编译 `src/` 子目录下的源文件（对象目录为 `build/obj/<子目录>/`）。阶段52把测试源文件拆分到 `tests/<name>/` 子目录：每个测试程序由内部共享头 `test_<name>_common.h`、支持源、按主题划分的测试源和入口 `test_<name>_main.c` 组成（`test_beam_section`/`test_hyperelastic` 保持单文件置于各自子目录），`Makefile` 按程序列出源文件列表并直接链接原 `build/tests/test_<name>` 二进制；编译出的二进制路径、`make test` 顺序、命令行参数和输出格式不变。测试断言数、官方算例/比较项数和阶段9集成检查组数不受目录重构影响；拆分后文件职责和构建规则见 `records/layout.md`。
 
 ## 测试计数口径
 
-- 测试程序输出的“X 项检查”是 `test_core.c`、`test_solids.c`、`test_structures.c`、`test_eigen.c`、`test_nlgeom.c`、`test_material.c`、`test_contact.c`、`test_dynamics.c` 中 `CHECK`/`REQUIRE` 宏实际执行的断言次数，以及 `test_beam_section.c` 和 `test_hyperelastic.c` 自身的检查次数；不是测试算例数量，也不是官方算例数量。
-- 很多检查位于单元、节点、自由度或积分点循环内部，因此一次测试函数会累计大量检查。例如 `test_structures.c` 有多个测试函数，当前累计 11357 次断言检查。
-- 当前干净构建后自建测试的断言次数为：`test_core` 427、`test_solids` 5796、`test_structures` 11495、`test_eigen` 1465、`test_nlgeom` 6102、`test_material` 5978、`test_contact` 241、`test_dynamics` 456、`test_beam_section` 78、`test_hyperelastic` 1604，合计 33642 次（阶段39更新）。
+- 测试程序输出的“X 项检查”是 `tests/core/`、`tests/solids/`、`tests/structures/`、`tests/eigen/`、`tests/nlgeom/`、`tests/material/`、`tests/contact/`、`tests/dynamics/` 各测试程序（阶段52前为单个 `test_<name>.c`）中 `CHECK`/`REQUIRE` 宏实际执行的断言次数，以及 `tests/beam_section/test_beam_section.c` 和 `tests/hyperelastic/test_hyperelastic.c` 自身的检查次数；不是测试算例数量，也不是官方算例数量。
+- 很多检查位于单元、节点、自由度或积分点循环内部，因此一次测试函数会累计大量检查。例如 `test_structures` 程序有多个测试函数，当前累计 11693 次断言检查。
+- 当前干净构建后自建测试的断言次数为：`test_core` 851、`test_solids` 6341、`test_structures` 11693、`test_eigen` 1761、`test_nlgeom` 6351、`test_material` 6166、`test_contact` 493、`test_dynamics` 834、`test_beam_section` 78、`test_hyperelastic` 2511，合计 37079 次（阶段52更新；阶段51后计数不变）。
 - 官方算例由 `tests/run_official_truss.sh`、`tests/run_official_solids.sh`、`tests/run_official_structures.sh`、`tests/run_official_eigen.sh`、`tests/run_official_nlgeom.sh`、`tests/run_official_dynamics.sh` 和 `tests/run_official_pipe.sh` 单独运行，每个比较项输出独立 `PASS`，不计入上述自建断言次数。
 - 阶段9集成检查由 `tests/check_phase9_integration.py` 运行，输出 4 组 `PASS`，不计入上述 C 断言次数，也不计入官方算例比较项。
 
@@ -797,3 +797,10 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 单元与分析：全部 8 种三维实体（C3D4/C3D6/C3D8/C3D8R/C3D10/C3D15/C3D20/C3D20R）工程常数刚度与等价正交各向异性一致，带方向旋转刚度改变且与等价正交各向异性旋转一致，C3D8R 沙漏刚度一致；C3D8 单轴拉伸按工程常数柔度给出 `ux=-nu13/E1*sigma*x`、`uy=-nu23/E2*sigma*y`、`uz=sigma/E3*z` 与应变/应力/反力/残差，简单剪切 `ux=tau/G13*z`，初始温度 200 度在 100/300 两点中点使刚度放大 1.5 倍、位移缩为 2/3，分布方向静力结果与直接方向一致；NLGEOM 拒绝；模态/预载/屈曲各向同性等效频率与屈曲因子一致、预载改变频率、方向/分布模态一致；隐式 HHT-α 与显式中心差分各向同性等效位移及方向/分布位移一致；`*EL PRINT S,E` 与 `*NODE PRINT U,RF` 打印请求可解析接受。
 - 官方算例：阶段51未新增官方自动算例。官方 `test/` 中仅 `test/shell4.inp` 使用 `*ELASTIC,TYPE=ENGINEERING CONSTANTS`，但其为壳体材料，本实现壳各向异性/工程常数路径仍明确拒绝；`test/lin_stat_twisted_beam.inp` 仅在论文标题文本中出现 `ENGINEERING`，不是关键字。保持 33 个官方算例、脚本实际 PASS 比较 64 项和阶段9集成检查 4 组全部通过。
 - 回归与验证：阶段1至阶段50全部自建测试、官方算例 33 个 64 项实际 PASS 比较、阶段9集成检查 4 组全部回归通过。阶段51 干净构建 `make -C CalculiX/ccx_2.22/ccx_c clean` 后完整 `make test` 无警告通过；`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"` 完整 `make test` 通过（退出码 0）；随后恢复普通干净构建并再次完整 `make test` 通过。按本阶段约定未创建提交或推送。
+
+## 阶段52测试源码拆分与目录整理（计数不变）
+
+- 目录与文件：8 个多文件测试程序分别放入 `tests/core/`、`tests/solids/`、`tests/structures/`、`tests/eigen/`、`tests/nlgeom/`、`tests/material/`、`tests/contact/`、`tests/dynamics/`；`test_beam_section.c` 移入 `tests/beam_section/`、`test_hyperelastic.c` 移入 `tests/hyperelastic/` 并保持单文件。每个拆分程序由内部共享头 `test_<name>_common.h`、支持源 `test_<name>_support.c`（`test_material`/`test_nlgeom` 另有 `test_<name>_helpers.c`）、按主题划分的测试源和 `test_<name>_main.c` 组成；拆分后 10 个子目录共 71 个测试 `.c` 文件和 8 个内部 `.h` 文件，最大新拆分源文件为 `tests/nlgeom/test_nlgeom_support.c` 1348 行（原最大 `test_nlgeom.c` 11426 行）。共享断言宏、计数变量、工作目录、共享常量/数据和函数原型集中在内部共享头与支持源；未复制测试函数实现，未使用 `#include "*.c"`。
+- 测试入口与编译：入口命令仍为 `make -C CalculiX/ccx_2.22/ccx_c test`，二进制仍为 `build/tests/test_<name>`，运行顺序和参数不变。`Makefile` 为每个程序列出分目录源文件并直接编译链接到二进制，同时把 `test_<name>_common.h` 列为依赖；`make clean` 行为不变。`tests/run_official_*.sh`、`tests/compare_*.py`、`tests/check_phase9_integration.py` 未修改。
+- 计数不变：拆分前后所有测试函数体逐字比对一致；自建断言仍为 37079 项（`test_core` 851、`test_solids` 6341、`test_structures` 11693、`test_eigen` 1761、`test_nlgeom` 6351、`test_material` 6166、`test_contact` 493、`test_dynamics` 834、`test_beam_section` 78、`test_hyperelastic` 2511），官方算例 33 个、脚本实际 PASS 比较 64 项、`make test` 总 PASS 行 68（含阶段9集成检查 4 行）全部通过；阶段9集成检查 4 组通过。
+- 验证：干净构建 `make -C CalculiX/ccx_2.22/ccx_c clean` 后完整 `make test` 无警告通过；`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"` 完整 `make test` 通过（退出码 0）；随后恢复普通干净构建并再次完整 `make test` 通过。按本阶段约定未创建提交或推送。

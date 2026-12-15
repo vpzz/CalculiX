@@ -1,0 +1,88 @@
+#include "test_nlgeom_common.h"
+
+/*
+ * 运行全部阶段5几何非线性测试。
+ * argc、argv：命令行参数，可选第一个参数为测试工作目录。
+ * 返回值：全部通过返回 0，否则返回 1。
+ */
+int main(int argc, char *argv[])
+{
+    if (argc > 1) {
+        g_nl_workdir = argv[1];
+    }
+    test_nlgeom_parser();
+    test_truss_nlgeom();
+    test_beam_nlgeom();
+    test_solid_nlgeom();
+    test_shell_nlgeom();
+    test_shell_offset_nonlinear_rejection();
+    test_beam_offset_nonlinear_rejection();
+    test_spring_nlgeom();
+    test_nlgeom_errors();
+    test_nlgeom_prescribed();
+    test_nlgeom_temperature_and_direct();
+    test_nlgeom_temperature_dependent();
+    test_nlgeom_nonsolid_temperature_truss();
+    test_nlgeom_nonsolid_temperature_beams();
+    test_nlgeom_nonsolid_temperature_shells();
+    test_nlgeom_nonsolid_temperature_direct();
+    test_nlgeom_nonsolid_temperature_consistency();
+    test_nlgeom_nonsolid_temperature_stiffness();
+    test_nlgeom_nonsolid_temperature_errors();
+    test_nlgeom_mpc();
+    test_nlgeom_centrifugal();
+    test_nlgeom_dsload_pressure();
+    test_nlgeom_temperature_output();
+    test_nlgeom_rotation_output();
+    test_2d_nlgeom_element_types();
+    test_2d_nlgeom_plane_stress_types();
+    test_2d_nlgeom_rejections();
+    test_2d_nlgeom_plane_strain_analytical();
+    test_2d_nlgeom_plane_stress_analytical();
+    test_2d_nlgeom_axisymmetric_analytical();
+    test_2d_nlgeom_objectivity();
+    test_2d_nlgeom_tangent_energy();
+    test_2d_nlgeom_geometry_errors();
+    test_2d_nlgeom_loads_and_increments();
+    test_2d_nlgeom_plane_stress_loads_and_increments();
+    test_2d_nlgeom_results_output();
+    test_2d_nlgeom_plane_stress_results_output();
+    test_2d_nlgeom_thick_cylinder_and_cutback();
+    test_2d_nlgeom_mpc();
+    test_2d_reduced_nlgeom_types();
+    test_2d_reduced_nlgeom_hourglass();
+    test_2d_reduced_nlgeom_analytical();
+    test_2d_reduced_nlgeom_loads_increments();
+    test_2d_reduced_nlgeom_cylinder();
+    test_2d_reduced_nlgeom_results_output();
+    test_2d_hyperelastic_element_types();
+    test_2d_hyperelastic_models();
+    test_2d_hyperelastic_3d_consistency();
+    test_2d_hyperelastic_plane_strain_analytical();
+    test_2d_hyperelastic_plane_stress_analytical();
+    test_2d_hyperelastic_axisymmetric_analytical();
+    test_2d_hyperelastic_objectivity();
+    test_2d_hyperelastic_tangent_energy();
+    test_2d_hyperelastic_large_deformation_types();
+    test_2d_hyperelastic_loads_increments();
+    test_2d_hyperelastic_output();
+    test_2d_hyperelastic_rejections();
+    test_2d_reduced_hyperelastic_types();
+    test_2d_reduced_hyperelastic_models();
+    test_2d_reduced_hyperelastic_uniform_consistency();
+    test_2d_reduced_hyperelastic_hourglass();
+    test_2d_reduced_hyperelastic_analytical();
+    test_2d_reduced_hyperelastic_cylinder();
+    test_2d_reduced_hyperelastic_loads_increments();
+    test_2d_reduced_hyperelastic_output();
+    test_2d_reduced_hyperelastic_rejections();
+    test_hyperfoam_solid_overall();
+    test_kinematic_rotational_nonlinear();
+    if (g_nl_failures == 0) {
+        printf("几何非线性测试通过：%d 项检查\n", g_nl_checks);
+    } else {
+        printf("几何非线性测试失败：%d/%d 项检查未通过\n",
+               g_nl_failures, g_nl_checks);
+    }
+    return g_nl_failures == 0 ? 0 : 1;
+}

@@ -1,0 +1,931 @@
+#include "test_structures_common.h"
+
+/*
+ * 检查 C3D6/C3D15 楔形单元的形状函数、积分规则、压力、体力和热载荷。
+ */
+void test_wedge_modules(void)
+{
+    CcxElementType types[2] = {CCX_ELEMENT_C3D6, CCX_ELEMENT_C3D15};
+    const double (*coord_sets[2])[3] = {wedge6_coords, wedge15_coords};
+    CcxMaterial material;
+    CcxError error;
+    int set_index;
+    int i;
+
+    for (set_index = 0; set_index < 2; ++set_index) {
+        CcxSolidGeometry geometry;
+        CcxSolidShape shape;
+        const CcxQuadratureRule *rule;
+        int node_count = types[set_index] == CCX_ELEMENT_C3D6 ? 6 : 15;
+        double load[15 * 3];
+        double sum[3] = {0.0, 0.0, 0.0};
+        double density = 2.0;
+        double acceleration[3] = {0.0, 0.0, -10.0};
+        double temperature[15];
+        int status;
+
+        ccx_error_init(&error);
+        init_test_material(&material, 1000.0, 0.0);
+        material.expansion = 1.0e-5;
+        material.expansion_defined = 1;
+        material.density = 2.0;
+        material.density_defined = 1;
+        status = ccx_solid_geometry_init(types[set_index],
+                                         (const double (*)[3])coord_sets[set_index],
+                                         node_count, 1.0, &geometry, &error);
+        STRUCT_REQUIRE(status == CCX_OK, error.message);
+        rule = ccx_solid_quadrature(types[set_index]);
+        STRUCT_REQUIRE(rule != NULL, "楔形积分规则缺失");
+        STRUCT_CHECK(rule->point_count == geometry.info->integration_point_count,
+                     "楔形积分点数量与类型表不一致");
+        for (i = 0; i < rule->point_count; ++i) {
+            double sum_shape = 0.0;
+            int node;
+            int axis;
+            status = ccx_solid_shape_evaluate(&geometry, &rule->points[i],
+                                              &shape, &error);
+            STRUCT_REQUIRE(status == CCX_OK, error.message);
+            for (node = 0; node < node_count; ++node) {
+                sum_shape += shape.shape[node];
+            }
+            STRUCT_CHECK(fabs(sum_shape - 1.0) < 1.0e-12,
+                         "楔形形状函数单位分解不成立");
+            for (axis = 0; axis < 3; ++axis) {
+                double derivative_sum = 0.0;
+                for (node = 0; node < node_count; ++node) {
+                    derivative_sum += shape.derivative_global[node][axis];
+                }
+                STRUCT_CHECK(fabs(derivative_sum) < 1.0e-10,
+                             "楔形形状函数导数零和不成立");
+            }
+            STRUCT_CHECK(shape.jacobian_det > 0.0, "楔形雅可比行列式应为正");
+        }
+        memset(load, 0, sizeof(load));
+        status = ccx_solid_pressure_load(&geometry, 2, 100.0, load, &error);
+        STRUCT_REQUIRE(status == CCX_OK, error.message);
+        for (i = 0; i < node_count; ++i) {
+            sum[0] += load[i * 3];
+            sum[1] += load[i * 3 + 1];
+            sum[2] += load[i * 3 + 2];
+        }
+        STRUCT_CHECK(fabs(sum[0]) < 1.0e-10 && fabs(sum[1]) < 1.0e-10 &&
+                         fabs(sum[2] + 50.0) < 1.0e-10,
+                     "楔形顶面压力合力应等于压力乘面积");
+        memset(load, 0, sizeof(load));
+        status = ccx_solid_body_load(&geometry, density, acceleration, load,
+                                     &error);
+        STRUCT_REQUIRE(status == CCX_OK, error.message);
+        sum[0] = sum[1] = sum[2] = 0.0;
+        for (i = 0; i < node_count; ++i) {
+            sum[0] += load[i * 3];
+            sum[1] += load[i * 3 + 1];
+            sum[2] += load[i * 3 + 2];
+        }
+        STRUCT_CHECK(fabs(sum[0]) < 1.0e-10 && fabs(sum[1]) < 1.0e-10 &&
+                         fabs(sum[2] + 10.0) < 1.0e-10,
+                     "楔形重力合力应等于密度乘体积乘加速度");
+        for (i = 0; i < node_count; ++i) {
+            temperature[i] = 100.0;
+        }
+        memset(load, 0, sizeof(load));
+        status = ccx_solid_thermal_load(&geometry, &material, temperature,
+                                        load, &error);
+        STRUCT_REQUIRE(status == CCX_OK, error.message);
+        sum[0] = sum[1] = sum[2] = 0.0;
+        for (i = 0; i < node_count; ++i) {
+            sum[0] += load[i * 3];
+            sum[1] += load[i * 3 + 1];
+            sum[2] += load[i * 3 + 2];
+        }
+        STRUCT_CHECK(fabs(sum[0]) < 1.0e-8 && fabs(sum[1]) < 1.0e-8 &&
+                         fabs(sum[2]) < 1.0e-8,
+                     "楔形常热应变等效载荷合力应为零");
+        memset(load, 0, sizeof(load));
+        status = ccx_solid_centrifugal_load(
+            &geometry, density, 3.0, (const double[3]){0.0, 0.0, 0.0},
+            (const double[3]){0.0, 0.0, 1.0}, load, &error);
+        STRUCT_REQUIRE(status == CCX_OK, error.message);
+        sum[0] = sum[1] = sum[2] = 0.0;
+        for (i = 0; i < node_count; ++i) {
+            sum[0] += load[i * 3];
+            sum[1] += load[i * 3 + 1];
+            sum[2] += load[i * 3 + 2];
+        }
+        STRUCT_CHECK(fabs(sum[0] - 1.0) < 1.0e-10 &&
+                         fabs(sum[1] - 1.0) < 1.0e-10 &&
+                         fabs(sum[2]) < 1.0e-10,
+                     "楔形离心体力合力应等于密度乘 ω² 乘体积分");
+    }
+}
+
+/*
+ * 检查 B31/B32 梁单元刚度对称性和刚体平移、转动零内力性质。
+ */
+void test_beam_modules(void)
+{
+    CcxElementType types[2] = {CCX_ELEMENT_B31, CCX_ELEMENT_B32};
+    int set_index;
+    CcxError error;
+    CcxMaterial material;
+    CcxSection section;
+
+    init_test_material(&material, 1000.0, 0.3);
+    memset(&section, 0, sizeof(section));
+    section.kind = CCX_SECTION_BEAM;
+    section.beam_shape = 1;
+    section.beam_dim1 = 0.1;
+    section.beam_dim2 = 0.2;
+    section.beam_axis[0] = 1.0;
+    section.beam_axis[1] = 0.0;
+    section.beam_axis[2] = 0.0;
+    section.area = 0.02;
+    for (set_index = 0; set_index < 2; ++set_index) {
+        double coords[3][3] = {
+            {0.0, 0.0, 0.0}, {0.0, 0.0, 1.0}, {0.0, 0.0, 2.0}
+        };
+        CcxBeamGeometry geometry;
+        int node_count = types[set_index] == CCX_ELEMENT_B31 ? 2 : 3;
+        int dof_count = node_count * 6;
+        double *stiffness;
+        double displacement[18];
+        double product;
+        double maximum = 0.0;
+        double translation[3] = {0.1, -0.2, 0.3};
+        double rotation[3] = {0.05, -0.07, 0.09};
+        int i;
+        int j;
+        int node;
+        int axis;
+        int status;
+
+        ccx_error_init(&error);
+        status = ccx_beam_geometry(types[set_index],
+                                   (const double (*)[3])coords, node_count,
+                                   section.beam_axis, &geometry, &error);
+        STRUCT_REQUIRE(status == CCX_OK, error.message);
+        STRUCT_CHECK(fabs(geometry.length - (node_count == 2 ? 1.0 : 2.0)) <
+                         1.0e-12,
+                     "梁长度计算错误");
+        stiffness = (double *)calloc((size_t)dof_count * (size_t)dof_count,
+                                     sizeof(*stiffness));
+        STRUCT_REQUIRE(stiffness != NULL, "分配梁刚度失败");
+        status = ccx_beam_stiffness(types[set_index], &geometry, &section,
+                                    &material, stiffness, &error);
+        STRUCT_REQUIRE(status == CCX_OK, error.message);
+        for (i = 0; i < dof_count; ++i) {
+            for (j = 0; j < dof_count; ++j) {
+                STRUCT_CHECK(fabs(stiffness[i * dof_count + j] -
+                                  stiffness[j * dof_count + i]) < 1.0e-9,
+                             "梁刚度矩阵应保持对称");
+            }
+        }
+        for (node = 0; node < node_count; ++node) {
+            double point[3] = {coords[node][0], coords[node][1], coords[node][2]};
+            displacement[node * 6 + 0] =
+                translation[0] + rotation[1] * point[2] -
+                rotation[2] * point[1];
+            displacement[node * 6 + 1] =
+                translation[1] + rotation[2] * point[0] -
+                rotation[0] * point[2];
+            displacement[node * 6 + 2] =
+                translation[2] + rotation[0] * point[1] -
+                rotation[1] * point[0];
+            for (axis = 0; axis < 3; ++axis) {
+                displacement[node * 6 + 3 + axis] = rotation[axis];
+            }
+        }
+        for (i = 0; i < dof_count; ++i) {
+            product = 0.0;
+            for (j = 0; j < dof_count; ++j) {
+                product += stiffness[i * dof_count + j] * displacement[j];
+            }
+            if (fabs(product) > maximum) {
+                maximum = fabs(product);
+            }
+        }
+        STRUCT_CHECK(maximum < 1.0e-8, "梁刚体运动应产生零节点内力");
+        free(stiffness);
+    }
+}
+
+/*
+ * 检查全部壳单元类型的刚度对称性、刚体运动零内力和常膜应变合力。
+ */
+void test_shell_modules(void)
+{
+    CcxElementType types[6] = {
+        CCX_ELEMENT_S3, CCX_ELEMENT_S4, CCX_ELEMENT_S4R,
+        CCX_ELEMENT_S6, CCX_ELEMENT_S8, CCX_ELEMENT_S8R
+    };
+    int type_index;
+    CcxError error;
+    CcxMaterial material;
+
+    init_test_material(&material, 1000.0, 0.0);
+    for (type_index = 0; type_index < 6; ++type_index) {
+        CcxElementType type = types[type_index];
+        const CcxElementTypeInfo *info = ccx_element_type_info(type);
+        CcxShellGeometry geometry;
+        const double (*source)[3];
+        double coords[8][3];
+        int node_count = info->node_count;
+        int dof_count = node_count * 6;
+        double *stiffness;
+        double displacement[48];
+        double product;
+        double maximum = 0.0;
+        double energy;
+        double expected_energy;
+        double area;
+        double translation[3] = {0.1, -0.2, 0.3};
+        double rotation[3] = {0.05, -0.07, 0.09};
+        int i;
+        int j;
+        int node;
+        int status;
+
+        ccx_error_init(&error);
+        source = (info->family == CCX_SHAPE_TRI3 ||
+                  info->family == CCX_SHAPE_TRI6) ? tri_unit_coords
+                                                   : quad_unit_coords;
+        area = (info->family == CCX_SHAPE_TRI3 ||
+                info->family == CCX_SHAPE_TRI6) ? 0.5 : 1.0;
+        for (i = 0; i < node_count; ++i) {
+            coords[i][0] = source[i][0];
+            coords[i][1] = source[i][1];
+            coords[i][2] = source[i][2];
+        }
+        status = ccx_shell_geometry_init(type,
+                                         (const double (*)[3])coords,
+                                         node_count, 0.1, &geometry,
+                                         &error);
+        STRUCT_REQUIRE(status == CCX_OK, error.message);
+        stiffness = (double *)calloc((size_t)dof_count * (size_t)dof_count,
+                                     sizeof(*stiffness));
+        STRUCT_REQUIRE(stiffness != NULL, "分配壳刚度失败");
+        status = ccx_shell_stiffness(&geometry, &material, stiffness, &error);
+        STRUCT_REQUIRE(status == CCX_OK, error.message);
+        for (i = 0; i < dof_count; ++i) {
+            for (j = 0; j < dof_count; ++j) {
+                STRUCT_CHECK(fabs(stiffness[i * dof_count + j] -
+                                  stiffness[j * dof_count + i]) < 1.0e-9,
+                             "壳刚度矩阵应保持对称");
+            }
+        }
+        for (node = 0; node < node_count; ++node) {
+            double point[3] = {coords[node][0], coords[node][1], coords[node][2]};
+            displacement[node * 6 + 0] =
+                translation[0] + rotation[1] * point[2] -
+                rotation[2] * point[1];
+            displacement[node * 6 + 1] =
+                translation[1] + rotation[2] * point[0] -
+                rotation[0] * point[2];
+            displacement[node * 6 + 2] =
+                translation[2] + rotation[0] * point[1] -
+                rotation[1] * point[0];
+            displacement[node * 6 + 3] = rotation[0];
+            displacement[node * 6 + 4] = rotation[1];
+            displacement[node * 6 + 5] = rotation[2];
+        }
+        for (i = 0; i < dof_count; ++i) {
+            product = 0.0;
+            for (j = 0; j < dof_count; ++j) {
+                product += stiffness[i * dof_count + j] * displacement[j];
+            }
+            if (fabs(product) > maximum) {
+                maximum = fabs(product);
+            }
+        }
+        STRUCT_CHECK(maximum < 1.0e-8, "壳刚体运动应产生零节点内力");
+        memset(displacement, 0, sizeof(displacement));
+        for (node = 0; node < node_count; ++node) {
+            displacement[node * 6 + 0] = 0.001 * coords[node][0];
+        }
+        energy = 0.0;
+        for (i = 0; i < dof_count; ++i) {
+            product = 0.0;
+            for (j = 0; j < dof_count; ++j) {
+                product += stiffness[i * dof_count + j] * displacement[j];
+            }
+            energy += 0.5 * displacement[i] * product;
+        }
+        expected_energy = 0.5 * 1000.0 * 0.001 * 0.001 * 0.1 * area;
+        STRUCT_CHECK(fabs(energy - expected_energy) < 1.0e-12,
+                     "壳常膜应变应变能应与解析值一致");
+        free(stiffness);
+    }
+}
+
+/*
+ * 检查 B31 轴向、弯曲、扭转以及 B32 弯曲整体求解结果。
+ */
+void test_beam_solver(void)
+{
+    static const char *const b31_axial =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n"
+        "*ELEMENT,TYPE=B31,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=RECT\n0.1,0.05\n0.,0.,-1.\n"
+        "*BOUNDARY\n1,1,6\n*STEP\n*STATIC\n*CLOAD\n2,1,1.\n"
+        "*NODE PRINT,NSET=NALL\nU\n*END STEP\n";
+    static const char *const b31_bend =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0,0,1\n"
+        "*ELEMENT,TYPE=B31,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=RECT\n0.1,0.05\n1.,0.,0.\n"
+        "*BOUNDARY\n1,1,6\n*STEP\n*STATIC\n*CLOAD\n2,1,1.\n"
+        "*NODE PRINT,NSET=NALL\nU\n*END STEP\n";
+    static const char *const b31_torsion =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0,0,1\n"
+        "*ELEMENT,TYPE=B31,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.25\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=CIRC\n0.1,0.1\n1.,0.,0.\n"
+        "*BOUNDARY\n1,1,6\n2,1,3\n2,4,5\n*STEP\n*STATIC\n*CLOAD\n2,6,1.\n"
+        "*NODE PRINT,NSET=NALL\nU\n*END STEP\n";
+    static const char *const b32_bend =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0,0,1\n3,0,0,2\n"
+        "*ELEMENT,TYPE=B32,ELSET=EALL\n1,1,2,3\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n210000.,0.3\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=RECT\n0.1,0.2\n1.,0.,0.\n"
+        "*BOUNDARY\n1,1,6\n*STEP\n*STATIC\n*CLOAD\n3,1,1.\n"
+        "*NODE PRINT,NSET=NALL\nU\n*END STEP\n";
+    static const char *const b31_distributed =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0,0,1\n"
+        "*ELEMENT,TYPE=B31,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=RECT\n0.1,0.05\n1.,0.,0.\n"
+        "*BOUNDARY\n1,1,6\n*STEP\n*STATIC\n*DLOAD\n1,P1,2.\n"
+        "*NODE PRINT,NSET=NALL\nU,RF\n*END STEP\n";
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double inertia;
+    double shear_modulus;
+    double shear_area;
+    double expected;
+    double reaction_sum = 0.0;
+    int i;
+    int status;
+
+    status = run_structure_case("s3_b31_axial.inp", b31_axial, &model, &spec,
+                                &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(fabs(result.displacements[3] - 0.2) < 1.0e-10,
+                 "B31 轴向位移应为 PL/(EA)");
+    STRUCT_CHECK(fabs(result.reactions[0] + 1.0) < 1.0e-8,
+                 "B31 轴向固定端反力错误");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_structure_case("s3_b31_bend.inp", b31_bend, &model, &spec,
+                                &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    inertia = 0.05 * 0.1 * 0.1 * 0.1 / 12.0;
+    shear_modulus = 1000.0 / (2.0 * 1.3);
+    shear_area = (5.0 / 6.0) * 0.1 * 0.05;
+    expected = 1.0 / (3.0 * 1000.0 * inertia) +
+               1.0 / (shear_modulus * shear_area);
+    STRUCT_CHECK(fabs(result.displacements[3] - expected) <
+                     1.0e-8 * expected,
+                 "B31 悬臂弯曲位移应等于 Timoshenko 解析解");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_structure_case("s3_b31_torsion.inp", b31_torsion, &model,
+                                &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    expected = 1.0 / (400.0 * 3.14159265358979323846 * 0.1 * 0.1 * 0.1 * 0.1 /
+                      32.0);
+    STRUCT_CHECK(fabs(result.rotations[1 * 3 + 2] - expected) <
+                     1.0e-7 * expected,
+                 "B31 圆截面扭转角应为 TL/(GJ)");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_structure_case("s3_b32_bend.inp", b32_bend, &model, &spec,
+                                &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    expected = 8.0 / (3.0 * 210000.0 * (0.2 * 0.1 * 0.1 * 0.1 / 12.0));
+    STRUCT_CHECK(fabs(result.displacements[6] - expected) <
+                     0.01 * expected,
+                 "B32 悬臂弯曲位移应接近 Euler 梁解析解");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_structure_case("s3_b31_distributed.inp", b31_distributed,
+                                &model, &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    for (i = 0; i < model.node_count * 3; ++i) {
+        reaction_sum += result.reactions[i];
+    }
+    STRUCT_CHECK(fabs(reaction_sum + 2.0) < 1.0e-8,
+                 "梁分布载荷总反力应与总载荷平衡");
+    STRUCT_CHECK(result.max_free_residual < 1.0e-8,
+                 "梁分布载荷自由方程残差过大");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 检查 SPRINGA、SPRING1、SPRING2 和阻尼器静态行为。
+ */
+void test_connection_solver(void)
+{
+    static const char *const spring_a =
+        "*NODE,NSET=NALL\n1,0.,0.,0.\n2,1.,0.,0.\n"
+        "*ELEMENT,TYPE=SPRINGA,ELSET=EALL\n1,1,2\n"
+        "*BOUNDARY\n1,1,6\n2,2,3\n*SPRING,ELSET=EALL\n10.\n"
+        "*STEP\n*STATIC\n*CLOAD\n2,1,1.\n*NODE PRINT,NSET=NALL\nU\n"
+        "*END STEP\n";
+    static const char *const spring_one =
+        "*NODE,NSET=NALL\n1,0.,0.,0.\n2,1.,0.,0.\n"
+        "*ELEMENT,TYPE=SPRING1,ELSET=EALL\n1,2\n"
+        "*BOUNDARY\n2,2,3\n*SPRING,ELSET=EALL\n1\n10.\n"
+        "*STEP\n*STATIC\n*CLOAD\n2,1,1.\n*NODE PRINT,NSET=NALL\nU\n"
+        "*END STEP\n";
+    static const char *const spring_two =
+        "*NODE,NSET=NALL\n1,0.,0.,0.\n2,1.,0.,0.\n"
+        "*ELEMENT,TYPE=SPRING2,ELSET=EALL\n1,1,2\n"
+        "*BOUNDARY\n1,1,6\n2,2,3\n*SPRING,ELSET=EALL\n1,1\n10.\n"
+        "*STEP\n*STATIC\n*CLOAD\n2,1,1.\n*NODE PRINT,NSET=NALL\nU\n"
+        "*END STEP\n";
+    static const char *const dashpot =
+        "*NODE,NSET=NALL\n1,0.,0.,0.\n2,1.,0.,0.\n"
+        "*ELEMENT,TYPE=SPRINGA,ELSET=ES\n1,1,2\n"
+        "*ELEMENT,TYPE=DASHPOTA,ELSET=ED\n2,1,2\n"
+        "*BOUNDARY\n1,1,6\n2,2,3\n*SPRING,ELSET=ES\n10.\n"
+        "*DASHPOT,ELSET=ED\n0.5\n*STEP\n*STATIC\n*CLOAD\n2,1,1.\n"
+        "*NODE PRINT,NSET=NALL\nU\n*END STEP\n";
+    const char *inputs[4] = {spring_a, spring_one, spring_two, dashpot};
+    const char *names[4] = {"s3_spring_a.inp", "s3_spring_one.inp",
+                            "s3_spring_two.inp", "s3_dashpot.inp"};
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    int i;
+    int status;
+
+    for (i = 0; i < 4; ++i) {
+        status = run_structure_case(names[i], inputs[i], &model, &spec,
+                                    &result, &error);
+        STRUCT_REQUIRE(status == CCX_OK, error.message);
+        STRUCT_CHECK(fabs(result.displacements[3] - 0.1) < 1.0e-12,
+                     "连接单元位移应为 F/k");
+        STRUCT_CHECK(result.free_dof_count == 1,
+                     "连接单元模型应只有一个自由方程");
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+}
+
+/*
+ * 检查多点约束方程消元和运动耦合刚体关系。
+ */
+void test_constraints_solver(void)
+{
+    static const char *const equation =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,2,0,0\n"
+        "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,2\n2,2,3\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n100.,0.3\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n1.\n"
+        "*EQUATION\n2\n3,1,1.,2,1,-1.\n"
+        "*BOUNDARY\n1,1,6\n2,2,3\n3,2,3\n*STEP\n*STATIC\n*CLOAD\n2,1,5.\n"
+        "*NODE PRINT,NSET=NALL\nU\n*END STEP\n";
+    static const char *const coupling =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n9,1,0.5,0.5\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n"
+        "*NSET,NSET=LEFT\n1,4,5,8\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n"
+        "*SURFACE,NAME=SLEFT,TYPE=ELEMENT\n1,S6\n"
+        "*SURFACE,NAME=SRIGHT,TYPE=ELEMENT\n1,S4\n"
+        "*BOUNDARY\nLEFT,1,3\n"
+        "*COUPLING,REF NODE=9,SURFACE=SRIGHT,CONSTRAINT NAME=C1\n"
+        "*KINEMATIC\n1,3\n*STEP\n*STATIC\n*CLOAD\n9,3,-10.\n"
+        "*NODE PRINT,NSET=NALL\nU,RF\n*END STEP\n";
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double theta[3];
+    int surface_nodes[4] = {1, 2, 5, 6};
+    int i;
+    int axis;
+    int status;
+
+    status = run_structure_case("s3_equation.inp", equation, &model, &spec,
+                                &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(result.free_dof_count == 1,
+                 "多点约束消元后应只剩一个自由方程");
+    STRUCT_CHECK(fabs(result.displacements[3] - 0.05) < 1.0e-12 &&
+                     fabs(result.displacements[6] - 0.05) < 1.0e-12,
+                 "多点约束应使依赖自由度与主自由度相等");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_structure_case("s3_coupling.inp", coupling, &model, &spec,
+                                &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    for (axis = 0; axis < 3; ++axis) {
+        theta[axis] = result.rotations[8 * 3 + axis];
+    }
+    for (i = 0; i < 4; ++i) {
+        int node = surface_nodes[i];
+        double r[3];
+        double expected[3];
+        for (axis = 0; axis < 3; ++axis) {
+            r[axis] = model.nodes[node].xyz[axis] - model.nodes[8].xyz[axis];
+        }
+        expected[0] = result.displacements[8 * 3 + 0] +
+                      theta[1] * r[2] - theta[2] * r[1];
+        expected[1] = result.displacements[8 * 3 + 1] +
+                      theta[2] * r[0] - theta[0] * r[2];
+        expected[2] = result.displacements[8 * 3 + 2] +
+                      theta[0] * r[1] - theta[1] * r[0];
+        for (axis = 0; axis < 3; ++axis) {
+            STRUCT_CHECK(fabs(result.displacements[node * 3 + axis] -
+                              expected[axis]) < 1.0e-12,
+                         "运动耦合表面节点应满足刚体运动关系");
+        }
+    }
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 检查壳膜拉伸、壳压力反力和壳弯曲旧程序基线。
+ */
+void test_shell_solver(void)
+{
+    static const char *const membrane =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,2,3,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.\n"
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=EL\n0.1\n"
+        "*BOUNDARY\n1,1,6\n4,1,6\n2,2,6\n3,2,6\n"
+        "*STEP\n*STATIC\n*CLOAD\n2,1,5.\n3,1,5.\n"
+        "*NODE PRINT,NSET=NALL\nU,RF\n*END STEP\n";
+    static const char *const pressure =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,2,3,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=EL\n0.1\n"
+        "*BOUNDARY\nNALL,1,6\n*STEP\n*STATIC\n*DLOAD\n1,P,1.\n"
+        "*NODE PRINT,NSET=NALL\nRF\n*END STEP\n";
+    static const char *const bending =
+        "*NODE,NSET=NALL\n"
+        "1,0.0,0.0,0\n"
+        "2,0.0,0.5,0\n"
+        "3,0.0,1.0,0\n"
+        "4,1.0,0.0,0\n"
+        "5,1.0,0.5,0\n"
+        "6,1.0,1.0,0\n"
+        "7,2.0,0.0,0\n"
+        "8,2.0,0.5,0\n"
+        "9,2.0,1.0,0\n"
+        "10,3.0,0.0,0\n"
+        "11,3.0,0.5,0\n"
+        "12,3.0,1.0,0\n"
+        "13,4.0,0.0,0\n"
+        "14,4.0,0.5,0\n"
+        "15,4.0,1.0,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n"
+        "1,1,4,5,2\n"
+        "2,2,5,6,3\n"
+        "3,4,7,8,5\n"
+        "4,5,8,9,6\n"
+        "5,7,10,11,8\n"
+        "6,8,11,12,9\n"
+        "7,10,13,14,11\n"
+        "8,11,14,15,12\n"
+        "*NSET,NSET=LEFT\n"
+        "1,2,3\n"
+        "*NSET,NSET=LOAD\n"
+        "13,14,15\n"
+        "*MATERIAL,NAME=EL\n"
+        "*ELASTIC\n"
+        "1000.,0.3\n"
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=EL\n"
+        "0.1\n"
+        "*BOUNDARY\n"
+        "LEFT,1,6\n"
+        "*STEP\n"
+        "*STATIC\n"
+        "*CLOAD\n"
+        "13,3,0.333333333333\n"
+        "14,3,0.333333333333\n"
+        "15,3,0.333333333333\n"
+        "*NODE PRINT,NSET=NALL\n"
+        "U,RF\n"
+        "*END STEP\n";
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double reaction_sum = 0.0;
+    int i;
+    int status;
+
+    status = run_structure_case("s3_shell_membrane.inp", membrane, &model,
+                                &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(fabs(result.displacements[3] - 0.1) < 1.0e-10 &&
+                     fabs(result.displacements[6] - 0.1) < 1.0e-10,
+                 "壳膜拉伸位移应为 FL/(EAt)");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_structure_case("s3_shell_pressure.inp", pressure, &model,
+                                &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    for (i = 0; i < model.node_count * 3; ++i) {
+        reaction_sum += result.reactions[i];
+    }
+    STRUCT_CHECK(fabs(reaction_sum - 1.0) < 1.0e-9,
+                 "壳压力总反力应等于压力乘面积");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_structure_case("s3_shell_bending.inp", bending, &model,
+                                &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(fabs(result.displacements[14 * 3 + 2] - 239.3256) <
+                     0.05 * 239.3256,
+                 "壳悬臂弯曲端部位移应在旧程序基线的 5% 内");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 检查楔形压力求解以及阶段3错误输入的显式拒绝。
+ */
+void test_wedge_solver_and_errors(void)
+{
+    static const char *const wedge15 =
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,1,0,0\n3,0,1,0\n4,0,0,1\n5,1,0,1\n6,0,1,1\n"
+        "7,0.5,0,0\n8,0.5,0.5,0\n9,0,0.5,0\n"
+        "10,0.5,0,1\n11,0.5,0.5,1\n12,0,0.5,1\n"
+        "13,0,0,0.5\n14,1,0,0.5\n15,0,1,0.5\n"
+        "*ELEMENT,TYPE=C3D15,ELSET=EALL\n"
+        "1,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n"
+        "*BOUNDARY\nNALL,1,2\n1,3,3\n2,3,3\n3,3,3\n7,3,3\n8,3,3\n9,3,3\n"
+        "*STEP\n*STATIC\n*DLOAD\n1,P2,200.\n"
+        "*NODE PRINT,NSET=NALL\nU,RF\n*END STEP\n";
+    static const char *const bad_section =
+        "*NODE\n1,0,0,0\n2,0,0,1\n"
+        "*ELEMENT,TYPE=B31,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=PIPE\n0.1,0.2\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    static const char *const bad_coupling =
+        "*NODE\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n"
+        "*SURFACE,NAME=S1,TYPE=ELEMENT\n1,S4\n"
+        "*COUPLING,REF NODE=1,SURFACE=S1,CONSTRAINT NAME=C1\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    static const char *const nonplanar =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0.1\n4,0,1,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,2,3,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=EL\n0.1\n"
+        "*BOUNDARY\nNALL,1,6\n*STEP\n*STATIC\n*END STEP\n";
+    static const char *const missing_spring =
+        "*NODE\n1,0,0,0\n2,1,0,0\n"
+        "*ELEMENT,TYPE=SPRINGA,ELSET=EALL\n1,1,2\n"
+        "*BOUNDARY\n1,1,6\n2,2,3\n*STEP\n*STATIC\n*END STEP\n";
+    static const char *const beam_temperature =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0,0,1\n"
+        "*ELEMENT,TYPE=B31,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n*EXPANSION\n1.e-5\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=RECT\n0.1,0.05\n1.,0.,0.\n"
+        "*INITIAL CONDITIONS,TYPE=TEMPERATURE\nNALL,0.\n"
+        "*BOUNDARY\n1,1,6\n*STEP\n*STATIC\n*TEMPERATURE\nNALL,100.\n"
+        "*END STEP\n";
+    static const char *const nonzero_boundary =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n"
+        "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n1.\n"
+        "*STEP\n*STATIC\n*BOUNDARY\n1,1,1,0.5\n1,2,3\n2,2,3\n*END STEP\n";
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    int status;
+    int i;
+
+    status = run_structure_case("s3_wedge15_pressure.inp", wedge15, &model,
+                                &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    for (i = 0; i < 15; ++i) {
+        double expected = 0.0;
+        if ((i >= 3 && i <= 5) || (i >= 9 && i <= 11)) {
+            expected = -0.2;
+        } else if (i >= 12) {
+            expected = -0.1;
+        }
+        STRUCT_CHECK(fabs(result.displacements[i * 3 + 2] - expected) <
+                         1.0e-10,
+                     "C3D15 均布压力位移场错误");
+    }
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_structure_case("s3_bad_section.inp", bad_section, &model,
+                                &spec, &result, &error);
+    STRUCT_CHECK(status != CCX_OK && strstr(error.message, "壁厚") != NULL,
+                 "非法 PIPE 梁截面尺寸应被显式拒绝");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_structure_case("s3_bad_coupling.inp", bad_coupling, &model,
+                                &spec, &result, &error);
+    STRUCT_CHECK(status != CCX_OK && strstr(error.message, "KINEMATIC") != NULL,
+                 "缺少 *KINEMATIC 的耦合应被拒绝");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_structure_case("s3_nonplanar.inp", nonplanar, &model, &spec,
+                                &result, &error);
+    STRUCT_CHECK(status != CCX_OK && strstr(error.message, "平面壳") != NULL,
+                 "非平面壳应被显式拒绝");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_structure_case("s3_missing_spring.inp", missing_spring,
+                                &model, &spec, &result, &error);
+    STRUCT_CHECK(status != CCX_OK && strstr(error.message, "SPRING") != NULL,
+                 "缺少 *SPRING 定义应被拒绝");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_structure_case("s3_beam_temperature.inp", beam_temperature,
+                                &model, &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(fabs(result.displacements[5] - 0.001) < 1.0e-12 &&
+                     fabs(result.element_stress[0]) < 1.0e-10,
+                 "梁温度载荷应产生自由热膨胀位移且应力为零");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_structure_case("s3_nonzero_boundary.inp", nonzero_boundary,
+                                &model, &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(fabs(result.displacements[0] - 0.5) < 1.0e-10 &&
+                     fabs(result.displacements[3] - 0.5) < 1.0e-10,
+                 "非零指定位移应带动自由节点并求解");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 测试 PIPE/BOX 梁截面以及 B31R/B32R 单元别名。
+ */
+void test_beam_section_extended(void)
+{
+    static const char *const pipe_b31 =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0,0,1\n"
+        "*ELEMENT,TYPE=B31,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1.e7,0.3\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=PIPE\n"
+        "0.11,0.01\n1.,0.,0.\n"
+        "*BOUNDARY\n1,1,6\n*STEP\n*STATIC\n*CLOAD\n2,1,1.\n"
+        "*NODE PRINT,NSET=NALL\nU\n*END STEP\n";
+    static const char *const pipe_b31r =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0,0,1\n"
+        "*ELEMENT,TYPE=B31R,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1.e7,0.3\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=PIPE\n"
+        "0.11,0.01\n1.,0.,0.\n"
+        "*BOUNDARY\n1,1,6\n*STEP\n*STATIC\n*CLOAD\n2,1,1.\n"
+        "*NODE PRINT,NSET=NALL\nU\n*END STEP\n";
+    static const char *const pipe_b32r =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0,0,0.5\n3,0,0,1\n"
+        "*ELEMENT,TYPE=B32R,ELSET=EALL\n1,1,2,3\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1.e7,0.3\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=PIPE\n"
+        "0.11,0.01\n1.,0.,0.\n"
+        "*BOUNDARY\n1,1,6\n*STEP\n*STATIC\n*CLOAD\n3,1,1.\n"
+        "*NODE PRINT,NSET=NALL\nU\n*END STEP\n";
+    static const char *const box_b31 =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0,0,1\n"
+        "*ELEMENT,TYPE=B31,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1.e7,0.3\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=BOX\n"
+        "0.2,0.1,0.01,0.02,0.015,0.008\n1.,0.,0.\n"
+        "*BOUNDARY\n1,1,6\n*STEP\n*STATIC\n*CLOAD\n2,1,1.\n"
+        "*NODE PRINT,NSET=NALL\nU\n*END STEP\n";
+    static const char *const box_bad =
+        "*NODE\n1,0,0,0\n2,0,0,1\n"
+        "*ELEMENT,TYPE=B31,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1.e7,0.3\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=BOX\n"
+        "0.2,0.1,0.1,0.02,0.15,0.008\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    const double pi = 3.14159265358979323846;
+    double young = 1.0e7;
+    double shear_modulus = young / (2.0 * 1.3);
+    double pipe_outer = 0.11;
+    double pipe_inner = 0.10;
+    double pipe_area = pi * (pipe_outer * pipe_outer -
+                             pipe_inner * pipe_inner);
+    double pipe_inertia = pi *
+                          (pow(pipe_outer, 4.0) - pow(pipe_inner, 4.0)) / 4.0;
+    double expected_pipe = 1.0 / (3.0 * young * pipe_inertia) +
+                           1.0 / (shear_modulus * 0.5 * pipe_area);
+    double a = 0.2;
+    double b = 0.1;
+    double t1 = 0.01;
+    double t2 = 0.02;
+    double t3 = 0.015;
+    double t4 = 0.008;
+    double inner_a = a - t1 - t3;
+    double inner_b = b - t2 - t4;
+    double box_area = a * b - inner_a * inner_b;
+    double box_inertia2 = b * a * a * a / 12.0 -
+                          inner_b * inner_a * inner_a * inner_a / 12.0;
+    double expected_box = 1.0 / (3.0 * young * box_inertia2) +
+                          1.0 / (shear_modulus * 0.5 * box_area);
+    int status;
+
+    status = run_structure_case("s3_pipe_b31.inp", pipe_b31, &model, &spec,
+                                &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(fabs(result.displacements[3] - expected_pipe) <
+                     1.0e-8 * expected_pipe,
+                 "PIPE 截面 B31 弯曲位移应等于 Timoshenko 解析解");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_structure_case("s3_pipe_b31r.inp", pipe_b31r, &model, &spec,
+                                &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(fabs(result.displacements[3] - expected_pipe) <
+                     1.0e-8 * expected_pipe,
+                 "B31R 别名应与 B31 给出一致的 PIPE 梁位移");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_structure_case("s3_pipe_b32r.inp", pipe_b32r, &model, &spec,
+                                &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(fabs(result.displacements[6] - expected_pipe) <
+                     1.0e-8 * expected_pipe,
+                 "B32R 别名应与 PIPE 梁解析解一致");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_structure_case("s3_box_b31.inp", box_b31, &model, &spec,
+                                &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(fabs(result.displacements[3] - expected_box) <
+                     1.0e-8 * expected_box,
+                 "BOX 截面 B31 弯曲位移应等于薄壁截面 Timoshenko 解析解");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_structure_case("s3_box_bad.inp", box_bad, &model, &spec,
+                                &result, &error);
+    STRUCT_CHECK(status != CCX_OK && strstr(error.message, "壁厚") != NULL,
+                 "退化的 BOX 截面壁厚应被显式拒绝");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+

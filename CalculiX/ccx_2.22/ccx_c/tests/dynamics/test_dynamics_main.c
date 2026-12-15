@@ -1,0 +1,50 @@
+#include "test_dynamics_common.h"
+
+/*
+ * 运行全部 dynamics 测试并汇总检查数量和失败数量。
+ * argc、argv：测试程序命令行参数，可选第一个参数为测试工作目录。
+ * 返回值：全部通过返回 0，存在未通过检查返回 1。
+ */
+int main(int argc, char *argv[])
+{
+    if (argc > 1) {
+        g_dyn_workdir = argv[1];
+    }
+    test_dynamics_parser();
+    test_implicit_dynamics();
+    test_dashpot_and_preload();
+    test_explicit_dynamics();
+    test_temperature_dependent_dynamics();
+    test_dynamics_centrifugal_parser();
+    test_dynamics_centrifugal_truss_response();
+    test_dynamics_centrifugal_element_loads();
+    test_dynamics_centrifugal_output();
+    test_dynamics_dsload_pressure();
+    test_axisym_reduced_dynamics();
+    test_dynamic_output_parser_errors();
+    test_dynamic_sdof_element_output();
+    test_dynamic_element_print_filter();
+    test_dynamic_element_output_consistency();
+    test_nodal_thickness_dynamics();
+    test_shell_offset_dynamics();
+    test_shell_variable_offset_dynamics();
+    test_beam_offset_dynamics();
+    test_beam_pipe_box_offset_dynamics();
+    test_dynamic_temperature_output();
+    test_dynamic_peeq_output();
+    test_rigid_body_dynamics();
+    test_rigid_body_rotational_dynamics();
+    test_kinematic_rotational_dynamics();
+    test_mass_dynamics();
+    test_anisotropic_dynamics();
+    test_orientation_anisotropic_dynamics();
+    test_distribution_dynamics();
+    test_engineering_dynamics();
+    if (g_dyn_failures == 0) {
+        printf("结构动力学测试通过：%d 项检查\n", g_dyn_checks);
+    } else {
+        printf("结构动力学测试失败：%d/%d 项检查未通过\n",
+               g_dyn_failures, g_dyn_checks);
+    }
+    return g_dyn_failures == 0 ? 0 : 1;
+}

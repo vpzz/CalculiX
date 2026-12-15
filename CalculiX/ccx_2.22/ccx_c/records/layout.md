@@ -318,3 +318,151 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 修改 `src/materials/material.c`（861 行）、`src/analysis/analysis.c`（936 行）、`src/analysis/nlgeom.c`（1186 行）、`src/elements/solid_geometry.c`（1266 行）、`src/model/model_material.c`（1249 行）、`include/material.h`（85 行）：仅统一各向异性/正交各向异性/工程常数错误信息与注释，未改变数值路径。
 - 修改 `tests/test_core.c`（3937 行，新增 `test_engineering_constants_parser` 并移除旧未支持断言）、`tests/test_solids.c`（5971 行，新增 `build_engineering_probe_material`、`test_engineering_static_inputs`、`test_engineering_all_solid_types`）、`tests/test_material.c`（10743 行，新增 `test_engineering_constants_materials`）、`tests/test_eigen.c`（4235 行，新增 `test_engineering_eigen`）、`tests/test_dynamics.c`（4892 行，新增 `test_engineering_dynamics`）；未修改 `Makefile`、官方脚本/比较脚本、旧 `src/`、旧 `test/` 或其他仓库文件。
 - 全部新增/修改函数均有中文注释；未引入新依赖、线程或外部数值库（仅既有 SPOOLES/ARPACK）。
+
+## 阶段52测试源目录拆分
+
+### 重构性质
+
+- 阶段52为纯结构重构：把 `tests/test_<name>.c` 按测试主题拆到 `tests/<name>/` 子目录，不改变任何测试逻辑、输入/预期值、断言检查项和数量、失败消息语义、测试程序命令行参数、输出字符串、临时文件路径或 `make test` 执行顺序。
+- 自建断言保持 37079 项，各测试程序计数不变（`test_core` 851、`test_solids` 6341、`test_structures` 11693、`test_eigen` 1761、`test_nlgeom` 6351、`test_material` 6166、`test_contact` 493、`test_dynamics` 834、`test_beam_section` 78、`test_hyperelastic` 2511）；官方算例 33 个、脚本实际 PASS 比较 64 项（`make test` 总 PASS 行 68，含阶段9集成检查 4 行）不变。
+- 拆分前逐函数比对确认每个原函数的函数体文本仍逐字一致；仅去除跨源文件函数的 `static`、为新增入口补充中文函数注释、把共享字符串常量改为头文件宏，并集中声明/定义共享数据。未复制测试函数实现，未使用 `#include "xxx.c"`。
+- `test_beam_section.c` 与 `test_hyperelastic.c` 移入对应子目录并保持单文件；其余 8 个测试程序拆分。
+
+### 目录结构
+
+```text
+tests/
+  core/          test_core 源码（内部共享头、支持源、4 个主题测试源、入口源）
+  solids/        test_solids 源码（1 个共享头、支持源、6 个主题测试源、入口源）
+  structures/    test_structures 源码（1 个共享头、支持源、9 个主题测试源、入口源）
+  eigen/         test_eigen 源码（1 个共享头、支持源、4 个主题测试源、入口源）
+  nlgeom/        test_nlgeom 源码（1 个共享头、支持源、辅助源、10 个主题测试源、入口源）
+  material/      test_material 源码（1 个共享头、支持源、辅助源、10 个主题测试源、入口源）
+  contact/       test_contact 源码（1 个共享头、支持源、3 个主题测试源、入口源）
+  dynamics/      test_dynamics 源码（1 个共享头、支持源、5 个主题测试源、入口源）
+  beam_section/  test_beam_section 单文件源码
+  hyperelastic/  test_hyperelastic 单文件源码
+```
+
+### 目录与文件职责
+
+| 目录 | 文件 | 职责 |
+| --- | --- | --- |
+| `tests/core/` | `test_core_common.h` | 包含头文件、`CHECK`/`REQUIRE` 宏、共享计数/工作目录/数据声明和全部函数原型 |
+| | `test_core_support.c` | 全局计数与工作目录定义、共享常量定义、输入写入/文件查找/解析求解辅助函数 |
+| | `test_core_truss_input.c` | 桁架模块与基础输入解析测试（桁架、单杆、两杆、节点厚度、壳偏移、DSLOAD、输入错误） |
+| | `test_core_centrifugal_output.c` | 离心/输出及基础系统测试（离心解析与 DAT、悬空自由度、奇异系统、输出分量、ROT/NT 输出） |
+| | `test_core_parsers.c` | 梁偏移、刚性体转动、运动耦合转动、点质量、各向异性解析测试 |
+| | `test_core_advanced_parsers.c` | 工程常数、方向/各向异性温度、分布方向解析和元件坐标输出测试 |
+| | `test_core_main.c` | 原 `main` 入口，测试调用顺序与输出不变 |
+| `tests/solids/` | `test_solids_common.h` | 共享头（宏、计数、实体类型/坐标常量 extern 声明、支持函数和测试函数原型） |
+| | `test_solids_support.c` | 全局计数/工作目录、单元类型与节点坐标常量定义、几何/载荷/解析辅助函数 |
+| | `test_solids_axisym.c` | 轴对称实体类型、块体刚度、热/压力输入、离心和错误测试 |
+| | `test_solids_elements.c` | 形状函数、刚体、常应变、压力/体力合力、离心、热膨胀、外推和 C3D20R 测试 |
+| | `test_solids_inputs.c` | C3D8 压力/重力/温度、DLOAD、减缩沙漏与静力输入、温度相关材料测试 |
+| | `test_solids_axisym_reduced.c` | 轴对称减缩沙漏/外推、截面/指定位移、积分点载荷、点质量输入测试 |
+| | `test_solids_anisotropic_orientation.c` | 各向异性单元/结果/载荷/静力输入和方向测试 |
+| | `test_solids_distribution_engineering.c` | 分布方向静力测试与工程常数静力测试 |
+| | `test_solids_main.c` | 原 `main` 入口 |
+| `tests/structures/` | `test_structures_common.h` | 共享头（宏、计数、共享坐标常量声明、辅助函数和测试函数原型） |
+| | `test_structures_support.c` | 计数/工作目录/坐标常量定义、输入解析、壳/梁偏移和刚性体/运动耦合辅助函数 |
+| | `test_structures_modules.c` | 楔形/梁/壳模块、梁/连接/约束/壳求解、楔形错误和梁截面测试 |
+| | `test_structures_thermal.c` | 热/温度相关结构、离心结构测试 |
+| | `test_structures_nodal_thickness.c` | 节点厚度壳模块/解析/整体与 DSLOAD 结构测试 |
+| | `test_structures_shell_offset_modules.c` | 壳偏移模块与可变壳偏移模块测试 |
+| | `test_structures_shell_offset_overall.c` | 壳偏移整体与可变壳偏移整体测试 |
+| | `test_structures_beam_offset.c` | 梁偏移模块/整体及 PIPE/BOX 偏移整体测试 |
+| | `test_structures_rigid_input.c` | 刚性体输入/方程、ELSET 和梁壳转动输入测试 |
+| | `test_structures_rigid_overall.c` | 刚性体整体与梁壳转动整体测试 |
+| | `test_structures_kinematic_mass.c` | 运动耦合转动输入/整体与点质量静力整体测试 |
+| | `test_structures_main.c` | 原 `main` 入口 |
+| `tests/eigen/` | `test_eigen_common.h` | 共享头（宏、计数、辅助函数/测试函数原型） |
+| | `test_eigen_support.c` | 计数/工作目录、解析/运行和输出文本辅助函数 |
+| | `test_eigen_basic.c` | 单元矩阵、桁架/梁/DSLOAD 模态、温度相关、错误和刚性体模态测试 |
+| | `test_eigen_output.c` | 模态文本解析、数值输出和输出块测试 |
+| | `test_eigen_geometry.c` | 轴对称减缩、节点厚度、壳/梁偏移、点质量、分布方向和工程常数特征值测试 |
+| | `test_eigen_rotational_anisotropic.c` | 刚性体转动、运动耦合转动、各向异性和方向各向异性特征值测试 |
+| | `test_eigen_main.c` | 原 `main` 入口 |
+| `tests/nlgeom/` | `test_nlgeom_common.h` | 共享头（宏、计数、共享常量/数组 extern 声明、函数原型） |
+| | `test_nlgeom_support.c` | 计数/工作目录、共享数据与文本/解析/构造辅助函数 |
+| | `test_nlgeom_helpers.c` | 非线性解析、截面/沙漏/切线/超弹性参考与输入构造辅助函数 |
+| | `test_nlgeom_basic.c` | 非线性解析、桁架/梁/实体/壳/弹簧、拒绝、错误和指定位移测试 |
+| | `test_nlgeom_temperature.c` | 温度载荷/温度相关、MPC、离心、DSLOAD 和温度/转角输出测试 |
+| | `test_nlgeom_nonsolid_temperature.c` | 非实体温度载荷/直接步/一致性/刚度/错误测试 |
+| | `test_nlgeom_2d.c` | 二维完全积分类型、平面应力类型、拒绝、解析解和客观性测试 |
+| | `test_nlgeom_2d_loads.c` | 二维切线能量、载荷/增量、结果输出、厚壁圆柱、MPC 和几何错误测试 |
+| | `test_nlgeom_2d_reduced.c` | 二维减缩积分非线性类型、沙漏、解析、载荷、圆柱和输出测试 |
+| | `test_nlgeom_2d_hyperelastic.c` | 二维超弹性类型、模型、三维一致性、解析解、客观性和切线测试 |
+| | `test_nlgeom_2d_hyperelastic_cases.c` | 二维超弹性大变形、载荷、输出、拒绝，以及泡沫实体和运动耦合非线性测试 |
+| | `test_nlgeom_2d_reduced_hyperelastic.c` | 二维减缩超弹性类型、模型、均匀一致性和沙漏测试 |
+| | `test_nlgeom_2d_reduced_hyperelastic_analytical.c` | 二维减缩超弹性解析、载荷、输出、拒绝和圆柱测试 |
+| | `test_nlgeom_main.c` | 原 `main` 入口 |
+| `tests/material/` | `test_material_common.h` | 共享头（宏、计数、共享网格/材料字符串宏和常量 extern 声明、函数原型） |
+| | `test_material_support.c` | 计数/工作目录/共享常量和网格文本辅助函数 |
+| | `test_material_helpers.c` | 材料点、二维/平面应力/蠕变辅助求解和比较函数 |
+| | `test_material_points.c` | J2/超弹性材料点、塑性立方体、硬化、PEEQ 和减缩材料测试 |
+| | `test_material_parser.c` | 材料解析、泡沫解析、硬化扩展解析和蠕变解析测试 |
+| | `test_material_temperature_creep.c` | 温度相关曲线/材料点和立方体、蠕变材料点和立方体测试 |
+| | `test_material_2d_plastic.c` | 二维塑性单元类型、平面应变循环/与三维对比、轴对称、温度和拒绝测试 |
+| | `test_material_plane_stress.c` | 平面应力类型、材料点、循环输出和温度测试 |
+| | `test_material_2d_reduced.c` | 二维减缩塑性类型、沙漏和循环输出测试 |
+| | `test_material_2d_reduced_axisym.c` | 二维减缩轴对称/圆柱和温度测试 |
+| | `test_material_2d_creep.c` | 二维蠕变类型、常载、拒绝和材料点测试 |
+| | `test_material_2d_creep_output.c` | 二维蠕变时间增量、温度、轴对称、减缩沙漏和平面应变测试 |
+| | `test_material_anisotropic.c` | 各向异性材料、各向异性温度/方向和工程常数材料测试 |
+| | `test_material_main.c` | 原 `main` 入口 |
+| `tests/contact/` | `test_contact_common.h` | 共享头（宏、计数、共享字符串宏和常量 extern 声明、回调类型、函数原型） |
+| | `test_contact_support.c` | 计数/工作目录/共享文本定义、FRD/DAT 解析、接触工作区和错误期望辅助函数 |
+| | `test_contact_parser.c` | 接触解析、投影/摩擦、间隙/绑定解析和行为字段解析测试 |
+| | `test_contact_blocks_laws.c` | 各类接触/绑定块、表格/线性场接触律和卸载测试 |
+| | `test_contact_output.c` | 接触输出解析、输出块、非激活/过滤和摩擦滑移测试 |
+| | `test_contact_main.c` | 原 `main` 入口 |
+| `tests/dynamics/` | `test_dynamics_common.h` | 共享头（宏、计数和辅助/测试函数原型） |
+| | `test_dynamics_support.c` | 计数/工作目录、文本解析、结果读取、输入构造和比较辅助函数 |
+| | `test_dynamics_basic.c` | 动力解析、隐式、阻尼器/预载、显式和温度相关动力测试 |
+| | `test_dynamics_output.c` | 动力输出解析错误、单自由度输出、打印过滤、输出一致性、温度和 PEEQ 输出测试 |
+| | `test_dynamics_centrifugal.c` | 动力离心解析、桁架响应、单元载荷、输出和 DSLOAD 压力测试 |
+| | `test_dynamics_geometry.c` | 轴对称减缩、节点厚度、壳/梁偏移、刚性体及转动动力测试 |
+| | `test_dynamics_advanced.c` | 运动耦合转动、点质量、各向异性、方向各向异性、分布方向和工程常数动力测试 |
+| | `test_dynamics_main.c` | 原 `main` 入口 |
+| `tests/beam_section/` | `test_beam_section.c` | 梁截面几何测试单文件（385 行，未拆分） |
+| `tests/hyperelastic/` | `test_hyperelastic.c` | 超弹性参数/能量/应力/切线测试单文件（1217 行，未拆分） |
+
+### 共享头、支持源和入口约定
+
+- 每个拆分测试程序的内部共享头 `test_<name>_common.h` 通过包含保护避免重复包含，集中放置项目/系统头文件包含、测试断言宏、共享计数与工作目录的外部声明、共享常量和数据的外部声明、辅助函数和测试函数原型；不加入公共 `include/`。
+- 全局计数变量和工作目录在支持源中定义一次，测试源仅通过共享头访问；断言宏保留原失败消息格式（`FAIL %s:%d: %s`）和检查计数语义。
+- 原 `static` 辅助函数和测试函数在跨源文件使用时去掉 `static` 并在共享头声明；未跨文件使用的内部函数仍可在支持源中保持 `static`。每个测试二进制单独链接，符号不与其他测试程序合并；拆分后统一构建和链接检查确认无重复定义或与库对象的外部符号冲突。
+- 共享字符串常量（`static const char *const` 标量）改为共享头中的 `#define`，保证在函数内静态局部数组初值中仍是 C11 常量表达式；其余共享常量数组/标量在支持源中定义并在共享头中 `extern` 声明。其字符串值和运行时行为与原定义一致。
+- 所有函数定义前的中文注释随函数移动到对应源文件；缺少入口注释的 `main` 和原 `run_static_text_case` 补充了中文功能/参数/返回值说明，未改变函数体。
+- `tests/<name>/test_<name>_main.c` 只包含共享头和原 `main` 函数（含原注释），测试函数调用顺序、参数解析、计数输出与返回值语义逐字保持不变。
+
+### 构建规则
+
+- `Makefile` 为每个测试程序定义独立源文件列表（`CORE_TEST_SOURCES`、`SOLID_TEST_SOURCES` 等）和内部共享头变量；测试源直接编译并链接到原二进制路径 `build/tests/test_<name>`，不生成测试对象文件，原库对象链接和 `LDLIBS` 不变。
+- 每个测试二进制规则以对应源文件列表、内部共享头、库对象、SPOOLES 和 ARPACK 库为依赖，共享头变化会触发二进制重建；`make clean` 仍删除 `build`、`ccx_c` 和 `tests/output`，子目录源文件不会留下构建产物。
+- `make test` 构建的 10 个二进制路径、运行顺序、工作目录参数、官方脚本和阶段9集成检查调用不变；`tests/` 下的 `run_official_*.sh`、`compare_*.py`、`check_phase9_integration.py` 未修改。
+
+### 拆分前后规模对比
+
+| 项目 | 拆分前 | 拆分后 |
+| --- | --- | --- |
+| 测试源码文件 | `tests/` 根目录 10 个 `.c` 文件 | 10 个子目录共 71 个 `.c` 文件和 8 个内部 `.h` 文件 |
+| 最大测试源文件 | `tests/test_nlgeom.c` 11426 行 | `tests/nlgeom/test_nlgeom_support.c` 1348 行（所有拆分源文件均不超过 1500 行） |
+| 次大文件示例 | `test_material.c` 10743 行、`test_structures.c` 8382 行、`test_solids.c` 5971 行 | `tests/contact/test_contact_blocks_laws.c` 1306 行、`tests/material/test_material_support.c` 1252 行、`test_hyperelastic.c` 1217 行、`tests/solids/test_solids_inputs.c` 1151 行 |
+| 单文件测试程序 | `test_beam_section.c` 385 行、`test_hyperelastic.c` 1217 行 | 分别移入 `tests/beam_section/` 和 `tests/hyperelastic/`，行数不变 |
+| 构建入口 | `Makefile` 中 10 个单源文件规则 | `Makefile` 中 8 个多源列表规则 + 2 个单源规则，二进制路径不变 |
+
+### 阶段52验证
+
+```sh
+make -C CalculiX/ccx_2.22/ccx_c clean
+make -C CalculiX/ccx_2.22/ccx_c test
+CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g" make -C CalculiX/ccx_2.22/ccx_c clean test
+make -C CalculiX/ccx_2.22/ccx_c clean
+make -C CalculiX/ccx_2.22/ccx_c test
+```
+
+- 自建断言：`test_core` 851、`test_solids` 6341、`test_structures` 11693、`test_eigen` 1761、`test_nlgeom` 6351、`test_material` 6166、`test_contact` 493、`test_dynamics` 834、`test_beam_section` 78、`test_hyperelastic` 2511，合计 37079 项，全部通过。
+- 官方算例 33 个、脚本实际 PASS 比较 64 项、`make test` 总 PASS 行 68（含阶段9集成检查 4 行），全部通过。
+- 普通干净构建 `make test` 无警告通过；ASan/UBSan 完整 `make test` 通过；恢复普通干净构建后再次完整 `make test` 通过；未创建提交或推送。

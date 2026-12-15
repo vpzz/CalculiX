@@ -1,0 +1,60 @@
+#include "test_solids_common.h"
+
+/*
+ * 运行全部 solids 测试并汇总检查数量和失败数量。
+ * argc、argv：测试程序命令行参数，可选第一个参数为测试工作目录。
+ * 返回值：全部通过返回 0，存在未通过检查返回 1。
+ */
+int main(int argc, char **argv)
+{
+    if (argc > 1) {
+        g_solid_workdir = argv[1];
+    }
+    test_shape_partition();
+    test_rigid_body_modes();
+    test_constant_strain_patch();
+    test_pressure_resultants();
+    test_body_load_resultants();
+    test_centrifugal_solid_modules();
+    test_thermal_expansion_patch();
+    test_node_extrapolation_constant();
+    test_c3d20r_reduced_integration();
+    test_c3d20r_extrapolation_field();
+    test_c3d8_pressure_input();
+    test_dsload_solid_inputs();
+    test_c3d8_gravity_input();
+    test_c3d8_temperature_input();
+    test_reduced_hourglass_stiffness();
+    test_reduced_static_inputs();
+    test_axisym_types_and_shape();
+    test_axisym_patch_and_stiffness();
+    test_axisym_thermal_static_inputs();
+    test_axisym_pressure_static_inputs();
+    test_centrifugal_plane_bar();
+    test_centrifugal_axisym_cylinder();
+    test_axisym_errors();
+    test_temperature_dependent_parser();
+    test_solid_temperature_properties();
+    test_temperature_dependent_static_inputs();
+    test_axisym_reduced_hourglass_and_extrapolation();
+    test_axisym_section_and_prescribed_displacement();
+    test_axisym_reduced_load_quadrature();
+    test_mass_solid_input();
+    test_anisotropic_elastic_elements();
+    test_anisotropic_element_results();
+    test_anisotropic_solid_loads_and_rejections();
+    test_anisotropic_static_inputs();
+    test_orientation_solid_elements();
+    test_orientation_static_inputs();
+    test_distribution_static_inputs();
+    test_distribution_all_solid_types();
+    test_engineering_static_inputs();
+    test_engineering_all_solid_types();
+    if (g_solid_failures != 0) {
+        fprintf(stderr, "实体测试失败：%d/%d 项检查未通过\n",
+                g_solid_failures, g_solid_checks);
+        return 1;
+    }
+    printf("实体测试通过：%d 项检查\n", g_solid_checks);
+    return 0;
+}

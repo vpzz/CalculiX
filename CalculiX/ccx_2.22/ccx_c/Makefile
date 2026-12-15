@@ -81,25 +81,102 @@ MAIN_SOURCE = src/core/main.c
 MAIN_OBJECT = $(patsubst src/%.c,$(OBJ_DIR)/%.o,$(MAIN_SOURCE))
 DEPENDENCIES = $(LIB_OBJECTS:.o=.d) $(MAIN_OBJECT:.o=.d)
 
-TEST_SOURCE = tests/test_core.c
+CORE_TEST_HEADER = tests/core/test_core_common.h
+CORE_TEST_SOURCES = \
+	tests/core/test_core_support.c \
+	tests/core/test_core_truss_input.c \
+	tests/core/test_core_centrifugal_output.c \
+	tests/core/test_core_parsers.c \
+	tests/core/test_core_advanced_parsers.c \
+	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
-SOLID_TEST_SOURCE = tests/test_solids.c
+SOLID_TEST_HEADER = tests/solids/test_solids_common.h
+SOLID_TEST_SOURCES = \
+	tests/solids/test_solids_support.c \
+	tests/solids/test_solids_axisym.c \
+	tests/solids/test_solids_elements.c \
+	tests/solids/test_solids_inputs.c \
+	tests/solids/test_solids_axisym_reduced.c \
+	tests/solids/test_solids_anisotropic_orientation.c \
+	tests/solids/test_solids_distribution_engineering.c \
+	tests/solids/test_solids_main.c
 SOLID_TEST_BIN = $(TEST_DIR)/test_solids
-STRUCT_TEST_SOURCE = tests/test_structures.c
+STRUCT_TEST_HEADER = tests/structures/test_structures_common.h
+STRUCT_TEST_SOURCES = \
+	tests/structures/test_structures_support.c \
+	tests/structures/test_structures_modules.c \
+	tests/structures/test_structures_thermal.c \
+	tests/structures/test_structures_nodal_thickness.c \
+	tests/structures/test_structures_shell_offset_modules.c \
+	tests/structures/test_structures_shell_offset_overall.c \
+	tests/structures/test_structures_beam_offset.c \
+	tests/structures/test_structures_rigid_input.c \
+	tests/structures/test_structures_rigid_overall.c \
+	tests/structures/test_structures_kinematic_mass.c \
+	tests/structures/test_structures_main.c
 STRUCT_TEST_BIN = $(TEST_DIR)/test_structures
-EIGEN_TEST_SOURCE = tests/test_eigen.c
+EIGEN_TEST_HEADER = tests/eigen/test_eigen_common.h
+EIGEN_TEST_SOURCES = \
+	tests/eigen/test_eigen_support.c \
+	tests/eigen/test_eigen_basic.c \
+	tests/eigen/test_eigen_output.c \
+	tests/eigen/test_eigen_geometry.c \
+	tests/eigen/test_eigen_rotational_anisotropic.c \
+	tests/eigen/test_eigen_main.c
 EIGEN_TEST_BIN = $(TEST_DIR)/test_eigen
-NLGEOM_TEST_SOURCE = tests/test_nlgeom.c
+NLGEOM_TEST_HEADER = tests/nlgeom/test_nlgeom_common.h
+NLGEOM_TEST_SOURCES = \
+	tests/nlgeom/test_nlgeom_support.c \
+	tests/nlgeom/test_nlgeom_helpers.c \
+	tests/nlgeom/test_nlgeom_basic.c \
+	tests/nlgeom/test_nlgeom_temperature.c \
+	tests/nlgeom/test_nlgeom_nonsolid_temperature.c \
+	tests/nlgeom/test_nlgeom_2d.c \
+	tests/nlgeom/test_nlgeom_2d_loads.c \
+	tests/nlgeom/test_nlgeom_2d_reduced.c \
+	tests/nlgeom/test_nlgeom_2d_hyperelastic.c \
+	tests/nlgeom/test_nlgeom_2d_hyperelastic_cases.c \
+	tests/nlgeom/test_nlgeom_2d_reduced_hyperelastic.c \
+	tests/nlgeom/test_nlgeom_2d_reduced_hyperelastic_analytical.c \
+	tests/nlgeom/test_nlgeom_main.c
 NLGEOM_TEST_BIN = $(TEST_DIR)/test_nlgeom
-MATERIAL_TEST_SOURCE = tests/test_material.c
+MATERIAL_TEST_HEADER = tests/material/test_material_common.h
+MATERIAL_TEST_SOURCES = \
+	tests/material/test_material_support.c \
+	tests/material/test_material_helpers.c \
+	tests/material/test_material_points.c \
+	tests/material/test_material_parser.c \
+	tests/material/test_material_temperature_creep.c \
+	tests/material/test_material_2d_plastic.c \
+	tests/material/test_material_plane_stress.c \
+	tests/material/test_material_2d_reduced.c \
+	tests/material/test_material_2d_reduced_axisym.c \
+	tests/material/test_material_2d_creep.c \
+	tests/material/test_material_2d_creep_output.c \
+	tests/material/test_material_anisotropic.c \
+	tests/material/test_material_main.c
 MATERIAL_TEST_BIN = $(TEST_DIR)/test_material
-CONTACT_TEST_SOURCE = tests/test_contact.c
+CONTACT_TEST_HEADER = tests/contact/test_contact_common.h
+CONTACT_TEST_SOURCES = \
+	tests/contact/test_contact_support.c \
+	tests/contact/test_contact_parser.c \
+	tests/contact/test_contact_blocks_laws.c \
+	tests/contact/test_contact_output.c \
+	tests/contact/test_contact_main.c
 CONTACT_TEST_BIN = $(TEST_DIR)/test_contact
-DYNAMICS_TEST_SOURCE = tests/test_dynamics.c
+DYNAMICS_TEST_HEADER = tests/dynamics/test_dynamics_common.h
+DYNAMICS_TEST_SOURCES = \
+	tests/dynamics/test_dynamics_support.c \
+	tests/dynamics/test_dynamics_basic.c \
+	tests/dynamics/test_dynamics_output.c \
+	tests/dynamics/test_dynamics_centrifugal.c \
+	tests/dynamics/test_dynamics_geometry.c \
+	tests/dynamics/test_dynamics_advanced.c \
+	tests/dynamics/test_dynamics_main.c
 DYNAMICS_TEST_BIN = $(TEST_DIR)/test_dynamics
-BEAM_SECTION_TEST_SOURCE = tests/test_beam_section.c
+BEAM_SECTION_TEST_SOURCE = tests/beam_section/test_beam_section.c
 BEAM_SECTION_TEST_BIN = $(TEST_DIR)/test_beam_section
-HYPERELASTIC_TEST_SOURCE = tests/test_hyperelastic.c
+HYPERELASTIC_TEST_SOURCE = tests/hyperelastic/test_hyperelastic.c
 HYPERELASTIC_TEST_BIN = $(TEST_DIR)/test_hyperelastic
 
 .PHONY: all test clean
@@ -122,29 +199,29 @@ $(OBJ_DIR)/%.o: src/%.c
 $(BIN): $(LIB_OBJECTS) $(MAIN_OBJECT) $(SPOOLES_LIB) $(ARPACK_LIB)
 	$(CC) $(CFLAGS) -o $@ $(LIB_OBJECTS) $(MAIN_OBJECT) $(LDLIBS)
 
-$(TEST_BIN): $(TEST_SOURCE) $(LIB_OBJECTS) $(SPOOLES_LIB) $(ARPACK_LIB) | $(TEST_DIR)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(TEST_SOURCE) $(LIB_OBJECTS) $(LDLIBS)
+$(TEST_BIN): $(CORE_TEST_SOURCES) $(CORE_TEST_HEADER) $(LIB_OBJECTS) $(SPOOLES_LIB) $(ARPACK_LIB) | $(TEST_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(CORE_TEST_SOURCES) $(LIB_OBJECTS) $(LDLIBS)
 
-$(SOLID_TEST_BIN): $(SOLID_TEST_SOURCE) $(LIB_OBJECTS) $(SPOOLES_LIB) $(ARPACK_LIB) | $(TEST_DIR)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(SOLID_TEST_SOURCE) $(LIB_OBJECTS) $(LDLIBS)
+$(SOLID_TEST_BIN): $(SOLID_TEST_SOURCES) $(SOLID_TEST_HEADER) $(LIB_OBJECTS) $(SPOOLES_LIB) $(ARPACK_LIB) | $(TEST_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(SOLID_TEST_SOURCES) $(LIB_OBJECTS) $(LDLIBS)
 
-$(STRUCT_TEST_BIN): $(STRUCT_TEST_SOURCE) $(LIB_OBJECTS) $(SPOOLES_LIB) $(ARPACK_LIB) | $(TEST_DIR)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(STRUCT_TEST_SOURCE) $(LIB_OBJECTS) $(LDLIBS)
+$(STRUCT_TEST_BIN): $(STRUCT_TEST_SOURCES) $(STRUCT_TEST_HEADER) $(LIB_OBJECTS) $(SPOOLES_LIB) $(ARPACK_LIB) | $(TEST_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(STRUCT_TEST_SOURCES) $(LIB_OBJECTS) $(LDLIBS)
 
-$(EIGEN_TEST_BIN): $(EIGEN_TEST_SOURCE) $(LIB_OBJECTS) $(SPOOLES_LIB) $(ARPACK_LIB) | $(TEST_DIR)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(EIGEN_TEST_SOURCE) $(LIB_OBJECTS) $(LDLIBS)
+$(EIGEN_TEST_BIN): $(EIGEN_TEST_SOURCES) $(EIGEN_TEST_HEADER) $(LIB_OBJECTS) $(SPOOLES_LIB) $(ARPACK_LIB) | $(TEST_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(EIGEN_TEST_SOURCES) $(LIB_OBJECTS) $(LDLIBS)
 
-$(NLGEOM_TEST_BIN): $(NLGEOM_TEST_SOURCE) $(LIB_OBJECTS) $(SPOOLES_LIB) $(ARPACK_LIB) | $(TEST_DIR)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(NLGEOM_TEST_SOURCE) $(LIB_OBJECTS) $(LDLIBS)
+$(NLGEOM_TEST_BIN): $(NLGEOM_TEST_SOURCES) $(NLGEOM_TEST_HEADER) $(LIB_OBJECTS) $(SPOOLES_LIB) $(ARPACK_LIB) | $(TEST_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(NLGEOM_TEST_SOURCES) $(LIB_OBJECTS) $(LDLIBS)
 
-$(MATERIAL_TEST_BIN): $(MATERIAL_TEST_SOURCE) $(LIB_OBJECTS) $(SPOOLES_LIB) $(ARPACK_LIB) | $(TEST_DIR)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(MATERIAL_TEST_SOURCE) $(LIB_OBJECTS) $(LDLIBS)
+$(MATERIAL_TEST_BIN): $(MATERIAL_TEST_SOURCES) $(MATERIAL_TEST_HEADER) $(LIB_OBJECTS) $(SPOOLES_LIB) $(ARPACK_LIB) | $(TEST_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(MATERIAL_TEST_SOURCES) $(LIB_OBJECTS) $(LDLIBS)
 
-$(CONTACT_TEST_BIN): $(CONTACT_TEST_SOURCE) $(LIB_OBJECTS) $(SPOOLES_LIB) $(ARPACK_LIB) | $(TEST_DIR)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(CONTACT_TEST_SOURCE) $(LIB_OBJECTS) $(LDLIBS)
+$(CONTACT_TEST_BIN): $(CONTACT_TEST_SOURCES) $(CONTACT_TEST_HEADER) $(LIB_OBJECTS) $(SPOOLES_LIB) $(ARPACK_LIB) | $(TEST_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(CONTACT_TEST_SOURCES) $(LIB_OBJECTS) $(LDLIBS)
 
-$(DYNAMICS_TEST_BIN): $(DYNAMICS_TEST_SOURCE) $(LIB_OBJECTS) $(SPOOLES_LIB) $(ARPACK_LIB) | $(TEST_DIR)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(DYNAMICS_TEST_SOURCE) $(LIB_OBJECTS) $(LDLIBS)
+$(DYNAMICS_TEST_BIN): $(DYNAMICS_TEST_SOURCES) $(DYNAMICS_TEST_HEADER) $(LIB_OBJECTS) $(SPOOLES_LIB) $(ARPACK_LIB) | $(TEST_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(DYNAMICS_TEST_SOURCES) $(LIB_OBJECTS) $(LDLIBS)
 
 $(BEAM_SECTION_TEST_BIN): $(BEAM_SECTION_TEST_SOURCE) $(LIB_OBJECTS) $(SPOOLES_LIB) $(ARPACK_LIB) | $(TEST_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(BEAM_SECTION_TEST_SOURCE) $(LIB_OBJECTS) $(LDLIBS)
