@@ -400,3 +400,14 @@
 | 关键字解析与频率/过滤 | `src/input/input_output.c`、`src/input/input.c`、`src/input/input_step.c` | 字符串比较、整数/双精度解析和既有动态/静态模型表面/节点集查找；过滤在输出时按节点号或面名线性扫描，无新数值算法 |
 | FRD CONTACT 块与 DAT 接触块输出 | `src/output/output_frd.c` 的 `write_frd_contact`、`src/output/output_dat.c` 的 `write_contact_print_selected`/`write_dat_contact_print` | 复用既有 `write_text` 文本输出、`%10` 节点号和 `%12.5E`/`%13.6E` 格式化；仅遍历 `CcxStaticResult.contact_statuses` 数组，不重新求解或修改结果 |
 | 测试 | `tests/test_contact.c` 新增 5 个文本解析/查找辅助、错误期望辅助和 4 个测试函数，扩展投影/摩擦测试 | 仅使用 C 断言、`strtod`/`strtoll`、`fopen`/`fgets` 文本读取和既有结果数组；不引入新比较库、Python 依赖或数值库 |
+
+## 阶段42动力离心死载荷后的数值实现登记
+
+阶段42仍只调用 SPOOLES 和 ARPACK，未引入新的外部数值库或线程；动力离心载荷复用既有单元体力积分和既有动力载荷分组/时间积分，输出只增加既有 `write_dat_centrifugal` 的时间参数与动态调用。
+
+| 计算 | 局部实现位置 | 说明 |
+| --- | --- | --- |
+| 动力离心单元等效节点力 | `src/analysis/dynamics_system.c` 的 `dyn_build_dload_local`；既有 `ccx_solid_centrifugal_load`、`ccx_truss_centrifugal_load`、`ccx_beam_centrifugal_load`、`ccx_shell_centrifugal_load`；既有 `dyn_build_solid_geometry`/`dyn_build_shell_geometry`/`dyn_build_beam_geometry` 与 `dyn_element_coordinates` | 与静力装配共用单元积分函数和几何构造（参考构型、材料正密度、平面/轴对称/减缩积分规则、梁/壳截面偏移），不新增数值算法、矩阵库或动态分配 |
+| 动力载荷分组与时间缩放 | 既有 `dyn_build_load_set`、`dyn_evaluate_load_vector`、`dyn_dof_terms`、`dyn_scatter_load`；`src/analysis/dynamics.c` 的初末载荷求值；`src/analysis/dynamics_state.c` 的快照载荷 | 无振幅进入第 0 组常值；带振幅进入振幅索引+1组并按 `ccx_model_amplitude_value` 在分析步时间求值；`t=0` 初始加速度、隐式 `t_{n+1}`、显式 `t+h` 和快照反力/能量共用该机制，不新增时间积分或线性求解器 |
+| 动力 `CENT` DAT 输出 | `src/output/output_dat.c` 的 `write_dat_centrifugal`（新增时间参数、供静态/动力共用）；`src/output/output_dynamic.c` 的 `write_dat_dynamic_file`；`src/output/output_internal.h`；`src/analysis/dynamics_state.c` 的 `dyn_output_stride` | 读取模型既有 `CCX_DLOAD_CENTRIF` 记录的输入 ω²，按单元打印频率和 ELSET 过滤写出；输出值不缩放；`dyn_output_stride` 将 `el_print_cent` 纳入快照间隔；仅 `write_text` 格式化，无新数值库 |
+| 测试 | `tests/test_dynamics.c` 的 `read_dat_last_centrifugal`、`compare_centrifugal_static_dynamic` 及 4 个阶段42测试函数 | 仅使用 C 断言、既有解析/单元/结果接口和文本输出检查；不引入 Python 依赖、比较库或数值库 |

@@ -413,7 +413,7 @@ static int apply_dload_to_element(CcxParserState *state,
 
 /*
  * 解析 *DLOAD 一行数据，支持实体 P1..P6、壳 P、梁 P1/P2、GRAV 重力和
- * CENTRIF 离心体力。
+ * CENTRIF 离心体力（动力步作为惯性系死载荷接受）。
  * state：解析器状态；fields：数据字段；count：字段数量。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
  */
@@ -460,11 +460,6 @@ int parse_dload_data(CcxParserState *state, char *fields[], int count)
         if (!(omega_squared > 0.0)) {
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                           "*DLOAD CENTRIF 的 ω² 必须为正的有限数");
-            return state->error->code;
-        }
-        if (state->spec->has_dynamic) {
-            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "*DLOAD CENTRIF 不支持动力分析");
             return state->error->code;
         }
     } else if (count < 3 || !ccx_parse_double(fields[2], &magnitude)) {

@@ -371,14 +371,15 @@ failure:
 
 /*
  * 在 .dat 文件中写出离心力块，按所选单元逐行输出元素号和 ω²。
- * model：模型；spec：分析请求；file：输出文件；error：错误对象。
+ * model：模型；spec：分析请求；time：块标题中的分析步时间；file：输出文件；
+ * error：错误对象。
  * 返回值：成功返回 CCX_OK，写入失败或单元打印集合无效返回相应错误码。
  * 未施加 CENTRIF 载荷的单元输出 0；输出值为输入的角速度平方，不按分析步时间
  * 或振幅缩放；输出格式与官方 centrifugal force 块兼容。
  */
-static int write_dat_centrifugal(const CcxModel *model,
-                                 const CcxAnalysisSpec *spec, FILE *file,
-                                 CcxError *error)
+int write_dat_centrifugal(const CcxModel *model,
+                          const CcxAnalysisSpec *spec, double time,
+                          FILE *file, CcxError *error)
 {
     size_t i;
     ccx_int dload_index;
@@ -390,7 +391,7 @@ static int write_dat_centrifugal(const CcxModel *model,
 
     if (write_text(file, "\n centrifugal force(element,omega square) for set %s"
                          " and time %14.7E\n\n",
-                   set_name, spec->step_time) == EOF) {
+                   set_name, time) == EOF) {
         goto failure;
     }
     for (i = 0; i < (size_t)model->element_count; ++i) {
@@ -755,7 +756,8 @@ int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
         }
     }
     if (spec->el_print_cent) {
-        status = write_dat_centrifugal(model, spec, file, error);
+        status = write_dat_centrifugal(model, spec, spec->step_time, file,
+                                       error);
         if (status != CCX_OK) {
             return status;
         }

@@ -673,3 +673,18 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | `test_contact_output_inactive_and_filters` | 五节点从面（9–13）中节点 13 与主面间隙约 1，状态 `active=0`、`pressure=0`、`local_traction=0`；未过滤时 FRD 5 行、DAT CDIS 5 行且节点 13 行输出间隙与零压力/剪切；设置 `contact_file_nset=NSLAV` 后 FRD 4 行且节点 13 缺失；`SLAVE=SMAST` 不匹配时 DAT CDIS/CSTR 均 0 行（保留标题）；`SLAVE=SSLAV,MASTER=SMAST` 匹配时恢复 5 行 | 通过 |
 | `test_contact_output_friction_sliding` | 位移控制（顶面施加 `x=0.2`、法向载荷 -2.5、`mu=0.5`）摩擦接触：全部激活、出现 `stick=0` 且 `slip>0`；每个状态局部切向基单位化，`local_traction/local_relative` 与整体 `traction/relative_displacement` 投影一致；非零局部剪切/滑移分量；逐节点 DAT CSTR/CDIS 与 FRD CONTACT 六分量数值与状态一致（FRD `CSHEAR`/`CSLIP` 非零） | 通过 |
 | 回归与完整验证 | 阶段1至阶段40全部自建测试、22 个官方算例 49 项比较、阶段9集成检查 4 组；阶段41 `make clean` + `make test`、ASan/UBSan 完整 `make test`、恢复普通干净构建后再次完整 `make test` | 全部通过；阶段41未新增官方算例 |
+
+
+## 阶段42动力离心死载荷自建测试
+
+阶段42未新建独立 C 测试程序；在 `tests/test_dynamics.c` 新增 2 个文本/比较辅助函数和 4 个测试函数，并更新 `test_dynamic_output_parser_errors`（动力 `*EL PRINT,CENT` 由拒绝改为解析正例）。自建断言总数由 33894 增至 34181（`test_dynamics` 456→743，+287；其余 427/5796/11495/1465/6102/5978/493/78/1604 保持不变）；阶段42未新增官方自动算例（官方旋转/离心动力算例依赖未支持的旋转系、多分析步、接触或材料组合），保持 22 个官方算例、49 项比较与阶段9集成检查 4 组全部回归通过。
+
+| 测试程序/函数 | 新增/更新覆盖 | 结果或关键检查 |
+| --- | --- | --- |
+| 辅助：`read_dat_last_centrifugal`、`compare_centrifugal_static_dynamic` | 读取 DAT 最后一个 `centrifugal force(element,omega square)` 块中指定单元 ω²；对同一模型分别运行静力与隐式动力步，逐节点比较反力/反力矩（相对容差以 1 为下限），可输出动力反力总和与含节点坐标叉乘的反力矩总和 | 通过 |
+| `test_dynamics_centrifugal_parser`（替代原 `test_dynamics_centrifugal_rejection`） | 隐式动力、带 `*AMPLITUDE`、显式动力步 `*DLOAD,CENTRIF` 解析正例及模型记录（ω²、轴上点、归一化轴、振幅索引、显式标志）；ω²=0/负、零轴、缺 9 字段、重复 CENTRIF、动力平面单元轴不平行 z、轴对称轴不平行 y/轴上点 x 非零、弹簧/阻尼器、`*EL FILE,CENT` 解析错误；动力 `*PLASTIC`、`NLGEOM`、非零指定位移与 CENTRIF 组合运行拒绝 | 通过 |
+| `test_dynamics_centrifugal_truss_response` | 单自由度 T3D2（`L=2,A=0.5,ρ=2,E=1000,ω²=3`）隐式常值阶跃解析位移/速度/固定端反力/应变能；振幅斜坡与等价节点集中力（`CLOAD 2,1,4`）位移/速度一致且不同于常值；初始位移 0.1/速度 1 叠加解析；Rayleigh 阻尼+初始速度与等价集中力一致；静力离心预载后动力自由振动 `0.016 cos(ωt)`；显式常值与等价集中力一致；极小刚度显式单步首位移 `0.5 h² a0` 验证初始加速度 `F/M_cons=6` | 通过 |
+| `test_dynamics_centrifugal_element_loads` | C3D8/C3D8R（绕 z）、CAX4/CAX4R（绕 y）、偏移 B32（`OFFSET1=0.25,OFFSET2=0.1`，绕 z）、偏移 S4（`OFFSET=0.25`，绕 z）在全部加载节点固定、保留一个零载荷自由自由度下，动力与静力逐节点反力/反力矩一致；解析核对 C3D8/C3D8R 合力 (-3,-3,0)、CAX 径向合力 -28π、B32 合力 (-0.24,0.0048,0) 与总力矩 (-0.00012,-0.006,0)、S4 合力 (-0.3,-0.3,0) 与偏移反力矩 (+e·0.3,-e·0.3,0) | 通过 |
+| `test_dynamics_centrifugal_output` | 动力步同时请求 `*NODE PRINT U,V,RF,ROT,NT`、`*NODE FILE U,V,ROT,NT,RF`、`*EL FILE S,E,ENER`、`*EL PRINT S,E,CENT`：普通步 20 个离心力块、输入 ω²=3 不缩放、DAT 含应变/应力/速度/反力/ROT/NT 块、FRD 含 DISP/VELO/FORC/STRESS/TOSTRAIN/ROT/NDTEMP/ENER 块、末态 S/E 与解析一致、应变能为正；振幅 0.5 步位移为常值一半且 CENT 块仍输出输入 ω²=3 并保持 20 块 | 通过 |
+| `test_dynamic_output_parser_errors`（更新） | 动力 `*EL PRINT,CENT` 由期望报错改为解析成功并检查 `el_print_cent=1`；`*EL FILE,CENT` 拒绝保持 | 通过 |
+| 回归与完整验证 | 阶段1至阶段41全部自建测试、既有线性静力/非线性静力 CENTRIF、22 个官方算例 49 项比较、阶段9集成检查 4 组；阶段42 `make clean` + `make test`、ASan/UBSan 完整 `make test`、恢复普通干净构建后再次完整 `make test` | 全部通过；阶段42未新增官方算例 |

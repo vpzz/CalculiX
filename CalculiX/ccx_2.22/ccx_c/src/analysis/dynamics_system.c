@@ -397,7 +397,9 @@ int dyn_element_local_matrices(const CcxModel *model,
 }
 
 /*
- * 计算单个分布载荷记录的局部等效节点力。
+ * 计算单个分布载荷记录的局部等效节点力。支持实体/壳/梁压力、重力
+ * 以及按参考构型积分的 CENTRIF 离心体力（实体、桁架、梁和壳，含截面
+ * 偏移和轴对称环向测度）。
  * model：模型；dload：分布载荷记录；local_load：输出长度
  * CCX_MAX_ELEMENT_DOFS 的局部载荷；error：错误对象。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
@@ -414,6 +416,8 @@ static int dyn_build_dload_local(const CcxModel *model,
     CcxSolidGeometry solid_geometry;
     CcxShellGeometry shell_geometry;
     CcxBeamGeometry beam_geometry;
+    CcxTrussGeometry truss_geometry;
+    double coordinates[CCX_MAX_ELEMENT_NODES][3];
     double acceleration[3];
     int status;
     int i;
@@ -442,6 +446,48 @@ static int dyn_build_dload_local(const CcxModel *model,
             status = ccx_beam_distributed_load_section(
                 element->type, &beam_geometry, section, dload->face,
                 dload->magnitude, local_load, error);
+        }
+    } else if (dload->kind == CCX_DLOAD_CENTRIF) {
+        dyn_element_coordinates(model, element, coordinates);
+        if (info->category == CCX_CATEGORY_TRUSS) {
+            status = ccx_truss_geometry(
+                model->nodes[element->node_index[0]].xyz,
+                model->nodes[element->node_index[1]].xyz, &truss_geometry,
+                error);
+            if (status == CCX_OK) {
+                status = ccx_truss_centrifugal_load(
+                    (const double (*)[3])coordinates, &truss_geometry,
+                    material, section->area, dload->omega_squared,
+                    dload->center, dload->axis, local_load, error);
+            }
+        } else if (info->category == CCX_CATEGORY_BEAM) {
+            status = dyn_build_beam_geometry(model, element, section,
+                                             &beam_geometry, error);
+            if (status == CCX_OK) {
+                status = ccx_beam_centrifugal_load(
+                    element->type, &beam_geometry, section,
+                    (const double (*)[3])coordinates, material->density,
+                    dload->omega_squared, dload->center, dload->axis,
+                    local_load, error);
+            }
+        } else if (info->category == CCX_CATEGORY_SHELL) {
+            status = dyn_build_shell_geometry(model, element, section,
+                                              &shell_geometry, error);
+            if (status == CCX_OK) {
+                status = ccx_shell_centrifugal_load(
+                    &shell_geometry, material->density,
+                    dload->omega_squared, dload->center, dload->axis,
+                    local_load, error);
+            }
+        } else {
+            status = dyn_build_solid_geometry(model, element, section,
+                                              &solid_geometry, error);
+            if (status == CCX_OK) {
+                status = ccx_solid_centrifugal_load(
+                    &solid_geometry, material->density,
+                    dload->omega_squared, dload->center, dload->axis,
+                    local_load, error);
+            }
         }
     } else if (info->category == CCX_CATEGORY_BEAM) {
         status = dyn_build_beam_geometry(model, element, section, &beam_geometry,
