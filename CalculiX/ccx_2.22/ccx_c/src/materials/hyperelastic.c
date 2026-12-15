@@ -192,6 +192,57 @@ static int hyperelastic_validate_parameters(
             }
         }
         return CCX_OK;
+    case CCX_HYPERELASTIC_HYPERFOAM: {
+        double shear_modulus = 0.0;
+        double bulk_modulus = 0.0;
+        double beta;
+
+        if (parameters->order < 1 || parameters->order > 3) {
+            return hyperelastic_fail(error, CCX_ERR_MODEL,
+                                     "泡沫超弹性阶数必须为 1 到 3");
+        }
+        for (k = 0; k < parameters->order; ++k) {
+            if (!isfinite(parameters->foam_mu[k]) ||
+                !isfinite(parameters->foam_alpha[k]) ||
+                !isfinite(parameters->foam_nu[k])) {
+                return hyperelastic_fail(
+                    error, CCX_ERR_MODEL,
+                    "泡沫超弹性参数 μ、α、ν 必须为有限数");
+            }
+            if (parameters->foam_alpha[k] == 0.0) {
+                return hyperelastic_fail(
+                    error, CCX_ERR_MODEL,
+                    "泡沫超弹性指数 α_%d 不能为 0", k + 1);
+            }
+            if (!(parameters->foam_nu[k] > -1.0) ||
+                !(parameters->foam_nu[k] < 0.5)) {
+                return hyperelastic_fail(
+                    error, CCX_ERR_MODEL,
+                    "泡沫超弹性 ν_%d 必须在 (-1, 0.5) 内", k + 1);
+            }
+            beta = parameters->foam_nu[k] /
+                   (1.0 - 2.0 * parameters->foam_nu[k]);
+            if (!isfinite(beta)) {
+                return hyperelastic_fail(
+                    error, CCX_ERR_MODEL,
+                    "泡沫超弹性 β_%d 必须为有限数", k + 1);
+            }
+            shear_modulus += parameters->foam_mu[k];
+            bulk_modulus +=
+                2.0 * parameters->foam_mu[k] * (1.0 / 3.0 + beta);
+        }
+        if (!isfinite(shear_modulus) || !(shear_modulus > 0.0)) {
+            return hyperelastic_fail(
+                error, CCX_ERR_MODEL,
+                "泡沫超弹性初始剪切模量必须为正");
+        }
+        if (!isfinite(bulk_modulus) || !(bulk_modulus > 0.0)) {
+            return hyperelastic_fail(
+                error, CCX_ERR_MODEL,
+                "泡沫超弹性初始体积模量必须为正");
+        }
+        return CCX_OK;
+    }
     default:
         return hyperelastic_fail(error, CCX_ERR_MODEL,
                                  "未知的超弹性模型编号：%d",
@@ -559,6 +610,191 @@ static int hyperelastic_eigen_symmetric(const double matrix[3][3],
 }
 
 /*
+ * 计算泡沫超弹性参数 β=ν/(1-2ν)。
+ * nu：泡沫超弹性 Poisson 参数 ν_i。
+ * 返回值：β_i；ν_i=0 时返回 0。参数合法性由调用前校验保证。
+ */
+static double hyperelastic_foam_beta(double nu)
+{
+    return nu / (1.0 - 2.0 * nu);
+}
+
+/*
+ * 计算泡沫超弹性体积项 (J^{-αβ}-1)/β，β=0 时取极限 -α ln J。
+ * alpha：指数 α_i；beta：参数 β_i；jacobian：体积比 J。
+ * 返回值：体积项数值；小 β 时使用 expm1 避免相消误差。
+ */
+static double hyperelastic_foam_volume_term(double alpha, double beta,
+                                            double jacobian)
+{
+    double exponent;
+
+    if (beta == 0.0) {
+        return -alpha * log(jacobian);
+    }
+    exponent = -alpha * beta * log(jacobian);
+    return expm1(exponent) / beta;
+}
+
+/*
+ * 计算泡沫超弹性体积派生因子 J^{-αβ}。
+ * alpha：指数 α_i；beta：参数 β_i；jacobian：体积比 J。
+ * 返回值：J^{-αβ}；使用 exp 形式保证 β=0 时严格等于 1。
+ */
+static double hyperelastic_foam_j_factor(double alpha, double beta,
+                                         double jacobian)
+{
+    return exp(-alpha * beta * log(jacobian));
+}
+
+/*
+ * 计算泡沫超弹性模型的主伸长和特征向量。
+ * symmetric：对称右 Cauchy-Green 张量 C；
+ * eigenvalues：输出 C 的特征值；stretch：输出主伸长 λ_i；
+ * vectors：输出特征向量矩阵，第 i 列对应 eigenvalues[i]；
+ * error：错误对象。返回值：成功返回 CCX_OK，分解失败返回错误码。
+ */
+static int hyperelastic_foam_kinematics(const double symmetric[3][3],
+                                        double eigenvalues[3],
+                                        double stretch[3],
+                                        double vectors[3][3],
+                                        CcxError *error)
+{
+    int i;
+    int status;
+
+    status = hyperelastic_eigen_symmetric(symmetric, eigenvalues, vectors,
+                                          error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    for (i = 0; i < 3; ++i) {
+        stretch[i] = sqrt(eigenvalues[i]);
+        if (!isfinite(stretch[i]) || !(stretch[i] > 0.0)) {
+            return hyperelastic_fail(error, CCX_ERR_MODEL,
+                                     "泡沫超弹性主伸长计算出现无效值");
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 计算泡沫超弹性应变能密度。
+ * parameters：已校验的泡沫超弹性参数；symmetric：对称右 Cauchy-Green 张量；
+ * jacobian：体积比 J；energy：输出应变能密度；error：错误对象。
+ * 返回值：成功返回 CCX_OK，特征分解或数值无效返回错误码。
+ * 应变能为 Σ (2μ_i/α_i²)[Σ λ_j^{α_i}-3+(J^{-α_i β_i}-1)/β_i]，
+ * β_i=0 时体积项按极限 -α_i ln J 计算。
+ */
+static int hyperelastic_foam_energy(
+    const CcxHyperelasticParameters *parameters,
+    const double symmetric[3][3], double jacobian, double *energy,
+    CcxError *error)
+{
+    double eigenvalues[3];
+    double stretch[3];
+    double vectors[3][3];
+    double total = 0.0;
+    double beta;
+    double sum;
+    int i;
+    int k;
+    int status;
+
+    status = hyperelastic_foam_kinematics(symmetric, eigenvalues, stretch,
+                                          vectors, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    for (k = 0; k < parameters->order; ++k) {
+        sum = 0.0;
+        for (i = 0; i < 3; ++i) {
+            sum += pow(stretch[i], parameters->foam_alpha[k]);
+        }
+        sum -= 3.0;
+        beta = hyperelastic_foam_beta(parameters->foam_nu[k]);
+        sum += hyperelastic_foam_volume_term(
+            parameters->foam_alpha[k], beta, jacobian);
+        total += 2.0 * parameters->foam_mu[k] /
+                 (parameters->foam_alpha[k] *
+                  parameters->foam_alpha[k]) *
+                 sum;
+    }
+    if (!isfinite(total)) {
+        return hyperelastic_fail(error, CCX_ERR_MODEL,
+                                 "泡沫超弹性应变能计算出现非有限数");
+    }
+    *energy = total;
+    return CCX_OK;
+}
+
+/*
+ * 计算泡沫超弹性第二 Piola-Kirchhoff 应力。
+ * parameters：已校验的泡沫超弹性参数；symmetric：对称右 Cauchy-Green 张量；
+ * inverse：C 的逆张量；jacobian：体积比 J；stress：输出六分量应力；
+ * error：错误对象。返回值：成功返回 CCX_OK，数值无效返回错误码。
+ * 应力公式为 S=Σ (2μ_i/α_i)[Σ λ_j^{α_i-2} n_j n_j^T - J^{-α_i β_i} C^{-1}]。
+ */
+static int hyperelastic_foam_stress(
+    const CcxHyperelasticParameters *parameters,
+    const double symmetric[3][3], const double inverse[3][3],
+    double jacobian, double stress[6], CcxError *error)
+{
+    double eigenvalues[3];
+    double stretch[3];
+    double vectors[3][3];
+    double principal[3] = {0.0, 0.0, 0.0};
+    double tensor[3][3];
+    double factor;
+    double beta;
+    double value;
+    int i;
+    int j;
+    int k;
+    int status;
+
+    status = hyperelastic_foam_kinematics(symmetric, eigenvalues, stretch,
+                                          vectors, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    value = 0.0;
+    for (k = 0; k < parameters->order; ++k) {
+        beta = hyperelastic_foam_beta(parameters->foam_nu[k]);
+        factor = 2.0 * parameters->foam_mu[k] /
+                 parameters->foam_alpha[k];
+        for (i = 0; i < 3; ++i) {
+            principal[i] += factor *
+                            pow(stretch[i],
+                                parameters->foam_alpha[k] - 2.0);
+        }
+        value -= factor * hyperelastic_foam_j_factor(
+                              parameters->foam_alpha[k], beta, jacobian);
+    }
+    for (i = 0; i < 3; ++i) {
+        for (j = 0; j < 3; ++j) {
+            tensor[i][j] = value * inverse[i][j];
+            for (k = 0; k < 3; ++k) {
+                tensor[i][j] +=
+                    principal[k] * vectors[i][k] * vectors[j][k];
+            }
+            if (!isfinite(tensor[i][j])) {
+                return hyperelastic_fail(
+                    error, CCX_ERR_MODEL,
+                    "泡沫超弹性应力计算出现非有限数");
+            }
+        }
+    }
+    stress[0] = tensor[0][0];
+    stress[1] = tensor[1][1];
+    stress[2] = tensor[2][2];
+    stress[3] = tensor[0][1];
+    stress[4] = tensor[0][2];
+    stress[5] = tensor[1][2];
+    return CCX_OK;
+}
+
+/*
  * 计算 Ogden 模型的主伸长及等容主伸长。
  * symmetric：对称右 Cauchy-Green 张量 C；jacobian：体积比 J；
  * eigenvalues：输出 C 的主值 λ_i^2；stretch：输出主伸长 λ_i；
@@ -815,6 +1051,15 @@ int ccx_hyperelastic_energy(const CcxHyperelasticParameters *parameters,
                    parameters->d[k];
         }
         break;
+    case CCX_HYPERELASTIC_HYPERFOAM:
+        status = hyperelastic_foam_energy(
+            parameters, (const double (*)[3])symmetric, jacobian, &iso,
+            error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        vol = 0.0;
+        break;
     default:
         return hyperelastic_fail(error, CCX_ERR_MODEL,
                                  "未知的超弹性模型编号：%d",
@@ -877,6 +1122,11 @@ int ccx_hyperelastic_stress(const CcxHyperelasticParameters *parameters,
         return hyperelastic_ogden_stress(
             parameters, (const double (*)[3])symmetric, jacobian, stress,
             error);
+    }
+    if (parameters->model == CCX_HYPERELASTIC_HYPERFOAM) {
+        return hyperelastic_foam_stress(
+            parameters, (const double (*)[3])symmetric,
+            (const double (*)[3])inverse, jacobian, stress, error);
     }
     jm23 = pow(jacobian, -2.0 / 3.0);
     jm43 = jm23 * jm23;

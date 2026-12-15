@@ -410,7 +410,7 @@ int ccx_analysis_validate_model(const CcxModel *model,
         if (!model->materials[i].elastic_defined &&
             !model->materials[i].hyperelastic_defined) {
             ccx_error_set(error, CCX_ERR_INPUT, 0,
-                          "材料缺少 *ELASTIC 或 *HYPERELASTIC：%s",
+                          "材料缺少 *ELASTIC、*HYPERELASTIC 或 *HYPERFOAM：%s",
                           model->materials[i].name);
             return error->code;
         }

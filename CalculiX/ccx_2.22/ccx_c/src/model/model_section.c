@@ -52,7 +52,7 @@ int ccx_model_add_section_full(CcxModel *model, const char *elset_name,
     if (!model->materials[material_index].elastic_defined &&
         !model->materials[material_index].hyperelastic_defined) {
         ccx_error_set(error, CCX_ERR_INPUT, 0,
-                      "材料缺少 *ELASTIC 或 *HYPERELASTIC：%s",
+                      "材料缺少 *ELASTIC、*HYPERELASTIC 或 *HYPERFOAM：%s",
                       material_name);
         return error->code;
     }

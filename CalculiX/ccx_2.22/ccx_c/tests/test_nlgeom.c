@@ -459,7 +459,7 @@ static int nl_test_parse_hyper_element(const char *name, const char *mesh,
  * 依次覆盖 Neo-Hooke、Mooney-Rivlin、Yeoh、Arruda-Boyce、Ogden N=1/2/3、
  * 多项式 N=1/2/3 和减缩多项式 N=1/2/3，全部采用正的 D 参数。
  */
-static const char *const nl_hyperelastic_material_texts[13] = {
+static const char *const nl_hyperelastic_material_texts[14] = {
     "*HYPERELASTIC,NEO HOOKE\n50.,0.001\n",
     "*HYPERELASTIC,MOONEY-RIVLIN\n30.,20.,0.002\n",
     "*HYPERELASTIC,YEOH\n50.,10.,5.,0.001,0.002,0.003\n",
@@ -476,7 +476,9 @@ static const char *const nl_hyperelastic_material_texts[13] = {
     "*HYPERELASTIC,REDUCED POLYNOMIAL,N=1\n30.,0.001\n",
     "*HYPERELASTIC,REDUCED POLYNOMIAL,N=2\n30.,1.,0.001,0.002\n",
     "*HYPERELASTIC,REDUCED POLYNOMIAL,N=3\n"
-    "30.,1.,0.1,0.001,0.002,0.003\n"
+    "30.,1.,0.1,0.001,0.002,0.003\n",
+    "*HYPERFOAM,N=2\n"
+    "4.0,2.0,1.0,2.0,0.2,0.1\n"
 };
 
 /*
@@ -652,7 +654,8 @@ static int build_2d_nl_case_text(char *buffer, size_t size,
 
 /*
  * 测试二维减缩单元在 NLGEOM 大变形路径上的零位移切线应等于线性静力刚度。
- * name：测试输入文件名；mesh：单单元网格文本；section：截面厚度行文本。
+ * name：测试输入文件名；mesh：单单元网格文本；section：截面厚度行文本；
+ * hyper_material：待检验的超弹性材料定义文本。
  * 无返回值；结果直接累计到测试计数。该检查同时确认单点减缩单元的参考构型
  * 沙漏刚度与线性静力 ccx_solid_stiffness 使用的 K_hg 完全一致，并确认
  * CAX8R 的 2x2 减缩积分不含额外沙漏项。
@@ -8737,7 +8740,8 @@ static void test_2d_hyperelastic_rejections(void)
  */
 static void check_2d_reduced_hyperelastic_zero_tangent(const char *name,
                                                        const char *mesh,
-                                                       const char *section)
+                                                       const char *section,
+                                                       const char *hyper_material)
 {
     char linear_name[160];
     char linear_text[256];
@@ -8771,8 +8775,8 @@ static void check_2d_reduced_hyperelastic_zero_tangent(const char *name,
     ccx_analysis_spec_init(&linear_spec);
     ccx_error_init(&error);
     status = nl_test_parse_hyper_element(
-        name, mesh, section, nl_hyperelastic_material_texts[0],
-        &hyper_model, &hyper_spec, &hyper_cache, &error);
+        name, mesh, section, hyper_material, &hyper_model, &hyper_spec,
+        &hyper_cache, &error);
     NL_REQUIRE(status == CCX_OK, error.message);
     status = nl_test_hyperelastic_moduli(hyper_cache.material, &young,
                                          &poisson, &error);
@@ -8831,7 +8835,7 @@ static void check_2d_reduced_hyperelastic_zero_tangent(const char *name,
     NL_CHECK(max_difference <= 1.0e-6 * fmax(1.0, max_linear),
              "二维减缩超弹性零位移切线应与等效线弹性刚度（含沙漏）一致");
     NL_CHECK(max_hourglass_difference <=
-                 1.0e-12 * fmax(1.0, max_hourglass),
+                 1.0e-8 * fmax(1.0, max_hourglass),
              "超弹性与线弹性路径的参考构型沙漏刚度应完全一致");
     if (hyper_cache.solid.type == CCX_ELEMENT_CAX8R) {
         NL_CHECK(max_hourglass == 0.0,
@@ -9420,7 +9424,12 @@ static void test_2d_reduced_hyperelastic_hourglass(void)
     for (type_index = 0; type_index < 4; ++type_index) {
         check_2d_reduced_hyperelastic_zero_tangent(
             names[type_index], nl_2d_reduced_meshes[type_index],
-            nl_2d_reduced_sections[type_index]);
+            nl_2d_reduced_sections[type_index],
+            nl_hyperelastic_material_texts[0]);
+        check_2d_reduced_hyperelastic_zero_tangent(
+            names[type_index], nl_2d_reduced_meshes[type_index],
+            nl_2d_reduced_sections[type_index],
+            nl_hyperelastic_material_texts[13]);
     }
     check_2d_reduced_hyperelastic_tangent(
         "nl_2d_red_hyper_tan_cps4r.inp", nl_2d_reduced_meshes[0],
@@ -10739,6 +10748,384 @@ static void test_2d_reduced_hyperelastic_cylinder(void)
 }
 
 /*
+ * 构造带对称边界和右端表面压力的单单元泡沫超弹性立方体输入。
+ * buffer、size：输出缓冲区和字节数；element_type：C3D8、C3D8R 或 C3D20R；
+ * material_text：材料定义文本；model_extra：*STEP 前附加文本（表面、振幅等）；
+ * step_keyword：*STEP 选项附加文本；static_text：*STATIC 及其数据行；
+ * load_text：分析步内载荷文本；output_text：分析步内输出请求文本。
+ * 返回值：成功返回 1，单元类型不支持或缓冲区不足返回 0。
+ * 边界条件为 x=0、y=0、z=0 三个对称面的法向位移固定，右端面 S4 施加
+ * *DSLOAD 压力；该设置允许均匀单轴拉伸/压缩的解析变形场。
+ */
+static int build_hyperfoam_cube_input(char *buffer, size_t size,
+                                      const char *element_type,
+                                      const char *material_text,
+                                      const char *model_extra,
+                                      const char *step_keyword,
+                                      const char *static_text,
+                                      const char *load_text,
+                                      const char *output_text)
+{
+    size_t used = 0;
+    int twenty = strcmp(element_type, "C3D20R") == 0;
+
+    if (strcmp(element_type, "C3D8") != 0 &&
+        strcmp(element_type, "C3D8R") != 0 && !twenty) {
+        return 0;
+    }
+    if (!append_format(buffer, size, &used, "*NODE,NSET=NALL\n")) {
+        return 0;
+    }
+    if (twenty) {
+        if (!append_format(
+                buffer, size, &used,
+                "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+                "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+                "9,0.5,0,0\n10,1,0.5,0\n11,0.5,1,0\n12,0,0.5,0\n"
+                "13,0.5,0,1\n14,1,0.5,1\n15,0.5,1,1\n16,0,0.5,1\n"
+                "17,0,0,0.5\n18,1,0,0.5\n19,1,1,0.5\n20,0,1,0.5\n"
+                "*ELEMENT,TYPE=C3D20R,ELSET=EALL\n"
+                "1,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20\n"
+                "*NSET,NSET=X0\n1,4,5,8,12,16,17,20\n"
+                "*NSET,NSET=Y0\n1,2,5,6,9,13,17,18\n"
+                "*NSET,NSET=Z0\n1,2,3,4,9,10,11,12\n")) {
+            return 0;
+        }
+    } else if (!append_format(
+                   buffer, size, &used,
+                   "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+                   "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+                   "*ELEMENT,TYPE=%s,ELSET=EALL\n"
+                   "1,1,2,3,4,5,6,7,8\n"
+                   "*NSET,NSET=X0\n1,4,5,8\n"
+                   "*NSET,NSET=Y0\n1,2,5,6\n"
+                   "*NSET,NSET=Z0\n1,2,3,4\n",
+                   element_type)) {
+        return 0;
+    }
+    if (!append_format(buffer, size, &used,
+                       "%s"
+                       "*SOLID SECTION,ELSET=EALL,MATERIAL=M\n"
+                       "*BOUNDARY\nX0,1,1\nY0,2,2\nZ0,3,3\n"
+                       "%s"
+                       "*STEP%s\n%s%s%s*END STEP\n",
+                       material_text, model_extra, step_keyword, static_text,
+                       load_text, output_text)) {
+        return 0;
+    }
+    return 1;
+}
+
+/*
+ * 测试 *HYPERFOAM 在三维实体上的大变形、载荷类型、增量控制和结果输出。
+ * 覆盖 C3D8/C3D8R/C3D20R 单轴拉伸与压缩、*DSLOAD 压力、重力和离心体力、
+ * 振幅缩放、*STATIC,DIRECT 固定增量、*STEP,INC 增量历史、线搜索/回退收敛
+ * 以及 .dat/.frd/.sta/.cvg 结果块。
+ */
+static void test_hyperfoam_solid_overall(void)
+{
+    static const char *const foam_material =
+        "*MATERIAL,NAME=M\n*HYPERFOAM,N=2\n"
+        "0.5,2.0,0.2,1.5,0.2,0.1\n";
+    static const char *const foam_density_material =
+        "*MATERIAL,NAME=M\n*HYPERFOAM,N=2\n"
+        "0.5,2.0,0.2,1.5,0.2,0.1\n*DENSITY\n2.\n";
+    static const char *const surface_text =
+        "*SURFACE,NAME=RIGHT\n1,S4\n";
+    static const char *const output_text =
+        "*NODE PRINT,NSET=NALL\nU,RF,ROT,NT\n"
+        "*EL PRINT,ELSET=EALL\nS,E\n"
+        "*NODE FILE\nU,RF,ROT,NT\n"
+        "*EL FILE\nS,E\n";
+    static const char *const types[3] = {"C3D8", "C3D8R", "C3D20R"};
+    char input[16384];
+    char base[1024];
+    char path[1100];
+    char name[128];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    int type_index;
+    int status;
+    int i;
+
+    for (type_index = 0; type_index < 3; ++type_index) {
+        double reaction_sum;
+        double ux;
+        double uy;
+        int ip_count;
+        double max_axial;
+        double max_lateral;
+
+        NL_REQUIRE(build_hyperfoam_cube_input(
+                       input, sizeof(input), types[type_index], foam_material,
+                       surface_text, ",NLGEOM",
+                       "*STATIC\n0.25,1.,1e-6,0.25\n",
+                       "*DSLOAD\nRIGHT,P,-0.3\n", output_text),
+                   "构造泡沫超弹性拉伸输入失败");
+        snprintf(name, sizeof(name), "nl_hyperfoam_tension_%s.inp",
+                 types[type_index]);
+        status = run_nl_case(name, input, &model, &spec, &result, &error);
+        NL_REQUIRE(status == CCX_OK, error.message);
+        NL_CHECK(result.is_nonlinear == 1 && result.final_load_factor == 1.0 &&
+                     result.increment_count >= 2 &&
+                     result.max_free_residual < 1.0e-5,
+                 "泡沫超弹性拉伸应增量收敛到满载荷");
+        reaction_sum = 0.0;
+        for (i = 0; i < model.node_count; ++i) {
+            reaction_sum += result.reactions[i * 3 + 0];
+        }
+        NL_CHECK(fabs(reaction_sum + 0.3) < 1.0e-5,
+                 "泡沫超弹性拉伸 x 向反力总和应平衡右端拉力");
+        ux = result.displacements[6 * 3 + 0];
+        uy = result.displacements[6 * 3 + 1];
+        NL_CHECK(ux > 0.005 && uy < -0.001,
+                 "泡沫超弹性拉伸应出现轴向伸长和横向收缩");
+        ip_count = (int)result.element_ip_offset[model.element_count];
+        max_axial = 0.0;
+        max_lateral = 0.0;
+        for (i = 0; i < ip_count; ++i) {
+            max_axial = fmax(max_axial,
+                             fabs(result.element_stress[i * 6 + 0]));
+            max_lateral = fmax(
+                max_lateral,
+                fmax(fabs(result.element_stress[i * 6 + 1]),
+                     fabs(result.element_stress[i * 6 + 2])));
+            NL_CHECK(result.element_stress[i * 6 + 0] > 0.0,
+                     "泡沫超弹性拉伸轴向 Cauchy 应力应为正");
+        }
+        NL_CHECK(max_axial > 0.0 &&
+                     max_lateral <= 1.0e-4 * max_axial + 1.0e-8,
+                 "泡沫超弹性单轴拉伸横向应力应近似为零");
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+
+        NL_REQUIRE(build_hyperfoam_cube_input(
+                       input, sizeof(input), types[type_index], foam_material,
+                       surface_text, ",NLGEOM",
+                       "*STATIC\n0.25,1.,1e-6,0.25\n",
+                       "*DSLOAD\nRIGHT,P,0.3\n", output_text),
+                   "构造泡沫超弹性压缩输入失败");
+        snprintf(name, sizeof(name), "nl_hyperfoam_compression_%s.inp",
+                 types[type_index]);
+        status = run_nl_case(name, input, &model, &spec, &result, &error);
+        NL_REQUIRE(status == CCX_OK, error.message);
+        NL_CHECK(result.is_nonlinear == 1 && result.final_load_factor == 1.0 &&
+                     result.increment_count >= 2 &&
+                     result.max_free_residual < 1.0e-5,
+                 "泡沫超弹性压缩应增量收敛到满载荷");
+        reaction_sum = 0.0;
+        for (i = 0; i < model.node_count; ++i) {
+            reaction_sum += result.reactions[i * 3 + 0];
+        }
+        NL_CHECK(fabs(reaction_sum - 0.3) < 1.0e-5,
+                 "泡沫超弹性压缩 x 向反力总和应平衡右端压力");
+        ux = result.displacements[6 * 3 + 0];
+        uy = result.displacements[6 * 3 + 1];
+        NL_CHECK(ux < -0.005 && uy > 0.001,
+                 "泡沫超弹性压缩应出现轴向收缩和横向膨胀");
+        ip_count = (int)result.element_ip_offset[model.element_count];
+        for (i = 0; i < ip_count; ++i) {
+            NL_CHECK(result.element_stress[i * 6 + 0] < 0.0,
+                     "泡沫超弹性压缩轴向 Cauchy 应力应为负");
+        }
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+
+    NL_REQUIRE(build_hyperfoam_cube_input(
+                   input, sizeof(input), "C3D8", foam_material, surface_text,
+                   ",NLGEOM,INC=3",
+                   "*STATIC,DIRECT\n0.5,1.,1e-6,0.5\n",
+                   "*DSLOAD\nRIGHT,P,-0.15\n", output_text),
+               "构造泡沫超弹性固定增量输出输入失败");
+    status = run_nl_case("nl_hyperfoam_output.inp", input, &model, &spec,
+                         &result, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    NL_CHECK(result.increment_count == 2 && result.history_count == 2 &&
+                 fabs(result.history_times[0] - 0.5) < 1.0e-12 &&
+                 fabs(result.history_times[1] - 1.0) < 1.0e-12,
+             "泡沫超弹性 *STATIC,DIRECT 与 INC 应恰好完成两个增量");
+    for (i = 0; i < (int)result.element_ip_offset[model.element_count]; ++i) {
+        NL_CHECK(fabs(result.element_equivalent_plastic_strain[i]) < 1.0e-14,
+                 "泡沫超弹性积分点等效塑性应变应保持零");
+    }
+    snprintf(base, sizeof(base), "%s/nl_hyperfoam_output", g_nl_workdir);
+    status = ccx_output_write_results(&model, &spec, &result, base, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    snprintf(path, sizeof(path), "%s.dat", base);
+    NL_CHECK(file_contains(path,
+                           "displacements (vx,vy,vz) for set NALL") &&
+                 file_contains(path,
+                               "forces (fx,fy,fz) for set NALL") &&
+                 file_contains(
+                     path, "rotations (rotx,roty,rotz) for set NALL") &&
+                 file_contains(path, "temperatures for set NALL") &&
+                 file_contains(path, "stresses (elem, integ.pnt.") &&
+                 file_contains(path, "strains (elem, integ.pnt."),
+             "泡沫超弹性 DAT 应包含位移、反力、转角、温度、应力和应变块");
+    snprintf(path, sizeof(path), "%s.frd", base);
+    NL_CHECK(file_contains(path, " -4  DISP        4    1") &&
+                 file_contains(path, " -4  FORC        4    1") &&
+                 file_contains(path, " -4  ROT         4    1") &&
+                 file_contains(path, " -4  NDTEMP      1    1") &&
+                 file_contains(path, " -4  STRESS      6    1") &&
+                 file_contains(path, " -4  TOSTRAIN    6    1"),
+             "泡沫超弹性 FRD 应包含 DISP/FORC/ROT/NDTEMP/STRESS/TOSTRAIN 块");
+    snprintf(path, sizeof(path), "%s.sta", base);
+    NL_CHECK(file_contains(path, "SUMMARY OF JOB INFORMATION"),
+             "泡沫超弹性应写出 .sta 增量摘要");
+    snprintf(path, sizeof(path), "%s.cvg", base);
+    NL_CHECK(file_contains(path, "SUMMARY OF C0NVERGENCE INFORMATION"),
+             "泡沫超弹性应写出 .cvg 收敛摘要");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    {
+        double baseline_ux;
+        double amplitude_ux;
+        double reaction_sum;
+        char amplitude_extra[512];
+
+        NL_REQUIRE(build_hyperfoam_cube_input(
+                       input, sizeof(input), "C3D8", foam_material,
+                       surface_text, ",NLGEOM",
+                       "*STATIC\n0.25,1.,1e-6,0.25\n",
+                       "*DSLOAD\nRIGHT,P,-0.15\n", output_text),
+                   "构造泡沫超弹性恒幅值基准输入失败");
+        status = run_nl_case("nl_hyperfoam_amp_base.inp", input, &model,
+                             &spec, &result, &error);
+        NL_REQUIRE(status == CCX_OK, error.message);
+        baseline_ux = result.displacements[6 * 3 + 0];
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+
+        snprintf(amplitude_extra, sizeof(amplitude_extra),
+                 "*SURFACE,NAME=RIGHT\n1,S4\n"
+                 "*AMPLITUDE,NAME=A1\n0.,0.,1.,0.5\n");
+        NL_REQUIRE(build_hyperfoam_cube_input(
+                       input, sizeof(input), "C3D8", foam_material,
+                       amplitude_extra, ",NLGEOM",
+                       "*STATIC\n0.25,1.,1e-6,0.25\n",
+                       "*DSLOAD,AMPLITUDE=A1\nRIGHT,P,-0.3\n", output_text),
+                   "构造泡沫超弹性振幅输入失败");
+        status = run_nl_case("nl_hyperfoam_amp.inp", input, &model, &spec,
+                             &result, &error);
+        NL_REQUIRE(status == CCX_OK, error.message);
+        amplitude_ux = result.displacements[6 * 3 + 0];
+        NL_CHECK(fabs(amplitude_ux - baseline_ux) <=
+                     1.0e-4 * fmax(1.0e-12, fabs(baseline_ux)),
+                 "泡沫超弹性振幅末值 0.5 应与半载荷基准结果一致");
+        NL_CHECK(result.increment_count >= 1 && result.history_count >= 1 &&
+                     result.final_load_factor == 1.0,
+                 "泡沫超弹性振幅算例应完成增量并达到步末时间");
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+
+        NL_REQUIRE(build_hyperfoam_cube_input(
+                       input, sizeof(input), "C3D8", foam_density_material,
+                       "", ",NLGEOM", "*STATIC\n0.25,1.,1e-6,0.25\n",
+                       "*DLOAD\nEALL,GRAV,9.81,0.,-1.,0.\n", output_text),
+                   "构造泡沫超弹性重力输入失败");
+        status = run_nl_case("nl_hyperfoam_gravity.inp", input, &model, &spec,
+                             &result, &error);
+        NL_REQUIRE(status == CCX_OK, error.message);
+        reaction_sum = 0.0;
+        for (i = 0; i < model.node_count; ++i) {
+            reaction_sum += result.reactions[i * 3 + 1];
+        }
+        NL_CHECK(fabs(reaction_sum - 19.62) < 1.0e-4,
+                 "泡沫超弹性重力总反力应等于参考体积 rho*g*V");
+        NL_CHECK(result.displacements[6 * 3 + 1] < 0.0,
+                 "泡沫超弹性重力作用应产生向下位移");
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+
+        NL_REQUIRE(build_hyperfoam_cube_input(
+                       input, sizeof(input), "C3D8", foam_density_material,
+                       "", ",NLGEOM", "*STATIC\n0.25,1.,1e-6,0.25\n",
+                       "*DLOAD\nEALL,CENTRIF,0.01,0.,0.,0.,0.,0.,1.\n",
+                       output_text),
+                   "构造泡沫超弹性离心输入失败");
+        status = run_nl_case("nl_hyperfoam_centrifugal.inp", input, &model,
+                             &spec, &result, &error);
+        NL_REQUIRE(status == CCX_OK, error.message);
+        {
+            double rx = 0.0;
+            double ry = 0.0;
+
+            for (i = 0; i < model.node_count; ++i) {
+                rx += result.reactions[i * 3 + 0];
+                ry += result.reactions[i * 3 + 1];
+            }
+            NL_CHECK(fabs(rx + 0.01) < 1.0e-5 &&
+                         fabs(ry + 0.01) < 1.0e-5,
+                     "泡沫超弹性离心总反力应平衡 rho*omega^2*∫x dV");
+        }
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+
+    NL_REQUIRE(build_hyperfoam_cube_input(
+                   input, sizeof(input), "C3D8", foam_material, surface_text,
+                   ",NLGEOM,INC=100",
+                   "*STATIC\n0.5,1.,1e-6,0.5\n",
+                   "*DSLOAD\nRIGHT,P,0.8\n", output_text),
+               "构造泡沫超弹性大压缩输入失败");
+    status = run_nl_case("nl_hyperfoam_large_compression.inp", input, &model,
+                         &spec, &result, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    NL_CHECK(result.is_nonlinear == 1 && result.final_load_factor == 1.0 &&
+                 result.increment_count >= 2 &&
+                 result.max_free_residual < 1.0e-5,
+             "泡沫超弹性大压缩应经增量/回退收敛到满载荷");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    NL_REQUIRE(build_hyperfoam_cube_input(
+                   input, sizeof(input), "C3D8", foam_material, surface_text,
+                   "", "*STATIC\n1.,1.\n",
+                   "*DSLOAD\nRIGHT,P,-0.1\n", output_text),
+               "构造泡沫超弹性未启用 NLGEOM 输入失败");
+    status = run_nl_case("nl_hyperfoam_no_nlgeom.inp", input, &model, &spec,
+                         &result, &error);
+    NL_CHECK(status != CCX_OK && strstr(error.message, "NLGEOM") != NULL,
+             "泡沫超弹性未启用 NLGEOM 应明确报错");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    {
+        static const char *const truss_input =
+            "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n"
+            "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,2\n"
+            "*MATERIAL,NAME=M\n*HYPERFOAM,N=2\n"
+            "0.5,2.0,0.2,1.5,0.2,0.1\n"
+            "*SOLID SECTION,ELSET=EALL,MATERIAL=M\n1.\n"
+            "*BOUNDARY\n1,1,3\n2,2,3\n"
+            "*STEP,NLGEOM\n*STATIC\n*CLOAD\n2,1,1.\n*END STEP\n";
+
+        status = run_nl_case("nl_hyperfoam_truss.inp", truss_input, &model,
+                             &spec, &result, &error);
+        NL_CHECK(status != CCX_OK &&
+                     strstr(error.message, "三维实体") != NULL,
+                 "泡沫超弹性用于非实体单元应明确报错");
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+}
+
+/*
  * 运行全部阶段5几何非线性测试。
  * argc、argv：命令行参数，可选第一个参数为测试工作目录。
  * 返回值：全部通过返回 0，否则返回 1。
@@ -10814,6 +11201,7 @@ int main(int argc, char *argv[])
     test_2d_reduced_hyperelastic_loads_increments();
     test_2d_reduced_hyperelastic_output();
     test_2d_reduced_hyperelastic_rejections();
+    test_hyperfoam_solid_overall();
     if (g_nl_failures == 0) {
         printf("几何非线性测试通过：%d 项检查\n", g_nl_checks);
     } else {

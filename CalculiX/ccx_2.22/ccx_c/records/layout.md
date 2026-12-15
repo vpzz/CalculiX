@@ -245,3 +245,10 @@ make -C CalculiX/ccx_2.22/ccx_c test
 
 - 阶段44未新增源文件、内部头文件或测试程序，仍在阶段26目录结构下工作，`src/` 下保持 56 个 `.c` 文件和 10 个内部 `.h` 文件，所有 `.c` 文件不超过 1500 行。
 - 修改 `src/input/input_rigid.c`（`rigid_body_expand_elset` 允许三维实体、梁、壳混合 ELSET，276 行）、`src/model/model_rigid.c`（新增局部 `rigid_body_node_dof_mask`，梁/壳转动方程生成与校验，436 行）、`include/model.h`（仅更新刚性体记录注释）和 `tests/test_core.c`、`tests/test_structures.c`、`tests/test_eigen.c`、`tests/test_dynamics.c`；未改动分析求解源文件、`Makefile` 或公开接口签名。
+
+## 阶段45源文件与模块变化
+
+- 阶段45未新增源文件、内部头文件或测试程序，仍在阶段26目录结构下工作，`src/` 下保持 56 个 `.c` 文件和 10 个内部 `.h` 文件，`Makefile` 与构建规则不变；当前最长源文件为 `src/materials/material_nl.c` 1292 行，全部 `.c` 文件仍不超过 1500 行。
+- 修改 `include/hyperelastic.h` 与 `include/model.h`：新增泡沫超弹性模型枚举、参数数组和材料记录字段，声明 `ccx_model_set_hyperfoam`；修改 `src/materials/hyperelastic.c`（1287 行，新增泡沫校验、β/体积项极限、主伸长特征分解、能量与应力）、`src/materials/material_nl.c`（1292 行，模型 8 参数分派和非线性判据）、`src/elements/solid_geometry.c`（1183 行，沙漏剪切模量模型 8 回退）、`src/model/model_material.c`（1217 行，`ccx_model_set_hyperfoam` 参数存储/校验）。
+- 修改 `src/input/input_internal.h`（`BLOCK_HYPERFOAM` 与跨行状态/声明）、`src/input/input_material.c`（1006 行，`handle_hyperfoam`/`parse_hyperfoam_data`）、`src/input/input.c`（1246 行，关键字/数据行分派、块结束、材料上下文和 `*STEP` 前校验）及 `src/analysis/analysis.c`、`src/analysis/nlgeom.c`、`src/analysis/dynamics.c`、`src/materials/material_plane_stress.c`、`src/model/model_section.c` 的相关错误消息补充 `*HYPERFOAM`。
+- 修改 `tests/test_hyperelastic.c`（1217 行）、`tests/test_material.c`（9902 行）、`tests/test_nlgeom.c`（11212 行）和 `tests/run_official_solids.sh`；新增官方 `beamhf` 自动比较，未新增比较脚本或外部依赖。

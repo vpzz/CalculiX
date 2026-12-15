@@ -14,7 +14,8 @@ typedef enum CcxHyperelasticModel {
     CCX_HYPERELASTIC_ARRUDA_BOYCE,      /* 可压缩 Arruda-Boyce 模型。 */
     CCX_HYPERELASTIC_OGDEN,             /* 可压缩 Ogden 模型，阶数由 order 给出。 */
     CCX_HYPERELASTIC_POLYNOMIAL,        /* 可压缩高阶多项式模型，阶数由 order 给出。 */
-    CCX_HYPERELASTIC_REDUCED_POLYNOMIAL /* 可压缩高阶减缩多项式模型，阶数由 order 给出。 */
+    CCX_HYPERELASTIC_REDUCED_POLYNOMIAL, /* 可压缩高阶减缩多项式模型，阶数由 order 给出。 */
+    CCX_HYPERELASTIC_HYPERFOAM          /* 可压缩泡沫超弹性模型，阶数由 order 给出。 */
 } CcxHyperelasticModel;
 
 /*
@@ -37,6 +38,9 @@ typedef struct CcxHyperelasticParameters {
     double ogden_mu[3];         /* Ogden 模型参数 μ_i。 */
     double ogden_alpha[3];      /* Ogden 模型参数 α_i。 */
     double d[3];                /* 高阶模型体积参数 D_1 到 D_3。 */
+    double foam_mu[3];          /* Hyperfoam 模型参数 μ_i。 */
+    double foam_alpha[3];       /* Hyperfoam 模型参数 α_i。 */
+    double foam_nu[3];          /* Hyperfoam 模型参数 ν_i。 */
 } CcxHyperelasticParameters;
 
 /*

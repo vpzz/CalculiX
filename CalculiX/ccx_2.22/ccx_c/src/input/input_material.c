@@ -265,6 +265,97 @@ int parse_hyperelastic_data(CcxParserState *state, char *fields[],
 }
 
 /*
+ * 解析 *HYPERFOAM 数据行并保存泡沫超弹性参数。
+ * state：解析器状态；fields：数据字段；count：字段数量。
+ * 返回值：成功返回 CCX_OK，字段数量、温度依赖或数值无效返回相应错误码。
+ * 数据顺序与旧程序一致：N=1 为 μ1,α1,ν1；N=2 为 μ1,α1,μ2,α2,ν1,ν2；
+ * N=3 第一行为 μ1,α1,μ2,α2,μ3,α3,ν1,ν2，第二行为 ν3。
+ * 当前实现不支持温度列，出现额外字段时明确报错。
+ */
+int parse_hyperfoam_data(CcxParserState *state, char *fields[], int count)
+{
+    double mu[3] = {0.0, 0.0, 0.0};
+    double alpha[3] = {0.0, 0.0, 0.0};
+    double nu[3] = {0.0, 0.0, 0.0};
+    double value;
+    int expected;
+    int start;
+    int i;
+    int status;
+
+    if (state->hyperfoam_order < 1 || state->hyperfoam_order > 3) {
+        ccx_error_set(state->error, CCX_ERR_MODEL, state->line,
+                      "内部 *HYPERFOAM 阶数无效");
+        return state->error->code;
+    }
+    if (state->hyperfoam_order <= 2) {
+        expected = 3 * state->hyperfoam_order;
+        if (count > expected) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "当前实现不支持温度依赖的 *HYPERFOAM 数据或多余字段");
+            return state->error->code;
+        }
+        if (count != expected) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*HYPERFOAM N=%d 需要 %d 个有限参数",
+                          state->hyperfoam_order, expected);
+            return state->error->code;
+        }
+        start = 0;
+    } else if (state->hyperfoam_pending_count == 0) {
+        if (count > 8) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "当前实现不支持温度依赖的 *HYPERFOAM 数据或多余字段");
+            return state->error->code;
+        }
+        if (count != 8) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*HYPERFOAM N=3 第一行需要 8 个有限参数");
+            return state->error->code;
+        }
+        start = 0;
+    } else if (state->hyperfoam_pending_count == 8) {
+        if (count > 1) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "当前实现不支持温度依赖的 *HYPERFOAM 数据或多余字段");
+            return state->error->code;
+        }
+        if (count != 1) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*HYPERFOAM N=3 第二行需要 1 个有限参数 ν3");
+            return state->error->code;
+        }
+        start = 8;
+    } else {
+        ccx_error_set(state->error, CCX_ERR_MODEL, state->line,
+                      "内部 *HYPERFOAM 跨行状态无效");
+        return state->error->code;
+    }
+    for (i = 0; i < count; ++i) {
+        if (!ccx_parse_double(fields[i], &value)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*HYPERFOAM 参数必须为有限数");
+            return state->error->code;
+        }
+        state->hyperfoam_pending[start + i] = value;
+    }
+    state->hyperfoam_pending_count = start + count;
+    if (state->hyperfoam_pending_count != state->hyperfoam_required) {
+        return CCX_OK;
+    }
+    for (i = 0; i < state->hyperfoam_order; ++i) {
+        mu[i] = state->hyperfoam_pending[2 * i];
+        alpha[i] = state->hyperfoam_pending[2 * i + 1];
+        nu[i] = state->hyperfoam_pending[2 * state->hyperfoam_order + i];
+    }
+    status = ccx_model_set_hyperfoam(
+        state->model, state->active_material, state->hyperfoam_order,
+        mu, alpha, nu, state->error);
+    stamp_error_line(state);
+    return status;
+}
+
+/*
  * 解析 *DENSITY 的一行数据并设置当前材料密度。
  * state：解析器状态；fields：数据字段；count：字段数量。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
@@ -418,7 +509,7 @@ int handle_elastic(CcxParserState *state, const CcxKeyword *keyword)
     material = &state->model->materials[state->active_material];
     if (material->hyperelastic_defined) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "材料不能同时定义 *ELASTIC 和 *HYPERELASTIC：%s",
+                      "材料不能同时定义 *ELASTIC 和 *HYPERELASTIC/*HYPERFOAM：%s",
                       material->name);
         return state->error->code;
     }
@@ -477,7 +568,7 @@ int handle_plastic(CcxParserState *state, const CcxKeyword *keyword)
     material = &state->model->materials[state->active_material];
     if (material->hyperelastic_defined) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "材料不能同时定义 *PLASTIC 和 *HYPERELASTIC：%s",
+                      "材料不能同时定义 *PLASTIC 和 *HYPERELASTIC/*HYPERFOAM：%s",
                       material->name);
         return state->error->code;
     }
@@ -539,7 +630,7 @@ int handle_creep(CcxParserState *state, const CcxKeyword *keyword)
     material = &state->model->materials[state->active_material];
     if (material->hyperelastic_defined) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "材料不能同时定义 *CREEP 和 *HYPERELASTIC：%s",
+                      "材料不能同时定义 *CREEP 和 *HYPERELASTIC/*HYPERFOAM：%s",
                       material->name);
         return state->error->code;
     }
@@ -642,6 +733,12 @@ int handle_hyperelastic(CcxParserState *state,
     if (material->elastic_defined || material->plastic_defined) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "材料不能同时定义 *HYPERELASTIC 与 *ELASTIC/*PLASTIC：%s",
+                      material->name);
+        return state->error->code;
+    }
+    if (material->hyperfoam_defined) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "材料不能同时定义 *HYPERFOAM 与 *HYPERELASTIC：%s",
                       material->name);
         return state->error->code;
     }
@@ -763,6 +860,75 @@ int handle_hyperelastic(CcxParserState *state,
     state->hyperelastic_pending_count = 0;
     memset(state->hyperelastic_pending, 0, sizeof(state->hyperelastic_pending));
     begin_block(state, BLOCK_HYPERELASTIC);
+    return CCX_OK;
+}
+
+/*
+ * 处理 *HYPERFOAM 关键字：接受可选 N=1/2/3，默认 N=1。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，位置、选项、材料状态或参数无效返回错误码。
+ * *HYPERFOAM 必须位于 *STEP 之前且紧跟在当前材料属性块内，不能与
+ * *HYPERELASTIC、*ELASTIC、*PLASTIC 或 *CREEP 组合，也不能重复定义。
+ */
+int handle_hyperfoam(CcxParserState *state, const CcxKeyword *keyword)
+{
+    static const char *const allowed[] = {"N"};
+    const char *order_text;
+    const CcxMaterial *material;
+    ccx_int parsed_order;
+    int order = 1;
+    int status;
+
+    if (state->spec->has_step) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*HYPERFOAM 必须位于 *STEP 之前");
+        return state->error->code;
+    }
+    status = validate_options(keyword, allowed,
+                              sizeof(allowed) / sizeof(allowed[0]), state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    order_text = find_option(keyword, "N");
+    if (order_text != NULL) {
+        if (!ccx_parse_int64(order_text, &parsed_order) ||
+            parsed_order < 1 || parsed_order > 3) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*HYPERFOAM 的 N 必须为 1 到 3 的整数");
+            return state->error->code;
+        }
+        order = (int)parsed_order;
+    }
+    if (!in_material_context(state)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*HYPERFOAM 必须位于同一材料的属性定义序列内");
+        return state->error->code;
+    }
+    material = &state->model->materials[state->active_material];
+    if (material->hyperfoam_defined) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "材料泡沫超弹性定义重复：%s", material->name);
+        return state->error->code;
+    }
+    if (material->hyperelastic_defined) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "材料不能同时定义 *HYPERFOAM 与 *HYPERELASTIC：%s",
+                      material->name);
+        return state->error->code;
+    }
+    if (material->elastic_defined || material->plastic_defined ||
+        material->creep_defined) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "材料不能同时定义 *HYPERFOAM 与 "
+                      "*ELASTIC/*PLASTIC/*CREEP：%s",
+                      material->name);
+        return state->error->code;
+    }
+    state->hyperfoam_order = order;
+    state->hyperfoam_required = 3 * order;
+    state->hyperfoam_pending_count = 0;
+    memset(state->hyperfoam_pending, 0, sizeof(state->hyperfoam_pending));
+    begin_block(state, BLOCK_HYPERFOAM);
     return CCX_OK;
 }
 

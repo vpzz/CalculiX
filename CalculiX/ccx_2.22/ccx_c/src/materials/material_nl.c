@@ -37,7 +37,7 @@ int ccx_material_is_nonlinear(const CcxMaterial *material)
 {
     return material != NULL &&
            (material->plastic_defined || material->hyperelastic_defined ||
-            material->creep_defined);
+            material->hyperfoam_defined || material->creep_defined);
 }
 
 /*
@@ -1198,6 +1198,18 @@ static int material_hyperelastic_parameters(
         }
         for (k = 0; k < 3; ++k) {
             parameters->d[k] = material->hyperelastic_d[k];
+        }
+        break;
+    }
+    case 8: {
+        int k;
+
+        parameters->model = CCX_HYPERELASTIC_HYPERFOAM;
+        parameters->order = material->hyperfoam_order;
+        for (k = 0; k < 3; ++k) {
+            parameters->foam_mu[k] = material->hyperfoam_mu[k];
+            parameters->foam_alpha[k] = material->hyperfoam_alpha[k];
+            parameters->foam_nu[k] = material->hyperfoam_nu[k];
         }
         break;
     }

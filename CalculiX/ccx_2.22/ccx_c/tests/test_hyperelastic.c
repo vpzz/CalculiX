@@ -99,7 +99,25 @@ static const ModelCase g_cases[] = {
      {.model = CCX_HYPERELASTIC_REDUCED_POLYNOMIAL,
       .order = 2,
       .poly_c = {0.5, 0.0, 0.02, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0},
-      .d = {0.02, 0.05, 0.0}}}};
+      .d = {0.02, 0.05, 0.0}}},
+    {"HYPERFOAM N=1",
+     {.model = CCX_HYPERELASTIC_HYPERFOAM,
+      .order = 1,
+      .foam_mu = {0.5, 0.0, 0.0},
+      .foam_alpha = {2.0, 0.0, 0.0},
+      .foam_nu = {0.2, 0.0, 0.0}}},
+    {"HYPERFOAM N=2",
+     {.model = CCX_HYPERELASTIC_HYPERFOAM,
+      .order = 2,
+      .foam_mu = {0.164861, 2.302e-5, 0.0},
+      .foam_alpha = {8.88413, -4.81798, 0.0},
+      .foam_nu = {0.0, 0.0, 0.0}}},
+    {"HYPERFOAM N=3",
+     {.model = CCX_HYPERELASTIC_HYPERFOAM,
+      .order = 3,
+      .foam_mu = {0.5, -0.1, 0.05},
+      .foam_alpha = {2.0, 1.0, 4.0},
+      .foam_nu = {0.1, 0.2, 0.0}}}};
 
 /*
  * 声明后文定义的相对误差检查函数。
@@ -444,6 +462,18 @@ static void test_small_strain_shear_modulus(void)
         .order = 2,
         .poly_c = {0.5, 0.0, 0.02, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0},
         .d = {0.05, 0.05, 0.0}};
+    static const CcxHyperelasticParameters foam1 = {
+        .model = CCX_HYPERELASTIC_HYPERFOAM,
+        .order = 1,
+        .foam_mu = {0.8, 0.0, 0.0},
+        .foam_alpha = {2.5, 0.0, 0.0},
+        .foam_nu = {0.2, 0.0, 0.0}};
+    static const CcxHyperelasticParameters foam2 = {
+        .model = CCX_HYPERELASTIC_HYPERFOAM,
+        .order = 2,
+        .foam_mu = {0.6, 0.2, 0.0},
+        .foam_alpha = {2.0, 1.5, 0.0},
+        .foam_nu = {0.2, 0.1, 0.0}};
     const struct {
         const char *name;
         const CcxHyperelasticParameters *parameters;
@@ -455,7 +485,9 @@ static void test_small_strain_shear_modulus(void)
         {"ARRUDA-BOYCE", &arruda, 1.3},
         {"OGDEN", &ogden, 1.2 - 0.2},
         {"POLYNOMIAL", &polynomial, 2.0 * (0.4 + 0.1)},
-        {"REDUCED POLY", &reduced, 2.0 * 0.5}};
+        {"REDUCED POLY", &reduced, 2.0 * 0.5},
+        {"HYPERFOAM 1", &foam1, 0.8},
+        {"HYPERFOAM 2", &foam2, 0.8}};
     const double eps = 1.0e-6;
     const double tolerance = 1.0e-5;
     size_t index;
@@ -925,6 +957,51 @@ static void test_invalid_parameters(void)
     parameters.d[1] = -1.0;
     check_invalid_parameters(&parameters, "Reduced polynomial D2<=0 rejection");
 
+    parameters = g_cases[10].parameters;
+    parameters.order = 0;
+    check_invalid_parameters(&parameters, "Hyperfoam order<=0 rejection");
+    parameters = g_cases[10].parameters;
+    parameters.order = 4;
+    check_invalid_parameters(&parameters, "Hyperfoam order>3 rejection");
+    parameters = g_cases[10].parameters;
+    parameters.foam_alpha[0] = 0.0;
+    check_invalid_parameters(&parameters, "Hyperfoam alpha=0 rejection");
+    parameters = g_cases[10].parameters;
+    parameters.foam_mu[0] = 0.0;
+    check_invalid_parameters(&parameters,
+                             "Hyperfoam non-positive shear modulus rejection");
+    parameters = g_cases[10].parameters;
+    parameters.foam_nu[0] = 0.5;
+    check_invalid_parameters(&parameters, "Hyperfoam nu=0.5 rejection");
+    parameters = g_cases[10].parameters;
+    parameters.foam_nu[0] = -1.0;
+    check_invalid_parameters(&parameters, "Hyperfoam nu=-1 rejection");
+    parameters = g_cases[10].parameters;
+    parameters.foam_nu[0] = 1.0;
+    check_invalid_parameters(&parameters, "Hyperfoam nu>0.5 rejection");
+    parameters = g_cases[10].parameters;
+    parameters.foam_mu[0] = NAN;
+    check_invalid_parameters(&parameters, "Hyperfoam non-finite mu rejection");
+    parameters = g_cases[10].parameters;
+    parameters.foam_alpha[0] = INFINITY;
+    check_invalid_parameters(&parameters,
+                             "Hyperfoam non-finite alpha rejection");
+    parameters = g_cases[10].parameters;
+    parameters.foam_nu[0] = NAN;
+    check_invalid_parameters(&parameters, "Hyperfoam non-finite nu rejection");
+    parameters = g_cases[11].parameters;
+    parameters.foam_mu[0] = -0.3;
+    parameters.foam_mu[1] = 0.1;
+    check_invalid_parameters(&parameters,
+                             "Hyperfoam negative total shear modulus rejection");
+    parameters = g_cases[12].parameters;
+    parameters.foam_mu[0] = 10.0;
+    parameters.foam_nu[0] = -0.9;
+    parameters.foam_mu[1] = -9.0;
+    parameters.foam_nu[1] = 0.4;
+    check_invalid_parameters(&parameters,
+                             "Hyperfoam non-positive bulk modulus rejection");
+
     test_error_init(&error);
     status = ccx_hyperelastic_stress(&g_cases[0].parameters, singular, stress,
                                      &error);
@@ -950,6 +1027,180 @@ static void test_invalid_parameters(void)
                 "singular deformation gradient rejection");
 }
 
+/*
+ * 按手册公式独立计算主伸长对角状态下的泡沫超弹性应变能和主应力。
+ * parameters：泡沫超弹性参数；stretch：三个主伸长 λ_i；
+ * energy：输出应变能；stress：输出 C 的主方向对角应力 S_ii。
+ * 返回值：无。β_i=0 时体积项按极限 -α_i ln J 计算。
+ */
+static void hyperfoam_diagonal_reference(
+    const CcxHyperelasticParameters *parameters, const double stretch[3],
+    double *energy, double stress[3])
+{
+    double jacobian = stretch[0] * stretch[1] * stretch[2];
+    double total = 0.0;
+    double beta;
+    double alpha;
+    double mu;
+    double volume;
+    double jfactor;
+    int i;
+    int k;
+
+    stress[0] = 0.0;
+    stress[1] = 0.0;
+    stress[2] = 0.0;
+    for (k = 0; k < parameters->order; ++k) {
+        mu = parameters->foam_mu[k];
+        alpha = parameters->foam_alpha[k];
+        beta = parameters->foam_nu[k] /
+               (1.0 - 2.0 * parameters->foam_nu[k]);
+        if (beta == 0.0) {
+            volume = -alpha * log(jacobian);
+            jfactor = 1.0;
+        } else {
+            volume = expm1(-alpha * beta * log(jacobian)) / beta;
+            jfactor = exp(-alpha * beta * log(jacobian));
+        }
+        total += 2.0 * mu / (alpha * alpha) *
+                 (pow(stretch[0], alpha) + pow(stretch[1], alpha) +
+                      pow(stretch[2], alpha) - 3.0 + volume);
+        for (i = 0; i < 3; ++i) {
+            stress[i] += 2.0 * mu / alpha *
+                         (pow(stretch[i], alpha - 2.0) -
+                          jfactor / (stretch[i] * stretch[i]));
+        }
+    }
+    *energy = total;
+}
+
+/*
+ * 检验泡沫超弹性 N=1..3 的手册公式能量/应力、初始模量和压缩稳定性。
+ * 对主伸长对角状态与独立公式比较能量和应力；在单位变形处由切线检查
+ * μ0=Σμ_i、λ0=2Σμ_iβ_i 和 K0=λ0+2μ0/3；最后检查压缩大变形有限性。
+ */
+static void test_hyperfoam_reference_and_moduli(void)
+{
+    static const double stretches[2][3] = {
+        {1.3, 0.9, 1.05}, {0.6, 0.8, 1.2}};
+    double identity[3][3] = {
+        {1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}};
+    int case_index;
+    int state;
+    int i;
+
+    for (case_index = 10; case_index <= 12; ++case_index) {
+        const CcxHyperelasticParameters *parameters =
+            &g_cases[case_index].parameters;
+        double mu0 = 0.0;
+        double lambda0 = 0.0;
+        double bulk0;
+        double stress[6];
+        double tangent[36];
+        CcxError error;
+        int status;
+
+        for (i = 0; i < parameters->order; ++i) {
+            double beta = parameters->foam_nu[i] /
+                          (1.0 - 2.0 * parameters->foam_nu[i]);
+            mu0 += parameters->foam_mu[i];
+            lambda0 += 2.0 * parameters->foam_mu[i] * beta;
+        }
+        bulk0 = lambda0 + (2.0 / 3.0) * mu0;
+        test_error_init(&error);
+        status = ccx_hyperelastic_stress_tangent(
+            parameters, identity, stress, tangent, &error);
+        HYPER_CHECK(status == CCX_OK, "hyperfoam identity tangent failed");
+        for (i = 0; i < 6; ++i) {
+            check_absolute("hyperfoam zero stress at identity", stress[i],
+                           1.0e-10);
+        }
+        check_relative("hyperfoam initial shear modulus", tangent[3 * 6 + 3],
+                       mu0, 2.0e-5, 1.0e-8);
+        check_relative("hyperfoam initial Lame lambda", tangent[0 * 6 + 1],
+                       lambda0, 2.0e-5, 1.0e-8);
+        check_relative("hyperfoam initial bulk modulus",
+                       tangent[0 * 6 + 0] + 2.0 * tangent[0 * 6 + 1],
+                       3.0 * bulk0, 2.0e-5, 1.0e-8);
+        for (i = 0; i < 6; ++i) {
+            int j;
+
+            for (j = 0; j < 6; ++j) {
+                double expected;
+                char label[160];
+
+                if (i < 3 && j < 3) {
+                    expected = (i == j) ? lambda0 + 2.0 * mu0 : lambda0;
+                } else if (i >= 3 && j >= 3) {
+                    expected = (i == j) ? mu0 : 0.0;
+                } else {
+                    expected = 0.0;
+                }
+                snprintf(label, sizeof(label),
+                         "%s identity tangent[%d][%d]",
+                         g_cases[case_index].name, i, j);
+                if (expected == 0.0) {
+                    check_absolute(label, tangent[i * 6 + j], 1.0e-8);
+                } else {
+                    check_relative(label, tangent[i * 6 + j], expected,
+                                   2.0e-5, 1.0e-8);
+                }
+            }
+        }
+
+        for (state = 0; state < 2; ++state) {
+            double right_cauchy[3][3] = {{0.0}};
+            double reference_energy;
+            double reference_stress[3];
+            double energy;
+            double h_tangent[36];
+            double diagonal_deformation[3][3] = {{0.0}};
+            char label[160];
+
+            for (i = 0; i < 3; ++i) {
+                right_cauchy[i][i] =
+                    stretches[state][i] * stretches[state][i];
+                diagonal_deformation[i][i] = stretches[state][i];
+            }
+            hyperfoam_diagonal_reference(parameters, stretches[state],
+                                         &reference_energy,
+                                         reference_stress);
+            test_error_init(&error);
+            status = ccx_hyperelastic_energy(
+                parameters, HYPER_CONST_C(right_cauchy), &energy, &error);
+            HYPER_CHECK(status == CCX_OK, "hyperfoam diagonal energy failed");
+            snprintf(label, sizeof(label),
+                     "%s diagonal energy state %d", g_cases[case_index].name,
+                     state);
+            check_relative(label, energy, reference_energy, 1.0e-10, 1.0e-10);
+            test_error_init(&error);
+            status = ccx_hyperelastic_stress(
+                parameters, HYPER_CONST_C(right_cauchy), stress, &error);
+            HYPER_CHECK(status == CCX_OK, "hyperfoam diagonal stress failed");
+            for (i = 0; i < 3; ++i) {
+                snprintf(label, sizeof(label),
+                         "%s diagonal stress[%d] state %d",
+                         g_cases[case_index].name, i, state);
+                check_relative(label, stress[i], reference_stress[i],
+                               1.0e-10, 1.0e-8);
+            }
+            test_error_init(&error);
+            status = ccx_hyperelastic_stress_tangent(
+                parameters, diagonal_deformation, stress, h_tangent, &error);
+            HYPER_CHECK(status == CCX_OK,
+                        "hyperfoam compressed tangent failed");
+            for (i = 0; i < 6; ++i) {
+                HYPER_CHECK(isfinite(stress[i]),
+                            "hyperfoam compressed stress must be finite");
+            }
+            for (i = 0; i < 36; ++i) {
+                HYPER_CHECK(isfinite(h_tangent[i]),
+                            "hyperfoam compressed tangent must be finite");
+            }
+        }
+    }
+}
+
 int main(void)
 {
     test_stress_energy_consistency();
@@ -959,6 +1210,7 @@ int main(void)
     test_tangent();
     test_invalid_parameters();
     test_model_equivalences();
+    test_hyperfoam_reference_and_moduli();
     printf("hyperelastic tests: %d checks, %d failures\n", g_checks,
            g_failures);
     return (g_failures == 0) ? 0 : 1;

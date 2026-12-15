@@ -205,6 +205,7 @@ int in_material_context(const CcxParserState *state)
            ccx_names_equal(state->last_keyword, "*PLASTIC") ||
            ccx_names_equal(state->last_keyword, "*CYCLIC HARDENING") ||
            ccx_names_equal(state->last_keyword, "*HYPERELASTIC") ||
+           ccx_names_equal(state->last_keyword, "*HYPERFOAM") ||
            ccx_names_equal(state->last_keyword, "*CREEP");
 }
 
@@ -385,6 +386,15 @@ static int finish_block(CcxParserState *state)
         if (state->block_data_count == 0 ||
             state->hyperelastic_pending_count !=
                 state->hyperelastic_required) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "关键字 %s 的数据不完整或参数数量不符",
+                          state->last_keyword);
+            status = state->error->code;
+        }
+        break;
+    case BLOCK_HYPERFOAM:
+        if (state->block_data_count == 0 ||
+            state->hyperfoam_pending_count != state->hyperfoam_required) {
             ccx_error_set(state->error, CCX_ERR_INPUT, line,
                           "关键字 %s 的数据不完整或参数数量不符",
                           state->last_keyword);
@@ -692,6 +702,9 @@ static int process_data_line(CcxParserState *state, char *line)
     case BLOCK_HYPERELASTIC:
         status = parse_hyperelastic_data(state, fields, count);
         break;
+    case BLOCK_HYPERFOAM:
+        status = parse_hyperfoam_data(state, fields, count);
+        break;
     case BLOCK_CREEP:
         status = parse_creep_data(state, fields, count);
         break;
@@ -843,6 +856,7 @@ static int process_keyword_line(CcxParserState *state, char *line)
         !ccx_names_equal(keyword.keyword, "*PLASTIC") &&
         !ccx_names_equal(keyword.keyword, "*CYCLIC HARDENING") &&
         !ccx_names_equal(keyword.keyword, "*HYPERELASTIC") &&
+        !ccx_names_equal(keyword.keyword, "*HYPERFOAM") &&
         !ccx_names_equal(keyword.keyword, "*CREEP")) {
         state->active_material = CCX_INDEX_NONE;
     }
@@ -876,6 +890,8 @@ static int process_keyword_line(CcxParserState *state, char *line)
         status = handle_cyclic_hardening(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*HYPERELASTIC")) {
         status = handle_hyperelastic(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*HYPERFOAM")) {
+        status = handle_hyperfoam(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*CREEP")) {
         status = handle_creep(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*AMPLITUDE")) {
@@ -1005,7 +1021,8 @@ static int validate_final_state(CcxParserState *state)
         if (!state->model->materials[i].elastic_defined &&
             !state->model->materials[i].hyperelastic_defined) {
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                          "材料缺少 *ELASTIC 或 *HYPERELASTIC：%s",
+                          "材料缺少 *ELASTIC、*HYPERELASTIC 或 "
+                          "*HYPERFOAM：%s",
                           state->model->materials[i].name);
             return state->error->code;
         }

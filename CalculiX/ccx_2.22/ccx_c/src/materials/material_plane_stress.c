@@ -219,7 +219,7 @@ int ccx_material_plane_stress_update(
     }
     if (material->hyperelastic_defined) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "平面应力材料更新暂不支持 *HYPERELASTIC：%s",
+                      "平面应力材料更新暂不支持 *HYPERELASTIC/*HYPERFOAM：%s",
                       material->name);
         return error->code;
     }

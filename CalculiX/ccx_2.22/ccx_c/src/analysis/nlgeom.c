@@ -215,7 +215,8 @@ static int nl_validate_geometry(const CcxModel *model,
         if (material != NULL && material->hyperelastic_defined &&
             !spec->nlgeom) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "*HYPERELASTIC 需要与 *STEP,NLGEOM 一起使用");
+                          "*HYPERELASTIC/*HYPERFOAM 需要与 "
+                          "*STEP,NLGEOM 一起使用");
             return error->code;
         }
         if (small_strain_material &&

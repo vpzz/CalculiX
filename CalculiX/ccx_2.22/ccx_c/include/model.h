@@ -140,8 +140,8 @@ typedef struct CcxMaterial {
     int creep_temperature_dependent;  /* 1 表示 *CREEP 含温度列。 */
     int temperature_resolved;         /* 1 表示本材料副本已按温度解析常值字段。 */
     double resolved_temperature;      /* 解析副本对应的查询温度。 */
-    int hyperelastic_defined;         /* 是否已定义 *HYPERELASTIC。 */
-    int hyperelastic_model;           /* 超弹性模型：1 Neo-Hooke，2 Mooney-Rivlin，3 Yeoh，4 Arruda-Boyce，5 Ogden，6 多项式，7 减缩多项式。 */
+    int hyperelastic_defined;         /* 是否已定义 *HYPERELASTIC 或 *HYPERFOAM。 */
+    int hyperelastic_model;           /* 超弹性模型：1 Neo-Hooke，2 Mooney-Rivlin，3 Yeoh，4 Arruda-Boyce，5 Ogden，6 多项式，7 减缩多项式，8 泡沫超弹性。 */
     double hyperelastic_c10;          /* C10 参数。 */
     double hyperelastic_c01;          /* Mooney-Rivlin 的 C01 参数。 */
     double hyperelastic_c20;          /* Yeoh 的 C20 参数。 */
@@ -156,6 +156,12 @@ typedef struct CcxMaterial {
     double hyperelastic_ogden_mu[3];  /* Ogden 模型的 μ_i，i 从 0 到阶数减 1。 */
     double hyperelastic_ogden_alpha[3]; /* Ogden 模型的 α_i。 */
     double hyperelastic_d[3];         /* 高阶多项式或 Ogden 的体积参数 D_1 到 D_3。 */
+    int hyperfoam_defined;            /* 是否已定义 *HYPERFOAM。 */
+    int hyperfoam_order;              /* *HYPERFOAM 的阶数 N，范围 1 到 3。 */
+    double hyperfoam_mu[3];           /* 泡沫超弹性参数 μ_i。 */
+    double hyperfoam_alpha[3];        /* 泡沫超弹性参数 α_i。 */
+    double hyperfoam_nu[3];           /* 泡沫超弹性参数 ν_i。 */
+    double hyperfoam_beta[3];         /* 由 ν_i 导出的 β_i=ν_i/(1-2ν_i)。 */
 } CcxMaterial;
 
 /*
@@ -539,6 +545,10 @@ int ccx_model_set_hyperelastic_polynomial(CcxModel *model,
                                           ccx_int material_index, int order,
                                           int reduced, const double c[9],
                                           const double d[3], CcxError *error);
+int ccx_model_set_hyperfoam(CcxModel *model, ccx_int material_index,
+                            int order, const double mu[3],
+                            const double alpha[3], const double nu[3],
+                            CcxError *error);
 int ccx_model_add_section_full(CcxModel *model, const char *elset_name,
                                const char *material_name, double area, double offset,
                                CcxError *error);

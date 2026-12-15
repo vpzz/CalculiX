@@ -49,6 +49,7 @@ typedef enum CcxBlock {
     BLOCK_PLASTIC,
     BLOCK_CYCLIC_HARDENING,
     BLOCK_HYPERELASTIC,
+    BLOCK_HYPERFOAM,
     BLOCK_CREEP,
     BLOCK_AMPLITUDE,
     BLOCK_SOLID_SECTION,
@@ -157,6 +158,10 @@ typedef struct CcxParserState {
     int hyperelastic_required;                            /* 当前 *HYPERELASTIC 需要的总字段数。 */
     int hyperelastic_pending_count;                       /* 已累计的 *HYPERELASTIC 字段数。 */
     double hyperelastic_pending[12];                      /* 跨行累计的 *HYPERELASTIC 字段。 */
+    int hyperfoam_order;                                  /* 当前 *HYPERFOAM 阶数 N。 */
+    int hyperfoam_required;                               /* 当前 *HYPERFOAM 需要的数据字段总数。 */
+    int hyperfoam_pending_count;                          /* 已累计的 *HYPERFOAM 字段数。 */
+    double hyperfoam_pending[9];                          /* 跨行累计的 *HYPERFOAM 字段。 */
 } CcxParserState;
 
 /* 模块内部跨文件函数声明。 */
@@ -176,6 +181,7 @@ int parse_plastic_data(CcxParserState *state, char *fields[], int count);
 int parse_cyclic_data(CcxParserState *state, char *fields[], int count);
 int parse_creep_data(CcxParserState *state, char *fields[], int count);
 int parse_hyperelastic_data(CcxParserState *state, char *fields[], int count);
+int parse_hyperfoam_data(CcxParserState *state, char *fields[], int count);
 int parse_amplitude_data(CcxParserState *state, char *fields[], int count);
 int parse_section_data(CcxParserState *state, char *fields[], int count);
 int parse_cload_data(CcxParserState *state, char *fields[], int count);
@@ -219,6 +225,7 @@ int handle_plastic(CcxParserState *state, const CcxKeyword *keyword);
 int handle_creep(CcxParserState *state, const CcxKeyword *keyword);
 int handle_cyclic_hardening(CcxParserState *state, const CcxKeyword *keyword);
 int handle_hyperelastic(CcxParserState *state, const CcxKeyword *keyword);
+int handle_hyperfoam(CcxParserState *state, const CcxKeyword *keyword);
 int handle_amplitude(CcxParserState *state, const CcxKeyword *keyword);
 int handle_density(CcxParserState *state, const CcxKeyword *keyword);
 int handle_expansion(CcxParserState *state, const CcxKeyword *keyword);

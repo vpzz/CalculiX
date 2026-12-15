@@ -435,3 +435,15 @@
 | 转动约束方程生成 | `src/model/model_rigid.c` 的 `ccx_model_add_rigid_body` | 直接构造整数自由度索引和 ±1 系数项追加到既有 `CcxModel.equations`，平移项复用既有叉乘系数公式；冲突检查遍历已有方程首项 |
 | 梁/壳方程消元与投影 | 复用 `src/analysis/analysis_static.c`、`analysis_eigen.c`、`dynamics_system.c`、`dynamics_state.c` | 转动自由度方程与既有 MPC 方程走同一依赖自由度递归消元、`T^T(·)T` 质量/刚度/几何刚度/阻尼装配、载荷/温度投影和反力恢复；SPOOLES/ARPACK 接口调用方式不变 |
 | 测试与验证 | `tests/test_core.c`、`tests/test_structures.c`、`tests/test_eigen.c`、`tests/test_dynamics.c` | 解析/方程/整体解析/模态/屈曲/动力测试均使用自建输入和解析参考，未新增数值库 |
+
+## 阶段45泡沫超弹性 `*HYPERFOAM` 后的数值实现登记
+
+阶段45仍只调用 SPOOLES 和 ARPACK，未引入新的外部数值库、线程或并行计算。泡沫超弹性的主伸长/特征向量计算复用既有 3x3 对称矩阵循环 Jacobi 分解，能量/应力为标量幂、对数和 `expm1` 运算，切线沿用既有材料切线中心差分入口；模型参数解析、校验、二维/三维单元分派和结果输出均复用既有代码。
+
+| 功能 | 文件/接口 | 数值实现 |
+| --- | --- | --- |
+| 泡沫超弹性参数校验 | `src/materials/hyperelastic.c` 的 `hyperelastic_validate_parameters` 模型 8 分支；`src/model/model_material.c` 的 `ccx_model_set_hyperfoam` | 仅有限性、非零和区间判断，β=ν/(1-2ν) 与 `Σμ_i`、`Σ2μ_i(1/3+β_i)` 标量累加；无外部库、动态分配或迭代 |
+| 泡沫主伸长/能量/应力 | `src/materials/hyperelastic.c` 的 `hyperelastic_foam_beta`、`hyperelastic_foam_volume_term`、`hyperelastic_foam_j_factor`、`hyperelastic_foam_kinematics`、`hyperelastic_foam_energy`、`hyperelastic_foam_stress`；复用 `hyperelastic_eigen_symmetric`（循环 Jacobi，最多 100 次旋转，收敛阈值 `1e-15*scale`） | 3x3 对称特征分解求 `C` 特征值和特征向量，`λ=sqrt(特征值)`；能量用 `pow`、`log` 和 `expm1`，`β=0` 取 `-α ln J` 极限；应力按 `Σ(2μ/α)[Σ λ^{α-2} n⊗n - J^{-αβ} C^{-1}]` 组装，含既有 3x3 逆张量；未调用 LAPACK/BLAS 或新数值库 |
+| 泡沫材料切线 | 复用 `src/materials/hyperelastic.c` 的 `ccx_hyperelastic_stress_tangent` | 既有对右 Cauchy-Green 张量各分量的中心差分（步长 `1e-7*scale`，每次扰动 2 次应力求值）、6x6 对称化；不新增解析切线、矩阵求逆或迭代算法 |
+| 3D/2D 分派与沙漏剪切模量 | `src/materials/material_nl.c` 的 `material_hyperelastic_parameters` 模型 8 分支；`src/elements/solid_geometry.c` 的 `solid_hourglass_shear_modulus` 模型 8 分支；既有 `nlgeom_solid.c` 二维/三维超弹性单元路径 | 参数结构复制与 `Σμ_i` 求和；二维平面应力沿用既有二分法求厚度伸长、面内切线缩聚；单点单元沿用既有参考构型沙漏刚度；线性代数仍经既有装配调用 SPOOLES，没有新增求解器 |
+| 官方 `beamhf` 比较与测试 | `tests/run_official_solids.sh`、`tests/compare_solid_examples.py`（未改比较逻辑）、`tests/test_hyperelastic.c`、`tests/test_material.c`、`tests/test_nlgeom.c` | 仅用既有 Python 标准库 `.dat` 文本解析和 C 断言；自建泡沫公式参考实现只用 `math` 基础函数，无新比较库或数值依赖 |

@@ -1906,6 +1906,207 @@ static void test_material_parser(void)
 }
 
 /*
+ * 测试 *HYPERFOAM 的解析正例、参数保存及错误边界。
+ * 覆盖 N 缺省/1/2/3、N=3 两行数据、温度依赖和字段数错误、N 选项错误、
+ * 重复定义、与 *ELASTIC、*HYPERELASTIC、*PLASTIC、*CREEP 组合、位置错误、
+ * 缺少 *MATERIAL、α=0、ν 越界以及初始剪切/体积模量非正等情形。
+ */
+static void test_hyperfoam_parser_and_combinations(void)
+{
+    static const char *const foam1_material =
+        "*MATERIAL,NAME=M\n*HYPERFOAM\n0.5,2.0,0.2\n";
+    static const char *const foam2_material =
+        "*MATERIAL,NAME=M\n*HYPERFOAM,N=2\n"
+        "0.164861,8.88413,2.302e-5,-4.81798,0.,0.\n";
+    static const char *const foam3_material =
+        "*MATERIAL,NAME=M\n*HYPERFOAM,N=3\n"
+        "0.5,2.0,-0.1,1.0,0.05,4.0,0.1,0.2\n0.0\n";
+    static const char *const step_position_input =
+        "*NODE\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=M\n"
+        "*BOUNDARY\n1,1,1\n4,1,1\n5,1,1\n8,1,1\n1,2,3\n4,3,3\n5,2,2\n"
+        "*STEP,NLGEOM\n*STATIC\n*HYPERFOAM\n0.5,2.0,0.2\n*END STEP\n";
+    static const char *const no_material_input =
+        "*NODE\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n"
+        "*HYPERFOAM\n0.5,2.0,0.2\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=M\n"
+        "*BOUNDARY\n1,1,1\n4,1,1\n5,1,1\n8,1,1\n1,2,3\n4,3,3\n5,2,2\n"
+        "*STEP,NLGEOM\n*STATIC\n*CLOAD\n2,1,1.\n*END STEP\n";
+    static const char *const parser_errors[][3] = {
+        {"*MATERIAL,NAME=M\n*HYPERFOAM\n0.5,2.0\n",
+         "需要", "N=1 缺少 ν1 字段应报错"},
+        {"*MATERIAL,NAME=M\n*HYPERFOAM\n0.5,2.0,0.2,300.\n",
+         "温度", "N=1 温度字段应报错"},
+        {"*MATERIAL,NAME=M\n*HYPERFOAM,N=2\n0.5,2.0,0.1\n1.0,0.1,0.1\n",
+         "需要", "N=2 分行数据应报错"},
+        {"*MATERIAL,NAME=M\n*HYPERFOAM,N=2\n0.5,2.0,0.1,1.0,0.1,0.1,300.\n",
+         "温度", "N=2 温度字段应报错"},
+        {"*MATERIAL,NAME=M\n*HYPERFOAM,N=3\n"
+         "0.5,2.0,-0.1,1.0,0.05,4.0,0.1\n0.0\n",
+         "第一行", "N=3 第一行字段不足应报错"},
+        {"*MATERIAL,NAME=M\n*HYPERFOAM,N=3\n"
+         "0.5,2.0,-0.1,1.0,0.05,4.0,0.1,0.2\n0.0,300.\n",
+         "温度", "N=3 第二行温度字段应报错"},
+        {"*MATERIAL,NAME=M\n*HYPERFOAM,N=3\n"
+         "0.5,2.0,-0.1,1.0,0.05,4.0,0.1,0.2\n",
+         "不完整", "N=3 缺少第二行应报错"},
+        {"*MATERIAL,NAME=M\n*HYPERFOAM,N=0\n0.5,2.0,0.2\n",
+         "N", "N=0 应报错"},
+        {"*MATERIAL,NAME=M\n*HYPERFOAM,N=4\n0.5,2.0,0.2\n",
+         "N", "N=4 应报错"},
+        {"*MATERIAL,NAME=M\n*HYPERFOAM,N=1.5\n0.5,2.0,0.2\n",
+         "N", "非整数 N 应报错"},
+        {"*MATERIAL,NAME=M\n*HYPERFOAM,TYPE=ISO\n0.5,2.0,0.2\n",
+         "不支持", "未知选项应报错"},
+        {"*MATERIAL,NAME=M\n*HYPERFOAM,N=1,N=2\n0.5,2.0,0.2\n",
+         "重复", "重复 N 选项应报错"},
+        {"*MATERIAL,NAME=M\n*HYPERFOAM\n0.5,2.0,0.2\n"
+         "*HYPERFOAM\n0.5,2.0,0.2\n",
+         "重复", "重复 *HYPERFOAM 应报错"},
+        {"*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+         "*HYPERFOAM\n0.5,2.0,0.2\n",
+         "同时定义", "*ELASTIC 后定义 *HYPERFOAM 应报错"},
+        {"*MATERIAL,NAME=M\n*HYPERELASTIC,NEO HOOKE\n50.,0.001\n"
+         "*HYPERFOAM\n0.5,2.0,0.2\n",
+         "同时定义", "*HYPERELASTIC 后定义 *HYPERFOAM 应报错"},
+        {"*MATERIAL,NAME=M\n*HYPERFOAM\n0.5,2.0,0.2\n"
+         "*HYPERELASTIC,NEO HOOKE\n50.,0.001\n",
+         "同时定义", "*HYPERFOAM 后定义 *HYPERELASTIC 应报错"},
+        {"*MATERIAL,NAME=M\n*HYPERFOAM\n0.5,2.0,0.2\n"
+         "*PLASTIC\n200.,0.\n",
+         "同时定义", "*HYPERFOAM 与 *PLASTIC 组合应报错"},
+        {"*MATERIAL,NAME=M\n*HYPERFOAM\n0.5,2.0,0.2\n*CREEP\n1.,1.,0.\n",
+         "同时定义", "*HYPERFOAM 与 *CREEP 组合应报错"},
+        {"*MATERIAL,NAME=M\n*HYPERFOAM\n0.5,0.,0.2\n",
+         "α", "α=0 应报错"},
+        {"*MATERIAL,NAME=M\n*HYPERFOAM\n0.5,2.0,0.5\n",
+         "ν", "ν=0.5 应报错"},
+        {"*MATERIAL,NAME=M\n*HYPERFOAM\n0.5,2.0,-1.0\n",
+         "ν", "ν=-1 应报错"},
+        {"*MATERIAL,NAME=M\n*HYPERFOAM,N=2\n"
+         "-0.5,2.0,0.1,1.0,0.0,0.0\n",
+         "初始剪切模量", "初始剪切模量非正应报错"},
+        {"*MATERIAL,NAME=M\n*HYPERFOAM,N=2\n"
+         "10.,2.0,-9.,2.0,-0.9,0.4\n",
+         "初始体积模量", "初始体积模量非正应报错"},
+        {"*MATERIAL,NAME=M\n*HYPERFOAM\nNAN,2.0,0.2\n",
+         "有限数", "非有限参数应报错"}};
+    char text[8192];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxError error;
+    size_t index;
+    int status;
+
+    MAT_REQUIRE(build_cube_case(text, sizeof(text), foam1_material, "",
+                                ",NLGEOM", "0.1,1.,1e-6,0.1", "", 20.0),
+                "构造 *HYPERFOAM N=1 默认输入失败");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_mat_case("mat_hyperfoam_n1.inp", text, &model, &spec,
+                            &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    MAT_CHECK(model.materials[0].hyperfoam_defined == 1 &&
+                  model.materials[0].hyperelastic_defined == 1 &&
+                  model.materials[0].hyperelastic_model == 8 &&
+                  model.materials[0].elastic_defined == 0,
+              "N 缺省时 *HYPERFOAM 应按 N=1 保存并标记超弹性材料");
+    MAT_CHECK(model.materials[0].hyperfoam_order == 1 &&
+                  fabs(model.materials[0].hyperfoam_mu[0] - 0.5) < 1.0e-12 &&
+                  fabs(model.materials[0].hyperfoam_alpha[0] - 2.0) <
+                      1.0e-12 &&
+                  fabs(model.materials[0].hyperfoam_nu[0] - 0.2) <
+                      1.0e-12 &&
+                  fabs(model.materials[0].hyperfoam_beta[0] - 1.0 / 3.0) <
+                      1.0e-12,
+              "N=1 的 μ1、α1、ν1 和 β1 应正确保存");
+    MAT_CHECK(fabs(model.materials[0].hyperfoam_mu[1]) < 1.0e-15 &&
+                  fabs(model.materials[0].hyperfoam_mu[2]) < 1.0e-15,
+              "未使用的高阶泡沫参数应清零");
+    ccx_model_free(&model);
+    ccx_analysis_spec_free(&spec);
+
+    MAT_REQUIRE(build_cube_case(text, sizeof(text), foam2_material, "",
+                                ",NLGEOM", "0.1,1.,1e-6,0.1", "", 20.0),
+                "构造 *HYPERFOAM N=2 输入失败");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_mat_case("mat_hyperfoam_n2.inp", text, &model, &spec,
+                            &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    MAT_CHECK(model.materials[0].hyperfoam_order == 2 &&
+                  fabs(model.materials[0].hyperfoam_mu[0] - 0.164861) <
+                      1.0e-12 &&
+                  fabs(model.materials[0].hyperfoam_alpha[0] - 8.88413) <
+                      1.0e-12 &&
+                  fabs(model.materials[0].hyperfoam_mu[1] - 2.302e-5) <
+                      1.0e-16 &&
+                  fabs(model.materials[0].hyperfoam_alpha[1] + 4.81798) <
+                      1.0e-12 &&
+                  fabs(model.materials[0].hyperfoam_nu[0]) < 1.0e-15 &&
+                  fabs(model.materials[0].hyperfoam_nu[1]) < 1.0e-15 &&
+                  fabs(model.materials[0].hyperfoam_beta[0]) < 1.0e-15,
+              "N=2 的 μ/α/ν 顺序和 β=0 应正确保存");
+    ccx_model_free(&model);
+    ccx_analysis_spec_free(&spec);
+
+    MAT_REQUIRE(build_cube_case(text, sizeof(text), foam3_material, "",
+                                ",NLGEOM", "0.1,1.,1e-6,0.1", "", 20.0),
+                "构造 *HYPERFOAM N=3 两行输入失败");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_mat_case("mat_hyperfoam_n3.inp", text, &model, &spec,
+                            &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    MAT_CHECK(model.materials[0].hyperfoam_order == 3 &&
+                  fabs(model.materials[0].hyperfoam_mu[0] - 0.5) < 1.0e-12 &&
+                  fabs(model.materials[0].hyperfoam_alpha[0] - 2.0) <
+                      1.0e-12 &&
+                  fabs(model.materials[0].hyperfoam_mu[1] + 0.1) < 1.0e-12 &&
+                  fabs(model.materials[0].hyperfoam_alpha[1] - 1.0) <
+                      1.0e-12 &&
+                  fabs(model.materials[0].hyperfoam_mu[2] - 0.05) <
+                      1.0e-12 &&
+                  fabs(model.materials[0].hyperfoam_alpha[2] - 4.0) <
+                      1.0e-12 &&
+                  fabs(model.materials[0].hyperfoam_nu[0] - 0.1) <
+                      1.0e-12 &&
+                  fabs(model.materials[0].hyperfoam_nu[1] - 0.2) <
+                      1.0e-12 &&
+                  fabs(model.materials[0].hyperfoam_nu[2]) < 1.0e-15 &&
+                  fabs(model.materials[0].hyperfoam_beta[2]) < 1.0e-15,
+              "N=3 两行数据的 μ/α/ν 和 β 应正确保存");
+    ccx_model_free(&model);
+    ccx_analysis_spec_free(&spec);
+
+    for (index = 0; index < sizeof(parser_errors) /
+                                sizeof(parser_errors[0]);
+         ++index) {
+        MAT_REQUIRE(build_cube_case(text, sizeof(text),
+                                    parser_errors[index][0], "", ",NLGEOM",
+                                    "0.1,1.,1e-6,0.1", "", 20.0),
+                    "构造 *HYPERFOAM 错误输入失败");
+        expect_parse_error("mat_err_hyperfoam.inp", text,
+                           parser_errors[index][1],
+                           parser_errors[index][2]);
+    }
+
+    expect_parse_error("mat_err_hyperfoam_step.inp", step_position_input,
+                       "STEP", "步内出现 *HYPERFOAM 应报错");
+    expect_parse_error("mat_err_hyperfoam_no_material.inp",
+                       no_material_input, "材料",
+                       "缺少 *MATERIAL 的 *HYPERFOAM 应报错");
+}
+
+/*
  * 检查单立方体 J2 塑性单调加载结果的位移、反力、应力和塑性状态。
  * result：已收敛结果。
  */
@@ -2183,7 +2384,9 @@ static void test_hyperelastic_cube(void)
             "30.,20.,0.,0.,0.,0.001,0.002\n",
             "*MATERIAL,NAME=M\n"
             "*HYPERELASTIC,REDUCED POLYNOMIAL,N=2\n"
-            "50.,0.,0.001,0.002\n"
+            "50.,0.,0.001,0.002\n",
+            "*MATERIAL,NAME=M\n*HYPERFOAM,N=2\n"
+            "60.,2.,40.,2.,0.47540983606557374,0.47540983606557374\n"
         };
         size_t m;
 
@@ -9649,6 +9852,7 @@ int main(int argc, char *argv[])
     test_material_point_neo_hooke();
     test_material_point_hyperelastic_models();
     test_material_parser();
+    test_hyperfoam_parser_and_combinations();
     test_hardening_parser_extensions();
     test_plastic_cube_cycle();
     test_plastic_cube_nlgeom();

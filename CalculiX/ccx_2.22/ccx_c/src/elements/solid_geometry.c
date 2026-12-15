@@ -289,6 +289,11 @@ static int solid_hourglass_shear_modulus(const CcxMaterial *material,
         case 7:
             value = 2.0 * material->hyperelastic_poly_c[0];
             break;
+        case 8:
+            for (k = 0; k < material->hyperfoam_order; ++k) {
+                value += material->hyperfoam_mu[k];
+            }
+            break;
         default:
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                           "超弹性模型没有可用的初始剪切模量");

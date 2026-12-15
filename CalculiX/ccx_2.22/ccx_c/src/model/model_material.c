@@ -1105,3 +1105,113 @@ int ccx_model_set_hyperelastic(CcxModel *model, ccx_int material_index,
     }
     return CCX_OK;
 }
+
+/*
+ * 为材料设置泡沫超弹性 *HYPERFOAM 参数。
+ * model：模型；material_index：材料数组索引；order：阶数 N，范围 1 到 3；
+ * mu、alpha、nu：长度 3 的 μ_i、α_i、ν_i 数组，i=0..order-1 有效；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，材料、参数、重复定义或材料组合无效返回错误码。
+ * 要求各参数有限、α_i 非零、ν_i 在 (-1, 0.5) 内、初始剪切模量 Σμ_i 与
+ * 初始体积模量 Σ 2μ_i(1/3+β_i) 均为正；未使用的高阶项被清零。
+ */
+int ccx_model_set_hyperfoam(CcxModel *model, ccx_int material_index,
+                            int order, const double mu[3],
+                            const double alpha[3], const double nu[3],
+                            CcxError *error)
+{
+    CcxMaterial *material;
+    double shear_modulus = 0.0;
+    double bulk_modulus = 0.0;
+    double beta;
+    int i;
+
+    if (model == NULL || material_index < 0 ||
+        material_index >= model->material_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "泡沫超弹性参数引用了不存在的材料");
+        return error->code;
+    }
+    material = &model->materials[material_index];
+    if (order < 1 || order > 3) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "*HYPERFOAM 阶数 N 必须为 1 到 3：%s", material->name);
+        return error->code;
+    }
+    if (mu == NULL || alpha == NULL || nu == NULL) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "泡沫超弹性参数数组为空");
+        return error->code;
+    }
+    for (i = 0; i < order; ++i) {
+        if (!isfinite(mu[i]) || !isfinite(alpha[i]) ||
+            !isfinite(nu[i])) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "泡沫超弹性 μ、α、ν 必须为有限数：%s",
+                          material->name);
+            return error->code;
+        }
+        if (alpha[i] == 0.0) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "泡沫超弹性指数 α_%d 不能为 0：%s", i + 1,
+                          material->name);
+            return error->code;
+        }
+        if (!(nu[i] > -1.0) || !(nu[i] < 0.5)) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "泡沫超弹性 ν_%d 必须在 (-1, 0.5) 内：%s", i + 1,
+                          material->name);
+            return error->code;
+        }
+        beta = nu[i] / (1.0 - 2.0 * nu[i]);
+        if (!isfinite(beta)) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "泡沫超弹性 β_%d 必须为有限数：%s", i + 1,
+                          material->name);
+            return error->code;
+        }
+        shear_modulus += mu[i];
+        bulk_modulus += 2.0 * mu[i] * (1.0 / 3.0 + beta);
+    }
+    if (!isfinite(shear_modulus) || !(shear_modulus > 0.0)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "泡沫超弹性初始剪切模量 Σμ_i 必须为正：%s",
+                      material->name);
+        return error->code;
+    }
+    if (!isfinite(bulk_modulus) || !(bulk_modulus > 0.0)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "泡沫超弹性初始体积模量必须为正：%s", material->name);
+        return error->code;
+    }
+    if (material->hyperfoam_defined) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "材料泡沫超弹性定义重复：%s", material->name);
+        return error->code;
+    }
+    if (material->hyperelastic_defined) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "材料不能同时定义 *HYPERFOAM 与 *HYPERELASTIC：%s",
+                      material->name);
+        return error->code;
+    }
+    if (material->elastic_defined || material->plastic_defined ||
+        material->creep_defined) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "材料不能同时定义 *HYPERFOAM 与 "
+                      "*ELASTIC/*PLASTIC/*CREEP：%s",
+                      material->name);
+        return error->code;
+    }
+    material->hyperelastic_defined = 1;
+    material->hyperelastic_model = 8;
+    material->hyperfoam_defined = 1;
+    material->hyperfoam_order = order;
+    for (i = 0; i < 3; ++i) {
+        material->hyperfoam_mu[i] = (i < order) ? mu[i] : 0.0;
+        material->hyperfoam_alpha[i] = (i < order) ? alpha[i] : 0.0;
+        material->hyperfoam_nu[i] = (i < order) ? nu[i] : 0.0;
+        material->hyperfoam_beta[i] =
+            (i < order) ? nu[i] / (1.0 - 2.0 * nu[i]) : 0.0;
+    }
+    return CCX_OK;
+}

@@ -459,7 +459,7 @@ int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
     }
     if (ccx_model_has_material_nonlinearity(model)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "当前阶段动力学不支持 *PLASTIC 或 *HYPERELASTIC");
+                      "当前阶段动力学不支持 *PLASTIC、*HYPERELASTIC 或 *HYPERFOAM");
         return error->code;
     }
     if (model->contact_pair_count > 0 || model->tie_count > 0) {
