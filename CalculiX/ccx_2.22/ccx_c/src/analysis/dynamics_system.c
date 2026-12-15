@@ -324,6 +324,12 @@ int dyn_element_local_matrices(const CcxModel *model,
         }
         return status;
     }
+    if (info->category == CCX_CATEGORY_MASS) {
+        if (mass != NULL) {
+            status = ccx_mass_local_mass(element, mass, error);
+        }
+        return status;
+    }
     section = &model->sections[element->section_index];
     material = &model->materials[section->material_index];
     {
@@ -410,8 +416,8 @@ static int dyn_build_dload_local(const CcxModel *model,
 {
     const CcxElement *element = &model->elements[dload->element_index];
     const CcxElementTypeInfo *info = ccx_element_type_info(element->type);
-    const CcxSection *section = &model->sections[element->section_index];
-    const CcxMaterial *material = &model->materials[section->material_index];
+    const CcxSection *section = NULL;
+    const CcxMaterial *material = NULL;
     int local_count = element->node_count * info->dof_per_node;
     CcxSolidGeometry solid_geometry;
     CcxShellGeometry shell_geometry;
@@ -422,6 +428,10 @@ static int dyn_build_dload_local(const CcxModel *model,
     int status;
     int i;
 
+    if (info->category != CCX_CATEGORY_MASS) {
+        section = &model->sections[element->section_index];
+        material = &model->materials[section->material_index];
+    }
     memset(local_load, 0,
            (size_t)local_count * sizeof(*local_load));
     if (dload->kind == CCX_DLOAD_PRESSURE) {
@@ -449,7 +459,12 @@ static int dyn_build_dload_local(const CcxModel *model,
         }
     } else if (dload->kind == CCX_DLOAD_CENTRIF) {
         dyn_element_coordinates(model, element, coordinates);
-        if (info->category == CCX_CATEGORY_TRUSS) {
+        if (info->category == CCX_CATEGORY_MASS) {
+            status = ccx_mass_centrifugal_load(
+                element, (const double (*)[3])coordinates,
+                dload->omega_squared, dload->center, dload->axis,
+                local_load, error);
+        } else if (info->category == CCX_CATEGORY_TRUSS) {
             status = ccx_truss_geometry(
                 model->nodes[element->node_index[0]].xyz,
                 model->nodes[element->node_index[1]].xyz, &truss_geometry,
@@ -489,6 +504,9 @@ static int dyn_build_dload_local(const CcxModel *model,
                     local_load, error);
             }
         }
+    } else if (info->category == CCX_CATEGORY_MASS) {
+        status = ccx_mass_gravity_load(element, dload->magnitude,
+                                       dload->direction, local_load, error);
     } else if (info->category == CCX_CATEGORY_BEAM) {
         status = dyn_build_beam_geometry(model, element, section, &beam_geometry,
                                          error);
@@ -1000,6 +1018,14 @@ int dyn_build_load_set(const CcxModel *model,
             goto cleanup;
         }
         dyn_element_global_dofs(element, global_dof);
+        if (info->category == CCX_CATEGORY_MASS) {
+            int local_index;
+            for (local_index = 0; local_index < local_count; ++local_index) {
+                if (!system->active[global_dof[local_index]]) {
+                    local_load[local_index] = 0.0;
+                }
+            }
+        }
         dyn_scatter_load(local_load, global_dof, local_count,
                          loads->global_vectors[group],
                          loads->free_vectors[group], system);

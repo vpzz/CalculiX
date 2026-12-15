@@ -8072,6 +8072,270 @@ static void test_kinematic_rotational_overall(void)
  * argc、argv：命令行参数，可选第一个参数为测试工作目录。
  * 返回值：全部通过返回 0，否则返回 1。
  */
+/*
+ * 检查 MASS 点质量单元的线性静力行为：弹簧-质量解析解、重力与离心载荷、
+ * 二维/轴对称节点活动自由度、多点约束质量投影和无积分点结果布局。
+ */
+static void test_mass_static_overall(void)
+{
+    static const char *const spring_gravity =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n"
+        "*ELEMENT,TYPE=SPRINGA,ELSET=ES\n1,1,2\n"
+        "*ELEMENT,TYPE=MASS,ELSET=EM\n2,2\n"
+        "*SPRING,ELSET=ES\n100.\n"
+        "*MASS,ELSET=EM\n2.\n"
+        "*BOUNDARY\n1,1,6\n2,2,3\n"
+        "*STEP\n*STATIC\n*DLOAD\nEM,GRAV,10.,1.,0.,0.\n"
+        "*NODE PRINT,NSET=NALL\nU,RF\n*END STEP\n";
+    static const char *const spring_centrifugal =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,2,0,0\n"
+        "*ELEMENT,TYPE=SPRINGA,ELSET=ES\n1,1,2\n"
+        "*ELEMENT,TYPE=MASS,ELSET=EM\n2,2\n"
+        "*SPRING,ELSET=ES\n100.\n"
+        "*MASS,ELSET=EM\n3.\n"
+        "*BOUNDARY\n1,1,6\n2,2,3\n"
+        "*STEP\n*STATIC\n*DLOAD\nEM,CENTRIF,5.,0.,0.,0.,0.,0.,1.\n"
+        "*NODE PRINT,NSET=NALL\nU,RF\n*END STEP\n";
+    static const char *const plane_mass =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "*ELEMENT,TYPE=CPS4,ELSET=EC\n1,1,2,3,4\n"
+        "*ELEMENT,TYPE=MASS,ELSET=EM\n2,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*SOLID SECTION,ELSET=EC,MATERIAL=EL\n1.\n"
+        "*MASS,ELSET=EM\n1.\n"
+        "*NSET,NSET=LEFT\n1,4\n"
+        "*BOUNDARY\nLEFT,1,2\n"
+        "*STEP\n*STATIC\n*DLOAD\nEM,GRAV,10.,0.,1.,0.\n"
+        "*NODE PRINT,NSET=NALL\nU,RF\n*END STEP\n";
+    static const char *const plane_mass_cload =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "*ELEMENT,TYPE=CPS4,ELSET=EC\n1,1,2,3,4\n"
+        "*ELEMENT,TYPE=MASS,ELSET=EM\n2,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*SOLID SECTION,ELSET=EC,MATERIAL=EL\n1.\n"
+        "*MASS,ELSET=EM\n1.\n"
+        "*NSET,NSET=LEFT\n1,4\n"
+        "*BOUNDARY\nLEFT,1,2\n"
+        "*STEP\n*STATIC\n*CLOAD\n2,2,10.\n"
+        "*NODE PRINT,NSET=NALL\nU,RF\n*END STEP\n";
+    static const char *const axisym_mass =
+        "*NODE,NSET=NALL\n1,1,0,0\n2,2,0,0\n3,2,1,0\n4,1,1,0\n"
+        "*ELEMENT,TYPE=CAX4,ELSET=EC\n1,1,2,3,4\n"
+        "*ELEMENT,TYPE=MASS,ELSET=EM\n2,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n210000.,0.3\n"
+        "*SOLID SECTION,ELSET=EC,MATERIAL=EL\n"
+        "*MASS,ELSET=EM\n4.\n"
+        "*BOUNDARY\n1,1,2\n4,1,2\n"
+        "*STEP\n*STATIC\n*DLOAD\nEM,CENTRIF,3.,0.,0.,0.,0.,1.,0.\n"
+        "*NODE PRINT,NSET=NALL\nU,RF\n*END STEP\n";
+    static const char *const axisym_mass_cload =
+        "*NODE,NSET=NALL\n1,1,0,0\n2,2,0,0\n3,2,1,0\n4,1,1,0\n"
+        "*ELEMENT,TYPE=CAX4,ELSET=EC\n1,1,2,3,4\n"
+        "*ELEMENT,TYPE=MASS,ELSET=EM\n2,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n210000.,0.3\n"
+        "*SOLID SECTION,ELSET=EC,MATERIAL=EL\n"
+        "*MASS,ELSET=EM\n4.\n"
+        "*BOUNDARY\n1,1,2\n4,1,2\n"
+        "*STEP\n*STATIC\n*CLOAD\n2,1,24.\n"
+        "*NODE PRINT,NSET=NALL\nU,RF\n*END STEP\n";
+    static const char *const equation_mass =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n"
+        "*ELEMENT,TYPE=SPRING1,ELSET=ES\n1,1\n"
+        "*ELEMENT,TYPE=MASS,ELSET=EM\n2,1\n"
+        "*ELEMENT,TYPE=MASS,ELSET=EM\n3,2\n"
+        "*SPRING,ELSET=ES\n1\n100.\n"
+        "*MASS,ELSET=EM\n1.5\n"
+        "*EQUATION\n2\n2,1,1.,1,1,-1.\n"
+        "*BOUNDARY\n1,2,3\n2,2,3\n"
+        "*STEP\n*STATIC\n*DLOAD\nEM,GRAV,10.,1.,0.,0.\n"
+        "*NODE PRINT,NSET=NALL\nU\n*END STEP\n";
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxStaticResult cload_result;
+    CcxError error;
+    unsigned char *active = NULL;
+    double cload_displacements[32];
+    double reaction_sum;
+    int status;
+    int i;
+
+    /* 弹簧+质量重力：u=F/k，固定端反力平衡，MASS 无积分点。 */
+    status = run_structure_case("mass_spring_gravity.inp", spring_gravity,
+                                &model, &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(fabs(result.displacements[1 * 3] - 0.2) < 1.0e-12,
+                 "MASS 重力位移应为 m*g/k");
+    STRUCT_CHECK(fabs(result.reactions[0] + 20.0) < 1.0e-10,
+                 "MASS 重力固定端反力应平衡总载荷");
+    STRUCT_CHECK(result.free_dof_count == 1,
+                 "弹簧+MASS 模型应只有一个自由方程");
+    STRUCT_CHECK(result.element_ip_count[1] == 0 &&
+                     result.element_ip_offset[1] ==
+                         result.element_ip_offset[0] &&
+                     result.element_ip_offset[2] ==
+                         result.element_ip_offset[1] &&
+                     fabs(result.element_axial_force[1]) < 1.0e-30,
+                 "MASS 单元不应产生积分点或内力结果");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 弹簧+质量离心：u=m*omega^2*r/k。 */
+    status = run_structure_case("mass_spring_centrif.inp",
+                                spring_centrifugal, &model, &spec, &result,
+                                &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(fabs(result.displacements[1 * 3] - 0.3) < 1.0e-12,
+                 "MASS 离心位移应为 m*omega^2*r/k");
+    STRUCT_CHECK(fabs(result.reactions[0] + 30.0) < 1.0e-10,
+                 "MASS 离心固定端反力应平衡总载荷");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 二维实体节点上的 MASS 只激活面内平移自由度，重力与等效集中力一致。 */
+    status = run_structure_case("mass_plane.inp", plane_mass, &model, &spec,
+                                &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(result.free_dof_count == 4,
+                 "平面实体节点上的 MASS 不应增加面外自由度");
+    status = ccx_analysis_build_active_mask(&model, &active, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(active[1 * 6] && active[1 * 6 + 1] &&
+                     !active[1 * 6 + 2] && !active[1 * 6 + 3],
+                 "平面节点 MASS 只应激活两个面内平移自由度");
+    free(active);
+    active = NULL;
+    reaction_sum = 0.0;
+    for (i = 0; i < model.node_count * 3; ++i) {
+        reaction_sum += result.reactions[i];
+    }
+    STRUCT_CHECK(fabs(reaction_sum + 10.0) < 1.0e-9,
+                 "平面 MASS 重力总反力应为 -m*g");
+    STRUCT_CHECK(fabs(result.displacements[1 * 3 + 2]) < 1.0e-30 &&
+                     fabs(result.reactions[1 * 3 + 2]) < 1.0e-30,
+                 "平面 MASS 重力不应产生面外位移或反力");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_structure_case("mass_plane_cload.inp", plane_mass_cload,
+                                &model, &spec, &cload_result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    for (i = 0; i < model.node_count * 3; ++i) {
+        cload_displacements[i] = cload_result.displacements[i];
+    }
+    ccx_static_result_free(&cload_result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+    /* 重新求解重力算例以逐节点比较位移。 */
+    status = run_structure_case("mass_plane_compare.inp", plane_mass,
+                                &model, &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    for (i = 0; i < model.node_count * 3; ++i) {
+        STRUCT_CHECK(fabs(result.displacements[i] -
+                          cload_displacements[i]) <
+                         1.0e-12 * (1.0 + fabs(cload_displacements[i])),
+                     "MASS 重力应与等效节点集中力位移一致");
+    }
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 轴对称节点上的 MASS 离心载荷与等效径向集中力一致。 */
+    status = run_structure_case("mass_axisym.inp", axisym_mass, &model,
+                                &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(result.displacements[1 * 3] > 0.0,
+                 "轴对称 MASS 离心应产生正向径向位移");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_structure_case("mass_axisym_cload.inp", axisym_mass_cload,
+                                &model, &spec, &cload_result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    for (i = 0; i < model.node_count * 3; ++i) {
+        cload_displacements[i] = cload_result.displacements[i];
+    }
+    ccx_static_result_free(&cload_result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+    status = run_structure_case("mass_axisym_compare.inp", axisym_mass,
+                                &model, &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    for (i = 0; i < model.node_count * 3; ++i) {
+        STRUCT_CHECK(fabs(result.displacements[i] -
+                          cload_displacements[i]) <
+                         1.0e-12 * (1.0 + fabs(cload_displacements[i])),
+                     "MASS 离心应与等效径向集中力位移一致");
+    }
+    STRUCT_CHECK(fabs(result.displacements[1 * 3 + 2]) < 1.0e-30,
+                 "轴对称 MASS 不应产生活动平面外的位移");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 轴对称 MASS 的离心轴必须平行全局 y 轴。 */
+    {
+        static const char *const wrong_axis =
+            "*NODE,NSET=NALL\n1,1,0,0\n2,2,0,0\n3,2,1,0\n4,1,1,0\n"
+            "*ELEMENT,TYPE=CAX4,ELSET=EC\n1,1,2,3,4\n"
+            "*ELEMENT,TYPE=MASS,ELSET=EM\n2,2\n"
+            "*MATERIAL,NAME=EL\n*ELASTIC\n210000.,0.3\n"
+            "*SOLID SECTION,ELSET=EC,MATERIAL=EL\n"
+            "*MASS,ELSET=EM\n4.\n"
+            "*BOUNDARY\n1,1,2\n4,1,2\n"
+            "*STEP\n*STATIC\n*DLOAD\nEM,CENTRIF,3.,0.,0.,0.,0.,0.,1.\n"
+            "*END STEP\n";
+        status = run_structure_case("mass_axisym_bad_axis.inp", wrong_axis,
+                                    &model, &spec, &result, &error);
+        STRUCT_CHECK(status != CCX_OK && strstr(error.message, "y 轴") != NULL,
+                     "轴对称节点 MASS 离心轴不平行 y 轴时应拒绝");
+        if (status == CCX_OK) {
+            ccx_static_result_free(&result);
+        }
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+
+    /* *EQUATION 连接的 MASS 质量与载荷参与 MPC 投影。 */
+    status = run_structure_case("mass_equation.inp", equation_mass, &model,
+                                &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(result.free_dof_count == 1,
+                 "MASS 与 *EQUATION 组合应只有一个自由方程");
+    STRUCT_CHECK(fabs(result.displacements[0] - 0.3) < 1.0e-12 &&
+                     fabs(result.displacements[1 * 3] - 0.3) < 1.0e-12,
+                 "MPC 连接的 MASS 总质量与重力应投影到同一自由方程");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 几何非线性静力明确拒绝 MASS，不静默忽略点质量。 */
+    {
+        static const char *const nlgeom_mass =
+            "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n"
+            "*ELEMENT,TYPE=SPRINGA,ELSET=ES\n1,1,2\n"
+            "*ELEMENT,TYPE=MASS,ELSET=EM\n2,2\n"
+            "*SPRING,ELSET=ES\n100.\n"
+            "*MASS,ELSET=EM\n2.\n"
+            "*BOUNDARY\n1,1,6\n2,2,3\n"
+            "*STEP,NLGEOM\n*STATIC\n*CLOAD\n2,1,10.\n*END STEP\n";
+        status = run_structure_case("mass_nlgeom.inp", nlgeom_mass, &model,
+                                    &spec, &result, &error);
+        STRUCT_CHECK(status != CCX_OK &&
+                         strstr(error.message, "MASS") != NULL,
+                     "几何非线性静力应明确拒绝 MASS 点质量单元");
+        if (status == CCX_OK) {
+            ccx_static_result_free(&result);
+        }
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+}
+
 int main(int argc, char *argv[])
 {
     if (argc > 1) {
@@ -8107,6 +8371,7 @@ int main(int argc, char *argv[])
     test_rigid_body_rotational_overall();
     test_kinematic_rotational_input_and_equations();
     test_kinematic_rotational_overall();
+    test_mass_static_overall();
     if (g_struct_failures == 0) {
         printf("结构单元测试通过：%d 项检查\n", g_struct_checks);
     } else {

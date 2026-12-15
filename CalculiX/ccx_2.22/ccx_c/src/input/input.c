@@ -532,6 +532,14 @@ static int finish_block(CcxParserState *state)
             }
         }
         break;
+    case BLOCK_MASS:
+        if (!state->mass_completed) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "关键字 %s 缺少完整的质量数据",
+                          state->last_keyword);
+            status = state->error->code;
+        }
+        break;
     case BLOCK_MATERIAL:
     case BLOCK_STEP:
     case BLOCK_STATIC:
@@ -883,6 +891,9 @@ static int process_data_line(CcxParserState *state, char *line)
     case BLOCK_DASHPOT:
         status = parse_dashpot_data(state, fields, count);
         break;
+    case BLOCK_MASS:
+        status = parse_mass_data(state, fields, count);
+        break;
     default:
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "内部数据块状态无效");
@@ -1044,6 +1055,8 @@ static int process_keyword_line(CcxParserState *state, char *line)
         status = handle_spring(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*DASHPOT")) {
         status = handle_dashpot(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*MASS")) {
+        status = handle_mass(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*END STEP")) {
         status = handle_end_step(state, &keyword);
     } else {
@@ -1129,6 +1142,22 @@ static int validate_final_state(CcxParserState *state)
         }
         if (info->category == CCX_CATEGORY_SPRING ||
             info->category == CCX_CATEGORY_DASHPOT) {
+            continue;
+        }
+        if (info->category == CCX_CATEGORY_MASS) {
+            if (!state->model->elements[i].mass_defined) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "点质量单元缺少 *MASS 定义：%" PRId64,
+                              state->model->elements[i].id);
+                return state->error->code;
+            }
+            if (!(state->model->elements[i].mass_value > 0.0) ||
+                !isfinite(state->model->elements[i].mass_value)) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "点质量单元质量无效：%" PRId64,
+                              state->model->elements[i].id);
+                return state->error->code;
+            }
             continue;
         }
         if (state->model->elements[i].section_index == CCX_INDEX_NONE) {

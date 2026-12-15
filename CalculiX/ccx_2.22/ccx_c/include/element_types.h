@@ -55,7 +55,8 @@ typedef enum CcxElementType {
     CCX_ELEMENT_CAX6,
     CCX_ELEMENT_CAX8,
     CCX_ELEMENT_CAX4R,
-    CCX_ELEMENT_CAX8R
+    CCX_ELEMENT_CAX8R,
+    CCX_ELEMENT_MASS
 } CcxElementType;
 
 /*
@@ -83,7 +84,8 @@ typedef enum CcxElementCategory {
     CCX_CATEGORY_BEAM,
     CCX_CATEGORY_SHELL,
     CCX_CATEGORY_SPRING,
-    CCX_CATEGORY_DASHPOT
+    CCX_CATEGORY_DASHPOT,
+    CCX_CATEGORY_MASS
 } CcxElementCategory;
 
 /*

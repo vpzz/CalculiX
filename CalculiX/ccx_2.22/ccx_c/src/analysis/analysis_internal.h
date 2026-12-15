@@ -12,6 +12,7 @@
 #include "element.h"
 #include "material.h"
 #include "material_nl.h"
+#include "mass.h"
 #include "shell.h"
 #include "solver.h"
 #include <math.h>

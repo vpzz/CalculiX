@@ -8,7 +8,7 @@ PROJECT_DIR=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
 OFFICIAL_TEST_DIR="$PROJECT_DIR/../test"
 CCX_C=${CCX_C:-"$PROJECT_DIR/ccx_c"}
 
-for CASE in planestrain planestrain2 beam8p beam10p beamt4 achtelc axial beamd3 ax6 beamhf; do
+for CASE in planestrain planestrain2 beam8p beam10p beamt4 achtelc axial beamd3 ax6 beamhf mass1 mass3; do
     OUTPUT_DIR="$PROJECT_DIR/tests/output/solids/$CASE"
     rm -rf "$OUTPUT_DIR"
     mkdir -p "$OUTPUT_DIR"

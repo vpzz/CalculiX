@@ -380,9 +380,10 @@ int ccx_model_add_gravity(CcxModel *model, const CcxElement *element,
     info = ccx_element_type_info(element->type);
     if (info == NULL || (info->category != CCX_CATEGORY_SOLID &&
                          info->category != CCX_CATEGORY_BEAM &&
-                         info->category != CCX_CATEGORY_SHELL)) {
+                         info->category != CCX_CATEGORY_SHELL &&
+                         info->category != CCX_CATEGORY_MASS)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "GRAV 体力只作用于实体、梁和壳单元");
+                      "GRAV 体力只作用于实体、梁、壳和 MASS 点质量单元");
         return error->code;
     }
     if (!isfinite(magnitude)) {
@@ -457,9 +458,11 @@ int ccx_model_add_centrifugal(CcxModel *model, const CcxElement *element,
         (info->category != CCX_CATEGORY_SOLID &&
          info->category != CCX_CATEGORY_TRUSS &&
          info->category != CCX_CATEGORY_BEAM &&
-         info->category != CCX_CATEGORY_SHELL)) {
+         info->category != CCX_CATEGORY_SHELL &&
+         info->category != CCX_CATEGORY_MASS)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "CENTRIF 离心载荷只作用于实体、桁架、梁和壳单元");
+                      "CENTRIF 离心载荷只作用于实体、桁架、梁、壳和 MASS "
+                      "点质量单元");
         return error->code;
     }
     if (!isfinite(omega_squared) || !(omega_squared > 0.0)) {
@@ -517,6 +520,25 @@ int ccx_model_add_centrifugal(CcxModel *model, const CcxElement *element,
                           element->id);
             return error->code;
         }
+    }
+    if (info->category == CCX_CATEGORY_MASS) {
+        status = reserve_array((void **)&model->dloads, &model->dload_capacity,
+                               model->dload_count + 1, sizeof(*model->dloads),
+                               "分布载荷数组", error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        load = &model->dloads[model->dload_count++];
+        memset(load, 0, sizeof(*load));
+        load->kind = CCX_DLOAD_CENTRIF;
+        load->element_index = element_index;
+        load->omega_squared = omega_squared;
+        for (i = 0; i < 3; ++i) {
+            load->center[i] = center[i];
+            load->axis[i] = normalized[i];
+        }
+        load->amplitude_index = -1;
+        return CCX_OK;
     }
     if (element->section_index < 0 ||
         element->section_index >= model->section_count) {

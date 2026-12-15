@@ -3956,6 +3956,67 @@ static void test_axisym_reduced_load_quadrature(void)
  * argc、argv：命令行参数，可选第一个参数为测试工作目录。
  * 返回值：全部通过返回 0，存在失败返回 1。
  */
+/*
+ * 检查 C3D8 实体与 MASS 点质量单元组合的重力载荷、反力平衡和积分点布局。
+ */
+static void test_mass_solid_input(void)
+{
+    static const char *const input =
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=EC\n1,1,2,3,4,5,6,7,8\n"
+        "*ELEMENT,TYPE=MASS,ELSET=EM\n2,7\n"
+        "*ELSET,ELSET=EALL\n1,2\n"
+        "*NSET,NSET=LEFT\n1,4,5,8\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000,0.3\n"
+        "*SOLID SECTION,ELSET=EC,MATERIAL=EL\n"
+        "*MASS,ELSET=EM\n2.\n"
+        "*BOUNDARY\nLEFT,1,3\n"
+        "*STEP\n*STATIC\n*DLOAD\nEM,GRAV,10,1,0,0\n"
+        "*EL PRINT,ELSET=EALL\nS\n"
+        "*NODE PRINT,NSET=NALL\nU,RF\n*END STEP\n";
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double reaction_sum[3] = {0.0, 0.0, 0.0};
+    int i;
+    int status;
+
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&result);
+    status = parse_solid_case("mass_solid_gravity.inp", input, &model, &spec,
+                              &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    status = ccx_analyze_static(&model, &spec, &result, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    for (i = 0; i < model.node_count; ++i) {
+        reaction_sum[0] += result.reactions[i * 3];
+        reaction_sum[1] += result.reactions[i * 3 + 1];
+        reaction_sum[2] += result.reactions[i * 3 + 2];
+    }
+    SOLID_CHECK(fabs(reaction_sum[0] + 20.0) < 1.0e-7 &&
+                    fabs(reaction_sum[1]) < 1.0e-8 &&
+                    fabs(reaction_sum[2]) < 1.0e-8,
+                "实体上的 MASS 重力总反力应等于 -m*g");
+    SOLID_CHECK(result.displacements[6 * 3] > 0.0,
+                "MASS 节点应沿重力方向平动");
+    SOLID_CHECK(result.element_ip_count[0] == 8 &&
+                    result.element_ip_count[1] == 0 &&
+                    result.element_ip_offset[0] == 0 &&
+                    result.element_ip_offset[1] == 8 &&
+                    result.element_ip_offset[2] == 8,
+                "MASS 单元不应占用积分点结果块");
+    SOLID_CHECK(result.max_free_residual < 1.0e-8,
+                "实体与 MASS 组合自由方程残差过大");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 1) {
@@ -3990,6 +4051,7 @@ int main(int argc, char **argv)
     test_axisym_reduced_hourglass_and_extrapolation();
     test_axisym_section_and_prescribed_displacement();
     test_axisym_reduced_load_quadrature();
+    test_mass_solid_input();
     if (g_solid_failures != 0) {
         fprintf(stderr, "实体测试失败：%d/%d 项检查未通过\n",
                 g_solid_failures, g_solid_checks);

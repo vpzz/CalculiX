@@ -68,6 +68,12 @@ int ccx_model_add_section_full(CcxModel *model, const char *elset_name,
             ccx_error_set(error, CCX_ERR_MODEL, 0, "单元类型无效");
             return error->code;
         }
+        if (info->category == CCX_CATEGORY_MASS) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "MASS 点质量单元不需要也不接受 *SOLID SECTION：%" PRId64,
+                          model->elements[element_index].id);
+            return error->code;
+        }
         if (dimension == 0) {
             dimension = info->dimension;
         } else if (dimension != info->dimension) {
@@ -450,6 +456,62 @@ int ccx_model_element_nodal_thickness(const CcxModel *model,
             return error->code;
         }
         thicknesses[i] = model->nodes[node_index].nodal_thickness;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 为单元集合中的点质量单元设置质量值。
+ * model：模型；elset_name：点质量单元集合；mass：质量值；error：错误对象。
+ * 返回值：成功返回 CCX_OK，质量非法、集合无效、含非 MASS 单元或重复定义时
+ * 返回相应错误码。函数先完整校验全部成员再写入，避免部分修改。
+ */
+int ccx_model_set_mass(CcxModel *model, const char *elset_name,
+                       double mass, CcxError *error)
+{
+    ccx_int set_index;
+    ccx_int element_index;
+    const CcxElementTypeInfo *info;
+    size_t i;
+
+    if (!(mass > 0.0) || !isfinite(mass)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "*MASS 质量必须为正的有限数");
+        return error->code;
+    }
+    set_index = ccx_model_find_element_set(model, elset_name);
+    if (set_index == CCX_INDEX_NONE ||
+        model->element_sets[set_index].count == 0) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "*MASS 引用了不存在或为空的单元集合：%s", elset_name);
+        return error->code;
+    }
+    for (i = 0; i < (size_t)model->element_sets[set_index].count; ++i) {
+        element_index = ccx_model_find_element(
+            model, model->element_sets[set_index].ids[i]);
+        if (element_index == CCX_INDEX_NONE) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "*MASS 集合引用了不存在的单元");
+            return error->code;
+        }
+        info = ccx_element_type_info(model->elements[element_index].type);
+        if (info == NULL || info->category != CCX_CATEGORY_MASS) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "*MASS 只能赋予 MASS 点质量单元：%" PRId64,
+                          model->elements[element_index].id);
+            return error->code;
+        }
+        if (model->elements[element_index].mass_defined) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "*MASS 质量定义重复：%" PRId64,
+                          model->elements[element_index].id);
+            return error->code;
+        }
+    }
+    for (i = 0; i < (size_t)model->element_sets[set_index].count; ++i) {
+        element_index = ccx_model_find_element(
+            model, model->element_sets[set_index].ids[i]);
+        model->elements[element_index].mass_defined = 1;
+        model->elements[element_index].mass_value = mass;
     }
     return CCX_OK;
 }

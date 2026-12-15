@@ -59,7 +59,7 @@ src/
 | `src/model/model_rigid.c` | 436 | 刚性体记录保存、从节点自由度分类（平移/转动）校验、线性刚性体平移与转动多点约束方程生成 |
 | `src/model/model_internal.h` | 23 | 模型模块内部跨源文件辅助函数声明 |
 
-### src/elements（16 个源文件、3 个内部头）
+### src/elements（17 个源文件、3 个内部头）
 
 | 文件 | 行数 | 职责 |
 | --- | --- | --- |
@@ -80,6 +80,7 @@ src/
 | `src/elements/shell_data.c` | 48 | 壳积分点常量表 |
 | `src/elements/shell_internal.h` | 35 | 壳模块内部共享常量声明和函数声明 |
 | `src/elements/connection.c` | 200 | 线性弹簧和阻尼器单元 |
+| `src/elements/mass.c` | 160 | 点质量单元局部质量矩阵、重力载荷和离心载荷 |
 
 ### src/materials（4 个源文件）
 
@@ -260,3 +261,12 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 修改 `src/input/input_internal.h`（`kinematic_dofs[6]` 注释与数组宽度，269 行）、`src/input/input_load.c`（`parse_kinematic_data` 自由度 1～6 和重复范围检查、`handle_kinematic` 清零 6 项，1124 行）、`src/input/input.c`（新增局部 `kinematic_node_has_rotation`，在 `BLOCK_KINEMATIC` 结束校验梁/壳转动自由度支持并生成转动方程 `θ_j(node)-θ_j(ref)=0`，平移方程保持既有形式，1322 行）。
 - 修改 `tests/test_core.c`（新增 `test_kinematic_rotational_parser`，2449 行）、`tests/test_structures.c`（新增 `kinematic_result_max_difference`、`test_kinematic_rotational_input_and_equations`、`test_kinematic_rotational_overall`，8117 行）、`tests/test_eigen.c`（新增 `test_kinematic_rotational_eigen`，3603 行）、`tests/test_dynamics.c`（新增 `kinematic_dynamic_result_difference`、`kinematic_dynamic_result_scale`、`test_kinematic_rotational_dynamics`，4171 行）和 `tests/test_nlgeom.c`（新增 `nl_kinematic_result_difference`、`nl_kinematic_result_scale`、`test_kinematic_rotational_nonlinear`，11426 行）；未改动 `Makefile`、公开头文件位置、旧 `src/`/`test/` 或其他模块。
 - 全部新增局部辅助/测试函数均有中文注释；未引入新依赖、线程或外部数值库。
+
+
+## 阶段47源文件与模块变化
+
+- 阶段47在阶段26目录结构中新增点质量模块：`include/mass.h`（公开头文件，声明 3 个点质量接口）和 `src/elements/mass.c`（160 行，加入 `Makefile` 的 `COMMON_SOURCES`）。`src/` 下现有 57 个 `.c` 文件和 10 个内部 `.h` 文件，全部 `.c` 文件仍不超过 1500 行；当前最长源文件为 `src/input/input.c` 1351 行，其次 `src/analysis/dynamics_system.c` 1301 行、`src/analysis/nlgeom_solid.c` 1315 行、`src/materials/material_nl.c` 1292 行、`src/materials/hyperelastic.c` 1287 行。
+- 修改 `include/element_types.h`（新增 `CCX_ELEMENT_MASS`、`CCX_CATEGORY_MASS`）、`src/elements/element_types.c`（`MASS` 类型表项：单节点、3 平移自由度、0 积分点、0 载荷面）、`include/model.h`（`CcxElement` 新增 `mass_defined`/`mass_value` 与 `ccx_model_set_mass` 声明）、`src/model/model.c`（字段初始化）、`src/model/model_section.c`（690 行，新增 `ccx_model_set_mass` 先校验后写入）。
+- 修改 `src/input/input_internal.h`（`BLOCK_MASS`、`mass_completed` 状态、`parse_mass_data`/`handle_mass` 声明）、`src/input/input_section.c`（747 行，新增 `parse_mass_data`/`handle_mass`；`*SOLID SECTION` 对 MASS 集合报错）、`src/input/input.c`（1351 行，关键字/数据行分派、块结束校验、MASS 缺少 *MASS 校验）。
+- 修改 `src/model/model_load.c`（GRAV/CENTRIF 允许 MASS 且不要求截面/密度，离心轴限制由分析校验按节点几何类别施加）、`src/model/model_rigid.c`（MASS 节点按平移自由度处理）、`src/analysis/analysis.c`（894 行，新增 `mass_node_geometry_class`，模型校验、GRAV/CENTRIF 合法性、MASS 活动自由度掩码）、`src/analysis/analysis_static.c`（1135 行，MASS 零刚度、GRAV/CENTRIF 载荷装配、非活跃分量清零、温度跳过、结果跳过）、`src/analysis/analysis_eigen.c`（MASS 质量装配并跳过刚度/几何刚度）、`src/analysis/analysis_results.c`（跳过 MASS 结果）、`src/analysis/dynamics_system.c`（1301 行，MASS 局部矩阵/载荷与动力载荷装配）、`src/analysis/nlgeom.c`（非线性静力明确拒绝 MASS）、`src/output/output_frd.c`（MASS 不写 FRD 几何单元）、`src/analysis/analysis_internal.h`/`dynamics_internal.h`（包含 `mass.h`）。
+- 修改 `tests/test_core.c`（新增 `test_mass_parser`，2644 行）、`tests/test_solids.c`（新增 `test_mass_solid_input`，4062 行）、`tests/test_structures.c`（新增 `test_mass_static_overall`，8382 行）、`tests/test_eigen.c`（新增 `test_mass_eigen`，3728 行）、`tests/test_dynamics.c`（新增 `test_mass_dynamics`，4342 行）；修改 `tests/run_official_solids.sh`（加入 mass1/mass3）、`tests/run_official_eigen.sh`（加入 mass2）、`tests/compare_solid_examples.py`（新增 mass3 容差条目）、`tests/compare_stage4_examples.py`（新增 mass2 分支）。未修改旧 `src/`、旧 `test/` 或 `.keys/`。

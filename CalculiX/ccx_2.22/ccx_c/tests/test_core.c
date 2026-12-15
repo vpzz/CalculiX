@@ -2407,8 +2407,202 @@ static void test_kinematic_rotational_parser(void)
               "耦合算例 FRD 参考节点 ROT 转角应与解析值一致");
         ccx_static_result_free(&result);
         ccx_analysis_spec_free(&spec);
-        ccx_model_free(&model);
     }
+    ccx_model_free(&model);
+}
+
+/*
+ * 检查 MASS 点质量单元与 *MASS 关键字的解析、类型属性、活动自由度和错误边界。
+ */
+static void test_mass_parser(void)
+{
+    static const char *const prefix =
+        "*NODE\n1,0,0,0\n2,1,0,0\n3,2,0,0\n"
+        "*ELEMENT,TYPE=MASS,ELSET=EM\n1,1\n";
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxError error;
+    CcxElementType type = CCX_ELEMENT_T3D2;
+    const CcxElementTypeInfo *info;
+    unsigned char *active = NULL;
+    ccx_int set_index;
+    char text[4096];
+    int status;
+
+    CHECK(ccx_element_type_from_name("MASS", &type) &&
+              type == CCX_ELEMENT_MASS,
+          "MASS 单元类型名称应不区分大小写解析");
+    CHECK(ccx_element_type_from_name("mass", &type) &&
+              type == CCX_ELEMENT_MASS,
+          "小写 mass 单元类型名称应解析");
+    info = ccx_element_type_info(CCX_ELEMENT_MASS);
+    REQUIRE(info != NULL, "MASS 单元类型信息应存在");
+    CHECK(info->category == CCX_CATEGORY_MASS && info->node_count == 1 &&
+              info->dof_per_node == 3 && info->integration_point_count == 0 &&
+              info->face_count == 0,
+          "MASS 单元应为单节点、3 平移自由度、无积分点和载荷面");
+
+    /* 基本正例：单节点 MASS、ELSET、质量值、活动自由度。 */
+    snprintf(text, sizeof(text),
+             "%s*MASS,ELSET=EM\n2.5\n*STEP\n*STATIC\n*END STEP\n", prefix);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("mass_basic.inp", text, &model, &spec, &error);
+    REQUIRE(status == CCX_OK, error.message);
+    REQUIRE(model.element_count == 1, "应解析一个 MASS 单元");
+    CHECK(model.elements[0].type == CCX_ELEMENT_MASS &&
+              model.elements[0].node_count == 1 &&
+              model.elements[0].node_index[0] == 0,
+          "MASS 单元应保存单个节点索引");
+    CHECK(model.elements[0].mass_defined == 1 &&
+              fabs(model.elements[0].mass_value - 2.5) < 1.0e-14,
+          "MASS 单元应保存 *MASS 质量值");
+    set_index = ccx_model_find_element_set(&model, "EM");
+    CHECK(set_index != CCX_INDEX_NONE &&
+              model.element_sets[set_index].count == 1,
+          "*ELEMENT ELSET 应包含 MASS 单元");
+    status = ccx_analysis_build_active_mask(&model, &active, &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(active[0] && active[1] && active[2] && !active[3] &&
+              !active[4] && !active[5],
+          "仅连接 MASS 的节点应激活 3 个平移自由度");
+    free(active);
+    active = NULL;
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 一个 *ELSET 汇总多个 MASS 单元，共用同一质量值。 */
+    snprintf(text, sizeof(text),
+             "*NODE\n1,0,0,0\n2,1,0,0\n3,2,0,0\n"
+             "*ELEMENT,TYPE=MASS\n1,1\n2,2\n"
+             "*ELSET,ELSET=EM\n1\n"
+             "*ELSET,ELSET=EM\n2\n"
+             "*MASS,ELSET=EM\n3.5\n"
+             "*STEP\n*STATIC\n*END STEP\n");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("mass_multi.inp", text, &model, &spec, &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(model.element_count == 2 &&
+              model.elements[0].mass_defined &&
+              model.elements[1].mass_defined &&
+              fabs(model.elements[0].mass_value - 3.5) < 1.0e-14 &&
+              fabs(model.elements[1].mass_value - 3.5) < 1.0e-14,
+          "同一点质量集合的多个 MASS 单元应共用质量值");
+    status = ccx_analysis_build_active_mask(&model, &active, &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(active[0 * 6] && active[0 * 6 + 1] && active[0 * 6 + 2] &&
+              active[1 * 6] && active[1 * 6 + 1] && active[1 * 6 + 2],
+          "多个 MASS 节点应激活各自平移自由度");
+    free(active);
+    active = NULL;
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 不同 ELSET 的 MASS 块可赋予不同质量值。 */
+    snprintf(text, sizeof(text),
+             "*NODE\n1,0,0,0\n2,1,0,0\n"
+             "*ELEMENT,TYPE=MASS,ELSET=E1\n1,1\n"
+             "*ELEMENT,TYPE=MASS,ELSET=E2\n2,2\n"
+             "*MASS,ELSET=E1\n1.0\n"
+             "*MASS,ELSET=E2\n2.0\n"
+             "*STEP\n*STATIC\n*END STEP\n");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("mass_two_sets.inp", text, &model, &spec,
+                             &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(fabs(model.elements[0].mass_value - 1.0) < 1.0e-14 &&
+              fabs(model.elements[1].mass_value - 2.0) < 1.0e-14,
+          "不同 ELSET 块应保存各自质量值");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 解析错误边界。 */
+    snprintf(text, sizeof(text),
+             "%s*MASS\n2.5\n*STEP\n*STATIC\n*END STEP\n", prefix);
+    expect_parse_failure("mass_missing_elset.inp", text, "缺少 ELSET");
+    snprintf(text, sizeof(text),
+             "%s*MASS,ELSET=EM\n*STEP\n*STATIC\n*END STEP\n", prefix);
+    expect_parse_failure("mass_missing_data.inp", text, "缺少完整");
+    snprintf(text, sizeof(text),
+             "%s*MASS,ELSET=EM\n,\n*STEP\n*STATIC\n*END STEP\n", prefix);
+    expect_parse_failure("mass_empty_data.inp", text, "正有限");
+    snprintf(text, sizeof(text),
+             "%s*MASS,ELSET=EM\nabc\n*STEP\n*STATIC\n*END STEP\n", prefix);
+    expect_parse_failure("mass_text_data.inp", text, "正有限");
+    snprintf(text, sizeof(text),
+             "%s*MASS,ELSET=EM\n0.0\n*STEP\n*STATIC\n*END STEP\n", prefix);
+    expect_parse_failure("mass_zero.inp", text, "正有限");
+    snprintf(text, sizeof(text),
+             "%s*MASS,ELSET=EM\n-1.0\n*STEP\n*STATIC\n*END STEP\n", prefix);
+    expect_parse_failure("mass_negative.inp", text, "正有限");
+    snprintf(text, sizeof(text),
+             "%s*MASS,ELSET=EM\nnan\n*STEP\n*STATIC\n*END STEP\n", prefix);
+    expect_parse_failure("mass_nan.inp", text, "正有限");
+    snprintf(text, sizeof(text),
+             "%s*MASS,ELSET=EM\n1.0e999\n*STEP\n*STATIC\n*END STEP\n",
+             prefix);
+    expect_parse_failure("mass_inf.inp", text, "正有限");
+    snprintf(text, sizeof(text),
+             "%s*MASS,ELSET=EM\n1.0,2.0\n*STEP\n*STATIC\n*END STEP\n",
+             prefix);
+    expect_parse_failure("mass_two_fields.inp", text, "正有限");
+    snprintf(text, sizeof(text),
+             "%s*MASS,ELSET=EM\n1.0\n2.0\n*STEP\n*STATIC\n*END STEP\n",
+             prefix);
+    expect_parse_failure("mass_two_rows.inp", text, "只能有一行");
+    snprintf(text, sizeof(text),
+             "%s*MASS,ELSET=NO_SUCH\n1.0\n*STEP\n*STATIC\n*END STEP\n",
+             prefix);
+    expect_parse_failure("mass_unknown_set.inp", text, "不存在");
+    snprintf(text, sizeof(text),
+             "%s*MASS,ELSET=EM,TEMPERATURE\n1.0\n"
+             "*STEP\n*STATIC\n*END STEP\n", prefix);
+    expect_parse_failure("mass_unknown_option.inp", text, "不支持选项");
+    snprintf(text, sizeof(text),
+             "%s*MASS,ELSET=EM\n1.0\n*MASS,ELSET=EM\n2.0\n"
+             "*STEP\n*STATIC\n*END STEP\n", prefix);
+    expect_parse_failure("mass_duplicate.inp", text, "重复");
+    snprintf(text, sizeof(text),
+             "*NODE\n1,0,0,0\n2,1,0,0\n3,2,0,0\n"
+             "*ELEMENT,TYPE=T3D2,ELSET=ET\n1,1,2\n"
+             "*ELEMENT,TYPE=MASS,ELSET=EM\n2,3\n"
+             "*MASS,ELSET=ET\n1.0\n*STEP\n*STATIC\n*END STEP\n");
+    expect_parse_failure("mass_wrong_set.inp", text, "只能赋予 MASS");
+    snprintf(text, sizeof(text),
+             "%s*MASS,ELSET=EM\n1.0\n"
+             "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+             "*SOLID SECTION,ELSET=EM,MATERIAL=EL\n"
+             "*STEP\n*STATIC\n*END STEP\n", prefix);
+    expect_parse_failure("mass_solid_section.inp", text, "点质量");
+    snprintf(text, sizeof(text),
+             "*NODE\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+             "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+             "*ELEMENT,TYPE=C3D8,ELSET=EC\n1,1,2,3,4,5,6,7,8\n"
+             "*ELEMENT,TYPE=MASS,ELSET=EM\n2,8\n"
+             "*ELSET,ELSET=MIX\n1,2\n"
+             "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+             "*SOLID SECTION,ELSET=MIX,MATERIAL=EL\n"
+             "*MASS,ELSET=EM\n1.0\n*STEP\n*STATIC\n*END STEP\n");
+    expect_parse_failure("mass_mixed_solid_section.inp", text, "点质量");
+    snprintf(text, sizeof(text),
+             "%s*STEP\n*STATIC\n*MASS,ELSET=EM\n1.0\n*END STEP\n", prefix);
+    expect_parse_failure("mass_inside_step.inp", text, "*STEP 之前");
+    snprintf(text, sizeof(text),
+             "%s*STEP\n*STATIC\n*END STEP\n", prefix);
+    expect_parse_failure("mass_undefined.inp", text, "缺少 *MASS 定义");
+    expect_parse_failure("mass_extra_node.inp",
+                         "*NODE\n1,0,0,0\n2,1,0,0\n"
+                         "*ELEMENT,TYPE=MASS\n1,1,2\n"
+                         "*STEP\n*STATIC\n*END STEP\n", "字段过多");
+    expect_parse_failure("mass_unknown_node.inp",
+                         "*NODE\n1,0,0,0\n"
+                         "*ELEMENT,TYPE=MASS\n1,9\n"
+                         "*STEP\n*STATIC\n*END STEP\n", "不存在的节点");
 }
 
 /*
@@ -2439,6 +2633,7 @@ int main(int argc, char **argv)
     test_node_file_temperature_output();
     test_rigid_body_rotational_parser();
     test_kinematic_rotational_parser();
+    test_mass_parser();
     if (g_failures != 0) {
         fprintf(stderr, "模块测试失败：%d/%d 项检查未通过\n", g_failures,
                 g_checks);

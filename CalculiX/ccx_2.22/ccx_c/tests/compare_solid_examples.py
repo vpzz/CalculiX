@@ -24,6 +24,15 @@ CASE_TOLERANCES = {
         "stress_rel": 5.0e-3,
         "stress_abs": 5.0e-4,
     },
+    # mass3 与 axial 同为 CAX8R 轴对称离散；与官方参考的最大位移绝对差
+    # 约 8.1e-8、显著分量最大相对差约 5.4e-3，单元平均应力最大相对差
+    # 约 3.1e-4（最大绝对差约 7.2e-3），沿用 axial 的轴对称容差。
+    "mass3": {
+        "disp_rel": 2.0e-2,
+        "disp_abs": 1.0e-6,
+        "stress_rel": 1.0e-2,
+        "stress_abs": 5.0e-3,
+    },
 }
 
 

@@ -380,6 +380,53 @@ void element_coordinates(const CcxModel *model, const CcxElement *element,
 }
 
 /*
+ * 判断节点连接的几何类别，用于 MASS 点质量单元的活动自由度和离心轴约束。
+ * model：模型；node_index：节点数组索引。
+ * 返回值：位掩码，第 0 位表示连接平面实体（CPS/CPE），第 1 位表示连接
+ * 轴对称实体（CAX），第 2 位表示连接三维实体、桁架、梁或壳。
+ */
+static int mass_node_geometry_class(const CcxModel *model,
+                                    ccx_int node_index)
+{
+    int mask = 0;
+    size_t i;
+    int j;
+
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        const CcxElement *element = &model->elements[i];
+        const CcxElementTypeInfo *info;
+        int contains = 0;
+
+        for (j = 0; j < element->node_count; ++j) {
+            if (element->node_index[j] == node_index) {
+                contains = 1;
+                break;
+            }
+        }
+        if (!contains) {
+            continue;
+        }
+        info = ccx_element_type_info(element->type);
+        if (info == NULL) {
+            continue;
+        }
+        if (info->category == CCX_CATEGORY_SOLID && info->dimension == 2) {
+            if (ccx_element_type_is_axisymmetric(info->type)) {
+                mask |= 2;
+            } else {
+                mask |= 1;
+            }
+        } else if (info->category == CCX_CATEGORY_SOLID ||
+                   info->category == CCX_CATEGORY_TRUSS ||
+                   info->category == CCX_CATEGORY_BEAM ||
+                   info->category == CCX_CATEGORY_SHELL) {
+            mask |= 4;
+        }
+    }
+    return mask;
+}
+
+/*
  * 校验模型在静力分析前的完整性，包括材料、截面、几何、载荷和连接定义。
  * model：模型；spec：分析请求；error：错误对象。
  * 返回值：模型有效返回 CCX_OK，否则返回相应错误码。
@@ -457,6 +504,22 @@ int ccx_analysis_validate_model(const CcxModel *model,
                                   "轴向弹簧或阻尼器长度为零：%" PRId64, element->id);
                     return error->code;
                 }
+            }
+            continue;
+        }
+        if (info->category == CCX_CATEGORY_MASS) {
+            if (!element->mass_defined) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "点质量单元缺少 *MASS 定义：%" PRId64,
+                              element->id);
+                return error->code;
+            }
+            if (!(element->mass_value > 0.0) ||
+                !isfinite(element->mass_value)) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "点质量单元质量必须为正的有限数：%" PRId64,
+                              element->id);
+                return error->code;
             }
             continue;
         }
@@ -548,8 +611,17 @@ int ccx_analysis_validate_model(const CcxModel *model,
             ccx_error_set(error, CCX_ERR_MODEL, 0, "分布载荷单元类型无效");
             return error->code;
         }
-        section = &model->sections[element->section_index];
-        material = &model->materials[section->material_index];
+        section = NULL;
+        material = NULL;
+        if (info->category != CCX_CATEGORY_MASS) {
+            section = &model->sections[element->section_index];
+            material = &model->materials[section->material_index];
+        } else if (load->kind != CCX_DLOAD_GRAVITY &&
+                   load->kind != CCX_DLOAD_CENTRIF) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "MASS 点质量单元只支持 GRAV 和 CENTRIF 分布载荷");
+            return error->code;
+        }
         if (load->kind == CCX_DLOAD_PRESSURE) {
             if (info->category != CCX_CATEGORY_SOLID ||
                 load->face < 1 || load->face > info->face_count ||
@@ -573,13 +645,21 @@ int ccx_analysis_validate_model(const CcxModel *model,
         } else if (load->kind == CCX_DLOAD_GRAVITY) {
             if (info->category != CCX_CATEGORY_SOLID &&
                 info->category != CCX_CATEGORY_BEAM &&
-                info->category != CCX_CATEGORY_SHELL) {
+                info->category != CCX_CATEGORY_SHELL &&
+                info->category != CCX_CATEGORY_MASS) {
                 ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                              "GRAV 体力只作用于实体、梁和壳单元");
+                              "GRAV 体力只作用于实体、梁、壳和 MASS "
+                              "点质量单元");
                 return error->code;
             }
-            if (!material->density_defined || !(material->density > 0.0) ||
-                !isfinite(load->magnitude)) {
+            if (!isfinite(load->magnitude)) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "重力幅值必须为有限数");
+                return error->code;
+            }
+            if (info->category != CCX_CATEGORY_MASS &&
+                (!material->density_defined ||
+                 !(material->density > 0.0))) {
                 ccx_error_set(error, CCX_ERR_INPUT, 0,
                               "GRAV 体力需要材料定义 *DENSITY");
                 return error->code;
@@ -593,13 +673,16 @@ int ccx_analysis_validate_model(const CcxModel *model,
             if (info->category != CCX_CATEGORY_SOLID &&
                 info->category != CCX_CATEGORY_TRUSS &&
                 info->category != CCX_CATEGORY_BEAM &&
-                info->category != CCX_CATEGORY_SHELL) {
+                info->category != CCX_CATEGORY_SHELL &&
+                info->category != CCX_CATEGORY_MASS) {
                 ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                              "CENTRIF 离心载荷只作用于实体、桁架、梁和壳单元");
+                              "CENTRIF 离心载荷只作用于实体、桁架、梁、壳和 "
+                              "MASS 点质量单元");
                 return error->code;
             }
-            if (!material->density_defined || !(material->density > 0.0) ||
-                !isfinite(material->density)) {
+            if (info->category != CCX_CATEGORY_MASS &&
+                (!material->density_defined || !(material->density > 0.0) ||
+                 !isfinite(material->density))) {
                 ccx_error_set(error, CCX_ERR_INPUT, 0,
                               "CENTRIF 载荷需要材料定义正的 *DENSITY");
                 return error->code;
@@ -648,6 +731,34 @@ int ccx_analysis_validate_model(const CcxModel *model,
                            fabs(ax[1]) > CCX_CENTRIF_AXIS_PARALLEL_TOL) {
                     ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                                   "平面单元 CENTRIF 旋转轴必须平行全局 z 轴");
+                    return error->code;
+                }
+            }
+            if (info->category == CCX_CATEGORY_MASS) {
+                int geometry_class = mass_node_geometry_class(
+                    model, element->node_index[0]);
+                if ((geometry_class & 2) != 0) {
+                    if (fabs(ax[0]) > CCX_CENTRIF_AXIS_PARALLEL_TOL ||
+                        fabs(ax[2]) > CCX_CENTRIF_AXIS_PARALLEL_TOL) {
+                        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                                      "点质量单元所在轴对称节点的 CENTRIF "
+                                      "旋转轴必须平行全局 y 轴");
+                        return error->code;
+                    }
+                    if (fabs(load->center[0]) >
+                        CCX_CENTRIF_AXIS_PARALLEL_TOL) {
+                        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                                      "点质量单元所在轴对称节点的 CENTRIF "
+                                      "旋转轴必须通过 r=0");
+                        return error->code;
+                    }
+                }
+                if ((geometry_class & 1) != 0 &&
+                    (fabs(ax[0]) > CCX_CENTRIF_AXIS_PARALLEL_TOL ||
+                     fabs(ax[1]) > CCX_CENTRIF_AXIS_PARALLEL_TOL)) {
+                    ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                                  "点质量单元所在平面节点的 CENTRIF "
+                                  "旋转轴必须平行全局 z 轴");
                     return error->code;
                 }
             }
@@ -733,6 +844,18 @@ int ccx_analysis_build_active_mask(const CcxModel *model,
                 if (second >= 1 && second <= 6) {
                     mask[element->node_index[1] * 6 + second - 1] = 1;
                 }
+            }
+            continue;
+        }
+        if (info->category == CCX_CATEGORY_MASS) {
+            int geometry_class = mass_node_geometry_class(
+                model, element->node_index[0]);
+            size_t base = (size_t)element->node_index[0] * 6;
+            mask[base + 0] = 1;
+            mask[base + 1] = 1;
+            if ((geometry_class & 3) == 0 ||
+                (geometry_class & 4) != 0) {
+                mask[base + 2] = 1;
             }
             continue;
         }

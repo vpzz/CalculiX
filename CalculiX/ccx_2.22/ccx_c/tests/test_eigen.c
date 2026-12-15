@@ -3570,6 +3570,130 @@ static void test_kinematic_rotational_eigen(void)
  * argc、argv：命令行参数，可选第一个参数为测试工作目录。
  * 返回值：全部通过返回 0，否则返回 1。
  */
+/*
+ * 检查 MASS 点质量单元的模态行为：单自由度弹簧-质量、双自由度弹簧-质量链、
+ * B31 梁端集中质量解析特征值及无刚度模型错误。
+ */
+static void test_mass_eigen(void)
+{
+    static const char *const sdof =
+        "*NODE,NSET=NALL\n1,0,0,0\n"
+        "*ELEMENT,TYPE=SPRING1,ELSET=ES\n1,1\n"
+        "*ELEMENT,TYPE=MASS,ELSET=EM\n2,1\n"
+        "*SPRING,ELSET=ES\n1\n100.\n"
+        "*MASS,ELSET=EM\n2.\n"
+        "*BOUNDARY\n1,2,3\n"
+        "*STEP\n*FREQUENCY\n1\n*END STEP\n";
+    static const char *const two_dof =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,3,0,0\n"
+        "*ELEMENT,TYPE=SPRING1,ELSET=EG\n1,1\n"
+        "*ELEMENT,TYPE=SPRINGA,ELSET=ES\n2,1,2\n"
+        "*ELEMENT,TYPE=SPRING1,ELSET=EG3\n3,3\n"
+        "*ELEMENT,TYPE=MASS,ELSET=EM1\n4,1\n"
+        "*ELEMENT,TYPE=MASS,ELSET=EM2\n5,2\n"
+        "*ELEMENT,TYPE=MASS,ELSET=EM3\n6,3\n"
+        "*SPRING,ELSET=EG\n1\n1.\n"
+        "*SPRING,ELSET=ES\n2.\n"
+        "*SPRING,ELSET=EG3\n1\n1000.\n"
+        "*MASS,ELSET=EM1\n1.\n"
+        "*MASS,ELSET=EM2\n2.\n"
+        "*MASS,ELSET=EM3\n1.\n"
+        "*BOUNDARY\n1,2,3\n2,2,3\n3,2,3\n"
+        "*STEP\n*FREQUENCY\n2\n*END STEP\n";
+    static const char *const beam_with_mass =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n"
+        "*ELEMENT,TYPE=B31,ELSET=EB\n1,1,2\n"
+        "*ELEMENT,TYPE=MASS,ELSET=EM\n2,2\n"
+        "*MATERIAL,NAME=MAT\n*ELASTIC\n1000.,0.3\n*DENSITY\n1.\n"
+        "*BEAM SECTION,ELSET=EB,MATERIAL=MAT,SECTION=RECT\n"
+        "0.1,0.1\n0.,1.,0.\n"
+        "*MASS,ELSET=EM\n0.1\n"
+        "*BOUNDARY\n1,1,6\n2,2,6\n"
+        "*STEP\n*FREQUENCY\n1\n*END STEP\n";
+    static const char *const beam_no_mass =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n"
+        "*ELEMENT,TYPE=B31,ELSET=EB\n1,1,2\n"
+        "*MATERIAL,NAME=MAT\n*ELASTIC\n1000.,0.3\n*DENSITY\n1.\n"
+        "*BEAM SECTION,ELSET=EB,MATERIAL=MAT,SECTION=RECT\n"
+        "0.1,0.1\n0.,1.,0.\n"
+        "*BOUNDARY\n1,1,6\n2,2,6\n"
+        "*STEP\n*FREQUENCY\n1\n*END STEP\n";
+    static const char *const mass_only =
+        "*NODE,NSET=NALL\n1,0,0,0\n"
+        "*ELEMENT,TYPE=MASS,ELSET=EM\n1,1\n"
+        "*MASS,ELSET=EM\n1.\n"
+        "*STEP\n*FREQUENCY\n1\n*END STEP\n";
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxEigenResult result;
+    CcxError error;
+    double expected_high;
+    double expected_low;
+    double expected_mass;
+    int status;
+
+    /* 单自由度弹簧-质量：omega^2 = k/m。 */
+    status = run_eigen_case("mass_eigen_sdof.inp", sdof, &model, &spec,
+                            &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1, "单自由度弹簧-质量应返回一个模态");
+    EIGEN_CHECK(fabs(result.eigenvalues[0] - 50.0) < 1.0e-8,
+                "单自由度弹簧-质量特征值应为 k/m=50");
+    EIGEN_CHECK(fabs(result.omegas[0] - sqrt(50.0)) < 1.0e-10,
+                "单自由度弹簧-质量角频率错误");
+    EIGEN_CHECK(fabs(result.mode_shapes[0]) > 1.0e-6,
+                "MASS 节点振型应非零");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 双自由度弹簧-质量链：特征值为 2±sqrt(3)；第三自由度刚度 1000。 */
+    expected_low = 2.0 - sqrt(3.0);
+    expected_high = 2.0 + sqrt(3.0);
+    status = run_eigen_case("mass_eigen_two.inp", two_dof, &model, &spec,
+                            &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 2,
+                  "三自由方程应返回两个模态");
+    EIGEN_CHECK(fabs(result.eigenvalues[0] - expected_low) <
+                    1.0e-8 * expected_low,
+                "双自由度弹簧-质量链低阶特征值应为 2-sqrt(3)");
+    EIGEN_CHECK(fabs(result.eigenvalues[1] - expected_high) <
+                    1.0e-8 * expected_high,
+                "双自由度弹簧-质量链高阶特征值应为 2+sqrt(3)");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* B31 梁端集中质量：轴向刚度 EA/L，自由端一致质量 rho*A*L/3。 */
+    expected_mass = 10.0 / (0.01 / 3.0 + 0.1);
+    status = run_eigen_case("mass_eigen_beam.inp", beam_with_mass, &model,
+                            &spec, &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1, "B31 端部集中质量应返回一个模态");
+    EIGEN_CHECK(fabs(result.eigenvalues[0] - expected_mass) <
+                    1.0e-6 * expected_mass,
+                "B31 端部集中质量特征值应包含梁一致质量与点质量");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_eigen_case("mass_eigen_beam_nomass.inp", beam_no_mass,
+                            &model, &spec, &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_CHECK(fabs(result.eigenvalues[0] - 3000.0) < 1.0e-6,
+                "无点质量 B31 轴向特征值应为 3000");
+    EIGEN_CHECK(result.eigenvalues[0] > expected_mass,
+                "点质量应降低 B31 频率");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    EIGEN_CHECK(eigen_expect_error("mass_eigen_no_stiffness.inp", mass_only,
+                                   "刚度矩阵为空"),
+                "仅有 MASS 的模型应因刚度矩阵为空而报错");
+}
+
 int main(int argc, char *argv[])
 {
     if (argc > 1) {
@@ -3593,6 +3717,7 @@ int main(int argc, char *argv[])
     test_rigid_body_eigen();
     test_rigid_body_rotational_eigen();
     test_kinematic_rotational_eigen();
+    test_mass_eigen();
     if (g_eigen_failures == 0) {
         printf("模态与屈曲测试通过：%d 项检查\n", g_eigen_checks);
     } else {

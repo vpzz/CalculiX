@@ -459,3 +459,16 @@
 | 表面节点转动支持判断 | `src/input/input.c` 的 `kinematic_node_has_rotation` | 遍历既有单元类型表与节点连接判断类别为 BEAM/SHELL，返回 0/1；复杂度为单元数×节点数，无动态分配或数值库 |
 | 转动方程生成 | `src/input/input.c` 的 `BLOCK_KINEMATIC` 方程生成 | 直接构造 `CcxMpcTerm` 项（节点自由度 4～6 系数 +1、参考节点同自由度系数 -1）并调用既有 `ccx_model_add_equation`；平移方程保持既有 2～5 项叉乘系数；全部后续消元/装配/输出复用既有代码，不新增线性代数例程 |
 | 测试 | `tests/test_core.c`、`tests/test_structures.c`、`tests/test_eigen.c`、`tests/test_dynamics.c`、`tests/test_nlgeom.c` | 全部为 C 断言和自建输入文本，直接调用既有模型/分析/输出接口；未引入 Python 或外部数值依赖，未创建线程 |
+
+
+## 阶段47点质量单元 `MASS` 后的数值实现登记
+
+阶段47仍只调用 SPOOLES 和 ARPACK，未引入新的外部数值库、线程或并行计算。点质量单元新增独立元素模块 `include/mass.h`、`src/elements/mass.c`（已加入 `Makefile` 的 `COMMON_SOURCES`），其质量矩阵、重力载荷和离心载荷均为标量乘法和 3 分量向量运算；所有求解、装配、模态/屈曲特征值、动力学时间积分和 MPC 投影均复用既有代码路径。
+
+| 功能 | 文件/接口 | 数值实现 |
+| --- | --- | --- |
+| 点质量局部矩阵与载荷 | `src/elements/mass.c` 的 `ccx_mass_local_mass`、`ccx_mass_gravity_load`、`ccx_mass_centrifugal_load`；`src/model/model_section.c` 的 `ccx_model_set_mass` | 3x3 对角质量矩阵（平移自由度对角为 `m`）、3 分量 `m*g*n` 与 `m*ω²*r_perp` 载荷；全部为直接赋值/乘加和有限性/正性校验，无矩阵分解、迭代或动态分配；MASS 单元质量值保存在既有 `CcxElement` 记录中，不新增模型拥有内存 |
+| 活动自由度与载荷筛选 | `src/analysis/analysis.c` 的 `mass_node_geometry_class` 与活动掩码；`analysis_static.c`、`dynamics_system.c` 的 MASS 分支 | 仅遍历既有单元连接和节点坐标，按类别位掩码决定平移自由度激活；二维/轴对称非活跃载荷分量直接置零；无新数值算法 |
+| 静力/模态/屈曲装配 | `src/analysis/analysis_static.c`、`analysis_eigen.c`、`analysis_results.c` | MASS 刚度为零，质量矩阵以既有 `assemble_element_stiffness` 稀疏条目累加并按既有 MPC/约束映射投影；质量矩阵对自由方程仍为对角加和，调用既有 SPOOLES 静力求解、ARPACK 广义特征值求解和屈曲正则化逻辑，不新增线性代数例程 |
+| 动力学装配与时间积分 | `src/analysis/dynamics_system.c` 的 `dyn_element_local_matrices`、`dyn_build_dload_local`、`dyn_build_load_set`；`src/analysis/dynamics_state.c` 的既有集中质量/残差/能量路径 | MASS 对角质量通过既有 `dyn_assemble_element_matrix` 累加到一致质量矩阵和 `lumped_global`；显式路径行和等于 `m`，MPC 展开继续使用既有对角/非对角检查；隐式 HHT-α/Newmark 与显式中心差分、初始加速度 SPOOLES 质量求解、载荷振幅分组和快照能量全部复用既有实现 |
+| 测试与官方比较 | `tests/test_core.c`、`test_solids.c`、`test_structures.c`、`test_eigen.c`、`test_dynamics.c`；`tests/run_official_solids.sh`、`run_official_eigen.sh`、`compare_solid_examples.py`、`compare_stage4_examples.py` | 全部为 C 断言、自建输入和既有 Python 文本解析；未新增 Python 库、外部依赖、线程或数值算法 |

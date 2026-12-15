@@ -43,6 +43,7 @@ COMMON_SOURCES = \
 	src/elements/shell_loads.c \
 	src/elements/shell_data.c \
 	src/elements/connection.c \
+	src/elements/mass.c \
 	src/contact/contact.c \
 	src/contact/contact_geometry.c \
 	src/analysis/dynamics.c \

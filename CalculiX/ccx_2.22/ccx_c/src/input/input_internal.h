@@ -84,7 +84,8 @@ typedef enum CcxBlock {
     BLOCK_COUPLING,
     BLOCK_KINEMATIC,
     BLOCK_SPRING,
-    BLOCK_DASHPOT
+    BLOCK_DASHPOT,
+    BLOCK_MASS
 } CcxBlock;
 
 /*
@@ -135,11 +136,12 @@ typedef struct CcxParserState {
     int coupling_pending;                                 /* 是否等待紧随的 *KINEMATIC。 */
     int kinematic_dofs[6];                                /* *KINEMATIC 选择的自由度 1 到 6。 */
     char coupling_name[CCX_NAME_MAX];                     /* *COUPLING 约束名。 */
-    char property_elset[CCX_NAME_MAX];                    /* 当前 SPRING 或 DASHPOT 属性的单元集合名。 */
+    char property_elset[CCX_NAME_MAX];                    /* 当前 SPRING、DASHPOT 或 MASS 属性的单元集合名。 */
     int connection_has_dofs;                              /* SPRING1/2、DASHPOT1/2 是否已读自由度行。 */
     int connection_dof1;                                  /* 当前连接单元第一方向自由度。 */
     int connection_dof2;                                  /* 当前连接单元第二方向自由度。 */
     int connection_completed;                             /* 当前连接属性是否已写入模型。 */
+    int mass_completed;                                   /* 当前 *MASS 质量是否已写入模型。 */
     int beam_dims_read;                                   /* 梁截面尺寸行是否已读。 */
     int beam_shape;                                       /* 当前梁截面形状：1 矩形，2 圆，3 管，4 箱。 */
     double beam_dim1;                                     /* 梁截面局部 1 方向尺寸。 */
@@ -208,6 +210,7 @@ int parse_tie_data(CcxParserState *state, char *fields[], int count);
 int parse_kinematic_data(CcxParserState *state, char *fields[], int count);
 int parse_spring_data(CcxParserState *state, char *fields[], int count);
 int parse_dashpot_data(CcxParserState *state, char *fields[], int count);
+int parse_mass_data(CcxParserState *state, char *fields[], int count);
 int parse_frequency_data(CcxParserState *state, char *fields[], int count);
 int parse_buckle_data(CcxParserState *state, char *fields[], int count);
 int parse_static_data(CcxParserState *state, char *fields[], int count);
@@ -250,6 +253,7 @@ int handle_kinematic(CcxParserState *state, const CcxKeyword *keyword);
 int handle_rigid_body(CcxParserState *state, const CcxKeyword *keyword);
 int handle_spring(CcxParserState *state, const CcxKeyword *keyword);
 int handle_dashpot(CcxParserState *state, const CcxKeyword *keyword);
+int handle_mass(CcxParserState *state, const CcxKeyword *keyword);
 int handle_step(CcxParserState *state, const CcxKeyword *keyword);
 int handle_static(CcxParserState *state, const CcxKeyword *keyword);
 int handle_dynamic(CcxParserState *state, const CcxKeyword *keyword);

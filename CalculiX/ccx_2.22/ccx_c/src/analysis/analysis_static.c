@@ -572,7 +572,9 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
         memset(stiffness, 0,
                (size_t)local_dof_count * (size_t)local_dof_count *
                    sizeof(*stiffness));
-        if (info->category == CCX_CATEGORY_SPRING ||
+        if (info->category == CCX_CATEGORY_MASS) {
+            status = CCX_OK;
+        } else if (info->category == CCX_CATEGORY_SPRING ||
             info->category == CCX_CATEGORY_DASHPOT) {
             double coordinates[CCX_MAX_ELEMENT_NODES][3];
             element_coordinates(model, element, coordinates);
@@ -709,8 +711,12 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
         const CcxDistributedLoad *dload = &model->dloads[i];
         element = &model->elements[dload->element_index];
         info = ccx_element_type_info(element->type);
-        section = &model->sections[element->section_index];
-        material = &model->materials[section->material_index];
+        section = NULL;
+        material = NULL;
+        if (info->category != CCX_CATEGORY_MASS) {
+            section = &model->sections[element->section_index];
+            material = &model->materials[section->material_index];
+        }
         local_dof_count = element->node_count * info->dof_per_node;
         element_global_dofs(element, global_dof);
         memset(local_load, 0,
@@ -743,7 +749,12 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
         } else if (dload->kind == CCX_DLOAD_CENTRIF) {
             double coordinates[CCX_MAX_ELEMENT_NODES][3];
             element_coordinates(model, element, coordinates);
-            if (info->category == CCX_CATEGORY_TRUSS) {
+            if (info->category == CCX_CATEGORY_MASS) {
+                status = ccx_mass_centrifugal_load(
+                    element, (const double (*)[3])coordinates,
+                    dload->omega_squared, dload->center, dload->axis,
+                    local_load, error);
+            } else if (info->category == CCX_CATEGORY_TRUSS) {
                 status = ccx_truss_geometry(
                     model->nodes[element->node_index[0]].xyz,
                     model->nodes[element->node_index[1]].xyz,
@@ -783,6 +794,10 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
                         local_load, error);
                 }
             }
+        } else if (info->category == CCX_CATEGORY_MASS) {
+            status = ccx_mass_gravity_load(
+                element, dload->magnitude, dload->direction, local_load,
+                error);
         } else if (info->category == CCX_CATEGORY_BEAM) {
             double acceleration[3];
             status = build_beam_geometry(model, element, section,
@@ -822,6 +837,13 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
         if (status != CCX_OK) {
             goto cleanup;
         }
+        if (info->category == CCX_CATEGORY_MASS) {
+            for (a = 0; a < local_dof_count; ++a) {
+                if (!active[global_dof[a]]) {
+                    local_load[a] = 0.0;
+                }
+            }
+        }
         scatter_load_vector(local_load, global_dof, local_dof_count,
                             external, rhs, free_index, expansions, error);
         scatter_load_vector(local_load, global_dof, local_dof_count, NULL,
@@ -841,7 +863,8 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
             continue;
         }
         if (info->category == CCX_CATEGORY_SPRING ||
-            info->category == CCX_CATEGORY_DASHPOT) {
+            info->category == CCX_CATEGORY_DASHPOT ||
+            info->category == CCX_CATEGORY_MASS) {
             continue;
         }
         if (info->category != CCX_CATEGORY_SOLID &&

@@ -4131,6 +4131,176 @@ static void test_kinematic_rotational_dynamics(void)
  * argc、argv：命令行参数，可选第一个参数为测试工作目录。
  * 返回值：全部通过返回 0，否则返回 1。
  */
+/*
+ * 检查 MASS 点质量单元的动力学行为：隐式阶跃与预载自由振动、显式初始加速度
+ * 与自由振动、反力以及多点约束质量投影。
+ */
+static void test_mass_dynamics(void)
+{
+    static const char *const base =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n"
+        "*ELEMENT,TYPE=SPRINGA,ELSET=ES\n1,1,2\n"
+        "*ELEMENT,TYPE=MASS,ELSET=EM\n2,2\n"
+        "*SPRING,ELSET=ES\n100.\n"
+        "*MASS,ELSET=EM\n2.\n"
+        "*BOUNDARY\n1,1,6\n2,2,3\n";
+    char text[4096];
+    char base_name[1024];
+    char dat_path[1100];
+    char frd_path[1100];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double omega;
+    double analytic_u;
+    double analytic_v;
+    double amplitude;
+    double time = 0.05;
+    ccx_int last;
+    int status;
+
+    omega = sqrt(100.0 / 2.0);
+
+    /* 隐式阶跃响应：F/k*(1-cos(omega*t))，反力 -k*u。 */
+    snprintf(text, sizeof(text),
+             "%s*STEP\n*DYNAMIC,ALPHA=0.\n0.0005,0.05\n"
+             "*CLOAD\n2,1,10.\n*NODE PRINT\nU,V,RF\n"
+             "*NODE FILE\nU,V,RF\n*EL FILE\nENER\n*END STEP\n", base);
+    status = run_dyn_case("mass_dyn_implicit_step.inp", text, &model, &spec,
+                          &result, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    analytic_u = 0.1 * (1.0 - cos(omega * time));
+    analytic_v = 0.1 * omega * sin(omega * time);
+    DYN_CHECK(fabs(result.displacements[3] - analytic_u) <=
+                  1.0e-3 * fabs(analytic_u),
+              "MASS 隐式阶跃位移应与解析解一致");
+    last = result.dynamic_output_count - 1;
+    DYN_CHECK(fabs(result.dynamic_velocities[
+                       (size_t)last * (size_t)model.node_count * 6 + 6] -
+                  analytic_v) <=
+                  1.0e-3 * fabs(analytic_v),
+              "MASS 隐式阶跃速度应与解析解一致");
+    DYN_CHECK(fabs(result.reactions[0] + 100.0 * analytic_u) <=
+                  1.0e-4 * fabs(100.0 * analytic_u),
+              "MASS 隐式阶跃固定端反力应为 -k*u");
+    DYN_CHECK(result.dynamic_increment_count == 100,
+              "MASS 隐式动力步应与固定步长一致");
+    snprintf(base_name, sizeof(base_name), "%s/mass_dyn_output",
+             g_dyn_workdir);
+    status = ccx_output_write_results(&model, &spec, &result, base_name,
+                                      &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    snprintf(dat_path, sizeof(dat_path), "%s.dat", base_name);
+    snprintf(frd_path, sizeof(frd_path), "%s.frd", base_name);
+    DYN_CHECK(file_contains(dat_path, "displacements (vx,vy,vz)") &&
+                  file_contains(dat_path, "velocities (vx,vy,vz)") &&
+                  file_contains(dat_path, "forces (fx,fy,fz)"),
+              "MASS 动力 DAT 应写出位移、速度和反力块");
+    DYN_CHECK(file_contains(frd_path, "DISP") &&
+                  file_contains(frd_path, "VELO") &&
+                  file_contains(frd_path, "FORC") &&
+                  file_contains(frd_path, "ENER"),
+              "MASS 动力 FRD 应写出位移、速度、反力和能量块");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 静力预载后自由振动：u0*cos(omega*t)。 */
+    snprintf(text, sizeof(text),
+             "%s*STEP\n*STATIC\n*CLOAD\n2,1,10.\n*END STEP\n"
+             "*STEP\n*DYNAMIC,ALPHA=0.\n0.0005,0.05\n*END STEP\n", base);
+    status = run_dyn_case("mass_dyn_implicit_preload.inp", text, &model,
+                          &spec, &result, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    analytic_u = 0.1 * cos(omega * time);
+    analytic_v = -0.1 * omega * sin(omega * time);
+    DYN_CHECK(fabs(result.displacements[3] - analytic_u) <=
+                  1.0e-3 * fabs(analytic_u),
+              "MASS 预载自由振动位移应与解析解一致");
+    last = result.dynamic_output_count - 1;
+    DYN_CHECK(fabs(result.dynamic_velocities[
+                       (size_t)last * (size_t)model.node_count * 6 + 6] -
+                  analytic_v) <=
+                  1.0e-3 * fabs(analytic_v),
+              "MASS 预载自由振动速度应与解析解一致");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 显式单步：u1=0.5*h^2*F/M 验证点质量进入初始加速度。 */
+    snprintf(text, sizeof(text),
+             "%s*STEP\n*DYNAMIC,EXPLICIT\n0.0001,0.0001\n"
+             "*CLOAD\n2,1,10.\n*END STEP\n", base);
+    status = run_dyn_case("mass_dyn_explicit_step.inp", text, &model, &spec,
+                          &result, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    DYN_CHECK(fabs(result.displacements[3] - 2.5e-8) <= 1.0e-12,
+              "MASS 显式单步首位移应为 0.5*h^2*F/M");
+    DYN_CHECK(result.dynamic_increment_count == 1,
+              "MASS 显式单步应只有一个增量");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 显式初始速度自由振动：u=(v0/omega)*sin(omega*t)。 */
+    snprintf(text, sizeof(text),
+             "%s*INITIAL CONDITIONS,TYPE=VELOCITY\n2,1,1.\n"
+             "*STEP\n*DYNAMIC,EXPLICIT\n0.0005,0.05\n*END STEP\n",
+             base);
+    status = run_dyn_case("mass_dyn_explicit_free.inp", text, &model, &spec,
+                          &result, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    amplitude = 1.0 / omega;
+    analytic_u = amplitude * sin(omega * time);
+    DYN_CHECK(fabs(result.displacements[3] - analytic_u) <=
+                  2.0e-3 * fabs(analytic_u),
+              "MASS 显式自由振动位移应与解析解一致");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* *EQUATION 将两个节点质量投影到同一自由方程，响应与总量 2、k=100 一致。 */
+    {
+        static const char *const equation_base =
+            "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n"
+            "*ELEMENT,TYPE=SPRING1,ELSET=ES\n1,1\n"
+            "*ELEMENT,TYPE=MASS,ELSET=EM\n2,1\n"
+            "*ELEMENT,TYPE=MASS,ELSET=EM\n3,2\n"
+            "*SPRING,ELSET=ES\n1\n100.\n"
+            "*MASS,ELSET=EM\n1.\n"
+            "*EQUATION\n2\n2,1,1.,1,1,-1.\n"
+            "*BOUNDARY\n1,2,3\n2,2,3\n";
+        snprintf(text, sizeof(text),
+                 "%s*STEP\n*DYNAMIC,ALPHA=0.\n0.0005,0.05\n"
+                 "*CLOAD\n1,1,10.\n*END STEP\n", equation_base);
+        status = run_dyn_case("mass_dyn_equation.inp", text, &model, &spec,
+                              &result, &error);
+        DYN_REQUIRE(status == CCX_OK, error.message);
+        analytic_u = 0.1 * (1.0 - cos(omega * time));
+        DYN_CHECK(fabs(result.displacements[0] - analytic_u) <=
+                      1.0e-3 * fabs(analytic_u) &&
+                      fabs(result.displacements[3] - analytic_u) <=
+                      1.0e-3 * fabs(analytic_u),
+                  "MPC 连接的 MASS 隐式响应应与总质量解析解一致");
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+
+        snprintf(text, sizeof(text),
+                 "%s*STEP\n*DYNAMIC,EXPLICIT\n0.0001,0.0001\n"
+                 "*CLOAD\n1,1,10.\n*END STEP\n", equation_base);
+        status = run_dyn_case("mass_dyn_equation_explicit.inp", text,
+                              &model, &spec, &result, &error);
+        DYN_REQUIRE(status == CCX_OK, error.message);
+        DYN_CHECK(fabs(result.displacements[0] - 2.5e-8) <= 1.0e-12,
+                  "MPC 连接的 MASS 显式首位移应使用对角集中质量");
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+}
+
 int main(int argc, char *argv[])
 {
     if (argc > 1) {
@@ -4161,6 +4331,7 @@ int main(int argc, char *argv[])
     test_rigid_body_dynamics();
     test_rigid_body_rotational_dynamics();
     test_kinematic_rotational_dynamics();
+    test_mass_dynamics();
     if (g_dyn_failures == 0) {
         printf("结构动力学测试通过：%d 项检查\n", g_dyn_checks);
     } else {

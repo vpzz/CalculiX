@@ -62,6 +62,8 @@ static int rigid_body_node_dof_mask(const CcxModel *model, ccx_int node,
                    info->category == CCX_CATEGORY_SHELL) {
             translation = 1;
             rotation = 1;
+        } else if (info->category == CCX_CATEGORY_MASS) {
+            translation = 1;
         } else if (info->category == CCX_CATEGORY_SPRING ||
                    info->category == CCX_CATEGORY_DASHPOT) {
             int first_dof;

@@ -43,6 +43,10 @@ def main():
         buckle = True
         compare_count = 2
         label = "beam8b 前两阶屈曲因子"
+    elif case == "mass2":
+        buckle = False
+        compare_count = 10
+        label = "mass2 十阶模态"
     else:
         print(f"未知算例：{case}", file=sys.stderr)
         return 2

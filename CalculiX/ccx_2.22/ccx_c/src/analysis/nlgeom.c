@@ -94,6 +94,13 @@ static int nl_validate_geometry(const CcxModel *model,
             ccx_error_set(error, CCX_ERR_MODEL, 0, "单元类型无效");
             return error->code;
         }
+        if (info->category == CCX_CATEGORY_MASS) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "几何非线性、材料非线性或接触/绑定静力分析暂不支持 "
+                          "MASS 点质量单元：%" PRId64,
+                          element->id);
+            return error->code;
+        }
         if (info->category != CCX_CATEGORY_SPRING &&
             info->category != CCX_CATEGORY_DASHPOT &&
             element->section_index >= 0 &&

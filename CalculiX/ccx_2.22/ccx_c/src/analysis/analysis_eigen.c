@@ -340,6 +340,22 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
         memset(stiffness, 0, dof_size * sizeof(*stiffness));
         memset(mass, 0, dof_size * sizeof(*mass));
         memset(geometric, 0, dof_size * sizeof(*geometric));
+        if (info->category == CCX_CATEGORY_MASS) {
+            if (!is_buckling) {
+                status = ccx_mass_local_mass(element, mass, error);
+                if (status != CCX_OK) {
+                    goto cleanup;
+                }
+                status = assemble_element_stiffness(
+                    mass, local_dof_count, global_dof, free_index,
+                    expansions, &entries_b, &entry_count_b,
+                    &entry_capacity_b, diagonal_b, error);
+                if (status != CCX_OK) {
+                    goto cleanup;
+                }
+            }
+            continue;
+        }
         if (info->category == CCX_CATEGORY_SPRING ||
             info->category == CCX_CATEGORY_DASHPOT) {
             double coordinates[CCX_MAX_ELEMENT_NODES][3];

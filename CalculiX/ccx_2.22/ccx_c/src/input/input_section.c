@@ -400,6 +400,11 @@ int handle_solid_section(CcxParserState *state,
         ccx_error_set(state->error, CCX_ERR_MODEL, state->line, "单元类型无效");
         return state->error->code;
     }
+    if (info->category == CCX_CATEGORY_MASS) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "MASS 点质量单元不需要也不接受 *SOLID SECTION");
+        return state->error->code;
+    }
     if (info->category != CCX_CATEGORY_SOLID &&
         info->category != CCX_CATEGORY_TRUSS) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
@@ -675,5 +680,68 @@ int handle_dashpot(CcxParserState *state, const CcxKeyword *keyword)
     state->connection_dof2 = 0;
     state->connection_completed = 0;
     begin_block(state, BLOCK_DASHPOT);
+    return CCX_OK;
+}
+
+/*
+ * 解析 *MASS 的质量数据行并写入点质量单元。
+ * state：解析器状态；fields：数据字段；count：字段数量。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int parse_mass_data(CcxParserState *state, char *fields[], int count)
+{
+    double mass;
+    int status;
+
+    if (state->mass_completed) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*MASS 需要且只能有一行质量数据");
+        return state->error->code;
+    }
+    if (count != 1 || !ccx_parse_double(fields[0], &mass) ||
+        !(mass > 0.0) || !isfinite(mass)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*MASS 需要且只能给出一个正有限质量值");
+        return state->error->code;
+    }
+    status = ccx_model_set_mass(state->model, state->property_elset, mass,
+                                state->error);
+    stamp_error_line(state);
+    if (status == CCX_OK) {
+        state->mass_completed = 1;
+    }
+    return status;
+}
+
+/*
+ * 处理 *MASS 关键字：保存点质量单元集合并开始读取质量数据行。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int handle_mass(CcxParserState *state, const CcxKeyword *keyword)
+{
+    static const char *const allowed[] = {"ELSET"};
+    const char *elset;
+    int status;
+
+    if (state->spec->has_step) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*MASS 必须位于 *STEP 之前");
+        return state->error->code;
+    }
+    status = validate_options(keyword, allowed,
+                              sizeof(allowed) / sizeof(allowed[0]), state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    elset = find_option(keyword, "ELSET");
+    if (elset == NULL) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*MASS 缺少 ELSET 选项");
+        return state->error->code;
+    }
+    snprintf(state->property_elset, sizeof(state->property_elset), "%s", elset);
+    state->mass_completed = 0;
+    begin_block(state, BLOCK_MASS);
     return CCX_OK;
 }

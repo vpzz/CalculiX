@@ -39,6 +39,8 @@ typedef struct CcxElement {
     double dashpot_coefficient;                   /* 阻尼系数，静态分析不产生刚度。 */
     int dashpot_dof1;                             /* DASHPOT1/2 第一节点或方向自由度。 */
     int dashpot_dof2;                             /* DASHPOT2 第二节点自由度。 */
+    int mass_defined;                             /* 是否已由 *MASS 定义点质量。 */
+    double mass_value;                            /* 点质量值（已按全模型约定保存）。 */
 } CcxElement;
 
 /*
@@ -591,6 +593,8 @@ int ccx_model_set_spring(CcxModel *model, const char *elset_name,
 int ccx_model_set_dashpot(CcxModel *model, const char *elset_name,
                           int dof1, int dof2, double coefficient,
                           CcxError *error);
+int ccx_model_set_mass(CcxModel *model, const char *elset_name,
+                       double mass, CcxError *error);
 int ccx_model_add_constraint(CcxModel *model, ccx_int node_index, int first_dof,
                              int last_dof, double value,
                              ccx_int amplitude_index, CcxError *error);

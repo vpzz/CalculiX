@@ -64,6 +64,8 @@ static int frd_element_type(CcxElementType type)
         return 2;
     case CCX_ELEMENT_C3D15:
         return 5;
+    case CCX_ELEMENT_MASS:
+        return 0;
     default:
         return 0;
     }
