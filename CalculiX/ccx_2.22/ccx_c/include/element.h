@@ -104,6 +104,9 @@ int ccx_solid_extrapolate_to_nodes(const CcxSolidGeometry *geometry,
                                    const double *point_values, int point_count,
                                    double *nodal_results, int component_count,
                                    CcxError *error);
+int ccx_solid_hourglass_stiffness(const CcxSolidGeometry *geometry,
+                                  const CcxMaterial *material,
+                                  double *stiffness, CcxError *error);
 
 int ccx_truss_geometry(const double node1[3], const double node2[3],
                        CcxTrussGeometry *geometry, CcxError *error);

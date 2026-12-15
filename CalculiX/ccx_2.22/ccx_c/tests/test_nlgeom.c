@@ -253,9 +253,11 @@ static int build_b32_case(char *buffer, size_t size, int nlgeom, double load)
 /*
  * 构造四单元 C3D8 悬臂实体测试输入。
  * buffer：输出文本；size：缓冲区大小；nlgeom：是否启用几何非线性；
- * load：端面竖向总集中力。返回值：成功返回 1，缓冲区不足返回 0。
+ * load：端面竖向总集中力；element_type：实体单元类型名。
+ * 返回值：成功返回 1，缓冲区不足返回 0。
  */
-static int build_solid_case(char *buffer, size_t size, int nlgeom, double load)
+static int build_solid_case(char *buffer, size_t size, int nlgeom, double load,
+                            const char *element_type)
 {
     size_t used = 0;
     int ix;
@@ -281,7 +283,7 @@ static int build_solid_case(char *buffer, size_t size, int nlgeom, double load)
         }
     }
     if (!append_format(buffer, size, &used,
-                       "*ELEMENT,TYPE=C3D8,ELSET=EALL\n")) {
+                       "*ELEMENT,TYPE=%s,ELSET=EALL\n", element_type)) {
         return 0;
     }
     for (e = 0; e < 4; ++e) {
@@ -629,7 +631,7 @@ static void test_solid_nlgeom(void)
     int node;
     int status;
 
-    NL_REQUIRE(build_solid_case(text, sizeof(text), 0, 1.0e-4),
+    NL_REQUIRE(build_solid_case(text, sizeof(text), 0, 1.0e-4, "C3D8"),
                "构造实体线性小载荷输入失败");
     status = run_nl_case("nl_solid_linear_small.inp", text, &model, &spec,
                          &result, &error);
@@ -639,7 +641,7 @@ static void test_solid_nlgeom(void)
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
 
-    NL_REQUIRE(build_solid_case(text, sizeof(text), 1, 1.0e-4),
+    NL_REQUIRE(build_solid_case(text, sizeof(text), 1, 1.0e-4, "C3D8"),
                "构造实体非线性小载荷输入失败");
     status = run_nl_case("nl_solid_nonlinear_small.inp", text, &model, &spec,
                          &result, &error);
@@ -652,7 +654,7 @@ static void test_solid_nlgeom(void)
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
 
-    NL_REQUIRE(build_solid_case(text, sizeof(text), 1, 20.0),
+    NL_REQUIRE(build_solid_case(text, sizeof(text), 1, 20.0, "C3D8"),
                "构造实体大变形输入失败");
     status = run_nl_case("nl_solid_large.inp", text, &model, &spec, &result,
                          &error);
@@ -671,6 +673,52 @@ static void test_solid_nlgeom(void)
              "实体固定端竖向反力总和应平衡 20 的外载荷");
     NL_CHECK(result.max_free_residual < 1.0e-4,
              "实体大变形最终残差应很小");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    NL_REQUIRE(build_solid_case(text, sizeof(text), 0, 1.0e-4, "C3D8R"),
+               "构造 C3D8R 线性小载荷输入失败");
+    status = run_nl_case("nl_solid_r_linear_small.inp", text, &model, &spec,
+                         &result, &error);
+    NL_REQUIRE(status == CCX_OK, "C3D8R 线性小载荷应求解成功");
+    linear_tip = result.displacements[19 * 3 + 1];
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    NL_REQUIRE(build_solid_case(text, sizeof(text), 1, 1.0e-4, "C3D8R"),
+               "构造 C3D8R 非线性小载荷输入失败");
+    status = run_nl_case("nl_solid_r_nonlinear_small.inp", text, &model,
+                         &spec, &result, &error);
+    NL_REQUIRE(status == CCX_OK, "C3D8R 非线性小载荷应求解成功");
+    nonlinear_tip = result.displacements[19 * 3 + 1];
+    NL_CHECK(fabs(nonlinear_tip - linear_tip) <=
+                 1.0e-4 * fmax(1.0e-12, fabs(linear_tip)),
+             "C3D8R 小载荷非线性位移应与线性一致");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    NL_REQUIRE(build_solid_case(text, sizeof(text), 1, 20.0, "C3D8R"),
+               "构造 C3D8R 大变形输入失败");
+    status = run_nl_case("nl_solid_r_large.inp", text, &model, &spec,
+                         &result, &error);
+    NL_REQUIRE(status == CCX_OK, "C3D8R 大变形算例应求解成功");
+    NL_CHECK(result.final_load_factor == 1.0 && result.is_nonlinear == 1,
+             "C3D8R 大变形应完成满载荷求解");
+    NL_CHECK(result.displacements[19 * 3 + 1] < -1.0,
+             "C3D8R 大变形端部竖向位移应明显大于线性范围");
+    reaction_sum = 0.0;
+    for (node = 0; node < 20; ++node) {
+        if (node == 0 || node == 1 || node == 2 || node == 3) {
+            reaction_sum += result.reactions[node * 3 + 1];
+        }
+    }
+    NL_CHECK(fabs(reaction_sum - 20.0) < 1.0e-3,
+             "C3D8R 固定端竖向反力总和应平衡 20 的外载荷");
+    NL_CHECK(result.max_free_residual < 1.0e-4,
+             "C3D8R 大变形最终残差应很小");
     ccx_static_result_free(&result);
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);

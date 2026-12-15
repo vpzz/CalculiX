@@ -423,7 +423,7 @@ static void test_input_errors(void)
         "*STEP\n*STATIC\n*MODAL DYNAMIC\n*END STEP\n";
     static const char *const unsupported_element =
         "*NODE\n1,0,0,0\n2,1,0,0\n"
-        "*ELEMENT,TYPE=C3D8R,ELSET=SOLID\n1,1,2\n"
+        "*ELEMENT,TYPE=C3D8I,ELSET=SOLID\n1,1,2\n"
         "*STEP\n*STATIC\n*END STEP\n";
     static const char *const unsupported_option =
         "*NODE,NSET=ALL,FOO=1\n1,0,0,0\n"

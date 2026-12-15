@@ -1,4 +1,4 @@
-# 阶段1至阶段9及阶段10/11扩展测试登记与运行状态
+# 阶段1至阶段9及阶段10/11/12扩展测试登记与运行状态
 
 当前阶段状态、未提交改动和下一次会话的接续入口见 `records/status.md`。
 
@@ -14,7 +14,7 @@ make -C CalculiX/ccx_2.22/ccx_c test
 
 - 测试程序输出的“X 项检查”是 `test_core.c`、`test_solids.c`、`test_structures.c`、`test_eigen.c`、`test_nlgeom.c`、`test_material.c`、`test_contact.c`、`test_dynamics.c` 中 `CHECK`/`REQUIRE` 宏实际执行的断言次数，以及 `test_beam_section.c` 和 `test_hyperelastic.c` 自身的检查次数；不是测试算例数量，也不是官方算例数量。
 - 很多检查位于单元、节点、自由度或积分点循环内部，因此一次测试函数会累计大量检查。例如 `test_structures.c` 有多个测试函数，当前累计 8125 次断言检查。
-- 当前干净构建后自建测试的断言次数为：`test_core` 116、`test_solids` 3215、`test_structures` 8125、`test_eigen` 1239、`test_nlgeom` 164、`test_material` 1107、`test_contact` 198、`test_dynamics` 75、`test_beam_section` 78、`test_hyperelastic` 1604，合计 15921 次。
+- 当前干净构建后自建测试的断言次数为：`test_core` 116、`test_solids` 3585、`test_structures` 8125、`test_eigen` 1239、`test_nlgeom` 175、`test_material` 1119、`test_contact` 198、`test_dynamics` 75、`test_beam_section` 78、`test_hyperelastic` 1604，合计 16314 次。
 - 官方算例由 `tests/run_official_truss.sh`、`tests/run_official_solids.sh`、`tests/run_official_structures.sh`、`tests/run_official_eigen.sh`、`tests/run_official_nlgeom.sh`、`tests/run_official_dynamics.sh` 和 `tests/run_official_pipe.sh` 单独运行，每个比较项输出独立 `PASS`，不计入上述自建断言次数。
 - 阶段9集成检查由 `tests/check_phase9_integration.py` 运行，输出 4 组 `PASS`，不计入上述 C 断言次数，也不计入官方算例比较项。
 
@@ -191,6 +191,18 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | `test_material`（1107 项） | J2 随动/混合硬化材料点单轴循环解析状态、背应力张量分量、累积等效塑性应变、塑性标志、切线对称和中心差分一致性；立方体随动反向加载（最终位移、反力、-260 应力、累积塑性应变 0.18）和立方体混合单调加载（塑性应变 0.02）；`*PLASTIC,HARDENING=KINEMATIC/COMBINED`、`*CYCLIC HARDENING` 解析；`USER`/`JOHNSON COOK`、缺少/重复循环曲线、非混合硬化循环曲线、温度依赖循环数据、软化循环曲线错误；Ogden N=1/2/3（含 N=3 两行）、二阶多项式和二阶减缩多项式解析；N=4、零 α、温度多项式、数据不足、负 D2 错误；新增 Ogden/多项式/减缩多项式小载荷立方体线弹性极限 | 全部通过 |
 | `test_hyperelastic`（1604 项） | 新增 6 个模型算例：Ogden N=1/2/3、POLYNOMIAL N=2/3、REDUCED POLYNOMIAL N=2；能量-应力中心差分一致性、小应变剪切模量（Ogden 使用 Σμ_i）、转动客观性与对称 C、纯体积响应、切线对称与差分、非法阶数/系数/α/D 参数、Ogden α=2 与 Neo-Hooke 等价、N=1 多项式与 Mooney-Rivlin 等价、减缩多项式 N=1 与 Neo-Hooke 等价 | 全部通过 |
 | 官方算例 | 阶段11未新增官方算例；既有 15 个官方算例、35 项比较全部回归通过 | `beamog.inp` 使用 Ogden N=1 且 `D1=0`（本实现要求 `D_i>0`），`beampd/beampik` 使用多分析步和 C3D20 等阶段11未扩展的组合，故不作为自动通过标准，已在限制中登记 |
+
+## 阶段12单点减缩积分与沙漏控制自建测试
+
+阶段12未新建独立测试程序，在 `tests/test_core.c`、`tests/test_solids.c`、`tests/test_nlgeom.c` 和 `tests/test_material.c` 中扩展测试；自建断言总数由阶段11的 15921 增至 16314（`test_solids` 由 3215 增至 3585，`test_nlgeom` 由 164 增至 175，`test_material` 由 1107 增至 1119）。
+
+| 测试程序 | 新增覆盖 | 结果或关键检查 |
+| --- | --- | --- |
+| `test_core`（116 项） | 未支持单元类型用例由 `C3D8R` 改为仍未纳入的 `C3D8I` | 解析器仍明确报错 |
+| `test_solids`（3585 项） | 全部实体通用测试把 `CPS4R`、`CPE4R`、`C3D8R` 纳入类型表，覆盖单位分解、刚体平移/转动、常应变、压力/体力/热载荷合力、常数结果外推；新增类型名/积分点数单点坐标权重、沙漏刚度对称/非零/对线性场零作用/畸变几何正交/沙漏模态正能量/随剪切模量倍增/超弹性剪切模量回退、完全积分单元零沙漏刚度；C3D8R 压力输入位移应力反力、CPS4R 平面应力和 CPE4R 平面应变单轴解析位移应变应力 | 全部通过 |
+| `test_nlgeom`（175 项） | C3D8R 四单元悬臂小载荷线性/非线性位移一致（1e-4 相对容差）、大变形收敛、反力平衡 20 和残差检查 | 全部通过 |
+| `test_material`（1119 项） | C3D8R 单轴立方体 J2 塑性（单积分点应力 260、等效塑性应变 0.06、位移 0.0613、横向 -0.03039、反力平衡）和 Neo-Hooke 超弹性（位移 0.07266893、横向 -0.03274844、Cauchy 应力 21.37721、反力平衡） | 全部通过 |
+| 官方算例 | 阶段12未新增官方自动算例；既有 15 个官方算例、35 项比较全部回归通过 | 官方 `C3D8R` 算例 `anipla_nl_st/dy_exp/dy_imp` 依赖正交弹性和多步/动力塑性，`scheibejc` 依赖 Johnson-Cook 和显式动力；无可用独立 `CPS4R/CPE4R` 官方算例 |
 
 ## 官方算例比较
 

@@ -1,4 +1,4 @@
-# 阶段1至阶段9功能与模块对应表（含阶段10/11扩展）
+# 阶段1至阶段9功能与模块对应表（含阶段10/11/12扩展）
 
 阶段1至阶段9各会话完成报告中的限制已合并去重到 `records/limitations.md`；本文件保留按功能模块和阶段的原始登记。
 
@@ -92,6 +92,17 @@
 | 高阶多项式和减缩多项式超弹性 | `include/hyperelastic.h` 的 `CcxHyperelasticModel`、`CcxHyperelasticParameters.order/poly_c/d`；`src/hyperelastic.c` 的 `hyperelastic_poly_derivatives`、通用能量/应力路径；`src/model.c` 的 `ccx_model_set_hyperelastic_polynomial`；`src/input.c` 的多行数据累计解析；`src/material_nl.c` 的超弹性参数映射 | 能量-应力一致性、小应变剪切模量、体积响应、转动客观性、切线对称与差分、N=2/3 能量、N=1 与 Mooney/Neo-Hooke 等价、N=3 两行输入及错误测试 |
 | Ogden 超弹性 | `include/hyperelastic.h` 的 `CCX_HYPERELASTIC_OGDEN`、`order/ogden_mu/ogden_alpha/d`；`src/hyperelastic.c` 的 `hyperelastic_eigen_symmetric`、`hyperelastic_ogden_kinematics`、`hyperelastic_ogden_stress`；`src/model.c` 的 `ccx_model_set_hyperelastic_ogden`；`src/input.c` 的 `OGDEN,N=1..3` 解析 | Ogden N=1/2/3 能量-应力一致性、α=2 与 Neo-Hooke 等价、小应变剪切模量 `Σμ_i`、转动客观性、切线一致性、参数与阶数错误测试 |
 | 超弹性多行输入与高阶别名校验 | `src/input.c` 的 `CcxParserState.hyperelastic_order/required/pending_count/pending` 和 `parse_hyperelastic_data`；`src/model.c` 的 N=1 映射保持 | N=4/N=0 拒绝、温度依赖字段拒绝、数据不足拒绝、N=3 Ogden/多项式两行解析测试 |
+
+## 阶段12单点减缩积分与沙漏控制
+
+以下功能在阶段11之后新增，当前有效限制以 `records/limitations.md` 的阶段10/11/12节为准。
+
+| 功能 | 新模块/接口 | 验证 |
+| --- | --- | --- |
+| `CPS4R`、`CPE4R`、`C3D8R` 单点减缩积分单元 | `include/element_types.h`、`src/element_types.c` 新增类型表项；`src/solid.c` 的 `quad1_rule_points`、`hex1_rule_points` 和 `ccx_solid_quadrature` 分派；`src/output.c` 的 FRD 类型映射 | 类型名称/节点数/自由度/积分点数、单点自然坐标与权重、形状函数与刚体模态、常应变、压力、体力、热载荷、节点外推模块测试；C3D8R 压力输入和 CPS4R/CPE4R 单轴输入整体测试 |
+| 正交沙漏模态与稳定刚度 | `src/solid.c` 的 `solid_hourglass_modes`、`solid_hourglass_shear_modulus`、`solid_hourglass_accumulate`、`ccx_solid_hourglass_stiffness`；`include/element.h` 声明 | 沙漏刚度对称、非零、对刚体平移/转动和常应变场零作用、畸变几何仍保持正交、沙漏模态正稳定能量、与剪切模量成正比、完全积分单元零沙漏刚度、超弹性初始剪切模量回退测试 |
+| 减缩单元质量、体力与热载荷一致性 | `src/solid.c` 的 `solid_load_quadrature` 对减缩单元质量和体力采用完全积分；热载荷沿用减缩积分；单积分点结果节点外推为常值 | 新增类型的质量/体力/热模块测试；C3D8R 热一致性、CPS4R/CPE4R 单轴端到端测试 |
+| 非线性路径中的 C3D8R 沙漏力与切线 | `src/nlgeom.c` 的 `nl_solid_internal` 在参考几何上装配 `K_hg*u` 到内力和切线 | C3D8R 小载荷 NLGEOM 与线性静力一致、大变形收敛与反力平衡；C3D8R 单轴立方体 J2 塑性（单积分点应力/塑性应变）和 Neo-Hooke 超弹性整体测试 |
 
 ## 阶段9总体验证与接口清理
 

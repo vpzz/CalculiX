@@ -42,8 +42,20 @@ static const CcxElementType solid_test_types[] = {
     CCX_ELEMENT_CPS3, CCX_ELEMENT_CPE3, CCX_ELEMENT_CPS4, CCX_ELEMENT_CPE4,
     CCX_ELEMENT_CPS6, CCX_ELEMENT_CPE6, CCX_ELEMENT_CPS8, CCX_ELEMENT_CPE8,
     CCX_ELEMENT_C3D4, CCX_ELEMENT_C3D8, CCX_ELEMENT_C3D10, CCX_ELEMENT_C3D20,
-    CCX_ELEMENT_C3D20R
+    CCX_ELEMENT_C3D20R, CCX_ELEMENT_CPS4R, CCX_ELEMENT_CPE4R,
+    CCX_ELEMENT_C3D8R
 };
+
+/*
+ * 判断二维实体类型是否为平面应变。
+ * type：单元类型。返回值：平面应变返回 1，否则返回 0。
+ */
+static int solid_test_is_plane_strain(CcxElementType type)
+{
+    return type == CCX_ELEMENT_CPE3 || type == CCX_ELEMENT_CPE4 ||
+           type == CCX_ELEMENT_CPE4R || type == CCX_ELEMENT_CPE6 ||
+           type == CCX_ELEMENT_CPE8;
+}
 
 /* 标准单位三角形、四边形、四面体和六面体节点坐标表。 */
 static const double tri_unit_coords[6][3] = {
@@ -324,10 +336,7 @@ static void test_constant_strain_patch(void)
                       "单位几何创建失败");
         SOLID_REQUIRE(geometry.dimension == 2 || geometry.dimension == 3,
                       "实体单元维数错误");
-        plane_strain = type == CCX_ELEMENT_CPE3 ||
-                       type == CCX_ELEMENT_CPE4 ||
-                       type == CCX_ELEMENT_CPE6 ||
-                       type == CCX_ELEMENT_CPE8;
+        plane_strain = solid_test_is_plane_strain(type);
         status = ccx_elastic_solid_matrix(&material, geometry.dimension,
                                           plane_strain, d_matrix, &error);
         SOLID_REQUIRE(status == CCX_OK, error.message);
@@ -580,10 +589,7 @@ static void test_thermal_expansion_patch(void)
         ccx_error_init(&error);
         SOLID_REQUIRE(create_unit_geometry(type, 1.0, &geometry) == CCX_OK,
                       "单位几何创建失败");
-        plane_strain = type == CCX_ELEMENT_CPE3 ||
-                       type == CCX_ELEMENT_CPE4 ||
-                       type == CCX_ELEMENT_CPE6 ||
-                       type == CCX_ELEMENT_CPE8;
+        plane_strain = solid_test_is_plane_strain(type);
         status = ccx_elastic_solid_matrix(&material, geometry.dimension,
                                           plane_strain, d_matrix, &error);
         SOLID_REQUIRE(status == CCX_OK, error.message);
@@ -1075,6 +1081,428 @@ static void test_c3d8_temperature_input(void)
 }
 
 /*
+ * 检查单点减缩积分类型信息、积分点、沙漏刚度对称性、正交性和材料缩放。
+ */
+static void test_reduced_hourglass_stiffness(void)
+{
+    static const CcxElementType types[3] = {
+        CCX_ELEMENT_CPS4R, CCX_ELEMENT_CPE4R, CCX_ELEMENT_C3D8R
+    };
+    static const char *const names[3] = {"CPS4R", "CPE4R", "C3D8R"};
+    static const double weights[3] = {4.0, 4.0, 8.0};
+    static const double distorted_quad[4][3] = {
+        {0.0, 0.0, 0.0}, {1.25, 0.1, 0.0},
+        {1.05, 1.15, 0.0}, {-0.15, 0.95, 0.0}
+    };
+    static const double distorted_hex[8][3] = {
+        {0.0, 0.0, 0.0}, {1.12, 0.06, -0.03},
+        {1.06, 1.1, 0.02}, {-0.04, 1.04, 0.03},
+        {0.03, -0.02, 1.07}, {1.14, 0.04, 1.12},
+        {1.03, 1.11, 1.04}, {-0.06, 0.96, 1.09}
+    };
+    CcxMaterial material;
+    size_t type_index;
+
+    memset(&material, 0, sizeof(material));
+    snprintf(material.name, sizeof(material.name), "EL");
+    material.young = 1000.0;
+    material.poisson = 0.3;
+    material.elastic_defined = 1;
+    for (type_index = 0; type_index < 3; ++type_index) {
+        CcxElementType type = types[type_index];
+        const CcxElementTypeInfo *info = ccx_element_type_info(type);
+        CcxSolidGeometry geometry;
+        CcxSolidGeometry distorted;
+        CcxError error;
+        const CcxQuadratureRule *rule;
+        double *stiffness;
+        double *scaled;
+        double *linear;
+        double displacement[CCX_MAX_ELEMENT_DOFS];
+        double residual;
+        double energy;
+        double scaled_energy;
+        double max_entry = 0.0;
+        double max_asymmetry = 0.0;
+        double max_residual = 0.0;
+        double coordinate[CCX_MAX_ELEMENT_NODES][3];
+        int dof_count;
+        int node;
+        int axis;
+        int i;
+        int j;
+        int status;
+        const double (*distorted_source)[3] =
+            (type == CCX_ELEMENT_C3D8R) ? distorted_hex : distorted_quad;
+
+        ccx_error_init(&error);
+        SOLID_REQUIRE(info != NULL && strcmp(info->name, names[type_index]) == 0,
+                      "减缩单元类型名称错误");
+        SOLID_CHECK(info->integration_point_count == 1,
+                    "减缩单元积分点数应为 1");
+        SOLID_REQUIRE(create_unit_geometry(type, 1.0, &geometry) == CCX_OK,
+                      "减缩单元单位几何创建失败");
+        rule = ccx_solid_quadrature(type);
+        SOLID_REQUIRE(rule != NULL && rule->point_count == 1,
+                      "减缩单元积分规则缺失");
+        SOLID_CHECK(fabs(rule->points[0].natural[0]) < 1.0e-14 &&
+                        fabs(rule->points[0].natural[1]) < 1.0e-14 &&
+                        fabs(rule->points[0].natural[2]) < 1.0e-14,
+                    "减缩积分点应位于自然坐标原点");
+        SOLID_CHECK(fabs(rule->points[0].weight - weights[type_index]) <
+                        1.0e-14,
+                    "减缩积分点权重错误");
+        dof_count = geometry.node_count * geometry.dof_per_node;
+        stiffness = (double *)calloc((size_t)dof_count * (size_t)dof_count,
+                                     sizeof(*stiffness));
+        scaled = (double *)calloc((size_t)dof_count * (size_t)dof_count,
+                                  sizeof(*scaled));
+        linear = (double *)calloc((size_t)dof_count, sizeof(*linear));
+        SOLID_REQUIRE(stiffness != NULL && scaled != NULL && linear != NULL,
+                      "分配沙漏测试数组失败");
+        status = ccx_solid_hourglass_stiffness(&geometry, &material,
+                                               stiffness, &error);
+        SOLID_REQUIRE(status == CCX_OK, error.message);
+        for (i = 0; i < dof_count; ++i) {
+            for (j = 0; j < dof_count; ++j) {
+                double value = stiffness[i * dof_count + j];
+                double asym = fabs(value - stiffness[j * dof_count + i]);
+                if (fabs(value) > max_entry) {
+                    max_entry = fabs(value);
+                }
+                if (asym > max_asymmetry) {
+                    max_asymmetry = asym;
+                }
+            }
+        }
+        SOLID_CHECK(max_entry > 1.0e-8, "减缩单元沙漏刚度应为非零");
+        SOLID_CHECK(max_asymmetry <= 1.0e-12 * max_entry,
+                    "沙漏刚度应保持对称");
+        for (node = 0; node < geometry.node_count; ++node) {
+            const double *x = geometry.node_coordinates[node];
+            if (geometry.dimension == 2) {
+                linear[node * 2] = 0.002 * x[0] + 0.0004 * x[1];
+                linear[node * 2 + 1] = -0.0005 * x[0] + 0.001 * x[1];
+            } else {
+                linear[node * 3] =
+                    0.002 * x[0] + 0.0007 * x[1] - 0.0003 * x[2];
+                linear[node * 3 + 1] =
+                    -0.0005 * x[0] + 0.001 * x[1] + 0.0004 * x[2];
+                linear[node * 3 + 2] =
+                    0.0002 * x[0] - 0.0006 * x[1] + 0.0015 * x[2];
+            }
+        }
+        for (i = 0; i < dof_count; ++i) {
+            residual = 0.0;
+            for (j = 0; j < dof_count; ++j) {
+                residual += stiffness[i * dof_count + j] * linear[j];
+            }
+            if (fabs(residual) > max_residual) {
+                max_residual = fabs(residual);
+            }
+        }
+        SOLID_CHECK(max_residual <= 1.0e-10 * max_entry,
+                    "沙漏刚度不应对线性位移场产生节点力");
+        memset(displacement, 0, sizeof(displacement));
+        for (node = 0; node < geometry.node_count; ++node) {
+            displacement[node * geometry.dof_per_node] =
+                (node % 2 == 0) ? 1.0 : -1.0;
+        }
+        energy = 0.0;
+        for (i = 0; i < dof_count; ++i) {
+            residual = 0.0;
+            for (j = 0; j < dof_count; ++j) {
+                residual += stiffness[i * dof_count + j] * displacement[j];
+            }
+            energy += displacement[i] * residual;
+        }
+        SOLID_CHECK(energy > 1.0e-8, "沙漏模态应具有正稳定能量");
+        {
+            CcxMaterial doubled = material;
+            doubled.young = 2000.0;
+            status = ccx_solid_hourglass_stiffness(&geometry, &doubled,
+                                                   scaled, &error);
+            SOLID_REQUIRE(status == CCX_OK, error.message);
+            scaled_energy = 0.0;
+            for (i = 0; i < dof_count; ++i) {
+                residual = 0.0;
+                for (j = 0; j < dof_count; ++j) {
+                    residual += scaled[i * dof_count + j] * displacement[j];
+                }
+                scaled_energy += displacement[i] * residual;
+            }
+            SOLID_CHECK(fabs(scaled_energy - 2.0 * energy) <=
+                            1.0e-8 * fabs(scaled_energy + energy) + 1.0e-12,
+                        "沙漏刚度应与剪切模量成正比");
+        }
+        for (node = 0; node < geometry.node_count; ++node) {
+            for (axis = 0; axis < 3; ++axis) {
+                coordinate[node][axis] = distorted_source[node][axis];
+            }
+        }
+        status = ccx_solid_geometry_init(type,
+                                         (const double (*)[3])coordinate,
+                                         geometry.node_count, 1.0, &distorted,
+                                         &error);
+        SOLID_REQUIRE(status == CCX_OK, error.message);
+        memset(stiffness, 0,
+               (size_t)dof_count * (size_t)dof_count * sizeof(*stiffness));
+        status = ccx_solid_hourglass_stiffness(&distorted, &material,
+                                               stiffness, &error);
+        SOLID_REQUIRE(status == CCX_OK, error.message);
+        max_entry = 0.0;
+        max_asymmetry = 0.0;
+        for (i = 0; i < dof_count; ++i) {
+            for (j = 0; j < dof_count; ++j) {
+                double value = stiffness[i * dof_count + j];
+                double asym = fabs(value - stiffness[j * dof_count + i]);
+                if (fabs(value) > max_entry) {
+                    max_entry = fabs(value);
+                }
+                if (asym > max_asymmetry) {
+                    max_asymmetry = asym;
+                }
+            }
+        }
+        SOLID_CHECK(max_entry > 1.0e-8, "畸变单元沙漏刚度应为非零");
+        SOLID_CHECK(max_asymmetry <= 1.0e-12 * max_entry,
+                    "畸变单元沙漏刚度应保持对称");
+        for (node = 0; node < distorted.node_count; ++node) {
+            const double *x = distorted.node_coordinates[node];
+            if (distorted.dimension == 2) {
+                linear[node * 2] = 0.002 * x[0] + 0.0007 * x[1];
+                linear[node * 2 + 1] = -0.0005 * x[0] + 0.001 * x[1];
+            } else {
+                linear[node * 3] =
+                    0.002 * x[0] + 0.0007 * x[1] - 0.0003 * x[2];
+                linear[node * 3 + 1] =
+                    -0.0005 * x[0] + 0.001 * x[1] + 0.0004 * x[2];
+                linear[node * 3 + 2] =
+                    0.0002 * x[0] - 0.0006 * x[1] + 0.0015 * x[2];
+            }
+        }
+        max_residual = 0.0;
+        for (i = 0; i < dof_count; ++i) {
+            residual = 0.0;
+            for (j = 0; j < dof_count; ++j) {
+                residual += stiffness[i * dof_count + j] * linear[j];
+            }
+            if (fabs(residual) > max_residual) {
+                max_residual = fabs(residual);
+            }
+        }
+        SOLID_CHECK(max_residual <= 1.0e-10 * max_entry,
+                    "畸变单元沙漏刚度不应对线性位移场产力");
+        free(stiffness);
+        free(scaled);
+        free(linear);
+    }
+    {
+        CcxSolidGeometry geometry;
+        CcxError error;
+        double stiffness[24 * 24];
+        int status;
+
+        ccx_error_init(&error);
+        SOLID_REQUIRE(create_unit_geometry(CCX_ELEMENT_C3D8, 1.0, &geometry) ==
+                          CCX_OK,
+                      "C3D8 单位几何创建失败");
+        status = ccx_solid_hourglass_stiffness(&geometry, &material,
+                                               stiffness, &error);
+        SOLID_REQUIRE(status == CCX_OK, error.message);
+        {
+            int i;
+            double maximum = 0.0;
+            for (i = 0; i < 24 * 24; ++i) {
+                if (fabs(stiffness[i]) > maximum) {
+                    maximum = fabs(stiffness[i]);
+                }
+            }
+            SOLID_CHECK(maximum == 0.0,
+                        "完全积分单元不应对应沙漏稳定刚度");
+        }
+    }
+    {
+        CcxSolidGeometry geometry;
+        CcxMaterial hyperelastic;
+        CcxError error;
+        double stiffness[24 * 24];
+        double maximum = 0.0;
+        int i;
+        int status;
+
+        ccx_error_init(&error);
+        SOLID_REQUIRE(create_unit_geometry(CCX_ELEMENT_C3D8R, 1.0, &geometry) ==
+                          CCX_OK,
+                      "C3D8R 单位几何创建失败");
+        memset(&hyperelastic, 0, sizeof(hyperelastic));
+        snprintf(hyperelastic.name, sizeof(hyperelastic.name), "HY");
+        hyperelastic.hyperelastic_defined = 1;
+        hyperelastic.hyperelastic_model = 1;
+        hyperelastic.hyperelastic_c10 = 50.0;
+        hyperelastic.hyperelastic_d1 = 0.001;
+        status = ccx_solid_hourglass_stiffness(&geometry, &hyperelastic,
+                                               stiffness, &error);
+        SOLID_REQUIRE(status == CCX_OK, error.message);
+        for (i = 0; i < 24 * 24; ++i) {
+            if (fabs(stiffness[i]) > maximum) {
+                maximum = fabs(stiffness[i]);
+            }
+        }
+        SOLID_CHECK(maximum > 1.0e-8,
+                    "超弹性材料减缩单元应具有沙漏刚度");
+    }
+}
+
+/*
+ * 检查 C3D8R 压力、CPS4R 平面应力和 CPE4R 平面应变单轴输入的解。
+ */
+static void test_reduced_static_inputs(void)
+{
+    static const char *const c3d8r_pressure =
+        "*NODE,NSET=NALL\n"
+        "1\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "*ELEMENT,TYPE=C3D8R,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n"
+        "*NSET,NSET=X0\n1,4,5,8\n"
+        "*NSET,NSET=Y0\n1,2,5,6\n"
+        "*NSET,NSET=Z0\n1,2,3,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ISOTROPIC\n1000,0\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n"
+        "*BOUNDARY\nX0,1,1\nY0,2,2\nZ0,3,3\n"
+        "*STEP\n*STATIC\n*DLOAD\n1,P2,10\n"
+        "*EL PRINT,ELSET=EALL\nS\n"
+        "*NODE PRINT,NSET=NALL\nU,RF\n*END STEP\n";
+    static const char *const cps4r_tension =
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "*ELEMENT,TYPE=CPS4R,ELSET=EALL\n1,1,2,3,4\n"
+        "*NSET,NSET=LEFT\n1,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000,0.3\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n1.\n"
+        "*BOUNDARY\nLEFT,1,1\n1,2,2\n"
+        "*STEP\n*STATIC\n*CLOAD\n2,1,500.\n3,1,500.\n"
+        "*NODE PRINT,NSET=NALL\nU\n"
+        "*EL PRINT,ELSET=EALL\nS,E\n*END STEP\n";
+    static const char *const cpe4r_tension =
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "*ELEMENT,TYPE=CPE4R,ELSET=EALL\n1,1,2,3,4\n"
+        "*NSET,NSET=LEFT\n1,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000,0.3\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n1.\n"
+        "*BOUNDARY\nLEFT,1,1\n1,2,2\n"
+        "*STEP\n*STATIC\n*CLOAD\n2,1,500.\n3,1,500.\n"
+        "*NODE PRINT,NSET=NALL\nU\n"
+        "*EL PRINT,ELSET=EALL\nS,E\n*END STEP\n";
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double reaction_sum;
+    int i;
+    int status;
+
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&result);
+    status = parse_solid_case("c3d8r_pressure.inp", c3d8r_pressure, &model,
+                              &spec, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    status = ccx_analyze_static(&model, &spec, &result, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    for (i = 4; i < 8; ++i) {
+        SOLID_CHECK(fabs(result.displacements[i * 3 + 2] + 0.01) < 1.0e-10,
+                    "C3D8R 压力输入顶面 z 位移错误");
+    }
+    SOLID_CHECK(fabs(result.element_stress[2] + 10.0) < 1.0e-8,
+                "C3D8R 压力输入 σzz 应为 -10");
+    SOLID_CHECK(fabs(result.element_stress[0]) < 1.0e-8,
+                "C3D8R 单向压力下 σxx 应为零");
+    for (i = 0; i < 8; ++i) {
+        SOLID_CHECK(fabs(result.nodal_stress[i * 6 + 2] + 10.0) < 1.0e-8,
+                    "C3D8R 压力输入节点 σzz 应为 -10");
+        SOLID_CHECK(fabs(result.nodal_stress[i * 6]) < 1.0e-8,
+                    "C3D8R 压力输入节点 σxx 应为零");
+    }
+    reaction_sum = 0.0;
+    for (i = 0; i < model.node_count * 3; ++i) {
+        reaction_sum += result.reactions[i];
+    }
+    SOLID_CHECK(fabs(reaction_sum - 10.0) < 1.0e-7,
+                "C3D8R 压力输入总反力应与压力合力平衡");
+    SOLID_CHECK(result.max_free_residual < 1.0e-8,
+                "C3D8R 压力输入自由节点残差过大");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&result);
+    status = parse_solid_case("cps4r_tension.inp", cps4r_tension, &model,
+                              &spec, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    status = ccx_analyze_static(&model, &spec, &result, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    SOLID_CHECK(fabs(result.displacements[1 * 3] - 1.0) < 1.0e-9,
+                "CPS4R 单轴节点 2 x 位移错误");
+    SOLID_CHECK(fabs(result.displacements[1 * 3 + 1]) < 1.0e-9,
+                "CPS4R 单轴节点 2 y 位移错误");
+    SOLID_CHECK(fabs(result.displacements[2 * 3] - 1.0) < 1.0e-9,
+                "CPS4R 单轴节点 3 x 位移错误");
+    SOLID_CHECK(fabs(result.displacements[2 * 3 + 1] + 0.3) < 1.0e-9,
+                "CPS4R 单轴节点 3 y 位移错误");
+    SOLID_CHECK(fabs(result.displacements[3 * 3 + 1] + 0.3) < 1.0e-9,
+                "CPS4R 单轴节点 4 y 位移错误");
+    SOLID_CHECK(fabs(result.element_stress[0] - 1000.0) < 1.0e-7,
+                "CPS4R 单轴 σxx 错误");
+    SOLID_CHECK(fabs(result.element_stress[1]) < 1.0e-7 &&
+                    fabs(result.element_stress[2]) < 1.0e-7 &&
+                    fabs(result.element_stress[3]) < 1.0e-7,
+                "CPS4R 单轴其余应力应为零");
+    SOLID_CHECK(fabs(result.element_strain[0] - 1.0) < 1.0e-9 &&
+                    fabs(result.element_strain[1] + 0.3) < 1.0e-9,
+                "CPS4R 单轴应变错误");
+    SOLID_CHECK(result.max_free_residual < 1.0e-8,
+                "CPS4R 单轴残差过大");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&result);
+    status = parse_solid_case("cpe4r_tension.inp", cpe4r_tension, &model,
+                              &spec, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    status = ccx_analyze_static(&model, &spec, &result, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    SOLID_CHECK(fabs(result.displacements[1 * 3] - 0.91) < 1.0e-9,
+                "CPE4R 单轴节点 2 x 位移错误");
+    SOLID_CHECK(fabs(result.displacements[2 * 3] - 0.91) < 1.0e-9,
+                "CPE4R 单轴节点 3 x 位移错误");
+    SOLID_CHECK(fabs(result.displacements[2 * 3 + 1] + 0.39) < 1.0e-9,
+                "CPE4R 单轴节点 3 y 位移错误");
+    SOLID_CHECK(fabs(result.displacements[3 * 3 + 1] + 0.39) < 1.0e-9,
+                "CPE4R 单轴节点 4 y 位移错误");
+    SOLID_CHECK(fabs(result.element_stress[0] - 1000.0) < 1.0e-7,
+                "CPE4R 单轴 σxx 错误");
+    SOLID_CHECK(fabs(result.element_stress[1]) < 1.0e-7,
+                "CPE4R 单轴 σyy 应为零");
+    SOLID_CHECK(fabs(result.element_stress[2] - 300.0) < 1.0e-7,
+                "CPE4R 单轴 σzz 应为 300");
+    SOLID_CHECK(result.max_free_residual < 1.0e-8,
+                "CPE4R 单轴残差过大");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
  * 读取模型节点某个坐标分量并乘以热膨胀应变 1e-3，用于温度输入位移检查。
  * model：模型；node：节点索引；axis：坐标轴 0、1、2。
  * 返回值：该节点自由热膨胀位移分量。
@@ -1106,6 +1534,8 @@ int main(int argc, char **argv)
     test_c3d8_pressure_input();
     test_c3d8_gravity_input();
     test_c3d8_temperature_input();
+    test_reduced_hourglass_stiffness();
+    test_reduced_static_inputs();
     if (g_solid_failures != 0) {
         fprintf(stderr, "实体测试失败：%d/%d 项检查未通过\n",
                 g_solid_failures, g_solid_checks);

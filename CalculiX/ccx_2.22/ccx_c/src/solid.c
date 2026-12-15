@@ -8,6 +8,8 @@
 #include <string.h>
 
 #define CCX_MATRIX_SINGULAR_TOL 1.0e-13
+/* 单点减缩积分单元的沙漏控制系数，与沙漏梯度积分共同决定稳定刚度。 */
+#define CCX_HOURGLASS_COEFFICIENT 0.01
 
 /* 一维三角形、四边形和四面体常用常数。 */
 static const double ccx_inv_sqrt3 = 0.57735026918962576451;
@@ -63,6 +65,24 @@ static const CcxQuadraturePoint quad4_rule_points[] = {
     {{-ccx_inv_sqrt3, ccx_inv_sqrt3, 0.0}, 1.0}
 };
 
+/*
+ * 四边形单点减缩积分规则和六面体单点减缩积分规则。
+ * 二维参考面积为 4，三维参考体积为 8，积分点位于自然坐标原点。
+ */
+static const CcxQuadraturePoint quad1_rule_points[] = {
+    {{0.0, 0.0, 0.0}, 4.0}
+};
+
+static const CcxQuadraturePoint hex1_rule_points[] = {
+    {{0.0, 0.0, 0.0}, 8.0}
+};
+
+/* 减缩单元用于质量和体力积分的完全积分规则视图。 */
+static const CcxQuadratureRule quad4_full_rule = {
+    (int)(sizeof(quad4_rule_points) / sizeof(quad4_rule_points[0])),
+    quad4_rule_points
+};
+
 static const CcxQuadraturePoint quad8_rule_points[] = {
     {{-ccx_gauss3_point, -ccx_gauss3_point, 0.0},
      ccx_gauss3_weight_outer * ccx_gauss3_weight_outer},
@@ -104,6 +124,11 @@ static const CcxQuadraturePoint hex8_rule_points[] = {
     {{ccx_inv_sqrt3, -ccx_inv_sqrt3, ccx_inv_sqrt3}, 1.0},
     {{ccx_inv_sqrt3, ccx_inv_sqrt3, ccx_inv_sqrt3}, 1.0},
     {{-ccx_inv_sqrt3, ccx_inv_sqrt3, ccx_inv_sqrt3}, 1.0}
+};
+
+static const CcxQuadratureRule hex8_full_rule = {
+    (int)(sizeof(hex8_rule_points) / sizeof(hex8_rule_points[0])),
+    hex8_rule_points
 };
 
 static const CcxQuadraturePoint hex20_rule_points[] = {
@@ -273,6 +298,10 @@ const CcxQuadratureRule *ccx_solid_quadrature(CcxElementType type)
         (int)(sizeof(quad4_rule_points) / sizeof(quad4_rule_points[0])),
         quad4_rule_points
     };
+    static const CcxQuadratureRule quad1_rule = {
+        (int)(sizeof(quad1_rule_points) / sizeof(quad1_rule_points[0])),
+        quad1_rule_points
+    };
     static const CcxQuadratureRule quad8_rule = {
         (int)(sizeof(quad8_rule_points) / sizeof(quad8_rule_points[0])),
         quad8_rule_points
@@ -288,6 +317,10 @@ const CcxQuadratureRule *ccx_solid_quadrature(CcxElementType type)
     static const CcxQuadratureRule hex8_rule = {
         (int)(sizeof(hex8_rule_points) / sizeof(hex8_rule_points[0])),
         hex8_rule_points
+    };
+    static const CcxQuadratureRule hex1_rule = {
+        (int)(sizeof(hex1_rule_points) / sizeof(hex1_rule_points[0])),
+        hex1_rule_points
     };
     static const CcxQuadratureRule hex20_rule = {
         (int)(sizeof(hex20_rule_points) / sizeof(hex20_rule_points[0])),
@@ -318,6 +351,9 @@ const CcxQuadratureRule *ccx_solid_quadrature(CcxElementType type)
     case CCX_ELEMENT_CPS4:
     case CCX_ELEMENT_CPE4:
         return &quad4_rule;
+    case CCX_ELEMENT_CPS4R:
+    case CCX_ELEMENT_CPE4R:
+        return &quad1_rule;
     case CCX_ELEMENT_CPS8:
     case CCX_ELEMENT_CPE8:
         return &quad8_rule;
@@ -327,6 +363,8 @@ const CcxQuadratureRule *ccx_solid_quadrature(CcxElementType type)
         return &tet4_rule;
     case CCX_ELEMENT_C3D8:
         return &hex8_rule;
+    case CCX_ELEMENT_C3D8R:
+        return &hex1_rule;
     case CCX_ELEMENT_C3D20:
         return &hex20_rule;
     case CCX_ELEMENT_C3D20R:
@@ -338,6 +376,378 @@ const CcxQuadratureRule *ccx_solid_quadrature(CcxElementType type)
     default:
         return NULL;
     }
+}
+
+/*
+ * 判断单元类型是否为采用单点减缩积分和沙漏控制的实体单元。
+ * type：单元类型。
+ * 返回值：是减缩积分实体单元返回 1，否则返回 0。
+ */
+static int solid_is_reduced_one_point(CcxElementType type)
+{
+    return type == CCX_ELEMENT_CPS4R || type == CCX_ELEMENT_CPE4R ||
+           type == CCX_ELEMENT_C3D8R;
+}
+
+/*
+ * 判断二维实体单元类型是否按平面应变矩阵计算。
+ * type：单元类型。
+ * 返回值：平面应变类型返回 1，平面应力类型或非二维类型返回 0。
+ */
+static int solid_plane_strain_type(CcxElementType type)
+{
+    return type == CCX_ELEMENT_CPE3 || type == CCX_ELEMENT_CPE4 ||
+           type == CCX_ELEMENT_CPE4R || type == CCX_ELEMENT_CPE6 ||
+           type == CCX_ELEMENT_CPE8;
+}
+
+/*
+ * 返回用于质量矩阵和体力载荷积分的规则。
+ * type：单元类型。减缩积分四节点四边形和八节点六面体的质量与体力使用
+ * 完全积分，使单元体积、总质量和总重力载荷保持精确；其他类型沿用其标准规则。
+ * 返回值：积分规则只读视图，无效类型返回 NULL。
+ */
+static const CcxQuadratureRule *solid_load_quadrature(CcxElementType type)
+{
+    if (type == CCX_ELEMENT_CPS4R || type == CCX_ELEMENT_CPE4R) {
+        return &quad4_full_rule;
+    }
+    if (type == CCX_ELEMENT_C3D8R) {
+        return &hex8_full_rule;
+    }
+    return ccx_solid_quadrature(type);
+}
+
+/*
+ * 计算沙漏稳定刚度所用的剪切模量。
+ * material：材料对象；shear：输出剪切模量；error：错误对象。
+ * 线弹性材料按 E/(2(1+nu)) 计算；超弹性材料按各模型初始小应变剪切模量计算。
+ * 返回值：成功返回 CCX_OK，参数无效返回相应错误码。
+ */
+static int solid_hourglass_shear_modulus(const CcxMaterial *material,
+                                         double *shear, CcxError *error)
+{
+    double value = 0.0;
+    int k;
+
+    if (material == NULL || shear == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "沙漏控制输入为空");
+        return error->code;
+    }
+    if (material->elastic_defined) {
+        if (!(material->young > 0.0) || !isfinite(material->young) ||
+            !(material->poisson > -1.0) || !(material->poisson < 0.5)) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "沙漏控制需要有效的弹性模量和泊松比");
+            return error->code;
+        }
+        value = material->young / (2.0 * (1.0 + material->poisson));
+    } else if (material->hyperelastic_defined) {
+        switch (material->hyperelastic_model) {
+        case 1:
+        case 3:
+            value = 2.0 * material->hyperelastic_c10;
+            break;
+        case 2:
+        case 6:
+            value = 2.0 * (material->hyperelastic_c10 +
+                           material->hyperelastic_c01);
+            break;
+        case 4:
+            value = material->hyperelastic_mu;
+            break;
+        case 5:
+            for (k = 0; k < material->hyperelastic_order; ++k) {
+                value += material->hyperelastic_ogden_mu[k];
+            }
+            break;
+        case 7:
+            value = 2.0 * material->hyperelastic_c10;
+            break;
+        default:
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "超弹性模型没有可用的初始剪切模量");
+            return error->code;
+        }
+    } else {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "沙漏控制需要弹性或超弹性材料");
+        return error->code;
+    }
+    if (!isfinite(value) || !(value > 0.0)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "沙漏控制剪切模量非正");
+        return error->code;
+    }
+    *shear = value;
+    return CCX_OK;
+}
+
+/*
+ * 构造四节点四边形或八节点六面体的正交沙漏模态向量。
+ * geometry：实体几何；modes：输出各沙漏模态的节点幅值，行数为模态数；
+ * mode_count：输出模态数；error：错误对象。
+ * 模态由自然坐标乘积生成，并相对于节点线性物理场 {1,X,Y,Z} 作双遍
+ * Gram-Schmidt 正交化，使沙漏刚度不作用于刚体平移、刚体转动和常应变场。
+ * 返回值：成功返回 CCX_OK，几何退化或类型不支持返回相应错误码。
+ */
+static int solid_hourglass_modes(const CcxSolidGeometry *geometry,
+                                 double modes[4][CCX_MAX_ELEMENT_NODES],
+                                 int *mode_count, CcxError *error)
+{
+    double basis[4][CCX_MAX_ELEMENT_NODES];
+    double base[4][CCX_MAX_ELEMENT_NODES];
+    double vector[CCX_MAX_ELEMENT_NODES];
+    const double (*natural_table)[3];
+    double center[3] = {0.0, 0.0, 0.0};
+    int base_count;
+    int basis_count;
+    int node;
+    int axis;
+    int mode;
+    int pass;
+    int b;
+    int i;
+    double dot;
+    double denominator;
+    double norm2;
+
+    memset(basis, 0, sizeof(basis));
+    memset(base, 0, sizeof(base));
+    if (geometry->dimension == 2 &&
+        geometry->info->family == CCX_SHAPE_QUAD4) {
+        natural_table = quad4_node_natural;
+        base_count = 1;
+    } else if (geometry->dimension == 3 &&
+               geometry->info->family == CCX_SHAPE_HEX8) {
+        natural_table = hex8_node_natural;
+        base_count = 4;
+    } else {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "沙漏控制只支持四边形和八节点六面体");
+        return error->code;
+    }
+    for (node = 0; node < geometry->node_count; ++node) {
+        for (axis = 0; axis < 3; ++axis) {
+            center[axis] += geometry->node_coordinates[node][axis];
+        }
+    }
+    for (axis = 0; axis < 3; ++axis) {
+        center[axis] /= (double)geometry->node_count;
+    }
+    basis_count = 1 + geometry->dimension;
+    for (node = 0; node < geometry->node_count; ++node) {
+        basis[0][node] = 1.0;
+        for (axis = 0; axis < geometry->dimension; ++axis) {
+            basis[axis + 1][node] =
+                geometry->node_coordinates[node][axis] - center[axis];
+        }
+    }
+    for (b = 0; b < basis_count; ++b) {
+        for (pass = 0; pass < 2; ++pass) {
+            for (i = 0; i < b; ++i) {
+                dot = 0.0;
+                for (node = 0; node < geometry->node_count; ++node) {
+                    dot += basis[b][node] * basis[i][node];
+                }
+                for (node = 0; node < geometry->node_count; ++node) {
+                    basis[b][node] -= dot * basis[i][node];
+                }
+            }
+        }
+        norm2 = 0.0;
+        for (node = 0; node < geometry->node_count; ++node) {
+            norm2 += basis[b][node] * basis[b][node];
+        }
+        if (norm2 <= 1.0e-12 * (double)geometry->node_count) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "单元几何退化，线性模态正交化失败");
+            return error->code;
+        }
+        norm2 = sqrt(norm2);
+        for (node = 0; node < geometry->node_count; ++node) {
+            basis[b][node] /= norm2;
+        }
+    }
+    for (node = 0; node < geometry->node_count; ++node) {
+        double r = natural_table[node][0];
+        double s = natural_table[node][1];
+        double t = natural_table[node][2];
+
+        if (geometry->dimension == 2) {
+            base[0][node] = r * s;
+        } else {
+            base[0][node] = r * s;
+            base[1][node] = s * t;
+            base[2][node] = t * r;
+            base[3][node] = r * s * t;
+        }
+    }
+    *mode_count = 0;
+    for (mode = 0; mode < base_count; ++mode) {
+        for (node = 0; node < geometry->node_count; ++node) {
+            vector[node] = base[mode][node];
+        }
+        for (pass = 0; pass < 2; ++pass) {
+            for (b = 0; b < basis_count; ++b) {
+                dot = 0.0;
+                denominator = 0.0;
+                for (node = 0; node < geometry->node_count; ++node) {
+                    dot += vector[node] * basis[b][node];
+                    denominator += basis[b][node] * basis[b][node];
+                }
+                if (denominator > 0.0) {
+                    dot /= denominator;
+                    for (node = 0; node < geometry->node_count; ++node) {
+                        vector[node] -= dot * basis[b][node];
+                    }
+                }
+            }
+            for (b = 0; b < *mode_count; ++b) {
+                dot = 0.0;
+                denominator = 0.0;
+                for (node = 0; node < geometry->node_count; ++node) {
+                    dot += vector[node] * modes[b][node];
+                    denominator += modes[b][node] * modes[b][node];
+                }
+                if (denominator > 0.0) {
+                    dot /= denominator;
+                    for (node = 0; node < geometry->node_count; ++node) {
+                        vector[node] -= dot * modes[b][node];
+                    }
+                }
+            }
+        }
+        norm2 = 0.0;
+        for (node = 0; node < geometry->node_count; ++node) {
+            norm2 += vector[node] * vector[node];
+        }
+        if (norm2 <= 1.0e-12 * (double)geometry->node_count) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "单元几何退化，沙漏模态正交化失败");
+            return error->code;
+        }
+        for (node = 0; node < geometry->node_count; ++node) {
+            modes[*mode_count][node] = vector[node];
+        }
+        ++(*mode_count);
+    }
+    return CCX_OK;
+}
+
+/*
+ * 把单点减缩积分单元的沙漏稳定刚度累加到单元刚度矩阵。
+ * geometry：实体几何；material：材料对象；stiffness：已按 dof*dof 扁平存储的
+ * 单元刚度矩阵，函数在其上累加沙漏贡献；error：错误对象。
+ * 沙漏刚度按各正交模态的物理梯度积分计算，每个模态的缩放为
+ * kappa*G*integral(|grad(N*gamma)|^2 dV)，其中 kappa 为沙漏控制系数。
+ * 返回值：成功返回 CCX_OK，输入无效或积分失败返回相应错误码。
+ */
+static int solid_hourglass_accumulate(const CcxSolidGeometry *geometry,
+                                      const CcxMaterial *material,
+                                      double *stiffness, CcxError *error)
+{
+    const CcxQuadratureRule *fill_rule;
+    CcxSolidShape shape;
+    double modes[4][CCX_MAX_ELEMENT_NODES];
+    double shear = 0.0;
+    double weight;
+    double gradient;
+    double integral;
+    double scale;
+    double value;
+    int mode_count = 0;
+    int node_count;
+    int dof_count;
+    int dof_per_node;
+    int dimension;
+    int mode;
+    int point;
+    int node;
+    int node_j;
+    int axis;
+    int component;
+    int status;
+
+    if (geometry == NULL || material == NULL || stiffness == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "沙漏刚度输入为空");
+        return error->code;
+    }
+    if (!solid_is_reduced_one_point(geometry->type)) {
+        return CCX_OK;
+    }
+    status = solid_hourglass_shear_modulus(material, &shear, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    memset(modes, 0, sizeof(modes));
+    status = solid_hourglass_modes(geometry, modes, &mode_count, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    node_count = geometry->node_count;
+    dof_per_node = geometry->dof_per_node;
+    dof_count = node_count * dof_per_node;
+    dimension = geometry->dimension;
+    fill_rule = (dimension == 2) ? &quad4_full_rule : &hex8_full_rule;
+    for (mode = 0; mode < mode_count; ++mode) {
+        integral = 0.0;
+        for (point = 0; point < fill_rule->point_count; ++point) {
+            status = ccx_solid_shape_evaluate(geometry,
+                                              &fill_rule->points[point],
+                                              &shape, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            weight = fill_rule->points[point].weight * shape.jacobian_det;
+            if (dimension == 2) {
+                weight *= geometry->thickness;
+            }
+            for (axis = 0; axis < dimension; ++axis) {
+                gradient = 0.0;
+                for (node = 0; node < node_count; ++node) {
+                    gradient += modes[mode][node] *
+                                shape.derivative_global[node][axis];
+                }
+                integral += weight * gradient * gradient;
+            }
+        }
+        scale = CCX_HOURGLASS_COEFFICIENT * shear * integral;
+        for (node = 0; node < node_count; ++node) {
+            for (node_j = 0; node_j < node_count; ++node_j) {
+                value = scale * modes[mode][node] * modes[mode][node_j];
+                for (component = 0; component < dof_per_node; ++component) {
+                    stiffness[(size_t)(node * dof_per_node + component) *
+                                  (size_t)dof_count +
+                              (size_t)(node_j * dof_per_node + component)] +=
+                        value;
+                }
+            }
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 计算单点减缩积分单元的沙漏稳定刚度矩阵。
+ * geometry：实体几何；material：材料对象；stiffness：输出 dof*dof 扁平矩阵，
+ * 非减缩积分单元输出全零矩阵；error：错误对象。
+ * 返回值：成功返回 CCX_OK，输入无效返回相应错误码。
+ */
+int ccx_solid_hourglass_stiffness(const CcxSolidGeometry *geometry,
+                                  const CcxMaterial *material,
+                                  double *stiffness, CcxError *error)
+{
+    int dof_count;
+
+    if (geometry == NULL || material == NULL || stiffness == NULL ||
+        geometry->node_count <= 0 || geometry->dof_per_node <= 0) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "沙漏刚度输入无效");
+        return error->code;
+    }
+    dof_count = geometry->node_count * geometry->dof_per_node;
+    memset(stiffness, 0, (size_t)dof_count * (size_t)dof_count *
+                             sizeof(*stiffness));
+    return solid_hourglass_accumulate(geometry, material, stiffness, error);
 }
 
 /*
@@ -921,10 +1331,7 @@ int ccx_solid_stiffness(const CcxSolidGeometry *geometry,
         return error->code;
     }
     status = ccx_elastic_solid_matrix(material, geometry->dimension,
-                                      geometry->type == CCX_ELEMENT_CPE3 ||
-                                          geometry->type == CCX_ELEMENT_CPE4 ||
-                                          geometry->type == CCX_ELEMENT_CPE6 ||
-                                          geometry->type == CCX_ELEMENT_CPE8,
+                                      solid_plane_strain_type(geometry->type),
                                       d_matrix, error);
     if (status != CCX_OK) {
         return status;
@@ -970,7 +1377,7 @@ int ccx_solid_stiffness(const CcxSolidGeometry *geometry,
             }
         }
     }
-    return CCX_OK;
+    return solid_hourglass_accumulate(geometry, material, stiffness, error);
 }
 
 /*
@@ -1003,7 +1410,7 @@ int ccx_solid_mass(const CcxSolidGeometry *geometry,
                       material->name);
         return error->code;
     }
-    rule = ccx_solid_quadrature(geometry->type);
+    rule = solid_load_quadrature(geometry->type);
     if (rule == NULL) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "实体单元没有积分规则");
         return error->code;
@@ -1422,7 +1829,7 @@ int ccx_solid_body_load(const CcxSolidGeometry *geometry, double density,
     }
     dof_count = geometry->node_count * geometry->dof_per_node;
     memset(load, 0, (size_t)dof_count * sizeof(*load));
-    rule = ccx_solid_quadrature(geometry->type);
+    rule = solid_load_quadrature(geometry->type);
     if (rule == NULL) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "实体单元没有积分规则");
         return error->code;
@@ -1488,10 +1895,7 @@ int ccx_solid_thermal_load(const CcxSolidGeometry *geometry,
         ccx_error_set(error, CCX_ERR_MODEL, 0, "温度载荷输入为空");
         return error->code;
     }
-    plane_strain = geometry->type == CCX_ELEMENT_CPE3 ||
-                   geometry->type == CCX_ELEMENT_CPE4 ||
-                   geometry->type == CCX_ELEMENT_CPE6 ||
-                   geometry->type == CCX_ELEMENT_CPE8;
+    plane_strain = solid_plane_strain_type(geometry->type);
     status = ccx_elastic_solid_matrix(material, geometry->dimension,
                                       plane_strain, d_matrix, error);
     if (status != CCX_OK) {
@@ -1582,10 +1986,7 @@ int ccx_solid_integration_results(const CcxSolidGeometry *geometry,
         ccx_error_set(error, CCX_ERR_MODEL, 0, "实体积分结果容量不足");
         return error->code;
     }
-    plane_strain = geometry->type == CCX_ELEMENT_CPE3 ||
-                   geometry->type == CCX_ELEMENT_CPE4 ||
-                   geometry->type == CCX_ELEMENT_CPE6 ||
-                   geometry->type == CCX_ELEMENT_CPE8;
+    plane_strain = solid_plane_strain_type(geometry->type);
     status = ccx_elastic_solid_matrix(material, geometry->dimension,
                                       plane_strain, d_matrix, error);
     if (status != CCX_OK) {
@@ -1943,6 +2344,19 @@ int ccx_solid_extrapolate_to_nodes(const CcxSolidGeometry *geometry,
     if (rule == NULL || rule->point_count != point_count) {
         ccx_error_set(error, CCX_ERR_MODEL, 0, "节点外推积分点数量不符");
         return error->code;
+    }
+    if (point_count == 1) {
+        memset(nodal_results, 0,
+               (size_t)geometry->node_count * (size_t)component_count *
+                   sizeof(*nodal_results));
+        for (i = 0; i < geometry->node_count; ++i) {
+            for (component = 0; component < component_count; ++component) {
+                nodal_results[(size_t)i * (size_t)component_count +
+                              (size_t)component] =
+                    point_values[component];
+            }
+        }
+        return CCX_OK;
     }
     natural[0] = 0.0;
     natural[1] = 0.0;

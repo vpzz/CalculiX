@@ -1137,6 +1137,40 @@ static int nl_solid_internal(const CcxNlElementCache *cache,
             }
         }
     }
+    if (cache->element->type == CCX_ELEMENT_C3D8R) {
+        double *hourglass;
+        size_t entry;
+        size_t entry_count = (size_t)dof_count * (size_t)dof_count;
+
+        hourglass = (double *)calloc(entry_count, sizeof(*hourglass));
+        if (hourglass == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配沙漏稳定刚度失败");
+            return error->code;
+        }
+        status = ccx_solid_hourglass_stiffness(
+            &cache->solid, cache->material, hourglass, error);
+        if (status == CCX_OK) {
+            for (i = 0; i < dof_count; ++i) {
+                value = 0.0;
+                for (j = 0; j < dof_count; ++j) {
+                    value += hourglass[(size_t)i * (size_t)dof_count +
+                                       (size_t)j] *
+                             u_local[j];
+                }
+                f_local[i] += value;
+            }
+            if (k_local != NULL) {
+                for (entry = 0; entry < entry_count; ++entry) {
+                    k_local[entry] += hourglass[entry];
+                }
+            }
+        }
+        free(hourglass);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
     if (point_count != NULL) {
         *point_count = rule->point_count;
     }

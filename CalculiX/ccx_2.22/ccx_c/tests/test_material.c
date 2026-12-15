@@ -187,6 +187,32 @@ static int build_cube_case(char *buffer, size_t size,
 }
 
 /*
+ * 把已构造的 C3D8 立方体输入中的单元类型改为 C3D8R。
+ * text：输入文本；size：缓冲区大小。
+ * 返回值：成功替换返回 1，找不到单元行或空间不足返回 0。
+ */
+static int switch_cube_to_c3d8r(char *text, size_t size)
+{
+    const char *old_text = "*ELEMENT,TYPE=C3D8,ELSET=EALL\n";
+    const char *new_text = "*ELEMENT,TYPE=C3D8R,ELSET=EALL\n";
+    char *position = strstr(text, old_text);
+    size_t old_length = strlen(old_text);
+    size_t new_length = strlen(new_text);
+    size_t tail_length;
+
+    if (position == NULL || new_length <= old_length) {
+        return 0;
+    }
+    tail_length = strlen(position + old_length) + 1;
+    if ((size_t)(position - text) + new_length + tail_length > size) {
+        return 0;
+    }
+    memmove(position + new_length, position + old_length, tail_length);
+    memcpy(position, new_text, new_length);
+    return 1;
+}
+
+/*
  * 按一维单轴应力关系构造与给定轴向总应变相容的塑性应变和应力。
  * material：J2 材料；total_axial_strain：轴向总应变；young：弹性模量；
  * plastic_strain：输出轴向等效塑性应变；stress：输出轴向应力。
@@ -1935,6 +1961,85 @@ static void test_peeq_print(void)
 }
 
 /*
+ * 检查 C3D8R 单轴立方体在 J2 塑性和 Neo-Hooke 超弹性下的解。
+ * 均匀单轴变形不激发沙漏模态，结果应与 C3D8 解析基线一致，同时验证
+ * 减缩积分单积分点历史、沙漏刚度分支和超弹性剪切模量回退路径。
+ */
+static void test_reduced_material_cube(void)
+{
+    static const char *const j2_material =
+        "*MATERIAL,NAME=M\n*ELASTIC\n200000.,0.3\n"
+        "*PLASTIC\n200.,0.\n300.,0.1\n";
+    static const char *const hyper_material =
+        "*MATERIAL,NAME=M\n*HYPERELASTIC,NEO HOOKE\n50.,0.001\n";
+    char text[8192];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double reaction_sum;
+    static const int fixed_nodes[4] = {0, 3, 4, 7};
+    int status;
+    int i;
+
+    MAT_REQUIRE(build_cube_case(text, sizeof(text), j2_material, "", "",
+                                "0.05,1.,1e-6,0.05", "", 260.0) &&
+                    switch_cube_to_c3d8r(text, sizeof(text)),
+                "构造 C3D8R 塑性立方体输入失败");
+    status = run_mat_case("mat_plastic_cube_r.inp", text, &model, &spec,
+                          &result, &error);
+    MAT_REQUIRE(status == CCX_OK, "C3D8R 塑性立方体应求解成功");
+    MAT_CHECK(result.is_nonlinear == 1 && result.is_material_nonlinear == 1,
+              "C3D8R 塑性立方体应标记材料非线性");
+    MAT_CHECK(fabs(result.displacements[3] - 0.0613) < 1.0e-8 &&
+                  fabs(result.displacements[7] + 0.03039) < 1.0e-8,
+              "C3D8R 塑性立方体位移应与解析基线一致");
+    reaction_sum = 0.0;
+    for (i = 0; i < 4; ++i) {
+        reaction_sum += result.reactions[fixed_nodes[i] * 3];
+    }
+    MAT_CHECK(fabs(reaction_sum + 260.0) < 1.0e-5,
+              "C3D8R 塑性立方体反力应平衡外载荷");
+    MAT_CHECK(result.element_ip_count[0] == 1 &&
+                  fabs(result.element_stress[0] - 260.0) < 1.0e-5 &&
+                  fabs(result.element_stress[1]) < 1.0e-5 &&
+                  fabs(result.element_equivalent_plastic_strain[0] - 0.06) <
+                      1.0e-7,
+              "C3D8R 塑性立方体单积分点应力与塑性应变错误");
+    MAT_CHECK(fabs(result.element_plastic_strain[1] + 0.03) < 1.0e-7 &&
+                  fabs(result.element_plastic_strain[2] + 0.03) < 1.0e-7,
+              "C3D8R 塑性立方体单积分点横向塑性应变错误");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    MAT_REQUIRE(build_cube_case(text, sizeof(text), hyper_material, "",
+                                ",NLGEOM", "0.1,1.,1e-6,0.1", "", 20.0) &&
+                    switch_cube_to_c3d8r(text, sizeof(text)),
+                "构造 C3D8R 超弹性立方体输入失败");
+    status = run_mat_case("mat_hyper_cube_r.inp", text, &model, &spec,
+                          &result, &error);
+    MAT_REQUIRE(status == CCX_OK, "C3D8R 超弹性立方体应求解成功");
+    MAT_CHECK(fabs(result.displacements[3] - 0.07266893) < 1.0e-6 &&
+                  fabs(result.displacements[7] + 0.03274844) < 1.0e-6,
+              "C3D8R 超弹性立方体位移应与基线一致");
+    MAT_CHECK(result.element_ip_count[0] == 1 &&
+                  fabs(result.element_stress[0] - 21.37721) < 1.0e-4 &&
+                  fabs(result.element_stress[1]) < 1.0e-5,
+              "C3D8R 超弹性单积分点 Cauchy 应力错误");
+    reaction_sum = 0.0;
+    for (i = 0; i < 4; ++i) {
+        reaction_sum += result.reactions[fixed_nodes[i] * 3];
+    }
+    MAT_CHECK(fabs(reaction_sum + 20.0) < 1.0e-5 &&
+                  result.max_free_residual < 1.0e-6,
+              "C3D8R 超弹性反力应与外载荷平衡");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
  * 运行全部阶段6材料非线性测试。
  * argc、argv：命令行参数，可选第一个参数为测试工作目录。
  * 返回值：全部通过返回 0，否则返回 1。
@@ -1955,6 +2060,7 @@ int main(int argc, char *argv[])
     test_plastic_cube_hardening();
     test_hyperelastic_cube();
     test_peeq_print();
+    test_reduced_material_cube();
     if (g_mat_failures == 0) {
         printf("材料非线性测试通过：%d 项检查\n", g_mat_checks);
     } else {

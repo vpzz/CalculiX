@@ -1,14 +1,14 @@
-# 阶段1至阶段9合并限制与阶段10/11扩展后当前限制
+# 阶段1至阶段9合并限制与阶段10/11/12扩展后当前限制
 
 ## 来源与合并口径
 
 - 检索范围为 DSH 会话目录 `/home/wg/.dsh/sessions/--home-wg-CCX--/` 中工作目录同为 `/home/wg/CCX` 的会话。
 - 共检索到 10 个其他会话，其中 7 个包含阶段 1 至阶段 8 的完成报告和“已知限制”；其余会话主要记录仓库合并、GitHub 同步和测试检查。
-- 阶段 9 的限制和验证内容来自当前会话及 `records/status.md`、`records/features.md`、`records/tests.md`。
+- 阶段 9 的限制和验证内容来自当前会话及 `records/status.md`、`records/features.md`、`records/tests.md`；阶段12减缩积分扩展的限制来自本轮实现和测试。
 - 本清单合并了各阶段完成报告中的限制，按当前代码状态去重；后续阶段已经补充或改变了原限制的，在“阶段来源与变化”中注明。
 - 当前有效限制以本清单和 `records/features.md` 为准；会话中的配置、凭据和与工程限制无关的内容未纳入本文件。
 
-## 阶段10/11扩展后的当前有效限制
+## 阶段10/11/12扩展后的当前有效限制
 
 本节记录阶段9之后新增功能带来的限制变化；下文“阶段1至阶段9原始合并限制”保留为历史基线，与本节冲突处以本节为准。
 
@@ -22,7 +22,7 @@
 
 ### 2. 单元、截面与几何
 
-- 新增 `C3D20R` 20 节点六面体 8 点（2x2x2）减缩积分，使用与 `C3D20` 相同的 HEX20 形状函数，节点外推采用 8 项三线性基；仍不支持 `C3D8R`、`CPS4R/CPE4R`、非协调单元和轴对称单元。
+- 新增 `C3D20R` 20 节点六面体 8 点（2x2x2）减缩积分，使用与 `C3D20` 相同的 HEX20 形状函数，节点外推采用 8 项三线性基。阶段12新增 `CPS4R`、`CPE4R`、`C3D8R` 单点减缩积分：二维四节点和三维八节点单元在自然坐标原点单点积分（权重 4/8），以正交沙漏模态、剪切模量和物理梯度积分构造沙漏稳定刚度（系数 0.01），质量与体力使用完全积分、热载荷沿用减缩积分、积分点结果仅在中心单点给出并常值外推到节点。非线性静力中 `C3D8R` 的沙漏力和切线按参考构型线性加入；二维非线性实体仍明确拒绝。仍不支持非协调单元、轴对称单元、减缩单元几何刚度中的沙漏项、减缩单元沙漏能量输出和减缩单元专用官方算例比较；大变形下参考构型沙漏稳定性的精度未单独评估。
 - 梁新增 `PIPE`、`BOX` 截面，并新增 `B31R`、`B32R` 单元名。`B31R/B32R` 在刚度、质量和结果中按 `B31/B32` 的 Timoshenko 梁力学计算，不等同于官方程序把梁展开为三维实体的离散；`PIPE` 用外半径和壁厚，`BOX` 用 `a,b,t1,t2,t3,t4`（`t1=+局部1, t2=-局部2, t3=-局部1, t4=+局部2`），扭转常数采用闭口薄壁 Bredt 公式，剪切修正系数取 0.5，BOX 为同心薄壁近似、不处理质心偏移。仍不支持 `GENERAL`、`OFFSET1/2`、`NODAL THICKNESS`、`ORIENTATION`、变截面、曲线 B32 和梁温度载荷的非线性路径。
 - 壳仍只支持平面、等厚、零偏移、各向同性材料；仍不支持非平面壳、复合材料、壳偏移、节点厚度、壳 `ORIENTATION`、壳非线性温度载荷和沙漏控制；`S4R`/`S8R` 的积分和结果限制保持不变。
 - 弹簧和阻尼器仍只支持线性形式、无质量；阻尼器在静力中仍只校验定义并提供零刚度。
@@ -40,7 +40,7 @@
 
 - 几何非线性静力仍只支持单个分析步，仍不支持二维实体单元、`*BOUNDARY` 非零与多点约束组合、梁/壳/桁架温度载荷；载荷仍按参考构型装配为死载荷，压力和重力不随当前构型更新；三维实体仍为总拉格朗日 St. Venant-Kirchhoff 格式，梁/壳仍为共旋局部小应力格式；大自由方程数下切线仍对称化后交给 SPOOLES。
 - 几何/材料/接触非线性静力结果仍只在 `.dat`/`.frd` 写出最终收敛状态；`.sta` 和 `.cvg` 现按每个收敛增量写出增量号、分析步时间、迭代次数和相对残差（分母取内力/外载范数较大者与 1.0 的较大值）。`*STATIC,DIRECT` 现支持，但失败时不自动回退。
-- 材料非线性仍只支持三维实体；J2 塑性现支持非软化 `ISOTROPIC`、`KINEMATIC` 和 `COMBINED` 硬化，`*CYCLIC HARDENING` 为 `COMBINED` 提供各向同性屈服半径曲线；仍不支持 `HARDENING=USER/JOHNSON COOK`、温度相关数据、软化负斜率、背应力/内部变量 `SDV` 输出和逐增量积分点历史输出；`NLGEOM` 下 J2 仍为总拉格朗日加法分解近似。随动/混合硬化切线由中心差分并对称化，每个积分点每次切线装配额外进行 12 次应力更新；曲线只允许非软化单调分段线性数据。
+- 材料非线性仍只支持三维实体；阶段12后 `C3D8R` 也可用于三维实体 J2 塑性和超弹性（单积分点历史、参考构型沙漏刚度，超弹性沙漏剪切模量取各模型初始剪切模量），但减缩单元与接触、三维二维混合等组合未单独验证。J2 塑性现支持非软化 `ISOTROPIC`、`KINEMATIC` 和 `COMBINED` 硬化，`*CYCLIC HARDENING` 为 `COMBINED` 提供各向同性屈服半径曲线；仍不支持 `HARDENING=USER/JOHNSON COOK`、温度相关数据、软化负斜率、背应力/内部变量 `SDV` 输出和逐增量积分点历史输出；`NLGEOM` 下 J2 仍为总拉格朗日加法分解近似。随动/混合硬化切线由中心差分并对称化，每个积分点每次切线装配额外进行 12 次应力更新；曲线只允许非软化单调分段线性数据。
 - 超弹性现支持 `NEO HOOKE`、`MOONEY-RIVLIN`、`YEOH`、`ARRUDA-BOYCE`、`OGDEN`（N=1 到 3）、`POLYNOMIAL`（N=1 到 3）和 `REDUCED POLYNOMIAL`（N=1 到 3）；一阶多项式和减缩多项式仍分别映射为 Mooney-Rivlin 和 Neo-Hooke，三阶及以下 Ogden 要求各 α_i 非零、Σμ_i 为正且各 D_i 为正，多项式要求 C10+C01（或减缩 C10）为正且各 D_i 为正。仍不支持不可压缩/混合单元、`D_i=0`、`*HYPERFOAM`、温度依赖数据、材料参数拟合和 N>3。超弹性切线仍由中心差分并对称化；Ogden 应力通过局部 3x3 Jacobi 特征分解计算。
 - 超弹性仍必须与 `*STEP,NLGEOM` 一起使用，且仍不支持温度载荷。
 - `*CREEP`、率相关塑性、黏弹性和 `*VISCO` 仍未实现，出现时明确报错；`*CYCLIC HARDENING` 只接受无温度依赖的两字段数据行。
@@ -78,8 +78,8 @@
 ### 9. 求解器与验证边界
 
 - 外部数值库仍只有 SPOOLES 和 ARPACK，均为适配调用；未新增并行或线程。
-- 自动测试现包含 `test_beam_section` 和 `test_hyperelastic` 两个独立测试程序；`test_core`、`test_solids`、`test_structures`、`test_eigen`、`test_nlgeom`、`test_material`、`test_contact`、`test_dynamics` 的检查数见 `records/tests.md`。
-- 官方自动算例新增 `simplebeampipe1`、`simplebeampipe2`（静力节点 1 vx）和 `simplebeampipe3`（6 阶模态频率），当前为 15 个官方算例、35 项比较；PIPE 和 B32R 采用上述简化梁模型，与官方 3D 扩张结果相对差约 0.8%~1.3%，自动比较容差为 2%。
+- 自动测试现包含 `test_beam_section` 和 `test_hyperelastic` 两个独立测试程序；`test_core`、`test_solids`、`test_structures`、`test_eigen`、`test_nlgeom`、`test_material`、`test_contact`、`test_dynamics` 的检查数见 `records/tests.md`。阶段12后 `test_solids` 为 3585 项、`test_nlgeom` 为 175 项、`test_material` 为 1119 项，自建断言合计 16314 项。
+- 官方自动算例新增 `simplebeampipe1`、`simplebeampipe2`（静力节点 1 vx）和 `simplebeampipe3`（6 阶模态频率），当前为 15 个官方算例、35 项比较；PIPE 和 B32R 采用上述简化梁模型，与官方 3D 扩张结果相对差约 0.8%~1.3%，自动比较容差为 2%。阶段12未新增官方自动算例：官方目录中仅有的 `C3D8R` 算例 `anipla_nl_st/dy_exp/dy_imp` 依赖 `*ELASTIC,TYPE=ORTHO`、多分析步/显式动力和 NLGEOM 塑性，`scheibejc` 依赖 Johnson-Cook 硬化和显式动力；`CPS4R/CPE4R` 没有可用的独立官方算例，故阶段12以自建单元和整体测试验证。
 - 阶段11未新增官方自动算例：`beamog.inp` 使用 Ogden N=1 且 `D1=0`（不可压缩，当前要求 `D_i>0`），`beampd.inp`/`beampik.inp` 使用多分析步和 C3D20 等未纳入的组合；相关兼容性已在 `records/tests.md` 登记，阶段11以自建解析和单元/整体测试验证。
 - 既有官方差异（`planestress3`、`section4`、`shell2`、`b31` 约 0.3% 位移差、自建 S4 悬臂约 3.1% 基线差、`beam8b` 高阶模态）仍保留。
 

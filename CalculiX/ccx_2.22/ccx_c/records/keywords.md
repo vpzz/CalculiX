@@ -5,7 +5,7 @@
 | 关键字 | 支持的选项和取值 | 数据行 | 处理位置 | 测试 |
 | --- | --- | --- | --- | --- |
 | `*NODE` | `NSET` | 节点号[,x[,y[,z]]] | `handle_node`、`parse_node_data` | 单杆、实体、梁壳、官方 b31 |
-| `*ELEMENT` | `TYPE=T3D2/CPS3/CPE3/CPS4/CPE4/CPS6/CPE6/CPS8/CPE8/C3D4/C3D6/C3D8/C3D10/C3D15/C3D20/C3D20R/B31/B32/B31R/B32R/S3/S4/S4R/S6/S8/S8R/SPRINGA/SPRING1/SPRING2/DASHPOTA/DASHPOT1/DASHPOT2`、`ELSET` | 单元号,节点连接，允许逗号续行 | `handle_element`、`parse_element_data` | 全部类型测试、官方算例 |
+| `*ELEMENT` | `TYPE=T3D2/CPS3/CPE3/CPS4/CPE4/CPS4R/CPE4R/CPS6/CPE6/CPS8/CPE8/C3D4/C3D6/C3D8/C3D8R/C3D10/C3D15/C3D20/C3D20R/B31/B32/B31R/B32R/S3/S4/S4R/S6/S8/S8R/SPRINGA/SPRING1/SPRING2/DASHPOTA/DASHPOT1/DASHPOT2`、`ELSET` | 单元号,节点连接，允许逗号续行 | `handle_element`、`parse_element_data` | 全部类型测试、官方算例、阶段12减缩积分单元测试 |
 | `*NSET` | `NSET` | 节点号列表 | `handle_nset`、`parse_nset_data` | 单杆、实体、梁壳输入 |
 | `*ELSET` | `ELSET` | 单元号列表 | `handle_elset`、`parse_elset_data` | 单杆、梁壳输入 |
 | `*BOUNDARY` | `AMPLITUDE` | 节点号或节点集名,起始自由度[,终止自由度[,指定位移值]]，自由度 1 到 6；非零值支持线性/非线性静力，动态/模态/屈曲仍只接受零值 | `handle_boundary`、`parse_boundary_data`、`apply_boundary` | 单杆、实体、梁扭转、壳弯曲、耦合、非线性指定位移与边界振幅测试 |

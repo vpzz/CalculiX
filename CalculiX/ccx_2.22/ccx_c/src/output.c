@@ -96,6 +96,8 @@ static int frd_element_type(CcxElementType type)
         return 8;
     case CCX_ELEMENT_CPS4:
     case CCX_ELEMENT_CPE4:
+    case CCX_ELEMENT_CPS4R:
+    case CCX_ELEMENT_CPE4R:
     case CCX_ELEMENT_S4:
     case CCX_ELEMENT_S4R:
         return 7;
@@ -111,6 +113,7 @@ static int frd_element_type(CcxElementType type)
     case CCX_ELEMENT_C3D4:
         return 3;
     case CCX_ELEMENT_C3D8:
+    case CCX_ELEMENT_C3D8R:
         return 1;
     case CCX_ELEMENT_C3D10:
         return 6;
