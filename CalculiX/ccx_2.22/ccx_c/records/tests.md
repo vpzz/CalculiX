@@ -16,7 +16,7 @@ make -C CalculiX/ccx_2.22/ccx_c test
 
 - 测试程序输出的“X 项检查”是 `test_core.c`、`test_solids.c`、`test_structures.c`、`test_eigen.c`、`test_nlgeom.c`、`test_material.c`、`test_contact.c`、`test_dynamics.c` 中 `CHECK`/`REQUIRE` 宏实际执行的断言次数，以及 `test_beam_section.c` 和 `test_hyperelastic.c` 自身的检查次数；不是测试算例数量，也不是官方算例数量。
 - 很多检查位于单元、节点、自由度或积分点循环内部，因此一次测试函数会累计大量检查。例如 `test_structures.c` 有多个测试函数，当前累计 10015 次断言检查。
-- 当前干净构建后自建测试的断言次数为：`test_core` 407、`test_solids` 5796、`test_structures` 10015、`test_eigen` 1360、`test_nlgeom` 695、`test_material` 3387、`test_contact` 241、`test_dynamics` 332、`test_beam_section` 78、`test_hyperelastic` 1604，合计 23915 次。
+- 当前干净构建后自建测试的断言次数为：`test_core` 407、`test_solids` 5796、`test_structures` 10015、`test_eigen` 1360、`test_nlgeom` 695、`test_material` 4446、`test_contact` 241、`test_dynamics` 332、`test_beam_section` 78、`test_hyperelastic` 1604，合计 24974 次（阶段31更新）。
 - 官方算例由 `tests/run_official_truss.sh`、`tests/run_official_solids.sh`、`tests/run_official_structures.sh`、`tests/run_official_eigen.sh`、`tests/run_official_nlgeom.sh`、`tests/run_official_dynamics.sh` 和 `tests/run_official_pipe.sh` 单独运行，每个比较项输出独立 `PASS`，不计入上述自建断言次数。
 - 阶段9集成检查由 `tests/check_phase9_integration.py` 运行，输出 4 组 `PASS`，不计入上述 C 断言次数，也不计入官方算例比较项。
 
@@ -482,3 +482,17 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | `test_plane_stress_temperature` | `CPS4` 自由热膨胀（三方向总应变 αΔT=0.001、应力零）；初始温度 100 与增量历史重放；0→100 度温度 ramp + 温度相关 E/塑性/膨胀，固定横向总应变，与历史重放比较应力/塑性/PEEQ/面外总应变；NT/ROT/PEEQ 的 DAT/FRD 块、节点温度、节点外推 σzz≈0 | 全部通过 |
 | `test_2d_plastic_rejections`（扩展） | `CPE4R`/`CPS4R`/`CAX4R`/`CAX8R` 二维减缩拒绝；`CPE4`/`CAX4`/`CPS3`/`CPS4`/`CPS6`/`CPS8` 的二维超弹性、蠕变、`NLGEOM` 拒绝；`CPE4`/`CPS4` 与 `*TIE`/`*CONTACT PAIR` 组合拒绝 | 全部通过 |
 | 回归与完整验证 | 阶段29 `CPE/CAX` 全部测试、其他既有测试、21 个官方算例 47 项比较、阶段9集成检查 4 组；干净构建 `make test`、ASan/UBSan 完整 `make test`、随后恢复普通干净构建并再次完整 `make test` | 全部通过 |
+
+## 阶段31二维减缩积分实体小应变 J2 塑性自建测试
+
+阶段31未新建独立 C 测试程序；在 `tests/test_material.c` 中新增 5 个二维减缩积分塑性测试函数并更新二维拒绝测试。自建断言总数由 23915 增至 24974（`test_material` 由 3387 增至 4446，+1059；`test_core` 407、`test_solids` 5796、`test_structures` 10015、`test_eigen` 1360、`test_nlgeom` 695、`test_contact` 241、`test_dynamics` 332、`test_beam_section` 78、`test_hyperelastic` 1604 保持不变）；阶段31未新增官方算例并保持 21 个官方算例、47 项比较全部回归通过（官方 `test/` 中二维塑性历史算例依赖 `NLGEOM`、多分析步或未支持卡片，未找到仅依赖已支持功能且含二维减缩单元 + `*PLASTIC` 的独立算例）。
+
+| 测试程序/函数 | 新增/更新覆盖 | 结果或关键检查 |
+| --- | --- | --- |
+| `test_2d_reduced_plastic_element_types` | `CPS4R`/`CPE4R`/`CAX4R`/`CAX8R` × 各向同性/随动/混合正例；积分点数量 1/1/1/4 与 `element_ip_offset`；单点/四点应力、应变、塑性应变、PEEQ 与材料点更新一致；`CPS4R`/`CAX4R`/`CAX8R` 单轴解析 `σxx=σyy=208.955…`、PEEQ=0.008955…、横向/面外应变=-0.004791…（组合硬化 `σ=200+3000εp`）；`CPE4R` 应满足 `εzz=0`、`σyy=0`；四种减缩类型与对应完全积分类型（CPS4/CPE4/CAX4/CAX8）在均匀应变场下位移、应力、应变、PEEQ 一致 | 全部通过 |
+| `test_2d_reduced_hourglass` | `CPS4R`/`CPE4R`/`CAX4R` 沙漏刚度为非零、对称，对刚体平移和常应变线性场零作用，对沙漏模态正稳定能量，`CAX4R` 径向沙漏能量大于轴向（环向 `u_r/r` 项）；线性静态与高屈服非线性路径在“常应变+沙漏激发载荷”下位移和反力一致；塑性材料组合载荷收敛产生 PEEQ；畸变网格非均匀加载与阶跃位移加载塑性收敛、反力与外载平衡 | 全部通过 |
+| `test_2d_reduced_cycle_and_output` | `CPS4R` 两单元平面应力条带加载-卸载-再加载：峰值 σxx=260、σyy=σzz=0、横向/面外应变、PEEQ=0.06、塑性应变、右端位移、反力平衡、加载保持参考一致、卸载残余与零反力、材料切线对称、DAT/FRD 应力/应变/PEEQ、节点外推与平均；`CPE4R` 两单元平面应变条带循环：σxx=260、σyy=0、正 σzz、εzz=0、PEEQ、反力、加载保持、卸载残余 σzz 与零反力 | 全部通过 |
+| `test_2d_reduced_axisym_and_cylinder` | `CAX4R`/`CAX8R` 单轴拉伸/压缩与径向应变根求解材料点一致、径向位移与半径成比例、顶面反力 `σ*3π`；径向约束环向 `2*pi*sigma_theta` 径向反力和 5000 轴向载荷平衡；内压 110 厚壁圆筒塑性 CAX4R 与 CAX4、CAX8R 与 CAX8 内壁径向位移在 1% 内一致；CAX8R 四点结果双线性外推与节点平均值、DAT 第 4 积分点行、FRD `PE` 节点值一致；四个积分点历史 | 全部通过 |
+| `test_2d_reduced_temperature` | `CPE4R` 初始温度 100 与 100 度材料点一致；0→100 度温度 ramp 与 `history_times` 增量历史重放一致；`CPS4R` 初始温度和温度 ramp 与平面应力面外应变/历史重放一致；`CAX4R`/`CAX8R` 初始温度 100 各积分点与 100 度材料点一致；NT/ROT/PEEQ 的 DAT/FRD 块、100 度节点温度、节点 PEEQ/应力外推 | 全部通过 |
+| `test_2d_plastic_rejections`（更新） | 移除 `CPE4R`/`CPS4R`/`CAX4R`/`CAX8R` 材料非线性拒绝检查；将四种二维减缩类型加入二维 `*HYPERELASTIC`、二维 `*CREEP`、二维 `*STEP,NLGEOM` 明确拒绝测试；接触/绑定拒绝扩展到 `CPE4R`/`CPS4R`（连同既有 CPE4/CPS4） | 全部通过 |
+| 回归与完整验证 | 阶段29/30 `CPE*`/`CPS*`/`CAX*` 完全积分塑性测试、其他既有测试、21 个官方算例 47 项比较、阶段9集成检查 4 组；干净构建 `make clean` + `make test`、ASan/UBSan 完整 `make test`、随后恢复普通干净构建并再次完整 `make test` | 全部通过 |

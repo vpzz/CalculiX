@@ -7,29 +7,45 @@
 /*
  * 判断二维实体单元类型是否属于小应变材料非线性支持范围。
  * type：单元类型。
- * 返回值：平面应变 CPE3/CPE4/CPE6/CPE8、平面应力 CPS3/CPS4/CPS6/CPS8
- * 或轴对称 CAX3/CAX4/CAX6/CAX8 完全积分单元返回 1，其余类型（含二维
- * 减缩单元）返回 0。
+ * 返回值：平面应变 CPE3/CPE4/CPE4R/CPE6/CPE8、平面应力
+ * CPS3/CPS4/CPS4R/CPS6/CPS8 或轴对称
+ * CAX3/CAX4/CAX4R/CAX6/CAX8/CAX8R 单元返回 1，其余类型返回 0。
  */
 int nl_solid_2d_material_supported(CcxElementType type)
 {
     return type == CCX_ELEMENT_CPE3 || type == CCX_ELEMENT_CPE4 ||
+           type == CCX_ELEMENT_CPE4R ||
            type == CCX_ELEMENT_CPE6 || type == CCX_ELEMENT_CPE8 ||
            type == CCX_ELEMENT_CPS3 || type == CCX_ELEMENT_CPS4 ||
+           type == CCX_ELEMENT_CPS4R ||
            type == CCX_ELEMENT_CPS6 || type == CCX_ELEMENT_CPS8 ||
            type == CCX_ELEMENT_CAX3 || type == CCX_ELEMENT_CAX4 ||
-           type == CCX_ELEMENT_CAX6 || type == CCX_ELEMENT_CAX8;
+           type == CCX_ELEMENT_CAX4R ||
+           type == CCX_ELEMENT_CAX6 || type == CCX_ELEMENT_CAX8 ||
+           type == CCX_ELEMENT_CAX8R;
 }
 
 /*
  * 判断二维实体单元是否按平面应力条件求解面外应变。
  * type：单元类型。
- * 返回值：CPS3/CPS4/CPS6/CPS8 返回 1，其余类型返回 0。
+ * 返回值：CPS3/CPS4/CPS4R/CPS6/CPS8 返回 1，其余类型返回 0。
  */
 static int nl_solid_plane_stress_type(CcxElementType type)
 {
     return type == CCX_ELEMENT_CPS3 || type == CCX_ELEMENT_CPS4 ||
+           type == CCX_ELEMENT_CPS4R ||
            type == CCX_ELEMENT_CPS6 || type == CCX_ELEMENT_CPS8;
+}
+
+/*
+ * 判断二维实体单元类型是否为需要沙漏稳定项的单点减缩积分单元。
+ * type：单元类型。
+ * 返回值：CPS4R、CPE4R 或 CAX4R 返回 1，其余类型返回 0。
+ */
+static int nl_solid_reduced_2d_hourglass_type(CcxElementType type)
+{
+    return type == CCX_ELEMENT_CPS4R || type == CCX_ELEMENT_CPE4R ||
+           type == CCX_ELEMENT_CAX4R;
 }
 
 /*
@@ -114,7 +130,9 @@ static void nl_solid_b_matrix_2d(const CcxSolidGeometry *geometry,
  * 小应变材料非线性：平面应变按 [xx,yy,0,xy,0,0] 应变装配，轴对称使用
  * [rr,轴向,环向,rz,0,0] 应变和 2*pi*r 体积测度，平面应力把面外应变作为未知
  * 量求解 σzz=0 并缩聚面内一致切线；二维装配仅使用与二维自由度对应的 B 行，
- * 但材料更新始终使用完整六分量应变和切线。
+ * 但材料更新始终使用完整六分量应变和切线。二维单点减缩单元（CPS4R、CPE4R、
+ * CAX4R）在单点本构积分后按参考构型累加沙漏稳定内力和切线，CAX8R 的 2x2
+ * 减缩积分不设沙漏项。
  */
 int nl_solid_internal(const CcxNlElementCache *cache,
                              const double *u_local, double *f_local,
@@ -177,7 +195,7 @@ int nl_solid_internal(const CcxNlElementCache *cache,
         !nl_solid_2d_material_supported(cache->element->type)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "二维实体的材料非线性只支持平面应变、平面应力和"
-                      "轴对称完全积分实体单元：%" PRId64,
+                      "轴对称二维实体单元：%" PRId64,
                       cache->element->id);
         return error->code;
     }
@@ -475,7 +493,15 @@ int nl_solid_internal(const CcxNlElementCache *cache,
             }
         }
     }
-    if (cache->element->type == CCX_ELEMENT_C3D8R) {
+    /*
+     * 单点减缩积分实体（三维 C3D8R 和二维 CPS4R/CPE4R/CAX4R）在单点本构
+     * 积分后按参考构型沙漏刚度累加内力 K_hg*u 与常切线 K_hg；沙漏刚度对
+     * 刚体运动、常应变场零作用，材料切线/历史仍由单点本构给出。CAX8R 为
+     * 2x2 减缩积分，与 C3D20R 约定一致不设沙漏项。
+     */
+    if (cache->element->type == CCX_ELEMENT_C3D8R ||
+        (dimension == 2 &&
+         nl_solid_reduced_2d_hourglass_type(cache->element->type))) {
         double *hourglass;
         double hourglass_temperature = 0.0;
         CcxMaterial hourglass_material;

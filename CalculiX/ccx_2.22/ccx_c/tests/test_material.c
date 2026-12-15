@@ -1,4 +1,5 @@
 #include "analysis.h"
+#include "element.h"
 #include "input.h"
 #include "material.h"
 #include "material_nl.h"
@@ -422,6 +423,30 @@ static const char *const plane_stress_strip_mesh_2d =
     "*NSET,NSET=RIGHT\n3,6\n";
 
 /*
+ * 两单元平面应力 CPS4R 条带网格：与平面应力条带几何相同，长度 2、高度 1、
+ * 厚度 1，节点集 LEFT 和 RIGHT。
+ */
+static const char *const plane_stress_cps4r_strip_mesh_2d =
+    "*NODE,NSET=NALL\n"
+    "1,0,0\n2,1,0\n3,2,0\n4,0,1\n5,1,1\n6,2,1\n"
+    "*ELEMENT,TYPE=CPS4R,ELSET=EALL\n"
+    "1,1,2,5,4\n2,2,3,6,5\n"
+    "*NSET,NSET=LEFT\n1,4\n"
+    "*NSET,NSET=RIGHT\n3,6\n";
+
+/*
+ * 两单元平面应变 CPE4R 条带网格：与平面应变条带几何相同，长度 2、高度 1、
+ * 厚度 1，节点集 LEFT 和 RIGHT。
+ */
+static const char *const plane_strain_cpe4r_strip_mesh_2d =
+    "*NODE,NSET=NALL\n"
+    "1,0,0\n2,1,0\n3,2,0\n4,0,1\n5,1,1\n6,2,1\n"
+    "*ELEMENT,TYPE=CPE4R,ELSET=EALL\n"
+    "1,1,2,5,4\n2,2,3,6,5\n"
+    "*NSET,NSET=LEFT\n1,4\n"
+    "*NSET,NSET=RIGHT\n3,6\n";
+
+/*
  * 单 CPS4 平面应力单元网格：单位正方形，节点集 LEFT、BOT 和 RIGHT，
  * 用于自由热膨胀等需要最小约束的算例。
  */
@@ -476,6 +501,28 @@ static const char *const axisym_quad_mesh_2d =
     "*NSET,NSET=TOP\n3,4\n";
 static const char *const axisym_quad_section_2d =
     "*SOLID SECTION,ELSET=EALL,MATERIAL=M\n";
+
+/*
+ * 单 CAX4R 轴对称网格：半径 1 到 2、轴向长度 1，节点集 BOT 和 TOP。
+ */
+static const char *const axisym_cax4r_mesh_2d =
+    "*NODE,NSET=NALL\n"
+    "1,1,0\n2,2,0\n3,2,1\n4,1,1\n"
+    "*ELEMENT,TYPE=CAX4R,ELSET=EALL\n1,1,2,3,4\n"
+    "*NSET,NSET=BOT\n1,2\n"
+    "*NSET,NSET=TOP\n3,4\n";
+
+/*
+ * 单 CAX8R 轴对称网格：半径 1 到 2、轴向长度 1，边中点按 CAX8 顺序编号，
+ * 节点集 BOT 和 TOP。
+ */
+static const char *const axisym_cax8r_mesh_2d =
+    "*NODE,NSET=NALL\n"
+    "1,1,0\n2,2,0\n3,2,1\n4,1,1\n"
+    "5,1.5,0\n6,2,0.5\n7,1.5,1\n8,1,0.5\n"
+    "*ELEMENT,TYPE=CAX8R,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n"
+    "*NSET,NSET=BOT\n1,2,5\n"
+    "*NSET,NSET=TOP\n3,4,7\n";
 
 /*
  * 构造完整的二维实体非线性输入文本。
@@ -619,6 +666,78 @@ static int build_2d_type_case(char *buffer, size_t size,
     return build_2d_case(buffer, size, mesh, material_block, section,
                          boundary, "", step_options, "*STATIC,DIRECT",
                          "1.,1.,1.,1.", "", "", print_block_2d_default, "");
+}
+
+/*
+ * 构造二维单点减缩实体带沙漏激发载荷的输入文本。
+ * buffer、size：输出缓冲区及字节数；element_type：CPS4R、CPE4R 或 CAX4R；
+ * material_block：材料文本；linear：非零时构造线弹性 *STATIC 单增量输入，
+ * 否则构造 *STATIC,DIRECT 多增量输入。
+ * 返回值：成功返回 1，类型无效或缓冲区不足返回 0。
+ * 平面单元采用单位正方形、左端约束 x、底边约束 y、右端指定位移 0.01 并叠加
+ * 顶面反对称 y 向节点力 ±100；轴对称单元采用 r=1..2、z=0..1 单 CAX4R 单元、
+ * 底边约束两个自由度、顶边指定轴向位移 0.01 并叠加顶面反对称径向节点力 ±100。
+ * 该载荷在单点常应变之外激发沙漏模态，用于核对非线性路径沙漏内力/切线与
+ * 线性沙漏刚度一致。
+ */
+static int build_2d_reduced_hourglass_case(char *buffer, size_t size,
+                                           const char *element_type,
+                                           const char *material_block,
+                                           int linear)
+{
+    CcxElementType type;
+    char text[8192];
+    size_t used = 0;
+    int axisymmetric;
+    int status;
+
+    if (!ccx_element_type_from_name(element_type, &type)) {
+        return 0;
+    }
+    axisymmetric = ccx_element_type_is_axisymmetric(type);
+    if (axisymmetric) {
+        if (!append_format(
+                text, sizeof(text), &used,
+                "*NODE,NSET=NALL\n"
+                "1,1,0\n2,2,0\n3,2,1\n4,1,1\n"
+                "*ELEMENT,TYPE=%s,ELSET=EALL\n1,1,2,3,4\n"
+                "*NSET,NSET=BOT\n1,2\n*NSET,NSET=TOP\n3,4\n"
+                "%s*SOLID SECTION,ELSET=EALL,MATERIAL=M\n"
+                "*BOUNDARY\nBOT,2,2\nTOP,2,2,0.01\n"
+                "*STEP\n%s\n%s\n"
+                "*CLOAD\n3,1,100.\n4,1,-100.\n"
+                "*NODE PRINT,NSET=NALL\nU,RF\n"
+                "*EL PRINT,ELSET=EALL\nS,E,PEEQ\n*END STEP\n",
+                element_type, material_block,
+                linear ? "*STATIC" : "*STATIC,DIRECT",
+                linear ? "1.,1." : "0.1,1.,0.1,0.1")) {
+            return 0;
+        }
+    } else {
+        if (!append_format(
+                text, sizeof(text), &used,
+                "*NODE,NSET=NALL\n"
+                "1,0,0\n2,1,0\n3,1,1\n4,0,1\n"
+                "*ELEMENT,TYPE=%s,ELSET=EALL\n1,1,2,3,4\n"
+                "*NSET,NSET=LEFT\n1,4\n*NSET,NSET=BOT\n1,2\n"
+                "*NSET,NSET=RIGHT\n2,3\n"
+                "%s*SOLID SECTION,ELSET=EALL,MATERIAL=M\n1.\n"
+                "*BOUNDARY\nLEFT,1,1\nBOT,2,2\nRIGHT,1,1,0.01\n"
+                "*STEP\n%s\n%s\n"
+                "*CLOAD\n3,2,100.\n4,2,-100.\n"
+                "*NODE PRINT,NSET=NALL\nU,RF\n"
+                "*EL PRINT,ELSET=EALL\nS,E,PEEQ\n*END STEP\n",
+                element_type, material_block,
+                linear ? "*STATIC" : "*STATIC,DIRECT",
+                linear ? "1.,1." : "0.1,1.,0.1,0.1")) {
+            return 0;
+        }
+    }
+    status = snprintf(buffer, size, "%s", text);
+    if (status < 0 || (size_t)status >= size) {
+        return 0;
+    }
+    return 1;
 }
 
 /*
@@ -4536,8 +4655,6 @@ static void test_2d_plastic_temperature(void)
  */
 static void test_2d_plastic_rejections(void)
 {
-    static const char *const reduced_types[4] = {"CPE4R", "CPS4R", "CAX4R",
-                                                 "CAX8R"};
     static const char *const hyper_material =
         "*MATERIAL,NAME=M\n*HYPERELASTIC,NEO HOOKE\n50.,0.001\n";
     static const char *const creep_material =
@@ -4552,24 +4669,12 @@ static void test_2d_plastic_rejections(void)
     int status;
     int i;
 
-    for (i = 0; i < 4; ++i) {
-        MAT_REQUIRE(build_2d_type_case(text, sizeof(text), reduced_types[i],
-                                       material_2d_j2_isotropic, ""),
-                    "构造二维减缩单元拒绝算例失败");
-        snprintf(name, sizeof(name), "%s%s.inp", name_prefix,
-                 reduced_types[i]);
-        status = run_mat_case(name, text, &model, &spec, &result, &error);
-        MAT_CHECK(status != CCX_OK &&
-                      strstr(error.message, "二维实体") != NULL,
-                  "二维减缩单元材料非线性应明确报错");
-        ccx_static_result_free(&result);
-        ccx_analysis_spec_free(&spec);
-        ccx_model_free(&model);
-    }
     {
-        static const char *const types[6] = {"CPE4", "CAX4", "CPS3", "CPS4",
-                                             "CPS6", "CPS8"};
-        for (i = 0; i < 6; ++i) {
+        static const char *const types[10] = {
+            "CPE4", "CAX4", "CPS3", "CPS4", "CPS6",
+            "CPS8", "CPE4R", "CPS4R", "CAX4R", "CAX8R"
+        };
+        for (i = 0; i < 10; ++i) {
             MAT_REQUIRE(build_2d_type_case(text, sizeof(text), types[i],
                                            hyper_material, ""),
                         "构造二维超弹性拒绝算例失败");
@@ -4610,9 +4715,10 @@ static void test_2d_plastic_rejections(void)
         }
     }
     {
-        static const char *const types[2] = {"CPE4", "CPS4"};
+        static const char *const types[4] = {"CPE4", "CPS4", "CPE4R",
+                                             "CPS4R"};
         int j;
-        for (i = 0; i < 2; ++i) {
+        for (i = 0; i < 4; ++i) {
             for (j = 0; j < 2; ++j) {
                 MAT_REQUIRE(build_2d_contact_case_text(text, sizeof(text), j,
                                                        types[i]),
@@ -5765,6 +5871,1581 @@ static void test_plane_stress_temperature(void)
 }
 
 /*
+ * 计算矩阵与向量乘积的最大绝对分量。
+ * matrix：count*count 行主序矩阵；vector：count 长度向量；count：矩阵维数。
+ * 返回值：各分量绝对值的最大值，用于检查沙漏刚度对刚体和线性场的零作用。
+ */
+static double max_matrix_vector_residual(const double *matrix,
+                                         const double *vector, int count)
+{
+    double maximum = 0.0;
+    int i;
+    int j;
+
+    for (i = 0; i < count; ++i) {
+        double value = 0.0;
+        for (j = 0; j < count; ++j) {
+            value += matrix[(size_t)i * (size_t)count + (size_t)j] *
+                     vector[j];
+        }
+        if (fabs(value) > maximum) {
+            maximum = fabs(value);
+        }
+    }
+    return maximum;
+}
+
+/*
+ * 计算向量关于对称矩阵的二次型。
+ * matrix：count*count 行主序矩阵；vector：count 长度向量；count：矩阵维数。
+ * 返回值：v^T K v，用于核对沙漏模态的稳定能量。
+ */
+static double matrix_quadratic_form(const double *matrix,
+                                    const double *vector, int count)
+{
+    double energy = 0.0;
+    int i;
+    int j;
+
+    for (i = 0; i < count; ++i) {
+        double value = 0.0;
+        for (j = 0; j < count; ++j) {
+            value += matrix[(size_t)i * (size_t)count + (size_t)j] *
+                     vector[j];
+        }
+        energy += vector[i] * value;
+    }
+    return energy;
+}
+
+/*
+ * 构造轴对称厚壁圆筒内压塑性输入文本。
+ * buffer、size：输出缓冲区及字节数；element_type：CAX4、CAX4R、CAX8 或
+ * CAX8R。返回值：成功返回 1，类型无效或缓冲区不足返回 0。
+ * 圆筒内半径 1、外半径 2、高度 1：四节点类型使用 4 个径向单元，八节点类型
+ * 使用 2 个径向单元；底边轴向约束、顶边自由，内表面 EINNER 施加 P4 压力 110；
+ * 材料为各向同性 J2 塑性 E=200000、ν=0.3、屈服应力 200+1000*εp；分析步为
+ * *STATIC,DIRECT 十增量并写出 S、E、PEEQ 打印和文件输出。
+ */
+static int build_axisym_cylinder_plastic_case(char *buffer, size_t size,
+                                              const char *element_type)
+{
+    CcxElementType type;
+    const CcxElementTypeInfo *info;
+    char mesh[2048];
+    size_t used = 0;
+
+    if (!ccx_element_type_from_name(element_type, &type)) {
+        return 0;
+    }
+    info = ccx_element_type_info(type);
+    if (info == NULL) {
+        return 0;
+    }
+    if (info->family == CCX_SHAPE_QUAD4) {
+        if (!append_format(
+                mesh, sizeof(mesh), &used,
+                "*NODE,NSET=NALL\n"
+                "1,1,0\n2,1.25,0\n3,1.5,0\n4,1.75,0\n5,2,0\n"
+                "6,1,1\n7,1.25,1\n8,1.5,1\n9,1.75,1\n10,2,1\n"
+                "*ELEMENT,TYPE=%s,ELSET=EALL\n"
+                "1,1,2,7,6\n2,2,3,8,7\n3,3,4,9,8\n4,4,5,10,9\n"
+                "*NSET,NSET=NBOT\n1,2,3,4,5\n"
+                "*ELSET,ELSET=EINNER\n1\n",
+                element_type)) {
+            return 0;
+        }
+    } else if (info->family == CCX_SHAPE_QUAD8) {
+        if (!append_format(
+                mesh, sizeof(mesh), &used,
+                "*NODE,NSET=NALL\n"
+                "1,1,0\n2,1.5,0\n3,1.5,1\n4,1,1\n5,1.25,0\n"
+                "6,1.5,0.5\n7,1.25,1\n8,1,0.5\n9,2,0\n10,2,1\n"
+                "11,1.75,0\n12,2,0.5\n13,1.75,1\n"
+                "*ELEMENT,TYPE=%s,ELSET=EALL\n"
+                "1,1,2,3,4,5,6,7,8\n2,2,9,10,3,11,12,13,6\n"
+                "*NSET,NSET=NBOT\n1,2,5,9,11\n"
+                "*ELSET,ELSET=EINNER\n1\n",
+                element_type)) {
+            return 0;
+        }
+    } else {
+        return 0;
+    }
+    return build_2d_case(
+        buffer, size, mesh,
+        "*MATERIAL,NAME=M\n*ELASTIC\n200000.,0.3\n"
+        "*PLASTIC\n200.,0.\n300.,0.1\n",
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=M\n1.0\n",
+        "*BOUNDARY\nNBOT,2,2\n", "", "", "*STATIC,DIRECT",
+        "0.05,1.,0.05,0.05", "", "*DLOAD\nEINNER,P4,110.\n",
+        "*NODE PRINT,NSET=NALL\nU,RF\n*EL PRINT,ELSET=EALL\nS,E,PEEQ\n",
+        "*NODE FILE\nU\n*EL FILE\nS,E,PEEQ\n");
+}
+
+/*
+ * 测试二维减缩积分实体 CPS4R/CPE4R/CAX4R/CAX8R 的 J2 塑性正例。
+ * 覆盖各向同性、随动、混合硬化；检查积分点数量（1/1/1/4）、应力、应变、
+ * 塑性应变、PEEQ、平面应力面外应力和应变、平面应变 εzz、轴对称单轴解析、
+ * 材料点一致性以及与完全积分单元在均匀应变场下的结果一致性。
+ */
+static void test_2d_reduced_plastic_element_types(void)
+{
+    static const char *const types[4] = {"CPS4R", "CPE4R", "CAX4R",
+                                         "CAX8R"};
+    static const int expected_ip[4] = {1, 1, 1, 4};
+    static const char *const materials[3] = {
+        material_2d_j2_isotropic, material_2d_j2_kinematic,
+        material_2d_j2_combined
+    };
+    static const char *const pairs[4][2] = {
+        {"CPS4R", "CPS4"}, {"CPE4R", "CPE4"},
+        {"CAX4R", "CAX4"}, {"CAX8R", "CAX8"}
+    };
+    const double young = 200000.0;
+    const double poisson = 0.3;
+    const double yield0 = 200.0;
+    const double slope = 1000.0;
+    const double axial = 0.01;
+    const double ep_iso = (young * axial - yield0) / (young + slope);
+    const double sigma_iso = yield0 + slope * ep_iso;
+    const double lat_iso = -poisson * sigma_iso / young - 0.5 * ep_iso;
+    const double ep_comb = (young * axial - yield0) /
+                           (young + 3.0 * slope);
+    const double sigma_comb = yield0 + 3.0 * slope * ep_comb;
+    const double lat_comb = -poisson * sigma_comb / young -
+                            0.5 * ep_comb;
+    char text[8192];
+    char name[128];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxModel full_model;
+    CcxAnalysisSpec full_spec;
+    CcxStaticResult full_result;
+    CcxError error;
+    CcxMaterialPointResult point;
+    double strain[6];
+    double stress[6];
+    double plastic[6];
+    double ep;
+    double sigma;
+    double lateral;
+    int axial_component;
+    int lateral_component[2];
+    size_t base;
+    int status;
+    int i;
+    int m;
+    int ip;
+    int j;
+
+    for (m = 0; m < 3; ++m) {
+        for (i = 0; i < 4; ++i) {
+            MAT_REQUIRE(build_2d_type_case(text, sizeof(text), types[i],
+                                           materials[m], ""),
+                        "构造二维减缩单元塑性类型算例失败");
+            snprintf(name, sizeof(name), "mat_red_type_%s_%d.inp", types[i],
+                     m);
+            status = run_mat_case(name, text, &model, &spec, &result, &error);
+            MAT_REQUIRE(status == CCX_OK, error.message);
+            MAT_CHECK(result.is_nonlinear == 1 &&
+                          result.is_material_nonlinear == 1 &&
+                          result.max_free_residual < 1.0e-6,
+                      "二维减缩单元塑性算例应标记材料非线性并满足残差");
+            MAT_CHECK(model.element_count == 1,
+                      "二维减缩单元类型算例应只有一个单元");
+            MAT_CHECK(result.element_ip_count[0] == expected_ip[i] &&
+                          result.element_ip_offset[1] ==
+                              (ccx_int)expected_ip[i],
+                      "二维减缩单元积分点数量或不变量偏移错误");
+            ep = (m == 2) ? ep_comb : ep_iso;
+            sigma = (m == 2) ? sigma_comb : sigma_iso;
+            lateral = (m == 2) ? lat_comb : lat_iso;
+            for (ip = 0; ip < expected_ip[i]; ++ip) {
+                base = (size_t)ip * 6;
+                for (j = 0; j < 6; ++j) {
+                    strain[j] = result.element_strain[base + (size_t)j];
+                    stress[j] = result.element_stress[base + (size_t)j];
+                    plastic[j] = result.element_plastic_strain[base +
+                                                              (size_t)j];
+                }
+                if (m == 0) {
+                    status = evaluate_material_point(&model, 0.0, strain,
+                                                     &point, &error);
+                    MAT_REQUIRE(status == CCX_OK, error.message);
+                    for (j = 0; j < 6; ++j) {
+                        MAT_CHECK(fabs(stress[j] - point.stress[j]) <=
+                                      1.0e-5 *
+                                          fmax(1.0, fabs(point.stress[j])),
+                                  "二维减缩积分点应力应与材料点更新一致");
+                        MAT_CHECK(fabs(plastic[j] -
+                                       point.history.plastic_strain[j]) <=
+                                      1.0e-5,
+                                  "二维减缩塑性应变应与材料点更新一致");
+                    }
+                    MAT_CHECK(fabs(result.element_equivalent_plastic_strain[
+                                       (size_t)ip] -
+                                   point.history.equivalent_plastic_strain) <=
+                                  1.0e-6,
+                              "二维减缩 PEEQ 应与材料点更新一致");
+                }
+                if (strcmp(types[i], "CPE4R") != 0) {
+                    if (strcmp(types[i], "CPS4R") == 0) {
+                        axial_component = 0;
+                        lateral_component[0] = 1;
+                        lateral_component[1] = 2;
+                    } else {
+                        axial_component = 1;
+                        lateral_component[0] = 0;
+                        lateral_component[1] = 2;
+                    }
+                    MAT_CHECK(fabs(stress[axial_component] - sigma) <=
+                                  1.0e-5 * fmax(1.0, fabs(sigma)) &&
+                                  fabs(stress[lateral_component[0]]) < 1.0e-5 &&
+                                  fabs(stress[lateral_component[1]]) < 1.0e-5,
+                              "二维减缩单轴应力应满足 σxx=σ(εp)、σyy=σzz=0");
+                    MAT_CHECK(fabs(strain[axial_component] - axial) <
+                                  1.0e-10 &&
+                                  fabs(strain[lateral_component[0]] -
+                                       lateral) < 1.0e-6 &&
+                                  fabs(strain[lateral_component[1]] -
+                                       lateral) < 1.0e-6,
+                              "二维减缩单轴横向和面外应变应等于解析值");
+                    MAT_CHECK(fabs(result.element_equivalent_plastic_strain[
+                                       (size_t)ip] - ep) < 1.0e-6 &&
+                                  fabs(plastic[axial_component] - ep) <
+                                      1.0e-5 &&
+                                  fabs(plastic[lateral_component[0]] +
+                                       0.5 * ep) < 1.0e-5 &&
+                                  fabs(plastic[lateral_component[1]] +
+                                       0.5 * ep) < 1.0e-5,
+                              "二维减缩 PEEQ 和塑性应变应满足单轴解析");
+                } else {
+                    MAT_CHECK(fabs(strain[2]) < 1.0e-10 &&
+                                  fabs(stress[1]) < 1.0e-5 &&
+                                  stress[0] > 0.0 &&
+                                  result.element_equivalent_plastic_strain[
+                                      (size_t)ip] > 0.0,
+                              "CPE4R 应满足 εzz=0、σyy=0 并发生塑性流动");
+                }
+            }
+            ccx_static_result_free(&result);
+            ccx_analysis_spec_free(&spec);
+            ccx_model_free(&model);
+        }
+    }
+    for (i = 0; i < 4; ++i) {
+        MAT_REQUIRE(build_2d_type_case(text, sizeof(text), pairs[i][0],
+                                       material_2d_j2_isotropic, ""),
+                    "构造二维减缩单元对比算例失败");
+        snprintf(name, sizeof(name), "mat_red_pair_%s.inp", pairs[i][0]);
+        status = run_mat_case(name, text, &model, &spec, &result, &error);
+        MAT_REQUIRE(status == CCX_OK, error.message);
+        MAT_REQUIRE(build_2d_type_case(text, sizeof(text), pairs[i][1],
+                                       material_2d_j2_isotropic, ""),
+                    "构造二维完全积分对比算例失败");
+        snprintf(name, sizeof(name), "mat_red_pair_%s.inp", pairs[i][1]);
+        status = run_mat_case(name, text, &full_model, &full_spec,
+                              &full_result, &error);
+        MAT_REQUIRE(status == CCX_OK, error.message);
+        MAT_CHECK(model.node_count == full_model.node_count,
+                  "减缩与完全积分单元节点数应相同");
+        for (j = 0; j < model.node_count * 3; ++j) {
+            MAT_CHECK(fabs(result.displacements[j] -
+                           full_result.displacements[j]) <=
+                          1.0e-8 * fmax(1.0,
+                                        fabs(full_result.displacements[j])),
+                      "均匀应变场下减缩与完全积分位移应一致");
+        }
+        for (j = 0; j < 6; ++j) {
+            MAT_CHECK(fabs(result.element_stress[j] -
+                           full_result.element_stress[j]) <=
+                          1.0e-5 * fmax(1.0,
+                                        fabs(full_result.element_stress[j])),
+                      "均匀应变场下减缩与完全积分应力应一致");
+            MAT_CHECK(fabs(result.element_strain[j] -
+                           full_result.element_strain[j]) <= 1.0e-7,
+                      "均匀应变场下减缩与完全积分应变应一致");
+        }
+        MAT_CHECK(fabs(result.element_equivalent_plastic_strain[0] -
+                       full_result.element_equivalent_plastic_strain[0]) <
+                      1.0e-7,
+                  "均匀应变场下减缩与完全积分 PEEQ 应一致");
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+        ccx_static_result_free(&full_result);
+        ccx_analysis_spec_free(&full_spec);
+        ccx_model_free(&full_model);
+    }
+}
+
+/*
+ * 测试二维单点减缩单元的沙漏稳定性和非线性路径一致性。
+ * 覆盖 CPS4R/CPE4R/CAX4R：沙漏刚度对称、非零、对刚体平移和常应变线性场零
+ * 作用、对沙漏模态正稳定能量，CAX4R 径向沙漏能量包含环向 u_r/r 贡献；
+ * 线性静力与高屈服非线性路径在叠加常应变和沙漏激发载荷时位移和反力一致；
+ * 塑性材料在组合载荷下收敛且产生塑性应变；畸变网格非均匀载荷塑性算例收敛并
+ * 满足整体平衡。
+ */
+static void test_2d_reduced_hourglass(void)
+{
+    static const char *const types[3] = {"CPS4R", "CPE4R", "CAX4R"};
+    static const CcxElementType element_types[3] = {
+        CCX_ELEMENT_CPS4R, CCX_ELEMENT_CPE4R, CCX_ELEMENT_CAX4R
+    };
+    static const char *const elastic_material =
+        "*MATERIAL,NAME=M\n*ELASTIC\n200000.,0.3\n";
+    static const char *const high_yield_material =
+        "*MATERIAL,NAME=M\n*ELASTIC\n200000.,0.3\n"
+        "*PLASTIC\n1.e12,0.\n2.e12,0.1\n";
+    static const char *const distorted_case =
+        "*NODE,NSET=NALL\n"
+        "1,0,0\n2,1.2,0.08\n3,0.92,1.12\n4,-0.06,0.9\n"
+        "*ELEMENT,TYPE=CPS4R,ELSET=EALL\n1,1,2,3,4\n"
+        "*NSET,NSET=LEFT\n1,4\n*NSET,NSET=BOT\n1,2\n"
+        "*NSET,NSET=RIGHT\n2,3\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n200000.,0.3\n"
+        "*PLASTIC\n200.,0.\n300.,0.1\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=M\n1.\n"
+        "*BOUNDARY\nLEFT,1,1\nBOT,2,2\nRIGHT,1,1,0.02\n"
+        "*STEP\n*STATIC,DIRECT\n0.1,1.,0.1,0.1\n"
+        "*CLOAD\n3,2,50.\n"
+        "*NODE PRINT,NSET=NALL\nU,RF\n*EL PRINT,ELSET=EALL\nS,E,PEEQ\n"
+        "*END STEP\n";
+    static const char *const step_case =
+        "*NODE,NSET=NALL\n"
+        "1,0,0\n2,1.2,0.08\n3,0.92,1.12\n4,-0.06,0.9\n"
+        "*ELEMENT,TYPE=CPS4R,ELSET=EALL\n1,1,2,3,4\n"
+        "*NSET,NSET=LEFT\n1,4\n*NSET,NSET=BOT\n1,2\n"
+        "*NSET,NSET=RIGHT\n2,3\n"
+        "*AMPLITUDE,NAME=A1\n0.,0.,0.5,0.,0.500001,1.,1.,1.\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n200000.,0.3\n"
+        "*PLASTIC\n200.,0.\n300.,0.1\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=M\n1.\n"
+        "*BOUNDARY\nLEFT,1,1\nBOT,2,2\n"
+        "*BOUNDARY,AMPLITUDE=A1\nRIGHT,1,1,0.02\n"
+        "*STEP\n*STATIC,DIRECT\n0.05,1.,0.05,0.05\n"
+        "*CLOAD\n3,2,50.\n"
+        "*NODE PRINT,NSET=NALL\nU,RF\n*EL PRINT,ELSET=EALL\nS,E,PEEQ\n"
+        "*END STEP\n";
+    CcxMaterial material;
+    char text[8192];
+    char name[128];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxModel linear_model;
+    CcxAnalysisSpec linear_spec;
+    CcxStaticResult linear_result;
+    CcxError error;
+    double coordinates[4][3];
+    double hourglass[64];
+    double displacement[8];
+    double linear_saved[12];
+    double linear_reaction[12];
+    double max_entry;
+    double max_asymmetry;
+    double energy_radial;
+    double energy_axial;
+    double max_peeq;
+    double reaction_sum_x;
+    double reaction_sum_y;
+    int status;
+    int i;
+    int j;
+    int node;
+    int dof_count;
+    int type_index;
+
+    memset(&material, 0, sizeof(material));
+    snprintf(material.name, sizeof(material.name), "EL");
+    material.young = 1000.0;
+    material.poisson = 0.3;
+    material.elastic_defined = 1;
+    ccx_error_init(&error);
+    for (type_index = 0; type_index < 3; ++type_index) {
+        CcxSolidGeometry geometry;
+        int axisymmetric =
+            (element_types[type_index] == CCX_ELEMENT_CAX4R);
+        for (node = 0; node < 4; ++node) {
+            if (axisymmetric) {
+                coordinates[node][0] = (node == 1 || node == 2) ? 2.0 : 1.0;
+                coordinates[node][1] = (node == 2 || node == 3) ? 1.0 : 0.0;
+            } else {
+                coordinates[node][0] = (node == 1 || node == 2) ? 1.0 : 0.0;
+                coordinates[node][1] = (node == 2 || node == 3) ? 1.0 : 0.0;
+            }
+            coordinates[node][2] = 0.0;
+        }
+        status = ccx_solid_geometry_init(
+            element_types[type_index],
+            (const double (*)[3])coordinates, 4, 1.0, &geometry, &error);
+        MAT_REQUIRE(status == CCX_OK, error.message);
+        dof_count = geometry.node_count * geometry.dof_per_node;
+        MAT_REQUIRE(dof_count == 8, "二维减缩单元自由度数应为 8");
+        status = ccx_solid_hourglass_stiffness(&geometry, &material,
+                                               hourglass, &error);
+        MAT_REQUIRE(status == CCX_OK, error.message);
+        max_entry = 0.0;
+        max_asymmetry = 0.0;
+        for (i = 0; i < dof_count; ++i) {
+            for (j = 0; j < dof_count; ++j) {
+                double value =
+                    hourglass[(size_t)i * (size_t)dof_count + (size_t)j];
+                if (fabs(value) > max_entry) {
+                    max_entry = fabs(value);
+                }
+                if (fabs(value - hourglass[(size_t)j * (size_t)dof_count +
+                                           (size_t)i]) > max_asymmetry) {
+                    max_asymmetry = fabs(value -
+                        hourglass[(size_t)j * (size_t)dof_count +
+                                  (size_t)i]);
+                }
+            }
+        }
+        MAT_CHECK(max_entry > 1.0e-8, "二维减缩单元沙漏刚度应为非零");
+        MAT_CHECK(max_asymmetry <= 1.0e-12 * max_entry,
+                  "二维减缩单元沙漏刚度应保持对称");
+        for (node = 0; node < 4; ++node) {
+            displacement[node * 2] =
+                0.002 * geometry.node_coordinates[node][0] +
+                0.0004 * geometry.node_coordinates[node][1];
+            displacement[node * 2 + 1] =
+                -0.0005 * geometry.node_coordinates[node][0] +
+                0.001 * geometry.node_coordinates[node][1];
+        }
+        MAT_CHECK(max_matrix_vector_residual(hourglass, displacement,
+                                             dof_count) <=
+                      1.0e-10 * max_entry,
+                  "沙漏刚度不应对常应变线性场产生节点力");
+        for (i = 0; i < dof_count; ++i) {
+            displacement[i] = 1.0;
+        }
+        MAT_CHECK(max_matrix_vector_residual(hourglass, displacement,
+                                             dof_count) <=
+                      1.0e-10 * max_entry,
+                  "沙漏刚度不应对刚体平移产生节点力");
+        memset(displacement, 0, sizeof(displacement));
+        for (node = 0; node < 4; ++node) {
+            displacement[node * 2] = (node % 2 == 0) ? 1.0 : -1.0;
+        }
+        energy_radial = matrix_quadratic_form(hourglass, displacement,
+                                              dof_count);
+        memset(displacement, 0, sizeof(displacement));
+        for (node = 0; node < 4; ++node) {
+            displacement[node * 2 + 1] = (node % 2 == 0) ? 1.0 : -1.0;
+        }
+        energy_axial = matrix_quadratic_form(hourglass, displacement,
+                                             dof_count);
+        MAT_CHECK(energy_radial > 0.0 && energy_axial > 0.0,
+                  "沙漏模态应具有正稳定能量");
+        if (axisymmetric) {
+            MAT_CHECK(energy_radial > energy_axial,
+                      "CAX4R 径向沙漏能量应包含环向 u_r/r 项贡献");
+        }
+    }
+
+    for (type_index = 0; type_index < 3; ++type_index) {
+        MAT_REQUIRE(build_2d_reduced_hourglass_case(
+                        text, sizeof(text), types[type_index],
+                        elastic_material, 1),
+                    "构造二维减缩线弹性沙漏算例失败");
+        snprintf(name, sizeof(name), "mat_red_hg_lin_%s.inp",
+                 types[type_index]);
+        status = run_mat_case(name, text, &linear_model, &linear_spec,
+                              &linear_result, &error);
+        MAT_REQUIRE(status == CCX_OK, error.message);
+        MAT_CHECK(linear_result.is_nonlinear == 0,
+                  "线弹性减缩沙漏算例应按线性静力求解");
+        for (i = 0; i < 12; ++i) {
+            linear_saved[i] = linear_result.displacements[i];
+            linear_reaction[i] = linear_result.reactions[i];
+        }
+        ccx_static_result_free(&linear_result);
+        ccx_analysis_spec_free(&linear_spec);
+        ccx_model_free(&linear_model);
+
+        MAT_REQUIRE(build_2d_reduced_hourglass_case(
+                        text, sizeof(text), types[type_index],
+                        high_yield_material, 0),
+                    "构造二维减缩高屈服沙漏算例失败");
+        snprintf(name, sizeof(name), "mat_red_hg_hy_%s.inp",
+                 types[type_index]);
+        status = run_mat_case(name, text, &model, &spec, &result, &error);
+        MAT_REQUIRE(status == CCX_OK, error.message);
+        MAT_CHECK(result.is_nonlinear == 1 &&
+                      result.is_material_nonlinear == 1 &&
+                      result.max_free_residual < 1.0e-6,
+                  "高屈服非线性减缩沙漏算例应满足残差");
+        for (i = 0; i < 12; ++i) {
+            MAT_CHECK(fabs(result.displacements[i] - linear_saved[i]) <=
+                          1.0e-8 * fmax(1.0, fabs(linear_saved[i])),
+                      "非线性路径位移应与含沙漏线性刚度解一致");
+            MAT_CHECK(fabs(result.reactions[i] - linear_reaction[i]) <=
+                          1.0e-6 * fmax(1.0, fabs(linear_reaction[i])),
+                      "非线性路径反力应与含沙漏线性刚度解一致");
+        }
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+
+        MAT_REQUIRE(build_2d_reduced_hourglass_case(
+                        text, sizeof(text), types[type_index],
+                        material_2d_j2_isotropic, 0),
+                    "构造二维减缩组合载荷塑性算例失败");
+        snprintf(name, sizeof(name), "mat_red_hg_pl_%s.inp",
+                 types[type_index]);
+        status = run_mat_case(name, text, &model, &spec, &result, &error);
+        MAT_REQUIRE(status == CCX_OK, error.message);
+        MAT_CHECK(result.is_nonlinear == 1 &&
+                      result.is_material_nonlinear == 1 &&
+                      result.max_free_residual < 1.0e-5,
+                  "二维减缩组合载荷塑性应满足残差");
+        max_peeq = 0.0;
+        for (i = 0; i < model.element_count; ++i) {
+            int offset = (int)result.element_ip_offset[i];
+            for (j = 0; j < result.element_ip_count[i]; ++j) {
+                double value = result.element_equivalent_plastic_strain[
+                    (size_t)offset + (size_t)j];
+                if (value > max_peeq) {
+                    max_peeq = value;
+                }
+            }
+        }
+        MAT_CHECK(max_peeq > 1.0e-4,
+                  "二维减缩组合载荷应产生塑性应变");
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+
+    status = run_mat_case("mat_red_hg_distorted.inp", distorted_case,
+                          &model, &spec, &result, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    MAT_CHECK(result.is_nonlinear == 1 &&
+                  result.is_material_nonlinear == 1 &&
+                  result.max_free_residual < 1.0e-6,
+              "畸变减缩网格非均匀载荷塑性应满足残差");
+    MAT_CHECK(result.element_ip_count[0] == 1 &&
+                  result.element_equivalent_plastic_strain[0] > 1.0e-4,
+              "畸变减缩单元应使用单点积分并产生塑性应变");
+    reaction_sum_x = 0.0;
+    reaction_sum_y = 0.0;
+    for (node = 0; node < model.node_count; ++node) {
+        reaction_sum_x += result.reactions[node * 3];
+        reaction_sum_y += result.reactions[node * 3 + 1];
+    }
+    MAT_CHECK(fabs(reaction_sum_x) < 1.0e-4 &&
+                  fabs(reaction_sum_y + 50.0) < 1.0e-4,
+              "畸变减缩网格反力应与外载平衡");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_mat_case("mat_red_hg_step.inp", step_case, &model, &spec,
+                          &result, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    MAT_CHECK(result.is_nonlinear == 1 &&
+                  result.is_material_nonlinear == 1 &&
+                  result.max_free_residual < 1.0e-6,
+              "阶跃位移畸变减缩网格塑性应满足残差");
+    MAT_CHECK(result.element_ip_count[0] == 1 &&
+                  result.element_equivalent_plastic_strain[0] > 1.0e-4,
+              "阶跃位移畸变减缩单元应使用单点积分并产生塑性应变");
+    reaction_sum_x = 0.0;
+    reaction_sum_y = 0.0;
+    for (node = 0; node < model.node_count; ++node) {
+        reaction_sum_x += result.reactions[node * 3];
+        reaction_sum_y += result.reactions[node * 3 + 1];
+    }
+    MAT_CHECK(fabs(reaction_sum_x) < 1.0e-4 &&
+                  fabs(reaction_sum_y + 50.0) < 1.0e-4,
+              "阶跃位移畸变减缩网格反力应与外载平衡");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 测试二维减缩单元 CPS4R 与 CPE4R 的循环加载-卸载-再加载、残余、反力、
+ * 一致切线和结果输出。
+ * CPS4R 两单元条带在平面应力单轴循环下检查 σxx、σyy=σzz=0、横向和面外
+ * 应变、PEEQ、塑性应变、加载保持一致性、卸载残余以及 DAT/FRD、节点 PEEQ
+ * 和应力外推；CPE4R 两单元条带在平面应变循环下检查 σyy=0、σzz 约束应力、
+ * εzz=0、加载保持一致性、卸载残余和反力平衡。
+ */
+static void test_2d_reduced_cycle_and_output(void)
+{
+    static const char *const amplitude_cycle =
+        "*AMPLITUDE,NAME=A1\n0.,0.,0.4,1.,0.7,0.,1.,1.\n";
+    static const char *const amplitude_unload =
+        "*AMPLITUDE,NAME=A1\n0.,0.,0.4,1.,0.7,0.,1.,0.\n";
+    static const char *const amplitude_hold =
+        "*AMPLITUDE,NAME=A1\n0.,0.,0.4,1.,1.,1.\n";
+    static const char *const boundary_free =
+        "*BOUNDARY\nLEFT,1,1\n1,2,2\n";
+    static const char *const cload =
+        "*CLOAD,AMPLITUDE=A1\n3,1,130.\n6,1,130.\n";
+    static const char *const file_block =
+        "*NODE FILE\nU\n*EL FILE\nS,E,PEEQ\n";
+    const double stress_peak = 260.0;
+    const double peeq_peak = 0.06;
+    const double strain_axial = 260.0 / 200000.0 + peeq_peak;
+    const double strain_lateral = -0.3 * 260.0 / 200000.0 -
+                                  0.5 * peeq_peak;
+    char text[8192];
+    char base[1024];
+    char path[1100];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    CcxMaterialPointResult point;
+    double strain[6];
+    double cycle_stress[6];
+    double cycle_strain[6];
+    double cycle_plastic[6];
+    double cycle_peeq;
+    double cycle_u;
+    double residual_stress[6];
+    double residual_strain[6];
+    double residual_peeq;
+    double nodal_peeq[64];
+    double reaction_left;
+    double reaction_right;
+    size_t base_index;
+    int status;
+    int i;
+    int j;
+    int e;
+
+    MAT_REQUIRE(build_2d_case(
+                    text, sizeof(text), plane_stress_cps4r_strip_mesh_2d,
+                    material_2d_j2_isotropic, plane_strip_section_2d,
+                    boundary_free, amplitude_cycle, "", "*STATIC,DIRECT",
+                    "0.05,1.,0.05,0.05", cload, "",
+                    print_block_2d_default, file_block),
+                "构造 CPS4R 循环塑性输入失败");
+    status = run_mat_case("mat_cps4r_strip_cycle.inp", text, &model, &spec,
+                          &result, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    MAT_CHECK(result.is_nonlinear == 1 &&
+                  result.is_material_nonlinear == 1 &&
+                  result.max_free_residual < 1.0e-6,
+              "CPS4R 循环塑性应标记材料非线性并满足残差");
+    MAT_CHECK(result.history_count > 0,
+              "CPS4R 循环应记录增量历史");
+    for (e = 0; e < model.element_count; ++e) {
+        MAT_CHECK(result.element_ip_count[e] == 1,
+                  "CPS4R 单元应记录一个积分点结果");
+    }
+    for (j = 0; j < 6; ++j) {
+        cycle_stress[j] = result.element_stress[j];
+        cycle_strain[j] = result.element_strain[j];
+        cycle_plastic[j] = result.element_plastic_strain[j];
+    }
+    cycle_peeq = result.element_equivalent_plastic_strain[0];
+    cycle_u = result.displacements[2 * 3];
+    MAT_CHECK(fabs(cycle_stress[0] - stress_peak) < 1.0e-4 &&
+                  fabs(cycle_stress[1]) < 1.0e-5 &&
+                  fabs(cycle_stress[2]) < 1.0e-6,
+              "CPS4R 循环峰值应得到 σxx=260、σyy≈0 和 σzz≈0");
+    MAT_CHECK(fabs(cycle_strain[0] - strain_axial) < 1.0e-7 &&
+                  fabs(cycle_strain[1] - strain_lateral) < 1.0e-7 &&
+                  fabs(cycle_strain[2] - strain_lateral) < 1.0e-7,
+              "CPS4R 循环应变应满足单轴解析横向和面外收缩");
+    MAT_CHECK(fabs(cycle_peeq - peeq_peak) < 1.0e-7,
+              "CPS4R 循环 PEEQ 应等于单轴解析值");
+    MAT_CHECK(fabs(cycle_plastic[0] - peeq_peak) < 1.0e-6 &&
+                  fabs(cycle_plastic[1] + 0.5 * peeq_peak) < 1.0e-6 &&
+                  fabs(cycle_plastic[2] + 0.5 * peeq_peak) < 1.0e-6,
+              "CPS4R 循环塑性应变应满足不可压缩单轴解析值");
+    MAT_CHECK(fabs(cycle_u - strain_axial * 2.0) < 1.0e-6,
+              "CPS4R 循环右端位移应符合轴向应变");
+    for (e = 0; e < model.element_count; ++e) {
+        int offset = (int)result.element_ip_offset[e];
+        base_index = (size_t)offset * 6;
+        MAT_CHECK(fabs(result.element_stress[base_index] - stress_peak) <
+                      1.0e-4 &&
+                      fabs(result.element_stress[base_index + 1]) < 1.0e-5 &&
+                      fabs(result.element_stress[base_index + 2]) < 1.0e-6,
+                  "CPS4R 各单元积分点应力应一致且面外为零");
+        MAT_CHECK(fabs(result.element_strain[base_index + 2] -
+                       strain_lateral) < 1.0e-7,
+                  "CPS4R 各单元积分点面外总应变应一致");
+    }
+    reaction_left = result.reactions[0 * 3] + result.reactions[3 * 3];
+    MAT_CHECK(fabs(reaction_left + stress_peak) < 1.0e-4,
+              "CPS4R 循环固定端反力应平衡 260 轴向载荷");
+    snprintf(base, sizeof(base), "%s/mat_cps4r_strip_cycle",
+             g_mat_workdir);
+    status = ccx_output_write_results(&model, &spec, &result, base, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    snprintf(path, sizeof(path), "%s.dat", base);
+    MAT_CHECK(file_contains(path, "displacements") &&
+                  file_contains(path, "stresses") &&
+                  file_contains(path, "strains") &&
+                  file_contains(path, "equivalent plastic strain"),
+              "CPS4R 塑性 DAT 应包含位移、应力、应变和 PEEQ 块");
+    snprintf(path, sizeof(path), "%s.frd", base);
+    MAT_CHECK(file_contains(path, " -4  DISP") &&
+                  file_contains(path, " -4  STRESS") &&
+                  file_contains(path, " -4  TOSTRAIN") &&
+                  file_contains(path, " -4  PE"),
+              "CPS4R 塑性 FRD 应包含位移、应力、应变和 PEEQ 块");
+    MAT_REQUIRE(read_frd_last_scalar_block(path, "PE", &model, nodal_peeq),
+                "应能读取 CPS4R 塑性 FRD 的 PE 标量块");
+    for (i = 0; i < model.node_count; ++i) {
+        MAT_CHECK(fabs(nodal_peeq[i] - cycle_peeq) < 1.0e-6,
+                  "CPS4R FRD 节点 PEEQ 应与积分点一致");
+        MAT_CHECK(fabs(result.nodal_equivalent_plastic_strain[i] -
+                       cycle_peeq) < 1.0e-6,
+                  "CPS4R 节点平均 PEEQ 应与积分点一致");
+        MAT_CHECK(fabs(result.nodal_stress[i * 6] - stress_peak) <
+                      1.0e-4 * stress_peak,
+                  "CPS4R 节点平均应力应与积分点一致");
+        MAT_CHECK(fabs(result.nodal_stress[i * 6 + 2]) < 1.0e-5 &&
+                      fabs(result.nodal_strain[i * 6 + 2] -
+                           strain_lateral) < 1.0e-6,
+                  "CPS4R 节点外推面外应力和应变应一致");
+    }
+    for (j = 0; j < 6; ++j) {
+        strain[j] = result.element_strain[j];
+    }
+    status = evaluate_material_point(&model, 0.0, strain, &point, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    for (i = 0; i < 6; ++i) {
+        for (j = i + 1; j < 6; ++j) {
+            MAT_CHECK(fabs(point.tangent[i * 6 + j] -
+                           point.tangent[j * 6 + i]) <=
+                          1.0e-6 * fmax(1.0,
+                                        fabs(point.tangent[i * 6 + j])),
+                      "CPS4R 材料切线应对称");
+        }
+    }
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    MAT_REQUIRE(build_2d_case(
+                    text, sizeof(text), plane_stress_cps4r_strip_mesh_2d,
+                    material_2d_j2_isotropic, plane_strip_section_2d,
+                    boundary_free, amplitude_hold, "", "*STATIC,DIRECT",
+                    "0.05,1.,0.05,0.05", cload, "",
+                    print_block_2d_default, ""),
+                "构造 CPS4R 加载保持输入失败");
+    status = run_mat_case("mat_cps4r_strip_hold.inp", text, &model, &spec,
+                          &result, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    MAT_CHECK(fabs(result.element_equivalent_plastic_strain[0] -
+                   cycle_peeq) < 1.0e-7,
+              "CPS4R 弹性卸载再加载后的 PEEQ 应与保持参考一致");
+    for (j = 0; j < 6; ++j) {
+        MAT_CHECK(fabs(result.element_stress[j] - cycle_stress[j]) <=
+                      1.0e-5 * fmax(1.0, fabs(cycle_stress[j])) &&
+                      fabs(result.element_plastic_strain[j] -
+                           cycle_plastic[j]) <= 1.0e-6 &&
+                      fabs(result.element_strain[j] - cycle_strain[j]) <=
+                          1.0e-6,
+                  "CPS4R 弹性卸载再加载后的应力和应变应与参考一致");
+    }
+    MAT_CHECK(fabs(result.displacements[2 * 3] - cycle_u) < 1.0e-8,
+              "CPS4R 弹性卸载再加载后的位移应与参考一致");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    MAT_REQUIRE(build_2d_case(
+                    text, sizeof(text), plane_stress_cps4r_strip_mesh_2d,
+                    material_2d_j2_isotropic, plane_strip_section_2d,
+                    boundary_free, amplitude_unload, "", "*STATIC,DIRECT",
+                    "0.05,1.,0.05,0.05", cload, "",
+                    print_block_2d_default, ""),
+                "构造 CPS4R 卸载塑性输入失败");
+    status = run_mat_case("mat_cps4r_strip_unload.inp", text, &model, &spec,
+                          &result, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    MAT_CHECK(result.max_free_residual < 1.0e-6,
+              "CPS4R 卸载塑性应满足残差");
+    for (j = 0; j < 6; ++j) {
+        residual_stress[j] = result.element_stress[j];
+        residual_strain[j] = result.element_strain[j];
+    }
+    residual_peeq = result.element_equivalent_plastic_strain[0];
+    MAT_CHECK(fabs(residual_stress[0]) < 1.0e-5 &&
+                  fabs(residual_stress[1]) < 1.0e-5 &&
+                  fabs(residual_stress[2]) < 1.0e-6,
+              "CPS4R 卸载到零外载后应力应回到零");
+    MAT_CHECK(fabs(residual_peeq - peeq_peak) < 1.0e-7 &&
+                  fabs(residual_strain[0] - peeq_peak) < 1.0e-6 &&
+                  fabs(residual_strain[1] + 0.5 * peeq_peak) < 1.0e-6 &&
+                  fabs(residual_strain[2] + 0.5 * peeq_peak) < 1.0e-6,
+              "CPS4R 卸载后应保留塑性应变且无弹性应变");
+    MAT_CHECK(fabs(result.displacements[2 * 3] -
+                   peeq_peak * 2.0) < 1.0e-6,
+              "CPS4R 卸载后应保留轴向残余位移");
+    reaction_left = result.reactions[0 * 3] + result.reactions[3 * 3];
+    reaction_right = result.reactions[2 * 3] + result.reactions[5 * 3];
+    MAT_CHECK(fabs(reaction_left) < 1.0e-4 &&
+                  fabs(reaction_right) < 1.0e-4,
+              "CPS4R 卸载到零外载后两端反力应为零");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    MAT_REQUIRE(build_2d_case(
+                    text, sizeof(text), plane_strain_cpe4r_strip_mesh_2d,
+                    material_2d_j2_isotropic, plane_strip_section_2d,
+                    boundary_free, amplitude_cycle, "", "*STATIC,DIRECT",
+                    "0.05,1.,0.05,0.05", cload, "",
+                    print_block_2d_default, ""),
+                "构造 CPE4R 循环塑性输入失败");
+    status = run_mat_case("mat_cpe4r_strip_cycle.inp", text, &model, &spec,
+                          &result, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    MAT_CHECK(result.is_nonlinear == 1 &&
+                  result.is_material_nonlinear == 1 &&
+                  result.max_free_residual < 1.0e-6,
+              "CPE4R 循环塑性应标记材料非线性并满足残差");
+    for (e = 0; e < model.element_count; ++e) {
+        MAT_CHECK(result.element_ip_count[e] == 1,
+                  "CPE4R 单元应记录一个积分点结果");
+    }
+    for (j = 0; j < 6; ++j) {
+        cycle_stress[j] = result.element_stress[j];
+        cycle_strain[j] = result.element_strain[j];
+        cycle_plastic[j] = result.element_plastic_strain[j];
+    }
+    cycle_peeq = result.element_equivalent_plastic_strain[0];
+    cycle_u = result.displacements[2 * 3];
+    MAT_CHECK(fabs(cycle_stress[0] - stress_peak) < 1.0e-4 &&
+                  fabs(cycle_stress[1]) < 1.0e-5 &&
+                  cycle_stress[2] > 0.0,
+              "CPE4R 循环应得到 σxx=260、σyy≈0 和正的 σzz 约束应力");
+    MAT_CHECK(fabs(cycle_strain[2]) < 1.0e-10 &&
+                  cycle_strain[0] > 0.0,
+              "CPE4R 循环应满足 εzz=0 和正轴向应变");
+    MAT_CHECK(cycle_peeq > 0.02,
+              "CPE4R 循环应产生显著等效塑性应变");
+    reaction_left = result.reactions[0 * 3] + result.reactions[3 * 3];
+    MAT_CHECK(fabs(reaction_left + stress_peak) < 1.0e-4,
+              "CPE4R 循环固定端反力应平衡 260 轴向载荷");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    MAT_REQUIRE(build_2d_case(
+                    text, sizeof(text), plane_strain_cpe4r_strip_mesh_2d,
+                    material_2d_j2_isotropic, plane_strip_section_2d,
+                    boundary_free, amplitude_hold, "", "*STATIC,DIRECT",
+                    "0.05,1.,0.05,0.05", cload, "",
+                    print_block_2d_default, ""),
+                "构造 CPE4R 加载保持输入失败");
+    status = run_mat_case("mat_cpe4r_strip_hold.inp", text, &model, &spec,
+                          &result, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    MAT_CHECK(fabs(result.element_equivalent_plastic_strain[0] -
+                   cycle_peeq) < 1.0e-7,
+              "CPE4R 弹性卸载再加载后的 PEEQ 应与保持参考一致");
+    for (j = 0; j < 6; ++j) {
+        MAT_CHECK(fabs(result.element_stress[j] - cycle_stress[j]) <=
+                      1.0e-5 * fmax(1.0, fabs(cycle_stress[j])) &&
+                      fabs(result.element_plastic_strain[j] -
+                           cycle_plastic[j]) <= 1.0e-6 &&
+                      fabs(result.element_strain[j] - cycle_strain[j]) <=
+                          1.0e-6,
+                  "CPE4R 弹性卸载再加载后的应力和应变应与参考一致");
+    }
+    MAT_CHECK(fabs(result.displacements[2 * 3] - cycle_u) < 1.0e-8,
+              "CPE4R 弹性卸载再加载后的位移应与参考一致");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    MAT_REQUIRE(build_2d_case(
+                    text, sizeof(text), plane_strain_cpe4r_strip_mesh_2d,
+                    material_2d_j2_isotropic, plane_strip_section_2d,
+                    boundary_free, amplitude_unload, "", "*STATIC,DIRECT",
+                    "0.05,1.,0.05,0.05", cload, "",
+                    print_block_2d_default, ""),
+                "构造 CPE4R 卸载塑性输入失败");
+    status = run_mat_case("mat_cpe4r_strip_unload.inp", text, &model, &spec,
+                          &result, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    MAT_CHECK(result.max_free_residual < 1.0e-6,
+              "CPE4R 卸载塑性应满足残差");
+    for (j = 0; j < 6; ++j) {
+        residual_stress[j] = result.element_stress[j];
+    }
+    residual_peeq = result.element_equivalent_plastic_strain[0];
+    MAT_CHECK(fabs(residual_stress[0]) < 1.0e-5 &&
+                  fabs(residual_stress[1]) < 1.0e-5 &&
+                  residual_stress[2] > 0.0 &&
+                  residual_stress[2] < 200.0,
+              "CPE4R 卸载到零外载后 σxx 和 σyy 为零且保留 σzz 残余应力");
+    MAT_CHECK(fabs(residual_peeq - cycle_peeq) < 1.0e-7,
+              "CPE4R 弹性卸载后 PEEQ 应保持峰值");
+    for (j = 0; j < 6; ++j) {
+        MAT_CHECK(fabs(result.element_plastic_strain[j] -
+                       cycle_plastic[j]) <= 1.0e-6,
+                  "CPE4R 弹性卸载后塑性应变应保持峰值");
+    }
+    MAT_CHECK(result.displacements[2 * 3] > 0.04,
+              "CPE4R 卸载后应保留轴向残余变形");
+    reaction_left = result.reactions[0 * 3] + result.reactions[3 * 3];
+    reaction_right = result.reactions[2 * 3] + result.reactions[5 * 3];
+    MAT_CHECK(fabs(reaction_left) < 1.0e-5 &&
+                  fabs(reaction_right) < 1.0e-5,
+              "CPE4R 卸载到零外载后两端 x 向反力应为零");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 测试轴对称减缩单元 CAX4R/CAX8R 的拉伸、压缩、环向约束和厚壁圆筒塑性。
+ * 覆盖单轴应力解析解、环向 N_i/r 项的 2*pi*sigma_theta 径向反力贡献、
+ * 内压厚壁圆筒 CAX4R 与 CAX4、CAX8R 与 CAX8 的径向位移一致性、CAX8R 四
+ * 积分点双线性外推、DAT/FRD 输出及四点积分点结果。
+ */
+static void test_2d_reduced_axisym_and_cylinder(void)
+{
+    static const char *const types[2] = {"CAX4R", "CAX8R"};
+    static const int expected_ip[2] = {1, 4};
+    static const char *const boundary_tension =
+        "*BOUNDARY\nBOT,2,2\nTOP,2,2,0.01\n";
+    static const char *const boundary_compression =
+        "*BOUNDARY\nBOT,2,2\nTOP,2,2,-0.01\n";
+    static const char *const boundary_constrained =
+        "*BOUNDARY\nNALL,1,1\nBOT,2,2\n";
+    static const char *const cloads[2] = {
+        "*CLOAD\n3,2,2777.7777777778\n4,2,2222.2222222222\n",
+        "*CLOAD\n3,2,1111.1111111111\n4,2,555.5555555556\n"
+        "7,2,3333.3333333333\n"
+    };
+    static const char *const meshes[2] = {axisym_cax4r_mesh_2d,
+                                          axisym_cax8r_mesh_2d};
+    const double pi = 3.14159265358979323846;
+    const double expected_peeq = 1800.0 / 201000.0;
+    const double expected_stress = 200.0 + 1000.0 * expected_peeq;
+    const double axial_strains[2] = {0.01, -0.01};
+    const char *boundaries[2] = {boundary_tension, boundary_compression};
+    char text[8192];
+    char name[128];
+    char base[1024];
+    char path[1100];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxModel full_model;
+    CcxAnalysisSpec full_spec;
+    CcxStaticResult full_result;
+    CcxError error;
+    CcxMaterial resolved;
+    CcxMaterialPointResult point;
+    double strain[6];
+    double nodal_peeq[64];
+    double radial_strain;
+    double reaction_sum;
+    double reaction_top;
+    double reaction_bottom;
+    double inner_full;
+    double inner_red;
+    double max_peeq;
+    double accum_stress[64 * 6];
+    double accum_peeq[64];
+    double weights[64];
+    int status;
+    int i;
+    int j;
+    int k;
+    int ip;
+    int node;
+    int e;
+
+    for (i = 0; i < 2; ++i) {
+        for (k = 0; k < 2; ++k) {
+            MAT_REQUIRE(build_2d_case(
+                            text, sizeof(text), meshes[i],
+                            material_2d_j2_isotropic,
+                            axisym_quad_section_2d, boundaries[k], "", "",
+                            "*STATIC,DIRECT", "1.,1.,1.,1.", "", "",
+                            print_block_2d_default, ""),
+                        "构造轴对称减缩单轴塑性算例失败");
+            snprintf(name, sizeof(name), "mat_red_axisym_%s_%d.inp",
+                     types[i], k);
+            status = run_mat_case(name, text, &model, &spec, &result, &error);
+            MAT_REQUIRE(status == CCX_OK, error.message);
+            MAT_CHECK(result.is_material_nonlinear == 1 &&
+                          result.max_free_residual < 1.0e-6,
+                      "轴对称减缩单轴塑性应满足残差");
+            MAT_CHECK(result.element_ip_count[0] == expected_ip[i],
+                      "轴对称减缩积分点数量错误");
+            ccx_error_init(&error);
+            MAT_REQUIRE(ccx_material_resolve_temperature(&model.materials[0],
+                                                         0.0, &resolved,
+                                                         &error) == CCX_OK,
+                        error.message);
+            MAT_REQUIRE(solve_axisym_radial_strain(
+                            &resolved, axial_strains[k], &radial_strain,
+                            &point, &error),
+                        error.message);
+            for (ip = 0; ip < expected_ip[i]; ++ip) {
+                size_t base_index = (size_t)ip * 6;
+                for (j = 0; j < 6; ++j) {
+                    strain[j] = result.element_strain[base_index + (size_t)j];
+                    MAT_CHECK(fabs(result.element_stress[base_index +
+                                                         (size_t)j] -
+                                   point.stress[j]) <=
+                                  1.0e-5 *
+                                      fmax(1.0, fabs(point.stress[j])),
+                              "轴对称减缩积分点应力应与材料点一致");
+                }
+                MAT_CHECK(fabs(strain[0] - radial_strain) < 1.0e-6 &&
+                              fabs(strain[1] - axial_strains[k]) < 1.0e-10 &&
+                              fabs(strain[2] - radial_strain) < 1.0e-6,
+                          "轴对称减缩单轴应力应变应满足径向等于环向应变");
+                MAT_CHECK(fabs(result.element_equivalent_plastic_strain[
+                                   (size_t)ip] -
+                               point.history.equivalent_plastic_strain) <
+                              1.0e-6,
+                          "轴对称减缩 PEEQ 应与材料点一致");
+            }
+            for (node = 0; node < model.node_count; ++node) {
+                MAT_CHECK(fabs(result.displacements[node * 3] -
+                               radial_strain *
+                                   model.nodes[node].xyz[0]) < 1.0e-6,
+                          "轴对称减缩径向位移应与半径成比例");
+            }
+            reaction_sum = 0.0;
+            reaction_top = 0.0;
+            for (node = 0; node < model.node_count; ++node) {
+                reaction_sum += result.reactions[node * 3];
+                if (fabs(model.nodes[node].xyz[1] - 1.0) < 1.0e-12) {
+                    reaction_top += result.reactions[node * 3 + 1];
+                }
+            }
+            MAT_CHECK(fabs(reaction_sum) < 1.0e-5,
+                      "轴对称减缩自由径向反力总和应为零");
+            MAT_CHECK(fabs(reaction_top - point.stress[1] * 3.0 * pi) <=
+                          1.0e-5 *
+                              fmax(1.0, fabs(point.stress[1] * 3.0 * pi)),
+                      "轴对称减缩顶面反力应等于轴向应力乘面积");
+            if (k == 0) {
+                MAT_CHECK(fabs(point.stress[1] - expected_stress) < 1.0e-5 &&
+                              fabs(point.history.equivalent_plastic_strain -
+                                   expected_peeq) < 1.0e-8,
+                          "轴对称减缩单轴应力应满足解析应力和 PEEQ");
+            } else {
+                MAT_CHECK(point.stress[1] < -200.0 && radial_strain > 0.0,
+                          "轴对称减缩压缩应产生压力与径向膨胀");
+            }
+            ccx_static_result_free(&result);
+            ccx_analysis_spec_free(&spec);
+            ccx_model_free(&model);
+        }
+        MAT_REQUIRE(build_2d_case(
+                        text, sizeof(text), meshes[i],
+                        material_2d_j2_isotropic, axisym_quad_section_2d,
+                        boundary_constrained, "", "", "*STATIC,DIRECT",
+                        "0.1,1.,0.1,0.1", cloads[i], "",
+                        print_block_2d_default, ""),
+                    "构造轴对称减缩环向约束输入失败");
+        snprintf(name, sizeof(name), "mat_red_axisym_hoop_%s.inp", types[i]);
+        status = run_mat_case(name, text, &model, &spec, &result, &error);
+        MAT_REQUIRE(status == CCX_OK, error.message);
+        MAT_CHECK(result.max_free_residual < 1.0e-6 &&
+                      result.element_ip_count[0] == expected_ip[i],
+                  "轴对称减缩环向约束应满足残差和积分点数量");
+        for (ip = 0; ip < expected_ip[i]; ++ip) {
+            size_t base_index = (size_t)ip * 6;
+            MAT_CHECK(fabs(result.element_stress[base_index] -
+                           result.element_stress[base_index + 2]) <
+                          1.0e-5 *
+                              fmax(1.0,
+                                   fabs(result.element_stress[base_index])) &&
+                          result.element_stress[base_index + 1] >
+                              result.element_stress[base_index] &&
+                          result.element_equivalent_plastic_strain[
+                              (size_t)ip] > 0.0,
+                      "轴对称减缩环向约束径向与环向应力应相等且发生塑性");
+            MAT_CHECK(fabs(result.element_strain[base_index]) < 1.0e-10 &&
+                          fabs(result.element_strain[base_index + 2]) <
+                              1.0e-10 &&
+                          result.element_strain[base_index + 1] > 0.0,
+                      "轴对称减缩环向约束应满足径向和环向应变为零");
+        }
+        reaction_sum = 0.0;
+        for (node = 0; node < model.node_count; ++node) {
+            reaction_sum += result.reactions[node * 3];
+        }
+        MAT_CHECK(fabs(reaction_sum -
+                       2.0 * pi * result.element_stress[2]) <=
+                      1.0e-5 * fmax(1.0, fabs(2.0 * pi *
+                                             result.element_stress[2])),
+                  "轴对称减缩环向应力对径向反力的贡献应满足 2*pi*sigma_theta");
+        reaction_bottom = 0.0;
+        reaction_top = 0.0;
+        for (node = 0; node < model.node_count; ++node) {
+            if (fabs(model.nodes[node].xyz[1]) < 1.0e-12) {
+                reaction_bottom += result.reactions[node * 3 + 1];
+            } else if (fabs(model.nodes[node].xyz[1] - 1.0) < 1.0e-12) {
+                reaction_top += result.reactions[node * 3 + 1];
+            }
+        }
+        MAT_CHECK(fabs(reaction_bottom + 5000.0) < 1.0e-4 &&
+                      fabs(reaction_top) < 1.0e-4,
+                  "轴对称减缩环向约束底面反力应平衡 5000 轴向载荷");
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+
+    {
+        MAT_REQUIRE(build_axisym_cylinder_plastic_case(
+                        text, sizeof(text), "CAX4"),
+                    "构造 CAX4 厚壁圆筒塑性输入失败");
+        status = run_mat_case("mat_red_cylinder_CAX4.inp", text, &full_model,
+                              &full_spec, &full_result, &error);
+        MAT_REQUIRE(status == CCX_OK, error.message);
+        MAT_CHECK(full_result.is_material_nonlinear == 1 &&
+                      full_result.max_free_residual < 1.0e-6,
+                  "CAX4 厚壁圆筒塑性应满足残差");
+        inner_full = full_result.displacements[0];
+        ccx_static_result_free(&full_result);
+        ccx_analysis_spec_free(&full_spec);
+        ccx_model_free(&full_model);
+        MAT_REQUIRE(build_axisym_cylinder_plastic_case(
+                        text, sizeof(text), "CAX4R"),
+                    "构造 CAX4R 厚壁圆筒塑性输入失败");
+        status = run_mat_case("mat_red_cylinder_CAX4R.inp", text, &model,
+                              &spec, &result, &error);
+        MAT_REQUIRE(status == CCX_OK, error.message);
+        MAT_CHECK(result.is_material_nonlinear == 1 &&
+                      result.max_free_residual < 1.0e-6,
+                  "CAX4R 厚壁圆筒塑性应满足残差");
+        max_peeq = 0.0;
+        for (e = 0; e < model.element_count; ++e) {
+            MAT_CHECK(result.element_ip_count[e] == 1,
+                      "CAX4R 厚壁圆筒单元应记录一个积分点");
+            max_peeq = fmax(max_peeq, result.element_equivalent_plastic_strain[
+                                          (size_t)result.element_ip_offset[e]]);
+        }
+        MAT_CHECK(max_peeq > 0.0,
+                  "CAX4R 厚壁圆筒应产生塑性应变");
+        inner_red = result.displacements[0];
+        MAT_CHECK(fabs(inner_red - inner_full) <=
+                      1.0e-2 * fabs(inner_full),
+                  "CAX4R 厚壁圆筒内壁径向位移应与 CAX4 一致");
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+
+        MAT_REQUIRE(build_axisym_cylinder_plastic_case(
+                        text, sizeof(text), "CAX8"),
+                    "构造 CAX8 厚壁圆筒塑性输入失败");
+        status = run_mat_case("mat_red_cylinder_CAX8.inp", text, &full_model,
+                              &full_spec, &full_result, &error);
+        MAT_REQUIRE(status == CCX_OK, error.message);
+        inner_full = full_result.displacements[0];
+        ccx_static_result_free(&full_result);
+        ccx_analysis_spec_free(&full_spec);
+        ccx_model_free(&full_model);
+        MAT_REQUIRE(build_axisym_cylinder_plastic_case(
+                        text, sizeof(text), "CAX8R"),
+                    "构造 CAX8R 厚壁圆筒塑性输入失败");
+        status = run_mat_case("mat_red_cylinder_CAX8R.inp", text, &model,
+                              &spec, &result, &error);
+        MAT_REQUIRE(status == CCX_OK, error.message);
+        MAT_CHECK(result.is_material_nonlinear == 1 &&
+                      result.max_free_residual < 1.0e-6,
+                  "CAX8R 厚壁圆筒塑性应满足残差");
+        max_peeq = 0.0;
+        for (e = 0; e < model.element_count; ++e) {
+            MAT_CHECK(result.element_ip_count[e] == 4,
+                      "CAX8R 厚壁圆筒单元应记录四个积分点");
+            for (ip = 0; ip < 4; ++ip) {
+                max_peeq = fmax(
+                    max_peeq,
+                    result.element_equivalent_plastic_strain[
+                        (size_t)result.element_ip_offset[e] + (size_t)ip]);
+            }
+        }
+        MAT_CHECK(max_peeq > 0.0,
+                  "CAX8R 厚壁圆筒应产生塑性应变");
+        inner_red = result.displacements[0];
+        MAT_CHECK(fabs(inner_red - inner_full) <=
+                      1.0e-2 * fabs(inner_full),
+                  "CAX8R 厚壁圆筒内壁径向位移应与 CAX8 一致");
+
+        for (node = 0; node < model.node_count; ++node) {
+            for (j = 0; j < 6; ++j) {
+                accum_stress[node * 6 + (size_t)j] = 0.0;
+            }
+            accum_peeq[node] = 0.0;
+            weights[node] = 0.0;
+        }
+        for (e = 0; e < model.element_count; ++e) {
+            const CcxElement *element = &model.elements[e];
+            CcxSolidGeometry geometry;
+            double coordinates[CCX_MAX_ELEMENT_NODES][3];
+            double local_stress[CCX_MAX_ELEMENT_NODES * 6];
+            double local_peeq[CCX_MAX_ELEMENT_NODES];
+            double point_stress[27 * 6];
+            double point_peeq[27];
+            int ip_count = result.element_ip_count[e];
+            int offset = (int)result.element_ip_offset[e];
+            for (node = 0; node < element->node_count; ++node) {
+                for (j = 0; j < 3; ++j) {
+                    coordinates[node][j] =
+                        model.nodes[element->node_index[node]].xyz[j];
+                }
+            }
+            status = ccx_solid_geometry_init(
+                element->type, (const double (*)[3])coordinates,
+                element->node_count, 1.0, &geometry, &error);
+            MAT_REQUIRE(status == CCX_OK, error.message);
+            for (ip = 0; ip < ip_count; ++ip) {
+                for (j = 0; j < 6; ++j) {
+                    point_stress[ip * 6 + j] =
+                        result.element_stress[
+                            ((size_t)offset + (size_t)ip) * 6 + (size_t)j];
+                }
+                point_peeq[ip] =
+                    result.element_equivalent_plastic_strain[
+                        (size_t)offset + (size_t)ip];
+            }
+            status = ccx_solid_extrapolate_to_nodes(
+                &geometry, point_stress, ip_count, local_stress, 6, &error);
+            MAT_REQUIRE(status == CCX_OK, error.message);
+            status = ccx_solid_extrapolate_to_nodes(
+                &geometry, point_peeq, ip_count, local_peeq, 1, &error);
+            MAT_REQUIRE(status == CCX_OK, error.message);
+            for (node = 0; node < element->node_count; ++node) {
+                int global_node = (int)element->node_index[node];
+                for (j = 0; j < 6; ++j) {
+                    accum_stress[global_node * 6 + (size_t)j] +=
+                        local_stress[node * 6 + (size_t)j];
+                }
+                accum_peeq[global_node] += local_peeq[node];
+                weights[global_node] += 1.0;
+            }
+        }
+        for (node = 0; node < model.node_count; ++node) {
+            MAT_CHECK(weights[node] > 0.0,
+                      "CAX8R 节点应被至少一个单元覆盖");
+            for (j = 0; j < 6; ++j) {
+                double expected =
+                    accum_stress[node * 6 + (size_t)j] / weights[node];
+                MAT_CHECK(fabs(result.nodal_stress[node * 6 + (size_t)j] -
+                               expected) <=
+                              1.0e-5 * fmax(1.0, fabs(expected)),
+                          "CAX8R 节点应力应按双线性外推并平均");
+            }
+            MAT_CHECK(fabs(result.nodal_equivalent_plastic_strain[node] -
+                           accum_peeq[node] / weights[node]) < 1.0e-7,
+                      "CAX8R 节点 PEEQ 应按双线性外推并平均");
+        }
+        snprintf(base, sizeof(base), "%s/mat_cax8r_cylinder",
+                 g_mat_workdir);
+        status = ccx_output_write_results(&model, &spec, &result, base,
+                                          &error);
+        MAT_REQUIRE(status == CCX_OK, error.message);
+        snprintf(path, sizeof(path), "%s.dat", base);
+        MAT_CHECK(file_contains(path, "displacements") &&
+                      file_contains(path, "equivalent plastic strain") &&
+                      file_contains(path, "         1   4"),
+                  "CAX8R 厚壁圆筒 DAT 应包含位移、PEEQ 和第 4 个积分点行");
+        snprintf(path, sizeof(path), "%s.frd", base);
+        MAT_CHECK(file_contains(path, " -4  DISP") &&
+                      file_contains(path, " -4  STRESS") &&
+                      file_contains(path, " -4  TOSTRAIN") &&
+                      file_contains(path, " -4  PE"),
+                  "CAX8R 厚壁圆筒 FRD 应包含位移、应力、应变和 PEEQ 块");
+        MAT_REQUIRE(read_frd_last_scalar_block(path, "PE", &model,
+                                               nodal_peeq),
+                    "应能读取 CAX8R 厚壁圆筒 FRD 的 PE 标量块");
+        for (node = 0; node < model.node_count; ++node) {
+            MAT_CHECK(fabs(nodal_peeq[node] -
+                           result.nodal_equivalent_plastic_strain[node]) <=
+                          1.0e-3 *
+                              fmax(1.0e-8,
+                                   fabs(result.nodal_equivalent_plastic_strain[
+                                       node])) +
+                              1.0e-9,
+                      "CAX8R FRD 节点 PEEQ 应与外推平均值一致");
+        }
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+}
+
+/*
+ * 测试二维减缩单元的温度相关塑性和热应变行为。
+ * CPE4R 平面应变条带覆盖初始温度 100 和 0 到 100 度温度 ramp（增量历史
+ * 重放、NT/ROT/PEEQ 的 DAT/FRD 输出与节点外推）；CPS4R 平面应力条带覆盖
+ * 初始温度和温度 ramp 的面外应变与材料点重放；CAX4R/CAX8R 轴对称覆盖初始
+ * 温度 100 下与温度相关材料点的一致性和四个积分点数量。
+ */
+static void test_2d_reduced_temperature(void)
+{
+    static const char *const initial_temperature_material =
+        "*MATERIAL,NAME=M\n*ELASTIC\n200000.,0.3\n"
+        "*PLASTIC\n200.,0.,0.\n300.,0.1,0.\n100.,0.,100.\n200.,0.1,100.\n"
+        "*INITIAL CONDITIONS,TYPE=TEMPERATURE\nNALL,100.\n";
+    static const char *const ramp_material =
+        "*MATERIAL,NAME=M\n"
+        "*ELASTIC\n200000.,0.3,0.\n100000.,0.3,100.\n"
+        "*PLASTIC\n200.,0.,0.\n300.,0.1,0.\n100.,0.,100.\n200.,0.1,100.\n"
+        "*EXPANSION\n1.e-5\n"
+        "*INITIAL CONDITIONS,TYPE=TEMPERATURE\nNALL,0.\n";
+    static const char *const boundary_initial =
+        "*BOUNDARY\nNALL,2,2\nLEFT,1,1\nRIGHT,1,1,0.01\n";
+    static const char *const boundary_ramp =
+        "*BOUNDARY\nNALL,2,2\nLEFT,1,1\nRIGHT,1,1,0.02\n";
+    static const char *const temperature_step =
+        "*TEMPERATURE\nNALL,100.\n";
+    static const char *const print_block =
+        "*NODE PRINT,NSET=NALL\nU,RF,NT,ROT\n"
+        "*EL PRINT,ELSET=EALL\nS,E,PEEQ\n";
+    static const char *const file_block =
+        "*NODE FILE\nU,NT,ROT\n*EL FILE\nS,E,PEEQ\n";
+    static const char *const axisym_types[2] = {"CAX4R", "CAX8R"};
+    static const int axisym_ip[2] = {1, 4};
+    char text[8192];
+    char base[1024];
+    char path[1100];
+    char name[128];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    CcxMaterialPointResult point;
+    CcxMaterialPointResult replay;
+    double strain[6];
+    double nodal_peeq[64];
+    double replay_zz;
+    int status;
+    int i;
+    int ip;
+    int j;
+
+    MAT_REQUIRE(build_2d_case(
+                    text, sizeof(text), plane_strain_cpe4r_strip_mesh_2d,
+                    initial_temperature_material, plane_strip_section_2d,
+                    boundary_initial, "", "", "*STATIC,DIRECT",
+                    "0.05,1.,0.05,0.05", "", "",
+                    print_block_2d_default, ""),
+                "构造 CPE4R 初始温度塑性输入失败");
+    status = run_mat_case("mat_cpe4r_temp_initial.inp", text, &model,
+                          &spec, &result, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    MAT_CHECK(result.is_material_nonlinear == 1 &&
+                  result.max_free_residual < 1.0e-6,
+              "CPE4R 初始温度塑性应满足残差");
+    for (i = 0; i < model.element_count; ++i) {
+        MAT_CHECK(result.element_ip_count[i] == 1,
+                  "CPE4R 单元应记录一个积分点");
+    }
+    for (j = 0; j < 6; ++j) {
+        strain[j] = result.element_strain[j];
+    }
+    status = evaluate_material_point(&model, 100.0, strain, &point, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    for (j = 0; j < 6; ++j) {
+        MAT_CHECK(fabs(result.element_stress[j] - point.stress[j]) <=
+                      1.0e-5 * fmax(1.0, fabs(point.stress[j])),
+                  "CPE4R 初始温度应力应与 100 度材料点一致");
+        MAT_CHECK(fabs(result.element_plastic_strain[j] -
+                       point.history.plastic_strain[j]) <= 1.0e-5,
+                  "CPE4R 初始温度塑性应变应与 100 度材料点一致");
+    }
+    MAT_CHECK(fabs(result.element_equivalent_plastic_strain[0] -
+                   point.history.equivalent_plastic_strain) < 1.0e-7,
+              "CPE4R 初始温度 PEEQ 应与 100 度材料点一致");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    MAT_REQUIRE(build_2d_case(
+                    text, sizeof(text), plane_strain_cpe4r_strip_mesh_2d,
+                    ramp_material, plane_strip_section_2d, boundary_ramp, "",
+                    "", "*STATIC,DIRECT", "0.05,1.,0.05,0.05", "",
+                    temperature_step, print_block, file_block),
+                "构造 CPE4R 温度 ramp 塑性输入失败");
+    status = run_mat_case("mat_cpe4r_temp_ramp.inp", text, &model, &spec,
+                          &result, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    MAT_CHECK(result.is_material_nonlinear == 1 &&
+                  result.history_count >= 10 &&
+                  result.max_free_residual < 1.0e-6,
+              "CPE4R 温度 ramp 塑性应完成多增量并满足残差");
+    for (j = 0; j < 6; ++j) {
+        strain[j] = result.element_strain[j];
+    }
+    MAT_CHECK(fabs(strain[0] - 0.01) < 1.0e-10 &&
+                  fabs(strain[1]) < 1.0e-10 &&
+                  fabs(strain[2]) < 1.0e-10,
+              "CPE4R 温度 ramp 总应变应符合指定位移");
+    MAT_REQUIRE(replay_2d_axial_strain(&model, &result, 0.01, 0, 0.0, 100.0,
+                                       &replay, &error) == CCX_OK,
+                error.message);
+    for (j = 0; j < 6; ++j) {
+        MAT_CHECK(fabs(result.element_stress[j] - replay.stress[j]) <=
+                      1.0e-5 * fmax(1.0, fabs(replay.stress[j])),
+                  "CPE4R 温度 ramp 应力应与增量历史重放一致");
+        MAT_CHECK(fabs(result.element_plastic_strain[j] -
+                       replay.history.plastic_strain[j]) <= 1.0e-5,
+                  "CPE4R 温度 ramp 塑性应变应与增量历史重放一致");
+    }
+    MAT_CHECK(fabs(result.element_equivalent_plastic_strain[0] -
+                   replay.history.equivalent_plastic_strain) < 1.0e-7,
+              "CPE4R 温度 ramp PEEQ 应与增量历史重放一致");
+    snprintf(base, sizeof(base), "%s/mat_cpe4r_temp_ramp",
+             g_mat_workdir);
+    status = ccx_output_write_results(&model, &spec, &result, base, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    snprintf(path, sizeof(path), "%s.dat", base);
+    MAT_CHECK(file_contains(path, "temperatures for set NALL and time") &&
+                  file_contains(path, "         1  1.000000E+02") &&
+                  file_contains(path, "rotations (rotx,roty,rotz)") &&
+                  file_contains(path, "equivalent plastic strain"),
+              "CPE4R 温度 ramp DAT 应包含温度、转角、PEEQ 块和 100 度温度");
+    snprintf(path, sizeof(path), "%s.frd", base);
+    MAT_CHECK(file_contains(path, " -4  DISP") &&
+                  file_contains(path, " -4  ROT") &&
+                  file_contains(path, " -4  NDTEMP") &&
+                  file_contains(path, " -4  STRESS") &&
+                  file_contains(path, " -4  TOSTRAIN") &&
+                  file_contains(path, " -4  PE") &&
+                  file_contains(path, " -1         1 1.00000E+02"),
+              "CPE4R 温度 ramp FRD 应包含位移、转角、温度、应力和应变块");
+    MAT_REQUIRE(read_frd_last_scalar_block(path, "PE", &model, nodal_peeq),
+                "应能读取 CPE4R 温度 ramp FRD 的 PE 标量块");
+    for (i = 0; i < model.node_count; ++i) {
+        MAT_CHECK(fabs(nodal_peeq[i] -
+                       result.element_equivalent_plastic_strain[0]) <
+                      1.0e-6,
+                  "CPE4R 温度算例 FRD 节点 PEEQ 应一致");
+        MAT_CHECK(fabs(result.nodal_stress[i * 6] -
+                       result.element_stress[0]) <
+                      1.0e-5 * fmax(1.0, fabs(result.element_stress[0])),
+                  "CPE4R 温度算例节点应力外推应一致");
+    }
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    MAT_REQUIRE(build_2d_case(
+                    text, sizeof(text), plane_stress_cps4r_strip_mesh_2d,
+                    initial_temperature_material, plane_strip_section_2d,
+                    boundary_initial, "", "", "*STATIC,DIRECT",
+                    "0.05,1.,0.05,0.05", "", "",
+                    print_block_2d_default, ""),
+                "构造 CPS4R 初始温度塑性输入失败");
+    status = run_mat_case("mat_cps4r_temp_initial.inp", text, &model, &spec,
+                          &result, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    MAT_CHECK(result.is_material_nonlinear == 1 &&
+                  result.max_free_residual < 1.0e-6,
+              "CPS4R 初始温度塑性应满足残差");
+    MAT_REQUIRE(replay_plane_stress_axial_fixed_y(
+                    &model, &result, 0.005, 100.0, 0.0, &replay_zz,
+                    &replay, &error) == CCX_OK,
+                error.message);
+    for (j = 0; j < 6; ++j) {
+        MAT_CHECK(fabs(result.element_stress[j] - replay.stress[j]) <=
+                      1.0e-5 * fmax(1.0, fabs(replay.stress[j])),
+                  "CPS4R 初始温度应力应与 100 度增量历史重放一致");
+        MAT_CHECK(fabs(result.element_plastic_strain[j] -
+                       replay.history.plastic_strain[j]) <= 1.0e-5,
+                  "CPS4R 初始温度塑性应变应与材料点重放一致");
+    }
+    MAT_CHECK(fabs(result.element_equivalent_plastic_strain[0] -
+                   replay.history.equivalent_plastic_strain) < 1.0e-7 &&
+                  fabs(result.element_strain[2] - replay_zz) < 1.0e-7,
+              "CPS4R 初始温度 PEEQ 和面外应变应与材料点重放一致");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    MAT_REQUIRE(build_2d_case(
+                    text, sizeof(text), plane_stress_cps4r_strip_mesh_2d,
+                    ramp_material, plane_strip_section_2d, boundary_ramp, "",
+                    "", "*STATIC,DIRECT", "0.05,1.,0.05,0.05", "",
+                    temperature_step, print_block_2d_default, ""),
+                "构造 CPS4R 温度 ramp 塑性输入失败");
+    status = run_mat_case("mat_cps4r_temp_ramp.inp", text, &model, &spec,
+                          &result, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    MAT_CHECK(result.is_material_nonlinear == 1 &&
+                  result.history_count >= 10 &&
+                  result.max_free_residual < 1.0e-6,
+              "CPS4R 温度 ramp 塑性应完成多增量并满足残差");
+    MAT_REQUIRE(replay_plane_stress_axial_fixed_y(
+                    &model, &result, 0.01, 0.0, 100.0, &replay_zz,
+                    &replay, &error) == CCX_OK,
+                error.message);
+    for (j = 0; j < 6; ++j) {
+        MAT_CHECK(fabs(result.element_stress[j] - replay.stress[j]) <=
+                      1.0e-5 * fmax(1.0, fabs(replay.stress[j])),
+                  "CPS4R 温度 ramp 应力应与增量历史重放一致");
+        MAT_CHECK(fabs(result.element_plastic_strain[j] -
+                       replay.history.plastic_strain[j]) <= 1.0e-5,
+                  "CPS4R 温度 ramp 塑性应变应与增量历史重放一致");
+    }
+    MAT_CHECK(fabs(result.element_equivalent_plastic_strain[0] -
+                   replay.history.equivalent_plastic_strain) < 1.0e-7 &&
+                  fabs(result.element_strain[2] - replay_zz) < 1.0e-7 &&
+                  fabs(result.element_stress[2]) < 1.0e-6,
+              "CPS4R 温度 ramp PEEQ、面外应变和 σzz=0 应符合重放结果");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    for (i = 0; i < 2; ++i) {
+        MAT_REQUIRE(build_2d_type_case(text, sizeof(text),
+                                       axisym_types[i],
+                                       initial_temperature_material, ""),
+                    "构造轴对称减缩初始温度塑性输入失败");
+        snprintf(name, sizeof(name), "mat_red_axisym_temp_%s.inp",
+                 axisym_types[i]);
+        status = run_mat_case(name, text, &model, &spec, &result, &error);
+        MAT_REQUIRE(status == CCX_OK, error.message);
+        MAT_CHECK(result.is_material_nonlinear == 1 &&
+                      result.max_free_residual < 1.0e-6 &&
+                      result.element_ip_count[0] == axisym_ip[i],
+                  "轴对称减缩初始温度塑性应满足残差和积分点数量");
+        for (ip = 0; ip < axisym_ip[i]; ++ip) {
+            for (j = 0; j < 6; ++j) {
+                strain[j] = result.element_strain[
+                    (size_t)ip * 6 + (size_t)j];
+            }
+            status = evaluate_material_point(&model, 100.0, strain, &point,
+                                             &error);
+            MAT_REQUIRE(status == CCX_OK, error.message);
+            for (j = 0; j < 6; ++j) {
+                MAT_CHECK(fabs(result.element_stress[
+                                   (size_t)ip * 6 + (size_t)j] -
+                               point.stress[j]) <=
+                              1.0e-5 * fmax(1.0, fabs(point.stress[j])),
+                          "轴对称减缩初始温度应力应与 100 度材料点一致");
+            }
+            MAT_CHECK(fabs(result.element_equivalent_plastic_strain[
+                               (size_t)ip] -
+                           point.history.equivalent_plastic_strain) < 1.0e-6,
+                      "轴对称减缩初始温度 PEEQ 应与 100 度材料点一致");
+        }
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+}
+
+/*
  * 运行全部阶段6材料非线性测试。
  * argc、argv：命令行参数，可选第一个参数为测试工作目录。
  * 返回值：全部通过返回 0，否则返回 1。
@@ -5804,6 +7485,11 @@ int main(int argc, char *argv[])
     test_plane_stress_material_points();
     test_plane_stress_cycle_and_output();
     test_plane_stress_temperature();
+    test_2d_reduced_plastic_element_types();
+    test_2d_reduced_hourglass();
+    test_2d_reduced_cycle_and_output();
+    test_2d_reduced_axisym_and_cylinder();
+    test_2d_reduced_temperature();
     if (g_mat_failures == 0) {
         printf("材料非线性测试通过：%d 项检查\n", g_mat_checks);
     } else {

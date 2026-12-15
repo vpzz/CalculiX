@@ -268,3 +268,15 @@
 | 材料回映精度调整 | `src/materials/material_nl.c` 的 `material_j2_evaluate_hardening` | 随动/混合硬化回映二分容差由 `1e-14` 收紧到 `1e-16`，降低嵌套平面应力求解的应力求值噪声；仍为标量二分，不引入外部数值库 |
 | 平面应力类型与单元装配 | `src/analysis/nlgeom_solid.c` 的 `nl_solid_plane_stress_type`、`nl_solid_internal`；`src/analysis/nlgeom.c` 的 `nl_validate_geometry` | 复用二维 B 矩阵/积分测度、`ccx_material_resolve_temperature`、`ccx_elastic_thermal_strain_temperature` 和现有内力/切线装配循环；平面应力使用面内 B 行和缩聚切线，平面应力面内/面外结果写入既有 `CcxSolidPointResult`；无新增分配器或求解器 |
 | 测试 | `tests/test_material.c` 的 4 个新增测试函数和扩展拒绝测试 | 仅使用 C 断言、既有结果数组和文本输出检查，不引入新的比较库或数值依赖 |
+
+## 阶段31二维减缩积分实体小应变 J2 塑性后的数值实现登记
+
+阶段31仍只调用 SPOOLES 和 ARPACK，未引入新的外部数值库或线程；二维减缩积分类型校验、单点沙漏内力/切线累加、减缩积分二维 J2 装配、温度材料解析和结果路径均在既有 C 代码中实现，求解器调用与阶段30相同。
+
+| 计算 | 局部实现位置 | 说明 |
+| --- | --- | --- |
+| 二维减缩类型判定 | `src/analysis/nlgeom_solid.c` 的 `nl_solid_2d_material_supported`、`nl_solid_plane_stress_type`、局部 `nl_solid_reduced_2d_hourglass_type`；`src/analysis/nlgeom.c` 的 `nl_validate_geometry` 错误分支 | 仅类型判断和错误分支，不引入数值库或动态分配 |
+| 单点减缩积分与沙漏内力/切线 | `src/analysis/nlgeom_solid.c` 的 `nl_solid_internal` 复用既有 `ccx_solid_quadrature` 积分点循环和 `ccx_solid_hourglass_stiffness`；新增 `nl_solid_reduced_2d_hourglass_type` 条件分支 | 单点二维单元（`CPS4R`/`CPE4R`/`CAX4R`）在既有单点材料内力/切线后按参考构型累加 `K_hg*u` 和 `K_hg` 到局部自由自由度数组；`K_hg` 由既有沙漏模态 Gram-Schmidt 和 2x2 数值积分构造，无新增线性代数库；`CAX8R` 不进入沙漏分支 |
+| 二维 J2 装配与积分测度 | `src/analysis/nlgeom_solid.c` 的既有 `nl_solid_measure_2d`、`nl_solid_b_matrix_2d`、平面应力分支和 `nl_solid_internal` | 复用阶段29/30二维 B 矩阵、厚度/`2*pi*r` 测度、`ccx_material_solid_update_step`、`ccx_material_plane_stress_update` 和局部小矩阵内力/切线循环；减缩规则只改变积分点数和权重，不新增数值算法 |
+| 温度、历史与结果 | 复用 `ccx_material_resolve_temperature`、`ccx_elastic_thermal_strain_temperature`、`ccx_solid_extrapolate_to_nodes`、既有历史数组和输出路径 | 按 `ccx_solid_quadrature` 点数分配 `state_offset`；温度相关材料逐积分点解析；单点常值或 CAX8R 四点双线性基外推；无新增求解器或数值库 |
+| 测试 | `tests/test_material.c` 新增 5 个测试函数并更新二维拒绝测试 | 仅使用 C 断言、既有结果数组和文本输出检查；厚壁圆筒塑性对比测试使用 CAX4R/CAX8R 与 CAX4/CAX8 自建算例，不引入新的比较库 |
