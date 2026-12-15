@@ -20,12 +20,13 @@ void ccx_material_history_init(CcxMaterialHistory *history)
 /*
  * 判断材料是否定义了材料非线性模型。
  * material：材料对象。
- * 返回值：定义 *PLASTIC 或 *HYPERELASTIC 返回 1，否则返回 0。
+ * 返回值：定义 *PLASTIC、*HYPERELASTIC 或 *CREEP 返回 1，否则返回 0。
  */
 int ccx_material_is_nonlinear(const CcxMaterial *material)
 {
     return material != NULL &&
-           (material->plastic_defined || material->hyperelastic_defined);
+           (material->plastic_defined || material->hyperelastic_defined ||
+            material->creep_defined);
 }
 
 /*
@@ -613,12 +614,250 @@ static int material_j2_update_hardening(
 }
 
 /*
- * 更新单个三维实体积分点的弹性或 J2 塑性材料状态。
+ * 计算 Norton 时间硬化蠕变在给定总应变、时间增量和分析步时间下的材料响应。
+ * material：含 *ELASTIC 与 *CREEP 的材料；strain：总应变工程六分量；
+ * old_history：增量开始时的历史变量；time_increment：时间增量；
+ * analysis_time：增量结束时的分析步时间（时间硬化律中的 t）；
+ * stress：输出更新后的应力六分量；new_history：输出试验历史；
+ * crept：输出本增量是否发生蠕变流动；error：错误对象。
+ * 返回值：成功返回 CCX_OK，材料参数或回映失败返回相应错误码。
+ * 采用向后欧拉径向回映：Δλ = A*q_new^n*t^m*dt，q_new=q_trial-3GΔλ，
+ * 流动方向与偏应力同向，蠕变应变为偏量且体积不变。
+ */
+static int material_norton_creep_evaluate(
+    const CcxMaterial *material, const double strain[6],
+    const CcxMaterialHistory *old_history, double time_increment,
+    double analysis_time, double stress[6],
+    CcxMaterialHistory *new_history, int *crept, CcxError *error)
+{
+    double d_matrix[36];
+    double elastic_strain[6];
+    double trial_stress[6];
+    double deviator[6];
+    double normal[6];
+    double d_normal[6];
+    double mean;
+    double q_trial;
+    double q_new;
+    double shear_modulus;
+    double time_factor;
+    double creep_coefficient;
+    double lo;
+    double hi;
+    double mid;
+    double residual;
+    double delta;
+    int i;
+    int j;
+    int k;
+    int status;
+
+    status = ccx_elastic_solid_matrix(material, 3, 1, d_matrix, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    for (i = 0; i < 6; ++i) {
+        elastic_strain[i] = strain[i] - old_history->creep_strain[i];
+    }
+    for (i = 0; i < 6; ++i) {
+        trial_stress[i] = 0.0;
+        for (j = 0; j < 6; ++j) {
+            trial_stress[i] += d_matrix[i * 6 + j] * elastic_strain[j];
+        }
+    }
+    *new_history = *old_history;
+    *crept = 0;
+    memcpy(stress, trial_stress, sizeof(trial_stress));
+    if (!(time_increment > 0.0) || !isfinite(time_increment)) {
+        return CCX_OK;
+    }
+    if (analysis_time > 0.0) {
+        time_factor = pow(analysis_time, material->creep_m);
+    } else if (material->creep_m == 0.0) {
+        time_factor = 1.0;
+    } else {
+        time_factor = 0.0;
+    }
+    if (!(time_factor > 0.0) || !isfinite(time_factor)) {
+        return CCX_OK;
+    }
+    mean = (trial_stress[0] + trial_stress[1] + trial_stress[2]) / 3.0;
+    for (i = 0; i < 3; ++i) {
+        deviator[i] = trial_stress[i] - mean;
+    }
+    for (i = 3; i < 6; ++i) {
+        deviator[i] = trial_stress[i];
+    }
+    q_trial = sqrt(1.5 * (deviator[0] * deviator[0] +
+                          deviator[1] * deviator[1] +
+                          deviator[2] * deviator[2] +
+                          2.0 * (deviator[3] * deviator[3] +
+                                 deviator[4] * deviator[4] +
+                                 deviator[5] * deviator[5])));
+    if (!(q_trial > 1.0e-30) || !isfinite(q_trial)) {
+        return CCX_OK;
+    }
+    creep_coefficient =
+        material->creep_a * time_factor * time_increment;
+    if (!(creep_coefficient > 0.0) || !isfinite(creep_coefficient)) {
+        return CCX_OK;
+    }
+    shear_modulus = material->young / (2.0 * (1.0 + material->poisson));
+    lo = 0.0;
+    hi = q_trial / (3.0 * shear_modulus);
+    if (!(hi > 0.0) || !isfinite(hi)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "蠕变一致性参数上界无效");
+        return error->code;
+    }
+    for (k = 0; k < 200; ++k) {
+        mid = 0.5 * (lo + hi);
+        q_new = q_trial - 3.0 * shear_modulus * mid;
+        if (q_new < 0.0) {
+            q_new = 0.0;
+        }
+        residual = mid - creep_coefficient * pow(q_new, material->creep_n);
+        if (residual > 0.0) {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+        if (hi - lo <= 1.0e-15 * fmax(1.0, hi)) {
+            break;
+        }
+    }
+    delta = 0.5 * (lo + hi);
+    q_new = q_trial - 3.0 * shear_modulus * delta;
+    if (!(q_new >= 0.0) || !isfinite(q_new)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "蠕变回映后的等效应力无效");
+        return error->code;
+    }
+    for (i = 0; i < 3; ++i) {
+        normal[i] = 1.5 * deviator[i] / q_trial;
+    }
+    for (i = 3; i < 6; ++i) {
+        normal[i] = 3.0 * deviator[i] / q_trial;
+    }
+    for (i = 0; i < 6; ++i) {
+        d_normal[i] = 0.0;
+        for (j = 0; j < 6; ++j) {
+            d_normal[i] += d_matrix[i * 6 + j] * normal[j];
+        }
+        stress[i] = trial_stress[i] - delta * d_normal[i];
+        if (!isfinite(stress[i])) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "蠕变应力更新出现非有限数");
+            return error->code;
+        }
+    }
+    for (i = 0; i < 6; ++i) {
+        new_history->creep_strain[i] =
+            old_history->creep_strain[i] + delta * normal[i];
+    }
+    new_history->equivalent_creep_strain =
+        old_history->equivalent_creep_strain + delta;
+    *crept = (delta > 0.0) ? 1 : 0;
+    return CCX_OK;
+}
+
+/*
+ * 完成 Norton 蠕变材料点更新并生成一致切线。
+ * material：含 *ELASTIC 与 *CREEP 的材料；strain：总应变工程六分量；
+ * old_history：增量开始时的历史变量；time_increment：时间增量；
+ * analysis_time：增量结束时的分析步时间；result：输出应力、切线、试验历史
+ * 和是否发生蠕变；error：错误对象。
+ * 返回值：成功返回 CCX_OK，材料参数或回映失败返回相应错误码。
+ * 未发生蠕变时直接使用线弹性矩阵；发生蠕变时切线由应力对总应变中心差分
+ * 并对称化得到。
+ */
+static int material_norton_creep_update(
+    const CcxMaterial *material, const double strain[6],
+    const CcxMaterialHistory *old_history, double time_increment,
+    double analysis_time, CcxMaterialPointResult *result, CcxError *error)
+{
+    double d_matrix[36];
+    double plus_strain[6];
+    double minus_strain[6];
+    double plus_stress[6];
+    double minus_stress[6];
+    CcxMaterialHistory plus_history;
+    CcxMaterialHistory minus_history;
+    int plus_crept;
+    int minus_crept;
+    double scale = 1.0;
+    double step;
+    double value;
+    int i;
+    int j;
+    int status;
+
+    status = material_norton_creep_evaluate(
+        material, strain, old_history, time_increment, analysis_time,
+        result->stress, &result->history, &result->plastic, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (!result->plastic) {
+        status = ccx_elastic_solid_matrix(material, 3, 1, d_matrix, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        memcpy(result->tangent, d_matrix, sizeof(result->tangent));
+        return CCX_OK;
+    }
+    for (i = 0; i < 6; ++i) {
+        scale = fmax(scale, fabs(strain[i]));
+    }
+    step = 1.0e-7 * scale;
+    for (j = 0; j < 6; ++j) {
+        memcpy(plus_strain, strain, sizeof(plus_strain));
+        memcpy(minus_strain, strain, sizeof(minus_strain));
+        plus_strain[j] += step;
+        minus_strain[j] -= step;
+        status = material_norton_creep_evaluate(
+            material, plus_strain, old_history, time_increment,
+            analysis_time, plus_stress, &plus_history, &plus_crept, error);
+        if (status == CCX_OK) {
+            status = material_norton_creep_evaluate(
+                material, minus_strain, old_history, time_increment,
+                analysis_time, minus_stress, &minus_history, &minus_crept,
+                error);
+        }
+        if (status != CCX_OK) {
+            return status;
+        }
+        for (i = 0; i < 6; ++i) {
+            result->tangent[i * 6 + j] =
+                (plus_stress[i] - minus_stress[i]) / (2.0 * step);
+        }
+    }
+    for (i = 0; i < 6; ++i) {
+        for (j = i + 1; j < 6; ++j) {
+            value = 0.5 * (result->tangent[i * 6 + j] +
+                           result->tangent[j * 6 + i]);
+            result->tangent[i * 6 + j] = value;
+            result->tangent[j * 6 + i] = value;
+        }
+    }
+    for (i = 0; i < 6; ++i) {
+        for (j = 0; j < 6; ++j) {
+            if (!isfinite(result->tangent[i * 6 + j])) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "蠕变材料切线包含非有限数");
+                return error->code;
+            }
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 更新单个三维实体积分点的弹性、J2 塑性或蠕变材料状态。
  * material：材料对象；strain：总应变工程六分量；old_history：增量开始时的
- * 塑性历史，允许为 NULL 表示零历史；result：输出试验应力和材料更新结果；
+ * 材料历史，允许为 NULL 表示零历史；result：输出试验应力和材料更新结果；
  * error：错误对象。
  * 返回值：成功返回 CCX_OK，材料类型或性能数据无效返回相应错误码。
- * 超弹性材料需要使用变形梯度，由独立函数处理。
+ * 超弹性材料需要使用变形梯度，由独立函数处理；蠕变材料在此按零时间增量
+ * 更新，需要时间增量的路径应调用 ccx_material_solid_update_step。
  */
 int ccx_material_solid_update(const CcxMaterial *material,
                               const double strain[6],
@@ -644,6 +883,16 @@ int ccx_material_solid_update(const CcxMaterial *material,
     }
     ccx_material_history_init(&zero_history);
     history = (old_history != NULL) ? old_history : &zero_history;
+    if (material->creep_defined) {
+        if (material->plastic_defined || material->hyperelastic_defined) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "蠕变材料不能与塑性或超弹性组合：%s",
+                          material->name);
+            return error->code;
+        }
+        return material_norton_creep_update(material, strain, history, 0.0,
+                                            0.0, result, error);
+    }
     if (material->plastic_defined) {
         if (material->plastic_hardening == CCX_PLASTIC_HARDENING_ISOTROPIC) {
             return material_j2_update_isotropic(material, strain, history,
@@ -671,6 +920,52 @@ int ccx_material_solid_update(const CcxMaterial *material,
     result->history = *history;
     result->plastic = 0;
     return CCX_OK;
+}
+
+/*
+ * 在给定时间增量下更新单个三维实体积分点的材料状态。
+ * material：材料对象；strain：总应变工程六分量；old_history：增量开始时的
+ * 历史变量，允许为 NULL 表示零历史；time_increment：时间增量；
+ * analysis_time：增量结束时的分析步时间；result：输出试验应力和材料更新结果；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，材料类型或参数无效返回相应错误码。
+ * 对 *CREEP 材料执行 Norton 时间硬化蠕变更新并使用时间增量；其他材料与
+ * ccx_material_solid_update 完全一致，忽略时间参数。
+ */
+int ccx_material_solid_update_step(const CcxMaterial *material,
+                                   const double strain[6],
+                                   const CcxMaterialHistory *old_history,
+                                   double time_increment,
+                                   double analysis_time,
+                                   CcxMaterialPointResult *result,
+                                   CcxError *error)
+{
+    CcxMaterialHistory zero_history;
+    const CcxMaterialHistory *history;
+
+    if (material == NULL || result == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "材料更新参数为空");
+        return error->code;
+    }
+    if (!material->creep_defined) {
+        return ccx_material_solid_update(material, strain, old_history,
+                                         result, error);
+    }
+    if (material->hyperelastic_defined) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "蠕变材料不能与超弹性组合：%s", material->name);
+        return error->code;
+    }
+    if (material->plastic_defined) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "蠕变材料不能与塑性组合：%s", material->name);
+        return error->code;
+    }
+    ccx_material_history_init(&zero_history);
+    history = (old_history != NULL) ? old_history : &zero_history;
+    return material_norton_creep_update(material, strain, history,
+                                        time_increment, analysis_time,
+                                        result, error);
 }
 
 /*

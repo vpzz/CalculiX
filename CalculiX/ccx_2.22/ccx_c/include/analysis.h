@@ -150,7 +150,7 @@ typedef struct CcxStaticResult {
     ccx_int free_dof_count;             /* 自由方程数量。 */
     double max_free_residual;           /* 自由自由度最大平衡残差绝对值。 */
     int is_nonlinear;                   /* 是否来自增量非线性静力分析。 */
-    int is_material_nonlinear;          /* 模型是否含塑性或超弹性材料。 */
+    int is_material_nonlinear;          /* 模型是否含塑性、超弹性或蠕变材料。 */
     int is_contact_nonlinear;           /* 模型是否含接触对或绑定。 */
     ccx_int increment_count;            /* 几何非线性完成的载荷增量数。 */
     ccx_int iteration_count;            /* 几何非线性累计平衡迭代次数。 */

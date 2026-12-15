@@ -12,6 +12,8 @@ typedef struct CcxMaterialHistory {
     double plastic_strain[6];         /* 工程应变形式的塑性应变。 */
     double equivalent_plastic_strain; /* 累积等效塑性应变。 */
     double back_stress[6];            /* 随动硬化背应力六分量（应力形式，偏量，剪切分量为应力分量）。 */
+    double creep_strain[6];           /* 工程应变形式的蠕变应变，体积不可压缩。 */
+    double equivalent_creep_strain;   /* 累积等效蠕变应变。 */
 } CcxMaterialHistory;
 
 /*
@@ -38,6 +40,13 @@ int ccx_material_solid_update(const CcxMaterial *material,
                               const CcxMaterialHistory *old_history,
                               CcxMaterialPointResult *result,
                               CcxError *error);
+int ccx_material_solid_update_step(const CcxMaterial *material,
+                                   const double strain[6],
+                                   const CcxMaterialHistory *old_history,
+                                   double time_increment,
+                                   double analysis_time,
+                                   CcxMaterialPointResult *result,
+                                   CcxError *error);
 int ccx_neo_hooke_stress_tangent(const CcxMaterial *material,
                                  double deformation[3][3],
                                  double stress[6], double tangent[36],

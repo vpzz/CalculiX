@@ -530,6 +530,7 @@ void ccx_contact_workspace_free(CcxContactWorkspace *workspace)
         for (i = 0; i < workspace->pair_count; ++i) {
             free(workspace->pairs[i].slave_nodes);
             free(workspace->pairs[i].slave_areas);
+            free(workspace->pairs[i].slave_gap_shift);
             free(workspace->pairs[i].committed);
             free(workspace->pairs[i].trial);
         }
@@ -888,6 +889,99 @@ static int contact_compute_slave_areas(const CcxModel *model,
 }
 
 /*
+ * 由从面和主面构造绑定求解缓存及参考构型锚点。
+ * cache：待填充的绑定缓存；model：模型；slave_surface：从面；
+ * master_surface：主面；tolerance：允许的初始投影距离，非正时自动取主面
+ * 包围盒对角线的 1e-3；adjust_offset：非零时把锚点偏移设为投影点减从节点
+ * 参考坐标；error：错误对象。
+ * 返回值：成功返回 CCX_OK，面无效、投影超差或内存不足返回相应错误码。
+ */
+static int contact_build_tie_cache(CcxTieCache *cache, const CcxModel *model,
+                                   const CcxSurface *slave_surface,
+                                   const CcxSurface *master_surface,
+                                   double tolerance, int adjust_offset,
+                                   CcxError *error)
+{
+    double diagonal;
+    double weights[CCX_CONTACT_MAX_FACE_NODES];
+    double dr[CCX_CONTACT_MAX_FACE_NODES];
+    double ds[CCX_CONTACT_MAX_FACE_NODES];
+    ccx_int i;
+    int status;
+
+    cache->slave_surface = slave_surface;
+    cache->master_surface = master_surface;
+    if (contact_validate_surface(model, slave_surface, 0, error) != CCX_OK ||
+        contact_validate_surface(model, master_surface, 1, error) != CCX_OK) {
+        return error->code;
+    }
+    diagonal = contact_surface_diagonal(master_surface, model);
+    if (!(tolerance > 0.0)) {
+        tolerance = diagonal > 0.0 ? 1.0e-3 * diagonal : 1.0e-12;
+    }
+    cache->anchor_count = slave_surface->node_count;
+    cache->anchors = (CcxTieAnchor *)calloc(
+        (size_t)cache->anchor_count, sizeof(*cache->anchors));
+    if (cache->anchors == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配绑定锚点失败");
+        return error->code;
+    }
+    for (i = 0; i < cache->anchor_count; ++i) {
+        CcxTieAnchor *anchor = &cache->anchors[i];
+        ccx_int slave_node = slave_surface->node_indices[i];
+        CcxContactProjection projection;
+        int scan;
+
+        anchor->slave_node = slave_node;
+        status = contact_project_surface(
+            master_surface, model, NULL, model->nodes[slave_node].xyz,
+            &projection, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        if (projection.distance > tolerance) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "绑定从节点 %" PRId64 " 超出主面位置容差",
+                          model->nodes[slave_node].id);
+            return error->code;
+        }
+        if (!contact_face_shape(projection.master_node_count,
+                                projection.xi, projection.eta, weights, dr,
+                                ds)) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "绑定主面面形状不受支持");
+            return error->code;
+        }
+        anchor->master_node_count = projection.master_node_count;
+        for (scan = 0; scan < projection.master_node_count; ++scan) {
+            anchor->master_nodes[scan] = projection.master_nodes[scan];
+            anchor->weights[scan] = weights[scan];
+        }
+        for (scan = 0; scan < 3; ++scan) {
+            anchor->offset[scan] = 0.0;
+        }
+        if (adjust_offset) {
+            double projected[3] = {0.0, 0.0, 0.0};
+            int component;
+            for (scan = 0; scan < projection.master_node_count; ++scan) {
+                for (component = 0; component < 3; ++component) {
+                    projected[component] +=
+                        weights[scan] *
+                        model->nodes[anchor->master_nodes[scan]]
+                            .xyz[component];
+                }
+            }
+            for (component = 0; component < 3; ++component) {
+                anchor->offset[component] =
+                    projected[component] -
+                    model->nodes[slave_node].xyz[component];
+            }
+        }
+    }
+    return CCX_OK;
+}
+
+/*
  * 根据模型建立接触对与绑定求解缓存。
  * workspace：待构建工作区；model：模型；finite_sliding：是否按当前构型更新接触几何；
  * tie_stiffness：绑定罚刚度；error：错误对象。
@@ -899,6 +993,8 @@ int ccx_contact_workspace_build(CcxContactWorkspace *workspace,
 {
     int pair_index;
     int tie_index;
+    int tied_pair_count = 0;
+    int total_tie_count;
 
     ccx_contact_workspace_free(workspace);
     ccx_contact_workspace_init(workspace);
@@ -941,11 +1037,29 @@ int ccx_contact_workspace_build(CcxContactWorkspace *workspace,
         if (!cache->interaction->behavior_defined ||
             (!cache->interaction->behavior_linear &&
              !cache->interaction->behavior_hard &&
-             !cache->interaction->behavior_exponential)) {
+             !cache->interaction->behavior_exponential &&
+             !cache->interaction->behavior_tied)) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                           "接触相互作用缺少 *SURFACE BEHAVIOR：%s",
                           pair->interaction);
             goto failed;
+        }
+        cache->tied = cache->interaction->behavior_tied ? 1 : 0;
+        if (cache->tied) {
+            if (cache->interaction->friction_defined) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "TIED 接触不支持 *FRICTION：%s",
+                              pair->interaction);
+                goto failed;
+            }
+            if (pair->clearance_defined) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "TIED 接触暂不支持 *CLEARANCE：%s",
+                              pair->interaction);
+                goto failed;
+            }
+            ++tied_pair_count;
+            continue;
         }
         cache->normal_stiffness = cache->interaction->normal_stiffness;
         cache->pressure_law = 0;
@@ -1011,103 +1125,82 @@ int ccx_contact_workspace_build(CcxContactWorkspace *workspace,
         if (contact_compute_slave_areas(model, cache, error) != CCX_OK) {
             goto failed;
         }
+        if (pair->clearance_defined) {
+            cache->slave_gap_shift = (double *)calloc(
+                (size_t)cache->slave_count,
+                sizeof(*cache->slave_gap_shift));
+            if (cache->slave_gap_shift == NULL) {
+                ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                              "分配接触间隙调整数组失败");
+                goto failed;
+            }
+            for (i = 0; i < cache->slave_count; ++i) {
+                ccx_int slave_node = cache->slave_nodes[i];
+                CcxContactProjection projection;
+                double initial_gap;
+                int component;
+                if (contact_project_surface(
+                        cache->master_surface, model, NULL,
+                        model->nodes[slave_node].xyz, &projection,
+                        error) != CCX_OK) {
+                    goto failed;
+                }
+                initial_gap = 0.0;
+                for (component = 0; component < 3; ++component) {
+                    initial_gap +=
+                        (model->nodes[slave_node].xyz[component] -
+                         projection.point[component]) *
+                        projection.normal[component];
+                }
+                cache->slave_gap_shift[i] =
+                    pair->clearance - initial_gap;
+            }
+        }
     }
-    if (model->tie_count > 0) {
+    total_tie_count = (int)model->tie_count + tied_pair_count;
+    if (total_tie_count > 0) {
         workspace->ties = (CcxTieCache *)calloc(
-            (size_t)model->tie_count, sizeof(*workspace->ties));
+            (size_t)total_tie_count, sizeof(*workspace->ties));
         if (workspace->ties == NULL) {
             ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配绑定缓存失败");
             goto failed;
         }
-        workspace->tie_count = (int)model->tie_count;
+        workspace->tie_count = total_tie_count;
     }
     if (workspace->tie_count > 0 &&
         (!isfinite(tie_stiffness) || !(tie_stiffness > 0.0))) {
         ccx_error_set(error, CCX_ERR_MODEL, 0, "绑定罚刚度必须为正数");
         goto failed;
     }
-    for (tie_index = 0; tie_index < workspace->tie_count; ++tie_index) {
+    tie_index = 0;
+    for (; tie_index < (int)model->tie_count; ++tie_index) {
         CcxTieCache *cache = &workspace->ties[tie_index];
         const CcxTie *tie = &model->ties[tie_index];
-        double tolerance;
-        double diagonal;
-        ccx_int i;
-        double weights[CCX_CONTACT_MAX_FACE_NODES];
-        double dr[CCX_CONTACT_MAX_FACE_NODES];
-        double ds[CCX_CONTACT_MAX_FACE_NODES];
+        int status;
 
         cache->tie = tie;
-        cache->slave_surface = &model->surfaces[tie->slave_surface];
-        cache->master_surface = &model->surfaces[tie->master_surface];
-        if (contact_validate_surface(model, cache->slave_surface, 0, error) !=
-                CCX_OK ||
-            contact_validate_surface(model, cache->master_surface, 1, error) !=
-                CCX_OK) {
+        status = contact_build_tie_cache(
+            cache, model, &model->surfaces[tie->slave_surface],
+            &model->surfaces[tie->master_surface], tie->position_tolerance,
+            tie->adjust, error);
+        if (status != CCX_OK) {
             goto failed;
         }
-        diagonal = contact_surface_diagonal(cache->master_surface, model);
-        tolerance = tie->position_tolerance;
-        if (!(tolerance > 0.0)) {
-            tolerance = diagonal > 0.0 ? 1.0e-3 * diagonal : 1.0e-12;
+    }
+    for (pair_index = 0; pair_index < workspace->pair_count; ++pair_index) {
+        const CcxContactPairCache *pair = &workspace->pairs[pair_index];
+        CcxTieCache *cache;
+        int status;
+        if (!pair->tied) {
+            continue;
         }
-        cache->anchor_count = cache->slave_surface->node_count;
-        cache->anchors = (CcxTieAnchor *)calloc(
-            (size_t)cache->anchor_count, sizeof(*cache->anchors));
-        if (cache->anchors == NULL) {
-            ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配绑定锚点失败");
+        cache = &workspace->ties[tie_index++];
+        cache->tie = NULL;
+        status = contact_build_tie_cache(
+            cache, model, pair->slave_surface, pair->master_surface, 0.0, 1,
+            error);
+        if (status != CCX_OK) {
             goto failed;
-        }
-        for (i = 0; i < cache->anchor_count; ++i) {
-            CcxTieAnchor *anchor = &cache->anchors[i];
-            ccx_int slave_node = cache->slave_surface->node_indices[i];
-            CcxContactProjection projection;
-            int scan;
-
-            anchor->slave_node = slave_node;
-            if (contact_project_surface(
-                    cache->master_surface, model, NULL,
-                    model->nodes[slave_node].xyz, &projection, error) !=
-                CCX_OK) {
-                goto failed;
-            }
-            if (projection.distance > tolerance) {
-                ccx_error_set(error, CCX_ERR_MODEL, 0,
-                              "绑定从节点 %" PRId64 " 超出主面位置容差",
-                              model->nodes[slave_node].id);
-                goto failed;
-            }
-            if (!contact_face_shape(projection.master_node_count,
-                                    projection.xi, projection.eta, weights, dr,
-                                    ds)) {
-                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                              "绑定主面面形状不受支持");
-                goto failed;
-            }
-            anchor->master_node_count = projection.master_node_count;
-            for (scan = 0; scan < projection.master_node_count; ++scan) {
-                anchor->master_nodes[scan] = projection.master_nodes[scan];
-                anchor->weights[scan] = weights[scan];
-            }
-            for (scan = 0; scan < 3; ++scan) {
-                anchor->offset[scan] = 0.0;
-            }
-            if (tie->adjust) {
-                double projected[3] = {0.0, 0.0, 0.0};
-                int component;
-                for (scan = 0; scan < projection.master_node_count; ++scan) {
-                    for (component = 0; component < 3; ++component) {
-                        projected[component] +=
-                            weights[scan] *
-                            model->nodes[anchor->master_nodes[scan]]
-                                .xyz[component];
-                    }
-                }
-                for (component = 0; component < 3; ++component) {
-                    anchor->offset[component] =
-                        projected[component] -
-                        model->nodes[slave_node].xyz[component];
-                }
-            }
         }
     }
     return CCX_OK;
@@ -1124,7 +1217,8 @@ failed:
  * 是否按当前构型搜索主面；slave_area：从节点代表面积；normal_stiffness：
  * 线性法向罚刚度；pressure_law：0 线性，1 指数；exponential_beta：
  * 指数衰减系数 ln(100)/c0；exponential_p0：零间隙压力；exponential_c0：
- * 指数关系作用距离；friction_enabled：
+ * 指数关系作用距离；gap_shift：附加到原始法向间隙上的初始间隙调整量；
+ * friction_enabled：
  * 是否启用摩擦；friction_coefficient：摩擦系数；friction_stiffness：切向罚刚度；
  * symmetric_tangent：是否把局部切线对称化；trial：输出试验状态；
  * local_node_count：输出局部节点数；local_nodes：输出从节点加主面节点索引；
@@ -1144,6 +1238,7 @@ static int contact_evaluate_node_law(
     double exponential_beta,
     double exponential_p0,
     double exponential_c0,
+    double gap_shift,
     int friction_enabled,
     double friction_coefficient,
     double friction_stiffness,
@@ -1222,6 +1317,7 @@ static int contact_evaluate_node_law(
               projection.normal[1] +
           (slave_position[2] - master_position[2]) *
               projection.normal[2];
+    gap += gap_shift;
     *trial = *committed;
     trial->face_index = projection.face_index;
     trial->xi = projection.xi;
@@ -1431,7 +1527,7 @@ int ccx_contact_evaluate_node(const CcxModel *model,
     return contact_evaluate_node_law(
         model, master_surface, slave_node, u_global, committed,
         finite_sliding, slave_area, normal_stiffness, 0, 0.0, 0.0, 0.0,
-        friction_enabled, friction_coefficient, friction_stiffness,
+        0.0, friction_enabled, friction_coefficient, friction_stiffness,
         symmetric_tangent, trial, local_node_count, local_nodes, force,
         tangent, error);
 }
@@ -1522,6 +1618,9 @@ int ccx_contact_assemble(CcxContactWorkspace *workspace,
     for (pair_index = 0; pair_index < workspace->pair_count; ++pair_index) {
         CcxContactPairCache *cache = &workspace->pairs[pair_index];
         ccx_int slave_index;
+        if (cache->tied) {
+            continue;
+        }
         for (slave_index = 0; slave_index < cache->slave_count;
              ++slave_index) {
             ccx_int local_nodes[CCX_CONTACT_MAX_LOCAL_NODES];
@@ -1540,6 +1639,9 @@ int ccx_contact_assemble(CcxContactWorkspace *workspace,
                 cache->normal_stiffness,
                 cache->pressure_law, cache->exponential_beta,
                 cache->exponential_p0, cache->exponential_c0,
+                cache->slave_gap_shift != NULL
+                    ? cache->slave_gap_shift[slave_index]
+                    : 0.0,
                 cache->friction_enabled, cache->friction_coefficient,
                 cache->friction_stiffness,
                 workspace->symmetric_tangent,
@@ -1600,6 +1702,9 @@ void ccx_contact_commit(CcxContactWorkspace *workspace)
 
     for (pair_index = 0; pair_index < workspace->pair_count; ++pair_index) {
         CcxContactPairCache *cache = &workspace->pairs[pair_index];
+        if (cache->tied || cache->slave_count <= 0) {
+            continue;
+        }
         memcpy(cache->committed, cache->trial,
                (size_t)cache->slave_count * sizeof(*cache->committed));
     }

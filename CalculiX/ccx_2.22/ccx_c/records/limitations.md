@@ -1,4 +1,4 @@
-# 阶段1至阶段9合并限制与阶段10至阶段13扩展后当前限制
+# 阶段1至阶段9合并限制与阶段10至阶段15扩展后当前限制
 
 ## 来源与合并口径
 
@@ -8,7 +8,7 @@
 - 本清单合并了各阶段完成报告中的限制，按当前代码状态去重；后续阶段已经补充或改变了原限制的，在“阶段来源与变化”中注明。
 - 当前有效限制以本清单和 `records/features.md` 为准；会话中的配置、凭据和与工程限制无关的内容未纳入本文件。
 
-## 阶段10至阶段13扩展后的当前有效限制
+## 阶段10至阶段15扩展后的当前有效限制
 
 本节记录阶段9之后新增功能带来的限制变化；下文“阶段1至阶段9原始合并限制”保留为历史基线，与本节冲突处以本节为准。
 
@@ -41,16 +41,18 @@
 
 - 几何非线性静力仍只支持单个分析步，仍不支持二维实体单元、`*BOUNDARY` 非零与多点约束组合、梁/壳/桁架温度载荷；载荷仍按参考构型装配为死载荷，压力和重力不随当前构型更新；三维实体仍为总拉格朗日 St. Venant-Kirchhoff 格式，梁/壳仍为共旋局部小应力格式；大自由方程数下切线仍对称化后交给 SPOOLES。
 - 几何/材料/接触非线性静力结果仍只在 `.dat`/`.frd` 写出最终收敛状态；`.sta` 和 `.cvg` 现按每个收敛增量写出增量号、分析步时间、迭代次数和相对残差（分母取内力/外载范数较大者与 1.0 的较大值）。`*STATIC,DIRECT` 现支持，但失败时不自动回退。
-- 材料非线性仍只支持三维实体（二维实体含轴对称和平面单元均明确拒绝）；阶段12后 `C3D8R` 也可用于三维实体 J2 塑性和超弹性（单积分点历史、参考构型沙漏刚度，超弹性沙漏剪切模量取各模型初始剪切模量），但减缩单元与接触、三维二维混合等组合未单独验证。J2 塑性现支持非软化 `ISOTROPIC`、`KINEMATIC` 和 `COMBINED` 硬化，`*CYCLIC HARDENING` 为 `COMBINED` 提供各向同性屈服半径曲线；仍不支持 `HARDENING=USER/JOHNSON COOK`、温度相关数据、软化负斜率、背应力/内部变量 `SDV` 输出和逐增量积分点历史输出；`NLGEOM` 下 J2 仍为总拉格朗日加法分解近似。随动/混合硬化切线由中心差分并对称化，每个积分点每次切线装配额外进行 12 次应力更新；曲线只允许非软化单调分段线性数据。
+- 材料非线性仍只支持三维实体（二维实体含轴对称和平面单元均明确拒绝），Norton 蠕变也遵循同一限制；阶段12后 `C3D8R` 也可用于三维实体 J2 塑性和超弹性（单积分点历史、参考构型沙漏刚度，超弹性沙漏剪切模量取各模型初始剪切模量），但减缩单元与接触、三维二维混合等组合未单独验证。J2 塑性现支持非软化 `ISOTROPIC`、`KINEMATIC` 和 `COMBINED` 硬化，`*CYCLIC HARDENING` 为 `COMBINED` 提供各向同性屈服半径曲线；仍不支持 `HARDENING=USER/JOHNSON COOK`、温度相关数据、软化负斜率、背应力/内部变量 `SDV` 输出和逐增量积分点历史输出；`NLGEOM` 下 J2 仍为总拉格朗日加法分解近似。随动/混合硬化切线由中心差分并对称化，每个积分点每次切线装配额外进行 12 次应力更新；曲线只允许非软化单调分段线性数据。
 - 超弹性现支持 `NEO HOOKE`、`MOONEY-RIVLIN`、`YEOH`、`ARRUDA-BOYCE`、`OGDEN`（N=1 到 3）、`POLYNOMIAL`（N=1 到 3）和 `REDUCED POLYNOMIAL`（N=1 到 3）；一阶多项式和减缩多项式仍分别映射为 Mooney-Rivlin 和 Neo-Hooke，三阶及以下 Ogden 要求各 α_i 非零、Σμ_i 为正且各 D_i 为正，多项式要求 C10+C01（或减缩 C10）为正且各 D_i 为正。仍不支持不可压缩/混合单元、`D_i=0`、`*HYPERFOAM`、温度依赖数据、材料参数拟合和 N>3。超弹性切线仍由中心差分并对称化；Ogden 应力通过局部 3x3 Jacobi 特征分解计算。
 - 超弹性仍必须与 `*STEP,NLGEOM` 一起使用，且仍不支持温度载荷。
-- `*CREEP`、率相关塑性、黏弹性和 `*VISCO` 仍未实现，出现时明确报错；`*CYCLIC HARDENING` 只接受无温度依赖的两字段数据行。
+- 阶段14实现 `*CREEP,LAW=NORTON` 时间硬化蠕变：本构为 `dot(eps_cr) = A*q^n*t^m`（`q` 为 von Mises 等效应力，`t` 为分析步时间），采用向后欧拉径向回映、偏量不可压缩蠕变应变和常材料切线中心差分并按分析步时间增量累积；只支持各向同性线弹性材料的三维实体（含 `C3D8R` 的既有三维路径），`*CREEP` 数据行只接受一行 `A,n[,m]`，要求 `A>0`、`n>0`、`m>=0`，省略 `m` 默认 0；仍不支持温度相关蠕变参数、与 `*PLASTIC`/`*HYPERELASTIC` 组合、率相关塑性、`*VISCO`、多轴非关联蠕变、蠕变时间子步自适应控制/误差估计、蠕变应变 `CEEQ`/内部变量 `SDV` 输出和重启。蠕变材料仍只支持单个非线性静力步，不能后接模态/屈曲/第二分析步；线性静力、模态、屈曲和动力在检测到蠕变材料时按材料非线性限制处理（动力、模态和屈曲明确拒绝）。蠕变增量依赖 `*STATIC` 时间增量和收敛控制，`*STATIC,DIRECT` 固定增量时结果对时间步长敏感（`m>0` 时为向后欧拉离散解）；`*CREEP` 与温度场同时出现时仅把热应变从机械应变中扣除，蠕变参数不随温度变化。
+- 率相关塑性、黏弹性和 `*VISCO` 仍未实现，出现时明确报错；`*CYCLIC HARDENING` 只接受无温度依赖的两字段数据行。
 - 非线性静力多点约束要求齐次；非线性静力不再拒绝温度（三维实体）和非零指定位移，但超弹性、二维实体和非齐次 MPC 的组合限制仍然有效。
 - `*AMPLITUDE` 仍必须位于 `*STEP` 之前，仍只支持 `TIME=STEP TIME/TOTAL TIME`；线性静力、模态和屈曲仍拒绝使用振幅的载荷或边界；非线性静力中支持载荷和边界振幅。
 
 ### 5. 接触与绑定
 
-- `*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE` 现支持 `LINEAR`、`HARD` 和 `EXPONENTIAL`。`LINEAR` 仍只接受一个正法向罚刚度字段；`HARD` 按首个弹性材料弹性模量的 50 倍取默认线性罚刚度；`EXPONENTIAL` 按 `p=p0*exp(-beta*g)`、`beta=ln(100)/c0` 计算，作用范围限制为 `g<=c0`，超过 `c0` 视为分离。仍不支持 `TIED`、`TABULAR`、`MORTAR`、`MASSLESS`、`*MODEL CHANGE`、`*CLEARANCE`、接触阻尼、自适应接触控制、`*CONTACT PRINT` 和 `*CONTACT FILE`；`LINEAR` 的第二张拉截断和第三 `c0` 字段仍未实现。
+- `*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE` 现支持 `LINEAR`、`HARD`、`EXPONENTIAL` 和阶段15新增的 `TIED`。`LINEAR` 仍只接受一个正法向罚刚度字段；`HARD` 按首个弹性材料弹性模量的 50 倍取默认线性罚刚度；`EXPONENTIAL` 按 `p=p0*exp(-beta*g)`、`beta=ln(100)/c0` 计算，作用范围限制为 `g<=c0`，超过 `c0` 视为分离；`TIED` 不接受数据行，接触对在参考构型把从节点投影到主面并按与 `*TIE` 相同的罚刚度（初始结构切线最大对角值 `1e4` 倍）约束平动位移差，投影容差沿用主面包围盒对角线 `1e-3`，结果不写普通接触状态，且明确拒绝与 `*FRICTION` 或 `*CLEARANCE` 组合。仍不支持 `TABULAR`、`MORTAR`、`MASSLESS`、`*MODEL CHANGE`、接触阻尼、自适应接触控制、`*CONTACT PRINT` 和 `*CONTACT FILE`；`LINEAR` 的第二张拉截断和第三 `c0` 字段仍未实现。
+- 阶段15新增 `*CLEARANCE,MASTER=...,SLAVE=...,VALUE=...`：必须位于 `*STEP` 之前且引用的接触对必须已定义，数据行不接受，每对只能定义一次；计算时对每个从节点按参考构型初始间隙 `g0` 施加偏移 `VALUE-g0`，使有效间隙为 `原始间隙-g0+VALUE`，不修改模型节点坐标。该偏移适用于普通 `LINEAR/HARD/EXPONENTIAL` 接触，不适用于 `TIED` 接触（明确报错）；仍不支持 `*CLEARANCE` 与 `*MODEL CHANGE`、面面接触或非单位厚度二维/轴对称接触组合，且未单独验证 `CLEARANCE` 与大滑移 `NLGEOM` 接触、超弹性或塑性组合。
 - `*TIE` 现支持 `ADJUST=NO` 和 `ADJUST=YES`；`ADJUST=YES` 在绑定位移差中加入“主面投影点减从节点参考坐标”的初始偏移，等效把从节点拉向初始投影点，不修改模型坐标。仍只支持平动自由度，仍不支持循环对称、转动自由度绑定、用户给定绑定罚刚度和基于面的精确多点约束消元；罚刚度仍取初始结构切线最大对角值的 `1e4` 倍。
 - 摩擦仍只实现库仑罚摩擦，仍不支持温度/压力相关摩擦、防滑衰减、接触阻尼和切向松弛；滑动切线和接触状态提交规则不变。
 - 接触仍只支持节点到主面；面面接触、二维实体面/梁面/非平面壳精确接触几何、表面偏移和从节点精确面积积分仍未实现；从节点面积仍为近似。
@@ -71,7 +73,7 @@
 
 ### 8. 输出与结果格式
 
-- `.dat` 新增 `*EL PRINT` 的 `PEEQ` 块（线性结果按零输出）；仍不支持 `SDV` 输出和 `*EL FILE` 的 PEEQ 文本/FRD 标量输出。
+- `.dat` 新增 `*EL PRINT` 的 `PEEQ` 块（线性结果按零输出）；仍不支持 `SDV` 输出和 `*EL FILE` 的 PEEQ 文本/FRD 标量输出。`PEEQ`/塑性应变输出数组只反映 J2 塑性历史，阶段14 Norton 蠕变历史仅保存在积分点材料历史中用于后续增量，不写入 `.dat`/`.frd` 的蠕变应变或等效蠕变应变块。
 - 节点转角仍保存在 `CcxStaticResult.rotations` 和 `reaction_moments`，仍不写入 `.dat`/`.frd` 文本文件。
 - 非线性静力 `.sta`/`.cvg` 现逐增量记录；`.dat`/`.frd` 仍只写最终状态。动力学 `.frd` 仍只写 `DISP`、`VELO`、`FORC`、`ENER`，`.dat` 写 `U`、`V`、`RF`。
 - 接触状态仍只在 `CcxStaticResult` 和 `.dat` 状态表输出，没有 `*CONTACT PRINT/FILE` 兼容输出。
@@ -79,7 +81,7 @@
 ### 9. 求解器与验证边界
 
 - 外部数值库仍只有 SPOOLES 和 ARPACK，均为适配调用；未新增并行或线程。
-- 自动测试现包含 `test_beam_section` 和 `test_hyperelastic` 两个独立测试程序；`test_core`、`test_solids`、`test_structures`、`test_eigen`、`test_nlgeom`、`test_material`、`test_contact`、`test_dynamics` 的检查数见 `records/tests.md`。阶段13后 `test_solids` 为 4626 项、`test_nlgeom` 为 175 项、`test_material` 为 1119 项，自建断言合计 17355 项。
+- 自动测试现包含 `test_beam_section` 和 `test_hyperelastic` 两个独立测试程序；`test_core`、`test_solids`、`test_structures`、`test_eigen`、`test_nlgeom`、`test_material`、`test_contact`、`test_dynamics` 的检查数见 `records/tests.md`。阶段15后 `test_solids` 为 4626 项、`test_nlgeom` 为 175 项、`test_material` 为 1328 项、`test_contact` 为 241 项，自建断言合计 17607 项。
 - 官方自动算例新增 `simplebeampipe1`、`simplebeampipe2`（静力节点 1 vx）和 `simplebeampipe3`（6 阶模态频率），当前为 15 个官方算例、35 项比较；PIPE 和 B32R 采用上述简化梁模型，与官方 3D 扩张结果相对差约 0.8%~1.3%，自动比较容差为 2%。阶段12未新增官方自动算例：官方目录中仅有的 `C3D8R` 算例 `anipla_nl_st/dy_exp/dy_imp` 依赖 `*ELASTIC,TYPE=ORTHO`、多分析步/显式动力和 NLGEOM 塑性，`scheibejc` 依赖 Johnson-Cook 硬化和显式动力；`CPS4R/CPE4R` 没有可用的独立官方算例，故阶段12以自建单元和整体测试验证。阶段13也未新增官方自动算例：官方 CAX 算例依赖未纳入的 `CAX8R`、`CENTRIF`、`NLGEOM`、流体网络/耦合温度、预紧、面面接触或未支持卡片；自建厚壁圆筒内压算例与旧程序位移差小于 0.03%，自由热膨胀和解析合力测试全部通过。
 - 阶段11未新增官方自动算例：`beamog.inp` 使用 Ogden N=1 且 `D1=0`（不可压缩，当前要求 `D_i>0`），`beampd.inp`/`beampik.inp` 使用多分析步和 C3D20 等未纳入的组合；相关兼容性已在 `records/tests.md` 登记，阶段11以自建解析和单元/整体测试验证。
 - 既有官方差异（`planestress3`、`section4`、`shell2`、`b31` 约 0.3% 位移差、自建 S4 悬臂约 3.1% 基线差、`beam8b` 高阶模态）仍保留。
@@ -214,3 +216,5 @@
 - 阶段8之后阶段9只做总体验证、接口清理和错误输入边界收紧，物理限制未改变。
 - 阶段11解除旧限制中“仅各向同性塑性硬化”“仅一阶多项式/无 Ogden”的部分；随动/混合硬化、`*CYCLIC HARDENING`、Ogden N=1 到 3 和高阶多项式 N=1 到 3 现按第 4 节和 `records/features.md` 的阶段11条目执行；不可压缩、温度相关和 `*CREEP` 限制仍有效。
 - 阶段13解除旧限制中“不支持轴对称单元”的部分；`CAX3/CAX4/CAX6/CAX8` 的几何、刚度、质量、压力、体力、温度、结果和位移约束现按当前有效限制第 2 节和 `records/features.md` 阶段13条目执行；`CAX4R/CAX8R`、轴对称非线性/接触和沙漏控制等限制仍有效。
+- 阶段14解除旧限制中“`*CREEP` 未实现”的部分；Norton 时间硬化蠕变现按当前有效限制第 4 节和 `records/features.md` 阶段14条目执行；与塑性/超弹性组合、温度依赖、蠕变输出、率相关塑性和 `*VISCO` 等限制仍有效。
+- 阶段15解除旧限制中“不支持 `TIED` 压力-过盈”和“不支持 `*CLEARANCE`”的部分；TIED 接触对和 `*CLEARANCE` 现按当前有效限制第 5 节和 `records/features.md` 阶段15条目执行；其他接触输出、`*MODEL CHANGE`、面面接触与接触阻尼限制仍有效。

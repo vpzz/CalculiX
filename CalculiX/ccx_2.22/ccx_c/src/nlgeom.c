@@ -81,6 +81,7 @@ typedef struct CcxNlWorkspace {
     double *temperature_target;             /* 各节点目标温度。 */
     double *temperature_change;             /* 各节点当前温度相对初始温度的变化。 */
     int has_temperature;                    /* 是否读取了节点温度目标。 */
+    double committed_time;                  /* 上一个收敛增量结束时的分析步时间。 */
     double *external_global;                /* 参考构型全量外载荷。 */
     double *external_free;                  /* 参考构型自由方程外载荷。 */
     double *internal_global;                /* 当前构型整体内力。 */
@@ -852,7 +853,9 @@ static int nl_build_element_cache(const CcxModel *model, ccx_int element_index,
  * k_local：输出局部切线矩阵，传 NULL 时跳过；points：可选积分点结果数组；
  * point_count：可选输出积分点数量；history：增量开始时已提交的积分点材料历史；
  * trial_history：输出当前试验位移下的材料历史，传 NULL 时跳过；
- * nodal_temperature：节点当前温差数组，传 NULL 表示无温度载荷；error：错误对象。
+ * nodal_temperature：节点当前温差数组，传 NULL 表示无温度载荷；
+ * time_increment：当前增量的时间增量；step_time：增量结束时的分析步时间；
+ * error：错误对象。
  * 返回值：成功返回 CCX_OK，变形梯度非正或材料更新失败返回相应错误码。
  * 小应变模式下应变取位移梯度的对称部分且不装配几何刚度；大变形模式采用
  * 总拉格朗日 Green-Lagrange 应变和第二 Piola-Kirchhoff 应力。
@@ -864,6 +867,7 @@ static int nl_solid_internal(const CcxNlElementCache *cache,
                              const CcxMaterialHistory *history,
                              CcxMaterialHistory *trial_history,
                              const double *nodal_temperature,
+                             double time_increment, double step_time,
                              CcxError *error)
 {
     const CcxQuadratureRule *rule;
@@ -1029,9 +1033,9 @@ static int nl_solid_internal(const CcxNlElementCache *cache,
         } else {
             const CcxMaterialHistory *old =
                 (history != NULL) ? &history[point] : &zero_history;
-            status = ccx_material_solid_update(
-                cache->material, mechanical_strain, old, &material_result,
-                error);
+            status = ccx_material_solid_update_step(
+                cache->material, mechanical_strain, old, time_increment,
+                step_time, &material_result, error);
             if (status == CCX_OK) {
                 memcpy(stress, material_result.stress, sizeof(stress));
                 memcpy(d_matrix, material_result.tangent, sizeof(d_matrix));
@@ -1841,7 +1845,9 @@ static int nl_shell_internal(const CcxNlElementCache *cache,
  * 按单元类别分派并计算当前位置内力和切线刚度。
  * cache：单元缓存；u_local：局部自由度向量；f_local：输出内力；
  * k_local：输出切线，传 NULL 时跳过；history：已提交的积分点材料历史；
- * trial_history：输出试验材料历史，传 NULL 时跳过；error：错误对象。
+ * trial_history：输出试验材料历史，传 NULL 时跳过；
+ * nodal_temperature：节点当前温差数组；time_increment：当前增量时间增量；
+ * step_time：增量结束时的分析步时间；error：错误对象。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
  */
 static int nl_element_internal(const CcxNlElementCache *cache,
@@ -1850,6 +1856,7 @@ static int nl_element_internal(const CcxNlElementCache *cache,
                                const CcxMaterialHistory *history,
                                CcxMaterialHistory *trial_history,
                                const double *nodal_temperature,
+                               double time_increment, double step_time,
                                CcxError *error)
 {
     const CcxElementCategory category = cache->info->category;
@@ -1857,7 +1864,8 @@ static int nl_element_internal(const CcxNlElementCache *cache,
     if (category == CCX_CATEGORY_SOLID) {
         return nl_solid_internal(cache, u_local, f_local, k_local, NULL,
                                  NULL, history, trial_history,
-                                 nodal_temperature, error);
+                                 nodal_temperature, time_increment, step_time,
+                                 error);
     }
     if (category == CCX_CATEGORY_TRUSS) {
         return nl_truss_internal(cache, u_local, f_local, k_local, error);
@@ -1976,7 +1984,7 @@ static int nl_validate_geometry(const CcxModel *model,
             (info->category != CCX_CATEGORY_SOLID ||
              info->dimension != 3)) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "塑性或超弹性材料只支持三维实体单元：%" PRId64,
+                          "材料非线性（塑性、超弹性或蠕变）只支持三维实体单元：%" PRId64,
                           element->id);
             return error->code;
         }
@@ -2209,7 +2217,7 @@ static int nl_estimate_stiffness_scale(CcxNlWorkspace *workspace,
         }
         status = nl_element_internal(cache, zero_u, workspace->local_f,
                                      workspace->local_k, history, NULL,
-                                     NULL, error);
+                                     NULL, 0.0, 0.0, error);
         if (status != CCX_OK) {
             return status;
         }
@@ -2498,7 +2506,19 @@ static int nl_workspace_init(CcxNlWorkspace *workspace, const CcxModel *model,
     }
     {
         double tie_stiffness = 1.0;
-        if (model->tie_count > 0) {
+        int needs_tie_stiffness = (model->tie_count > 0) ? 1 : 0;
+        if (!needs_tie_stiffness) {
+            ccx_int interaction_index;
+            for (interaction_index = 0;
+                 interaction_index < model->interaction_count;
+                 ++interaction_index) {
+                if (model->interactions[interaction_index].behavior_tied) {
+                    needs_tie_stiffness = 1;
+                    break;
+                }
+            }
+        }
+        if (needs_tie_stiffness) {
             double scale = 1.0;
             status = nl_estimate_stiffness_scale(workspace, &scale, error);
             if (status != CCX_OK) {
@@ -2549,6 +2569,12 @@ static int nl_assemble_system(CcxNlWorkspace *workspace,
     double norm = 0.0;
     ccx_int global_dof[CCX_MAX_ELEMENT_DOFS];
     double local_temperature[CCX_MAX_ELEMENT_NODES];
+    double time_increment;
+
+    time_increment = time - workspace->committed_time;
+    if (time_increment < 0.0) {
+        time_increment = 0.0;
+    }
 
     status = nl_assemble_external_loads(workspace, time, error);
     if (status != CCX_OK) {
@@ -2626,7 +2652,7 @@ static int nl_assemble_system(CcxNlWorkspace *workspace,
         status = nl_element_internal(
             cache, workspace->local_u, workspace->local_f,
             tangent_needed ? workspace->local_k : NULL, history,
-            trial_history, local_temperature, error);
+            trial_history, local_temperature, time_increment, time, error);
         if (status != CCX_OK) {
             return status;
         }
@@ -3169,6 +3195,7 @@ static int nl_run_load_steps(CcxNlWorkspace *workspace, double *residual_norm,
     }
     *increment_count = 0;
     *iteration_count = 0;
+    workspace->committed_time = 0.0;
     while (time < period - 1.0e-12 * period) {
         if (spec->step_max_increments > 0 &&
             *increment_count >= spec->step_max_increments) {
@@ -3195,6 +3222,7 @@ static int nl_run_load_steps(CcxNlWorkspace *workspace, double *residual_norm,
             memcpy(workspace->u_free, workspace->work_u,
                    workspace->free_count * sizeof(*workspace->u_free));
             time = target;
+            workspace->committed_time = time;
             ++*increment_count;
             *iteration_count += used_iterations;
             status = nl_record_history(
@@ -3407,7 +3435,8 @@ static int nl_collect_element_results(CcxNlWorkspace *workspace,
             }
             status = nl_solid_internal(
                 cache, local_displacement, workspace->local_f, NULL, points,
-                &ip_count, history, trial_history, local_temperature, error);
+                &ip_count, history, trial_history, local_temperature, 0.0,
+                0.0, error);
             if (status != CCX_OK) {
                 free(node_weights);
                 return status;

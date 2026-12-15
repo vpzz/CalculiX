@@ -389,6 +389,70 @@ int ccx_model_set_elastic(CcxModel *model, ccx_int material_index, double young,
 }
 
 /*
+ * 为材料设置 Norton 蠕变参数并校验适用范围。
+ * model：模型；material_index：材料的 0 基索引；a：蠕变系数 A；
+ * n：应力指数 n；m：时间硬化指数 m；error：错误对象。
+ * 返回值：成功返回 CCX_OK，位置、重复定义、材料组合或数值无效返回相应错误码。
+ * 只接受各向同性线弹性材料，不支持与 *PLASTIC 或 *HYPERELASTIC 组合；
+ * A 和 n 必须为正，m 必须为非负有限数。
+ */
+int ccx_model_set_creep(CcxModel *model, ccx_int material_index,
+                        double a, double n, double m, CcxError *error)
+{
+    CcxMaterial *material;
+
+    if (model == NULL || material_index < 0 ||
+        material_index >= model->material_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "蠕变参数引用了不存在的材料");
+        return error->code;
+    }
+    material = &model->materials[material_index];
+    if (material->creep_defined) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "材料蠕变定义重复：%s",
+                      material->name);
+        return error->code;
+    }
+    if (material->hyperelastic_defined) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "材料不能同时定义 *CREEP 和 *HYPERELASTIC：%s",
+                      material->name);
+        return error->code;
+    }
+    if (material->plastic_defined) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "当前实现不支持 *CREEP 与 *PLASTIC 同时定义：%s",
+                      material->name);
+        return error->code;
+    }
+    if (!material->elastic_defined) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "*CREEP 前必须定义 *ELASTIC：%s", material->name);
+        return error->code;
+    }
+    if (!(a > 0.0) || !isfinite(a)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "Norton 蠕变系数 A 必须为正的有限数：%s", material->name);
+        return error->code;
+    }
+    if (!(n > 0.0) || !isfinite(n)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "Norton 应力指数 n 必须为正的有限数：%s", material->name);
+        return error->code;
+    }
+    if (!(m >= 0.0) || !isfinite(m)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "Norton 时间硬化指数 m 必须为非负有限数：%s",
+                      material->name);
+        return error->code;
+    }
+    material->creep_a = a;
+    material->creep_n = n;
+    material->creep_m = m;
+    material->creep_defined = 1;
+    return CCX_OK;
+}
+
+/*
  * 为材料设置质量密度，校验正值和重复定义。
  * model：模型；material_index：材料索引；density：质量密度；error：错误对象。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
@@ -2595,6 +2659,7 @@ int ccx_model_set_surface_behavior_linear(CcxModel *model,
     model->interactions[interaction_index].behavior_linear = 1;
     model->interactions[interaction_index].behavior_hard = 0;
     model->interactions[interaction_index].behavior_exponential = 0;
+    model->interactions[interaction_index].behavior_tied = 0;
     model->interactions[interaction_index].normal_stiffness =
         normal_stiffness;
     return CCX_OK;
@@ -2619,6 +2684,7 @@ int ccx_model_set_surface_behavior_hard(CcxModel *model,
     model->interactions[interaction_index].behavior_linear = 0;
     model->interactions[interaction_index].behavior_hard = 1;
     model->interactions[interaction_index].behavior_exponential = 0;
+    model->interactions[interaction_index].behavior_tied = 0;
     model->interactions[interaction_index].normal_stiffness = 0.0;
     return CCX_OK;
 }
@@ -2648,8 +2714,33 @@ int ccx_model_set_surface_behavior_exponential(CcxModel *model,
     model->interactions[interaction_index].behavior_linear = 0;
     model->interactions[interaction_index].behavior_hard = 0;
     model->interactions[interaction_index].behavior_exponential = 1;
+    model->interactions[interaction_index].behavior_tied = 0;
     model->interactions[interaction_index].exponential_c0 = c0;
     model->interactions[interaction_index].exponential_p0 = p0;
+    return CCX_OK;
+}
+
+/*
+ * 为相互作用设置 TIED 绑定型压力-过盈行为。
+ * model：模型；interaction_index：相互作用索引；error：错误对象。
+ * 返回值：成功返回 CCX_OK，索引无效返回错误码。
+ * TIED 不使用罚刚度数据行和摩擦，接触对在求解时按绑定罚函数约束处理。
+ */
+int ccx_model_set_surface_behavior_tied(CcxModel *model,
+                                        ccx_int interaction_index,
+                                        CcxError *error)
+{
+    if (interaction_index < 0 ||
+        interaction_index >= model->interaction_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "相互作用索引无效");
+        return error->code;
+    }
+    model->interactions[interaction_index].behavior_defined = 1;
+    model->interactions[interaction_index].behavior_linear = 0;
+    model->interactions[interaction_index].behavior_hard = 0;
+    model->interactions[interaction_index].behavior_exponential = 0;
+    model->interactions[interaction_index].behavior_tied = 1;
+    model->interactions[interaction_index].normal_stiffness = 0.0;
     return CCX_OK;
 }
 
@@ -2727,6 +2818,51 @@ int ccx_model_add_contact_pair(CcxModel *model, ccx_int slave_surface,
     snprintf(pair->interaction, sizeof(pair->interaction), "%s",
              interaction_name);
     return CCX_OK;
+}
+
+/*
+ * 为已定义的接触对设置 *CLEARANCE 初始间隙调整值。
+ * model：模型；slave_surface、master_surface：从面和主面索引；
+ * clearance：目标初始间隙；error：错误对象。
+ * 返回值：成功返回 CCX_OK，面索引无效、找不到匹配接触对或重复设置返回错误码。
+ */
+int ccx_model_set_contact_clearance(CcxModel *model, ccx_int slave_surface,
+                                    ccx_int master_surface, double clearance,
+                                    CcxError *error)
+{
+    ccx_int i;
+
+    if (model == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "接触间隙设置模型为空");
+        return error->code;
+    }
+    if (slave_surface < 0 || slave_surface >= model->surface_count ||
+        master_surface < 0 || master_surface >= model->surface_count) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "接触间隙引用了不存在的面");
+        return error->code;
+    }
+    if (!isfinite(clearance)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "*CLEARANCE 的 VALUE 必须为有限数");
+        return error->code;
+    }
+    for (i = 0; i < model->contact_pair_count; ++i) {
+        CcxContactPair *pair = &model->contact_pairs[i];
+        if (pair->slave_surface == slave_surface &&
+            pair->master_surface == master_surface) {
+            if (pair->clearance_defined) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "*CLEARANCE 对同一接触对重复定义");
+                return error->code;
+            }
+            pair->clearance = clearance;
+            pair->clearance_defined = 1;
+            return CCX_OK;
+        }
+    }
+    ccx_error_set(error, CCX_ERR_INPUT, 0,
+                  "*CLEARANCE 没有匹配的接触对");
+    return error->code;
 }
 
 /*

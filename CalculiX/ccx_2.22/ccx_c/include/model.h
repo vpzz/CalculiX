@@ -60,7 +60,7 @@ typedef enum CcxPlasticHardening {
 /*
  * 材料参数。
  * 保存各向同性线弹性、密度、常热膨胀系数、J2 塑性硬化曲线、
- * *CYCLIC HARDENING 各向同性曲线和可压缩超弹性参数。
+ * *CYCLIC HARDENING 各向同性曲线、Norton 蠕变参数和可压缩超弹性参数。
  */
 typedef struct CcxMaterial {
     ccx_int id;                       /* 材料内部顺序号，从 1 开始。 */
@@ -81,6 +81,10 @@ typedef struct CcxMaterial {
     CcxPlasticPoint *cyclic_points;   /* *CYCLIC HARDENING 各向同性曲线，由模型拥有。 */
     ccx_int cyclic_point_count;       /* 各向同性硬化曲线数据点数量。 */
     size_t cyclic_point_capacity;     /* 各向同性硬化曲线数组容量。 */
+    int creep_defined;                /* 是否已定义 *CREEP。 */
+    double creep_a;                   /* Norton 蠕变系数 A。 */
+    double creep_n;                   /* Norton 应力指数 n。 */
+    double creep_m;                   /* Norton 时间硬化指数 m。 */
     int hyperelastic_defined;         /* 是否已定义 *HYPERELASTIC。 */
     int hyperelastic_model;           /* 超弹性模型：1 Neo-Hooke，2 Mooney-Rivlin，3 Yeoh，4 Arruda-Boyce，5 Ogden，6 多项式，7 减缩多项式。 */
     double hyperelastic_c10;          /* C10 参数。 */
@@ -262,6 +266,7 @@ typedef struct CcxSurfaceInteraction {
     int behavior_linear;              /* 1 表示线性压力-过盈关系。 */
     int behavior_hard;                /* 1 表示 HARD，按默认线性罚刚度近似。 */
     int behavior_exponential;         /* 1 表示指数压力-过盈关系。 */
+    int behavior_tied;                /* 1 表示 TIED，接触对按绑定罚函数约束。 */
     double normal_stiffness;          /* 法向罚刚度，单位压力/长度。 */
     double exponential_c0;            /* 指数关系 c0，压力降至 1% p0 的距离。 */
     double exponential_p0;            /* 指数关系零间隙压力 p0。 */
@@ -279,6 +284,8 @@ typedef struct CcxContactPair {
     ccx_int master_surface;           /* 主面索引。 */
     char interaction[CCX_NAME_MAX];   /* 引用的相互作用名称。 */
     int type;                         /* 1 表示 NODE TO SURFACE。 */
+    int clearance_defined;            /* 是否由 *CLEARANCE 指定初始间隙调整。 */
+    double clearance;                 /* *CLEARANCE 的 VALUE 目标初始间隙。 */
 } CcxContactPair;
 
 /*
@@ -387,6 +394,8 @@ int ccx_model_set_expansion(CcxModel *model, ccx_int material_index, double expa
 int ccx_model_add_plastic_point(CcxModel *model, ccx_int material_index,
                                 double yield_stress, double plastic_strain,
                                 CcxError *error);
+int ccx_model_set_creep(CcxModel *model, ccx_int material_index,
+                        double a, double n, double m, CcxError *error);
 int ccx_model_set_plastic_hardening(CcxModel *model, ccx_int material_index,
                                     int hardening, CcxError *error);
 int ccx_model_add_cyclic_point(CcxModel *model, ccx_int material_index,
@@ -496,6 +505,9 @@ int ccx_model_set_surface_behavior_exponential(CcxModel *model,
                                                ccx_int interaction_index,
                                                double c0, double p0,
                                                CcxError *error);
+int ccx_model_set_surface_behavior_tied(CcxModel *model,
+                                        ccx_int interaction_index,
+                                        CcxError *error);
 int ccx_model_set_friction(CcxModel *model, ccx_int interaction_index,
                            double friction_coefficient,
                            double friction_stiffness, CcxError *error);
@@ -503,6 +515,9 @@ int ccx_model_add_contact_pair(CcxModel *model, ccx_int slave_surface,
                                ccx_int master_surface,
                                const char *interaction_name,
                                CcxError *error);
+int ccx_model_set_contact_clearance(CcxModel *model, ccx_int slave_surface,
+                                    ccx_int master_surface, double clearance,
+                                    CcxError *error);
 int ccx_model_add_tie(CcxModel *model, const char *name,
                       ccx_int slave_surface, ccx_int master_surface,
                       double position_tolerance, int adjust, CcxError *error);

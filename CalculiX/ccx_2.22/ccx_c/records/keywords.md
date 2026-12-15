@@ -1,4 +1,4 @@
-# 阶段1至阶段9及阶段10至阶段13扩展关键字登记表
+# 阶段1至阶段9及阶段10至阶段15扩展关键字登记表
 
 手册位置统一指 CalculiX 2.22 User's Manual 的 "Input deck format" 章节中同名关键字条目。
 
@@ -13,6 +13,7 @@
 | `*ELASTIC` | `TYPE=ISO` 或 `ISOTROPIC` | 弹性模量,泊松比 | `handle_elastic`、`parse_elastic_data` | 全部算例 |
 | `*PLASTIC` | `HARDENING=ISOTROPIC`（默认）、`KINEMATIC`、`COMBINED`；`USER`/`JOHNSON COOK` 明确拒绝；只支持无温度依赖数据 | 屈服应力,等效塑性应变，可多行；`KINEMATIC` 时作为随动硬化曲线，`COMBINED` 时作为随动曲线并由 `*CYCLIC HARDENING` 提供各向同性曲线 | `handle_plastic`、`parse_plastic_data`、`ccx_model_add_plastic_point`、`ccx_model_set_plastic_hardening` | J2 硬化曲线、各向同性/随动/混合材料点加载-卸载-再加载、塑性立方体、切线一致性与错误输入 |
 | `*CYCLIC HARDENING` | 无选项；只接受无温度依赖数据 | 屈服应力,等效塑性应变，可多行；必须位于同一材料 `*PLASTIC,HARDENING=COMBINED` 之后 | `handle_cyclic_hardening`、`parse_cyclic_data`、`ccx_model_add_cyclic_point` | 混合硬化解析曲线、立方体混合硬化、缺失/重复/非混合硬化/温度依赖/软化错误测试 |
+| `*CREEP` | `LAW=NORTON`（默认；`LAW=USER` 等明确拒绝）；只支持无温度依赖的一行数据；必须位于同一材料 `*ELASTIC` 之后 | Norton 时间硬化参数 `A,n[,m]`：分别为蠕变系数、应力指数和可选时间硬化指数（省略按 0）；要求 `A>0`、`n>0`、`m>=0`；不接受温度字段 | `handle_creep`、`parse_creep_data`、`ccx_model_set_creep` | 蠕变解析与默认值、LAW=USER/无弹性/与塑性或超弹性组合/温度/非正系数/多行/缺数据错误测试；常应力材料点解析与单轴立方体解析测试 |
 | `*HYPERELASTIC` | `NEO HOOKE`、`MOONEY-RIVLIN`、`YEOH`、`ARRUDA-BOYCE`、`OGDEN,N=1..3`、`POLYNOMIAL,N=1..3`、`REDUCED POLYNOMIAL,N=1..3`（可省略模型时按一阶 POLYNOMIAL）；高阶 N=3 可按手册分两行给数据；只支持无温度依赖数据 | NEO HOOKE：C10,D1；MOONEY-RIVLIN：C10,C01,D1；YEOH：C10,C20,C30,D1,D2,D3；ARRUDA-BOYCE：μ,λm,D；OGDEN：μ1,α1[,μ2,α2[,μ3,α3]],D1[,D2[,D3]]；POLYNOMIAL N=2：C10,C01,C20,C11,C02,D1,D2；N=3 追加 C30,C21,C12,C03,D3；REDUCED POLYNOMIAL N=2：C10,C20,D1,D2；N=3：C10,C20,C30,D1,D2,D3；N>3 明确拒绝 | `handle_hyperelastic`、`parse_hyperelastic_data`、`ccx_model_set_hyperelastic`、`ccx_model_set_hyperelastic_ogden`、`ccx_model_set_hyperelastic_polynomial` | Neo-Hooke/Mooney-Rivlin/Yeoh/Arruda-Boyce/Ogden/高阶多项式材料点、小载荷和解析测试、等价模型、立方体与错误输入 |
 | `*AMPLITUDE` | `NAME`、`TIME=STEP TIME/TOTAL TIME` | 多行时间,比例数据对，时间严格递增 | `handle_amplitude`、`parse_amplitude_data`、`ccx_model_add_amplitude_point` | 循环加载立方体、振幅插值、线性静力拒绝与错误输入 |
 | `*DENSITY` | 无选项 | 正的常密度值 | `handle_density`、`parse_density_data` | C3D8 重力、梁/壳重力 |
@@ -26,7 +27,8 @@
 | `*SURFACE` | `NAME`、`TYPE=ELEMENT/NODE` | 单元面为“单元或集合,面标签 `S1..Sn`”；节点面为节点号或节点集合名 | `handle_surface`、`parse_surface_data`、`ccx_model_add_surface_face` | 耦合算例、阶段7接触/绑定输入与错误测试 |
 | `*CONTACT PAIR` | `INTERACTION`、`TYPE=NODE TO SURFACE`（可省略，默认 NODE TO SURFACE） | 从面,主面 | `handle_contact_pair`、`parse_contact_pair_data`、`ccx_model_add_contact_pair` | 阶段7接触双立方体与错误输入测试 |
 | `*SURFACE INTERACTION` | `NAME` | 无 | `handle_surface_interaction`、`ccx_model_add_interaction` | 阶段7接触输入解析和错误测试 |
-| `*SURFACE BEHAVIOR` | `PRESSURE-OVERCLOSURE=LINEAR/HARD/EXPONENTIAL` | LINEAR：一个正法向罚刚度；HARD：无数据行，默认 50E；EXPONENTIAL：正的 c0,p0 | `handle_surface_behavior`、`parse_surface_behavior_data`、`ccx_model_set_surface_behavior_linear/hard/exponential` | 阶段7法向接触、HARD、指数压力-过盈、投影摩擦与错误输入测试 |
+| `*SURFACE BEHAVIOR` | `PRESSURE-OVERCLOSURE=LINEAR/HARD/EXPONENTIAL/TIED` | LINEAR：一个正法向罚刚度；HARD：无数据行，默认 50E；EXPONENTIAL：正的 c0,p0；TIED：无数据行，接触对按绑定罚函数约束，拒绝与 `*FRICTION`/`*CLEARANCE` 组合 | `handle_surface_behavior`、`parse_surface_behavior_data`、`ccx_model_set_surface_behavior_linear/hard/exponential/tied` | 阶段7法向接触、HARD、指数压力-过盈、投影摩擦；阶段15 TIED 解析、数据行与组合错误、双立方体绑定接触测试 |
+| `*CLEARANCE` | `MASTER`、`SLAVE`、`VALUE`（无数据行，位于 `*STEP` 前） | 选项内联给出主面、从面和目标初始间隙；接触对必须已定义且每对只能定义一次 | `handle_clearance`、`ccx_model_set_contact_clearance`、`src/contact.c` 逐从节点间隙偏移 | 阶段15 CLEARANCE 解析/字段保存/错误输入及位移控制接触解析测试 |
 | `*FRICTION` | 无选项 | 摩擦系数[,切向罚刚度]；切向刚度省略时取法向刚度 | `handle_friction`、`parse_friction_data`、`ccx_model_set_friction` | 阶段7摩擦状态更新和粘着摩擦块测试 |
 | `*TIE` | `NAME`、`POSITION TOLERANCE`、`ADJUST=NO/YES` | 从面,主面 | `handle_tie`、`parse_tie_data`、`ccx_model_add_tie` | 阶段7绑定双立方体、容差、ADJUST=YES 初始间隙闭合和错误输入测试 |
 | `*COUPLING` | `REF NODE`、`SURFACE`、`CONSTRAINT NAME` | 无 | `handle_coupling` | 线性与非线性运动耦合/方程消元算例 |

@@ -213,6 +213,32 @@ static int switch_cube_to_c3d8r(char *text, size_t size)
 }
 
 /*
+ * 把立方体输入中的 *STATIC 关键字替换为 *STATIC,DIRECT。
+ * text：输入文本；size：缓冲区大小。
+ * 返回值：成功替换返回 1，找不到关键字或空间不足返回 0。
+ */
+static int switch_cube_static_direct(char *text, size_t size)
+{
+    const char *old_text = "*STATIC\n";
+    const char *new_text = "*STATIC,DIRECT\n";
+    char *position = strstr(text, old_text);
+    size_t old_length = strlen(old_text);
+    size_t new_length = strlen(new_text);
+    size_t tail_length;
+
+    if (position == NULL || new_length <= old_length) {
+        return 0;
+    }
+    tail_length = strlen(position + old_length) + 1;
+    if ((size_t)(position - text) + new_length + tail_length > size) {
+        return 0;
+    }
+    memmove(position + new_length, position + old_length, tail_length);
+    memcpy(position, new_text, new_length);
+    return 1;
+}
+
+/*
  * 按一维单轴应力关系构造与给定轴向总应变相容的塑性应变和应力。
  * material：J2 材料；total_axial_strain：轴向总应变；young：弹性模量；
  * plastic_strain：输出轴向等效塑性应变；stress：输出轴向应力。
@@ -2040,6 +2066,369 @@ static void test_reduced_material_cube(void)
 }
 
 /*
+ * 测试 *CREEP 关键字解析、Norton 参数保存和错误输入边界。
+ */
+static void test_creep_parser_and_errors(void)
+{
+    static const char *const creep_material =
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*CREEP\n1e-3,2.,0.\n";
+    static const char *const amplitude =
+        "*AMPLITUDE,NAME=A1\n0.,1.,1.,1.\n";
+    char text[8192];
+    char material[1024];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxError error;
+    int status;
+
+    MAT_REQUIRE(build_cube_case(text, sizeof(text), creep_material, amplitude,
+                                "", "0.05,1.,0.05,0.05", ",AMPLITUDE=A1",
+                                10.0),
+                "构造蠕变解析输入失败");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_mat_case("mat_parser_creep.inp", text, &model, &spec,
+                            &error);
+    MAT_REQUIRE(status == CCX_OK, "Norton 蠕变输入应解析成功");
+    MAT_CHECK(model.materials[0].creep_defined == 1 &&
+                  fabs(model.materials[0].creep_a - 1.0e-3) < 1.0e-15 &&
+                  fabs(model.materials[0].creep_n - 2.0) < 1.0e-15 &&
+                  fabs(model.materials[0].creep_m) < 1.0e-15,
+              "蠕变参数 A、n、m 应正确保存");
+    ccx_model_free(&model);
+    ccx_analysis_spec_free(&spec);
+
+    snprintf(material, sizeof(material),
+             "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+             "*CREEP,LAW=NORTON\n1e-3,2.\n");
+    MAT_REQUIRE(build_cube_case(text, sizeof(text), material, "", "",
+                                "0.05,1.,0.05,0.05", "", 10.0),
+                "构造省略 m 的蠕变输入失败");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_mat_case("mat_parser_creep_default.inp", text, &model,
+                            &spec, &error);
+    MAT_REQUIRE(status == CCX_OK, "省略 m 的蠕变输入应解析成功");
+    MAT_CHECK(model.materials[0].creep_defined == 1 &&
+                  fabs(model.materials[0].creep_m) < 1.0e-15,
+              "省略 m 时应默认为 0");
+    ccx_model_free(&model);
+    ccx_analysis_spec_free(&spec);
+
+    snprintf(material, sizeof(material),
+             "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+             "*CREEP,LAW=USER\n1e-3,1.\n");
+    MAT_REQUIRE(build_cube_case(text, sizeof(text), material, "", "",
+                                "0.05,1.,0.05,0.05", "", 10.0),
+                "构造 LAW=USER 蠕变输入失败");
+    expect_parse_error("mat_err_creep_law.inp", text, "NORTON",
+                       "未支持的蠕变 LAW 应明确报错");
+
+    snprintf(material, sizeof(material),
+             "*MATERIAL,NAME=M\n*CREEP\n1e-3,1.\n*ELASTIC\n1000.,0.3\n");
+    MAT_REQUIRE(build_cube_case(text, sizeof(text), material, "", "",
+                                "0.05,1.,0.05,0.05", "", 10.0),
+                "构造无弹性蠕变输入失败");
+    expect_parse_error("mat_err_creep_no_elastic.inp", text, "*ELASTIC",
+                       "缺少 *ELASTIC 的 *CREEP 应明确报错");
+
+    snprintf(material, sizeof(material),
+             "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*PLASTIC\n200.,0.\n"
+             "*CREEP\n1e-3,1.\n");
+    MAT_REQUIRE(build_cube_case(text, sizeof(text), material, "", "",
+                                "0.05,1.,0.05,0.05", "", 10.0),
+                "构造塑性加蠕变输入失败");
+    expect_parse_error("mat_err_creep_plastic.inp", text, "不支持",
+                       "*CREEP 与 *PLASTIC 组合应明确报错");
+
+    snprintf(material, sizeof(material),
+             "*MATERIAL,NAME=M\n*HYPERELASTIC,NEO HOOKE\n50.,0.001\n"
+             "*CREEP\n1e-3,1.\n");
+    MAT_REQUIRE(build_cube_case(text, sizeof(text), material, "", "",
+                                "0.05,1.,0.05,0.05", "", 10.0),
+                "构造超弹性加蠕变输入失败");
+    expect_parse_error("mat_err_creep_hyper.inp", text, "HYPERELASTIC",
+                       "*CREEP 与 *HYPERELASTIC 组合应明确报错");
+
+    snprintf(material, sizeof(material),
+             "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+             "*CREEP\n1e-3,1.,0.,300.\n");
+    MAT_REQUIRE(build_cube_case(text, sizeof(text), material, "", "",
+                                "0.05,1.,0.05,0.05", "", 10.0),
+                "构造温度蠕变输入失败");
+    expect_parse_error("mat_err_creep_temp.inp", text, "温度",
+                       "温度相关蠕变数据应明确报错");
+
+    snprintf(material, sizeof(material),
+             "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*CREEP\n0.,1.,0.\n");
+    MAT_REQUIRE(build_cube_case(text, sizeof(text), material, "", "",
+                                "0.05,1.,0.05,0.05", "", 10.0),
+                "构造非正 A 蠕变输入失败");
+    expect_parse_error("mat_err_creep_a.inp", text, "A",
+                       "非正蠕变系数 A 应明确报错");
+
+    snprintf(material, sizeof(material),
+             "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*CREEP\n1e-3,0.\n");
+    MAT_REQUIRE(build_cube_case(text, sizeof(text), material, "", "",
+                                "0.05,1.,0.05,0.05", "", 10.0),
+                "构造非正 n 蠕变输入失败");
+    expect_parse_error("mat_err_creep_n.inp", text, "n",
+                       "非正蠕变指数 n 应明确报错");
+
+    snprintf(material, sizeof(material),
+             "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+             "*CREEP\n1e-3,1.,-1.\n");
+    MAT_REQUIRE(build_cube_case(text, sizeof(text), material, "", "",
+                                "0.05,1.,0.05,0.05", "", 10.0),
+                "构造负 m 蠕变输入失败");
+    expect_parse_error("mat_err_creep_m.inp", text, "m",
+                       "负时间指数 m 应明确报错");
+
+    snprintf(material, sizeof(material),
+             "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+             "*CREEP\n1e-3,1.\n2e-3,1.\n");
+    MAT_REQUIRE(build_cube_case(text, sizeof(text), material, "", "",
+                                "0.05,1.,0.05,0.05", "", 10.0),
+                "构造多行蠕变输入失败");
+    expect_parse_error("mat_err_creep_lines.inp", text, "一行",
+                       "多行蠕变数据应明确报错");
+
+    snprintf(material, sizeof(material),
+             "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*CREEP\n");
+    MAT_REQUIRE(build_cube_case(text, sizeof(text), material, "", "",
+                                "0.05,1.,0.05,0.05", "", 10.0),
+                "构造缺少数据蠕变输入失败");
+    expect_parse_error("mat_err_creep_missing.inp", text, "数据",
+                       "缺少数据行的 *CREEP 应明确报错");
+}
+
+/*
+ * 测试 Norton 蠕变材料点在常应力单轴状态下的应力、蠕变应变和切线。
+ */
+static void test_creep_material_point(void)
+{
+    CcxModel model;
+    CcxModel second_model;
+    CcxError error;
+    const CcxMaterial *material;
+    CcxMaterialHistory history;
+    CcxMaterialHistory zero_history;
+    CcxMaterialPointResult result;
+    double strain[6];
+    const double sigma = 10.0;
+    const double young = 1000.0;
+    const double poisson = 0.3;
+    const double a = 1.0e-4;
+    const double n = 2.0;
+    const double dt = 0.1;
+    const double lateral_elastic = -poisson * sigma / young;
+    double lambda;
+    double time;
+    double scale;
+    int step;
+    int i;
+    int j;
+    int status;
+
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    MAT_REQUIRE(ccx_model_add_material(&model, "M", &error) == CCX_OK,
+                "应能创建蠕变材料");
+    MAT_REQUIRE(ccx_model_set_elastic(&model, 0, young, poisson, &error) ==
+                    CCX_OK,
+                "应能定义蠕变材料弹性常数");
+    MAT_REQUIRE(ccx_model_set_creep(&model, 0, a, n, 0.0, &error) == CCX_OK,
+                "应能定义 Norton 蠕变参数");
+    material = &model.materials[0];
+    MAT_CHECK(material->creep_defined == 1 &&
+                  fabs(material->creep_n - n) < 1.0e-15,
+              "材料应保存蠕变参数");
+    ccx_material_history_init(&history);
+    for (step = 1; step <= 10; ++step) {
+        time = (double)step * dt;
+        lambda = a * pow(sigma, n) * time;
+        memset(strain, 0, sizeof(strain));
+        strain[0] = sigma / young + lambda;
+        strain[1] = lateral_elastic - 0.5 * lambda;
+        strain[2] = strain[1];
+        status = ccx_material_solid_update_step(
+            material, strain, &history, dt, time, &result, &error);
+        MAT_REQUIRE(status == CCX_OK, error.message);
+        MAT_CHECK(fabs(result.stress[0] - sigma) < 1.0e-8 * sigma,
+                  "m=0 常应力蠕变更新应保持轴向应力");
+        for (i = 1; i < 6; ++i) {
+            MAT_CHECK(fabs(result.stress[i]) < 1.0e-8,
+                      "m=0 常应力蠕变更新横向和剪切应力应为零");
+        }
+        MAT_CHECK(fabs(result.history.creep_strain[0] - lambda) < 1.0e-10 &&
+                      fabs(result.history.creep_strain[1] + 0.5 * lambda) <
+                          1.0e-10 &&
+                      fabs(result.history.creep_strain[2] + 0.5 * lambda) <
+                          1.0e-10 &&
+                      fabs(result.history.equivalent_creep_strain - lambda) <
+                          1.0e-10,
+                  "m=0 蠕变应变应为偏量且等效蠕变应变符合 A*sigma^n*t");
+        MAT_CHECK(result.plastic == 1, "发生蠕变的材料点应标记非弹性流动");
+        history = result.history;
+    }
+    MAT_CHECK(fabs(history.equivalent_creep_strain - 0.01) < 1.0e-10,
+              "总时间 1 的等效蠕变应变应为 0.01");
+    for (i = 0; i < 6; ++i) {
+        for (j = 0; j < 6; ++j) {
+            MAT_CHECK(isfinite(result.tangent[i * 6 + j]),
+                      "蠕变材料切线应为有限数");
+        }
+        for (j = i + 1; j < 6; ++j) {
+            scale = fmax(1.0, fabs(result.tangent[i * 6 + j]));
+            MAT_CHECK(fabs(result.tangent[i * 6 + j] -
+                           result.tangent[j * 6 + i]) <= 1.0e-10 * scale,
+                      "蠕变材料切线应对称");
+        }
+    }
+    ccx_model_free(&model);
+
+    ccx_error_init(&error);
+    ccx_model_init(&second_model);
+    MAT_REQUIRE(ccx_model_add_material(&second_model, "M", &error) == CCX_OK &&
+                    ccx_model_set_elastic(&second_model, 0, young, poisson,
+                                          &error) == CCX_OK &&
+                    ccx_model_set_creep(&second_model, 0, a, n, 1.0,
+                                        &error) == CCX_OK,
+                "应能创建 m=1 蠕变材料");
+    material = &second_model.materials[0];
+    ccx_material_history_init(&history);
+    lambda = 0.0;
+    for (step = 1; step <= 10; ++step) {
+        time = (double)step * dt;
+        lambda += a * pow(sigma, n) * pow(time, 1.0) * dt;
+        memset(strain, 0, sizeof(strain));
+        strain[0] = sigma / young + lambda;
+        strain[1] = lateral_elastic - 0.5 * lambda;
+        strain[2] = strain[1];
+        status = ccx_material_solid_update_step(
+            material, strain, &history, dt, time, &result, &error);
+        MAT_REQUIRE(status == CCX_OK, error.message);
+        MAT_CHECK(fabs(result.stress[0] - sigma) < 1.0e-8 * sigma &&
+                      fabs(result.history.equivalent_creep_strain - lambda) <
+                          1.0e-10,
+                  "m=1 向后欧拉时间硬化蠕变应变应符合递推式");
+        history = result.history;
+    }
+    MAT_CHECK(fabs(history.equivalent_creep_strain - 0.0055) < 1.0e-10,
+              "m=1 固定步长总等效蠕变应变应为 0.0055");
+    ccx_material_history_init(&zero_history);
+    memset(strain, 0, sizeof(strain));
+    strain[0] = sigma / young;
+    strain[1] = lateral_elastic;
+    strain[2] = lateral_elastic;
+    status = ccx_material_solid_update_step(
+        material, strain, &zero_history, 0.0, 1.0, &result, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    MAT_CHECK(result.plastic == 0 &&
+                  fabs(result.stress[0] - sigma) < 1.0e-8 &&
+                  fabs(result.history.equivalent_creep_strain) < 1.0e-15,
+              "零时间增量时蠕变材料应只产生弹性响应");
+    ccx_model_free(&second_model);
+}
+
+/*
+ * 测试单轴立方体在 Norton 蠕变下的整体位移、反力和积分点应力。
+ */
+static void test_creep_cube(void)
+{
+    static const char *const linear_creep =
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*CREEP\n1e-3,1.,0.\n";
+    static const char *const nonlinear_creep =
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*CREEP\n1e-4,2.,1.\n";
+    static const char *const amplitude =
+        "*AMPLITUDE,NAME=A1\n0.,1.,1.,1.\n";
+    static const int fixed_nodes[4] = {0, 3, 4, 7};
+    static const char *const truss_input =
+        "*NODE\n1,0,0,0\n2,1,0,0\n"
+        "*ELEMENT,TYPE=T3D2,ELSET=E1\n1,1,2\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*CREEP\n1e-3,1.\n"
+        "*SOLID SECTION,ELSET=E1,MATERIAL=M\n1.0\n"
+        "*BOUNDARY\n1,1,3\n2,2,3\n"
+        "*STEP\n*STATIC\n0.5,1.\n*CLOAD\n2,1,1.\n*END STEP\n";
+    char text[8192];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double reaction_sum;
+    int status;
+    int i;
+
+    MAT_REQUIRE(build_cube_case(text, sizeof(text), linear_creep, amplitude,
+                                "", "0.05,1.,0.05,0.05", ",AMPLITUDE=A1",
+                                10.0) &&
+                    switch_cube_static_direct(text, sizeof(text)),
+                "构造线性蠕变立方体输入失败");
+    status = run_mat_case("mat_creep_cube.inp", text, &model, &spec, &result,
+                          &error);
+    MAT_REQUIRE(status == CCX_OK, "线性蠕变立方体应求解成功");
+    MAT_CHECK(result.is_nonlinear == 1 && result.is_material_nonlinear == 1 &&
+                  result.increment_count == 20,
+              "蠕变立方体应走材料非线性增量路径并完成 20 个固定增量");
+    MAT_CHECK(fabs(result.displacements[3] - 0.02) < 1.0e-7 &&
+                  fabs(result.displacements[7] + 0.008) < 1.0e-7,
+              "线性蠕变立方体轴向和横向位移应符合 A*sigma*t 解析解");
+    reaction_sum = 0.0;
+    for (i = 0; i < 4; ++i) {
+        reaction_sum += result.reactions[fixed_nodes[i] * 3];
+    }
+    MAT_CHECK(fabs(reaction_sum + 10.0) < 1.0e-5,
+              "线性蠕变立方体反力应与外载荷平衡");
+    MAT_CHECK(fabs(result.element_stress[0] - 10.0) < 1.0e-5 &&
+                  fabs(result.element_strain[0] - 0.02) < 1.0e-7,
+              "线性蠕变立方体积分点应力和总应变应符合解析值");
+    MAT_CHECK(fabs(result.element_equivalent_plastic_strain[0]) < 1.0e-12 &&
+                  fabs(result.element_plastic_strain[0]) < 1.0e-12,
+              "蠕变不应写入塑性应变输出数组");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    MAT_REQUIRE(build_cube_case(text, sizeof(text), nonlinear_creep,
+                                amplitude, "", "0.05,1.,0.05,0.05",
+                                ",AMPLITUDE=A1", 10.0) &&
+                    switch_cube_static_direct(text, sizeof(text)),
+                "构造非线性蠕变立方体输入失败");
+    status = run_mat_case("mat_creep_cube_nl.inp", text, &model, &spec,
+                          &result, &error);
+    MAT_REQUIRE(status == CCX_OK, "非线性蠕变立方体应求解成功");
+    MAT_CHECK(fabs(result.displacements[3] - 0.01525) < 1.0e-7 &&
+                  fabs(result.displacements[7] + 0.005625) < 1.0e-7,
+              "n=2、m=1 蠕变立方体位移应符合向后欧拉时间硬化解析值");
+    reaction_sum = 0.0;
+    for (i = 0; i < 4; ++i) {
+        reaction_sum += result.reactions[fixed_nodes[i] * 3];
+    }
+    MAT_CHECK(fabs(reaction_sum + 10.0) < 1.0e-5 &&
+                  fabs(result.element_stress[0] - 10.0) < 1.0e-5,
+              "非线性蠕变立方体反力和应力应保持平衡");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&result);
+    status = parse_mat_case("mat_creep_truss.inp", truss_input, &model,
+                            &spec, &error);
+    MAT_REQUIRE(status == CCX_OK, "桁架蠕变输入应解析成功");
+    status = ccx_analyze_static(&model, &spec, &result, &error);
+    MAT_CHECK(status != CCX_OK && strstr(error.message, "三维实体") != NULL,
+              "蠕变材料用于非三维实体应明确报错");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
  * 运行全部阶段6材料非线性测试。
  * argc、argv：命令行参数，可选第一个参数为测试工作目录。
  * 返回值：全部通过返回 0，否则返回 1。
@@ -2061,6 +2450,9 @@ int main(int argc, char *argv[])
     test_hyperelastic_cube();
     test_peeq_print();
     test_reduced_material_cube();
+    test_creep_parser_and_errors();
+    test_creep_material_point();
+    test_creep_cube();
     if (g_mat_failures == 0) {
         printf("材料非线性测试通过：%d 项检查\n", g_mat_checks);
     } else {

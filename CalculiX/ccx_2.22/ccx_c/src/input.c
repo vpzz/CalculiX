@@ -42,6 +42,7 @@ typedef enum CcxBlock {
     BLOCK_PLASTIC,
     BLOCK_CYCLIC_HARDENING,
     BLOCK_HYPERELASTIC,
+    BLOCK_CREEP,
     BLOCK_AMPLITUDE,
     BLOCK_SOLID_SECTION,
     BLOCK_STEP,
@@ -341,7 +342,8 @@ static int in_material_context(const CcxParserState *state)
            ccx_names_equal(state->last_keyword, "*DENSITY") ||
            ccx_names_equal(state->last_keyword, "*PLASTIC") ||
            ccx_names_equal(state->last_keyword, "*CYCLIC HARDENING") ||
-           ccx_names_equal(state->last_keyword, "*HYPERELASTIC");
+           ccx_names_equal(state->last_keyword, "*HYPERELASTIC") ||
+           ccx_names_equal(state->last_keyword, "*CREEP");
 }
 
 /*
@@ -473,6 +475,7 @@ static int finish_block(CcxParserState *state)
     case BLOCK_ELASTIC:
     case BLOCK_EXPANSION:
     case BLOCK_DENSITY:
+    case BLOCK_CREEP:
     case BLOCK_FREQUENCY:
     case BLOCK_BUCKLE:
     case BLOCK_DYNAMIC:
@@ -497,10 +500,11 @@ static int finish_block(CcxParserState *state)
         }
         break;
     case BLOCK_SURFACE_BEHAVIOR:
-        if (state->surface_behavior_mode == 2) {
+        if (state->surface_behavior_mode == 2 ||
+            state->surface_behavior_mode == 4) {
             if (state->block_data_count != 0) {
                 ccx_error_set(state->error, CCX_ERR_INPUT, line,
-                              "PRESSURE-OVERCLOSURE=HARD 不接受数据行");
+                              "PRESSURE-OVERCLOSURE=HARD/TIED 不接受数据行");
                 status = state->error->code;
             }
         } else if (state->block_data_count != 1) {
@@ -1089,6 +1093,42 @@ static int parse_cyclic_data(CcxParserState *state, char *fields[], int count)
     status = ccx_model_add_cyclic_point(state->model, state->active_material,
                                         yield_stress, plastic_strain,
                                         state->error);
+    stamp_error_line(state);
+    return status;
+}
+
+/*
+ * 解析一行 *CREEP 的 Norton 蠕变数据：A、n 和可选 m。
+ * state：解析器状态；fields：数据字段；count：字段数量。
+ * 返回值：成功返回 CCX_OK，多行、温度依赖、字段数量或数值无效返回相应错误码。
+ * 当前实现只支持一行无温度依赖数据，m 省略时按 0 处理。
+ */
+static int parse_creep_data(CcxParserState *state, char *fields[], int count)
+{
+    double a;
+    double n;
+    double m = 0.0;
+    int status;
+
+    if (state->block_data_count >= 1) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "当前实现只支持一行无温度依赖的 *CREEP 数据");
+        return state->error->code;
+    }
+    if (count > 3) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "当前实现只支持无温度依赖的 *CREEP 数据：A,n[,m]");
+        return state->error->code;
+    }
+    if (count < 2 || !ccx_parse_double(fields[0], &a) ||
+        !ccx_parse_double(fields[1], &n) ||
+        (count == 3 && !ccx_parse_double(fields[2], &m))) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*CREEP 需要 A、n 和可选 m 三个有限数");
+        return state->error->code;
+    }
+    status = ccx_model_set_creep(state->model, state->active_material, a, n,
+                                 m, state->error);
     stamp_error_line(state);
     return status;
 }
@@ -2066,9 +2106,10 @@ static int parse_surface_behavior_data(CcxParserState *state, char *fields[],
     double stiffness;
     int status;
 
-    if (state->surface_behavior_mode == 2) {
+    if (state->surface_behavior_mode == 2 ||
+        state->surface_behavior_mode == 4) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=HARD "
+                      "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=HARD/TIED "
                       "不接受数据行");
         return state->error->code;
     }
@@ -2779,6 +2820,9 @@ static int process_data_line(CcxParserState *state, char *line)
     case BLOCK_HYPERELASTIC:
         status = parse_hyperelastic_data(state, fields, count);
         break;
+    case BLOCK_CREEP:
+        status = parse_creep_data(state, fields, count);
+        break;
     case BLOCK_AMPLITUDE:
         status = parse_amplitude_data(state, fields, count);
         break;
@@ -3230,6 +3274,67 @@ static int handle_plastic(CcxParserState *state, const CcxKeyword *keyword)
         return status;
     }
     begin_block(state, BLOCK_PLASTIC);
+    return CCX_OK;
+}
+
+/*
+ * 处理 *CREEP 关键字：支持 LAW=NORTON 的 Norton 时间硬化蠕变。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，位置、选项或材料状态无效返回相应错误码。
+ * 只接受各向同性线弹性材料，数据行在后续解析中读取。
+ */
+static int handle_creep(CcxParserState *state, const CcxKeyword *keyword)
+{
+    static const char *const allowed[] = {"LAW"};
+    const char *law;
+    const CcxMaterial *material;
+    int status;
+
+    if (state->spec->has_step) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*CREEP 必须位于 *STEP 之前");
+        return state->error->code;
+    }
+    status = validate_options(keyword, allowed,
+                              sizeof(allowed) / sizeof(allowed[0]), state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    law = find_option(keyword, "LAW");
+    if (law != NULL && !ccx_names_equal(law, "NORTON")) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "不支持的 *CREEP,LAW 选项：%s（仅支持 NORTON）", law);
+        return state->error->code;
+    }
+    if (!in_material_context(state)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*CREEP 必须位于同一材料的属性定义序列内");
+        return state->error->code;
+    }
+    material = &state->model->materials[state->active_material];
+    if (material->hyperelastic_defined) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "材料不能同时定义 *CREEP 和 *HYPERELASTIC：%s",
+                      material->name);
+        return state->error->code;
+    }
+    if (!material->elastic_defined) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*CREEP 前必须定义 *ELASTIC：%s", material->name);
+        return state->error->code;
+    }
+    if (material->plastic_defined) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "当前实现不支持 *CREEP 与 *PLASTIC 同时定义：%s",
+                      material->name);
+        return state->error->code;
+    }
+    if (material->creep_defined) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "材料蠕变定义重复：%s", material->name);
+        return state->error->code;
+    }
+    begin_block(state, BLOCK_CREEP);
     return CCX_OK;
 }
 
@@ -4025,18 +4130,28 @@ static int handle_surface_behavior(CcxParserState *state,
     if (behavior == NULL ||
         (!ccx_names_equal(behavior, "LINEAR") &&
          !ccx_names_equal(behavior, "HARD") &&
-         !ccx_names_equal(behavior, "EXPONENTIAL"))) {
+         !ccx_names_equal(behavior, "EXPONENTIAL") &&
+         !ccx_names_equal(behavior, "TIED"))) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                       "*SURFACE BEHAVIOR 只支持 "
-                      "PRESSURE-OVERCLOSURE=LINEAR、HARD 或 EXPONENTIAL");
+                      "PRESSURE-OVERCLOSURE=LINEAR、HARD、EXPONENTIAL "
+                      "或 TIED");
         return state->error->code;
     }
     if (ccx_names_equal(behavior, "LINEAR")) {
         state->surface_behavior_mode = 1;
     } else if (ccx_names_equal(behavior, "HARD")) {
         state->surface_behavior_mode = 2;
-    } else {
+    } else if (ccx_names_equal(behavior, "EXPONENTIAL")) {
         state->surface_behavior_mode = 3;
+    } else {
+        state->surface_behavior_mode = 4;
+        status = ccx_model_set_surface_behavior_tied(
+            state->model, state->active_interaction, state->error);
+        stamp_error_line(state);
+        if (status != CCX_OK) {
+            return status;
+        }
     }
     if (state->surface_behavior_mode == 2) {
         int status;
@@ -4124,6 +4239,62 @@ static int handle_contact_pair(CcxParserState *state,
              sizeof(state->contact_interaction), "%s", interaction);
     begin_block(state, BLOCK_CONTACT_PAIR);
     return CCX_OK;
+}
+
+/*
+ * 处理 *CLEARANCE 关键字：为已有接触对指定初始间隙调整目标。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，位置、选项、面名称、接触对或数值无效返回错误码。
+ * 需要 MASTER、SLAVE 和 VALUE 三个选项，且接触对必须已由 *CONTACT PAIR 定义。
+ * 该关键字不读取数据行。
+ */
+static int handle_clearance(CcxParserState *state,
+                            const CcxKeyword *keyword)
+{
+    static const char *const allowed[] = {"MASTER", "SLAVE", "VALUE"};
+    const char *master;
+    const char *slave;
+    const char *value_text;
+    ccx_int slave_index;
+    ccx_int master_index;
+    double value;
+    int status;
+
+    if (state->spec->has_step) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*CLEARANCE 必须位于 *STEP 之前");
+        return state->error->code;
+    }
+    status = validate_options(keyword, allowed,
+                              sizeof(allowed) / sizeof(allowed[0]), state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    master = find_option(keyword, "MASTER");
+    slave = find_option(keyword, "SLAVE");
+    value_text = find_option(keyword, "VALUE");
+    if (master == NULL || *master == '\0' || slave == NULL || *slave == '\0' ||
+        value_text == NULL || *value_text == '\0') {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*CLEARANCE 需要 MASTER、SLAVE 和 VALUE 选项");
+        return state->error->code;
+    }
+    if (!ccx_parse_double(value_text, &value)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*CLEARANCE 的 VALUE 必须为有限数");
+        return state->error->code;
+    }
+    slave_index = ccx_model_find_surface(state->model, slave);
+    master_index = ccx_model_find_surface(state->model, master);
+    if (slave_index == CCX_INDEX_NONE || master_index == CCX_INDEX_NONE) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*CLEARANCE 引用了不存在的面");
+        return state->error->code;
+    }
+    status = ccx_model_set_contact_clearance(
+        state->model, slave_index, master_index, value, state->error);
+    stamp_error_line(state);
+    return status;
 }
 
 /*
@@ -5149,7 +5320,8 @@ static int process_keyword_line(CcxParserState *state, char *line)
         !ccx_names_equal(keyword.keyword, "*EXPANSION") &&
         !ccx_names_equal(keyword.keyword, "*PLASTIC") &&
         !ccx_names_equal(keyword.keyword, "*CYCLIC HARDENING") &&
-        !ccx_names_equal(keyword.keyword, "*HYPERELASTIC")) {
+        !ccx_names_equal(keyword.keyword, "*HYPERELASTIC") &&
+        !ccx_names_equal(keyword.keyword, "*CREEP")) {
         state->active_material = CCX_INDEX_NONE;
     }
     if (!ccx_names_equal(keyword.keyword, "*AMPLITUDE")) {
@@ -5180,6 +5352,8 @@ static int process_keyword_line(CcxParserState *state, char *line)
         status = handle_cyclic_hardening(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*HYPERELASTIC")) {
         status = handle_hyperelastic(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*CREEP")) {
+        status = handle_creep(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*AMPLITUDE")) {
         status = handle_amplitude(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*DENSITY")) {
@@ -5234,6 +5408,8 @@ static int process_keyword_line(CcxParserState *state, char *line)
         status = handle_contact_pair(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*TIE")) {
         status = handle_tie(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*CLEARANCE")) {
+        status = handle_clearance(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*COUPLING")) {
         status = handle_coupling(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*KINEMATIC")) {

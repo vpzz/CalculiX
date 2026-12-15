@@ -54,9 +54,11 @@ typedef struct CcxContactPairCache {
     const CcxSurface *slave_surface;    /* 从面，只读引用。 */
     const CcxSurface *master_surface;   /* 主面，只读引用。 */
     const CcxSurfaceInteraction *interaction; /* 相互作用，只读引用。 */
+    int tied;                           /* 1 表示 TIED 接触对，按绑定罚函数约束求解。 */
     ccx_int slave_count;                /* 从节点数量。 */
     ccx_int *slave_nodes;               /* 从节点数组索引。 */
     double *slave_areas;                /* 每个从节点的代表面积。 */
+    double *slave_gap_shift;            /* 每个从节点的初始间隙调整量，未指定 *CLEARANCE 时为 NULL。 */
     int friction_enabled;               /* 是否启用摩擦。 */
     double normal_stiffness;            /* 法向罚刚度。 */
     int pressure_law;                   /* 0 线性，1 指数压力-过盈关系。 */

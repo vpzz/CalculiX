@@ -1,4 +1,4 @@
-# 阶段1至阶段9功能与模块对应表（含阶段10/11/12/13扩展）
+# 阶段1至阶段9功能与模块对应表（含阶段10/11/12/13/14/15扩展）
 
 阶段1至阶段9各会话完成报告中的限制已合并去重到 `records/limitations.md`；本文件保留按功能模块和阶段的原始登记。
 
@@ -115,6 +115,25 @@
 | 轴对称压力载荷与结果 | `src/solid.c` 的 `ccx_solid_pressure_load` 边积分乘 `2*pi*r`；`ccx_solid_integration_results` 跳过平面应力 `zz` 覆盖并输出径向/轴向/环向分量 | 底边、内边压力合力解析检查；厚壁圆筒内压 `CAX4` 和 `CAX8` 整体位移与 Lamé 平面应力解比较（2%/0.5% 容差） |
 | 轴对称初始应力几何刚度 | `src/solid.c` 的 `ccx_solid_geometric_stiffness` 采用柱坐标梯度，径向位移分量含 `N/r` 梯度，轴向位移分量不含环向梯度 | 环向应力几何刚度对称、径向块正定且轴向块零；轴向应力几何刚度径向块与轴向块相等；测试覆盖 `CAX3/CAX4/CAX6/CAX8` |
 | 轴对称截面与输入边界 | `src/input.c` 的 `section_data_optional`：轴对称 `*SOLID SECTION` 厚度行可省略（默认 1），存在时校验为正且被忽略；超过一行明确报错 | 四种类型无厚度行自由热膨胀整体输入；圆筒输入带厚度行；`CAX4R` 未支持类型报错；负积分半径刚度计算报错 |
+
+## 阶段14 Norton 蠕变材料
+
+以下功能在阶段13之后新增，当前有效限制以 `records/limitations.md` 的阶段10至阶段14节为准。
+
+| 功能 | 新模块/接口 | 验证 |
+| --- | --- | --- |
+| Norton 时间硬化蠕变材料 `*CREEP,LAW=NORTON` | `include/model.h` 的 `CcxMaterial.creep_defined/creep_a/creep_n/creep_m`；`src/model.c` 的 `ccx_model_set_creep`；`src/input.c` 的 `BLOCK_CREEP`、`handle_creep`、`parse_creep_data` | 关键字 `LAW=NORTON`、省略 `m` 默认 0、参数保存、重复/位置/温度依赖/非法系数/多行/缺数据/`LAW=USER` 错误输入，以及 `*CREEP` 与 `*PLASTIC`/`*HYPERELASTIC` 组合拒绝测试 |
+| 蠕变积分点状态与向后欧拉径向回映 | `include/material_nl.h` 的 `CcxMaterialHistory.creep_strain/equivalent_creep_strain` 和 `ccx_material_solid_update_step`；`src/material_nl.c` 的 `material_norton_creep_evaluate`、`material_norton_creep_update` | 常应力单轴材料点 `m=0` 与 `m=1` 解析/向后欧拉递推应力、蠕变应变、等效蠕变应变、体积不可压缩、`A*sigma^n*t` 一致性、切线对称有限和零时间增量弹性测试 |
+| 蠕变增量静力整体求解 | `src/nlgeom.c` 工作区 `committed_time`、增量时间增量传入 `nl_solid_internal` 和材料更新、材料非线性判定包含 `*CREEP` | 单轴立方体 `A=1e-3,n=1,m=0` 与 `A=1e-4,n=2,m=1` 的固定增量位移、横向收缩、反力、积分点应力和总应变解析检查；非三维实体蠕变明确报错 |
+
+## 阶段15接触扩展：TIED 压力-过盈与 CLEARANCE 初始间隙
+
+以下功能在阶段14之后新增，当前有效限制以 `records/limitations.md` 的阶段10至阶段15节为准。
+
+| 功能 | 新模块/接口 | 验证 |
+| --- | --- | --- |
+| `*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=TIED` | `include/model.h` 的 `CcxSurfaceInteraction.behavior_tied`；`src/model.c` 的 `ccx_model_set_surface_behavior_tied`；`src/input.c` 的 TIED 解析与数据行拒绝；`include/contact.h` 的 `CcxContactPairCache.tied`；`src/contact.c` 的 `contact_build_tie_cache` 和 TIED 接触对绑定锚点生成；`src/nlgeom.c` 的 TIED 罚刚度尺度检测 | 解析与标志保存、数据行拒绝、与 `*FRICTION`/`*CLEARANCE` 组合拒绝；双立方体 TIED 接触两侧位移连续性、顶部压缩解析值和反力平衡测试 |
+| `*CLEARANCE` 初始间隙调整 | `include/model.h` 的 `CcxContactPair.clearance_defined/clearance`；`src/model.c` 的 `ccx_model_set_contact_clearance`；`src/input.c` 的 `handle_clearance`；`src/contact.c` 的逐从节点初始间隙偏移 `slave_gap_shift` 和 `contact_evaluate_node_law` 的间隙偏移 | `MASTER/SLAVE/VALUE` 解析和模型保存、缺选项/非数值/未知面/主从面不匹配/重复定义错误；位移控制双立方体 0.1 初始间隙下界面位移、压力和反力解析值检查 |
 
 ## 阶段9总体验证与接口清理
 

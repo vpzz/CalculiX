@@ -115,3 +115,22 @@
 | 轴对称压力边积分 | `src/solid.c` | 边形函数插值半径并把压力线积分乘 `2*pi*r` |
 | 轴对称柱坐标初始应力几何刚度 | `src/solid.c` | 径向位移分量梯度 `[∂N/∂r, N/r, ∂N/∂y]`，轴向分量梯度 `[∂N/∂r, 0, ∂N/∂y]`，按柱坐标应力重排后积分 |
 | 轴对称截面可选厚度行 | `src/input.c` | 轴对称 `*SOLID SECTION` 允许零或一行厚度数据，省略按 1 占位，存在时校验为正且计算中忽略 |
+
+## 阶段14 Norton 蠕变扩展后的数值实现登记
+
+阶段14仍只调用 SPOOLES 和 ARPACK，未引入新的外部数值库；蠕变积分和切线均在 C 代码中实现。
+
+| 计算 | 局部实现位置 | 说明 |
+| --- | --- | --- |
+| Norton 蠕变向后欧拉径向回映 | `src/material_nl.c` 的 `material_norton_creep_evaluate` | 标量一致性方程 `Δλ - A*(q_tr-3GΔλ)^n*t^m*Δt = 0` 在 `[0,q_tr/(3G)]` 上二分求解，不调用外部非线性求解器 |
+| 蠕变材料切线 | `src/material_nl.c` 的 `material_norton_creep_update` | 应力对总应变六分量中心差分并对称化；未蠕变时直接返回线弹性矩阵 |
+| 增量时间传递与历史提交 | `src/nlgeom.c` 的 `CcxNlWorkspace.committed_time`、`nl_assemble_system`、`nl_solid_internal` | 以 `time - committed_time` 作为增量时间增量，沿用既有试验/已提交历史分离和收敛后提交机制 |
+
+## 阶段15接触扩展后的数值实现登记
+
+阶段15仍只调用 SPOOLES 和 ARPACK，未引入新的外部数值库；TIED 接触和 CLEARANCE 间隙偏移均在 C 代码中实现。
+
+| 计算 | 局部实现位置 | 说明 |
+| --- | --- | --- |
+| TIED 接触绑定缓存构建 | `src/contact.c` 的 `contact_build_tie_cache` 和 `ccx_contact_workspace_build` | 复用参考构型主面投影、形函数权重和绑定罚函数装配；TIED 接触对追加到绑定缓存数组并共享 `workspace->tie_stiffness` |
+| 初始间隙偏移 | `src/contact.c` 的 `ccx_contact_workspace_build` 和 `contact_evaluate_node_law` | 按参考构型投影计算 `VALUE-g0` 并加到法向间隙，不修改节点坐标 |

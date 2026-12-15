@@ -1,4 +1,4 @@
-# 阶段1至阶段9及阶段10至阶段13扩展测试登记与运行状态
+# 阶段1至阶段9及阶段10至阶段15扩展测试登记与运行状态
 
 当前阶段状态、未提交改动和下一次会话的接续入口见 `records/status.md`。
 
@@ -14,7 +14,7 @@ make -C CalculiX/ccx_2.22/ccx_c test
 
 - 测试程序输出的“X 项检查”是 `test_core.c`、`test_solids.c`、`test_structures.c`、`test_eigen.c`、`test_nlgeom.c`、`test_material.c`、`test_contact.c`、`test_dynamics.c` 中 `CHECK`/`REQUIRE` 宏实际执行的断言次数，以及 `test_beam_section.c` 和 `test_hyperelastic.c` 自身的检查次数；不是测试算例数量，也不是官方算例数量。
 - 很多检查位于单元、节点、自由度或积分点循环内部，因此一次测试函数会累计大量检查。例如 `test_structures.c` 有多个测试函数，当前累计 8125 次断言检查。
-- 当前干净构建后自建测试的断言次数为：`test_core` 116、`test_solids` 4626、`test_structures` 8125、`test_eigen` 1239、`test_nlgeom` 175、`test_material` 1119、`test_contact` 198、`test_dynamics` 75、`test_beam_section` 78、`test_hyperelastic` 1604，合计 17355 次。
+- 当前干净构建后自建测试的断言次数为：`test_core` 116、`test_solids` 4626、`test_structures` 8125、`test_eigen` 1239、`test_nlgeom` 175、`test_material` 1328、`test_contact` 241、`test_dynamics` 75、`test_beam_section` 78、`test_hyperelastic` 1604，合计 17607 次。
 - 官方算例由 `tests/run_official_truss.sh`、`tests/run_official_solids.sh`、`tests/run_official_structures.sh`、`tests/run_official_eigen.sh`、`tests/run_official_nlgeom.sh`、`tests/run_official_dynamics.sh` 和 `tests/run_official_pipe.sh` 单独运行，每个比较项输出独立 `PASS`，不计入上述自建断言次数。
 - 阶段9集成检查由 `tests/check_phase9_integration.py` 运行，输出 4 组 `PASS`，不计入上述 C 断言次数，也不计入官方算例比较项。
 
@@ -113,7 +113,7 @@ make -C CalculiX/ccx_2.22/ccx_c test
 
 ## 阶段7自建测试
 
-测试程序为 `tests/test_contact.c`，阶段10扩展后当前为 198 次断言检查（阶段7原始 151 次）。
+测试程序为 `tests/test_contact.c`，阶段7原始 151 次，阶段10扩展后 198 次，阶段15扩展后当前为 241 次断言检查。
 
 | 测试 | 覆盖范围 | 参考结果 | 状态 |
 | --- | --- | --- | --- |
@@ -213,6 +213,24 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | `test_solids`（4626 项） | `CAX3`、`CAX4`、`CAX6`、`CAX8` 类型表、名称解析、2 维/2 自由度、积分点数（3/4/3/9）与积分权重和、形状函数单位分解/导数零和/正雅可比；轴对称刚度对称、轴向刚体平移零力、径向平移产生环向刚度、常应变场应变能解析值；积分点应变/应力与 3D 各向同性材料矩阵一致；自由热膨胀应力零、应变各向同性以及 `K*u_free=F_th` 一致性；体力/质量/底边与内边压力合力解析值；环向/轴向初始应力几何刚度对称和结构关系；`CAX3/CAX4/CAX6/CAX8` 无厚度行 `*SOLID SECTION` 自由热膨胀整体输入；`CAX4/CAX8` 厚壁圆筒内压整体位移与 Lamé 平面应力解（2%/0.5% 容差）；`CAX4R` 未支持报错与负积分半径报错 | 全部通过 |
 | 官方算例 | 阶段13未新增官方自动算例；既有 15 个官方算例、35 项比较全部回归通过 | 官方 CAX 算例依赖未纳入功能：`axial`/`axrad2` 等使用 `CAX8R`，`axial` 使用 `CENTRIF`，`ax6`/`artery*`/`ring*` 使用 `NLGEOM`，`gaspres` 使用流体网络和耦合温度-位移，`pret2`/`thread` 使用预紧、接触或未支持卡片 |
 | 旧程序手工基线 | 自建厚壁圆筒内压算例（内半径 1、外半径 2、高 1，内压 1，E=210000、ν=0.3）与旧 CalculiX 2.22 位移对比 | `CAX4` 4 单元径向网格最大径向位移相对差 0.024%、`CAX8` 2 单元径向网格最大相对差 0.016%；另手工运行固定底边 `CAX4` 模态算例，前 4 阶频率相对差小于 0.05% |
+
+## 阶段14 Norton 蠕变自建测试
+
+阶段14未新建独立测试程序，在 `tests/test_material.c` 中扩展测试；自建断言总数由阶段13的 17355 增至 17564（`test_material` 由 1119 增至 1328，新增 209 项检查）。
+
+| 测试程序 | 新增覆盖 | 结果或关键检查 |
+| --- | --- | --- |
+| `test_material`（1328 项） | `*CREEP` 与 `*CREEP,LAW=NORTON` 解析、`m` 默认 0、`*CREEP` 与 `*ELASTIC` 顺序及与 `*PLASTIC`/`*HYPERELASTIC` 组合拒绝、`LAW=USER`、温度字段、非正 `A`/`n`/负 `m`、多行/缺数据错误；材料点常应力单轴 `m=0`（`lambda=A*sigma^n*t`）与 `m=1`（向后欧拉递推）更新、应力/蠕变应变/等效蠕变应变/体积不可压缩/切线对称有限/零增量弹性；单轴 C3D8 立方体 `A=1e-3,n=1,m=0` 和 `A=1e-4,n=2,m=1` 固定增量整体位移（0.02/-0.008 与 0.01525/-0.005625）、反力 -10、积分点应力 10 和总应变、塑性输出数组保持零；非三维实体蠕变明确报错 | 全部通过 |
+| 官方算例 | 阶段14未新增官方自动算例；既有 15 个官方算例、35 项比较全部回归通过 | 官方蠕变算例 `beamcr*`、`anipla` 等依赖 C3D20R/多分析步/温度或未支持卡片，`beampiso2` 与多分析步、C3D20 和动力学组合，未作为自动通过标准 |
+
+## 阶段15接触扩展自建测试
+
+阶段15未新建独立测试程序，在 `tests/test_contact.c` 中扩展测试；自建断言总数由阶段14的 17564 增至 17607（`test_contact` 由 198 增至 241，新增 43 项检查）。
+
+| 测试程序 | 新增覆盖 | 结果或关键检查 |
+| --- | --- | --- |
+| `test_contact`（241 项） | `PRESSURE-OVERCLOSURE=TIED` 解析与标志保存、TIED 数据行拒绝、与 `*FRICTION`/`*CLEARANCE` 组合错误；`*CLEARANCE` 的 MASTER/SLAVE/VALUE 解析与接触对字段保存、缺选项/非数值/未知面/主从面不匹配/重复定义错误；双立方体 TIED 接触两侧节点位移连续（-0.007429635 与 -0.007428571）、顶部压缩位移 -0.01485821、反力 10 与残差平衡；位移控制双立方体 0.1 初始间隙闭合后界面位移 -0.1250168、压力 33.63121、反力平衡和线性罚关系 | 全部通过 |
+| 官方算例 | 阶段15未新增官方自动算例；既有 15 个官方算例、35 项比较全部回归通过 | 官方 `cubef2f3`/`contact14` 等 TIED/CLEARANCE 算例依赖面面接触、`*MODEL CHANGE` 和多分析步，未作为自动通过标准 |
 
 ## 官方算例比较
 

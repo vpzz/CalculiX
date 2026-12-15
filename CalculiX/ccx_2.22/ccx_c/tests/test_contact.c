@@ -1261,6 +1261,304 @@ static void test_contact_plastic_block(void)
 }
 
 /*
+ * 测试 *SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=TIED 与 *CLEARANCE 的解析、
+ * 模型字段保存、错误输入和不允许的组合。
+ */
+static void test_contact_clearance_and_tied_parser(void)
+{
+    char text[16384];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxError error;
+    const char *tied =
+        "*SURFACE,NAME=SMAST\n1,S2\n"
+        "*SURFACE,NAME=SSLAV,TYPE=NODE\nNSLAV\n"
+        "*CONTACT PAIR,INTERACTION=SI1,TYPE=NODE TO SURFACE\n"
+        "SSLAV,SMAST\n"
+        "*SURFACE INTERACTION,NAME=SI1\n"
+        "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=TIED\n";
+    const char *linear =
+        "*SURFACE,NAME=SMAST\n1,S2\n"
+        "*SURFACE,NAME=SSLAV,TYPE=NODE\nNSLAV\n"
+        "*CONTACT PAIR,INTERACTION=SI1,TYPE=NODE TO SURFACE\n"
+        "SSLAV,SMAST\n"
+        "*SURFACE INTERACTION,NAME=SI1\n"
+        "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR\n100000.\n";
+    const char *clearance =
+        "*CLEARANCE,MASTER=SMAST,SLAVE=SSLAV,VALUE=-0.02\n";
+    int status;
+
+    CT_REQUIRE(build_stack_case(text, sizeof(text), CT_ELEMENTS,
+                                CT_BOUNDARY_STACK, CT_PROPERTIES, tied, "",
+                                "0.1,1.,1e-6,0.1\n", "NTOP,3,-2.5\n"),
+               "构造 TIED 接触输入失败");
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_error_init(&error);
+    status = parse_contact_case("ct_tied_parse.inp", text, &model, &spec,
+                                &error);
+    CT_REQUIRE(status == CCX_OK, "TIED 接触输入应解析成功");
+    CT_CHECK(model.interaction_count == 1 &&
+                 model.interactions[0].behavior_defined == 1 &&
+                 model.interactions[0].behavior_tied == 1 &&
+                 model.interactions[0].behavior_linear == 0 &&
+                 model.interactions[0].behavior_hard == 0,
+             "TIED 行为标志应正确保存");
+    ccx_model_free(&model);
+    ccx_analysis_spec_free(&spec);
+
+    {
+        char contact[1024];
+        snprintf(contact, sizeof(contact), "%s%s", linear, clearance);
+        CT_REQUIRE(build_stack_case(text, sizeof(text), CT_ELEMENTS,
+                                    CT_BOUNDARY_STACK, CT_PROPERTIES, contact,
+                                    "", "0.1,1.,1e-6,0.1\n",
+                                    "NTOP,3,-2.5\n"),
+                   "构造 CLEARANCE 输入失败");
+        ccx_model_init(&model);
+        ccx_analysis_spec_init(&spec);
+        ccx_error_init(&error);
+        status = parse_contact_case("ct_clear_parse.inp", text, &model, &spec,
+                                    &error);
+        CT_REQUIRE(status == CCX_OK, "*CLEARANCE 输入应解析成功");
+        CT_CHECK(model.contact_pair_count == 1 &&
+                     model.contact_pairs[0].clearance_defined == 1 &&
+                     fabs(model.contact_pairs[0].clearance + 0.02) < 1.0e-12,
+                 "*CLEARANCE 值应保存到对应接触对");
+        ccx_model_free(&model);
+        ccx_analysis_spec_free(&spec);
+    }
+
+    {
+        char contact[1024];
+        snprintf(contact, sizeof(contact), "%s%s0.1\n", tied, "");
+        CT_REQUIRE(build_stack_case(text, sizeof(text), CT_ELEMENTS,
+                                    CT_BOUNDARY_STACK, CT_PROPERTIES, contact,
+                                    "", "0.1,1.,1e-6,0.1\n",
+                                    "NTOP,3,-2.5\n"),
+                   "构造带数据行 TIED 输入失败");
+        expect_parse_error("ct_err_tied_data.inp", text, "不接受数据行",
+                           "TIED 压力-过盈关系不应接受数据行");
+    }
+    {
+        const char *bad =
+            "*CLEARANCE,MASTER=SMAST,SLAVE=SSLAV\n";
+        char contact[1024];
+        snprintf(contact, sizeof(contact), "%s%s", linear, bad);
+        CT_REQUIRE(build_stack_case(text, sizeof(text), CT_ELEMENTS,
+                                    CT_BOUNDARY_STACK, CT_PROPERTIES, contact,
+                                    "", "0.1,1.,1e-6,0.1\n",
+                                    "NTOP,3,-2.5\n"),
+                   "构造缺少 VALUE 的 CLEARANCE 输入失败");
+        expect_parse_error("ct_err_clearance_missing.inp", text,
+                           "MASTER、SLAVE 和 VALUE",
+                           "*CLEARANCE 缺少选项应明确报错");
+    }
+    {
+        const char *bad =
+            "*CLEARANCE,MASTER=SMAST,SLAVE=SSLAV,VALUE=abc\n";
+        char contact[1024];
+        snprintf(contact, sizeof(contact), "%s%s", linear, bad);
+        CT_REQUIRE(build_stack_case(text, sizeof(text), CT_ELEMENTS,
+                                    CT_BOUNDARY_STACK, CT_PROPERTIES, contact,
+                                    "", "0.1,1.,1e-6,0.1\n",
+                                    "NTOP,3,-2.5\n"),
+                   "构造非法 CLEARANCE 值输入失败");
+        expect_parse_error("ct_err_clearance_value.inp", text, "有限数",
+                           "非数值 *CLEARANCE 值应明确报错");
+    }
+    {
+        const char *bad =
+            "*CLEARANCE,MASTER=NOPE,SLAVE=SSLAV,VALUE=0.01\n";
+        char contact[1024];
+        snprintf(contact, sizeof(contact), "%s%s", linear, bad);
+        CT_REQUIRE(build_stack_case(text, sizeof(text), CT_ELEMENTS,
+                                    CT_BOUNDARY_STACK, CT_PROPERTIES, contact,
+                                    "", "0.1,1.,1e-6,0.1\n",
+                                    "NTOP,3,-2.5\n"),
+                   "构造未知面 CLEARANCE 输入失败");
+        expect_parse_error("ct_err_clearance_surface.inp", text, "不存在的面",
+                           "*CLEARANCE 引用未知面应明确报错");
+    }
+    {
+        const char *bad =
+            "*CLEARANCE,MASTER=SSLAV,SLAVE=SMAST,VALUE=0.01\n";
+        char contact[1024];
+        snprintf(contact, sizeof(contact), "%s%s", linear, bad);
+        CT_REQUIRE(build_stack_case(text, sizeof(text), CT_ELEMENTS,
+                                    CT_BOUNDARY_STACK, CT_PROPERTIES, contact,
+                                    "", "0.1,1.,1e-6,0.1\n",
+                                    "NTOP,3,-2.5\n"),
+                   "构造反向面 CLEARANCE 输入失败");
+        expect_parse_error("ct_err_clearance_pair.inp", text,
+                           "没有匹配的接触对",
+                           "*CLEARANCE 主从面交换后应找不到接触对");
+    }
+    {
+        const char *bad =
+            "*CLEARANCE,MASTER=SMAST,SLAVE=SSLAV,VALUE=0.01\n"
+            "*CLEARANCE,MASTER=SMAST,SLAVE=SSLAV,VALUE=0.02\n";
+        char contact[1024];
+        snprintf(contact, sizeof(contact), "%s%s", linear, bad);
+        CT_REQUIRE(build_stack_case(text, sizeof(text), CT_ELEMENTS,
+                                    CT_BOUNDARY_STACK, CT_PROPERTIES, contact,
+                                    "", "0.1,1.,1e-6,0.1\n",
+                                    "NTOP,3,-2.5\n"),
+                   "构造重复 CLEARANCE 输入失败");
+        expect_parse_error("ct_err_clearance_dup.inp", text, "重复",
+                           "同一接触对重复 *CLEARANCE 应明确报错");
+    }
+    {
+        const char *bad =
+            "*SURFACE,NAME=SMAST\n1,S2\n"
+            "*SURFACE,NAME=SSLAV,TYPE=NODE\nNSLAV\n"
+            "*CONTACT PAIR,INTERACTION=SI1,TYPE=NODE TO SURFACE\n"
+            "SSLAV,SMAST\n"
+            "*SURFACE INTERACTION,NAME=SI1\n"
+            "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=TIED\n"
+            "*FRICTION\n0.2\n";
+        CT_REQUIRE(build_stack_case(text, sizeof(text), CT_ELEMENTS,
+                                    CT_BOUNDARY_STACK, CT_PROPERTIES, bad, "",
+                                    "0.1,1.,1e-6,0.1\n", "NTOP,3,-2.5\n"),
+                   "构造 TIED 加摩擦输入失败");
+        expect_analysis_error("ct_err_tied_friction.inp", text, "FRICTION",
+                              "TIED 接触与 *FRICTION 组合应明确报错");
+    }
+    {
+        char contact[1024];
+        snprintf(contact, sizeof(contact), "%s%s", tied, clearance);
+        CT_REQUIRE(build_stack_case(text, sizeof(text), CT_ELEMENTS,
+                                    CT_BOUNDARY_STACK, CT_PROPERTIES, contact,
+                                    "", "0.1,1.,1e-6,0.1\n",
+                                    "NTOP,3,-2.5\n"),
+                   "构造 TIED 加 CLEARANCE 输入失败");
+        expect_analysis_error("ct_err_tied_clearance.inp", text, "CLEARANCE",
+                              "TIED 接触与 *CLEARANCE 组合应明确报错");
+    }
+}
+
+/*
+ * 测试 *CLEARANCE 在位移控制压缩中把初始间隙目标设为指定值。
+ */
+static void test_contact_clearance_block(void)
+{
+    const char *contact_clearance =
+        "*SURFACE,NAME=SMAST\n1,S2\n"
+        "*SURFACE,NAME=SSLAV,TYPE=NODE\nNSLAV\n"
+        "*CONTACT PAIR,INTERACTION=SI1,TYPE=NODE TO SURFACE\n"
+        "SSLAV,SMAST\n"
+        "*SURFACE INTERACTION,NAME=SI1\n"
+        "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR\n1000000.\n";
+    const char *clearance =
+        "*CLEARANCE,MASTER=SMAST,SLAVE=SSLAV,VALUE=0.1\n";
+    char text[16384];
+    char contact[2048];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double pressure_sum = 0.0;
+    double reaction_sum = 0.0;
+    ccx_int i;
+    int status;
+
+    snprintf(contact, sizeof(contact), "%s%s", contact_clearance, clearance);
+    CT_REQUIRE(snprintf(text, sizeof(text),
+                        "%s%s%s%s%s"
+                        "*STEP\n*STATIC\n0.05,1.,1e-6,0.05\n"
+                        "*BOUNDARY\nNTOP,3,3,-0.15\n"
+                        "*NODE PRINT,NSET=NSLAV\nU,RF\n*END STEP\n",
+                        CT_STACK_PREFIX, CT_ELEMENTS, CT_BOUNDARY_STACK,
+                        CT_PROPERTIES, contact) < (int)sizeof(text),
+               "构造 CLEARANCE 位移控制输入失败");
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&result);
+    ccx_error_init(&error);
+    status = run_contact_case("ct_clearance_block.inp", text, &model, &spec,
+                              &result, &error);
+    CT_REQUIRE(status == CCX_OK, error.message);
+    CT_CHECK(result.is_contact_nonlinear == 1 &&
+                 result.contact_status_count == 4,
+             "CLEARANCE 接触应写出四条从节点状态");
+    check_all_contact_active(&result, "CLEARANCE 接触闭合后从节点应激活");
+    for (i = 0; i < result.contact_status_count; ++i) {
+        const CcxContactStatus *state = &result.contact_statuses[i];
+        CT_CHECK(fabs(state->pressure - 33.63121) < 1.0e-3 &&
+                     fabs(state->gap + state->pressure / 1.0e6) < 1.0e-9,
+                 "CLEARANCE 闭合后压力应满足线性罚关系");
+        pressure_sum += state->pressure * 0.25;
+    }
+    CT_CHECK(fabs(pressure_sum - 33.63121) < 1.0e-3,
+             "CLEARANCE 接触压力合力应符合两立方体串联解析值");
+    CT_CHECK(fabs(result.displacements[8 * 3 + 2] + 0.1250168) < 1.0e-5,
+             "0.1 初始间隙下界面节点位移应比无间隙多闭合约 0.05");
+    for (i = 0; i < 4; ++i) {
+        reaction_sum += result.reactions[i * 3 + 2];
+    }
+    CT_CHECK(fabs(reaction_sum - 33.63121) < 1.0e-3 &&
+                 result.max_free_residual < 1.0e-6,
+             "CLEARANCE 接触底面反力应平衡且残差收敛");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 测试 PRESSURE-OVERCLOSURE=TIED 接触对按绑定罚函数约束两侧位移。
+ */
+static void test_contact_tied_block(void)
+{
+    const char *tied =
+        "*SURFACE,NAME=SMAST\n1,S2\n"
+        "*SURFACE,NAME=SSLAV,TYPE=NODE\nNSLAV\n"
+        "*CONTACT PAIR,INTERACTION=SI1,TYPE=NODE TO SURFACE\n"
+        "SSLAV,SMAST\n"
+        "*SURFACE INTERACTION,NAME=SI1\n"
+        "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=TIED\n";
+    char text[16384];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double reaction_sum = 0.0;
+    ccx_int i;
+    int status;
+
+    CT_REQUIRE(build_stack_case(text, sizeof(text), CT_ELEMENTS,
+                                CT_BOUNDARY_STACK, CT_PROPERTIES, tied, "",
+                                "0.1,1.,1e-6,0.1\n", "NTOP,3,-2.5\n"),
+               "构造 TIED 接触块输入失败");
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&result);
+    ccx_error_init(&error);
+    status = run_contact_case("ct_tied_block.inp", text, &model, &spec,
+                              &result, &error);
+    CT_REQUIRE(status == CCX_OK, error.message);
+    CT_CHECK(result.is_nonlinear == 1 && result.is_contact_nonlinear == 1 &&
+                 result.contact_status_count == 0,
+             "TIED 接触应标记接触非线性且不产生普通接触状态");
+    CT_CHECK(fabs(result.displacements[8 * 3 + 2] + 0.007429635) < 1.0e-7 &&
+                 fabs(result.displacements[4 * 3 + 2] + 0.007428571) < 1.0e-7,
+             "TIED 接触两侧节点竖向位移应符合绑定罚函数解");
+    CT_CHECK(fabs(result.displacements[8 * 3 + 2] -
+                  result.displacements[4 * 3 + 2]) < 2.0e-6,
+             "TIED 接触两侧节点竖向位移应连续");
+    CT_CHECK(fabs(result.displacements[12 * 3 + 2] + 0.014857142) < 1.0e-5,
+             "TIED 接触顶部节点位移应接近整体压缩解析值");
+    for (i = 0; i < 4; ++i) {
+        reaction_sum += result.reactions[i * 3 + 2];
+    }
+    CT_CHECK(fabs(reaction_sum - 10.0) < 1.0e-5 &&
+                 result.max_free_residual < 1.0e-5,
+             "TIED 接触反力应平衡且残差收敛");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
  * 运行全部阶段7接触与绑定测试。
  * argc、argv：命令行参数，可选第一个参数为测试工作目录。
  * 返回值：全部通过返回 0，否则返回 1。
@@ -1280,6 +1578,9 @@ int main(int argc, char *argv[])
     test_tie_adjust_block();
     test_contact_nlgeom_block();
     test_contact_plastic_block();
+    test_contact_clearance_and_tied_parser();
+    test_contact_clearance_block();
+    test_contact_tied_block();
     if (g_ct_failures == 0) {
         printf("接触非线性测试通过：%d 项检查\n", g_ct_checks);
     } else {
