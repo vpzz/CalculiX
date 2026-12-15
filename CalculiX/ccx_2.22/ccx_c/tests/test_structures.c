@@ -1131,6 +1131,202 @@ static void test_thermal_extended(void)
 }
 
 /*
+ * 检查桁架、梁和壳在线性静力中的温度相关材料参数和 *HEADING/GENERATE 输入。
+ */
+static void test_temperature_dependent_structures(void)
+{
+    static const char *const truss_thermal =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n"
+        "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n"
+        "*ELASTIC\n1000.,0.3,0.\n500.,0.3,100.\n"
+        "*EXPANSION,ZERO=0.\n1.e-5,0.\n2.e-5,100.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n1.\n"
+        "*INITIAL CONDITIONS,TYPE=TEMPERATURE\nNALL,0.\n"
+        "*BOUNDARY\n1,1,3\n2,2,3\n"
+        "*STEP\n*STATIC\n*TEMPERATURE\nNALL,100.\n*END STEP\n";
+    static const char *const truss_load_initial_temperature =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n"
+        "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n"
+        "*ELASTIC\n1000.,0.3,0.\n500.,0.3,100.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n1.\n"
+        "*INITIAL CONDITIONS,TYPE=TEMPERATURE\nNALL,100.\n"
+        "*BOUNDARY\n1,1,3\n2,2,3\n"
+        "*STEP\n*STATIC\n*CLOAD\n2,1,1.\n*END STEP\n";
+    static const char *const beam_thermal =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0,0,1\n"
+        "*ELEMENT,TYPE=B31,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n"
+        "*ELASTIC\n1000.,0.3,0.\n500.,0.3,100.\n"
+        "*EXPANSION,ZERO=0.\n1.e-5,0.\n2.e-5,100.\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=RECT\n"
+        "0.1,0.05\n1.,0.,0.\n"
+        "*INITIAL CONDITIONS,TYPE=TEMPERATURE\nNALL,0.\n"
+        "*BOUNDARY\n1,1,6\n"
+        "*STEP\n*STATIC\n*TEMPERATURE\nNALL,100.\n*END STEP\n";
+    static const char *const beam_load_initial_temperature =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,0,0,1\n"
+        "*ELEMENT,TYPE=B31,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=EL\n"
+        "*ELASTIC\n1000.,0.3,0.\n500.,0.3,100.\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=RECT\n"
+        "1.,1.\n1.,0.,0.\n"
+        "*INITIAL CONDITIONS,TYPE=TEMPERATURE\nNALL,100.\n"
+        "*BOUNDARY\n1,1,6\n"
+        "*STEP\n*STATIC\n*CLOAD\n2,3,1.\n*END STEP\n";
+    static const char *const shell_membrane =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,2,3,4\n"
+        "*MATERIAL,NAME=EL\n"
+        "*ELASTIC\n1000.,0.,0.\n500.,0.,100.\n"
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=EL\n0.1\n"
+        "*INITIAL CONDITIONS,TYPE=TEMPERATURE\nNALL,100.\n"
+        "*BOUNDARY\n1,1,6\n4,1,6\n2,2,6\n3,2,6\n"
+        "*STEP\n*STATIC\n*CLOAD\n2,1,5.\n3,1,5.\n*END STEP\n";
+    static const char *const shell_thermal =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,2,3,4\n"
+        "*MATERIAL,NAME=EL\n"
+        "*ELASTIC\n1000.,0.3,0.\n500.,0.3,100.\n"
+        "*EXPANSION,ZERO=0.\n1.e-5,0.\n2.e-5,100.\n"
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=EL\n0.1\n"
+        "*INITIAL CONDITIONS,TYPE=TEMPERATURE\nNALL,0.\n"
+        "*BOUNDARY\n1,1,2\n2,2,2\n4,1,1\nNALL,3,6\n"
+        "*STEP\n*STATIC\n*TEMPERATURE\nNALL,100.\n*END STEP\n";
+    static const char *const heading_generate =
+        "*HEADING\nTemperature material and set generate check\n"
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,2,0,0\n"
+        "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,2\n2,2,3\n"
+        "*NSET,NSET=FIX,GENERATE\n1,1\n"
+        "*ELSET,ELSET=RODS,GENERATE\n1,2\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*SOLID SECTION,ELSET=RODS,MATERIAL=EL\n1.\n"
+        "*BOUNDARY\nFIX,1,3\n2,2,3\n3,2,3\n"
+        "*STEP\n*STATIC\n*CLOAD\n3,1,1.\n*END STEP\n";
+    static const char *const bad_generate_range =
+        "*NODE\n1,0,0,0\n*NSET,NSET=A,GENERATE\n2,1\n*END STEP\n";
+    static const char *const bad_generate_step =
+        "*NODE\n1,0,0,0\n*ELSET,ELSET=A,GENERATE\n1,2,0\n*END STEP\n";
+    static const char *const bad_heading_after_step =
+        "*NODE\n1,0,0,0\n*STEP\n*HEADING\nTitle\n*END STEP\n";
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double thermal_strain = 2.0e-5 * 100.0;
+    int status;
+
+    status = run_structure_case("s3_truss_temp_thermal.inp", truss_thermal,
+                                &model, &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(fabs(result.displacements[3] - thermal_strain) < 1.0e-12 &&
+                     fabs(result.element_stress[0]) < 1.0e-10,
+                 "桁架温度相关自由热膨胀位移或应力错误");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_structure_case("s3_truss_temp_load.inp",
+                                truss_load_initial_temperature, &model,
+                                &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(fabs(result.displacements[3] - 1.0 / 500.0) < 1.0e-12,
+                 "桁架初始温度处弹性模量应取 E(100)=500");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_structure_case("s3_beam_temp_thermal.inp", beam_thermal,
+                                &model, &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(fabs(result.displacements[5] - thermal_strain) < 1.0e-12 &&
+                     fabs(result.element_stress[0]) < 1.0e-10,
+                 "梁温度相关自由热膨胀位移或应力错误");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_structure_case("s3_beam_temp_load.inp",
+                                beam_load_initial_temperature, &model, &spec,
+                                &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(fabs(result.displacements[5] - 1.0 / 500.0) < 1.0e-12,
+                 "梁初始温度处弹性模量应取 E(100)=500");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_structure_case("s3_shell_temp_membrane.inp", shell_membrane,
+                                &model, &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(fabs(result.displacements[3] - 0.2) < 1.0e-10 &&
+                     fabs(result.displacements[6] - 0.2) < 1.0e-10,
+                 "壳初始温度处弹性模量应取 E(100)=500");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_structure_case("s3_shell_temp_thermal.inp", shell_thermal,
+                                &model, &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(fabs(result.displacements[0]) < 1.0e-12 &&
+                     fabs(result.displacements[3] - thermal_strain) <
+                         1.0e-12 &&
+                     fabs(result.displacements[7] - thermal_strain) <
+                         1.0e-12,
+                 "壳温度相关自由热膨胀位移错误");
+    {
+        int i;
+        for (i = 0; i < 4 * 6; ++i) {
+            STRUCT_CHECK(fabs(result.element_stress[i]) < 1.0e-10,
+                         "壳温度相关自由热膨胀应力应接近零");
+        }
+    }
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_structure_case("s3_heading_generate.inp", heading_generate,
+                                &model, &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(model.element_set_count == 2 &&
+                     model.node_set_count == 2 &&
+                     fabs(result.displacements[6] - 0.002) < 1.0e-11,
+                 "*HEADING 与 NSET/ELSET GENERATE 输入结果错误");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_structure_case("s3_bad_generate_range.inp",
+                                bad_generate_range, &model, &spec, &result,
+                                &error);
+    STRUCT_CHECK(status != CCX_OK && strstr(error.message, "GENERATE") != NULL,
+                 "非法 GENERATE 范围应报错");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_structure_case("s3_bad_generate_step.inp",
+                                bad_generate_step, &model, &spec, &result,
+                                &error);
+    STRUCT_CHECK(status != CCX_OK && strstr(error.message, "GENERATE") != NULL,
+                 "零增量 GENERATE 应报错");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_structure_case("s3_bad_heading_step.inp",
+                                bad_heading_after_step, &model, &spec,
+                                &result, &error);
+    STRUCT_CHECK(status != CCX_OK && strstr(error.message, "HEADING") != NULL,
+                 "*HEADING 位于 *STEP 之后应报错");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
  * 运行全部阶段3结构单元和整体算例测试。
  * argc、argv：命令行参数，可选第一个参数为测试工作目录。
  * 返回值：全部通过返回 0，否则返回 1。
@@ -1150,6 +1346,7 @@ int main(int argc, char *argv[])
     test_wedge_solver_and_errors();
     test_beam_section_extended();
     test_thermal_extended();
+    test_temperature_dependent_structures();
     if (g_struct_failures == 0) {
         printf("结构单元测试通过：%d 项检查\n", g_struct_checks);
     } else {

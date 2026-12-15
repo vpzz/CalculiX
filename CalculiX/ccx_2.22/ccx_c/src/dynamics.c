@@ -4,6 +4,7 @@
 #include "connection.h"
 #include "element.h"
 #include "element_types.h"
+#include "material.h"
 #include "material_nl.h"
 #include "shell.h"
 #include "solver.h"
@@ -234,11 +235,55 @@ static int dyn_build_solid_geometry(const CcxModel *model,
                                     CcxError *error)
 {
     double coordinates[CCX_MAX_ELEMENT_NODES][3];
+    double temperatures[CCX_MAX_ELEMENT_NODES];
+    int status;
+    int i;
 
     dyn_element_coordinates(model, element, coordinates);
-    return ccx_solid_geometry_init(element->type, (const double (*)[3])coordinates,
-                                   element->node_count, section->area, geometry,
-                                   error);
+    for (i = 0; i < element->node_count; ++i) {
+        temperatures[i] =
+            model->nodes[element->node_index[i]].initial_temperature;
+    }
+    status = ccx_solid_geometry_init(element->type,
+                                     (const double (*)[3])coordinates,
+                                     element->node_count, section->area,
+                                     geometry, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    return ccx_solid_geometry_set_temperature(geometry, temperatures,
+                                              element->node_count, error);
+}
+
+/*
+ * 按单元平均初始温度解析非实体单元材料常值字段。
+ * model：模型；element：单元；material：原始材料；resolved：输出只读浅拷贝；
+ * error：错误对象。返回值：成功返回 CCX_OK，插值失败返回相应错误码。
+ * 温度平均权重与静力热载荷一致：B32 按 (1,4,1)/6 加权，其余节点算术平均。
+ */
+static int dyn_resolve_material(const CcxModel *model,
+                                const CcxElement *element,
+                                const CcxMaterial *material,
+                                CcxMaterial *resolved, CcxError *error)
+{
+    double temperature = 0.0;
+    double weight;
+    int i;
+
+    for (i = 0; i < element->node_count; ++i) {
+        if ((element->type == CCX_ELEMENT_B32 ||
+             element->type == CCX_ELEMENT_B32R) &&
+            element->node_count == 3) {
+            weight = (i == 1) ? (4.0 / 6.0) : (1.0 / 6.0);
+        } else {
+            weight = 1.0 / (double)element->node_count;
+        }
+        temperature +=
+            weight *
+            model->nodes[element->node_index[i]].initial_temperature;
+    }
+    return ccx_material_resolve_temperature(material, temperature, resolved,
+                                            error);
 }
 
 /*
@@ -331,58 +376,72 @@ static int dyn_element_local_matrices(const CcxModel *model,
     }
     section = &model->sections[element->section_index];
     material = &model->materials[section->material_index];
-    if (info->category == CCX_CATEGORY_TRUSS) {
-        CcxTrussGeometry geometry;
+    {
+        CcxMaterial resolved_material;
 
-        status = ccx_truss_geometry(
-            model->nodes[element->node_index[0]].xyz,
-            model->nodes[element->node_index[1]].xyz, &geometry, error);
-        if (status == CCX_OK && stiffness != NULL) {
-            status = ccx_truss_stiffness(&geometry, material, section->area,
-                                         stiffness, error);
+        if (info->category != CCX_CATEGORY_SOLID &&
+            info->category != CCX_CATEGORY_SPRING &&
+            info->category != CCX_CATEGORY_DASHPOT) {
+            status = dyn_resolve_material(model, element, material,
+                                          &resolved_material, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            material = &resolved_material;
         }
-        if (status == CCX_OK && mass != NULL) {
-            status = ccx_truss_mass(&geometry, material, section->area, mass,
-                                    error);
-        }
-    } else if (info->category == CCX_CATEGORY_BEAM) {
-        CcxBeamGeometry geometry;
+        if (info->category == CCX_CATEGORY_TRUSS) {
+            CcxTrussGeometry geometry;
 
-        status = dyn_build_beam_geometry(model, element, section, &geometry,
-                                         error);
-        if (status == CCX_OK && stiffness != NULL) {
-            status = ccx_beam_stiffness(element->type, &geometry, section,
-                                        material, stiffness, error);
-        }
-        if (status == CCX_OK && mass != NULL) {
-            status = ccx_beam_mass(element->type, &geometry, section, material,
-                                   mass, error);
-        }
-    } else if (info->category == CCX_CATEGORY_SHELL) {
-        CcxShellGeometry geometry;
+            status = ccx_truss_geometry(
+                model->nodes[element->node_index[0]].xyz,
+                model->nodes[element->node_index[1]].xyz, &geometry, error);
+            if (status == CCX_OK && stiffness != NULL) {
+                status = ccx_truss_stiffness(&geometry, material, section->area,
+                                             stiffness, error);
+            }
+            if (status == CCX_OK && mass != NULL) {
+                status = ccx_truss_mass(&geometry, material, section->area, mass,
+                                        error);
+            }
+        } else if (info->category == CCX_CATEGORY_BEAM) {
+            CcxBeamGeometry geometry;
 
-        status = dyn_build_shell_geometry(model, element, section, &geometry,
-                                          error);
-        if (status == CCX_OK && stiffness != NULL) {
-            status = ccx_shell_stiffness(&geometry, material, stiffness, error);
-        }
-        if (status == CCX_OK && mass != NULL) {
-            status = ccx_shell_mass(&geometry, material, mass, error);
-        }
-    } else if (info->category == CCX_CATEGORY_SOLID) {
-        CcxSolidGeometry geometry;
+            status = dyn_build_beam_geometry(model, element, section, &geometry,
+                                             error);
+            if (status == CCX_OK && stiffness != NULL) {
+                status = ccx_beam_stiffness(element->type, &geometry, section,
+                                            material, stiffness, error);
+            }
+            if (status == CCX_OK && mass != NULL) {
+                status = ccx_beam_mass(element->type, &geometry, section, material,
+                                       mass, error);
+            }
+        } else if (info->category == CCX_CATEGORY_SHELL) {
+            CcxShellGeometry geometry;
 
-        status = dyn_build_solid_geometry(model, element, section, &geometry,
-                                          error);
-        if (status == CCX_OK && stiffness != NULL) {
-            status = ccx_solid_stiffness(&geometry, material, stiffness, error);
+            status = dyn_build_shell_geometry(model, element, section, &geometry,
+                                              error);
+            if (status == CCX_OK && stiffness != NULL) {
+                status = ccx_shell_stiffness(&geometry, material, stiffness, error);
+            }
+            if (status == CCX_OK && mass != NULL) {
+                status = ccx_shell_mass(&geometry, material, mass, error);
+            }
+        } else if (info->category == CCX_CATEGORY_SOLID) {
+            CcxSolidGeometry geometry;
+
+            status = dyn_build_solid_geometry(model, element, section, &geometry,
+                                              error);
+            if (status == CCX_OK && stiffness != NULL) {
+                status = ccx_solid_stiffness(&geometry, material, stiffness, error);
+            }
+            if (status == CCX_OK && mass != NULL) {
+                status = ccx_solid_mass(&geometry, material, mass, error);
+            }
+        } else {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "动力学单元类别不支持");
+            return error->code;
         }
-        if (status == CCX_OK && mass != NULL) {
-            status = ccx_solid_mass(&geometry, material, mass, error);
-        }
-    } else {
-        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "动力学单元类别不支持");
-        return error->code;
     }
     return status;
 }

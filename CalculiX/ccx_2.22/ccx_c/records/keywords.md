@@ -4,20 +4,21 @@
 
 | 关键字 | 支持的选项和取值 | 数据行 | 处理位置 | 测试 |
 | --- | --- | --- | --- | --- |
+| `*HEADING` | 无选项；必须位于 `*STEP` 前 | 标题文本行，至少一行，内容不参与力学计算 | `handle_heading`、`parse_heading_data`、`BLOCK_HEADING` | 官方 `beamt4`；阶段16 `*HEADING` 正反向输入测试 |
 | `*NODE` | `NSET` | 节点号[,x[,y[,z]]] | `handle_node`、`parse_node_data` | 单杆、实体、梁壳、官方 b31 |
 | `*ELEMENT` | `TYPE=T3D2/CPS3/CPE3/CPS4/CPE4/CPS4R/CPE4R/CPS6/CPE6/CPS8/CPE8/CAX3/CAX4/CAX6/CAX8/C3D4/C3D6/C3D8/C3D8R/C3D10/C3D15/C3D20/C3D20R/B31/B32/B31R/B32R/S3/S4/S4R/S6/S8/S8R/SPRINGA/SPRING1/SPRING2/DASHPOTA/DASHPOT1/DASHPOT2`、`ELSET` | 单元号,节点连接，允许逗号续行 | `handle_element`、`parse_element_data` | 全部类型测试、官方算例、阶段12减缩积分单元测试、阶段13轴对称单元测试 |
-| `*NSET` | `NSET` | 节点号列表 | `handle_nset`、`parse_nset_data` | 单杆、实体、梁壳输入 |
-| `*ELSET` | `ELSET` | 单元号列表 | `handle_elset`、`parse_elset_data` | 单杆、梁壳输入 |
+| `*NSET` | `NSET`、`GENERATE` | 普通：节点号列表；GENERATE：起始节点,终止节点[,增量]，要求起始≥1、终止≥起始、增量≥1 | `handle_nset`、`parse_nset_data` | 单杆、实体、梁壳输入；阶段16 GENERATE 正反向测试和官方 `beamt4` |
+| `*ELSET` | `ELSET`、`GENERATE` | 普通：单元号列表；GENERATE：起始单元,终止单元[,增量]，要求起始≥1、终止≥起始、增量≥1 | `handle_elset`、`parse_elset_data` | 单杆、梁壳输入；阶段16 GENERATE 正反向测试和官方 `beamt4` |
 | `*BOUNDARY` | `AMPLITUDE` | 节点号或节点集名,起始自由度[,终止自由度[,指定位移值]]，自由度 1 到 6；非零值支持线性/非线性静力，动态/模态/屈曲仍只接受零值 | `handle_boundary`、`parse_boundary_data`、`apply_boundary` | 单杆、实体、梁扭转、壳弯曲、耦合、非线性指定位移与边界振幅测试 |
 | `*MATERIAL` | `NAME` | 无 | `handle_material` | 全部算例 |
-| `*ELASTIC` | `TYPE=ISO` 或 `ISOTROPIC` | 弹性模量,泊松比 | `handle_elastic`、`parse_elastic_data` | 全部算例 |
+| `*ELASTIC` | `TYPE=ISO` 或 `ISOTROPIC` | 常值单行：弹性模量,泊松比；温度相关多行：弹性模量,泊松比,温度（温度严格递增，不能与常值行混用） | `handle_elastic`、`parse_elastic_data`、`ccx_model_set_elastic`、`ccx_model_add_elastic_point` | 全部算例；阶段16 温度相关解析/插值/错误测试和官方 `beamt4` |
 | `*PLASTIC` | `HARDENING=ISOTROPIC`（默认）、`KINEMATIC`、`COMBINED`；`USER`/`JOHNSON COOK` 明确拒绝；只支持无温度依赖数据 | 屈服应力,等效塑性应变，可多行；`KINEMATIC` 时作为随动硬化曲线，`COMBINED` 时作为随动曲线并由 `*CYCLIC HARDENING` 提供各向同性曲线 | `handle_plastic`、`parse_plastic_data`、`ccx_model_add_plastic_point`、`ccx_model_set_plastic_hardening` | J2 硬化曲线、各向同性/随动/混合材料点加载-卸载-再加载、塑性立方体、切线一致性与错误输入 |
 | `*CYCLIC HARDENING` | 无选项；只接受无温度依赖数据 | 屈服应力,等效塑性应变，可多行；必须位于同一材料 `*PLASTIC,HARDENING=COMBINED` 之后 | `handle_cyclic_hardening`、`parse_cyclic_data`、`ccx_model_add_cyclic_point` | 混合硬化解析曲线、立方体混合硬化、缺失/重复/非混合硬化/温度依赖/软化错误测试 |
 | `*CREEP` | `LAW=NORTON`（默认；`LAW=USER` 等明确拒绝）；只支持无温度依赖的一行数据；必须位于同一材料 `*ELASTIC` 之后 | Norton 时间硬化参数 `A,n[,m]`：分别为蠕变系数、应力指数和可选时间硬化指数（省略按 0）；要求 `A>0`、`n>0`、`m>=0`；不接受温度字段 | `handle_creep`、`parse_creep_data`、`ccx_model_set_creep` | 蠕变解析与默认值、LAW=USER/无弹性/与塑性或超弹性组合/温度/非正系数/多行/缺数据错误测试；常应力材料点解析与单轴立方体解析测试 |
 | `*HYPERELASTIC` | `NEO HOOKE`、`MOONEY-RIVLIN`、`YEOH`、`ARRUDA-BOYCE`、`OGDEN,N=1..3`、`POLYNOMIAL,N=1..3`、`REDUCED POLYNOMIAL,N=1..3`（可省略模型时按一阶 POLYNOMIAL）；高阶 N=3 可按手册分两行给数据；只支持无温度依赖数据 | NEO HOOKE：C10,D1；MOONEY-RIVLIN：C10,C01,D1；YEOH：C10,C20,C30,D1,D2,D3；ARRUDA-BOYCE：μ,λm,D；OGDEN：μ1,α1[,μ2,α2[,μ3,α3]],D1[,D2[,D3]]；POLYNOMIAL N=2：C10,C01,C20,C11,C02,D1,D2；N=3 追加 C30,C21,C12,C03,D3；REDUCED POLYNOMIAL N=2：C10,C20,D1,D2；N=3：C10,C20,C30,D1,D2,D3；N>3 明确拒绝 | `handle_hyperelastic`、`parse_hyperelastic_data`、`ccx_model_set_hyperelastic`、`ccx_model_set_hyperelastic_ogden`、`ccx_model_set_hyperelastic_polynomial` | Neo-Hooke/Mooney-Rivlin/Yeoh/Arruda-Boyce/Ogden/高阶多项式材料点、小载荷和解析测试、等价模型、立方体与错误输入 |
 | `*AMPLITUDE` | `NAME`、`TIME=STEP TIME/TOTAL TIME` | 多行时间,比例数据对，时间严格递增 | `handle_amplitude`、`parse_amplitude_data`、`ccx_model_add_amplitude_point` | 循环加载立方体、振幅插值、线性静力拒绝与错误输入 |
 | `*DENSITY` | 无选项 | 正的常密度值 | `handle_density`、`parse_density_data` | C3D8 重力、梁/壳重力 |
-| `*EXPANSION` | `TYPE=ISO/ISOTROPIC`、`ZERO` | 一个常热膨胀系数 | `handle_expansion`、`parse_expansion_data` | 实体温度测试 |
+| `*EXPANSION` | `TYPE=ISO/ISOTROPIC`、`ZERO` | 常值单行：热膨胀系数；温度相关多行：热膨胀系数,温度（温度严格递增，不能与常值行混用，数据点 ZERO 一致） | `handle_expansion`、`parse_expansion_data`、`ccx_model_set_expansion`、`ccx_model_add_expansion_point` | 实体温度测试；阶段16 温度相关解析/插值/错误测试和官方 `beamt4` |
 | `*SOLID SECTION` | `ELSET`、`MATERIAL`、`OFFSET=0` | 桁架面积或平面二维厚度；轴对称单元厚度行可省略（省略按 1 占位，存在时必须为正且计算中忽略）；三维实体无数据行 | `handle_solid_section`、`parse_section_data`、块结束校验 | 单杆、全部实体、官方 planestrain、阶段13轴对称截面测试 |
 | `*BEAM SECTION` | `ELSET`、`MATERIAL`、`SECTION=RECT/CIRC/PIPE/BOX` | RECT/CIRC 一到两个尺寸；PIPE 外半径和壁厚；BOX 六参数 a,b,t1,t2,t3,t4；可选局部 1 方向行 | `handle_beam_section`、`parse_beam_section_data`、`ccx_model_add_beam_section`、`ccx_beam_section_properties` | B31/B32/B31R/B32R、官方 b31、PIPE/BOX 解析和错误截面 |
 | `*SHELL SECTION` | `ELSET`、`MATERIAL`、`OFFSET=0` | 一个正的厚度 | `handle_shell_section`、`parse_shell_section_data` | S4 拉伸、压力和弯曲 |

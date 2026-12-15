@@ -24,6 +24,7 @@ typedef struct CcxNlElementCache {
     const CcxElement *element;              /* 单元指针，不拥有内存。 */
     const CcxSection *section;              /* 截面指针，不拥有内存。 */
     const CcxMaterial *material;            /* 材料指针，不拥有内存。 */
+    CcxMaterial resolved_material;          /* 按单元平均初始温度解析的材料副本。 */
     const CcxElementTypeInfo *info;         /* 单元类型静态信息。 */
     int node_count;                         /* 单元节点数量。 */
     int local_dof_count;                    /* 单元局部自由度数。 */
@@ -80,6 +81,7 @@ typedef struct CcxNlWorkspace {
     ccx_int *prescribed_amplitude;          /* 各整体自由度的振幅索引，-1 表示无振幅。 */
     double *temperature_target;             /* 各节点目标温度。 */
     double *temperature_change;             /* 各节点当前温度相对初始温度的变化。 */
+    double *temperature_total;              /* 各节点当前总温度。 */
     int has_temperature;                    /* 是否读取了节点温度目标。 */
     double committed_time;                  /* 上一个收敛增量结束时的分析步时间。 */
     double *external_global;                /* 参考构型全量外载荷。 */
@@ -760,12 +762,47 @@ static int nl_build_element_cache(const CcxModel *model, ccx_int element_index,
     }
     cache->section = &model->sections[element->section_index];
     cache->material = &model->materials[cache->section->material_index];
+    {
+        double average_temperature = 0.0;
+        double weight;
+
+        for (i = 0; i < element->node_count; ++i) {
+            if ((element->type == CCX_ELEMENT_B32 ||
+                 element->type == CCX_ELEMENT_B32R) &&
+                element->node_count == 3) {
+                weight = (i == 1) ? (4.0 / 6.0) : (1.0 / 6.0);
+            } else {
+                weight = 1.0 / (double)element->node_count;
+            }
+            average_temperature +=
+                weight *
+                model->nodes[element->node_index[i]].initial_temperature;
+        }
+        status = ccx_material_resolve_temperature(
+            cache->material, average_temperature, &cache->resolved_material,
+            error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        cache->material = &cache->resolved_material;
+    }
     if (info->category == CCX_CATEGORY_SOLID) {
+        double temperatures[CCX_MAX_ELEMENT_NODES];
+
         cache->length_scale = fmax(cache->length_scale, max_extent);
         status = ccx_solid_geometry_init(
             element->type,
             (const double (*)[3])cache->reference_coordinates,
             element->node_count, cache->section->area, &cache->solid, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        for (i = 0; i < element->node_count; ++i) {
+            temperatures[i] =
+                model->nodes[element->node_index[i]].initial_temperature;
+        }
+        status = ccx_solid_geometry_set_temperature(
+            &cache->solid, temperatures, element->node_count, error);
         if (status != CCX_OK) {
             return status;
         }
@@ -854,6 +891,7 @@ static int nl_build_element_cache(const CcxModel *model, ccx_int element_index,
  * point_count：可选输出积分点数量；history：增量开始时已提交的积分点材料历史；
  * trial_history：输出当前试验位移下的材料历史，传 NULL 时跳过；
  * nodal_temperature：节点当前温差数组，传 NULL 表示无温度载荷；
+ * nodal_total_temperature：节点当前总温度数组，传 NULL 时按温差作为总温度；
  * time_increment：当前增量的时间增量；step_time：增量结束时的分析步时间；
  * error：错误对象。
  * 返回值：成功返回 CCX_OK，变形梯度非正或材料更新失败返回相应错误码。
@@ -867,6 +905,7 @@ static int nl_solid_internal(const CcxNlElementCache *cache,
                              const CcxMaterialHistory *history,
                              CcxMaterialHistory *trial_history,
                              const double *nodal_temperature,
+                             const double *nodal_total_temperature,
                              double time_increment, double step_time,
                              CcxError *error)
 {
@@ -874,6 +913,7 @@ static int nl_solid_internal(const CcxNlElementCache *cache,
     CcxSolidShape shape;
     CcxMaterialHistory zero_history;
     CcxMaterialPointResult material_result;
+    CcxMaterial point_material;
     double d_matrix[36];
     double deformation[3][3];
     double right_cauchy[3][3];
@@ -892,6 +932,7 @@ static int nl_solid_internal(const CcxNlElementCache *cache,
     int hyperelastic = cache->material->hyperelastic_defined;
     int point;
     double delta_temperature;
+    double point_temperature;
     int a;
     int b;
     int i;
@@ -1003,14 +1044,31 @@ static int nl_solid_internal(const CcxNlElementCache *cache,
             }
         }
         memset(thermal_strain, 0, sizeof(thermal_strain));
+        delta_temperature = 0.0;
         if (nodal_temperature != NULL) {
-            delta_temperature = 0.0;
             for (a = 0; a < cache->node_count; ++a) {
                 delta_temperature +=
                     shape.shape[a] * nodal_temperature[a];
             }
-            status = ccx_elastic_thermal_strain(
-                cache->material, delta_temperature, thermal_strain, error);
+        }
+        point_temperature = delta_temperature;
+        if (nodal_total_temperature != NULL) {
+            point_temperature = 0.0;
+            for (a = 0; a < cache->node_count; ++a) {
+                point_temperature +=
+                    shape.shape[a] * nodal_total_temperature[a];
+            }
+        }
+        status = ccx_material_resolve_temperature(
+            cache->material, point_temperature, &point_material, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        if (nodal_temperature != NULL) {
+            status = ccx_elastic_thermal_strain_temperature(
+                cache->material, point_temperature,
+                point_temperature - delta_temperature, thermal_strain,
+                error);
             if (status != CCX_OK) {
                 return status;
             }
@@ -1025,7 +1083,7 @@ static int nl_solid_internal(const CcxNlElementCache *cache,
         }
         if (hyperelastic) {
             status = ccx_neo_hooke_stress_tangent(
-                cache->material, deformation, stress, d_matrix, error);
+                &point_material, deformation, stress, d_matrix, error);
             if (status == CCX_OK && trial_history != NULL) {
                 trial_history[point] = (history != NULL) ? history[point]
                                                          : zero_history;
@@ -1034,7 +1092,7 @@ static int nl_solid_internal(const CcxNlElementCache *cache,
             const CcxMaterialHistory *old =
                 (history != NULL) ? &history[point] : &zero_history;
             status = ccx_material_solid_update_step(
-                cache->material, mechanical_strain, old, time_increment,
+                &point_material, mechanical_strain, old, time_increment,
                 step_time, &material_result, error);
             if (status == CCX_OK) {
                 memcpy(stress, material_result.stress, sizeof(stress));
@@ -1143,6 +1201,9 @@ static int nl_solid_internal(const CcxNlElementCache *cache,
     }
     if (cache->element->type == CCX_ELEMENT_C3D8R) {
         double *hourglass;
+        double hourglass_temperature = 0.0;
+        CcxMaterial hourglass_material;
+        CcxSolidGeometry hourglass_geometry = cache->solid;
         size_t entry;
         size_t entry_count = (size_t)dof_count * (size_t)dof_count;
 
@@ -1152,8 +1213,29 @@ static int nl_solid_internal(const CcxNlElementCache *cache,
                           "分配沙漏稳定刚度失败");
             return error->code;
         }
-        status = ccx_solid_hourglass_stiffness(
-            &cache->solid, cache->material, hourglass, error);
+        if (nodal_total_temperature != NULL) {
+            status = ccx_solid_geometry_set_temperature(
+                &hourglass_geometry, nodal_total_temperature,
+                cache->node_count, error);
+            if (status != CCX_OK) {
+                free(hourglass);
+                return status;
+            }
+        }
+        if (hourglass_geometry.temperature_defined) {
+            for (a = 0; a < cache->node_count; ++a) {
+                hourglass_temperature +=
+                    hourglass_geometry.node_temperature[a];
+            }
+            hourglass_temperature /= (double)cache->node_count;
+        }
+        status = ccx_material_resolve_temperature(
+            cache->material, hourglass_temperature, &hourglass_material,
+            error);
+        if (status == CCX_OK) {
+            status = ccx_solid_hourglass_stiffness(
+                &hourglass_geometry, &hourglass_material, hourglass, error);
+        }
         if (status == CCX_OK) {
             for (i = 0; i < dof_count; ++i) {
                 value = 0.0;
@@ -1856,6 +1938,7 @@ static int nl_element_internal(const CcxNlElementCache *cache,
                                const CcxMaterialHistory *history,
                                CcxMaterialHistory *trial_history,
                                const double *nodal_temperature,
+                               const double *nodal_total_temperature,
                                double time_increment, double step_time,
                                CcxError *error)
 {
@@ -1864,8 +1947,8 @@ static int nl_element_internal(const CcxNlElementCache *cache,
     if (category == CCX_CATEGORY_SOLID) {
         return nl_solid_internal(cache, u_local, f_local, k_local, NULL,
                                  NULL, history, trial_history,
-                                 nodal_temperature, time_increment, step_time,
-                                 error);
+                                 nodal_temperature, nodal_total_temperature,
+                                 time_increment, step_time, error);
     }
     if (category == CCX_CATEGORY_TRUSS) {
         return nl_truss_internal(cache, u_local, f_local, k_local, error);
@@ -2038,6 +2121,7 @@ static void nl_workspace_free(CcxNlWorkspace *workspace)
     free(workspace->prescribed_amplitude);
     free(workspace->temperature_target);
     free(workspace->temperature_change);
+    free(workspace->temperature_total);
     free(workspace->external_global);
     free(workspace->external_free);
     free(workspace->internal_global);
@@ -2200,8 +2284,10 @@ static int nl_estimate_stiffness_scale(CcxNlWorkspace *workspace,
                                        double *scale, CcxError *error)
 {
     double zero_u[CCX_MAX_ELEMENT_DOFS];
+    double local_total_temperature[CCX_MAX_ELEMENT_NODES];
     double maximum = 0.0;
     size_t element_index;
+    int a;
 
     memset(zero_u, 0, sizeof(zero_u));
     for (element_index = 0;
@@ -2215,9 +2301,15 @@ static int nl_estimate_stiffness_scale(CcxNlWorkspace *workspace,
         if (cache->integration_point_count > 0) {
             history = &workspace->history[cache->state_offset];
         }
+        for (a = 0; a < cache->node_count; ++a) {
+            local_total_temperature[a] =
+                workspace->temperature_total[
+                    cache->element->node_index[a]];
+        }
         status = nl_element_internal(cache, zero_u, workspace->local_f,
                                      workspace->local_k, history, NULL,
-                                     NULL, 0.0, 0.0, error);
+                                     NULL, local_total_temperature, 0.0,
+                                     0.0, error);
         if (status != CCX_OK) {
             return status;
         }
@@ -2398,6 +2490,9 @@ static int nl_workspace_init(CcxNlWorkspace *workspace, const CcxModel *model,
     workspace->temperature_change = (double *)calloc(
         (size_t)model->node_count > 0 ? (size_t)model->node_count : 1,
         sizeof(*workspace->temperature_change));
+    workspace->temperature_total = (double *)calloc(
+        (size_t)model->node_count > 0 ? (size_t)model->node_count : 1,
+        sizeof(*workspace->temperature_total));
     workspace->external_global =
         (double *)calloc(global_alloc, sizeof(*workspace->external_global));
     workspace->external_free =
@@ -2425,6 +2520,7 @@ static int nl_workspace_init(CcxNlWorkspace *workspace, const CcxModel *model,
         workspace->prescribed_amplitude == NULL ||
         workspace->temperature_target == NULL ||
         workspace->temperature_change == NULL ||
+        workspace->temperature_total == NULL ||
         workspace->external_global == NULL ||
         workspace->external_free == NULL || workspace->internal_global == NULL ||
         workspace->internal_free == NULL || workspace->residual == NULL ||
@@ -2461,6 +2557,7 @@ static int nl_workspace_init(CcxNlWorkspace *workspace, const CcxModel *model,
     }
     for (i = 0; i < (size_t)model->node_count; ++i) {
         workspace->temperature_target[i] = model->nodes[i].initial_temperature;
+        workspace->temperature_total[i] = model->nodes[i].initial_temperature;
     }
     for (i = 0; i < (size_t)spec->temperature_count; ++i) {
         workspace->temperature_target[spec->temperatures[i].node_index] =
@@ -2569,6 +2666,7 @@ static int nl_assemble_system(CcxNlWorkspace *workspace,
     double norm = 0.0;
     ccx_int global_dof[CCX_MAX_ELEMENT_DOFS];
     double local_temperature[CCX_MAX_ELEMENT_NODES];
+    double local_total_temperature[CCX_MAX_ELEMENT_NODES];
     double time_increment;
 
     time_increment = time - workspace->committed_time;
@@ -2608,6 +2706,9 @@ static int nl_assemble_system(CcxNlWorkspace *workspace,
             } else {
                 workspace->temperature_change[i] = 0.0;
             }
+            workspace->temperature_total[i] =
+                model->nodes[i].initial_temperature +
+                workspace->temperature_change[i];
         }
         for (i = 0; i < workspace->global_dof_count; ++i) {
             ccx_int amplitude = workspace->prescribed_amplitude[i];
@@ -2648,11 +2749,14 @@ static int nl_assemble_system(CcxNlWorkspace *workspace,
         for (a = 0; a < cache->node_count; ++a) {
             local_temperature[a] =
                 workspace->temperature_change[cache->element->node_index[a]];
+            local_total_temperature[a] =
+                workspace->temperature_total[cache->element->node_index[a]];
         }
         status = nl_element_internal(
             cache, workspace->local_u, workspace->local_f,
             tangent_needed ? workspace->local_k : NULL, history,
-            trial_history, local_temperature, time_increment, time, error);
+            trial_history, local_temperature, local_total_temperature,
+            time_increment, time, error);
         if (status != CCX_OK) {
             return status;
         }
@@ -3391,6 +3495,7 @@ static int nl_collect_element_results(CcxNlWorkspace *workspace,
     double local_nodal_strain[CCX_MAX_ELEMENT_NODES * CCX_SOLID_COMPONENTS];
     double local_displacement[CCX_MAX_ELEMENT_DOFS];
     double local_temperature[CCX_MAX_ELEMENT_NODES];
+    double local_total_temperature[CCX_MAX_ELEMENT_NODES];
     double local_stress[6];
     double local_strain[6];
     ccx_int global_dof[CCX_MAX_ELEMENT_DOFS];
@@ -3432,11 +3537,13 @@ static int nl_collect_element_results(CcxNlWorkspace *workspace,
                 local_temperature[a] =
                     workspace->temperature_change[
                         element->node_index[a]];
+                local_total_temperature[a] =
+                    workspace->temperature_total[element->node_index[a]];
             }
             status = nl_solid_internal(
                 cache, local_displacement, workspace->local_f, NULL, points,
-                &ip_count, history, trial_history, local_temperature, 0.0,
-                0.0, error);
+                &ip_count, history, trial_history, local_temperature,
+                local_total_temperature, 0.0, 0.0, error);
             if (status != CCX_OK) {
                 free(node_weights);
                 return status;

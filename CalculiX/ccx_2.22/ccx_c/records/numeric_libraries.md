@@ -134,3 +134,15 @@
 | --- | --- | --- |
 | TIED 接触绑定缓存构建 | `src/contact.c` 的 `contact_build_tie_cache` 和 `ccx_contact_workspace_build` | 复用参考构型主面投影、形函数权重和绑定罚函数装配；TIED 接触对追加到绑定缓存数组并共享 `workspace->tie_stiffness` |
 | 初始间隙偏移 | `src/contact.c` 的 `ccx_contact_workspace_build` 和 `contact_evaluate_node_law` | 按参考构型投影计算 `VALUE-g0` 并加到法向间隙，不修改节点坐标 |
+
+## 阶段16温度相关材料扩展后的数值实现登记
+
+阶段16仍只调用 SPOOLES 和 ARPACK，未引入新的外部数值库；温度相关材料插值、secant 热应变和总温度传递均在 C 代码中实现。
+
+| 计算 | 局部实现位置 | 说明 |
+| --- | --- | --- |
+| 温度相关弹性/膨胀数据插值 | `src/material.c` 的 `ccx_material_elastic_properties`、`ccx_material_expansion_coefficient` | 温度分段线性插值，区间外截断到端点值；不调用外部插值库 |
+| 温度相关热应变 secant 积分 | `src/material.c` 的 `ccx_elastic_thermal_strain_temperature` | `α(T_cur)*(T_cur-ZERO)-α(T_init)*(T_init-ZERO)`，常系数退化为 `α*(T_cur-T_init)` |
+| 材料温度浅拷贝解析 | `src/material.c` 的 `ccx_material_resolve_temperature` | 按查询温度更新副本的 E、ν、α，共享数据点数组指针，不复制或释放内部数组 |
+| 实体单元积分点温度解析 | `src/solid.c` 的 `solid_point_temperature` 与逐积分点材料矩阵 | 用形函数插值节点总温度，在刚度、热载荷、结果和沙漏中按温度求材料参数 |
+| 非线性静力总温度传递 | `src/nlgeom.c` 的 `CcxNlWorkspace.temperature_total` 和 `nl_solid_internal` | 每增量计算节点总温度并逐积分点解析材料；非实体单元在缓存建立时按初始平均温度解析 |

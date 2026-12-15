@@ -1078,6 +1078,161 @@ static void test_nlgeom_temperature_and_direct(void)
 }
 
 /*
+ * 构造非线性静力单轴拉伸立方体输入文本。
+ * buffer：输出缓冲区；size：缓冲区大小；material_block：材料定义文本；
+ * element_type：单元类型名。返回值：成功返回 1，空间不足返回 0。
+ */
+static int build_nl_tension_cube(char *buffer, size_t size,
+                                 const char *material_block,
+                                 const char *element_type)
+{
+    return snprintf(
+               buffer, size,
+               "*NODE,NSET=NALL\n"
+               "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+               "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+               "*ELEMENT,TYPE=%s,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n"
+               "*NSET,NSET=X0\n1,4,5,8\n"
+               "%s"
+               "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n"
+               "*INITIAL CONDITIONS,TYPE=TEMPERATURE\nNALL,100.\n"
+               "*BOUNDARY\nX0,1,1\n1,2,3\n4,3,3\n5,2,2\n"
+               "*STEP,NLGEOM\n*STATIC\n"
+               "*CLOAD\n2,1,2.5\n3,1,2.5\n6,1,2.5\n7,1,2.5\n"
+               "*END STEP\n",
+               element_type, material_block) < (int)size;
+}
+
+/*
+ * 检查非线性静力温度相关热膨胀、初始温度处的弹性模量和减缩单元沙漏温度。
+ */
+static void test_nlgeom_temperature_dependent(void)
+{
+    static const char *const free_thermal_input =
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n"
+        "*MATERIAL,NAME=EL\n"
+        "*ELASTIC\n1000.,0.3,0.\n500.,0.3,100.\n"
+        "*EXPANSION,ZERO=0.\n1.e-5,0.\n2.e-5,100.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n"
+        "*INITIAL CONDITIONS,TYPE=TEMPERATURE\nNALL,0.\n"
+        "*STEP,NLGEOM\n*STATIC\n"
+        "*BOUNDARY\n1,1,3\n4,1,1\n5,1,1\n8,1,1\n"
+        "2,2,2\n5,2,2\n6,2,2\n2,3,3\n3,3,3\n4,3,3\n"
+        "*TEMPERATURE\nNALL,100.\n*END STEP\n";
+    static const char *const variable_material =
+        "*MATERIAL,NAME=EL\n"
+        "*ELASTIC\n1000.,0.3,0.\n500.,0.3,100.\n";
+    static const char *const constant_material =
+        "*MATERIAL,NAME=EL\n*ELASTIC\n500.,0.3\n";
+    char text[4096];
+    CcxModel model_variable;
+    CcxModel model_constant;
+    CcxAnalysisSpec spec_variable;
+    CcxAnalysisSpec spec_constant;
+    CcxStaticResult result_variable;
+    CcxStaticResult result_constant;
+    CcxError error;
+    double thermal_strain = 2.0e-5 * 100.0;
+    double expected = sqrt(1.0 + 2.0 * thermal_strain) - 1.0;
+    double max_difference;
+    int i;
+    int status;
+
+    status = run_nl_case("nl_temp_free_thermal.inp", free_thermal_input,
+                         &model_variable, &spec_variable,
+                         &result_variable, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    NL_CHECK(fabs(result_variable.displacements[3] - expected) < 1.0e-10 &&
+                 fabs(result_variable.displacements[6] - expected) < 1.0e-10 &&
+                 fabs(result_variable.displacements[7] - expected) < 1.0e-10 &&
+                 fabs(result_variable.displacements[14] - expected) <
+                     1.0e-10,
+             "非线性温度相关自由热膨胀位移错误");
+    for (i = 0; i < 48; ++i) {
+        NL_CHECK(fabs(result_variable.element_stress[i]) < 1.0e-5,
+                 "非线性温度相关自由热膨胀应力应接近零");
+    }
+    ccx_static_result_free(&result_variable);
+    ccx_analysis_spec_free(&spec_variable);
+    ccx_model_free(&model_variable);
+
+    NL_REQUIRE(build_nl_tension_cube(text, sizeof(text), variable_material,
+                                     "C3D8"),
+               "构造温度相关非线性拉伸输入失败");
+    status = run_nl_case("nl_temp_variable_tension.inp", text,
+                         &model_variable, &spec_variable,
+                         &result_variable, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    NL_REQUIRE(build_nl_tension_cube(text, sizeof(text), constant_material,
+                                     "C3D8"),
+               "构造常值非线性拉伸输入失败");
+    status = run_nl_case("nl_temp_constant_tension.inp", text,
+                         &model_constant, &spec_constant,
+                         &result_constant, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    max_difference = 0.0;
+    for (i = 0; i < 8 * 3; ++i) {
+        double difference = fabs(result_variable.displacements[i] -
+                                 result_constant.displacements[i]);
+        if (difference > max_difference) {
+            max_difference = difference;
+        }
+    }
+    NL_CHECK(max_difference < 1.0e-10,
+             "非线性初始温度处弹性模量应取 E(100)=500");
+    max_difference = 0.0;
+    for (i = 0; i < 8 * 6; ++i) {
+        double difference = fabs(result_variable.element_stress[i] -
+                                 result_constant.element_stress[i]);
+        if (difference > max_difference) {
+            max_difference = difference;
+        }
+    }
+    NL_CHECK(max_difference < 1.0e-8,
+             "非线性初始温度处积分点应力应与常值 E(100) 一致");
+    ccx_static_result_free(&result_variable);
+    ccx_analysis_spec_free(&spec_variable);
+    ccx_model_free(&model_variable);
+    ccx_static_result_free(&result_constant);
+    ccx_analysis_spec_free(&spec_constant);
+    ccx_model_free(&model_constant);
+
+    NL_REQUIRE(build_nl_tension_cube(text, sizeof(text), variable_material,
+                                     "C3D8R"),
+               "构造温度相关减缩非线性拉伸输入失败");
+    status = run_nl_case("nl_temp_variable_tension_r.inp", text,
+                         &model_variable, &spec_variable,
+                         &result_variable, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    NL_REQUIRE(build_nl_tension_cube(text, sizeof(text), constant_material,
+                                     "C3D8R"),
+               "构造常值减缩非线性拉伸输入失败");
+    status = run_nl_case("nl_temp_constant_tension_r.inp", text,
+                         &model_constant, &spec_constant,
+                         &result_constant, &error);
+    NL_REQUIRE(status == CCX_OK, error.message);
+    max_difference = 0.0;
+    for (i = 0; i < 8 * 3; ++i) {
+        double difference = fabs(result_variable.displacements[i] -
+                                 result_constant.displacements[i]);
+        if (difference > max_difference) {
+            max_difference = difference;
+        }
+    }
+    NL_CHECK(max_difference < 1.0e-10,
+             "C3D8R 初始温度处刚度与沙漏项应取 E(100)=500");
+    ccx_static_result_free(&result_variable);
+    ccx_analysis_spec_free(&spec_variable);
+    ccx_model_free(&model_variable);
+    ccx_static_result_free(&result_constant);
+    ccx_analysis_spec_free(&spec_constant);
+    ccx_model_free(&model_constant);
+}
+
+/*
  * 测试几何非线性静力中的齐次多点约束消元。
  */
 static void test_nlgeom_mpc(void)
@@ -1137,6 +1292,7 @@ int main(int argc, char *argv[])
     test_nlgeom_errors();
     test_nlgeom_prescribed();
     test_nlgeom_temperature_and_direct();
+    test_nlgeom_temperature_dependent();
     test_nlgeom_mpc();
     if (g_nl_failures == 0) {
         printf("几何非线性测试通过：%d 项检查\n", g_nl_checks);

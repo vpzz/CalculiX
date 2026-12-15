@@ -32,6 +32,7 @@ typedef struct CcxKeyword {
  */
 typedef enum CcxBlock {
     BLOCK_NONE = 0,
+    BLOCK_HEADING,
     BLOCK_NODE,
     BLOCK_ELEMENT,
     BLOCK_NSET,
@@ -91,6 +92,7 @@ typedef struct CcxParserState {
     ccx_int active_material;                              /* 当前材料索引，无则为 -1。 */
     ccx_int active_node_set;                              /* 当前节点集合索引，无则为 -1。 */
     ccx_int active_element_set;                           /* 当前单元集合索引，无则为 -1。 */
+    int set_generate;                                     /* 当前 NSET 或 ELSET 是否使用 GENERATE。 */
     CcxElementType active_element_type;                   /* 当前 *ELEMENT 的单元类型。 */
     int element_pending_count;                            /* 续接单元已缓存字段数。 */
     ccx_int element_pending[CCX_MAX_ELEMENT_NODES + 1];   /* 续接单元字段缓存。 */
@@ -472,8 +474,6 @@ static int finish_block(CcxParserState *state)
             status = state->error->code;
         }
         break;
-    case BLOCK_ELASTIC:
-    case BLOCK_EXPANSION:
     case BLOCK_DENSITY:
     case BLOCK_CREEP:
     case BLOCK_FREQUENCY:
@@ -486,6 +486,21 @@ static int finish_block(CcxParserState *state)
             ccx_error_set(state->error, CCX_ERR_INPUT, line,
                           "关键字 %s 需要且只能有一行数据",
                           state->last_keyword);
+            status = state->error->code;
+        }
+        break;
+    case BLOCK_ELASTIC:
+    case BLOCK_EXPANSION:
+        if (state->block_data_count == 0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "关键字 %s 缺少数据行", state->last_keyword);
+            status = state->error->code;
+        }
+        break;
+    case BLOCK_HEADING:
+        if (state->block_data_count == 0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "*HEADING 缺少标题文本行");
             status = state->error->code;
         }
         break;
@@ -851,12 +866,45 @@ static int parse_nset_data(CcxParserState *state, char *fields[], int count)
 {
     int i;
     ccx_int id;
+    ccx_int start;
+    ccx_int end;
+    ccx_int increment = 1;
     int status;
 
     if (count == 0) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*NSET 数据行为空");
         return state->error->code;
+    }
+    if (state->set_generate) {
+        if (count < 2 || count > 3 ||
+            !ccx_parse_int64(fields[0], &start) ||
+            !ccx_parse_int64(fields[1], &end) ||
+            (count == 3 && !ccx_parse_int64(fields[2], &increment))) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*NSET,GENERATE 数据行需要 起始节点,终止节点[,增量]");
+            return state->error->code;
+        }
+        if (start < 1 || end < start || increment < 1) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*NSET,GENERATE 要求 1<=起始<=终止 且增量>=1");
+            return state->error->code;
+        }
+        id = start;
+        while (1) {
+            status = ccx_model_add_node_to_set(state->model,
+                                               state->active_node_set, id,
+                                               state->error);
+            stamp_error_line(state);
+            if (status != CCX_OK) {
+                return status;
+            }
+            if (end - id < increment) {
+                break;
+            }
+            id += increment;
+        }
+        return CCX_OK;
     }
     for (i = 0; i < count; ++i) {
         if (!ccx_parse_int64(fields[i], &id)) {
@@ -884,12 +932,45 @@ static int parse_elset_data(CcxParserState *state, char *fields[], int count)
 {
     int i;
     ccx_int id;
+    ccx_int start;
+    ccx_int end;
+    ccx_int increment = 1;
     int status;
 
     if (count == 0) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*ELSET 数据行为空");
         return state->error->code;
+    }
+    if (state->set_generate) {
+        if (count < 2 || count > 3 ||
+            !ccx_parse_int64(fields[0], &start) ||
+            !ccx_parse_int64(fields[1], &end) ||
+            (count == 3 && !ccx_parse_int64(fields[2], &increment))) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*ELSET,GENERATE 数据行需要 起始单元,终止单元[,增量]");
+            return state->error->code;
+        }
+        if (start < 1 || end < start || increment < 1) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*ELSET,GENERATE 要求 1<=起始<=终止 且增量>=1");
+            return state->error->code;
+        }
+        id = start;
+        while (1) {
+            status = ccx_model_add_element_to_set(
+                state->model, state->active_element_set, id,
+                state->error);
+            stamp_error_line(state);
+            if (status != CCX_OK) {
+                return status;
+            }
+            if (end - id < increment) {
+                break;
+            }
+            id += increment;
+        }
+        return CCX_OK;
     }
     for (i = 0; i < count; ++i) {
         if (!ccx_parse_int64(fields[i], &id)) {
@@ -1012,31 +1093,73 @@ static int parse_boundary_data(CcxParserState *state, char *fields[], int count)
 }
 
 /*
- * 解析一行 *ELASTIC 数据：弹性模量和泊松比。
+ * 解析一行 *ELASTIC 数据：弹性模量和泊松比，可选温度列。
  * state：解析器状态；fields：数据字段；count：字段数量。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ * 两字段行定义常值弹性常数；三字段行定义温度相关数据点，要求数据点温度
+ * 严格递增且同一 *ELASTIC 块内不能混用常值行和温度相关行。
  */
 static int parse_elastic_data(CcxParserState *state, char *fields[], int count)
 {
+    const CcxMaterial *material;
     double young;
     double poisson;
+    double temperature;
     int status;
 
-    if (count > 2) {
-        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "当前实现只支持无温度依赖的 *ELASTIC 数据");
-        return state->error->code;
-    }
-    if (count != 2 || !ccx_parse_double(fields[0], &young) ||
-        !ccx_parse_double(fields[1], &poisson)) {
+    if (count < 2 || count > 3) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*ELASTIC 需要弹性模量和泊松比两个有限数");
+                      "*ELASTIC 需要 E,nu 或 E,nu,温度");
         return state->error->code;
     }
-    status = ccx_model_set_elastic(state->model, state->active_material,
-                                   young, poisson, state->error);
+    if (!ccx_parse_double(fields[0], &young) ||
+        !ccx_parse_double(fields[1], &poisson) ||
+        (count == 3 && !ccx_parse_double(fields[2], &temperature))) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*ELASTIC 参数必须为有限数");
+        return state->error->code;
+    }
+    if (state->active_material < 0 ||
+        state->active_material >= state->model->material_count) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*ELASTIC 前缺少 *MATERIAL");
+        return state->error->code;
+    }
+    material = &state->model->materials[state->active_material];
+    if (state->block_data_count == 0 && material->elastic_defined) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "材料弹性常数重复定义：%s", material->name);
+        return state->error->code;
+    }
+    if (count == 2) {
+        if (material->elastic_temperature_dependent) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "材料不能混合常值和温度相关弹性数据：%s",
+                          material->name);
+            return state->error->code;
+        }
+        status = ccx_model_set_elastic(state->model, state->active_material,
+                                       young, poisson, state->error);
+    } else {
+        status = ccx_model_add_elastic_point(
+            state->model, state->active_material, young, poisson,
+            temperature, state->error);
+    }
     stamp_error_line(state);
     return status;
+}
+
+/*
+ * 解析一行 *HEADING 标题文本。
+ * state：解析器状态；fields：数据字段；count：字段数量。
+ * 返回值：总是返回 CCX_OK；标题内容不参与力学模型，仅作为输入元数据被读取。
+ */
+static int parse_heading_data(CcxParserState *state, char *fields[], int count)
+{
+    (void)state;
+    (void)fields;
+    (void)count;
+    return CCX_OK;
 }
 
 /*
@@ -1388,23 +1511,58 @@ static int parse_density_data(CcxParserState *state, char *fields[], int count)
 }
 
 /*
- * 解析 *EXPANSION 的一行常热膨胀系数数据并写入当前材料。
+ * 解析 *EXPANSION 的一行数据：热膨胀系数，可选温度列。
  * state：解析器状态；fields：数据字段；count：字段数量。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ * 一字段行定义常热膨胀系数；两字段行定义温度相关数据点，要求温度严格递增
+ * 且同一 *EXPANSION 块内不能混用常值行和温度相关行。
  */
 static int parse_expansion_data(CcxParserState *state, char *fields[], int count)
 {
+    const CcxMaterial *material;
     double expansion;
+    double temperature;
     int status;
 
-    if (count != 1 || !ccx_parse_double(fields[0], &expansion)) {
+    if (count < 1 || count > 2) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*EXPANSION 需要且只能给出一个常热膨胀系数");
+                      "*EXPANSION 需要 alpha 或 alpha,温度");
         return state->error->code;
     }
-    status = ccx_model_set_expansion(state->model, state->active_material,
-                                     expansion, state->expansion_zero,
-                                     state->error);
+    if (!ccx_parse_double(fields[0], &expansion) ||
+        (count == 2 && !ccx_parse_double(fields[1], &temperature))) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*EXPANSION 参数必须为有限数");
+        return state->error->code;
+    }
+    if (state->active_material < 0 ||
+        state->active_material >= state->model->material_count) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*EXPANSION 前缺少 *MATERIAL");
+        return state->error->code;
+    }
+    material = &state->model->materials[state->active_material];
+    if (state->block_data_count == 0 && material->expansion_defined) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "材料热膨胀重复定义：%s", material->name);
+        return state->error->code;
+    }
+    if (count == 1) {
+        if (material->expansion_temperature_dependent) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "材料不能混合常值和温度相关热膨胀数据：%s",
+                          material->name);
+            return state->error->code;
+        }
+        status = ccx_model_set_expansion(state->model,
+                                         state->active_material, expansion,
+                                         state->expansion_zero,
+                                         state->error);
+    } else {
+        status = ccx_model_add_expansion_point(
+            state->model, state->active_material, expansion, temperature,
+            state->expansion_zero, state->error);
+    }
     stamp_error_line(state);
     return status;
 }
@@ -2811,6 +2969,9 @@ static int process_data_line(CcxParserState *state, char *line)
     case BLOCK_ELASTIC:
         status = parse_elastic_data(state, fields, count);
         break;
+    case BLOCK_HEADING:
+        status = parse_heading_data(state, fields, count);
+        break;
     case BLOCK_PLASTIC:
         status = parse_plastic_data(state, fields, count);
         break;
@@ -3014,7 +3175,7 @@ static int handle_element(CcxParserState *state, const CcxKeyword *keyword)
  */
 static int handle_nset(CcxParserState *state, const CcxKeyword *keyword)
 {
-    static const char *const allowed[] = {"NSET"};
+    static const char *const allowed[] = {"NSET", "GENERATE"};
     const char *nset;
     ccx_int set_index;
     int status;
@@ -3042,6 +3203,7 @@ static int handle_nset(CcxParserState *state, const CcxKeyword *keyword)
         return status;
     }
     state->active_node_set = set_index;
+    state->set_generate = (find_option(keyword, "GENERATE") != NULL);
     begin_block(state, BLOCK_NSET);
     return CCX_OK;
 }
@@ -3053,7 +3215,7 @@ static int handle_nset(CcxParserState *state, const CcxKeyword *keyword)
  */
 static int handle_elset(CcxParserState *state, const CcxKeyword *keyword)
 {
-    static const char *const allowed[] = {"ELSET"};
+    static const char *const allowed[] = {"ELSET", "GENERATE"};
     const char *elset;
     ccx_int set_index;
     int status;
@@ -3081,6 +3243,7 @@ static int handle_elset(CcxParserState *state, const CcxKeyword *keyword)
         return status;
     }
     state->active_element_set = set_index;
+    state->set_generate = (find_option(keyword, "GENERATE") != NULL);
     begin_block(state, BLOCK_ELSET);
     return CCX_OK;
 }
@@ -3204,6 +3367,28 @@ static int handle_elastic(CcxParserState *state, const CcxKeyword *keyword)
         return state->error->code;
     }
     begin_block(state, BLOCK_ELASTIC);
+    return CCX_OK;
+}
+
+/*
+ * 处理 *HEADING 关键字：读取标题文本数据行，要求位于 *STEP 之前。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，选项或位置无效返回相应错误码。
+ */
+static int handle_heading(CcxParserState *state, const CcxKeyword *keyword)
+{
+    int status;
+
+    if (state->spec->has_step) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*HEADING 必须位于 *STEP 之前");
+        return state->error->code;
+    }
+    status = validate_options(keyword, NULL, 0, state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    begin_block(state, BLOCK_HEADING);
     return CCX_OK;
 }
 
@@ -5334,6 +5519,8 @@ static int process_keyword_line(CcxParserState *state, char *line)
     }
     if (ccx_names_equal(keyword.keyword, "*NODE")) {
         status = handle_node(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*HEADING")) {
+        status = handle_heading(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*ELEMENT")) {
         status = handle_element(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*NSET")) {

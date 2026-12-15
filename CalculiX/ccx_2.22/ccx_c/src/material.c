@@ -4,55 +4,222 @@
 #include <string.h>
 
 /*
- * 计算线弹性材料的一维轴向应力与切线模量。
- * material：材料对象，必须已定义弹性模量；strain：轴向应变；
- * stress：输出轴向应力；tangent：输出轴向切线模量；error：错误对象。
- * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ * 按给定温度求材料线弹性模量和泊松比。
+ * material：材料对象；temperature：查询温度；young：输出弹性模量；
+ * poisson：输出泊松比；error：错误对象。
+ * 返回值：成功返回 CCX_OK，未定义 *ELASTIC 或参数无效返回相应错误码。
+ * 无温度数据时直接返回常值；有温度数据时按分段线性插值并在区间外取端点值。
  */
-int ccx_elastic_axial(const CcxMaterial *material, double strain, double *stress,
-                      double *tangent, CcxError *error)
+int ccx_material_elastic_properties(const CcxMaterial *material,
+                                    double temperature, double *young,
+                                    double *poisson, CcxError *error)
 {
-    if (material == NULL || !material->elastic_defined) {
+    const CcxElasticPoint *left;
+    const CcxElasticPoint *right;
+    ccx_int i;
+
+    if (material == NULL || young == NULL || poisson == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "弹性参数查询输入为空");
+        return error->code;
+    }
+    if (!material->elastic_defined) {
         ccx_error_set(error, CCX_ERR_MODEL, 0, "材料缺少线弹性定义");
         return error->code;
     }
-    if (!(material->young > 0.0)) {
-        ccx_error_set(error, CCX_ERR_MODEL, 0, "材料弹性模量无效：%s",
+    if (!material->elastic_temperature_dependent) {
+        *young = material->young;
+        *poisson = material->poisson;
+    } else {
+        if (material->elastic_point_count <= 0 ||
+            material->elastic_points == NULL) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "温度相关弹性数据点缺失");
+            return error->code;
+        }
+        if (!isfinite(temperature)) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "弹性参数温度无效");
+            return error->code;
+        }
+        if (material->elastic_point_count == 1 ||
+            temperature <= material->elastic_points[0].temperature) {
+            *young = material->elastic_points[0].young;
+            *poisson = material->elastic_points[0].poisson;
+        } else if (temperature >=
+                   material->elastic_points[material->elastic_point_count - 1]
+                       .temperature) {
+            *young =
+                material->elastic_points[material->elastic_point_count - 1]
+                    .young;
+            *poisson =
+                material->elastic_points[material->elastic_point_count - 1]
+                    .poisson;
+        } else {
+            *young = material->elastic_points[0].young;
+            *poisson = material->elastic_points[0].poisson;
+            for (i = 0; i + 1 < material->elastic_point_count; ++i) {
+                left = &material->elastic_points[i];
+                right = &material->elastic_points[i + 1];
+                if (temperature <= right->temperature) {
+                    double ratio =
+                        (temperature - left->temperature) /
+                        (right->temperature - left->temperature);
+                    *young = left->young + (right->young - left->young) * ratio;
+                    *poisson =
+                        left->poisson +
+                        (right->poisson - left->poisson) * ratio;
+                    break;
+                }
+            }
+        }
+    }
+    if (!( *young > 0.0) || !isfinite(*young)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "弹性模量无效：%s",
                       material->name);
         return error->code;
     }
-    *stress = material->young * strain;
-    *tangent = material->young;
+    if (!(*poisson > -1.0 && *poisson < 0.5) || !isfinite(*poisson)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "泊松比无效：%s",
+                      material->name);
+        return error->code;
+    }
     return CCX_OK;
 }
 
 /*
- * 形成各向同性线弹性 6x6 材料矩阵。
- * material：材料对象，必须已定义 E 和泊松比；dimension：2 或 3；
+ * 按给定温度求材料热膨胀系数。
+ * material：材料对象；temperature：查询温度；expansion：输出热膨胀系数；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，未定义 *EXPANSION 或参数无效返回相应错误码。
+ * 无温度数据时直接返回常值；有温度数据时按分段线性插值并在区间外取端点值。
+ */
+int ccx_material_expansion_coefficient(const CcxMaterial *material,
+                                       double temperature, double *expansion,
+                                       CcxError *error)
+{
+    const CcxExpansionPoint *left;
+    const CcxExpansionPoint *right;
+    ccx_int i;
+
+    if (material == NULL || expansion == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "热膨胀系数查询输入为空");
+        return error->code;
+    }
+    if (!material->expansion_defined) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "材料缺少 *EXPANSION 定义");
+        return error->code;
+    }
+    if (!material->expansion_temperature_dependent) {
+        *expansion = material->expansion;
+    } else {
+        if (material->expansion_point_count <= 0 ||
+            material->expansion_points == NULL) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "温度相关热膨胀数据点缺失");
+            return error->code;
+        }
+        if (!isfinite(temperature)) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "热膨胀系数温度无效");
+            return error->code;
+        }
+        if (material->expansion_point_count == 1 ||
+            temperature <= material->expansion_points[0].temperature) {
+            *expansion = material->expansion_points[0].expansion;
+        } else if (temperature >=
+                   material
+                       ->expansion_points[material->expansion_point_count - 1]
+                       .temperature) {
+            *expansion =
+                material
+                    ->expansion_points[material->expansion_point_count - 1]
+                    .expansion;
+        } else {
+            *expansion = material->expansion_points[0].expansion;
+            for (i = 0; i + 1 < material->expansion_point_count; ++i) {
+                left = &material->expansion_points[i];
+                right = &material->expansion_points[i + 1];
+                if (temperature <= right->temperature) {
+                    double ratio =
+                        (temperature - left->temperature) /
+                        (right->temperature - left->temperature);
+                    *expansion =
+                        left->expansion +
+                        (right->expansion - left->expansion) * ratio;
+                    break;
+                }
+            }
+        }
+    }
+    if (!isfinite(*expansion)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "热膨胀系数无效：%s",
+                      material->name);
+        return error->code;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 按给定温度解析材料常值字段，生成只读浅拷贝。
+ * material：原始材料；temperature：查询温度；resolved：输出解析后的材料副本；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，材料缺失或插值失败返回相应错误码。
+ * resolved 与原材料共享温度数据点数组指针，调用方不得释放其内部指针；
+ * 函数把 young、poisson、expansion 更新为查询温度处的值，供只读取常值字段
+ * 的旧接口使用。
+ */
+int ccx_material_resolve_temperature(const CcxMaterial *material,
+                                     double temperature,
+                                     CcxMaterial *resolved, CcxError *error)
+{
+    int status;
+
+    if (material == NULL || resolved == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "材料温度解析输入为空");
+        return error->code;
+    }
+    *resolved = *material;
+    if (material->elastic_defined && material->elastic_temperature_dependent) {
+        status = ccx_material_elastic_properties(
+            material, temperature, &resolved->young, &resolved->poisson,
+            error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (material->expansion_defined &&
+        material->expansion_temperature_dependent) {
+        status = ccx_material_expansion_coefficient(
+            material, temperature, &resolved->expansion, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 形成各向同性线弹性 6x6 材料矩阵的核心实现。
+ * young、poisson：弹性模量和泊松比；dimension：2 或 3；
  * plane_strain：二维时 1 表示平面应变，0 表示平面应力；
  * stiffness：输出 36 个 double 的扁平矩阵；error：错误对象。
- * 返回值：成功返回 CCX_OK，材料无效返回相应错误码。
+ * 返回值：成功返回 CCX_OK，参数无效返回相应错误码。
  */
-int ccx_elastic_solid_matrix(const CcxMaterial *material, int dimension,
-                             int plane_strain, double stiffness[36],
-                             CcxError *error)
+static int material_elastic_matrix(double young, double poisson,
+                                   int dimension, int plane_strain,
+                                   double stiffness[36], CcxError *error)
 {
-    double young;
-    double poisson;
     double lambda;
     double shear;
     double factor;
 
-    if (material == NULL || !material->elastic_defined) {
-        ccx_error_set(error, CCX_ERR_MODEL, 0, "材料缺少线弹性定义");
-        return error->code;
-    }
     if (dimension != 2 && dimension != 3) {
         ccx_error_set(error, CCX_ERR_MODEL, 0, "实体材料矩阵维数无效");
         return error->code;
     }
-    young = material->young;
-    poisson = material->poisson;
+    if (!(young > 0.0) || !isfinite(young) ||
+        !(poisson > -1.0 && poisson < 0.5) || !isfinite(poisson)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "弹性常数无效");
+        return error->code;
+    }
     memset(stiffness, 0, 36 * sizeof(*stiffness));
     if (dimension == 2 && !plane_strain) {
         factor = young / (1.0 - poisson * poisson);
@@ -81,6 +248,108 @@ int ccx_elastic_solid_matrix(const CcxMaterial *material, int dimension,
 }
 
 /*
+ * 计算线弹性材料的一维轴向应力与切线模量。
+ * material：材料对象，必须已定义弹性模量；strain：轴向应变；
+ * stress：输出轴向应力；tangent：输出轴向切线模量；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_elastic_axial(const CcxMaterial *material, double strain, double *stress,
+                      double *tangent, CcxError *error)
+{
+    if (material == NULL || !material->elastic_defined) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "材料缺少线弹性定义");
+        return error->code;
+    }
+    if (!(material->young > 0.0)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "材料弹性模量无效：%s",
+                      material->name);
+        return error->code;
+    }
+    *stress = material->young * strain;
+    *tangent = material->young;
+    return CCX_OK;
+}
+
+/*
+ * 按给定温度计算线弹性材料的一维轴向应力与切线模量。
+ * material：材料对象；temperature：材料温度；strain：轴向应变；
+ * stress：输出轴向应力；tangent：输出轴向切线模量；error：错误对象。
+ * 返回值：成功返回 CCX_OK，材料或参数无效返回相应错误码。
+ */
+int ccx_elastic_axial_temperature(const CcxMaterial *material,
+                                  double temperature, double strain,
+                                  double *stress, double *tangent,
+                                  CcxError *error)
+{
+    double young;
+    double poisson;
+    int status;
+
+    if (material == NULL || stress == NULL || tangent == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "轴向弹性输入为空");
+        return error->code;
+    }
+    status = ccx_material_elastic_properties(
+        material, temperature, &young, &poisson, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    (void)poisson;
+    *stress = young * strain;
+    *tangent = young;
+    return CCX_OK;
+}
+
+/*
+ * 形成各向同性线弹性 6x6 材料矩阵。
+ * material：材料对象，必须已定义 E 和泊松比；dimension：2 或 3；
+ * plane_strain：二维时 1 表示平面应变，0 表示平面应力；
+ * stiffness：输出 36 个 double 的扁平矩阵；error：错误对象。
+ * 返回值：成功返回 CCX_OK，材料无效返回相应错误码。
+ */
+int ccx_elastic_solid_matrix(const CcxMaterial *material, int dimension,
+                             int plane_strain, double stiffness[36],
+                             CcxError *error)
+{
+    if (material == NULL || !material->elastic_defined) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "材料缺少线弹性定义");
+        return error->code;
+    }
+    return material_elastic_matrix(material->young, material->poisson,
+                                   dimension, plane_strain, stiffness, error);
+}
+
+/*
+ * 按给定温度形成各向同性线弹性 6x6 材料矩阵。
+ * material：材料对象；temperature：材料温度；dimension：2 或 3；
+ * plane_strain：二维时 1 表示平面应变，0 表示平面应力；
+ * stiffness：输出 36 个 double 的扁平矩阵；error：错误对象。
+ * 返回值：成功返回 CCX_OK，材料或参数无效返回相应错误码。
+ */
+int ccx_elastic_solid_matrix_temperature(const CcxMaterial *material,
+                                         double temperature, int dimension,
+                                         int plane_strain,
+                                         double stiffness[36],
+                                         CcxError *error)
+{
+    double young;
+    double poisson;
+    int status;
+
+    if (material == NULL || !material->elastic_defined) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "材料缺少线弹性定义");
+        return error->code;
+    }
+    status = ccx_material_elastic_properties(
+        material, temperature, &young, &poisson, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    return material_elastic_matrix(young, poisson, dimension, plane_strain,
+                                   stiffness, error);
+}
+
+/*
  * 计算各向同性常热膨胀系数下的六个热应变分量。
  * material：材料对象；temperature_change：当前温度减初始温度；
  * strain：输出 xx、yy、zz、xy、xz、yz 热应变；error：错误对象。
@@ -103,5 +372,64 @@ int ccx_elastic_thermal_strain(const CcxMaterial *material,
     strain[0] = material->expansion * temperature_change;
     strain[1] = strain[0];
     strain[2] = strain[0];
+    return CCX_OK;
+}
+
+/*
+ * 按当前温度和初始温度计算温度相关热膨胀产生的热应变。
+ * material：含 *EXPANSION 的材料；current_temperature：当前总温度；
+ * initial_temperature：初始总温度；strain：输出六个热应变分量；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，缺少膨胀系数且温度变化非零或参数无效时返回
+ * 相应错误码。热应变按 secant 形式
+ * eps = alpha(T_cur)*(T_cur-ZERO) - alpha(T_init)*(T_init-ZERO) 计算，
+ * 常膨胀系数时退化为 alpha*(T_cur-T_init)。
+ */
+int ccx_elastic_thermal_strain_temperature(const CcxMaterial *material,
+                                           double current_temperature,
+                                           double initial_temperature,
+                                           double strain[6], CcxError *error)
+{
+    double alpha_current;
+    double alpha_initial;
+    double thermal;
+    int status;
+
+    if (material == NULL || strain == NULL ||
+        !isfinite(current_temperature) || !isfinite(initial_temperature)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "热应变温度输入无效");
+        return error->code;
+    }
+    memset(strain, 0, 6 * sizeof(*strain));
+    if (!material->expansion_defined) {
+        if (current_temperature != initial_temperature) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "温度载荷需要材料定义 *EXPANSION：%s",
+                          material->name);
+            return error->code;
+        }
+        return CCX_OK;
+    }
+    status = ccx_material_expansion_coefficient(
+        material, current_temperature, &alpha_current, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = ccx_material_expansion_coefficient(
+        material, initial_temperature, &alpha_initial, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    thermal = alpha_current *
+                  (current_temperature - material->expansion_zero) -
+              alpha_initial *
+                  (initial_temperature - material->expansion_zero);
+    if (!isfinite(thermal)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "热应变计算出现非有限数");
+        return error->code;
+    }
+    strain[0] = thermal;
+    strain[1] = thermal;
+    strain[2] = thermal;
     return CCX_OK;
 }

@@ -58,6 +58,25 @@ typedef enum CcxPlasticHardening {
 } CcxPlasticHardening;
 
 /*
+ * 温度相关线弹性数据点。
+ * temperature 为温度；young 为该温度下的弹性模量；poisson 为泊松比。
+ */
+typedef struct CcxElasticPoint {
+    double temperature;               /* 数据点温度。 */
+    double young;                     /* 弹性模量 E。 */
+    double poisson;                   /* 泊松比。 */
+} CcxElasticPoint;
+
+/*
+ * 温度相关热膨胀系数数据点。
+ * temperature 为温度；expansion 为该温度下的热膨胀系数。
+ */
+typedef struct CcxExpansionPoint {
+    double temperature;               /* 数据点温度。 */
+    double expansion;                 /* 热膨胀系数。 */
+} CcxExpansionPoint;
+
+/*
  * 材料参数。
  * 保存各向同性线弹性、密度、常热膨胀系数、J2 塑性硬化曲线、
  * *CYCLIC HARDENING 各向同性曲线、Norton 蠕变参数和可压缩超弹性参数。
@@ -67,9 +86,17 @@ typedef struct CcxMaterial {
     char name[CCX_NAME_MAX];          /* 材料名称，比较时不区分大小写。 */
     double young;                     /* 弹性模量 E。 */
     double poisson;                   /* 泊松比。 */
+    CcxElasticPoint *elastic_points;  /* 温度相关弹性数据点数组，由模型拥有。 */
+    ccx_int elastic_point_count;      /* 温度相关弹性数据点数量。 */
+    size_t elastic_point_capacity;    /* 温度相关弹性数据点数组容量。 */
+    int elastic_temperature_dependent; /* 1 表示 *ELASTIC 含温度数据。 */
     double density;                   /* 质量密度，用于 GRAV 体力。 */
     double expansion;                 /* 常热膨胀系数。 */
     double expansion_zero;            /* *EXPANSION 的 ZERO 参考温度。 */
+    CcxExpansionPoint *expansion_points; /* 温度相关膨胀数据点数组，由模型拥有。 */
+    ccx_int expansion_point_count;    /* 温度相关膨胀数据点数量。 */
+    size_t expansion_point_capacity;  /* 温度相关膨胀数据点数组容量。 */
+    int expansion_temperature_dependent; /* 1 表示 *EXPANSION 含温度数据。 */
     int elastic_defined;              /* 是否已定义 *ELASTIC。 */
     int density_defined;              /* 是否已定义 *DENSITY。 */
     int expansion_defined;            /* 是否已定义 *EXPANSION。 */
@@ -387,10 +414,16 @@ int ccx_model_add_element_typed(CcxModel *model, ccx_int id, CcxElementType type
 int ccx_model_add_material(CcxModel *model, const char *name, CcxError *error);
 int ccx_model_set_elastic(CcxModel *model, ccx_int material_index, double young,
                           double poisson, CcxError *error);
+int ccx_model_add_elastic_point(CcxModel *model, ccx_int material_index,
+                                double young, double poisson,
+                                double temperature, CcxError *error);
 int ccx_model_set_density(CcxModel *model, ccx_int material_index, double density,
                           CcxError *error);
 int ccx_model_set_expansion(CcxModel *model, ccx_int material_index, double expansion,
                             double zero_temperature, CcxError *error);
+int ccx_model_add_expansion_point(CcxModel *model, ccx_int material_index,
+                                  double expansion, double temperature,
+                                  double zero_temperature, CcxError *error);
 int ccx_model_add_plastic_point(CcxModel *model, ccx_int material_index,
                                 double yield_stress, double plastic_strain,
                                 CcxError *error);

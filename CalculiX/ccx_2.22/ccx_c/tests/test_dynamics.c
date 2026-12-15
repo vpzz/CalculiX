@@ -779,6 +779,40 @@ static void test_explicit_dynamics(void)
 }
 
 /*
+ * 检查动力学刚度按节点初始温度解析温度相关弹性模量。
+ */
+static void test_temperature_dependent_dynamics(void)
+{
+    static const char *const input =
+        "*NODE,NSET=NALL\n1,0.,0.,0.\n2,1.,0.,0.\n"
+        "*ELEMENT,TYPE=T3D2,ELSET=E1\n1,1,2\n"
+        "*MATERIAL,NAME=M1\n"
+        "*ELASTIC\n1000.,0.,0.\n500.,0.,100.\n"
+        "*DENSITY\n3.\n"
+        "*SOLID SECTION,ELSET=E1,MATERIAL=M1\n1.\n"
+        "*BOUNDARY\n1,1,3\n2,2,3\n"
+        "*INITIAL CONDITIONS,TYPE=TEMPERATURE\nNALL,100.\n"
+        "*INITIAL CONDITIONS,TYPE=DISPLACEMENT\n2,1,0.1\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.05\n*END STEP\n";
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double omega = sqrt(500.0);
+    int status;
+
+    status = run_dyn_case("dyn_temp_dependent.inp", input, &model, &spec,
+                          &result, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    DYN_CHECK(fabs(result.displacements[3] - 0.1 * cos(omega * 0.05)) <=
+                  5.0e-4 * 0.1,
+              "初始温度 100 时动力刚度应使用 E(100)=500");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
  * 运行全部阶段8结构动力学测试。
  * argc、argv：命令行参数，可选第一个参数为测试工作目录。
  * 返回值：全部通过返回 0，否则返回 1。
@@ -792,6 +826,7 @@ int main(int argc, char *argv[])
     test_implicit_dynamics();
     test_dashpot_and_preload();
     test_explicit_dynamics();
+    test_temperature_dependent_dynamics();
     if (g_dyn_failures == 0) {
         printf("结构动力学测试通过：%d 项检查\n", g_dyn_checks);
     } else {

@@ -1,4 +1,4 @@
-# 阶段1至阶段9及阶段10至阶段15扩展测试登记与运行状态
+# 阶段1至阶段9及阶段10至阶段16扩展测试登记与运行状态
 
 当前阶段状态、未提交改动和下一次会话的接续入口见 `records/status.md`。
 
@@ -13,8 +13,8 @@ make -C CalculiX/ccx_2.22/ccx_c test
 ## 测试计数口径
 
 - 测试程序输出的“X 项检查”是 `test_core.c`、`test_solids.c`、`test_structures.c`、`test_eigen.c`、`test_nlgeom.c`、`test_material.c`、`test_contact.c`、`test_dynamics.c` 中 `CHECK`/`REQUIRE` 宏实际执行的断言次数，以及 `test_beam_section.c` 和 `test_hyperelastic.c` 自身的检查次数；不是测试算例数量，也不是官方算例数量。
-- 很多检查位于单元、节点、自由度或积分点循环内部，因此一次测试函数会累计大量检查。例如 `test_structures.c` 有多个测试函数，当前累计 8125 次断言检查。
-- 当前干净构建后自建测试的断言次数为：`test_core` 116、`test_solids` 4626、`test_structures` 8125、`test_eigen` 1239、`test_nlgeom` 175、`test_material` 1328、`test_contact` 241、`test_dynamics` 75、`test_beam_section` 78、`test_hyperelastic` 1604，合计 17607 次。
+- 很多检查位于单元、节点、自由度或积分点循环内部，因此一次测试函数会累计大量检查。例如 `test_structures.c` 有多个测试函数，当前累计 8166 次断言检查。
+- 当前干净构建后自建测试的断言次数为：`test_core` 116、`test_solids` 4835、`test_structures` 8166、`test_eigen` 1242、`test_nlgeom` 236、`test_material` 1328、`test_contact` 241、`test_dynamics` 77、`test_beam_section` 78、`test_hyperelastic` 1604，合计 17923 次。
 - 官方算例由 `tests/run_official_truss.sh`、`tests/run_official_solids.sh`、`tests/run_official_structures.sh`、`tests/run_official_eigen.sh`、`tests/run_official_nlgeom.sh`、`tests/run_official_dynamics.sh` 和 `tests/run_official_pipe.sh` 单独运行，每个比较项输出独立 `PASS`，不计入上述自建断言次数。
 - 阶段9集成检查由 `tests/check_phase9_integration.py` 运行，输出 4 组 `PASS`，不计入上述 C 断言次数，也不计入官方算例比较项。
 
@@ -232,6 +232,19 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | `test_contact`（241 项） | `PRESSURE-OVERCLOSURE=TIED` 解析与标志保存、TIED 数据行拒绝、与 `*FRICTION`/`*CLEARANCE` 组合错误；`*CLEARANCE` 的 MASTER/SLAVE/VALUE 解析与接触对字段保存、缺选项/非数值/未知面/主从面不匹配/重复定义错误；双立方体 TIED 接触两侧节点位移连续（-0.007429635 与 -0.007428571）、顶部压缩位移 -0.01485821、反力 10 与残差平衡；位移控制双立方体 0.1 初始间隙闭合后界面位移 -0.1250168、压力 33.63121、反力平衡和线性罚关系 | 全部通过 |
 | 官方算例 | 阶段15未新增官方自动算例；既有 15 个官方算例、35 项比较全部回归通过 | 官方 `cubef2f3`/`contact14` 等 TIED/CLEARANCE 算例依赖面面接触、`*MODEL CHANGE` 和多分析步，未作为自动通过标准 |
 
+## 阶段16温度相关材料参数与输入扩展自建测试
+
+阶段16未新建独立测试程序，在 `test_solids.c`、`test_structures.c`、`test_eigen.c`、`test_nlgeom.c` 和 `test_dynamics.c` 中扩展测试；自建断言总数由 17607 增至 17923。
+
+| 测试程序 | 新增覆盖 | 结果或关键检查 |
+| --- | --- | --- |
+| `test_solids`（4835 项） | 温度相关 `*ELASTIC`/`*EXPANSION` 多行解析、标志与数据点保存、重复关键字/混用/非递增温度/非法 E 或 ν/非法字段数错误；分段线性插值与端点截断、材料温度解析副本、secant 热应变含 `ZERO` 参考温度、常值退化；实体几何节点温度设置和非法数量/非有限温度错误；100 度时温度相关刚度等于 E=500、ν=0.25 常值刚度，热载荷与常值等效热载荷一致，自由热膨胀积分点应力为零；整体自由热膨胀（初始 20、ZERO=20）和全 x 约束热膨胀解析应力/横向位移/残差 | 全部通过 |
+| `test_structures`（8166 项） | 桁架/B31/S4 温度相关自由热膨胀、初始温度 100 处弹性模量 E(100)=500 的力载荷位移；`*HEADING` 与 `*NSET/ELSET,GENERATE` 正例、非法生成范围/零增量和步后标题错误 | 全部通过 |
+| `test_eigen`（1242 项） | 初始温度 100 时温度相关弹性桁架一阶模态特征值为 375 | 全部通过 |
+| `test_nlgeom`（236 项） | 非线性温度相关自由热膨胀 Green-Lagrange 精确位移与零应力；初始温度 100 下温度相关 E 拉伸与常值 E=500 结果一致；C3D8R 沙漏温度相关结果与常值 E=500 一致 | 全部通过 |
+| `test_dynamics`（77 项） | 初始温度 100 时温度相关弹性单自由度自由振动响应与 ω=sqrt(500) 解析解一致 | 全部通过 |
+| 官方算例 | 新增 `beamt4`（C3D20R、非均匀温度场、温度相关 `*ELASTIC`/`*EXPANSION`），位移和单元平均应力 2 项比较通过；当前 16 个官方算例、37 项比较全部通过 | 全部通过 |
+
 ## 官方算例比较
 
 | 算例 | 比较量 | 参考资料 | 状态 |
@@ -251,8 +264,9 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | `test/simplebeampipe1.inp` | PIPE 截面 B32R 悬臂节点 1 vx | `simplebeampipe1.dat.ref` | 通过（容差 2%，实际约 1.2%） |
 | `test/simplebeampipe2.inp` | 截面旋转 45° 的 PIPE 悬臂节点 1 vx | `simplebeampipe2.dat.ref` | 通过（容差 2%，实际约 1.2%） |
 | `test/simplebeampipe3.inp` | PIPE 截面 B32R 悬臂前 6 阶模态频率 | `simplebeampipe3.dat.ref` | 通过（容差 2%，实际约 0.8%~1.3%） |
+| `test/beamt4.inp` | C3D20R 悬臂非均匀温度场位移和单元平均应力 | `beamt4.dat.ref` | 通过（阶段16，位移和应力在既有容差内） |
 
-阶段10后继续运行上表全部官方算例，并新增 `simplebeampipe1`、`simplebeampipe2`、`simplebeampipe3` 三个 PIPE/B32R 官方算例（静力节点 1 vx 各 1 项、简单梁模态 6 阶频率 6 项），当前为 15 个官方算例、35 项比较全部通过，PIPE 比较容差 2%。阶段11未增加官方算例，完整回归仍保持 15 个官方算例、35 项比较全部通过。
+阶段10后继续运行上表全部官方算例，并新增 `simplebeampipe1`、`simplebeampipe2`、`simplebeampipe3` 三个 PIPE/B32R 官方算例（静力节点 1 vx 各 1 项、简单梁模态 6 阶频率 6 项）；阶段16新增 `beamt4` 温度相关材料算例 2 项比较（位移和单元平均应力），当前为 16 个官方算例、37 项比较全部通过，PIPE 比较容差 2%。
 
 ## 阶段8官方算例兼容性与说明
 

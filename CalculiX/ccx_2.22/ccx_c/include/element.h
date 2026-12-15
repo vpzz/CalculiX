@@ -42,6 +42,8 @@ typedef struct CcxSolidGeometry {
     int dof_per_node;                       /* 每节点自由度数。 */
     double thickness;                       /* 二维单元厚度，三维单元为 1。 */
     double node_coordinates[CCX_MAX_ELEMENT_NODES][3]; /* 节点整体坐标。 */
+    double node_temperature[CCX_MAX_ELEMENT_NODES]; /* 节点总温度。 */
+    int temperature_defined;                /* 是否已设置节点温度。 */
 } CcxSolidGeometry;
 
 /*
@@ -72,6 +74,9 @@ int ccx_solid_geometry_init(CcxElementType type,
                             const double node_coordinates[][3], int node_count,
                             double thickness, CcxSolidGeometry *geometry,
                             CcxError *error);
+int ccx_solid_geometry_set_temperature(CcxSolidGeometry *geometry,
+                                       const double nodal_temperature[],
+                                       int node_count, CcxError *error);
 int ccx_solid_shape_evaluate(const CcxSolidGeometry *geometry,
                              const CcxQuadraturePoint *point,
                              CcxSolidShape *shape, CcxError *error);

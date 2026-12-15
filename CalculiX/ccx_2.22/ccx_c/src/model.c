@@ -83,6 +83,8 @@ void ccx_model_free(CcxModel *model)
     for (i = 0; i < (size_t)model->material_count; ++i) {
         free(model->materials[i].plastic_points);
         free(model->materials[i].cyclic_points);
+        free(model->materials[i].elastic_points);
+        free(model->materials[i].expansion_points);
     }
     for (i = 0; i < (size_t)model->amplitude_count; ++i) {
         free(model->amplitudes[i].points);
@@ -360,6 +362,12 @@ int ccx_model_set_elastic(CcxModel *model, ccx_int material_index, double young,
                       material->name);
         return error->code;
     }
+    if (material->elastic_temperature_dependent) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "材料不能同时使用常值和温度相关弹性数据：%s",
+                      material->name);
+        return error->code;
+    }
     if (material->hyperelastic_defined) {
         ccx_error_set(error, CCX_ERR_INPUT, 0,
                       "材料不能同时定义 *ELASTIC 和 *HYPERELASTIC：%s",
@@ -384,6 +392,91 @@ int ccx_model_set_elastic(CcxModel *model, ccx_int material_index, double young,
     }
     material->young = young;
     material->poisson = poisson;
+    material->elastic_defined = 1;
+    return CCX_OK;
+}
+
+/*
+ * 向材料追加一个温度相关线弹性数据点。
+ * model：模型；material_index：材料的 0 基索引；young：该温度下的弹性模量；
+ * poisson：泊松比；temperature：数据点温度；error：错误对象。
+ * 返回值：成功返回 CCX_OK，材料无效、混用常值数据、温度非递增或数值无效
+ * 返回相应错误码。数据点按温度严格递增保存，首个数据点同时写入材料常值
+ * 字段作为旧接口和接触罚刚度的回退值；弹性点数组由模型拥有。
+ */
+int ccx_model_add_elastic_point(CcxModel *model, ccx_int material_index,
+                                double young, double poisson,
+                                double temperature, CcxError *error)
+{
+    CcxMaterial *material;
+    int status;
+
+    if (model == NULL || material_index < 0 ||
+        material_index >= model->material_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "弹性数据点引用了不存在的材料");
+        return error->code;
+    }
+    material = &model->materials[material_index];
+    if (material->hyperelastic_defined) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "材料不能同时定义 *ELASTIC 和 *HYPERELASTIC：%s",
+                      material->name);
+        return error->code;
+    }
+    if (material->plastic_defined) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "*ELASTIC 必须定义在 *PLASTIC 之前：%s",
+                      material->name);
+        return error->code;
+    }
+    if (material->elastic_defined &&
+        !material->elastic_temperature_dependent) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "材料不能混合常值和温度相关弹性数据：%s",
+                      material->name);
+        return error->code;
+    }
+    if (!(young > 0.0) || !isfinite(young)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "弹性模量必须为正的有限数：%s",
+                      material->name);
+        return error->code;
+    }
+    if (!(poisson > -1.0 && poisson < 0.5) || !isfinite(poisson)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "泊松比必须在 (-1, 0.5) 内：%s",
+                      material->name);
+        return error->code;
+    }
+    if (!isfinite(temperature)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "弹性数据温度必须为有限数：%s",
+                      material->name);
+        return error->code;
+    }
+    if (material->elastic_point_count > 0 &&
+        !(temperature >
+          material->elastic_points[material->elastic_point_count - 1]
+              .temperature)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "弹性数据温度必须严格递增：%s", material->name);
+        return error->code;
+    }
+    status = reserve_array((void **)&material->elastic_points,
+                           &material->elastic_point_capacity,
+                           (size_t)material->elastic_point_count + 1,
+                           sizeof(*material->elastic_points),
+                           "温度相关弹性数据", error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    material->elastic_points[material->elastic_point_count].temperature =
+        temperature;
+    material->elastic_points[material->elastic_point_count].young = young;
+    material->elastic_points[material->elastic_point_count].poisson = poisson;
+    ++material->elastic_point_count;
+    material->elastic_temperature_dependent = 1;
+    if (!material->elastic_defined) {
+        material->young = young;
+        material->poisson = poisson;
+    }
     material->elastic_defined = 1;
     return CCX_OK;
 }
@@ -504,6 +597,12 @@ int ccx_model_set_expansion(CcxModel *model, ccx_int material_index,
                       material->name);
         return error->code;
     }
+    if (material->expansion_temperature_dependent) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "材料不能同时使用常值和温度相关热膨胀数据：%s",
+                      material->name);
+        return error->code;
+    }
     if (!isfinite(expansion) || !isfinite(zero_temperature)) {
         ccx_error_set(error, CCX_ERR_INPUT, 0, "热膨胀参数必须为有限数：%s",
                       material->name);
@@ -511,6 +610,78 @@ int ccx_model_set_expansion(CcxModel *model, ccx_int material_index,
     }
     material->expansion = expansion;
     material->expansion_zero = zero_temperature;
+    material->expansion_defined = 1;
+    return CCX_OK;
+}
+
+/*
+ * 向材料追加一个温度相关热膨胀系数数据点。
+ * model：模型；material_index：材料的 0 基索引；expansion：该温度下的热膨胀
+ * 系数；temperature：数据点温度；zero_temperature：*EXPANSION 的 ZERO 参考
+ * 温度；error：错误对象。
+ * 返回值：成功返回 CCX_OK，材料无效、混用常值数据、温度非递增或数值无效
+ * 返回相应错误码。数据点按温度严格递增保存，ZERO 参考温度在数据点间必须
+ * 一致；膨胀点数组由模型拥有。
+ */
+int ccx_model_add_expansion_point(CcxModel *model, ccx_int material_index,
+                                  double expansion, double temperature,
+                                  double zero_temperature, CcxError *error)
+{
+    CcxMaterial *material;
+    int status;
+
+    if (model == NULL || material_index < 0 ||
+        material_index >= model->material_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "热膨胀数据点引用了不存在的材料");
+        return error->code;
+    }
+    material = &model->materials[material_index];
+    if (material->expansion_defined &&
+        !material->expansion_temperature_dependent) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "材料不能混合常值和温度相关热膨胀数据：%s",
+                      material->name);
+        return error->code;
+    }
+    if (!isfinite(expansion) || !isfinite(temperature) ||
+        !isfinite(zero_temperature)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "热膨胀参数必须为有限数：%s", material->name);
+        return error->code;
+    }
+    if (material->expansion_point_count > 0) {
+        if (zero_temperature != material->expansion_zero) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "热膨胀数据点的 ZERO 参考温度必须一致：%s",
+                          material->name);
+            return error->code;
+        }
+        if (!(temperature >
+              material->expansion_points[material->expansion_point_count - 1]
+                  .temperature)) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "热膨胀数据温度必须严格递增：%s", material->name);
+            return error->code;
+        }
+    }
+    status = reserve_array((void **)&material->expansion_points,
+                           &material->expansion_point_capacity,
+                           (size_t)material->expansion_point_count + 1,
+                           sizeof(*material->expansion_points),
+                           "温度相关热膨胀数据", error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    material->expansion_points[material->expansion_point_count].temperature =
+        temperature;
+    material->expansion_points[material->expansion_point_count].expansion =
+        expansion;
+    ++material->expansion_point_count;
+    material->expansion_temperature_dependent = 1;
+    if (!material->expansion_defined) {
+        material->expansion = expansion;
+        material->expansion_zero = zero_temperature;
+    }
     material->expansion_defined = 1;
     return CCX_OK;
 }

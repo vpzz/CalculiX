@@ -361,6 +361,38 @@ static void test_truss_frequency(void)
 }
 
 /*
+ * 检查模态分析按节点初始温度解析温度相关弹性模量。
+ */
+static void test_temperature_dependent_eigen(void)
+{
+    static const char *const temp_truss =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,2,0,0\n"
+        "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=MAT\n"
+        "*ELASTIC\n1000.,0.3,0.\n500.,0.3,100.\n"
+        "*DENSITY\n1.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=MAT\n1.\n"
+        "*INITIAL CONDITIONS,TYPE=TEMPERATURE\nNALL,100.\n"
+        "*BOUNDARY\n1,1,3\n2,2,3\n"
+        "*STEP\n*FREQUENCY\n1\n*END STEP\n";
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxEigenResult result;
+    CcxError error;
+    int status;
+
+    status = run_eigen_case("eigen_temp_truss.inp", temp_truss, &model, &spec,
+                            &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1, "温度相关桁架应返回一个模态");
+    EIGEN_CHECK(fabs(result.eigenvalues[0] - 375.0) < 1.0e-8,
+                "初始温度 100 时模态特征值应使用 E(100)=500");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
  * 检查 B31 悬臂模态、屈曲因子、静力预载效应及 .dat 表格。
  */
 static void test_beam_eigen(void)
@@ -579,6 +611,7 @@ int main(int argc, char *argv[])
     }
     test_element_matrices();
     test_truss_frequency();
+    test_temperature_dependent_eigen();
     test_beam_eigen();
     test_eigen_errors();
     if (g_eigen_failures == 0) {

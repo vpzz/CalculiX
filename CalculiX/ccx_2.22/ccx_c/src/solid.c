@@ -474,15 +474,36 @@ static int solid_integration_measure(const CcxSolidGeometry *geometry,
  */
 static int solid_material_matrix(const CcxSolidGeometry *geometry,
                                  const CcxMaterial *material,
+                                 double temperature,
                                  double d_matrix[36], CcxError *error)
 {
     int dimension = ccx_element_type_is_axisymmetric(geometry->type)
                         ? 3
                         : geometry->dimension;
 
-    return ccx_elastic_solid_matrix(material, dimension,
-                                    solid_plane_strain_type(geometry->type),
-                                    d_matrix, error);
+    return ccx_elastic_solid_matrix_temperature(
+        material, temperature, dimension,
+        solid_plane_strain_type(geometry->type), d_matrix, error);
+}
+
+/*
+ * 按形函数插值实体单元积分点的总温度。
+ * geometry：实体单元几何；shape：当前积分点形状函数。
+ * 返回值：几何未设置节点温度时返回 0，否则返回各节点温度的形状函数加权和。
+ */
+static double solid_point_temperature(const CcxSolidGeometry *geometry,
+                                      const CcxSolidShape *shape)
+{
+    double temperature = 0.0;
+    int i;
+
+    if (!geometry->temperature_defined) {
+        return 0.0;
+    }
+    for (i = 0; i < geometry->node_count; ++i) {
+        temperature += shape->shape[i] * geometry->node_temperature[i];
+    }
+    return temperature;
 }
 
 /*
@@ -717,6 +738,8 @@ static int solid_hourglass_accumulate(const CcxSolidGeometry *geometry,
     CcxSolidShape shape;
     double modes[4][CCX_MAX_ELEMENT_NODES];
     double shear = 0.0;
+    double average_temperature = 0.0;
+    CcxMaterial resolved_material;
     double weight;
     double gradient;
     double integral;
@@ -742,7 +765,18 @@ static int solid_hourglass_accumulate(const CcxSolidGeometry *geometry,
     if (!solid_is_reduced_one_point(geometry->type)) {
         return CCX_OK;
     }
-    status = solid_hourglass_shear_modulus(material, &shear, error);
+    if (geometry->temperature_defined) {
+        for (node = 0; node < geometry->node_count; ++node) {
+            average_temperature += geometry->node_temperature[node];
+        }
+        average_temperature /= (double)geometry->node_count;
+    }
+    status = ccx_material_resolve_temperature(
+        material, average_temperature, &resolved_material, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = solid_hourglass_shear_modulus(&resolved_material, &shear, error);
     if (status != CCX_OK) {
         return status;
     }
@@ -1236,6 +1270,42 @@ int ccx_solid_geometry_init(CcxElementType type,
 }
 
 /*
+ * 为实体单元几何设置各节点总温度，供温度相关材料参数求值使用。
+ * geometry：实体单元几何；nodal_temperature：节点温度数组；node_count：温度
+ * 数组长度，必须等于几何节点数；error：错误对象。
+ * 返回值：成功返回 CCX_OK，输入为空、长度不符或温度非有限返回相应错误码。
+ * 函数复制节点温度并置位温度定义标记，不修改节点坐标。
+ */
+int ccx_solid_geometry_set_temperature(CcxSolidGeometry *geometry,
+                                       const double nodal_temperature[],
+                                       int node_count, CcxError *error)
+{
+    int i;
+
+    if (geometry == NULL || nodal_temperature == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "实体节点温度输入为空");
+        return error->code;
+    }
+    if (node_count != geometry->node_count) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "实体节点温度数量与单元节点数不符");
+        return error->code;
+    }
+    for (i = 0; i < node_count; ++i) {
+        if (!isfinite(nodal_temperature[i])) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "实体节点温度必须为有限数");
+            return error->code;
+        }
+    }
+    for (i = 0; i < node_count; ++i) {
+        geometry->node_temperature[i] = nodal_temperature[i];
+    }
+    geometry->temperature_defined = 1;
+    return CCX_OK;
+}
+
+/*
  * 在指定自然坐标点计算形状函数、自然/整体导数及雅可比行列式。
  * geometry：实体单元几何；point：积分点；shape：输出形状信息；error：错误对象。
  * 返回值：成功返回 CCX_OK，雅可比非正或无效返回 CCX_ERR_MODEL。
@@ -1405,10 +1475,6 @@ int ccx_solid_stiffness(const CcxSolidGeometry *geometry,
         ccx_error_set(error, CCX_ERR_MODEL, 0, "实体刚度输入为空");
         return error->code;
     }
-    status = solid_material_matrix(geometry, material, d_matrix, error);
-    if (status != CCX_OK) {
-        return status;
-    }
     dof_count = geometry->node_count * geometry->dof_per_node;
     memset(stiffness, 0, (size_t)dof_count * (size_t)dof_count *
                              sizeof(*stiffness));
@@ -1426,6 +1492,12 @@ int ccx_solid_stiffness(const CcxSolidGeometry *geometry,
         status = solid_integration_measure(geometry, &shape,
                                            rule->points[point].weight,
                                            &volume_weight, &radius, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        status = solid_material_matrix(
+            geometry, material, solid_point_temperature(geometry, &shape),
+            d_matrix, error);
         if (status != CCX_OK) {
             return status;
         }
@@ -2033,10 +2105,6 @@ int ccx_solid_thermal_load(const CcxSolidGeometry *geometry,
         ccx_error_set(error, CCX_ERR_MODEL, 0, "温度载荷输入为空");
         return error->code;
     }
-    status = solid_material_matrix(geometry, material, d_matrix, error);
-    if (status != CCX_OK) {
-        return status;
-    }
     dof_count = geometry->node_count * geometry->dof_per_node;
     memset(load, 0, (size_t)dof_count * sizeof(*load));
     rule = ccx_solid_quadrature(geometry->type);
@@ -2055,8 +2123,26 @@ int ccx_solid_thermal_load(const CcxSolidGeometry *geometry,
             delta_temperature += shape.shape[i] *
                                  nodal_temperature_change[i];
         }
-        status = ccx_elastic_thermal_strain(material, delta_temperature,
-                                            thermal_strain, error);
+        {
+            double point_temperature =
+                solid_point_temperature(geometry, &shape);
+            if (material->expansion_temperature_dependent &&
+                !geometry->temperature_defined &&
+                delta_temperature != 0.0) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "温度相关热膨胀需要设置实体节点温度");
+                return error->code;
+            }
+            status = solid_material_matrix(
+                geometry, material, point_temperature, d_matrix, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            status = ccx_elastic_thermal_strain_temperature(
+                material, point_temperature,
+                point_temperature - delta_temperature, thermal_strain,
+                error);
+        }
         if (status != CCX_OK) {
             return status;
         }
@@ -2107,6 +2193,9 @@ int ccx_solid_integration_results(const CcxSolidGeometry *geometry,
     double mechanical_strain[CCX_SOLID_COMPONENTS];
     double delta_temperature;
     double shape_temperature;
+    double point_temperature;
+    double point_poisson;
+    CcxMaterial resolved_material;
     double volume_weight = 0.0;
     double radius = 0.0;
     int dof_count;
@@ -2127,10 +2216,6 @@ int ccx_solid_integration_results(const CcxSolidGeometry *geometry,
         return error->code;
     }
     plane_strain = solid_plane_strain_type(geometry->type);
-    status = solid_material_matrix(geometry, material, d_matrix, error);
-    if (status != CCX_OK) {
-        return status;
-    }
     dof_count = geometry->node_count * geometry->dof_per_node;
     for (point = 0; point < rule->point_count; ++point) {
         result = &points[point];
@@ -2150,6 +2235,18 @@ int ccx_solid_integration_results(const CcxSolidGeometry *geometry,
         if (status != CCX_OK) {
             return status;
         }
+        point_temperature = solid_point_temperature(geometry, &shape);
+        status = solid_material_matrix(geometry, material, point_temperature,
+                                       d_matrix, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        status = ccx_material_resolve_temperature(
+            material, point_temperature, &resolved_material, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        point_poisson = resolved_material.poisson;
         build_b_matrix(geometry, &shape, radius, b_matrix);
         for (i = 0; i < CCX_SOLID_COMPONENTS; ++i) {
             result->strain[i] = 0.0;
@@ -2164,8 +2261,15 @@ int ccx_solid_integration_results(const CcxSolidGeometry *geometry,
                                      nodal_temperature_change[i];
             }
         }
-        status = ccx_elastic_thermal_strain(material, delta_temperature,
-                                            thermal_strain, error);
+        if (material->expansion_temperature_dependent &&
+            !geometry->temperature_defined && delta_temperature != 0.0) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "温度相关热膨胀需要设置实体节点温度");
+            return error->code;
+        }
+        status = ccx_elastic_thermal_strain_temperature(
+            material, point_temperature,
+            point_temperature - delta_temperature, thermal_strain, error);
         if (status != CCX_OK) {
             return status;
         }
@@ -2182,13 +2286,11 @@ int ccx_solid_integration_results(const CcxSolidGeometry *geometry,
         }
         if (geometry->dimension == 2 && !plane_strain &&
             !ccx_element_type_is_axisymmetric(geometry->type)) {
-            shape_temperature = material->expansion_defined
-                                    ? material->expansion * delta_temperature
-                                    : 0.0;
+            shape_temperature = thermal_strain[2];
             result->strain[2] =
-                (1.0 + material->poisson) / (1.0 - material->poisson) *
+                (1.0 + point_poisson) / (1.0 - point_poisson) *
                     shape_temperature -
-                material->poisson / (1.0 - material->poisson) *
+                point_poisson / (1.0 - point_poisson) *
                     (result->strain[0] + result->strain[1]);
             result->stress[2] = 0.0;
         }

@@ -135,6 +135,21 @@
 | `*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=TIED` | `include/model.h` 的 `CcxSurfaceInteraction.behavior_tied`；`src/model.c` 的 `ccx_model_set_surface_behavior_tied`；`src/input.c` 的 TIED 解析与数据行拒绝；`include/contact.h` 的 `CcxContactPairCache.tied`；`src/contact.c` 的 `contact_build_tie_cache` 和 TIED 接触对绑定锚点生成；`src/nlgeom.c` 的 TIED 罚刚度尺度检测 | 解析与标志保存、数据行拒绝、与 `*FRICTION`/`*CLEARANCE` 组合拒绝；双立方体 TIED 接触两侧位移连续性、顶部压缩解析值和反力平衡测试 |
 | `*CLEARANCE` 初始间隙调整 | `include/model.h` 的 `CcxContactPair.clearance_defined/clearance`；`src/model.c` 的 `ccx_model_set_contact_clearance`；`src/input.c` 的 `handle_clearance`；`src/contact.c` 的逐从节点初始间隙偏移 `slave_gap_shift` 和 `contact_evaluate_node_law` 的间隙偏移 | `MASTER/SLAVE/VALUE` 解析和模型保存、缺选项/非数值/未知面/主从面不匹配/重复定义错误；位移控制双立方体 0.1 初始间隙下界面位移、压力和反力解析值检查 |
 
+## 阶段16温度相关材料参数与输入扩展
+
+以下功能在阶段15之后新增，当前有效限制以 `records/limitations.md` 的阶段10至阶段16节为准。
+
+| 功能 | 新模块/接口 | 验证 |
+| --- | --- | --- |
+| 温度相关 `*ELASTIC` 数据 | `include/model.h` 的 `CcxElasticPoint` 和 `CcxMaterial.elastic_points/elastic_point_count/elastic_temperature_dependent`；`src/model.c` 的 `ccx_model_add_elastic_point`；`src/input.c` 的 `parse_elastic_data` 多行温度解析 | 多行 `E,nu,温度` 解析、严格递增温度和重复关键字校验、混用常值/温度相关行拒绝、非法 E/ν/温度错误 |
+| 温度相关 `*EXPANSION` 数据 | `include/model.h` 的 `CcxExpansionPoint` 和 `CcxMaterial.expansion_points/expansion_point_count/expansion_temperature_dependent`；`src/model.c` 的 `ccx_model_add_expansion_point`；`src/input.c` 的 `parse_expansion_data` | 多行 `alpha,温度` 和 `ZERO` 一致性、混用和重复定义拒绝，热应变 secant 公式验证 |
+| 温度插值与材料解析 | `src/material.c` 的 `ccx_material_elastic_properties`、`ccx_material_expansion_coefficient`、`ccx_material_resolve_temperature`、`ccx_elastic_solid_matrix_temperature`、`ccx_elastic_axial_temperature`、`ccx_elastic_thermal_strain_temperature` | 端点截断与中点线性插值、解析副本字段、常值热应变退化、secant 热应变含 `ZERO` 参考温度 |
+| 实体单元温度相关刚度与载荷 | `include/element.h` 的 `CcxSolidGeometry.node_temperature/temperature_defined` 和 `ccx_solid_geometry_set_temperature`；`src/solid.c` 的 `solid_point_temperature`、逐积分点 `solid_material_matrix`、热载荷/结果平面应力修正和沙漏温度解析 | 100 度时温度相关刚度等于 E=500、ν=0.25 常值刚度；热载荷与常值等效热载荷一致；自由热膨胀积分点应力为零 |
+| 线性静力/模态/动力温度解析 | `src/analysis.c` 的 `analysis_set_solid_temperature`、`analysis_resolve_element_material` 与温度总数组；`src/dynamics.c` 的 `dyn_resolve_material` 与实体初始温度设置 | 线性静力固体自由/约束热膨胀解析解、桁架/B31/B31R/B32/B32R/壳温度相关刚度与热膨胀、初始温度模态特征值、初始温度动力响应 |
+| 非线性静力温度解析 | `src/nlgeom.c` 工作区 `temperature_total`、单元缓存 `resolved_material`、`nl_solid_internal`/`nl_element_internal` 总温度参数、逐积分点材料解析与 C3D8R 沙漏温度 | 非线性自由热膨胀 Green-Lagrange 精确解、初始温度 100 下温度相关 E 与常值 E=500 拉伸结果一致、C3D8R 减缩单元一致 |
+| `*HEADING` 与集合 `GENERATE` 输入 | `src/input.c` 的 `BLOCK_HEADING`/`parse_heading_data`/`handle_heading` 和 `parse_nset_data`/`parse_elset_data` 的 `set_generate` 分支 | 官方 `beamt4` 使用 `*HEADING` 和 `*NSET/ELSET,GENERATE`；自建正反向生成范围/增量/步后标题错误测试 |
+| 官方 `beamt4` 温度相关材料比较 | `tests/run_official_solids.sh` 增加 `beamt4`，复用 `tests/compare_solid_examples.py` | C3D20R 悬臂梁非均匀温度场位移和单元平均应力与官方参考一致 |
+
 ## 阶段9总体验证与接口清理
 
 - 删除未使用公开接口 `ccx_model_add_element`、`ccx_model_add_section` 和 `ccx_model_constrained`；把仅在文件内部使用的 `ccx_beam_local_to_global`、`ccx_shell_local_to_global`、`ccx_contact_workspace_init` 改为静态函数并移出公共头文件。

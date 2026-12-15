@@ -327,17 +327,122 @@ static int build_solid_geometry(const CcxModel *model, const CcxElement *element
                                 CcxSolidGeometry *geometry, CcxError *error)
 {
     double coordinates[CCX_MAX_ELEMENT_NODES][3];
+    double temperatures[CCX_MAX_ELEMENT_NODES];
+    int status;
     int i;
 
     for (i = 0; i < element->node_count; ++i) {
         coordinates[i][0] = model->nodes[element->node_index[i]].xyz[0];
         coordinates[i][1] = model->nodes[element->node_index[i]].xyz[1];
         coordinates[i][2] = model->nodes[element->node_index[i]].xyz[2];
+        temperatures[i] = model->nodes[element->node_index[i]]
+                              .initial_temperature;
     }
-    return ccx_solid_geometry_init(element->type,
-                                   (const double (*)[3])coordinates,
-                                   element->node_count, section->area,
-                                   geometry, error);
+    status = ccx_solid_geometry_init(element->type,
+                                     (const double (*)[3])coordinates,
+                                     element->node_count, section->area,
+                                     geometry, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    return ccx_solid_geometry_set_temperature(geometry, temperatures,
+                                              element->node_count, error);
+}
+
+/*
+ * 用节点总温度数组覆盖实体单元几何的节点温度。
+ * model：模型；element：实体单元；total_temperature：长度 node_count 的节点总
+ * 温度数组，传 NULL 时取模型节点的初始温度；geometry：目标几何；error：错误
+ * 对象。返回值：成功返回 CCX_OK，节点温度无效返回相应错误码。
+ */
+static int analysis_set_solid_temperature(const CcxModel *model,
+                                          const CcxElement *element,
+                                          const double *total_temperature,
+                                          CcxSolidGeometry *geometry,
+                                          CcxError *error)
+{
+    double temperatures[CCX_MAX_ELEMENT_NODES];
+    int i;
+
+    for (i = 0; i < element->node_count; ++i) {
+        temperatures[i] =
+            (total_temperature != NULL)
+                ? total_temperature[element->node_index[i]]
+                : model->nodes[element->node_index[i]].initial_temperature;
+    }
+    return ccx_solid_geometry_set_temperature(geometry, temperatures,
+                                              element->node_count, error);
+}
+
+/*
+ * 按单元平均温度解析非实体单元材料常值字段。
+ * model：模型；element：单元；material：原始材料；total_temperature：长度
+ * node_count 的节点总温度数组，传 NULL 时使用初始温度；resolved：输出只读浅
+ * 拷贝；error：错误对象。
+ * 返回值：成功返回 CCX_OK，材料温度插值失败返回相应错误码。
+ * 温度平均权重与单元热载荷一致：B32 按 (1,4,1)/6 加权，其余单元按节点算术
+ * 平均；温度相关热膨胀系数转换为该平均温度区间上的 secant 等效系数，使既有
+ * 温差热载荷接口可直接使用。
+ */
+static int analysis_resolve_element_material(const CcxModel *model,
+                                             const CcxElement *element,
+                                             const CcxMaterial *material,
+                                             const double *total_temperature,
+                                             CcxMaterial *resolved,
+                                             CcxError *error)
+{
+    double current_temperature = 0.0;
+    double initial_temperature = 0.0;
+    double alpha_current;
+    double alpha_initial;
+    double thermal;
+    double delta;
+    double weight;
+    int i;
+    int status;
+
+    for (i = 0; i < element->node_count; ++i) {
+        if ((element->type == CCX_ELEMENT_B32 ||
+             element->type == CCX_ELEMENT_B32R) &&
+            element->node_count == 3) {
+            weight = (i == 1) ? (4.0 / 6.0) : (1.0 / 6.0);
+        } else {
+            weight = 1.0 / (double)element->node_count;
+        }
+        current_temperature +=
+            weight *
+            ((total_temperature != NULL)
+                 ? total_temperature[element->node_index[i]]
+                 : model->nodes[element->node_index[i]].initial_temperature);
+        initial_temperature +=
+            weight * model->nodes[element->node_index[i]].initial_temperature;
+    }
+    status = ccx_material_resolve_temperature(
+        material, current_temperature, resolved, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (material->expansion_defined &&
+        material->expansion_temperature_dependent) {
+        status = ccx_material_expansion_coefficient(
+            material, current_temperature, &alpha_current, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        status = ccx_material_expansion_coefficient(
+            material, initial_temperature, &alpha_initial, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        thermal = alpha_current *
+                      (current_temperature - material->expansion_zero) -
+                  alpha_initial *
+                      (initial_temperature - material->expansion_zero);
+        delta = current_temperature - initial_temperature;
+        resolved->expansion = (delta != 0.0) ? (thermal / delta)
+                                             : alpha_current;
+    }
+    return CCX_OK;
 }
 
 /*
@@ -1014,6 +1119,7 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
     double *free_internal = NULL;
     double *reaction_global = NULL;
     double *temperature_change = NULL;
+    double *temperature_total = NULL;
     double *node_weights = NULL;
     CcxSolverEntry *entries = NULL;
     double *stiffness = NULL;
@@ -1032,6 +1138,7 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
     const CcxSection *section;
     const CcxElementTypeInfo *info;
     const CcxMaterial *material;
+    CcxMaterial resolved_material;
     CcxTrussGeometry truss_geometry;
     CcxSolidGeometry solid_geometry;
     CcxBeamGeometry beam_geometry;
@@ -1224,19 +1331,23 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
     }
     temperature_change = (double *)calloc((size_t)model->node_count,
                                           sizeof(*temperature_change));
-    if (temperature_change == NULL) {
+    temperature_total = (double *)calloc((size_t)model->node_count,
+                                         sizeof(*temperature_total));
+    if (temperature_change == NULL || temperature_total == NULL) {
         ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配温度数组失败");
         status = error->code;
         goto cleanup;
     }
     for (i = 0; i < (size_t)model->node_count; ++i) {
-        temperature_change[i] = 0.0;
+        temperature_total[i] = model->nodes[i].initial_temperature;
     }
     for (i = 0; i < (size_t)spec->temperature_count; ++i) {
         ccx_int node = spec->temperatures[i].node_index;
-        temperature_change[node] =
-            spec->temperatures[i].value -
-            model->nodes[node].initial_temperature;
+        temperature_total[node] = spec->temperatures[i].value;
+    }
+    for (i = 0; i < (size_t)model->node_count; ++i) {
+        temperature_change[i] =
+            temperature_total[i] - model->nodes[i].initial_temperature;
     }
 
     for (i = 0; i < (size_t)model->element_count; ++i) {
@@ -1259,12 +1370,18 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
             section = &model->sections[element->section_index];
             material = &model->materials[section->material_index];
             if (info->category == CCX_CATEGORY_TRUSS) {
-                status = ccx_truss_geometry(
-                    model->nodes[element->node_index[0]].xyz,
-                    model->nodes[element->node_index[1]].xyz,
-                    &truss_geometry, error);
+                status = analysis_resolve_element_material(
+                    model, element, material, temperature_total,
+                    &resolved_material, error);
                 if (status == CCX_OK) {
-                    status = ccx_truss_stiffness(&truss_geometry, material,
+                    status = ccx_truss_geometry(
+                        model->nodes[element->node_index[0]].xyz,
+                        model->nodes[element->node_index[1]].xyz,
+                        &truss_geometry, error);
+                }
+                if (status == CCX_OK) {
+                    status = ccx_truss_stiffness(&truss_geometry,
+                                                 &resolved_material,
                                                  section->area,
                                                  truss_stiffness, error);
                 }
@@ -1272,23 +1389,39 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
                     memcpy(stiffness, truss_stiffness, 36 * sizeof(*stiffness));
                 }
             } else if (info->category == CCX_CATEGORY_BEAM) {
-                status = build_beam_geometry(model, element, section,
-                                             &beam_geometry, error);
+                status = analysis_resolve_element_material(
+                    model, element, material, temperature_total,
+                    &resolved_material, error);
+                if (status == CCX_OK) {
+                    status = build_beam_geometry(model, element, section,
+                                                 &beam_geometry, error);
+                }
                 if (status == CCX_OK) {
                     status = ccx_beam_stiffness(element->type, &beam_geometry,
-                                                section, material, stiffness,
-                                                error);
+                                                section, &resolved_material,
+                                                stiffness, error);
                 }
             } else if (info->category == CCX_CATEGORY_SHELL) {
-                status = build_shell_geometry(model, element, section,
-                                              &shell_geometry, error);
+                status = analysis_resolve_element_material(
+                    model, element, material, temperature_total,
+                    &resolved_material, error);
                 if (status == CCX_OK) {
-                    status = ccx_shell_stiffness(&shell_geometry, material,
+                    status = build_shell_geometry(model, element, section,
+                                                  &shell_geometry, error);
+                }
+                if (status == CCX_OK) {
+                    status = ccx_shell_stiffness(&shell_geometry,
+                                                 &resolved_material,
                                                  stiffness, error);
                 }
             } else {
                 status = build_solid_geometry(model, element, section,
                                               &solid_geometry, error);
+                if (status == CCX_OK) {
+                    status = analysis_set_solid_temperature(
+                        model, element, temperature_total, &solid_geometry,
+                        error);
+                }
                 if (status == CCX_OK) {
                     status = ccx_solid_stiffness(&solid_geometry, material,
                                                  stiffness, error);
@@ -1474,35 +1607,56 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
             status = build_solid_geometry(model, element, section,
                                           &solid_geometry, error);
             if (status == CCX_OK) {
+                status = analysis_set_solid_temperature(
+                    model, element, temperature_total, &solid_geometry,
+                    error);
+            }
+            if (status == CCX_OK) {
                 status = ccx_solid_thermal_load(&solid_geometry, material,
                                                 nodal_temperature, local_load,
                                                 error);
             }
         } else if (info->category == CCX_CATEGORY_TRUSS) {
-            status = ccx_truss_geometry(
-                model->nodes[element->node_index[0]].xyz,
-                model->nodes[element->node_index[1]].xyz,
-                &truss_geometry, error);
+            status = analysis_resolve_element_material(
+                model, element, material, temperature_total,
+                &resolved_material, error);
+            if (status == CCX_OK) {
+                status = ccx_truss_geometry(
+                    model->nodes[element->node_index[0]].xyz,
+                    model->nodes[element->node_index[1]].xyz,
+                    &truss_geometry, error);
+            }
             if (status == CCX_OK) {
                 status = ccx_truss_thermal_load(
-                    &truss_geometry, material, section->area,
+                    &truss_geometry, &resolved_material, section->area,
                     nodal_temperature, local_load, error);
             }
         } else if (info->category == CCX_CATEGORY_BEAM) {
-            status = build_beam_geometry(model, element, section,
-                                         &beam_geometry, error);
+            status = analysis_resolve_element_material(
+                model, element, material, temperature_total,
+                &resolved_material, error);
+            if (status == CCX_OK) {
+                status = build_beam_geometry(model, element, section,
+                                             &beam_geometry, error);
+            }
             if (status == CCX_OK) {
                 status = ccx_beam_thermal_load(
-                    element->type, &beam_geometry, section, material,
+                    element->type, &beam_geometry, section,
+                    &resolved_material,
                     nodal_temperature, local_load, error);
             }
         } else {
-            status = build_shell_geometry(model, element, section,
-                                          &shell_geometry, error);
+            status = analysis_resolve_element_material(
+                model, element, material, temperature_total,
+                &resolved_material, error);
+            if (status == CCX_OK) {
+                status = build_shell_geometry(model, element, section,
+                                              &shell_geometry, error);
+            }
             if (status == CCX_OK) {
                 status = ccx_shell_thermal_load(
-                    &shell_geometry, material, nodal_temperature, local_load,
-                    error);
+                    &shell_geometry, &resolved_material, nodal_temperature,
+                    local_load, error);
             }
         }
         if (status != CCX_OK) {
@@ -1655,6 +1809,15 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
         material = &model->materials[section->material_index];
         for (a = 0; a < element->node_count; ++a) {
             nodal_temperature[a] = temperature_change[element->node_index[a]];
+        }
+        if (info->category != CCX_CATEGORY_SOLID) {
+            status = analysis_resolve_element_material(
+                model, element, material, temperature_total,
+                &resolved_material, error);
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
+            material = &resolved_material;
         }
         if (info->category == CCX_CATEGORY_TRUSS) {
             status = ccx_truss_geometry(
@@ -1853,6 +2016,11 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
             if (status != CCX_OK) {
                 goto cleanup;
             }
+            status = analysis_set_solid_temperature(
+                model, element, temperature_total, &solid_geometry, error);
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
             ip = 0;
             status = ccx_solid_integration_results(
                 &solid_geometry, material, local_displacement, nodal_temperature,
@@ -1993,6 +2161,7 @@ cleanup:
     free(fixed);
     free(active);
     free(temperature_change);
+    free(temperature_total);
     free(node_weights);
     if (status != CCX_OK) {
         ccx_static_result_free(result);
@@ -2078,6 +2247,7 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
     CcxSolidGeometry solid_geometry;
     CcxBeamGeometry beam_geometry;
     CcxShellGeometry shell_geometry;
+    CcxMaterial eigen_material;
     int is_buckling;
     int status;
     int a;
@@ -2310,6 +2480,14 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
         } else {
             section = &model->sections[element->section_index];
             material = &model->materials[section->material_index];
+            if (info->category != CCX_CATEGORY_SOLID) {
+                status = analysis_resolve_element_material(
+                    model, element, material, NULL, &eigen_material, error);
+                if (status != CCX_OK) {
+                    goto cleanup;
+                }
+                material = &eigen_material;
+            }
             if (info->category == CCX_CATEGORY_TRUSS) {
                 status = ccx_truss_geometry(
                     model->nodes[element->node_index[0]].xyz,

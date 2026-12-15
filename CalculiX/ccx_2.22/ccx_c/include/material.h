@@ -5,6 +5,10 @@
 
 int ccx_elastic_axial(const CcxMaterial *material, double strain, double *stress,
                       double *tangent, CcxError *error);
+int ccx_elastic_axial_temperature(const CcxMaterial *material,
+                                  double temperature, double strain,
+                                  double *stress, double *tangent,
+                                  CcxError *error);
 
 /*
  * 形成各向同性线弹性 6x6 材料矩阵，按 xx、yy、zz、xy、xz、yz 分量排列。
@@ -14,6 +18,11 @@ int ccx_elastic_axial(const CcxMaterial *material, double strain, double *stress
 int ccx_elastic_solid_matrix(const CcxMaterial *material, int dimension,
                              int plane_strain, double stiffness[36],
                              CcxError *error);
+int ccx_elastic_solid_matrix_temperature(const CcxMaterial *material,
+                                         double temperature, int dimension,
+                                         int plane_strain,
+                                         double stiffness[36],
+                                         CcxError *error);
 
 /*
  * 计算常热膨胀系数下的总热应变向量。
@@ -22,5 +31,19 @@ int ccx_elastic_solid_matrix(const CcxMaterial *material, int dimension,
 int ccx_elastic_thermal_strain(const CcxMaterial *material,
                                double temperature_change, double strain[6],
                                CcxError *error);
+int ccx_elastic_thermal_strain_temperature(const CcxMaterial *material,
+                                           double current_temperature,
+                                           double initial_temperature,
+                                           double strain[6], CcxError *error);
+
+int ccx_material_elastic_properties(const CcxMaterial *material,
+                                    double temperature, double *young,
+                                    double *poisson, CcxError *error);
+int ccx_material_expansion_coefficient(const CcxMaterial *material,
+                                       double temperature, double *expansion,
+                                       CcxError *error);
+int ccx_material_resolve_temperature(const CcxMaterial *material,
+                                     double temperature,
+                                     CcxMaterial *resolved, CcxError *error);
 
 #endif
