@@ -570,6 +570,124 @@ static int write_dat_contact(const CcxModel *model,
 }
 
 /*
+ * 判断单条接触状态是否属于 *CONTACT PRINT 的 SLAVE/MASTER 面过滤范围。
+ * model：模型；spec：分析请求；status：接触状态；include：输出是否包含；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，接触对索引无效返回 CCX_ERR_MODEL。
+ */
+static int contact_print_selected(const CcxModel *model,
+                                  const CcxAnalysisSpec *spec,
+                                  const CcxContactStatus *status,
+                                  int *include, CcxError *error)
+{
+    const CcxContactPair *pair;
+
+    *include = 0;
+    if (status->pair_index < 0 ||
+        status->pair_index >= model->contact_pair_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "接触状态引用了无效的接触对");
+        return error->code;
+    }
+    pair = &model->contact_pairs[status->pair_index];
+    if (spec->contact_print_slave[0] != '\0' &&
+        !ccx_names_equal(model->surfaces[pair->slave_surface].name,
+                         spec->contact_print_slave)) {
+        return CCX_OK;
+    }
+    if (spec->contact_print_master[0] != '\0' &&
+        !ccx_names_equal(model->surfaces[pair->master_surface].name,
+                         spec->contact_print_master)) {
+        return CCX_OK;
+    }
+    *include = 1;
+    return CCX_OK;
+}
+
+/*
+ * 按 *CONTACT PRINT 请求在 DAT 文件中写出接触位移和接触应力块。
+ * CDIS 块每行给出从节点号、法向相对接触位移（即间隙 COPEN）以及局部
+ * 切向基下的两个相对位移分量；CSTR 块每行给出从节点号、接触压力以及
+ * 局部切向基下的两个切向接触应力分量。未激活从节点仍输出，压力和切向
+ * 应力为零；可通过 SLAVE/MASTER 面过滤记录。
+ * model：模型；spec：分析请求；result：静力结果；file：输出文件；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，接触对无效或写入失败返回相应错误码。
+ */
+static int write_dat_contact_print(const CcxModel *model,
+                                   const CcxAnalysisSpec *spec,
+                                   const CcxStaticResult *result, FILE *file,
+                                   CcxError *error)
+{
+    ccx_int i;
+    int status;
+
+    if (spec->contact_print_frequency == 0.0 ||
+        (!spec->contact_print_cdis && !spec->contact_print_cstr)) {
+        return CCX_OK;
+    }
+    if (spec->contact_print_cdis) {
+        if (write_text(file,
+                       "\n relative contact displacement (slave node,"
+                       "normal,tang1,tang2) for all contact elements and "
+                       "time %14.7E\n\n",
+                       spec->step_time) == EOF) {
+            goto failure;
+        }
+        for (i = 0; i < result->contact_status_count; ++i) {
+            const CcxContactStatus *contact = &result->contact_statuses[i];
+            int include = 0;
+
+            status = contact_print_selected(model, spec, contact, &include,
+                                            error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            if (!include) {
+                continue;
+            }
+            if (write_text(file, "%10" PRId64 " %13.6E %13.6E %13.6E\n",
+                           model->nodes[contact->slave_node_index].id,
+                           contact->gap, contact->local_relative[0],
+                           contact->local_relative[1]) == EOF) {
+                goto failure;
+            }
+        }
+    }
+    if (spec->contact_print_cstr) {
+        if (write_text(file,
+                       "\n contact stress (slave node,press,tang1,tang2) "
+                       "for all contact elements and time %14.7E\n\n",
+                       spec->step_time) == EOF) {
+            goto failure;
+        }
+        for (i = 0; i < result->contact_status_count; ++i) {
+            const CcxContactStatus *contact = &result->contact_statuses[i];
+            int include = 0;
+
+            status = contact_print_selected(model, spec, contact, &include,
+                                            error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            if (!include) {
+                continue;
+            }
+            if (write_text(file, "%10" PRId64 " %13.6E %13.6E %13.6E\n",
+                           model->nodes[contact->slave_node_index].id,
+                           contact->pressure, contact->local_traction[0],
+                           contact->local_traction[1]) == EOF) {
+                goto failure;
+            }
+        }
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入 .dat 接触打印块失败");
+    return error->code;
+}
+
+/*
  * 写出 .dat 文件，按请求包含节点位移、节点转角、节点温度、节点反力、单元
  * 应变、单元应力、离心力和等效塑性应变打印块。
  * model：模型；spec：分析请求；result：静力结果；file：输出文件；
@@ -581,10 +699,14 @@ int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
                           CcxError *error)
 {
     int status;
+    int contact_print;
 
+    contact_print = (spec->contact_print_frequency != 0.0 &&
+                     (spec->contact_print_cdis ||
+                      spec->contact_print_cstr)) ? 1 : 0;
     if (spec->node_print_u || spec->node_print_rot || spec->node_print_nt ||
         spec->node_print_rf || spec->el_print_s || spec->el_print_e ||
-        spec->el_print_peeq || spec->el_print_cent) {
+        spec->el_print_peeq || spec->el_print_cent || contact_print) {
         if (write_text(file, "\n                        S T E P       1\n\n\n"
                              "                                INCREMENT     1\n")
                 == EOF) {
@@ -647,6 +769,12 @@ int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
     }
     if (result->contact_status_count > 0) {
         status = write_dat_contact(model, result, file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (contact_print) {
+        status = write_dat_contact_print(model, spec, result, file, error);
         if (status != CCX_OK) {
             return status;
         }

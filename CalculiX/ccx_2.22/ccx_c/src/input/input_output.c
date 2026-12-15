@@ -392,3 +392,230 @@ int handle_el_file(CcxParserState *state, const CcxKeyword *keyword)
     begin_block(state, BLOCK_EL_FILE);
     return CCX_OK;
 }
+
+/*
+ * 解析 *CONTACT FILE 的一行输出分量，支持 CDISP/CDIS 接触位移和
+ * CSTRESS/CSTR 接触应力；CELS 接触能尚未实现，明确报错。
+ * state：解析器状态；fields：数据字段；count：字段数量。
+ * 返回值：成功返回 CCX_OK，出现未支持分量返回 CCX_ERR_UNSUPPORTED。
+ */
+int parse_contact_file_data(CcxParserState *state, char *fields[], int count)
+{
+    int i;
+
+    if (count == 0) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*CONTACT FILE 数据行为空");
+        return state->error->code;
+    }
+    for (i = 0; i < count; ++i) {
+        if (ccx_names_equal(fields[i], "CDISP") ||
+            ccx_names_equal(fields[i], "CDIS")) {
+            state->spec->contact_file_cdisp = 1;
+        } else if (ccx_names_equal(fields[i], "CSTRESS") ||
+                   ccx_names_equal(fields[i], "CSTR")) {
+            state->spec->contact_file_cstress = 1;
+        } else if (ccx_names_equal(fields[i], "CELS")) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*CONTACT FILE 的 CELS 接触能输出尚未实现");
+            return state->error->code;
+        } else {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*CONTACT FILE 不支持输出项 %s", fields[i]);
+            return state->error->code;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 解析 *CONTACT PRINT 的一行输出分量，支持 CDIS/CDISP 接触位移和
+ * CSTR/CSTRESS 接触应力；CELS、CNUM、CF 等接触能/接触力分量尚未
+ * 实现，明确报错。
+ * state：解析器状态；fields：数据字段；count：字段数量。
+ * 返回值：成功返回 CCX_OK，出现未支持分量返回 CCX_ERR_UNSUPPORTED。
+ */
+int parse_contact_print_data(CcxParserState *state, char *fields[], int count)
+{
+    int i;
+
+    if (count == 0) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*CONTACT PRINT 数据行为空");
+        return state->error->code;
+    }
+    for (i = 0; i < count; ++i) {
+        if (ccx_names_equal(fields[i], "CDIS") ||
+            ccx_names_equal(fields[i], "CDISP")) {
+            state->spec->contact_print_cdis = 1;
+        } else if (ccx_names_equal(fields[i], "CSTR") ||
+                   ccx_names_equal(fields[i], "CSTRESS")) {
+            state->spec->contact_print_cstr = 1;
+        } else if (ccx_names_equal(fields[i], "CELS")) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*CONTACT PRINT 的 CELS 接触能输出尚未实现");
+            return state->error->code;
+        } else if (ccx_names_equal(fields[i], "CNUM") ||
+                   ccx_names_equal(fields[i], "CF") ||
+                   ccx_names_equal(fields[i], "CFN") ||
+                   ccx_names_equal(fields[i], "CFS")) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*CONTACT PRINT 的接触力分量 %s 尚未实现",
+                          fields[i]);
+            return state->error->code;
+        } else {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*CONTACT PRINT 不支持输出项 %s", fields[i]);
+            return state->error->code;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 处理 *CONTACT PRINT 关键字：建立接触位移/接触应力 DAT 打印请求，
+ * 支持 FREQUENCY、SLAVE 和 MASTER 选项。仅允许位于未结束的静力分析步内。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int handle_contact_print(CcxParserState *state, const CcxKeyword *keyword)
+{
+    static const char *const allowed[] = {"FREQUENCY", "SLAVE", "MASTER"};
+    const char *slave;
+    const char *master;
+    const char *frequency;
+    int status;
+
+    if (!state->spec->has_step || !state->spec->has_static ||
+        state->spec->step_closed) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*CONTACT PRINT 必须位于未结束的静力分析步内");
+        return state->error->code;
+    }
+    if (state->contact_print_seen) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*CONTACT PRINT 重复定义");
+        return state->error->code;
+    }
+    status = validate_options(keyword, allowed,
+                              sizeof(allowed) / sizeof(allowed[0]), state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    slave = find_option(keyword, "SLAVE");
+    if (slave != NULL) {
+        if (ccx_model_find_surface(state->model, slave) == CCX_INDEX_NONE) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*CONTACT PRINT 引用了不存在的从面：%s", slave);
+            return state->error->code;
+        }
+        if (strlen(slave) >= sizeof(state->spec->contact_print_slave)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "SLAVE 面名称过长");
+            return state->error->code;
+        }
+        snprintf(state->spec->contact_print_slave,
+                 sizeof(state->spec->contact_print_slave), "%s", slave);
+    } else {
+        state->spec->contact_print_slave[0] = '\0';
+    }
+    master = find_option(keyword, "MASTER");
+    if (master != NULL) {
+        if (ccx_model_find_surface(state->model, master) == CCX_INDEX_NONE) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*CONTACT PRINT 引用了不存在的主面：%s", master);
+            return state->error->code;
+        }
+        if (strlen(master) >= sizeof(state->spec->contact_print_master)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "MASTER 面名称过长");
+            return state->error->code;
+        }
+        snprintf(state->spec->contact_print_master,
+                 sizeof(state->spec->contact_print_master), "%s", master);
+    } else {
+        state->spec->contact_print_master[0] = '\0';
+    }
+    frequency = find_option(keyword, "FREQUENCY");
+    if (frequency != NULL) {
+        status = parse_frequency_option(frequency,
+                                        &state->spec->contact_print_frequency,
+                                        state);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    state->contact_print_seen = 1;
+    begin_block(state, BLOCK_CONTACT_PRINT);
+    return CCX_OK;
+}
+
+/*
+ * 处理 *CONTACT FILE 关键字：建立接触位移/接触应力 FRD 输出请求，
+ * 支持 FREQUENCY、OUTPUT=3D 和 NSET 节点过滤选项。仅允许位于未结束的
+ * 静力分析步内。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int handle_contact_file(CcxParserState *state, const CcxKeyword *keyword)
+{
+    static const char *const allowed[] = {"FREQUENCY", "OUTPUT", "NSET"};
+    const char *output;
+    const char *nset;
+    const char *frequency;
+    ccx_int frequency_value;
+    int status;
+
+    if (!state->spec->has_step || !state->spec->has_static ||
+        state->spec->step_closed) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*CONTACT FILE 必须位于未结束的静力分析步内");
+        return state->error->code;
+    }
+    if (state->contact_file_seen) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*CONTACT FILE 重复定义");
+        return state->error->code;
+    }
+    status = validate_options(keyword, allowed,
+                              sizeof(allowed) / sizeof(allowed[0]), state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    output = find_option(keyword, "OUTPUT");
+    if (output != NULL && !ccx_names_equal(output, "3D")) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "当前实现只支持 *CONTACT FILE,OUTPUT=3D");
+        return state->error->code;
+    }
+    nset = find_option(keyword, "NSET");
+    if (nset != NULL) {
+        if (ccx_model_find_node_set(state->model, nset) == CCX_INDEX_NONE) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*CONTACT FILE 引用了不存在的节点集合：%s", nset);
+            return state->error->code;
+        }
+        if (strlen(nset) >= sizeof(state->spec->contact_file_nset)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "NSET 名称过长");
+            return state->error->code;
+        }
+        snprintf(state->spec->contact_file_nset,
+                 sizeof(state->spec->contact_file_nset), "%s", nset);
+    } else {
+        state->spec->contact_file_nset[0] = '\0';
+    }
+    frequency = find_option(keyword, "FREQUENCY");
+    if (frequency != NULL) {
+        if (!ccx_parse_int64(frequency, &frequency_value) ||
+            frequency_value < 0 || frequency_value > INT_MAX) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*CONTACT FILE 的 FREQUENCY 必须为非负整数且不超过 INT_MAX");
+            return state->error->code;
+        }
+        state->spec->contact_file_frequency = (double)frequency_value;
+    }
+    state->contact_file_seen = 1;
+    begin_block(state, BLOCK_CONTACT_FILE);
+    return CCX_OK;
+}

@@ -109,6 +109,15 @@ typedef struct CcxAnalysisSpec {
     int node_print_v;                           /* 是否在 DAT 打印节点速度。 */
     int el_file_ener;                           /* 是否输出单元应变能到 FRD。 */
     int el_file_frequency;                      /* 单元文件输出间隔，0 表示仅末端。 */
+    int contact_file_cdisp;                     /* *CONTACT FILE 是否请求接触位移。 */
+    int contact_file_cstress;                   /* *CONTACT FILE 是否请求接触应力。 */
+    double contact_file_frequency;              /* *CONTACT FILE 输出频率，0 表示关闭。 */
+    char contact_file_nset[CCX_NAME_MAX];       /* *CONTACT FILE 节点过滤集合，空串表示全部。 */
+    int contact_print_cdis;                     /* *CONTACT PRINT 是否请求接触位移。 */
+    int contact_print_cstr;                     /* *CONTACT PRINT 是否请求接触应力。 */
+    double contact_print_frequency;             /* *CONTACT PRINT 输出频率，0 表示关闭。 */
+    char contact_print_slave[CCX_NAME_MAX];     /* *CONTACT PRINT 从面过滤名，空串表示全部。 */
+    char contact_print_master[CCX_NAME_MAX];    /* *CONTACT PRINT 主面过滤名，空串表示全部。 */
 } CcxAnalysisSpec;
 
 /*
@@ -122,8 +131,13 @@ typedef struct CcxContactStatus {
     int active;                        /* 1 表示接触激活。 */
     int stick;                         /* 1 表示粘着或无摩擦，0 表示滑动。 */
     double gap;                        /* 当前法向间隙。 */
+    double tangent1[3];                /* 主面投影点局部切向基第一向量。 */
+    double tangent2[3];                /* 主面投影点局部切向基第二向量。 */
     double pressure;                   /* 法向接触压力。 */
     double traction[3];                /* 从节点处物理切向接触应力向量。 */
+    double local_traction[2];          /* 切向接触应力的局部切向基分量。 */
+    double local_relative[2];          /* 相对接触位移的局部切向基分量。 */
+    double relative_displacement[3];   /* 从节点相对主面插值位移。 */
     double slip;                       /* 累计滑移量。 */
     double xi;                         /* 主面投影自然坐标 xi。 */
     double eta;                        /* 主面投影自然坐标 eta。 */

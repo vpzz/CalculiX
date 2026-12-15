@@ -27,6 +27,66 @@ static void contact_cross3(const double a[3], const double b[3],
 }
 
 /*
+ * 由主面自然切向和单位法向构造投影点处的局部正交切向基。
+ * tangent_r、tangent_s：主面形函数对自然坐标的导数向量；
+ * normal：主面单位法向；tangent1、tangent2：输出单位正交切向向量，
+ * 满足 tangent2 = normal × tangent1。优先取 tangent_r 方向，退化时依次
+ * 回退到 tangent_s 和与法向最不平行的整体坐标轴。
+ */
+static void contact_tangent_basis(const double tangent_r[3],
+                                  const double tangent_s[3],
+                                  const double normal[3],
+                                  double tangent1[3],
+                                  double tangent2[3])
+{
+    double candidate[3];
+    double axis[3];
+    double length;
+    double projection;
+    int a;
+
+    for (a = 0; a < 3; ++a) {
+        candidate[a] = tangent_r[a];
+    }
+    length = contact_norm3(candidate);
+    if (!(length > 1.0e-20)) {
+        for (a = 0; a < 3; ++a) {
+            candidate[a] = tangent_s[a];
+        }
+        length = contact_norm3(candidate);
+    }
+    if (length > 1.0e-20) {
+        projection = contact_dot3(candidate, normal);
+        for (a = 0; a < 3; ++a) {
+            candidate[a] -= projection * normal[a];
+        }
+        length = contact_norm3(candidate);
+    }
+    if (!(length > 1.0e-20)) {
+        axis[0] = 0.0;
+        axis[1] = 0.0;
+        axis[2] = 0.0;
+        if (fabs(normal[0]) < 0.9) {
+            axis[0] = 1.0;
+        } else if (fabs(normal[1]) < 0.9) {
+            axis[1] = 1.0;
+        } else {
+            axis[2] = 1.0;
+        }
+        contact_cross3(axis, normal, candidate);
+        length = contact_norm3(candidate);
+    }
+    for (a = 0; a < 3; ++a) {
+        tangent1[a] = candidate[a] / length;
+    }
+    contact_cross3(normal, tangent1, tangent2);
+    length = contact_norm3(tangent2);
+    for (a = 0; a < 3; ++a) {
+        tangent2[a] /= length;
+    }
+}
+
+/*
  * 计算三维向量长度。
  * vector：长度为 3 的向量。
  * 返回值：欧氏范数。
@@ -429,6 +489,10 @@ int contact_project_surface(const CcxSurface *surface,
                 projection->normal[scan] =
                     (double)face->orientation * normal[scan] / normal_length;
             }
+            contact_tangent_basis(tangent_r, tangent_s,
+                                  projection->normal,
+                                  projection->tangent1,
+                                  projection->tangent2);
             for (scan = 0; scan < face->node_count; ++scan) {
                 projection->master_nodes[scan] = face->node_indices[scan];
                 projection->weights[scan] = weights[scan];

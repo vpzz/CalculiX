@@ -659,3 +659,17 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | `test_contact_linear_fields_block` | 三字段 LINEAR 压缩：压力满足扩展公式且合力 10、反力平衡；张拉（上拉总载 0.5）：负压力状态、各节点满足公式、接触合力 +0.5 平衡上拉载荷；三字段 LINEAR+`*FRICTION` 粘着、压力满足扩展公式、切向合力 -1、反力平衡 | 通过 |
 | 回归与完整验证 | 阶段1至阶段39全部自建测试、22 个官方算例 49 项比较、阶段9集成检查 4 组；阶段40 `make clean` + `make test`、ASan/UBSan 完整 `make test`、恢复普通干净构建后再次完整 `make test` | 全部通过；阶段40未新增官方算例 |
 
+
+## 阶段41接触结果输出扩展自建测试
+
+阶段41未新建独立 C 测试程序；在 `tests/test_contact.c` 新增 5 个接触输出文本解析/查找辅助函数、1 个错误期望辅助函数和 4 个测试函数，并扩展 `test_contact_projection_and_friction`。自建断言总数由 33780 增至 33894（`test_contact` 379→493，+114；`test_core` 427、`test_solids` 5796、`test_structures` 11495、`test_eigen` 1465、`test_nlgeom` 6102、`test_material` 5978、`test_dynamics` 456、`test_beam_section` 78、`test_hyperelastic` 1604 保持不变）；阶段41未新增官方自动算例（官方 `contact10.inp` 等接触输出算例依赖面面接触、`NLGEOM`、多分析步、`CELS` 等未支持组合），保持 22 个官方算例、49 项比较与阶段9集成检查 4 组全部回归通过。
+
+| 测试程序/函数 | 新增/更新覆盖 | 结果或关键检查 |
+| --- | --- | --- |
+| 辅助：`parse_frd_contact_line`、`frd_contact_row`、`count_frd_contact_rows`、`parse_dat_contact_line`、`dat_contact_lookup`、`expect_contact_output_error` | 解析 FRD ` -1` 行节点号+6 分量与 DAT 节点号+3 分量；按块头统计/查找节点行；构造标准接触模型错误输入并调用 `expect_parse_error` | 通过 |
+| `test_contact_projection_and_friction`（扩展） | 主面投影切向基单位正交且与法向正交；滑动状态 `local_traction` 等于物理切向应力在局部基上的投影、`local_relative` 只含切向分量；分离后 `local_traction` 为零且局部相对位移保留 | 通过 |
+| `test_contact_output_parser` | `*CONTACT PRINT`/`*CONTACT FILE` 正例保存分量、频率 `2/3`、`SLAVE=SSLAV`、`MASTER=SMAST`、`NSET=NSLAV`、`OUTPUT=3D`；`CDIS/CSTR` 与 `CDISP/CSTRESS` 别名等价；`FREQUENCY=0` 空块成功且输出关闭；第二分析步开始后分量、频率和过滤条件全部复位；错误：未知分量 `CNUM`/`FOO`、`CELS`、未知选项 `TOTALS=YES`/`GLOBAL=YES`、未知从面/主面/NSET、负频率、`OUTPUT=2D`、缺分量行、重复定义、步外、`*DYNAMIC`/`*FREQUENCY` 步、无 `*CONTACT PAIR` | 通过 |
+| `test_contact_output_blocks` | 无摩擦双立方体接触：结果四条状态；`.dat` 保留 `contact status` 表并含 CDIS/CSTR 标题（各 4 行）；`.frd` 含 ` -4  CONTACT     6    1` 与 `COPEN/CSLIP1/CSLIP2/CPRESS/CSHEAR1/CSHEAR2` 分量标题且 4 行；逐节点 DAT/FRD 数值等于状态 `gap/local_relative/pressure/local_traction`（`gap≈-1e-5`、`pressure≈10`、剪切/滑移为零） | 通过 |
+| `test_contact_output_inactive_and_filters` | 五节点从面（9–13）中节点 13 与主面间隙约 1，状态 `active=0`、`pressure=0`、`local_traction=0`；未过滤时 FRD 5 行、DAT CDIS 5 行且节点 13 行输出间隙与零压力/剪切；设置 `contact_file_nset=NSLAV` 后 FRD 4 行且节点 13 缺失；`SLAVE=SMAST` 不匹配时 DAT CDIS/CSTR 均 0 行（保留标题）；`SLAVE=SSLAV,MASTER=SMAST` 匹配时恢复 5 行 | 通过 |
+| `test_contact_output_friction_sliding` | 位移控制（顶面施加 `x=0.2`、法向载荷 -2.5、`mu=0.5`）摩擦接触：全部激活、出现 `stick=0` 且 `slip>0`；每个状态局部切向基单位化，`local_traction/local_relative` 与整体 `traction/relative_displacement` 投影一致；非零局部剪切/滑移分量；逐节点 DAT CSTR/CDIS 与 FRD CONTACT 六分量数值与状态一致（FRD `CSHEAR`/`CSLIP` 非零） | 通过 |
+| 回归与完整验证 | 阶段1至阶段40全部自建测试、22 个官方算例 49 项比较、阶段9集成检查 4 组；阶段41 `make clean` + `make test`、ASan/UBSan 完整 `make test`、恢复普通干净构建后再次完整 `make test` | 全部通过；阶段41未新增官方算例 |

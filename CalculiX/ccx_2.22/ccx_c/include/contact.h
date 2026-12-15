@@ -20,6 +20,8 @@ typedef struct CcxContactProjection {
     double eta;                         /* 面自然坐标 eta。 */
     double point[3];                    /* 最近投影点整体坐标。 */
     double normal[3];                   /* 主面朝外单位法向。 */
+    double tangent1[3];                 /* 投影点局部切向基第一向量。 */
+    double tangent2[3];                 /* 投影点局部切向基第二向量。 */
     double distance;                    /* 点与投影点之间的距离。 */
     int master_node_count;              /* 主面节点数量。 */
     ccx_int master_nodes[CCX_CONTACT_MAX_FACE_NODES]; /* 主面节点索引。 */
@@ -39,8 +41,12 @@ typedef struct CcxContactNodeState {
     double eta;                         /* 主面投影自然坐标 eta。 */
     double gap;                         /* 当前法向间隙，负值为过盈。 */
     double normal[3];                   /* 接触主面朝外单位法向。 */
+    double tangent1[3];                 /* 投影点局部切向基第一向量。 */
+    double tangent2[3];                 /* 投影点局部切向基第二向量。 */
     double pressure;                    /* 法向接触压力。 */
     double traction[3];                 /* 物理切向接触应力向量。 */
+    double local_traction[2];           /* 切向接触应力在局部切向基下的分量。 */
+    double local_relative[2];           /* 相对位移在局部切向基下的分量。 */
     double slip;                        /* 累计滑移量。 */
     double relative_displacement[3];    /* 已提交相对位移向量。 */
 } CcxContactNodeState;

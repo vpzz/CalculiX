@@ -380,10 +380,21 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
         state->spec->node_print_frequency = 1.0;
         state->spec->el_print_elset[0] = '\0';
         state->spec->node_print_nset[0] = '\0';
+        state->spec->contact_file_cdisp = 0;
+        state->spec->contact_file_cstress = 0;
+        state->spec->contact_file_frequency = 1.0;
+        state->spec->contact_file_nset[0] = '\0';
+        state->spec->contact_print_cdis = 0;
+        state->spec->contact_print_cstr = 0;
+        state->spec->contact_print_frequency = 1.0;
+        state->spec->contact_print_slave[0] = '\0';
+        state->spec->contact_print_master[0] = '\0';
         state->node_print_seen = 0;
         state->el_print_seen = 0;
         state->node_file_seen = 0;
         state->el_file_seen = 0;
+        state->contact_print_seen = 0;
+        state->contact_file_seen = 0;
     }
     ++state->spec->step_count;
     state->spec->has_step = 1;

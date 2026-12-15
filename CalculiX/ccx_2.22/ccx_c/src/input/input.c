@@ -336,6 +336,22 @@ static int finish_block(CcxParserState *state)
             status = state->error->code;
         }
         break;
+    case BLOCK_CONTACT_PRINT:
+        if (state->block_data_count == 0 &&
+            state->spec->contact_print_frequency != 0.0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "*CONTACT PRINT 缺少输出分量行");
+            status = state->error->code;
+        }
+        break;
+    case BLOCK_CONTACT_FILE:
+        if (state->block_data_count == 0 &&
+            state->spec->contact_file_frequency != 0.0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "*CONTACT FILE 缺少输出分量行");
+            status = state->error->code;
+        }
+        break;
     case BLOCK_DENSITY:
     case BLOCK_FREQUENCY:
     case BLOCK_BUCKLE:
@@ -510,6 +526,22 @@ static int finish_block(CcxParserState *state)
         !state->spec->node_print_v) {
         ccx_error_set(state->error, CCX_ERR_INPUT, line,
                       "*NODE PRINT 的输出项必须包含 U、ROT、NT、V 或 RF");
+        status = state->error->code;
+    }
+    if (status == CCX_OK && state->block == BLOCK_CONTACT_PRINT &&
+        state->spec->contact_print_frequency != 0.0 &&
+        !state->spec->contact_print_cdis &&
+        !state->spec->contact_print_cstr) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                      "*CONTACT PRINT 的输出项必须包含 CDIS 或 CSTR");
+        status = state->error->code;
+    }
+    if (status == CCX_OK && state->block == BLOCK_CONTACT_FILE &&
+        state->spec->contact_file_frequency != 0.0 &&
+        !state->spec->contact_file_cdisp &&
+        !state->spec->contact_file_cstress) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                      "*CONTACT FILE 的输出项必须包含 CDISP 或 CSTRESS");
         status = state->error->code;
     }
     if (status == CCX_OK && state->block == BLOCK_KINEMATIC) {
@@ -702,6 +734,12 @@ static int process_data_line(CcxParserState *state, char *line)
     case BLOCK_EL_FILE:
         status = parse_el_file_data(state, fields, count);
         break;
+    case BLOCK_CONTACT_PRINT:
+        status = parse_contact_print_data(state, fields, count);
+        break;
+    case BLOCK_CONTACT_FILE:
+        status = parse_contact_file_data(state, fields, count);
+        break;
     case BLOCK_DLOAD:
         status = parse_dload_data(state, fields, count);
         break;
@@ -878,6 +916,10 @@ static int process_keyword_line(CcxParserState *state, char *line)
         status = handle_node_file(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*EL FILE")) {
         status = handle_el_file(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*CONTACT FILE")) {
+        status = handle_contact_file(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*CONTACT PRINT")) {
+        status = handle_contact_print(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*BEAM SECTION")) {
         status = handle_beam_section(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*SHELL SECTION")) {
@@ -1034,6 +1076,18 @@ static int validate_final_state(CcxParserState *state)
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                           "接触对引用了未定义的相互作用：%s",
                           pair->interaction);
+            return state->error->code;
+        }
+    }
+    if (((state->spec->contact_file_cdisp ||
+          state->spec->contact_file_cstress) &&
+         state->spec->contact_file_frequency != 0.0) ||
+        ((state->spec->contact_print_cdis ||
+          state->spec->contact_print_cstr) &&
+         state->spec->contact_print_frequency != 0.0)) {
+        if (state->model->contact_pair_count <= 0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "接触结果输出请求需要定义 *CONTACT PAIR");
             return state->error->code;
         }
     }

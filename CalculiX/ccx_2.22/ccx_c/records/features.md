@@ -1,4 +1,4 @@
-# 阶段1至阶段9功能与模块对应表（含阶段10至阶段40扩展）
+# 阶段1至阶段9功能与模块对应表（含阶段10至阶段41扩展）
 
 阶段1至阶段9各会话完成报告中的限制已合并去重到 `records/limitations.md`；本文件保留按功能模块和阶段的原始登记。
 
@@ -486,7 +486,7 @@
 
 ## 阶段39线性刚性体约束 ELSET 与模态/屈曲/动力扩展
 
-以下功能在阶段38之后新增，当前有效限制以 `records/limitations.md` 的阶段10至阶段39节为准。
+以下功能在阶段38之后新增，当前有效限制以 `records/limitations.md` 的阶段10至阶段41节为准。
 
 | 功能 | 模块/接口 | 说明与验证 |
 | --- | --- | --- |
@@ -499,7 +499,7 @@
 
 ## 阶段40接触压力-过盈律扩展（TABULAR 与 LINEAR 第二/第三字段）
 
-以下功能在阶段39之后新增，当前有效限制以 `records/limitations.md` 的阶段10至阶段40节为准。
+以下功能在阶段39之后新增，当前有效限制以 `records/limitations.md` 的阶段10至阶段41节为准。
 
 | 功能 | 模块/接口 | 说明与验证 |
 | --- | --- | --- |
@@ -509,3 +509,17 @@
 | 摩擦与缺省切向刚度 | `ccx_contact_workspace_build` 中 `friction_stiffness` 缺省分支 | 非表格行为保持“切向刚度缺省取法向刚度”；TABULAR 无名义法向刚度时按旧程序取首个弹性材料弹性模量的一半，无弹性材料且启用摩擦时明确报错 |
 | 自建测试 | `tests/test_contact.c` 新增 8 个测试函数及接触装配回调/工作区辅助；见 `records/tests.md` | `test_contact` 由 241 增至 379 项（+138），自建断言合计 33642→33780；覆盖 LINEAR 单/两/三字段解析正例与错误、退化与旧行为回归、TABULAR 多点表/字段顺序/点数/严格递增/非有限/重复定义/未知选项/TIED 组合错误、单节点解析压力/切线/端点外推/激活/张拉、双立方体 TABULAR 非线性段/线性等效/摩擦缺省刚度/CLEARANCE/NLGEOM/加载-卸载、LINEAR 扩展字段压缩/张拉/摩擦整分析及各向组合，以及阶段7至阶段39接触与绑定回归；阶段40未新增官方自动算例，保持 22 个官方算例、49 项比较、阶段9集成检查 4 组 |
 
+
+## 阶段41接触结果输出扩展（`*CONTACT FILE`、`*CONTACT PRINT` 与 FRD CONTACT 块）
+
+以下功能在阶段40之后新增，当前有效限制以 `records/limitations.md` 的阶段10至阶段41节为准。
+
+| 功能 | 模块/接口 | 说明与验证 |
+| --- | --- | --- |
+| 接触局部切向基 | `include/contact.h` 的 `CcxContactProjection.tangent1/tangent2`、`CcxContactNodeState.tangent1/tangent2`、`CcxContactStatus.tangent1/tangent2`；`src/contact/contact_geometry.c` 新增局部 `contact_tangent_basis`；`src/contact/contact.c` 的 `contact_evaluate_node_law`、`ccx_contact_fill_result` | 由主面投影自然切向 `tangent_r/tangent_s` 和朝外单位法向构造单位正交右旋基：优先自然 `r` 切向，去法向分量后归一化，退化时依次回退到自然 `s` 切向和与法向最不平行的整体坐标轴，`tangent2 = normal × tangent1`；每次投影写入试验状态并在提交/回滚中随整结构拷贝保持一致；不改变压力/切向应力/间隙/滑移和接触力/切线装配数值 |
+| 局部切向应力与相对滑移分量 | `CcxContactNodeState.local_traction[2]`/`local_relative[2]`、`CcxContactStatus.local_traction[2]`/`local_relative[2]`/`relative_displacement[3]`；`contact_evaluate_node_law` | `local_traction[a]=traction·tangent_{a+1}`（物理切向接触应力的局部投影），`local_relative[a]=relative_displacement·tangent_{a+1}`（相对接触位移的局部切向分量，对应旧程序 CDIS/CSLIP1-2 语义，不是累计滑移标量 `slip`）；激活和分离分支均计算，分离时 `local_traction=0` 而局部相对位移按当前投影保留；`ccx_contact_fill_result` 全部复制到 `CcxContactStatus` |
+| `*CONTACT PRINT` 解析 | `src/input/input_output.c` 新增 `handle_contact_print`/`parse_contact_print_data`；`include/analysis.h` 新增 `contact_print_cdis/cstr/frequency/slave/master`；`src/input/input_internal.h` 新增 `BLOCK_CONTACT_PRINT`/`contact_print_seen`；`src/input/input.c` 块结束/数据分派/解析末校验；`src/input/input_step.c` 步复位；`src/analysis/analysis.c` 默认频率初始化 | 仅允许位于未结束的静力分析步；支持 `FREQUENCY=`（0～`INT_MAX`）、`SLAVE=面名`、`MASTER=面名`；分量支持 `CDIS`/`CDISP` 与 `CSTR`/`CSTRESS`；`CELS`/`CNUM`/`CF`/`CFN`/`CFS` 明确报未实现；重复定义、未知选项/分量、未知面、缺失分量行（频率非零）、非法频率、步外/动力/频率/屈曲和无 `*CONTACT PAIR` 明确报错；`FREQUENCY=0` 允许省略分量行并关闭输出 |
+| `*CONTACT PRINT` DAT 输出 | `src/output/output_dat.c` 新增局部 `contact_print_selected`、`write_dat_contact_print`；`write_dat_file` 步长头条件与调用 | 保留既有 `contact status` 状态表；在其后按请求追加旧程序标题 `relative contact displacement (slave node,normal,tang1,tang2) for all contact elements and time ...`（CDIS：节点号、间隙/法向相对位移、局部切向相对位移）与 `contact stress (slave node,press,tang1,tang2) for all contact elements and time ...`（CSTR：节点号、压力、局部切向接触应力），行格式 `%10节点号 %13.6E %13.6E %13.6E`；按 `SLAVE`/`MASTER` 面名匹配过滤接触对（不区分大小写），不匹配时保留标题无数据行；非激活节点输出间隙和局部相对位移且压力/剪切为零；仅非线性静力最终状态写出 |
+| `*CONTACT FILE` 解析 | `src/input/input_output.c` 新增 `handle_contact_file`/`parse_contact_file_data`；`include/analysis.h` 新增 `contact_file_cdisp/cstress/frequency/nset`；`src/input/input_internal.h` 新增 `BLOCK_CONTACT_FILE`/`contact_file_seen`；`src/input/input.c` 分派与校验；`src/input/input_step.c` 复位 | 仅允许位于未结束的静力分析步；支持 `FREQUENCY=`（0～`INT_MAX`）、`OUTPUT=3D`、`NSET=节点集名`；分量支持 `CDISP`/`CDIS` 与 `CSTRESS`/`CSTR`；`CELS` 与未知分量明确报未实现；重复定义、未知选项/分量/集合、非法频率、非 3D OUTPUT、缺失分量行（频率非零）、步外/动力/频率/屈曲和无 `*CONTACT PAIR` 明确报错；`FREQUENCY=0` 关闭输出 |
+| `*CONTACT FILE` FRD 输出 | `src/output/output_frd.c` 新增局部 `write_frd_contact`；`write_frd_file` 步长头条件与调用 | 写出旧程序格式 ` -4  CONTACT     6    1` 及 ` -5  COPEN/CSLIP1/CSLIP2/CPRESS/CSHEAR1/CSHEAR2` 六个标量分量声明，数据行 ` -1%10节点号` + 6 个 `%12.5E`（`gap`、`local_relative[0/1]`、`pressure`、`local_traction[0/1]`）；按 `CcxContactStatus` 顺序输出全部普通接触从节点，TIED 无状态不输出，分离节点仍输出且压力/剪切为零；`NSET` 按节点号过滤；块位于既有节点/力学结果块之后，仅非线性静力最终状态写出，模态/屈曲/动力不输出 |
+| 自建测试 | `tests/test_contact.c` 新增 5 个 FRD/DAT 接触输出解析查找辅助、`expect_contact_output_error` 与 4 个测试函数，并扩展 `test_contact_projection_and_friction` | 覆盖两类关键字解析正例/别名/`FREQUENCY=0`/步复位与全部错误边界；无摩擦双立方体 DAT/FRD 六分量和标题；未接触从节点 13 的间隙/零应力输出及 NSET/SLAVE/MASTER 匹配与不匹配过滤；位移控制摩擦滑动状态（`stick=0`、非零 `slip`）的局部切向基、局部切向应力/相对位移投影一致性和 DAT/FRD 输出；`test_contact` 379→493 项（+114），自建断言合计 33780→33894；阶段41未新增官方自动算例（官方接触输出算例依赖面面接触/NLGEOM/多分析步/CELS 等未支持组合），保持 22 个官方算例、49 项比较与阶段9集成检查 4 组 |

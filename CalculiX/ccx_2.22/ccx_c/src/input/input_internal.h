@@ -62,6 +62,8 @@ typedef enum CcxBlock {
     BLOCK_NODE_PRINT,
     BLOCK_NODE_FILE,
     BLOCK_EL_FILE,
+    BLOCK_CONTACT_PRINT,
+    BLOCK_CONTACT_FILE,
     BLOCK_DLOAD,
     BLOCK_DSLOAD,
     BLOCK_TEMPERATURE,
@@ -114,6 +116,8 @@ typedef struct CcxParserState {
     int el_file_seen;                                     /* 是否已出现 *EL FILE。 */
     int node_print_seen;                                  /* 是否已出现 *NODE PRINT。 */
     int el_print_seen;                                    /* 是否已出现 *EL PRINT。 */
+    int contact_print_seen;                               /* 是否已出现 *CONTACT PRINT。 */
+    int contact_file_seen;                                /* 是否已出现 *CONTACT FILE。 */
     ccx_int equation_expected;                            /* 当前方程期待的总项数，0 表示等待下一方程。 */
     ccx_int equation_collected;                           /* 当前方程已读取的项数。 */
     CcxMpcTerm equation_terms[CCX_EQUATION_TERM_MAX];     /* 当前方程项缓存。 */
@@ -184,6 +188,8 @@ int parse_el_print_data(CcxParserState *state, char *fields[], int count);
 int parse_node_print_data(CcxParserState *state, char *fields[], int count);
 int parse_node_file_data(CcxParserState *state, char *fields[], int count);
 int parse_el_file_data(CcxParserState *state, char *fields[], int count);
+int parse_contact_print_data(CcxParserState *state, char *fields[], int count);
+int parse_contact_file_data(CcxParserState *state, char *fields[], int count);
 int parse_beam_section_data(CcxParserState *state, char *fields[], int count);
 int parse_shell_section_data(CcxParserState *state, char *fields[], int count);
 int parse_nodal_thickness_data(CcxParserState *state, char *fields[], int count);
@@ -249,6 +255,8 @@ int handle_el_print(CcxParserState *state, const CcxKeyword *keyword);
 int handle_node_print(CcxParserState *state, const CcxKeyword *keyword);
 int handle_node_file(CcxParserState *state, const CcxKeyword *keyword);
 int handle_el_file(CcxParserState *state, const CcxKeyword *keyword);
+int handle_contact_print(CcxParserState *state, const CcxKeyword *keyword);
+int handle_contact_file(CcxParserState *state, const CcxKeyword *keyword);
 int handle_end_step(CcxParserState *state, const CcxKeyword *keyword);
 
 #endif /* INPUT_INTERNAL_H */

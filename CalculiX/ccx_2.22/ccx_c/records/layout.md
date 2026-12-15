@@ -230,3 +230,13 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 修改 `src/input/input_rigid.c`：新增文件内静态函数 `rigid_body_expand_elset`（带中文函数注释），`handle_rigid_body` 支持 `NSET`/`ELSET` 二选一、三维实体单元类型校验、节点去重与 REF/ROT 跳过。
 - 修改 `include/model.h` 与 `src/model/model_rigid.c` 的注释说明（不改变公开接口签名或结构布局）；修改 `src/input/input.c`、`src/analysis/analysis.c`、`src/analysis/analysis_static.c`、`src/analysis/analysis_eigen.c`、`src/analysis/dynamics.c` 的刚性体路径校验/入口，其中 `analysis_eigen.c` 新增屈曲零对角几何刚度正则化逻辑（无新函数）。
 - 修改 `tests/test_structures.c`、`tests/test_eigen.c`、`tests/test_dynamics.c` 增加阶段39测试；`Makefile` 与构建规则不变。
+
+## 阶段41源文件与模块变化
+
+- 阶段41未新增源文件、内部头文件或测试程序，仍在阶段26目录结构下工作，`src/` 下保持 56 个 `.c` 文件和 10 个内部 `.h` 文件，所有 `.c` 文件不超过 1500 行。
+- 修改 `include/contact.h`、`include/analysis.h`：新增接触投影/状态局部切向基与局部分量字段，以及 `CcxAnalysisSpec` 接触文件/打印请求字段。
+- 修改 `src/contact/contact_geometry.c`：新增局部 `contact_tangent_basis`，`contact_project_surface` 填充投影点局部切向基。
+- 修改 `src/contact/contact.c`：`contact_evaluate_node_law` 保存局部切向基并计算 `local_traction`/`local_relative`，`ccx_contact_fill_result` 复制到结果状态。
+- 修改 `src/input/input_output.c`、`src/input/input_internal.h`、`src/input/input.c`、`src/input/input_step.c` 与 `src/analysis/analysis.c`：解析、校验、步复位和默认值 `*CONTACT FILE`/`*CONTACT PRINT`。
+- 修改 `src/output/output_frd.c` 与 `src/output/output_dat.c`：新增 `write_frd_contact`、`contact_print_selected`/`write_dat_contact_print`，接入既有最终静力结果输出路径。
+- 修改 `tests/test_contact.c`：新增接触输出解析/查找辅助和 4 个测试函数并扩展投影/摩擦测试；`Makefile` 与构建规则不变。

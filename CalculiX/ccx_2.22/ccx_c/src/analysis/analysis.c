@@ -28,6 +28,8 @@ void ccx_analysis_spec_init(CcxAnalysisSpec *spec)
     spec->node_print_frequency = 1.0;
     spec->node_file_frequency = 1;
     spec->el_file_frequency = 1;
+    spec->contact_file_frequency = 1.0;
+    spec->contact_print_frequency = 1.0;
 }
 
 /*

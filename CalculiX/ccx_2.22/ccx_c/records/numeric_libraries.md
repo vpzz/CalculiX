@@ -388,3 +388,15 @@
 | 激活阈值与摩擦容量 | `contact_evaluate_node_law` 激活判断 `1e-10*(1+|x|)`/`c0`/`c0*sqrt(area)`/`1e-3*sqrt(area)`；摩擦容量 `mu*|p|`；TABULAR 摩擦缺省刚度取 `0.5*E` | 仅局部标量运算；接触工作区仍由既有 SPOOLES/稠密求解器求解，不改变全局方程规模 |
 | 测试 | `tests/test_contact.c` 新增 6 个测试函数与接触装配回调/工作区辅助 | 仅使用 C 断言、`sqrt`/`atan` 解析公式、接触工作区试验状态、力/切线回调数组和既有结果数组；不引入新比较库、Python 依赖或数值库 |
 
+
+## 阶段41接触结果输出扩展后的数值实现登记
+
+阶段41仍只调用 SPOOLES 和 ARPACK，未引入新的外部数值库或线程；接触局部切向基由主面形函数导数、点积/叉积/平方根直接计算，接触输出解析与 DAT/FRD 文本写出使用 `snprintf`/`fprintf` 风格的既有 `write_text` 路径，不改变求解器、矩阵存储或方程规模。
+
+| 计算 | 局部实现位置 | 说明 |
+| --- | --- | --- |
+| 局部切向基构造 | `src/contact/contact_geometry.c` 的 `contact_tangent_basis`（由 `contact_project_surface` 调用） | 仅局部 3 维向量点积、叉积、范数和标量归一化；优先自然切向、去法向分量、退化轴回退，`tangent2 = normal × tangent1`；无新库、无动态分配、无线程 |
+| 局部切向应力/相对位移分量 | `src/contact/contact.c` 的 `contact_evaluate_node_law`、`ccx_contact_fill_result` | 在既有接触节点状态更新后追加两个局部点积和状态字段复制，不改变压力-过盈律、摩擦返回映射、力/切线装配或 SPOOLES/稠密求解路径；数值为 `double`，状态字段随既有结构拷贝 |
+| 关键字解析与频率/过滤 | `src/input/input_output.c`、`src/input/input.c`、`src/input/input_step.c` | 字符串比较、整数/双精度解析和既有动态/静态模型表面/节点集查找；过滤在输出时按节点号或面名线性扫描，无新数值算法 |
+| FRD CONTACT 块与 DAT 接触块输出 | `src/output/output_frd.c` 的 `write_frd_contact`、`src/output/output_dat.c` 的 `write_contact_print_selected`/`write_dat_contact_print` | 复用既有 `write_text` 文本输出、`%10` 节点号和 `%12.5E`/`%13.6E` 格式化；仅遍历 `CcxStaticResult.contact_statuses` 数组，不重新求解或修改结果 |
+| 测试 | `tests/test_contact.c` 新增 5 个文本解析/查找辅助、错误期望辅助和 4 个测试函数，扩展投影/摩擦测试 | 仅使用 C 断言、`strtod`/`strtoll`、`fopen`/`fgets` 文本读取和既有结果数组；不引入新比较库、Python 依赖或数值库 |

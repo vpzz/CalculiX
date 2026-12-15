@@ -462,6 +462,16 @@ static int contact_evaluate_node_law(
     trial->gap = gap;
     for (a = 0; a < 3; ++a) {
         trial->normal[a] = projection.normal[a];
+        trial->tangent1[a] = projection.tangent1[a];
+        trial->tangent2[a] = projection.tangent2[a];
+    }
+    trial->local_relative[0] = 0.0;
+    trial->local_relative[1] = 0.0;
+    for (a = 0; a < 3; ++a) {
+        trial->local_relative[0] +=
+            relative_displacement[a] * trial->tangent1[a];
+        trial->local_relative[1] +=
+            relative_displacement[a] * trial->tangent2[a];
     }
     {
         double activation_tolerance =
@@ -480,6 +490,8 @@ static int contact_evaluate_node_law(
         trial->traction[0] = 0.0;
         trial->traction[1] = 0.0;
         trial->traction[2] = 0.0;
+        trial->local_traction[0] = 0.0;
+        trial->local_traction[1] = 0.0;
         for (a = 0; a < 3; ++a) {
             trial->relative_displacement[a] = relative_displacement[a];
         }
@@ -649,6 +661,14 @@ static int contact_evaluate_node_law(
         for (a = 0; a < 3; ++a) {
             trial->traction[a] = -residual_traction[a];
             trial->relative_displacement[a] = relative_displacement[a];
+        }
+        trial->local_traction[0] = 0.0;
+        trial->local_traction[1] = 0.0;
+        for (a = 0; a < 3; ++a) {
+            trial->local_traction[0] +=
+                trial->traction[a] * trial->tangent1[a];
+            trial->local_traction[1] +=
+                trial->traction[a] * trial->tangent2[a];
         }
         *local_node_count = projection.master_node_count + 1;
         local_nodes[0] = slave_node;
@@ -944,10 +964,23 @@ int ccx_contact_fill_result(const CcxContactWorkspace *workspace,
             status->active = state->active;
             status->stick = state->stick;
             status->gap = state->gap;
+            status->tangent1[0] = state->tangent1[0];
+            status->tangent1[1] = state->tangent1[1];
+            status->tangent1[2] = state->tangent1[2];
+            status->tangent2[0] = state->tangent2[0];
+            status->tangent2[1] = state->tangent2[1];
+            status->tangent2[2] = state->tangent2[2];
             status->pressure = state->pressure;
             status->traction[0] = state->traction[0];
             status->traction[1] = state->traction[1];
             status->traction[2] = state->traction[2];
+            status->local_traction[0] = state->local_traction[0];
+            status->local_traction[1] = state->local_traction[1];
+            status->local_relative[0] = state->local_relative[0];
+            status->local_relative[1] = state->local_relative[1];
+            status->relative_displacement[0] = state->relative_displacement[0];
+            status->relative_displacement[1] = state->relative_displacement[1];
+            status->relative_displacement[2] = state->relative_displacement[2];
             status->slip = state->slip;
             status->xi = state->xi;
             status->eta = state->eta;

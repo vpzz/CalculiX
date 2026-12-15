@@ -434,6 +434,89 @@ failure:
 }
 
 /*
+ * 写出 FRD 接触结果块，按从节点输出 COPEN、CSLIP1、CSLIP2、CPRESS、
+ * CSHEAR1 和 CSHEAR2 六个分量。COPEN 为当前法向间隙，CSLIP1/CSLIP2 为
+ * 相对接触位移在主面投影局部切向基下的分量，CPRESS 为接触压力，
+ * CSHEAR1/CSHEAR2 为切向接触应力的局部切向分量。未激活或分离的从节点
+ * 仍写出记录，压力与局部切向应力为零；TIED 接触对不产生状态记录。
+ * model：模型；spec：分析请求；result：静力结果；file：输出文件；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，写入失败或节点过滤集合无效返回相应错误码。
+ */
+static int write_frd_contact(const CcxModel *model,
+                             const CcxAnalysisSpec *spec,
+                             const CcxStaticResult *result, FILE *file,
+                             CcxError *error)
+{
+    ccx_int set_index = CCX_INDEX_NONE;
+    ccx_int i;
+
+    if (spec->contact_file_frequency == 0.0 ||
+        (!spec->contact_file_cdisp && !spec->contact_file_cstress)) {
+        return CCX_OK;
+    }
+    if (spec->contact_file_nset[0] != '\0') {
+        set_index = ccx_model_find_node_set(model, spec->contact_file_nset);
+        if (set_index == CCX_INDEX_NONE) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "接触文件输出的节点过滤集合不存在");
+            return error->code;
+        }
+    }
+    if (write_text(file, " -4  CONTACT     6    1\n"
+                         " -5  COPEN       1    1    0    0\n"
+                         " -5  CSLIP1      1    1    0    0\n"
+                         " -5  CSLIP2      1    1    0    0\n"
+                         " -5  CPRESS      1    1    0    0\n"
+                         " -5  CSHEAR1     1    1    0    0\n"
+                         " -5  CSHEAR2     1    1    0    0\n") == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < result->contact_status_count; ++i) {
+        const CcxContactStatus *status = &result->contact_statuses[i];
+        ccx_int node_id;
+        int include = 1;
+
+        if (status->slave_node_index < 0 ||
+            status->slave_node_index >= model->node_count) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "接触状态的从节点索引越界");
+            return error->code;
+        }
+        node_id = model->nodes[status->slave_node_index].id;
+        if (set_index != CCX_INDEX_NONE) {
+            size_t k;
+            include = 0;
+            for (k = 0; k < (size_t)model->node_sets[set_index].count; ++k) {
+                if (model->node_sets[set_index].ids[k] == node_id) {
+                    include = 1;
+                    break;
+                }
+            }
+        }
+        if (!include) {
+            continue;
+        }
+        if (write_text(file, " -1%10" PRId64 "%12.5E%12.5E%12.5E%12.5E"
+                             "%12.5E%12.5E\n",
+                       node_id, status->gap, status->local_relative[0],
+                       status->local_relative[1], status->pressure,
+                       status->local_traction[0],
+                       status->local_traction[1]) == EOF) {
+            goto failure;
+        }
+    }
+    if (write_text(file, " -3\n") == EOF) {
+        goto failure;
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入 FRD 接触结果失败");
+    return error->code;
+}
+
+/*
  * 写出完整 FRD 文件：网格、步长记录以及请求的位移、转角、应力、应变、
  * 等效塑性应变和反力块。
  * model：模型；spec：分析请求；result：静力结果；file：输出文件；
@@ -445,14 +528,18 @@ int write_frd_file(const CcxModel *model, const CcxAnalysisSpec *spec,
                           CcxError *error)
 {
     int status;
+    int contact_file;
 
     status = write_frd_mesh(model, file, error);
     if (status != CCX_OK) {
         return status;
     }
+    contact_file = (spec->contact_file_frequency != 0.0 &&
+                    (spec->contact_file_cdisp ||
+                     spec->contact_file_cstress)) ? 1 : 0;
     if (spec->node_file_u || spec->node_file_rot || spec->node_file_nt ||
         spec->node_file_rf || spec->el_file_s || spec->el_file_e ||
-        spec->el_file_peeq) {
+        spec->el_file_peeq || contact_file) {
         status = write_frd_step_header(model, spec, file, error);
         if (status != CCX_OK) {
             return status;
@@ -497,6 +584,12 @@ int write_frd_file(const CcxModel *model, const CcxAnalysisSpec *spec,
     }
     if (spec->node_file_rf) {
         status = write_frd_reaction(model, result, file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (contact_file) {
+        status = write_frd_contact(model, spec, result, file, error);
         if (status != CCX_OK) {
             return status;
         }
