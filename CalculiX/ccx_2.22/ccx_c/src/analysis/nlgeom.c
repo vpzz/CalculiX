@@ -151,7 +151,7 @@ static int nl_validate_geometry(const CcxModel *model,
             (info->category != CCX_CATEGORY_SOLID ||
              (info->dimension != 3 && info->dimension != 2))) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "材料非线性（塑性、超弹性或蠕变）只支持三维实体单元：%" PRId64,
+                          "材料非线性（塑性、超弹性或蠕变）只支持三维实体或二维实体单元：%" PRId64,
                           element->id);
             return error->code;
         }
@@ -169,12 +169,6 @@ static int nl_validate_geometry(const CcxModel *model,
             if (material != NULL && material->hyperelastic_defined) {
                 ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                               "二维实体暂不支持 *HYPERELASTIC 材料：%" PRId64,
-                              element->id);
-                return error->code;
-            }
-            if (material != NULL && material->creep_defined) {
-                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                              "二维实体暂不支持 *CREEP 材料：%" PRId64,
                               element->id);
                 return error->code;
             }

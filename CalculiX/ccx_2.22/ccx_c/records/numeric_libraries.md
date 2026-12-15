@@ -280,3 +280,15 @@
 | 二维 J2 装配与积分测度 | `src/analysis/nlgeom_solid.c` 的既有 `nl_solid_measure_2d`、`nl_solid_b_matrix_2d`、平面应力分支和 `nl_solid_internal` | 复用阶段29/30二维 B 矩阵、厚度/`2*pi*r` 测度、`ccx_material_solid_update_step`、`ccx_material_plane_stress_update` 和局部小矩阵内力/切线循环；减缩规则只改变积分点数和权重，不新增数值算法 |
 | 温度、历史与结果 | 复用 `ccx_material_resolve_temperature`、`ccx_elastic_thermal_strain_temperature`、`ccx_solid_extrapolate_to_nodes`、既有历史数组和输出路径 | 按 `ccx_solid_quadrature` 点数分配 `state_offset`；温度相关材料逐积分点解析；单点常值或 CAX8R 四点双线性基外推；无新增求解器或数值库 |
 | 测试 | `tests/test_material.c` 新增 5 个测试函数并更新二维拒绝测试 | 仅使用 C 断言、既有结果数组和文本输出检查；厚壁圆筒塑性对比测试使用 CAX4R/CAX8R 与 CAX4/CAX8 自建算例，不引入新的比较库 |
+
+## 阶段32二维实体 Norton 蠕变后的数值实现登记
+
+阶段32仍只调用 SPOOLES 和 ARPACK，未引入新的外部数值库或线程；二维 Norton 蠕变复用既有三维 Norton 径向回映和二维平面应力标量求解，不新增求解器、矩阵库或并行依赖。
+
+| 计算 | 局部实现位置 | 说明 |
+| --- | --- | --- |
+| 二维蠕变类型校验与分派 | `src/analysis/nlgeom_solid.c` 的 `nl_solid_internal`（移除二维 `*CREEP` 拒绝）；`src/analysis/nlgeom.c` 的 `nl_validate_geometry` | 仅移除二维蠕变类型/材料拒绝分支并复用既有二维 B 矩阵、积分测度和装配循环；二维 `*STEP,NLGEOM`、二维超弹性、二维接触/绑定和蠕变-塑性/超弹性组合拒绝分支保持不变 |
+| 平面应力蠕变面外应变求解 | `src/materials/material_plane_stress.c` 的 `ccx_material_plane_stress_update`、`material_plane_stress_root`（移除 `*CREEP` 拒绝；复用 `material_plane_stress_evaluate` 调用 `ccx_material_solid_update_step`） | 标量 Newton+对称区间二分嵌套既有三维 Norton 更新，传入时间增量、分析步时间和已提交历史；局部标量运算，不调用外部非线性求解器；缩聚 3x3 切线仍为局部稠密小矩阵运算 |
+| 二维 Norton 本构与切线 | 复用 `src/materials/material_nl.c` 的 `material_norton_creep_evaluate`、`material_norton_creep_update`、`ccx_material_solid_update_step` | 平面应变/轴对称在完整六分量机械应变上调用既有向后欧拉径向回映与中心差分对称切线；无新增数值算法，仅扩展调用适用范围至二维应变向量 |
+| 二维温度、历史与结果 | 复用 `ccx_material_resolve_temperature`、`ccx_elastic_thermal_strain_temperature`、`ccx_solid_quadrature` 点数分配、`ccx_solid_extrapolate_to_nodes` 与既有输出路径 | 逐积分点总温度解析温度相关 `*CREEP`/`*ELASTIC`/`*EXPANSION`，热应变 secant 扣除；按实际二维积分点数量（含减缩 1/4 点）提交/回滚历史；结果外推/节点平均/文本输出均复用既有实现，无新增库调用 |
+| 测试 | `tests/test_material.c` 新增 9 个二维蠕变测试函数并更新 `test_2d_plastic_rejections` | 仅使用 C 断言、既有结果数组、文本输出检查及既有 `ccx_solid_extrapolate_to_nodes`/材料更新接口；不引入新的比较库、Python 依赖或数值库 |

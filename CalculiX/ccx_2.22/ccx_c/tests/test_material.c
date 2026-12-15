@@ -4650,15 +4650,13 @@ static void test_2d_plastic_temperature(void)
 }
 
 /*
- * 测试二维实体材料非线性的错误边界：二维减缩单元、超弹性、蠕变、
- * 几何非线性以及接触/绑定组合均应明确报错。
+ * 测试二维实体材料非线性的错误边界：超弹性、几何非线性以及接触/绑定组合
+ * 均应明确报错；二维 Norton 蠕变正例由阶段32测试覆盖。
  */
 static void test_2d_plastic_rejections(void)
 {
     static const char *const hyper_material =
         "*MATERIAL,NAME=M\n*HYPERELASTIC,NEO HOOKE\n50.,0.001\n";
-    static const char *const creep_material =
-        "*MATERIAL,NAME=M\n*ELASTIC\n200000.,0.3\n*CREEP\n1e-3,1.,0.\n";
     static const char *const name_prefix = "mat_2d_reject_";
     char text[16384];
     char name[128];
@@ -4684,18 +4682,6 @@ static void test_2d_plastic_rejections(void)
             MAT_CHECK(status != CCX_OK &&
                           strstr(error.message, "HYPERELASTIC") != NULL,
                       "二维实体超弹性应明确报错");
-            ccx_static_result_free(&result);
-            ccx_analysis_spec_free(&spec);
-            ccx_model_free(&model);
-            MAT_REQUIRE(build_2d_type_case(text, sizeof(text), types[i],
-                                           creep_material, ""),
-                        "构造二维蠕变拒绝算例失败");
-            snprintf(name, sizeof(name), "%screep_%s.inp", name_prefix,
-                     types[i]);
-            status = run_mat_case(name, text, &model, &spec, &result, &error);
-            MAT_CHECK(status != CCX_OK &&
-                          strstr(error.message, "CREEP") != NULL,
-                      "二维实体蠕变应明确报错");
             ccx_static_result_free(&result);
             ccx_analysis_spec_free(&spec);
             ccx_model_free(&model);
@@ -7446,6 +7432,2209 @@ static void test_2d_reduced_temperature(void)
 }
 
 /*
+ * 构造二维实体恒定轴力 Norton 蠕变输入文本。
+ * buffer、size：输出缓冲区及字节数；element_type：二维实体类型名；
+ * material_block：材料与初始条件文本；total_force：施加的总轴向力（非轴对称
+ * 为右边界总 x 力，轴对称为顶边总 y 力）；increments：固定增量数；
+ * step_extra_block：分析步内附加文本；print_block、file_block：输出文本。
+ * 返回值：成功返回 1，类型无效或缓冲区不足返回 0。
+ * 网格和单元连接沿用 build_2d_type_case 的二维单轴网格；非轴对称模型在
+ * LEFT 固定 x、BOT 固定 y，右边界按线性或二次边的一致节点力加载；轴对称模型
+ * 在 BOT 固定轴向，顶边按 2*pi*r 一致节点力加载。载荷使用常数振幅 A1，
+ * 使整个固定增量蠕变过程保持恒定轴力。
+ */
+static int build_2d_type_creep_load_case(char *buffer, size_t size,
+                                         const char *element_type,
+                                         const char *material_block,
+                                         double total_force, int increments,
+                                         const char *step_extra_block,
+                                         const char *print_block,
+                                         const char *file_block)
+{
+    CcxElementType type;
+    const CcxElementTypeInfo *info;
+    const char *nodes;
+    const char *elements;
+    const char *left;
+    const char *bottom;
+    const char *right;
+    const char *bottom_axisym;
+    const char *top_axisym;
+    char mesh[2048];
+    char boundary[512];
+    char cload[512];
+    char static_line[128];
+    size_t used = 0;
+    size_t cload_used = 0;
+    int axisymmetric;
+    double dt;
+    int quadratic;
+
+    if (!ccx_element_type_from_name(element_type, &type)) {
+        return 0;
+    }
+    info = ccx_element_type_info(type);
+    if (info == NULL || info->category != CCX_CATEGORY_SOLID ||
+        info->dimension != 2 || increments <= 0) {
+        return 0;
+    }
+    axisymmetric = ccx_element_type_is_axisymmetric(type);
+    if (info->family == CCX_SHAPE_TRI3 ||
+        info->family == CCX_SHAPE_QUAD4) {
+        nodes = axisymmetric
+                    ? "1,1,0\n2,2,0\n3,2,1\n4,1,1\n"
+                    : "1,0,0\n2,1,0\n3,1,1\n4,0,1\n";
+        elements = (info->family == CCX_SHAPE_TRI3)
+                       ? "1,1,2,3\n2,1,3,4\n"
+                       : "1,1,2,3,4\n";
+        left = "1,4";
+        bottom = "1,2";
+        right = "2,3";
+        bottom_axisym = "1,2";
+        top_axisym = "3,4";
+        quadratic = 0;
+    } else if (info->family == CCX_SHAPE_TRI6 ||
+               info->family == CCX_SHAPE_QUAD8) {
+        nodes = axisymmetric
+                    ? "1,1,0\n2,2,0\n3,2,1\n4,1,1\n"
+                      "5,1.5,0\n6,2,0.5\n7,1.5,1\n8,1,0.5\n9,1.5,0.5\n"
+                    : "1,0,0\n2,1,0\n3,1,1\n4,0,1\n"
+                      "5,0.5,0\n6,1,0.5\n7,0.5,1\n8,0,0.5\n9,0.5,0.5\n";
+        elements = (info->family == CCX_SHAPE_TRI6)
+                       ? "1,1,2,3,5,6,9\n2,1,3,4,9,7,8\n"
+                       : "1,1,2,3,4,5,6,7,8\n";
+        left = "1,4,8";
+        bottom = "1,2,5";
+        right = "2,3,6";
+        bottom_axisym = "1,2,5";
+        top_axisym = "3,4,7";
+        quadratic = 1;
+    } else {
+        return 0;
+    }
+    if (!append_format(cload, sizeof(cload), &cload_used,
+                       "*CLOAD,AMPLITUDE=A1\n")) {
+        return 0;
+    }
+    if (axisymmetric) {
+        if (!quadratic) {
+            if (!append_format(cload, sizeof(cload), &cload_used,
+                               "4,2,%.17g\n3,2,%.17g\n",
+                               total_force * 4.0 / 9.0,
+                               total_force * 5.0 / 9.0)) {
+                return 0;
+            }
+        } else if (!append_format(cload, sizeof(cload), &cload_used,
+                                  "4,2,%.17g\n7,2,%.17g\n3,2,%.17g\n",
+                                  total_force / 9.0,
+                                  total_force * 2.0 / 3.0,
+                                  total_force * 2.0 / 9.0)) {
+            return 0;
+        }
+        if (!append_format(mesh, sizeof(mesh), &used,
+                           "*NODE,NSET=NALL\n%s"
+                           "*ELEMENT,TYPE=%s,ELSET=EALL\n%s"
+                           "*NSET,NSET=BOT\n%s\n"
+                           "*NSET,NSET=TOP\n%s\n",
+                           nodes, element_type, elements, bottom_axisym,
+                           top_axisym)) {
+            return 0;
+        }
+        snprintf(boundary, sizeof(boundary), "*BOUNDARY\nBOT,2,2\n");
+    } else {
+        if (!quadratic) {
+            if (!append_format(cload, sizeof(cload), &cload_used,
+                               "2,1,%.17g\n3,1,%.17g\n",
+                               total_force * 0.5, total_force * 0.5)) {
+                return 0;
+            }
+        } else if (!append_format(cload, sizeof(cload), &cload_used,
+                                  "2,1,%.17g\n6,1,%.17g\n3,1,%.17g\n",
+                                  total_force / 6.0,
+                                  total_force * 2.0 / 3.0,
+                                  total_force / 6.0)) {
+            return 0;
+        }
+        if (!append_format(mesh, sizeof(mesh), &used,
+                           "*NODE,NSET=NALL\n%s"
+                           "*ELEMENT,TYPE=%s,ELSET=EALL\n%s"
+                           "*NSET,NSET=LEFT\n%s\n"
+                           "*NSET,NSET=BOT\n%s\n"
+                           "*NSET,NSET=RIGHT\n%s\n",
+                           nodes, element_type, elements, left, bottom,
+                           right)) {
+            return 0;
+        }
+        snprintf(boundary, sizeof(boundary),
+                 "*BOUNDARY\nLEFT,1,1\nBOT,2,2\n");
+    }
+    dt = 1.0 / (double)increments;
+    snprintf(static_line, sizeof(static_line), "%.17g,1.,%.17g,%.17g", dt,
+             dt, dt);
+    return build_2d_case(
+        buffer, size, mesh, material_block,
+        axisymmetric ? axisym_quad_section_2d : plane_strip_section_2d,
+        boundary, "*AMPLITUDE,NAME=A1\n0.,1.,1.,1.\n", "",
+        "*STATIC,DIRECT", static_line, cload, step_extra_block,
+        print_block, file_block);
+}
+
+/*
+ * 计算二维实体常轴力 Norton 蠕变在给定固定增量下的解析状态。
+ * family：0 表示平面应变 CPE（自由横向、εzz=0），1 表示平面应力 CPS
+ * （自由横向），2 表示轴对称 CAX（径向自由、轴向应力单轴），3 表示平面应变
+ * CPE 且横向 y 与平面外 z 总应变均固定为零；sigma：恒定轴向应力；young、
+ * poisson：弹性常数；a、n、m：Norton 蠕变参数；increments：固定增量数；
+ * dt：时间增量；stress、strain：输出最终六分量应力和总应变。
+ * family=0 按 σyy=0、εzz=0 的增量关系 Δs=-E*Δλ*n_zz 与
+ * q=sqrt(σ²-σs+s²) 逐步二分求解 σzz=s；family=1/2 按单轴应力蠕变 λ 增量
+ * 解析累加；family=3 按 Δs=0.5EΔλ/(1-ν) 与 q=σ-s 逐步二分求解横向应力。
+ * 无返回值，结果写入 stress 与 strain。
+ */
+static void creep_reference_state(int family, double sigma, double young,
+                                  double poisson, double a, double n,
+                                  double m, int increments, double dt,
+                                  double stress[6], double strain[6])
+{
+    double s = (family == 0) ? poisson * sigma : 0.0;
+    double lambda = 0.0;
+    double c0 = 0.0;
+    double c1 = 0.0;
+    double c2 = 0.0;
+    double time;
+    double time_factor;
+    double delta;
+    double q = 0.0;
+    double n0;
+    double n1;
+    double n2;
+    double lo;
+    double hi;
+    double mid;
+    double residual;
+    double lateral_factor;
+    int step;
+    int i;
+
+    lateral_factor = 0.5 * young / (1.0 - poisson);
+    if (family == 3) {
+        s = poisson / (1.0 - poisson) * sigma;
+        q = sigma - s;
+    }
+    for (step = 1; step <= increments; ++step) {
+        time = (double)step * dt;
+        if (time > 0.0) {
+            time_factor = pow(time, m);
+        } else {
+            time_factor = (m == 0.0) ? 1.0 : 0.0;
+        }
+        if (family == 3) {
+            lo = 0.0;
+            hi = q;
+            for (i = 0; i < 200; ++i) {
+                mid = 0.5 * (lo + hi);
+                residual = mid - q + lateral_factor * a * pow(mid, n) *
+                                          time_factor * dt;
+                if (residual > 0.0) {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
+            }
+            delta = (q - 0.5 * (lo + hi)) / lateral_factor;
+            c0 += delta;
+            c1 -= 0.5 * delta;
+            c2 -= 0.5 * delta;
+            lambda += delta;
+            q = 0.5 * (lo + hi);
+        } else if (family == 0) {
+            lo = s;
+            hi = 0.5 * sigma;
+            for (i = 0; i < 200; ++i) {
+                mid = 0.5 * (lo + hi);
+                q = sqrt(sigma * sigma - sigma * mid + mid * mid);
+                n2 = (2.0 * mid - sigma) / (2.0 * q);
+                delta = a * pow(q, n) * time_factor * dt;
+                residual = mid - s + young * delta * n2;
+                if (residual > 0.0) {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
+            }
+            s = 0.5 * (lo + hi);
+            q = sqrt(sigma * sigma - sigma * s + s * s);
+            n0 = (2.0 * sigma - s) / (2.0 * q);
+            n1 = -(sigma + s) / (2.0 * q);
+            n2 = (2.0 * s - sigma) / (2.0 * q);
+            delta = a * pow(q, n) * time_factor * dt;
+            lambda += delta;
+            c0 += delta * n0;
+            c1 += delta * n1;
+            c2 += delta * n2;
+        } else {
+            delta = a * pow(sigma, n) * time_factor * dt;
+            lambda += delta;
+        }
+    }
+    memset(stress, 0, 6 * sizeof(*stress));
+    memset(strain, 0, 6 * sizeof(*strain));
+    if (family == 0) {
+        stress[0] = sigma;
+        stress[2] = s;
+        strain[0] = (sigma - poisson * s) / young + c0;
+        strain[1] = (-poisson * (sigma + s)) / young + c1;
+        strain[2] = (s - poisson * sigma) / young + c2;
+    } else if (family == 1) {
+        stress[0] = sigma;
+        strain[0] = sigma / young + lambda;
+        strain[1] = -poisson * sigma / young - 0.5 * lambda;
+        strain[2] = strain[1];
+    } else if (family == 2) {
+        stress[1] = sigma;
+        strain[0] = -poisson * sigma / young - 0.5 * lambda;
+        strain[1] = sigma / young + lambda;
+        strain[2] = strain[0];
+    } else {
+        s = sigma - q;
+        stress[0] = sigma;
+        stress[1] = s;
+        stress[2] = s;
+        strain[0] = (sigma - 2.0 * poisson * s) / young + c0;
+        strain[1] = 0.0;
+        strain[2] = 0.0;
+    }
+}
+
+/*
+ * 计算二维蠕变结果积分点应力/应变相对解析场的最大归一化误差。
+ * result：静力结果；model：模型；stress、strain：解析六分量应力和总应变；
+ * stress_error、strain_error：输出最大相对误差。
+ * 返回值：无。每个分量以 max(1,|解析值|) 归一化。
+ */
+static void creep_ip_field_error(const CcxStaticResult *result,
+                                 const CcxModel *model,
+                                 const double stress[6],
+                                 const double strain[6],
+                                 double *stress_error, double *strain_error)
+{
+    double max_stress = 0.0;
+    double max_strain = 0.0;
+    ccx_int e;
+    int ip;
+    int j;
+
+    for (e = 0; e < model->element_count; ++e) {
+        ccx_int offset = result->element_ip_offset[e];
+        int count = result->element_ip_count[e];
+        for (ip = 0; ip < count; ++ip) {
+            size_t index = ((size_t)offset + (size_t)ip) * 6;
+            for (j = 0; j < 6; ++j) {
+                double scale = fmax(1.0, fabs(stress[j]));
+                double error =
+                    fabs(result->element_stress[index + (size_t)j] -
+                         stress[j]) /
+                    scale;
+                max_stress = fmax(max_stress, error);
+                scale = fmax(1.0, fabs(strain[j]));
+                error = fabs(result->element_strain[index + (size_t)j] -
+                             strain[j]) /
+                        scale;
+                max_strain = fmax(max_strain, error);
+            }
+        }
+    }
+    *stress_error = max_stress;
+    *strain_error = max_strain;
+}
+
+/*
+ * 计算二维蠕变结果节点外推应力/应变相对均匀解析场的最大归一化误差。
+ * result：静力结果；model：模型；stress、strain：均匀解析场；stress_error、
+ * strain_error：输出最大相对误差。返回值：无。
+ */
+static void creep_nodal_field_error(const CcxStaticResult *result,
+                                    const CcxModel *model,
+                                    const double stress[6],
+                                    const double strain[6],
+                                    double *stress_error,
+                                    double *strain_error)
+{
+    double max_stress = 0.0;
+    double max_strain = 0.0;
+    ccx_int node;
+    int j;
+
+    for (node = 0; node < model->node_count; ++node) {
+        ccx_int e;
+        int connected = 0;
+        for (e = 0; e < model->element_count && !connected; ++e) {
+            int k;
+            for (k = 0; k < model->elements[e].node_count; ++k) {
+                if (model->elements[e].node_index[k] == node) {
+                    connected = 1;
+                    break;
+                }
+            }
+        }
+        if (!connected) {
+            continue;
+        }
+        for (j = 0; j < 6; ++j) {
+            double scale = fmax(1.0, fabs(stress[j]));
+            double error =
+                fabs(result->nodal_stress[(size_t)node * 6 + (size_t)j] -
+                     stress[j]) /
+                scale;
+            max_stress = fmax(max_stress, error);
+            scale = fmax(1.0, fabs(strain[j]));
+            error = fabs(result->nodal_strain[(size_t)node * 6 + (size_t)j] -
+                         strain[j]) /
+                    scale;
+            max_strain = fmax(max_strain, error);
+        }
+    }
+    *stress_error = max_stress;
+    *strain_error = max_strain;
+}
+
+/*
+ * 计算均匀应变场二维模型节点位移与解析位移的最大绝对误差。
+ * model：模型；result：静力结果；strain：均匀总应变（xx 对应水平/径向，
+ * yy 对应竖向/轴向）；返回值：最大绝对位移误差。
+ * 平面/轴对称均满足 u_x=εxx*x（轴对称为 u_r=εrr*r）与 u_y=εyy*y。
+ */
+static double creep_displacement_error(const CcxModel *model,
+                                       const CcxStaticResult *result,
+                                       const double strain[6])
+{
+    double max_error = 0.0;
+    ccx_int node;
+
+    for (node = 0; node < model->node_count; ++node) {
+        ccx_int e;
+        int connected = 0;
+        double ux;
+        double uy;
+        double expected_x;
+        double expected_y;
+        for (e = 0; e < model->element_count && !connected; ++e) {
+            int k;
+            for (k = 0; k < model->elements[e].node_count; ++k) {
+                if (model->elements[e].node_index[k] == node) {
+                    connected = 1;
+                    break;
+                }
+            }
+        }
+        if (!connected) {
+            continue;
+        }
+        ux = result->displacements[(size_t)node * 3];
+        uy = result->displacements[(size_t)node * 3 + 1];
+        expected_x = strain[0] * model->nodes[node].xyz[0];
+        expected_y = strain[1] * model->nodes[node].xyz[1];
+        max_error = fmax(max_error, fabs(ux - expected_x));
+        max_error = fmax(max_error, fabs(uy - expected_y));
+    }
+    return max_error;
+}
+
+/*
+ * 累加二维模型所有节点的反力分量。
+ * result：静力结果；model：模型；sum_x、sum_y：输出 x、y（轴对称径向、轴向）
+ * 反力总和。返回值：无。
+ */
+static void creep_reaction_sums(const CcxModel *model,
+                                const CcxStaticResult *result,
+                                double *sum_x, double *sum_y)
+{
+    double sx = 0.0;
+    double sy = 0.0;
+    ccx_int node;
+
+    for (node = 0; node < model->node_count; ++node) {
+        sx += result->reactions[(size_t)node * 3];
+        sy += result->reactions[(size_t)node * 3 + 1];
+    }
+    *sum_x = sx;
+    *sum_y = sy;
+}
+
+/*
+ * 构造二维实体恒定轴向应变的 Norton 蠕变输入文本。
+ * buffer、size：输出缓冲区及字节数；element_type：二维实体类型名；
+ * material_block：材料文本；axial_strain：单位长度上的轴向总应变；increments：
+ * 固定增量数；fix_lateral：非零时对所有节点固定横向位移（平面应变单轴应变），
+ * 仅对 CPE 类型生效；step_extra_block、print_block、file_block：附加文本。
+ * 返回值：成功返回 1，类型无效或缓冲区不足返回 0。
+ * 非轴对称在 LEFT 固定 x、BOT 固定 y，右边界按常数振幅 A1 施加轴向位移；
+ * 轴对称在 BOT 固定轴向，顶边按常数振幅 A1 施加轴向位移，径向自由。
+ */
+static int build_2d_type_creep_disp_case(char *buffer, size_t size,
+                                         const char *element_type,
+                                         const char *material_block,
+                                         double axial_strain, int increments,
+                                         int fix_lateral,
+                                         const char *step_extra_block,
+                                         const char *print_block,
+                                         const char *file_block)
+{
+    CcxElementType type;
+    const CcxElementTypeInfo *info;
+    const char *nodes;
+    const char *elements;
+    const char *left;
+    const char *bottom;
+    const char *right;
+    const char *bottom_axisym;
+    const char *top_axisym;
+    char mesh[2048];
+    char boundary[512];
+    char static_line[128];
+    size_t used = 0;
+    int axisymmetric;
+    double dt;
+
+    if (!ccx_element_type_from_name(element_type, &type)) {
+        return 0;
+    }
+    info = ccx_element_type_info(type);
+    if (info == NULL || info->category != CCX_CATEGORY_SOLID ||
+        info->dimension != 2 || increments <= 0) {
+        return 0;
+    }
+    axisymmetric = ccx_element_type_is_axisymmetric(type);
+    if (info->family == CCX_SHAPE_TRI3 ||
+        info->family == CCX_SHAPE_QUAD4) {
+        nodes = axisymmetric
+                    ? "1,1,0\n2,2,0\n3,2,1\n4,1,1\n"
+                    : "1,0,0\n2,1,0\n3,1,1\n4,0,1\n";
+        elements = (info->family == CCX_SHAPE_TRI3)
+                       ? "1,1,2,3\n2,1,3,4\n"
+                       : "1,1,2,3,4\n";
+        left = "1,4";
+        bottom = "1,2";
+        right = "2,3";
+        bottom_axisym = "1,2";
+        top_axisym = "3,4";
+    } else if (info->family == CCX_SHAPE_TRI6 ||
+               info->family == CCX_SHAPE_QUAD8) {
+        nodes = axisymmetric
+                    ? "1,1,0\n2,2,0\n3,2,1\n4,1,1\n"
+                      "5,1.5,0\n6,2,0.5\n7,1.5,1\n8,1,0.5\n9,1.5,0.5\n"
+                    : "1,0,0\n2,1,0\n3,1,1\n4,0,1\n"
+                      "5,0.5,0\n6,1,0.5\n7,0.5,1\n8,0,0.5\n9,0.5,0.5\n";
+        elements = (info->family == CCX_SHAPE_TRI6)
+                       ? "1,1,2,3,5,6,9\n2,1,3,4,9,7,8\n"
+                       : "1,1,2,3,4,5,6,7,8\n";
+        left = "1,4,8";
+        bottom = "1,2,5";
+        right = "2,3,6";
+        bottom_axisym = "1,2,5";
+        top_axisym = "3,4,7";
+    } else {
+        return 0;
+    }
+    if (axisymmetric) {
+        if (!append_format(mesh, sizeof(mesh), &used,
+                           "*NODE,NSET=NALL\n%s"
+                           "*ELEMENT,TYPE=%s,ELSET=EALL\n%s"
+                           "*NSET,NSET=BOT\n%s\n"
+                           "*NSET,NSET=TOP\n%s\n",
+                           nodes, element_type, elements, bottom_axisym,
+                           top_axisym)) {
+            return 0;
+        }
+        snprintf(boundary, sizeof(boundary),
+                 "*BOUNDARY,AMPLITUDE=A1\nBOT,2,2\nTOP,2,2,%.17g\n",
+                 axial_strain);
+    } else {
+        if (!append_format(mesh, sizeof(mesh), &used,
+                           "*NODE,NSET=NALL\n%s"
+                           "*ELEMENT,TYPE=%s,ELSET=EALL\n%s"
+                           "*NSET,NSET=LEFT\n%s\n"
+                           "*NSET,NSET=BOT\n%s\n"
+                           "*NSET,NSET=RIGHT\n%s\n",
+                           nodes, element_type, elements, left, bottom,
+                           right)) {
+            return 0;
+        }
+        if (fix_lateral) {
+            snprintf(boundary, sizeof(boundary),
+                     "*BOUNDARY,AMPLITUDE=A1\nLEFT,1,1\nNALL,2,2\n"
+                     "RIGHT,1,1,%.17g\n",
+                     axial_strain);
+        } else {
+            snprintf(boundary, sizeof(boundary),
+                     "*BOUNDARY,AMPLITUDE=A1\nLEFT,1,1\nBOT,2,2\n"
+                     "RIGHT,1,1,%.17g\n",
+                     axial_strain);
+        }
+    }
+    dt = 1.0 / (double)increments;
+    snprintf(static_line, sizeof(static_line), "%.17g,1.,%.17g,%.17g", dt,
+             dt, dt);
+    return build_2d_case(
+        buffer, size, mesh, material_block,
+        axisymmetric ? axisym_quad_section_2d : plane_strip_section_2d,
+        boundary, "*AMPLITUDE,NAME=A1\n0.,1.,1.,1.\n", "",
+        "*STATIC,DIRECT", static_line, "", step_extra_block, print_block,
+        file_block);
+}
+
+/*
+ * 计算二维实体恒定轴向总应变 Norton 蠕变的解析状态。
+ * family：0 表示平面应变 CPE（横向和平面外总应变固定为零），1 表示平面应力
+ * CPS（横向自由），2 表示轴对称 CAX（径向自由）；axial_strain：固定的轴向
+ * 总应变；young、poisson：弹性常数；a、n、m：Norton 参数；increments、dt：
+ * 固定增量数和时间增量；stress、strain：输出最终应力和总应变。
+ * 平面应变固定横向按 q_new=q_old-3G*Δλ 与 σ、s 的弹性增量关系递推；平面应力
+ * 和轴对称按单轴应力下固定轴向总应变 σ/E+λ=ε0 逐步二分求 σ。无返回值。
+ */
+static void creep_reference_strain_control(int family, double axial_strain,
+                                           double young, double poisson,
+                                           double a, double n, double m,
+                                           int increments, double dt,
+                                           double stress[6], double strain[6])
+{
+    double shear = young / (2.0 * (1.0 + poisson));
+    double sigma = 0.0;
+    double s = 0.0;
+    double q = 0.0;
+    double lambda = 0.0;
+    double time;
+    double time_factor;
+    double delta;
+    double lo;
+    double hi;
+    double mid;
+    double residual;
+    int step;
+    int i;
+
+    if (family == 0) {
+        sigma = young * (1.0 - poisson) /
+                ((1.0 + poisson) * (1.0 - 2.0 * poisson)) * axial_strain;
+        s = poisson / (1.0 - poisson) * sigma;
+        q = sigma - s;
+    }
+    for (step = 1; step <= increments; ++step) {
+        time = (double)step * dt;
+        if (time > 0.0) {
+            time_factor = (m == 0.0) ? 1.0 : pow(time, m);
+        } else {
+            time_factor = (m == 0.0) ? 1.0 : 0.0;
+        }
+        if (family == 0) {
+            lo = 0.0;
+            hi = q;
+            for (i = 0; i < 200; ++i) {
+                mid = 0.5 * (lo + hi);
+                residual = mid - q + 3.0 * shear * a * pow(mid, n) *
+                                          time_factor * dt;
+                if (residual > 0.0) {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
+            }
+            q = 0.5 * (lo + hi);
+            delta = (sigma - s - q) / (3.0 * shear);
+            sigma -= 2.0 * shear * delta;
+            s += shear * delta;
+        } else {
+            lo = 0.0;
+            hi = young * axial_strain;
+            for (i = 0; i < 200; ++i) {
+                mid = 0.5 * (lo + hi);
+                residual = mid / young + lambda +
+                           a * pow(mid, n) * time_factor * dt - axial_strain;
+                if (residual > 0.0) {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
+            }
+            sigma = 0.5 * (lo + hi);
+            lambda += a * pow(sigma, n) * time_factor * dt;
+        }
+    }
+    memset(stress, 0, 6 * sizeof(*stress));
+    memset(strain, 0, 6 * sizeof(*strain));
+    if (family == 0) {
+        stress[0] = sigma;
+        stress[2] = s;
+        strain[0] = axial_strain;
+    } else if (family == 1) {
+        stress[0] = sigma;
+        strain[0] = axial_strain;
+        strain[1] = -poisson * sigma / young - 0.5 * lambda;
+        strain[2] = strain[1];
+    } else {
+        stress[1] = sigma;
+        strain[1] = axial_strain;
+        strain[0] = -poisson * sigma / young - 0.5 * lambda;
+        strain[2] = strain[0];
+    }
+}
+
+/*
+ * 测试全部 16 种二维实体类型的常轴力 Norton 蠕变解析响应。
+ * 覆盖 CPE3/CPE4/CPE4R/CPE6/CPE8、CPS3/CPS4/CPS4R/CPS6/CPS8 和
+ * CAX3/CAX4/CAX4R/CAX6/CAX8/CAX8R，分别运行 m=0 线性蠕变和 n=2、m=1
+ * 时间硬化蠕变；检查固定增量数、积分点数量、均匀应力/总应变解析场、节点
+ * 位移、反力平衡、节点外推以及 PEEQ/塑性应变保持零。
+ */
+static void test_2d_creep_element_types(void)
+{
+    static const char *const types[16] = {
+        "CPE3", "CPE4", "CPE4R", "CPE6", "CPE8",
+        "CPS3", "CPS4", "CPS4R", "CPS6", "CPS8",
+        "CAX3", "CAX4", "CAX4R", "CAX6", "CAX8", "CAX8R"
+    };
+    static const char *const materials[2] = {
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*CREEP\n1e-3,1.,0.\n",
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*CREEP\n1e-4,2.,1.\n"
+    };
+    static const double creep_a[2] = {1.0e-3, 1.0e-4};
+    static const double creep_n[2] = {1.0, 2.0};
+    static const double creep_m[2] = {0.0, 1.0};
+    static const int increments = 10;
+    const double sigma = 10.0;
+    const double young = 1000.0;
+    const double poisson = 0.3;
+    const double pi = 3.14159265358979323846;
+    const double dt = 1.0 / (double)increments;
+    char text[8192];
+    char name[128];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double stress[6];
+    double strain[6];
+    double stress_error;
+    double strain_error;
+    double nodal_stress_error;
+    double nodal_strain_error;
+    double sum_x;
+    double sum_y;
+    double tolerance;
+    int pass;
+    int i;
+    int status;
+
+    for (pass = 0; pass < 2; ++pass) {
+        for (i = 0; i < 16; ++i) {
+            CcxElementType type;
+            const CcxElementTypeInfo *info;
+            int axisymmetric;
+            int family;
+            double total_force;
+            ccx_int node;
+            int zero_peeq;
+
+            MAT_REQUIRE(ccx_element_type_from_name(types[i], &type),
+                        "二维蠕变类型名应有效");
+            info = ccx_element_type_info(type);
+            MAT_REQUIRE(info != NULL, "二维蠕变类型信息应存在");
+            axisymmetric = ccx_element_type_is_axisymmetric(type);
+            if (axisymmetric) {
+                family = 2;
+            } else if (strncmp(types[i], "CPS", 3) == 0) {
+                family = 1;
+            } else {
+                family = 0;
+            }
+            total_force = sigma * (axisymmetric ? 3.0 * pi : 1.0);
+            if (type == CCX_ELEMENT_CAX4R) {
+                MAT_REQUIRE(build_2d_type_creep_disp_case(
+                                text, sizeof(text), types[i], materials[pass],
+                                0.01, increments, 0, "",
+                                print_block_2d_default, ""),
+                            "构造 CAX4R 均匀位移蠕变算例失败");
+            } else {
+                MAT_REQUIRE(build_2d_type_creep_load_case(
+                                text, sizeof(text), types[i], materials[pass],
+                                total_force, increments, "",
+                                print_block_2d_default, ""),
+                            "构造二维蠕变类型算例失败");
+            }
+            snprintf(name, sizeof(name), "mat_2d_creep_%s_m%d.inp", types[i],
+                     pass);
+            ccx_error_init(&error);
+            ccx_model_init(&model);
+            ccx_analysis_spec_init(&spec);
+            ccx_static_result_init(&result);
+            status = run_mat_case(name, text, &model, &spec, &result, &error);
+            MAT_REQUIRE(status == CCX_OK, error.message);
+            if (type == CCX_ELEMENT_CAX4R) {
+                creep_reference_strain_control(family, 0.01, young, poisson,
+                                               creep_a[pass], creep_n[pass],
+                                               creep_m[pass], increments, dt,
+                                               stress, strain);
+            } else {
+                creep_reference_state(family, sigma, young, poisson,
+                                      creep_a[pass], creep_n[pass],
+                                      creep_m[pass], increments, dt, stress,
+                                      strain);
+            }
+            MAT_CHECK(result.is_nonlinear == 1 &&
+                          result.is_material_nonlinear == 1 &&
+                          result.increment_count == increments &&
+                          result.max_free_residual < 1.0e-5,
+                      "二维蠕变类型算例应完成固定增量并满足残差");
+            MAT_CHECK(result.element_ip_count[0] ==
+                          info->integration_point_count,
+                      "二维蠕变积分点数量应与单元类型一致");
+            creep_ip_field_error(&result, &model, stress, strain,
+                                 &stress_error, &strain_error);
+            MAT_CHECK(stress_error < 1.0e-5 && strain_error < 1.0e-5, "二维蠕变积分点应力和总应变应符合解析场");
+            MAT_CHECK(creep_displacement_error(&model, &result, strain) <
+                          1.0e-5,
+                      "二维蠕变节点位移应符合解析均匀应变场");
+            creep_reaction_sums(&model, &result, &sum_x, &sum_y);
+            tolerance = 1.0e-4 * fmax(1.0, fabs(total_force));
+            if (type == CCX_ELEMENT_CAX4R) {
+                MAT_CHECK(fabs(sum_y) < tolerance &&
+                              fabs(sum_x) < tolerance,
+                          "CAX4R 均匀位移蠕变约束合力应自平衡");
+            } else if (axisymmetric) {
+                MAT_CHECK(fabs(sum_y + total_force) < tolerance &&
+                              fabs(sum_x) < tolerance,
+                          "轴对称蠕变反力应平衡顶边轴力且径向合力为零");
+            } else {
+                MAT_CHECK(fabs(sum_x + total_force) < tolerance &&
+                              fabs(sum_y) < tolerance,
+                          "平面蠕变反力应平衡右边轴力且横向合力为零");
+            }
+            creep_nodal_field_error(&result, &model, stress, strain,
+                                    &nodal_stress_error,
+                                    &nodal_strain_error);
+            MAT_CHECK(nodal_stress_error < 1.0e-5 && nodal_strain_error < 1.0e-5, "均匀蠕变场节点外推应力和应变应等于解析场");
+            zero_peeq = 1;
+            for (node = 0; node < model.node_count; ++node) {
+                if (fabs(result.nodal_equivalent_plastic_strain[node]) >
+                        1.0e-12 ||
+                    fabs(result.element_equivalent_plastic_strain[0]) >
+                        1.0e-12 ||
+                    fabs(result.element_plastic_strain[0]) > 1.0e-12) {
+                    zero_peeq = 0;
+                }
+            }
+            for (node = 0; node < model.element_count; ++node) {
+                if (fabs(result.element_equivalent_plastic_strain[
+                             (size_t)node]) > 1.0e-12) {
+                    zero_peeq = 0;
+                }
+            }
+            MAT_CHECK(zero_peeq == 1,
+                      "二维蠕变 PEEQ 和塑性应变输出应保持零");
+            ccx_static_result_free(&result);
+            ccx_analysis_spec_free(&spec);
+            ccx_model_free(&model);
+        }
+    }
+}
+
+/*
+ * 测试二维实体常轴力 Norton 蠕变的解析响应。
+ * 覆盖平面应变 CPE4/CPE4R、平面应力 CPS4/CPS4R 和轴对称 CAX4 的单轴常载荷
+ * m=0 与 n=2、m=1 蠕变；检查积分点应力/总应变、横向自由收缩、节点位移、
+ * 反力平衡以及 PEEQ 保持零。CAX4R 单点减缩积分的边界一致节点力与单点内力
+ * 分布不同会激发沙漏模态，统一实体类型一致性改由位移控制测试覆盖。
+ */
+static void test_2d_creep_constant_load(void)
+{
+    static const char *const types[5] = {"CPE4", "CPS4", "CAX4", "CPE4R",
+                                         "CPS4R"};
+    static const char *const materials[2] = {
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*CREEP\n1e-3,1.,0.\n",
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*CREEP\n1e-4,2.,1.\n"
+    };
+    static const double creep_a[2] = {1.0e-3, 1.0e-4};
+    static const double creep_n[2] = {1.0, 2.0};
+    static const double creep_m[2] = {0.0, 1.0};
+    static const int increments = 10;
+    const double sigma = 10.0;
+    const double young = 1000.0;
+    const double poisson = 0.3;
+    const double pi = 3.14159265358979323846;
+    const double dt = 1.0 / (double)increments;
+    char text[8192];
+    char name[128];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double stress[6];
+    double strain[6];
+    double stress_error;
+    double strain_error;
+    double sum_x;
+    double sum_y;
+    double tolerance;
+    int pass;
+    int i;
+    int status;
+
+    for (pass = 0; pass < 2; ++pass) {
+        for (i = 0; i < 5; ++i) {
+            CcxElementType type;
+            int axisymmetric;
+            int family;
+            double total_force;
+
+            MAT_REQUIRE(ccx_element_type_from_name(types[i], &type),
+                        "常轴力二维蠕变类型名应有效");
+            axisymmetric = ccx_element_type_is_axisymmetric(type);
+            if (axisymmetric) {
+                family = 2;
+            } else if (strncmp(types[i], "CPS", 3) == 0) {
+                family = 1;
+            } else {
+                family = 0;
+            }
+            total_force = sigma * (axisymmetric ? 3.0 * pi : 1.0);
+            MAT_REQUIRE(build_2d_type_creep_load_case(
+                            text, sizeof(text), types[i], materials[pass],
+                            total_force, increments, "",
+                            print_block_2d_default, ""),
+                        "构造二维常轴力蠕变算例失败");
+            snprintf(name, sizeof(name), "mat_2d_creep_load_%s_m%d.inp",
+                     types[i], pass);
+            ccx_error_init(&error);
+            ccx_model_init(&model);
+            ccx_analysis_spec_init(&spec);
+            ccx_static_result_init(&result);
+            status = run_mat_case(name, text, &model, &spec, &result, &error);
+            MAT_REQUIRE(status == CCX_OK, error.message);
+            creep_reference_state(family, sigma, young, poisson,
+                                  creep_a[pass], creep_n[pass], creep_m[pass],
+                                  increments, dt, stress, strain);
+            MAT_CHECK(result.is_nonlinear == 1 &&
+                          result.is_material_nonlinear == 1 &&
+                          result.increment_count == increments &&
+                          result.max_free_residual < 1.0e-5,
+                      "二维常轴力蠕变应完成固定增量并满足残差");
+            creep_ip_field_error(&result, &model, stress, strain,
+                                 &stress_error, &strain_error);
+            MAT_CHECK(stress_error < 1.0e-5 &&
+                          strain_error < 1.0e-5,
+                      "二维常轴力蠕变应力和总应变应符合解析值");
+            MAT_CHECK(creep_displacement_error(&model, &result, strain) <
+                          1.0e-5,
+                      "二维常轴力蠕变位移应符合解析总应变");
+            creep_reaction_sums(&model, &result, &sum_x, &sum_y);
+            tolerance = 1.0e-4 * fmax(1.0, fabs(total_force));
+            if (axisymmetric) {
+                MAT_CHECK(fabs(sum_y + total_force) < tolerance &&
+                              fabs(sum_x) < tolerance,
+                          "轴对称常轴力蠕变反力应平衡顶边轴力");
+            } else {
+                MAT_CHECK(fabs(sum_x + total_force) < tolerance &&
+                              fabs(sum_y) < tolerance,
+                          "平面常轴力蠕变反力应平衡右边轴力");
+            }
+            MAT_CHECK(fabs(result.element_equivalent_plastic_strain[0]) <
+                              1.0e-12 &&
+                          fabs(result.element_plastic_strain[0]) < 1.0e-12,
+                      "二维常轴力蠕变 PEEQ 与塑性应变应保持零");
+            ccx_static_result_free(&result);
+            ccx_analysis_spec_free(&spec);
+            ccx_model_free(&model);
+        }
+    }
+}
+
+/*
+ * 测试二维实体 Norton 蠕变的组合与几何非线性拒绝边界。
+ * 覆盖代表性 2D 类型的蠕变与 *PLASTIC 或 *HYPERELASTIC 组合解析拒绝、蠕变模型
+ * 与二维 *STEP,NLGEOM 组合拒绝以及蠕变模型与二维接触/绑定组合拒绝；同时
+ * 确认三维蠕变路径仍由阶段14测试回归覆盖。
+ */
+static void test_2d_creep_rejections(void)
+{
+    static const char *const types[8] = {
+        "CPE4", "CPS4", "CAX4", "CPE4R",
+        "CPS4R", "CAX4R", "CAX8R", "CPE8"
+    };
+    static const char *const creep_material =
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*CREEP\n1e-3,1.,0.\n";
+    static const char *const creep_plastic_material =
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+        "*PLASTIC\n200.,0.\n*CREEP\n1e-3,1.\n";
+    static const char *const creep_hyper_material =
+        "*MATERIAL,NAME=M\n*HYPERELASTIC,NEO HOOKE\n50.,0.001\n"
+        "*CREEP\n1e-3,1.\n";
+    char text[16384];
+    char name[128];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    int status;
+    int i;
+
+    for (i = 0; i < 8; ++i) {
+        MAT_REQUIRE(build_2d_type_case(text, sizeof(text), types[i],
+                                       creep_material, ",NLGEOM"),
+                    "构造二维蠕变 NLGEOM 拒绝算例失败");
+        snprintf(name, sizeof(name), "mat_2d_creep_reject_nlgeom_%s.inp",
+                 types[i]);
+        status = run_mat_case(name, text, &model, &spec, &result, &error);
+        MAT_CHECK(status != CCX_OK &&
+                      strstr(error.message, "二维实体") != NULL,
+                  "二维蠕变几何非线性应明确报错");
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+    for (i = 0; i < 3; ++i) {
+        MAT_REQUIRE(build_2d_type_case(text, sizeof(text), types[i],
+                                       creep_plastic_material, ""),
+                    "构造二维蠕变塑性组合拒绝算例失败");
+        snprintf(name, sizeof(name), "mat_2d_creep_reject_plastic_%s.inp",
+                 types[i]);
+        status = run_mat_case(name, text, &model, &spec, &result, &error);
+        MAT_CHECK(status != CCX_OK &&
+                      strstr(error.message, "不支持") != NULL,
+                  "二维蠕变与塑性组合应明确报错");
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+        MAT_REQUIRE(build_2d_type_case(text, sizeof(text), types[i],
+                                       creep_hyper_material, ""),
+                    "构造二维蠕变超弹性组合拒绝算例失败");
+        snprintf(name, sizeof(name), "mat_2d_creep_reject_hyper_%s.inp",
+                 types[i]);
+        status = run_mat_case(name, text, &model, &spec, &result, &error);
+        MAT_CHECK(status != CCX_OK &&
+                      strstr(error.message, "HYPERELASTIC") != NULL,
+                  "二维蠕变与超弹性组合应明确报错");
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+    {
+        static const char *const contact_types[2] = {"CPE4", "CPS4"};
+        int j;
+
+        for (i = 0; i < 2; ++i) {
+            for (j = 0; j < 2; ++j) {
+                MAT_REQUIRE(build_2d_contact_case_text(text, sizeof(text), j,
+                                                       contact_types[i]),
+                            "构造二维蠕变接触拒绝算例失败");
+                MAT_REQUIRE(strstr(text, "*PLASTIC\n200.,0.\n300.,0.1\n") !=
+                                NULL,
+                            "接触拒绝算例应包含塑性材料");
+                {
+                    char *plastic = strstr(text, "*PLASTIC\n200.,0.\n300.,0.1\n");
+                    const char *creep = "*CREEP\n1e-9,1.\n";
+                    size_t old_length = strlen("*PLASTIC\n200.,0.\n300.,0.1\n");
+                    size_t new_length = strlen(creep);
+                    size_t tail = strlen(plastic + old_length) + 1;
+                    MAT_REQUIRE(new_length <= old_length,
+                                "蠕变替换文本应不长于塑性文本");
+                    memmove(plastic + new_length, plastic + old_length,
+                            tail);
+                    memcpy(plastic, creep, new_length);
+                }
+                snprintf(name, sizeof(name),
+                         "mat_2d_creep_reject_contact_%s_%d.inp",
+                         contact_types[i], j);
+                status = run_mat_case(name, text, &model, &spec, &result,
+                                      &error);
+                MAT_CHECK(status != CCX_OK &&
+                              strstr(error.message, "接触或绑定") != NULL,
+                          "二维蠕变与接触/绑定组合应明确报错");
+                ccx_static_result_free(&result);
+                ccx_analysis_spec_free(&spec);
+                ccx_model_free(&model);
+            }
+        }
+    }
+}
+
+/*
+ * 测试二维 Norton 蠕变的材料点行为、一致切线和温度相关参数解析。
+ * 覆盖平面应力单轴常应力 m=0 与 n=2、m=1 的向后欧拉递推、面外应变与
+ * σzz=0、蠕变体积不可压缩、面内缩聚切线的有限性/对称性/中心差分一致性；
+ * 零和负时间增量、零应变和 m>0 时分析步时间为零的退化；温度相关 A 的
+ * 线性插值在平面应力更新中的生效；以及平面应变和轴对称完整六分量应变
+ * 向量的切线有限性、对称性和中心差分一致性。
+ */
+static void test_2d_creep_material_points(void)
+{
+    CcxModel model;
+    CcxModel second;
+    CcxModel thermal;
+    CcxError error;
+    const CcxMaterial *material;
+    CcxMaterial resolved;
+    CcxMaterialHistory history;
+    CcxMaterialHistory old_history;
+    CcxMaterialHistory zero_history;
+    CcxMaterialPointResult result;
+    CcxMaterialPointResult plus;
+    CcxMaterialPointResult minus;
+    double in_plane[3];
+    double perturbed[3];
+    double zz;
+    double zz_perturbed;
+    double strain[6];
+    double perturbed_strain[6];
+    double stress[6];
+    double tangent[36];
+    double sigma = 10.0;
+    double young = 1000.0;
+    double poisson = 0.3;
+    double dt = 0.1;
+    double time;
+    double lambda;
+    double step;
+    double value;
+    double scale;
+    double expected;
+    int step_index;
+    int i;
+    int j;
+    int a;
+    int b;
+    int status;
+    static const int map[3] = {0, 1, 3};
+    static const int axisym_map[4] = {0, 1, 2, 3};
+
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    MAT_REQUIRE(ccx_model_add_material(&model, "M", &error) == CCX_OK,
+                "应能创建二维蠕变材料");
+    MAT_REQUIRE(ccx_model_set_elastic(&model, 0, young, poisson, &error) ==
+                    CCX_OK,
+                "应能定义二维蠕变材料弹性常数");
+    MAT_REQUIRE(ccx_model_set_creep(&model, 0, 1.0e-4, 2.0, 0.0, &error) ==
+                    CCX_OK,
+                "应能定义二维蠕变材料 Norton 参数");
+    material = &model.materials[0];
+
+    ccx_material_history_init(&history);
+    lambda = 0.0;
+    for (step_index = 1; step_index <= 10; ++step_index) {
+        time = (double)step_index * dt;
+        lambda = 1.0e-4 * sigma * sigma * time;
+        old_history = history;
+        in_plane[0] = sigma / young + lambda;
+        in_plane[1] = -poisson * sigma / young - 0.5 * lambda;
+        in_plane[2] = 0.0;
+        status = ccx_material_plane_stress_update(
+            material, in_plane, &old_history, dt, time, &zz, &result, &error);
+        MAT_REQUIRE(status == CCX_OK, error.message);
+        MAT_CHECK(fabs(zz - in_plane[1]) < 1.0e-10,
+                  "平面应力 m=0 蠕变机械面外应变应等于横向自由收缩");
+        MAT_CHECK(fabs(result.stress[0] - sigma) < 1.0e-8 * sigma &&
+                      fabs(result.stress[1]) < 1.0e-8 &&
+                      fabs(result.stress[2]) < 1.0e-8 &&
+                      fabs(result.stress[3]) < 1.0e-8 &&
+                      fabs(result.stress[4]) < 1.0e-8 &&
+                      fabs(result.stress[5]) < 1.0e-8,
+                  "平面应力 m=0 蠕变应力应保持单轴且 σzz=0");
+        MAT_CHECK(fabs(result.history.creep_strain[0] - lambda) < 1.0e-10 &&
+                      fabs(result.history.creep_strain[1] + 0.5 * lambda) <
+                          1.0e-10 &&
+                      fabs(result.history.creep_strain[2] + 0.5 * lambda) <
+                          1.0e-10 &&
+                      fabs(result.history.creep_strain[0] +
+                               result.history.creep_strain[1] +
+                               result.history.creep_strain[2]) < 1.0e-12 &&
+                      fabs(result.history.equivalent_creep_strain - lambda) <
+                          1.0e-10,
+                  "平面应力 m=0 蠕变历史应符合偏量不可压缩和等效蠕变应变");
+        MAT_CHECK(result.plastic == 1,
+                  "平面应力发生蠕变的材料点应标记非弹性流动");
+        history = result.history;
+    }
+    MAT_CHECK(fabs(history.equivalent_creep_strain - 0.01) < 1.0e-10,
+              "平面应力 m=0 总等效蠕变应变应为 0.01");
+    step = 1.0e-6 * fmax(1.0, fabs(in_plane[0]));
+    for (a = 0; a < 3; ++a) {
+        for (b = 0; b < 3; ++b) {
+            memcpy(perturbed, in_plane, sizeof(perturbed));
+            perturbed[b] += step;
+            status = ccx_material_plane_stress_update(
+                material, perturbed, &old_history, dt, time, &zz_perturbed,
+                &plus, &error);
+            MAT_REQUIRE(status == CCX_OK, error.message);
+            memcpy(perturbed, in_plane, sizeof(perturbed));
+            perturbed[b] -= step;
+            status = ccx_material_plane_stress_update(
+                material, perturbed, &old_history, dt, time, &zz_perturbed,
+                &minus, &error);
+            MAT_REQUIRE(status == CCX_OK, error.message);
+            expected = (plus.stress[map[a]] - minus.stress[map[a]]) /
+                       (2.0 * step);
+            value = result.tangent[map[a] * 6 + map[b]];
+            MAT_CHECK(fabs(value - expected) <=
+                          1.0e-3 * fmax(1.0, fabs(expected)),
+                      "平面应力蠕变缩聚切线应与应力中心差分一致");
+        }
+    }
+    for (a = 0; a < 6; ++a) {
+        for (b = 0; b < 6; ++b) {
+            MAT_CHECK(isfinite(result.tangent[a * 6 + b]),
+                      "平面应力蠕变切线应为有限数");
+        }
+        for (b = a + 1; b < 6; ++b) {
+            scale = fmax(1.0, fabs(result.tangent[a * 6 + b]));
+            MAT_CHECK(fabs(result.tangent[a * 6 + b] -
+                           result.tangent[b * 6 + a]) <= 1.0e-10 * scale,
+                      "平面应力蠕变切线应对称");
+        }
+    }
+    ccx_model_free(&model);
+
+    ccx_error_init(&error);
+    ccx_model_init(&second);
+    MAT_REQUIRE(ccx_model_add_material(&second, "M", &error) == CCX_OK &&
+                    ccx_model_set_elastic(&second, 0, young, poisson,
+                                          &error) == CCX_OK &&
+                    ccx_model_set_creep(&second, 0, 1.0e-4, 2.0, 1.0,
+                                        &error) == CCX_OK,
+                "应能创建 m=1 平面应力蠕变材料");
+    material = &second.materials[0];
+    ccx_material_history_init(&history);
+    lambda = 0.0;
+    for (step_index = 1; step_index <= 10; ++step_index) {
+        time = (double)step_index * dt;
+        lambda += 1.0e-4 * sigma * sigma * time * dt;
+        in_plane[0] = sigma / young + lambda;
+        in_plane[1] = -poisson * sigma / young - 0.5 * lambda;
+        in_plane[2] = 0.0;
+        status = ccx_material_plane_stress_update(
+            material, in_plane, &history, dt, time, &zz, &result, &error);
+        MAT_REQUIRE(status == CCX_OK, error.message);
+        MAT_CHECK(fabs(zz - in_plane[1]) < 1.0e-10 &&
+                      fabs(result.stress[0] - sigma) < 1.0e-8 * sigma &&
+                      fabs(result.stress[2]) < 1.0e-10 &&
+                      fabs(result.history.equivalent_creep_strain - lambda) <
+                          1.0e-10,
+                  "平面应力 m=1 向后欧拉递推应满足解析蠕变应变");
+        history = result.history;
+    }
+    MAT_CHECK(fabs(history.equivalent_creep_strain - 0.0055) < 1.0e-10,
+              "平面应力 m=1 总等效蠕变应变应为 0.0055");
+
+    ccx_material_history_init(&zero_history);
+    in_plane[0] = sigma / young;
+    in_plane[1] = -poisson * sigma / young;
+    in_plane[2] = 0.0;
+    status = ccx_material_plane_stress_update(
+        material, in_plane, &zero_history, 0.0, 1.0, &zz, &result, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    MAT_CHECK(fabs(zz - in_plane[1]) < 1.0e-10 &&
+                  fabs(result.stress[0] - sigma) < 1.0e-8 &&
+                  result.plastic == 0 &&
+                  fabs(result.history.equivalent_creep_strain) < 1.0e-15,
+              "平面应力零时间增量应退化为纯弹性响应");
+    status = ccx_material_plane_stress_update(
+        material, in_plane, &zero_history, -0.1, 1.0, &zz, &result, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    MAT_CHECK(result.plastic == 0 &&
+                  fabs(result.history.equivalent_creep_strain) < 1.0e-15,
+              "平面应力负时间增量应退化为纯弹性响应");
+    memset(in_plane, 0, sizeof(in_plane));
+    status = ccx_material_plane_stress_update(
+        material, in_plane, &zero_history, dt, 1.0, &zz, &result, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    MAT_CHECK(fabs(result.stress[0]) < 1.0e-12 &&
+                  fabs(result.stress[1]) < 1.0e-12 &&
+                  fabs(result.stress[2]) < 1.0e-12 &&
+                  result.plastic == 0,
+              "平面应力零应变不应产生应力和蠕变");
+    status = ccx_material_plane_stress_update(
+        material, in_plane, &zero_history, dt, 0.0, &zz, &result, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    MAT_CHECK(result.plastic == 0 &&
+                  fabs(result.history.equivalent_creep_strain) < 1.0e-15,
+              "m>0 且分析步时间为零时不应发生蠕变");
+    ccx_model_free(&second);
+
+    ccx_error_init(&error);
+    ccx_model_init(&thermal);
+    MAT_REQUIRE(ccx_model_add_material(&thermal, "M", &error) == CCX_OK &&
+                    ccx_model_set_elastic(&thermal, 0, young, poisson,
+                                          &error) == CCX_OK &&
+                    ccx_model_add_creep_point(&thermal, 0, 1.0e-4, 2.0, 0.0,
+                                              0.0, 1, &error) == CCX_OK &&
+                    ccx_model_add_creep_point(&thermal, 0, 3.0e-4, 2.0, 0.0,
+                                              100.0, 1, &error) == CCX_OK,
+                "应能创建温度相关二维蠕变材料");
+    status = ccx_material_resolve_temperature(&thermal.materials[0], 50.0,
+                                              &resolved, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    MAT_CHECK(fabs(resolved.creep_a - 2.0e-4) < 1.0e-12,
+              "温度相关蠕变 A 应按温度线性插值");
+    ccx_material_history_init(&zero_history);
+    in_plane[0] = sigma / young + 0.02;
+    in_plane[1] = -poisson * sigma / young - 0.01;
+    in_plane[2] = 0.0;
+    status = ccx_material_plane_stress_update(
+        &resolved, in_plane, &zero_history, 1.0, 1.0, &zz, &result, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    MAT_CHECK(fabs(zz - in_plane[1]) < 1.0e-10 &&
+                  fabs(result.stress[0] - sigma) < 1.0e-8 * sigma &&
+                  fabs(result.history.equivalent_creep_strain - 0.02) <
+                      1.0e-10,
+              "平面应力温度相关蠕变应按插值 A 产生解析蠕变应变");
+    ccx_model_free(&thermal);
+
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    MAT_REQUIRE(ccx_model_add_material(&model, "M", &error) == CCX_OK &&
+                    ccx_model_set_elastic(&model, 0, young, poisson,
+                                          &error) == CCX_OK &&
+                    ccx_model_set_creep(&model, 0, 1.0e-4, 2.0, 1.0,
+                                        &error) == CCX_OK,
+                "应能创建二维蠕变切线测试材料");
+    material = &model.materials[0];
+    memset(strain, 0, sizeof(strain));
+    strain[0] = 0.01;
+    strain[1] = -0.002;
+    strain[3] = 0.004;
+    ccx_material_history_init(&zero_history);
+    status = ccx_material_solid_update_step(material, strain, &zero_history,
+                                            dt, 0.5, &result, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    MAT_CHECK(fabs(result.history.creep_strain[0] +
+                       result.history.creep_strain[1] +
+                       result.history.creep_strain[2]) < 1.0e-12 &&
+                  result.history.equivalent_creep_strain > 0.0,
+              "平面应变蠕变应变应体积不可压缩且等效蠕变应变为正");
+    for (i = 0; i < 6; ++i) {
+        for (j = 0; j < 6; ++j) {
+            MAT_CHECK(isfinite(result.tangent[i * 6 + j]),
+                      "平面应变蠕变切线应为有限数");
+        }
+        for (j = i + 1; j < 6; ++j) {
+            scale = fmax(1.0, fabs(result.tangent[i * 6 + j]));
+            MAT_CHECK(fabs(result.tangent[i * 6 + j] -
+                           result.tangent[j * 6 + i]) <= 1.0e-10 * scale,
+                      "平面应变蠕变切线应对称");
+        }
+    }
+    step = 1.0e-6;
+    for (a = 0; a < 3; ++a) {
+        for (b = 0; b < 3; ++b) {
+            memcpy(perturbed_strain, strain, sizeof(perturbed_strain));
+            perturbed_strain[map[b]] += step;
+            status = ccx_material_solid_update_step(
+                material, perturbed_strain, &zero_history, dt, 0.5, &plus,
+                &error);
+            MAT_REQUIRE(status == CCX_OK, error.message);
+            memcpy(perturbed_strain, strain, sizeof(perturbed_strain));
+            perturbed_strain[map[b]] -= step;
+            status = ccx_material_solid_update_step(
+                material, perturbed_strain, &zero_history, dt, 0.5, &minus,
+                &error);
+            MAT_REQUIRE(status == CCX_OK, error.message);
+            expected = (plus.stress[map[a]] - minus.stress[map[a]]) /
+                       (2.0 * step);
+            MAT_CHECK(fabs(result.tangent[map[a] * 6 + map[b]] - expected) <=
+                          1.0e-3 * fmax(1.0, fabs(expected)),
+                      "平面应变蠕变切线应与应力中心差分一致");
+        }
+    }
+    memset(strain, 0, sizeof(strain));
+    strain[0] = 0.003;
+    strain[1] = 0.01;
+    strain[2] = 0.004;
+    strain[3] = 0.002;
+    status = ccx_material_solid_update_step(material, strain, &zero_history,
+                                            dt, 0.5, &result, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    MAT_CHECK(fabs(result.history.creep_strain[0] +
+                       result.history.creep_strain[1] +
+                       result.history.creep_strain[2]) < 1.0e-12,
+              "轴对称蠕变应变应体积不可压缩");
+    for (a = 0; a < 4; ++a) {
+        for (b = 0; b < 4; ++b) {
+            memcpy(perturbed_strain, strain, sizeof(perturbed_strain));
+            perturbed_strain[axisym_map[b]] += step;
+            status = ccx_material_solid_update_step(
+                material, perturbed_strain, &zero_history, dt, 0.5, &plus,
+                &error);
+            MAT_REQUIRE(status == CCX_OK, error.message);
+            memcpy(perturbed_strain, strain, sizeof(perturbed_strain));
+            perturbed_strain[axisym_map[b]] -= step;
+            status = ccx_material_solid_update_step(
+                material, perturbed_strain, &zero_history, dt, 0.5, &minus,
+                &error);
+            MAT_REQUIRE(status == CCX_OK, error.message);
+            expected = (plus.stress[axisym_map[a]] -
+                        minus.stress[axisym_map[a]]) /
+                       (2.0 * step);
+            MAT_CHECK(fabs(result.tangent[axisym_map[a] * 6 +
+                                           axisym_map[b]] -
+                           expected) <=
+                          1.0e-3 * fmax(1.0, fabs(expected)),
+                      "轴对称蠕变切线应与应力中心差分一致");
+        }
+    }
+    memset(stress, 0, sizeof(stress));
+    memset(tangent, 0, sizeof(tangent));
+    ccx_model_free(&model);
+}
+
+/*
+ * 测试二维蠕变固定增量时间传递、步长依赖与自适应分析步。
+ * 对平面应变 CPE4 常轴力 m=0 蠕变分别用 4 和 8 个固定增量求解，确认 m=0
+ * 时间硬化结果与步长无关并符合解析解；对平面应力 CPS4 的 n=2、m=1 蠕变
+ * 分别用 4 和 8 个增量，确认各步均符合向后欧拉递推且粗步长蠕变更大；另以
+ * 常数振幅的 CPE4 常轴力 *STATIC 自适应分析步检查多增量提交时间传递与最终
+ * 载荷因子。检查增量数、历史记录数和最终总时间。
+ */
+static void test_2d_creep_time_increments(void)
+{
+    static const char *const material_m0 =
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*CREEP\n1e-3,1.,0.\n";
+    static const char *const material_m1 =
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*CREEP\n1e-4,2.,1.\n";
+    static const char *const amplitude = "*AMPLITUDE,NAME=A1\n0.,1.,1.,1.\n";
+    char text[8192];
+    char name[128];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double stress[6];
+    double strain[6];
+    double stress_error;
+    double strain_error;
+    double dt;
+    double saved_ux[2];
+    int increments[2] = {4, 8};
+    int i;
+    int status;
+
+    for (i = 0; i < 2; ++i) {
+        dt = 1.0 / (double)increments[i];
+        MAT_REQUIRE(build_2d_type_creep_load_case(
+                        text, sizeof(text), "CPS4", material_m0, 10.0,
+                        increments[i], "", print_block_2d_default, ""),
+                    "构造 m=0 不同增量 CPS4 蠕变输入失败");
+        snprintf(name, sizeof(name), "mat_2d_creep_time_cps4_m0_%d.inp",
+                 increments[i]);
+        ccx_error_init(&error);
+        ccx_model_init(&model);
+        ccx_analysis_spec_init(&spec);
+        ccx_static_result_init(&result);
+        status = run_mat_case(name, text, &model, &spec, &result, &error);
+        MAT_REQUIRE(status == CCX_OK, error.message);
+        MAT_CHECK(result.increment_count == increments[i] &&
+                      result.history_count == increments[i] &&
+                      result.final_load_factor == 1.0 &&
+                      result.history_times[result.history_count - 1] == 1.0,
+                  "m=0 二维蠕变应完成指定固定增量并记录时间历史");
+        creep_reference_state(1, 10.0, 1000.0, 0.3, 1.0e-3, 1.0, 0.0,
+                              increments[i], dt, stress, strain);
+        creep_ip_field_error(&result, &model, stress, strain, &stress_error,
+                             &strain_error);
+        MAT_CHECK(stress_error < 1.0e-5 && strain_error < 1.0e-5 &&
+                      creep_displacement_error(&model, &result, strain) <
+                          1.0e-5,
+                  "m=0 二维蠕变结果应与增量划分无关并符合解析解");
+        saved_ux[i] = result.displacements[3];
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+    MAT_CHECK(fabs(saved_ux[0] - saved_ux[1]) < 1.0e-8,
+              "m=0 二维蠕变最终位移应与步长无关");
+
+    for (i = 0; i < 2; ++i) {
+        dt = 1.0 / (double)increments[i];
+        MAT_REQUIRE(build_2d_type_creep_load_case(
+                        text, sizeof(text), "CPS4", material_m1, 10.0,
+                        increments[i], "", print_block_2d_default, ""),
+                    "构造 m=1 不同增量 CPS4 蠕变输入失败");
+        snprintf(name, sizeof(name), "mat_2d_creep_time_cps4_%d.inp",
+                 increments[i]);
+        ccx_error_init(&error);
+        ccx_model_init(&model);
+        ccx_analysis_spec_init(&spec);
+        ccx_static_result_init(&result);
+        status = run_mat_case(name, text, &model, &spec, &result, &error);
+        MAT_REQUIRE(status == CCX_OK, error.message);
+        MAT_CHECK(result.increment_count == increments[i] &&
+                      result.history_count == increments[i],
+                  "m=1 二维蠕变应完成指定固定增量");
+        creep_reference_state(1, 10.0, 1000.0, 0.3, 1.0e-4, 2.0, 1.0,
+                              increments[i], dt, stress, strain);
+        creep_ip_field_error(&result, &model, stress, strain, &stress_error,
+                             &strain_error);
+        MAT_CHECK(stress_error < 1.0e-5 && strain_error < 1.0e-5 &&
+                      creep_displacement_error(&model, &result, strain) <
+                          1.0e-5,
+                  "m=1 二维蠕变应满足各增量向后欧拉解析递推");
+        saved_ux[i] = result.displacements[3];
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+    MAT_CHECK(saved_ux[0] > saved_ux[1],
+              "m=1 时间硬化粗步长二维蠕变位移应大于细步长");
+
+    MAT_REQUIRE(build_2d_case(text, sizeof(text),
+                              plane_stress_strip_mesh_2d, material_m0,
+                              plane_strip_section_2d,
+                              "*BOUNDARY\nLEFT,1,1\n1,2,2\n2,2,2\n3,2,2\n",
+                              amplitude, "", "*STATIC", "0.1,1.,0.01,0.2",
+                              "*CLOAD,AMPLITUDE=A1\n3,1,5.\n6,1,5.\n", "",
+                              print_block_2d_default, ""),
+                "构造二维蠕变自适应分析步输入失败");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&result);
+    status = run_mat_case("mat_2d_creep_time_adaptive.inp", text, &model,
+                          &spec, &result, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    MAT_CHECK(result.is_material_nonlinear == 1 &&
+                  result.increment_count >= 5 &&
+                  result.max_free_residual < 1.0e-5 &&
+                  result.final_load_factor == 1.0,
+              "二维蠕变自适应分析步应完成多增量并收敛");
+    creep_reference_state(1, 10.0, 1000.0, 0.3, 1.0e-3, 1.0, 0.0, 10, 0.1,
+                          stress, strain);
+    creep_ip_field_error(&result, &model, stress, strain, &stress_error,
+                         &strain_error);
+    MAT_CHECK(stress_error < 1.0e-5 && strain_error < 1.0e-5,
+              "二维蠕变自适应分析步最终状态应与 m=0 解析解一致");
+    MAT_CHECK(fabs(result.displacements[2 * 3] - strain[0] * 2.0) < 1.0e-5,
+              "二维蠕变自适应分析步最终位移应符合解析总应变");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 测试二维 Norton 蠕变的温度相关材料路径与结果输出。
+ * 第一部分在初温 100 度下对 CPE4/CPS4/CAX4 施加常轴力，验证按 100 度端点
+ * 蠕变曲线 A=3e-4 更新并符合解析状态；第二部分在平面应力 CPS4 自由热膨胀
+ * 下施加 0 到 100 度温度 ramp，验证温度相关 *ELASTIC 与 *EXPANSION 的 secant
+ * 热应变扣除、零应力和零蠕变；第三部分在平面应变 CPE4 条带上施加固定横向
+ * 位移、线性增长轴向位移和 0 到 100 度温度 ramp，按增量历史重放温度相关
+ * 材料的机械应变更新并比较最终应力/总应变，同时写出 DAT/FRD 检查 NT、ROT、
+ * 应力、应变、PEEQ 保持零和节点外推。
+ */
+static void test_2d_creep_temperature(void)
+{
+    static const char *const initial_material =
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
+        "*CREEP\n1e-4,2.,0.,0.\n3e-4,2.,0.,100.\n"
+        "*INITIAL CONDITIONS,TYPE=TEMPERATURE\nNALL,100.\n";
+    static const char *const ramp_material =
+        "*MATERIAL,NAME=M\n"
+        "*ELASTIC\n1000.,0.3,0.\n2000.,0.3,100.\n"
+        "*EXPANSION\n1.e-5,0.\n2.e-5,100.\n"
+        "*CREEP\n1.e-4,2.,0.,0.\n5.e-4,2.,0.,100.\n"
+        "*INITIAL CONDITIONS,TYPE=TEMPERATURE\nNALL,0.\n";
+    static const char *const free_boundary =
+        "*BOUNDARY\n1,1,2\n2,2,2\n4,1,1\n";
+    static const char *const ramp_boundary =
+        "*BOUNDARY\nNALL,2,2\nLEFT,1,1\nRIGHT,1,1,0.02\n";
+    static const char *const temperature_step = "*TEMPERATURE\nNALL,100.\n";
+    static const char *const ramp_print =
+        "*NODE PRINT,NSET=NALL\nU,RF,NT,ROT\n"
+        "*EL PRINT,ELSET=EALL\nS,E,PEEQ\n";
+    static const char *const ramp_file =
+        "*NODE FILE\nU,NT,ROT\n*EL FILE\nS,E,PEEQ\n";
+    static const char *const initial_types[3] = {"CPE4", "CPS4", "CAX4"};
+    const double pi = 3.14159265358979323846;
+    char text[8192];
+    char name[128];
+    char base[1024];
+    char path[1100];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    CcxMaterial resolved;
+    CcxMaterialHistory history;
+    CcxMaterialPointResult replay;
+    CcxMaterialPointResult point_result;
+    double stress[6];
+    double strain[6];
+    double total_strain[6];
+    double thermal[6];
+    double mechanical[6];
+    double stress_error;
+    double strain_error;
+    double nodal_stress_error;
+    double nodal_strain_error;
+    double sum_x;
+    double sum_y;
+    double tolerance;
+    double time;
+    double previous_time;
+    double temperature;
+    double nodal_peeq[64];
+    int status;
+    int i;
+    int j;
+    int e;
+    int ip;
+    int zero;
+
+    for (i = 0; i < 3; ++i) {
+        CcxElementType type;
+        int axisymmetric;
+        int family;
+        double total_force;
+
+        MAT_REQUIRE(ccx_element_type_from_name(initial_types[i], &type),
+                    "初温二维蠕变类型名应有效");
+        axisymmetric = ccx_element_type_is_axisymmetric(type);
+        family = axisymmetric ? 2 : (strncmp(initial_types[i], "CPS", 3) == 0
+                                         ? 1
+                                         : 0);
+        total_force = 10.0 * (axisymmetric ? 3.0 * pi : 1.0);
+        MAT_REQUIRE(build_2d_type_creep_load_case(
+                        text, sizeof(text), initial_types[i], initial_material,
+                        total_force, 5, "", print_block_2d_default, ""),
+                    "构造初温二维蠕变算例失败");
+        snprintf(name, sizeof(name), "mat_2d_creep_temp_init_%s.inp",
+                 initial_types[i]);
+        ccx_error_init(&error);
+        ccx_model_init(&model);
+        ccx_analysis_spec_init(&spec);
+        ccx_static_result_init(&result);
+        status = run_mat_case(name, text, &model, &spec, &result, &error);
+        MAT_REQUIRE(status == CCX_OK, error.message);
+        MAT_CHECK(result.is_material_nonlinear == 1 &&
+                      result.increment_count == 5 &&
+                      result.max_free_residual < 1.0e-5,
+                  "初温二维蠕变应完成固定增量并满足残差");
+        creep_reference_state(family, 10.0, 1000.0, 0.3, 3.0e-4, 2.0, 0.0,
+                              5, 0.2, stress, strain);
+        creep_ip_field_error(&result, &model, stress, strain, &stress_error,
+                             &strain_error);
+        MAT_CHECK(stress_error < 1.0e-5 && strain_error < 1.0e-5 &&
+                      creep_displacement_error(&model, &result, strain) <
+                          1.0e-5,
+                  "初温二维蠕变应力和应变应按 100 度蠕变曲线解析");
+        creep_reaction_sums(&model, &result, &sum_x, &sum_y);
+        tolerance = 1.0e-4 * fmax(1.0, fabs(total_force));
+        if (axisymmetric) {
+            MAT_CHECK(fabs(sum_y + total_force) < tolerance &&
+                          fabs(sum_x) < tolerance,
+                      "初温轴对称蠕变反力应平衡轴力");
+        } else {
+            MAT_CHECK(fabs(sum_x + total_force) < tolerance &&
+                          fabs(sum_y) < tolerance,
+                      "初温平面蠕变反力应平衡轴力");
+        }
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+
+    MAT_REQUIRE(build_2d_case(text, sizeof(text), plane_stress_quad_mesh_2d,
+                              ramp_material, plane_strip_section_2d,
+                              free_boundary, "", "", "*STATIC,DIRECT",
+                              "0.1,1.,0.1,0.1", "", temperature_step,
+                              print_block_2d_default, ""),
+                "构造二维蠕变自由热膨胀输入失败");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&result);
+    status = run_mat_case("mat_2d_creep_temp_free.inp", text, &model, &spec,
+                          &result, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    MAT_CHECK(result.is_material_nonlinear == 1 && result.history_count >= 10 &&
+                  result.max_free_residual < 1.0e-5,
+              "二维蠕变自由热膨胀应完成多增量并收敛");
+    for (j = 0; j < 6; ++j) {
+        MAT_CHECK(fabs(result.element_stress[j]) < 1.0e-6,
+                  "二维蠕变自由热膨胀应力应为零");
+        MAT_CHECK(fabs(result.element_plastic_strain[j]) < 1.0e-12,
+                  "二维蠕变自由热膨胀塑性应变应为零");
+        stress[j] = 0.0;
+        strain[j] = 0.0;
+    }
+    strain[0] = 0.002;
+    strain[1] = 0.002;
+    strain[2] = 0.002;
+    MAT_CHECK(fabs(result.element_strain[0] - 0.002) < 1.0e-8 &&
+                  fabs(result.element_strain[1] - 0.002) < 1.0e-8 &&
+                  fabs(result.element_strain[2] - 0.002) < 1.0e-8,
+              "二维蠕变自由热膨胀总应变应为温度相关 secant 热应变");
+    MAT_CHECK(fabs(result.displacements[2 * 3] - 0.002) < 1.0e-8 &&
+                  fabs(result.displacements[2 * 3 + 1] - 0.002) < 1.0e-8,
+              "二维蠕变自由热膨胀节点位移应符合热应变");
+    MAT_CHECK(fabs(result.element_equivalent_plastic_strain[0]) < 1.0e-12,
+              "二维蠕变自由热膨胀 PEEQ 应为零");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    MAT_REQUIRE(build_2d_case(text, sizeof(text), plane_strip_mesh_2d,
+                              ramp_material, plane_strip_section_2d,
+                              ramp_boundary, "", "", "*STATIC,DIRECT",
+                              "0.1,1.,0.1,0.1", "", temperature_step,
+                              ramp_print, ramp_file),
+                "构造二维蠕变温度 ramp 输入失败");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&result);
+    status = run_mat_case("mat_2d_creep_temp_ramp.inp", text, &model, &spec,
+                          &result, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    MAT_CHECK(result.is_material_nonlinear == 1 &&
+                  result.history_count >= 10 &&
+                  result.max_free_residual < 1.0e-5,
+              "二维蠕变温度 ramp 应完成多增量并满足残差");
+    ccx_material_history_init(&history);
+    memset(&replay, 0, sizeof(replay));
+    previous_time = 0.0;
+    for (i = 0; i < result.history_count; ++i) {
+        time = result.history_times[i];
+        temperature = 100.0 * time;
+        status = ccx_material_resolve_temperature(
+            &model.materials[0], temperature, &resolved, &error);
+        MAT_REQUIRE(status == CCX_OK, error.message);
+        status = ccx_elastic_thermal_strain_temperature(
+            &model.materials[0], temperature, 0.0, thermal, &error);
+        MAT_REQUIRE(status == CCX_OK, error.message);
+        memset(total_strain, 0, sizeof(total_strain));
+        total_strain[0] = 0.01 * time;
+        for (j = 0; j < 6; ++j) {
+            mechanical[j] = total_strain[j] - thermal[j];
+        }
+        status = ccx_material_solid_update_step(
+            &resolved, mechanical, &history, time - previous_time, time,
+            &point_result, &error);
+        MAT_REQUIRE(status == CCX_OK, error.message);
+        history = point_result.history;
+        replay = point_result;
+        previous_time = time;
+    }
+    MAT_CHECK(fabs(result.history_times[result.history_count - 1] - 1.0) <
+                  1.0e-12,
+              "二维蠕变温度 ramp 最终分析步时间应为 1");
+    for (e = 0; e < model.element_count; ++e) {
+        int offset = (int)result.element_ip_offset[e];
+        int count = result.element_ip_count[e];
+        for (ip = 0; ip < count; ++ip) {
+            for (j = 0; j < 6; ++j) {
+                double actual =
+                    result.element_stress[((size_t)offset + (size_t)ip) * 6 +
+                                          (size_t)j];
+                double scale = fmax(1.0, fabs(replay.stress[j]));
+                MAT_CHECK(fabs(actual - replay.stress[j]) <= 1.0e-5 * scale,
+                          "二维蠕变温度 ramp 应力应与增量历史重放一致");
+                MAT_CHECK(fabs(result.element_strain[
+                                   ((size_t)offset + (size_t)ip) * 6 +
+                                   (size_t)j] -
+                               total_strain[j]) < 1.0e-8,
+                          "二维蠕变温度 ramp 总应变应符合规定位移");
+            }
+        }
+    }
+    stress_error = 0.0;
+    for (j = 0; j < 6; ++j) {
+        stress[j] = replay.stress[j];
+        strain[j] = total_strain[j];
+    }
+    creep_nodal_field_error(&result, &model, stress, strain,
+                            &nodal_stress_error, &nodal_strain_error);
+    MAT_CHECK(nodal_stress_error < 1.0e-5 &&
+                  nodal_strain_error < 1.0e-5,
+              "二维蠕变温度 ramp 节点外推应与解析均匀场一致");
+    zero = 1;
+    for (e = 0; e < model.element_count; ++e) {
+        int offset = (int)result.element_ip_offset[e];
+        int count = result.element_ip_count[e];
+        for (ip = 0; ip < count; ++ip) {
+            if (fabs(result.element_equivalent_plastic_strain[
+                         (size_t)offset + (size_t)ip]) > 1.0e-12) {
+                zero = 0;
+            }
+            for (j = 0; j < 6; ++j) {
+                if (fabs(result.element_plastic_strain[
+                             ((size_t)offset + (size_t)ip) * 6 +
+                             (size_t)j]) > 1.0e-12) {
+                    zero = 0;
+                }
+            }
+        }
+    }
+    MAT_CHECK(zero == 1, "二维蠕变温度 ramp PEEQ 与塑性应变应保持零");
+    snprintf(base, sizeof(base), "%s/mat_2d_creep_temp_ramp",
+             g_mat_workdir);
+    status = ccx_output_write_results(&model, &spec, &result, base, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    snprintf(path, sizeof(path), "%s.dat", base);
+    MAT_CHECK(file_contains(path, "temperatures for set NALL and time") &&
+                  file_contains(path, "         1  1.000000E+02") &&
+                  file_contains(path, "rotations (rotx,roty,rotz)") &&
+                  file_contains(path, "equivalent plastic strain"),
+              "二维蠕变温度 ramp DAT 应包含温度、转角、应力和 PEEQ 块");
+    snprintf(path, sizeof(path), "%s.frd", base);
+    MAT_CHECK(file_contains(path, " -4  DISP") &&
+                  file_contains(path, " -4  ROT") &&
+                  file_contains(path, " -4  NDTEMP") &&
+                  file_contains(path, " -4  STRESS") &&
+                  file_contains(path, " -4  TOSTRAIN") &&
+                  file_contains(path, " -4  PE") &&
+                  file_contains(path, " -1         1 1.00000E+02"),
+              "二维蠕变温度 ramp FRD 应包含位移、转角、温度、应力和应变块");
+    MAT_REQUIRE(read_frd_last_scalar_block(path, "PE", &model, nodal_peeq),
+                "应能读取二维蠕变温度 ramp FRD 的 PE 标量块");
+    for (i = 0; i < (int)model.node_count; ++i) {
+        MAT_CHECK(fabs(nodal_peeq[i]) < 1.0e-9,
+                  "二维蠕变 FRD 节点 PEEQ 应为零");
+        MAT_CHECK(fabs(result.nodal_equivalent_plastic_strain[i]) <
+                      1.0e-12,
+                  "二维蠕变节点平均 PEEQ 应为零");
+    }
+    MAT_CHECK(fabs(result.nodal_stress[0] - replay.stress[0]) <
+                  1.0e-5 * fmax(1.0, fabs(replay.stress[0])),
+              "二维蠕变温度 ramp 节点平均应力应与均匀场一致");
+    MAT_CHECK(fabs(result.rotations[0]) < 1.0e-12 &&
+                  fabs(result.rotations[1]) < 1.0e-12 &&
+                  fabs(result.rotations[2]) < 1.0e-12,
+              "二维蠕变节点转角应保持零");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 构造轴对称厚壁圆筒内压 Norton 蠕变输入文本。
+ * buffer、size：输出缓冲区及字节数；element_type：CAX4、CAX4R、CAX8 或
+ * CAX8R；material_block：蠕变材料文本。
+ * 返回值：成功返回 1，类型无效或缓冲区不足返回 0。
+ * 圆筒内半径 1、外半径 2、高度 1：四节点类型使用 4 个径向单元，八节点类型
+ * 使用 2 个径向单元；底边轴向约束、顶边自由，内表面 EINNER 施加常数振幅
+ * 的 P4 压力 110；分析步为 *STATIC,DIRECT 二十固定增量。
+ */
+static int build_axisym_cylinder_creep_case(char *buffer, size_t size,
+                                            const char *element_type,
+                                            const char *material_block)
+{
+    CcxElementType type;
+    const CcxElementTypeInfo *info;
+    char mesh[2048];
+    size_t used = 0;
+
+    if (!ccx_element_type_from_name(element_type, &type)) {
+        return 0;
+    }
+    info = ccx_element_type_info(type);
+    if (info == NULL) {
+        return 0;
+    }
+    if (info->family == CCX_SHAPE_QUAD4) {
+        if (!append_format(
+                mesh, sizeof(mesh), &used,
+                "*NODE,NSET=NALL\n"
+                "1,1,0\n2,1.25,0\n3,1.5,0\n4,1.75,0\n5,2,0\n"
+                "6,1,1\n7,1.25,1\n8,1.5,1\n9,1.75,1\n10,2,1\n"
+                "*ELEMENT,TYPE=%s,ELSET=EALL\n"
+                "1,1,2,7,6\n2,2,3,8,7\n3,3,4,9,8\n4,4,5,10,9\n"
+                "*NSET,NSET=NBOT\n1,2,3,4,5\n"
+                "*ELSET,ELSET=EINNER\n1\n",
+                element_type)) {
+            return 0;
+        }
+    } else if (info->family == CCX_SHAPE_QUAD8) {
+        if (!append_format(
+                mesh, sizeof(mesh), &used,
+                "*NODE,NSET=NALL\n"
+                "1,1,0\n2,1.5,0\n3,1.5,1\n4,1,1\n5,1.25,0\n"
+                "6,1.5,0.5\n7,1.25,1\n8,1,0.5\n9,2,0\n10,2,1\n"
+                "11,1.75,0\n12,2,0.5\n13,1.75,1\n"
+                "*ELEMENT,TYPE=%s,ELSET=EALL\n"
+                "1,1,2,3,4,5,6,7,8\n2,2,9,10,3,11,12,13,6\n"
+                "*NSET,NSET=NBOT\n1,2,5,9,11\n"
+                "*ELSET,ELSET=EINNER\n1\n",
+                element_type)) {
+            return 0;
+        }
+    } else {
+        return 0;
+    }
+    return build_2d_case(
+        buffer, size, mesh, material_block,
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=M\n1.0\n",
+        "*BOUNDARY\nNBOT,2,2\n",
+        "*AMPLITUDE,NAME=A1\n0.,1.,1.,1.\n", "", "*STATIC,DIRECT",
+        "0.05,1.,0.05,0.05", "",
+        "*DLOAD,AMPLITUDE=A1\nEINNER,P4,110.\n",
+        "*NODE PRINT,NSET=NALL\nU,RF\n*EL PRINT,ELSET=EALL\nS,E,PEEQ\n",
+        "*NODE FILE\nU\n*EL FILE\nS,E,PEEQ\n");
+}
+
+/*
+ * 测试轴对称厚壁圆筒内压 Norton 蠕变下完全积分与减缩积分单元的一致性。
+ * 比较 CAX4R 与 CAX4、CAX8R 与 CAX8 的内壁径向位移并检查积分点数量、残差、
+ * PEEQ 保持零和 CAX8R 双线性节点外推；同时比较较小蠕变系数算例确认有限
+ * 蠕变使内壁径向位移增大、应力重分布仍在合理范围。
+ */
+static void test_2d_creep_axisym_cylinder(void)
+{
+    static const char *const types[4] = {"CAX4", "CAX4R", "CAX8", "CAX8R"};
+    static const int expected_ip[4] = {4, 1, 9, 4};
+    static const char *const creep_material =
+        "*MATERIAL,NAME=M\n*ELASTIC\n200000.,0.3\n*CREEP\n1e-7,2.,0.\n";
+    static const char *const small_creep_material =
+        "*MATERIAL,NAME=M\n*ELASTIC\n200000.,0.3\n*CREEP\n1e-30,2.,0.\n";
+    char text[8192];
+    char name[128];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double inner[4];
+    double small_inner;
+    double max_peeq;
+    int status;
+    int i;
+    int e;
+    int ip;
+    int j;
+    int node;
+
+    for (i = 0; i < 4; ++i) {
+        MAT_REQUIRE(build_axisym_cylinder_creep_case(
+                        text, sizeof(text), types[i], creep_material),
+                    "构造轴对称圆筒蠕变输入失败");
+        snprintf(name, sizeof(name), "mat_2d_creep_cylinder_%s.inp",
+                 types[i]);
+        ccx_error_init(&error);
+        ccx_model_init(&model);
+        ccx_analysis_spec_init(&spec);
+        ccx_static_result_init(&result);
+        status = run_mat_case(name, text, &model, &spec, &result, &error);
+        MAT_REQUIRE(status == CCX_OK, error.message);
+        MAT_CHECK(result.is_material_nonlinear == 1 &&
+                      result.increment_count == 20 &&
+                      result.max_free_residual < 1.0e-5,
+                  "轴对称圆筒蠕变应完成二十固定增量并满足残差");
+        MAT_CHECK(model.element_count > 0 &&
+                      result.element_ip_count[0] == expected_ip[i],
+                  "轴对称圆筒蠕变积分点数量应正确");
+        max_peeq = 0.0;
+        for (e = 0; e < model.element_count; ++e) {
+            int offset = (int)result.element_ip_offset[e];
+            int count = result.element_ip_count[e];
+            for (ip = 0; ip < count; ++ip) {
+                max_peeq = fmax(max_peeq,
+                                fabs(result.element_equivalent_plastic_strain[
+                                    (size_t)offset + (size_t)ip]));
+                for (j = 0; j < 6; ++j) {
+                    MAT_CHECK(fabs(result.element_plastic_strain[
+                                       ((size_t)offset + (size_t)ip) * 6 +
+                                       (size_t)j]) < 1.0e-12,
+                              "轴对称圆筒蠕变塑性应变输出应保持零");
+                }
+                MAT_CHECK(isfinite(result.element_stress[
+                                       ((size_t)offset + (size_t)ip) * 6]),
+                          "轴对称圆筒蠕变积分点应力应为有限数");
+            }
+        }
+        MAT_CHECK(max_peeq < 1.0e-12,
+                  "轴对称圆筒蠕变 PEEQ 应保持零");
+        inner[i] = result.displacements[0];
+        MAT_CHECK(isfinite(inner[i]) && inner[i] > 0.0,
+                  "轴对称圆筒蠕变内壁径向位移应为正有限值");
+        if (i == 3) {
+            double accum_stress[64 * 6];
+            double weights[64];
+            for (node = 0; node < (int)model.node_count; ++node) {
+                for (j = 0; j < 6; ++j) {
+                    accum_stress[node * 6 + (size_t)j] = 0.0;
+                }
+                weights[node] = 0.0;
+            }
+            for (e = 0; e < (int)model.element_count; ++e) {
+                const CcxElement *element = &model.elements[e];
+                CcxSolidGeometry geometry;
+                double coordinates[CCX_MAX_ELEMENT_NODES][3];
+                double local_stress[CCX_MAX_ELEMENT_NODES * 6];
+                double point_stress[27 * 6];
+                int ip_count = result.element_ip_count[e];
+                int offset = (int)result.element_ip_offset[e];
+                for (node = 0; node < element->node_count; ++node) {
+                    for (j = 0; j < 3; ++j) {
+                        coordinates[node][j] =
+                            model.nodes[element->node_index[node]].xyz[j];
+                    }
+                }
+                status = ccx_solid_geometry_init(
+                    element->type, (const double (*)[3])coordinates,
+                    element->node_count, 1.0, &geometry, &error);
+                MAT_REQUIRE(status == CCX_OK, error.message);
+                for (ip = 0; ip < ip_count; ++ip) {
+                    for (j = 0; j < 6; ++j) {
+                        point_stress[ip * 6 + j] = result.element_stress[
+                            ((size_t)offset + (size_t)ip) * 6 + (size_t)j];
+                    }
+                }
+                status = ccx_solid_extrapolate_to_nodes(
+                    &geometry, point_stress, ip_count, local_stress, 6,
+                    &error);
+                MAT_REQUIRE(status == CCX_OK, error.message);
+                for (node = 0; node < element->node_count; ++node) {
+                    int global_node = (int)element->node_index[node];
+                    for (j = 0; j < 6; ++j) {
+                        accum_stress[global_node * 6 + (size_t)j] +=
+                            local_stress[node * 6 + (size_t)j];
+                    }
+                    weights[global_node] += 1.0;
+                }
+            }
+            for (node = 0; node < (int)model.node_count; ++node) {
+                for (j = 0; j < 6; ++j) {
+                    double expected =
+                        accum_stress[node * 6 + (size_t)j] / weights[node];
+                    MAT_CHECK(fabs(result.nodal_stress[node * 6 + (size_t)j] -
+                                   expected) <=
+                                  1.0e-5 * fmax(1.0, fabs(expected)),
+                              "CAX8R 蠕变节点应力应按双线性外推并平均");
+                }
+                MAT_CHECK(fabs(result.nodal_equivalent_plastic_strain[node]) <
+                              1.0e-12,
+                          "CAX8R 蠕变节点 PEEQ 应保持零");
+            }
+        }
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+    MAT_CHECK(fabs(inner[1] - inner[0]) <= 1.0e-2 * fabs(inner[0]),
+              "CAX4R 厚壁圆筒蠕变内壁位移应与 CAX4 一致");
+    MAT_CHECK(fabs(inner[3] - inner[2]) <= 1.0e-2 * fabs(inner[2]),
+              "CAX8R 厚壁圆筒蠕变内壁位移应与 CAX8 一致");
+
+    MAT_REQUIRE(build_axisym_cylinder_creep_case(
+                    text, sizeof(text), "CAX4", small_creep_material),
+                "构造轴对称圆筒极小蠕变参考输入失败");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&result);
+    status = run_mat_case("mat_2d_creep_cylinder_small.inp", text, &model,
+                          &spec, &result, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    small_inner = result.displacements[0];
+    MAT_CHECK(inner[0] > small_inner &&
+                  fabs(inner[0] - small_inner) > 1.0e-7,
+              "有限蠕变应使厚壁圆筒内壁径向位移大于极小蠕变参考");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
+ * 测试二维减缩单元在 Norton 蠕变路径下的沙漏稳定性与均匀场一致性。
+ * CPS4R/CPE4R/CAX4R 分别以极小蠕变系数非线性路径与同一弹性沙漏算例比较
+ * 位移和反力；再以有限蠕变系数检查收敛、单积分点数量、PEEQ 保持零和反力
+ * 平衡，确认单点减缩单元的沙漏稳定项在蠕变材料更新下仍保持有效。
+ */
+static void test_2d_creep_reduced_hourglass(void)
+{
+    static const char *const types[3] = {"CPS4R", "CPE4R", "CAX4R"};
+    static const char *const elastic_material =
+        "*MATERIAL,NAME=M\n*ELASTIC\n200000.,0.3\n";
+    static const char *const tiny_creep_material =
+        "*MATERIAL,NAME=M\n*ELASTIC\n200000.,0.3\n*CREEP\n1e-20,1.,0.\n";
+    static const char *const creep_material =
+        "*MATERIAL,NAME=M\n*ELASTIC\n200000.,0.3\n*CREEP\n1e-8,1.,0.\n";
+    char text[8192];
+    char name[128];
+    CcxModel linear_model;
+    CcxAnalysisSpec linear_spec;
+    CcxStaticResult linear_result;
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double linear_displacement[12];
+    double linear_reaction[12];
+    double sum_x;
+    double sum_y;
+    int status;
+    int i;
+    int j;
+
+    for (i = 0; i < 3; ++i) {
+        MAT_REQUIRE(build_2d_reduced_hourglass_case(
+                        text, sizeof(text), types[i], elastic_material, 1),
+                    "构造减缩蠕变弹性参考沙漏算例失败");
+        snprintf(name, sizeof(name), "mat_2d_creep_hg_el_%s.inp", types[i]);
+        ccx_error_init(&error);
+        ccx_model_init(&linear_model);
+        ccx_analysis_spec_init(&linear_spec);
+        ccx_static_result_init(&linear_result);
+        status = run_mat_case(name, text, &linear_model, &linear_spec,
+                              &linear_result, &error);
+        MAT_REQUIRE(status == CCX_OK, error.message);
+        for (j = 0; j < 12; ++j) {
+            linear_displacement[j] = linear_result.displacements[j];
+            linear_reaction[j] = linear_result.reactions[j];
+        }
+        ccx_static_result_free(&linear_result);
+        ccx_analysis_spec_free(&linear_spec);
+        ccx_model_free(&linear_model);
+
+        MAT_REQUIRE(build_2d_reduced_hourglass_case(
+                        text, sizeof(text), types[i], tiny_creep_material, 0),
+                    "构造减缩极小蠕变沙漏算例失败");
+        snprintf(name, sizeof(name), "mat_2d_creep_hg_tiny_%s.inp",
+                 types[i]);
+        ccx_error_init(&error);
+        ccx_model_init(&model);
+        ccx_analysis_spec_init(&spec);
+        ccx_static_result_init(&result);
+        status = run_mat_case(name, text, &model, &spec, &result, &error);
+        MAT_REQUIRE(status == CCX_OK, error.message);
+        MAT_CHECK(result.is_material_nonlinear == 1 &&
+                      result.element_ip_count[0] == 1 &&
+                      result.max_free_residual < 1.0e-5,
+                  "减缩单元极小蠕变非线性路径应满足残差和单积分点");
+        for (j = 0; j < 12; ++j) {
+            MAT_CHECK(fabs(result.displacements[j] - linear_displacement[j]) <=
+                          1.0e-7 * fmax(1.0, fabs(linear_displacement[j])),
+                      "减缩单元极小蠕变位移应与含沙漏弹性解一致");
+            MAT_CHECK(fabs(result.reactions[j] - linear_reaction[j]) <=
+                          1.0e-5 * fmax(1.0, fabs(linear_reaction[j])),
+                      "减缩单元极小蠕变反力应与含沙漏弹性解一致");
+        }
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+
+        MAT_REQUIRE(build_2d_reduced_hourglass_case(
+                        text, sizeof(text), types[i], creep_material, 0),
+                    "构造减缩有限蠕变沙漏算例失败");
+        snprintf(name, sizeof(name), "mat_2d_creep_hg_%s.inp", types[i]);
+        ccx_error_init(&error);
+        ccx_model_init(&model);
+        ccx_analysis_spec_init(&spec);
+        ccx_static_result_init(&result);
+        status = run_mat_case(name, text, &model, &spec, &result, &error);
+        MAT_REQUIRE(status == CCX_OK, error.message);
+        MAT_CHECK(result.is_material_nonlinear == 1 &&
+                      result.element_ip_count[0] == 1 &&
+                      result.increment_count == 10 &&
+                      result.max_free_residual < 1.0e-5,
+                  "减缩有限蠕变沙漏算例应收敛并保持单积分点");
+        MAT_CHECK(fabs(result.element_equivalent_plastic_strain[0]) <
+                      1.0e-12 &&
+                      fabs(result.element_plastic_strain[0]) < 1.0e-12,
+                  "减缩蠕变沙漏算例 PEEQ 与塑性应变应保持零");
+        creep_reaction_sums(&model, &result, &sum_x, &sum_y);
+        if (types[i][0] == 'C') {
+            if (types[i][1] == 'A') {
+                MAT_CHECK(fabs(sum_x) < 1.0e-4,
+                          "CAX4R 蠕变沙漏算例径向自由反力合力应为零");
+            } else {
+                MAT_CHECK(fabs(sum_y) < 1.0e-4,
+                          "平面减缩蠕变沙漏算例横向反力合力应为零");
+            }
+        }
+        MAT_CHECK(isfinite(result.displacements[2]) &&
+                      isfinite(result.displacements[3]),
+                  "减缩蠕变沙漏算例位移应为有限数");
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+}
+
+/*
+ * 测试平面应变固定横向位移常轴力 Norton 蠕变解析响应。
+ * 对 CPE4 和 CPE4R 两单元条带固定全部节点 y 位移并施加恒定右端轴力，使平面
+ * 应变和横向总应变均为零；检查横向应力按 Δs=0.5EΔλ/(1-ν) 演化、轴向总应变
+ * 增大、节点位移、反力平衡、积分点应力和 PEEQ 保持零。材料为 n=2、m=1。
+ */
+static void test_2d_creep_plane_strain_fixed_lateral(void)
+{
+    static const char *const meshes[2] = {plane_strip_mesh_2d,
+                                          plane_strain_cpe4r_strip_mesh_2d};
+    static const char *const types[2] = {"CPE4", "CPE4R"};
+    static const char *const material =
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*CREEP\n1e-4,2.,1.\n";
+    static const char *const amplitude = "*AMPLITUDE,NAME=A1\n0.,1.,1.,1.\n";
+    char text[8192];
+    char name[128];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double stress[6];
+    double strain[6];
+    double stress_error;
+    double strain_error;
+    double sum_x;
+    double sum_y;
+    int status;
+    int i;
+
+    for (i = 0; i < 2; ++i) {
+        MAT_REQUIRE(build_2d_case(
+                        text, sizeof(text), meshes[i], material,
+                        plane_strip_section_2d,
+                        "*BOUNDARY\nLEFT,1,1\nNALL,2,2\n", amplitude, "",
+                        "*STATIC,DIRECT", "0.1,1.,0.1,0.1",
+                        "*CLOAD,AMPLITUDE=A1\n3,1,5.\n6,1,5.\n", "",
+                        print_block_2d_default, ""),
+                    "构造平面应变固定横向蠕变输入失败");
+        snprintf(name, sizeof(name), "mat_2d_creep_fixed_lateral_%s.inp",
+                 types[i]);
+        ccx_error_init(&error);
+        ccx_model_init(&model);
+        ccx_analysis_spec_init(&spec);
+        ccx_static_result_init(&result);
+        status = run_mat_case(name, text, &model, &spec, &result, &error);
+        MAT_REQUIRE(status == CCX_OK, error.message);
+        MAT_CHECK(result.is_material_nonlinear == 1 &&
+                      result.increment_count == 10 &&
+                      result.max_free_residual < 1.0e-5,
+                  "固定横向平面应变蠕变应完成十增量并满足残差");
+        creep_reference_state(3, 10.0, 1000.0, 0.3, 1.0e-4, 2.0, 1.0, 10,
+                              0.1, stress, strain);
+        creep_ip_field_error(&result, &model, stress, strain, &stress_error,
+                             &strain_error);
+        MAT_CHECK(stress_error < 1.0e-5 && strain_error < 1.0e-5,
+                  "固定横向平面应变蠕变应力和总应变应符合解析值");
+        MAT_CHECK(creep_displacement_error(&model, &result, strain) <
+                      1.0e-5,
+                  "固定横向平面应变蠕变轴向位移应符合解析值");
+        MAT_CHECK(fabs(result.element_strain[1]) < 1.0e-10 &&
+                      fabs(result.element_strain[2]) < 1.0e-10,
+                  "固定横向平面应变蠕变横向和面外总应变应为零");
+        MAT_CHECK(result.element_stress[2] > 0.0 &&
+                      result.element_stress[2] < 10.0,
+                  "固定横向平面应变蠕变面外约束应力应为正且小于轴向应力");
+        creep_reaction_sums(&model, &result, &sum_x, &sum_y);
+        MAT_CHECK(fabs(sum_x + 10.0) < 1.0e-4 &&
+                      fabs(sum_y) < 1.0e-4,
+                  "固定横向平面应变蠕变反力应平衡轴力且横向合力为零");
+        MAT_CHECK(fabs(result.element_equivalent_plastic_strain[0]) <
+                      1.0e-12,
+                  "固定横向平面应变蠕变 PEEQ 应保持零");
+        ccx_static_result_free(&result);
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+}
+
+/*
  * 运行全部阶段6材料非线性测试。
  * argc、argv：命令行参数，可选第一个参数为测试工作目录。
  * 返回值：全部通过返回 0，否则返回 1。
@@ -7480,6 +9669,7 @@ int main(int argc, char *argv[])
     test_axisymmetric_plastic_uniaxial_and_hoop();
     test_2d_plastic_temperature();
     test_2d_plastic_rejections();
+    test_2d_creep_rejections();
     test_2d_plastic_linear_regression();
     test_plane_stress_element_types();
     test_plane_stress_material_points();
@@ -7490,6 +9680,14 @@ int main(int argc, char *argv[])
     test_2d_reduced_cycle_and_output();
     test_2d_reduced_axisym_and_cylinder();
     test_2d_reduced_temperature();
+    test_2d_creep_element_types();
+    test_2d_creep_constant_load();
+    test_2d_creep_plane_strain_fixed_lateral();
+    test_2d_creep_material_points();
+    test_2d_creep_time_increments();
+    test_2d_creep_temperature();
+    test_2d_creep_axisym_cylinder();
+    test_2d_creep_reduced_hourglass();
     if (g_mat_failures == 0) {
         printf("材料非线性测试通过：%d 项检查\n", g_mat_checks);
     } else {

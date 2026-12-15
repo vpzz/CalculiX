@@ -16,7 +16,7 @@ make -C CalculiX/ccx_2.22/ccx_c test
 
 - 测试程序输出的“X 项检查”是 `test_core.c`、`test_solids.c`、`test_structures.c`、`test_eigen.c`、`test_nlgeom.c`、`test_material.c`、`test_contact.c`、`test_dynamics.c` 中 `CHECK`/`REQUIRE` 宏实际执行的断言次数，以及 `test_beam_section.c` 和 `test_hyperelastic.c` 自身的检查次数；不是测试算例数量，也不是官方算例数量。
 - 很多检查位于单元、节点、自由度或积分点循环内部，因此一次测试函数会累计大量检查。例如 `test_structures.c` 有多个测试函数，当前累计 10015 次断言检查。
-- 当前干净构建后自建测试的断言次数为：`test_core` 407、`test_solids` 5796、`test_structures` 10015、`test_eigen` 1360、`test_nlgeom` 695、`test_material` 4446、`test_contact` 241、`test_dynamics` 332、`test_beam_section` 78、`test_hyperelastic` 1604，合计 24974 次（阶段31更新）。
+- 当前干净构建后自建测试的断言次数为：`test_core` 407、`test_solids` 5796、`test_structures` 10015、`test_eigen` 1360、`test_nlgeom` 695、`test_material` 5978、`test_contact` 241、`test_dynamics` 332、`test_beam_section` 78、`test_hyperelastic` 1604，合计 26506 次（阶段32更新）。
 - 官方算例由 `tests/run_official_truss.sh`、`tests/run_official_solids.sh`、`tests/run_official_structures.sh`、`tests/run_official_eigen.sh`、`tests/run_official_nlgeom.sh`、`tests/run_official_dynamics.sh` 和 `tests/run_official_pipe.sh` 单独运行，每个比较项输出独立 `PASS`，不计入上述自建断言次数。
 - 阶段9集成检查由 `tests/check_phase9_integration.py` 运行，输出 4 组 `PASS`，不计入上述 C 断言次数，也不计入官方算例比较项。
 
@@ -496,3 +496,21 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | `test_2d_reduced_temperature` | `CPE4R` 初始温度 100 与 100 度材料点一致；0→100 度温度 ramp 与 `history_times` 增量历史重放一致；`CPS4R` 初始温度和温度 ramp 与平面应力面外应变/历史重放一致；`CAX4R`/`CAX8R` 初始温度 100 各积分点与 100 度材料点一致；NT/ROT/PEEQ 的 DAT/FRD 块、100 度节点温度、节点 PEEQ/应力外推 | 全部通过 |
 | `test_2d_plastic_rejections`（更新） | 移除 `CPE4R`/`CPS4R`/`CAX4R`/`CAX8R` 材料非线性拒绝检查；将四种二维减缩类型加入二维 `*HYPERELASTIC`、二维 `*CREEP`、二维 `*STEP,NLGEOM` 明确拒绝测试；接触/绑定拒绝扩展到 `CPE4R`/`CPS4R`（连同既有 CPE4/CPS4） | 全部通过 |
 | 回归与完整验证 | 阶段29/30 `CPE*`/`CPS*`/`CAX*` 完全积分塑性测试、其他既有测试、21 个官方算例 47 项比较、阶段9集成检查 4 组；干净构建 `make clean` + `make test`、ASan/UBSan 完整 `make test`、随后恢复普通干净构建并再次完整 `make test` | 全部通过 |
+
+## 阶段32二维实体 Norton 蠕变自建测试
+
+阶段32未新建独立 C 测试程序；在 `tests/test_material.c` 中新增 9 个二维蠕变测试函数并更新 `test_2d_plastic_rejections`。自建断言总数由 24974 增至 26506（`test_material` 由 4446 增至 5978，+1532；`test_core` 407、`test_solids` 5796、`test_structures` 10015、`test_eigen` 1360、`test_nlgeom` 695、`test_contact` 241、`test_dynamics` 332、`test_beam_section` 78、`test_hyperelastic` 1604 保持不变）；阶段32未新增官方算例并保持 21 个官方算例、47 项比较全部回归通过（官方 `test/` 中二维蠕变算例依赖未支持组合、多分析步或正交弹性等，未找到仅依赖已支持功能且含二维实体 + `*CREEP` 的独立算例）。
+
+| 测试程序/函数 | 新增/更新覆盖 | 结果或关键检查 |
+| --- | --- | --- |
+| `test_2d_creep_element_types` | 全部 16 种二维实体（`CPE3/CPE4/CPE4R/CPE6/CPE8`、`CPS3/CPS4/CPS4R/CPS6/CPS8`、`CAX3/CAX4/CAX4R/CAX6/CAX8/CAX8R`）在 m=0 与 n=2、m=1 下恒定轴力/应变（CAX4R 位移控制）解析响应：积分点应力/总应变、节点位移、反力平衡、节点外推、PEEQ/塑性应变保持零、积分点数量和固定增量数 | 全部通过 |
+| `test_2d_creep_constant_load` | CPE4/CPE4R、CPS4/CPS4R、CAX4 常轴力 m=0 与 m=1 单轴蠕变解析：平面应变自由横向收缩与 `σzz` 演化、平面应力自由横向和面外应变、轴对称单轴应力、位移/反力/总应变和 PEEQ 零 | 全部通过 |
+| `test_2d_creep_plane_strain_fixed_lateral` | CPE4/CPE4R 平面应变固定横向 y 与面外 z 总应变为零的常轴力蠕变解析：横向约束应力按 `Δs=0.5EΔλ/(1-ν)` 演化、轴向总应变/位移、反力平衡、`σyy=σzz` 正且小于轴向应力、PEEQ 零 | 全部通过 |
+| `test_2d_creep_material_points` | 平面应力单轴常应力 m=0 与 n=2、m=1 材料点解析递推、面外应变与 `σzz=0`、蠕变偏量不可压缩/等效蠕变应变；面内缩聚切线有限/对称/应力中心差分一致；零/负时间增量、零应变、m>0 分析步时间为零退化；温度相关 A 插值；平面应变/轴对称完整六分量蠕变切线有限/对称/中心差分一致 | 全部通过 |
+| `test_2d_creep_time_increments` | CPE/CPS 4 与 8 固定增量：m=0 步长无关、m=1 粗步长蠕变更大、每步解析递推与历史时间/增量数/最终载荷因子；常数振幅 *STATIC 自适应多增量提交与最终状态 | 全部通过 |
+| `test_2d_creep_temperature` | 初温 100 度下 CPE4/CPS4/CAX4 按 100 度 *CREEP 曲线解析；平面应力 CPS4 自由热膨胀 0→100 度 ramp 的温度相关 *ELASTIC/*EXPANSION secant 热应变、零应力和零蠕变；平面应变 CPE4 固定横向 + 温度相关蠕变的增量历史重放应力/总应变、NT/ROT/PEEQ 的 DAT/FRD 块、100 度节点温度、节点外推和 PEEQ 零 | 全部通过 |
+| `test_2d_creep_axisym_cylinder` | CAX4/CAX4R、CAX8/CAX8R 内压 110 厚壁圆筒常数压力蠕变：二十固定增量、积分点数量 4/1/9/4、PEEQ/塑性应变零、CAX4R 与 CAX4、CAX8R 与 CAX8 内壁径向位移 1% 内一致、CAX8R 四点双线性外推与节点平均、有限蠕变位移大于极小蠕变参考 | 全部通过 |
+| `test_2d_creep_reduced_hourglass` | CPS4R/CPE4R/CAX4R 极小蠕变非线性路径与弹性含沙漏算例位移/反力一致；有限蠕变下收敛、单积分点、PEEQ/塑性应变零、平面横向和 CAX4R 径向自由反力合力零、位移有限 | 全部通过 |
+| `test_2d_creep_rejections` | 8 种代表性二维类型的蠕变 + `NLGEOM` 拒绝；CPE4/CPS4/CAX4 的蠕变与 `*PLASTIC`/`*HYPERELASTIC` 组合解析拒绝；CPE4/CPS4 的蠕变模型与 `*TIE`/`*CONTACT PAIR` 组合拒绝 | 全部通过 |
+| `test_2d_plastic_rejections`（更新） | 移除二维实体蠕变的拒绝断言；保留二维超弹性、`NLGEOM` 和接触/绑定拒绝及既有二维塑性回归 | 全部通过 |
+| 回归与完整验证 | 阶段14三维蠕变、阶段29至阶段31二维J2塑性、其他既有测试、21 个官方算例 47 项比较、阶段9集成检查 4 组；干净构建 `make clean` + `make test`、ASan/UBSan 完整 `make test`、随后恢复普通干净构建并再次完整 `make test` | 全部通过 |

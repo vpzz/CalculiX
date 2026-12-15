@@ -1,5 +1,5 @@
 /*
- * 材料非线性：平面应力小应变 J2 材料更新源文件。
+ * 材料非线性：平面应力小应变 J2 与 Norton 蠕变材料更新源文件。
  */
 
 #include "material_nl.h"
@@ -179,6 +179,8 @@ static int material_plane_stress_root(
  * 返回值：成功返回 CCX_OK，材料类型不支持、更新失败或无根返回相应错误码。
  * 先求解 σzz(εzz)=0，再由完整 6x6 切线按 D_ij - D_i2*D_2j/D_22 缩聚为面内
  * 一致切线并对称化；当 D_22 过小时改用面内应变中心差分计算同一缩聚切线。
+ * *CREEP 材料在嵌套求解中把时间增量和分析步时间传入三维 Norton 更新，满足
+ * σzz=0 的机械面外应变与蠕变历史同时收敛。
  */
 int ccx_material_plane_stress_update(
     const CcxMaterial *material, const double in_plane_strain[3],
@@ -218,12 +220,6 @@ int ccx_material_plane_stress_update(
     if (material->hyperelastic_defined) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "平面应力材料更新暂不支持 *HYPERELASTIC：%s",
-                      material->name);
-        return error->code;
-    }
-    if (material->creep_defined) {
-        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "平面应力材料更新暂不支持 *CREEP：%s",
                       material->name);
         return error->code;
     }

@@ -130,9 +130,10 @@ static void nl_solid_b_matrix_2d(const CcxSolidGeometry *geometry,
  * 小应变材料非线性：平面应变按 [xx,yy,0,xy,0,0] 应变装配，轴对称使用
  * [rr,轴向,环向,rz,0,0] 应变和 2*pi*r 体积测度，平面应力把面外应变作为未知
  * 量求解 σzz=0 并缩聚面内一致切线；二维装配仅使用与二维自由度对应的 B 行，
- * 但材料更新始终使用完整六分量应变和切线。二维单点减缩单元（CPS4R、CPE4R、
- * CAX4R）在单点本构积分后按参考构型累加沙漏稳定内力和切线，CAX8R 的 2x2
- * 减缩积分不设沙漏项。
+ * 但材料更新始终使用完整六分量应变和切线。二维实体在提供正时间增量和分析步
+ * 时间时按 Norton 蠕变法则更新积分点蠕变历史，零或负时间增量退化为纯弹性。
+ * 二维单点减缩单元（CPS4R、CPE4R、CAX4R）在单点本构积分后按参考构型累加
+ * 沙漏稳定内力和切线，CAX8R 的 2x2 减缩积分不设沙漏项。
  */
 int nl_solid_internal(const CcxNlElementCache *cache,
                              const double *u_local, double *f_local,
@@ -202,11 +203,6 @@ int nl_solid_internal(const CcxNlElementCache *cache,
     if (dimension == 2 && hyperelastic) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "二维实体暂不支持 *HYPERELASTIC 材料");
-        return error->code;
-    }
-    if (dimension == 2 && cache->material->creep_defined) {
-        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "二维实体暂不支持 *CREEP 材料");
         return error->code;
     }
     rule = ccx_solid_quadrature(cache->element->type);
