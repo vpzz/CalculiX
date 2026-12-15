@@ -493,13 +493,13 @@ int ccx_analysis_validate_model(const CcxModel *model,
         if (spec->temperature_count > 0 ||
             spec->preload_temperature_count > 0) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "各向异性/正交各向异性线弹性暂不支持温度载荷：%s",
+                          "各向异性/正交各向异性/工程常数线弹性暂不支持温度载荷：%s",
                           model->materials[i].name);
             return error->code;
         }
         if (model->contact_pair_count > 0 || model->tie_count > 0) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "各向异性/正交各向异性线弹性暂不支持接触或绑定：%s",
+                          "各向异性/正交各向异性/工程常数线弹性暂不支持接触或绑定：%s",
                           model->materials[i].name);
             return error->code;
         }
@@ -578,7 +578,7 @@ int ccx_analysis_validate_model(const CcxModel *model,
              info->dimension != 3 ||
              ccx_element_type_is_axisymmetric(info->type))) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "各向异性/正交各向异性线弹性只支持三维实体单元：%"
+                          "各向异性/正交各向异性/工程常数线弹性只支持三维实体单元：%"
                           PRId64,
                           element->id);
             return error->code;

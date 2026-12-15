@@ -10380,6 +10380,302 @@ static void test_anisotropic_temperature_and_orientation(void)
 }
 
 /*
+ * 检查工程常数各向异性线弹性：柔度求逆得到的刚度矩阵与等价正交各向异性
+ * 常数一致、各向同性退化与 E/nu 路径一致、方向旋转、温度点插值与端点
+ * 截断、材料解析副本、二维/各向同性接口拒绝以及 E/G/泊松比/组合错误边界。
+ */
+static void test_engineering_constants_materials(void)
+{
+    static const double engineering[9] = {
+        1000.0, 2000.0, 3000.0, 0.2, 0.1, 0.15, 400.0, 500.0, 600.0
+    };
+    static const double equivalent_ortho[9] = {
+        1152.6990754548165, 530.8678795108858, 2314.345362362064,
+        465.2549955263943, 679.9880703847302, 3292.5738144944826,
+        400.0, 500.0, 600.0
+    };
+    static const double engineering_iso[9] = {
+        1000.0, 1000.0, 1000.0, 0.3, 0.3, 0.3,
+        384.61538461538464, 384.61538461538464, 384.61538461538464
+    };
+    static const double engineering_high[9] = {
+        2000.0, 4000.0, 6000.0, 0.2, 0.1, 0.15, 800.0, 1000.0, 1200.0
+    };
+    static const double swap_xy_axes[9] = {
+        0.0, -1.0, 0.0,
+        1.0, 0.0, 0.0,
+        0.0, 0.0, 1.0
+    };
+    double matrix[36];
+    double iso_matrix[36];
+    double rotated[36];
+    double rotated_ortho[36];
+    double midpoint[36];
+    double strain[6];
+    double bad_constants[9];
+    double young = 0.0;
+    double poisson = 0.0;
+    CcxModel model;
+    CcxModel ortho_model;
+    CcxModel iso_model;
+    CcxMaterial resolved;
+    CcxError error;
+    int status;
+    int i;
+    double max_diff;
+
+    /* 工程常数应与由柔度矩阵求逆得到的正交各向异性刚度矩阵一致。 */
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    MAT_REQUIRE(ccx_model_add_material(&model, "ENG", &error) == CCX_OK,
+                error.message);
+    status = ccx_model_set_elastic_engineering(&model, 0, engineering,
+                                               &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    MAT_CHECK(model.materials[0].elastic_type == CCX_ELASTIC_ENGINEERING &&
+                  model.materials[0].elastic_defined == 1 &&
+                  model.materials[0].young == 0.0 &&
+                  model.materials[0].poisson == 0.0,
+              "工程常数材料应保存 ENGINEERING 类型并清零各向同性参数");
+    MAT_CHECK(ccx_material_is_anisotropic_elastic(&model.materials[0]) == 1,
+              "工程常数材料应被判定为各向异性弹性");
+    ccx_model_init(&ortho_model);
+    MAT_REQUIRE(ccx_model_add_material(&ortho_model, "ORTHO", &error) ==
+                    CCX_OK,
+                error.message);
+    status = ccx_model_set_elastic_orthotropic(&ortho_model, 0,
+                                               equivalent_ortho, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    max_diff = 0.0;
+    for (i = 0; i < 36; ++i) {
+        double diff = fabs(model.materials[0].elastic_matrix[i] -
+                           ortho_model.materials[0].elastic_matrix[i]);
+        if (diff > max_diff) {
+            max_diff = diff;
+        }
+    }
+    MAT_CHECK(max_diff < 1.0e-9,
+              "工程常数转换矩阵应与等价正交各向异性常数矩阵一致");
+    MAT_CHECK(fabs(model.materials[0].elastic_matrix[0] -
+                   1152.6990754548165) < 1.0e-9 &&
+                  fabs(model.materials[0].elastic_matrix[35] - 600.0) <
+                      1.0e-12,
+              "工程常数刚度项应与柔度求逆公式一致");
+    ccx_model_free(&ortho_model);
+
+    /* 各向同性等效工程常数应与既有 E、nu 矩阵一致。 */
+    ccx_error_init(&error);
+    ccx_model_init(&iso_model);
+    MAT_REQUIRE(ccx_model_add_material(&iso_model, "ISO", &error) == CCX_OK,
+                error.message);
+    MAT_REQUIRE(ccx_model_set_elastic(&iso_model, 0, 1000.0, 0.3, &error) ==
+                    CCX_OK,
+                error.message);
+    MAT_REQUIRE(ccx_elastic_solid_matrix(&iso_model.materials[0], 3, 0,
+                                         iso_matrix, &error) == CCX_OK,
+                error.message);
+    ccx_model_free(&iso_model);
+    ccx_error_init(&error);
+    ccx_model_init(&iso_model);
+    MAT_REQUIRE(ccx_model_add_material(&iso_model, "ENGISO", &error) ==
+                    CCX_OK,
+                error.message);
+    MAT_REQUIRE(ccx_model_set_elastic_engineering(
+                    &iso_model, 0, engineering_iso, &error) == CCX_OK,
+                error.message);
+    max_diff = 0.0;
+    for (i = 0; i < 36; ++i) {
+        double diff = fabs(iso_model.materials[0].elastic_matrix[i] -
+                           iso_matrix[i]);
+        if (diff > max_diff) {
+            max_diff = diff;
+        }
+    }
+    MAT_CHECK(max_diff < 1.0e-9,
+              "各向同性等效工程常数矩阵应与 E、nu 矩阵一致");
+    ccx_model_free(&iso_model);
+
+    /* 三维实体矩阵查询、二维和等向参数接口拒绝。 */
+    status = ccx_elastic_solid_matrix(&model.materials[0], 3, 0, matrix,
+                                      &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    max_diff = 0.0;
+    for (i = 0; i < 36; ++i) {
+        double diff = fabs(matrix[i] - model.materials[0].elastic_matrix[i]);
+        if (diff > max_diff) {
+            max_diff = diff;
+        }
+    }
+    MAT_CHECK(max_diff == 0.0,
+              "工程常数材料三维实体矩阵应直接使用转换后的刚度矩阵");
+    ccx_error_init(&error);
+    status = ccx_elastic_solid_matrix(&model.materials[0], 2, 0, matrix,
+                                      &error);
+    MAT_CHECK(status != CCX_OK &&
+                  strstr(error.message, "三维实体") != NULL,
+              "工程常数材料用于二维实体应明确报错");
+    ccx_error_init(&error);
+    status = ccx_material_elastic_properties(&model.materials[0], 0.0,
+                                             &young, &poisson, &error);
+    MAT_CHECK(status != CCX_OK &&
+                  strstr(error.message, "各向同性参数接口") != NULL,
+              "工程常数材料不应通过各向同性参数接口查询");
+
+    /* 方向旋转：工程常数与等价正交各向异性旋转结果一致。 */
+    ccx_error_init(&error);
+    ccx_model_init(&ortho_model);
+    MAT_REQUIRE(ccx_model_add_material(&ortho_model, "ORTHO", &error) ==
+                    CCX_OK,
+                error.message);
+    MAT_REQUIRE(ccx_model_set_elastic_orthotropic(
+                    &ortho_model, 0, equivalent_ortho, &error) == CCX_OK,
+                error.message);
+    status = ccx_elastic_matrix_rotate(model.materials[0].elastic_matrix,
+                                       swap_xy_axes, rotated, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    status = ccx_elastic_matrix_rotate(
+        ortho_model.materials[0].elastic_matrix, swap_xy_axes,
+        rotated_ortho, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    max_diff = 0.0;
+    for (i = 0; i < 36; ++i) {
+        double diff = fabs(rotated[i] - rotated_ortho[i]);
+        if (diff > max_diff) {
+            max_diff = diff;
+        }
+    }
+    MAT_CHECK(max_diff < 1.0e-9,
+              "工程常数矩阵方向旋转结果应与等价正交各向异性一致");
+    MAT_CHECK(fabs(rotated[0] - 2314.345362362064) < 1.0e-8 &&
+                  fabs(rotated[7] - 1152.6990754548165) < 1.0e-8,
+              "绕 z 轴 90 度旋转应交换工程常数 x、y 刚度");
+    ccx_model_free(&ortho_model);
+
+    /* 温度相关工程常数点：插值、端点截断、解析副本和类型混用拒绝。 */
+    ccx_error_init(&error);
+    ccx_model_init(&ortho_model);
+    MAT_REQUIRE(ccx_model_add_material(&ortho_model, "TEMP", &error) ==
+                    CCX_OK,
+                error.message);
+    MAT_REQUIRE(ccx_model_add_elastic_engineering_point(
+                    &ortho_model, 0, engineering, 100.0, &error) == CCX_OK,
+                error.message);
+    MAT_REQUIRE(ccx_model_add_elastic_engineering_point(
+                    &ortho_model, 0, engineering_high, 300.0, &error) ==
+                    CCX_OK,
+                error.message);
+    MAT_CHECK(ortho_model.materials[0].elastic_type ==
+                      CCX_ELASTIC_ENGINEERING &&
+                  ortho_model.materials[0].elastic_temperature_dependent == 1 &&
+                  ortho_model.materials[0].elastic_matrix_point_count == 2,
+              "温度相关工程常数点应保存类型与两个温度点");
+    status = ccx_material_elastic_matrix_temperature(
+        &ortho_model.materials[0], 200.0, midpoint, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    max_diff = 0.0;
+    for (i = 0; i < 36; ++i) {
+        double expected =
+            0.5 * (ortho_model.materials[0].elastic_matrix_points[0].matrix[i] +
+                   ortho_model.materials[0].elastic_matrix_points[1].matrix[i]);
+        double diff = fabs(midpoint[i] - expected);
+        if (diff > max_diff) {
+            max_diff = diff;
+        }
+    }
+    MAT_CHECK(max_diff < 1.0e-9, "工程常数中间温度矩阵应按分量线性插值");
+    status = ccx_material_elastic_matrix_temperature(
+        &ortho_model.materials[0], 50.0, matrix, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    MAT_CHECK(fabs(matrix[0] - 1152.6990754548165) < 1.0e-9,
+              "工程常数低于首温度应取首温度点矩阵");
+    status = ccx_material_elastic_matrix_temperature(
+        &ortho_model.materials[0], 500.0, matrix, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    MAT_CHECK(fabs(matrix[0] - 2.0 * 1152.6990754548165) < 1.0e-8,
+              "工程常数高于末温度应取末温度点矩阵");
+    status = ccx_material_resolve_temperature(&ortho_model.materials[0],
+                                              200.0, &resolved, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    max_diff = 0.0;
+    for (i = 0; i < 36; ++i) {
+        double diff = fabs(resolved.elastic_matrix[i] - midpoint[i]);
+        if (diff > max_diff) {
+            max_diff = diff;
+        }
+    }
+    MAT_CHECK(max_diff < 1.0e-9 &&
+                  resolved.elastic_type == CCX_ELASTIC_ENGINEERING &&
+                  resolved.young == 0.0 && resolved.poisson == 0.0,
+              "工程常数温度解析副本应更新插值矩阵并保留 ENGINEERING 类型");
+    ccx_error_init(&error);
+    status = ccx_model_add_elastic_engineering_point(
+        &ortho_model, 0, engineering, 200.0, &error);
+    MAT_CHECK(status != CCX_OK && strstr(error.message, "严格递增") != NULL,
+              "工程常数温度数据点温度必须严格递增");
+    ccx_error_init(&error);
+    status = ccx_model_add_elastic_orthotropic_point(
+        &ortho_model, 0, equivalent_ortho, 400.0, &error);
+    MAT_CHECK(status != CCX_OK && strstr(error.message, "不同类型") != NULL,
+              "工程常数与正交各向异性温度数据不能混用");
+    ccx_model_free(&ortho_model);
+
+    /* 常值接口错误边界：E/G 非正、非有限、泊松比正定失败、重复和组合。 */
+    memset(bad_constants, 0, sizeof(bad_constants));
+    memcpy(bad_constants, engineering, sizeof(bad_constants));
+    bad_constants[0] = 0.0;
+    ccx_error_init(&error);
+    status = ccx_model_set_elastic_engineering(&model, 0, bad_constants,
+                                               &error);
+    MAT_CHECK(status != CCX_OK && strstr(error.message, "大于 0") != NULL,
+              "工程常数接口应拒绝非正 E");
+    memcpy(bad_constants, engineering, sizeof(bad_constants));
+    bad_constants[7] = -1.0;
+    ccx_error_init(&error);
+    status = ccx_model_set_elastic_engineering(&model, 0, bad_constants,
+                                               &error);
+    MAT_CHECK(status != CCX_OK && strstr(error.message, "大于 0") != NULL,
+              "工程常数接口应拒绝非正 G");
+    memcpy(bad_constants, engineering, sizeof(bad_constants));
+    bad_constants[3] = 1.5;
+    ccx_error_init(&error);
+    status = ccx_model_set_elastic_engineering(&model, 0, bad_constants,
+                                               &error);
+    MAT_CHECK(status != CCX_OK && strstr(error.message, "正定") != NULL,
+              "工程常数接口应拒绝破坏柔度矩阵正定性的泊松比");
+    memcpy(bad_constants, engineering, sizeof(bad_constants));
+    bad_constants[4] = NAN;
+    ccx_error_init(&error);
+    status = ccx_model_set_elastic_engineering(&model, 0, bad_constants,
+                                               &error);
+    MAT_CHECK(status != CCX_OK && strstr(error.message, "有限数") != NULL,
+              "工程常数接口应拒绝非有限常数");
+    ccx_error_init(&error);
+    status = ccx_model_set_elastic_engineering(&model, 0, engineering,
+                                               &error);
+    MAT_CHECK(status != CCX_OK && strstr(error.message, "重复定义") != NULL,
+              "工程常数弹性重复定义应被拒绝");
+    ccx_error_init(&error);
+    status = ccx_model_set_plastic_hardening(&model, 0, 0, &error);
+    MAT_CHECK(status != CCX_OK && strstr(error.message, "PLASTIC") != NULL,
+              "工程常数线弹性不应接受 *PLASTIC");
+    ccx_error_init(&error);
+    status = ccx_model_add_creep_point(&model, 0, 1.0, 2.0, 0.0, 0.0, 0,
+                                       &error);
+    MAT_CHECK(status != CCX_OK && strstr(error.message, "CREEP") != NULL,
+              "工程常数线弹性不应接受 *CREEP");
+    ccx_error_init(&error);
+    status = ccx_model_set_expansion(&model, 0, 1.0e-5, 0.0, &error);
+    MAT_CHECK(status != CCX_OK && strstr(error.message, "EXPANSION") != NULL,
+              "工程常数线弹性不应接受 *EXPANSION");
+    ccx_error_init(&error);
+    status = ccx_elastic_thermal_strain(&model.materials[0], 1.0, strain,
+                                        &error);
+    MAT_CHECK(status != CCX_OK && strstr(error.message, "热膨胀") != NULL,
+              "工程常数线弹性应拒绝热应变温度载荷");
+    ccx_model_free(&model);
+}
+
+/*
  * 运行全部阶段6材料非线性测试。
  * argc、argv：命令行参数，可选第一个参数为测试工作目录。
  * 返回值：全部通过返回 0，否则返回 1。
@@ -10436,6 +10732,7 @@ int main(int argc, char *argv[])
     test_2d_creep_reduced_hourglass();
     test_anisotropic_elastic_materials();
     test_anisotropic_temperature_and_orientation();
+    test_engineering_constants_materials();
     if (g_mat_failures == 0) {
         printf("材料非线性测试通过：%d 项检查\n", g_mat_checks);
     } else {

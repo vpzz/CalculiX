@@ -4033,6 +4033,170 @@ static void test_distribution_eigen(void)
     ccx_eigen_result_free(&reference);
 }
 
+/*
+ * 检查工程常数各向异性线弹性的模态、预载后模态和屈曲路径：各向同性等效
+ * 工程常数与 E、nu 各向同性结果一致，预载改变模态频率，屈曲因子一致，
+ * 以及工程常数与直接方向和分布方向组合的模态频率一致。
+ */
+static void test_engineering_eigen(void)
+{
+    static const char *const prefix =
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n"
+        "*NSET,NSET=BOT\n1,2,3,4\n";
+    static const char *const iso_material =
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.\n*DENSITY\n1.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n*BOUNDARY\nBOT,1,6\n";
+    static const char *const eng_iso_material =
+        "*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ENGINEERING CONSTANTS\n"
+        "1000.,1000.,1000.,0.,0.,0.,500.,500.\n500.\n"
+        "*DENSITY\n1.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n*BOUNDARY\nBOT,1,6\n";
+    static const char *const eng_material_only =
+        "*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ENGINEERING CONSTANTS\n"
+        "1000.,2000.,3000.,0.2,0.1,0.15,400.,500.\n600.\n"
+        "*DENSITY\n1.\n";
+    static const char *const direct_section =
+        "*ORIENTATION,NAME=OR\n0.,1.,0.,-1.,0.,0.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL,ORIENTATION=OR\n"
+        "*BOUNDARY\nBOT,1,6\n";
+    static const char *const distributed_section =
+        "*DISTRIBUTION,NAME=DI\n"
+        ",1.,0.,0.,0.,1.,0.\n"
+        "EALL,0.,1.,0.,-1.,0.,0.\n"
+        "*ORIENTATION,NAME=OR\nDI\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL,ORIENTATION=OR\n"
+        "*BOUNDARY\nBOT,1,6\n";
+    static const char *const step_frequency =
+        "*STEP\n*FREQUENCY\n1\n*END STEP\n";
+    static const char *const step_preload =
+        "*STEP\n*STATIC\n*DLOAD\n1,P2,100.\n*END STEP\n"
+        "*STEP\n*FREQUENCY\n1\n*END STEP\n";
+    static const char *const step_buckle =
+        "*STEP\n*BUCKLE\n1,1.e-8\n*DLOAD\n1,P2,1.\n*END STEP\n";
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxEigenResult result;
+    CcxEigenResult reference;
+    CcxError error;
+    char text[4096];
+    double omega_iso;
+    double omega_eng;
+    double omega_eng_unloaded;
+    double lambda_iso;
+    double lambda_eng;
+    int status;
+
+    snprintf(text, sizeof(text), "%s%s%s", prefix, iso_material,
+             step_frequency);
+    status = run_eigen_case("eng_eigen_iso.inp", text, &model, &spec,
+                            &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1, "各向同性参考应返回一个模态");
+    omega_iso = result.omegas[0];
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(text, sizeof(text), "%s%s%s", prefix, eng_iso_material,
+             step_frequency);
+    status = run_eigen_case("eng_eigen_iso_equiv.inp", text, &model, &spec,
+                            &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1, "工程常数等效材料应返回一个模态");
+    omega_eng = result.omegas[0];
+    omega_eng_unloaded = omega_eng;
+    EIGEN_CHECK(fabs(omega_eng - omega_iso) <=
+                    1.0e-8 * fabs(omega_iso),
+                "各向同性等效工程常数模态频率应与 E、nu 各向同性一致");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(text, sizeof(text), "%s%s%s", prefix, iso_material,
+             step_preload);
+    status = run_eigen_case("eng_eigen_pre_iso.inp", text, &model, &spec,
+                            &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1, "各向同性预载模态应返回一个模态");
+    omega_iso = result.omegas[0];
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(text, sizeof(text), "%s%s%s", prefix, eng_iso_material,
+             step_preload);
+    status = run_eigen_case("eng_eigen_pre_eng.inp", text, &model, &spec,
+                            &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1, "工程常数预载模态应返回一个模态");
+    omega_eng = result.omegas[0];
+    EIGEN_CHECK(fabs(omega_eng - omega_iso) <=
+                    1.0e-7 * fabs(omega_iso),
+                "各向同性等效工程常数预载模态频率应与各向同性一致");
+    EIGEN_CHECK(fabs(omega_eng - omega_eng_unloaded) >
+                    1.0e-4 * fabs(omega_eng_unloaded),
+                "工程常数预载模态频率应被静力预载改变");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(text, sizeof(text), "%s%s%s", prefix, iso_material,
+             step_buckle);
+    status = run_eigen_case("eng_buckle_iso.inp", text, &model, &spec,
+                            &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1 && result.is_buckling,
+                  "各向同性屈曲应返回一个屈曲因子");
+    lambda_iso = result.eigenvalues[0];
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(text, sizeof(text), "%s%s%s", prefix, eng_iso_material,
+             step_buckle);
+    status = run_eigen_case("eng_buckle_eng.inp", text, &model, &spec,
+                            &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1 && result.is_buckling,
+                  "工程常数屈曲应返回一个屈曲因子");
+    lambda_eng = result.eigenvalues[0];
+    EIGEN_CHECK(fabs(lambda_eng - lambda_iso) <=
+                    1.0e-7 * fabs(lambda_iso),
+                "各向同性等效工程常数屈曲因子应与各向同性一致");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 工程常数与直接方向和分布方向组合的模态频率一致。 */
+    snprintf(text, sizeof(text), "%s%s%s%s", prefix, eng_material_only,
+             direct_section, step_frequency);
+    status = run_eigen_case("eng_direct_eigen.inp", text, &model, &spec,
+                            &reference, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(reference.mode_count == 1,
+                  "工程常数直接方向模态应返回一个模态");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(text, sizeof(text), "%s%s%s%s", prefix, eng_material_only,
+             distributed_section, step_frequency);
+    status = run_eigen_case("eng_distributed_eigen.inp", text, &model,
+                            &spec, &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1,
+                  "工程常数分布方向模态应返回一个模态");
+    EIGEN_CHECK(fabs(result.omegas[0] - reference.omegas[0]) <=
+                    1.0e-9 * fabs(reference.omegas[0]),
+                "工程常数分布方向模态频率应与直接方向一致");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+    ccx_eigen_result_free(&reference);
+}
+
 int main(int argc, char *argv[])
 {
     if (argc > 1) {
@@ -4060,6 +4224,7 @@ int main(int argc, char *argv[])
     test_anisotropic_eigen();
     test_orientation_anisotropic_eigen();
     test_distribution_eigen();
+    test_engineering_eigen();
     if (g_eigen_failures == 0) {
         printf("模态与屈曲测试通过：%d 项检查\n", g_eigen_checks);
     } else {

@@ -2789,11 +2789,6 @@ static void test_anisotropic_elastic_parser(void)
              mesh3d, section_step);
     expect_parse_failure("ortho_missing.inp", text, "数据不完整");
     snprintf(text, sizeof(text), "%s*MATERIAL,NAME=EL\n"
-             "*ELASTIC,TYPE=ENGINEERING CONSTANTS\n1000.,0.3\n%s",
-             mesh3d, section_step);
-    expect_parse_failure("elastic_engineering.inp", text,
-                         "ENGINEERING CONSTANTS");
-    snprintf(text, sizeof(text), "%s*MATERIAL,NAME=EL\n"
              "*ELASTIC,TYPE=UNKNOWN\n1000.,0.3\n%s", mesh3d, section_step);
     expect_parse_failure("elastic_unknown_type.inp", text, "不支持");
 
@@ -2870,6 +2865,357 @@ static void test_anisotropic_elastic_parser(void)
              "*STEP\n*STATIC\n*END STEP\n",
              mesh3d, aniso_material, aniso_constants);
     expect_parse_failure("aniso_tie.inp", text, "接触或绑定");
+}
+
+/*
+ * 检查 *ELASTIC,TYPE=ENGINEERING CONSTANTS 的工程常数顺序、柔度求逆得到的
+ * 刚度矩阵、旧格式 8+1 数据行、单行/别名、温度数据、方向/分布组合以及
+ * 字段、数值、正定、温度和材料组合错误边界。
+ */
+static void test_engineering_constants_parser(void)
+{
+    static const char *const mesh3d =
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n";
+    static const char *const section_step =
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    static const char *const old_format =
+        "*MATERIAL,NAME=EL\n"
+        "*ELASTIC,TYPE=ENGINEERING CONSTANTS\n"
+        "1000.,2000.,3000.,0.2,0.1,0.15,400.,500.\n"
+        "600.\n";
+    static const char *const single_format =
+        "*MATERIAL,NAME=EL\n"
+        "*ELASTIC,TYPE=ENGINEERING CONSTANTS\n"
+        "1000.,2000.,3000.,0.2,0.1,0.15,400.,500.,600.\n";
+    static const char *const isotropic_equivalent =
+        "*MATERIAL,NAME=EL\n"
+        "*ELASTIC,TYPE=ENGINEERING CONSTANTS\n"
+        "1000.,1000.,1000.,0.3,0.3,0.3,384.61538461538464,"
+        "384.61538461538464\n"
+        "384.61538461538464\n";
+    static const char *const temperature_material =
+        "*INITIAL CONDITIONS,TYPE=TEMPERATURE\nNALL,20.\n"
+        "*MATERIAL,NAME=EL\n"
+        "*ELASTIC,TYPE=ENGINEERING CONSTANTS\n"
+        "1000.,2000.,3000.,0.2,0.1,0.15,400.,500.\n"
+        "600.,20.\n"
+        "2000.,4000.,6000.,0.2,0.1,0.15,800.,1000.\n"
+        "1200.,80.\n";
+    static const char *const single_temperature_material =
+        "*MATERIAL,NAME=EL\n"
+        "*ELASTIC,TYPE=ENGINEERING CONSTANTS\n"
+        "1000.,2000.,3000.,0.2,0.1,0.15,400.,500.,600.,20.\n";
+    static const char *const orientation_material =
+        "*MATERIAL,NAME=EL\n"
+        "*ELASTIC,TYPE=ENGINEERING CONSTANTS\n"
+        "1000.,2000.,3000.,0.2,0.1,0.15,400.,500.,600.\n";
+    static const char *const oriented_section =
+        "*ORIENTATION,NAME=OR\n0.,0.,1.,1.,0.,0.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL,ORIENTATION=OR\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    static const char *const distributed_section =
+        "*DISTRIBUTION,NAME=DI\n"
+        ",1.,0.,0.,0.,1.,0.\n"
+        "EALL,0.,1.,0.,-1.,0.,0.\n"
+        "*ORIENTATION,NAME=OR\nDI\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL,ORIENTATION=OR\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    static const char *const bad_nonpositive_e =
+        "*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ENGINEERING CONSTANTS\n"
+        "0.,2000.,3000.,0.2,0.1,0.15,400.,500.\n600.\n";
+    static const char *const bad_nonpositive_g =
+        "*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ENGINEERING CONSTANTS\n"
+        "1000.,2000.,3000.,0.2,0.1,0.15,400.,-500.\n600.\n";
+    static const char *const bad_poisson =
+        "*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ENGINEERING CONSTANTS\n"
+        "1000.,1000.,1000.,1.1,0.,0.,400.,500.\n600.\n";
+    static const char *const nonincreasing_temperature =
+        "*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ENGINEERING CONSTANTS\n"
+        "1000.,2000.,3000.,0.2,0.1,0.15,400.,500.\n"
+        "600.,100.\n"
+        "1000.,2000.,3000.,0.2,0.1,0.15,400.,500.\n"
+        "600.,50.\n";
+    char text[8192];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxError error;
+    int status;
+
+    /* 旧程序格式：第一行 8 个常数，第二行 G23，检查柔度求逆后的全部项。 */
+    snprintf(text, sizeof(text), "%s%s%s", mesh3d, old_format, section_step);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("engineering_old_format.inp", text, &model,
+                             &spec, &error);
+    REQUIRE(status == CCX_OK, error.message);
+    REQUIRE(model.material_count == 1, "应解析一个工程常数材料");
+    CHECK(model.materials[0].elastic_defined &&
+              model.materials[0].elastic_type == CCX_ELASTIC_ENGINEERING &&
+              model.materials[0].young == 0.0 &&
+              model.materials[0].poisson == 0.0,
+          "工程常数材料应保存 ENGINEERING 类型并清零各向同性参数");
+    CHECK(fabs(model.materials[0].elastic_matrix[0] - 1152.6990754548165) <
+                  1.0e-9 &&
+              fabs(model.materials[0].elastic_matrix[1] - 530.8678795108858) <
+                  1.0e-9 &&
+              fabs(model.materials[0].elastic_matrix[2] - 465.2549955263943) <
+                  1.0e-9 &&
+              fabs(model.materials[0].elastic_matrix[7] - 2314.345362362064) <
+                  1.0e-9 &&
+              fabs(model.materials[0].elastic_matrix[8] - 679.9880703847302) <
+                  1.0e-9 &&
+              fabs(model.materials[0].elastic_matrix[14] -
+                   3292.5738144944826) < 1.0e-9,
+          "工程常数正应力刚度项应与柔度矩阵求逆一致");
+    CHECK(fabs(model.materials[0].elastic_matrix[6] -
+               model.materials[0].elastic_matrix[1]) < 1.0e-12 &&
+              fabs(model.materials[0].elastic_matrix[12] -
+                   model.materials[0].elastic_matrix[2]) < 1.0e-12 &&
+              fabs(model.materials[0].elastic_matrix[13] -
+                   model.materials[0].elastic_matrix[8]) < 1.0e-12 &&
+              model.materials[0].elastic_matrix[3] == 0.0 &&
+              model.materials[0].elastic_matrix[4] == 0.0 &&
+              model.materials[0].elastic_matrix[5] == 0.0,
+          "工程常数刚度矩阵应保持对称且无正应力-剪应力耦合");
+    CHECK(fabs(model.materials[0].elastic_matrix[21] - 400.0) < 1.0e-12 &&
+              fabs(model.materials[0].elastic_matrix[28] - 500.0) < 1.0e-12 &&
+              fabs(model.materials[0].elastic_matrix[35] - 600.0) < 1.0e-12,
+          "工程常数 G12、G13、G23 应映射到三个剪切对角元");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 单行 9 常数与不带空格别名应得到同一矩阵。 */
+    snprintf(text, sizeof(text), "%s%s%s", mesh3d, single_format,
+             section_step);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("engineering_single_line.inp", text, &model,
+                             &spec, &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(model.materials[0].elastic_type == CCX_ELASTIC_ENGINEERING &&
+              fabs(model.materials[0].elastic_matrix[0] - 1152.6990754548165) <
+                  1.0e-9 &&
+              fabs(model.materials[0].elastic_matrix[35] - 600.0) < 1.0e-12,
+          "单行 9 个工程常数应按旧顺序解析");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+    snprintf(text, sizeof(text),
+             "%s*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ENGINEERINGCONSTANTS\n"
+             "1000.,2000.,3000.,0.2,0.1,0.15,400.,500.,600.\n%s",
+             mesh3d, section_step);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("engineering_alias.inp", text, &model, &spec,
+                             &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(model.materials[0].elastic_type == CCX_ELASTIC_ENGINEERING &&
+              fabs(model.materials[0].elastic_matrix[14] -
+                   3292.5738144944826) < 1.0e-9,
+          "不带空格的 ENGINEERINGCONSTANTS 别名应按工程常数解析");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 各向同性等效工程常数应与 E、nu 公式矩阵一致。 */
+    snprintf(text, sizeof(text), "%s%s%s", mesh3d, isotropic_equivalent,
+             section_step);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("engineering_isotropic.inp", text, &model,
+                             &spec, &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(fabs(model.materials[0].elastic_matrix[0] - 1346.1538461538462) <
+                  1.0e-9 &&
+              fabs(model.materials[0].elastic_matrix[1] - 576.9230769230769) <
+                  1.0e-9 &&
+              fabs(model.materials[0].elastic_matrix[7] - 1346.1538461538462) <
+                  1.0e-9 &&
+              fabs(model.materials[0].elastic_matrix[14] -
+                   1346.1538461538462) < 1.0e-9 &&
+              fabs(model.materials[0].elastic_matrix[21] - 384.61538461538464) <
+                  1.0e-9 &&
+              fabs(model.materials[0].elastic_matrix[35] - 384.61538461538464) <
+                  1.0e-9,
+          "各向同性等效工程常数应还原 E、nu 各向同性刚度矩阵");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 温度列、多温度点与单行带温度列。 */
+    snprintf(text, sizeof(text), "%s%s%s", mesh3d, temperature_material,
+             section_step);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("engineering_temperature.inp", text, &model,
+                             &spec, &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(model.materials[0].elastic_temperature_dependent == 1 &&
+              model.materials[0].elastic_matrix_point_count == 2 &&
+              fabs(model.materials[0].elastic_matrix_points[0].temperature -
+                   20.0) < 1.0e-12 &&
+              fabs(model.materials[0].elastic_matrix_points[1].temperature -
+                   80.0) < 1.0e-12,
+          "工程常数应保存严格递增的两个温度点");
+    CHECK(fabs(model.materials[0].elastic_matrix_points[0].matrix[0] -
+               1152.6990754548165) < 1.0e-9 &&
+              fabs(model.materials[0].elastic_matrix_points[1].matrix[0] -
+                   2305.398150909633) < 1.0e-9 &&
+              fabs(model.materials[0].elastic_matrix_points[1].matrix[35] -
+                   1200.0) < 1.0e-9,
+          "工程常数温度点应按各自常数转换为刚度矩阵");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+    snprintf(text, sizeof(text), "%s%s%s", mesh3d,
+             single_temperature_material,
+             "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n"
+             "*STEP\n*STATIC\n*END STEP\n");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("engineering_single_temperature.inp", text,
+                             &model, &spec, &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(model.materials[0].elastic_temperature_dependent == 1 &&
+              model.materials[0].elastic_matrix_point_count == 1 &&
+              fabs(model.materials[0].elastic_matrix_points[0].temperature -
+                   20.0) < 1.0e-12,
+          "单行 9 常数加温度列应解析为一个温度点");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 与 *ORIENTATION 和 *DISTRIBUTION 组合应解析通过并保存引用。 */
+    snprintf(text, sizeof(text), "%s%s%s", mesh3d, orientation_material,
+             oriented_section);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("engineering_orientation.inp", text, &model,
+                             &spec, &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(model.orientation_count == 1 &&
+              model.sections[0].orientation_index == 0 &&
+              model.materials[0].elastic_type == CCX_ELASTIC_ENGINEERING,
+          "工程常数材料应可与矩形 *ORIENTATION 组合");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+    snprintf(text, sizeof(text), "%s%s%s", mesh3d, orientation_material,
+             distributed_section);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("engineering_distribution.inp", text, &model,
+                             &spec, &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(model.distribution_count == 1 && model.orientation_count == 1 &&
+              model.orientations[0].distribution_index == 0,
+          "工程常数材料应可与分布方向 *DISTRIBUTION 组合");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 字段不足、字段过多、非数值和非有限值。 */
+    snprintf(text, sizeof(text),
+             "%s*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ENGINEERING CONSTANTS\n"
+             "1000.,2000.,3000.,0.2,0.1,0.15,400.,500.\n%s",
+             mesh3d, section_step);
+    expect_parse_failure("engineering_missing.inp", text, "数据不完整");
+    snprintf(text, sizeof(text), "%s%s%s", mesh3d, single_format,
+             section_step);
+    {
+        char extra[1024];
+        snprintf(extra, sizeof(extra),
+                 "%s*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ENGINEERING CONSTANTS\n"
+                 "1000.,2000.,3000.,0.2,0.1,0.15,400.,500.,600.,20.,1.\n%s",
+                 mesh3d, section_step);
+        expect_parse_failure("engineering_extra.inp", extra, "只接受 9");
+    }
+    snprintf(text, sizeof(text),
+             "%s*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ENGINEERING CONSTANTS\n"
+             "1000.,2000.,3000.,0.2,abc,0.15,400.,500.\n600.\n%s",
+             mesh3d, section_step);
+    expect_parse_failure("engineering_non_numeric.inp", text, "有限数");
+    snprintf(text, sizeof(text),
+             "%s*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ENGINEERING CONSTANTS\n"
+             "1000.,2000.,3000.,0.2,0.1,0.15,400.,1e999.\n600.\n%s",
+             mesh3d, section_step);
+    expect_parse_failure("engineering_non_finite.inp", text, "有限数");
+
+    /* E/G 非正、泊松比破坏柔度正定、温度非递增和常值/温度混用。 */
+    snprintf(text, sizeof(text), "%s%s%s", mesh3d, bad_nonpositive_e,
+             section_step);
+    expect_parse_failure("engineering_bad_e.inp", text, "必须大于 0");
+    snprintf(text, sizeof(text), "%s%s%s", mesh3d, bad_nonpositive_g,
+             section_step);
+    expect_parse_failure("engineering_bad_g.inp", text, "必须大于 0");
+    snprintf(text, sizeof(text), "%s%s%s", mesh3d, bad_poisson,
+             section_step);
+    expect_parse_failure("engineering_bad_poisson.inp", text, "正定");
+    snprintf(text, sizeof(text), "%s%s%s", mesh3d,
+             nonincreasing_temperature, section_step);
+    expect_parse_failure("engineering_temp_order.inp", text, "严格递增");
+    snprintf(text, sizeof(text),
+             "%s*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ENGINEERING CONSTANTS\n"
+             "1000.,2000.,3000.,0.2,0.1,0.15,400.,500.,600.\n"
+             "1000.,2000.,3000.,0.2,0.1,0.15,400.,500.,600.,20.\n%s",
+             mesh3d, section_step);
+    expect_parse_failure("engineering_mixed_temp.inp", text,
+                         "不能混合常值和温度相关");
+
+    /* 重复定义、与非线性/膨胀组合、非三维实体、温度载荷和绑定拒绝。 */
+    snprintf(text, sizeof(text),
+             "%s*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ENGINEERING CONSTANTS\n"
+             "1000.,2000.,3000.,0.2,0.1,0.15,400.,500.,600.\n"
+             "*ELASTIC,TYPE=ENGINEERING CONSTANTS\n"
+             "1000.,2000.,3000.,0.2,0.1,0.15,400.,500.,600.\n%s",
+             mesh3d, section_step);
+    expect_parse_failure("engineering_duplicate.inp", text, "重复定义");
+    snprintf(text, sizeof(text),
+             "%s%s*PLASTIC\n300.,0.\n%s", mesh3d, single_format,
+             section_step);
+    expect_parse_failure("engineering_plastic.inp", text, "PLASTIC");
+    snprintf(text, sizeof(text),
+             "%s%s*CREEP,LAW=NORTON\n1.,2.\n%s", mesh3d, single_format,
+             section_step);
+    expect_parse_failure("engineering_creep.inp", text, "CREEP");
+    snprintf(text, sizeof(text),
+             "%s%s*EXPANSION\n1e-5\n%s", mesh3d, single_format,
+             section_step);
+    expect_parse_failure("engineering_expansion.inp", text, "EXPANSION");
+    snprintf(text, sizeof(text),
+             "%s%s*HYPERELASTIC,NEO HOOKE\n0.5,0.01\n%s", mesh3d,
+             single_format, section_step);
+    expect_parse_failure("engineering_hyperelastic.inp", text,
+                         "HYPERELASTIC");
+    snprintf(text, sizeof(text),
+             "%s%s*STEP\n*STATIC\n*TEMPERATURE\nNALL,100.\n*END STEP\n",
+             mesh3d, single_format);
+    expect_parse_failure("engineering_temperature_load.inp", text, "温度载荷");
+    snprintf(text, sizeof(text),
+             "%s%s*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n"
+             "*SURFACE,NAME=SSLAV,TYPE=NODE\nNALL\n"
+             "*SURFACE,NAME=SMAST\n1,S1\n"
+             "*TIE,NAME=T1\nSSLAV,SMAST\n"
+             "*STEP\n*STATIC\n*END STEP\n",
+             mesh3d, single_format);
+    expect_parse_failure("engineering_tie.inp", text, "接触或绑定");
+    snprintf(text, sizeof(text),
+             "*NODE\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+             "*ELEMENT,TYPE=CPS4,ELSET=EALL\n1,1,2,3,4\n"
+             "%s*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n1.\n"
+             "*STEP\n*STATIC\n*END STEP\n",
+             single_format);
+    expect_parse_failure("engineering_plane_stress.inp", text,
+                         "只支持三维实体单元");
+    snprintf(text, sizeof(text),
+             "%s*MATERIAL,NAME=EL\n*ELASTIC,TYPE=UNKNOWN\n1000.,0.3\n%s",
+             mesh3d, section_step);
+    expect_parse_failure("engineering_unknown_option.inp", text, "不支持");
 }
 
 /*
@@ -3577,6 +3923,7 @@ int main(int argc, char **argv)
     test_kinematic_rotational_parser();
     test_mass_parser();
     test_anisotropic_elastic_parser();
+    test_engineering_constants_parser();
     test_orientation_and_anisotropic_temperature_parser();
     test_distribution_parser();
     test_coord_output();

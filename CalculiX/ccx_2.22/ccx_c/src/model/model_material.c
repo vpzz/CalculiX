@@ -199,7 +199,7 @@ int ccx_model_add_creep_point(CcxModel *model, ccx_int material_index,
     material = &model->materials[material_index];
     if (ccx_material_is_anisotropic_elastic(material)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "各向异性/正交各向异性线弹性不支持 *CREEP：%s",
+                      "各向异性/正交各向异性/工程常数线弹性不支持 *CREEP：%s",
                       material->name);
         return error->code;
     }
@@ -352,7 +352,7 @@ int ccx_model_set_expansion(CcxModel *model, ccx_int material_index,
     }
     if (ccx_material_is_anisotropic_elastic(material)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "各向异性/正交各向异性线弹性不支持 *EXPANSION：%s",
+                      "各向异性/正交各向异性/工程常数线弹性不支持 *EXPANSION：%s",
                       material->name);
         return error->code;
     }
@@ -404,7 +404,7 @@ int ccx_model_add_expansion_point(CcxModel *model, ccx_int material_index,
     }
     if (ccx_material_is_anisotropic_elastic(material)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "各向异性/正交各向异性线弹性不支持 *EXPANSION：%s",
+                      "各向异性/正交各向异性/工程常数线弹性不支持 *EXPANSION：%s",
                       material->name);
         return error->code;
     }
@@ -498,7 +498,7 @@ int ccx_model_add_plastic_point_temperature(CcxModel *model,
     material = &model->materials[material_index];
     if (ccx_material_is_anisotropic_elastic(material)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "各向异性/正交各向异性线弹性不支持 *PLASTIC：%s",
+                      "各向异性/正交各向异性/工程常数线弹性不支持 *PLASTIC：%s",
                       material->name);
         return error->code;
     }
@@ -616,7 +616,7 @@ int ccx_model_set_plastic_hardening(CcxModel *model, ccx_int material_index,
     material = &model->materials[material_index];
     if (ccx_material_is_anisotropic_elastic(material)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "各向异性/正交各向异性线弹性不支持 *PLASTIC：%s",
+                      "各向异性/正交各向异性/工程常数线弹性不支持 *PLASTIC：%s",
                       material->name);
         return error->code;
     }

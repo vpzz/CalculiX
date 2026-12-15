@@ -25,8 +25,8 @@ int ccx_elastic_solid_matrix_temperature(const CcxMaterial *material,
                                          CcxError *error);
 
 /*
- * 按温度计算各向异性或正交各向异性局部 6x6 刚度矩阵。
- * material：各向异性/正交各向异性材料；temperature：查询温度，按数据点
+ * 按温度计算各向异性、正交各向异性或工程常数局部 6x6 刚度矩阵。
+ * material：各向异性/正交各向异性/工程常数材料；temperature：查询温度，按数据点
  * 分段线性插值并在区间外取端点值；matrix：输出 36 个 double 的局部矩阵；
  * error：错误对象。无温度数据时返回材料常值矩阵；插值后矩阵须对称正定。
  */
@@ -52,7 +52,7 @@ int ccx_elastic_matrix_rotate(const double local[36], const double axes[9],
 int ccx_elastic_matrix_validate(const double matrix[36], CcxError *error);
 
 /*
- * 判断材料是否定义了各向异性或正交各向异性线弹性。
+ * 判断材料是否定义了各向异性、正交各向异性或工程常数线弹性。
  * material 为材料对象；是则返回 1，否则返回 0。
  */
 int ccx_material_is_anisotropic_elastic(const CcxMaterial *material);

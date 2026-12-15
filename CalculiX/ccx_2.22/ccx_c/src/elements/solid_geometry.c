@@ -221,7 +221,7 @@ int solid_material_matrix(const CcxSolidGeometry *geometry,
         (geometry->dimension != 3 ||
          ccx_element_type_is_axisymmetric(geometry->type))) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "各向异性/正交各向异性线弹性只支持三维实体单元");
+                      "各向异性/正交各向异性/工程常数线弹性只支持三维实体单元");
         return error->code;
     }
     if (ccx_material_is_anisotropic_elastic(material)) {
@@ -265,7 +265,7 @@ double solid_point_temperature(const CcxSolidGeometry *geometry,
 /*
  * 计算沙漏稳定刚度所用的剪切模量。
  * material：材料对象；shear：输出剪切模量；error：错误对象。
- * 线弹性材料按 E/(2(1+nu)) 计算；各向异性/正交各向异性取 6x6 矩阵三个
+ * 线弹性材料按 E/(2(1+nu)) 计算；各向异性/正交各向异性/工程常数取 6x6 矩阵三个
  * 剪切对角元 D1212、D1313、D2323 的平均值作为等效剪切模量；
  * 超弹性材料按各模型初始小应变剪切模量计算。
  * 返回值：成功返回 CCX_OK，参数无效返回相应错误码。

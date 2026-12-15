@@ -90,7 +90,7 @@ typedef struct CcxElasticPoint {
 } CcxElasticPoint;
 
 /*
- * 温度相关各向异性/正交各向异性线弹性数据点。
+ * 温度相关各向异性/正交各向异性/工程常数线弹性数据点。
  * temperature 为温度；matrix 为该温度下局部材料坐标系的 6x6 刚度矩阵
  * （行主序，Voigt 顺序 xx、yy、zz、xy、xz、yz）。
  */
@@ -111,12 +111,15 @@ typedef struct CcxExpansionPoint {
 /*
  * 线弹性材料类型。
  * ISO 为各向同性，ANISOTROPIC 为一般各向异性（21 个独立常数），
- * ORTHOTROPIC 为正交各向异性（9 个独立常数，无正应力-剪应力耦合）。
+ * ORTHOTROPIC 为正交各向异性（9 个刚度常数，无正应力-剪应力耦合），
+ * ENGINEERING 为工程常数各向异性（9 个工程常数，由柔度矩阵求逆得到
+ * 与 ORTHOTROPIC 相同布局的刚度矩阵）。
  */
 typedef enum CcxElasticType {
     CCX_ELASTIC_ISOTROPIC = 0,        /* 各向同性线弹性。 */
     CCX_ELASTIC_ANISOTROPIC = 1,      /* 一般各向异性线弹性。 */
-    CCX_ELASTIC_ORTHOTROPIC = 2       /* 正交各向异性线弹性。 */
+    CCX_ELASTIC_ORTHOTROPIC = 2,      /* 正交各向异性线弹性。 */
+    CCX_ELASTIC_ENGINEERING = 3       /* 工程常数各向异性线弹性。 */
 } CcxElasticType;
 
 /*
@@ -133,9 +136,9 @@ typedef struct CcxMaterial {
     ccx_int elastic_point_count;      /* 温度相关弹性数据点数量。 */
     size_t elastic_point_capacity;    /* 温度相关弹性数据点数组容量。 */
     int elastic_temperature_dependent; /* 1 表示 *ELASTIC 含温度数据。 */
-    CcxElasticType elastic_type;      /* 线弹性类型：各向同性、各向异性或正交各向异性。 */
-    double elastic_matrix[36];        /* 各向异性/正交各向异性 6x6 Voigt 刚度矩阵，行主序。 */
-    CcxElasticMatrixPoint *elastic_matrix_points; /* 温度相关各向异性/正交各向异性数据点。 */
+    CcxElasticType elastic_type;      /* 线弹性类型：各向同性、各向异性、正交各向异性或工程常数。 */
+    double elastic_matrix[36];        /* 各向异性/正交各向异性/工程常数 6x6 Voigt 刚度矩阵，行主序。 */
+    CcxElasticMatrixPoint *elastic_matrix_points; /* 温度相关各向异性/正交各向异性/工程常数数据点。 */
     ccx_int elastic_matrix_point_count; /* 温度相关矩阵数据点数量。 */
     size_t elastic_matrix_point_capacity; /* 温度相关矩阵数据点数组容量。 */
     double density;                   /* 质量密度，用于 GRAV 体力。 */
@@ -580,12 +583,20 @@ int ccx_model_set_elastic_anisotropic(CcxModel *model, ccx_int material_index,
 int ccx_model_set_elastic_orthotropic(CcxModel *model, ccx_int material_index,
                                       const double constants[9],
                                       CcxError *error);
+int ccx_model_set_elastic_engineering(CcxModel *model, ccx_int material_index,
+                                      const double constants[9],
+                                      CcxError *error);
 int ccx_model_add_elastic_anisotropic_point(CcxModel *model,
                                             ccx_int material_index,
                                             const double constants[21],
                                             double temperature,
                                             CcxError *error);
 int ccx_model_add_elastic_orthotropic_point(CcxModel *model,
+                                            ccx_int material_index,
+                                            const double constants[9],
+                                            double temperature,
+                                            CcxError *error);
+int ccx_model_add_elastic_engineering_point(CcxModel *model,
                                             ccx_int material_index,
                                             const double constants[9],
                                             double temperature,

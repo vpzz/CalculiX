@@ -180,10 +180,10 @@ typedef struct CcxParserState {
     int hyperfoam_required;                               /* 当前 *HYPERFOAM 需要的数据字段总数。 */
     int hyperfoam_pending_count;                          /* 已累计的 *HYPERFOAM 字段数。 */
     double hyperfoam_pending[9];                          /* 跨行累计的 *HYPERFOAM 字段。 */
-    int elastic_type;                                     /* 当前 *ELASTIC 类型：0 各向同性，1 各向异性，2 正交各向异性。 */
-    int elastic_required;                                 /* 各向异性/正交各向异性所需常数总数，0 表示各向同性。 */
-    int elastic_pending_count;                            /* 已累计的各向异性/正交各向异性常数数量。 */
-    double elastic_pending[21];                           /* 跨行累计的各向异性/正交各向异性常数。 */
+    int elastic_type;                                     /* 当前 *ELASTIC 类型：0 各向同性，1 各向异性，2 正交各向异性，3 工程常数。 */
+    int elastic_required;                                 /* 各向异性/正交各向异性/工程常数所需常数总数，0 表示各向同性。 */
+    int elastic_pending_count;                            /* 已累计的各向异性/正交各向异性/工程常数数量。 */
+    double elastic_pending[21];                           /* 跨行累计的各向异性/正交各向异性/工程常数。 */
     int elastic_points_completed;                         /* 当前 *ELASTIC 块已完成的常数点数量。 */
     int elastic_temperature_data;                         /* 当前块弹性数据模式：1 温度数据，-1 常值，0 尚无。 */
     char orientation_name[CCX_NAME_MAX];                  /* 当前 *ORIENTATION 名称。 */
@@ -209,6 +209,7 @@ const char *find_option(const CcxKeyword *keyword, const char *name);
 int in_material_context(const CcxParserState *state);
 int validate_options(const CcxKeyword *keyword, const char *const allowed[], size_t allowed_count, CcxParserState *state);
 void begin_block(CcxParserState *state, CcxBlock block);
+const char *input_elastic_type_name(int elastic_type);
 int parse_node_data(CcxParserState *state, char *fields[], int count);
 int parse_element_data(CcxParserState *state, char *fields[], int count, int trailing_comma);
 int parse_nset_data(CcxParserState *state, char *fields[], int count);

@@ -4685,6 +4685,168 @@ static void test_distribution_dynamics(void)
     ccx_model_free(&model);
 }
 
+/*
+ * 检查工程常数各向异性线弹性的隐式 HHT-α 与显式中心差分动力路径：
+ * 各向同性等效工程常数位移与 E、nu 各向同性一致，工程常数与直接方向
+ * 及分布方向组合的隐式、显式动力位移一致。
+ */
+static void test_engineering_dynamics(void)
+{
+    static const char *const prefix =
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n"
+        "*NSET,NSET=BOT\n1,2,3,4\n";
+    static const char *const iso_material =
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.\n*DENSITY\n1.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n*BOUNDARY\nBOT,1,6\n";
+    static const char *const eng_iso_material =
+        "*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ENGINEERING CONSTANTS\n"
+        "1000.,1000.,1000.,0.,0.,0.,500.,500.\n500.\n"
+        "*DENSITY\n1.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n*BOUNDARY\nBOT,1,6\n";
+    static const char *const eng_material_only =
+        "*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ENGINEERING CONSTANTS\n"
+        "1000.,2000.,3000.,0.2,0.1,0.15,400.,500.\n600.\n"
+        "*DENSITY\n1.\n";
+    static const char *const direct_section =
+        "*ORIENTATION,NAME=OR\n0.,1.,0.,-1.,0.,0.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL,ORIENTATION=OR\n"
+        "*BOUNDARY\nBOT,1,6\n";
+    static const char *const distributed_section =
+        "*DISTRIBUTION,NAME=DI\n"
+        ",1.,0.,0.,0.,1.,0.\n"
+        "EALL,0.,1.,0.,-1.,0.,0.\n"
+        "*ORIENTATION,NAME=OR\nDI\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL,ORIENTATION=OR\n"
+        "*BOUNDARY\nBOT,1,6\n";
+    static const char *const implicit_step =
+        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.02\n"
+        "*CLOAD\n7,1,1.\n*END STEP\n";
+    static const char *const explicit_step =
+        "*STEP\n*DYNAMIC,EXPLICIT\n0.0001,0.0002\n"
+        "*CLOAD\n7,1,1.\n*END STEP\n";
+    char text[4096];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxStaticResult reference;
+    CcxError error;
+    double diff;
+    double scale;
+    int i;
+    int status;
+
+    /* 隐式：各向同性等效工程常数与各向同性一致。 */
+    snprintf(text, sizeof(text), "%s%s%s", prefix, iso_material,
+             implicit_step);
+    status = run_dyn_case("eng_dyn_imp_iso.inp", text, &model, &spec,
+                          &reference, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+    snprintf(text, sizeof(text), "%s%s%s", prefix, eng_iso_material,
+             implicit_step);
+    status = run_dyn_case("eng_dyn_imp_eng.inp", text, &model, &spec,
+                          &result, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    diff = dynamic_disp_difference(&result, &reference, model.node_count * 3);
+    scale = 0.0;
+    for (i = 0; i < model.node_count * 3; ++i) {
+        if (fabs(reference.displacements[i]) > scale) {
+            scale = fabs(reference.displacements[i]);
+        }
+    }
+    DYN_CHECK(diff <= 1.0e-8 * (scale + 1.0),
+              "隐式动力各向同性等效工程常数位移应与各向同性一致");
+    ccx_static_result_free(&result);
+    ccx_static_result_free(&reference);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 显式：各向同性等效工程常数与各向同性一致。 */
+    snprintf(text, sizeof(text), "%s%s%s", prefix, iso_material,
+             explicit_step);
+    status = run_dyn_case("eng_dyn_exp_iso.inp", text, &model, &spec,
+                          &reference, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+    snprintf(text, sizeof(text), "%s%s%s", prefix, eng_iso_material,
+             explicit_step);
+    status = run_dyn_case("eng_dyn_exp_eng.inp", text, &model, &spec,
+                          &result, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    diff = dynamic_disp_difference(&result, &reference, model.node_count * 3);
+    scale = 0.0;
+    for (i = 0; i < model.node_count * 3; ++i) {
+        if (fabs(reference.displacements[i]) > scale) {
+            scale = fabs(reference.displacements[i]);
+        }
+    }
+    DYN_CHECK(diff <= 1.0e-8 * (scale + 1.0),
+              "显式动力各向同性等效工程常数位移应与各向同性一致");
+    ccx_static_result_free(&result);
+    ccx_static_result_free(&reference);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 隐式：工程常数直接方向与分布方向一致。 */
+    snprintf(text, sizeof(text), "%s%s%s%s", prefix, eng_material_only,
+             direct_section, implicit_step);
+    status = run_dyn_case("eng_dyn_imp_direct.inp", text, &model, &spec,
+                          &reference, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+    snprintf(text, sizeof(text), "%s%s%s%s", prefix, eng_material_only,
+             distributed_section, implicit_step);
+    status = run_dyn_case("eng_dyn_imp_dist.inp", text, &model, &spec,
+                          &result, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    diff = dynamic_disp_difference(&result, &reference, model.node_count * 3);
+    scale = 0.0;
+    for (i = 0; i < model.node_count * 3; ++i) {
+        if (fabs(reference.displacements[i]) > scale) {
+            scale = fabs(reference.displacements[i]);
+        }
+    }
+    DYN_CHECK(diff <= 1.0e-8 * (scale + 1.0),
+              "隐式动力工程常数分布方向位移应与直接方向一致");
+    ccx_static_result_free(&result);
+    ccx_static_result_free(&reference);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 显式：工程常数直接方向与分布方向一致。 */
+    snprintf(text, sizeof(text), "%s%s%s%s", prefix, eng_material_only,
+             direct_section, explicit_step);
+    status = run_dyn_case("eng_dyn_exp_direct.inp", text, &model, &spec,
+                          &reference, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+    snprintf(text, sizeof(text), "%s%s%s%s", prefix, eng_material_only,
+             distributed_section, explicit_step);
+    status = run_dyn_case("eng_dyn_exp_dist.inp", text, &model, &spec,
+                          &result, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    diff = dynamic_disp_difference(&result, &reference, model.node_count * 3);
+    scale = 0.0;
+    for (i = 0; i < model.node_count * 3; ++i) {
+        if (fabs(reference.displacements[i]) > scale) {
+            scale = fabs(reference.displacements[i]);
+        }
+    }
+    DYN_CHECK(diff <= 1.0e-8 * (scale + 1.0),
+              "显式动力工程常数分布方向位移应与直接方向一致");
+    ccx_static_result_free(&result);
+    ccx_static_result_free(&reference);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
 int main(int argc, char *argv[])
 {
     if (argc > 1) {
@@ -4719,6 +4881,7 @@ int main(int argc, char *argv[])
     test_anisotropic_dynamics();
     test_orientation_anisotropic_dynamics();
     test_distribution_dynamics();
+    test_engineering_dynamics();
     if (g_dyn_failures == 0) {
         printf("结构动力学测试通过：%d 项检查\n", g_dyn_checks);
     } else {

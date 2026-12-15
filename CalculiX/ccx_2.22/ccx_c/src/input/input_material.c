@@ -5,14 +5,96 @@
 #include "input_internal.h"
 
 /*
+ * 返回 *ELASTIC 类型对应的名称文本。
+ * elastic_type：CcxElasticType 数值。
+ * 返回值：各向同性、各向异性、正交各向异性或工程常数的固定名称字符串；
+ * 未知类型返回 "UNKNOWN"。该函数只用于错误信息，不修改任何状态。
+ */
+const char *input_elastic_type_name(int elastic_type)
+{
+    switch (elastic_type) {
+    case CCX_ELASTIC_ISOTROPIC:
+        return "ISOTROPIC";
+    case CCX_ELASTIC_ANISOTROPIC:
+        return "ANISOTROPIC";
+    case CCX_ELASTIC_ORTHOTROPIC:
+        return "ORTHOTROPIC";
+    case CCX_ELASTIC_ENGINEERING:
+        return "ENGINEERING CONSTANTS";
+    default:
+        return "UNKNOWN";
+    }
+}
+
+/*
+ * 把当前 *ELASTIC 块累计的无温度各向异性常数写入材料。
+ * state：解析器状态，使用 elastic_type 与 elastic_pending；error：错误对象。
+ * 返回值：成功返回 CCX_OK，类型不支持或模型校验失败返回相应错误码。
+ */
+static int elastic_store_constants(CcxParserState *state, CcxError *error)
+{
+    switch (state->elastic_type) {
+    case CCX_ELASTIC_ANISOTROPIC:
+        return ccx_model_set_elastic_anisotropic(
+            state->model, state->active_material, state->elastic_pending,
+            error);
+    case CCX_ELASTIC_ORTHOTROPIC:
+        return ccx_model_set_elastic_orthotropic(
+            state->model, state->active_material, state->elastic_pending,
+            error);
+    case CCX_ELASTIC_ENGINEERING:
+        return ccx_model_set_elastic_engineering(
+            state->model, state->active_material, state->elastic_pending,
+            error);
+    default:
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "不支持的 *ELASTIC 温度数据常数类型：%s",
+                      input_elastic_type_name(state->elastic_type));
+        return error->code;
+    }
+}
+
+/*
+ * 把当前 *ELASTIC 块累计的一个温度相关各向异性常数点写入材料。
+ * state：解析器状态，使用 elastic_type 与 elastic_pending；temperature：
+ * 数据点温度；error：错误对象。
+ * 返回值：成功返回 CCX_OK，类型不支持或模型校验失败返回相应错误码。
+ */
+static int elastic_store_point(CcxParserState *state, double temperature,
+                               CcxError *error)
+{
+    switch (state->elastic_type) {
+    case CCX_ELASTIC_ANISOTROPIC:
+        return ccx_model_add_elastic_anisotropic_point(
+            state->model, state->active_material, state->elastic_pending,
+            temperature, error);
+    case CCX_ELASTIC_ORTHOTROPIC:
+        return ccx_model_add_elastic_orthotropic_point(
+            state->model, state->active_material, state->elastic_pending,
+            temperature, error);
+    case CCX_ELASTIC_ENGINEERING:
+        return ccx_model_add_elastic_engineering_point(
+            state->model, state->active_material, state->elastic_pending,
+            temperature, error);
+    default:
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "不支持的 *ELASTIC 温度数据常数类型：%s",
+                      input_elastic_type_name(state->elastic_type));
+        return error->code;
+    }
+}
+
+/*
  * 解析一行 *ELASTIC 数据：弹性模量和泊松比，可选温度列。
  * state：解析器状态；fields：数据字段；count：字段数量。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  * 各向同性时两字段行定义常值弹性常数；三字段行定义温度相关数据点，要求
  * 数据点温度严格递增且同一 *ELASTIC 块内不能混用常值行和温度相关行。
- * 各向异性（21 个常数）和正交各向异性（9 个常数）按数据行顺序累计，
- * 达到所需常数个数后一次写入模型；常数个数超出所需值按含温度列或多余
- * 字段明确拒绝。
+ * 各向异性（21 个常数）、正交各向异性（9 个刚度常数）和工程常数
+ * （9 个常数）按数据行顺序累计，达到所需常数个数后一次写入模型；常数个数
+ * 超出所需值按含温度列或多余字段明确拒绝。工程常数的顺序为
+ * E1,E2,E3,nu12,nu13,nu23,G12,G13,G23，温度列紧跟在 G23 之后，旧程序
+ * 的 8+1 两行格式（第二行 G23[,温度]）与单行 9 常数格式均支持。
  */
 int parse_elastic_data(CcxParserState *state, char *fields[], int count)
 {
@@ -32,10 +114,7 @@ int parse_elastic_data(CcxParserState *state, char *fields[], int count)
     }
     material = &state->model->materials[state->active_material];
     if (state->elastic_type != CCX_ELASTIC_ISOTROPIC) {
-        const char *type_name =
-            state->elastic_type == CCX_ELASTIC_ANISOTROPIC
-                ? "ANISOTROPIC"
-                : "ORTHOTROPIC";
+        const char *type_name = input_elastic_type_name(state->elastic_type);
         int remaining;
         int constant_count;
         int has_temperature = 0;
@@ -95,15 +174,8 @@ int parse_elastic_data(CcxParserState *state, char *fields[], int count)
                               material->name);
                 return state->error->code;
             }
-            if (state->elastic_type == CCX_ELASTIC_ANISOTROPIC) {
-                status = ccx_model_add_elastic_anisotropic_point(
-                    state->model, state->active_material,
-                    state->elastic_pending, point_temperature, state->error);
-            } else {
-                status = ccx_model_add_elastic_orthotropic_point(
-                    state->model, state->active_material,
-                    state->elastic_pending, point_temperature, state->error);
-            }
+            status = elastic_store_point(state, point_temperature,
+                                         state->error);
             if (status == CCX_OK) {
                 state->elastic_temperature_data = 1;
             }
@@ -121,15 +193,7 @@ int parse_elastic_data(CcxParserState *state, char *fields[], int count)
                     type_name, state->elastic_required);
                 return state->error->code;
             }
-            if (state->elastic_type == CCX_ELASTIC_ANISOTROPIC) {
-                status = ccx_model_set_elastic_anisotropic(
-                    state->model, state->active_material,
-                    state->elastic_pending, state->error);
-            } else {
-                status = ccx_model_set_elastic_orthotropic(
-                    state->model, state->active_material,
-                    state->elastic_pending, state->error);
-            }
+            status = elastic_store_constants(state, state->error);
             if (status == CCX_OK) {
                 state->elastic_temperature_data = -1;
             }
@@ -623,10 +687,9 @@ int handle_elastic(CcxParserState *state, const CcxKeyword *keyword)
         } else if (ccx_names_equal(type, "ORTHO") ||
                    ccx_names_equal(type, "ORTHOTROPIC")) {
             elastic_type = CCX_ELASTIC_ORTHOTROPIC;
-        } else if (ccx_names_equal(type, "ENGINEERING CONSTANTS")) {
-            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "*ELASTIC,TYPE=ENGINEERING CONSTANTS 暂不支持");
-            return state->error->code;
+        } else if (ccx_names_equal(type, "ENGINEERING CONSTANTS") ||
+                   ccx_names_equal(type, "ENGINEERINGCONSTANTS")) {
+            elastic_type = CCX_ELASTIC_ENGINEERING;
         } else {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                           "不支持的 *ELASTIC,TYPE 选项：%s", type);
@@ -660,14 +723,15 @@ int handle_elastic(CcxParserState *state, const CcxKeyword *keyword)
     if (elastic_type != CCX_ELASTIC_ISOTROPIC &&
         material->expansion_defined) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "各向异性/正交各向异性线弹性不支持与 *EXPANSION 组合：%s",
+                      "各向异性/正交各向异性/工程常数线弹性不支持与 *EXPANSION 组合：%s",
                       material->name);
         return state->error->code;
     }
     state->elastic_type = (int)elastic_type;
     if (elastic_type == CCX_ELASTIC_ANISOTROPIC) {
         state->elastic_required = 21;
-    } else if (elastic_type == CCX_ELASTIC_ORTHOTROPIC) {
+    } else if (elastic_type == CCX_ELASTIC_ORTHOTROPIC ||
+               elastic_type == CCX_ELASTIC_ENGINEERING) {
         state->elastic_required = 9;
     } else {
         state->elastic_required = 0;
@@ -725,7 +789,7 @@ int handle_plastic(CcxParserState *state, const CcxKeyword *keyword)
     material = &state->model->materials[state->active_material];
     if (material->elastic_type != CCX_ELASTIC_ISOTROPIC) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "各向异性/正交各向异性线弹性不支持 *PLASTIC：%s",
+                      "各向异性/正交各向异性/工程常数线弹性不支持 *PLASTIC：%s",
                       material->name);
         return state->error->code;
     }
@@ -793,7 +857,7 @@ int handle_creep(CcxParserState *state, const CcxKeyword *keyword)
     material = &state->model->materials[state->active_material];
     if (material->elastic_type != CCX_ELASTIC_ISOTROPIC) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "各向异性/正交各向异性线弹性不支持 *CREEP：%s",
+                      "各向异性/正交各向异性/工程常数线弹性不支持 *CREEP：%s",
                       material->name);
         return state->error->code;
     }
@@ -1175,7 +1239,7 @@ int handle_expansion(CcxParserState *state, const CcxKeyword *keyword)
         state->model->materials[state->active_material].elastic_type !=
             CCX_ELASTIC_ISOTROPIC) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "各向异性/正交各向异性线弹性不支持 *EXPANSION：%s",
+                      "各向异性/正交各向异性/工程常数线弹性不支持 *EXPANSION：%s",
                       state->model->materials[state->active_material].name);
         return state->error->code;
     }

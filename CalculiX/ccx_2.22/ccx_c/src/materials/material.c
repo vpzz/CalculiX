@@ -4,9 +4,9 @@
 #include <string.h>
 
 /*
- * 判断材料是否定义了各向异性或正交各向异性线弹性。
+ * 判断材料是否定义了各向异性、正交各向异性或工程常数线弹性。
  * material：材料对象。
- * 返回值：各向异性或正交各向异性线弹性返回 1，否则返回 0。
+ * 返回值：各向异性、正交各向异性或工程常数线弹性返回 1，否则返回 0。
  */
 int ccx_material_is_anisotropic_elastic(const CcxMaterial *material)
 {
@@ -189,7 +189,7 @@ int ccx_elastic_matrix_rotate(const double local[36], const double axes[9],
 }
 
 /*
- * 按温度求各向异性或正交各向异性局部 6x6 刚度矩阵。
+ * 按温度求各向异性、正交各向异性或工程常数局部 6x6 刚度矩阵。
  * material：材料对象；temperature：查询温度；matrix：输出局部矩阵；
  * error：错误对象。
  * 返回值：成功返回 CCX_OK，材料非各向异性、未定义弹性、温度非有限、
@@ -218,7 +218,7 @@ int ccx_material_elastic_matrix_temperature(const CcxMaterial *material,
     }
     if (!ccx_material_is_anisotropic_elastic(material)) {
         ccx_error_set(error, CCX_ERR_MODEL, 0,
-                      "材料不是各向异性或正交各向异性线弹性：%s",
+                      "材料不是各向异性、正交各向异性或工程常数线弹性：%s",
                       material->name);
         return error->code;
     }
@@ -298,7 +298,7 @@ int ccx_material_elastic_properties(const CcxMaterial *material,
     }
     if (ccx_material_is_anisotropic_elastic(material)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "各向异性/正交各向异性线弹性不能用各向同性参数接口查询：%s",
+                      "各向异性/正交各向异性/工程常数线弹性不能用各向同性参数接口查询：%s",
                       material->name);
         return error->code;
     }
@@ -647,7 +647,7 @@ int ccx_elastic_axial(const CcxMaterial *material, double strain, double *stress
     }
     if (ccx_material_is_anisotropic_elastic(material)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "各向异性/正交各向异性线弹性只能用于三维实体单元：%s",
+                      "各向异性/正交各向异性/工程常数线弹性只能用于三维实体单元：%s",
                       material->name);
         return error->code;
     }
@@ -709,7 +709,7 @@ int ccx_elastic_solid_matrix(const CcxMaterial *material, int dimension,
     if (ccx_material_is_anisotropic_elastic(material)) {
         if (dimension != 3 || plane_strain) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "各向异性/正交各向异性线弹性只支持三维实体单元：%s",
+                          "各向异性/正交各向异性/工程常数线弹性只支持三维实体单元：%s",
                           material->name);
             return error->code;
         }
@@ -745,7 +745,7 @@ int ccx_elastic_solid_matrix_temperature(const CcxMaterial *material,
     if (ccx_material_is_anisotropic_elastic(material)) {
         if (dimension != 3 || plane_strain) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "各向异性/正交各向异性线弹性只支持三维实体单元：%s",
+                          "各向异性/正交各向异性/工程常数线弹性只支持三维实体单元：%s",
                           material->name);
             return error->code;
         }
@@ -775,7 +775,7 @@ int ccx_elastic_thermal_strain(const CcxMaterial *material,
     if (ccx_material_is_anisotropic_elastic(material) &&
         temperature_change != 0.0) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "各向异性/正交各向异性线弹性暂不支持热膨胀或温度载荷：%s",
+                      "各向异性/正交各向异性/工程常数线弹性暂不支持热膨胀或温度载荷：%s",
                       material->name);
         return error->code;
     }
@@ -823,7 +823,7 @@ int ccx_elastic_thermal_strain_temperature(const CcxMaterial *material,
     if (ccx_material_is_anisotropic_elastic(material) &&
         current_temperature != initial_temperature) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "各向异性/正交各向异性线弹性暂不支持热膨胀或温度载荷：%s",
+                      "各向异性/正交各向异性/工程常数线弹性暂不支持热膨胀或温度载荷：%s",
                       material->name);
         return error->code;
     }

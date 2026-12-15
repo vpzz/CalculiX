@@ -511,3 +511,14 @@
 | 材料矩阵旋转与单元路径 | 复用阶段49 `ccx_elastic_matrix_rotate`、`solid_material_matrix`、`ccx_solid_geometry_set_orientation`、`solid_hourglass_accumulate` 及既有 SPOOLES/ARPACK 求解 | 每单元把有效方向作为常量传入既有四阶张量旋转/6x6 小矩阵运算；积分点、装配、模态/屈曲、动力时间积分与输出代码均复用既有实现，无新增求解器 |
 | 官方 `COORD` 输出 | `src/output/output_dat.c` 的 `write_dat_coordinates` | 由参考构型节点坐标与积分点形状函数值做 3 分量标量加权和，复用既有 `ccx_solid_quadrature`/`ccx_solid_shape_evaluate`；纯 C 循环，无新数值库 |
 | 官方比较与测试 | `tests/run_official_solids.sh`、`tests/compare_solid_examples.py`、`tests/test_core.c`、`tests/test_solids.c`、`tests/test_eigen.c`、`tests/test_dynamics.c` | 官方比较复用既有纯 Python `.dat` 文本解析，未新增依赖或修改容差；自建测试仅用 C 标准库与既有断言框架，未创建线程 |
+
+## 阶段51工程常数转换后的数值实现登记
+
+阶段51未引入新的外部数值库、线程或并行计算。工程常数到刚度矩阵的转换只使用标量双精度加减乘除、`isfinite` 检查和既有 Cholesky 正定校验，随后复用阶段48至阶段50的各向异性矩阵存储、方向旋转、温度插值、单元装配和 SPOOLES/ARPACK 求解代码；工程常数输入解析仍为纯 C 字符串到 double 转换，无新增依赖。
+
+| 功能 | 文件/接口 | 数值实现 |
+| --- | --- | --- |
+| 工程常数到刚度矩阵 | `src/model/model_elastic.c` 的 `model_engineering_matrix`、`ccx_model_set_elastic_engineering`、`ccx_model_add_elastic_engineering_point` | 标量计算 `nu21/nu31/nu32`、`delta`、`gamma` 与 9 个刚度项，填入 6x6 对称矩阵的 3 个法向对角、3 个法向耦合和 3 个剪切对角；有限性、E/G 正性、柔度正定条件检查后用既有 `ccx_elastic_matrix_validate`（Cholesky）校验；无矩阵求逆库或迭代求解，公式等价于柔度求逆 |
+| 输入与温度数据 | `src/input/input_material.c` 的 `parse_elastic_data`/`elastic_store_constants`/`elastic_store_point`；`src/model/model_elastic.c` 温度点接口；既有 `ccx_material_elastic_matrix_temperature` | 沿用既有字符串解析、跨行累计与严格递增温度检查；每个温度点一组 9 常数转换后复制入动态数据点数组（模型 `realloc` 拥有），插值仍为既有逐分量线性公式和端点截断，插值后复用既有 Cholesky 校验 |
+| 单元/分析与求解 | 既有 `solid_material_matrix`、`ccx_solid_geometry_set_orientation`、`solid_hourglass_accumulate`、`ccx_solid_stiffness`、`src/analysis` 装配与 `src/solver/solver_spooles.c`/`solver_arpack.c` | 仅把工程常数转换后的 6x6 矩阵交给既有 `K=B^T D B`、积分点应力/应变、沙漏、质量和集中/一致质量动力装配；方向旋转与温度插值复用既有函数；未修改求解器、时间积分或输出数值算法 |
+| 测试与验证 | `tests/test_core.c`、`tests/test_solids.c`、`tests/test_material.c`、`tests/test_eigen.c`、`tests/test_dynamics.c` | 自建测试只使用 C 标准库 `math.h` 与既有断言框架；官方比较脚本未修改；未创建线程或引入 NumPy/SciPy 等库 |

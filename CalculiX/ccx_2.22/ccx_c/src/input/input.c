@@ -401,9 +401,7 @@ static int finish_block(CcxParserState *state)
     case BLOCK_ELASTIC:
         if (state->elastic_type != CCX_ELASTIC_ISOTROPIC) {
             const char *type_name =
-                state->elastic_type == CCX_ELASTIC_ANISOTROPIC
-                    ? "ANISOTROPIC"
-                    : "ORTHOTROPIC";
+                input_elastic_type_name(state->elastic_type);
             if (state->block_data_count == 0 &&
                 state->elastic_points_completed == 0) {
                 ccx_error_set(state->error, CCX_ERR_INPUT, line,
@@ -1239,14 +1237,14 @@ static int validate_final_state(CcxParserState *state)
         if (state->spec->temperature_count > 0 ||
             state->spec->preload_temperature_count > 0) {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "各向异性/正交各向异性线弹性暂不支持温度载荷：%s",
+                          "各向异性/正交各向异性/工程常数线弹性暂不支持温度载荷：%s",
                           state->model->materials[i].name);
             return state->error->code;
         }
         if (state->model->contact_pair_count > 0 ||
             state->model->tie_count > 0) {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "各向异性/正交各向异性线弹性暂不支持接触或绑定：%s",
+                          "各向异性/正交各向异性/工程常数线弹性暂不支持接触或绑定：%s",
                           state->model->materials[i].name);
             return state->error->code;
         }
@@ -1298,7 +1296,7 @@ static int validate_final_state(CcxParserState *state)
                  ccx_element_type_is_axisymmetric(info->type))) {
                 ccx_error_set(
                     state->error, CCX_ERR_UNSUPPORTED, state->line,
-                    "各向异性/正交各向异性线弹性只支持三维实体单元：%" PRId64,
+                    "各向异性/正交各向异性/工程常数线弹性只支持三维实体单元：%" PRId64,
                     state->model->elements[i].id);
                 return state->error->code;
             }

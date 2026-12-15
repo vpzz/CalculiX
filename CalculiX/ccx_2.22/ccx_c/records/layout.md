@@ -308,3 +308,13 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 修改 `src/analysis/analysis.c`（936 行）的 `build_solid_geometry` 与 `src/analysis/dynamics_system.c`（1315 行）的 `dyn_build_solid_geometry`：由直接读取 `model->orientations[].axes` 改为按单元调用 `ccx_model_orientation_axes_for_element` 取得有效方向。
 - 修改 `tests/test_core.c`（3590 行，新增 `test_distribution_parser`、`test_coord_output`）、`tests/test_solids.c`（5564 行，新增 `distribution_result_difference`、`test_distribution_static_inputs`、`test_distribution_all_solid_types`）、`tests/test_eigen.c`（4070 行，新增 `test_distribution_eigen`）、`tests/test_dynamics.c`（4729 行，新增 `test_distribution_dynamics`）；修改 `tests/run_official_solids.sh` 实体循环加入 `beampo4`/`beampo5`/`beampo6`，未修改 `tests/compare_solid_examples.py`、`Makefile`、旧 `src/`、旧 `test/` 或其他文件。
 - 全部新增函数均有中文注释；未引入新依赖、线程或外部数值库（仅既有 SPOOLES/ARPACK）。
+
+## 阶段51源文件与模块变化
+
+- 阶段51未新增源文件、内部头文件或测试程序，仍在阶段26目录结构下工作；`src/` 下保持 58 个 `.c` 文件和 10 个内部 `.h` 文件，所有 `.c` 文件仍不超过 1500 行；当前最长源文件为 `src/input/input.c` 1492 行，其次 `src/model/model_section.c` 1277 行、`src/elements/solid_geometry.c` 1266 行、`src/model/model_material.c` 1249 行、`src/input/input_material.c` 1248 行。
+- 修改 `include/model.h`（846 行）：`CcxElasticType` 新增 `CCX_ELASTIC_ENGINEERING`，材料弹性矩阵/温度点注释补充工程常数，声明 `ccx_model_set_elastic_engineering`/`ccx_model_add_elastic_engineering_point`。
+- 修改 `src/model/model_elastic.c`（490 行）：新增 `model_engineering_matrix`（工程常数校验、柔度求逆等价转换、正定校验）以及 `ccx_model_set_elastic_engineering`/`ccx_model_add_elastic_engineering_point`；错误信息补充工程常数。
+- 修改 `src/input/input_internal.h`（316 行）：`elastic_type`/`elastic_required`/`elastic_pending` 注释补充工程常数，声明 `input_elastic_type_name`。修改 `src/input/input_material.c`（1248 行）：新增 `input_elastic_type_name`、`elastic_store_constants`、`elastic_store_point`；`handle_elastic` 接受 `ENGINEERING CONSTANTS`/`ENGINEERINGCONSTANTS` 并设 9 常数需求；`parse_elastic_data` 使用统一分派，错误信息补充工程常数。修改 `src/input/input.c`（1492 行）：`BLOCK_ELASTIC` 结束校验使用 `input_elastic_type_name`。
+- 修改 `src/materials/material.c`（861 行）、`src/analysis/analysis.c`（936 行）、`src/analysis/nlgeom.c`（1186 行）、`src/elements/solid_geometry.c`（1266 行）、`src/model/model_material.c`（1249 行）、`include/material.h`（85 行）：仅统一各向异性/正交各向异性/工程常数错误信息与注释，未改变数值路径。
+- 修改 `tests/test_core.c`（3937 行，新增 `test_engineering_constants_parser` 并移除旧未支持断言）、`tests/test_solids.c`（5971 行，新增 `build_engineering_probe_material`、`test_engineering_static_inputs`、`test_engineering_all_solid_types`）、`tests/test_material.c`（10743 行，新增 `test_engineering_constants_materials`）、`tests/test_eigen.c`（4235 行，新增 `test_engineering_eigen`）、`tests/test_dynamics.c`（4892 行，新增 `test_engineering_dynamics`）；未修改 `Makefile`、官方脚本/比较脚本、旧 `src/`、旧 `test/` 或其他仓库文件。
+- 全部新增/修改函数均有中文注释；未引入新依赖、线程或外部数值库（仅既有 SPOOLES/ARPACK）。
