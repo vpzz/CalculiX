@@ -214,6 +214,8 @@ int solid_material_matrix(const CcxSolidGeometry *geometry,
     int dimension = ccx_element_type_is_axisymmetric(geometry->type)
                         ? 3
                         : geometry->dimension;
+    double local_matrix[36];
+    int status;
 
     if (ccx_material_is_anisotropic_elastic(material) &&
         (geometry->dimension != 3 ||
@@ -221,6 +223,19 @@ int solid_material_matrix(const CcxSolidGeometry *geometry,
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "各向异性/正交各向异性线弹性只支持三维实体单元");
         return error->code;
+    }
+    if (ccx_material_is_anisotropic_elastic(material)) {
+        status = ccx_material_elastic_matrix_temperature(
+            material, temperature, local_matrix, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        if (geometry->material_rotation_defined) {
+            return ccx_elastic_matrix_rotate(
+                local_matrix, geometry->material_rotation, d_matrix, error);
+        }
+        memcpy(d_matrix, local_matrix, sizeof(local_matrix));
+        return CCX_OK;
     }
     return ccx_elastic_solid_matrix_temperature(
         material, temperature, dimension,
@@ -546,6 +561,19 @@ int solid_hourglass_accumulate(const CcxSolidGeometry *geometry,
         material, average_temperature, &resolved_material, error);
     if (status != CCX_OK) {
         return status;
+    }
+    if (ccx_material_is_anisotropic_elastic(&resolved_material) &&
+        geometry->material_rotation_defined) {
+        double rotated_matrix[36];
+
+        status = ccx_elastic_matrix_rotate(
+            resolved_material.elastic_matrix, geometry->material_rotation,
+            rotated_matrix, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        memcpy(resolved_material.elastic_matrix, rotated_matrix,
+               sizeof(rotated_matrix));
     }
     status = solid_hourglass_shear_modulus(&resolved_material, &shear, error);
     if (status != CCX_OK) {
@@ -1061,6 +1089,9 @@ int ccx_solid_geometry_init(CcxElementType type,
     geometry->dimension = info->dimension;
     geometry->dof_per_node = info->dof_per_node;
     geometry->thickness = (info->dimension == 2) ? thickness : 1.0;
+    for (i = 0; i < 3; ++i) {
+        geometry->material_rotation[i * 3 + i] = 1.0;
+    }
     for (i = 0; i < node_count; ++i) {
         geometry->node_coordinates[i][0] = node_coordinates[i][0];
         geometry->node_coordinates[i][1] = node_coordinates[i][1];
@@ -1102,6 +1133,36 @@ int ccx_solid_geometry_set_temperature(CcxSolidGeometry *geometry,
         geometry->node_temperature[i] = nodal_temperature[i];
     }
     geometry->temperature_defined = 1;
+    return CCX_OK;
+}
+
+/*
+ * 为实体单元几何设置材料方向变换矩阵。
+ * geometry：实体单元几何；axes：行主序 3x3 方向余弦，第 j 列为局部轴 j 在
+ * 整体坐标中的单位向量；error：错误对象。
+ * 返回值：成功返回 CCX_OK，输入为空或方向余弦非有限返回相应错误码。
+ * 函数复制方向余弦并置位材料方向标记；各向同性材料不使用该方向，各向异性
+ * 和正交各向异性材料在形成整体刚度矩阵时按该方向旋转局部矩阵。
+ */
+int ccx_solid_geometry_set_orientation(CcxSolidGeometry *geometry,
+                                       const double axes[9],
+                                       CcxError *error)
+{
+    int i;
+
+    if (geometry == NULL || axes == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "实体材料方向输入为空");
+        return error->code;
+    }
+    for (i = 0; i < 9; ++i) {
+        if (!isfinite(axes[i])) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "实体材料方向余弦必须为有限数");
+            return error->code;
+        }
+        geometry->material_rotation[i] = axes[i];
+    }
+    geometry->material_rotation_defined = 1;
     return CCX_OK;
 }
 

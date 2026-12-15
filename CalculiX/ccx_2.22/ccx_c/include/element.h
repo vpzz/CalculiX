@@ -44,6 +44,8 @@ typedef struct CcxSolidGeometry {
     double node_coordinates[CCX_MAX_ELEMENT_NODES][3]; /* 节点整体坐标。 */
     double node_temperature[CCX_MAX_ELEMENT_NODES]; /* 节点总温度。 */
     int temperature_defined;                /* 是否已设置节点温度。 */
+    double material_rotation[9];            /* 行主序材料局部轴在整体坐标中的方向余弦。 */
+    int material_rotation_defined;          /* 是否施加 *ORIENTATION 材料方向变换。 */
 } CcxSolidGeometry;
 
 /*
@@ -77,6 +79,9 @@ int ccx_solid_geometry_init(CcxElementType type,
 int ccx_solid_geometry_set_temperature(CcxSolidGeometry *geometry,
                                        const double nodal_temperature[],
                                        int node_count, CcxError *error);
+int ccx_solid_geometry_set_orientation(CcxSolidGeometry *geometry,
+                                       const double axes[9],
+                                       CcxError *error);
 int ccx_solid_shape_evaluate(const CcxSolidGeometry *geometry,
                              const CcxQuadraturePoint *point,
                              CcxSolidShape *shape, CcxError *error);

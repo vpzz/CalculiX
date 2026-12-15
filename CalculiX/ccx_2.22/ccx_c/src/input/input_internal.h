@@ -46,6 +46,7 @@ typedef enum CcxBlock {
     BLOCK_BOUNDARY,
     BLOCK_MATERIAL,
     BLOCK_ELASTIC,
+    BLOCK_ORIENTATION,
     BLOCK_PLASTIC,
     BLOCK_CYCLIC_HARDENING,
     BLOCK_HYPERELASTIC,
@@ -111,6 +112,7 @@ typedef struct CcxParserState {
     int section_needs_data;                               /* 截面是否需要面积/厚度行。 */
     int section_data_optional;                            /* 轴对称截面厚度行是否可省略。 */
     double section_offset;                                /* 当前 *SOLID SECTION 或 *SHELL SECTION 的 OFFSET。 */
+    ccx_int section_orientation_index;                    /* 当前 *SOLID SECTION 的材料方向索引，无则为 -1。 */
     double expansion_zero;                                /* 当前 *EXPANSION 的 ZERO 参考温度。 */
     char section_elset[CCX_NAME_MAX];                     /* 当前截面单元集合名。 */
     char section_material[CCX_NAME_MAX];                  /* 当前截面材料名。 */
@@ -168,6 +170,15 @@ typedef struct CcxParserState {
     int elastic_required;                                 /* 各向异性/正交各向异性所需常数总数，0 表示各向同性。 */
     int elastic_pending_count;                            /* 已累计的各向异性/正交各向异性常数数量。 */
     double elastic_pending[21];                           /* 跨行累计的各向异性/正交各向异性常数。 */
+    int elastic_points_completed;                         /* 当前 *ELASTIC 块已完成的常数点数量。 */
+    int elastic_temperature_data;                         /* 当前块弹性数据模式：1 温度数据，-1 常值，0 尚无。 */
+    char orientation_name[CCX_NAME_MAX];                  /* 当前 *ORIENTATION 名称。 */
+    int orientation_system;                               /* 当前 *ORIENTATION 坐标系类型：1 矩形。 */
+    int orientation_has_data;                             /* 当前 *ORIENTATION 是否已读第一行六个数。 */
+    int orientation_has_rotation;                         /* 当前 *ORIENTATION 是否已读额外旋转行。 */
+    int orientation_rotation_axis;                        /* 当前额外旋转轴 0 到 3。 */
+    double orientation_rotation_angle;                    /* 当前额外旋转角度（度）。 */
+    double orientation_raw[6];                            /* 当前 *ORIENTATION 六个方向数据。 */
 } CcxParserState;
 
 /* 模块内部跨文件函数声明。 */
@@ -182,6 +193,7 @@ int parse_nset_data(CcxParserState *state, char *fields[], int count);
 int parse_elset_data(CcxParserState *state, char *fields[], int count);
 int parse_boundary_data(CcxParserState *state, char *fields[], int count);
 int parse_elastic_data(CcxParserState *state, char *fields[], int count);
+int parse_orientation_data(CcxParserState *state, char *fields[], int count);
 int parse_heading_data(CcxParserState *state, char *fields[], int count);
 int parse_plastic_data(CcxParserState *state, char *fields[], int count);
 int parse_cyclic_data(CcxParserState *state, char *fields[], int count);
@@ -227,6 +239,7 @@ int handle_elset(CcxParserState *state, const CcxKeyword *keyword);
 int handle_boundary(CcxParserState *state, const CcxKeyword *keyword);
 int handle_material(CcxParserState *state, const CcxKeyword *keyword);
 int handle_elastic(CcxParserState *state, const CcxKeyword *keyword);
+int handle_orientation(CcxParserState *state, const CcxKeyword *keyword);
 int handle_heading(CcxParserState *state, const CcxKeyword *keyword);
 int handle_plastic(CcxParserState *state, const CcxKeyword *keyword);
 int handle_creep(CcxParserState *state, const CcxKeyword *keyword);

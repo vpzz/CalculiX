@@ -5,6 +5,167 @@
 #include "model_internal.h"
 
 /*
+ * 向模型加入矩形材料方向定义，并计算局部轴在整体坐标中的方向余弦。
+ * model：模型；name：方向名称；system：坐标系类型，当前只支持 1（矩形）；
+ * raw：六个输入数，前三个为局部 1 轴方向向量，后三个为确定局部 1-2 平面
+ * 的向量；rotation_axis：额外旋转轴 1 到 3，0 表示无额外旋转；
+ * rotation_angle：额外旋转角度（度）；error：错误对象。
+ * 返回值：成功返回 CCX_OK；名称无效/重复、坐标系不支持、数值非有限、
+ * 向量退化或旋转轴无效返回相应错误码。
+ * 局部 1 轴按 raw 前三个数归一化；局部 2 轴由 raw 后三个数减去其在局部 1
+ * 轴上的投影后归一化；局部 3 轴由 e1 叉乘 e2 得到，形成右手正交基。
+ * 额外旋转按旧程序约定绕局部轴 rotation_axis 旋转 rotation_angle 度。
+ */
+int ccx_model_add_orientation(CcxModel *model, const char *name, int system,
+                              const double raw[6], int rotation_axis,
+                              double rotation_angle, CcxError *error)
+{
+    static const double pi = 3.14159265358979323846;
+    CcxOrientation *orientation;
+    double e1[3];
+    double e2[3];
+    double e3[3];
+    double axis_vector[3];
+    double cosine;
+    double sine;
+    double norm;
+    double dot;
+    int j;
+    int k;
+    int status;
+
+    if (model == NULL || name == NULL || raw == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "材料方向输入为空");
+        return error->code;
+    }
+    if (strlen(name) == 0 || strlen(name) >= CCX_NAME_MAX) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "材料方向名称长度无效");
+        return error->code;
+    }
+    if (ccx_model_find_orientation(model, name) != CCX_INDEX_NONE) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "材料方向重复定义：%s", name);
+        return error->code;
+    }
+    if (system != 1) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "材料方向坐标系类型不支持：%d", system);
+        return error->code;
+    }
+    if (!isfinite(rotation_angle) || rotation_axis < 0 || rotation_axis > 3) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "材料方向额外旋转参数无效");
+        return error->code;
+    }
+    for (j = 0; j < 6; ++j) {
+        if (!isfinite(raw[j])) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "材料方向数据必须为有限数");
+            return error->code;
+        }
+    }
+    for (j = 0; j < 3; ++j) {
+        e1[j] = raw[j];
+    }
+    norm = sqrt(e1[0] * e1[0] + e1[1] * e1[1] + e1[2] * e1[2]);
+    if (!(norm > 1.0e-12) || !isfinite(norm)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "材料方向局部 1 轴向量退化或长度为零");
+        return error->code;
+    }
+    for (j = 0; j < 3; ++j) {
+        e1[j] /= norm;
+    }
+    dot = e1[0] * raw[3] + e1[1] * raw[4] + e1[2] * raw[5];
+    for (j = 0; j < 3; ++j) {
+        e2[j] = raw[3 + j] - dot * e1[j];
+    }
+    norm = sqrt(e2[0] * e2[0] + e2[1] * e2[1] + e2[2] * e2[2]);
+    if (!(norm > 1.0e-12) || !isfinite(norm)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "材料方向局部 2 轴向量与局部 1 轴平行或退化");
+        return error->code;
+    }
+    for (j = 0; j < 3; ++j) {
+        e2[j] /= norm;
+    }
+    e3[0] = e1[1] * e2[2] - e1[2] * e2[1];
+    e3[1] = e1[2] * e2[0] - e1[0] * e2[2];
+    e3[2] = e1[0] * e2[1] - e1[1] * e2[0];
+    if (rotation_axis != 0) {
+        double rotated1[3];
+        double rotated2[3];
+        double axis_cross1[3];
+        double axis_cross2[3];
+        double angle = rotation_angle * pi / 180.0;
+
+        cosine = cos(angle);
+        sine = sin(angle);
+        if (rotation_axis == 1) {
+            for (j = 0; j < 3; ++j) {
+                axis_vector[j] = e1[j];
+            }
+        } else if (rotation_axis == 2) {
+            for (j = 0; j < 3; ++j) {
+                axis_vector[j] = e2[j];
+            }
+        } else {
+            for (j = 0; j < 3; ++j) {
+                axis_vector[j] = e3[j];
+            }
+        }
+        axis_cross1[0] = axis_vector[1] * e1[2] - axis_vector[2] * e1[1];
+        axis_cross1[1] = axis_vector[2] * e1[0] - axis_vector[0] * e1[2];
+        axis_cross1[2] = axis_vector[0] * e1[1] - axis_vector[1] * e1[0];
+        axis_cross2[0] = axis_vector[1] * e2[2] - axis_vector[2] * e2[1];
+        axis_cross2[1] = axis_vector[2] * e2[0] - axis_vector[0] * e2[2];
+        axis_cross2[2] = axis_vector[0] * e2[1] - axis_vector[1] * e2[0];
+        dot = axis_vector[0] * e1[0] + axis_vector[1] * e1[1] +
+              axis_vector[2] * e1[2];
+        for (j = 0; j < 3; ++j) {
+            rotated1[j] = cosine * e1[j] + (1.0 - cosine) * dot *
+                                              axis_vector[j] +
+                          sine * axis_cross1[j];
+        }
+        dot = axis_vector[0] * e2[0] + axis_vector[1] * e2[1] +
+              axis_vector[2] * e2[2];
+        for (j = 0; j < 3; ++j) {
+            rotated2[j] = cosine * e2[j] + (1.0 - cosine) * dot *
+                                              axis_vector[j] +
+                          sine * axis_cross2[j];
+        }
+        for (j = 0; j < 3; ++j) {
+            e1[j] = rotated1[j];
+            e2[j] = rotated2[j];
+        }
+        e3[0] = e1[1] * e2[2] - e1[2] * e2[1];
+        e3[1] = e1[2] * e2[0] - e1[0] * e2[2];
+        e3[2] = e1[0] * e2[1] - e1[1] * e2[0];
+    }
+    status = reserve_array((void **)&model->orientations,
+                           &model->orientation_capacity,
+                           (size_t)model->orientation_count + 1,
+                           sizeof(*model->orientations), "材料方向数组", error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    orientation = &model->orientations[model->orientation_count];
+    memset(orientation, 0, sizeof(*orientation));
+    snprintf(orientation->name, sizeof(orientation->name), "%s", name);
+    orientation->system = system;
+    orientation->rotation_axis = rotation_axis;
+    orientation->rotation_angle = rotation_angle;
+    for (j = 0; j < 6; ++j) {
+        orientation->raw[j] = raw[j];
+    }
+    for (k = 0; k < 3; ++k) {
+        orientation->axes[k * 3 + 0] = e1[k];
+        orientation->axes[k * 3 + 1] = e2[k];
+        orientation->axes[k * 3 + 2] = e3[k];
+    }
+    ++model->orientation_count;
+    return CCX_OK;
+}
+
+/*
  * 为单元集合创建截面并绑定材料；二维截面使用厚度，三维截面不需要面积数据。
  * model：模型；elset_name：单元集合名称；material_name：材料名称；
  * area：桁架截面积或二维厚度；offset：平面截面偏移；error：错误对象。
@@ -13,6 +174,24 @@
 int ccx_model_add_section_full(CcxModel *model, const char *elset_name,
                                const char *material_name, double area, double offset,
                                CcxError *error)
+{
+    return ccx_model_add_section_oriented(model, elset_name, material_name,
+                                          area, offset, CCX_INDEX_NONE, error);
+}
+
+/*
+ * 为单元集合创建带材料方向索引的截面并绑定材料。
+ * model：模型；elset_name：单元集合名称；material_name：材料名称；
+ * area：桁架截面积或二维厚度；offset：平面截面偏移；orientation_index：
+ * 材料方向数组索引，CCX_INDEX_NONE 表示使用整体坐标轴；error：错误对象。
+ * 返回值：成功返回 CCX_OK；方向索引越界、方向用于非三维实体、参数无效或
+ * 重复定义返回相应错误码。
+ * 当前只允许三维实体单元使用 ORIENTATION，其余单元类别明确拒绝。
+ */
+int ccx_model_add_section_oriented(CcxModel *model, const char *elset_name,
+                                   const char *material_name, double area,
+                                   double offset, ccx_int orientation_index,
+                                   CcxError *error)
 {
     ccx_int set_index;
     ccx_int material_index;
@@ -30,6 +209,13 @@ int ccx_model_add_section_full(CcxModel *model, const char *elset_name,
     if (fabs(offset) > 1.0e-14) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "当前实现只支持 OFFSET=0 的平面截面");
+        return error->code;
+    }
+    if (orientation_index != CCX_INDEX_NONE &&
+        (orientation_index < 0 ||
+         orientation_index >= model->orientation_count)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "截面引用了不存在的材料方向");
         return error->code;
     }
     set_index = ccx_model_find_element_set(model, elset_name);
@@ -74,6 +260,15 @@ int ccx_model_add_section_full(CcxModel *model, const char *elset_name,
                           model->elements[element_index].id);
             return error->code;
         }
+        if (orientation_index != CCX_INDEX_NONE &&
+            (info->category != CCX_CATEGORY_SOLID ||
+             info->dimension != 3 ||
+             ccx_element_type_is_axisymmetric(info->type))) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "ORIENTATION 只支持三维实体单元：%" PRId64,
+                          model->elements[element_index].id);
+            return error->code;
+        }
         if (dimension == 0) {
             dimension = info->dimension;
         } else if (dimension != info->dimension) {
@@ -100,6 +295,7 @@ int ccx_model_add_section_full(CcxModel *model, const char *elset_name,
     section = &model->sections[model->section_count];
     memset(section, 0, sizeof(*section));
     section->material_index = material_index;
+    section->orientation_index = orientation_index;
     section->kind = CCX_SECTION_SOLID;
     section->dimension = dimension;
     section->area = (dimension == 3) ? 1.0 : area;
@@ -214,6 +410,7 @@ int ccx_model_add_beam_section_offset(CcxModel *model, const char *elset_name,
     section = &model->sections[model->section_count];
     memset(section, 0, sizeof(*section));
     section->material_index = material_index;
+    section->orientation_index = CCX_INDEX_NONE;
     section->kind = CCX_SECTION_BEAM;
     section->dimension = 1;
     section->area = properties.area;
@@ -331,6 +528,7 @@ int ccx_model_add_shell_section_nodal_offset(CcxModel *model,
     section = &model->sections[model->section_count];
     memset(section, 0, sizeof(*section));
     section->material_index = material_index;
+    section->orientation_index = CCX_INDEX_NONE;
     section->kind = CCX_SECTION_SHELL;
     section->dimension = 2;
     section->area = thickness;

@@ -90,6 +90,190 @@ int ccx_elastic_matrix_validate(const double matrix[36], CcxError *error)
 }
 
 /*
+ * 把局部 6x6 刚度矩阵旋转到整体坐标系。
+ * local：局部矩阵；axes：行主序 3x3 方向余弦，第 j 列为局部轴 j 在整体
+ * 坐标中的单位向量；global：输出整体矩阵；error：错误对象。
+ * 返回值：成功返回 CCX_OK，输入为空、含非有限数或结果非对称正定返回相应
+ * 错误码。变换按四阶张量 C_global(i,j,k,l)=A(i,a)A(j,b)A(k,c)A(l,d)
+ * C_local(a,b,c,d) 计算，Voigt 顺序 xx、yy、zz、xy、xz、yz，剪应变采用
+ * 工程剪应变，局部矩阵直通到四阶分量不做 1/2 缩放。
+ */
+int ccx_elastic_matrix_rotate(const double local[36], const double axes[9],
+                              double global[36], CcxError *error)
+{
+    static const int voigt_index[3][3] = {
+        {0, 3, 4}, {3, 1, 5}, {4, 5, 2}
+    };
+    static const int pair_i[6] = {0, 1, 2, 0, 0, 1};
+    static const int pair_j[6] = {0, 1, 2, 1, 2, 2};
+    double local4[3][3][3][3];
+    double global4[3][3][3][3];
+    double sum;
+    int i;
+    int j;
+    int k;
+    int l;
+    int a;
+    int b;
+    int c;
+    int d;
+    int status;
+
+    if (local == NULL || axes == NULL || global == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "材料方向变换输入为空");
+        return error->code;
+    }
+    for (i = 0; i < 36; ++i) {
+        if (!isfinite(local[i])) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "材料方向变换的刚度矩阵含非有限数");
+            return error->code;
+        }
+    }
+    for (i = 0; i < 9; ++i) {
+        if (!isfinite(axes[i])) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "材料方向余弦含非有限数");
+            return error->code;
+        }
+    }
+    for (i = 0; i < 3; ++i) {
+        for (j = 0; j < 3; ++j) {
+            for (k = 0; k < 3; ++k) {
+                for (l = 0; l < 3; ++l) {
+                    local4[i][j][k][l] =
+                        local[voigt_index[i][j] * 6 + voigt_index[k][l]];
+                }
+            }
+        }
+    }
+    for (i = 0; i < 3; ++i) {
+        for (j = 0; j < 3; ++j) {
+            for (k = 0; k < 3; ++k) {
+                for (l = 0; l < 3; ++l) {
+                    sum = 0.0;
+                    for (a = 0; a < 3; ++a) {
+                        for (b = 0; b < 3; ++b) {
+                            for (c = 0; c < 3; ++c) {
+                                for (d = 0; d < 3; ++d) {
+                                    sum += axes[i * 3 + a] *
+                                           axes[j * 3 + b] *
+                                           axes[k * 3 + c] *
+                                           axes[l * 3 + d] *
+                                           local4[a][b][c][d];
+                                }
+                            }
+                        }
+                    }
+                    global4[i][j][k][l] = sum;
+                }
+            }
+        }
+    }
+    for (i = 0; i < 6; ++i) {
+        for (j = 0; j < 6; ++j) {
+            global[i * 6 + j] =
+                global4[pair_i[i]][pair_j[i]][pair_i[j]][pair_j[j]];
+        }
+    }
+    for (i = 0; i < 6; ++i) {
+        for (j = i + 1; j < 6; ++j) {
+            double average = 0.5 * (global[i * 6 + j] +
+                                    global[j * 6 + i]);
+            global[i * 6 + j] = average;
+            global[j * 6 + i] = average;
+        }
+    }
+    status = ccx_elastic_matrix_validate(global, error);
+    return status;
+}
+
+/*
+ * 按温度求各向异性或正交各向异性局部 6x6 刚度矩阵。
+ * material：材料对象；temperature：查询温度；matrix：输出局部矩阵；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，材料非各向异性、未定义弹性、温度非有限、
+ * 数据点缺失或插值矩阵非对称正定返回相应错误码。无温度数据时复制材料
+ * 常值矩阵；有温度数据时按相邻温度点逐分量线性插值并在区间外取端点值。
+ */
+int ccx_material_elastic_matrix_temperature(const CcxMaterial *material,
+                                            double temperature,
+                                            double matrix[36],
+                                            CcxError *error)
+{
+    const CcxElasticMatrixPoint *left;
+    const CcxElasticMatrixPoint *right;
+    ccx_int i;
+    int j;
+    int status;
+
+    if (material == NULL || matrix == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "各向异性材料矩阵查询输入为空");
+        return error->code;
+    }
+    if (!material->elastic_defined) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "材料缺少线弹性定义");
+        return error->code;
+    }
+    if (!ccx_material_is_anisotropic_elastic(material)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "材料不是各向异性或正交各向异性线弹性：%s",
+                      material->name);
+        return error->code;
+    }
+    if (!isfinite(temperature)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "各向异性弹性矩阵温度无效：%s", material->name);
+        return error->code;
+    }
+    if (!material->elastic_temperature_dependent) {
+        memcpy(matrix, material->elastic_matrix, sizeof(material->elastic_matrix));
+        return CCX_OK;
+    }
+    if (material->elastic_matrix_point_count <= 0 ||
+        material->elastic_matrix_points == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "温度相关各向异性弹性数据点缺失：%s",
+                      material->name);
+        return error->code;
+    }
+    if (material->elastic_matrix_point_count == 1 ||
+        temperature <=
+            material->elastic_matrix_points[0].temperature) {
+        memcpy(matrix, material->elastic_matrix_points[0].matrix,
+               sizeof(material->elastic_matrix));
+    } else if (temperature >=
+               material->elastic_matrix_points
+                   [material->elastic_matrix_point_count - 1]
+                       .temperature) {
+        memcpy(matrix,
+               material->elastic_matrix_points
+                   [material->elastic_matrix_point_count - 1]
+                       .matrix,
+               sizeof(material->elastic_matrix));
+    } else {
+        memcpy(matrix, material->elastic_matrix_points[0].matrix,
+               sizeof(material->elastic_matrix));
+        for (i = 0; i + 1 < material->elastic_matrix_point_count; ++i) {
+            left = &material->elastic_matrix_points[i];
+            right = &material->elastic_matrix_points[i + 1];
+            if (temperature <= right->temperature) {
+                double ratio = (temperature - left->temperature) /
+                               (right->temperature - left->temperature);
+                for (j = 0; j < 36; ++j) {
+                    matrix[j] = left->matrix[j] +
+                                (right->matrix[j] - left->matrix[j]) * ratio;
+                }
+                break;
+            }
+        }
+    }
+    status = ccx_elastic_matrix_validate(matrix, error);
+    return status;
+}
+
+/*
  * 按给定温度求材料线弹性模量和泊松比。
  * material：材料对象；temperature：查询温度；young：输出弹性模量；
  * poisson：输出泊松比；error：错误对象。
@@ -271,9 +455,14 @@ int ccx_material_resolve_temperature(const CcxMaterial *material,
     }
     *resolved = *material;
     if (material->elastic_defined && material->elastic_temperature_dependent) {
-        status = ccx_material_elastic_properties(
-            material, temperature, &resolved->young, &resolved->poisson,
-            error);
+        if (ccx_material_is_anisotropic_elastic(material)) {
+            status = ccx_material_elastic_matrix_temperature(
+                material, temperature, resolved->elastic_matrix, error);
+        } else {
+            status = ccx_material_elastic_properties(
+                material, temperature, &resolved->young, &resolved->poisson,
+                error);
+        }
         if (status != CCX_OK) {
             return status;
         }
@@ -554,8 +743,14 @@ int ccx_elastic_solid_matrix_temperature(const CcxMaterial *material,
         return error->code;
     }
     if (ccx_material_is_anisotropic_elastic(material)) {
-        return ccx_elastic_solid_matrix(material, dimension, plane_strain,
-                                        stiffness, error);
+        if (dimension != 3 || plane_strain) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "各向异性/正交各向异性线弹性只支持三维实体单元：%s",
+                          material->name);
+            return error->code;
+        }
+        return ccx_material_elastic_matrix_temperature(
+            material, temperature, stiffness, error);
     }
     status = ccx_material_elastic_properties(
         material, temperature, &young, &poisson, error);

@@ -205,8 +205,23 @@ int build_solid_geometry(const CcxModel *model, const CcxElement *element,
     if (status != CCX_OK) {
         return status;
     }
-    return ccx_solid_geometry_set_temperature(geometry, temperatures,
-                                              element->node_count, error);
+    status = ccx_solid_geometry_set_temperature(geometry, temperatures,
+                                                element->node_count, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (section->orientation_index != CCX_INDEX_NONE) {
+        if (section->orientation_index < 0 ||
+            section->orientation_index >= model->orientation_count) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "单元截面引用了不存在的材料方向");
+            return error->code;
+        }
+        return ccx_solid_geometry_set_orientation(
+            geometry,
+            model->orientations[section->orientation_index].axes, error);
+    }
+    return CCX_OK;
 }
 
 /*
@@ -436,7 +451,6 @@ int ccx_analysis_validate_model(const CcxModel *model,
                                 CcxError *error)
 {
     size_t i;
-    size_t j;
     CcxTrussGeometry truss_geometry;
     CcxSolidGeometry solid_geometry;
     CcxBeamGeometry beam_geometry;
@@ -483,15 +497,6 @@ int ccx_analysis_validate_model(const CcxModel *model,
                           "各向异性/正交各向异性线弹性暂不支持温度载荷：%s",
                           model->materials[i].name);
             return error->code;
-        }
-        for (j = 0; j < (size_t)model->node_count; ++j) {
-            if (model->nodes[j].initial_temperature != 0.0) {
-                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                              "各向异性/正交各向异性线弹性暂不支持非零初始"
-                              "温度：%s",
-                              model->materials[i].name);
-                return error->code;
-            }
         }
         if (model->contact_pair_count > 0 || model->tie_count > 0) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,

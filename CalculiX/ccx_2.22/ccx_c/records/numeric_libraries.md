@@ -485,3 +485,16 @@
 | 单元刚度与结果 | `src/elements/solid_stiffness.c`、`solid_results.c`、`solid_loads.c` 复用既有 `solid_material_matrix` 和 B 矩阵 | 每个积分点用既有稠密/小矩阵乘加装配 `K=B^T D B` 和 `σ=D(ε-ε_th)`；各向异性只替换 D 的来源，积分规则、形函数、体积权重、外推与输出不变；无新线性代数例程 |
 | 沙漏等效剪切模量 | `src/elements/solid_geometry.c` 的 `solid_hourglass_shear_modulus` | 各向异性材料取 `(D[3][3]+D[4][4]+D[5][5])/3` 的标量平均值并检查正有限；各向同性退化时与原 `E/[2(1+ν)]` 一致；沿用既有沙漏刚度的标量缩放与单元装配，无新增数值算法 |
 | 分析/官方比较/测试 | `src/analysis/analysis.c`、`nlgeom.c`、`src/analysis/analysis_static.c`、`analysis_eigen.c`、`dynamics_system.c`、`tests/run_official_solids.sh`、`tests/compare_solid_examples.py`、各 C 测试程序 | 线性静力/预载/模态/屈曲/隐式显式动力沿用既有 SPOOLES/ARPACK 适配调用与装配；官方 `aniso` 直接用既有 `.dat` 文本比较逻辑，未新增脚本依赖；自建测试只使用 C 标准库函数和既有断言框架，无 Python 数值库或外部依赖 |
+
+
+## 阶段49矩形材料方向与各向异性温度数据后的数值实现登记
+
+阶段49仍只调用 SPOOLES 和 ARPACK，未引入新的外部数值库、线程或并行计算。方向变换和温度插值均为 36 元素稠密小矩阵运算；线性静力/模态/屈曲/动力求解与装配全部复用既有代码路径。
+
+| 功能 | 文件/接口 | 数值实现 |
+| --- | --- | --- |
+| 矩形方向构造 | `src/model/model_section.c` 的 `ccx_model_add_orientation`；`include/model.h` 的 `CcxOrientation` | 3 维向量归一化、点积投影、叉乘和可选 Rodrigues 旋转均用标准 `sqrt`/`sin`/`cos` 标量运算，无矩阵分解、迭代或动态库；方向数组由模型统一 `realloc` 拥有并在 `ccx_model_free` 释放 |
+| 刚度矩阵方向变换 | `src/materials/material.c` 的 `ccx_elastic_matrix_rotate` | 由局部 6x6 矩阵展开 3^4 四阶分量，再按 `A A A A` 四重求和（固定 6x6×3^4 标量循环）得到整体 6x6，处理剪应变时不做 1/2 缩放；随后对称化并调用既有 `ccx_elastic_matrix_validate`（Cholesky）检查正定；无外部线性代数库 |
+| 温度矩阵插值 | `src/model/model_elastic.c` 的 `ccx_model_add_elastic_anisotropic_point`/`ccx_model_add_elastic_orthotropic_point`；`src/materials/material.c` 的 `ccx_material_elastic_matrix_temperature`、`ccx_material_resolve_temperature` | 每个温度点构造 6x6 矩阵并按温度顺序存入模型拥有的动态数组；查询用区间二分定位（顺序循环）与逐分量线性插值 `left + (right-left)*ratio`，区间外取端点，单点直接复制；插值后用既有 Cholesky 校验对称正定；无新数值库 |
+| 单元/分析路径 | `src/elements/solid_geometry.c` 的 `solid_material_matrix`/`solid_hourglass_accumulate`、`ccx_solid_geometry_set_orientation`；`src/analysis/analysis.c` 的 `build_solid_geometry`、`src/analysis/dynamics_system.c` 的 `dyn_build_solid_geometry` | 仅把整体 D 矩阵交给既有 `K=B^T D B`、积分点应力和沙漏标量缩放；温度相关矩阵按既有节点/积分点温度传入；SPOOLES/ARPACK 求解器、装配、模态/动力时间积分和输出代码均未改动 |
+| 官方比较与测试 | `tests/run_official_solids.sh`、`tests/compare_solid_examples.py`、各 C 测试程序 | 官方比较新增标准库纯 Python 解析：读取 `*ORIENTATION` 构造方向矩阵、将局部应力六分量按 `AσA^T` 旋转到整体坐标；未引入 NumPy/SciPy 等库；自建测试使用 C 标准库 `math.h` 与既有断言框架，未创建线程 |

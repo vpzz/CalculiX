@@ -400,23 +400,58 @@ static int finish_block(CcxParserState *state)
         break;
     case BLOCK_ELASTIC:
         if (state->elastic_type != CCX_ELASTIC_ISOTROPIC) {
-            if (state->elastic_pending_count != state->elastic_required) {
-                const char *type_name =
-                    state->elastic_type == CCX_ELASTIC_ANISOTROPIC
-                        ? "ANISOTROPIC"
-                        : "ORTHOTROPIC";
+            const char *type_name =
+                state->elastic_type == CCX_ELASTIC_ANISOTROPIC
+                    ? "ANISOTROPIC"
+                    : "ORTHOTROPIC";
+            if (state->block_data_count == 0 &&
+                state->elastic_points_completed == 0) {
                 ccx_error_set(state->error, CCX_ERR_INPUT, line,
-                              "关键字 %s 的数据不完整：TYPE=%s 需要 %d 个"
-                              "弹性常数，当前仅有 %d 个",
-                              state->last_keyword, type_name,
-                              state->elastic_required,
-                              state->elastic_pending_count);
+                              "关键字 %s 缺少数据行", state->last_keyword);
+                status = state->error->code;
+            } else if (state->elastic_pending_count != 0) {
+                if (state->elastic_points_completed > 0) {
+                    ccx_error_set(
+                        state->error, CCX_ERR_INPUT, line,
+                        "关键字 %s 的数据不完整：TYPE=%s 只接受 %d 个"
+                        "弹性常数，完成一组后不能再有额外数据行",
+                        state->last_keyword, type_name,
+                        state->elastic_required);
+                } else {
+                    ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                                  "关键字 %s 的数据不完整：TYPE=%s 需要 %d 个"
+                                  "弹性常数，当前仅有 %d 个",
+                                  state->last_keyword, type_name,
+                                  state->elastic_required,
+                                  state->elastic_pending_count);
+                }
                 status = state->error->code;
             }
         } else if (state->block_data_count == 0) {
             ccx_error_set(state->error, CCX_ERR_INPUT, line,
                           "关键字 %s 缺少数据行", state->last_keyword);
             status = state->error->code;
+        }
+        break;
+    case BLOCK_ORIENTATION:
+        if (!state->orientation_has_data) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "关键字 *ORIENTATION 缺少六个方向数据");
+            status = state->error->code;
+        } else {
+            status = ccx_model_add_orientation(
+                state->model, state->orientation_name,
+                state->orientation_system, state->orientation_raw,
+                state->orientation_has_rotation
+                    ? state->orientation_rotation_axis
+                    : 0,
+                state->orientation_has_rotation
+                    ? state->orientation_rotation_angle
+                    : 0.0,
+                state->error);
+            if (status != CCX_OK) {
+                stamp_error_line(state);
+            }
         }
         break;
     case BLOCK_EXPANSION:
@@ -491,10 +526,10 @@ static int finish_block(CcxParserState *state)
                               "*SOLID SECTION 轴对称截面最多一行厚度数据");
                 status = state->error->code;
             } else if (state->block_data_count == 0) {
-                status = ccx_model_add_section_full(
+                status = ccx_model_add_section_oriented(
                     state->model, state->section_elset,
                     state->section_material, 1.0, state->section_offset,
-                    state->error);
+                    state->section_orientation_index, state->error);
                 if (status != CCX_OK) {
                     stamp_error_line(state);
                 }
@@ -794,6 +829,9 @@ static int process_data_line(CcxParserState *state, char *line)
     case BLOCK_ELASTIC:
         status = parse_elastic_data(state, fields, count);
         break;
+    case BLOCK_ORIENTATION:
+        status = parse_orientation_data(state, fields, count);
+        break;
     case BLOCK_HEADING:
         status = parse_heading_data(state, fields, count);
         break;
@@ -991,6 +1029,8 @@ static int process_keyword_line(CcxParserState *state, char *line)
         status = handle_material(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*ELASTIC")) {
         status = handle_elastic(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*ORIENTATION")) {
+        status = handle_orientation(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*PLASTIC")) {
         status = handle_plastic(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*CYCLIC HARDENING")) {
@@ -1099,7 +1139,6 @@ static int process_keyword_line(CcxParserState *state, char *line)
 static int validate_final_state(CcxParserState *state)
 {
     size_t i;
-    size_t j;
 
     if (!state->spec->has_step) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
@@ -1164,15 +1203,6 @@ static int validate_final_state(CcxParserState *state)
                           "各向异性/正交各向异性线弹性暂不支持温度载荷：%s",
                           state->model->materials[i].name);
             return state->error->code;
-        }
-        for (j = 0; j < (size_t)state->model->node_count; ++j) {
-            if (state->model->nodes[j].initial_temperature != 0.0) {
-                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                              "各向异性/正交各向异性线弹性暂不支持非零初始"
-                              "温度：%s",
-                              state->model->materials[i].name);
-                return state->error->code;
-            }
         }
         if (state->model->contact_pair_count > 0 ||
             state->model->tie_count > 0) {
@@ -1372,6 +1402,7 @@ int ccx_input_parse_file(const char *path, CcxModel *model, CcxAnalysisSpec *spe
     state.active_amplitude = CCX_INDEX_NONE;
     state.load_amplitude = CCX_INDEX_NONE;
     state.boundary_amplitude = CCX_INDEX_NONE;
+    state.section_orientation_index = CCX_INDEX_NONE;
 
     while (fgets(buffer, sizeof(buffer), file) != NULL) {
         int next_char;

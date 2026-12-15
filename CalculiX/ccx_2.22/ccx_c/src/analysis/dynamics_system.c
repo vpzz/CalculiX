@@ -187,8 +187,23 @@ static int dyn_build_solid_geometry(const CcxModel *model,
     if (status != CCX_OK) {
         return status;
     }
-    return ccx_solid_geometry_set_temperature(geometry, temperatures,
-                                              element->node_count, error);
+    status = ccx_solid_geometry_set_temperature(geometry, temperatures,
+                                                element->node_count, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (section->orientation_index != CCX_INDEX_NONE) {
+        if (section->orientation_index < 0 ||
+            section->orientation_index >= model->orientation_count) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "单元截面引用了不存在的材料方向");
+            return error->code;
+        }
+        return ccx_solid_geometry_set_orientation(
+            geometry,
+            model->orientations[section->orientation_index].axes, error);
+    }
+    return CCX_OK;
 }
 
 /*

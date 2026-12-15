@@ -90,6 +90,16 @@ typedef struct CcxElasticPoint {
 } CcxElasticPoint;
 
 /*
+ * 温度相关各向异性/正交各向异性线弹性数据点。
+ * temperature 为温度；matrix 为该温度下局部材料坐标系的 6x6 刚度矩阵
+ * （行主序，Voigt 顺序 xx、yy、zz、xy、xz、yz）。
+ */
+typedef struct CcxElasticMatrixPoint {
+    double temperature;               /* 数据点温度。 */
+    double matrix[36];                /* 6x6 局部坐标系刚度矩阵。 */
+} CcxElasticMatrixPoint;
+
+/*
  * 温度相关热膨胀系数数据点。
  * temperature 为温度；expansion 为该温度下的热膨胀系数。
  */
@@ -125,6 +135,9 @@ typedef struct CcxMaterial {
     int elastic_temperature_dependent; /* 1 表示 *ELASTIC 含温度数据。 */
     CcxElasticType elastic_type;      /* 线弹性类型：各向同性、各向异性或正交各向异性。 */
     double elastic_matrix[36];        /* 各向异性/正交各向异性 6x6 Voigt 刚度矩阵，行主序。 */
+    CcxElasticMatrixPoint *elastic_matrix_points; /* 温度相关各向异性/正交各向异性数据点。 */
+    ccx_int elastic_matrix_point_count; /* 温度相关矩阵数据点数量。 */
+    size_t elastic_matrix_point_capacity; /* 温度相关矩阵数据点数组容量。 */
     double density;                   /* 质量密度，用于 GRAV 体力。 */
     double expansion;                 /* 常热膨胀系数。 */
     double expansion_zero;            /* *EXPANSION 的 ZERO 参考温度。 */
@@ -216,6 +229,7 @@ typedef enum CcxSectionKind {
  */
 typedef struct CcxSection {
     ccx_int material_index;           /* 材料数组索引。 */
+    ccx_int orientation_index;        /* 材料方向索引，-1 表示使用整体坐标轴。 */
     CcxSectionKind kind;              /* 截面类别。 */
     int dimension;                    /* 1 为桁架/梁，2 为平面/壳，3 为三维实体。 */
     double area;                      /* 截面积、厚度或三维占位值。 */
@@ -230,6 +244,20 @@ typedef struct CcxSection {
     double beam_axis[3];              /* 梁截面局部 1 方向参考向量。 */
     int nodal_thickness;              /* 1 表示 *SHELL SECTION 使用 *NODAL THICKNESS。 */
 } CcxSection;
+
+/*
+ * 矩形材料方向定义。
+ * name 为方向名称；system 为坐标系类型，当前 1 表示矩形；
+ * axes 为行主序 3x3 正交基矩阵，第 j 列是局部轴 j 在整体坐标中的单位向量。
+ */
+typedef struct CcxOrientation {
+    char name[CCX_NAME_MAX];          /* 方向名称，比较时不区分大小写。 */
+    int system;                       /* 坐标系类型：1 矩形。 */
+    double raw[6];                    /* 输入的两个方向向量。 */
+    int rotation_axis;                /* 额外旋转轴 1 到 3，0 表示无额外旋转。 */
+    double rotation_angle;            /* 额外旋转角度，单位为度。 */
+    double axes[9];                   /* 行主序局部轴在整体坐标中的方向余弦。 */
+} CcxOrientation;
 
 /*
  * 节点自由度约束。
@@ -449,6 +477,10 @@ typedef struct CcxModel {
     ccx_int section_count;            /* 截面数量。 */
     size_t section_capacity;          /* 截面数组容量。 */
 
+    CcxOrientation *orientations;     /* *ORIENTATION 定义数组。 */
+    ccx_int orientation_count;        /* 方向定义数量。 */
+    size_t orientation_capacity;      /* 方向定义数组容量。 */
+
     CcxConstraint *constraints;       /* 固定约束数组。 */
     ccx_int constraint_count;         /* 固定约束节点数量。 */
     size_t constraint_capacity;       /* 约束数组容量。 */
@@ -514,9 +546,23 @@ int ccx_model_set_elastic_anisotropic(CcxModel *model, ccx_int material_index,
 int ccx_model_set_elastic_orthotropic(CcxModel *model, ccx_int material_index,
                                       const double constants[9],
                                       CcxError *error);
+int ccx_model_add_elastic_anisotropic_point(CcxModel *model,
+                                            ccx_int material_index,
+                                            const double constants[21],
+                                            double temperature,
+                                            CcxError *error);
+int ccx_model_add_elastic_orthotropic_point(CcxModel *model,
+                                            ccx_int material_index,
+                                            const double constants[9],
+                                            double temperature,
+                                            CcxError *error);
 int ccx_model_add_elastic_point(CcxModel *model, ccx_int material_index,
                                 double young, double poisson,
                                 double temperature, CcxError *error);
+int ccx_model_add_orientation(CcxModel *model, const char *name, int system,
+                              const double raw[6], int rotation_axis,
+                              double rotation_angle, CcxError *error);
+ccx_int ccx_model_find_orientation(const CcxModel *model, const char *name);
 int ccx_model_set_density(CcxModel *model, ccx_int material_index, double density,
                           CcxError *error);
 int ccx_model_set_expansion(CcxModel *model, ccx_int material_index, double expansion,
@@ -573,6 +619,10 @@ int ccx_model_set_hyperfoam(CcxModel *model, ccx_int material_index,
 int ccx_model_add_section_full(CcxModel *model, const char *elset_name,
                                const char *material_name, double area, double offset,
                                CcxError *error);
+int ccx_model_add_section_oriented(CcxModel *model, const char *elset_name,
+                                   const char *material_name, double area,
+                                   double offset, ccx_int orientation_index,
+                                   CcxError *error);
 int ccx_model_add_beam_section(CcxModel *model, const char *elset_name,
                                const char *material_name, int shape,
                                const double parameters[6],

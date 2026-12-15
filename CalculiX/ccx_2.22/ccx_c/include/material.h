@@ -25,6 +25,27 @@ int ccx_elastic_solid_matrix_temperature(const CcxMaterial *material,
                                          CcxError *error);
 
 /*
+ * 按温度计算各向异性或正交各向异性局部 6x6 刚度矩阵。
+ * material：各向异性/正交各向异性材料；temperature：查询温度，按数据点
+ * 分段线性插值并在区间外取端点值；matrix：输出 36 个 double 的局部矩阵；
+ * error：错误对象。无温度数据时返回材料常值矩阵；插值后矩阵须对称正定。
+ */
+int ccx_material_elastic_matrix_temperature(const CcxMaterial *material,
+                                            double temperature,
+                                            double matrix[36],
+                                            CcxError *error);
+
+/*
+ * 把局部材料坐标系下的 6x6 刚度矩阵旋转到整体坐标系。
+ * local：局部 6x6 矩阵；axes：行主序 3x3 方向余弦，第 j 列为局部轴 j 在
+ * 整体坐标中的单位向量；global：输出整体 6x6 矩阵；error：错误对象。
+ * 变换按四阶张量 C_global(i,j,k,l)=A(i,a)A(j,b)A(k,c)A(l,d)C_local(a,b,c,d)
+ * 计算，剪应变采用工程剪应变，与旧程序 transformatrix 和 4 阶展开约定一致。
+ */
+int ccx_elastic_matrix_rotate(const double local[36], const double axes[9],
+                              double global[36], CcxError *error);
+
+/*
  * 校验 6x6 线弹性刚度矩阵（行主序）为对称正定矩阵。
  * matrix 为 36 个 double 的刚度矩阵；不满足对称或正定条件时返回错误码。
  */

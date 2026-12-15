@@ -510,6 +510,9 @@ static void expect_parse_failure(const char *name, const char *text,
     ccx_model_init(&model);
     ccx_analysis_spec_init(&spec);
     status = parse_text_case(name, text, &model, &spec, &error);
+    if (status == CCX_OK) {
+        fprintf(stderr, "  输入 %s 意外解析成功\n", name);
+    }
     CHECK(status != CCX_OK, "错误输入应被解析器拒绝");
     if (status != CCX_OK && needle != NULL) {
         if (strstr(error.message, needle) == NULL) {
@@ -2777,7 +2780,8 @@ static void test_anisotropic_elastic_parser(void)
              section_step);
     expect_parse_failure("aniso_non_pd.inp", text, "正定");
     snprintf(text, sizeof(text), "%s*MATERIAL,NAME=EL\n"
-             "*ELASTIC,TYPE=ORTHO\n1200,400,1200,400,400,1200,400,400,400,1.\n%s",
+             "*ELASTIC,TYPE=ORTHO\n"
+             "1200,400,1200,400,400,1200,400,400,400,400,1.\n%s",
              mesh3d, section_step);
     expect_parse_failure("ortho_extra.inp", text, "只接受 9");
     snprintf(text, sizeof(text), "%s*MATERIAL,NAME=EL\n"
@@ -2815,15 +2819,11 @@ static void test_anisotropic_elastic_parser(void)
              section_step);
     expect_parse_failure("aniso_duplicate.inp", text, "重复定义");
 
-    /* 温度载荷与非零初始温度均拒绝。 */
+    /* 温度载荷仍明确拒绝；非零初始温度允许用于温度相关矩阵求值。 */
     snprintf(text, sizeof(text), "%s%s%s*STEP\n*STATIC\n*TEMPERATURE\n"
              "NALL,100.\n*END STEP\n", mesh3d, aniso_material,
              aniso_constants);
     expect_parse_failure("aniso_temperature.inp", text, "温度载荷");
-    snprintf(text, sizeof(text), "%s%s%s*INITIAL CONDITIONS,TYPE=TEMPERATURE\n"
-             "NALL,100.\n%s", mesh3d, aniso_material, aniso_constants,
-             section_step);
-    expect_parse_failure("aniso_initial_temperature.inp", text, "初始温度");
 
     /* 二维实体、轴对称、桁架、梁和壳使用各向异性材料时明确拒绝。 */
     snprintf(text, sizeof(text),
@@ -2873,6 +2873,339 @@ static void test_anisotropic_elastic_parser(void)
 }
 
 /*
+ * 检查 *ORIENTATION 矩形方向解析、*SOLID SECTION 方向引用以及各向异性/
+ * 正交各向异性弹性温度数据格式的正例和错误边界。
+ */
+static void test_orientation_and_anisotropic_temperature_parser(void)
+{
+    static const char *const mesh3d =
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n";
+    static const char *const iso_material =
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n";
+    static const char *const section_step =
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    static const char *const or_section =
+        "*ORIENTATION,NAME=OR\n0.,0.,1.,1.,0.,0.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL,ORIENTATION=OR\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    char text[8192];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxError error;
+    int status;
+    int i;
+
+    /* 默认矩形方向：局部 1 轴为整体 z，局部 2 轴为整体 x，局部 3 轴为整体 y。 */
+    snprintf(text, sizeof(text), "%s%s%s", mesh3d, iso_material, or_section);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("orientation_basic.inp", text, &model, &spec,
+                             &error);
+    REQUIRE(status == CCX_OK, error.message);
+    REQUIRE(model.orientation_count == 1, "应解析一个材料方向");
+    CHECK(strcmp(model.orientations[0].name, "OR") == 0 &&
+              model.orientations[0].system == 1,
+          "材料方向名称和默认矩形坐标系应正确保存");
+    {
+        static const double expected[9] = {
+            0.0, 1.0, 0.0,
+            0.0, 0.0, 1.0,
+            1.0, 0.0, 0.0
+        };
+        for (i = 0; i < 9; ++i) {
+            CHECK(fabs(model.orientations[0].axes[i] - expected[i]) <
+                      1.0e-12,
+                  "矩形方向方向余弦构造错误");
+        }
+    }
+    CHECK(model.section_count == 1 &&
+              model.sections[0].orientation_index == 0,
+          "截面应保存方向索引 0");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 显式 SYSTEM=RECTANGULAR 和可选旋转行（绕局部 3 轴 90 度）。 */
+    snprintf(text, sizeof(text),
+             "%s%s*ORIENTATION,NAME=ROT,SYSTEM=RECTANGULAR\n"
+             "1.,0.,0.,0.,1.,0.\n3,90.\n"
+             "*SOLID SECTION,ELSET=EALL,MATERIAL=EL,ORIENTATION=ROT\n"
+             "*STEP\n*STATIC\n*END STEP\n",
+             mesh3d, iso_material);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("orientation_rotated.inp", text, &model, &spec,
+                             &error);
+    REQUIRE(status == CCX_OK, error.message);
+    REQUIRE(model.orientation_count == 1, "应解析一个带旋转的方向");
+    {
+        static const double expected[9] = {
+            0.0, -1.0, 0.0,
+            1.0, 0.0, 0.0,
+            0.0, 0.0, 1.0
+        };
+        for (i = 0; i < 9; ++i) {
+            CHECK(fabs(model.orientations[0].axes[i] - expected[i]) <
+                      1.0e-12,
+                  "绕局部 3 轴 90 度旋转方向余弦错误");
+        }
+    }
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 多个方向按名称选择，截面保存第二个方向索引。 */
+    snprintf(text, sizeof(text),
+             "%s%s"
+             "*ORIENTATION,NAME=OR1\n1.,0.,0.,0.,1.,0.\n"
+             "*ORIENTATION,NAME=OR2\n0.,0.,1.,0.,1.,0.\n"
+             "*SOLID SECTION,ELSET=EALL,MATERIAL=EL,ORIENTATION=OR2\n"
+             "*STEP\n*STATIC\n*END STEP\n",
+             mesh3d, iso_material);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("orientation_multi.inp", text, &model, &spec,
+                             &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(model.orientation_count == 2 &&
+              model.sections[0].orientation_index == 1 &&
+              fabs(model.orientations[1].axes[0]) < 1.0e-12 &&
+              fabs(model.orientations[1].axes[6] - 1.0) < 1.0e-12,
+          "多方向定义和截面方向选择错误");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 方向格式错误边界。 */
+    snprintf(text, sizeof(text), "%s%s*ORIENTATION\n0.,0.,1.,1.,0.,0.\n%s",
+             mesh3d, iso_material, section_step);
+    expect_parse_failure("orientation_missing_name.inp", text, "NAME");
+    snprintf(text, sizeof(text),
+             "%s%s*ORIENTATION,NAME=OR,BOGUS=1\n0.,0.,1.,1.,0.,0.\n%s",
+             mesh3d, iso_material, section_step);
+    expect_parse_failure("orientation_unknown_option.inp", text, "不支持选项");
+    snprintf(text, sizeof(text),
+             "%s%s*ORIENTATION,NAME=OR\n0.,0.,1.,1.,0.,0.\n"
+             "*ORIENTATION,NAME=or\n1.,0.,0.,0.,1.,0.\n%s",
+             mesh3d, iso_material, section_step);
+    expect_parse_failure("orientation_duplicate.inp", text, "重复定义");
+    snprintf(text, sizeof(text),
+             "%s%s*ORIENTATION,NAME=OR\n*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n"
+             "*STEP\n*STATIC\n*END STEP\n",
+             mesh3d, iso_material);
+    expect_parse_failure("orientation_missing_data.inp", text, "缺少六个");
+    snprintf(text, sizeof(text),
+             "%s%s*ORIENTATION,NAME=OR\n0.,0.,1.,1.,0.\n%s",
+             mesh3d, iso_material, section_step);
+    expect_parse_failure("orientation_bad_count.inp", text, "六个");
+    snprintf(text, sizeof(text),
+             "%s%s*ORIENTATION,NAME=OR\n0.,0.,1.,1.,0.,1e999\n%s",
+             mesh3d, iso_material, section_step);
+    expect_parse_failure("orientation_nonfinite.inp", text, "有限数");
+    snprintf(text, sizeof(text),
+             "%s%s*ORIENTATION,NAME=OR\n0.,0.,0.,1.,0.,0.\n%s",
+             mesh3d, iso_material, section_step);
+    expect_parse_failure("orientation_zero_axis.inp", text, "退化");
+    snprintf(text, sizeof(text),
+             "%s%s*ORIENTATION,NAME=OR\n1.,0.,0.,1.,0.,0.\n%s",
+             mesh3d, iso_material, section_step);
+    expect_parse_failure("orientation_parallel_axis.inp", text, "平行");
+    snprintf(text, sizeof(text),
+             "%s%s*ORIENTATION,NAME=OR\n1.,0.,0.,0.,1.,0.\n4,90.\n%s",
+             mesh3d, iso_material, section_step);
+    expect_parse_failure("orientation_bad_rotation_axis.inp", text, "1、2 或 3");
+    snprintf(text, sizeof(text),
+             "%s%s*ORIENTATION,NAME=OR\n1.,0.,0.,0.,1.,0.\n3,90.\n1,0.\n%s",
+             mesh3d, iso_material, section_step);
+    expect_parse_failure("orientation_extra_line.inp", text, "最多两行");
+    snprintf(text, sizeof(text),
+             "%s%s*ORIENTATION,NAME=OR,SYSTEM=CYLINDRICAL\n"
+             "0.,0.,0.,0.,0.,1.\n%s",
+             mesh3d, iso_material, section_step);
+    expect_parse_failure("orientation_cylindrical.inp", text, "圆柱");
+    snprintf(text, sizeof(text),
+             "%s%s*ORIENTATION,NAME=OR,SYSTEM=SPHERICAL\n"
+             "0.,0.,1.,1.,0.,0.\n%s",
+             mesh3d, iso_material, section_step);
+    expect_parse_failure("orientation_unknown_system.inp", text, "不支持");
+    snprintf(text, sizeof(text),
+             "%s%s*SOLID SECTION,ELSET=EALL,MATERIAL=EL,ORIENTATION=NONE\n"
+             "*STEP\n*STATIC\n*END STEP\n",
+             mesh3d, iso_material);
+    expect_parse_failure("orientation_undefined_ref.inp", text,
+                         "不存在的材料方向");
+    snprintf(text, sizeof(text),
+             "%s%s*ORIENTATION,NAME=OR\n0.,0.,1.,1.,0.,0.\n"
+             "*STEP\n*STATIC\n*ORIENTATION,NAME=OR2\n0.,0.,1.,1.,0.,0.\n"
+             "*END STEP\n",
+             mesh3d, iso_material);
+    expect_parse_failure("orientation_inside_step.inp", text, "*STEP");
+
+    /* ORIENTATION 只支持三维实体截面。 */
+    snprintf(text, sizeof(text),
+             "*NODE\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+             "*ELEMENT,TYPE=CPS4,ELSET=EALL\n1,1,2,3,4\n%s"
+             "*ORIENTATION,NAME=OR\n1.,0.,0.,0.,1.,0.\n"
+             "*SOLID SECTION,ELSET=EALL,MATERIAL=EL,ORIENTATION=OR\n1.\n"
+             "*STEP\n*STATIC\n*END STEP\n",
+             iso_material);
+    expect_parse_failure("orientation_plane.inp", text,
+                         "ORIENTATION 只支持三维实体单元");
+    snprintf(text, sizeof(text),
+             "*NODE\n1,0,0,0\n2,1,0,0\n"
+             "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,2\n%s"
+             "*ORIENTATION,NAME=OR\n1.,0.,0.,0.,1.,0.\n"
+             "*SOLID SECTION,ELSET=EALL,MATERIAL=EL,ORIENTATION=OR\n1.\n"
+             "*STEP\n*STATIC\n*END STEP\n",
+             iso_material);
+    expect_parse_failure("orientation_truss.inp", text,
+                         "ORIENTATION 只支持三维实体单元");
+
+    /* 正交各向异性温度数据：旧格式两行 8+1 常数，第二行附温度列。 */
+    snprintf(text, sizeof(text),
+             "%s*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ORTHOTROPIC\n"
+             "500000.,157200.,400000.,157200.,157200.,300000.,126200.,126200.,\n"
+             "126200.,294.\n%s",
+             mesh3d, section_step);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("ortho_temperature_single.inp", text, &model,
+                             &spec, &error);
+    REQUIRE(status == CCX_OK, error.message);
+    REQUIRE(model.materials[0].elastic_matrix_point_count == 1,
+            "单温度点正交数据应保存一个温度点");
+    CHECK(model.materials[0].elastic_temperature_dependent == 1 &&
+              model.materials[0].elastic_type == CCX_ELASTIC_ORTHOTROPIC,
+          "正交温度数据应标记温度相关类型");
+    CHECK(fabs(model.materials[0].elastic_matrix_points[0].temperature -
+               294.0) < 1.0e-12 &&
+              fabs(model.materials[0].elastic_matrix_points[0].matrix[0] -
+                   500000.0) < 1.0e-6 &&
+              fabs(model.materials[0].elastic_matrix_points[0].matrix[35] -
+                   126200.0) < 1.0e-6,
+          "正交温度点温度和矩阵应正确保存");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 一般各向异性温度数据：旧格式三行 8+8+5 常数，最后一行附温度列。 */
+    snprintf(text, sizeof(text),
+             "%s*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ANISOTROPIC\n"
+             "300000.,110000.,320000.,130000.,140000.,350000.,160000.,170000.,\n"
+             "180000.,390000.,200000.,210000.,220000.,230000.,440000.,250000.,\n"
+             "260000.,270000.,280000.,290000.,500000.,294.\n%s",
+             mesh3d, section_step);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("aniso_temperature_single.inp", text, &model,
+                             &spec, &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(model.materials[0].elastic_matrix_point_count == 1 &&
+              fabs(model.materials[0].elastic_matrix_points[0].matrix[21] -
+                   390000.0) < 1.0e-6 &&
+              fabs(model.materials[0].elastic_matrix_points[0].temperature -
+                   294.0) < 1.0e-12,
+          "各向异性温度点和矩阵应正确保存");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 多个温度点（每点一行 9 常数+温度）。 */
+    snprintf(text, sizeof(text),
+             "%s*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ORTHO\n"
+             "1000,400,2000,400,400,3000,500,600,700,100.\n"
+             "2000,800,4000,800,800,6000,1000,1200,1400,200.\n%s",
+             mesh3d, section_step);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("ortho_temperature_multi.inp", text, &model,
+                             &spec, &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(model.materials[0].elastic_matrix_point_count == 2 &&
+              fabs(model.materials[0].elastic_matrix_points[1].temperature -
+                   200.0) < 1.0e-12 &&
+              fabs(model.materials[0].elastic_matrix_points[1].matrix[0] -
+                   2000.0) < 1.0e-6,
+          "多温度点数据应按温度严格递增保存");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 温度数据错误边界。 */
+    snprintf(text, sizeof(text),
+             "%s*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ORTHO\n"
+             "1000,400,2000,400,400,3000,500,600,700,200.\n"
+             "2000,800,4000,800,800,6000,1000,1200,1400,100.\n%s",
+             mesh3d, section_step);
+    expect_parse_failure("ortho_temperature_decreasing.inp", text,
+                         "严格递增");
+    snprintf(text, sizeof(text),
+             "%s*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ORTHO\n"
+             "1000,400,2000,400,400,3000,500,600,700\n"
+             "2000,800,4000,800,800,6000,1000,1200,1400,100.\n%s",
+             mesh3d, section_step);
+    expect_parse_failure("ortho_temperature_mixed.inp", text, "混合");
+    snprintf(text, sizeof(text),
+             "%s*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ORTHO\n"
+             "1000,400,2000,400,400,3000,500,600,700,100.\n"
+             "2000,800,4000,800,800,6000,1000,1200,1400\n%s",
+             mesh3d, section_step);
+    expect_parse_failure("ortho_temperature_mixed2.inp", text, "混合");
+    snprintf(text, sizeof(text),
+             "%s*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ORTHO\n"
+             "1000,400,2000,400,400,3000,500,600,700,100,1.\n%s",
+             mesh3d, section_step);
+    expect_parse_failure("ortho_temperature_extra.inp", text, "只接受 9");
+    snprintf(text, sizeof(text),
+             "%s*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ORTHO\n"
+             "1000,400,2000,400,400,3000,500,600,700,abc.\n%s",
+             mesh3d, section_step);
+    expect_parse_failure("ortho_temperature_non_numeric.inp", text, "有限数");
+    snprintf(text, sizeof(text),
+             "%s*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ORTHO\n"
+             "1000,400,2000,400,400,3000,500,600,700,100.\n"
+             "1000,2000,1000,0,0,1000,500,600,700,200.\n%s",
+             mesh3d, section_step);
+    expect_parse_failure("ortho_temperature_non_pd.inp", text, "正定");
+    snprintf(text, sizeof(text),
+             "%s*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ORTHO\n"
+             "1000,400,2000,400,400,3000,500,600,700,100.\n"
+             "2000,800,4000,800,800\n%s",
+             mesh3d, section_step);
+    expect_parse_failure("ortho_temperature_incomplete.inp", text,
+                         "数据不完整");
+    snprintf(text, sizeof(text),
+             "%s*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ORTHO\n"
+             "1000,400,2000,400,400,3000,500,600,700.\n1.0\n%s",
+             mesh3d, section_step);
+    expect_parse_failure("ortho_temperature_extra_line.inp", text,
+                         "只接受 9");
+
+    /* 非零初始温度现在可用于温度相关各向异性矩阵求值。 */
+    snprintf(text, sizeof(text),
+             "%s*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ORTHO\n"
+             "1000,400,2000,400,400,3000,500,600,700,100.\n"
+             "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n"
+             "*INITIAL CONDITIONS,TYPE=TEMPERATURE\nNALL,150.\n"
+             "*STEP\n*STATIC\n*END STEP\n",
+             mesh3d);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("ortho_temperature_initial.inp", text, &model,
+                             &spec, &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(fabs(model.nodes[0].initial_temperature - 150.0) < 1.0e-12,
+          "各向异性材料应允许非零初始温度");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
  * 运行全部阶段1模块测试并汇总检查数量。
  * argc、argv：测试程序命令行参数，可选第一个参数为测试工作目录。
  * 返回值：全部通过返回 0，存在失败返回 1。
@@ -2902,6 +3235,7 @@ int main(int argc, char **argv)
     test_kinematic_rotational_parser();
     test_mass_parser();
     test_anisotropic_elastic_parser();
+    test_orientation_and_anisotropic_temperature_parser();
     if (g_failures != 0) {
         fprintf(stderr, "模块测试失败：%d/%d 项检查未通过\n", g_failures,
                 g_checks);

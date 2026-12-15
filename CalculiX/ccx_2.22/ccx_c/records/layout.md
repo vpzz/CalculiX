@@ -47,13 +47,14 @@ src/
 | `src/input/input_output.c` | 401 | 打印和文件输出请求解析 |
 | `src/input/input_internal.h` | 253 | 输入解析器内部类型、宏和跨源文件解析函数声明 |
 
-### src/model（6 个源文件、1 个内部头）
+### src/model（7 个源文件、1 个内部头）
 
 | 文件 | 行数 | 职责 |
 | --- | --- | --- |
 | `src/model/model.c` | 497 | 模型初始化/释放、节点/单元/材料查找、节点/单元/集合添加和动态数组扩展 |
-| `src/model/model_material.c` | 1107 | 弹性、塑性、循环硬化、蠕变、超弹性、密度和膨胀材料参数设置 |
-| `src/model/model_section.c` | 639 | 实体/梁/壳截面、梁壳偏移、节点厚度、弹簧和阻尼器模型接口 |
+| `src/model/model_material.c` | 1249 | 弹性（各向同性/温度相关）、塑性、循环硬化、蠕变、超弹性、密度和膨胀材料参数设置 |
+| `src/model/model_elastic.c` | 331 | 阶段49新增：各向异性/正交各向异性弹性矩阵常数展开、对称正定校验、常值与温度相关数据点设置 |
+| `src/model/model_section.c` | 888 | 实体/梁/壳截面、材料方向定义与截面方向引用、梁壳偏移、节点厚度、弹簧和阻尼器模型接口 |
 | `src/model/model_load.c` | 770 | 振幅、约束、集中载荷、压力、重力、离心力和初始温度 |
 | `src/model/model_contact.c` | 751 | 方程、表面、相互作用、表面行为、摩擦、接触对、间隙和绑定 |
 | `src/model/model_rigid.c` | 436 | 刚性体记录保存、从节点自由度分类（平移/转动）校验、线性刚性体平移与转动多点约束方程生成 |
@@ -281,3 +282,14 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 修改 `src/analysis/analysis.c`（932 行，模型校验中各向异性温度/初始温度/接触绑定/非三维实体拒绝，后续校验/装配调用不变）和 `src/analysis/nlgeom.c`（1186 行，`nl_validate_geometry` 拒绝各向异性与几何/材料非线性/接触绑定静力组合）。
 - 修改 `tests/test_core.c`（2912 行，新增 `test_anisotropic_elastic_parser`）、`tests/test_solids.c`（4637 行，新增楔形坐标表、`create_anisotropic_test_geometry` 及四个测试函数）、`tests/test_material.c`（10158 行，新增 `test_anisotropic_elastic_materials`）、`tests/test_eigen.c`（3886 行，新增 `test_anisotropic_eigen`）、`tests/test_dynamics.c`（4531 行，新增 `dynamic_disp_difference`、`test_anisotropic_dynamics`）；修改 `tests/run_official_solids.sh`（实体循环加入 `aniso`），未修改 `tests/compare_solid_examples.py`、`Makefile`、旧 `src/`、旧 `test/` 或其他文件。
 - 全部新增函数均有中文注释；未引入新依赖、线程或外部数值库。
+
+
+## 阶段49新增源文件与模块变化
+
+- 阶段49在阶段26目录结构中新增 `src/model/model_elastic.c`（331 行），用于保存各向异性/正交各向异性 6x6 弹性矩阵组装、对称正定校验、常值设置以及温度相关数据点追加接口；该文件加入 `Makefile` 的 `COMMON_SOURCES`。`src/model/model_material.c` 相应移除该部分实现（1394→1249 行），保持 `*ELASTIC` 各向同性/温度相关、塑性、蠕变、超弹性、密度和膨胀设置。`src/` 下现有 58 个 `.c` 文件和 10 个内部 `.h` 文件，所有 `.c` 文件仍不超过 1500 行；当前最长源文件为 `src/input/input.c` 1450 行，其次 `src/analysis/dynamics_system.c` 1316 行、`src/analysis/nlgeom_solid.c` 1315 行、`src/materials/material_nl.c` 1292 行、`src/materials/hyperelastic.c` 1287 行。
+- 阶段49未新增内部头文件或测试程序。修改 `include/model.h`（新增 `CcxOrientation`、`CcxElasticMatrixPoint`、模型方向数组、材料温度矩阵数据点、截面方向索引及相关接口，781 行）、`include/material.h`（85 行，新增方向矩阵旋转与温度矩阵查询声明）、`include/element.h`（152 行，几何方向字段和设置接口）。
+- 修改 `src/model/model.c`（521 行，释放方向数组和温度矩阵数据点、新增方向查找）、`src/model/model_section.c`（888 行，新增矩形方向构造/校验和带方向截面创建）、`src/model/model_elastic.c`（新增）。
+- 修改 `src/materials/material.c`（861 行，新增四阶张量方向旋转、温度相关矩阵插值，修正各向异性温度解析副本和温度矩阵查询）、`src/elements/solid_geometry.c`（1266 行，几何方向设置、各向异性矩阵旋转应用、沙漏旋转矩阵）、`src/input/input_internal.h`（290 行，方向块与状态、温度数据解析状态和声明）、`src/input/input_section.c`（879 行，`*ORIENTATION` 解析、`*SOLID SECTION,ORIENTATION` 引用）、`src/input/input_material.c`（1184 行，各向异性/正交弹性温度列与多温度点解析）、`src/input/input.c`（1450 行，方向块/关键字分派、块结束、方向截面路径、各向异性初始温度校验解除）。
+- 修改 `src/analysis/analysis.c`（937 行，实体几何应用截面方向并解除各向异性非零初始温度拒绝）、`src/analysis/dynamics_system.c`（1316 行，动力实体几何应用截面方向）。
+- 修改 `tests/test_core.c`、`tests/test_solids.c`、`tests/test_material.c`、`tests/test_eigen.c`、`tests/test_dynamics.c` 增加阶段49解析、方向变换、温度数据、静力/模态/动力测试；修改 `tests/run_official_solids.sh` 加入 `beampo1/2/3`，`tests/compare_solid_examples.py` 增加局部应力行尾方向标签解析和局部参考应力到整体坐标旋转比较；未修改旧 `src/`、旧 `test/` 或其他仓库文件。
+- 全部新增函数均有中文注释；未引入新依赖、线程或外部数值库（仅既有 SPOOLES/ARPACK）。

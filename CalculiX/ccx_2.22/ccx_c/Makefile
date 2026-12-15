@@ -21,6 +21,7 @@ COMMON_SOURCES = \
 	src/core/common.c \
 	src/model/model.c \
 	src/model/model_material.c \
+	src/model/model_elastic.c \
 	src/model/model_section.c \
 	src/model/model_load.c \
 	src/model/model_contact.c \

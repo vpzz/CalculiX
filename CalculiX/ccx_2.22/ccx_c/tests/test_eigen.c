@@ -3851,6 +3851,95 @@ static void test_anisotropic_eigen(void)
     ccx_model_free(&model);
 }
 
+/*
+ * 检查模态和预载后模态路径中各向异性材料方向变换：带 90 度方向旋转的
+ * 正交各向异性材料应与交换 x、y 性质的无方向材料频率一致。
+ */
+static void test_orientation_anisotropic_eigen(void)
+{
+    static const char *const prefix =
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n"
+        "*NSET,NSET=BOT\n1,2,3,4\n";
+    static const char *const oriented_material =
+        "*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ORTHO\n"
+        "1000,300,2000,200,250,3000,400,500,600\n"
+        "*DENSITY\n1.\n"
+        "*ORIENTATION,NAME=OR\n0.,1.,0.,-1.,0.,0.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL,ORIENTATION=OR\n"
+        "*BOUNDARY\nBOT,1,6\n";
+    static const char *const swapped_material =
+        "*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ORTHO\n"
+        "2000,300,1000,250,200,3000,400,600,500\n"
+        "*DENSITY\n1.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n"
+        "*BOUNDARY\nBOT,1,6\n";
+    static const char *const step_frequency =
+        "*STEP\n*FREQUENCY\n1\n*END STEP\n";
+    static const char *const step_preload =
+        "*STEP\n*STATIC\n*DLOAD\n1,P2,100.\n*END STEP\n"
+        "*STEP\n*FREQUENCY\n1\n*END STEP\n";
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxEigenResult result;
+    CcxEigenResult reference;
+    CcxError error;
+    char text[4096];
+    int status;
+
+    snprintf(text, sizeof(text), "%s%s%s", prefix, swapped_material,
+             step_frequency);
+    status = run_eigen_case("orientation_eigen_ref.inp", text, &model,
+                            &spec, &reference, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(reference.mode_count == 1,
+                  "交换性质参考模态应返回一个模态");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(text, sizeof(text), "%s%s%s", prefix, oriented_material,
+             step_frequency);
+    status = run_eigen_case("orientation_eigen_or.inp", text, &model,
+                            &spec, &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1,
+                  "带方向模态应返回一个模态");
+    EIGEN_CHECK(fabs(result.omegas[0] - reference.omegas[0]) <=
+                    1.0e-8 * fabs(reference.omegas[0]),
+                "方向旋转正交各向异性模态频率应与交换性质材料一致");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+    ccx_eigen_result_free(&reference);
+
+    snprintf(text, sizeof(text), "%s%s%s", prefix, swapped_material,
+             step_preload);
+    status = run_eigen_case("orientation_preload_ref.inp", text, &model,
+                            &spec, &reference, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(reference.mode_count == 1,
+                  "交换性质预载参考模态应返回一个模态");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(text, sizeof(text), "%s%s%s", prefix, oriented_material,
+             step_preload);
+    status = run_eigen_case("orientation_preload_or.inp", text, &model,
+                            &spec, &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1,
+                  "带方向预载模态应返回一个模态");
+    EIGEN_CHECK(fabs(result.omegas[0] - reference.omegas[0]) <=
+                    1.0e-7 * fabs(reference.omegas[0]),
+                "方向旋转正交各向异性预载后模态频率应与交换性质材料一致");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+    ccx_eigen_result_free(&reference);
+}
+
 int main(int argc, char *argv[])
 {
     if (argc > 1) {
@@ -3876,6 +3965,7 @@ int main(int argc, char *argv[])
     test_kinematic_rotational_eigen();
     test_mass_eigen();
     test_anisotropic_eigen();
+    test_orientation_anisotropic_eigen();
     if (g_eigen_failures == 0) {
         printf("模态与屈曲测试通过：%d 项检查\n", g_eigen_checks);
     } else {

@@ -83,6 +83,7 @@ void ccx_model_free(CcxModel *model)
         free(model->materials[i].plastic_points);
         free(model->materials[i].cyclic_points);
         free(model->materials[i].elastic_points);
+        free(model->materials[i].elastic_matrix_points);
         free(model->materials[i].expansion_points);
         free(model->materials[i].creep_points);
     }
@@ -105,6 +106,7 @@ void ccx_model_free(CcxModel *model)
     free(model->elements);
     free(model->materials);
     free(model->sections);
+    free(model->orientations);
     free(model->constraints);
     free(model->loads);
     free(model->dloads);
@@ -156,6 +158,23 @@ ccx_int ccx_model_find_material(const CcxModel *model, const char *name)
 
     for (i = 0; i < (size_t)model->material_count; ++i) {
         if (ccx_names_equal(model->materials[i].name, name)) {
+            return (ccx_int)i;
+        }
+    }
+    return CCX_INDEX_NONE;
+}
+
+/*
+ * 按名称查找材料方向定义，名称比较不区分大小写。
+ * model：模型；name：方向名称。
+ * 返回值：找到返回从 0 开始的数组索引，找不到返回 CCX_INDEX_NONE。
+ */
+ccx_int ccx_model_find_orientation(const CcxModel *model, const char *name)
+{
+    size_t i;
+
+    for (i = 0; i < (size_t)model->orientation_count; ++i) {
+        if (ccx_names_equal(model->orientations[i].name, name)) {
             return (ccx_int)i;
         }
     }

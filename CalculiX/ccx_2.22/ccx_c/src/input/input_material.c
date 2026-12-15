@@ -36,21 +36,39 @@ int parse_elastic_data(CcxParserState *state, char *fields[], int count)
             state->elastic_type == CCX_ELASTIC_ANISOTROPIC
                 ? "ANISOTROPIC"
                 : "ORTHOTROPIC";
-        if (state->block_data_count == 0 && material->elastic_defined) {
+        int remaining;
+        int constant_count;
+        int has_temperature = 0;
+        double point_temperature = 0.0;
+
+        if (state->block_data_count == 0 && material->elastic_defined &&
+            state->elastic_points_completed == 0) {
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                           "材料弹性常数重复定义：%s", material->name);
             return state->error->code;
         }
-        if (count <= 0 ||
-            state->elastic_pending_count + count >
-                state->elastic_required) {
+        remaining = state->elastic_required - state->elastic_pending_count;
+        if (count <= 0) {
             ccx_error_set(
                 state->error, CCX_ERR_UNSUPPORTED, state->line,
-                "*ELASTIC,TYPE=%s 只接受 %d 个弹性常数，不支持温度列或多余字段",
+                "*ELASTIC,TYPE=%s 需要 %d 个弹性常数",
                 type_name, state->elastic_required);
             return state->error->code;
         }
-        for (i = 0; i < count; ++i) {
+        if (count > remaining + 1) {
+            ccx_error_set(
+                state->error, CCX_ERR_UNSUPPORTED, state->line,
+                "*ELASTIC,TYPE=%s 只接受 %d 个弹性常数，"
+                "温度列必须紧跟在最后一个常数之后",
+                type_name, state->elastic_required);
+            return state->error->code;
+        }
+        constant_count = count;
+        if (count == remaining + 1) {
+            has_temperature = 1;
+            constant_count = remaining;
+        }
+        for (i = 0; i < constant_count; ++i) {
             if (!ccx_parse_double(fields[i], &value)) {
                 ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                               "*ELASTIC 参数必须为有限数");
@@ -58,17 +76,69 @@ int parse_elastic_data(CcxParserState *state, char *fields[], int count)
             }
             state->elastic_pending[state->elastic_pending_count++] = value;
         }
+        if (has_temperature) {
+            if (!ccx_parse_double(fields[constant_count],
+                                  &point_temperature) ||
+                !isfinite(point_temperature)) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*ELASTIC 温度列必须为有限数");
+                return state->error->code;
+            }
+        }
         if (state->elastic_pending_count < state->elastic_required) {
             return CCX_OK;
         }
-        if (state->elastic_type == CCX_ELASTIC_ANISOTROPIC) {
-            status = ccx_model_set_elastic_anisotropic(
-                state->model, state->active_material,
-                state->elastic_pending, state->error);
+        if (has_temperature) {
+            if (state->elastic_temperature_data == -1) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "材料不能混合常值和温度相关弹性数据：%s",
+                              material->name);
+                return state->error->code;
+            }
+            if (state->elastic_type == CCX_ELASTIC_ANISOTROPIC) {
+                status = ccx_model_add_elastic_anisotropic_point(
+                    state->model, state->active_material,
+                    state->elastic_pending, point_temperature, state->error);
+            } else {
+                status = ccx_model_add_elastic_orthotropic_point(
+                    state->model, state->active_material,
+                    state->elastic_pending, point_temperature, state->error);
+            }
+            if (status == CCX_OK) {
+                state->elastic_temperature_data = 1;
+            }
         } else {
-            status = ccx_model_set_elastic_orthotropic(
-                state->model, state->active_material,
-                state->elastic_pending, state->error);
+            if (state->elastic_temperature_data == 1) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "材料不能混合常值和温度相关弹性数据：%s",
+                              material->name);
+                return state->error->code;
+            }
+            if (state->elastic_points_completed > 0) {
+                ccx_error_set(
+                    state->error, CCX_ERR_UNSUPPORTED, state->line,
+                    "*ELASTIC,TYPE=%s 只接受 %d 个弹性常数的一组无温度数据",
+                    type_name, state->elastic_required);
+                return state->error->code;
+            }
+            if (state->elastic_type == CCX_ELASTIC_ANISOTROPIC) {
+                status = ccx_model_set_elastic_anisotropic(
+                    state->model, state->active_material,
+                    state->elastic_pending, state->error);
+            } else {
+                status = ccx_model_set_elastic_orthotropic(
+                    state->model, state->active_material,
+                    state->elastic_pending, state->error);
+            }
+            if (status == CCX_OK) {
+                state->elastic_temperature_data = -1;
+            }
+        }
+        if (status == CCX_OK) {
+            ++state->elastic_points_completed;
+            state->elastic_pending_count = 0;
+            memset(state->elastic_pending, 0,
+                   sizeof(state->elastic_pending));
         }
         stamp_error_line(state);
         return status;
@@ -603,6 +673,8 @@ int handle_elastic(CcxParserState *state, const CcxKeyword *keyword)
         state->elastic_required = 0;
     }
     state->elastic_pending_count = 0;
+    state->elastic_points_completed = 0;
+    state->elastic_temperature_data = 0;
     memset(state->elastic_pending, 0, sizeof(state->elastic_pending));
     begin_block(state, BLOCK_ELASTIC);
     return CCX_OK;

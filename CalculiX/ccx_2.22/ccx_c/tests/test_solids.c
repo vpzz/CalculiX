@@ -4588,6 +4588,465 @@ static void test_anisotropic_static_inputs(void)
     ccx_model_free(&model);
 }
 
+/*
+ * 用给定正交各向异性常数构造常值材料样本。
+ * material：输出材料；constants：9 个正交常数；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+static int build_orientation_probe_material(CcxMaterial *material,
+                                            const double constants[9],
+                                            CcxError *error)
+{
+    CcxModel model;
+    int status;
+
+    ccx_model_init(&model);
+    status = ccx_model_add_material(&model, "PROBE", error);
+    if (status != CCX_OK) {
+        ccx_model_free(&model);
+        return status;
+    }
+    status = ccx_model_set_elastic_orthotropic(&model, 0, constants, error);
+    if (status == CCX_OK) {
+        *material = model.materials[0];
+    }
+    ccx_model_free(&model);
+    return status;
+}
+
+/*
+ * 检查实体单元材料方向变换：正交各向异性 90 度旋转与性质交换材料一致、
+ * 任意方向与直接旋转材料矩阵一致、各向同性旋转不变、温度相关矩阵与
+ * 方向组合一致（含 C3D8R 沙漏剪切模量）。
+ */
+static void test_orientation_solid_elements(void)
+{
+    static const CcxElementType types[] = {
+        CCX_ELEMENT_C3D8, CCX_ELEMENT_C3D8R,
+        CCX_ELEMENT_C3D20, CCX_ELEMENT_C3D20R
+    };
+    static const double ortho_constants[9] = {
+        1000.0, 300.0, 2000.0, 200.0, 250.0, 3000.0,
+        400.0, 500.0, 600.0
+    };
+    static const double swapped_constants[9] = {
+        2000.0, 300.0, 1000.0, 250.0, 200.0, 3000.0,
+        400.0, 600.0, 500.0
+    };
+    static const double ortho_constants2[9] = {
+        2000.0, 600.0, 4000.0, 400.0, 500.0, 6000.0,
+        800.0, 1000.0, 1200.0
+    };
+    static const double swap_xy_axes[9] = {
+        0.0, -1.0, 0.0,
+        1.0, 0.0, 0.0,
+        0.0, 0.0, 1.0
+    };
+    static const double arbitrary_axes[9] = {
+        1.0 / 3.0, 2.0 / 3.0, -2.0 / 3.0,
+        2.0 / 3.0, 1.0 / 3.0, 2.0 / 3.0,
+        2.0 / 3.0, -2.0 / 3.0, -1.0 / 3.0
+    };
+    CcxMaterial ortho_material;
+    CcxMaterial swapped_material;
+    CcxMaterial rotated_material;
+    CcxMaterial iso_material;
+    CcxError error;
+    int t;
+    int status;
+
+    ccx_error_init(&error);
+    status = build_orientation_probe_material(&ortho_material,
+                                              ortho_constants, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    status = build_orientation_probe_material(&swapped_material,
+                                              swapped_constants, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    memset(&iso_material, 0, sizeof(iso_material));
+    snprintf(iso_material.name, sizeof(iso_material.name), "ISO");
+    iso_material.young = 1000.0;
+    iso_material.poisson = 0.25;
+    iso_material.elastic_defined = 1;
+    iso_material.elastic_type = CCX_ELASTIC_ISOTROPIC;
+
+    for (t = 0; t < (int)(sizeof(types) / sizeof(types[0])); ++t) {
+        CcxSolidGeometry geometry;
+        CcxSolidGeometry rotated_geometry;
+        double *k_ref;
+        double *k_rotated;
+        double *k_swapped;
+        double *k_global;
+        int dof_count;
+        double max_value = 0.0;
+        double max_diff = 0.0;
+        int i;
+        int j;
+
+        status = create_anisotropic_test_geometry(types[t], &geometry,
+                                                  &error);
+        SOLID_REQUIRE(status == CCX_OK, error.message);
+        dof_count = geometry.node_count * geometry.dof_per_node;
+        k_ref = (double *)calloc((size_t)dof_count * (size_t)dof_count,
+                                 sizeof(*k_ref));
+        k_rotated = (double *)calloc((size_t)dof_count * (size_t)dof_count,
+                                     sizeof(*k_rotated));
+        k_swapped = (double *)calloc((size_t)dof_count * (size_t)dof_count,
+                                     sizeof(*k_swapped));
+        k_global = (double *)calloc((size_t)dof_count * (size_t)dof_count,
+                                    sizeof(*k_global));
+        SOLID_REQUIRE(k_ref != NULL && k_rotated != NULL &&
+                          k_swapped != NULL && k_global != NULL,
+                      "分配材料方向实体刚度数组失败");
+
+        status = ccx_solid_stiffness(&geometry, &ortho_material, k_ref,
+                                     &error);
+        SOLID_REQUIRE(status == CCX_OK, error.message);
+        rotated_geometry = geometry;
+        status = ccx_solid_geometry_set_orientation(
+            &rotated_geometry, swap_xy_axes, &error);
+        SOLID_REQUIRE(status == CCX_OK, error.message);
+        status = ccx_solid_stiffness(&rotated_geometry, &ortho_material,
+                                     k_rotated, &error);
+        SOLID_REQUIRE(status == CCX_OK, error.message);
+        status = ccx_solid_stiffness(&geometry, &swapped_material, k_swapped,
+                                     &error);
+        SOLID_REQUIRE(status == CCX_OK, error.message);
+        for (i = 0; i < dof_count * dof_count; ++i) {
+            double diff = fabs(k_rotated[i] - k_swapped[i]);
+            if (diff > max_diff) {
+                max_diff = diff;
+            }
+            if (fabs(k_ref[i]) > max_value) {
+                max_value = fabs(k_ref[i]);
+            }
+        }
+        SOLID_CHECK(max_diff <= 1.0e-9 * (1.0 + max_value),
+                    "90 度方向旋转单元刚度应与交换 x/y 性质的材料一致");
+
+        /* 任意方向变换应与把旋转后矩阵直接作为材料矩阵的刚度一致。 */
+        rotated_material = ortho_material;
+        rotated_material.elastic_type = CCX_ELASTIC_ANISOTROPIC;
+        status = ccx_elastic_matrix_rotate(
+            ortho_material.elastic_matrix, arbitrary_axes,
+            rotated_material.elastic_matrix, &error);
+        SOLID_REQUIRE(status == CCX_OK, error.message);
+        rotated_geometry = geometry;
+        status = ccx_solid_geometry_set_orientation(
+            &rotated_geometry, arbitrary_axes, &error);
+        SOLID_REQUIRE(status == CCX_OK, error.message);
+        status = ccx_solid_stiffness(&rotated_geometry, &ortho_material,
+                                     k_rotated, &error);
+        SOLID_REQUIRE(status == CCX_OK, error.message);
+        status = ccx_solid_stiffness(&geometry, &rotated_material, k_global,
+                                     &error);
+        SOLID_REQUIRE(status == CCX_OK, error.message);
+        max_diff = 0.0;
+        max_value = 0.0;
+        for (i = 0; i < dof_count * dof_count; ++i) {
+            double diff = fabs(k_rotated[i] - k_global[i]);
+            if (diff > max_diff) {
+                max_diff = diff;
+            }
+            if (fabs(k_global[i]) > max_value) {
+                max_value = fabs(k_global[i]);
+            }
+        }
+        SOLID_CHECK(max_diff <= 1.0e-9 * (1.0 + max_value),
+                    "任意方向材料方向变换应与直接旋转刚度矩阵一致");
+
+        /* 各向同性材料施加方向不应改变单元刚度。 */
+        status = ccx_solid_stiffness(&geometry, &iso_material, k_ref, &error);
+        SOLID_REQUIRE(status == CCX_OK, error.message);
+        rotated_geometry = geometry;
+        status = ccx_solid_geometry_set_orientation(
+            &rotated_geometry, arbitrary_axes, &error);
+        SOLID_REQUIRE(status == CCX_OK, error.message);
+        status = ccx_solid_stiffness(&rotated_geometry, &iso_material,
+                                     k_rotated, &error);
+        SOLID_REQUIRE(status == CCX_OK, error.message);
+        max_diff = 0.0;
+        max_value = 0.0;
+        for (i = 0; i < dof_count * dof_count; ++i) {
+            double diff = fabs(k_rotated[i] - k_ref[i]);
+            if (diff > max_diff) {
+                max_diff = diff;
+            }
+            if (fabs(k_ref[i]) > max_value) {
+                max_value = fabs(k_ref[i]);
+            }
+        }
+        SOLID_CHECK(max_diff <= 1.0e-9 * (1.0 + max_value),
+                    "各向同性材料方向变换不应改变单元刚度");
+        (void)j;
+        free(k_ref);
+        free(k_rotated);
+        free(k_swapped);
+        free(k_global);
+    }
+
+    /* 温度相关正交各向异性与方向组合：200 度中点矩阵再旋转。 */
+    {
+        CcxModel temperature_model;
+        CcxSolidGeometry geometry;
+        CcxSolidGeometry rotated_geometry;
+        CcxSolidGeometry constant_geometry;
+        CcxMaterial constant_material;
+        double temperatures[CCX_MAX_ELEMENT_NODES];
+        double midpoint[36];
+        double rotated_midpoint[36];
+        double *k_temperature;
+        double *k_constant;
+        int dof_count;
+        int i;
+        double max_diff = 0.0;
+        double max_value = 0.0;
+
+        ccx_error_init(&error);
+        ccx_model_init(&temperature_model);
+        SOLID_REQUIRE(ccx_model_add_material(&temperature_model, "TEMP",
+                                             &error) == CCX_OK,
+                      error.message);
+        SOLID_REQUIRE(ccx_model_add_elastic_orthotropic_point(
+                          &temperature_model, 0, ortho_constants, 100.0,
+                          &error) == CCX_OK,
+                      error.message);
+        SOLID_REQUIRE(ccx_model_add_elastic_orthotropic_point(
+                          &temperature_model, 0, ortho_constants2, 300.0,
+                          &error) == CCX_OK,
+                      error.message);
+        status = create_anisotropic_test_geometry(CCX_ELEMENT_C3D8R,
+                                                  &geometry, &error);
+        SOLID_REQUIRE(status == CCX_OK, error.message);
+        dof_count = geometry.node_count * geometry.dof_per_node;
+        for (i = 0; i < geometry.node_count; ++i) {
+            temperatures[i] = 200.0;
+        }
+        status = ccx_solid_geometry_set_temperature(
+            &geometry, temperatures, geometry.node_count, &error);
+        SOLID_REQUIRE(status == CCX_OK, error.message);
+        rotated_geometry = geometry;
+        status = ccx_solid_geometry_set_orientation(
+            &rotated_geometry, swap_xy_axes, &error);
+        SOLID_REQUIRE(status == CCX_OK, error.message);
+        k_temperature = (double *)calloc(
+            (size_t)dof_count * (size_t)dof_count, sizeof(*k_temperature));
+        k_constant = (double *)calloc(
+            (size_t)dof_count * (size_t)dof_count, sizeof(*k_constant));
+        SOLID_REQUIRE(k_temperature != NULL && k_constant != NULL,
+                      "分配温度方向实体刚度数组失败");
+        status = ccx_solid_stiffness(
+            &rotated_geometry, &temperature_model.materials[0],
+            k_temperature, &error);
+        SOLID_REQUIRE(status == CCX_OK, error.message);
+        memset(&constant_material, 0, sizeof(constant_material));
+        snprintf(constant_material.name, sizeof(constant_material.name),
+                 "MID");
+        constant_material.elastic_type = CCX_ELASTIC_ANISOTROPIC;
+        constant_material.elastic_defined = 1;
+        for (i = 0; i < 36; ++i) {
+            midpoint[i] = 0.5 *
+                          (temperature_model.materials[0]
+                               .elastic_matrix_points[0]
+                               .matrix[i] +
+                           temperature_model.materials[0]
+                               .elastic_matrix_points[1]
+                               .matrix[i]);
+        }
+        status = ccx_elastic_matrix_rotate(
+            midpoint, swap_xy_axes, rotated_midpoint, &error);
+        SOLID_REQUIRE(status == CCX_OK, error.message);
+        memcpy(constant_material.elastic_matrix, rotated_midpoint,
+               sizeof(rotated_midpoint));
+        constant_geometry = geometry;
+        constant_geometry.material_rotation_defined = 0;
+        status = ccx_solid_stiffness(&constant_geometry, &constant_material,
+                                     k_constant, &error);
+        SOLID_REQUIRE(status == CCX_OK, error.message);
+        for (i = 0; i < dof_count * dof_count; ++i) {
+            double diff = fabs(k_temperature[i] - k_constant[i]);
+            if (diff > max_diff) {
+                max_diff = diff;
+            }
+            if (fabs(k_constant[i]) > max_value) {
+                max_value = fabs(k_constant[i]);
+            }
+        }
+        SOLID_CHECK(max_diff <= 1.0e-9 * (1.0 + max_value),
+                    "温度相关各向异性方向变换应与中点旋转矩阵一致");
+        free(k_temperature);
+        free(k_constant);
+        ccx_model_free(&temperature_model);
+    }
+}
+
+/*
+ * 检查线性静力输入路径中材料方向对正交各向异性单轴拉伸的影响、各向同性
+ * 方向不变性以及温度相关各向异性初始温度矩阵求值。
+ */
+static void test_orientation_static_inputs(void)
+{
+    static const char *const prefix =
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n"
+        "*NSET,NSET=BOT\n1,2,3,4\n";
+    static const char *const oriented_uniaxial =
+        "*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ORTHO\n"
+        "1000,0,2000,0,0,3000,400,500,600\n"
+        "*ORIENTATION,NAME=OR\n0.,0.,1.,1.,0.,0.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL,ORIENTATION=OR\n"
+        "*BOUNDARY\nBOT,3,3\n1,1,2\n2,2,2\n4,1,1\n"
+        "*STEP\n*STATIC\n*CLOAD\n"
+        "5,3,0.75\n6,3,0.75\n7,3,0.75\n8,3,0.75\n*END STEP\n";
+    static const char *const temperature_uniaxial =
+        "*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ORTHO\n"
+        "1000,0,2000,0,0,3000,400,500,600,100.\n"
+        "2000,0,4000,0,0,6000,800,1000,1200,300.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n"
+        "*INITIAL CONDITIONS,TYPE=TEMPERATURE\nNALL,200.\n"
+        "*BOUNDARY\nBOT,3,3\n1,1,2\n2,2,2\n4,1,1\n"
+        "*STEP\n*STATIC\n*CLOAD\n"
+        "5,3,0.75\n6,3,0.75\n7,3,0.75\n8,3,0.75\n*END STEP\n";
+    static const char *const isotropic_reference =
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.25\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n"
+        "*BOUNDARY\nBOT,3,3\n1,1,2\n2,2,2\n4,1,1\n"
+        "*STEP\n*STATIC\n*CLOAD\n"
+        "5,3,0.75\n6,3,0.75\n7,3,0.75\n8,3,0.75\n*END STEP\n";
+    static const char *const isotropic_oriented =
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.25\n"
+        "*ORIENTATION,NAME=OR\n0.,0.,1.,1.,0.,0.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL,ORIENTATION=OR\n"
+        "*BOUNDARY\nBOT,3,3\n1,1,2\n2,2,2\n4,1,1\n"
+        "*STEP\n*STATIC\n*CLOAD\n"
+        "5,3,0.75\n6,3,0.75\n7,3,0.75\n8,3,0.75\n*END STEP\n";
+    static const char *const temperature_field_rejected =
+        "*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ORTHO\n"
+        "1000,0,2000,0,0,3000,400,500,600,100.\n"
+        "2000,0,4000,0,0,6000,800,1000,1200,300.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n"
+        "*BOUNDARY\nBOT,3,3\n1,1,2\n2,2,2\n4,1,1\n"
+        "*STEP\n*STATIC\n*TEMPERATURE\nNALL,250.\n"
+        "*CLOAD\n5,3,0.75\n6,3,0.75\n7,3,0.75\n8,3,0.75\n*END STEP\n";
+    char text[4096];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxStaticResult reference;
+    CcxError error;
+    int i;
+    int status;
+    double max_diff;
+
+    /* 方向使全局 z 对应局部 1 方向，单轴 z 位移应为 σzz/D1111。 */
+    snprintf(text, sizeof(text), "%s%s", prefix, oriented_uniaxial);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&result);
+    status = parse_solid_case("orientation_uniaxial.inp", text, &model,
+                              &spec, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    SOLID_CHECK(model.orientation_count == 1 &&
+                    model.sections[0].orientation_index == 0,
+                "静力输入应保存材料方向");
+    status = ccx_analyze_static(&model, &spec, &result, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    for (i = 4; i < 8; ++i) {
+        SOLID_CHECK(fabs(result.displacements[i * 3 + 2] - 0.003) <
+                        1.0e-10,
+                    "方向旋转后单轴 z 位移应为 σzz/D1111");
+        SOLID_CHECK(fabs(result.displacements[i * 3]) < 1.0e-12 &&
+                        fabs(result.displacements[i * 3 + 1]) < 1.0e-12,
+                    "方向旋转单轴拉伸不应产生横向位移");
+    }
+    for (i = 0; i < 8; ++i) {
+        SOLID_CHECK(fabs(result.element_stress[i * 6 + 2] - 3.0) <
+                        1.0e-7,
+                    "方向旋转单轴拉伸整体 σzz 应等于 3");
+    }
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 温度相关正交各向异性使用初始温度 200 度的中点矩阵。 */
+    snprintf(text, sizeof(text), "%s%s", prefix, temperature_uniaxial);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&result);
+    status = parse_solid_case("orientation_temperature_uniaxial.inp",
+                              text, &model, &spec, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    status = ccx_analyze_static(&model, &spec, &result, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    for (i = 4; i < 8; ++i) {
+        SOLID_CHECK(fabs(result.displacements[i * 3 + 2] -
+                         3.0 / 4500.0) < 1.0e-11,
+                    "初始温度处温度相关各向异性单轴位移应使用插值刚度");
+    }
+    for (i = 0; i < 8; ++i) {
+        SOLID_CHECK(fabs(result.element_stress[i * 6 + 2] - 3.0) <
+                        1.0e-7,
+                    "温度相关各向异性单轴拉伸 σzz 应等于 3");
+    }
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 各向同性材料带方向与不带方向结果一致。 */
+    snprintf(text, sizeof(text), "%s%s", prefix, isotropic_reference);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&reference);
+    status = parse_solid_case("orientation_iso_ref.inp", text, &model,
+                              &spec, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    status = ccx_analyze_static(&model, &spec, &reference, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(text, sizeof(text), "%s%s", prefix, isotropic_oriented);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&result);
+    status = parse_solid_case("orientation_iso_or.inp", text, &model,
+                              &spec, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    status = ccx_analyze_static(&model, &spec, &result, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    max_diff = 0.0;
+    for (i = 0; i < model.node_count * 3; ++i) {
+        double diff = fabs(result.displacements[i] -
+                           reference.displacements[i]);
+        if (diff > max_diff) {
+            max_diff = diff;
+        }
+    }
+    SOLID_CHECK(max_diff < 1.0e-14,
+                "各向同性材料施加方向不应改变静力位移");
+    ccx_static_result_free(&result);
+    ccx_static_result_free(&reference);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 温度相关各向异性仍明确拒绝温度载荷。 */
+    snprintf(text, sizeof(text), "%s%s", prefix, temperature_field_rejected);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_solid_case("orientation_temperature_rejected.inp",
+                              text, &model, &spec, &error);
+    SOLID_CHECK(status != CCX_OK && strstr(error.message, "温度载荷") != NULL,
+                "温度相关各向异性应明确拒绝温度载荷");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 1) {
@@ -4627,6 +5086,8 @@ int main(int argc, char **argv)
     test_anisotropic_element_results();
     test_anisotropic_solid_loads_and_rejections();
     test_anisotropic_static_inputs();
+    test_orientation_solid_elements();
+    test_orientation_static_inputs();
     if (g_solid_failures != 0) {
         fprintf(stderr, "实体测试失败：%d/%d 项检查未通过\n",
                 g_solid_failures, g_solid_checks);

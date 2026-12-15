@@ -134,6 +134,22 @@ def parse_dat_blocks(path):
                 rows = []
                 continue
             fields = stripped.split()
+            if kind in ("stress", "strain"):
+                # 官方某些算例在局部坐标应力行尾附材料方向名称，
+                # 解析时只取前 8 个数值字段并记录方向标签。
+                if len(fields) < 8:
+                    continue
+                try:
+                    numbers = [float(item) for item in fields[:8]]
+                except ValueError:
+                    continue
+                if len(fields) > 8:
+                    label = " ".join(fields[8:]).strip()
+                    if label:
+                        blocks.setdefault(kind + "_label", label)
+                rows.append((int(numbers[0]), int(numbers[1]),
+                             numbers[2:8]))
+                continue
             try:
                 numbers = [float(item) for item in fields]
             except ValueError:
@@ -161,6 +177,78 @@ def average_by_element(rows):
             for index in range(6)
         ]
     return averaged
+
+
+def parse_orientation_axes(input_path, orientation_name):
+    """从官方输入读取指定矩形 *ORIENTATION 并返回局部轴在整体坐标的方向矩阵。"""
+    lines = input_path.read_text(encoding="ascii", errors="replace").splitlines()
+    index = 0
+    while index < len(lines):
+        line = lines[index].strip()
+        if line.upper().startswith("*ORIENTATION"):
+            name = None
+            for option in line.split(",")[1:]:
+                if "=" in option:
+                    key, value = option.split("=", 1)
+                    if key.strip().upper() == "NAME":
+                        name = value.strip()
+            data = []
+            next_index = index + 1
+            while next_index < len(lines):
+                text = lines[next_index].strip()
+                if not text or text.startswith("**"):
+                    next_index += 1
+                    continue
+                if text.startswith("*"):
+                    break
+                data.append(text)
+                next_index += 1
+            if (orientation_name is None or name is None or
+                    name.upper() == orientation_name.upper()):
+                if not data:
+                    raise RuntimeError("官方 *ORIENTATION 缺少数据行")
+                values = [float(item)
+                          for item in data[0].replace(",", " ").split()]
+                if len(values) != 6:
+                    raise RuntimeError("官方 *ORIENTATION 第一行需要六个数")
+                e1 = values[:3]
+                norm = math.sqrt(sum(item * item for item in e1))
+                if norm <= 1.0e-12:
+                    raise RuntimeError("官方 *ORIENTATION 第一轴退化")
+                e1 = [item / norm for item in e1]
+                dot = sum(e1[i] * values[3 + i] for i in range(3))
+                e2 = [values[3 + i] - dot * e1[i] for i in range(3)]
+                norm = math.sqrt(sum(item * item for item in e2))
+                if norm <= 1.0e-12:
+                    raise RuntimeError("官方 *ORIENTATION 第二轴退化")
+                e2 = [item / norm for item in e2]
+                e3 = [e1[1] * e2[2] - e1[2] * e2[1],
+                      e1[2] * e2[0] - e1[0] * e2[2],
+                      e1[0] * e2[1] - e1[1] * e2[0]]
+                axes = [[e1[row], e2[row], e3[row]] for row in range(3)]
+                return axes
+            index = next_index
+            continue
+        index += 1
+    raise RuntimeError("官方输入缺少指定材料方向")
+
+
+def local_stress_to_global(stress, axes):
+    """把局部坐标应力六分量旋转到整体坐标。"""
+    local = [[0.0] * 3 for _ in range(3)]
+    local[0][0] = stress[0]
+    local[1][1] = stress[1]
+    local[2][2] = stress[2]
+    local[0][1] = local[1][0] = stress[3]
+    local[0][2] = local[2][0] = stress[4]
+    local[1][2] = local[2][1] = stress[5]
+    intermediate = [[sum(axes[i][k] * local[k][j] for k in range(3))
+                     for j in range(3)] for i in range(3)]
+    global_tensor = [[sum(intermediate[i][k] * axes[j][k]
+                          for k in range(3)) for j in range(3)]
+                     for i in range(3)]
+    return [global_tensor[0][0], global_tensor[1][1], global_tensor[2][2],
+            global_tensor[0][1], global_tensor[0][2], global_tensor[1][2]]
 
 
 def compare_number_lists(ref_values, out_values, abs_tol, rel_tol, label):
@@ -203,6 +291,16 @@ def compare_dat(case, ref_path, out_path):
             raise RuntimeError(f".dat 缺少{name}块")
         ref_average = average_by_element(ref_blocks[kind])
         out_average = average_by_element(out_blocks[kind])
+        if kind == "stress" and "stress_label" in ref_blocks:
+            # 官方参考按局部材料坐标存储应力，本实现按整体坐标输出；
+            # 读取官方输入的 *ORIENTATION 把参考应力旋转到整体坐标后比较。
+            axes = parse_orientation_axes(
+                ref_path.parent / f"{case}.inp",
+                ref_blocks["stress_label"])
+            ref_average = {
+                element: local_stress_to_global(values, axes)
+                for element, values in ref_average.items()
+            }
         if set(ref_average) != set(out_average):
             raise RuntimeError(f".dat {name}单元集合不一致")
         for element in sorted(ref_average):

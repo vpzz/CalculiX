@@ -20,9 +20,10 @@ int parse_section_data(CcxParserState *state, char *fields[], int count)
                       "*SOLID SECTION 需要且只能给出正的截面面积");
         return state->error->code;
     }
-    status = ccx_model_add_section_full(state->model, state->section_elset,
-                                        state->section_material, area,
-                                        state->section_offset, state->error);
+    status = ccx_model_add_section_oriented(
+        state->model, state->section_elset, state->section_material, area,
+        state->section_offset, state->section_orientation_index,
+        state->error);
     stamp_error_line(state);
     return status;
 }
@@ -348,10 +349,14 @@ int parse_dashpot_data(CcxParserState *state, char *fields[], int count)
 int handle_solid_section(CcxParserState *state,
                                 const CcxKeyword *keyword)
 {
-    static const char *const allowed[] = {"ELSET", "MATERIAL", "OFFSET"};
+    static const char *const allowed[] = {
+        "ELSET", "MATERIAL", "OFFSET", "ORIENTATION"
+    };
     const char *elset;
     const char *material;
     const char *offset;
+    const char *orientation_option;
+    ccx_int orientation_index = CCX_INDEX_NONE;
     ccx_int set_index;
     ccx_int element_index;
     const CcxElementTypeInfo *info;
@@ -375,6 +380,18 @@ int handle_solid_section(CcxParserState *state,
                       "*SOLID SECTION 需要 ELSET 和 MATERIAL 选项");
         return state->error->code;
     }
+    orientation_option = find_option(keyword, "ORIENTATION");
+    if (orientation_option != NULL) {
+        orientation_index =
+            ccx_model_find_orientation(state->model, orientation_option);
+        if (orientation_index == CCX_INDEX_NONE) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*SOLID SECTION 引用了不存在的材料方向：%s",
+                          orientation_option);
+            return state->error->code;
+        }
+    }
+    state->section_orientation_index = orientation_index;
     offset = find_option(keyword, "OFFSET");
     if (offset != NULL && !ccx_parse_double(offset, &offset_value)) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
@@ -422,14 +439,129 @@ int handle_solid_section(CcxParserState *state,
             ? 1
             : 0;
     if (!state->section_needs_data) {
-        status = ccx_model_add_section_full(state->model, elset, material,
-                                            1.0, offset_value, state->error);
+        status = ccx_model_add_section_oriented(
+            state->model, elset, material, 1.0, offset_value,
+            orientation_index, state->error);
         stamp_error_line(state);
         if (status != CCX_OK) {
             return status;
         }
     }
     begin_block(state, BLOCK_SOLID_SECTION);
+    return CCX_OK;
+}
+
+/*
+ * 解析 *ORIENTATION 数据行：第一行六个方向数，可选第二行旋转轴和角度。
+ * state：解析器状态；fields：数据字段；count：字段数量。
+ * 返回值：成功返回 CCX_OK，字段数量或数值无效返回相应错误码。
+ * 六个数的前三个为局部 1 轴方向向量，后三个为确定局部 1-2 平面的向量；
+ * 第二行两字段为整数旋转轴 1 到 3 和角度（度）。
+ */
+int parse_orientation_data(CcxParserState *state, char *fields[],
+                           int count)
+{
+    ccx_int axis;
+    double angle;
+    int i;
+
+    if (!state->orientation_has_data) {
+        if (count != 6) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*ORIENTATION 第一行需要六个有限数");
+            return state->error->code;
+        }
+        for (i = 0; i < 6; ++i) {
+            if (!ccx_parse_double(fields[i], &state->orientation_raw[i]) ||
+                !isfinite(state->orientation_raw[i])) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*ORIENTATION 方向数据必须为有限数");
+                return state->error->code;
+            }
+        }
+        state->orientation_has_data = 1;
+        return CCX_OK;
+    }
+    if (!state->orientation_has_rotation) {
+        if (count != 2 || !ccx_parse_int64(fields[0], &axis) ||
+            !ccx_parse_double(fields[1], &angle) || !isfinite(angle)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*ORIENTATION 额外旋转行需要整数轴 1-3 和有限角度");
+            return state->error->code;
+        }
+        if (axis < 1 || axis > 3) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*ORIENTATION 额外旋转轴必须为 1、2 或 3");
+            return state->error->code;
+        }
+        state->orientation_rotation_axis = (int)axis;
+        state->orientation_rotation_angle = angle;
+        state->orientation_has_rotation = 1;
+        return CCX_OK;
+    }
+    ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                  "*ORIENTATION 最多两行数据");
+    return state->error->code;
+}
+
+/*
+ * 处理 *ORIENTATION 关键字：支持 NAME 和 SYSTEM=RECTANGULAR。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，位置、选项、名称或坐标系无效返回相应错误码。
+ * *ORIENTATION 必须位于所有分析步之前；SYSTEM=CYLINDRICAL 明确报未支持。
+ */
+int handle_orientation(CcxParserState *state, const CcxKeyword *keyword)
+{
+    static const char *const allowed[] = {"NAME", "SYSTEM"};
+    const char *name;
+    const char *system;
+    int status;
+
+    if (state->spec->has_step) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*ORIENTATION 必须位于 *STEP 之前");
+        return state->error->code;
+    }
+    status = validate_options(keyword, allowed,
+                              sizeof(allowed) / sizeof(allowed[0]), state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    name = find_option(keyword, "NAME");
+    if (name == NULL) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*ORIENTATION 需要 NAME 选项");
+        return state->error->code;
+    }
+    system = find_option(keyword, "SYSTEM");
+    if (system != NULL) {
+        if (ccx_names_equal(system, "RECTANGULAR")) {
+            state->orientation_system = 1;
+        } else if (ccx_names_equal(system, "CYLINDRICAL")) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "圆柱坐标系 *ORIENTATION 暂不支持");
+            return state->error->code;
+        } else {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "不支持的 *ORIENTATION,SYSTEM 选项：%s", system);
+            return state->error->code;
+        }
+    } else {
+        state->orientation_system = 1;
+    }
+    if (strlen(name) >= sizeof(state->orientation_name)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "材料方向名称过长");
+        return state->error->code;
+    }
+    snprintf(state->orientation_name, sizeof(state->orientation_name), "%s",
+             name);
+    state->orientation_has_data = 0;
+    state->orientation_has_rotation = 0;
+    state->orientation_rotation_axis = 0;
+    state->orientation_rotation_angle = 0.0;
+    memset(state->orientation_raw, 0, sizeof(state->orientation_raw));
+    begin_block(state, BLOCK_ORIENTATION);
     return CCX_OK;
 }
 
