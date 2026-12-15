@@ -5854,10 +5854,10 @@ static void test_rigid_body_input_and_equations(void)
                        text, sizeof(text), "", "",
                        "*RIGID BODY,ELSET=TOP,REF NODE=9,ROT NODE=10\n",
                        step_static, end_step),
-                   "构造 ELSET 输入失败");
-    STRUCT_CHECK(rigid_parse_expect_error("rb_elset.inp", text,
-                                          CCX_ERR_UNSUPPORTED, "ELSET"),
-                 "ELSET 形式本阶段应明确报错");
+                   "构造未知 ELSET 输入失败");
+    STRUCT_CHECK(rigid_parse_expect_error("rb_elset_unknown.inp", text, 0,
+                                          "单元集合"),
+                 "ELSET 引用不存在的单元集合应明确报错");
     STRUCT_REQUIRE(build_rigid_cube(
                        text, sizeof(text), "", "", "",
                        "*STEP\n*STATIC\n"
@@ -5890,8 +5890,8 @@ static void test_rigid_body_input_and_equations(void)
                                     end_step),
                    "构造 NLGEOM 组合输入失败");
     STRUCT_CHECK(rigid_parse_expect_error("rb_nlgeom.inp", text,
-                                          CCX_ERR_UNSUPPORTED, "线性静力"),
-                 "刚性体与 NLGEOM 组合应明确报错");
+                                          CCX_ERR_UNSUPPORTED, "几何非线性"),
+                 "刚性体与 NLGEOM 组合仍应明确报错");
     STRUCT_REQUIRE(build_rigid_cube(text, sizeof(text), "*PLASTIC\n100.,0.\n",
                                     "", rigid_ok, step_static, end_step),
                    "构造塑性组合输入失败");
@@ -5911,33 +5911,63 @@ static void test_rigid_body_input_and_equations(void)
     STRUCT_REQUIRE(build_rigid_cube(text, sizeof(text), "", "",
                                     rigid_ok, "*STEP\n*DYNAMIC\n1.,1.\n",
                                     end_step),
-                   "构造动力组合输入失败");
-    STRUCT_CHECK(rigid_parse_expect_error("rb_dynamic.inp", text,
-                                          CCX_ERR_UNSUPPORTED, "线性静力"),
-                 "刚性体与动力步组合应明确报错");
+                   "构造动力步输入失败");
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_error_init(&error);
+    status = parse_structure_case("rb_dynamic.inp", text, &model, &spec,
+                                  &error);
+    STRUCT_CHECK(status == CCX_OK && model.rigid_body_count == 1 &&
+                     spec.has_dynamic == 1,
+                 "刚性体动力步应能解析");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
     STRUCT_REQUIRE(build_rigid_cube(text, sizeof(text), "", "",
                                     rigid_ok, "*STEP\n*FREQUENCY\n1\n",
                                     end_step),
-                   "构造频率步组合输入失败");
-    STRUCT_CHECK(rigid_parse_expect_error("rb_frequency.inp", text,
-                                          CCX_ERR_UNSUPPORTED, "线性静力"),
-                 "刚性体与模态步组合应明确报错");
+                   "构造频率步输入失败");
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_error_init(&error);
+    status = parse_structure_case("rb_frequency.inp", text, &model, &spec,
+                                  &error);
+    STRUCT_CHECK(status == CCX_OK && model.rigid_body_count == 1 &&
+                     spec.has_frequency == 1,
+                 "刚性体模态步应能解析");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
     STRUCT_REQUIRE(build_rigid_cube(
                        text, sizeof(text), "", "", rigid_ok,
                        "*STEP\n*STATIC\n*END STEP\n*STEP\n*FREQUENCY\n1\n",
                        end_step),
-                   "构造预载后模态组合输入失败");
-    STRUCT_CHECK(rigid_parse_expect_error("rb_preload_frequency.inp", text,
-                                          CCX_ERR_UNSUPPORTED, "线性静力"),
-                 "刚性体线性静力预载后接模态应明确报错");
+                   "构造预载后模态输入失败");
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_error_init(&error);
+    status = parse_structure_case("rb_preload_frequency.inp", text, &model,
+                                  &spec, &error);
+    STRUCT_CHECK(status == CCX_OK && spec.has_preload == 1 &&
+                     spec.has_frequency == 1 &&
+                     model.rigid_body_count == 1,
+                 "刚性体线性静力预载后接模态应能解析");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
     STRUCT_REQUIRE(build_rigid_cube(
                        text, sizeof(text), "", "", rigid_ok,
                        "*STEP\n*STATIC\n*END STEP\n*STEP\n*DYNAMIC\n1.,1.\n",
                        end_step),
-                   "构造预载后动力组合输入失败");
-    STRUCT_CHECK(rigid_parse_expect_error("rb_preload_dynamic.inp", text,
-                                          CCX_ERR_UNSUPPORTED, "线性静力"),
-                 "刚性体线性静力预载后接动力应明确报错");
+                   "构造预载后动力输入失败");
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_error_init(&error);
+    status = parse_structure_case("rb_preload_dynamic.inp", text, &model,
+                                  &spec, &error);
+    STRUCT_CHECK(status == CCX_OK && spec.has_preload == 1 &&
+                     spec.has_dynamic == 1 &&
+                     model.rigid_body_count == 1,
+                 "刚性体线性静力预载后接动力应能解析");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
     STRUCT_REQUIRE(build_rigid_cube(
                        text, sizeof(text), "", "",
                        "*EQUATION\n2\n5,1,1.,4,1,-1.\n*RIGID BODY,NSET=TOP,"
@@ -6096,6 +6126,253 @@ static void test_rigid_body_input_and_equations(void)
                          "已作为 *EQUATION 依赖自由度的节点不能再加入刚性体");
         }
         ccx_model_free(&model);
+    }
+}
+
+/*
+ * 检查 *RIGID BODY 的 ELSET 形式：三维实体单元节点展开、去重、跳过 REF/ROT、
+ * 多块 ELSET 定义及错误边界，并比较 ELSET 与等价 NSET 的整体静力结果。
+ */
+static void test_rigid_body_elset(void)
+{
+    static const char *const step_static = "*STEP\n*STATIC\n";
+    static const char *const end_step = "*END STEP\n";
+    static const char *const two_cube_mesh =
+        "*NODE\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "9,0,0,2\n10,1,0,2\n11,1,1,2\n12,0,1,2\n"
+        "13,0.5,0.5,2\n14,0,0,0\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=E1\n1,1,2,3,4,5,6,7,8\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=E2\n2,5,6,7,8,9,10,11,12\n"
+        "*NSET,NSET=TOPALL\n5,6,7,8,9,10,11,12\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*SOLID SECTION,ELSET=E1,MATERIAL=EL\n"
+        "*SOLID SECTION,ELSET=E2,MATERIAL=EL\n";
+    static const char *const two_tet_mesh =
+        "*NODE\n"
+        "1,0,0,0\n2,1,0,0\n3,0,1,0\n4,0,0,1\n"
+        "5,2,0,0\n6,3,0,0\n7,2,1,0\n8,2,0,1\n"
+        "9,0.2,0.2,0.2\n10,5,5,5\n"
+        "11,2.2,0.2,0.2\n12,6,6,6\n"
+        "*ELEMENT,TYPE=C3D4,ELSET=E1\n1,1,2,3,4\n"
+        "*ELEMENT,TYPE=C3D4,ELSET=E2\n2,5,6,7,8\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*SOLID SECTION,ELSET=E1,MATERIAL=EL\n"
+        "*SOLID SECTION,ELSET=E2,MATERIAL=EL\n";
+    char text[16384];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    int status;
+    ccx_int i;
+    int j;
+
+    /* 立方体单元集合展开为 8 个从节点并生成 24 个方程。 */
+    STRUCT_REQUIRE(build_rigid_cube(
+                       text, sizeof(text), "", "",
+                       "*RIGID BODY,ELSET=EALL,REF NODE=9,ROT NODE=10\n",
+                       step_static, end_step),
+                   "构造 ELSET 立方体输入失败");
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_error_init(&error);
+    status = parse_structure_case("rb_elset_cube.inp", text, &model, &spec,
+                                  &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(model.rigid_body_count == 1 &&
+                     model.rigid_bodies[0].node_count == 8 &&
+                     model.equation_count == 24,
+                 "ELSET 应把三维实体单元全部节点展开为从节点并生成方程");
+    STRUCT_CHECK(strcmp(model.rigid_bodies[0].nset, "EALL") == 0,
+                 "刚性体记录应保存 ELSET 名称");
+    for (i = 0; i < model.rigid_bodies[0].node_count; ++i) {
+        ccx_int node = model.rigid_bodies[0].node_indices[i];
+        STRUCT_CHECK(node >= 0 && model.nodes[node].id >= 1 &&
+                         model.nodes[node].id <= 8,
+                     "ELSET 展开的从节点应来自单元节点");
+        for (j = 0; j < i; ++j) {
+            STRUCT_CHECK(model.rigid_bodies[0].node_indices[j] != node,
+                         "ELSET 展开的从节点不应重复");
+        }
+    }
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* ELSET 包含 REF NODE 时跳过该节点。 */
+    STRUCT_REQUIRE(build_rigid_cube(
+                       text, sizeof(text), "", "",
+                       "*RIGID BODY,ELSET=EALL,REF NODE=8,ROT NODE=9\n",
+                       step_static, end_step),
+                   "构造 ELSET 含 REF 输入失败");
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_error_init(&error);
+    status = parse_structure_case("rb_elset_ref.inp", text, &model, &spec,
+                                  &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(model.rigid_body_count == 1 &&
+                     model.rigid_bodies[0].node_count == 7 &&
+                     model.equation_count == 21,
+                 "ELSET 中的 REF NODE 应被跳过");
+    for (i = 0; i < model.rigid_bodies[0].node_count; ++i) {
+        STRUCT_CHECK(model.rigid_bodies[0].node_indices[i] !=
+                         model.rigid_bodies[0].ref_node_index &&
+                         model.rigid_bodies[0].node_indices[i] !=
+                             model.rigid_bodies[0].rot_node_index,
+                     "ELSET 展开数组不应包含 REF/ROT 节点");
+    }
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 两个共享节点的 C3D8 单元按节点去重为 12 个从节点。 */
+    snprintf(text, sizeof(text),
+             "%s*ELSET,ELSET=EBOTH\n1,2\n"
+             "*RIGID BODY,ELSET=EBOTH,REF NODE=13,ROT NODE=14\n"
+             "%s%s",
+             two_cube_mesh, step_static, end_step);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_error_init(&error);
+    status = parse_structure_case("rb_elset_shared.inp", text, &model, &spec,
+                                  &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(model.rigid_body_count == 1 &&
+                     model.rigid_bodies[0].node_count == 12 &&
+                     model.equation_count == 36,
+                 "共享节点的多个单元应展开并去重为 12 个从节点");
+    for (i = 0; i < model.rigid_bodies[0].node_count; ++i) {
+        for (j = 0; j < (int)i; ++j) {
+            STRUCT_CHECK(model.rigid_bodies[0].node_indices[j] !=
+                             model.rigid_bodies[0].node_indices[i],
+                         "多个单元的共享节点应只保留一次");
+        }
+    }
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 两个不相交 ELSET 的多个刚性体块应共存。 */
+    snprintf(text, sizeof(text),
+             "%s"
+             "*RIGID BODY,ELSET=E1,REF NODE=9,ROT NODE=10\n"
+             "*RIGID BODY,ELSET=E2,REF NODE=11,ROT NODE=12\n"
+             "%s%s",
+             two_tet_mesh, step_static, end_step);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_error_init(&error);
+    status = parse_structure_case("rb_elset_multi.inp", text, &model, &spec,
+                                  &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(model.rigid_body_count == 2 &&
+                     model.rigid_bodies[0].node_count == 4 &&
+                     model.rigid_bodies[1].node_count == 4 &&
+                     model.equation_count == 24,
+                 "两个不相交 ELSET 刚性体块应各自展开 4 个从节点");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 重复同一 ELSET 的第二个刚性体应因依赖自由度冲突报错。 */
+    STRUCT_REQUIRE(build_rigid_cube(
+                       text, sizeof(text), "", "",
+                       "*RIGID BODY,ELSET=EALL,REF NODE=9,ROT NODE=10\n"
+                       "*RIGID BODY,ELSET=EALL,REF NODE=11,ROT NODE=12\n",
+                       step_static, end_step),
+                   "构造重复 ELSET 刚性体输入失败");
+    STRUCT_CHECK(rigid_parse_expect_error("rb_elset_overlap.inp", text, 0,
+                                          "依赖自由度"),
+                 "两个刚性体块共享从节点自由度时应明确报错");
+
+    /* NSET 与 ELSET 同时给出应报错。 */
+    STRUCT_REQUIRE(build_rigid_cube(
+                       text, sizeof(text), "", "",
+                       "*RIGID BODY,NSET=TOP,ELSET=EALL,REF NODE=9,"
+                       "ROT NODE=10\n",
+                       step_static, end_step),
+                   "构造 NSET 与 ELSET 同给输入失败");
+    STRUCT_CHECK(rigid_parse_expect_error("rb_nset_elset.inp", text,
+                                          CCX_ERR_INPUT, "不能同时"),
+                 "NSET 与 ELSET 不能同时给出");
+
+    /* ELSET 含桁架或二维实体单元时应明确拒绝。 */
+    STRUCT_REQUIRE(build_rigid_cube(
+                       text, sizeof(text), "",
+                       "*ELEMENT,TYPE=T3D2,ELSET=TRUSS\n2,9,11\n"
+                       "*ELSET,ELSET=EBAD\n1,2\n",
+                       "*RIGID BODY,ELSET=EBAD,REF NODE=10,ROT NODE=12\n",
+                       step_static, end_step),
+                   "构造含桁架的 ELSET 输入失败");
+    STRUCT_CHECK(rigid_parse_expect_error("rb_elset_truss.inp", text,
+                                          CCX_ERR_UNSUPPORTED, "三维实体"),
+                 "ELSET 含桁架单元应明确报错");
+    STRUCT_REQUIRE(build_rigid_cube(
+                       text, sizeof(text), "",
+                       "*ELEMENT,TYPE=CPS4,ELSET=PLANE\n2,1,2,3,4\n"
+                       "*ELSET,ELSET=EBAD\n1,2\n",
+                       "*RIGID BODY,ELSET=EBAD,REF NODE=10,ROT NODE=12\n",
+                       step_static, end_step),
+                   "构造含二维实体的 ELSET 输入失败");
+    STRUCT_CHECK(rigid_parse_expect_error("rb_elset_plane.inp", text,
+                                          CCX_ERR_UNSUPPORTED, "三维实体"),
+                 "ELSET 含二维实体单元应明确报错");
+
+    /* ELSET 从节点已被 *EQUATION 作为依赖自由度时应报错。 */
+    STRUCT_REQUIRE(build_rigid_cube(
+                       text, sizeof(text), "",
+                       "*EQUATION\n2\n5,1,1.,4,1,-1.\n",
+                       "*RIGID BODY,ELSET=EALL,REF NODE=9,ROT NODE=10\n",
+                       step_static, end_step),
+                   "构造 ELSET 与方程冲突输入失败");
+    STRUCT_CHECK(rigid_parse_expect_error("rb_elset_equation.inp", text, 0,
+                                          "依赖自由度"),
+                 "ELSET 从节点与已有 *EQUATION 依赖冲突时应明确报错");
+
+    /* ELSET 与等价 NSET 的整体静力结果应一致。 */
+    {
+        const char *rigid_lines[2] = {
+            "*RIGID BODY,ELSET=E2,REF NODE=13,ROT NODE=14\n",
+            "*RIGID BODY,NSET=TOPALL,REF NODE=13,ROT NODE=14\n"
+        };
+        double center_disp[2] = {0.0, 0.0};
+        double reaction_sum[2] = {0.0, 0.0};
+        int k;
+
+        for (k = 0; k < 2; ++k) {
+            size_t used = 0;
+            STRUCT_REQUIRE(struct_append(text, sizeof(text), &used,
+                                         "%s%s", two_cube_mesh,
+                                         rigid_lines[k]),
+                           "构造 ELSET/NSET 等价静力输入失败");
+            STRUCT_REQUIRE(struct_append(
+                               text, sizeof(text), &used,
+                               "*BOUNDARY\n1,1,3\n2,1,3\n3,1,3\n4,1,3\n"
+                               "*STEP\n*STATIC\n*CLOAD\n13,3,-1.\n"
+                               "*END STEP\n"),
+                           "追加 ELSET/NSET 等价静力载荷失败");
+            status = run_structure_case(k == 0 ? "rb_elset_static.inp"
+                                               : "rb_nset_static.inp",
+                                        text, &model, &spec, &result,
+                                        &error);
+            STRUCT_REQUIRE(status == CCX_OK, error.message);
+            {
+                ccx_int center = ccx_model_find_node(&model, 13);
+                center_disp[k] = result.displacements[center * 3 + 2];
+                for (i = 1; i <= 4; ++i) {
+                    ccx_int node = ccx_model_find_node(&model, i);
+                    reaction_sum[k] += result.reactions[node * 3 + 2];
+                }
+            }
+            ccx_static_result_free(&result);
+            ccx_analysis_spec_free(&spec);
+            ccx_model_free(&model);
+        }
+        STRUCT_CHECK(fabs(center_disp[0] - center_disp[1]) < 1.0e-12 &&
+                         fabs(center_disp[0]) > 1.0e-9,
+                     "ELSET 刚性体与等价 NSET 刚性体中心位移应一致");
+        STRUCT_CHECK(fabs(reaction_sum[0] - reaction_sum[1]) < 1.0e-10 &&
+                         fabs(reaction_sum[0] - 1.0) < 1.0e-9,
+                     "ELSET 与等价 NSET 刚性体总反力应一致并平衡外载");
     }
 }
 
@@ -6470,6 +6747,7 @@ int main(int argc, char *argv[])
     test_beam_offset_overall();
     test_beam_pipe_box_offset_overall();
     test_rigid_body_input_and_equations();
+    test_rigid_body_elset();
     test_rigid_body_overall();
     if (g_struct_failures == 0) {
         printf("结构单元测试通过：%d 项检查\n", g_struct_checks);

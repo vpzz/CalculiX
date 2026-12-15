@@ -101,7 +101,7 @@ static int rigid_body_has_dependent_equation(const CcxModel *model,
 
 /*
  * 向模型加入一个 *RIGID BODY 记录并生成对应的线性刚性体多点约束方程。
- * model：模型；nset_name：节点集合名称；ref_node_index：REF NODE 节点数组
+ * model：模型；nset_name：节点集或单元集名称；ref_node_index：REF NODE 节点数组
  * 索引，其坐标作为转动中心；rot_node_index：ROT NODE 节点数组索引，其 1 到
  * 3 自由度作为绕整体 x、y、z 轴的小转动广义坐标；node_indices：节点集合
  * 展开得到的从节点数组索引；node_count：从节点数量；error：错误对象。

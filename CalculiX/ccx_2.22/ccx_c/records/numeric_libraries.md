@@ -363,3 +363,15 @@
 | 单点沙漏稳定 | `src/analysis/nlgeom_solid.c` 既有单点沙漏累加块调用 `ccx_solid_hourglass_stiffness`；`src/elements/solid_geometry.c` 的 `solid_hourglass_shear_modulus` | 单点单元按参考构型累加 `K_hg*u`/`K_hg`，`CAX4R` 含环向项与 `2*pi*r` 测度，`CAX8R` 无沙漏；修正模型 6/7 从 `hyperelastic_poly_c[0]` 与 `hyperelastic_poly_c[1]` 读取初始剪切模量，纯局部标量计算 |
 | 积分点结果与输出 | 复用 `ccx_solid_extrapolate_to_nodes`、`src/analysis/nlgeom_results.c` 和既有输出路径 | 按实际减缩点数（1/1/1/4）输出、单点常值/CAX8R 四点双线性外推、`.dat`/`.frd`/`.sta`/`.cvg` 与增量历史；无新增库调用 |
 | 测试 | `tests/test_nlgeom.c` 新增 2 个辅助函数和 9 个阶段38测试函数并更新拒绝测试 | 仅使用 C 断言、内部单元接口、既有结果数组和文本输出检查；不引入新比较库、Python 依赖或数值库 |
+
+## 阶段39线性刚性体约束扩展后的数值实现登记
+
+阶段39仍只调用 SPOOLES 和 ARPACK，未引入新的外部数值库或线程；`ELSET` 展开、刚性体记录、模态/屈曲/隐式动力投影与输出均复用既有 C 实现和求解器适配层。
+
+| 计算 | 局部实现位置 | 说明 |
+| --- | --- | --- |
+| `ELSET` 展开与去重 | `src/input/input_rigid.c` 的 `rigid_body_expand_elset` | 遍历单元集合并校验三维实体类型，使用 `unsigned char` 节点标记数组按节点索引线性去重，跳过 REF/ROT；仅局部数组和 malloc/calloc，无新增库或线程 |
+| 方程消元与质量/几何/阻尼投影 | 既有 `src/analysis/analysis_static.c` 的 `assemble_element_stiffness`、`resolve_dependent_dof`，`src/analysis/analysis_eigen.c` 与 `src/analysis/dynamics_system.c` 的 `dyn_assemble_element_matrix` | 继续通过 `T^T(·)T` 变换装配刚度、一致质量、几何刚度和阻尼，仅解除刚性体在模态/屈曲/隐式动力及预载路径的入口拒绝；结果收集和输出沿用既有路径 |
+| 屈曲几何刚度零对角正则化 | `src/analysis/analysis_eigen.c`（ARPACK 调用前） | 对 `|diagonal_b| <= 1e-14*max|diagonal_b|` 的自由方程追加对角项 `1e-12*max|diagonal_b|` 到稀疏几何矩阵，避免小秩几何刚度（多零对角）导致 ARPACK `-9999` 不收敛；正则化仅改变零对角方向的无限特征值支路，有限屈曲因子精度不受影响，原矩阵完全为零时仍在 `entry_count_b==0` 明确报错；不改变 ARPACK 适配层接口 |
+| 隐式动力与显式拒绝 | `src/analysis/dynamics.c` | 隐式动力复用既有 SPOOLES/质量方程求解，仅移除刚性体拒绝；显式对角集中质量路径与多点约束产生非对角耦合，入口明确报错，无新增求解器 |
+| 测试 | `tests/test_structures.c`、`tests/test_eigen.c`、`tests/test_dynamics.c` | 仅使用 C 断言、既有模型/结果数组、`ccx_output_write_eigen_results`/`ccx_output_write_results` 文本输出检查和解析公式；不引入新比较库、Python 依赖或数值库 |

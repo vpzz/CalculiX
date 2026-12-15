@@ -771,6 +771,254 @@ static void test_eigen_errors(void)
 }
 
 /*
+ * 检查 *RIGID BODY 在模态和屈曲分析中的解析频率、振型、屈曲因子与预载效应。
+ * 两根竖向 T3D2 桁架连接刚性体顶部的模型具有解析等效质量和刚度；
+ * 六自由度弹簧稳定模型具有解析屈曲因子。
+ */
+static void test_rigid_body_eigen(void)
+{
+    static const char *const two_bar_base =
+        "*NODE\n"
+        "1,0,0,0\n2,2,0,0\n3,0,0,1\n4,2,0,1\n5,1,0,0\n6,10,20,30\n"
+        "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,3\n2,2,4\n"
+        "*NSET,NSET=RIGID\n3,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n100.,0.3\n*DENSITY\n1.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n1.\n"
+        "*BOUNDARY\n1,1,3\n2,1,3\n5,1,2\n6,1,1\n6,3,3\n"
+        "*RIGID BODY,NSET=RIGID,REF NODE=5,ROT NODE=6\n";
+    static const char *const spring_base =
+        "*NODE\n"
+        "1,0,0,0\n2,2,0,0\n3,0,0,1\n4,2,0,1\n5,1,0,0\n6,10,20,30\n"
+        "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,3\n2,2,4\n"
+        "*ELEMENT,TYPE=SPRING1,ELSET=ES1\n3,5\n"
+        "*ELEMENT,TYPE=SPRING1,ELSET=ES2\n4,5\n"
+        "*ELEMENT,TYPE=SPRING1,ELSET=ES3\n5,6\n"
+        "*ELEMENT,TYPE=SPRING1,ELSET=ES4\n6,6\n"
+        "*NSET,NSET=RIGID\n3,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n100.,0.3\n*DENSITY\n1.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n1.\n"
+        "*SPRING,ELSET=ES1\n1\n50.\n"
+        "*SPRING,ELSET=ES2\n2\n60.\n"
+        "*SPRING,ELSET=ES3\n1\n70.\n"
+        "*SPRING,ELSET=ES4\n3\n80.\n"
+        "*BOUNDARY\n1,1,3\n2,1,3\n"
+        "*RIGID BODY,NSET=RIGID,REF NODE=5,ROT NODE=6\n";
+    static const char *const two_cube_base =
+        "*NODE\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "9,0,0,2\n10,1,0,2\n11,1,1,2\n12,0,1,2\n"
+        "13,0.5,0.5,2\n14,0,0,0\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=E1\n1,1,2,3,4,5,6,7,8\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=E2\n2,5,6,7,8,9,10,11,12\n"
+        "*NSET,NSET=TOPALL\n5,6,7,8,9,10,11,12\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n*DENSITY\n1.\n"
+        "*SOLID SECTION,ELSET=E1,MATERIAL=EL\n"
+        "*SOLID SECTION,ELSET=E2,MATERIAL=EL\n"
+        "*BOUNDARY\n1,1,3\n2,1,3\n3,1,3\n4,1,3\n";
+    static const char *const frequency_step =
+        "*STEP\n*FREQUENCY\n1\n*NODE FILE\nU\n*END STEP\n";
+    static const char *const preload_frequency_step =
+        "*STEP\n*STATIC\n*CLOAD\n5,3,-20.\n*END STEP\n"
+        "*STEP\n*FREQUENCY\n1\n*END STEP\n";
+    static const char *const buckle_step =
+        "*STEP\n*BUCKLE\n1\n*CLOAD\n5,3,-20.\n*END STEP\n";
+    static const char *const preload_buckle_step =
+        "*STEP\n*STATIC\n*CLOAD\n5,3,10.\n*END STEP\n"
+        "*STEP\n*BUCKLE\n1\n*CLOAD\n5,3,-20.\n*END STEP\n";
+    char text[8192];
+    char base[1024];
+    char dat_path[1100];
+    char frd_path[1100];
+    char line[256];
+    FILE *file;
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxEigenResult result;
+    CcxError error;
+    double expected;
+    double max_residual;
+    int found;
+    size_t i;
+    int t;
+    int status;
+
+    snprintf(text, sizeof(text), "%s%s", two_bar_base, frequency_step);
+    status = run_eigen_case("rb_rigid_frequency.inp", text, &model, &spec,
+                            &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1, "刚性体双桁架应返回 1 个模态");
+    EIGEN_CHECK(result.free_dof_count == 2,
+                "刚性体双桁架应保留 REF_z 与 ROT_y 两个自由方程");
+    EIGEN_CHECK(fabs(result.eigenvalues[0] - 150.0) < 1.0e-8 * 150.0,
+                "刚性体双桁架一阶特征值应为等效质量 4/3 与刚度 200 的比值 150");
+    EIGEN_CHECK(fabs(result.omegas[0] - sqrt(150.0)) < 1.0e-8,
+                "刚性体双桁架角频率错误");
+    {
+        double refz = result.mode_shapes[4 * 6 + 2];
+        double qy = result.mode_shapes[5 * 6 + 1];
+        double scale = fabs(refz) + fabs(qy);
+        double tolerance;
+
+        EIGEN_CHECK(scale > 1.0e-12, "刚性体双桁架模态振型不应全为零");
+        tolerance = 1.0e-8 * (scale > 1.0 ? scale : 1.0);
+        EIGEN_CHECK(fabs(result.mode_shapes[2 * 6 + 0] - qy) < tolerance &&
+                        fabs(result.mode_shapes[2 * 6 + 2] -
+                             (refz + qy)) < tolerance &&
+                        fabs(result.mode_shapes[3 * 6 + 0] - qy) < tolerance &&
+                        fabs(result.mode_shapes[3 * 6 + 2] -
+                             (refz - qy)) < tolerance,
+                    "刚性体从节点振型应满足 u=u_ref+theta×r");
+        max_residual = 0.0;
+        for (i = 0; i < (size_t)model.equation_count; ++i) {
+            const CcxMpcEquation *equation = &model.equations[i];
+            double residual = 0.0;
+
+            for (t = 0; t < equation->term_count; ++t) {
+                const CcxMpcTerm *term = &equation->terms[t];
+                residual += term->coefficient *
+                            result.mode_shapes[term->node_index * 6 +
+                                               term->dof - 1];
+            }
+            if (fabs(residual) > max_residual) {
+                max_residual = fabs(residual);
+            }
+        }
+        EIGEN_CHECK(max_residual < tolerance,
+                    "刚性体模态振型应精确满足全部刚性体方程");
+    }
+    snprintf(base, sizeof(base), "%s/rb_rigid_frequency_output",
+             g_eigen_workdir);
+    status = ccx_output_write_eigen_results(&model, &spec, &result, base,
+                                            &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    snprintf(dat_path, sizeof(dat_path), "%s.dat", base);
+    snprintf(frd_path, sizeof(frd_path), "%s.frd", base);
+    file = fopen(dat_path, "r");
+    EIGEN_REQUIRE(file != NULL, "刚性体模态 .dat 文件未生成");
+    found = 0;
+    while (fgets(line, sizeof(line), file) != NULL) {
+        if (strstr(line, "E I G E N V A L U E") != NULL) {
+            found = 1;
+        }
+    }
+    fclose(file);
+    EIGEN_CHECK(found, "刚性体模态 .dat 缺少特征值输出表");
+    file = fopen(frd_path, "r");
+    EIGEN_REQUIRE(file != NULL, "刚性体模态 .frd 文件未生成");
+    found = 0;
+    while (fgets(line, sizeof(line), file) != NULL) {
+        if (strstr(line, "DISP") != NULL) {
+            found = 1;
+        }
+    }
+    fclose(file);
+    EIGEN_CHECK(found, "刚性体模态 .frd 缺少位移振型块");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(text, sizeof(text), "%s%s", two_bar_base,
+             preload_frequency_step);
+    status = run_eigen_case("rb_rigid_preload_frequency.inp", text, &model,
+                            &spec, &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1,
+                  "刚性体预载模态应返回 1 个模态");
+    EIGEN_CHECK(fabs(result.eigenvalues[0] - 135.0) < 1.0e-8 * 135.0,
+                "刚性体静力预载 20 后一阶特征值应从 150 降至 135");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(text, sizeof(text),
+             "%s*STEP\n*BUCKLE\n1\n*CLOAD\n5,3,-20.\n*END STEP\n",
+             two_bar_base);
+    status = run_eigen_case("rb_rigid_two_bar_buckle.inp", text, &model,
+                            &spec, &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1 && result.is_buckling,
+                  "刚性体双桁架应返回 1 个屈曲因子");
+    EIGEN_CHECK(fabs(result.eigenvalues[0] - 10.0) < 1.0e-8 * 10.0,
+                "刚性体双桁架屈曲因子应为 200/20=10");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(text, sizeof(text), "%s%s", spring_base, buckle_step);
+    status = run_eigen_case("rb_rigid_buckle.inp", text, &model, &spec,
+                            &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1 && result.is_buckling,
+                  "刚性体弹簧模型应返回 1 个屈曲因子");
+    expected = 4200.0 / 2600.0;
+    EIGEN_CHECK(fabs(result.eigenvalues[0] - expected) <
+                    1.0e-8 * expected,
+                "刚性体弹簧模型屈曲因子应为 21/13");
+    snprintf(base, sizeof(base), "%s/rb_rigid_buckle_output", g_eigen_workdir);
+    status = ccx_output_write_eigen_results(&model, &spec, &result, base,
+                                            &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    snprintf(dat_path, sizeof(dat_path), "%s.dat", base);
+    file = fopen(dat_path, "r");
+    EIGEN_REQUIRE(file != NULL, "刚性体屈曲 .dat 文件未生成");
+    found = 0;
+    while (fgets(line, sizeof(line), file) != NULL) {
+        if (strstr(line, "B U C K L I N G   F A C T O R") != NULL) {
+            found = 1;
+        }
+    }
+    fclose(file);
+    EIGEN_CHECK(found, "刚性体屈曲 .dat 缺少屈曲因子输出表");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(text, sizeof(text), "%s%s", spring_base, preload_buckle_step);
+    status = run_eigen_case("rb_rigid_preload_buckle.inp", text, &model,
+                            &spec, &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1 && result.is_buckling,
+                  "刚性体预载屈曲应返回 1 个屈曲因子");
+    expected = 5500.0 / 2600.0;
+    EIGEN_CHECK(fabs(result.eigenvalues[0] - expected) <
+                    1.0e-8 * expected,
+                "刚性体预载拉应力后屈曲因子应为 5500/2600");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* ELSET 与等价 NSET 的模态特征值应一致。 */
+    {
+        const char *rigid_elset =
+            "*RIGID BODY,ELSET=E2,REF NODE=13,ROT NODE=14\n";
+        const char *rigid_nset =
+            "*RIGID BODY,NSET=TOPALL,REF NODE=13,ROT NODE=14\n";
+        double eigenvalue[2] = {0.0, 0.0};
+        int k;
+
+        for (k = 0; k < 2; ++k) {
+            snprintf(text, sizeof(text), "%s%s%s", two_cube_base,
+                     k == 0 ? rigid_elset : rigid_nset, frequency_step);
+            status = run_eigen_case(k == 0 ? "rb_elset_frequency.inp"
+                                           : "rb_nset_frequency.inp",
+                                    text, &model, &spec, &result, &error);
+            EIGEN_REQUIRE(status == CCX_OK, error.message);
+            EIGEN_REQUIRE(result.mode_count == 1,
+                          "刚性体实体立方体应返回 1 个模态");
+            eigenvalue[k] = result.eigenvalues[0];
+            ccx_eigen_result_free(&result);
+            ccx_analysis_spec_free(&spec);
+            ccx_model_free(&model);
+        }
+        EIGEN_CHECK(fabs(eigenvalue[0] - eigenvalue[1]) <
+                        1.0e-9 * fabs(eigenvalue[1]) &&
+                        eigenvalue[0] > 0.0,
+                    "ELSET 刚性体与等价 NSET 刚性体的模态特征值应一致");
+    }
+}
+
+/*
  * 检查 CAX4R 与 CAX8R 的单自由度轴向模态频率与单元刚度/质量一致性。
  * 矩形轴对称单元 r∈[1,2]、z∈[0,1] 全部径向约束、除节点 3 轴向自由度外
  * 其余轴向自由度全部固定，特征值应等于 K_ii/M_ii。
@@ -1428,6 +1676,7 @@ int main(int argc, char *argv[])
     test_shell_variable_offset_eigen();
     test_beam_offset_eigen();
     test_beam_pipe_box_offset_eigen();
+    test_rigid_body_eigen();
     if (g_eigen_failures == 0) {
         printf("模态与屈曲测试通过：%d 项检查\n", g_eigen_checks);
     } else {

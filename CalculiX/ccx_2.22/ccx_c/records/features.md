@@ -1,4 +1,4 @@
-# 阶段1至阶段9功能与模块对应表（含阶段10至阶段38扩展）
+# 阶段1至阶段9功能与模块对应表（含阶段10至阶段39扩展）
 
 阶段1至阶段9各会话完成报告中的限制已合并去重到 `records/limitations.md`；本文件保留按功能模块和阶段的原始登记。
 
@@ -483,3 +483,16 @@
 | 二维超弹性内核沿用 | `src/analysis/nlgeom_solid.c` 的阶段37平面应变/轴对称/平面应力路径 | 平面应变 `Fzz=1`、轴对称 `Fzz=λθ`、平面应力 `Szz=0` 二分厚度伸长 `λz` 与面内切线缩聚；积分点输出 Green-Lagrange 应变（平面应力含 `Ezz`）和 Cauchy 应力（`σzz≈0`）；死载荷、振幅、`*STATIC,DIRECT`、多增量、`*STEP,INC`、线搜索/回退、齐次 MPC 与输出复用既有框架 |
 | 结果输出 | 复用 `ccx_solid_extrapolate_to_nodes`、`src/analysis/nlgeom_results.c`、`src/output/*` | 积分点数量 1/1/1/4；单点常值外推、`CAX8R` 四点双线性外推；`.dat`/`.frd`/`.sta`/`.cvg`、增量历史、PEEQ（零）、`ROT`/`NT` 沿用既有路径 |
 | 测试与官方算例 | `tests/test_nlgeom.c`（阶段38新增 9 个测试函数与 2 个辅助；更新 `test_2d_nlgeom_rejections`） | 覆盖四类型正例/小载荷等效、全部 13 组超弹性模型、均匀场与完全积分一致、零切线/K_hg 一致、纯沙漏/刚体/常应变/切线对称与中心差分、畸变网格、CPE4R 平面应变双轴/单轴/剪切解析、CPS4R 平面应力单轴解析、CAX4R/CAX8R 均匀拉伸解析、CAX4R/CAX8R 厚壁圆筒大变形压力与完全积分对比、压力振幅/INC/DIRECT/重力/离心/大压缩回退、单点/四点输出与增量历史、错误边界；`test_nlgeom` 4250→6102 项（+1852），自建断言合计 31561→33413 项；阶段38未新增官方算例（无仅依赖已支持组合的二维减缩超弹性独立输入），保持 22 个官方算例、49 项比较和阶段9集成检查 4 组全部回归通过 |
+
+## 阶段39线性刚性体约束 ELSET 与模态/屈曲/动力扩展
+
+以下功能在阶段38之后新增，当前有效限制以 `records/limitations.md` 的阶段10至阶段39节为准。
+
+| 功能 | 模块/接口 | 说明与验证 |
+| --- | --- | --- |
+| `ELSET` 单元集展开 | `src/input/input_rigid.c` 的 `handle_rigid_body`、新增局部 `rigid_body_expand_elset`；`src/model/model_rigid.c`、`include/model.h` 的集合名称注释 | `*RIGID BODY` 现支持 `NSET` 或 `ELSET` 二选一，同时给出或都未给出、未知集合、空集合、步内出现、缺 REF/ROT、非整数节点号、未知选项均明确报错；`ELSET` 仅允许三维实体单元（桁架、梁、壳、二维实体等明确报错），展开集合内单元全部节点，按节点数组索引去重，跳过 REF NODE 与 ROT NODE；`NSET` 原有展开、跳过 REF/ROT、REF=ROT 和重复依赖检查行为保持不变；记录保存定义所用集合名称 |
+| 多刚性体与冲突 | 复用 `ccx_model_add_rigid_body`、`ccx_model_validate_rigid_bodies` 与 `resolve_dependent_dof` | 支持多个不同从节点/REF/ROT 的 `*RIGID BODY` 块和 ELSET/NSET 混用；从节点自由度与已有刚性体或 `*EQUATION`/`*KINEMATIC` 方程依赖冲突、重复依赖、循环依赖、依赖自由度被固定等按既有规则明确报错；`ELSET` 与 `*EQUATION` 冲突和两个重叠 ELSET 刚性体块报错已测试；REF=ROT 与集合内 REF/ROT 跳过语义保持 |
+| 模态/屈曲与静力预载 | `src/input/input.c` 解析末校验、`src/analysis/analysis.c`、`src/analysis/analysis_static.c`、`src/analysis/analysis_eigen.c`、`src/analysis/nlgeom.c` | 移除模态/屈曲/预载组合的刚性体专用拒绝；线性小转动 MPC 经既有活动自由度掩码、依赖自由度消元和 `assemble_element_stiffness` 变换装配刚度、一致质量、几何刚度与阻尼；直接频率/屈曲和线性静力预载后频率/屈曲均支持（预载位移/应力/预应力传递、参考载荷几何刚度）；`ELSET` 与等价 `NSET` 模态一致；NLGEOM、材料非线性（塑性/超弹性/蠕变）、接触/绑定组合仍明确拒绝；屈曲几何刚度矩阵零对角自由度的情形在 `analysis_eigen.c` 中按 `1e-12*max|diag|` 对角正则化以稳定小秩几何刚度的 ARPACK 求解（物理有限屈曲因子不变） |
+| 隐式/显式动力学 | `src/analysis/dynamics.c` | 隐式 HHT-α 支持实体节点线性刚性体：质量矩阵、阻尼（Rayleigh/阻尼器）、载荷向量、初始条件/预载初始位移和输出均经既有展开变换装配；显式动力因对角集中质量与多点约束产生非对角耦合而明确拒绝；预载后隐式动力与双自由度广义转角动力测试通过 |
+| 结果与输出 | 复用 `src/output/output_dat.c`、`output_frd.c`、`output_dynamic.c`、`analysis_results.c` | 模态/屈曲振型与动力快照继续按既有 `DISP` 输出，ROT NODE 的 1～3 自由度广义转角在 `U`/`DISP` 中写出；实体刚性体模型 `ROT` 输出按物理转动自由度（零）输出且 `ROT`/`NT` 打印块包含从节点和主节点；动力 `NT` 取节点初始温度并覆盖 REF/ROT 主节点；模态/屈曲仍只支持位移振型 FRD 输出和无新增 DAT 分量打印 |
+| 测试与官方算例 | `tests/test_structures.c`（新增 `test_rigid_body_elset`，扩展 `test_rigid_body_input_and_equations`）、`tests/test_eigen.c`（新增 `test_rigid_body_eigen`）、`tests/test_dynamics.c`（新增 `test_rigid_body_dynamics`） | 覆盖 ELSET 解析/展开/去重/跳过 REF-ROT/多块/重叠冲突/混用单元/与方程冲突/与等价 NSET 静力一致；解析模态特征值 150、预载后 135、双桁架屈曲 10、弹簧稳定模型屈曲 21/13、拉应力预载后屈曲 5500/2600、ELSET/NSET 模态一致；隐式自由振动与预载响应解析、双自由度预载广义转角响应、ROT/NT 输出和显式拒绝；自建断言合计 33413→33642（`test_structures` 11357→11495、`test_eigen` 1432→1465、`test_dynamics` 398→456，其余不变）；阶段39未新增官方自动算例（官方 `beamrb`/`beamrb2` 依赖 NLGEOM 大转动），保持 22 个官方算例、49 项比较与阶段9集成检查 4 组全部回归通过 |

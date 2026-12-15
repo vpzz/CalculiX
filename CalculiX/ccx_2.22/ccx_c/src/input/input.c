@@ -1060,12 +1060,9 @@ static int validate_final_state(CcxParserState *state)
         return state->error->code;
     }
     if (state->model->rigid_body_count > 0) {
-        if (state->spec->nlgeom || !state->spec->has_static ||
-            state->spec->has_dynamic || state->spec->has_frequency ||
-            state->spec->has_buckle) {
+        if (state->spec->nlgeom) {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "*RIGID BODY 本阶段只支持线性静力分析，不支持几何"
-                          "非线性、模态、屈曲或动力组合");
+                          "*RIGID BODY 线性刚性体约束不支持几何非线性（NLGEOM）");
             return state->error->code;
         }
         if (ccx_model_has_material_nonlinearity(state->model) ||

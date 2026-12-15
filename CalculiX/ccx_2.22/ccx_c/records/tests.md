@@ -1,4 +1,4 @@
-# 阶段1至阶段9及阶段10至阶段38扩展测试登记与运行状态
+# 阶段1至阶段9及阶段10至阶段39扩展测试登记与运行状态
 
 当前阶段状态、未提交改动和下一次会话的接续入口见 `records/status.md`。
 
@@ -16,7 +16,7 @@ make -C CalculiX/ccx_2.22/ccx_c test
 
 - 测试程序输出的“X 项检查”是 `test_core.c`、`test_solids.c`、`test_structures.c`、`test_eigen.c`、`test_nlgeom.c`、`test_material.c`、`test_contact.c`、`test_dynamics.c` 中 `CHECK`/`REQUIRE` 宏实际执行的断言次数，以及 `test_beam_section.c` 和 `test_hyperelastic.c` 自身的检查次数；不是测试算例数量，也不是官方算例数量。
 - 很多检查位于单元、节点、自由度或积分点循环内部，因此一次测试函数会累计大量检查。例如 `test_structures.c` 有多个测试函数，当前累计 11357 次断言检查。
-- 当前干净构建后自建测试的断言次数为：`test_core` 427、`test_solids` 5796、`test_structures` 11357、`test_eigen` 1432、`test_nlgeom` 6102、`test_material` 5978、`test_contact` 241、`test_dynamics` 398、`test_beam_section` 78、`test_hyperelastic` 1604，合计 33413 次（阶段38更新）。
+- 当前干净构建后自建测试的断言次数为：`test_core` 427、`test_solids` 5796、`test_structures` 11495、`test_eigen` 1465、`test_nlgeom` 6102、`test_material` 5978、`test_contact` 241、`test_dynamics` 456、`test_beam_section` 78、`test_hyperelastic` 1604，合计 33642 次（阶段39更新）。
 - 官方算例由 `tests/run_official_truss.sh`、`tests/run_official_solids.sh`、`tests/run_official_structures.sh`、`tests/run_official_eigen.sh`、`tests/run_official_nlgeom.sh`、`tests/run_official_dynamics.sh` 和 `tests/run_official_pipe.sh` 单独运行，每个比较项输出独立 `PASS`，不计入上述自建断言次数。
 - 阶段9集成检查由 `tests/check_phase9_integration.py` 运行，输出 4 组 `PASS`，不计入上述 C 断言次数，也不计入官方算例比较项。
 
@@ -630,3 +630,15 @@ make -C CalculiX/ccx_2.22/ccx_c test
 | `test_2d_reduced_hyperelastic_output` | CPS4R 单点平面应力输出（应变/Cauchy 解析、常值外推、两增量历史、`.dat`/`.frd`/`.sta`/`.cvg`）；CAX8R 2x2 四点均匀场/双线性外推和输出块 | 通过 |
 | `test_2d_reduced_hyperelastic_rejections` | 四种减缩类型与 `*PLASTIC`/`*CREEP` 共存、超弹性 + 温度、超弹性 + 接触/绑定（含 CAX8R 8 节点模板）、`D_i=0`/温度依赖/`N=4`/多项式温度数据、未启用 `NLGEOM` 均明确拒绝；旧 `test_2d_nlgeom_rejections` 更新为保留减缩 + 塑性/蠕变/温度/接触绑定拒绝 | 通过；`test_nlgeom` 共 6102 项检查，自建断言合计 33413 项 |
 | 回归与完整验证 | 阶段1至阶段37全部自建测试、22 个官方算例 49 项比较、阶段9集成检查 4 组；阶段38 `make clean` + `make test`、ASan/UBSan 完整 `make test`、恢复普通干净构建后再次完整 `make test` | 全部通过；阶段38未新增官方算例 |
+
+## 阶段39线性刚性体约束 ELSET 与模态/屈曲/动力扩展自建测试
+
+阶段39未新建独立 C 测试程序；在 `tests/test_structures.c` 新增 `test_rigid_body_elset` 并扩展 `test_rigid_body_input_and_equations`，在 `tests/test_eigen.c` 新增 `test_rigid_body_eigen`，在 `tests/test_dynamics.c` 新增 `test_rigid_body_dynamics`。自建断言总数由 33413 增至 33642（`test_structures` 11357→11495，+138；`test_eigen` 1432→1465，+33；`test_dynamics` 398→456，+58；`test_core` 427、`test_solids` 5796、`test_nlgeom` 6102、`test_material` 5978、`test_contact` 241、`test_beam_section` 78、`test_hyperelastic` 1604 保持不变）。
+
+| 测试程序/函数 | 覆盖范围 | 参考结果 |
+| --- | --- | --- |
+| `test_structures` `test_rigid_body_elset` | `ELSET` 单 C3D8 立方体展开 8 节点/24 方程、保存集合名、节点不重复且来自单元；ELSET 中 REF NODE 跳过（7 节点/21 方程）；两个共享节点 C3D8 去重为 12 节点/36 方程；两个不相交 ELSET 的 C3D4 刚性体块各 4 节点/24 方程；重复 ELSET 块依赖冲突；NSET+ELSET 同给、未知 ELSET、ELSET 含 T3D2 或 CPS4、ELSET 从节点与已有 `*EQUATION` 冲突；两 C3D8 堆叠整体静力下 ELSET 与等价 NSET 的中心位移、总反力一致 | 全部通过 |
+| `test_structures` `test_rigid_body_input_and_equations`（更新） | 原 NSET 缺项/未知/非整数/未知选项/步内/重复依赖、REF=ROT、梁/二维节点拒绝保持；ELSET 引用未知单元集报错；NLGEOM/材料非线性/接触绑定拒绝消息更新；动力、模态、静力预载后模态/动力输入解析成功并检查 `has_dynamic`/`has_frequency`/`has_preload` 与记录计数 | 全部通过 |
+| `test_eigen` `test_rigid_body_eigen` | 两根竖向 T3D2（E=100、A=1、L=1、ρ=1、k=100）与刚性体组成 2 自由度系统：直接模态特征值 150（REF_z 质量 2/3、ROT_y 质量 4/3、刚度 200）、振型满足刚性体方程与 `u=u_ref+theta×r`、`.dat` 特征值表与 `.frd` DISP 块；静力预载 20 后特征值 135；双桁架参考压缩 20 的屈曲因子 10；六自由度弹簧稳定模型屈曲因子 21/13 与 `.dat` 屈曲表；预载拉伸 10 后屈曲因子 5500/2600；两 C3D8 堆叠 ELSET 与等价 NSET 模态特征值一致 | 全部通过 |
+| `test_dynamics` `test_rigid_body_dynamics` | 单自由度（自由方程 1，ω²=300）隐式自由振动初始速度 1 的末态位移等于 `sin(ωt)/ω`；静力预载位移 0.1 后隐式自由振动等于 `0.1 cos(ωt)`；双自由度（REF_z、ROT_y，ω²=150）预载力矩使 ROT_y 初始 0.2，动力末态满足 `0.2 cos(sqrt(150)t)` 且从节点满足 `u=u_ref+theta×r`；双自由度动力 `.dat`/`.frd` 的 `U`（ROT NODE 广义转角）、`ROT`（零物理转角）、`NT`（ROT NODE 主节点初始温度 25）输出与数值检查；显式动力+刚性体明确报错 | 全部通过 |
+| 回归与官方算例 | 阶段1至阶段38全部自建测试；22 个官方算例 49 项比较；阶段9集成检查 4 组；阶段39 `make clean` + `make test`、ASan/UBSan 完整 `make test`、恢复普通干净构建后再次完整 `make test` | 全部通过；阶段39未新增官方自动算例（`beamrb`/`beamrb2` 依赖 NLGEOM 大转动），保持 22 个官方算例、49 项比较 |

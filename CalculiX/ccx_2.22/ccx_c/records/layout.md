@@ -223,3 +223,10 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 修改 `src/analysis/nlgeom.c`：新增 `model_has_plastic_or_creep` 辅助，`nl_validate_geometry` 对二维 NLGEOM 超弹性开放完全积分类型，仍拒绝二维减缩超弹性、二维超弹性与塑性/蠕变材料共存、温度、接触/绑定组合；`src/analysis/nlgeom_internal.h` 增加 `nl_solid_2d_hyperelastic_supported` 声明。
 - 修改 `tests/test_nlgeom.c`：新增阶段37超弹性解析参考、单单元缓存/等效模量/切线能量辅助和 12 个测试函数，更新 `test_2d_nlgeom_rejections` 中减缩与材料/温度组合消息；`test_nlgeom` 增至 4250 项检查。
 - 阶段37未改动 `Makefile`、公开头文件位置、旧 `src/`、旧 `test/` 或其他模块源文件；三维/非实体原有超弹性路径和既有拆分布局不变。
+
+## 阶段39源文件与模块变化
+
+- 阶段39未新增源文件、内部头文件或测试程序，仍在阶段26目录结构下工作，`src/` 下保持 56 个 `.c` 文件和 10 个内部 `.h` 文件，所有 `.c` 文件不超过 1500 行。
+- 修改 `src/input/input_rigid.c`：新增文件内静态函数 `rigid_body_expand_elset`（带中文函数注释），`handle_rigid_body` 支持 `NSET`/`ELSET` 二选一、三维实体单元类型校验、节点去重与 REF/ROT 跳过。
+- 修改 `include/model.h` 与 `src/model/model_rigid.c` 的注释说明（不改变公开接口签名或结构布局）；修改 `src/input/input.c`、`src/analysis/analysis.c`、`src/analysis/analysis_static.c`、`src/analysis/analysis_eigen.c`、`src/analysis/dynamics.c` 的刚性体路径校验/入口，其中 `analysis_eigen.c` 新增屈曲零对角几何刚度正则化逻辑（无新函数）。
+- 修改 `tests/test_structures.c`、`tests/test_eigen.c`、`tests/test_dynamics.c` 增加阶段39测试；`Makefile` 与构建规则不变。

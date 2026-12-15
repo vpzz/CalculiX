@@ -446,9 +446,10 @@ int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
         ccx_error_set(error, CCX_ERR_INPUT, 0, "当前分析步不是 *DYNAMIC");
         return error->code;
     }
-    if (model->rigid_body_count > 0) {
+    if (model->rigid_body_count > 0 && spec->dynamic_explicit) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "*RIGID BODY 暂不支持结构动力学分析");
+                      "*RIGID BODY 暂不支持显式动力学分析（多点约束集中质量"
+                      "产生非对角耦合，无法保持对角质量路径）");
         return error->code;
     }
     if (spec->nlgeom) {

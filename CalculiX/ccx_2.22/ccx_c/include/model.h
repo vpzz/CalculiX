@@ -283,7 +283,7 @@ typedef struct CcxMpcEquation {
 
 /*
  * 线性刚性体约束记录（*RIGID BODY）。
- * nset 为定义的节点集合名称；ref_node_index 为平移参考节点数组索引，同时提供
+ * nset 为定义所用的节点集合或单元集合名称；ref_node_index 为平移参考节点数组索引，同时提供
  * 转动中心坐标；rot_node_index 为转动广义坐标节点数组索引，其 1 到 3 自由度
  * 分别作为绕整体 x、y、z 轴的小转动分量；node_indices 为被约束的从节点数组
  * 索引（已排除 REF NODE 与 ROT NODE），由模型拥有。

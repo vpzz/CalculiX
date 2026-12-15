@@ -64,11 +64,6 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
     ccx_static_result_init(&pre_result);
     ccx_static_result_init(&ref_result);
     is_buckling = spec->has_buckle;
-    if (model->rigid_body_count > 0) {
-        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "*RIGID BODY 暂不支持模态或屈曲分析");
-        return error->code;
-    }
     if (ccx_model_has_material_nonlinearity(model)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "模态或屈曲暂不支持材料非线性模型");
@@ -465,6 +460,54 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
                                   : "模型质量矩阵为空");
         status = error->code;
         goto cleanup;
+    }
+    if (is_buckling) {
+        double max_b_diagonal = 0.0;
+        double regularization;
+
+        for (i = 0; i < (size_t)free_count; ++i) {
+            if (fabs(diagonal_b[i]) > max_b_diagonal) {
+                max_b_diagonal = fabs(diagonal_b[i]);
+            }
+        }
+        if (max_b_diagonal > 0.0) {
+            regularization = 1.0e-12 * max_b_diagonal;
+            for (i = 0; i < (size_t)free_count; ++i) {
+                if (fabs(diagonal_b[i]) >
+                    max_b_diagonal * 1.0e-14) {
+                    continue;
+                }
+                if (entry_count_b == entry_capacity_b) {
+                    size_t new_capacity = (entry_capacity_b == 0)
+                                              ? 256
+                                              : entry_capacity_b * 2;
+                    CcxSolverEntry *new_entries;
+
+                    if (new_capacity < entry_capacity_b ||
+                        new_capacity > SIZE_MAX / sizeof(*entries_b)) {
+                        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                                      "屈曲几何刚度正则化条目过多");
+                        status = error->code;
+                        goto cleanup;
+                    }
+                    new_entries = (CcxSolverEntry *)realloc(
+                        entries_b, new_capacity * sizeof(*entries_b));
+                    if (new_entries == NULL) {
+                        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                                      "分配屈曲几何刚度正则化条目失败");
+                        status = error->code;
+                        goto cleanup;
+                    }
+                    entries_b = new_entries;
+                    entry_capacity_b = new_capacity;
+                }
+                entries_b[entry_count_b].row = (ccx_int)i;
+                entries_b[entry_count_b].col = (ccx_int)i;
+                entries_b[entry_count_b].value = regularization;
+                ++entry_count_b;
+                diagonal_b[i] = regularization;
+            }
+        }
     }
     if (!is_buckling) {
         double max_mass = 0.0;

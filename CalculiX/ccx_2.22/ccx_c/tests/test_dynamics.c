@@ -2634,6 +2634,195 @@ static void test_beam_pipe_box_offset_dynamics(void)
 }
 
 /*
+ * 检查 *RIGID BODY 在隐式动力学中的解析响应、预载路径、质量投影一致性和
+ * ROT/NT 输出，并验证显式动力学明确拒绝。
+ * 两根竖向桁架与刚性体组成等效单/双自由度系统：两桁架 k=100，
+ * 顶部节点质量各 1/3，REF_z 等效质量 2/3、刚度 200（omega^2=300），
+ * ROT_y 等效质量 4/3、刚度 200（omega^2=150）。
+ */
+static void test_rigid_body_dynamics(void)
+{
+    static const char *const sdof_base =
+        "*NODE\n"
+        "1,0,0,0\n2,2,0,0\n3,0,0,1\n4,2,0,1\n5,1,0,0\n6,10,20,30\n"
+        "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,3\n2,2,4\n"
+        "*NSET,NSET=RIGID\n3,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n100.,0.3\n*DENSITY\n1.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n1.\n"
+        "*BOUNDARY\n1,1,3\n2,1,3\n5,1,2\n6,1,3\n"
+        "*RIGID BODY,NSET=RIGID,REF NODE=5,ROT NODE=6\n";
+    static const char *const two_dof_base =
+        "*NODE\n"
+        "1,0,0,0\n2,2,0,0\n3,0,0,1\n4,2,0,1\n5,1,0,0\n6,10,20,30\n"
+        "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,3\n2,2,4\n"
+        "*NSET,NSET=RIGID\n3,4\n"
+        "*MATERIAL,NAME=EL\n*ELASTIC\n100.,0.3\n*DENSITY\n1.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n1.\n"
+        "*BOUNDARY\n1,1,3\n2,1,3\n5,1,2\n6,1,1\n6,3,3\n"
+        "*RIGID BODY,NSET=RIGID,REF NODE=5,ROT NODE=6\n";
+    char text[8192];
+    char base[1024];
+    char dat_path[1100];
+    char frd_path[1100];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxError error;
+    double omega;
+    double expected;
+    double frd_disp[18];
+    double frd_rot[18];
+    double frd_temp[6];
+    double dat_rot[18];
+    double dat_temp[6];
+    ccx_int node5;
+    ccx_int node6;
+    ccx_int node3;
+    ccx_int node4;
+    int status;
+    size_t i;
+
+    /* 单自由度自由振动：初始速度 1，u(t)=sin(omega*t)/omega。 */
+    snprintf(text, sizeof(text),
+             "%s"
+             "*INITIAL CONDITIONS,TYPE=VELOCITY\n"
+             "3,3,1.\n4,3,1.\n5,3,1.\n"
+             "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.1\n"
+             "*NODE PRINT\nU\n*END STEP\n",
+             sdof_base);
+    status = run_dyn_case("rb_rigid_dyn_free.inp", text, &model, &spec,
+                          &result, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    DYN_CHECK(result.free_dof_count == 1 && result.is_dynamic &&
+                  !result.is_explicit,
+              "刚性体单自由度模型应只有一个隐式动力自由方程");
+    omega = sqrt(300.0);
+    expected = sin(omega * 0.1) / omega;
+    node5 = ccx_model_find_node(&model, 5);
+    DYN_CHECK(fabs(result.displacements[node5 * 3 + 2] - expected) <=
+                  1.0e-3 * fabs(expected),
+              "刚性体自由振动位移应与解析 sin(omega*t)/omega 一致");
+    for (i = 1; i <= 3; ++i) {
+        ccx_int node = ccx_model_find_node(&model, (ccx_int)i);
+        if (i == 1 || i == 2) {
+            continue;
+        }
+        DYN_CHECK(fabs(result.displacements[node * 3 + 2] -
+                       result.displacements[node5 * 3 + 2]) < 1.0e-10,
+                  "刚性体从节点位移应等于 REF 节点位移");
+    }
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 静力预载后接隐式动力：初始位移 0.1，u(t)=0.1*cos(omega*t)。 */
+    snprintf(text, sizeof(text),
+             "%s"
+             "*STEP\n*STATIC\n*CLOAD\n5,3,20.\n*END STEP\n"
+             "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.1\n"
+             "*NODE PRINT\nU\n*END STEP\n",
+             sdof_base);
+    status = run_dyn_case("rb_rigid_dyn_preload.inp", text, &model, &spec,
+                          &result, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    DYN_CHECK(spec.has_preload && result.free_dof_count == 1,
+              "刚性体静力预载后应形成隐式动力预载路径");
+    expected = 0.1 * cos(omega * 0.1);
+    node5 = ccx_model_find_node(&model, 5);
+    DYN_CHECK(fabs(result.displacements[node5 * 3 + 2] - expected) <=
+                  2.0e-3 * fabs(expected),
+              "刚性体预载后自由振动位移应与 0.1*cos(omega*t) 一致");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 双自由度预载转动响应及 ROT/NT 输出：ROT_y 初始 0.2，omega^2=150。 */
+    snprintf(text, sizeof(text),
+             "%s"
+             "*INITIAL CONDITIONS,TYPE=TEMPERATURE\n6,25.\n"
+             "*STEP\n*STATIC\n*CLOAD\n6,2,40.\n*END STEP\n"
+             "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.1\n"
+             "*NODE FILE\nU,ROT,NT\n*NODE PRINT\nU,ROT,NT\n"
+             "*END STEP\n",
+             two_dof_base);
+    status = run_dyn_case("rb_rigid_dyn_rot.inp", text, &model, &spec,
+                          &result, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    DYN_CHECK(result.free_dof_count == 2 && spec.node_file_rot &&
+                  spec.node_file_nt && spec.node_print_rot &&
+                  spec.node_print_nt,
+              "刚性体双自由度预载动力应保留两个自由方程并登记 ROT/NT 输出");
+    node3 = ccx_model_find_node(&model, 3);
+    node4 = ccx_model_find_node(&model, 4);
+    node5 = ccx_model_find_node(&model, 5);
+    node6 = ccx_model_find_node(&model, 6);
+    expected = 0.2 * cos(sqrt(150.0) * 0.1);
+    DYN_CHECK(fabs(result.displacements[node6 * 3 + 1] - expected) <=
+                  2.0e-3 * fabs(expected),
+              "ROT NODE 广义转角应满足 0.2*cos(sqrt(150)*t)");
+    DYN_CHECK(fabs(result.displacements[node3 * 3 + 2] - expected) <
+                  2.0e-3 * fabs(expected) &&
+                  fabs(result.displacements[node4 * 3 + 2] + expected) <
+                      2.0e-3 * fabs(expected) &&
+                  fabs(result.displacements[node5 * 3 + 2]) < 1.0e-10,
+              "刚性体从节点位移应符合 u=u_ref+theta×r 且 REF_z 保持为零");
+    snprintf(base, sizeof(base), "%s/rb_rigid_dyn_rot", g_dyn_workdir);
+    status = ccx_output_write_results(&model, &spec, &result, base, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    snprintf(dat_path, sizeof(dat_path), "%s.dat", base);
+    snprintf(frd_path, sizeof(frd_path), "%s.frd", base);
+    DYN_CHECK(file_contains(dat_path, "rotations (rotx,roty,rotz)") &&
+                  file_contains(dat_path, "temperatures for set ALL and time"),
+              "刚性体动力 DAT 应包含 ROT 与 NT 输出块");
+    DYN_REQUIRE(read_frd_last_block(frd_path, "DISP", &model, 3, frd_disp),
+                "刚性体动力 FRD 应包含 DISP 块");
+    DYN_CHECK(fabs(frd_disp[node6 * 3 + 1] - expected) <=
+                  2.0e-3 * fabs(expected) &&
+                  fabs(frd_disp[node3 * 3 + 2] - expected) <=
+                      2.0e-3 * fabs(expected),
+              "FRD 位移输出应在 ROT NODE 写出广义转角并在从节点写出刚性位移");
+    DYN_REQUIRE(read_frd_last_block(frd_path, "ROT", &model, 3, frd_rot),
+                "刚性体动力 FRD 应包含 ROT 块");
+    for (i = 0; i < (size_t)model.node_count * 3; ++i) {
+        DYN_CHECK(fabs(frd_rot[i]) < 1.0e-12,
+                  "实体刚性体模型没有物理转动自由度，ROT 输出应为零");
+    }
+    DYN_REQUIRE(read_frd_last_block(frd_path, "NDTEMP", &model, 1, frd_temp),
+                "刚性体动力 FRD 应包含 NDTEMP 块");
+    DYN_CHECK(fabs(frd_temp[node6] - 25.0) < 1.0e-6 &&
+                  fabs(frd_temp[node5]) < 1.0e-12,
+              "刚性体动力 FRD 温度应取节点初始温度并覆盖主节点");
+    DYN_REQUIRE(read_dat_last_nodal_block(dat_path, "rotations (rotx",
+                                          &model, 3, dat_rot),
+                "刚性体动力 DAT 应包含节点转角数据");
+    for (i = 0; i < (size_t)model.node_count * 3; ++i) {
+        DYN_CHECK(fabs(dat_rot[i]) < 1.0e-12,
+                  "实体刚性体 DAT 的 ROT 数据应为零");
+    }
+    DYN_REQUIRE(read_dat_last_nodal_block(dat_path, "temperatures for set",
+                                          &model, 1, dat_temp),
+                "刚性体动力 DAT 应包含节点温度数据");
+    DYN_CHECK(fabs(dat_temp[node6] - 25.0) < 1.0e-6 &&
+                  fabs(dat_temp[node5]) < 1.0e-12,
+              "刚性体动力 DAT 温度应覆盖 ROT NODE 主节点");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 显式动力学与刚性体组合应明确报错。 */
+    snprintf(text, sizeof(text),
+             "%s*STEP\n*DYNAMIC,EXPLICIT\n0.001,0.1\n*END STEP\n",
+             sdof_base);
+    status = run_dyn_case("rb_rigid_dyn_explicit.inp", text, &model, &spec,
+                          &result, &error);
+    DYN_CHECK(status != CCX_OK && strstr(error.message, "显式") != NULL,
+              "刚性体与显式动力学组合应明确报错");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
+/*
  * 运行全部阶段8结构动力学测试。
  * argc、argv：命令行参数，可选第一个参数为测试工作目录。
  * 返回值：全部通过返回 0，否则返回 1。
@@ -2662,6 +2851,7 @@ int main(int argc, char *argv[])
     test_beam_pipe_box_offset_dynamics();
     test_dynamic_temperature_output();
     test_dynamic_peeq_output();
+    test_rigid_body_dynamics();
     if (g_dyn_failures == 0) {
         printf("结构动力学测试通过：%d 项检查\n", g_dyn_checks);
     } else {

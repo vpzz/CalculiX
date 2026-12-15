@@ -381,7 +381,7 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
         (spec->nlgeom || ccx_model_has_material_nonlinearity(model) ||
          model->contact_pair_count > 0 || model->tie_count > 0)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "*RIGID BODY 仅支持线性静力，不支持几何/材料/接触非线性组合");
+                      "*RIGID BODY 不支持几何非线性、材料非线性或接触/绑定组合");
         return error->code;
     }
     if (spec->nlgeom || ccx_model_has_material_nonlinearity(model) ||
