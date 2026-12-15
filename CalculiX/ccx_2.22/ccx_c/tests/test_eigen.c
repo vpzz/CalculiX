@@ -3694,6 +3694,163 @@ static void test_mass_eigen(void)
                 "仅有 MASS 的模型应因刚度矩阵为空而报错");
 }
 
+/*
+ * 检查各向异性/正交各向异性三维实体模态、预载模态和屈曲路径使用对应刚度矩阵。
+ */
+static void test_anisotropic_eigen(void)
+{
+    static const char *const prefix =
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n"
+        "*NSET,NSET=BOT\n1,2,3,4\n";
+    static const char *const iso_material =
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.\n*DENSITY\n1.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n*BOUNDARY\nBOT,1,6\n";
+    static const char *const aniso_material =
+        "*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ANISOTROPIC\n"
+        "1000,0,1000,0,0,1000,0,0,0,500,0,0,0,0,500,0,0,0,0,0,500\n"
+        "*DENSITY\n1.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n*BOUNDARY\nBOT,1,6\n";
+    static const char *const stiff_aniso_material =
+        "*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ANISOTROPIC\n"
+        "2000,0,2000,0,0,2000,0,0,0,1000,0,0,0,0,1000,0,0,0,0,0,1000\n"
+        "*DENSITY\n1.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n*BOUNDARY\nBOT,1,6\n";
+    static const char *const ortho_material =
+        "*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ORTHO\n"
+        "1000,0,1000,0,0,1000,500,500,500\n"
+        "*DENSITY\n1.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n*BOUNDARY\nBOT,1,6\n";
+    static const char *const step_frequency =
+        "*STEP\n*FREQUENCY\n1\n*END STEP\n";
+    static const char *const step_preload =
+        "*STEP\n*STATIC\n*DLOAD\n1,P2,100.\n*END STEP\n"
+        "*STEP\n*FREQUENCY\n1\n*END STEP\n";
+    static const char *const step_buckle =
+        "*STEP\n*BUCKLE\n1,1.e-8\n*DLOAD\n1,P2,1.\n*END STEP\n";
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxEigenResult result;
+    CcxError error;
+    char text[4096];
+    double omega_iso;
+    double omega_aniso;
+    double omega_pre_iso;
+    double omega_pre_aniso;
+    double lambda_aniso;
+    double lambda_buckle_iso;
+    double lambda_buckle_aniso;
+    int status;
+
+    snprintf(text, sizeof(text), "%s%s%s", prefix, iso_material,
+             step_frequency);
+    status = run_eigen_case("aniso_eigen_iso.inp", text, &model, &spec,
+                            &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1, "各向同性参考应返回一个模态");
+    omega_iso = result.omegas[0];
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(text, sizeof(text), "%s%s%s", prefix, aniso_material,
+             step_frequency);
+    status = run_eigen_case("aniso_eigen_aniso.inp", text, &model, &spec,
+                            &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1, "各向异性立方体应返回一个模态");
+    omega_aniso = result.omegas[0];
+    lambda_aniso = result.eigenvalues[0];
+    EIGEN_CHECK(fabs(omega_aniso - omega_iso) <=
+                    1.0e-8 * fabs(omega_iso),
+                "各向异性各向同性退化模态频率应与各向同性一致");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(text, sizeof(text), "%s%s%s", prefix, ortho_material,
+             step_frequency);
+    status = run_eigen_case("aniso_eigen_ortho.inp", text, &model, &spec,
+                            &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1, "正交各向异性立方体应返回一个模态");
+    EIGEN_CHECK(fabs(result.omegas[0] - omega_iso) <=
+                    1.0e-8 * fabs(omega_iso),
+                "正交各向异性退化模态频率应与各向同性一致");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(text, sizeof(text), "%s%s%s", prefix, stiff_aniso_material,
+             step_frequency);
+    status = run_eigen_case("aniso_eigen_stiff.inp", text, &model, &spec,
+                            &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1, "刚度加倍各向异性立方体应返回模态");
+    EIGEN_CHECK(fabs(result.eigenvalues[0] - 2.0 * lambda_aniso) <=
+                    1.0e-6 * fabs(2.0 * lambda_aniso),
+                "各向异性刚度加倍应使特征值加倍");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(text, sizeof(text), "%s%s%s", prefix, iso_material,
+             step_preload);
+    status = run_eigen_case("aniso_eigen_pre_iso.inp", text, &model, &spec,
+                            &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1, "各向同性预载模态应返回一个模态");
+    omega_pre_iso = result.omegas[0];
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(text, sizeof(text), "%s%s%s", prefix, aniso_material,
+             step_preload);
+    status = run_eigen_case("aniso_eigen_pre_aniso.inp", text, &model, &spec,
+                            &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1, "各向异性预载模态应返回一个模态");
+    omega_pre_aniso = result.omegas[0];
+    EIGEN_CHECK(fabs(omega_pre_aniso - omega_pre_iso) <=
+                    1.0e-7 * fabs(omega_pre_iso),
+                "各向异性退化预载模态频率应与各向同性一致");
+    EIGEN_CHECK(fabs(omega_pre_aniso - omega_aniso) >
+                    1.0e-4 * omega_aniso,
+                "静力预载应改变各向异性立方体模态频率");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(text, sizeof(text), "%s%s%s", prefix, iso_material, step_buckle);
+    status = run_eigen_case("aniso_buckle_iso.inp", text, &model, &spec,
+                            &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1 && result.is_buckling,
+                  "各向同性屈曲应返回一个正屈曲因子");
+    lambda_buckle_iso = result.eigenvalues[0];
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(text, sizeof(text), "%s%s%s", prefix, aniso_material,
+             step_buckle);
+    status = run_eigen_case("aniso_buckle_aniso.inp", text, &model, &spec,
+                            &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1 && result.is_buckling,
+                  "各向异性屈曲应返回一个正屈曲因子");
+    lambda_buckle_aniso = result.eigenvalues[0];
+    EIGEN_CHECK(fabs(lambda_buckle_aniso - lambda_buckle_iso) <=
+                    1.0e-7 * fabs(lambda_buckle_iso),
+                "各向异性各向同性退化屈曲因子应与各向同性一致");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}
+
 int main(int argc, char *argv[])
 {
     if (argc > 1) {
@@ -3718,6 +3875,7 @@ int main(int argc, char *argv[])
     test_rigid_body_rotational_eigen();
     test_kinematic_rotational_eigen();
     test_mass_eigen();
+    test_anisotropic_eigen();
     if (g_eigen_failures == 0) {
         printf("模态与屈曲测试通过：%d 项检查\n", g_eigen_checks);
     } else {

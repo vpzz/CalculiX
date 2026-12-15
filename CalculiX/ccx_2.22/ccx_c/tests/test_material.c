@@ -9838,6 +9838,261 @@ static void test_2d_creep_plane_strain_fixed_lateral(void)
 }
 
 /*
+ * 检查各向异性/正交各向异性线弹性材料矩阵、各向同性退化、矩阵校验和组合拒绝。
+ */
+static void test_anisotropic_elastic_materials(void)
+{
+    static const double aniso_iso_constants[21] = {
+        1200.0, 400.0, 1200.0, 400.0, 400.0, 1200.0,
+        0.0, 0.0, 0.0, 400.0, 0.0, 0.0, 0.0, 0.0, 400.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 400.0
+    };
+    static const double ortho_iso_constants[9] = {
+        1200.0, 400.0, 1200.0, 400.0, 400.0, 1200.0,
+        400.0, 400.0, 400.0
+    };
+    double bad_constants[21];
+    double anisotropic[36];
+    double orthotropic[36];
+    double isotropic[36];
+    double matrix[36];
+    double strain[6];
+    double young = 0.0;
+    double poisson = 0.0;
+    CcxModel model;
+    CcxModel isotropic_model;
+    CcxModel ortho_model;
+    CcxModel bad_model;
+    CcxModel expansion_model;
+    CcxMaterial resolved;
+    CcxError error;
+    CcxError check_error;
+    int status;
+    int i;
+    double max_diff;
+
+    /* 各向异性 21 常数设置为各向同性等价矩阵时与既有 E、nu 路径一致。 */
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    MAT_REQUIRE(ccx_model_add_material(&model, "ANISO", &error) == CCX_OK,
+                error.message);
+    status = ccx_model_set_elastic_anisotropic(
+        &model, 0, aniso_iso_constants, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    MAT_CHECK(ccx_material_is_anisotropic_elastic(&model.materials[0]) == 1,
+              "各向异性材料应被判定为各向异性弹性");
+    ccx_model_init(&isotropic_model);
+    MAT_REQUIRE(ccx_model_add_material(&isotropic_model, "ISO", &error) ==
+                    CCX_OK,
+                error.message);
+    MAT_REQUIRE(ccx_model_set_elastic(&isotropic_model, 0, 1000.0, 0.25,
+                                      &error) == CCX_OK,
+                error.message);
+    status = ccx_elastic_solid_matrix(&model.materials[0], 3, 0, anisotropic,
+                                      &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    status = ccx_elastic_solid_matrix(&isotropic_model.materials[0], 3, 0,
+                                      isotropic, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    ccx_model_free(&isotropic_model);
+    max_diff = 0.0;
+    for (i = 0; i < 36; ++i) {
+        double diff = fabs(anisotropic[i] - isotropic[i]);
+        if (diff > max_diff) {
+            max_diff = diff;
+        }
+    }
+    MAT_CHECK(max_diff < 1.0e-10,
+              "各向异性各向同性退化矩阵应与 E、nu 矩阵一致");
+
+    /* 正交各向异性 9 常数退化到相同各向同性矩阵。 */
+    ccx_error_init(&error);
+    ccx_model_init(&ortho_model);
+    MAT_REQUIRE(ccx_model_add_material(&ortho_model, "ORTHO", &error) ==
+                    CCX_OK,
+                error.message);
+    status = ccx_model_set_elastic_orthotropic(
+        &ortho_model, 0, ortho_iso_constants, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    MAT_CHECK(ortho_model.materials[0].elastic_type ==
+                      CCX_ELASTIC_ORTHOTROPIC &&
+                  ortho_model.materials[0].young == 0.0 &&
+                  ortho_model.materials[0].poisson == 0.0,
+              "正交各向异性材料应保存类型并清零各向同性参数");
+    status = ccx_elastic_solid_matrix(&ortho_model.materials[0], 3, 0,
+                                      orthotropic, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    max_diff = 0.0;
+    for (i = 0; i < 36; ++i) {
+        double diff = fabs(orthotropic[i] - isotropic[i]);
+        if (diff > max_diff) {
+            max_diff = diff;
+        }
+    }
+    MAT_CHECK(max_diff < 1.0e-10,
+              "正交各向异性各向同性退化矩阵应与 E、nu 矩阵一致");
+    MAT_CHECK(fabs(orthotropic[3]) < 1.0e-12 &&
+                  fabs(orthotropic[5]) < 1.0e-12,
+              "正交各向异性不应含正应力-剪应力耦合项");
+    ccx_model_free(&ortho_model);
+
+    /* 二维实体、轴对称和各向同性参数接口拒绝各向异性矩阵。 */
+    status = ccx_elastic_solid_matrix(&model.materials[0], 2, 0, matrix,
+                                      &error);
+    MAT_CHECK(status != CCX_OK &&
+                  strstr(error.message, "三维实体") != NULL,
+              "各向异性材料用于二维实体应明确报错");
+    ccx_error_init(&error);
+    status = ccx_elastic_solid_matrix(&model.materials[0], 2, 1, matrix,
+                                      &error);
+    MAT_CHECK(status != CCX_OK &&
+                  strstr(error.message, "三维实体") != NULL,
+              "各向异性材料用于平面应变应明确报错");
+    ccx_error_init(&error);
+    status = ccx_material_elastic_properties(&model.materials[0], 0.0, &young,
+                                             &poisson, &error);
+    MAT_CHECK(status != CCX_OK &&
+                  strstr(error.message, "各向同性参数接口") != NULL,
+              "各向异性材料不应通过各向同性参数接口查询");
+
+    /* 矩阵校验：对称、正定和有限性。 */
+    memcpy(matrix, isotropic, sizeof(matrix));
+    status = ccx_elastic_matrix_validate(matrix, &error);
+    MAT_CHECK(status == CCX_OK, "各向同性 3D 矩阵应为对称正定");
+    memcpy(matrix, isotropic, sizeof(matrix));
+    matrix[1] += 1.0;
+    ccx_error_init(&check_error);
+    status = ccx_elastic_matrix_validate(matrix, &check_error);
+    MAT_CHECK(status != CCX_OK && strstr(check_error.message, "对称") != NULL,
+              "非对称刚度矩阵应被拒绝");
+    memset(matrix, 0, sizeof(matrix));
+    matrix[0] = 1.0;
+    matrix[7] = 1.0;
+    matrix[1] = 2.0;
+    matrix[6] = 2.0;
+    ccx_error_init(&check_error);
+    status = ccx_elastic_matrix_validate(matrix, &check_error);
+    MAT_CHECK(status != CCX_OK && strstr(check_error.message, "正定") != NULL,
+              "非正定刚度矩阵应被拒绝");
+    memcpy(matrix, isotropic, sizeof(matrix));
+    matrix[0] = INFINITY;
+    ccx_error_init(&check_error);
+    status = ccx_elastic_matrix_validate(matrix, &check_error);
+    MAT_CHECK(status != CCX_OK && strstr(check_error.message, "有限数") != NULL,
+              "含非有限数的刚度矩阵应被拒绝");
+
+    /* 模型设置接口拒绝非正定常数、重复定义和组合冲突。 */
+    memset(bad_constants, 0, sizeof(bad_constants));
+    bad_constants[0] = 1.0;
+    bad_constants[1] = 2.0;
+    bad_constants[2] = 1.0;
+    bad_constants[5] = 1.0;
+    bad_constants[9] = 1.0;
+    bad_constants[14] = 1.0;
+    bad_constants[20] = 1.0;
+    ccx_error_init(&error);
+    ccx_model_init(&bad_model);
+    MAT_REQUIRE(ccx_model_add_material(&bad_model, "BAD", &error) ==
+                    CCX_OK,
+                error.message);
+    status = ccx_model_set_elastic_anisotropic(&bad_model, 0,
+                                               bad_constants, &error);
+    MAT_CHECK(status != CCX_OK && strstr(error.message, "正定") != NULL,
+              "模型设置接口应拒绝非正定各向异性常数");
+    ccx_model_free(&bad_model);
+    ccx_error_init(&error);
+    status = ccx_model_set_elastic_anisotropic(
+        &model, 0, aniso_iso_constants, &error);
+    MAT_CHECK(status != CCX_OK && strstr(error.message, "重复定义") != NULL,
+              "各向异性弹性常数重复定义应被拒绝");
+    ccx_error_init(&error);
+    status = ccx_model_set_plastic_hardening(&model, 0, 0, &error);
+    MAT_CHECK(status != CCX_OK && strstr(error.message, "PLASTIC") != NULL,
+              "各向异性线弹性不应接受 *PLASTIC");
+    ccx_error_init(&error);
+    status = ccx_model_add_plastic_point_temperature(
+        &model, 0, 300.0, 0.0, 0.0, 0, &error);
+    MAT_CHECK(status != CCX_OK && strstr(error.message, "PLASTIC") != NULL,
+              "各向异性线弹性不应接受塑性数据点");
+    ccx_error_init(&error);
+    status = ccx_model_add_creep_point(&model, 0, 1.0, 2.0, 0.0, 0.0, 0,
+                                       &error);
+    MAT_CHECK(status != CCX_OK && strstr(error.message, "CREEP") != NULL,
+              "各向异性线弹性不应接受 *CREEP");
+    ccx_error_init(&error);
+    status = ccx_model_set_expansion(&model, 0, 1.0e-5, 0.0, &error);
+    MAT_CHECK(status != CCX_OK && strstr(error.message, "EXPANSION") != NULL,
+              "各向异性线弹性不应接受 *EXPANSION");
+    ccx_error_init(&error);
+    status = ccx_model_add_expansion_point(&model, 0, 1.0e-5, 20.0, 0.0,
+                                           &error);
+    MAT_CHECK(status != CCX_OK && strstr(error.message, "EXPANSION") != NULL,
+              "各向异性线弹性不应接受温度相关 *EXPANSION");
+
+    /* 先定义 *EXPANSION 再定义各向异性弹性也应拒绝。 */
+    ccx_error_init(&error);
+    ccx_model_init(&expansion_model);
+    MAT_REQUIRE(ccx_model_add_material(&expansion_model, "EXP", &error) ==
+                    CCX_OK,
+                error.message);
+    MAT_REQUIRE(ccx_model_set_expansion(&expansion_model, 0, 1.0e-5, 0.0,
+                                        &error) == CCX_OK,
+                error.message);
+    status = ccx_model_set_elastic_anisotropic(
+        &expansion_model, 0, aniso_iso_constants, &error);
+    MAT_CHECK(status != CCX_OK && strstr(error.message, "EXPANSION") != NULL,
+              "已定义 *EXPANSION 时不应接受各向异性弹性");
+    ccx_model_free(&expansion_model);
+
+    /* 密度仍允许；温度解析副本保留各向异性矩阵。 */
+    status = ccx_model_set_density(&model, 0, 2.0, &error);
+    MAT_CHECK(status == CCX_OK, "各向异性材料应允许定义密度");
+    status = ccx_material_resolve_temperature(&model.materials[0], 25.0,
+                                              &resolved, &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    max_diff = 0.0;
+    for (i = 0; i < 36; ++i) {
+        double diff = fabs(resolved.elastic_matrix[i] -
+                           model.materials[0].elastic_matrix[i]);
+        if (diff > max_diff) {
+            max_diff = diff;
+        }
+    }
+    MAT_CHECK(resolved.elastic_type == CCX_ELASTIC_ANISOTROPIC &&
+                  max_diff == 0.0,
+              "材料温度解析副本应保留各向异性类型和矩阵");
+
+    /* 热应变路径拒绝非零温差；零温差保持零应变。 */
+    ccx_error_init(&error);
+    status = ccx_elastic_thermal_strain(&model.materials[0], 1.0, strain,
+                                        &error);
+    MAT_CHECK(status != CCX_OK &&
+                  strstr(error.message, "热膨胀") != NULL,
+              "各向异性线弹性应拒绝常热膨胀温度载荷");
+    ccx_error_init(&error);
+    status = ccx_elastic_thermal_strain(&model.materials[0], 0.0, strain,
+                                        &error);
+    MAT_REQUIRE(status == CCX_OK, error.message);
+    MAT_CHECK(fabs(strain[0]) + fabs(strain[1]) + fabs(strain[2]) +
+                      fabs(strain[3]) + fabs(strain[4]) + fabs(strain[5]) ==
+                  0.0,
+              "零温差下各向异性热应变应为零");
+    ccx_error_init(&error);
+    status = ccx_elastic_thermal_strain_temperature(
+        &model.materials[0], 25.0, 20.0, strain, &error);
+    MAT_CHECK(status != CCX_OK &&
+                  strstr(error.message, "热膨胀") != NULL,
+              "各向异性线弹性应拒绝温度相关热应变路径");
+    ccx_error_init(&error);
+    status = ccx_elastic_thermal_strain_temperature(
+        &model.materials[0], 20.0, 20.0, strain, &error);
+    MAT_CHECK(status == CCX_OK,
+              "各向异性线弹性同温度热应变查询应返回零");
+
+    ccx_model_free(&model);
+}
+
+/*
  * 运行全部阶段6材料非线性测试。
  * argc、argv：命令行参数，可选第一个参数为测试工作目录。
  * 返回值：全部通过返回 0，否则返回 1。
@@ -9892,6 +10147,7 @@ int main(int argc, char *argv[])
     test_2d_creep_temperature();
     test_2d_creep_axisym_cylinder();
     test_2d_creep_reduced_hourglass();
+    test_anisotropic_elastic_materials();
     if (g_mat_failures == 0) {
         printf("材料非线性测试通过：%d 项检查\n", g_mat_checks);
     } else {

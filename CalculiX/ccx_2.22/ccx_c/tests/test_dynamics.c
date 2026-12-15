@@ -4301,6 +4301,194 @@ static void test_mass_dynamics(void)
     }
 }
 
+/*
+ * 比较两个动力/静力结果的平移位移最大绝对差。
+ * a、b：结果对象；count：需要比较的位移分量数。
+ * 返回值：最大绝对差。
+ */
+static double dynamic_disp_difference(const CcxStaticResult *a,
+                                      const CcxStaticResult *b, int count)
+{
+    double max_diff = 0.0;
+    int i;
+
+    for (i = 0; i < count; ++i) {
+        double diff = fabs(a->displacements[i] - b->displacements[i]);
+        if (diff > max_diff) {
+            max_diff = diff;
+        }
+    }
+    return max_diff;
+}
+
+/*
+ * 检查各向异性三维实体隐式和显式动力路径使用对应 D 矩阵并随刚度变化。
+ */
+static void test_anisotropic_dynamics(void)
+{
+    static const char *const prefix =
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n"
+        "*NSET,NSET=BOT\n1,2,3,4\n";
+    static const char *const iso1000_material =
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.\n*DENSITY\n1.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n*BOUNDARY\nBOT,1,6\n";
+    static const char *const iso2000_material =
+        "*MATERIAL,NAME=EL\n*ELASTIC\n2000.,0.\n*DENSITY\n1.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n*BOUNDARY\nBOT,1,6\n";
+    static const char *const aniso1000_material =
+        "*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ANISOTROPIC\n"
+        "1000,0,1000,0,0,1000,0,0,0,500,0,0,0,0,500,0,0,0,0,0,500\n"
+        "*DENSITY\n1.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n*BOUNDARY\nBOT,1,6\n";
+    static const char *const aniso2000_material =
+        "*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ANISOTROPIC\n"
+        "2000,0,2000,0,0,2000,0,0,0,1000,0,0,0,0,1000,0,0,0,0,0,1000\n"
+        "*DENSITY\n1.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n*BOUNDARY\nBOT,1,6\n";
+    static const char *const implicit_step =
+        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.02\n"
+        "*CLOAD\n7,1,1.\n*END STEP\n";
+    static const char *const explicit_step =
+        "*STEP\n*DYNAMIC,EXPLICIT\n0.0001,0.0002\n"
+        "*CLOAD\n7,1,1.\n*END STEP\n";
+    char text[4096];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxStaticResult reference;
+    CcxError error;
+    double diff;
+    double scale;
+    int status;
+
+    /* 隐式：各向异性各向同性退化与各向同性结果一致。 */
+    snprintf(text, sizeof(text), "%s%s%s", prefix, iso1000_material,
+             implicit_step);
+    status = run_dyn_case("aniso_dyn_imp_iso.inp", text, &model, &spec,
+                          &reference, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    DYN_REQUIRE(model.node_count == 8, "隐式各向同性参考应有 8 个节点");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(text, sizeof(text), "%s%s%s", prefix, aniso1000_material,
+             implicit_step);
+    status = run_dyn_case("aniso_dyn_imp_aniso.inp", text, &model, &spec,
+                          &result, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    diff = dynamic_disp_difference(&result, &reference, model.node_count * 3);
+    scale = 0.0;
+    {
+        int i;
+        for (i = 0; i < model.node_count * 3; ++i) {
+            if (fabs(reference.displacements[i]) > scale) {
+                scale = fabs(reference.displacements[i]);
+            }
+        }
+    }
+    DYN_CHECK(diff <= 1.0e-8 * (scale + 1.0),
+              "隐式动力各向异性各向同性退化位移应与各向同性一致");
+    ccx_static_result_free(&result);
+    ccx_static_result_free(&reference);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 隐式：刚度加倍各向异性应与 E=2000 各向同性一致。 */
+    snprintf(text, sizeof(text), "%s%s%s", prefix, iso2000_material,
+             implicit_step);
+    status = run_dyn_case("aniso_dyn_imp_iso2.inp", text, &model, &spec,
+                          &reference, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(text, sizeof(text), "%s%s%s", prefix, aniso2000_material,
+             implicit_step);
+    status = run_dyn_case("aniso_dyn_imp_aniso2.inp", text, &model, &spec,
+                          &result, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    diff = dynamic_disp_difference(&result, &reference, model.node_count * 3);
+    scale = 0.0;
+    {
+        int i;
+        for (i = 0; i < model.node_count * 3; ++i) {
+            if (fabs(reference.displacements[i]) > scale) {
+                scale = fabs(reference.displacements[i]);
+            }
+        }
+    }
+    DYN_CHECK(diff <= 1.0e-8 * (scale + 1.0),
+              "隐式动力各向异性刚度加倍位移应与对应各向同性一致");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+    ccx_static_result_free(&reference);
+
+    /* 显式：与各向同性退化和刚度加倍对应结果一致。 */
+    snprintf(text, sizeof(text), "%s%s%s", prefix, iso1000_material,
+             explicit_step);
+    status = run_dyn_case("aniso_dyn_exp_iso.inp", text, &model, &spec,
+                          &reference, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(text, sizeof(text), "%s%s%s", prefix, aniso1000_material,
+             explicit_step);
+    status = run_dyn_case("aniso_dyn_exp_aniso.inp", text, &model, &spec,
+                          &result, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    diff = dynamic_disp_difference(&result, &reference, model.node_count * 3);
+    scale = 0.0;
+    {
+        int i;
+        for (i = 0; i < model.node_count * 3; ++i) {
+            if (fabs(reference.displacements[i]) > scale) {
+                scale = fabs(reference.displacements[i]);
+            }
+        }
+    }
+    DYN_CHECK(diff <= 1.0e-8 * (scale + 1.0),
+              "显式动力各向异性各向同性退化位移应与各向同性一致");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+    ccx_static_result_free(&reference);
+
+    snprintf(text, sizeof(text), "%s%s%s", prefix, iso2000_material,
+             explicit_step);
+    status = run_dyn_case("aniso_dyn_exp_iso2.inp", text, &model, &spec,
+                          &reference, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    snprintf(text, sizeof(text), "%s%s%s", prefix, aniso2000_material,
+             explicit_step);
+    status = run_dyn_case("aniso_dyn_exp_aniso2.inp", text, &model, &spec,
+                          &result, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    diff = dynamic_disp_difference(&result, &reference, model.node_count * 3);
+    scale = 0.0;
+    {
+        int i;
+        for (i = 0; i < model.node_count * 3; ++i) {
+            if (fabs(reference.displacements[i]) > scale) {
+                scale = fabs(reference.displacements[i]);
+            }
+        }
+    }
+    DYN_CHECK(diff <= 1.0e-8 * (scale + 1.0),
+              "显式动力各向异性刚度加倍位移应与对应各向同性一致");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+    ccx_static_result_free(&reference);
+}
+
 int main(int argc, char *argv[])
 {
     if (argc > 1) {
@@ -4332,6 +4520,7 @@ int main(int argc, char *argv[])
     test_rigid_body_rotational_dynamics();
     test_kinematic_rotational_dynamics();
     test_mass_dynamics();
+    test_anisotropic_dynamics();
     if (g_dyn_failures == 0) {
         printf("结构动力学测试通过：%d 项检查\n", g_dyn_checks);
     } else {

@@ -25,6 +25,18 @@ int ccx_elastic_solid_matrix_temperature(const CcxMaterial *material,
                                          CcxError *error);
 
 /*
+ * 校验 6x6 线弹性刚度矩阵（行主序）为对称正定矩阵。
+ * matrix 为 36 个 double 的刚度矩阵；不满足对称或正定条件时返回错误码。
+ */
+int ccx_elastic_matrix_validate(const double matrix[36], CcxError *error);
+
+/*
+ * 判断材料是否定义了各向异性或正交各向异性线弹性。
+ * material 为材料对象；是则返回 1，否则返回 0。
+ */
+int ccx_material_is_anisotropic_elastic(const CcxMaterial *material);
+
+/*
  * 计算常热膨胀系数下的总热应变向量。
  * temperature_change 为当前温度减初始温度；strain 输出六个热应变分量。
  */

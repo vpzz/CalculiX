@@ -399,6 +399,26 @@ static int finish_block(CcxParserState *state)
         }
         break;
     case BLOCK_ELASTIC:
+        if (state->elastic_type != CCX_ELASTIC_ISOTROPIC) {
+            if (state->elastic_pending_count != state->elastic_required) {
+                const char *type_name =
+                    state->elastic_type == CCX_ELASTIC_ANISOTROPIC
+                        ? "ANISOTROPIC"
+                        : "ORTHOTROPIC";
+                ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                              "关键字 %s 的数据不完整：TYPE=%s 需要 %d 个"
+                              "弹性常数，当前仅有 %d 个",
+                              state->last_keyword, type_name,
+                              state->elastic_required,
+                              state->elastic_pending_count);
+                status = state->error->code;
+            }
+        } else if (state->block_data_count == 0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "关键字 %s 缺少数据行", state->last_keyword);
+            status = state->error->code;
+        }
+        break;
     case BLOCK_EXPANSION:
         if (state->block_data_count == 0) {
             ccx_error_set(state->error, CCX_ERR_INPUT, line,
@@ -1079,6 +1099,7 @@ static int process_keyword_line(CcxParserState *state, char *line)
 static int validate_final_state(CcxParserState *state)
 {
     size_t i;
+    size_t j;
 
     if (!state->spec->has_step) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
@@ -1132,6 +1153,35 @@ static int validate_final_state(CcxParserState *state)
             return state->error->code;
         }
     }
+    for (i = 0; i < (size_t)state->model->material_count; ++i) {
+        if (state->model->materials[i].elastic_type ==
+            CCX_ELASTIC_ISOTROPIC) {
+            continue;
+        }
+        if (state->spec->temperature_count > 0 ||
+            state->spec->preload_temperature_count > 0) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "各向异性/正交各向异性线弹性暂不支持温度载荷：%s",
+                          state->model->materials[i].name);
+            return state->error->code;
+        }
+        for (j = 0; j < (size_t)state->model->node_count; ++j) {
+            if (state->model->nodes[j].initial_temperature != 0.0) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                              "各向异性/正交各向异性线弹性暂不支持非零初始"
+                              "温度：%s",
+                              state->model->materials[i].name);
+                return state->error->code;
+            }
+        }
+        if (state->model->contact_pair_count > 0 ||
+            state->model->tie_count > 0) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "各向异性/正交各向异性线弹性暂不支持接触或绑定：%s",
+                          state->model->materials[i].name);
+            return state->error->code;
+        }
+    }
     for (i = 0; i < (size_t)state->model->element_count; ++i) {
         const CcxElementTypeInfo *info =
             ccx_element_type_info(state->model->elements[i].type);
@@ -1165,6 +1215,24 @@ static int validate_final_state(CcxParserState *state)
                           "单元缺少截面：%" PRId64,
                           state->model->elements[i].id);
             return state->error->code;
+        }
+        {
+            const CcxSection *section =
+                &state->model->sections[state->model->elements[i]
+                                            .section_index];
+            if (section->material_index >= 0 &&
+                section->material_index < state->model->material_count &&
+                state->model->materials[section->material_index].elastic_type !=
+                    CCX_ELASTIC_ISOTROPIC &&
+                (info->category != CCX_CATEGORY_SOLID ||
+                 info->dimension != 3 ||
+                 ccx_element_type_is_axisymmetric(info->type))) {
+                ccx_error_set(
+                    state->error, CCX_ERR_UNSUPPORTED, state->line,
+                    "各向异性/正交各向异性线弹性只支持三维实体单元：%" PRId64,
+                    state->model->elements[i].id);
+                return state->error->code;
+            }
         }
     }
     if (state->coupling_pending) {

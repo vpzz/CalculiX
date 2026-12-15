@@ -215,6 +215,13 @@ int solid_material_matrix(const CcxSolidGeometry *geometry,
                         ? 3
                         : geometry->dimension;
 
+    if (ccx_material_is_anisotropic_elastic(material) &&
+        (geometry->dimension != 3 ||
+         ccx_element_type_is_axisymmetric(geometry->type))) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "各向异性/正交各向异性线弹性只支持三维实体单元");
+        return error->code;
+    }
     return ccx_elastic_solid_matrix_temperature(
         material, temperature, dimension,
         solid_plane_strain_type(geometry->type), d_matrix, error);
@@ -243,7 +250,9 @@ double solid_point_temperature(const CcxSolidGeometry *geometry,
 /*
  * 计算沙漏稳定刚度所用的剪切模量。
  * material：材料对象；shear：输出剪切模量；error：错误对象。
- * 线弹性材料按 E/(2(1+nu)) 计算；超弹性材料按各模型初始小应变剪切模量计算。
+ * 线弹性材料按 E/(2(1+nu)) 计算；各向异性/正交各向异性取 6x6 矩阵三个
+ * 剪切对角元 D1212、D1313、D2323 的平均值作为等效剪切模量；
+ * 超弹性材料按各模型初始小应变剪切模量计算。
  * 返回值：成功返回 CCX_OK，参数无效返回相应错误码。
  */
 static int solid_hourglass_shear_modulus(const CcxMaterial *material,
@@ -257,13 +266,26 @@ static int solid_hourglass_shear_modulus(const CcxMaterial *material,
         return error->code;
     }
     if (material->elastic_defined) {
-        if (!(material->young > 0.0) || !isfinite(material->young) ||
-            !(material->poisson > -1.0) || !(material->poisson < 0.5)) {
-            ccx_error_set(error, CCX_ERR_MODEL, 0,
-                          "沙漏控制需要有效的弹性模量和泊松比");
-            return error->code;
+        if (ccx_material_is_anisotropic_elastic(material)) {
+            double shear_sum =
+                material->elastic_matrix[21] +
+                material->elastic_matrix[28] +
+                material->elastic_matrix[35];
+            if (!(shear_sum > 0.0) || !isfinite(shear_sum)) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "各向异性材料没有有效的剪切刚度用于沙漏控制");
+                return error->code;
+            }
+            value = shear_sum / 3.0;
+        } else {
+            if (!(material->young > 0.0) || !isfinite(material->young) ||
+                !(material->poisson > -1.0) || !(material->poisson < 0.5)) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "沙漏控制需要有效的弹性模量和泊松比");
+                return error->code;
+            }
+            value = material->young / (2.0 * (1.0 + material->poisson));
         }
-        value = material->young / (2.0 * (1.0 + material->poisson));
     } else if (material->hyperelastic_defined) {
         switch (material->hyperelastic_model) {
         case 1:

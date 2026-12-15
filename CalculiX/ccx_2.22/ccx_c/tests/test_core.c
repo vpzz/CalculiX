@@ -2606,6 +2606,273 @@ static void test_mass_parser(void)
 }
 
 /*
+ * 检查 *ELASTIC 的各向异性与正交各向异性解析、常数顺序、字段校验和组合拒绝。
+ */
+static void test_anisotropic_elastic_parser(void)
+{
+    static const char *const mesh3d =
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n";
+    static const char *const aniso_constants =
+        "300000.,110000.,320000.,130000.,140000.,350000.,160000.,170000.,\n"
+        "180000.,390000.,200000.,210000.,220000.,230000.,440000.,250000.,\n"
+        "260000.,270000.,280000.,290000.,500000.\n";
+    static const char *const aniso_material =
+        "*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ANISOTROPIC\n";
+    static const char *const section_step =
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n"
+        "*STEP\n*STATIC\n*END STEP\n";
+    static const char *const diag21 =
+        "1000.,0.,2000.,0.,0.,3000.,0.,0.,0.,400.,0.,0.,0.,0.,500.,"
+        "0.,0.,0.,0.,0.,600.\n";
+    static const char *const nonpd21 =
+        "1000.,1500.,1000.,0.,0.,1000.,0.,0.,0.,500.,0.,0.,0.,400.,0.,"
+        "0.,0.,0.,0.,0.,300.\n";
+    static const char *const ortho_material =
+        "*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ORTHO\n"
+        "1200,400,1200,400,400,1200,400,400\n400\n";
+    char text[4096];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxError error;
+    int status;
+    int i;
+    int j;
+
+    /* 官方顺序 21 常数分三行累计：检查全部关键映射和对称性。 */
+    snprintf(text, sizeof(text), "%s%s%s%s", mesh3d, aniso_material,
+             aniso_constants, section_step);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("aniso_basic.inp", text, &model, &spec, &error);
+    REQUIRE(status == CCX_OK, error.message);
+    REQUIRE(model.material_count == 1, "应解析一个材料");
+    CHECK(model.materials[0].elastic_defined &&
+              model.materials[0].elastic_type == CCX_ELASTIC_ANISOTROPIC,
+          "各向异性材料应标记 ANISOTROPIC 类型");
+    CHECK(model.materials[0].young == 0.0 &&
+              model.materials[0].poisson == 0.0,
+          "各向异性材料不应使用各向同性 E、nu 字段");
+    CHECK(fabs(model.materials[0].elastic_matrix[0] - 300000.0) < 1.0e-6 &&
+              fabs(model.materials[0].elastic_matrix[1] - 110000.0) < 1.0e-6 &&
+              fabs(model.materials[0].elastic_matrix[2] - 130000.0) < 1.0e-6 &&
+              fabs(model.materials[0].elastic_matrix[3] - 160000.0) < 1.0e-6 &&
+              fabs(model.materials[0].elastic_matrix[4] - 200000.0) < 1.0e-6 &&
+              fabs(model.materials[0].elastic_matrix[5] - 250000.0) < 1.0e-6,
+          "各向异性正应力-剪应力耦合常数映射错误");
+    CHECK(fabs(model.materials[0].elastic_matrix[7] - 320000.0) < 1.0e-6 &&
+              fabs(model.materials[0].elastic_matrix[8] - 140000.0) < 1.0e-6 &&
+              fabs(model.materials[0].elastic_matrix[9] - 170000.0) < 1.0e-6 &&
+              fabs(model.materials[0].elastic_matrix[10] - 210000.0) < 1.0e-6 &&
+              fabs(model.materials[0].elastic_matrix[11] - 260000.0) < 1.0e-6 &&
+              fabs(model.materials[0].elastic_matrix[14] - 350000.0) < 1.0e-6,
+          "各向异性 yy、zz 刚度和耦合常数映射错误");
+    CHECK(fabs(model.materials[0].elastic_matrix[21] - 390000.0) < 1.0e-6 &&
+              fabs(model.materials[0].elastic_matrix[23] - 280000.0) < 1.0e-6 &&
+              fabs(model.materials[0].elastic_matrix[28] - 440000.0) < 1.0e-6 &&
+              fabs(model.materials[0].elastic_matrix[35] - 500000.0) < 1.0e-6,
+          "各向异性剪切刚度映射错误");
+    for (i = 0; i < 6; ++i) {
+        for (j = 0; j < 6; ++j) {
+            CHECK(fabs(model.materials[0].elastic_matrix[i * 6 + j] -
+                       model.materials[0].elastic_matrix[j * 6 + i]) < 1.0e-9,
+                  "各向异性刚度矩阵应保持对称");
+        }
+    }
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 单行 21 常数对角矩阵：验证单行累计和零耦合项。 */
+    snprintf(text, sizeof(text), "%s*MATERIAL,NAME=EL\n"
+             "*ELASTIC,TYPE=ANISOTROPIC\n%s%s", mesh3d, diag21,
+             section_step);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("aniso_single_line.inp", text, &model, &spec,
+                             &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(model.materials[0].elastic_type == CCX_ELASTIC_ANISOTROPIC &&
+              fabs(model.materials[0].elastic_matrix[0] - 1000.0) < 1.0e-12 &&
+              fabs(model.materials[0].elastic_matrix[7] - 2000.0) < 1.0e-12 &&
+              fabs(model.materials[0].elastic_matrix[14] - 3000.0) < 1.0e-12 &&
+              fabs(model.materials[0].elastic_matrix[21] - 400.0) < 1.0e-12 &&
+              fabs(model.materials[0].elastic_matrix[28] - 500.0) < 1.0e-12 &&
+              fabs(model.materials[0].elastic_matrix[35] - 600.0) < 1.0e-12 &&
+              model.materials[0].elastic_matrix[1] == 0.0,
+          "单行各向异性对角常数应正确映射");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 旧格式两行 ORTHO：8+1 个常数，正应力与剪应力无耦合。 */
+    snprintf(text, sizeof(text), "%s%s%s", mesh3d, ortho_material,
+             section_step);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("ortho_two_lines.inp", text, &model, &spec,
+                             &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(model.materials[0].elastic_type == CCX_ELASTIC_ORTHOTROPIC &&
+              fabs(model.materials[0].elastic_matrix[0] - 1200.0) < 1.0e-12 &&
+              fabs(model.materials[0].elastic_matrix[1] - 400.0) < 1.0e-12 &&
+              fabs(model.materials[0].elastic_matrix[2] - 400.0) < 1.0e-12 &&
+              fabs(model.materials[0].elastic_matrix[7] - 1200.0) < 1.0e-12 &&
+              fabs(model.materials[0].elastic_matrix[8] - 400.0) < 1.0e-12 &&
+              fabs(model.materials[0].elastic_matrix[14] - 1200.0) < 1.0e-12 &&
+              fabs(model.materials[0].elastic_matrix[21] - 400.0) < 1.0e-12 &&
+              fabs(model.materials[0].elastic_matrix[28] - 400.0) < 1.0e-12 &&
+              fabs(model.materials[0].elastic_matrix[35] - 400.0) < 1.0e-12 &&
+              model.materials[0].elastic_matrix[3] == 0.0,
+          "正交各向异性 9 常数应正确填充对角与剪切项");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* ORTHOTROPIC 别名与单行 9 常数。 */
+    snprintf(text, sizeof(text), "%s*MATERIAL,NAME=EL\n"
+             "*ELASTIC,TYPE=ORTHOTROPIC\n"
+             "1200,400,1200,400,400,1200,400,400,400\n%s",
+             mesh3d, section_step);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("orthotropic_alias.inp", text, &model, &spec,
+                             &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(model.materials[0].elastic_type == CCX_ELASTIC_ORTHOTROPIC &&
+              fabs(model.materials[0].elastic_matrix[35] - 400.0) < 1.0e-12,
+          "TYPE=ORTHOTROPIC 应按正交各向异性解析");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 字段不足、多余/温度列、非数值和非有限值。 */
+    snprintf(text, sizeof(text),
+             "%s*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ANISOTROPIC\n"
+             "300000.,110000.,320000.,130000.,140000.,350000.,160000.,170000.,\n"
+             "180000.,390000.,200000.,210000.,220000.,230000.,440000.,250000.,\n"
+             "%s", mesh3d, section_step);
+    expect_parse_failure("aniso_missing.inp", text, "数据不完整");
+    snprintf(text, sizeof(text), "%s%s%s1.0\n%s", mesh3d, aniso_material,
+             aniso_constants, section_step);
+    expect_parse_failure("aniso_extra.inp", text, "只接受 21");
+    snprintf(text, sizeof(text), "%s*MATERIAL,NAME=EL\n"
+             "*ELASTIC,TYPE=ANISOTROPIC\n"
+             "300000.,abc,320000.,130000.,140000.,350000.,160000.,170000.,\n"
+             "180000.,390000.,200000.,210000.,220000.,230000.,440000.,250000.,\n"
+             "260000.,270000.,280000.,290000.,500000.\n%s",
+             mesh3d, section_step);
+    expect_parse_failure("aniso_non_numeric.inp", text, "有限数");
+    snprintf(text, sizeof(text), "%s*MATERIAL,NAME=EL\n"
+             "*ELASTIC,TYPE=ANISOTROPIC\n"
+             "300000.,1e999,320000.,130000.,140000.,350000.,160000.,170000.,\n"
+             "180000.,390000.,200000.,210000.,220000.,230000.,440000.,250000.,\n"
+             "260000.,270000.,280000.,290000.,500000.\n%s",
+             mesh3d, section_step);
+    expect_parse_failure("aniso_non_finite.inp", text, "有限数");
+    snprintf(text, sizeof(text), "%s*MATERIAL,NAME=EL\n"
+             "*ELASTIC,TYPE=ANISOTROPIC\n%s%s", mesh3d, nonpd21,
+             section_step);
+    expect_parse_failure("aniso_non_pd.inp", text, "正定");
+    snprintf(text, sizeof(text), "%s*MATERIAL,NAME=EL\n"
+             "*ELASTIC,TYPE=ORTHO\n1200,400,1200,400,400,1200,400,400,400,1.\n%s",
+             mesh3d, section_step);
+    expect_parse_failure("ortho_extra.inp", text, "只接受 9");
+    snprintf(text, sizeof(text), "%s*MATERIAL,NAME=EL\n"
+             "*ELASTIC,TYPE=ORTHO\n1200,400,1200,400,400,1200,400,400\n%s",
+             mesh3d, section_step);
+    expect_parse_failure("ortho_missing.inp", text, "数据不完整");
+    snprintf(text, sizeof(text), "%s*MATERIAL,NAME=EL\n"
+             "*ELASTIC,TYPE=ENGINEERING CONSTANTS\n1000.,0.3\n%s",
+             mesh3d, section_step);
+    expect_parse_failure("elastic_engineering.inp", text,
+                         "ENGINEERING CONSTANTS");
+    snprintf(text, sizeof(text), "%s*MATERIAL,NAME=EL\n"
+             "*ELASTIC,TYPE=UNKNOWN\n1000.,0.3\n%s", mesh3d, section_step);
+    expect_parse_failure("elastic_unknown_type.inp", text, "不支持");
+
+    /* 与塑性、蠕变、超弹性、热膨胀组合和重复定义均拒绝。 */
+    snprintf(text, sizeof(text), "%s%s%s*PLASTIC\n300.,0.\n%s", mesh3d,
+             aniso_material, aniso_constants, section_step);
+    expect_parse_failure("aniso_plastic.inp", text, "PLASTIC");
+    snprintf(text, sizeof(text), "%s%s%s*CREEP,LAW=NORTON\n1.,2.\n%s",
+             mesh3d, aniso_material, aniso_constants, section_step);
+    expect_parse_failure("aniso_creep.inp", text, "CREEP");
+    snprintf(text, sizeof(text), "%s%s%s*EXPANSION\n1e-5\n%s", mesh3d,
+             aniso_material, aniso_constants, section_step);
+    expect_parse_failure("aniso_expansion.inp", text, "EXPANSION");
+    snprintf(text, sizeof(text), "%s*MATERIAL,NAME=EL\n*EXPANSION\n1e-5\n"
+             "*ELASTIC,TYPE=ANISOTROPIC\n%s%s", mesh3d, aniso_constants,
+             section_step);
+    expect_parse_failure("aniso_expansion_first.inp", text, "EXPANSION");
+    snprintf(text, sizeof(text), "%s%s%s*HYPERELASTIC,NEO HOOKE\n0.5,0.01\n%s",
+             mesh3d, aniso_material, aniso_constants, section_step);
+    expect_parse_failure("aniso_hyperelastic.inp", text, "HYPERELASTIC");
+    snprintf(text, sizeof(text), "%s%s%s*ELASTIC,TYPE=ANISOTROPIC\n%s%s",
+             mesh3d, aniso_material, aniso_constants, aniso_constants,
+             section_step);
+    expect_parse_failure("aniso_duplicate.inp", text, "重复定义");
+
+    /* 温度载荷与非零初始温度均拒绝。 */
+    snprintf(text, sizeof(text), "%s%s%s*STEP\n*STATIC\n*TEMPERATURE\n"
+             "NALL,100.\n*END STEP\n", mesh3d, aniso_material,
+             aniso_constants);
+    expect_parse_failure("aniso_temperature.inp", text, "温度载荷");
+    snprintf(text, sizeof(text), "%s%s%s*INITIAL CONDITIONS,TYPE=TEMPERATURE\n"
+             "NALL,100.\n%s", mesh3d, aniso_material, aniso_constants,
+             section_step);
+    expect_parse_failure("aniso_initial_temperature.inp", text, "初始温度");
+
+    /* 二维实体、轴对称、桁架、梁和壳使用各向异性材料时明确拒绝。 */
+    snprintf(text, sizeof(text),
+             "*NODE\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+             "*ELEMENT,TYPE=CPS4,ELSET=EALL\n1,1,2,3,4\n"
+             "%s%s*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n1.\n"
+             "*STEP\n*STATIC\n*END STEP\n",
+             aniso_material, aniso_constants);
+    expect_parse_failure("aniso_plane_stress.inp", text, "只支持三维实体单元");
+    snprintf(text, sizeof(text),
+             "*NODE\n1,1,0,0\n2,2,0,0\n3,2,1,0\n4,1,1,0\n"
+             "*ELEMENT,TYPE=CAX4,ELSET=EALL\n1,1,2,3,4\n"
+             "%s%s*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n"
+             "*STEP\n*STATIC\n*END STEP\n",
+             aniso_material, aniso_constants);
+    expect_parse_failure("aniso_axisym.inp", text, "只支持三维实体单元");
+    snprintf(text, sizeof(text),
+             "*NODE\n1,0,0,0\n2,1,0,0\n"
+             "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,2\n"
+             "%s%s*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n1.\n"
+             "*STEP\n*STATIC\n*END STEP\n",
+             aniso_material, aniso_constants);
+    expect_parse_failure("aniso_truss.inp", text, "只支持三维实体单元");
+    snprintf(text, sizeof(text),
+             "*NODE\n1,0,0,0\n2,1,0,0\n"
+             "*ELEMENT,TYPE=B31,ELSET=EALL\n1,1,2\n"
+             "%s%s*BEAM SECTION,ELSET=EALL,MATERIAL=EL,SECTION=RECT\n"
+             "0.1,0.1\n0.,1.,0.\n*STEP\n*STATIC\n*END STEP\n",
+             aniso_material, aniso_constants);
+    expect_parse_failure("aniso_beam.inp", text, "只支持三维实体单元");
+    snprintf(text, sizeof(text),
+             "*NODE\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+             "*ELEMENT,TYPE=S4,ELSET=EALL\n1,1,2,3,4\n"
+             "%s%s*SHELL SECTION,ELSET=EALL,MATERIAL=EL\n1.\n"
+             "*STEP\n*STATIC\n*END STEP\n",
+             aniso_material, aniso_constants);
+    expect_parse_failure("aniso_shell.inp", text, "只支持三维实体单元");
+
+    /* 接触/绑定与各向异性材料组合明确拒绝。 */
+    snprintf(text, sizeof(text), "%s%s%s*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n"
+             "*SURFACE,NAME=SSLAV,TYPE=NODE\nNALL\n"
+             "*SURFACE,NAME=SMAST\n1,S1\n"
+             "*TIE,NAME=T1\nSSLAV,SMAST\n"
+             "*STEP\n*STATIC\n*END STEP\n",
+             mesh3d, aniso_material, aniso_constants);
+    expect_parse_failure("aniso_tie.inp", text, "接触或绑定");
+}
+
+/*
  * 运行全部阶段1模块测试并汇总检查数量。
  * argc、argv：测试程序命令行参数，可选第一个参数为测试工作目录。
  * 返回值：全部通过返回 0，存在失败返回 1。
@@ -2634,6 +2901,7 @@ int main(int argc, char **argv)
     test_rigid_body_rotational_parser();
     test_kinematic_rotational_parser();
     test_mass_parser();
+    test_anisotropic_elastic_parser();
     if (g_failures != 0) {
         fprintf(stderr, "模块测试失败：%d/%d 项检查未通过\n", g_failures,
                 g_checks);

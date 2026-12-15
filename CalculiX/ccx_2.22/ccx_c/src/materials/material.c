@@ -4,6 +4,92 @@
 #include <string.h>
 
 /*
+ * 判断材料是否定义了各向异性或正交各向异性线弹性。
+ * material：材料对象。
+ * 返回值：各向异性或正交各向异性线弹性返回 1，否则返回 0。
+ */
+int ccx_material_is_anisotropic_elastic(const CcxMaterial *material)
+{
+    return material != NULL &&
+           material->elastic_type != CCX_ELASTIC_ISOTROPIC;
+}
+
+/*
+ * 校验 6x6 线弹性刚度矩阵（行主序）为对称正定矩阵。
+ * matrix：36 个 double 的刚度矩阵；error：错误对象。
+ * 返回值：成功返回 CCX_OK，含非有限数、不对称或非正定返回相应错误码。
+ * 对称性按相对容差 1e-12 检查；正定性用 Cholesky 分解检查，主元阈值取
+ * 矩阵最大对角元的 1e-12 倍，避免舍入误差把奇异边界误判为正定。
+ */
+int ccx_elastic_matrix_validate(const double matrix[36], CcxError *error)
+{
+    double lower[6][6];
+    double scale = 0.0;
+    double tolerance;
+    double sum;
+    int i;
+    int j;
+    int k;
+
+    if (matrix == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "线弹性刚度矩阵输入为空");
+        return error->code;
+    }
+    for (i = 0; i < 6; ++i) {
+        for (j = 0; j < 6; ++j) {
+            if (!isfinite(matrix[i * 6 + j])) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "线弹性刚度矩阵包含非有限数");
+                return error->code;
+            }
+        }
+    }
+    for (i = 0; i < 6; ++i) {
+        for (j = i + 1; j < 6; ++j) {
+            double a = matrix[i * 6 + j];
+            double b = matrix[j * 6 + i];
+            double magnitude = fmax(1.0, fmax(fabs(a), fabs(b)));
+            if (fabs(a - b) > 1.0e-12 * magnitude) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "线弹性刚度矩阵必须对称：分量 (%d,%d) 与 (%d,%d)",
+                              i + 1, j + 1, j + 1, i + 1);
+                return error->code;
+            }
+        }
+    }
+    for (i = 0; i < 6; ++i) {
+        scale = fmax(scale, fabs(matrix[i * 6 + i]));
+    }
+    if (!(scale > 0.0) || !isfinite(scale)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "线弹性刚度矩阵对角元必须为正");
+        return error->code;
+    }
+    tolerance = 1.0e-12 * scale;
+    memset(lower, 0, sizeof(lower));
+    for (i = 0; i < 6; ++i) {
+        for (j = 0; j <= i; ++j) {
+            sum = matrix[i * 6 + j];
+            for (k = 0; k < j; ++k) {
+                sum -= lower[i][k] * lower[j][k];
+            }
+            if (i == j) {
+                if (!(sum > tolerance)) {
+                    ccx_error_set(error, CCX_ERR_INPUT, 0,
+                                  "线弹性刚度矩阵必须正定：第 %d 阶主元非正",
+                                  i + 1);
+                    return error->code;
+                }
+                lower[i][i] = sqrt(sum);
+            } else {
+                lower[i][j] = sum / lower[j][j];
+            }
+        }
+    }
+    return CCX_OK;
+}
+
+/*
  * 按给定温度求材料线弹性模量和泊松比。
  * material：材料对象；temperature：查询温度；young：输出弹性模量；
  * poisson：输出泊松比；error：错误对象。
@@ -24,6 +110,12 @@ int ccx_material_elastic_properties(const CcxMaterial *material,
     }
     if (!material->elastic_defined) {
         ccx_error_set(error, CCX_ERR_MODEL, 0, "材料缺少线弹性定义");
+        return error->code;
+    }
+    if (ccx_material_is_anisotropic_elastic(material)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "各向异性/正交各向异性线弹性不能用各向同性参数接口查询：%s",
+                      material->name);
         return error->code;
     }
     if (!material->elastic_temperature_dependent) {
@@ -364,6 +456,12 @@ int ccx_elastic_axial(const CcxMaterial *material, double strain, double *stress
         ccx_error_set(error, CCX_ERR_MODEL, 0, "材料缺少线弹性定义");
         return error->code;
     }
+    if (ccx_material_is_anisotropic_elastic(material)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "各向异性/正交各向异性线弹性只能用于三维实体单元：%s",
+                      material->name);
+        return error->code;
+    }
     if (!(material->young > 0.0)) {
         ccx_error_set(error, CCX_ERR_MODEL, 0, "材料弹性模量无效：%s",
                       material->name);
@@ -419,6 +517,17 @@ int ccx_elastic_solid_matrix(const CcxMaterial *material, int dimension,
         ccx_error_set(error, CCX_ERR_MODEL, 0, "材料缺少线弹性定义");
         return error->code;
     }
+    if (ccx_material_is_anisotropic_elastic(material)) {
+        if (dimension != 3 || plane_strain) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "各向异性/正交各向异性线弹性只支持三维实体单元：%s",
+                          material->name);
+            return error->code;
+        }
+        memcpy(stiffness, material->elastic_matrix,
+               sizeof(material->elastic_matrix));
+        return CCX_OK;
+    }
     return material_elastic_matrix(material->young, material->poisson,
                                    dimension, plane_strain, stiffness, error);
 }
@@ -444,6 +553,10 @@ int ccx_elastic_solid_matrix_temperature(const CcxMaterial *material,
         ccx_error_set(error, CCX_ERR_MODEL, 0, "材料缺少线弹性定义");
         return error->code;
     }
+    if (ccx_material_is_anisotropic_elastic(material)) {
+        return ccx_elastic_solid_matrix(material, dimension, plane_strain,
+                                        stiffness, error);
+    }
     status = ccx_material_elastic_properties(
         material, temperature, &young, &poisson, error);
     if (status != CCX_OK) {
@@ -464,6 +577,13 @@ int ccx_elastic_thermal_strain(const CcxMaterial *material,
                                CcxError *error)
 {
     memset(strain, 0, 6 * sizeof(*strain));
+    if (ccx_material_is_anisotropic_elastic(material) &&
+        temperature_change != 0.0) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "各向异性/正交各向异性线弹性暂不支持热膨胀或温度载荷：%s",
+                      material->name);
+        return error->code;
+    }
     if (!material->expansion_defined) {
         if (temperature_change != 0.0) {
             ccx_error_set(error, CCX_ERR_MODEL, 0,
@@ -505,6 +625,13 @@ int ccx_elastic_thermal_strain_temperature(const CcxMaterial *material,
         return error->code;
     }
     memset(strain, 0, 6 * sizeof(*strain));
+    if (ccx_material_is_anisotropic_elastic(material) &&
+        current_temperature != initial_temperature) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "各向异性/正交各向异性线弹性暂不支持热膨胀或温度载荷：%s",
+                      material->name);
+        return error->code;
+    }
     if (!material->expansion_defined) {
         if (current_temperature != initial_temperature) {
             ccx_error_set(error, CCX_ERR_MODEL, 0,

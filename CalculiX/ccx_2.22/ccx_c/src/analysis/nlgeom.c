@@ -63,6 +63,15 @@ static int nl_validate_geometry(const CcxModel *model,
     if (status != CCX_OK) {
         return status;
     }
+    for (i = 0; i < model->material_count; ++i) {
+        if (model->materials[i].elastic_type != CCX_ELASTIC_ISOTROPIC) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "各向异性/正交各向异性线弹性暂不支持几何非线性、"
+                          "材料非线性或接触/绑定静力分析：%s",
+                          model->materials[i].name);
+            return error->code;
+        }
+    }
     for (i = 0; i < model->amplitude_count; ++i) {
         if (model->amplitudes[i].point_count <= 0 ||
             model->amplitudes[i].points == NULL) {

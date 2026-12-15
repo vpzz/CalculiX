@@ -99,6 +99,17 @@ typedef struct CcxExpansionPoint {
 } CcxExpansionPoint;
 
 /*
+ * 线弹性材料类型。
+ * ISO 为各向同性，ANISOTROPIC 为一般各向异性（21 个独立常数），
+ * ORTHOTROPIC 为正交各向异性（9 个独立常数，无正应力-剪应力耦合）。
+ */
+typedef enum CcxElasticType {
+    CCX_ELASTIC_ISOTROPIC = 0,        /* 各向同性线弹性。 */
+    CCX_ELASTIC_ANISOTROPIC = 1,      /* 一般各向异性线弹性。 */
+    CCX_ELASTIC_ORTHOTROPIC = 2       /* 正交各向异性线弹性。 */
+} CcxElasticType;
+
+/*
  * 材料参数。
  * 保存各向同性线弹性、密度、常热膨胀系数、J2 塑性硬化曲线、
  * *CYCLIC HARDENING 各向同性曲线、Norton 蠕变参数和可压缩超弹性参数。
@@ -112,6 +123,8 @@ typedef struct CcxMaterial {
     ccx_int elastic_point_count;      /* 温度相关弹性数据点数量。 */
     size_t elastic_point_capacity;    /* 温度相关弹性数据点数组容量。 */
     int elastic_temperature_dependent; /* 1 表示 *ELASTIC 含温度数据。 */
+    CcxElasticType elastic_type;      /* 线弹性类型：各向同性、各向异性或正交各向异性。 */
+    double elastic_matrix[36];        /* 各向异性/正交各向异性 6x6 Voigt 刚度矩阵，行主序。 */
     double density;                   /* 质量密度，用于 GRAV 体力。 */
     double expansion;                 /* 常热膨胀系数。 */
     double expansion_zero;            /* *EXPANSION 的 ZERO 参考温度。 */
@@ -495,6 +508,12 @@ int ccx_model_add_element_typed(CcxModel *model, ccx_int id, CcxElementType type
 int ccx_model_add_material(CcxModel *model, const char *name, CcxError *error);
 int ccx_model_set_elastic(CcxModel *model, ccx_int material_index, double young,
                           double poisson, CcxError *error);
+int ccx_model_set_elastic_anisotropic(CcxModel *model, ccx_int material_index,
+                                      const double constants[21],
+                                      CcxError *error);
+int ccx_model_set_elastic_orthotropic(CcxModel *model, ccx_int material_index,
+                                      const double constants[9],
+                                      CcxError *error);
 int ccx_model_add_elastic_point(CcxModel *model, ccx_int material_index,
                                 double young, double poisson,
                                 double temperature, CcxError *error);

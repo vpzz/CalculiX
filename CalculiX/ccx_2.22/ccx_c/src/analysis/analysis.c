@@ -436,6 +436,7 @@ int ccx_analysis_validate_model(const CcxModel *model,
                                 CcxError *error)
 {
     size_t i;
+    size_t j;
     CcxTrussGeometry truss_geometry;
     CcxSolidGeometry solid_geometry;
     CcxBeamGeometry beam_geometry;
@@ -468,6 +469,33 @@ int ccx_analysis_validate_model(const CcxModel *model,
              model->materials[i].cyclic_points == NULL)) {
             ccx_error_set(error, CCX_ERR_INPUT, 0,
                           "HARDENING=COMBINED 需要 *CYCLIC HARDENING 曲线：%s",
+                          model->materials[i].name);
+            return error->code;
+        }
+    }
+    for (i = 0; i < (size_t)model->material_count; ++i) {
+        if (model->materials[i].elastic_type == CCX_ELASTIC_ISOTROPIC) {
+            continue;
+        }
+        if (spec->temperature_count > 0 ||
+            spec->preload_temperature_count > 0) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "各向异性/正交各向异性线弹性暂不支持温度载荷：%s",
+                          model->materials[i].name);
+            return error->code;
+        }
+        for (j = 0; j < (size_t)model->node_count; ++j) {
+            if (model->nodes[j].initial_temperature != 0.0) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "各向异性/正交各向异性线弹性暂不支持非零初始"
+                              "温度：%s",
+                              model->materials[i].name);
+                return error->code;
+            }
+        }
+        if (model->contact_pair_count > 0 || model->tie_count > 0) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "各向异性/正交各向异性线弹性暂不支持接触或绑定：%s",
                           model->materials[i].name);
             return error->code;
         }
@@ -538,6 +566,16 @@ int ccx_analysis_validate_model(const CcxModel *model,
         material = &model->materials[section->material_index];
         if (!material->elastic_defined && !material->hyperelastic_defined) {
             ccx_error_set(error, CCX_ERR_MODEL, 0, "单元材料无效：%" PRId64,
+                          element->id);
+            return error->code;
+        }
+        if (material->elastic_type != CCX_ELASTIC_ISOTROPIC &&
+            (info->category != CCX_CATEGORY_SOLID ||
+             info->dimension != 3 ||
+             ccx_element_type_is_axisymmetric(info->type))) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "各向异性/正交各向异性线弹性只支持三维实体单元：%"
+                          PRId64,
                           element->id);
             return error->code;
         }

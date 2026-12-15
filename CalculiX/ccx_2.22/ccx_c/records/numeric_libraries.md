@@ -472,3 +472,16 @@
 | 静力/模态/屈曲装配 | `src/analysis/analysis_static.c`、`analysis_eigen.c`、`analysis_results.c` | MASS 刚度为零，质量矩阵以既有 `assemble_element_stiffness` 稀疏条目累加并按既有 MPC/约束映射投影；质量矩阵对自由方程仍为对角加和，调用既有 SPOOLES 静力求解、ARPACK 广义特征值求解和屈曲正则化逻辑，不新增线性代数例程 |
 | 动力学装配与时间积分 | `src/analysis/dynamics_system.c` 的 `dyn_element_local_matrices`、`dyn_build_dload_local`、`dyn_build_load_set`；`src/analysis/dynamics_state.c` 的既有集中质量/残差/能量路径 | MASS 对角质量通过既有 `dyn_assemble_element_matrix` 累加到一致质量矩阵和 `lumped_global`；显式路径行和等于 `m`，MPC 展开继续使用既有对角/非对角检查；隐式 HHT-α/Newmark 与显式中心差分、初始加速度 SPOOLES 质量求解、载荷振幅分组和快照能量全部复用既有实现 |
 | 测试与官方比较 | `tests/test_core.c`、`test_solids.c`、`test_structures.c`、`test_eigen.c`、`test_dynamics.c`；`tests/run_official_solids.sh`、`run_official_eigen.sh`、`compare_solid_examples.py`、`compare_stage4_examples.py` | 全部为 C 断言、自建输入和既有 Python 文本解析；未新增 Python 库、外部依赖、线程或数值算法 |
+
+
+## 阶段48各向异性/正交各向异性线弹性后的数值实现登记
+
+阶段48仍只调用 SPOOLES 和 ARPACK，未引入新的外部数值库、线程或并行计算。各向异性/正交各向异性线弹性使用材料内保存的 6x6 稠密刚度矩阵（36 个 double 行主序），矩阵组装/校验、单元刚度、积分点结果和沙漏等效剪切模量均为 6x6 小矩阵乘法与标量运算；分析装配、静力求解、模态/屈曲特征值、动力时间积分和输出均复用既有代码。
+
+| 功能 | 文件/接口 | 数值实现 |
+| --- | --- | --- |
+| 材料常数保存与对称正定校验 | `include/model.h` 的 `CcxElasticType`/`elastic_matrix[36]`；`src/model/model_material.c` 的 `ccx_model_set_elastic_anisotropic`/`ccx_model_set_elastic_orthotropic`；`src/materials/material.c` 的 `ccx_elastic_matrix_validate` | 21/9 常数按固定下标映射到 6x6 矩阵（0/1 赋值式线性填充），无动态分配或求逆；校验先检查 36 个有限数、对称性（相对容差 1e-12），再用 6x6 Cholesky 分解检查正定（主元阈值 1e-12×最大对角元）；纯 C 标量运算，无外部库 |
+| 各向异性本构矩阵查询 | `src/materials/material.c` 的 `ccx_elastic_solid_matrix`/`ccx_elastic_solid_matrix_temperature`；`src/elements/solid_geometry.c` 的 `solid_material_matrix` | 三维实体直接 `memcpy` 已存 6x6 矩阵；二维/平面应变/轴对称在单元层或矩阵层返回明确错误；各向同性路径仍用既有 `material_elastic_matrix` 解析式；无新求解器或矩阵分解 |
+| 单元刚度与结果 | `src/elements/solid_stiffness.c`、`solid_results.c`、`solid_loads.c` 复用既有 `solid_material_matrix` 和 B 矩阵 | 每个积分点用既有稠密/小矩阵乘加装配 `K=B^T D B` 和 `σ=D(ε-ε_th)`；各向异性只替换 D 的来源，积分规则、形函数、体积权重、外推与输出不变；无新线性代数例程 |
+| 沙漏等效剪切模量 | `src/elements/solid_geometry.c` 的 `solid_hourglass_shear_modulus` | 各向异性材料取 `(D[3][3]+D[4][4]+D[5][5])/3` 的标量平均值并检查正有限；各向同性退化时与原 `E/[2(1+ν)]` 一致；沿用既有沙漏刚度的标量缩放与单元装配，无新增数值算法 |
+| 分析/官方比较/测试 | `src/analysis/analysis.c`、`nlgeom.c`、`src/analysis/analysis_static.c`、`analysis_eigen.c`、`dynamics_system.c`、`tests/run_official_solids.sh`、`tests/compare_solid_examples.py`、各 C 测试程序 | 线性静力/预载/模态/屈曲/隐式显式动力沿用既有 SPOOLES/ARPACK 适配调用与装配；官方 `aniso` 直接用既有 `.dat` 文本比较逻辑，未新增脚本依赖；自建测试只使用 C 标准库函数和既有断言框架，无 Python 数值库或外部依赖 |

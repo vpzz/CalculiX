@@ -164,6 +164,10 @@ typedef struct CcxParserState {
     int hyperfoam_required;                               /* 当前 *HYPERFOAM 需要的数据字段总数。 */
     int hyperfoam_pending_count;                          /* 已累计的 *HYPERFOAM 字段数。 */
     double hyperfoam_pending[9];                          /* 跨行累计的 *HYPERFOAM 字段。 */
+    int elastic_type;                                     /* 当前 *ELASTIC 类型：0 各向同性，1 各向异性，2 正交各向异性。 */
+    int elastic_required;                                 /* 各向异性/正交各向异性所需常数总数，0 表示各向同性。 */
+    int elastic_pending_count;                            /* 已累计的各向异性/正交各向异性常数数量。 */
+    double elastic_pending[21];                           /* 跨行累计的各向异性/正交各向异性常数。 */
 } CcxParserState;
 
 /* 模块内部跨文件函数声明。 */
