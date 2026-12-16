@@ -502,9 +502,12 @@ int ccx_solid_centrifugal_load(const CcxSolidGeometry *geometry,
  * 整体坐标（圆柱方向旋转与三维材料方向旋转使用）；thermal_strain：输出
  * 六个整体坐标热应变分量；error：错误对象。
  * 返回值：成功返回 CCX_OK；材料缺少膨胀、温度数据无效、二维实体含非零
- * 面外剪热膨胀系数、二维实体设置材料方向或方向旋转失败返回相应错误码。
- * 三维实体在存在矩形、分布或圆柱材料方向且膨胀系数各向异性时把局部材料
- * 坐标系热应变旋转到整体坐标；各向同性膨胀不旋转以保持既有数值不变。
+ * 面外剪热膨胀系数、方向旋转产生非零二维面外剪热应变或方向查询失败返回
+ * 相应错误码。
+ * 存在矩形、分布或圆柱材料方向且膨胀系数各向异性时把局部材料坐标系
+ * 热应变旋转到整体坐标；二维平面/轴对称实体仅允许面内旋转或沿 z/y 轴的
+ * 圆柱方向，旋转后仍检查面外剪应变为零；各向同性膨胀不旋转以保持既有
+ * 数值不变。
  */
 int solid_point_thermal_strain(const CcxSolidGeometry *geometry,
                                const CcxMaterial *material,
@@ -528,17 +531,48 @@ int solid_point_thermal_strain(const CcxSolidGeometry *geometry,
         return status;
     }
     if (geometry->dimension == 2) {
-        if (geometry->material_rotation_defined ||
-            geometry->material_cylindrical_defined) {
-            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "二维实体不支持材料方向旋转热膨胀应变");
-            return error->code;
-        }
         if (local_strain[4] != 0.0 || local_strain[5] != 0.0 ||
             ccx_material_expansion_has_out_of_plane_shear(material)) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                           "二维实体不支持 αxz/αyz 非零的各向异性热膨胀");
             return error->code;
+        }
+        if (!ccx_material_expansion_is_isotropic(material) &&
+            (geometry->material_rotation_defined ||
+             geometry->material_cylindrical_defined)) {
+            double scale = 1.0;
+            int i;
+
+            if (point_coordinates == NULL) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "材料方向热应变旋转需要积分点整体坐标");
+                return error->code;
+            }
+            status = ccx_solid_orientation_axes_at(
+                geometry, point_coordinates, axes, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            status = ccx_elastic_thermal_strain_rotate(
+                local_strain, axes, thermal_strain, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            for (i = 0; i < 6; ++i) {
+                if (fabs(thermal_strain[i]) > scale) {
+                    scale = fabs(thermal_strain[i]);
+                }
+            }
+            if (fabs(thermal_strain[4]) >
+                    1.0e-12 * scale ||
+                fabs(thermal_strain[5]) >
+                    1.0e-12 * scale) {
+                ccx_error_set(
+                    error, CCX_ERR_UNSUPPORTED, 0,
+                    "二维实体材料方向旋转后的热应变包含非零面外剪切分量");
+                return error->code;
+            }
+            return CCX_OK;
         }
         memcpy(thermal_strain, local_strain, sizeof(local_strain));
         return CCX_OK;

@@ -22,6 +22,7 @@ int ccx_solid_integration_results(const CcxSolidGeometry *geometry,
     CcxSolidShape shape;
     CcxSolidPointResult *result;
     double d_matrix[36];
+    double full_matrix[36];
     double b_matrix[CCX_SOLID_COMPONENTS][CCX_MAX_ELEMENT_DOFS];
     double thermal_strain[CCX_SOLID_COMPONENTS];
     double mechanical_strain[CCX_SOLID_COMPONENTS];
@@ -130,8 +131,14 @@ int ccx_solid_integration_results(const CcxSolidGeometry *geometry,
                 in_plane_strain[0] = mechanical_strain[0];
                 in_plane_strain[1] = mechanical_strain[1];
                 in_plane_strain[2] = mechanical_strain[3];
-                status = ccx_material_plane_stress_ezz(
-                    material, point_temperature, in_plane_strain,
+                status = solid_material_full_matrix(
+                    geometry, material, point_temperature,
+                    point_coordinates, full_matrix, error);
+                if (status != CCX_OK) {
+                    return status;
+                }
+                status = ccx_elastic_matrix_plane_stress_ezz(
+                    full_matrix, in_plane_strain,
                     &out_of_plane_strain, error);
                 if (status != CCX_OK) {
                     return status;

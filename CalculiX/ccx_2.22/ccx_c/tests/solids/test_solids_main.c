@@ -59,6 +59,9 @@ int main(int argc, char **argv)
     test_2d_anisotropic_static_types();
     test_2d_anisotropic_mass_and_loads();
     test_2d_anisotropic_rejections();
+    test_2d_orientation_matrices();
+    test_2d_orientation_thermal_and_hourglass();
+    test_2d_orientation_cax_equivalence();
     test_3d_anisotropic_free_expansion_types();
     test_3d_anisotropic_constrained_stress();
     test_3d_orientation_thermal_rotation();

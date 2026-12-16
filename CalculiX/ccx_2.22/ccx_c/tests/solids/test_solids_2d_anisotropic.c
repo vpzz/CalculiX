@@ -1211,19 +1211,18 @@ void test_2d_anisotropic_rejections(void)
         ccx_model_free(&model_for_material);
     }
 
-    /* 二维几何设置矩形/圆柱材料方向后刚度路径必须明确报错。 */
+    /* 二维几何接受面内矩形/圆柱方向；面外倾斜或非兼容圆柱轴明确报错。 */
     status = create_2d_aniso_geometry(CCX_ELEMENT_CPE4, &geometry, &error);
-    SOLID_REQUIRE(status == CCX_OK, "构造二维方向拒绝几何失败");
+    SOLID_REQUIRE(status == CCX_OK, "构造二维方向几何失败");
     status = ccx_solid_geometry_set_orientation(&geometry, identity_axes,
                                                 &error);
     SOLID_REQUIRE(status == CCX_OK, error.message);
     status = ccx_solid_stiffness(&geometry, &aniso, stiffness, &error);
-    SOLID_CHECK(status != CCX_OK &&
-                    strstr(error.message, "材料方向") != NULL,
-                "二维各向异性实体设置材料方向后应明确报错");
+    SOLID_CHECK(status == CCX_OK,
+                "二维各向异性实体应接受面内材料方向");
     ccx_error_init(&error);
     status = create_2d_aniso_geometry(CCX_ELEMENT_CPS4, &geometry, &error);
-    SOLID_REQUIRE(status == CCX_OK, "构造平面应力方向拒绝几何失败");
+    SOLID_REQUIRE(status == CCX_OK, "构造平面应力方向几何失败");
     {
         const double origin[3] = {0.0, 0.0, 0.0};
         const double axis[3] = {0.0, 0.0, 1.0};
@@ -1233,17 +1232,39 @@ void test_2d_anisotropic_rejections(void)
         SOLID_REQUIRE(status == CCX_OK, error.message);
     }
     status = ccx_solid_stiffness(&geometry, &aniso, stiffness, &error);
-    SOLID_CHECK(status != CCX_OK &&
-                    strstr(error.message, "材料方向") != NULL,
-                "二维各向异性实体设置圆柱材料方向后应明确报错");
+    SOLID_CHECK(status == CCX_OK,
+                "平面应力实体应接受沿整体 z 轴的圆柱材料方向");
     ccx_error_init(&error);
     memset(displacement, 0, sizeof(displacement));
     status = ccx_solid_integration_results(
         &geometry, &aniso, displacement, NULL, points, 27, &point_count,
         &error);
-    SOLID_CHECK(status != CCX_OK &&
-                    strstr(error.message, "材料方向") != NULL,
-                "二维各向异性结果路径设置材料方向后应明确报错");
+    SOLID_CHECK(status == CCX_OK,
+                "二维各向异性结果路径应接受兼容材料方向");
+    {
+        static const double tilted_axes[9] = {
+            1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.1, 0.995
+        };
+        const double axis_x[3] = {1.0, 0.0, 0.0};
+        const double origin[3] = {0.0, 0.0, 0.0};
+
+        ccx_error_init(&error);
+        SOLID_REQUIRE(create_2d_aniso_geometry(CCX_ELEMENT_CPE4, &geometry,
+                                               &error) == CCX_OK,
+                      "构造面外倾斜拒绝几何失败");
+        SOLID_CHECK(ccx_solid_geometry_set_orientation(
+                        &geometry, tilted_axes, &error) != CCX_OK &&
+                        strstr(error.message, "局部 3 轴") != NULL,
+                    "二维平面方向局部 3 轴偏离整体 z 应明确报错");
+        ccx_error_init(&error);
+        SOLID_REQUIRE(create_2d_aniso_geometry(CCX_ELEMENT_CPS4, &geometry,
+                                               &error) == CCX_OK,
+                      "构造圆柱轴拒绝几何失败");
+        SOLID_CHECK(ccx_solid_geometry_set_cylindrical_orientation(
+                        &geometry, origin, axis_x, &error) != CCX_OK &&
+                        strstr(error.message, "平行整体 z 轴") != NULL,
+                    "平面实体圆柱方向轴不平行 z 应明确报错");
+    }
 
     /* 构造二维 CPE4 输入并检查 NLGEOM 与温度载荷拒绝。 */
     SOLID_REQUIRE(build_2d_aniso_mesh(CCX_ELEMENT_CPE4, mesh, sizeof(mesh)),

@@ -611,7 +611,7 @@ void test_orientation_and_anisotropic_temperature_parser(void)
              mesh3d, iso_material);
     expect_parse_failure("orientation_inside_step.inp", text, "*STEP");
 
-    /* ORIENTATION 只支持三维实体截面。 */
+    /* 二维平面实体截面接受面内 ORIENTATION，桁架等非实体仍拒绝。 */
     snprintf(text, sizeof(text),
              "*NODE\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
              "*ELEMENT,TYPE=CPS4,ELSET=EALL\n1,1,2,3,4\n%s"
@@ -619,8 +619,17 @@ void test_orientation_and_anisotropic_temperature_parser(void)
              "*SOLID SECTION,ELSET=EALL,MATERIAL=EL,ORIENTATION=OR\n1.\n"
              "*STEP\n*STATIC\n*END STEP\n",
              iso_material);
-    expect_parse_failure("orientation_plane.inp", text,
-                         "ORIENTATION 只支持三维实体单元");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("orientation_plane.inp", text, &model, &spec,
+                             &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(model.section_count == 1 &&
+              model.sections[0].orientation_index == 0,
+          "CPS4 截面应接受并保存 ORIENTATION 索引");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
     snprintf(text, sizeof(text),
              "*NODE\n1,0,0,0\n2,1,0,0\n"
              "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,2\n%s"
@@ -629,7 +638,7 @@ void test_orientation_and_anisotropic_temperature_parser(void)
              "*STEP\n*STATIC\n*END STEP\n",
              iso_material);
     expect_parse_failure("orientation_truss.inp", text,
-                         "ORIENTATION 只支持三维实体单元");
+                         "ORIENTATION 只支持实体单元");
 
     /* 正交各向异性温度数据：旧格式两行 8+1 常数，第二行附温度列。 */
     snprintf(text, sizeof(text),
@@ -1052,8 +1061,17 @@ void test_distribution_parser(void)
              "*SOLID SECTION,ELSET=EALL,MATERIAL=EL,ORIENTATION=OR\n1.\n"
              "%s",
              iso_material, step);
-    expect_parse_failure("distribution_orientation_plane.inp", text,
-                         "ORIENTATION 只支持三维实体单元");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("distribution_orientation_plane.inp", text,
+                             &model, &spec, &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(model.section_count == 1 &&
+              model.sections[0].orientation_index == 0,
+          "CPS4 截面应接受分布方向引用");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
 }
 
 /*

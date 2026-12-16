@@ -872,6 +872,9 @@ int ccx_analysis_validate_model(const CcxModel *model,
     if (ccx_model_validate_distributing_couplings(model, error) != CCX_OK) {
         return error->code;
     }
+    if (ccx_model_validate_solid_orientations(model, error) != CCX_OK) {
+        return error->code;
+    }
     if (analysis_validate_distributing_spec(model, spec, error) != CCX_OK) {
         return error->code;
     }

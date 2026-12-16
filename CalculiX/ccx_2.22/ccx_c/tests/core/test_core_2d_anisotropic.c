@@ -119,7 +119,7 @@ void test_2d_anisotropic_parser(void)
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
 
-    /* 二维实体与 ORIENTATION 组合明确拒绝。 */
+    /* 二维实体与面内 ORIENTATION / DISTRIBUTION 组合应接受并保存方向索引。 */
     length = snprintf(
         text, sizeof(text),
         "%s%s%s*ORIENTATION,NAME=OR\n1.,0.,0.,0.,1.,0.\n"
@@ -127,10 +127,19 @@ void test_2d_anisotropic_parser(void)
         plane_mesh, aniso_material, aniso_constants, step);
     REQUIRE(length > 0 && (size_t)length < sizeof(text),
             "构造二维 ORIENTATION 拒绝输入失败");
-    expect_parse_failure("aniso2d_orientation.inp", text,
-                         "ORIENTATION 只支持三维实体单元");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("aniso2d_orientation.inp", text, &model, &spec,
+                             &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(model.section_count == 1 &&
+              model.sections[0].orientation_index == 0,
+          "二维各向异性截面应接受 ORIENTATION");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
 
-    /* 二维实体通过 ORIENTATION 引用 *DISTRIBUTION 同样明确拒绝。 */
+    /* 二维实体通过 ORIENTATION 引用 *DISTRIBUTION。 */
     length = snprintf(
         text, sizeof(text),
         "%s%s%s*DISTRIBUTION,NAME=DI\n,1.,0.,0.,0.,1.,0.\n"
@@ -139,8 +148,17 @@ void test_2d_anisotropic_parser(void)
         plane_mesh, aniso_material, aniso_constants, step);
     REQUIRE(length > 0 && (size_t)length < sizeof(text),
             "构造二维 DISTRIBUTION 拒绝输入失败");
-    expect_parse_failure("aniso2d_distribution.inp", text,
-                         "ORIENTATION 只支持三维实体单元");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("aniso2d_distribution.inp", text, &model, &spec,
+                             &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(model.section_count == 1 &&
+              model.sections[0].orientation_index == 0,
+          "二维各向异性截面应接受分布方向");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
 
     /* 二维各向异性与塑性、蠕变组合明确拒绝；膨胀与温度载荷接受。 */
     length = snprintf(text, sizeof(text), "%s%s%s*PLASTIC\n300.,0.\n%s%s",

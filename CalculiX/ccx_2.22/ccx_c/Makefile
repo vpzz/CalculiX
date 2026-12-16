@@ -38,6 +38,7 @@ COMMON_SOURCES = \
 	src/materials/hyperelastic.c \
 	src/elements/element.c \
 	src/elements/solid_geometry.c \
+	src/elements/solid_orientation.c \
 	src/elements/solid_stiffness.c \
 	src/elements/solid_loads.c \
 	src/elements/solid_results.c \
@@ -114,6 +115,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_parsers.c \
 	tests/core/test_core_advanced_parsers.c \
 	tests/core/test_core_2d_anisotropic.c \
+	tests/core/test_core_2d_orientation.c \
 	tests/core/test_core_spring_nonlinear.c \
 	tests/core/test_core_empty_print_zero_free.c \
 	tests/core/test_core_modal_dynamic.c \
@@ -145,6 +147,7 @@ SOLID_TEST_SOURCES = \
 	tests/solids/test_solids_cylindrical.c \
 	tests/solids/test_solids_distribution_engineering.c \
 	tests/solids/test_solids_2d_anisotropic.c \
+	tests/solids/test_solids_2d_orientation.c \
 	tests/solids/test_solids_anisotropic_expansion.c \
 	tests/solids/test_solids_anisotropic_expansion_2d.c \
 	tests/solids/test_solids_section_print.c \

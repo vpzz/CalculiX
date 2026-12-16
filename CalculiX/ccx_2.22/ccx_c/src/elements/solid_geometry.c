@@ -206,11 +206,12 @@ int solid_integration_measure(const CcxSolidGeometry *geometry,
  * material：线弹性材料；temperature：积分点温度；point_coordinates：积分点
  * 整体坐标，圆柱材料方向按该点计算径向、环向、轴向局部轴，矩形方向不使用；
  * d_matrix：输出 6x6 扁平矩阵；error：错误对象。
- * 返回值：成功返回 CCX_OK，材料或维数无效、二维实体引用材料方向、圆柱方向
- * 缺少积分点坐标或方向计算失败返回相应错误码。
- * 各向异性/正交各向异性/工程常数二维实体按整体材料轴不旋转：平面应变
- * 返回完整矩阵（εzz=0，σzz 由结果路径按完整矩阵计算），平面应力返回
- * σzz=0 缩聚的面内 3x3 矩阵（其余分量清零），轴对称使用完整矩阵并把
+ * 返回值：成功返回 CCX_OK，材料或维数无效、圆柱方向缺少积分点坐标或方向
+ * 计算失败返回相应错误码。
+ * 各向异性/正交各向异性/工程常数二维实体在无材料方向时按整体材料轴计算；
+ * 存在矩形/分布/圆柱材料方向时先按温度取完整局部矩阵并旋转到整体坐标：
+ * 平面应变返回完整矩阵（εzz=0，σzz 由结果路径按完整矩阵计算），平面应力
+ * 返回 σzz=0 缩聚的面内 3x3 矩阵（其余分量清零），轴对称使用完整矩阵并把
  * z 分量作为环向；三维实体的方向旋转/圆柱方向行为保持不变。
  */
 int solid_material_matrix(const CcxSolidGeometry *geometry,
@@ -222,50 +223,27 @@ int solid_material_matrix(const CcxSolidGeometry *geometry,
     int dimension = ccx_element_type_is_axisymmetric(geometry->type)
                         ? 3
                         : geometry->dimension;
-    double local_matrix[36];
+    double full_matrix[36];
     int status;
 
     if (ccx_material_is_anisotropic_elastic(material)) {
-        if (geometry->dimension != 3 &&
-            (geometry->material_rotation_defined ||
-             geometry->material_cylindrical_defined)) {
-            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "二维实体的各向异性线弹性不支持材料方向旋转：%s",
-                          material->name);
-            return error->code;
-        }
         if (!geometry->material_cylindrical_defined &&
             !geometry->material_rotation_defined) {
             return ccx_elastic_solid_matrix_temperature(
                 material, temperature, dimension,
                 solid_plane_strain_type(geometry->type), d_matrix, error);
         }
-        status = ccx_material_elastic_matrix_temperature(
-            material, temperature, local_matrix, error);
+        status = solid_material_full_matrix(
+            geometry, material, temperature, point_coordinates,
+            full_matrix, error);
         if (status != CCX_OK) {
             return status;
         }
-        if (geometry->material_cylindrical_defined) {
-            double axes[9];
-
-            if (point_coordinates == NULL) {
-                ccx_error_set(error, CCX_ERR_MODEL, 0,
-                              "圆柱材料方向需要积分点整体坐标");
-                return error->code;
-            }
-            status = ccx_solid_orientation_axes_at(
-                geometry, point_coordinates, axes, error);
-            if (status != CCX_OK) {
-                return status;
-            }
-            return ccx_elastic_matrix_rotate(local_matrix, axes, d_matrix,
-                                             error);
+        if (dimension == 2 && !solid_plane_strain_type(geometry->type)) {
+            return ccx_elastic_matrix_plane_stress_condense(
+                full_matrix, d_matrix, error);
         }
-        if (geometry->material_rotation_defined) {
-            return ccx_elastic_matrix_rotate(
-                local_matrix, geometry->material_rotation, d_matrix, error);
-        }
-        memcpy(d_matrix, local_matrix, sizeof(local_matrix));
+        memcpy(d_matrix, full_matrix, sizeof(full_matrix));
         return CCX_OK;
     }
     return ccx_elastic_solid_matrix_temperature(
@@ -571,6 +549,7 @@ int solid_hourglass_accumulate(const CcxSolidGeometry *geometry,
     double modes[4][CCX_MAX_ELEMENT_NODES];
     double shear = 0.0;
     double d_matrix[36];
+    double point_coordinates[3];
     double average_temperature = 0.0;
     CcxMaterial resolved_material;
     double weight;
@@ -620,9 +599,35 @@ int solid_hourglass_accumulate(const CcxSolidGeometry *geometry,
              * 二维各向异性减缩单元以对应二维有效材料矩阵的面内剪切刚度
              * D[3][3] 作为沙漏等效剪切模量：平面应力为 σzz=0 缩聚后的
              * 面内剪切刚度，平面应变/轴对称为完整矩阵的面内剪切刚度。
+             * 存在矩形/分布/圆柱材料方向时按减缩积分中心点坐标旋转后
+             * 取面内剪切分量；CPS4R/CPE4R/CAX4R 的中心点为单元原点。
              */
+            const double *material_point = NULL;
+
+            if (geometry->material_rotation_defined ||
+                geometry->material_cylindrical_defined) {
+                const CcxQuadratureRule *center_rule =
+                    ccx_solid_quadrature(geometry->type);
+
+                if (center_rule == NULL ||
+                    center_rule->point_count <= 0) {
+                    ccx_error_set(
+                        error, CCX_ERR_MODEL, 0,
+                        "材料方向二维沙漏控制缺少积分规则");
+                    return error->code;
+                }
+                status = ccx_solid_shape_evaluate(
+                    geometry, &center_rule->points[0], &shape, error);
+                if (status != CCX_OK) {
+                    return status;
+                }
+                solid_point_coordinates(geometry, &shape,
+                                        point_coordinates);
+                material_point = point_coordinates;
+            }
             status = solid_material_matrix(
-                geometry, &resolved_material, average_temperature, NULL,
+                geometry, &resolved_material, average_temperature,
+                material_point,
                 d_matrix, error);
             if (status != CCX_OK) {
                 return status;
@@ -1243,167 +1248,6 @@ int ccx_solid_geometry_set_temperature(CcxSolidGeometry *geometry,
         geometry->node_temperature[i] = nodal_temperature[i];
     }
     geometry->temperature_defined = 1;
-    return CCX_OK;
-}
-
-/*
- * 为实体单元几何设置材料方向变换矩阵。
- * geometry：实体单元几何；axes：行主序 3x3 方向余弦，第 j 列为局部轴 j 在
- * 整体坐标中的单位向量；error：错误对象。
- * 返回值：成功返回 CCX_OK，输入为空或方向余弦非有限返回相应错误码。
- * 函数复制方向余弦并置位材料方向标记；各向同性材料不使用该方向，各向异性
- * 和正交各向异性材料在形成整体刚度矩阵时按该方向旋转局部矩阵。
- */
-int ccx_solid_geometry_set_orientation(CcxSolidGeometry *geometry,
-                                       const double axes[9],
-                                       CcxError *error)
-{
-    int i;
-
-    if (geometry == NULL || axes == NULL) {
-        ccx_error_set(error, CCX_ERR_MODEL, 0, "实体材料方向输入为空");
-        return error->code;
-    }
-    for (i = 0; i < 9; ++i) {
-        if (!isfinite(axes[i])) {
-            ccx_error_set(error, CCX_ERR_INPUT, 0,
-                          "实体材料方向余弦必须为有限数");
-            return error->code;
-        }
-        geometry->material_rotation[i] = axes[i];
-    }
-    geometry->material_rotation_defined = 1;
-    return CCX_OK;
-}
-
-/*
- * 为实体单元几何设置圆柱坐标系材料方向轴定义。
- * geometry：实体单元几何；axis_origin：圆柱轴线上一点（整体坐标）；
- * axis_direction：圆柱轴向向量，函数内归一化；error：错误对象。
- * 返回值：成功返回 CCX_OK；输入为空、数据非有限、方向退化或已设置其他
- * 材料方向返回相应错误码。
- * 函数保存归一化轴向并置位圆柱方向标记；各积分点的局部径向、环向和
- * 轴向由 ccx_solid_orientation_axes_at 按该点整体坐标计算。
- */
-int ccx_solid_geometry_set_cylindrical_orientation(
-    CcxSolidGeometry *geometry, const double axis_origin[3],
-    const double axis_direction[3], CcxError *error)
-{
-    double length;
-    int i;
-
-    if (geometry == NULL || axis_origin == NULL || axis_direction == NULL) {
-        ccx_error_set(error, CCX_ERR_MODEL, 0, "圆柱材料方向输入为空");
-        return error->code;
-    }
-    if (geometry->material_rotation_defined ||
-        geometry->material_cylindrical_defined) {
-        ccx_error_set(error, CCX_ERR_MODEL, 0,
-                      "实体材料方向已经定义，不能重复设置");
-        return error->code;
-    }
-    for (i = 0; i < 3; ++i) {
-        if (!isfinite(axis_origin[i]) || !isfinite(axis_direction[i])) {
-            ccx_error_set(error, CCX_ERR_INPUT, 0,
-                          "圆柱材料方向轴数据必须为有限数");
-            return error->code;
-        }
-    }
-    length = sqrt(axis_direction[0] * axis_direction[0] +
-                  axis_direction[1] * axis_direction[1] +
-                  axis_direction[2] * axis_direction[2]);
-    if (!(length > 1.0e-12) || !isfinite(length)) {
-        ccx_error_set(error, CCX_ERR_INPUT, 0,
-                      "圆柱材料方向轴向退化或长度为零");
-        return error->code;
-    }
-    for (i = 0; i < 3; ++i) {
-        geometry->material_axis_origin[i] = axis_origin[i];
-        geometry->material_axis_direction[i] = axis_direction[i] / length;
-    }
-    geometry->material_cylindrical_defined = 1;
-    return CCX_OK;
-}
-
-/*
- * 计算给定整体坐标点处的材料方向正交基。
- * geometry：实体单元几何；point：整体坐标；axes：输出行主序 3x3 方向余弦，
- * 第 j 列为局部轴 j 在整体坐标中的单位向量；error：错误对象。
- * 返回值：成功返回 CCX_OK；输入为空或非有限、圆柱方向缺少坐标返回相应
- * 错误码；点在圆柱轴上或离轴不足 1e-10 时按旧程序选取与轴向垂直的任意
- * 单位向量作为局部 1 轴，局部 2 轴由 e3 叉乘 e1 得到。
- * 矩形方向直接返回 geometry->material_rotation；圆柱方向的局部 1、2、3 轴
- * 依次为径向、环向、轴向，径向取从轴上原点指向该点的向量在垂直于轴向
- * 平面上的投影并归一化，轴向由轴定义归一化得到。
- */
-int ccx_solid_orientation_axes_at(const CcxSolidGeometry *geometry,
-                                  const double point[3], double axes[9],
-                                  CcxError *error)
-{
-    double e1[3];
-    double e2[3];
-    double e3[3];
-    double offset[3];
-    double dot;
-    double length;
-    int j;
-
-    if (geometry == NULL || point == NULL || axes == NULL) {
-        ccx_error_set(error, CCX_ERR_MODEL, 0, "实体材料方向按点查询输入为空");
-        return error->code;
-    }
-    if (!geometry->material_cylindrical_defined) {
-        for (j = 0; j < 9; ++j) {
-            axes[j] = geometry->material_rotation[j];
-        }
-        return CCX_OK;
-    }
-    for (j = 0; j < 3; ++j) {
-        if (!isfinite(point[j])) {
-            ccx_error_set(error, CCX_ERR_INPUT, 0,
-                          "圆柱材料方向查询点坐标必须为有限数");
-            return error->code;
-        }
-        e3[j] = geometry->material_axis_direction[j];
-        offset[j] = point[j] - geometry->material_axis_origin[j];
-    }
-    dot = offset[0] * e3[0] + offset[1] * e3[1] + offset[2] * e3[2];
-    for (j = 0; j < 3; ++j) {
-        e1[j] = offset[j] - dot * e3[j];
-    }
-    length = sqrt(e1[0] * e1[0] + e1[1] * e1[1] + e1[2] * e1[2]);
-    if (length < 1.0e-10) {
-        if (fabs(e3[0]) > 1.0e-10) {
-            e1[0] = -e3[1] / e3[0];
-            e1[1] = 1.0;
-            e1[2] = 0.0;
-        } else if (fabs(e3[1]) > 1.0e-10) {
-            e1[0] = 0.0;
-            e1[1] = -e3[2] / e3[1];
-            e1[2] = 1.0;
-        } else {
-            e1[0] = 1.0;
-            e1[1] = 0.0;
-            e1[2] = -e3[0] / e3[2];
-        }
-        length = sqrt(e1[0] * e1[0] + e1[1] * e1[1] + e1[2] * e1[2]);
-    }
-    if (!(length > 1.0e-12) || !isfinite(length)) {
-        ccx_error_set(error, CCX_ERR_MODEL, 0,
-                      "圆柱材料方向径向基退化");
-        return error->code;
-    }
-    for (j = 0; j < 3; ++j) {
-        e1[j] /= length;
-    }
-    e2[0] = e3[1] * e1[2] - e1[1] * e3[2];
-    e2[1] = e3[2] * e1[0] - e1[2] * e3[0];
-    e2[2] = e3[0] * e1[1] - e1[0] * e3[1];
-    for (j = 0; j < 3; ++j) {
-        axes[j * 3 + 0] = e1[j];
-        axes[j * 3 + 1] = e2[j];
-        axes[j * 3 + 2] = e3[j];
-    }
     return CCX_OK;
 }
 

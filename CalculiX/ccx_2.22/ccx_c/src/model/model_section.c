@@ -709,6 +709,141 @@ int ccx_model_add_section_full(CcxModel *model, const char *elset_name,
 }
 
 /*
+ * 检查材料方向与实体单元类型在几何上的兼容性。
+ * info：单元类型信息；system：方向坐标系类型，1 矩形、2 圆柱；axes：
+ * 矩形方向行主序 3x3 方向余弦；axis_origin、axis_direction：圆柱轴线
+ * 一点与归一化轴向；element_id：单元编号；error：错误对象。
+ * 返回值：兼容返回 CCX_OK，非实体单元、二维平面方向偏离 x-y 平面/圆柱轴
+ * 不平行 z、轴对称非圆柱方向/轴向不平行 y 或轴原点不在 y 轴上报错。
+ * 三维实体保持既有行为，不做额外几何限制。
+ */
+static int orientation_check_solid_type(const CcxElementTypeInfo *info,
+                                        int system, const double axes[9],
+                                        const double axis_origin[3],
+                                        const double axis_direction[3],
+                                        ccx_int element_id,
+                                        CcxError *error)
+{
+    const double tol = CCX_SOLID_ORIENTATION_TOL;
+
+    if (info == NULL || info->category != CCX_CATEGORY_SOLID ||
+        (info->dimension != 2 && info->dimension != 3)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "ORIENTATION 只支持实体单元：%" PRId64, element_id);
+        return error->code;
+    }
+    if (info->dimension == 3) {
+        return CCX_OK;
+    }
+    if (ccx_element_type_is_axisymmetric(info->type)) {
+        if (system != 2) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "轴对称实体的材料方向只支持圆柱坐标系（不支持矩形"
+                          "或分布方向）：%" PRId64,
+                          element_id);
+            return error->code;
+        }
+        if (fabs(axis_direction[0]) > tol ||
+            fabs(axis_direction[2]) > tol ||
+            fabs(fabs(axis_direction[1]) - 1.0) > tol) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "轴对称实体的圆柱材料方向轴必须平行整体 y 轴"
+                          "（对称轴）：%" PRId64,
+                          element_id);
+            return error->code;
+        }
+        if (fabs(axis_origin[0]) > tol ||
+            fabs(axis_origin[2]) > tol) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "轴对称实体的圆柱材料方向轴原点必须位于整体 y 轴"
+                          "（对称轴）上：%" PRId64,
+                          element_id);
+            return error->code;
+        }
+        return CCX_OK;
+    }
+    if (system == 2) {
+        if (fabs(axis_direction[0]) > tol ||
+            fabs(axis_direction[1]) > tol ||
+            fabs(fabs(axis_direction[2]) - 1.0) > tol) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "二维平面实体的圆柱材料方向轴必须平行整体 z 轴：%"
+                          PRId64,
+                          element_id);
+            return error->code;
+        }
+        return CCX_OK;
+    }
+    if (system != 1 ||
+        fabs(axes[2]) > tol || fabs(axes[5]) > tol ||
+        fabs(axes[6]) > tol || fabs(axes[7]) > tol ||
+        fabs(fabs(axes[8]) - 1.0) > tol) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "二维平面实体的材料方向必须使局部 1、2 轴位于整体 x-y "
+                      "平面内且局部 3 轴沿整体 z 轴：%" PRId64,
+                      element_id);
+        return error->code;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 校验模型中全部二维/轴对称实体截面的材料方向兼容性。
+ * model：模型；error：错误对象。
+ * 返回值：兼容返回 CCX_OK；方向查询失败或单元类型与方向不兼容返回相应
+ * 错误码。逐单元按分布方向覆盖规则查询有效方向定义后检查；三维实体、
+ * 无方向的二维实体以及非实体单元不在此处限制。
+ */
+int ccx_model_validate_solid_orientations(const CcxModel *model,
+                                          CcxError *error)
+{
+    size_t i;
+
+    if (model == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "实体材料方向校验模型为空");
+        return error->code;
+    }
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        const CcxElement *element = &model->elements[i];
+        const CcxElementTypeInfo *info =
+            ccx_element_type_info(element->type);
+        const CcxSection *section;
+        double axes[9];
+        double axis_origin[3];
+        double axis_direction[3];
+        int system = 1;
+        int status;
+
+        if (info == NULL || info->category != CCX_CATEGORY_SOLID ||
+            info->dimension != 2) {
+            continue;
+        }
+        if (element->section_index < 0 ||
+            element->section_index >= model->section_count) {
+            continue;
+        }
+        section = &model->sections[element->section_index];
+        if (section->kind != CCX_SECTION_SOLID ||
+            section->orientation_index == CCX_INDEX_NONE) {
+            continue;
+        }
+        status = ccx_model_orientation_definition_for_element(
+            model, section->orientation_index, element->id, &system, axes,
+            axis_origin, axis_direction, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        status = orientation_check_solid_type(
+            info, system, axes, axis_origin, axis_direction, element->id,
+            error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
  * 为单元集合创建带材料方向索引的截面并绑定材料。
  * model：模型；elset_name：单元集合名称；material_name：材料名称；
  * area：桁架截面积或二维厚度；offset：平面截面偏移；orientation_index：
@@ -789,14 +924,18 @@ int ccx_model_add_section_oriented(CcxModel *model, const char *elset_name,
                           model->elements[element_index].id);
             return error->code;
         }
-        if (orientation_index != CCX_INDEX_NONE &&
-            (info->category != CCX_CATEGORY_SOLID ||
-             info->dimension != 3 ||
-             ccx_element_type_is_axisymmetric(info->type))) {
-            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "ORIENTATION 只支持三维实体单元：%" PRId64,
-                          model->elements[element_index].id);
-            return error->code;
+        if (orientation_index != CCX_INDEX_NONE) {
+            const CcxOrientation *orientation =
+                &model->orientations[orientation_index];
+
+            status = orientation_check_solid_type(
+                info, orientation->system, orientation->axes,
+                orientation->cylindrical_origin,
+                orientation->cylindrical_axis,
+                model->elements[element_index].id, error);
+            if (status != CCX_OK) {
+                return status;
+            }
         }
         if (dimension == 0) {
             dimension = info->dimension;

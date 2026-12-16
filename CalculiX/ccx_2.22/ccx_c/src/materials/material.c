@@ -925,9 +925,9 @@ int ccx_elastic_axial_temperature(const CcxMaterial *material,
  * 返回值：成功返回 CCX_OK，D_22 非正或非有限、缩聚矩阵不对称或非正定
  * 返回 CCX_ERR_INPUT/CCX_ERR_MODEL。
  */
-static int material_plane_stress_condense(const double full[36],
-                                          double condensed[36],
-                                          CcxError *error)
+int ccx_elastic_matrix_plane_stress_condense(const double full[36],
+                                             double condensed[36],
+                                             CcxError *error)
 {
     static const int in_plane[3] = {0, 1, 3};
     double reduced[3][3];
@@ -1041,8 +1041,8 @@ int ccx_elastic_solid_matrix(const CcxMaterial *material, int dimension,
                    sizeof(material->elastic_matrix));
             return CCX_OK;
         }
-        status = material_plane_stress_condense(material->elastic_matrix,
-                                                stiffness, error);
+        status = ccx_elastic_matrix_plane_stress_condense(
+            material->elastic_matrix, stiffness, error);
         return status;
     }
     return material_elastic_matrix(material->young, material->poisson,
@@ -1089,7 +1089,8 @@ int ccx_elastic_solid_matrix_temperature(const CcxMaterial *material,
                           material->name);
             return error->code;
         }
-        return material_plane_stress_condense(full_matrix, stiffness, error);
+        return ccx_elastic_matrix_plane_stress_condense(full_matrix,
+                                                        stiffness, error);
     }
     status = ccx_material_elastic_properties(
         material, temperature, &young, &poisson, error);
@@ -1098,6 +1099,43 @@ int ccx_elastic_solid_matrix_temperature(const CcxMaterial *material,
     }
     return material_elastic_matrix(young, poisson, dimension, plane_strain,
                                    stiffness, error);
+}
+
+/*
+ * 由完整 6x6 刚度矩阵和面内机械应变求平面应力面外正应变 εzz。
+ * full：完整 6x6 刚度矩阵（xx、yy、zz、xy、xz、yz，工程剪应变），可已
+ * 旋转到整体坐标；in_plane_strain：面内工程应变 [εxx,εyy,γxy]；
+ * ezz：输出面外正应变；error：错误对象。
+ * 返回值：成功返回 CCX_OK，输入为空、D_22 非正或结果非有限返回错误码。
+ * 按 σzz=0 条件 εzz=-(D_20*εxx+D_21*εyy+D_23*γxy)/D_22 计算。
+ */
+int ccx_elastic_matrix_plane_stress_ezz(const double full[36],
+                                        const double in_plane_strain[3],
+                                        double *ezz, CcxError *error)
+{
+    double d22;
+
+    if (full == NULL || in_plane_strain == NULL || ezz == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "平面应力面外应变输入为空");
+        return error->code;
+    }
+    d22 = full[2 * 6 + 2];
+    if (!(d22 > 0.0) || !isfinite(d22)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "平面应力面外应变需要正的有限 D_22 分量");
+        return error->code;
+    }
+    *ezz = -(full[2 * 6 + 0] * in_plane_strain[0] +
+             full[2 * 6 + 1] * in_plane_strain[1] +
+             full[2 * 6 + 3] * in_plane_strain[2]) /
+           d22;
+    if (!isfinite(*ezz)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "平面应力面外应变计算出现非有限数");
+        return error->code;
+    }
+    return CCX_OK;
 }
 
 /*
@@ -1115,7 +1153,6 @@ int ccx_material_plane_stress_ezz(const CcxMaterial *material,
                                   double *ezz, CcxError *error)
 {
     double full[36];
-    double d22;
     int status;
 
     if (material == NULL || in_plane_strain == NULL || ezz == NULL) {
@@ -1134,22 +1171,8 @@ int ccx_material_plane_stress_ezz(const CcxMaterial *material,
     if (status != CCX_OK) {
         return status;
     }
-    d22 = full[2 * 6 + 2];
-    if (!(d22 > 0.0) || !isfinite(d22)) {
-        ccx_error_set(error, CCX_ERR_MODEL, 0,
-                      "平面应力面外应变需要正的有限 D_22 分量");
-        return error->code;
-    }
-    *ezz = -(full[2 * 6 + 0] * in_plane_strain[0] +
-             full[2 * 6 + 1] * in_plane_strain[1] +
-             full[2 * 6 + 3] * in_plane_strain[2]) /
-           d22;
-    if (!isfinite(*ezz)) {
-        ccx_error_set(error, CCX_ERR_MODEL, 0,
-                      "平面应力面外应变计算出现非有限数");
-        return error->code;
-    }
-    return CCX_OK;
+    return ccx_elastic_matrix_plane_stress_ezz(full, in_plane_strain, ezz,
+                                               error);
 }
 
 /*

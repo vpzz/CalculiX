@@ -7,6 +7,8 @@
 /* 离心载荷旋转轴向量长度下限和方向平行判定容差。 */
 #define CCX_CENTRIF_AXIS_NORM_TOL 1.0e-14
 #define CCX_CENTRIF_AXIS_PARALLEL_TOL 1.0e-12
+/* 二维/轴对称实体材料方向与整体轴、圆柱轴平行判定的容差。 */
+#define CCX_SOLID_ORIENTATION_TOL 1.0e-10
 
 /*
  * 有限元节点。
@@ -803,6 +805,8 @@ int ccx_model_orientation_definition_for_element(const CcxModel *model,
                                                  double axis_origin[3],
                                                  double axis_direction[3],
                                                  CcxError *error);
+int ccx_model_validate_solid_orientations(const CcxModel *model,
+                                          CcxError *error);
 int ccx_model_set_density(CcxModel *model, ccx_int material_index, double density,
                           CcxError *error);
 int ccx_model_set_expansion(CcxModel *model, ccx_int material_index, double expansion,

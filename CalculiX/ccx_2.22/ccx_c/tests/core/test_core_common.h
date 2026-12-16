@@ -72,6 +72,7 @@ void test_orientation_and_anisotropic_temperature_parser(void);
 void test_distribution_parser(void);
 void test_coord_output(void);
 void test_2d_anisotropic_parser(void);
+void test_2d_orientation_parser(void);
 void test_spring_nonlinear_parser(void);
 void test_spring_nonlinear_temperature_parser(void);
 void test_spring_nonlinear_temperature_eval(void);

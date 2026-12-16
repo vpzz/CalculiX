@@ -1423,6 +1423,11 @@ static int validate_final_state(CcxParserState *state)
         stamp_error_line(state);
         return state->error->code;
     }
+    if (ccx_model_validate_solid_orientations(state->model,
+                                              state->error) != CCX_OK) {
+        stamp_error_line(state);
+        return state->error->code;
+    }
     if (ccx_model_validate_spring_curves(state->model,
                                          state->error) != CCX_OK) {
         stamp_error_line(state);

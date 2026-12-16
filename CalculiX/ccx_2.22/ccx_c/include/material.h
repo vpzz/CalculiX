@@ -35,6 +35,25 @@ int ccx_material_plane_stress_ezz(const CcxMaterial *material,
                                   double temperature,
                                   const double in_plane_strain[3],
                                   double *ezz, CcxError *error);
+/*
+ * 把完整 6x6 刚度矩阵按 σzz=0 缩聚为面内 3x3 矩阵。
+ * full：完整 6x6 矩阵（xx、yy、zz、xy、xz、yz，工程剪应变）；
+ * condensed：输出 36 个 double，仅在 xx、yy、xy 位置保存缩聚刚度，
+ * 其余分量清零；error：错误对象。返回值：成功返回 CCX_OK，D_22 非正、
+ * 缩聚矩阵不对称或非正定返回相应错误码。
+ */
+int ccx_elastic_matrix_plane_stress_condense(const double full[36],
+                                             double condensed[36],
+                                             CcxError *error);
+/*
+ * 由完整 6x6 刚度矩阵和面内机械应变求平面应力面外正应变 εzz。
+ * full：完整 6x6 矩阵（可为已旋转到整体坐标的矩阵）；in_plane_strain：
+ * 面内工程应变 [εxx,εyy,γxy]；ezz：输出面外正应变；error：错误对象。
+ * 返回值：成功返回 CCX_OK，输入为空、D_22 非正或结果非有限返回错误码。
+ */
+int ccx_elastic_matrix_plane_stress_ezz(const double full[36],
+                                        const double in_plane_strain[3],
+                                        double *ezz, CcxError *error);
 
 /*
  * 按温度计算各向异性、正交各向异性或工程常数局部 6x6 刚度矩阵。

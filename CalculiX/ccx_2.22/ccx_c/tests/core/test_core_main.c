@@ -35,6 +35,7 @@ int main(int argc, char **argv)
     test_distribution_parser();
     test_coord_output();
     test_2d_anisotropic_parser();
+    test_2d_orientation_parser();
     test_spring_nonlinear_parser();
     test_spring_nonlinear_temperature_parser();
     test_spring_nonlinear_temperature_eval();

@@ -57,6 +57,11 @@ int solid_plane_strain_type(CcxElementType type);
 const CcxQuadratureRule *solid_load_quadrature(CcxElementType type);
 int solid_integration_measure(const CcxSolidGeometry *geometry, const CcxSolidShape *shape, double rule_weight, double *volume_weight, double *radius, CcxError *error);
 int solid_material_matrix(const CcxSolidGeometry *geometry, const CcxMaterial *material, double temperature, const double point_coordinates[3], double d_matrix[36], CcxError *error);
+int solid_material_full_matrix(const CcxSolidGeometry *geometry,
+                               const CcxMaterial *material,
+                               double temperature,
+                               const double point_coordinates[3],
+                               double full_matrix[36], CcxError *error);
 void solid_point_coordinates(const CcxSolidGeometry *geometry, const CcxSolidShape *shape, double point[3]);
 double solid_point_temperature(const CcxSolidGeometry *geometry, const CcxSolidShape *shape);
 int solid_point_thermal_strain(const CcxSolidGeometry *geometry,
