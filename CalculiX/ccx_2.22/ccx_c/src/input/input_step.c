@@ -435,6 +435,7 @@ static void reset_second_step_requests(CcxParserState *state)
     spec->contact_print_frequency = 1.0;
     spec->contact_print_slave[0] = '\0';
     spec->contact_print_master[0] = '\0';
+    ccx_analysis_spec_clear_section_prints(spec);
     state->node_print_seen = 0;
     state->el_print_seen = 0;
     state->node_file_seen = 0;
@@ -510,6 +511,12 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
                 state->model->tie_count > 0) {
                 ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                               "接触或绑定静力步后暂不支持继续第二个分析步");
+                return state->error->code;
+            }
+            if (state->spec->section_print_count > 0) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                              "含 *SECTION PRINT 的静力步暂不支持作为预载步"
+                              "接续第二分析步");
                 return state->error->code;
             }
             status = snapshot_preload(state);

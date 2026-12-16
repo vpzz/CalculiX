@@ -391,6 +391,9 @@ static int finish_block(CcxParserState *state)
             status = state->error->code;
         }
         break;
+    case BLOCK_SECTION_PRINT:
+        status = finish_section_print_block(state, line);
+        break;
     case BLOCK_DENSITY:
     case BLOCK_FREQUENCY:
     case BLOCK_BUCKLE:
@@ -986,6 +989,9 @@ static int process_data_line(CcxParserState *state, char *line)
     case BLOCK_CONTACT_FILE:
         status = parse_contact_file_data(state, fields, count);
         break;
+    case BLOCK_SECTION_PRINT:
+        status = parse_section_print_data(state, fields, count);
+        break;
     case BLOCK_DLOAD:
         status = parse_dload_data(state, fields, count);
         break;
@@ -1185,6 +1191,9 @@ static int process_keyword_line(CcxParserState *state, char *line)
         status = handle_contact_file(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*CONTACT PRINT")) {
         status = handle_contact_print(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*SECTION PRINT") ||
+               ccx_names_equal(keyword.keyword, "*SECTIONPRINT")) {
+        status = handle_section_print(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*BEAM SECTION")) {
         status = handle_beam_section(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*SHELL SECTION")) {
@@ -1272,6 +1281,9 @@ static int validate_final_state(CcxParserState *state)
     if (!state->spec->step_closed) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "输入缺少 *END STEP");
+        return state->error->code;
+    }
+    if (validate_section_print_final(state) != CCX_OK) {
         return state->error->code;
     }
     if (state->model->node_count == 0) {

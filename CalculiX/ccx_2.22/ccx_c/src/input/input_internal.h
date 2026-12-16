@@ -71,6 +71,7 @@ typedef enum CcxBlock {
     BLOCK_EL_FILE,
     BLOCK_CONTACT_PRINT,
     BLOCK_CONTACT_FILE,
+    BLOCK_SECTION_PRINT,
     BLOCK_DLOAD,
     BLOCK_DSLOAD,
     BLOCK_TEMPERATURE,
@@ -256,6 +257,10 @@ int parse_node_file_data(CcxParserState *state, char *fields[], int count);
 int parse_el_file_data(CcxParserState *state, char *fields[], int count);
 int parse_contact_print_data(CcxParserState *state, char *fields[], int count);
 int parse_contact_file_data(CcxParserState *state, char *fields[], int count);
+int parse_section_print_data(CcxParserState *state, char *fields[], int count);
+int handle_section_print(CcxParserState *state, const CcxKeyword *keyword);
+int finish_section_print_block(CcxParserState *state, size_t line);
+int validate_section_print_final(CcxParserState *state);
 int parse_beam_section_data(CcxParserState *state, char *fields[], int count);
 int parse_shell_section_data(CcxParserState *state, char *fields[], int count);
 int parse_nodal_thickness_data(CcxParserState *state, char *fields[], int count);

@@ -67,6 +67,10 @@ int main(int argc, char **argv)
     test_2d_anisotropic_free_expansion_types();
     test_2d_anisotropic_constrained_stress();
     test_2d_anisotropic_temperature_and_output();
+    test_section_print_solid_types();
+    test_section_print_bending_and_torque();
+    test_section_print_output_and_nonlinear();
+    test_section_print_errors();
     if (g_solid_failures != 0) {
         fprintf(stderr, "实体测试失败：%d/%d 项检查未通过\n",
                 g_solid_failures, g_solid_checks);

@@ -374,6 +374,154 @@ def compare_plane_frd(case, ref_path, out_path):
         print(f"PASS {case} .frd 节点{label}与官方厚度层平均值一致")
 
 
+def parse_section_print_blocks(path):
+    """解析 .dat 中全部 *SECTION PRINT 截面统计块。"""
+    blocks = []
+    current = None
+    field = None
+    with path.open("r", encoding="ascii", errors="replace") as handle:
+        for line in handle:
+            stripped = line.strip()
+            if stripped.startswith("statistics for surface set "):
+                text = stripped[len("statistics for surface set "):]
+                if " and time " not in text:
+                    raise RuntimeError(".dat SECTION PRINT 标题缺少时间")
+                surface, time_text = text.split(" and time ", 1)
+                current = {
+                    "surface": surface.strip(),
+                    "time": float(time_text.strip()),
+                }
+                blocks.append(current)
+                field = None
+                continue
+            if current is None or not stripped:
+                continue
+            lowered = stripped.lower()
+            if "total surface force" in lowered:
+                field = "force"
+                continue
+            if "center of gravity and mean normal" in lowered:
+                field = "center"
+                continue
+            if "moment about the center of gravity" in lowered:
+                field = "moment_center"
+                continue
+            if "area, normal force" in lowered:
+                field = "summary"
+                continue
+            if field is None:
+                continue
+            try:
+                values = [float(item) for item in stripped.split()]
+            except ValueError:
+                continue
+            if field == "force" and len(values) == 6:
+                current["force"] = values[:3]
+                current["moment_origin"] = values[3:]
+            elif field == "center" and len(values) == 6:
+                current["center"] = values[:3]
+                current["normal"] = values[3:]
+            elif field == "moment_center" and len(values) == 3:
+                current["moment_center"] = values
+            elif field == "summary" and len(values) == 5:
+                current["area"] = values[0]
+                current["normal_force"] = values[1]
+                current["shear_force"] = values[2]
+                current["torque"] = values[3]
+                current["bending_moment"] = values[4]
+            else:
+                continue
+            field = None
+    for block in blocks:
+        for key in ("force", "moment_origin", "center", "normal",
+                    "moment_center", "area", "normal_force", "shear_force",
+                    "torque", "bending_moment", "time"):
+            if key not in block:
+                raise RuntimeError(
+                    f".dat SECTION PRINT 块缺少字段 {key}")
+    return blocks
+
+
+def compare_beamp(case, ref_dir, out_dir):
+    """比较 beamp 的 SECTION PRINT 统计块与 FRD 位移。"""
+    ref_blocks = parse_section_print_blocks(ref_dir / f"{case}.dat.ref")
+    out_blocks = parse_section_print_blocks(out_dir / f"{case}.dat")
+    if len(ref_blocks) != len(out_blocks):
+        raise RuntimeError(
+            f"beamp SECTION PRINT 块数量不一致：官方 {len(ref_blocks)}，"
+            f"输出 {len(out_blocks)}")
+    rel_tol = 1.0e-4
+    abs_tol = 1.0e-8
+    max_abs = 0.0
+    max_rel = 0.0
+    for index, (ref_block, out_block) in enumerate(
+            zip(ref_blocks, out_blocks)):
+        if ref_block["surface"] != out_block["surface"]:
+            raise RuntimeError(
+                f"beamp SECTION PRINT 第 {index + 1} 块表面名不一致："
+                f"官方 {ref_block['surface']}，输出 {out_block['surface']}")
+        pairs = [("时间", ref_block["time"], out_block["time"])]
+        for label, key in (("总力", "force"), ("总力矩", "moment_origin"),
+                           ("重心", "center"), ("平均法向", "normal"),
+                           ("绕重心力矩", "moment_center")):
+            for component, (ref_value, out_value) in enumerate(
+                    zip(ref_block[key], out_block[key])):
+                pairs.append(
+                    (f"{label}分量 {component}", ref_value, out_value))
+        for key, label in (("area", "面积"),
+                           ("normal_force", "法向力"),
+                           ("shear_force", "剪力"),
+                           ("torque", "扭矩"),
+                           ("bending_moment", "弯矩")):
+            pairs.append((label, ref_block[key], out_block[key]))
+        for label, ref_value, out_value in pairs:
+            if not math.isclose(out_value, ref_value, rel_tol=rel_tol,
+                                abs_tol=abs_tol):
+                raise RuntimeError(
+                    f"beamp 表面 {ref_block['surface']} {label} 不一致："
+                    f"官方 {ref_value:.9e}，输出 {out_value:.9e}")
+            diff = abs(out_value - ref_value)
+            if diff > max_abs:
+                max_abs = diff
+            if abs(ref_value) > abs_tol:
+                rel = diff / abs(ref_value)
+                if rel > max_rel:
+                    max_rel = rel
+    print(f"PASS {case} .dat SECTION PRINT 统计块与官方参考一致："
+          f"{len(ref_blocks)} 个表面，最大绝对差 {max_abs:.3e}，"
+          f"显著值最大相对差 {max_rel:.3e}")
+    frd_ref = ref_dir / f"{case}.frd.ref"
+    if frd_ref.exists():
+        ref_nodes, ref_results = parse_frd(frd_ref)
+        out_nodes, out_results = parse_frd(out_dir / f"{case}.frd")
+        if "DISP" not in ref_results or "DISP" not in out_results:
+            raise RuntimeError("beamp FRD DISP 块缺失")
+        if set(ref_results["DISP"]) != set(out_results["DISP"]):
+            raise RuntimeError("beamp FRD DISP 节点集合不一致")
+        frd_abs = 0.0
+        frd_rel = 0.0
+        for node_id in sorted(ref_results["DISP"]):
+            ref_values = ref_results["DISP"][node_id]
+            out_values = out_results["DISP"][node_id]
+            if len(ref_values) != len(out_values):
+                raise RuntimeError("beamp FRD DISP 分量数量不一致")
+            for ref_value, out_value in zip(ref_values, out_values):
+                if not math.isclose(out_value, ref_value, rel_tol=rel_tol,
+                                    abs_tol=abs_tol):
+                    raise RuntimeError(
+                        f"beamp FRD 节点 {node_id} 位移不一致："
+                        f"官方 {ref_value:.9e}，输出 {out_value:.9e}")
+                diff = abs(out_value - ref_value)
+                if diff > frd_abs:
+                    frd_abs = diff
+                if abs(ref_value) > abs_tol:
+                    rel = diff / abs(ref_value)
+                    if rel > frd_rel:
+                        frd_rel = rel
+        print(f"PASS {case} .frd 节点位移与官方参考一致："
+              f"最大绝对差 {frd_abs:.3e}，显著值最大相对差 {frd_rel:.3e}")
+
+
 def main():
     """根据算例名称运行对应比较。"""
     if len(sys.argv) != 4:
@@ -384,11 +532,14 @@ def main():
     ref_dir = Path(sys.argv[2])
     out_dir = Path(sys.argv[3])
     try:
-        compare_dat(case, ref_dir / f"{case}.dat.ref",
-                    out_dir / f"{case}.dat")
-        frd_ref = ref_dir / f"{case}.frd.ref"
-        if frd_ref.exists():
-            compare_plane_frd(case, frd_ref, out_dir / f"{case}.frd")
+        if case == "beamp":
+            compare_beamp(case, ref_dir, out_dir)
+        else:
+            compare_dat(case, ref_dir / f"{case}.dat.ref",
+                        out_dir / f"{case}.dat")
+            frd_ref = ref_dir / f"{case}.frd.ref"
+            if frd_ref.exists():
+                compare_plane_frd(case, frd_ref, out_dir / f"{case}.frd")
     except (OSError, RuntimeError, ValueError) as error:
         print(f"FAIL {case}: {error}", file=sys.stderr)
         return 1

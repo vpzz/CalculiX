@@ -11,7 +11,7 @@
  * 尾数采用 0.ddddddd 形式，指数为带符号两位数字，总宽度 14。
  * value：待格式化值；buffer：输出缓冲区；size：缓冲区长度。
  */
-static void format_fortran_e14_7(double value, char *buffer, size_t size)
+void format_fortran_e14_7(double value, char *buffer, size_t size)
 {
     char sign = ' ';
     double scaled;
@@ -998,7 +998,10 @@ int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
 {
     int status;
     int contact_print;
+    int section_print;
+    int preceding_print;
 
+    section_print = (spec->section_print_count > 0) ? 1 : 0;
     contact_print = (spec->contact_print_frequency != 0.0 &&
                      (spec->contact_print_cdis ||
                       spec->contact_print_cstr ||
@@ -1010,7 +1013,7 @@ int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
     if (spec->node_print_u || spec->node_print_rot || spec->node_print_nt ||
         spec->node_print_rf || spec->el_print_s || spec->el_print_e ||
         spec->el_print_peeq || spec->el_print_cent || spec->el_print_coord ||
-        contact_print) {
+        contact_print || section_print) {
         if (write_text(file, "\n                        S T E P       1\n\n\n"
                              "                                INCREMENT     1\n")
                 == EOF) {
@@ -1075,6 +1078,18 @@ int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
     if (spec->el_print_peeq) {
         status = write_dat_peeq(model, spec, result, spec->step_time, file,
                                 error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (section_print) {
+        preceding_print = (spec->node_print_u || spec->node_print_rot ||
+                           spec->node_print_nt || spec->node_print_rf ||
+                           spec->el_print_s || spec->el_print_e ||
+                           spec->el_print_peeq || spec->el_print_cent ||
+                           spec->el_print_coord) ? 1 : 0;
+        status = write_dat_section_prints(model, spec, result,
+                                          preceding_print, file, error);
         if (status != CCX_OK) {
             return status;
         }

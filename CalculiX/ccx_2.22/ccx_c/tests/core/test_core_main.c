@@ -76,6 +76,9 @@ int main(int argc, char **argv)
     test_contact_totals_parser_errors();
     test_contact_file_cels_parser();
     test_contact_totals_lifecycle();
+    test_section_print_parser_positive();
+    test_section_print_parser_errors();
+    test_section_print_lifecycle();
     if (g_failures != 0) {
         fprintf(stderr, "模块测试失败：%d/%d 项检查未通过\n", g_failures,
                 g_checks);

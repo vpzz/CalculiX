@@ -400,6 +400,102 @@ int ccx_model_element_face_nodes(const CcxModel *model, const CcxElement *elemen
 }
 
 /*
+ * 判断单元类型是否为 *SECTION PRINT 支持的完整三维实体单元。
+ * type：单元类型编号。
+ * 返回值：支持返回 1，否则返回 0。
+ */
+static int section_print_solid_type_supported(CcxElementType type)
+{
+    switch (type) {
+    case CCX_ELEMENT_C3D4:
+    case CCX_ELEMENT_C3D6:
+    case CCX_ELEMENT_C3D8:
+    case CCX_ELEMENT_C3D8R:
+    case CCX_ELEMENT_C3D10:
+    case CCX_ELEMENT_C3D15:
+    case CCX_ELEMENT_C3D20:
+    case CCX_ELEMENT_C3D20R:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+/*
+ * 校验模型表面是否可用于 *SECTION PRINT 截面统计输出。
+ * model：模型；surface_index：模型表面索引；error：错误对象。
+ * 返回值：表面为已定义、非空、全部由支持的三维实体单元面组成的 ELEMENT
+ * 表面返回 CCX_OK；否则设置明确错误并返回相应错误码。
+ */
+int ccx_model_validate_section_print_surface(const CcxModel *model,
+                                             ccx_int surface_index,
+                                             CcxError *error)
+{
+    const CcxSurface *surface;
+    ccx_int i;
+
+    if (model == NULL || surface_index < 0 ||
+        surface_index >= model->surface_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "*SECTION PRINT 引用了不存在的表面");
+        return error->code;
+    }
+    surface = &model->surfaces[surface_index];
+    if (surface->type != CCX_SURFACE_ELEMENT) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "*SECTION PRINT 仅支持 ELEMENT 单元面表面：%s",
+                      surface->name);
+        return error->code;
+    }
+    if (surface->face_count <= 0 || surface->faces == NULL) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "*SECTION PRINT 引用的表面为空：%s", surface->name);
+        return error->code;
+    }
+    for (i = 0; i < surface->face_count; ++i) {
+        const CcxSurfaceFace *face = &surface->faces[i];
+        const CcxElement *element;
+        const CcxElementTypeInfo *info;
+        int k;
+
+        if (face->element_index < 0 ||
+            face->element_index >= model->element_count) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "*SECTION PRINT 表面引用了不存在的单元：%s",
+                          surface->name);
+            return error->code;
+        }
+        element = &model->elements[face->element_index];
+        info = ccx_element_type_info(element->type);
+        if (info == NULL || info->category != CCX_CATEGORY_SOLID ||
+            info->dimension != 3 ||
+            !section_print_solid_type_supported(element->type)) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "*SECTION PRINT 仅支持三维实体单元表面：%s",
+                          surface->name);
+            return error->code;
+        }
+        if (face->node_count != 3 && face->node_count != 4 &&
+            face->node_count != 6 && face->node_count != 8) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "*SECTION PRINT 不支持该实体单元面节点数量：%s",
+                          surface->name);
+            return error->code;
+        }
+        for (k = 0; k < face->node_count; ++k) {
+            if (face->node_indices[k] < 0 ||
+                face->node_indices[k] >= model->node_count) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "*SECTION PRINT 表面引用了不存在的节点：%s",
+                              surface->name);
+                return error->code;
+            }
+        }
+    }
+    return CCX_OK;
+}
+
+/*
  * 创建接触面相互作用；名称已存在时返回已有索引。
  * model：模型；name：相互作用名称；interaction_index：输出索引；
  * error：错误对象。返回值：成功返回 CCX_OK，失败返回相应错误码。

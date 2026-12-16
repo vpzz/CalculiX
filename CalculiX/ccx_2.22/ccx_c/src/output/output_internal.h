@@ -46,6 +46,12 @@ int contact_print_selected(const CcxModel *model,
                            const CcxAnalysisSpec *spec,
                            const CcxContactStatus *status,
                            int *include, CcxError *error);
+void format_fortran_e14_7(double value, char *buffer, size_t size);
+int write_dat_section_prints(const CcxModel *model,
+                             const CcxAnalysisSpec *spec,
+                             const CcxStaticResult *result,
+                             int preceding_block, FILE *file,
+                             CcxError *error);
 int write_dat_contact_extended(const CcxModel *model,
                                const CcxAnalysisSpec *spec,
                                const CcxStaticResult *result, FILE *file,

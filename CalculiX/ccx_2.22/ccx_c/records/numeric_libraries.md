@@ -654,3 +654,10 @@
 - 阶段71未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数（本阶段无需新增数学函数）。总接触能计算为对过滤后的接触状态 `contact_energy` 做 O(状态数) 标量累加（与逐节点写出相同的 `contact_print_selected` 过滤与错误传播），无数值积分或矩阵求解；DAT 总能量行与标题使用 `fprintf`/`write_text` 的 `%14.7E`/`%13.6E` 标量格式化，与旧程序 `e14.7`/`e13.6` 输出约定对齐。
 - FRD `CELS` 块按接触状态数分配临时数组（`malloc/free`，长度 `contact_status_count`），线性查找已记录节点号去重并累加 `contact_energy`，复杂度 O(状态数×唯一节点数)，仅含整数索引与 `double` 标量运算；节点号/状态索引校验与内存失败返回既有错误码，未新增动态模型或结果存储字段。`NSET` 过滤仅做节点集线性成员查询，与既有接触文件 `CONTACT` 块一致；输出仅通过 `write_text`/`%12.5E` 文本写出，不改变网格或其他结果数值路径。
 - 测试与验证：新增 `tests/core/test_core_contact_totals_cels.c` 与 `tests/contact/test_contact_output_totals_cels.c` 仅使用 C 标准库字符串/文件/数学函数与既有断言框架；未修改官方比较脚本/容差或引入 Python 第三方库；保持 SPOOLES/ARPACK 为唯一外部数值库，保持无 OpenMP/pthread。
+
+
+## 阶段72截面统计输出的数值实现登记
+
+- 阶段72未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数（`sqrt`/`fabs`/`isfinite` 等）。截面统计全部在 `src/output/output_section_print.c` 中完成：面形函数（3/4/6/8 节点）与各实体面高斯规则为本地 `double` 标量与常数表计算，按面记录遍历面节点/高斯点做坐标、应力张量插值与面积/力/力矩/重心/平均法向的 `double` 累加，复杂度 O(表面面数×每面高斯点数×面节点数)，无矩阵分解、线性求解、迭代或外部积分库。
+- DAT 文本输出使用 `write_text`/`snprintf` 与 `%13.6E`/Fortran E14.7 标量格式化（复用 `output_dat.c` 的 `format_fortran_e14_7`），无新动态数值库；请求数组使用 `realloc/free` 管理，解析器表面校验复用 `ccx_element_type_info` 类型表与模型面记录，无新线程、OpenMP/pthread 或外部 Python 依赖。
+- 官方 `beamp` 比较扩展 `tests/compare_solid_examples.py` 仅使用 Python 标准库 `math`、`sys`、`pathlib` 与既有 `parse_frd`，无 NumPy/SciPy；自建测试仅使用 C 标准库字符串/文件/数学函数与既有断言框架。

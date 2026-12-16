@@ -973,6 +973,9 @@ ccx_int ccx_model_find_surface(const CcxModel *model, const char *name);
 int ccx_model_element_face_nodes(const CcxModel *model, const CcxElement *element,
                                  int face, ccx_int *node_indices,
                                  int *node_count, CcxError *error);
+int ccx_model_validate_section_print_surface(const CcxModel *model,
+                                             ccx_int surface_index,
+                                             CcxError *error);
 
 int ccx_model_add_interaction(CcxModel *model, const char *name,
                               ccx_int *interaction_index, CcxError *error);

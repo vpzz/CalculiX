@@ -51,6 +51,7 @@ void ccx_analysis_spec_free(CcxAnalysisSpec *spec)
     free(spec->steady_node_prints);
     free(spec->steady_boundary_overrides);
     free(spec->steady_base_motions);
+    free(spec->section_prints);
     ccx_analysis_spec_init(spec);
 }
 
@@ -330,6 +331,95 @@ void ccx_analysis_spec_clear_steady_base_motions(CcxAnalysisSpec *spec)
     spec->steady_base_motions = NULL;
     spec->steady_base_motion_count = 0;
     spec->steady_base_motion_capacity = 0;
+}
+
+/*
+ * 向分析请求追加一条 *SECTION PRINT 截面统计输出请求。
+ * spec：分析请求；name：NAME 输出请求名称；surface：SURFACE 表面名称；
+ * surface_index：解析得到的模型表面索引；sof、som：SOF/SOAREA 与 SOM 标签
+ * 标志；error：错误对象。名称或表面为空/过长、名称或表面请求重复、索引非法
+ * 或内存不足时设置错误并返回相应错误码；成功后请求按出现顺序追加。
+ * 返回值：成功返回 CCX_OK。
+ */
+int ccx_analysis_spec_add_section_print(CcxAnalysisSpec *spec,
+                                        const char *name,
+                                        const char *surface,
+                                        ccx_int surface_index, int sof, int som,
+                                        CcxError *error)
+{
+    CcxSectionPrintRequest *new_entries;
+    size_t new_capacity;
+    ccx_int i;
+
+    if (spec == NULL || name == NULL || surface == NULL ||
+        name[0] == '\0' || surface[0] == '\0' ||
+        strlen(name) >= CCX_NAME_MAX || strlen(surface) >= CCX_NAME_MAX ||
+        surface_index < 0) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "*SECTION PRINT 请求参数无效");
+        return error->code;
+    }
+    for (i = 0; i < spec->section_print_count; ++i) {
+        const CcxSectionPrintRequest *entry = &spec->section_prints[i];
+
+        if (ccx_names_equal(entry->name, name)) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "*SECTION PRINT 的 NAME 重复定义：%s", name);
+            return error->code;
+        }
+        if (ccx_names_equal(entry->surface, surface)) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "*SECTION PRINT 的 SURFACE 重复定义：%s", surface);
+            return error->code;
+        }
+    }
+    if ((size_t)spec->section_print_count == spec->section_print_capacity) {
+        new_capacity = (spec->section_print_capacity == 0)
+                           ? 4
+                           : spec->section_print_capacity * 2;
+        if (new_capacity < spec->section_print_capacity ||
+            new_capacity > SIZE_MAX / sizeof(*new_entries)) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "*SECTION PRINT 请求数量过大");
+            return error->code;
+        }
+        new_entries = (CcxSectionPrintRequest *)realloc(
+            spec->section_prints, new_capacity * sizeof(*new_entries));
+        if (new_entries == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配 *SECTION PRINT 请求数组失败");
+            return error->code;
+        }
+        spec->section_prints = new_entries;
+        spec->section_print_capacity = new_capacity;
+    }
+    memset(&spec->section_prints[spec->section_print_count], 0,
+           sizeof(*spec->section_prints));
+    snprintf(spec->section_prints[spec->section_print_count].name,
+             sizeof(spec->section_prints[0].name), "%s", name);
+    snprintf(spec->section_prints[spec->section_print_count].surface,
+             sizeof(spec->section_prints[0].surface), "%s", surface);
+    spec->section_prints[spec->section_print_count].surface_index =
+        surface_index;
+    spec->section_prints[spec->section_print_count].sof = sof ? 1 : 0;
+    spec->section_prints[spec->section_print_count].som = som ? 1 : 0;
+    ++spec->section_print_count;
+    return CCX_OK;
+}
+
+/*
+ * 清空分析请求拥有的 *SECTION PRINT 请求并释放其数组。
+ * spec：分析请求，允许为 NULL。用于新 *STEP 复位和请求生命周期清理。
+ */
+void ccx_analysis_spec_clear_section_prints(CcxAnalysisSpec *spec)
+{
+    if (spec == NULL) {
+        return;
+    }
+    free(spec->section_prints);
+    spec->section_prints = NULL;
+    spec->section_print_count = 0;
+    spec->section_print_capacity = 0;
 }
 
 /*
@@ -810,6 +900,35 @@ int ccx_analysis_validate_model(const CcxModel *model,
                           "*MODAL DYNAMIC 中的 *BASE MOTION 仅支持 "
                           "TYPE=DISPLACEMENT，不支持 TYPE=ACCELERATION");
             return error->code;
+        }
+    }
+    if (spec->section_print_count > 0) {
+        if (!spec->has_static || spec->has_dynamic || spec->has_frequency ||
+            spec->has_buckle || spec->has_modal_dynamic ||
+            spec->has_steady_state) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "*SECTION PRINT 仅支持静力分析步");
+            return error->code;
+        }
+        if (spec->section_prints == NULL) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "*SECTION PRINT 请求数组为空");
+            return error->code;
+        }
+        for (i = 0; i < (size_t)spec->section_print_count; ++i) {
+            const CcxSectionPrintRequest *request =
+                &spec->section_prints[i];
+
+            if (request->name[0] == '\0' || request->surface[0] == '\0' ||
+                (!request->sof && !request->som)) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "*SECTION PRINT 请求内容无效");
+                return error->code;
+            }
+            if (ccx_model_validate_section_print_surface(
+                    model, request->surface_index, error) != CCX_OK) {
+                return error->code;
+            }
         }
     }
     for (i = 0; i < (size_t)model->material_count; ++i) {

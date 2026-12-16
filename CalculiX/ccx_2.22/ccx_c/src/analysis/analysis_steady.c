@@ -392,6 +392,9 @@ static void steady_clear_frequency_outputs(CcxAnalysisSpec *spec)
     spec->contact_print_cfn = 0;
     spec->contact_print_cfs = 0;
     spec->contact_print_totals = 0;
+    spec->section_prints = NULL;
+    spec->section_print_count = 0;
+    spec->section_print_capacity = 0;
     spec->contact_print_frequency = 0.0;
     spec->contact_print_slave[0] = '\0';
     spec->contact_print_master[0] = '\0';

@@ -129,5 +129,9 @@ void test_3d_anisotropic_temperature_and_output(void);
 void test_2d_anisotropic_free_expansion_types(void);
 void test_2d_anisotropic_constrained_stress(void);
 void test_2d_anisotropic_temperature_and_output(void);
+void test_section_print_solid_types(void);
+void test_section_print_bending_and_torque(void);
+void test_section_print_output_and_nonlinear(void);
+void test_section_print_errors(void);
 
 #endif /* TEST_SOLIDS_COMMON_H */

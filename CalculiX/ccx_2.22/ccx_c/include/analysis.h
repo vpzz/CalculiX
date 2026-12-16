@@ -106,6 +106,22 @@ typedef struct CcxPreloadPrintSpec {
 } CcxPreloadPrintSpec;
 
 /*
+ * *SECTION PRINT 截面力/力矩统计输出请求。
+ * name 为 NAME 选项给出的请求名称（用于标识和重复检查，不直接写入输出标题）；
+ * surface 为 SURFACE 选项的表面名称，surface_index 为解析时解析到的模型表面
+ * 索引；sof、som 分别表示请求了 SOF（含 SOAREA 映射）或 SOM 数据标签。
+ * 旧程序把 SOF、SOM、SOAREA 统一映射为同一完整统计块，本请求中任一标志置位
+ * 均输出完整统计块。记录由分析请求拥有，新 *STEP 时清空。
+ */
+typedef struct CcxSectionPrintRequest {
+    char name[CCX_NAME_MAX];          /* NAME 选项输出请求名称。 */
+    char surface[CCX_NAME_MAX];       /* SURFACE 选项表面名称。 */
+    ccx_int surface_index;            /* 解析时得到的模型表面索引。 */
+    int sof;                          /* 是否请求 SOF 或 SOAREA 标签。 */
+    int som;                          /* 是否请求 SOM 标签。 */
+} CcxSectionPrintRequest;
+
+/*
  * 分析请求和求解控制信息。
  * 包含分析步标记、输出请求、打印频率以及当前步的节点温度覆盖值。
  */
@@ -242,6 +258,9 @@ typedef struct CcxAnalysisSpec {
     double contact_print_frequency;             /* *CONTACT PRINT 输出频率，0 表示关闭。 */
     char contact_print_slave[CCX_NAME_MAX];     /* *CONTACT PRINT 从面过滤名，空串表示全部。 */
     char contact_print_master[CCX_NAME_MAX];    /* *CONTACT PRINT 主面过滤名，空串表示全部。 */
+    CcxSectionPrintRequest *section_prints;     /* *SECTION PRINT 截面统计请求数组。 */
+    ccx_int section_print_count;                /* 截面统计请求数量。 */
+    size_t section_print_capacity;              /* 截面统计请求数组容量。 */
 } CcxAnalysisSpec;
 
 /*
@@ -442,6 +461,12 @@ int ccx_analysis_spec_add_steady_base_motion(CcxAnalysisSpec *spec, int dof,
                                              int acceleration,
                                              CcxError *error);
 void ccx_analysis_spec_clear_steady_base_motions(CcxAnalysisSpec *spec);
+int ccx_analysis_spec_add_section_print(CcxAnalysisSpec *spec,
+                                        const char *name,
+                                        const char *surface,
+                                        ccx_int surface_index, int sof, int som,
+                                        CcxError *error);
+void ccx_analysis_spec_clear_section_prints(CcxAnalysisSpec *spec);
 void ccx_steady_state_result_init(CcxSteadyStateResult *result);
 void ccx_steady_state_result_free(CcxSteadyStateResult *result);
 
