@@ -92,6 +92,7 @@ void test_cylindrical_orientation_dynamics(void);
 void test_2d_anisotropic_dynamics(void);
 void test_spring_nonlinear_dynamics(void);
 void test_modal_dynamic(void);
+void test_modal_dynamic_multistep(void);
 void test_modal_dynamic_adaptive_sdof(void);
 void test_modal_dynamic_timepoints_sdof(void);
 void test_modal_dynamic_steady_state_sdof(void);

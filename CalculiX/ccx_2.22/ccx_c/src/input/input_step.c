@@ -410,6 +410,93 @@ static int snapshot_preload(CcxParserState *state)
 }
 
 /*
+ * 保存前一模态动力步的配置、阻尼区间和载荷到分析请求快照。
+ * 多步模态动力只支持固定步长且不带基础运动、边界覆盖或时间点输出；
+ * 不支持的组合在这里明确报错。成功后清空当前模型载荷，供下一模态动力步
+ * 独立解析。state：解析器状态。
+ * 返回值：成功返回 CCX_OK，不支持的组合或内存不足返回相应错误码。
+ */
+static int snapshot_modal_dynamic(CcxParserState *state)
+{
+    CcxAnalysisSpec *spec = state->spec;
+    CcxModel *model = state->model;
+    CcxModalDynamicStep *step = &spec->previous_modal_dynamic;
+    CcxModalDampingRange *ranges = NULL;
+    CcxLoad *loads = NULL;
+    CcxDistributedLoad *dloads = NULL;
+
+    if (spec->modal_dynamic_direct == 0 || spec->modal_dynamic_steady) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "多步模态动力暂不支持 *MODAL DYNAMIC,DIRECT=NO 或 "
+                      "STEADY STATE");
+        return state->error->code;
+    }
+    if (spec->steady_base_motion_count > 0 ||
+        spec->steady_boundary_override_count > 0) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "多步模态动力暂不支持 *BASE MOTION 或步内 "
+                      "*BOUNDARY,AMPLITUDE");
+        return state->error->code;
+    }
+    if (spec->node_print_timepoints[0] != '\0') {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "多步模态动力暂不支持 *NODE PRINT,TIMEPOINTS");
+        return state->error->code;
+    }
+    ccx_analysis_modal_step_snapshot(step, spec);
+    if (spec->modal_damping_range_count > 0) {
+        ranges = (CcxModalDampingRange *)malloc(
+            (size_t)spec->modal_damping_range_count * sizeof(*ranges));
+        if (ranges == NULL) {
+            ccx_error_set(state->error, CCX_ERR_MEMORY, state->line,
+                          "分配模态动力阻尼快照失败");
+            return state->error->code;
+        }
+        memcpy(ranges, spec->modal_damping_ranges,
+               (size_t)spec->modal_damping_range_count * sizeof(*ranges));
+        step->modal_damping_ranges = ranges;
+        step->modal_damping_range_count = spec->modal_damping_range_count;
+        step->modal_damping_range_capacity =
+            (size_t)spec->modal_damping_range_count;
+    }
+    if (model->load_count > 0) {
+        loads = (CcxLoad *)malloc((size_t)model->load_count *
+                                  sizeof(*loads));
+        if (loads == NULL) {
+            free(step->modal_damping_ranges);
+            memset(step, 0, sizeof(*step));
+            ccx_error_set(state->error, CCX_ERR_MEMORY, state->line,
+                          "分配模态动力载荷快照失败");
+            return state->error->code;
+        }
+        memcpy(loads, model->loads,
+               (size_t)model->load_count * sizeof(*loads));
+        step->loads = loads;
+        step->load_count = model->load_count;
+    }
+    if (model->dload_count > 0) {
+        dloads = (CcxDistributedLoad *)malloc(
+            (size_t)model->dload_count * sizeof(*dloads));
+        if (dloads == NULL) {
+            free(step->loads);
+            free(step->modal_damping_ranges);
+            memset(step, 0, sizeof(*step));
+            ccx_error_set(state->error, CCX_ERR_MEMORY, state->line,
+                          "分配模态动力分布载荷快照失败");
+            return state->error->code;
+        }
+        memcpy(dloads, model->dloads,
+               (size_t)model->dload_count * sizeof(*dloads));
+        step->dloads = dloads;
+        step->dload_count = model->dload_count;
+    }
+    spec->has_previous_modal_dynamic = 1;
+    model->load_count = 0;
+    model->dload_count = 0;
+    return CCX_OK;
+}
+
+/*
  * 复位第二分析步的输出请求和输出频率，保留步前模型与预载快照。
  * state：解析器状态。
  */
@@ -520,9 +607,10 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
                       "嵌套的 *STEP 无效");
         return state->error->code;
     }
-    if (state->spec->step_count >= 2) {
+    if (state->spec->step_count >= 3) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "当前实现只支持一个静力预载步和一个后续分析步");
+                      "最多支持三个分析步（*FREQUENCY,STORAGE=YES 后"
+                      "最多两个 *MODAL DYNAMIC 步）");
         return state->error->code;
     }
     if (perturbation_requested) {
@@ -539,7 +627,21 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
             return state->error->code;
         }
     }
-    if (state->spec->step_count == 1) {
+    if (state->spec->step_count == 2) {
+        if (!state->spec->previous_frequency_storage ||
+            !state->spec->has_modal_dynamic ||
+            !state->spec->step_closed) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "第三个分析步只能接在频率存储步后的已结束 "
+                          "*MODAL DYNAMIC 分析步之后");
+            return state->error->code;
+        }
+        status = snapshot_modal_dynamic(state);
+        if (status != CCX_OK) {
+            return status;
+        }
+        reset_second_step_requests(state);
+    } else if (state->spec->step_count == 1) {
         if (state->spec->has_static) {
             if (find_option(keyword, "NLGEOM") != NULL) {
                 ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
@@ -669,6 +771,11 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
     state->spec->modal_dynamic_deltmx = 1.0e30;
     state->spec->modal_dynamic_steady = 0;
     state->spec->modal_dynamic_precision = 0.0;
+    state->spec->modal_damping_defined = 0;
+    state->spec->modal_damping_rayleigh = 0;
+    state->spec->modal_damping_alpha = 0.0;
+    state->spec->modal_damping_beta = 0.0;
+    state->spec->modal_damping_range_count = 0;
     state->spec->node_print_timepoints[0] = '\0';
     state->spec->dynamic_explicit = 0;
     state->spec->dynamic_direct = 0;
@@ -1170,6 +1277,18 @@ int handle_modal_dynamic(CcxParserState *state, const CcxKeyword *keyword)
                           solver_text);
             return state->error->code;
         }
+    }
+    if (state->spec->step_count >= 3 &&
+        (direct_no || steady_seen)) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "多步模态动力的第二个模态动力步仅支持固定步长");
+        return state->error->code;
+    }
+    if (state->spec->step_count >= 3 &&
+        !state->spec->has_previous_modal_dynamic) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "第二个模态动力步缺少前一模态动力步状态");
+        return state->error->code;
     }
     state->spec->has_modal_dynamic = 1;
     state->spec->modal_dynamic_direct = direct_no ? 0 : 1;

@@ -35,6 +35,90 @@ typedef struct CcxModalDampingRange {
 } CcxModalDampingRange;
 
 /*
+ * 单个 *MODAL DYNAMIC 分析步的配置快照。
+ * 在多步模态动力中保存前一模态动力步的时间控制、阻尼、载荷和输出请求，
+ * 避免打开下一 *STEP 时单步字段重置导致第一步配置丢失。loads、dloads 与
+ * modal_damping_ranges 由分析请求拥有并在释放时释放。
+ */
+typedef struct CcxModalDynamicStep {
+    int modal_dynamic_direct;                   /* 是否固定步长。 */
+    double modal_dynamic_initial_increment;     /* 初始时间增量。 */
+    double modal_dynamic_time_period;           /* 分析步总时间。 */
+    double modal_dynamic_min_increment;         /* 最小时间增量。 */
+    double modal_dynamic_max_increment;         /* 最大时间增量。 */
+    double modal_dynamic_deltmx;                /* DIRECT=NO 的力增量上限。 */
+    int modal_dynamic_steady;                   /* 是否 STEADY STATE。 */
+    double modal_dynamic_precision;             /* STEADY STATE 相对精度。 */
+    ccx_int step_max_increments;                /* 本步 *STEP,INC 增量上限。 */
+    int modal_damping_defined;                  /* 本步是否定义 *MODAL DAMPING。 */
+    int modal_damping_rayleigh;                 /* 1 为 RAYLEIGH，0 为直接阻尼。 */
+    double modal_damping_alpha;                 /* RAYLEIGH 质量比例系数。 */
+    double modal_damping_beta;                  /* RAYLEIGH 刚度比例系数。 */
+    CcxModalDampingRange *modal_damping_ranges; /* 直接模态阻尼区间数组。 */
+    ccx_int modal_damping_range_count;          /* 直接模态阻尼区间数量。 */
+    size_t modal_damping_range_capacity;        /* 直接模态阻尼区间容量。 */
+    CcxLoad *loads;                             /* 本步集中力快照。 */
+    ccx_int load_count;                         /* 集中力快照数量。 */
+    CcxDistributedLoad *dloads;                 /* 本步分布载荷快照。 */
+    ccx_int dload_count;                        /* 分布载荷快照数量。 */
+    ccx_int steady_base_motion_count;           /* 本步基础运动请求数量。 */
+    ccx_int steady_boundary_override_count;     /* 本步边界覆盖请求数量。 */
+    int node_file_u;                            /* 节点文件位移请求。 */
+    int node_file_rot;                          /* 节点文件转角请求。 */
+    int node_file_nt;                           /* 节点文件温度请求。 */
+    int node_file_rf;                           /* 节点文件反力请求。 */
+    int node_file_pu;                           /* 节点文件幅值相位请求。 */
+    int node_file_v;                            /* 节点文件速度请求。 */
+    int node_file_frequency;                    /* 节点文件输出频率。 */
+    char node_file_nset[CCX_NAME_MAX];          /* 节点文件集合过滤。 */
+    int el_file_s;                              /* 单元文件应力请求。 */
+    int el_file_e;                              /* 单元文件应变请求。 */
+    int el_file_the;                            /* 单元文件热应变请求。 */
+    int el_file_phs;                            /* 单元文件幅值相位请求。 */
+    int el_file_peeq;                           /* 单元文件等效塑性应变请求。 */
+    int el_file_noe;                            /* 单元文件节点外推标记。 */
+    int el_file_ener;                           /* 单元文件应变能请求。 */
+    int el_file_frequency;                      /* 单元文件输出频率。 */
+    char el_file_elset[CCX_NAME_MAX];           /* 单元文件集合过滤。 */
+    int node_print_u;                           /* 节点打印位移请求。 */
+    int node_print_rot;                         /* 节点打印转角请求。 */
+    int node_print_nt;                          /* 节点打印温度请求。 */
+    int node_print_rf;                          /* 节点打印反力请求。 */
+    int node_print_totals;                      /* 节点反力总计模式。 */
+    int node_print_v;                           /* 节点打印速度请求。 */
+    double node_print_frequency;                /* 节点打印频率。 */
+    char node_print_nset[CCX_NAME_MAX];         /* 节点打印集合。 */
+    char node_print_timepoints[CCX_NAME_MAX];   /* 节点打印时间点集名称。 */
+    int el_print_s;                             /* 单元打印应力请求。 */
+    int el_print_e;                             /* 单元打印应变请求。 */
+    int el_print_peeq;                          /* 单元打印塑性应变请求。 */
+    int el_print_cent;                          /* 单元打印离心力请求。 */
+    int el_print_coord;                         /* 单元打印坐标请求。 */
+    int el_print_else;                          /* 单元打印总内能请求。 */
+    int el_print_elke;                          /* 单元打印总动能请求。 */
+    int el_print_evol;                          /* 单元打印总体积请求。 */
+    int el_print_totals;                        /* 单元打印总计模式。 */
+    double el_print_frequency;                  /* 单元打印频率。 */
+    char el_print_elset[CCX_NAME_MAX];          /* 单元打印集合。 */
+    int contact_file_cdisp;                     /* 接触文件位移请求。 */
+    int contact_file_cstress;                   /* 接触文件应力请求。 */
+    int contact_file_cels;                      /* 接触文件弹簧能量请求。 */
+    double contact_file_frequency;              /* 接触文件输出频率。 */
+    char contact_file_nset[CCX_NAME_MAX];       /* 接触文件集合过滤。 */
+    int contact_print_cdis;                     /* 接触打印位移请求。 */
+    int contact_print_cstr;                     /* 接触打印应力请求。 */
+    int contact_print_cels;                     /* 接触打印弹簧能量请求。 */
+    int contact_print_cnum;                     /* 接触打印单元数请求。 */
+    int contact_print_cf;                       /* 接触打印总力请求。 */
+    int contact_print_cfn;                      /* 接触打印法向力请求。 */
+    int contact_print_cfs;                      /* 接触打印切向力请求。 */
+    int contact_print_totals;                   /* 接触打印总计模式。 */
+    double contact_print_frequency;             /* 接触打印频率。 */
+    char contact_print_slave[CCX_NAME_MAX];     /* 接触打印从面过滤。 */
+    char contact_print_master[CCX_NAME_MAX];    /* 接触打印主面过滤。 */
+} CcxModalDynamicStep;
+
+/*
  * 稳态频响单个 *NODE PRINT 块的节点集合与输出分量请求。
  * nset 为空串表示全部节点；u、rot、rf 分别表示是否写出位移、转角、反力块。
  * 允许同一稳态分析步内出现多个 *NODE PRINT 块，按出现顺序保存。
@@ -214,6 +298,8 @@ typedef struct CcxAnalysisSpec {
     size_t modal_damping_range_capacity;        /* 直接模态阻尼区间数组容量。 */
     int frequency_storage;                      /* 当前或前一 *FREQUENCY 步是否带 STORAGE=YES。 */
     int previous_frequency_storage;             /* 第二分析步是否接在频率存储步之后。 */
+    int has_previous_modal_dynamic;             /* 是否存在已保存的前一模态动力步配置。 */
+    CcxModalDynamicStep previous_modal_dynamic; /* 前一模态动力步配置快照。 */
     int modal_dynamic_direct;                   /* *MODAL DYNAMIC 是否接受 DIRECT 固定步长标记。 */
     double modal_dynamic_initial_increment;     /* *MODAL DYNAMIC 初始时间增量。 */
     double modal_dynamic_time_period;           /* *MODAL DYNAMIC 分析步总时间。 */
@@ -365,6 +451,7 @@ typedef struct CcxStaticResult {
     int is_explicit;                    /* 动力学是否使用显式中心差分。 */
     int is_modal_dynamic;               /* 是否来自模态叠加动力分析。 */
     int dynamic_step_number;            /* 动力结果所属分析步号，0 按 1 处理。 */
+    int *dynamic_step_numbers;          /* 每个快照所属分析步号，长度快照数，可为 NULL。 */
     ccx_int history_count;              /* 非线性静力收敛增量历史记录数量。 */
     ccx_int *history_increments;        /* 每条增量历史的增量序号。 */
     double *history_times;              /* 每条增量历史的分析步时间。 */
@@ -494,6 +581,10 @@ int ccx_analysis_spec_add_modal_damping_range(CcxAnalysisSpec *spec,
                                               ccx_int low_mode,
                                               ccx_int high_mode, double zeta,
                                               CcxError *error);
+void ccx_analysis_modal_step_snapshot(CcxModalDynamicStep *step,
+                                      const CcxAnalysisSpec *spec);
+void ccx_analysis_modal_step_apply(CcxAnalysisSpec *target,
+                                   const CcxModalDynamicStep *step);
 int ccx_analysis_spec_add_steady_node_print(CcxAnalysisSpec *spec,
                                             const char *nset,
                                             CcxError *error);

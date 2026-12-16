@@ -46,6 +46,11 @@ void ccx_analysis_spec_free(CcxAnalysisSpec *spec)
     if (spec == NULL) {
         return;
     }
+    if (spec->has_previous_modal_dynamic) {
+        free(spec->previous_modal_dynamic.modal_damping_ranges);
+        free(spec->previous_modal_dynamic.loads);
+        free(spec->previous_modal_dynamic.dloads);
+    }
     free(spec->temperatures);
     free(spec->preload_loads);
     free(spec->preload_dloads);
@@ -68,6 +73,187 @@ void ccx_analysis_spec_free(CcxAnalysisSpec *spec)
     }
     free(spec->time_point_sets);
     ccx_analysis_spec_init(spec);
+}
+
+/*
+ * 把当前分析请求中的模态动力步时间、阻尼和输出字段复制到步骤快照。
+ * step：输出快照，数组指针字段在这里清零，由调用者另行深拷贝载荷与阻尼区间；
+ * spec：当前分析请求。不修改 spec，也不接管任何数组所有权。
+ */
+void ccx_analysis_modal_step_snapshot(CcxModalDynamicStep *step,
+                                      const CcxAnalysisSpec *spec)
+{
+    memset(step, 0, sizeof(*step));
+    step->modal_dynamic_direct = spec->modal_dynamic_direct;
+    step->modal_dynamic_initial_increment =
+        spec->modal_dynamic_initial_increment;
+    step->modal_dynamic_time_period = spec->modal_dynamic_time_period;
+    step->modal_dynamic_min_increment = spec->modal_dynamic_min_increment;
+    step->modal_dynamic_max_increment = spec->modal_dynamic_max_increment;
+    step->modal_dynamic_deltmx = spec->modal_dynamic_deltmx;
+    step->modal_dynamic_steady = spec->modal_dynamic_steady;
+    step->modal_dynamic_precision = spec->modal_dynamic_precision;
+    step->step_max_increments = spec->step_max_increments;
+    step->modal_damping_defined = spec->modal_damping_defined;
+    step->modal_damping_rayleigh = spec->modal_damping_rayleigh;
+    step->modal_damping_alpha = spec->modal_damping_alpha;
+    step->modal_damping_beta = spec->modal_damping_beta;
+    step->steady_base_motion_count = spec->steady_base_motion_count;
+    step->steady_boundary_override_count =
+        spec->steady_boundary_override_count;
+    step->node_file_u = spec->node_file_u;
+    step->node_file_rot = spec->node_file_rot;
+    step->node_file_nt = spec->node_file_nt;
+    step->node_file_rf = spec->node_file_rf;
+    step->node_file_pu = spec->node_file_pu;
+    step->node_file_v = spec->node_file_v;
+    step->node_file_frequency = spec->node_file_frequency;
+    memcpy(step->node_file_nset, spec->node_file_nset,
+           sizeof(step->node_file_nset));
+    step->el_file_s = spec->el_file_s;
+    step->el_file_e = spec->el_file_e;
+    step->el_file_the = spec->el_file_the;
+    step->el_file_phs = spec->el_file_phs;
+    step->el_file_peeq = spec->el_file_peeq;
+    step->el_file_noe = spec->el_file_noe;
+    step->el_file_ener = spec->el_file_ener;
+    step->el_file_frequency = spec->el_file_frequency;
+    memcpy(step->el_file_elset, spec->el_file_elset,
+           sizeof(step->el_file_elset));
+    step->node_print_u = spec->node_print_u;
+    step->node_print_rot = spec->node_print_rot;
+    step->node_print_nt = spec->node_print_nt;
+    step->node_print_rf = spec->node_print_rf;
+    step->node_print_totals = spec->node_print_totals;
+    step->node_print_v = spec->node_print_v;
+    step->node_print_frequency = spec->node_print_frequency;
+    memcpy(step->node_print_nset, spec->node_print_nset,
+           sizeof(step->node_print_nset));
+    memcpy(step->node_print_timepoints, spec->node_print_timepoints,
+           sizeof(step->node_print_timepoints));
+    step->el_print_s = spec->el_print_s;
+    step->el_print_e = spec->el_print_e;
+    step->el_print_peeq = spec->el_print_peeq;
+    step->el_print_cent = spec->el_print_cent;
+    step->el_print_coord = spec->el_print_coord;
+    step->el_print_else = spec->el_print_else;
+    step->el_print_elke = spec->el_print_elke;
+    step->el_print_evol = spec->el_print_evol;
+    step->el_print_totals = spec->el_print_totals;
+    step->el_print_frequency = spec->el_print_frequency;
+    memcpy(step->el_print_elset, spec->el_print_elset,
+           sizeof(step->el_print_elset));
+    step->contact_file_cdisp = spec->contact_file_cdisp;
+    step->contact_file_cstress = spec->contact_file_cstress;
+    step->contact_file_cels = spec->contact_file_cels;
+    step->contact_file_frequency = spec->contact_file_frequency;
+    memcpy(step->contact_file_nset, spec->contact_file_nset,
+           sizeof(step->contact_file_nset));
+    step->contact_print_cdis = spec->contact_print_cdis;
+    step->contact_print_cstr = spec->contact_print_cstr;
+    step->contact_print_cels = spec->contact_print_cels;
+    step->contact_print_cnum = spec->contact_print_cnum;
+    step->contact_print_cf = spec->contact_print_cf;
+    step->contact_print_cfn = spec->contact_print_cfn;
+    step->contact_print_cfs = spec->contact_print_cfs;
+    step->contact_print_totals = spec->contact_print_totals;
+    step->contact_print_frequency = spec->contact_print_frequency;
+    memcpy(step->contact_print_slave, spec->contact_print_slave,
+           sizeof(step->contact_print_slave));
+    memcpy(step->contact_print_master, spec->contact_print_master,
+           sizeof(step->contact_print_master));
+}
+
+/*
+ * 把模态动力步骤快照的标量请求字段写回临时分析请求副本。
+ * target：调用者拥有的分析请求副本，通常由当前请求浅拷贝得到；
+ * step：已保存的模态动力步骤快照。阻尼区间数组指针直接指向快照，不转移
+ * 所有权；载荷由调用者另行设置模型副本的 loads/dloads 指针。
+ */
+void ccx_analysis_modal_step_apply(CcxAnalysisSpec *target,
+                                   const CcxModalDynamicStep *step)
+{
+    target->modal_dynamic_direct = step->modal_dynamic_direct;
+    target->modal_dynamic_initial_increment =
+        step->modal_dynamic_initial_increment;
+    target->modal_dynamic_time_period = step->modal_dynamic_time_period;
+    target->modal_dynamic_min_increment = step->modal_dynamic_min_increment;
+    target->modal_dynamic_max_increment = step->modal_dynamic_max_increment;
+    target->modal_dynamic_deltmx = step->modal_dynamic_deltmx;
+    target->modal_dynamic_steady = step->modal_dynamic_steady;
+    target->modal_dynamic_precision = step->modal_dynamic_precision;
+    target->step_max_increments = step->step_max_increments;
+    target->modal_damping_defined = step->modal_damping_defined;
+    target->modal_damping_rayleigh = step->modal_damping_rayleigh;
+    target->modal_damping_alpha = step->modal_damping_alpha;
+    target->modal_damping_beta = step->modal_damping_beta;
+    target->modal_damping_ranges = step->modal_damping_ranges;
+    target->modal_damping_range_count = step->modal_damping_range_count;
+    target->modal_damping_range_capacity = step->modal_damping_range_capacity;
+    target->steady_base_motion_count = step->steady_base_motion_count;
+    target->steady_boundary_override_count =
+        step->steady_boundary_override_count;
+    target->node_file_u = step->node_file_u;
+    target->node_file_rot = step->node_file_rot;
+    target->node_file_nt = step->node_file_nt;
+    target->node_file_rf = step->node_file_rf;
+    target->node_file_pu = step->node_file_pu;
+    target->node_file_v = step->node_file_v;
+    target->node_file_frequency = step->node_file_frequency;
+    memcpy(target->node_file_nset, step->node_file_nset,
+           sizeof(target->node_file_nset));
+    target->el_file_s = step->el_file_s;
+    target->el_file_e = step->el_file_e;
+    target->el_file_the = step->el_file_the;
+    target->el_file_phs = step->el_file_phs;
+    target->el_file_peeq = step->el_file_peeq;
+    target->el_file_noe = step->el_file_noe;
+    target->el_file_ener = step->el_file_ener;
+    target->el_file_frequency = step->el_file_frequency;
+    memcpy(target->el_file_elset, step->el_file_elset,
+           sizeof(target->el_file_elset));
+    target->node_print_u = step->node_print_u;
+    target->node_print_rot = step->node_print_rot;
+    target->node_print_nt = step->node_print_nt;
+    target->node_print_rf = step->node_print_rf;
+    target->node_print_totals = step->node_print_totals;
+    target->node_print_v = step->node_print_v;
+    target->node_print_frequency = step->node_print_frequency;
+    memcpy(target->node_print_nset, step->node_print_nset,
+           sizeof(target->node_print_nset));
+    memcpy(target->node_print_timepoints, step->node_print_timepoints,
+           sizeof(target->node_print_timepoints));
+    target->el_print_s = step->el_print_s;
+    target->el_print_e = step->el_print_e;
+    target->el_print_peeq = step->el_print_peeq;
+    target->el_print_cent = step->el_print_cent;
+    target->el_print_coord = step->el_print_coord;
+    target->el_print_else = step->el_print_else;
+    target->el_print_elke = step->el_print_elke;
+    target->el_print_evol = step->el_print_evol;
+    target->el_print_totals = step->el_print_totals;
+    target->el_print_frequency = step->el_print_frequency;
+    memcpy(target->el_print_elset, step->el_print_elset,
+           sizeof(target->el_print_elset));
+    target->contact_file_cdisp = step->contact_file_cdisp;
+    target->contact_file_cstress = step->contact_file_cstress;
+    target->contact_file_cels = step->contact_file_cels;
+    target->contact_file_frequency = step->contact_file_frequency;
+    memcpy(target->contact_file_nset, step->contact_file_nset,
+           sizeof(target->contact_file_nset));
+    target->contact_print_cdis = step->contact_print_cdis;
+    target->contact_print_cstr = step->contact_print_cstr;
+    target->contact_print_cels = step->contact_print_cels;
+    target->contact_print_cnum = step->contact_print_cnum;
+    target->contact_print_cf = step->contact_print_cf;
+    target->contact_print_cfn = step->contact_print_cfn;
+    target->contact_print_cfs = step->contact_print_cfs;
+    target->contact_print_totals = step->contact_print_totals;
+    target->contact_print_frequency = step->contact_print_frequency;
+    memcpy(target->contact_print_slave, step->contact_print_slave,
+           sizeof(target->contact_print_slave));
+    memcpy(target->contact_print_master, step->contact_print_master,
+           sizeof(target->contact_print_master));
 }
 
 /*

@@ -139,6 +139,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_stage90.c \
 	tests/core/test_core_stage91.c \
 	tests/core/test_core_equation_remove.c \
+	tests/core/test_core_modal_multistep.c \
 	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_HEADER = tests/solids/test_solids_common.h
@@ -266,6 +267,7 @@ DYNAMICS_TEST_SOURCES = \
 	tests/dynamics/test_dynamics_steady_harmonic_no.c \
 	tests/dynamics/test_dynamics_modal_base_motion.c \
 	tests/dynamics/test_dynamics_equation_remove.c \
+	tests/dynamics/test_dynamics_modal_multistep.c \
 	tests/dynamics/test_dynamics_main.c
 DYNAMICS_TEST_BIN = $(TEST_DIR)/test_dynamics
 BEAM_SECTION_TEST_SOURCE = tests/beam_section/test_beam_section.c

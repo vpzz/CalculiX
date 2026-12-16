@@ -719,3 +719,10 @@
 - 明确拒绝/未实现：`*EQUATION` 普通方程仍必须位于 `*STEP` 前；REMOVE 仅允许第二分析步且前步为已完成线性静力预载，位于步前、第一步、步外、频率存储后的模态动力/稳态步、或前步非静力明确报错；`*EQUATION,REMOVE=值`、`*EQUATION,REMOVE ALL=值`、未知选项、同一关键字多个 REMOVE 类选项、空 REMOVE 数据块、`REMOVE ALL` 带数据行、字段数错误、非整数/越界/逆序自由度、未知节点、未知/空节点集、未找到匹配方程明确报错（旧程序对未找到发 warning，本实现选择明确报错，不静默忽略）；不支持第三分析步（既有两分析步框架仍拒绝）、不支持动态/频率存储前步后的移除（旧程序本允许第一动力步后移除，本实现按预载语义限制）、不支持旧程序 `*EQUATION,REMOVE` 对非线性静力/接触/cascade 后依赖变化的专门检查；不提供一次关键字内多组自由度段或通配节点（仅节点/节点集与连续自由度范围）。
 - 官方 `equrem1`–`equrem4` 未接入自动比较：`equrem1`/`equrem2`/`equrem3` 使用两个 `*DYNAMIC,DIRECT` 步且第一步为动力步/含压力分布载荷，`equrem4` 为壳动力并含 `*BOUNDARY,OP=NEW` 与 `*STEP,INC`，均不属于当前“线性静力预载后移除 + 既有第二分析步”支持组合。
 - 计数与验证：自建断言 50504 项（`test_core` 2931、`test_solids` 10941、`test_structures` 12002、`test_eigen` 1977、`test_nlgeom` 6528、`test_material` 6580、`test_contact` 693、`test_dynamics` 6263、`test_beam_section` 78、`test_hyperelastic` 2511）；官方算例保持 83 个、脚本实际 PASS 比较 177 项、`make test` 总 PASS 行 181（含阶段9集成检查 4 行）；普通与 ASan/UBSan 干净构建完整测试及恢复普通干净构建复测均通过；未创建提交或推送。
+
+## 阶段93 多步模态动力限制更新
+
+本节记录阶段93新增“频率存储步 + 两个连续模态动力步”后的支持范围和限制；此前“只支持一个静力预载步和一个后续分析步”的分析步数限制按本节放宽为模态动力专用三步路径，历史原文保留。
+
+- 新增支持：`*FREQUENCY,STORAGE=YES` 后可连续两个 `*MODAL DYNAMIC` 步（最多三步）；两模态动力步独立时间参数、`*STEP,INC`、`*MODAL DAMPING`/全局阻尼、`*CLOAD`/`*DLOAD`/振幅、节点/单元输出请求与频率；第二步从前一步末模态坐标/速度延续，累计显示时间与逐快照步号/局部增量编号；`.dat` 按 STEP 2/3 分块写出，`.frd`/`.sta` 按步选择请求与步号，能量数组按步快照配置；官方 `beamdy19` 接入自动比较。`*NSET` 重复节点成员去重。
+- 明确拒绝/未实现：第四个分析步拒绝；第三分析步仅允许 `*MODAL DYNAMIC`，其他分析类型/错误顺序报错；多步模态动力仅支持固定步长，`DIRECT=NO`/`DELTMX`、`STEADY STATE`、`*BASE MOTION`、步内 `*BOUNDARY,AMPLITUDE`、`TIMEPOINTS` 与前一步或第二步组合明确报错；`*EL PRINT` 时间点输出、`*CONTACT PRINT`/`*CONTACT FILE` 多步模态动力输出未实现；初始条件仅作用于第一个模态动力步，第二步不接受重新初始化；模态动力既有静力预载、非线性、接触/绑定、温度、阻尼器、NLGEOM 限制保持；`.cvg` 不记录模态动力收敛历史；`.sta` 仅按步号/局部时间/增量输出，不提供跨步缩减表；`.frd` 无文件输出请求时只写网格头。`*NSET` 去重允许同一节点重复出现，`*ELSET` 重复成员仍明确报错。

@@ -1415,6 +1415,12 @@ static int validate_final_state(CcxParserState *state)
                       "分析步");
         return state->error->code;
     }
+    if (state->spec->has_previous_modal_dynamic &&
+        !state->spec->has_modal_dynamic) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "第三个分析步必须是 *MODAL DYNAMIC");
+        return state->error->code;
+    }
     if (state->spec->has_steady_state &&
         !state->spec->previous_frequency_storage) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,

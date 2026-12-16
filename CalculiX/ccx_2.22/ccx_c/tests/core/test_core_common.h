@@ -79,6 +79,7 @@ void test_spring_nonlinear_temperature_eval(void);
 void test_empty_print_block_parser(void);
 void test_spring_active_mask_translations(void);
 void test_modal_dynamic_parser(void);
+void test_modal_multistep_parser(void);
 void test_modal_adaptive_parser(void);
 void test_time_points_parser(void);
 void test_node_print_timepoints_parser(void);

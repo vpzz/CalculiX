@@ -307,9 +307,28 @@ static int modal_snapshot_energy_totals(const CcxModel *model,
 }
 
 /*
+ * 按快照所属模态动力步号选择该步的有效分析请求配置。
+ * spec：完整分析请求（当前步字段保存最后一个模态动力步，存在
+ * has_previous_modal_dynamic 时 previous_modal_dynamic 保存前一步）；
+ * step_number：快照所属分析步号；effective：输出请求副本，调用者拥有。
+ * 不修改 spec；未找到前一步时直接复制当前请求。
+ */
+static void modal_select_step_spec(const CcxAnalysisSpec *spec,
+                                   int step_number,
+                                   CcxAnalysisSpec *effective)
+{
+    *effective = *spec;
+    if (spec->has_previous_modal_dynamic && step_number == 2) {
+        ccx_analysis_modal_step_apply(effective,
+                                      &spec->previous_modal_dynamic);
+    }
+}
+
+/*
  * 为模态动力结果的全部快照填充所选 ELSET 的总内能、总动能和总体积数组，
  * 并在 TOTALS=YES 时同时填充逐单元数组（按快照连续存放，长度
- * element_count*dynamic_output_count；仅请求对应项时分配）。
+ * element_count*dynamic_output_count；仅请求对应项时分配）。多步模态动力
+ * 按各快照所属分析步选择该步的能量输出请求。
  * model：模型；spec：分析请求；result：模态动力结果；error：错误对象。
  * 未请求任何总量项时直接返回；内存不足或计算失败返回相应错误码。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
@@ -328,9 +347,30 @@ static int modal_fill_energy_totals(const CcxModel *model,
     double *stiffness = NULL;
     double *mass = NULL;
     int status = CCX_OK;
+    int has_prev = spec->has_previous_modal_dynamic;
+    int any_else = spec->el_print_else ||
+                   (has_prev &&
+                    spec->previous_modal_dynamic.el_print_else);
+    int any_elke = spec->el_print_elke ||
+                   (has_prev &&
+                    spec->previous_modal_dynamic.el_print_elke);
+    int any_evol = spec->el_print_evol ||
+                   (has_prev &&
+                    spec->previous_modal_dynamic.el_print_evol);
+    int any_element_else =
+        (spec->el_print_totals == 1 && spec->el_print_else) ||
+        (has_prev && spec->previous_modal_dynamic.el_print_totals == 1 &&
+         spec->previous_modal_dynamic.el_print_else);
+    int any_element_elke =
+        (spec->el_print_totals == 1 && spec->el_print_elke) ||
+        (has_prev && spec->previous_modal_dynamic.el_print_totals == 1 &&
+         spec->previous_modal_dynamic.el_print_elke);
+    int any_element_evol =
+        (spec->el_print_totals == 1 && spec->el_print_evol) ||
+        (has_prev && spec->previous_modal_dynamic.el_print_totals == 1 &&
+         spec->previous_modal_dynamic.el_print_evol);
 
-    if (!spec->el_print_else && !spec->el_print_elke &&
-        !spec->el_print_evol) {
+    if (!any_else && !any_elke && !any_evol) {
         return CCX_OK;
     }
     if (result->dynamic_displacements == NULL ||
@@ -339,7 +379,7 @@ static int modal_fill_energy_totals(const CcxModel *model,
         ccx_error_set(error, CCX_ERR_MODEL, 0, "模态动力快照缺失，无法计算总量输出");
         return error->code;
     }
-    if (spec->el_print_else) {
+    if (any_else) {
         result->dynamic_total_internal_energy =
             (double *)calloc(count, sizeof(double));
         if (result->dynamic_total_internal_energy == NULL) {
@@ -347,7 +387,7 @@ static int modal_fill_energy_totals(const CcxModel *model,
             return error->code;
         }
     }
-    if (spec->el_print_elke) {
+    if (any_elke) {
         result->dynamic_total_kinetic_energy =
             (double *)calloc(count, sizeof(double));
         if (result->dynamic_total_kinetic_energy == NULL) {
@@ -355,7 +395,7 @@ static int modal_fill_energy_totals(const CcxModel *model,
             return error->code;
         }
     }
-    if (spec->el_print_evol) {
+    if (any_evol) {
         result->dynamic_total_volume =
             (double *)calloc(count, sizeof(double));
         if (result->dynamic_total_volume == NULL) {
@@ -363,7 +403,7 @@ static int modal_fill_energy_totals(const CcxModel *model,
             return error->code;
         }
     }
-    if (spec->el_print_totals == 1 && spec->el_print_else) {
+    if (any_element_else) {
         result->dynamic_element_internal_energy =
             (double *)calloc(element_total, sizeof(double));
         if (result->dynamic_element_internal_energy == NULL) {
@@ -372,7 +412,7 @@ static int modal_fill_energy_totals(const CcxModel *model,
             return error->code;
         }
     }
-    if (spec->el_print_totals == 1 && spec->el_print_elke) {
+    if (any_element_elke) {
         result->dynamic_element_kinetic_energy =
             (double *)calloc(element_total, sizeof(double));
         if (result->dynamic_element_kinetic_energy == NULL) {
@@ -381,7 +421,7 @@ static int modal_fill_energy_totals(const CcxModel *model,
             return error->code;
         }
     }
-    if (spec->el_print_totals == 1 && spec->el_print_evol) {
+    if (any_element_evol) {
         result->dynamic_element_volume =
             (double *)calloc(element_total, sizeof(double));
         if (result->dynamic_element_volume == NULL) {
@@ -390,14 +430,14 @@ static int modal_fill_energy_totals(const CcxModel *model,
             return error->code;
         }
     }
-    if (spec->el_print_else) {
+    if (any_else) {
         stiffness = (double *)malloc(matrix_size * sizeof(double));
         if (stiffness == NULL) {
             ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配总量刚度缓冲失败");
             return error->code;
         }
     }
-    if (spec->el_print_elke) {
+    if (any_elke) {
         mass = (double *)malloc(matrix_size * sizeof(double));
         if (mass == NULL) {
             free(stiffness);
@@ -411,17 +451,30 @@ static int modal_fill_energy_totals(const CcxModel *model,
         double internal = 0.0;
         double kinetic = 0.0;
         double volume = 0.0;
+        int step_number =
+            (result->dynamic_step_numbers != NULL)
+                ? result->dynamic_step_numbers[snapshot]
+                : result->dynamic_step_number;
+        CcxAnalysisSpec effective;
 
+        modal_select_step_spec(spec, step_number, &effective);
+        if (!effective.el_print_else && !effective.el_print_elke &&
+            !effective.el_print_evol) {
+            continue;
+        }
         status = modal_snapshot_energy_totals(
-            model, spec, &result->dynamic_displacements[base],
+            model, &effective, &result->dynamic_displacements[base],
             &result->dynamic_velocities[base], &internal, &kinetic, &volume,
-            result->dynamic_element_internal_energy != NULL
+            (result->dynamic_element_internal_energy != NULL &&
+             effective.el_print_else && effective.el_print_totals == 1)
                 ? &result->dynamic_element_internal_energy[element_base]
                 : NULL,
-            result->dynamic_element_kinetic_energy != NULL
+            (result->dynamic_element_kinetic_energy != NULL &&
+             effective.el_print_elke && effective.el_print_totals == 1)
                 ? &result->dynamic_element_kinetic_energy[element_base]
                 : NULL,
-            result->dynamic_element_volume != NULL
+            (result->dynamic_element_volume != NULL &&
+             effective.el_print_evol && effective.el_print_totals == 1)
                 ? &result->dynamic_element_volume[element_base]
                 : NULL,
             stiffness, mass, error);
@@ -922,63 +975,17 @@ static int modal_build_damping(const CcxAnalysisSpec *spec,
 }
 
 /*
- * 执行模态叠加动力分析：先求解并存储前一步的频率特征模态，再按模态坐标
- * 方程 q'' + 2*zeta*omega*q' + omega^2*q = phi^T*F(t) 精确积分。
- * model：已解析模型（含模态动力步载荷）；spec：分析请求（需已记录前一频率
- * 存储步）；result：输出动力结果（与既有动力学相同快照结构）；
- * modes：输出前一频率步的特征模态结果；error：错误对象。
- * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ * 校验模态动力模型与分析请求的公共前提条件。
+ * model：模型；spec：分析请求；error：错误对象。
+ * 返回值：有效返回 CCX_OK，否则返回 CCX_ERR_UNSUPPORTED/模型错误。
  */
-int ccx_analyze_modal_dynamic(const CcxModel *model,
-                              const CcxAnalysisSpec *spec,
-                              CcxStaticResult *result,
-                              CcxEigenResult *modes, CcxError *error)
+static int modal_validate_common(const CcxModel *model,
+                                 const CcxAnalysisSpec *spec,
+                                 CcxError *error)
 {
-    CcxDynamicSystem system;
-    CcxAnalysisSpec frequency_spec;
-    CcxModel frequency_model;
-    CcxModalBaseBases base_bases;
-    double *u_free = NULL;
-    double *v_free = NULL;
-    double *a_free = NULL;
-    double *u_global = NULL;
-    double *v_global = NULL;
-    double *a_global = NULL;
-    double *base_u = NULL;
-    double *base_v = NULL;
-    double *base_a = NULL;
-    double *external = NULL;
-    double *f0 = NULL;
-    double *f1 = NULL;
-    double *q = NULL;
-    double *v = NULL;
-    double *a = NULL;
-    double *omega = NULL;
-    double *zeta = NULL;
-    ccx_int mode_count;
-    size_t global_dof_count;
-    ccx_int free_count;
-    ccx_int mode;
-    ccx_int increment = 0;
-    double time = 0.0;
-    double initial_step;
-    double period;
-    double min_step = 0.0;
-    double max_step = 0.0;
-    ccx_int max_increments;
-    ccx_int stride;
-    int store_energy;
-    int has_base_motion;
-    int base_rayleigh_damping = 1;
-    double base_rayleigh_alpha = 0.0;
-    double base_rayleigh_beta = 0.0;
-    int status = CCX_OK;
-    size_t i;
+    int status;
 
-    memset(&system, 0, sizeof(system));
-    ccx_modal_base_bases_init(&base_bases);
-    if (model == NULL || spec == NULL || result == NULL || modes == NULL ||
-        error == NULL) {
+    if (model == NULL || spec == NULL || error == NULL) {
         ccx_error_set(error, CCX_ERR_INPUT, 0, "模态动力分析参数为空");
         return error->code;
     }
@@ -1036,6 +1043,108 @@ int ccx_analyze_modal_dynamic(const CcxModel *model,
     if (status != CCX_OK) {
         return status;
     }
+    return CCX_OK;
+}
+
+/*
+ * 为某一模态动力步新生成的快照记录所属分析步号并叠加总时间偏移。
+ * result：模态动力结果；start_snapshot：本步开始前的快照数量；
+ * time_offset：此前分析步累计总时间；step_number：本步分析步号；
+ * error：错误对象。只修改本步新增快照的步号与显示时间。
+ * 返回值：成功返回 CCX_OK，内存不足返回 CCX_ERR_MEMORY。
+ */
+static int modal_annotate_snapshots(CcxStaticResult *result,
+                                    ccx_int start_snapshot,
+                                    double time_offset, int step_number,
+                                    CcxError *error)
+{
+    ccx_int count = result->dynamic_output_count;
+    ccx_int snapshot;
+    int *new_numbers;
+
+    if (count < start_snapshot) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "模态动力快照数量异常");
+        return error->code;
+    }
+    if (count == start_snapshot) {
+        return CCX_OK;
+    }
+    new_numbers = (int *)realloc(
+        result->dynamic_step_numbers, (size_t)count * sizeof(*new_numbers));
+    if (new_numbers == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "扩展模态动力快照步号数组失败");
+        return error->code;
+    }
+    result->dynamic_step_numbers = new_numbers;
+    for (snapshot = start_snapshot; snapshot < count; ++snapshot) {
+        result->dynamic_step_numbers[snapshot] = step_number;
+        result->dynamic_times[snapshot] += time_offset;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 执行一个模态动力分析步的精确模态坐标积分并追加结果快照。
+ * model：本步模型副本（含本步载荷）；spec：本步有效分析请求；modes：频率步
+ * 存储的模态结果；omega：各阶模态角频率；q、v：模态位移/速度坐标，第一步
+ * 作为输出、后续步作为输入输出延续状态；time_offset：本步之前的累计总时间；
+ * step_number：本步分析步号；use_initial_conditions：是否由初始条件计算模态
+ * 初值；result：追加快照的模态动力结果；increment_out、min_step_out、
+ * max_step_out：输出本步增量数及实际最小/最大时间步；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+static int modal_run_step(const CcxModel *model,
+                          const CcxAnalysisSpec *spec,
+                          const CcxEigenResult *modes,
+                          double *omega,
+                          double *q, double *v,
+                          double time_offset, int step_number,
+                          int use_initial_conditions,
+                          CcxStaticResult *result,
+                          ccx_int *increment_out,
+                          double *min_step_out,
+                          double *max_step_out,
+                          CcxError *error)
+{
+    CcxDynamicSystem system;
+    CcxModalBaseBases base_bases;
+    double *u_free = NULL;
+    double *v_free = NULL;
+    double *a_free = NULL;
+    double *u_global = NULL;
+    double *v_global = NULL;
+    double *a_global = NULL;
+    double *base_u = NULL;
+    double *base_v = NULL;
+    double *base_a = NULL;
+    double *external = NULL;
+    double *f0 = NULL;
+    double *f1 = NULL;
+    double *a = NULL;
+    double *zeta = NULL;
+    ccx_int mode_count;
+    size_t global_dof_count;
+    ccx_int free_count;
+    ccx_int mode;
+    ccx_int increment = 0;
+    ccx_int start_snapshot = result->dynamic_output_count;
+    double time = 0.0;
+    double initial_step;
+    double period;
+    double min_step = 0.0;
+    double max_step = 0.0;
+    ccx_int max_increments;
+    ccx_int stride;
+    int store_energy;
+    int has_base_motion;
+    int base_rayleigh_damping = 1;
+    double base_rayleigh_alpha = 0.0;
+    double base_rayleigh_beta = 0.0;
+    int status = CCX_OK;
+
+    memset(&system, 0, sizeof(system));
+    ccx_modal_base_bases_init(&base_bases);
     if (spec->modal_dynamic_initial_increment <= 0.0 ||
         spec->modal_dynamic_time_period <= 0.0) {
         ccx_error_set(error, CCX_ERR_INPUT, 0,
@@ -1076,47 +1185,10 @@ int ccx_analyze_modal_dynamic(const CcxModel *model,
     if (status != CCX_OK) {
         goto cleanup;
     }
+    mode_count = modes->mode_count;
     free_count = system.free_count;
     global_dof_count = (size_t)system.global_dof_count;
-
-    frequency_spec = *spec;
-    frequency_spec.has_frequency = 1;
-    frequency_spec.has_buckle = 0;
-    frequency_spec.has_static = 0;
-    frequency_spec.has_dynamic = 0;
-    frequency_spec.has_modal_dynamic = 0;
-    frequency_spec.has_preload = 0;
-    frequency_spec.nlgeom = 0;
-    frequency_spec.frequency_storage = 1;
-    frequency_spec.step_max_increments = 0;
-    frequency_spec.steady_base_motion_count = 0;
-    frequency_spec.steady_base_motions = NULL;
-    frequency_spec.steady_base_motion_capacity = 0;
-    frequency_spec.steady_boundary_override_count = 0;
-    frequency_spec.steady_boundary_overrides = NULL;
-    frequency_spec.steady_boundary_override_capacity = 0;
-    modal_clear_frequency_outputs(&frequency_spec, model);
-    frequency_model = *model;
-    frequency_model.loads = NULL;
-    frequency_model.load_count = 0;
-    frequency_model.dloads = NULL;
-    frequency_model.dload_count = 0;
-    status = ccx_analyze_eigen(&frequency_model, &frequency_spec, modes,
-                               error);
-    if (status != CCX_OK) {
-        goto cleanup;
-    }
-    mode_count = modes->mode_count;
-    if (mode_count <= 0) {
-        ccx_error_set(error, CCX_ERR_SOLVER, 0, "频率存储步没有可用特征模态");
-        status = error->code;
-        goto cleanup;
-    }
-    if (modes->mode_shapes == NULL) {
-        ccx_error_set(error, CCX_ERR_SOLVER, 0, "频率存储步缺少模态振型");
-        status = error->code;
-        goto cleanup;
-    }
+    result->free_dof_count = free_count;
 
     u_free = (double *)calloc((size_t)free_count, sizeof(*u_free));
     v_free = (double *)calloc((size_t)free_count, sizeof(*v_free));
@@ -1127,28 +1199,15 @@ int ccx_analyze_modal_dynamic(const CcxModel *model,
     external = (double *)calloc(global_dof_count, sizeof(*external));
     f0 = (double *)calloc((size_t)mode_count, sizeof(*f0));
     f1 = (double *)calloc((size_t)mode_count, sizeof(*f1));
-    q = (double *)calloc((size_t)mode_count, sizeof(*q));
-    v = (double *)calloc((size_t)mode_count, sizeof(*v));
     a = (double *)calloc((size_t)mode_count, sizeof(*a));
-    omega = (double *)calloc((size_t)mode_count, sizeof(*omega));
     zeta = (double *)calloc((size_t)mode_count, sizeof(*zeta));
     if (u_free == NULL || v_free == NULL || a_free == NULL ||
         u_global == NULL || v_global == NULL || a_global == NULL ||
-        external == NULL || f0 == NULL || f1 == NULL || q == NULL ||
-        v == NULL || a == NULL || omega == NULL || zeta == NULL) {
+        external == NULL || f0 == NULL || f1 == NULL || a == NULL ||
+        zeta == NULL) {
         ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配模态动力工作数组失败");
         status = error->code;
         goto cleanup;
-    }
-    for (mode = 0; mode < mode_count; ++mode) {
-        double lambda = modes->eigenvalues[mode];
-        if (!isfinite(lambda) || lambda < 0.0) {
-            ccx_error_set(error, CCX_ERR_SOLVER, 0,
-                          "模态动力收到无效特征值");
-            status = error->code;
-            goto cleanup;
-        }
-        omega[mode] = sqrt(lambda);
     }
     status = modal_build_damping(spec, modes, omega, zeta, error);
     if (status != CCX_OK) {
@@ -1199,12 +1258,14 @@ int ccx_analyze_modal_dynamic(const CcxModel *model,
             goto cleanup;
         }
     }
-    status = modal_initial_coordinates(model, spec, &system, modes, u_free,
-                                       v_free, q, v, error);
-    if (status != CCX_OK) {
-        goto cleanup;
+    if (use_initial_conditions) {
+        status = modal_initial_coordinates(model, spec, &system, modes,
+                                           u_free, v_free, q, v, error);
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
     }
-    system.loads.total_time_offset = 0.0;
+    system.loads.total_time_offset = time_offset;
     dyn_evaluate_load_vector(model, &system.loads, 0.0, free_count,
                              (ccx_int)global_dof_count, NULL, external);
     ccx_modal_project_forces(modes, external, mode_count, global_dof_count,
@@ -1356,6 +1417,210 @@ int ccx_analyze_modal_dynamic(const CcxModel *model,
         }
     }
     }
+    status = modal_annotate_snapshots(result, start_snapshot, time_offset,
+                                      step_number, error);
+    if (status != CCX_OK) {
+        goto cleanup;
+    }
+    *increment_out = increment;
+    *min_step_out = min_step;
+    *max_step_out = max_step;
+    status = CCX_OK;
+
+cleanup:
+    free(zeta);
+    free(a);
+    free(f1);
+    free(f0);
+    free(external);
+    free(a_global);
+    free(v_global);
+    free(u_global);
+    free(a_free);
+    free(v_free);
+    free(u_free);
+    free(base_a);
+    free(base_v);
+    free(base_u);
+    ccx_modal_base_bases_free(&base_bases);
+    dyn_system_free(&system);
+    return status;
+}
+
+/*
+ * 执行模态叠加动力分析：先求解并存储前一步的频率特征模态，再按模态坐标
+ * 方程 q'' + 2*zeta*omega*q' + omega^2*q = phi^T*F(t) 精确积分。支持单模态
+ * 动力步，也支持在频率存储步后连续两个模态动力步，第二步从前一步末模态
+ * 坐标与速度继续并累计总时间。
+ * model：已解析模型（含最后模态动力步载荷）；spec：分析请求；result：输出
+ * 动力结果（与既有动力学相同快照结构）；modes：输出前一频率步的特征模态
+ * 结果；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_analyze_modal_dynamic(const CcxModel *model,
+                              const CcxAnalysisSpec *spec,
+                              CcxStaticResult *result,
+                              CcxEigenResult *modes, CcxError *error)
+{
+    CcxAnalysisSpec frequency_spec;
+    CcxModel frequency_model;
+    double *q = NULL;
+    double *v = NULL;
+    double *omega = NULL;
+    ccx_int mode_count;
+    ccx_int mode;
+    ccx_int total_increment = 0;
+    ccx_int step_increment = 0;
+    double step_min = 0.0;
+    double step_max = 0.0;
+    double min_time_step = 0.0;
+    double max_time_step = 0.0;
+    double time_offset = 0.0;
+    size_t global_dof_count;
+    size_t i;
+    int final_step_number = 2;
+    int status = CCX_OK;
+
+    status = modal_validate_common(model, spec, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    frequency_spec = *spec;
+    frequency_spec.has_frequency = 1;
+    frequency_spec.has_buckle = 0;
+    frequency_spec.has_static = 0;
+    frequency_spec.has_dynamic = 0;
+    frequency_spec.has_modal_dynamic = 0;
+    frequency_spec.has_previous_modal_dynamic = 0;
+    frequency_spec.has_preload = 0;
+    frequency_spec.nlgeom = 0;
+    frequency_spec.frequency_storage = 1;
+    frequency_spec.step_max_increments = 0;
+    frequency_spec.steady_base_motion_count = 0;
+    frequency_spec.steady_base_motions = NULL;
+    frequency_spec.steady_base_motion_capacity = 0;
+    frequency_spec.steady_boundary_override_count = 0;
+    frequency_spec.steady_boundary_overrides = NULL;
+    frequency_spec.steady_boundary_override_capacity = 0;
+    modal_clear_frequency_outputs(&frequency_spec, model);
+    frequency_model = *model;
+    frequency_model.loads = NULL;
+    frequency_model.load_count = 0;
+    frequency_model.dloads = NULL;
+    frequency_model.dload_count = 0;
+    status = ccx_analyze_eigen(&frequency_model, &frequency_spec, modes,
+                               error);
+    if (status != CCX_OK) {
+        goto cleanup;
+    }
+    mode_count = modes->mode_count;
+    if (mode_count <= 0) {
+        ccx_error_set(error, CCX_ERR_SOLVER, 0, "频率存储步没有可用特征模态");
+        status = error->code;
+        goto cleanup;
+    }
+    if (modes->mode_shapes == NULL) {
+        ccx_error_set(error, CCX_ERR_SOLVER, 0, "频率存储步缺少模态振型");
+        status = error->code;
+        goto cleanup;
+    }
+    q = (double *)calloc((size_t)mode_count, sizeof(*q));
+    v = (double *)calloc((size_t)mode_count, sizeof(*v));
+    omega = (double *)calloc((size_t)mode_count, sizeof(*omega));
+    if (q == NULL || v == NULL || omega == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "分配模态动力模态坐标数组失败");
+        status = error->code;
+        goto cleanup;
+    }
+    for (mode = 0; mode < mode_count; ++mode) {
+        double lambda = modes->eigenvalues[mode];
+
+        if (!isfinite(lambda) || lambda < 0.0) {
+            ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                          "模态动力收到无效特征值");
+            status = error->code;
+            goto cleanup;
+        }
+        omega[mode] = sqrt(lambda);
+    }
+    global_dof_count = (size_t)model->node_count * 6;
+    if (spec->has_previous_modal_dynamic) {
+        const CcxModalDynamicStep *previous =
+            &spec->previous_modal_dynamic;
+        CcxAnalysisSpec previous_spec;
+        CcxModel previous_model;
+
+        if (spec->modal_dynamic_direct == 0 || spec->modal_dynamic_steady ||
+            spec->steady_base_motion_count > 0 ||
+            spec->steady_boundary_override_count > 0 ||
+            spec->node_print_timepoints[0] != '\0') {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "多步模态动力的第二个模态动力步仅支持固定步长且"
+                          "不支持 *BASE MOTION、步内 *BOUNDARY,AMPLITUDE 或 "
+                          "TIMEPOINTS");
+            status = error->code;
+            goto cleanup;
+        }
+        if (previous->modal_dynamic_direct == 0 ||
+            previous->modal_dynamic_steady ||
+            previous->steady_base_motion_count > 0 ||
+            previous->steady_boundary_override_count > 0 ||
+            previous->node_print_timepoints[0] != '\0') {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "多步模态动力的第一个模态动力步仅支持固定步长且"
+                          "不支持 *BASE MOTION、步内 *BOUNDARY,AMPLITUDE 或 "
+                          "TIMEPOINTS");
+            status = error->code;
+            goto cleanup;
+        }
+        previous_spec = *spec;
+        ccx_analysis_modal_step_apply(&previous_spec, previous);
+        previous_spec.has_previous_modal_dynamic = 0;
+        previous_model = *model;
+        previous_model.loads = previous->loads;
+        previous_model.load_count = previous->load_count;
+        previous_model.dloads = previous->dloads;
+        previous_model.dload_count = previous->dload_count;
+        status = modal_run_step(&previous_model, &previous_spec, modes,
+                                omega, q, v, 0.0, 2, 1, result,
+                                &step_increment, &step_min, &step_max,
+                                error);
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
+        total_increment += step_increment;
+        min_time_step = step_min;
+        max_time_step = step_max;
+        time_offset = previous_spec.modal_dynamic_time_period;
+        status = modal_run_step(model, spec, modes, omega, q, v,
+                                time_offset, 3, 0, result,
+                                &step_increment, &step_min, &step_max,
+                                error);
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
+        total_increment += step_increment;
+        if (step_min > 0.0 &&
+            (min_time_step <= 0.0 || step_min < min_time_step)) {
+            min_time_step = step_min;
+        }
+        if (step_max > max_time_step) {
+            max_time_step = step_max;
+        }
+        final_step_number = 3;
+    } else {
+        status = modal_run_step(model, spec, modes, omega, q, v, 0.0, 2, 1,
+                                result, &step_increment, &step_min, &step_max,
+                                error);
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
+        total_increment = step_increment;
+        min_time_step = step_min;
+        max_time_step = step_max;
+        final_step_number = 2;
+    }
     if (result->dynamic_output_count <= 0) {
         ccx_error_set(error, CCX_ERR_SOLVER, 0, "模态动力分析没有生成结果快照");
         status = error->code;
@@ -1365,9 +1630,9 @@ int ccx_analyze_modal_dynamic(const CcxModel *model,
     if (status != CCX_OK) {
         goto cleanup;
     }
-    result->dynamic_increment_count = increment;
-    result->dynamic_min_time_step = min_step;
-    result->dynamic_max_time_step = max_step;
+    result->dynamic_increment_count = total_increment;
+    result->dynamic_min_time_step = min_time_step;
+    result->dynamic_max_time_step = max_time_step;
     result->dynamic_critical_time_step = 0.0;
     result->displacements = (double *)calloc(
         (size_t)model->node_count * 3, sizeof(*result->displacements));
@@ -1393,6 +1658,7 @@ int ccx_analyze_modal_dynamic(const CcxModel *model,
 
         for (i = 0; i < (size_t)model->node_count; ++i) {
             int c;
+
             for (c = 0; c < 3; ++c) {
                 result->displacements[i * 3 + (size_t)c] =
                     u_last[i * 6 + (size_t)c];
@@ -1405,17 +1671,16 @@ int ccx_analyze_modal_dynamic(const CcxModel *model,
             }
         }
     }
-    result->free_dof_count = free_count;
     result->max_free_residual = 0.0;
     result->is_dynamic = 1;
     result->is_explicit = 0;
     result->is_modal_dynamic = 1;
-    result->dynamic_step_number = 2;
+    result->dynamic_step_number = final_step_number;
     result->is_nonlinear = 0;
     result->is_material_nonlinear = 0;
     result->is_contact_nonlinear = 0;
-    result->increment_count = result->dynamic_increment_count;
-    result->iteration_count = result->dynamic_increment_count;
+    result->increment_count = total_increment;
+    result->iteration_count = total_increment;
     result->final_load_factor = 1.0;
     status = CCX_OK;
 
@@ -1424,24 +1689,8 @@ cleanup:
         ccx_static_result_free(result);
         ccx_eigen_result_free(modes);
     }
-    free(zeta);
     free(omega);
-    free(a);
     free(v);
     free(q);
-    free(f1);
-    free(f0);
-    free(external);
-    free(a_global);
-    free(v_global);
-    free(u_global);
-    free(a_free);
-    free(v_free);
-    free(u_free);
-    free(base_a);
-    free(base_v);
-    free(base_u);
-    ccx_modal_base_bases_free(&base_bases);
-    dyn_system_free(&system);
     return status;
 }

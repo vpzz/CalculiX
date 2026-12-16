@@ -968,7 +968,59 @@ failure:
 }
 
 /*
+ * 返回动态 FRD 快照所属分析步号；无逐快照步号数组时退回结果步号。
+ * result：动态结果；snapshot：快照索引。
+ * 返回值：分析步号，结果步号为 0 时按 1 处理。
+ */
+static int frd_dynamic_snapshot_step_number(const CcxStaticResult *result,
+                                            ccx_int snapshot)
+{
+    if (result->dynamic_step_numbers != NULL) {
+        return result->dynamic_step_numbers[snapshot];
+    }
+    return (result->dynamic_step_number > 0)
+               ? result->dynamic_step_number
+               : 1;
+}
+
+/*
+ * 求指定分析步在动态结果中的最终增量编号，供 FRD 输出频率判定使用。
+ * result：动态结果；step_number：分析步号。
+ * 返回值：该步快照最大增量编号；未找到时退回结果总增量数。
+ */
+static ccx_int frd_dynamic_step_final_increment(const CcxStaticResult *result,
+                                                int step_number)
+{
+    ccx_int snapshot;
+    ccx_int maximum = 0;
+
+    for (snapshot = 0; snapshot < result->dynamic_output_count; ++snapshot) {
+        if (frd_dynamic_snapshot_step_number(result, snapshot) == step_number &&
+            result->dynamic_increments[snapshot] > maximum) {
+            maximum = result->dynamic_increments[snapshot];
+        }
+    }
+    return (maximum > 0) ? maximum : result->dynamic_increment_count;
+}
+
+/*
+ * 按快照所属分析步号选择该步有效的 FRD 输出请求配置。
+ * spec：完整分析请求；step_number：分析步号；effective：输出副本。
+ */
+static void frd_dynamic_snapshot_spec(const CcxAnalysisSpec *spec,
+                                      int step_number,
+                                      CcxAnalysisSpec *effective)
+{
+    *effective = *spec;
+    if (spec->has_previous_modal_dynamic && step_number == 2) {
+        ccx_analysis_modal_step_apply(effective,
+                                      &spec->previous_modal_dynamic);
+    }
+}
+
+/*
  * 写出完整动态 FRD 文件，按输出频率遍历快照和节点/单元输出项。
+ * 多步模态动力按快照所属分析步选择输出请求与频率。
  * model：模型；spec：分析请求；result：动态结果；file：输出文件；
  * error：错误对象。返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
  */
@@ -978,15 +1030,11 @@ int write_frd_dynamic_file(const CcxModel *model,
                                   CcxError *error)
 {
     ccx_int snapshot;
-    ccx_int final_increment = result->dynamic_increment_count;
     int status;
-    int node_file = spec->node_file_u || spec->node_file_rot ||
-                    spec->node_file_nt || spec->node_file_v ||
-                    spec->node_file_rf;
-    int el_file = spec->el_file_ener || spec->el_file_s || spec->el_file_e ||
-                  spec->el_file_peeq;
 
-    if (spec->el_file_the) {
+    if (spec->el_file_the ||
+        (spec->has_previous_modal_dynamic &&
+         spec->previous_modal_dynamic.el_file_the)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "*EL FILE 的 THE 输出仅支持静力路径，不能写入动力 FRD");
         return error->code;
@@ -1002,42 +1050,56 @@ int write_frd_dynamic_file(const CcxModel *model,
         const double *u = &result->dynamic_displacements[base];
         const double *v = &result->dynamic_velocities[base];
         const double *r = &result->dynamic_reactions[base];
+        int step_number =
+            frd_dynamic_snapshot_step_number(result, snapshot);
+        ccx_int final_increment =
+            frd_dynamic_step_final_increment(result, step_number);
+        CcxAnalysisSpec effective;
+        int node_file;
+        int el_file;
 
+        frd_dynamic_snapshot_spec(spec, step_number, &effective);
+        node_file = effective.node_file_u || effective.node_file_rot ||
+                    effective.node_file_nt || effective.node_file_v ||
+                    effective.node_file_rf;
+        el_file = effective.el_file_ener || effective.el_file_s ||
+                  effective.el_file_e || effective.el_file_peeq;
         if (node_file && dynamic_output_due(increment, final_increment,
-                                            spec->node_file_frequency)) {
+                                            effective.node_file_frequency)) {
             status = write_frd_dynamic_step_header(model, increment, time,
                                                    file, error);
             if (status != CCX_OK) {
                 return status;
             }
-            if (spec->node_file_u) {
+            if (effective.node_file_u) {
                 status = write_frd_dynamic_translation(model, u, 0, file,
                                                        error);
                 if (status != CCX_OK) {
                     return status;
                 }
             }
-            if (spec->node_file_rot) {
+            if (effective.node_file_rot) {
                 status = write_frd_rotation_values(model, u, 6, 3, file,
                                                    error);
                 if (status != CCX_OK) {
                     return status;
                 }
             }
-            if (spec->node_file_nt) {
-                status = write_frd_ndtemperature(model, spec, 1, file, error);
+            if (effective.node_file_nt) {
+                status = write_frd_ndtemperature(model, &effective, 1, file,
+                                                 error);
                 if (status != CCX_OK) {
                     return status;
                 }
             }
-            if (spec->node_file_v) {
+            if (effective.node_file_v) {
                 status = write_frd_dynamic_translation(model, v, 1, file,
                                                        error);
                 if (status != CCX_OK) {
                     return status;
                 }
             }
-            if (spec->node_file_rf) {
+            if (effective.node_file_rf) {
                 status = write_frd_dynamic_reaction(model, r, file, error);
                 if (status != CCX_OK) {
                     return status;
@@ -1046,7 +1108,7 @@ int write_frd_dynamic_file(const CcxModel *model,
         }
         if (el_file &&
             dynamic_output_due(increment, final_increment,
-                               spec->el_file_frequency)) {
+                               effective.el_file_frequency)) {
             CcxStaticResult snapshot_result;
 
             status = write_frd_dynamic_step_header(model, increment, time,
@@ -1054,7 +1116,7 @@ int write_frd_dynamic_file(const CcxModel *model,
             if (status != CCX_OK) {
                 return status;
             }
-            if (spec->el_file_ener) {
+            if (effective.el_file_ener) {
                 const double *energies = &result->dynamic_energies[
                     (size_t)snapshot * (size_t)model->node_count];
                 status = write_frd_dynamic_energy(model, energies, file, error);
@@ -1062,19 +1124,19 @@ int write_frd_dynamic_file(const CcxModel *model,
                     return status;
                 }
             }
-            if (spec->el_file_s || spec->el_file_e) {
+            if (effective.el_file_s || effective.el_file_e) {
                 ccx_static_result_init(&snapshot_result);
                 status = ccx_analysis_evaluate_linear_results(
-                    model, spec, u, &snapshot_result, error);
+                    model, &effective, u, &snapshot_result, error);
                 if (status != CCX_OK) {
                     ccx_static_result_free(&snapshot_result);
                     return status;
                 }
-                if (spec->el_file_s) {
+                if (effective.el_file_s) {
                     status = write_frd_stress(model, &snapshot_result, file,
                                               error);
                 }
-                if (status == CCX_OK && spec->el_file_e) {
+                if (status == CCX_OK && effective.el_file_e) {
                     status = write_frd_strain(model, &snapshot_result, file,
                                               error);
                 }
@@ -1083,7 +1145,7 @@ int write_frd_dynamic_file(const CcxModel *model,
                     return status;
                 }
             }
-            if (spec->el_file_peeq) {
+            if (effective.el_file_peeq) {
                 status = write_frd_pe(model, NULL, file, error);
                 if (status != CCX_OK) {
                     return status;

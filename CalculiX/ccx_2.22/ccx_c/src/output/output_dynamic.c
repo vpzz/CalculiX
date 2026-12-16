@@ -309,9 +309,61 @@ failure:
 }
 
 /*
+ * 返回动态快照所属分析步号；无逐快照步号数组时退回结果步号。
+ * result：动态结果；snapshot：快照索引。
+ * 返回值：分析步号，结果步号为 0 时按 1 处理。
+ */
+static int dynamic_snapshot_step_number(const CcxStaticResult *result,
+                                        ccx_int snapshot)
+{
+    if (result->dynamic_step_numbers != NULL) {
+        return result->dynamic_step_numbers[snapshot];
+    }
+    return (result->dynamic_step_number > 0)
+               ? result->dynamic_step_number
+               : 1;
+}
+
+/*
+ * 求指定分析步最后一个快照的增量编号，用作输出频率判定的最终增量。
+ * result：动态结果；step_number：分析步号。
+ * 返回值：该步快照中的最大增量编号；未找到时退回结果总增量数。
+ */
+static ccx_int dynamic_step_final_increment(const CcxStaticResult *result,
+                                            int step_number)
+{
+    ccx_int snapshot;
+    ccx_int maximum = 0;
+
+    for (snapshot = 0; snapshot < result->dynamic_output_count; ++snapshot) {
+        if (dynamic_snapshot_step_number(result, snapshot) == step_number &&
+            result->dynamic_increments[snapshot] > maximum) {
+            maximum = result->dynamic_increments[snapshot];
+        }
+    }
+    return (maximum > 0) ? maximum : result->dynamic_increment_count;
+}
+
+/*
+ * 按快照所属分析步号选择该步有效的输出请求配置。
+ * spec：完整分析请求；step_number：分析步号；effective：输出副本。
+ * 存在前一模态动力步且步号为 2 时应用其输出请求，否则复制当前请求。
+ */
+static void dynamic_snapshot_spec(const CcxAnalysisSpec *spec,
+                                  int step_number,
+                                  CcxAnalysisSpec *effective)
+{
+    *effective = *spec;
+    if (spec->has_previous_modal_dynamic && step_number == 2) {
+        ccx_analysis_modal_step_apply(effective,
+                                      &spec->previous_modal_dynamic);
+    }
+}
+
+/*
  * 写出动态分析的 DAT 文件，按节点打印频率输出位移、转角、速度、反力和节点
  * 温度块，按单元打印频率输出各时刻由快照位移计算的积分点应变、应力、离心力
- * 和零等效塑性应变块。
+ * 和零等效塑性应变块。多步模态动力按快照所属分析步选择输出请求与频率。
  * model：模型；spec：分析请求；result：动态结果；file：输出文件；
  * error：错误对象。返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
  */
@@ -321,23 +373,7 @@ int write_dat_dynamic_file(const CcxModel *model,
                                   CcxError *error)
 {
     ccx_int snapshot;
-    ccx_int final_increment = result->dynamic_increment_count;
-    int node_frequency = (int)spec->node_print_frequency;
-    int el_frequency = (int)spec->el_print_frequency;
-    int step_number = (result->dynamic_step_number > 0)
-                          ? result->dynamic_step_number
-                          : 1;
-    int node_print = spec->node_print_u || spec->node_print_rot ||
-                     spec->node_print_nt || spec->node_print_v ||
-                     spec->node_print_rf;
-    int el_print = spec->el_print_e || spec->el_print_s ||
-                   spec->el_print_cent || spec->el_print_peeq ||
-                   spec->el_print_else || spec->el_print_elke ||
-                   spec->el_print_evol;
 
-    if (!node_print && !el_print) {
-        return CCX_OK;
-    }
     for (snapshot = 0; snapshot < result->dynamic_output_count; ++snapshot) {
         ccx_int increment = result->dynamic_increments[snapshot];
         double time = result->dynamic_times[snapshot];
@@ -345,14 +381,34 @@ int write_dat_dynamic_file(const CcxModel *model,
         const double *u = &result->dynamic_displacements[base];
         const double *v = &result->dynamic_velocities[base];
         const double *r = &result->dynamic_reactions[base];
-        int node_due = node_print &&
-                       dynamic_output_due(increment, final_increment,
-                                          node_frequency);
-        int el_due = el_print &&
-                     dynamic_output_due(increment, final_increment,
-                                        el_frequency);
+        int step_number = dynamic_snapshot_step_number(result, snapshot);
+        ccx_int final_increment =
+            dynamic_step_final_increment(result, step_number);
+        CcxAnalysisSpec effective;
+        int node_frequency;
+        int el_frequency;
+        int node_print;
+        int el_print;
+        int node_due;
+        int el_due;
         int status;
 
+        dynamic_snapshot_spec(spec, step_number, &effective);
+        node_frequency = (int)effective.node_print_frequency;
+        el_frequency = (int)effective.el_print_frequency;
+        node_print = effective.node_print_u || effective.node_print_rot ||
+                     effective.node_print_nt || effective.node_print_v ||
+                     effective.node_print_rf;
+        el_print = effective.el_print_e || effective.el_print_s ||
+                   effective.el_print_cent || effective.el_print_peeq ||
+                   effective.el_print_else || effective.el_print_elke ||
+                   effective.el_print_evol;
+        node_due = node_print &&
+                   dynamic_output_due(increment, final_increment,
+                                      node_frequency);
+        el_due = el_print &&
+                 dynamic_output_due(increment, final_increment,
+                                    el_frequency);
         if (!node_due && !el_due) {
             continue;
         }
@@ -363,9 +419,9 @@ int write_dat_dynamic_file(const CcxModel *model,
             ccx_error_set(error, CCX_ERR_IO, 0, "写入动态 .dat 步长头失败");
             return error->code;
         }
-        if (node_due && spec->node_print_u) {
+        if (node_due && effective.node_print_u) {
             status = write_dat_dynamic_nodal_block(
-                model, spec, u, time,
+                model, &effective, u, time,
                 "displacements (vx,vy,vz)",
                 "        node            vx            vy            vz",
                 file, error);
@@ -373,16 +429,17 @@ int write_dat_dynamic_file(const CcxModel *model,
                 return status;
             }
         }
-        if (node_due && spec->node_print_rot) {
-            status = write_dat_rotation_values(model, spec, u, 6, 3, time,
+        if (node_due && effective.node_print_rot) {
+            status = write_dat_rotation_values(model, &effective, u, 6, 3,
+                                               time,
                                                file, error);
             if (status != CCX_OK) {
                 return status;
             }
         }
-        if (node_due && spec->node_print_v) {
+        if (node_due && effective.node_print_v) {
             status = write_dat_dynamic_nodal_block(
-                model, spec, v, time,
+                model, &effective, v, time,
                 "velocities (vx,vy,vz)",
                 "        node            vx            vy            vz",
                 file, error);
@@ -390,9 +447,9 @@ int write_dat_dynamic_file(const CcxModel *model,
                 return status;
             }
         }
-        if (node_due && spec->node_print_rf) {
+        if (node_due && effective.node_print_rf) {
             status = write_dat_dynamic_nodal_block(
-                model, spec, r, time,
+                model, &effective, r, time,
                 "forces (fx,fy,fz)",
                 "        node            fx            fy            fz",
                 file, error);
@@ -400,8 +457,9 @@ int write_dat_dynamic_file(const CcxModel *model,
                 return status;
             }
         }
-        if (node_due && spec->node_print_nt) {
-            status = write_dat_temperature(model, spec, time, 1, file, error);
+        if (node_due && effective.node_print_nt) {
+            status = write_dat_temperature(model, &effective, time, 1, file,
+                                           error);
             if (status != CCX_OK) {
                 return status;
             }
@@ -409,50 +467,51 @@ int write_dat_dynamic_file(const CcxModel *model,
         if (el_due) {
             CcxStaticResult snapshot_result;
             int has_result = 0;
-            int need_result = spec->el_print_e || spec->el_print_s ||
-                              spec->el_print_peeq;
+            int need_result = effective.el_print_e || effective.el_print_s ||
+                              effective.el_print_peeq;
 
             status = CCX_OK;
             ccx_static_result_init(&snapshot_result);
             if (need_result) {
                 status = ccx_analysis_evaluate_linear_results(
-                    model, spec, u, &snapshot_result, error);
+                    model, &effective, u, &snapshot_result, error);
                 if (status != CCX_OK) {
                     ccx_static_result_free(&snapshot_result);
                     return status;
                 }
                 has_result = 1;
             }
-            if (spec->el_print_e) {
-                status = write_dat_strain(model, spec, &snapshot_result, time,
-                                          file, error);
+            if (effective.el_print_e) {
+                status = write_dat_strain(model, &effective, &snapshot_result,
+                                          time, file, error);
             }
-            if (status == CCX_OK && spec->el_print_s) {
-                status = write_dat_stress(model, spec, &snapshot_result, time,
-                                          file, error);
+            if (status == CCX_OK && effective.el_print_s) {
+                status = write_dat_stress(model, &effective, &snapshot_result,
+                                          time, file, error);
             }
-            if (status == CCX_OK && spec->el_print_cent) {
-                status = write_dat_centrifugal(model, spec, time, file, error);
-            }
-            if (status == CCX_OK && spec->el_print_coord) {
-                status = write_dat_coordinates(model, spec, time, file,
+            if (status == CCX_OK && effective.el_print_cent) {
+                status = write_dat_centrifugal(model, &effective, time, file,
                                                error);
             }
-            if (status == CCX_OK && spec->el_print_peeq) {
-                status = write_dat_peeq(model, spec, &snapshot_result, time,
-                                        file, error);
+            if (status == CCX_OK && effective.el_print_coord) {
+                status = write_dat_coordinates(model, &effective, time, file,
+                                               error);
             }
-            if (status == CCX_OK && spec->el_print_totals == 1 &&
-                (spec->el_print_else || spec->el_print_elke ||
-                 spec->el_print_evol)) {
-                status = write_dat_energy_elements(model, spec, result,
+            if (status == CCX_OK && effective.el_print_peeq) {
+                status = write_dat_peeq(model, &effective, &snapshot_result,
+                                        time, file, error);
+            }
+            if (status == CCX_OK && effective.el_print_totals == 1 &&
+                (effective.el_print_else || effective.el_print_elke ||
+                 effective.el_print_evol)) {
+                status = write_dat_energy_elements(model, &effective, result,
                                                    snapshot, time, file,
                                                    error);
             }
             if (status == CCX_OK &&
-                (spec->el_print_else || spec->el_print_elke ||
-                 spec->el_print_evol)) {
-                status = write_dat_energy_totals(model, spec, result,
+                (effective.el_print_else || effective.el_print_elke ||
+                 effective.el_print_evol)) {
+                status = write_dat_energy_totals(model, &effective, result,
                                                  snapshot, time, file, error);
             }
             if (has_result) {

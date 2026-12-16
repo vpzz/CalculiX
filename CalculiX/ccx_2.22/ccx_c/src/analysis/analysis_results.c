@@ -47,6 +47,7 @@ void ccx_static_result_free(CcxStaticResult *result)
     free(result->history_iterations);
     free(result->history_residuals);
     free(result->dynamic_increments);
+    free(result->dynamic_step_numbers);
     free(result->dynamic_times);
     free(result->dynamic_displacements);
     free(result->dynamic_velocities);

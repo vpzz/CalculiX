@@ -15,6 +15,7 @@ NODE_ROW = re.compile(
 )
 EIGEN_ROW = re.compile(r"^\s*(\d+)\s+(" + NUMBER + r")")
 INCREMENT_ROW = re.compile(r"^\s*INCREMENT\s+(\d+)")
+STEP_ROW = re.compile(r"S T E P\s+(\d+)")
 TABLE_ROW = re.compile(r"^\s*(\d+)\s+(.+)")
 VALUE_ROW = re.compile(r"^\s*((?:" + NUMBER + r"\s*){6})$")
 ENERGY_HEADER = re.compile(
@@ -112,6 +113,67 @@ def read_displacement_history(path):
                     parse_number(row.group(4)),
                 )
             )
+            row_seen = True
+        elif row_seen and raw.strip() == "":
+            in_block = False
+    return entries
+
+
+def read_step_displacement_blocks(path):
+    """读取带分析步号的位移时间块，合并块内重复的同一节点行。"""
+    entries = []
+    current_step = None
+    current_increment = None
+    current_time = None
+    in_block = False
+    row_seen = False
+    seen_nodes = {}
+    for raw in path.open("r", encoding="ascii", errors="replace"):
+        step_match = STEP_ROW.search(raw)
+        if step_match:
+            current_step = int(step_match.group(1))
+            current_increment = None
+            in_block = False
+            continue
+        increment_match = INCREMENT_ROW.match(raw)
+        if increment_match:
+            current_increment = int(increment_match.group(1))
+            continue
+        match = TIME_HEADER.search(raw)
+        if match:
+            current_time = parse_number(match.group(1))
+            in_block = True
+            row_seen = False
+            seen_nodes = {}
+            continue
+        if not in_block:
+            continue
+        row = NODE_ROW.match(raw)
+        if (
+            row
+            and not raw.lstrip().startswith("node")
+            and current_step is not None
+            and current_increment is not None
+        ):
+            node = int(row.group(1))
+            values = (
+                parse_number(row.group(2)),
+                parse_number(row.group(3)),
+                parse_number(row.group(4)),
+            )
+            if node not in seen_nodes:
+                seen_nodes[node] = values
+                entries.append(
+                    (
+                        current_step,
+                        current_increment,
+                        current_time,
+                        node,
+                        values[0],
+                        values[1],
+                        values[2],
+                    )
+                )
             row_seen = True
         elif row_seen and raw.strip() == "":
             in_block = False
@@ -558,6 +620,77 @@ def compare_adaptive_displacements(reference, output, case_name):
     return True
 
 
+def compare_step_displacements(reference, output, case_name):
+    """比较多步模态动力各时间块的步号、增量、时间与节点位移。"""
+    if not reference:
+        print(f"FAIL {case_name} 位移时间块：参考为空", file=sys.stderr)
+        return False
+    if len(reference) != len(output):
+        print(
+            f"FAIL {case_name} 位移时间块：参考 {len(reference)} 块，"
+            f"当前 {len(output)} 块",
+            file=sys.stderr,
+        )
+        return False
+    max_time_relative = 0.0
+    max_abs = 0.0
+    max_rel = 0.0
+    for expected, actual in zip(reference, output):
+        time_error = abs(actual[2] - expected[2])
+        if expected[2] != 0.0:
+            max_time_relative = max(
+                max_time_relative, time_error / abs(expected[2])
+            )
+        if (
+            expected[0] != actual[0]
+            or expected[1] != actual[1]
+            or expected[3] != actual[3]
+        ):
+            print(
+                f"FAIL {case_name} 位移时间块：步号、增量或节点不一致 "
+                f"（官方 {expected[0]}/{expected[1]}/{expected[3]}，"
+                f"当前 {actual[0]}/{actual[1]}/{actual[3]}）",
+                file=sys.stderr,
+            )
+            return False
+        if not math.isclose(
+            actual[2], expected[2], rel_tol=1.0e-6, abs_tol=1.0e-10
+        ):
+            print(
+                f"FAIL {case_name} 位移时间块：时间不一致 "
+                f"（官方 {expected[2]:.7e}，当前 {actual[2]:.7e}）",
+                file=sys.stderr,
+            )
+            return False
+        for component in range(4, 7):
+            difference = abs(actual[component] - expected[component])
+            max_abs = max(max_abs, difference)
+            if abs(expected[component]) > 1.0e-12:
+                max_rel = max(
+                    max_rel, difference / abs(expected[component])
+                )
+            if not math.isclose(
+                actual[component],
+                expected[component],
+                rel_tol=1.0e-4,
+                abs_tol=1.0e-8,
+            ):
+                print(
+                    f"FAIL {case_name} 位移时间块 步 {expected[0]} 增量 "
+                    f"{expected[1]} 时刻 {expected[2]:.7e} 分量 "
+                    f"{component - 3}：官方 {expected[component]:.7e}，"
+                    f"当前 {actual[component]:.7e}",
+                    file=sys.stderr,
+                )
+                return False
+    print(
+        f"PASS {case_name} 位移时间块：{len(reference)} 块，"
+        f"最大绝对差 {max_abs:.3e}，最大相对差 {max_rel:.3e}，"
+        f"最大时间相对差 {max_time_relative:.3e}"
+    )
+    return True
+
+
 def compare_energy_totals(reference, output, case_name):
     """比较总内能、总动能和总体积块的数量、顺序、时间及数值。"""
     if not reference:
@@ -627,12 +760,13 @@ def main():
         "beamdy6",
     )
     adaptive_cases = ("beamdy14", "beamdy15", "beamdy16", "beamdy17")
-    cases = ("spring5",) + beam_cases + adaptive_cases
+    multistep_cases = ("beamdy19",)
+    cases = ("spring5",) + beam_cases + adaptive_cases + multistep_cases
     if len(sys.argv) != 4 or sys.argv[1] not in cases:
         print(
             "用法：compare_modal_dynamic_examples.py "
             "{spring5|beamdy1|beamdy18|beamdy7bm|beamdy7|beamdy2|beamdy3|beamdy4|"
-            "beamdy5|beamdy6|beamdy14|beamdy15|beamdy16|beamdy17} "
+            "beamdy5|beamdy6|beamdy14|beamdy15|beamdy16|beamdy17|beamdy19} "
             "参考DAT 输出DAT",
             file=sys.stderr,
         )
@@ -651,9 +785,16 @@ def main():
         output_energy = None
         reference_tables = None
         output_tables = None
+        reference_blocks = None
+        output_blocks = None
         if case_name in beam_cases or case_name in adaptive_cases:
             reference_tables = read_modal_tables(reference_path)
             output_tables = read_modal_tables(output_path)
+        if case_name in multistep_cases:
+            reference_tables = read_modal_tables(reference_path)
+            output_tables = read_modal_tables(output_path)
+            reference_blocks = read_step_displacement_blocks(reference_path)
+            output_blocks = read_step_displacement_blocks(output_path)
         if case_name in adaptive_cases:
             reference_history = read_displacement_history(reference_path)
             output_history = read_displacement_history(output_path)
@@ -674,11 +815,19 @@ def main():
         table_mass_ok = compare_effective_mass_tables(
             reference_tables, output_tables, case_name
         )
-    elif case_name in beam_cases or case_name in adaptive_cases:
+    elif (
+        case_name in beam_cases
+        or case_name in adaptive_cases
+        or case_name in multistep_cases
+    ):
         table_combined_ok = compare_modal_mass_tables(
             reference_tables, output_tables, case_name
         )
-    if case_name in adaptive_cases:
+    if case_name in multistep_cases:
+        displacement_ok = compare_step_displacements(
+            reference_blocks, output_blocks, case_name
+        )
+    elif case_name in adaptive_cases:
         displacement_ok = compare_adaptive_displacements(
             reference_history, output_history, case_name
         )

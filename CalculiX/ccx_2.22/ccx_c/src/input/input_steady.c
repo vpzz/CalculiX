@@ -283,6 +283,11 @@ int handle_steady_state(CcxParserState *state, const CcxKeyword *keyword)
                       "*STEP,PERTURBATION 分析步只支持 *FREQUENCY");
         return state->error->code;
     }
+    if (state->spec->step_count >= 3) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "第三个分析步只支持 *MODAL DYNAMIC");
+        return state->error->code;
+    }
     if (!state->spec->previous_frequency_storage) {
         if (state->spec->has_preload) {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
@@ -446,6 +451,11 @@ int handle_base_motion(CcxParserState *state, const CcxKeyword *keyword)
     if (state->spec->has_modal_dynamic && !state->spec->has_steady_state &&
         !state->spec->has_static && !state->spec->has_dynamic &&
         !state->spec->has_frequency && !state->spec->has_buckle) {
+        if (state->spec->step_count >= 3) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "多步模态动力暂不支持 *BASE MOTION");
+            return state->error->code;
+        }
         modal_dynamic_step = 1;
     } else if (!(state->spec->has_steady_state &&
                  !state->spec->has_static && !state->spec->has_dynamic &&

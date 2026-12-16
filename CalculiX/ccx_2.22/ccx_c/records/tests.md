@@ -1127,3 +1127,11 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 官方算例：`equrem1`/`equrem2`/`equrem3` 为双 `*DYNAMIC,DIRECT` 步且第一步为动力步/含压力分布载荷，`equrem4` 为壳动力并含 `*BOUNDARY,OP=NEW`、`*STEP,INC`，均超出本阶段“线性静力预载后移除”和第二分析步既有支持组合，未接入自动比较，不改官方脚本/计数；官方算例保持 83 个、脚本实际 PASS 比较 177 项、`make test` 总 PASS 行 181（含阶段9集成检查 4 行）。
 - 计数：自建断言 50431→50504 项（`test_core` 2876→2931，+55；`test_eigen` 1967→1977，+10；`test_dynamics` 6255→6263，+8；其余 `test_solids` 10941、`test_structures` 12002、`test_nlgeom` 6528、`test_material` 6580、`test_contact` 693、`test_beam_section` 78、`test_hyperelastic` 2511 不变）。
 - 验证：普通干净构建完整 `make test`、ASan/UBSan（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）完整 `make test` 退出码 0 无 sanitizer 报错、恢复普通干净构建再次完整 `make test` 均通过；阶段9集成检查 4 组通过；未创建提交或推送。
+
+## 阶段93 多步模态动力测试记录
+
+- 新增 `tests/core/test_core_modal_multistep.c`（150 行，`test_modal_multistep_parser`）：三步正例验证 `step_count==3`、前一步配置/时间参数/`*STEP,INC`/`*MODAL DAMPING` 区间/载荷快照/输出请求独立且模型当前载荷不叠加；覆盖第四步、第三分析步静力/动力/稳态状态错误、第三或第一模态动力步 `DIRECT=NO`、前一步或第三分析步 `*BASE MOTION`、第三分析步 `*BOUNDARY,AMPLITUDE`、稳态步后接模态动力错误；单模态动力步不设置前一步快照。
+- 新增 `tests/dynamics/test_dynamics_modal_multistep.c`（239 行，`test_modal_dynamic_multistep`）：单自由度两步同载荷同步长与单步总时长响应逐快照一致，检查 200 快照步号 2/3、增量重启 1..100、累计时间 0.001..0.2、`.dat` 含 STEP 3、各步输出集合/分量块计数；第一步恒力后第二步不同步长/自由振动与解析解一致；第一步阻尼 0.5、第二步无阻尼自由振动验证步间阻尼独立。
+- 官方比较：`tests/compare_modal_dynamic_examples.py`（709→858 行）新增 `beamdy19` 分支与 `read_step_displacement_blocks`/`compare_step_displacements`，检查 10 阶特征值、参与系数/有效模态质量表与 STEP 2/3 全部 60 块（步号/增量/时间/N1 位移，合并参考重复节点行），时间容差 rel `1e-6`/abs `1e-10`、位移 rel `1e-4`/abs `1e-8`，不改既有算例逻辑/容差；`tests/run_official_dynamics.sh`（110→119 行）追加 `beamdy19`。实测特征值最大相对差 `3.814e-07`、模态质量表 PASS、位移最大绝对差 `1.911e-13`/最大相对差 0/最大时间相对差 0。
+- 计数：自建断言 50504→51091 项（`test_core` 2931→2959，+28；`test_dynamics` 6263→6822，+559；其余 `test_solids` 10941、`test_structures` 12002、`test_eigen` 1977、`test_nlgeom` 6528、`test_material` 6580、`test_contact` 693、`test_beam_section` 78、`test_hyperelastic` 2511 不变）；官方算例 83→84 个、脚本实际 PASS 比较 177→180 项、`make test` 总 PASS 行 181→184（含阶段9集成检查 4 行）。
+- 验证：普通干净构建完整 `make test`、ASan/UBSan（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）完整 `make test` 退出码 0 无 sanitizer 报错、恢复普通干净构建再次完整 `make test` 均通过；阶段9集成检查 4 组通过；未创建提交或推送。

@@ -136,17 +136,18 @@ int write_sta_file(const CcxAnalysisSpec *spec,
 
 /*
  * 写出动态分析的 STA 摘要文件，每个保存的输出时刻对应一行记录。
- * result：动态结果；file：输出文件；error：错误对象。
+ * 多步模态动力按快照步号写出 STEP 列，并用前一分析步总时间把累计时间
+ * 换算为局部分析步时间。
+ * spec：分析请求；result：动态结果；file：输出文件；error：错误对象。
  * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
  */
-static int write_sta_dynamic_file(const CcxStaticResult *result, FILE *file,
+static int write_sta_dynamic_file(const CcxAnalysisSpec *spec,
+                                  const CcxStaticResult *result, FILE *file,
                                   CcxError *error)
 {
     ccx_int snapshot;
     double previous_time = 0.0;
-    int step_number = (result->dynamic_step_number > 0)
-                          ? result->dynamic_step_number
-                          : 1;
+    int previous_step = 0;
 
     if (write_text(file, "SUMMARY OF JOB INFORMATION\n"
                          "  STEP      INC     ATT  ITRS     TOT TIME"
@@ -156,17 +157,35 @@ static int write_sta_dynamic_file(const CcxStaticResult *result, FILE *file,
     }
     for (snapshot = 0; snapshot < result->dynamic_output_count; ++snapshot) {
         double time = result->dynamic_times[snapshot];
-        double increment_time = time - previous_time;
+        int step_number =
+            (result->dynamic_step_numbers != NULL)
+                ? result->dynamic_step_numbers[snapshot]
+                : ((result->dynamic_step_number > 0)
+                       ? result->dynamic_step_number
+                       : 1);
+        double step_time = time;
+        double increment_time;
+
+        if (step_number == 3 && spec != NULL &&
+            spec->has_previous_modal_dynamic) {
+            step_time = time - spec->previous_modal_dynamic
+                                   .modal_dynamic_time_period;
+        }
+        if (step_number != previous_step) {
+            previous_time = 0.0;
+            previous_step = step_number;
+        }
+        increment_time = step_time - previous_time;
 
         if (write_text(file,
                        "     %d%11" PRId64 "     1     1%14.6E%14.6E%14.6E\n",
                        step_number,
-                       result->dynamic_increments[snapshot], time, time,
+                       result->dynamic_increments[snapshot], time, step_time,
                        increment_time) == EOF) {
             ccx_error_set(error, CCX_ERR_IO, 0, "写入动态 .sta 文件失败");
             return error->code;
         }
-        previous_time = time;
+        previous_time = step_time;
     }
     return CCX_OK;
 }
@@ -264,7 +283,7 @@ int ccx_output_write_results(const CcxModel *model, const CcxAnalysisSpec *spec,
         return status;
     }
     if (result->is_dynamic) {
-        status = write_sta_dynamic_file(result, file, error);
+        status = write_sta_dynamic_file(spec, result, file, error);
     } else {
         status = write_sta_file(spec, result, file, error);
     }
@@ -551,7 +570,7 @@ int ccx_output_write_modal_dynamic_results(const CcxModel *model,
     if (status != CCX_OK) {
         return status;
     }
-    status = write_sta_dynamic_file(result, file, error);
+    status = write_sta_dynamic_file(spec, result, file, error);
     if (status == CCX_OK) {
         status = close_output_file(file, "sta", error);
     } else {

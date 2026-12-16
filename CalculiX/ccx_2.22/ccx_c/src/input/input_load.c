@@ -973,6 +973,11 @@ int handle_boundary(CcxParserState *state, const CcxKeyword *keyword)
     }
     amplitude_name = find_option(keyword, "AMPLITUDE");
     if (amplitude_name != NULL) {
+        if (state->spec->has_modal_dynamic && state->spec->step_count >= 3) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "多步模态动力暂不支持步内 *BOUNDARY,AMPLITUDE");
+            return state->error->code;
+        }
         amplitude_index = ccx_model_find_amplitude(state->model,
                                                    amplitude_name);
         if (amplitude_index == CCX_INDEX_NONE) {

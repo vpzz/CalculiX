@@ -528,13 +528,15 @@ static int add_id_to_set(const CcxModel *model, CcxIdSet *set, ccx_int id,
 }
 
 /*
- * 向节点集合加入已存在的节点号。
+ * 向节点集合加入已存在的节点号；重复定义同一节点时保持已有成员不变。
  * model：模型；set_index：集合索引；node_id：用户节点号；error：错误对象。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
  */
 int ccx_model_add_node_to_set(CcxModel *model, ccx_int set_index, ccx_int node_id,
                               CcxError *error)
 {
+    size_t i;
+
     if (set_index < 0 || set_index >= model->node_set_count) {
         ccx_error_set(error, CCX_ERR_MODEL, 0, "节点集合索引无效");
         return error->code;
@@ -543,6 +545,11 @@ int ccx_model_add_node_to_set(CcxModel *model, ccx_int set_index, ccx_int node_i
         ccx_error_set(error, CCX_ERR_INPUT, 0, "节点集合引用了不存在的节点：%" PRId64,
                       node_id);
         return error->code;
+    }
+    for (i = 0; i < (size_t)model->node_sets[set_index].count; ++i) {
+        if (model->node_sets[set_index].ids[i] == node_id) {
+            return CCX_OK;
+        }
     }
     return add_id_to_set(model, &model->node_sets[set_index], node_id, "节点", error);
 }

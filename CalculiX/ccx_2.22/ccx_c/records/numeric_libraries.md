@@ -779,3 +779,9 @@
 - 阶段92未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库函数（`toupper`/`isspace`/`strcmp`/`memcpy`/`free` 等）；方程移除与快照深拷贝为线性扫描和数组压缩（O(方程数×项数)），不新增矩阵求解或动态规模线性代数，所有索引计数继续使用 64 位整数、字节数使用 `size_t`。
 - 内存与所有权：`CcxAnalysisSpec` 新增 `preload_equations`（深拷贝的 `CcxMpcEquation` 数组及每方程 `terms` 数组）与 `preload_equation_count`，由 `ccx_model_copy_equations` 在打开第二分析步时分配，`ccx_analysis_spec_free` 调用 `ccx_model_free_equation_snapshot` 逐个释放；`ccx_analysis_apply_preload_equations` 仅把预载模型副本的方程指针/数量/容量指向快照，不转移所有权；`ccx_model_remove_equation_dof` 释放命中方程项数组并顺序前移压缩数组，`ccx_model_remove_all_equations` 释放全部项数组并清零计数，模型释放路径按当前 `equation_count` 释放无重复释放；错误路径不保留部分分配。
 - 输入与测试：新增 `src/input/input_equation.c`（287 行，加入 `Makefile`）承载普通方程与 REMOVE 解析，`src/input/input_load.c` 相应迁出 101 行并缩减至 1299 行；`src/model/model_contact.c` 增至 1165 行；测试仅使用 C 标准库与既有断言框架，无新增 Python 依赖或官方比较脚本修改。
+
+## 阶段93 多步模态动力数值实现登记
+
+- 阶段93未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库函数（`malloc`/`realloc`/`free`/`memcpy`/`sqrt`/`fabs`/`isfinite` 等）；模态精确积分与自适应循环复用既有 `ccx_modal_integrate_step`、`ccx_modal_run_variable_loop`，多步仅按步调用同一模态积分并保持 q/v 数组，复杂度与单步同阶。
+- 内存与所有权：`CcxAnalysisSpec` 新增 `has_previous_modal_dynamic` 与 `CcxModalDynamicStep previous_modal_dynamic`，保存标量配置/输出请求及深拷贝的 `modal_damping_ranges`、`loads`、`dloads` 数组，`ccx_analysis_spec_free` 按标记释放；`CcxAnalysisSpec` 新增 `modal_damping_ranges` 计数在新步复位但数组容量复用。`CcxStaticResult` 新增 `dynamic_step_numbers`（逐快照 `int` 数组，`ccx_static_result_free` 释放），由 `modal_annotate_snapshots` 在每步结果追加后 `realloc` 并写步号/累计时间；模态动力外层额外分配 `q/v/omega` 长度 `mode_count`，各步工作数组与系统在 `modal_run_step` 内分配释放，错误路径 `ccx_static_result_free`/`ccx_eigen_result_free` 回收结果与模态。无全局状态、无持久临时文件。
+- 输出与比较：`output_dynamic.c`/`output_frd.c` 新增按快照步号选择有效请求副本与每步最终增量的线性扫描辅助（O(快照数)），`output.c` 的 `.sta` 按步号与前一模态步时长换算局部时间；`tests/compare_modal_dynamic_examples.py`（858 行）仅使用 Python 标准库 `math`/`re`/`sys`/`pathlib`，新增 `read_step_displacement_blocks`/`compare_step_displacements` 线性文本扫描与重复节点行合并，沿用既有 `math.isclose` 容差，无新增第三方依赖。

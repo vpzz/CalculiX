@@ -234,3 +234,10 @@
 - `*EQUATION,REMOVE`：仅允许位于未结束的第二分析步内、前一分析步为已完成线性静力预载（`has_preload` 已置位且非 `previous_frequency_storage`）；位于步前、第一步、步外、频率存储步后的第二分析步明确报错。数据块一行或多行 `节点号或节点集,起始自由度[,终止自由度]`，自由度 1～6、起始不大于终止，按出现顺序对每个选定节点自由度匹配方程首项依赖自由度并移除；字段数、非整数自由度、越界/逆序、未知节点、未知/空节点集、空数据块、未找到匹配方程明确报错（未匹配采用明确报错而非静默警告）；支持同一分析步多个 `*EQUATION,REMOVE` 块顺序应用。
 - `*EQUATION,REMOVE ALL`：无数据行，接受后清空模型当前全部多点约束方程并保留原方程快照；出现数据行明确报错。打开第二分析步时原始方程深拷贝存入 `CcxAnalysisSpec.preload_equations`，预载静力步使用快照，第二分析步使用移除后的模型方程（频率/屈曲/动力按既有第二分析步规则）。
 - 处理函数与测试：`src/input/input_equation.c`（`handle_equation`、`parse_equation_data`、`parse_equation_remove_data`）、`src/model/model_contact.c`（`ccx_model_remove_equation_dof`、`ccx_model_remove_all_equations`、`ccx_model_copy_equations`、`ccx_model_free_equation_snapshot`）、`analysis.c`/`analysis_eigen.c`/`dynamics.c` 的预载快照应用；`tests/core/test_core_equation_remove.c`、`tests/eigen/test_eigen_equation_remove.c`、`tests/dynamics/test_dynamics_equation_remove.c`。官方 `equrem1`–`equrem4` 因双动力步/`*BOUNDARY,OP=NEW`/壳动力等未支持组合未接入自动比较。历史关键字表原文保留，以本节为准。
+
+## 阶段93 多步模态动力关键字更新
+
+- `*STEP`：最多允许三个分析步；在 `*FREQUENCY,STORAGE=YES` 及其后已结束 `*MODAL DYNAMIC` 步之后可再开一个 `*MODAL DYNAMIC` 步。第四个分析步、第三分析步使用 `*STATIC`/`*DYNAMIC`/`*FREQUENCY`/`*BUCKLE`/`*STEADY STATE DYNAMICS`、或前步非模态动力/非频率存储前置条件错误明确报错。打开第三分析步时保存前一模态动力步配置、阻尼区间与载荷快照并复位输出请求和当前载荷；第三分析步的 `*STEP,INC`、时间参数、阻尼、载荷和输出独立解析。
+- `*MODAL DYNAMIC`：第三步（第二个模态动力步）仅支持固定步长，出现 `DIRECT=NO`/`DELTMX` 或 `STEADY STATE` 明确报错；`SOLVER`、数据行字段/范围既有规则保持。多步模态动力两模态动力步的 `*CLOAD`/`*DLOAD`、`*AMPLITUDE` 引用、`*MODAL DAMPING`、`*NODE PRINT`/`*EL PRINT`/`*NODE FILE`/`*EL FILE` 请求与频率相互独立，第二模态动力步使用同一存储模态基；`*BASE MOTION`、步内 `*BOUNDARY,AMPLITUDE`、`*NODE PRINT,TIMEPOINTS` 与多步组合明确报错。`*MODAL DAMPING` 只作用于当前模态动力步，打开新 `*STEP` 时复位（区间数组容量保留但计数清零）。
+- `*FREQUENCY,STORAGE=YES`：仍只求解并写出一次 STEP 1 特征值表和参与系数/有效模态质量表，不因后续两个模态动力步重复计算或重复输出；频率步输出请求复位规则保持。
+- `*NSET`：允许重复定义同名节点集合及重复列出同一节点，重复节点保持集合中已有成员不重复添加（官方 `beamdy19` 重复 `*NSET,NSET=N1`）；`*ELSET` 重复成员规则保持拒绝。历史关键字表原文保留，以本节为准。

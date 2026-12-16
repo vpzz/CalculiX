@@ -44,6 +44,7 @@ int main(int argc, char *argv[])
     test_2d_anisotropic_dynamics();
     test_spring_nonlinear_dynamics();
     test_modal_dynamic();
+    test_modal_dynamic_multistep();
     test_modal_dynamic_adaptive_sdof();
     test_modal_dynamic_timepoints_sdof();
     test_modal_dynamic_steady_state_sdof();
