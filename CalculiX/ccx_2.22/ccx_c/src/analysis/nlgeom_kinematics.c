@@ -490,6 +490,11 @@ int nl_build_element_cache(const CcxModel *model, ccx_int element_index,
         if (status != CCX_OK) {
             return status;
         }
+        status = ccx_shell_geometry_apply_section_orientation(
+            model, element, cache->section, &cache->shell, error);
+        if (status != CCX_OK) {
+            return status;
+        }
         cache->local_stiffness = (double *)calloc(
             (size_t)cache->local_dof_count *
                 (size_t)cache->local_dof_count,

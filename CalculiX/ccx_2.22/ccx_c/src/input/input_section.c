@@ -102,10 +102,10 @@ int parse_shell_section_data(CcxParserState *state, char *fields[],
                       "*SHELL SECTION 需要且只能给出正的厚度");
         return state->error->code;
     }
-    status = ccx_model_add_shell_section_nodal_offset(
+    status = ccx_model_add_shell_section_oriented(
         state->model, state->section_elset, state->section_material,
         thickness, state->shell_nodal_thickness, state->section_offset,
-        state->error);
+        state->section_orientation_index, state->error);
     stamp_error_line(state);
     return status;
 }
@@ -1097,20 +1097,24 @@ int handle_beam_section(CcxParserState *state, const CcxKeyword *keyword)
 }
 
 /*
- * 处理 *SHELL SECTION 关键字：支持等厚度各向同性壳截面和厚度分数 OFFSET。
+ * 处理 *SHELL SECTION 关键字：支持厚度分数 OFFSET、NODAL THICKNESS 和
+ * 材料方向 ORIENTATION=名称。
  * state：解析器状态；keyword：关键字结构。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
- * OFFSET 必须为有限数，默认 0；非零 OFFSET 可与 NODAL THICKNESS 组合。
+ * OFFSET 必须为有限数，默认 0；非零 OFFSET 可与 NODAL THICKNESS 组合；
+ * ORIENTATION 必须引用已定义的矩形常量方向或分布方向，圆柱方向明确拒绝。
  */
 int handle_shell_section(CcxParserState *state, const CcxKeyword *keyword)
 {
     static const char *const allowed[] = {
-        "ELSET", "MATERIAL", "OFFSET", "NODAL THICKNESS"
+        "ELSET", "MATERIAL", "OFFSET", "NODAL THICKNESS", "ORIENTATION"
     };
     const char *elset;
     const char *material;
     const char *offset;
     const char *nodal_thickness;
+    const char *orientation_option;
+    ccx_int orientation_index = CCX_INDEX_NONE;
     double offset_value = 0.0;
     int status;
 
@@ -1143,6 +1147,28 @@ int handle_shell_section(CcxParserState *state, const CcxKeyword *keyword)
                       "*SHELL SECTION 的 NODAL THICKNESS 是无值选项");
         return state->error->code;
     }
+    orientation_option = find_option(keyword, "ORIENTATION");
+    if (orientation_option != NULL) {
+        if (*orientation_option == '\0') {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*SHELL SECTION 的 ORIENTATION 需要材料方向名称");
+            return state->error->code;
+        }
+        orientation_index = ccx_model_find_orientation(state->model,
+                                                       orientation_option);
+        if (orientation_index == CCX_INDEX_NONE) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*SHELL SECTION 引用了不存在的材料方向：%s",
+                          orientation_option);
+            return state->error->code;
+        }
+        if (state->model->orientations[orientation_index].system != 1) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "壳单元不支持圆柱坐标系材料方向：%s",
+                          orientation_option);
+            return state->error->code;
+        }
+    }
     if (strlen(elset) >= sizeof(state->section_elset) ||
         strlen(material) >= sizeof(state->section_material)) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
@@ -1154,6 +1180,7 @@ int handle_shell_section(CcxParserState *state, const CcxKeyword *keyword)
              material);
     state->shell_nodal_thickness = (nodal_thickness != NULL) ? 1 : 0;
     state->section_offset = offset_value;
+    state->section_orientation_index = orientation_index;
     begin_block(state, BLOCK_SHELL_SECTION);
     return CCX_OK;
 }

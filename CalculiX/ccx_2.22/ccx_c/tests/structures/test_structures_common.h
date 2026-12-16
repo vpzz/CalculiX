@@ -111,5 +111,8 @@ void test_zero_free_linear_static(void);
 void test_shell_anisotropic(void);
 void test_shell_anisotropic_analytic(void);
 void test_shell_anisotropic_expansion(void);
+void test_shell_orientation_parser(void);
+void test_shell_orientation_analytic(void);
+void test_shell_orientation_distribution_thermal_modal(void);
 
 #endif /* TEST_STRUCTURES_COMMON_H */

@@ -569,3 +569,13 @@
 - 已解除：平面壳 `S3/S4/S4R/S6/S8/S8R` 支持 `*EXPANSION,TYPE=ORTHO/ORTHOTROPIC/ANISO/ANISOTROPIC`（常值与温度相关数据点、`ZERO`），材料轴固定壳局部坐标轴；壳 `*ELASTIC` 各向同性/各向异性/正交/工程常数与 `*EXPANSION` 各类型组合均允许（各向同性膨胀壳结果不变）；壳膜热应变取局部热应变 `(strain[0],strain[1],strain[3])`（含 `αxy` 工程剪热应变），热载荷 `∫Bm^T dm ε_th t dA`，结果机械应变扣除面内热应变含剪分量；温度相关 ORTHO/ANISO 膨胀经 `analysis_resolve_element_material` 的逐分量 secant 系数支持（与既有非实体平均温度规则一致），在线性静力、预载、结果与输出路径生效。`input_validate_anisotropic_rules`/`ccx_analysis_validate_model` 对非各向同性膨胀单元类别允许 `SOLID` 与 `SHELL`，桁架/梁/连接等仍拒绝。
 - 保留/明确拒绝：壳 `*EXPANSION,TYPE=ORTHO/ANISO` 与接触/绑定、`*PLASTIC`/`*CYCLIC HARDENING`/`*CREEP`/`*HYPERELASTIC`/`*HYPERFOAM`、`*STEP,NLGEOM` 或任何非线性静力组合仍明确拒绝（含 `nlgeom.c` 入口）；各向异性弹性与同样组合的拒绝保持；壳 `*SHELL SECTION,ORIENTATION`/`COMPOSITE`、层合/多层壳、非平面壳仍不支持；壳材料方向不能独立于壳局部轴；壳结果仍只输出中面膜应力与总膜应变（无弯曲/横向剪应力/局部坐标输出），横向剪切仍用 `D_xz,xz`/`D_yz,yz` 平均标量；αzz/αxz/αyz 不参与壳膜热响应（平面应力面内热应力仅由 αxx/αyy/αxy 决定）；二维实体 ANISO αxz/αyz 非零拒绝与阶段60一致；温度相关膨胀 shell 采用单元平均温度 secant 近似（空间温度梯度下 `ε_th(ξ)=α_eff(T_avg)ΔT(ξ)`），直接调用未按单元温度解析的温度相关膨胀壳热载荷/结果接口明确报错。
 - 计数与官方：自建断言 49159→49208 项（`test_structures` 11802→11851，+49，其余不变）；官方检索无壳与 `*EXPANSION,TYPE=ORTHO/ANISO` 组合算例（`shell4` 仅 COMPOSITE/ORIENTATION/工程常数无膨胀，含膨胀壳算例均为 ISO/缺省），未新增官方自动算例，保持官方算例 51 个、脚本实际 PASS 比较 111 项、`make test` 总 PASS 行 115（含阶段9集成检查 4 行）；普通干净构建完整 `make test`、ASan/UBSan 完整 `make test`（退出码 0 无 sanitizer 报错）、恢复普通干净构建再次完整 `make test` 均通过；未创建提交或推送。
+
+
+## 阶段76壳截面材料方向限制更新
+
+本节记录阶段76对 `*SHELL SECTION,ORIENTATION` 的扩展与限制变化；此前阶段73/75“壳 ORIENTATION 明确拒绝、材料轴固定壳局部轴”的限制按本节更新，历史原文保留。
+
+- 新增支持：`*SHELL SECTION,ORIENTATION=名称` 支持矩形常量方向（含额外旋转）与 `*DISTRIBUTION` 分布方向，与 `ELSET`/`MATERIAL`/`OFFSET`/`NODAL THICKNESS` 组合并保持位于 `*STEP` 前；方向名称须已定义、未知/空/非法/重复选项报错。各向异性/正交/工程常数弹性壳按材料轴到壳局部轴旋转 Q 旋转完整 6x6 刚度后缩聚为平面应力 3x3，旋转后横向剪切对角元平均作为等效剪切模量；ORTHO/ANISO 热膨胀壳按同一 Q 将材料轴热应变旋转到壳局部轴（ISO 膨胀和各向同性弹性不受方向影响）；分布方向按单元逐个解析并用于刚度、热载荷、结果、静力/模态/屈曲/动力与几何构造复用路径。质量、重力、离心载荷不因材料方向改变。
+- 保留/明确拒绝：圆柱方向 `SYSTEM=CYLINDRICAL` 与壳组合在输入、模型接口和几何构造明确报错；`*SHELL SECTION,COMPOSITE`/层合/多层壳、非平面壳、壳材料方向随变形更新仍不支持；壳各向异性弹性或 ORTHO/ANISO 膨胀与 NLGEOM/材料非线性/接触/绑定组合保持拒绝；`*ORIENTATION` 额外旋转与分布规则既有校验保持；`*SOLID SECTION` 方向行为不变。
+- 仍不支持/边界：横向剪切仍为旋转后 `D_xz,xz`/`D_yz,yz` 平均标量，不含完整 2x2 耦合或 `D_xz,yz` 项；壳结果仍只输出中面膜应力/总膜应变（无弯曲/横向剪应力/局部坐标输出）；壳膜热响应仅取面内 `αxx/αyy/αxy`（`αzz/αxz/αyz` 不参与）；温度相关各向异性材料须经既有单元平均温度解析副本求值，直接未解析调用明确报错；方向仅在单元级按分布覆盖选择，不支持随坐标/变形变化的分量方向。官方参考集无仅用已支持功能的壳截面方向独立算例（`shell4.inp` 依赖 `COMPOSITE` 层合壳），未新增官方自动算例，保持官方算例 51 个、脚本实际 PASS 比较 111 项、`make test` 总 PASS 行 115（含阶段9集成检查 4 行）。
+- 计数与验证：自建断言 49208→49238 项（`test_structures` 11851→11881，+30，其余不变）；普通干净构建完整 `make test`、ASan/UBSan 完整 `make test`（退出码 0 无 sanitizer 报错）、恢复普通干净构建再次完整 `make test` 均通过；未创建提交或推送。

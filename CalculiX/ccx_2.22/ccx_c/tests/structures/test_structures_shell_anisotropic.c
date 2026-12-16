@@ -327,9 +327,17 @@ void test_shell_anisotropic(void)
              "*ORIENTATION,NAME=OR\n1.,0.,0.,0.,1.,0.\n"
              "*SHELL SECTION,ELSET=EALL,MATERIAL=EL,ORIENTATION=OR\n0.1\n"
              "*STEP\n*STATIC\n*END STEP\n", shell_mesh);
-    STRUCT_CHECK(expect_structure_parse_failure("shell_orientation.inp", text,
-                                                "不支持选项"),
-                 "壳 ORIENTATION 应明确报未支持");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_structure_case("shell_orientation.inp", text, &model,
+                                  &spec, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(model.section_count == 1 &&
+                     model.sections[0].orientation_index == 0,
+                 "壳 ORIENTATION 应保存材料方向索引");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
     snprintf(text, sizeof(text),
              "%s*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
              "*SHELL SECTION,ELSET=EALL,MATERIAL=EL,COMPOSITE\n"

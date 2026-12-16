@@ -290,6 +290,12 @@ int ccx_shell_geometry_init_nodal_offset(CcxElementType type,
     geometry->node_count = node_count;
     geometry->thickness = thickness;
     geometry->offset = offset;
+    geometry->has_material_axes = 0;
+    for (i = 0; i < 3; ++i) {
+        for (j = 0; j < 3; ++j) {
+            geometry->material_axes[i][j] = (i == j) ? 1.0 : 0.0;
+        }
+    }
     if (nodal_thickness != NULL) {
         uniform = 1;
         for (i = 0; i < node_count; ++i) {
@@ -482,19 +488,21 @@ void ccx_shell_local_to_global(const CcxShellGeometry *geometry,
 }
 
 /*
- * 形成平面应力 3x3 材料矩阵。
- * material：线弹性材料，允许各向同性及各向异性/正交各向异性/工程常数，
- * 各向异性材料轴固定为壳局部坐标轴；matrix：输出 xx、yy、xy 顺序的
- * 3x3 矩阵；error：错误对象。
+ * 形成壳局部坐标下的平面应力 3x3 材料矩阵。
+ * geometry：壳几何，含可选的截面材料方向局部基；material：线弹性材料，
+ * 允许各向同性及各向异性/正交各向异性/工程常数；matrix：输出 xx、yy、xy
+ * 顺序的 3x3 矩阵；error：错误对象。
  * 返回值：成功返回 CCX_OK，材料无效、温度未解析或缩聚失败返回相应错误码。
- * 各向同性材料保持既有平面应力结果；各向异性材料由 6x6 完整刚度按
- * σzz=0 缩聚得到面内 3x3 矩阵（Voigt 面内索引 xx/yy/xy 为 0/1/3，
- * 对应完整 6x6 的 [0,1,3;6,7,9;18,19,21]），面内剪切-正应力耦合保留。
- * 温度相关各向异性材料必须由调用方先按单元平均温度解析成材料副本，
- * 未解析时明确报错。
+ * 各向同性材料保持既有平面应力结果且不受 ORIENTATION 影响；各向异性材料
+ * 无材料方向时保持阶段73按材料轴即壳局部轴的平面应力缩聚结果；有方向时
+ * 取完整 6x6 材料矩阵，按材料轴到壳局部轴的旋转 Q 经 ccx_elastic_matrix_rotate
+ * 旋转到壳局部坐标，再按 σzz=0 缩聚得到面内 3x3 矩阵（Voigt 面内索引
+ * xx/yy/xy 为 0/1/3）；面内剪切-正应力耦合保留。温度相关各向异性材料必须
+ * 由调用方先按单元平均温度解析成材料副本，未解析时明确报错。
  */
-int shell_plane_stress_matrix(const CcxMaterial *material,
-                                     double matrix[3][3], CcxError *error)
+int shell_plane_stress_matrix(const CcxShellGeometry *geometry,
+                              const CcxMaterial *material,
+                              double matrix[3][3], CcxError *error)
 {
     static const int in_plane[3] = {0, 1, 3};
     double full[36];
@@ -502,7 +510,7 @@ int shell_plane_stress_matrix(const CcxMaterial *material,
     int j;
     int status;
 
-    if (material == NULL || matrix == NULL) {
+    if (geometry == NULL || material == NULL || matrix == NULL) {
         ccx_error_set(error, CCX_ERR_MODEL, 0, "壳平面应力矩阵输入为空");
         return error->code;
     }
@@ -514,13 +522,101 @@ int shell_plane_stress_matrix(const CcxMaterial *material,
                       material->name);
         return error->code;
     }
-    status = ccx_elastic_solid_matrix(material, 2, 0, full, error);
-    if (status != CCX_OK) {
-        return status;
+    if (!ccx_material_is_anisotropic_elastic(material) ||
+        !geometry->has_material_axes) {
+        status = ccx_elastic_solid_matrix(material, 2, 0, full, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        for (i = 0; i < 3; ++i) {
+            for (j = 0; j < 3; ++j) {
+                matrix[i][j] = full[in_plane[i] * 6 + in_plane[j]];
+            }
+        }
+        return CCX_OK;
     }
-    for (i = 0; i < 3; ++i) {
-        for (j = 0; j < 3; ++j) {
-            matrix[i][j] = full[in_plane[i] * 6 + in_plane[j]];
+    {
+        double rotation[9];
+        double rotated[36];
+        double reduced[3][3];
+        double lower[3][3] = {{0.0, 0.0, 0.0},
+                              {0.0, 0.0, 0.0},
+                              {0.0, 0.0, 0.0}};
+        double d22;
+        double scale = 0.0;
+        double tolerance;
+        double sum;
+        int a;
+        int b;
+        int c;
+
+        memcpy(full, material->elastic_matrix, sizeof(full));
+        ccx_shell_geometry_material_rotation(geometry, rotation);
+        status = ccx_elastic_matrix_rotate(full, rotation, rotated, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        d22 = rotated[2 * 6 + 2];
+        if (!(d22 > 0.0) || !isfinite(d22)) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "壳旋转后平面应力缩聚需要正的有限 D_22 分量");
+            return error->code;
+        }
+        for (a = 0; a < 3; ++a) {
+            for (b = 0; b < 3; ++b) {
+                reduced[a][b] =
+                    rotated[in_plane[a] * 6 + in_plane[b]] -
+                    rotated[in_plane[a] * 6 + 2] *
+                        rotated[2 * 6 + in_plane[b]] / d22;
+            }
+        }
+        for (a = 0; a < 3; ++a) {
+            for (b = a + 1; b < 3; ++b) {
+                double magnitude =
+                    fmax(1.0, fmax(fabs(reduced[a][b]),
+                                   fabs(reduced[b][a])));
+
+                if (fabs(reduced[a][b] - reduced[b][a]) >
+                    1.0e-12 * magnitude) {
+                    ccx_error_set(error, CCX_ERR_INPUT, 0,
+                                  "壳旋转后平面应力缩聚矩阵必须对称");
+                    return error->code;
+                }
+            }
+        }
+        for (a = 0; a < 3; ++a) {
+            scale = fmax(scale, fabs(reduced[a][a]));
+        }
+        if (!(scale > 0.0) || !isfinite(scale)) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "壳旋转后平面应力缩聚矩阵对角元必须为正");
+            return error->code;
+        }
+        tolerance = 1.0e-12 * scale;
+        for (a = 0; a < 3; ++a) {
+            for (b = 0; b <= a; ++b) {
+                sum = reduced[a][b];
+                for (c = 0; c < b; ++c) {
+                    sum -= lower[a][c] * lower[b][c];
+                }
+                if (a == b) {
+                    if (!(sum > tolerance)) {
+                        ccx_error_set(
+                            error, CCX_ERR_INPUT, 0,
+                            "壳旋转后平面应力缩聚矩阵必须正定：第 %d 阶主元非正",
+                            a + 1);
+                        return error->code;
+                    }
+                    lower[a][a] = sqrt(sum);
+                } else {
+                    lower[a][b] = sum / lower[b][b];
+                }
+            }
+        }
+        for (a = 0; a < 3; ++a) {
+            for (b = 0; b < 3; ++b) {
+                matrix[a][b] = reduced[a][b];
+            }
         }
     }
     return CCX_OK;
@@ -528,22 +624,24 @@ int shell_plane_stress_matrix(const CcxMaterial *material,
 
 /*
  * 求壳单元横向剪切与钻转稳定使用的等效剪切模量。
- * material：已按温度解析的线弹性材料；shear：输出等效剪切模量；
- * error：错误对象。
+ * geometry：壳几何；material：已按温度解析的线弹性材料；shear：输出等效
+ * 剪切模量；error：错误对象。
  * 返回值：成功返回 CCX_OK，材料无效、温度未解析或剪切刚度非正/非有限
  * 返回相应错误码。
- * 各向同性材料按 G=E/(2(1+ν)) 计算，与既有壳结果完全一致；各向异性/
- * 正交各向异性/工程常数材料从 6x6 局部刚度矩阵取横向剪切对角元
- * D_xz,xz（索引 28）与 D_yz,yz（索引 35）的算术平均作为等效剪切模量，
- * 各向同性极限下两对角元均等于 G，退化为既有公式。温度相关各向异性
- * 材料必须已由调用方解析到单元平均温度。
+ * 各向同性材料按 G=E/(2(1+ν)) 计算，与既有壳结果完全一致且不受材料方向
+ * 影响；各向异性/正交各向异性/工程常数材料从材料 6x6 刚度矩阵取横向剪切
+ * 对角元 D_xz,xz（索引 4*6+4）与 D_yz,yz（索引 5*6+5）的算术平均作为等效
+ * 剪切模量；截面有材料方向时先按同一旋转矩阵 Q 旋转到壳局部坐标再取对角元，
+ * 无方向或各向同性极限下退化为阶段73既有公式。温度相关各向异性材料必须
+ * 已由调用方解析到单元平均温度。
  */
-static int shell_shear_modulus(const CcxMaterial *material, double *shear,
+static int shell_shear_modulus(const CcxShellGeometry *geometry,
+                               const CcxMaterial *material, double *shear,
                                CcxError *error)
 {
     double value;
 
-    if (material == NULL || shear == NULL) {
+    if (geometry == NULL || material == NULL || shear == NULL) {
         ccx_error_set(error, CCX_ERR_MODEL, 0, "壳剪切模量输入为空");
         return error->code;
     }
@@ -558,8 +656,23 @@ static int shell_shear_modulus(const CcxMaterial *material, double *shear,
                           material->name);
             return error->code;
         }
-        dxz = material->elastic_matrix[4 * 6 + 4];
-        dyz = material->elastic_matrix[5 * 6 + 5];
+        if (geometry->has_material_axes) {
+            double rotation[9];
+            double rotated[36];
+            int status;
+
+            ccx_shell_geometry_material_rotation(geometry, rotation);
+            status = ccx_elastic_matrix_rotate(material->elastic_matrix,
+                                               rotation, rotated, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            dxz = rotated[4 * 6 + 4];
+            dyz = rotated[5 * 6 + 5];
+        } else {
+            dxz = material->elastic_matrix[4 * 6 + 4];
+            dyz = material->elastic_matrix[5 * 6 + 5];
+        }
         if (!(dxz > 0.0) || !(dyz > 0.0) || !isfinite(dxz) ||
             !isfinite(dyz)) {
             ccx_error_set(error, CCX_ERR_MODEL, 0,
@@ -700,7 +813,7 @@ int ccx_shell_stiffness(const CcxShellGeometry *geometry,
         ccx_error_set(error, CCX_ERR_MODEL, 0, "壳单元刚度输入无效");
         return error->code;
     }
-    status = shell_plane_stress_matrix(material, dm, error);
+    status = shell_plane_stress_matrix(geometry, material, dm, error);
     if (status != CCX_OK) {
         return status;
     }
@@ -709,7 +822,7 @@ int ccx_shell_stiffness(const CcxShellGeometry *geometry,
             ds[i][j] = 0.0;
         }
     }
-    status = shell_shear_modulus(material, &shear_modulus, error);
+    status = shell_shear_modulus(geometry, material, &shear_modulus, error);
     if (status != CCX_OK) {
         return status;
     }
@@ -1183,7 +1296,7 @@ int ccx_shell_integration_results(const CcxShellGeometry *geometry,
         ccx_error_set(error, CCX_ERR_MEMORY, 0, "壳积分点结果容量不足");
         return error->code;
     }
-    status = shell_plane_stress_matrix(material, dm, error);
+    status = shell_plane_stress_matrix(geometry, material, dm, error);
     if (status != CCX_OK) {
         return status;
     }
@@ -1228,8 +1341,9 @@ int ccx_shell_integration_results(const CcxShellGeometry *geometry,
                               material->name);
                 return error->code;
             }
-            status = ccx_elastic_thermal_strain(material, delta_temperature,
-                                                thermal_strain, error);
+            status = shell_thermal_strain(geometry, material,
+                                          delta_temperature, thermal_strain,
+                                          error);
             if (status != CCX_OK) {
                 return status;
             }

@@ -13,6 +13,10 @@
  * offset 保存中面相对参考面的有符号偏移比例（厚度分数），正号沿局部 z 轴
  * （壳正法向）偏移，积分点几何偏移距离为 offset * t(ξ)，等厚时退化为
  * offset * thickness。
+ * has_material_axes 非零表示壳截面通过 *SHELL SECTION,ORIENTATION 指定了
+ * 材料局部方向；material_axes[a][j] 为材料局部轴 j 在壳局部坐标 a 方向的
+ * 方向余弦（第 j 列为材料轴 j 在壳局部坐标系中的单位向量），无方向时为
+ * 单位阵。
  */
 typedef struct CcxShellGeometry {
     CcxElementType type;                    /* S3、S4、S4R、S6、S8 或 S8R。 */
@@ -25,6 +29,8 @@ typedef struct CcxShellGeometry {
     double axes[3][3];                      /* 局部坐标轴。 */
     double origin[3];                       /* 壳局部坐标原点，即第一个节点的整体坐标。 */
     double node_xy[CCX_MAX_ELEMENT_NODES][2]; /* 节点局部平面坐标。 */
+    int has_material_axes;                  /* 非零表示材料轴已由截面方向设置。 */
+    double material_axes[3][3];             /* 材料局部轴在壳局部坐标中的方向余弦。 */
 } CcxShellGeometry;
 
 int ccx_shell_geometry_init(CcxElementType type,
@@ -49,6 +55,18 @@ int ccx_shell_geometry_init_nodal_offset(CcxElementType type,
                                          double offset,
                                          CcxShellGeometry *geometry,
                                          CcxError *error);
+int ccx_shell_geometry_set_material_axes(CcxShellGeometry *geometry,
+                                         const double axes[9],
+                                         CcxError *error);
+int ccx_shell_geometry_set_orientation(CcxShellGeometry *geometry,
+                                       const double orientation_axes[9],
+                                       CcxError *error);
+int ccx_shell_geometry_apply_section_orientation(
+    const CcxModel *model, const CcxElement *element,
+    const CcxSection *section, CcxShellGeometry *geometry,
+    CcxError *error);
+void ccx_shell_geometry_material_rotation(const CcxShellGeometry *geometry,
+                                          double rotation[9]);
 int ccx_shell_thickness_at(const CcxShellGeometry *geometry,
                            double r, double s, double *thickness,
                            CcxError *error);

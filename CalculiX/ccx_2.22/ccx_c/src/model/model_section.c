@@ -999,6 +999,31 @@ int ccx_model_add_shell_section_nodal_offset(CcxModel *model,
                                              double offset,
                                              CcxError *error)
 {
+    return ccx_model_add_shell_section_oriented(
+        model, elset_name, material_name, thickness, nodal_thickness, offset,
+        CCX_INDEX_NONE, error);
+}
+
+/*
+ * 向模型加入带偏移和材料方向索引的壳截面并绑定壳单元集合。
+ * model：模型；elset_name：壳单元集合名称；material_name：材料名称；
+ * thickness：截面名义厚度；nodal_thickness：非零表示截面使用
+ * *NODAL THICKNESS 的逐节点厚度；offset：中面相对参考面的有符号偏移比例
+ * （厚度分数）；orientation_index：材料方向数组索引，CCX_INDEX_NONE 表示
+ * 材料轴等于壳局部坐标轴；error：错误对象。
+ * 返回值：成功返回 CCX_OK；方向索引越界、方向为圆柱坐标系或截面参数无效
+ * 返回相应错误码。壳只接受矩形常量或分布方向；名义厚度始终为正，非零偏移
+ * 可与节点厚度组合，积分点偏移距离为 offset 乘局部插值厚度。
+ */
+int ccx_model_add_shell_section_oriented(CcxModel *model,
+                                         const char *elset_name,
+                                         const char *material_name,
+                                         double thickness,
+                                         int nodal_thickness,
+                                         double offset,
+                                         ccx_int orientation_index,
+                                         CcxError *error)
+{
     ccx_int set_index;
     ccx_int material_index;
     ccx_int element_index;
@@ -1014,6 +1039,20 @@ int ccx_model_add_shell_section_nodal_offset(CcxModel *model,
     if (!isfinite(offset)) {
         ccx_error_set(error, CCX_ERR_INPUT, 0, "壳截面偏移必须为有限数");
         return error->code;
+    }
+    if (orientation_index != CCX_INDEX_NONE) {
+        if (orientation_index < 0 ||
+            orientation_index >= model->orientation_count) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "壳截面引用了不存在的材料方向");
+            return error->code;
+        }
+        if (model->orientations[orientation_index].system != 1) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "壳单元不支持圆柱坐标系材料方向：%s",
+                          model->orientations[orientation_index].name);
+            return error->code;
+        }
     }
     set_index = ccx_model_find_element_set(model, elset_name);
     if (set_index == CCX_INDEX_NONE ||
@@ -1057,7 +1096,7 @@ int ccx_model_add_shell_section_nodal_offset(CcxModel *model,
     section = &model->sections[model->section_count];
     memset(section, 0, sizeof(*section));
     section->material_index = material_index;
-    section->orientation_index = CCX_INDEX_NONE;
+    section->orientation_index = orientation_index;
     section->kind = CCX_SECTION_SHELL;
     section->dimension = 2;
     section->area = thickness;

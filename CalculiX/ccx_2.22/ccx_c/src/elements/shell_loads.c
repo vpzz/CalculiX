@@ -295,7 +295,7 @@ int ccx_shell_thermal_load(const CcxShellGeometry *geometry,
                       material->name);
         return error->code;
     }
-    status = shell_plane_stress_matrix(material, dm, error);
+    status = shell_plane_stress_matrix(geometry, material, dm, error);
     if (status != CCX_OK) {
         return status;
     }
@@ -326,8 +326,8 @@ int ccx_shell_thermal_load(const CcxShellGeometry *geometry,
         for (i = 0; i < geometry->node_count; ++i) {
             delta_temperature += shape[i] * nodal_temperature_change[i];
         }
-        status = ccx_elastic_thermal_strain(material, delta_temperature,
-                                            thermal_strain, error);
+        status = shell_thermal_strain(geometry, material, delta_temperature,
+                                      thermal_strain, error);
         if (status != CCX_OK) {
             return status;
         }

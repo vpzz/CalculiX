@@ -27,7 +27,8 @@ int shell_rule(CcxElementType type, int shear, const CcxQuadraturePoint **points
 double shell_shape_thickness(const CcxShellGeometry *geometry, const double *shape);
 int shell_point_basis(const CcxShellGeometry *geometry, double r, double s, double *shape, double dshape[][2], double *jacobian, CcxError *error);
 void ccx_shell_local_to_global(const CcxShellGeometry *geometry, const double *local_values, double *global_values);
-int shell_plane_stress_matrix(const CcxMaterial *material, double matrix[3][3], CcxError *error);
+int shell_plane_stress_matrix(const CcxShellGeometry *geometry, const CcxMaterial *material, double matrix[3][3], CcxError *error);
+int shell_thermal_strain(const CcxShellGeometry *geometry, const CcxMaterial *material, double delta_temperature, double strain[6], CcxError *error);
 int shell_strain_matrices(const CcxShellGeometry *geometry, double r, double s, double bm[3][CCX_MAX_ELEMENT_DOFS], double bb[3][CCX_MAX_ELEMENT_DOFS], double bs[2][CCX_MAX_ELEMENT_DOFS], double *jacobian, CcxError *error);
 
 #endif /* SHELL_INTERNAL_H */

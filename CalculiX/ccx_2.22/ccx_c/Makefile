@@ -43,6 +43,7 @@ COMMON_SOURCES = \
 	src/elements/beam_loads.c \
 	src/elements/beam_section.c \
 	src/elements/shell.c \
+	src/elements/shell_orientation.c \
 	src/elements/shell_loads.c \
 	src/elements/shell_data.c \
 	src/elements/connection.c \
@@ -152,6 +153,7 @@ STRUCT_TEST_SOURCES = \
 	tests/structures/test_structures_spring_nonlinear.c \
 	tests/structures/test_structures_zero_free.c \
 	tests/structures/test_structures_shell_anisotropic.c \
+	tests/structures/test_structures_shell_orientation.c \
 	tests/structures/test_structures_main.c
 STRUCT_TEST_BIN = $(TEST_DIR)/test_structures
 EIGEN_TEST_HEADER = tests/eigen/test_eigen_common.h

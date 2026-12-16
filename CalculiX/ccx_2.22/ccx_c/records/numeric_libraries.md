@@ -679,3 +679,10 @@
 - 阶段75未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数。壳膜热载荷直接在 `src/elements/shell_loads.c` 的 `ccx_shell_thermal_load` 中以现有 3x3 平面应力缩聚矩阵 `dm`、膜应变-位移矩阵 `Bm` 与积分点厚度/雅可比积分 `∫Bm^T dm ε_th t dA`，热应变向量复用 `src/materials/material.c` 的 `ccx_elastic_thermal_strain`/`ccx_elastic_thermal_strain_temperature` 与既有 `*EXPANSION` 六分量插值/端点/`ZERO` 逻辑，不新增求解器或数值积分规则。
 - 壳积分点结果在 `src/elements/shell.c` 的 `ccx_shell_integration_results` 中复用原有积分点规则、`shell_strain_matrices`/`shell_plane_stress_matrix` 与 `shell_transform_result` 局部→整体变换，仅增加热应变面内剪分量 `strain[3]` 从机械膜应变扣除；温度相关 `*EXPANSION` 的逐分量 secant 由 `src/analysis/analysis.c` 的 `analysis_resolve_element_material` 调用 `ccx_elastic_thermal_strain_temperature` 得到六分量热应变后按温差归一化存入材料解析副本，复用既有单元平均温度线性插值，不引入新库或额外迭代。
 - 性能与内存：无新增动态内存分配、全局状态或线程；每积分点仅增加至多 6 分量热应变向量和 3 分量膜热应变运算，O(n_ip) 复杂度与原壳热载荷/结果一致。官方比较脚本未修改，未引入 Python 第三方依赖。
+
+
+## 阶段76壳截面材料方向数值实现登记
+
+- 阶段76未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数（`sqrt`/`fabs`/`isfinite` 等）。壳材料方向旋转复用 `src/materials/material.c` 的 `ccx_elastic_matrix_rotate`（6x6/四阶张量 Voigt 展开与对称化/正定校验）与 `ccx_elastic_thermal_strain_rotate`（对称张量热应变旋转），不新增矩阵分解或求解器；壳旋转后平面应力缩聚与 3x3 Cholesky 对称正定校验为 `src/elements/shell.c` 中常量规模标量运算（约 O(6^4+3^3)），无动态分配。
+- 新增 `src/elements/shell_orientation.c` 仅做 3x3 正交矩阵构造/校验/查询与热应变包装，无外部积分或线性代数库；`CcxShellGeometry` 增加固定大小 3x3 数组与标志，无内存分配变化；各路径（`build_shell_geometry`、`dyn_build_shell_geometry`、`nlgeom_kinematics.c`）复用既有几何构造流程，复杂度与原壳单元一致。官方比较脚本/Python 依赖未修改，未新增 OpenMP/pthread 或第三方库。
+- 测试 `tests/structures/test_structures_shell_orientation.c` 仅使用 C 标准库 `stdio`/`math`/`string` 与既有断言框架，无新增外部库。

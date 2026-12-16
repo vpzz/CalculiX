@@ -765,15 +765,21 @@ int build_shell_geometry(const CcxModel *model, const CcxElement *element,
         if (status != CCX_OK) {
             return status;
         }
-        return ccx_shell_geometry_init_nodal_offset(
+        status = ccx_shell_geometry_init_nodal_offset(
             element->type, (const double (*)[3])coordinates,
             element->node_count, section->area, nodal_thickness,
             section->offset, geometry, error);
+    } else {
+        status = ccx_shell_geometry_init_offset(
+            element->type, (const double (*)[3])coordinates,
+            element->node_count, section->area, section->offset, geometry,
+            error);
     }
-    return ccx_shell_geometry_init_offset(
-        element->type, (const double (*)[3])coordinates,
-        element->node_count, section->area, section->offset, geometry,
-        error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    return ccx_shell_geometry_apply_section_orientation(
+        model, element, section, geometry, error);
 }
 
 /*

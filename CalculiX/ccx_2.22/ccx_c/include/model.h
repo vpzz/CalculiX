@@ -825,6 +825,14 @@ int ccx_model_add_shell_section_nodal_offset(CcxModel *model,
                                              int nodal_thickness,
                                              double offset,
                                              CcxError *error);
+int ccx_model_add_shell_section_oriented(CcxModel *model,
+                                         const char *elset_name,
+                                         const char *material_name,
+                                         double thickness,
+                                         int nodal_thickness,
+                                         double offset,
+                                         ccx_int orientation_index,
+                                         CcxError *error);
 int ccx_model_set_nodal_thickness(CcxModel *model, ccx_int node_index,
                                   double thickness, CcxError *error);
 int ccx_model_get_nodal_thickness(const CcxModel *model, ccx_int node_index,
