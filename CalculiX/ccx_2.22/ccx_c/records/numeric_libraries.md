@@ -816,3 +816,9 @@
 - C3D20 温度近似：新增 `solid_c3d20_temperature_weights[27][20]` 定长静态常量表（`solid_data.c`，540 个 `double`）及 `solid_point_temperature_values` 行和归一化（每点 20 次乘加与一次除法），无动态分配；`solid_point_temperature` 签名增加积分点序号并同步更新刚度、热载荷、结果调用点；刚度/载荷/结果积分循环不变。
 - 内存与所有权：`CcxStaticResult` 新增 `element_energy_density`（长度总积分点数）、`element_internal_energy`/`element_volume`（长度 `element_count`），在线性静力分配、`ccx_analysis_evaluate_linear_results`、非线性 `nl_prepare_result` 中与既有结果数组一同分配，`ccx_static_result_free` 释放；`CcxDistributedLoad` 新增 64 位整型 `pressure_node_index`（无动态分配），`CcxAnalysisSpec`/`CcxPreloadPrintSpec` 新增整型能量输出字段；`ccx_model_constraint_value` 为线性扫描约束数组，`ccx_analysis_build_active_mask` 为线性扫描压力节点引用。
 - 输入/测试：新增 `tests/core/test_core_stage98.c`（311 行）与 `tests/solids/test_solids_stage98.c`（335 行）；`tests/compare_solid_examples.py`（813 行）新增标准库文本块解析/比较，仍只用 Python 标准库 `math`/`pathlib`/`sys` 与既有 `math.isclose` 容差，不新增第三方依赖；`tests/run_official_solids.sh` 循环追加 `beam20t`/`beamd2`。
+
+## 阶段99 随动压力数值实现登记
+
+- 阶段99未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库函数（`fabs`/`sin`/`sqrt`/`isfinite`/`memset` 等）；随动压力残差与解析载荷切线均在既有面/边高斯积分循环内逐点 O(面节点数^2) 计算，切线复用既有 `workspace->local_k` 与稀疏条目散射路径，无新增线性求解器或迭代算法；三维稠密路径使用完整非对称切线（`nl_dense_solve`），SPOOLES 路径对称化后求解；索引/计数保持 64 位整数，矩阵偏移与字节数使用 `size_t`。
+- 内存与所有权：未新增工作区动态数组或持久状态；`CcxSolidGeometry` 仍提供参考坐标与节点厚度，当前坐标在 `solid_loads.c` 内按当前位移临时展开到定长栈数组（`current[8][3]`、形状/法向导数数组）；压力切线由 `ccx_solid_pressure_load_follower` 写入调用方提供的 `local_k` 缓冲区，载荷装配与切线装配复用既有 `workspace->u_global`/`local_u`/`local_f`/`local_k`；未修改材料历史、接触或结果数组分配。
+- 测试/脚本：新增 `tests/solids/test_solids_follower_pressure.c`（316 行）与 `tests/nlgeom/test_nlgeom_follower_pressure.c`（119 行）仅使用既有测试框架/标准库；更新既有 nlgeom 压力检查使用当前节点位移计算当前投影/面积；`tests/compare_solid_examples.py` 仅为 `beamnh` 增加位移相对容差条目，仍仅用 Python 标准库 `math`/`sys`/`pathlib` 与 `math.isclose`；`tests/run_official_solids.sh` 追加 `beamnh` 只读循环项；不新增第三方依赖。

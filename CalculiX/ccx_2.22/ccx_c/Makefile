@@ -165,6 +165,7 @@ SOLID_TEST_SOURCES = \
 	tests/solids/test_solids_plane8r.c \
 	tests/solids/test_solids_nodal_thickness.c \
 	tests/solids/test_solids_stage98.c \
+	tests/solids/test_solids_follower_pressure.c \
 	tests/solids/test_solids_main.c
 SOLID_TEST_BIN = $(TEST_DIR)/test_solids
 STRUCT_TEST_HEADER = tests/structures/test_structures_common.h
@@ -222,6 +223,7 @@ NLGEOM_TEST_SOURCES = \
 	tests/nlgeom/test_nlgeom_zero_free.c \
 	tests/nlgeom/test_nlgeom_anisotropic_expansion.c \
 	tests/nlgeom/test_nlgeom_plane8r.c \
+	tests/nlgeom/test_nlgeom_follower_pressure.c \
 	tests/nlgeom/test_nlgeom_main.c
 NLGEOM_TEST_BIN = $(TEST_DIR)/test_nlgeom
 MATERIAL_TEST_HEADER = tests/material/test_material_common.h

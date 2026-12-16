@@ -90,8 +90,9 @@ void test_2d_nlgeom_loads_and_increments(void)
     for (i = 0; i < model.node_count; ++i) {
         sum_y += result.reactions[i * 3 + 1];
     }
-    NL_CHECK(fabs(sum_y - 20.0) < 1.0e-5,
-             "二维死压力顶边合力应与参考构型 2*p*t 面积积分平衡");
+    NL_CHECK(fabs(sum_y - 10.0 * (2.0 + result.displacements[8 * 3 + 0] -
+                                  result.displacements[6 * 3 + 0])) < 1.0e-5,
+             "二维随动压力顶边合力应与当前顶边水平投影平衡");
     ccx_static_result_free(&result);
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
@@ -183,8 +184,9 @@ void test_2d_nlgeom_plane_stress_loads_and_increments(void)
     for (i = 0; i < model.node_count; ++i) {
         sum_y += result.reactions[i * 3 + 1];
     }
-    NL_CHECK(fabs(sum_y - 20.0) < 1.0e-5,
-             "平面应力死压力顶边合力应与参考构型 2*p*t 面积积分平衡");
+    NL_CHECK(fabs(sum_y - 10.0 * (2.0 + result.displacements[8 * 3 + 0] -
+                                  result.displacements[6 * 3 + 0])) < 1.0e-5,
+             "平面应力随动压力顶边合力应与当前顶边水平投影平衡");
     ccx_static_result_free(&result);
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
@@ -670,4 +672,3 @@ void test_2d_nlgeom_geometry_errors(void)
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
 }
-

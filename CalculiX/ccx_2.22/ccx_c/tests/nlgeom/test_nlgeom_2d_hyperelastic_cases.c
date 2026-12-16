@@ -160,8 +160,9 @@ void test_2d_hyperelastic_loads_increments(void)
     for (i = 0; i < model.node_count; ++i) {
         sum_y += result.reactions[i * 3 + 1];
     }
-    NL_CHECK(fabs(sum_y - 20.0) < 1.0e-5,
-             "超弹性死压力顶边合力应与参考构型 2*p*t 面积积分平衡");
+    NL_CHECK(fabs(sum_y - 10.0 * (2.0 + result.displacements[8 * 3 + 0] -
+                                  result.displacements[6 * 3 + 0])) < 1.0e-5,
+             "超弹性随动压力顶边合力应与当前顶边水平投影平衡");
     ccx_static_result_free(&result);
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
@@ -593,8 +594,13 @@ void test_hyperfoam_solid_overall(void)
         for (i = 0; i < model.node_count; ++i) {
             reaction_sum += result.reactions[i * 3 + 0];
         }
-        NL_CHECK(fabs(reaction_sum + 0.3) < 1.0e-5,
-                 "泡沫超弹性拉伸 x 向反力总和应平衡右端拉力");
+        {
+            double area_ratio =
+                (1.0 + result.displacements[6 * 3 + 1]) *
+                (1.0 + result.displacements[6 * 3 + 2]);
+            NL_CHECK(fabs(reaction_sum + 0.3 * area_ratio) < 1.0e-5,
+                     "泡沫超弹性拉伸 x 向反力总和应平衡右端当前面积拉力");
+        }
         ux = result.displacements[6 * 3 + 0];
         uy = result.displacements[6 * 3 + 1];
         NL_CHECK(ux > 0.005 && uy < -0.001,
@@ -637,8 +643,13 @@ void test_hyperfoam_solid_overall(void)
         for (i = 0; i < model.node_count; ++i) {
             reaction_sum += result.reactions[i * 3 + 0];
         }
-        NL_CHECK(fabs(reaction_sum - 0.3) < 1.0e-5,
-                 "泡沫超弹性压缩 x 向反力总和应平衡右端压力");
+        {
+            double area_ratio =
+                (1.0 + result.displacements[6 * 3 + 1]) *
+                (1.0 + result.displacements[6 * 3 + 2]);
+            NL_CHECK(fabs(reaction_sum - 0.3 * area_ratio) < 1.0e-5,
+                     "泡沫超弹性压缩 x 向反力总和应平衡右端当前面积压力");
+        }
         ux = result.displacements[6 * 3 + 0];
         uy = result.displacements[6 * 3 + 1];
         NL_CHECK(ux < -0.005 && uy > 0.001,
@@ -984,4 +995,3 @@ void test_kinematic_rotational_nonlinear(void)
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
 }
-

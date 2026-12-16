@@ -291,10 +291,60 @@ static void nl_scatter_external_load(CcxNlWorkspace *workspace,
 }
 
 /*
+ * 求压力类分布载荷在当前分析步时间下的压力值与时间缩放因子。
+ * workspace：求解工作区；dload：分布载荷记录；time：当前分析步时间；
+ * pressure_value：输出未乘时间缩放的压力值；scale：输出时间缩放因子；
+ * error：错误对象。P?NP 节点驱动压力已包含指定位移与时间因子，缩放因子为 1；
+ * 普通压力返回原始幅值并按振幅或时间比例给出缩放因子。
+ * 返回值：成功返回 CCX_OK，P?NP 约束无效返回相应错误码。
+ */
+static int nl_pressure_and_scale(CcxNlWorkspace *workspace,
+                                 const CcxDistributedLoad *dload,
+                                 double time, double *pressure_value,
+                                 double *scale, CcxError *error)
+{
+    const CcxModel *model = workspace->model;
+    double period = workspace->spec->static_time_period;
+
+    if (dload->pressure_node_index >= 0) {
+        ccx_int pnode = dload->pressure_node_index;
+        double prescribed;
+        ccx_int amplitude;
+        double factor;
+
+        if (pnode < 0 || pnode >= model->node_count ||
+            !ccx_model_constraint_value(model, pnode, 2, NULL, NULL)) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "*DLOAD P?NP 引用的节点缺少第 2 自由度约束");
+            return error->code;
+        }
+        prescribed = workspace->prescribed_global[pnode * 6 + 1];
+        amplitude = workspace->prescribed_amplitude[pnode * 6 + 1];
+        if (amplitude >= 0) {
+            factor = ccx_model_amplitude_value(model, amplitude, time);
+        } else {
+            factor = time / period;
+        }
+        *pressure_value = prescribed * factor;
+        *scale = 1.0;
+    } else {
+        *pressure_value = dload->magnitude;
+        if (dload->amplitude_index >= 0) {
+            *scale = ccx_model_amplitude_value(
+                model, dload->amplitude_index, time);
+        } else {
+            *scale = time / period;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
  * 按给定分析步时间装配当前步全部机械外载荷。
  * workspace：已初始化工作区；time：当前分析步时间；
  * error：错误对象。无振幅载荷按时间占分析步总时间的比例线性加载，
- * 带振幅载荷按振幅曲线在 time 处的值缩放。
+ * 带振幅载荷按振幅曲线在 time 处的值缩放。NLGEOM 下实体面压力在当前
+ * 变形构型上计算，使用 workspace->u_global 的当前节点位移。
  * 返回值：成功返回 CCX_OK，载荷或内存错误返回相应错误码。
  */
 int nl_assemble_external_loads(CcxNlWorkspace *workspace,
@@ -307,6 +357,7 @@ int nl_assemble_external_loads(CcxNlWorkspace *workspace,
     int status;
     double scale;
     double local_load[CCX_MAX_ELEMENT_DOFS];
+    double local_u[CCX_MAX_ELEMENT_DOFS];
     ccx_int global_dof[CCX_MAX_ELEMENT_DOFS];
 
     memset(workspace->external_global, 0,
@@ -335,37 +386,29 @@ int nl_assemble_external_loads(CcxNlWorkspace *workspace,
         const CcxElement *element = cache->element;
         int local_dof_count = cache->local_dof_count;
         double pressure_value = dload->magnitude;
-        int pressure_from_boundary = (dload->pressure_node_index >= 0);
+        int is_pressure_kind =
+            (dload->kind == CCX_DLOAD_PRESSURE ||
+             dload->kind == CCX_DLOAD_SHELL_PRESSURE ||
+             dload->kind == CCX_DLOAD_BEAM_PRESSURE);
 
-        if (pressure_from_boundary) {
-            ccx_int pnode = dload->pressure_node_index;
-            double prescribed;
-            ccx_int amplitude;
-            double factor;
-
-            if (pnode < 0 || pnode >= model->node_count ||
-                !ccx_model_constraint_value(model, pnode, 2, NULL, NULL)) {
-                ccx_error_set(error, CCX_ERR_INPUT, 0,
-                              "*DLOAD P?NP 引用的节点缺少第 2 自由度约束");
-                return error->code;
+        if (is_pressure_kind) {
+            status = nl_pressure_and_scale(workspace, dload, time,
+                                           &pressure_value, &scale, error);
+            if (status != CCX_OK) {
+                return status;
             }
-            prescribed = workspace->prescribed_global[pnode * 6 + 1];
-            amplitude = workspace->prescribed_amplitude[pnode * 6 + 1];
-            if (amplitude >= 0) {
-                factor = ccx_model_amplitude_value(model, amplitude, time);
-            } else {
-                factor = time / period;
-            }
-            pressure_value = prescribed * factor;
         }
 
         memset(local_load, 0, (size_t)local_dof_count * sizeof(*local_load));
         nl_element_global_dofs(element, global_dof);
         status = CCX_OK;
         if (dload->kind == CCX_DLOAD_PRESSURE) {
-            status = ccx_solid_pressure_load(&cache->solid, dload->face,
-                                             pressure_value, local_load,
-                                             error);
+            for (a = 0; a < local_dof_count; ++a) {
+                local_u[a] = workspace->u_global[global_dof[a]];
+            }
+            status = ccx_solid_pressure_load_follower(
+                &cache->solid, local_u, dload->face, pressure_value,
+                local_load, NULL, 0, error);
         } else if (dload->kind == CCX_DLOAD_SHELL_PRESSURE) {
             status = ccx_shell_pressure_load(&cache->shell, pressure_value,
                                              local_load, error);
@@ -423,12 +466,10 @@ int nl_assemble_external_loads(CcxNlWorkspace *workspace,
         if (status != CCX_OK) {
             return status;
         }
-        if (pressure_from_boundary) {
-            scale = 1.0;
-        } else if (dload->amplitude_index >= 0) {
+        if (!is_pressure_kind && dload->amplitude_index >= 0) {
             scale = ccx_model_amplitude_value(
                 model, dload->amplitude_index, time);
-        } else {
+        } else if (!is_pressure_kind) {
             scale = time / period;
         }
         nl_scatter_external_load(workspace, local_load, global_dof,
@@ -453,6 +494,73 @@ int nl_assemble_external_loads(CcxNlWorkspace *workspace,
 }
 
 /*
+ * 把一个单元局部切线矩阵经多点约束展开散射到自由方程稀疏矩阵。
+ * workspace：求解工作区；global_dof：局部自由度到整体自由度映射；
+ * local_dof_count：局部自由度数；local_k：行主序局部切线矩阵；
+ * error：错误对象。函数追加稀疏条目并累加对角线。
+ * 返回值：成功返回 CCX_OK，内存不足返回相应错误码。
+ */
+static int nl_scatter_local_tangent(CcxNlWorkspace *workspace,
+                                    const ccx_int *global_dof,
+                                    int local_dof_count,
+                                    const double *local_k,
+                                    CcxError *error)
+{
+    int a;
+    int b;
+    int ia;
+    int ib;
+    int count_a;
+    int count_b;
+    NlDofTerm single_a;
+    NlDofTerm single_b;
+    const NlDofTerm *terms_a;
+    const NlDofTerm *terms_b;
+    int status;
+
+    for (a = 0; a < local_dof_count; ++a) {
+        nl_dof_terms(workspace->free_index, workspace->expansions,
+                     global_dof[a], &single_a, &terms_a, &count_a);
+        if (count_a == 0) {
+            continue;
+        }
+        for (b = 0; b < local_dof_count; ++b) {
+            double local_value = local_k[
+                (size_t)a * (size_t)local_dof_count + (size_t)b];
+            if (local_value == 0.0) {
+                continue;
+            }
+            nl_dof_terms(workspace->free_index, workspace->expansions,
+                         global_dof[b], &single_b, &terms_b, &count_b);
+            if (count_b == 0) {
+                continue;
+            }
+            for (ia = 0; ia < count_a; ++ia) {
+                for (ib = 0; ib < count_b; ++ib) {
+                    double value = local_value *
+                                   terms_a[ia].coefficient *
+                                   terms_b[ib].coefficient;
+                    ccx_int fa = terms_a[ia].index;
+                    ccx_int fb = terms_b[ib].index;
+                    if (value == 0.0) {
+                        continue;
+                    }
+                    status = nl_append_entry(workspace, fa, fb, value,
+                                             error);
+                    if (status != CCX_OK) {
+                        return status;
+                    }
+                    if (fa == fb) {
+                        workspace->diagonal[fa] += value;
+                    }
+                }
+            }
+        }
+    }
+    return CCX_OK;
+}
+
+/*
  * 由自由方程位移展开整体自由度向量，按给定时间装配当前位置内力与可选切线。
  * workspace：工作区；u_free：自由方程位移；time：当前分析步时间；
  * tangent_needed：是否装配切线；residual_norm：输出自由方程最大残差；
@@ -467,15 +575,6 @@ int nl_assemble_system(CcxNlWorkspace *workspace,
     const CcxModel *model = workspace->model;
     size_t i;
     int a;
-    int b;
-    int ia;
-    int ib;
-    int count_a;
-    int count_b;
-    NlDofTerm single_a;
-    NlDofTerm single_b;
-    const NlDofTerm *terms_a;
-    const NlDofTerm *terms_b;
     int status;
     double norm = 0.0;
     ccx_int global_dof[CCX_MAX_ELEMENT_DOFS];
@@ -488,10 +587,6 @@ int nl_assemble_system(CcxNlWorkspace *workspace,
         time_increment = 0.0;
     }
 
-    status = nl_assemble_external_loads(workspace, time, error);
-    if (status != CCX_OK) {
-        return status;
-    }
     memset(workspace->u_global, 0,
            workspace->global_dof_count * sizeof(*workspace->u_global));
     for (i = 0; i < workspace->global_dof_count; ++i) {
@@ -537,6 +632,10 @@ int nl_assemble_system(CcxNlWorkspace *workspace,
             }
             workspace->u_global[i] = workspace->prescribed_global[i] * factor;
         }
+    }
+    status = nl_assemble_external_loads(workspace, time, error);
+    if (status != CCX_OK) {
+        return status;
     }
     memset(workspace->internal_global, 0,
            workspace->global_dof_count * sizeof(*workspace->internal_global));
@@ -588,45 +687,52 @@ int nl_assemble_system(CcxNlWorkspace *workspace,
             workspace->internal_global[gd] += workspace->local_f[a];
         }
         if (tangent_needed) {
+            status = nl_scatter_local_tangent(
+                workspace, global_dof, local_dof_count,
+                workspace->local_k, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+        }
+    }
+    if (tangent_needed) {
+        for (i = 0; i < (size_t)model->dload_count; ++i) {
+            const CcxDistributedLoad *dload = &model->dloads[i];
+            CcxNlElementCache *cache =
+                &workspace->elements[dload->element_index];
+            int local_dof_count = cache->local_dof_count;
+            double pressure_value;
+            double scale;
+            double effective_pressure;
+
+            if (dload->kind != CCX_DLOAD_PRESSURE) {
+                continue;
+            }
+            status = nl_pressure_and_scale(workspace, dload, time,
+                                           &pressure_value, &scale, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            effective_pressure = pressure_value * scale;
+            if (effective_pressure == 0.0) {
+                continue;
+            }
+            nl_element_global_dofs(cache->element, global_dof);
             for (a = 0; a < local_dof_count; ++a) {
-                nl_dof_terms(workspace->free_index, workspace->expansions,
-                             global_dof[a], &single_a, &terms_a, &count_a);
-                if (count_a == 0) {
-                    continue;
-                }
-                for (b = 0; b < local_dof_count; ++b) {
-                    double local_value = workspace->local_k[
-                        (size_t)a * (size_t)local_dof_count + (size_t)b];
-                    if (local_value == 0.0) {
-                        continue;
-                    }
-                    nl_dof_terms(workspace->free_index,
-                                 workspace->expansions, global_dof[b],
-                                 &single_b, &terms_b, &count_b);
-                    if (count_b == 0) {
-                        continue;
-                    }
-                    for (ia = 0; ia < count_a; ++ia) {
-                        for (ib = 0; ib < count_b; ++ib) {
-                            double value = local_value *
-                                           terms_a[ia].coefficient *
-                                           terms_b[ib].coefficient;
-                            ccx_int fa = terms_a[ia].index;
-                            ccx_int fb = terms_b[ib].index;
-                            if (value == 0.0) {
-                                continue;
-                            }
-                            status = nl_append_entry(workspace, fa, fb,
-                                                     value, error);
-                            if (status != CCX_OK) {
-                                return status;
-                            }
-                            if (fa == fb) {
-                                workspace->diagonal[fa] += value;
-                            }
-                        }
-                    }
-                }
+                workspace->local_u[a] = workspace->u_global[global_dof[a]];
+            }
+            status = ccx_solid_pressure_load_follower(
+                &cache->solid, workspace->local_u, dload->face,
+                effective_pressure, workspace->local_f, workspace->local_k,
+                !workspace->use_dense, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            status = nl_scatter_local_tangent(
+                workspace, global_dof, local_dof_count,
+                workspace->local_k, error);
+            if (status != CCX_OK) {
+                return status;
             }
         }
     }

@@ -484,8 +484,10 @@ void test_2d_reduced_hyperelastic_loads_increments(void)
         for (node = 0; node < model.node_count; ++node) {
             sum_y += result.reactions[node * 3 + 1];
         }
-        NL_CHECK(fabs(sum_y - 20.0) < 1.0e-5,
-                 "减缩超弹性死压力顶边合力应与参考构型 2*p*t 平衡");
+        NL_CHECK(fabs(sum_y - 10.0 *
+                              (2.0 + result.displacements[8 * 3 + 0] -
+                               result.displacements[6 * 3 + 0])) < 1.0e-5,
+                 "减缩超弹性随动压力顶边合力应与当前顶边水平投影平衡");
         ccx_static_result_free(&result);
         ccx_analysis_spec_free(&spec);
         ccx_model_free(&model);
@@ -1077,4 +1079,3 @@ void test_2d_reduced_hyperelastic_cylinder(void)
                  5.0e-2 * fmax(1.0, fabs(inner_displacement[3])),
              "CAX8R 超弹性厚壁圆筒内壁位移应与 CAX8 完全积分一致");
 }
-

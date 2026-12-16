@@ -309,6 +309,319 @@ int ccx_solid_pressure_load(const CcxSolidGeometry *geometry, int face,
 }
 
 /*
+ * 计算随动压力在变形后表面上的等效节点力及一致载荷切线。
+ * geometry：实体单元参考几何；nodal_displacement：当前节点局部位移数组，
+ * 长度 node_count*dof_per_node，可为 NULL 表示零位移；face：边或面编号；
+ * pressure：压力值（力/当前面积）；load：输出节点力，二维长度
+ * 2*node_count，三维长度 3*node_count；stiffness：可选输出切线矩阵，
+ * 行主序 local_dof_count x local_dof_count，等于 -df_ext/du 并加入总切线；
+ * symmetrize_stiffness：非零时把切线对称化为 (K+K^T)/2；error：错误对象。
+ * 返回值：成功返回 CCX_OK，几何或输入无效返回相应错误码。
+ * 力方向为压力沿变形后外法向反向作用，与参考构型压力符号约定一致；
+ * 二维平面应变/应力按参考或节点插值厚度积分，轴对称按当前半径 2*pi*r 积分。
+ */
+int ccx_solid_pressure_load_follower(
+    const CcxSolidGeometry *geometry, const double *nodal_displacement,
+    int face, double pressure, double *load, double *stiffness,
+    int symmetrize_stiffness, CcxError *error)
+{
+    CcxQuadraturePoint surface_points[9];
+    static const CcxQuadraturePoint tri_surface_points[3] = {
+        {{1.0 / 6.0, 1.0 / 6.0, 0.0}, 1.0 / 6.0},
+        {{2.0 / 3.0, 1.0 / 6.0, 0.0}, 1.0 / 6.0},
+        {{1.0 / 6.0, 2.0 / 3.0, 0.0}, 1.0 / 6.0}
+    };
+    static const CcxQuadraturePoint line2_points[2] = {
+        {{-ccx_inv_sqrt3, 0.0, 0.0}, 1.0},
+        {{ccx_inv_sqrt3, 0.0, 0.0}, 1.0}
+    };
+    static const CcxQuadraturePoint line3_points[3] = {
+        {{-ccx_gauss3_point, 0.0, 0.0}, ccx_gauss3_weight_outer},
+        {{0.0, 0.0, 0.0}, ccx_gauss3_weight_center},
+        {{ccx_gauss3_point, 0.0, 0.0}, ccx_gauss3_weight_outer}
+    };
+    int face_indices[8];
+    int face_count = 0;
+    int face_node_count;
+    int local_dof_count;
+    int surface_point_count = 0;
+    int surface_family_node_count;
+    CcxShapeFamily surface_family = CCX_SHAPE_TRI3;
+    double shape[CCX_MAX_ELEMENT_NODES];
+    double dshape[CCX_MAX_ELEMENT_NODES][3];
+    double line_derivative[CCX_MAX_ELEMENT_NODES];
+    double current[8][3];
+    double tangent[3];
+    double second[3];
+    double normal[3];
+    double weight;
+    double point_thickness;
+    double point_radius;
+    double r;
+    double s;
+    int i;
+    int j;
+    int m;
+    int a;
+    int status;
+
+    if (geometry == NULL || load == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "随动压力载荷输入为空");
+        return error->code;
+    }
+    status = face_node_indices(geometry->info, face, face_indices, &face_count,
+                               error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    face_node_count = face_count;
+    local_dof_count = geometry->node_count * geometry->dof_per_node;
+    memset(load, 0, (size_t)local_dof_count * sizeof(*load));
+    if (stiffness != NULL) {
+        memset(stiffness, 0,
+               (size_t)local_dof_count * (size_t)local_dof_count *
+                   sizeof(*stiffness));
+    }
+    for (i = 0; i < face_node_count; ++i) {
+        int node = face_indices[i];
+        for (j = 0; j < geometry->dof_per_node; ++j) {
+            current[i][j] = geometry->node_coordinates[node][j];
+            if (nodal_displacement != NULL) {
+                current[i][j] +=
+                    nodal_displacement[(size_t)node *
+                                           (size_t)geometry->dof_per_node +
+                                       (size_t)j];
+            }
+        }
+    }
+    if (geometry->dimension == 2) {
+        int axisymmetric = ccx_element_type_is_axisymmetric(geometry->type);
+
+        if (face_node_count == 2) {
+            surface_points[0] = line2_points[0];
+            surface_points[1] = line2_points[1];
+            surface_point_count = 2;
+        } else if (face_node_count == 3) {
+            surface_points[0] = line3_points[0];
+            surface_points[1] = line3_points[1];
+            surface_points[2] = line3_points[2];
+            surface_point_count = 3;
+        } else {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "二维实体压力边节点数量无效");
+            return error->code;
+        }
+        for (a = 0; a < surface_point_count; ++a) {
+            double measure;
+            double dmeasure = 0.0;
+            double normal_component[2];
+
+            r = surface_points[a].natural[0];
+            shape_function_line(face_node_count, r, shape, line_derivative);
+            tangent[0] = 0.0;
+            tangent[1] = 0.0;
+            for (i = 0; i < face_node_count; ++i) {
+                tangent[0] += line_derivative[i] * current[i][0];
+                tangent[1] += line_derivative[i] * current[i][1];
+            }
+            normal[0] = tangent[1];
+            normal[1] = -tangent[0];
+            if (axisymmetric) {
+                point_radius = 0.0;
+                for (i = 0; i < face_node_count; ++i) {
+                    point_radius += shape[i] * current[i][0];
+                }
+                if (!(point_radius > 0.0) || !isfinite(point_radius)) {
+                    ccx_error_set(error, CCX_ERR_MODEL, 0,
+                                  "轴对称单元随动压力积分半径必须为正");
+                    return error->code;
+                }
+                measure = 2.0 * ccx_pi * point_radius;
+            } else {
+                if (geometry->variable_thickness) {
+                    point_thickness = 0.0;
+                    for (i = 0; i < face_node_count; ++i) {
+                        point_thickness += shape[i] *
+                            geometry->node_thickness[face_indices[i]];
+                    }
+                    if (!(point_thickness > 0.0) ||
+                        !isfinite(point_thickness)) {
+                        ccx_error_set(
+                            error, CCX_ERR_MODEL, 0,
+                            "二维实体压力边积分点插值厚度必须为正的有限数");
+                        return error->code;
+                    }
+                } else {
+                    point_thickness = geometry->thickness;
+                }
+                measure = point_thickness;
+            }
+            weight = surface_points[a].weight * measure;
+            for (i = 0; i < face_node_count; ++i) {
+                int node = face_indices[i];
+                load[(size_t)node * 2] -=
+                    pressure * shape[i] * normal[0] * weight;
+                load[(size_t)node * 2 + 1] -=
+                    pressure * shape[i] * normal[1] * weight;
+            }
+            if (stiffness == NULL) {
+                continue;
+            }
+            if (axisymmetric) {
+                dmeasure = 2.0 * ccx_pi;
+            }
+            normal_component[0] = normal[0];
+            normal_component[1] = normal[1];
+            for (i = 0; i < face_node_count; ++i) {
+                int node_a = face_indices[i];
+                double base = pressure * shape[i] *
+                              surface_points[a].weight;
+                for (j = 0; j < face_node_count; ++j) {
+                    int node_b = face_indices[j];
+                    double dn = line_derivative[j];
+                    double dm = axisymmetric ? dmeasure * shape[j] : 0.0;
+                    size_t row_x = (size_t)node_a * 2;
+                    size_t row_y = row_x + 1;
+                    size_t col_x = (size_t)node_b * 2;
+                    size_t col_y = col_x + 1;
+                    size_t stride = (size_t)local_dof_count;
+
+                    stiffness[row_x * stride + col_x] +=
+                        base * (normal_component[0] * dm);
+                    stiffness[row_x * stride + col_y] +=
+                        base * (dn * measure);
+                    stiffness[row_y * stride + col_x] +=
+                        base * (-dn * measure + normal_component[1] * dm);
+                }
+            }
+        }
+    } else {
+        if (face_node_count == 3 || face_node_count == 6) {
+            surface_family = (face_node_count == 3) ? CCX_SHAPE_TRI3
+                                                    : CCX_SHAPE_TRI6;
+            for (a = 0; a < 3; ++a) {
+                surface_points[a] = tri_surface_points[a];
+            }
+            surface_point_count = 3;
+        } else if (face_node_count == 4) {
+            surface_family = CCX_SHAPE_QUAD4;
+            for (a = 0; a < 4; ++a) {
+                surface_points[a] = quad4_rule_points[a];
+            }
+            surface_point_count = 4;
+        } else if (face_node_count == 8) {
+            surface_family = CCX_SHAPE_QUAD8;
+            for (a = 0; a < 9; ++a) {
+                surface_points[a] = quad8_rule_points[a];
+            }
+            surface_point_count = 9;
+        } else {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "随动压力面节点数量无效");
+            return error->code;
+        }
+        surface_family_node_count = face_node_count;
+        for (a = 0; a < surface_point_count; ++a) {
+            double cross1[3];
+            double cross2[3];
+
+            r = surface_points[a].natural[0];
+            s = surface_points[a].natural[1];
+            shape_function_2d(surface_family, surface_family_node_count, r, s,
+                              shape, dshape);
+            tangent[0] = 0.0;
+            tangent[1] = 0.0;
+            tangent[2] = 0.0;
+            second[0] = 0.0;
+            second[1] = 0.0;
+            second[2] = 0.0;
+            for (i = 0; i < face_node_count; ++i) {
+                for (j = 0; j < 3; ++j) {
+                    tangent[j] += dshape[i][0] * current[i][j];
+                    second[j] += dshape[i][1] * current[i][j];
+                }
+            }
+            normal[0] = tangent[1] * second[2] - tangent[2] * second[1];
+            normal[1] = tangent[2] * second[0] - tangent[0] * second[2];
+            normal[2] = tangent[0] * second[1] - tangent[1] * second[0];
+            weight = surface_points[a].weight;
+            for (i = 0; i < face_node_count; ++i) {
+                int node = face_indices[i];
+                load[(size_t)node * 3] -=
+                    pressure * shape[i] * normal[0] * weight;
+                load[(size_t)node * 3 + 1] -=
+                    pressure * shape[i] * normal[1] * weight;
+                load[(size_t)node * 3 + 2] -=
+                    pressure * shape[i] * normal[2] * weight;
+            }
+            if (stiffness == NULL) {
+                continue;
+            }
+            for (m = 0; m < 3; ++m) {
+                if (m == 0) {
+                    cross1[0] = 0.0;
+                    cross1[1] = -second[2];
+                    cross1[2] = second[1];
+                    cross2[0] = 0.0;
+                    cross2[1] = tangent[2];
+                    cross2[2] = -tangent[1];
+                } else if (m == 1) {
+                    cross1[0] = second[2];
+                    cross1[1] = 0.0;
+                    cross1[2] = -second[0];
+                    cross2[0] = -tangent[2];
+                    cross2[1] = 0.0;
+                    cross2[2] = tangent[0];
+                } else {
+                    cross1[0] = -second[1];
+                    cross1[1] = second[0];
+                    cross1[2] = 0.0;
+                    cross2[0] = tangent[1];
+                    cross2[1] = -tangent[0];
+                    cross2[2] = 0.0;
+                }
+                for (i = 0; i < face_node_count; ++i) {
+                    int node_a = face_indices[i];
+                    double base = pressure * shape[i] * weight;
+                    for (j = 0; j < face_node_count; ++j) {
+                        int node_b = face_indices[j];
+                        double dnr = dshape[j][0];
+                        double dns = dshape[j][1];
+                        for (int component = 0; component < 3;
+                             ++component) {
+                            double d_jacobian =
+                                dnr * cross1[component] +
+                                dns * cross2[component];
+                            size_t row =
+                                (size_t)node_a * 3 + (size_t)component;
+                            size_t col = (size_t)node_b * 3 + (size_t)m;
+                            stiffness[row * (size_t)local_dof_count + col] +=
+                                base * d_jacobian;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (stiffness != NULL && symmetrize_stiffness) {
+        size_t count = (size_t)local_dof_count;
+        size_t row;
+        size_t col;
+
+        for (row = 0; row < count; ++row) {
+            for (col = row + 1; col < count; ++col) {
+                double average =
+                    0.5 * (stiffness[row * count + col] +
+                           stiffness[col * count + row]);
+                stiffness[row * count + col] = average;
+                stiffness[col * count + row] = average;
+            }
+        }
+    }
+    return CCX_OK;
+}
+
+/*
  * 计算重力体力对应的单元等效节点力。
  * geometry：实体单元几何；density：质量密度；acceleration：重力加速度向量；
  * load：输出节点力数组；error：错误对象。
