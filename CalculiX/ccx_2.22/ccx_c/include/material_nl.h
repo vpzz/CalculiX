@@ -14,6 +14,7 @@ typedef struct CcxMaterialHistory {
     double back_stress[6];            /* 随动硬化背应力六分量（应力形式，偏量，剪切分量为应力分量）。 */
     double creep_strain[6];           /* 工程应变形式的蠕变应变，体积不可压缩。 */
     double equivalent_creep_strain;   /* 累积等效蠕变应变。 */
+    double plastic_strain_rate;       /* 最近一次增量塑性应变率 dep/dt，不输出 SDV。 */
 } CcxMaterialHistory;
 
 /*
@@ -35,6 +36,7 @@ int ccx_material_yield_stress(const CcxMaterial *material,
                               double equivalent_plastic_strain,
                               double *yield_stress, double *hardening_slope,
                               CcxError *error);
+int ccx_material_is_johnson_cook(const CcxMaterial *material);
 int ccx_material_solid_update(const CcxMaterial *material,
                               const double strain[6],
                               const CcxMaterialHistory *old_history,
@@ -53,6 +55,17 @@ int ccx_material_plane_stress_update(const CcxMaterial *material,
                                      double time_increment,
                                      double analysis_time,
                                      double *out_of_plane_strain,
+                                     CcxMaterialPointResult *result,
+                                     CcxError *error);
+int ccx_material_johnson_cook_recover(const CcxMaterial *material,
+                                      const double strain[6],
+                                      const CcxMaterialHistory *old_history,
+                                      CcxMaterialPointResult *result,
+                                      CcxError *error);
+int ccx_material_johnson_cook_update(const CcxMaterial *material,
+                                     const double strain[6],
+                                     const CcxMaterialHistory *old_history,
+                                     double time_increment,
                                      CcxMaterialPointResult *result,
                                      CcxError *error);
 int ccx_material_hyperelastic_stress(const CcxMaterial *material,

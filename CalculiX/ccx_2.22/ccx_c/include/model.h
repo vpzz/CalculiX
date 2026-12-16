@@ -140,7 +140,8 @@ typedef struct CcxCreepPoint {
 typedef enum CcxPlasticHardening {
     CCX_PLASTIC_HARDENING_ISOTROPIC = 0,
     CCX_PLASTIC_HARDENING_KINEMATIC = 1,
-    CCX_PLASTIC_HARDENING_COMBINED = 2
+    CCX_PLASTIC_HARDENING_COMBINED = 2,
+    CCX_PLASTIC_HARDENING_JOHNSON_COOK = 3
 } CcxPlasticHardening;
 
 /*
@@ -234,8 +235,19 @@ typedef struct CcxMaterial {
     CcxPlasticPoint *plastic_points;  /* 屈服应力-等效塑性应变表，由模型拥有。 */
     ccx_int plastic_point_count;      /* 硬化曲线数据点数量。 */
     size_t plastic_point_capacity;    /* 硬化曲线数组容量。 */
-    int plastic_hardening;            /* 塑性硬化类型：0 各向同性，1 随动，2 混合。 */
+    int plastic_hardening;            /* 塑性硬化类型：0 各向同性，1 随动，2 混合，3 Johnson-Cook。 */
     int plastic_temperature_dependent; /* 1 表示 *PLASTIC 含温度列。 */
+    int johnson_cook_defined;         /* 1 表示已定义 Johnson-Cook 参数。 */
+    double johnson_cook_a;            /* Johnson-Cook 参数 A。 */
+    double johnson_cook_b;            /* Johnson-Cook 参数 B。 */
+    double johnson_cook_n;            /* Johnson-Cook 硬化指数 n。 */
+    double johnson_cook_m;            /* Johnson-Cook 温度软化指数 m。 */
+    int johnson_cook_thermal_defined; /* 1 表示给出 Tmelt（5/6 字段数据行）。 */
+    double johnson_cook_tmelt;        /* 熔化温度 Tmelt。 */
+    double johnson_cook_ttransition;  /* 转变温度 Ttransition，5 字段时缺省 0。 */
+    int johnson_cook_rate_defined;    /* 1 表示已定义 *RATE DEPENDENT。 */
+    double johnson_cook_c;            /* 应变率系数 C。 */
+    double johnson_cook_epsdot0;      /* 参考应变率 epsdot0。 */
     CcxPlasticPoint *cyclic_points;   /* *CYCLIC HARDENING 各向同性曲线，由模型拥有。 */
     ccx_int cyclic_point_count;       /* 各向同性硬化曲线数据点数量。 */
     size_t cyclic_point_capacity;     /* 各向同性硬化曲线数组容量。 */
@@ -827,6 +839,12 @@ int ccx_model_add_creep_point(CcxModel *model, ccx_int material_index,
                               CcxError *error);
 int ccx_model_set_plastic_hardening(CcxModel *model, ccx_int material_index,
                                     int hardening, CcxError *error);
+int ccx_model_set_johnson_cook(CcxModel *model, ccx_int material_index,
+                               double a, double b, double n, double m,
+                               int thermal_defined, double tmelt,
+                               double ttransition, CcxError *error);
+int ccx_model_set_rate_dependent(CcxModel *model, ccx_int material_index,
+                                 double c, double epsdot0, CcxError *error);
 int ccx_model_add_cyclic_point(CcxModel *model, ccx_int material_index,
                                double yield_stress, double plastic_strain,
                                CcxError *error);

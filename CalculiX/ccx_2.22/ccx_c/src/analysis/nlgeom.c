@@ -42,6 +42,23 @@ static int model_has_plastic_or_creep(const CcxModel *model)
 }
 
 /*
+ * 判断模型中是否存在 Johnson-Cook 率相关塑性材料。
+ * model：模型。
+ * 返回值：存在 Johnson-Cook *PLASTIC 材料返回 1，否则返回 0。
+ */
+static int model_has_johnson_cook(const CcxModel *model)
+{
+    ccx_int i;
+
+    for (i = 0; i < model->material_count; ++i) {
+        if (ccx_material_is_johnson_cook(&model->materials[i])) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/*
  * 检查模型在几何或材料非线性增量静力分析下的适用条件。
  * model：模型；spec：分析请求；error：错误对象。
  * 返回值：适用返回 CCX_OK，否则返回相应错误码。
@@ -58,10 +75,23 @@ static int nl_validate_geometry(const CcxModel *model,
     int has_contact_constraint =
         (model->contact_pair_count > 0 || model->tie_count > 0 ||
          model_has_tied_interaction(model)) ? 1 : 0;
+    int has_johnson_cook = model_has_johnson_cook(model);
 
     status = ccx_analysis_validate_model(model, spec, error);
     if (status != CCX_OK) {
         return status;
+    }
+    if (has_johnson_cook) {
+        if (spec->nlgeom) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "Johnson-Cook 塑性不支持 NLGEOM 几何非线性");
+            return error->code;
+        }
+        if (has_contact_constraint) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "Johnson-Cook 塑性不支持接触或绑定组合");
+            return error->code;
+        }
     }
     for (i = 0; i < model->material_count; ++i) {
         if (model->materials[i].expansion_defined &&
@@ -252,6 +282,14 @@ static int nl_validate_geometry(const CcxModel *model,
              (info->dimension != 3 && info->dimension != 2))) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                           "材料非线性（塑性、超弹性或蠕变）只支持三维实体或二维实体单元：%" PRId64,
+                          element->id);
+            return error->code;
+        }
+        if (material != NULL && ccx_material_is_johnson_cook(material) &&
+            (info->category != CCX_CATEGORY_SOLID ||
+             info->dimension != 3)) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "Johnson-Cook 塑性仅支持三维实体单元：%" PRId64,
                           element->id);
             return error->code;
         }

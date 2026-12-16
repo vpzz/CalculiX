@@ -215,6 +215,9 @@ int solve_plane_stress_uniaxial( const CcxMaterial *material, const CcxMaterialH
 int replay_plane_stress_axial_fixed_y( const CcxModel *model, const CcxStaticResult *result, double peak_strain, double initial_temperature, double temperature_change, double *final_out_of_plane_total, CcxMaterialPointResult *final_result, CcxError *error);
 double plane_stress_relative_mises(const double stress[6], const double back_stress[6]);
 void test_material_point_j2(void);
+void test_johnson_cook_parser(void);
+void test_johnson_cook_material_point(void);
+void test_johnson_cook_cube_and_tangent(void);
 void test_material_point_neo_hooke(void);
 void test_material_point_hyperelastic_models(void);
 void expect_parse_error(const char *name, const char *text, const char *needle, const char *description);

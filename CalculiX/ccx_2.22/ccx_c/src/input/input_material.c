@@ -6,6 +6,37 @@
 #include "material.h"
 
 /*
+ * 比较两个名称，忽略大小写和空白字符，用于 Johnson-Cook 等带空格选项值。
+ * left、right：待比较字符串。返回值：忽略空白和大小写后完全相同且非空
+ * 返回 1，否则返回 0。不修改任何状态。
+ */
+static int input_compact_name_equal(const char *left, const char *right)
+{
+    int compared = 0;
+
+    if (left == NULL || right == NULL) {
+        return 0;
+    }
+    for (;;) {
+        while (*left != '\0' && isspace((unsigned char)*left)) {
+            ++left;
+        }
+        while (*right != '\0' && isspace((unsigned char)*right)) {
+            ++right;
+        }
+        if (*left == '\0' || *right == '\0') {
+            return *left == *right && compared != 0;
+        }
+        if (tolower((unsigned char)*left) != tolower((unsigned char)*right)) {
+            return 0;
+        }
+        compared = 1;
+        ++left;
+        ++right;
+    }
+}
+
+/*
  * 返回 *ELASTIC 类型对应的名称文本。
  * elastic_type：CcxElasticType 数值。
  * 返回值：各向同性、各向异性、正交各向异性或工程常数的固定名称字符串；
@@ -254,8 +285,42 @@ int parse_plastic_data(CcxParserState *state, char *fields[], int count)
     double yield_stress;
     double plastic_strain;
     double temperature = 0.0;
+    double values[6];
+    int thermal_defined;
+    int i;
     int status;
 
+    if (state->active_material >= 0 &&
+        state->active_material < state->model->material_count &&
+        state->model->materials[state->active_material].plastic_hardening ==
+            CCX_PLASTIC_HARDENING_JOHNSON_COOK) {
+        if (count < 4 || count > 6) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*PLASTIC,HARDENING=JOHNSON COOK 需要 "
+                          "A,B,n,m[,Tmelt[,Ttransition]] 共 4 到 6 个字段");
+            return state->error->code;
+        }
+        if (state->block_data_count != 0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*PLASTIC,HARDENING=JOHNSON COOK 只接受一行数据");
+            return state->error->code;
+        }
+        for (i = 0; i < count; ++i) {
+            if (!ccx_parse_double(fields[i], &values[i])) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "Johnson-Cook *PLASTIC 参数必须为有限数");
+                return state->error->code;
+            }
+        }
+        thermal_defined = (count >= 5) ? 1 : 0;
+        status = ccx_model_set_johnson_cook(
+            state->model, state->active_material, values[0], values[1],
+            values[2], values[3], thermal_defined,
+            thermal_defined ? values[4] : 0.0,
+            (count == 6) ? values[5] : 0.0, state->error);
+        stamp_error_line(state);
+        return status;
+    }
     if (count > 3) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                       "*PLASTIC 每行最多三个字段：屈服应力,等效塑性应变[,温度]");
@@ -271,6 +336,42 @@ int parse_plastic_data(CcxParserState *state, char *fields[], int count)
     status = ccx_model_add_plastic_point_temperature(
         state->model, state->active_material, yield_stress, plastic_strain,
         temperature, count == 3, state->error);
+    stamp_error_line(state);
+    return status;
+}
+
+/*
+ * 解析 *RATE DEPENDENT,TYPE=JOHNSON COOK 的一行数据 C,epsdot0。
+ * state：解析器状态；fields：数据字段；count：字段数量。
+ * 返回值：成功返回 CCX_OK，字段数量、数值或材料状态无效返回相应错误码。
+ */
+int parse_rate_dependent_data(CcxParserState *state, char *fields[],
+                              int count)
+{
+    double c;
+    double epsdot0;
+    int status;
+
+    if (state->block_data_count != 0) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*RATE DEPENDENT 只接受一行数据 C,epsdot0");
+        return state->error->code;
+    }
+    if (count != 2 || !ccx_parse_double(fields[0], &c) ||
+        !ccx_parse_double(fields[1], &epsdot0)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*RATE DEPENDENT 需要有限字段 C,epsdot0");
+        return state->error->code;
+    }
+    if (state->active_material < 0 ||
+        state->active_material >= state->model->material_count) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*RATE DEPENDENT 前缺少 *MATERIAL");
+        return state->error->code;
+    }
+    status = ccx_model_set_rate_dependent(state->model,
+                                          state->active_material, c,
+                                          epsdot0, state->error);
     stamp_error_line(state);
     return status;
 }
@@ -820,6 +921,8 @@ int handle_plastic(CcxParserState *state, const CcxKeyword *keyword)
             hardening_kind = CCX_PLASTIC_HARDENING_KINEMATIC;
         } else if (ccx_names_equal(hardening, "COMBINED")) {
             hardening_kind = CCX_PLASTIC_HARDENING_COMBINED;
+        } else if (input_compact_name_equal(hardening, "JOHNSON COOK")) {
+            hardening_kind = CCX_PLASTIC_HARDENING_JOHNSON_COOK;
         } else {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                           "不支持的 *PLASTIC,HARDENING 选项：%s", hardening);
@@ -838,7 +941,7 @@ int handle_plastic(CcxParserState *state, const CcxKeyword *keyword)
                       material->name);
         return state->error->code;
     }
-    if (material->hyperelastic_defined) {
+    if (material->hyperelastic_defined || material->hyperfoam_defined) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "材料不能同时定义 *PLASTIC 和 *HYPERELASTIC/*HYPERFOAM：%s",
                       material->name);
@@ -854,6 +957,13 @@ int handle_plastic(CcxParserState *state, const CcxKeyword *keyword)
                       "材料塑性定义重复：%s", material->name);
         return state->error->code;
     }
+    if (hardening_kind == CCX_PLASTIC_HARDENING_JOHNSON_COOK &&
+        material->creep_defined) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "材料不能同时定义 Johnson-Cook *PLASTIC 和 *CREEP：%s",
+                      material->name);
+        return state->error->code;
+    }
     status = ccx_model_set_plastic_hardening(state->model,
                                              state->active_material,
                                              hardening_kind, state->error);
@@ -862,6 +972,76 @@ int handle_plastic(CcxParserState *state, const CcxKeyword *keyword)
         return status;
     }
     begin_block(state, BLOCK_PLASTIC);
+    return CCX_OK;
+}
+
+/*
+ * 处理 *RATE DEPENDENT 关键字：仅支持 TYPE=JOHNSON COOK 且必须位于同一材料
+ * 已定义的 Johnson-Cook *PLASTIC 之后。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，位置、选项、类型、顺序或重复定义无效返回相应
+ * 错误码。数据行由 parse_rate_dependent_data 读取。
+ */
+int handle_rate_dependent(CcxParserState *state, const CcxKeyword *keyword)
+{
+    static const char *const allowed[] = {"TYPE"};
+    const char *type;
+    const CcxMaterial *material;
+    int status;
+
+    if (state->spec->has_step) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*RATE DEPENDENT 必须位于 *STEP 之前");
+        return state->error->code;
+    }
+    status = validate_options(keyword, allowed,
+                              sizeof(allowed) / sizeof(allowed[0]), state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    type = find_option(keyword, "TYPE");
+    if (type == NULL) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*RATE DEPENDENT 缺少 TYPE=JOHNSON COOK");
+        return state->error->code;
+    }
+    if (!input_compact_name_equal(type, "JOHNSON COOK")) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "不支持的 *RATE DEPENDENT,TYPE 选项：%s"
+                      "（仅支持 JOHNSON COOK）", type);
+        return state->error->code;
+    }
+    if (!in_material_context(state)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*RATE DEPENDENT 必须位于同一材料的属性定义序列内");
+        return state->error->code;
+    }
+    if (state->active_material < 0 ||
+        state->active_material >= state->model->material_count) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*RATE DEPENDENT 前缺少 *MATERIAL");
+        return state->error->code;
+    }
+    material = &state->model->materials[state->active_material];
+    if (!material->plastic_defined ||
+        material->plastic_hardening != CCX_PLASTIC_HARDENING_JOHNSON_COOK) {
+        if (material->plastic_defined) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*RATE DEPENDENT 仅支持 HARDENING=JOHNSON COOK 的 "
+                          "*PLASTIC：%s", material->name);
+        } else {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*RATE DEPENDENT 必须位于 HARDENING=JOHNSON COOK 的 "
+                          "*PLASTIC 之后：%s", material->name);
+        }
+        return state->error->code;
+    }
+    if (material->johnson_cook_rate_defined) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "材料 *RATE DEPENDENT 定义重复：%s", material->name);
+        return state->error->code;
+    }
+    begin_block(state, BLOCK_RATE_DEPENDENT);
     return CCX_OK;
 }
 
@@ -918,9 +1098,16 @@ int handle_creep(CcxParserState *state, const CcxKeyword *keyword)
         return state->error->code;
     }
     if (material->plastic_defined) {
-        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "当前实现不支持 *CREEP 与 *PLASTIC 同时定义：%s",
-                      material->name);
+        if (material->plastic_hardening ==
+            CCX_PLASTIC_HARDENING_JOHNSON_COOK) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "材料不能同时定义 Johnson-Cook *PLASTIC 和 *CREEP：%s",
+                          material->name);
+        } else {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "当前实现不支持 *CREEP 与 *PLASTIC 同时定义：%s",
+                          material->name);
+        }
         return state->error->code;
     }
     if (material->creep_defined) {
@@ -965,9 +1152,16 @@ int handle_cyclic_hardening(CcxParserState *state,
         return state->error->code;
     }
     if (material->plastic_hardening != CCX_PLASTIC_HARDENING_COMBINED) {
-        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*CYCLIC HARDENING 只能用于 HARDENING=COMBINED：%s",
-                      material->name);
+        if (material->plastic_hardening ==
+            CCX_PLASTIC_HARDENING_JOHNSON_COOK) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "Johnson-Cook *PLASTIC 不支持 *CYCLIC HARDENING：%s",
+                          material->name);
+        } else {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*CYCLIC HARDENING 只能用于 HARDENING=COMBINED：%s",
+                          material->name);
+        }
         return state->error->code;
     }
     if (material->cyclic_point_count > 0) {

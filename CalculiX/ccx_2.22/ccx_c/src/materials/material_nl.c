@@ -28,6 +28,7 @@ void ccx_material_history_init(CcxMaterialHistory *history)
     }
 }
 
+
 /*
  * 判断材料是否定义了材料非线性模型。
  * material：材料对象。
@@ -101,6 +102,7 @@ int ccx_material_yield_stress(const CcxMaterial *material,
         yield_stress, hardening_slope, error);
     return status;
 }
+
 
 /*
  * 用径向回映和一致切线完成 J2 各向同性硬化塑性更新。
@@ -1056,6 +1058,14 @@ int ccx_material_solid_update(const CcxMaterial *material,
                                             0.0, result, error);
     }
     if (material->plastic_defined) {
+        if (material->plastic_hardening ==
+            CCX_PLASTIC_HARDENING_JOHNSON_COOK) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "Johnson-Cook 塑性需要正时间增量，请使用 "
+                          "ccx_material_solid_update_step：%s",
+                          material->name);
+            return error->code;
+        }
         if (material->plastic_hardening == CCX_PLASTIC_HARDENING_ISOTROPIC) {
             return material_j2_update_isotropic(material, strain, history,
                                                 result, error);
@@ -1108,6 +1118,26 @@ int ccx_material_solid_update_step(const CcxMaterial *material,
     if (material == NULL || result == NULL) {
         ccx_error_set(error, CCX_ERR_MODEL, 0, "材料更新参数为空");
         return error->code;
+    }
+    if (material->plastic_defined &&
+        material->plastic_hardening == CCX_PLASTIC_HARDENING_JOHNSON_COOK) {
+        if (material->creep_defined || material->hyperelastic_defined ||
+            material->hyperfoam_defined) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "Johnson-Cook 塑性不能与蠕变或超弹性组合：%s",
+                          material->name);
+            return error->code;
+        }
+        if (!(time_increment > 0.0) || !isfinite(time_increment)) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "Johnson-Cook 塑性需要正的有限时间增量：%s",
+                          material->name);
+            return error->code;
+        }
+        ccx_material_history_init(&zero_history);
+        history = (old_history != NULL) ? old_history : &zero_history;
+        return ccx_material_johnson_cook_update(material, strain, history,
+                                            time_increment, result, error);
     }
     if (!material->creep_defined) {
         return ccx_material_solid_update(material, strain, old_history,

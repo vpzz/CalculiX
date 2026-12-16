@@ -204,6 +204,8 @@ int in_material_context(const CcxParserState *state)
            ccx_names_equal(state->last_keyword, "*EXPANSION") ||
            ccx_names_equal(state->last_keyword, "*DENSITY") ||
            ccx_names_equal(state->last_keyword, "*PLASTIC") ||
+           ccx_names_equal(state->last_keyword, "*RATE DEPENDENT") ||
+           ccx_names_equal(state->last_keyword, "*RATEDEPENDENT") ||
            ccx_names_equal(state->last_keyword, "*CYCLIC HARDENING") ||
            ccx_names_equal(state->last_keyword, "*HYPERELASTIC") ||
            ccx_names_equal(state->last_keyword, "*HYPERFOAM") ||
@@ -558,6 +560,7 @@ static int finish_block(CcxParserState *state)
         }
         break;
     case BLOCK_PLASTIC:
+    case BLOCK_RATE_DEPENDENT:
     case BLOCK_CYCLIC_HARDENING:
     case BLOCK_CREEP:
     case BLOCK_AMPLITUDE:
@@ -957,6 +960,9 @@ static int process_data_line(CcxParserState *state, char *line)
     case BLOCK_PLASTIC:
         status = parse_plastic_data(state, fields, count);
         break;
+    case BLOCK_RATE_DEPENDENT:
+        status = parse_rate_dependent_data(state, fields, count);
+        break;
     case BLOCK_CYCLIC_HARDENING:
         status = parse_cyclic_data(state, fields, count);
         break;
@@ -1134,6 +1140,8 @@ static int process_keyword_line(CcxParserState *state, char *line)
         !ccx_names_equal(keyword.keyword, "*DENSITY") &&
         !ccx_names_equal(keyword.keyword, "*EXPANSION") &&
         !ccx_names_equal(keyword.keyword, "*PLASTIC") &&
+        !ccx_names_equal(keyword.keyword, "*RATE DEPENDENT") &&
+        !ccx_names_equal(keyword.keyword, "*RATEDEPENDENT") &&
         !ccx_names_equal(keyword.keyword, "*CYCLIC HARDENING") &&
         !ccx_names_equal(keyword.keyword, "*HYPERELASTIC") &&
         !ccx_names_equal(keyword.keyword, "*HYPERFOAM") &&
@@ -1170,6 +1178,9 @@ static int process_keyword_line(CcxParserState *state, char *line)
         status = handle_distribution(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*PLASTIC")) {
         status = handle_plastic(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*RATE DEPENDENT") ||
+               ccx_names_equal(keyword.keyword, "*RATEDEPENDENT")) {
+        status = handle_rate_dependent(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*CYCLIC HARDENING")) {
         status = handle_cyclic_hardening(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*HYPERELASTIC")) {
@@ -1421,9 +1432,30 @@ static int validate_final_state(CcxParserState *state)
             return state->error->code;
         }
         if (state->model->materials[i].plastic_defined &&
-            state->model->materials[i].plastic_point_count == 0) {
+            state->model->materials[i].plastic_hardening ==
+                CCX_PLASTIC_HARDENING_JOHNSON_COOK) {
+            if (!state->model->materials[i].johnson_cook_defined ||
+                !state->model->materials[i].johnson_cook_rate_defined) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "Johnson-Cook *PLASTIC 缺少 *RATE DEPENDENT "
+                              "或参数不完整：%s",
+                              state->model->materials[i].name);
+                return state->error->code;
+            }
+        } else if (state->model->materials[i].plastic_defined &&
+                   state->model->materials[i].plastic_point_count == 0) {
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                           "材料 *PLASTIC 缺少硬化曲线数据：%s",
+                          state->model->materials[i].name);
+            return state->error->code;
+        }
+        if (state->model->materials[i].johnson_cook_rate_defined &&
+            (!state->model->materials[i].plastic_defined ||
+             state->model->materials[i].plastic_hardening !=
+                 CCX_PLASTIC_HARDENING_JOHNSON_COOK)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*RATE DEPENDENT 仅能与 HARDENING=JOHNSON COOK 的 "
+                          "*PLASTIC 配对：%s",
                           state->model->materials[i].name);
             return state->error->code;
         }

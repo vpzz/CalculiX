@@ -821,7 +821,8 @@ int ccx_model_set_plastic_hardening(CcxModel *model, ccx_int material_index,
     }
     if (hardening != CCX_PLASTIC_HARDENING_ISOTROPIC &&
         hardening != CCX_PLASTIC_HARDENING_KINEMATIC &&
-        hardening != CCX_PLASTIC_HARDENING_COMBINED) {
+        hardening != CCX_PLASTIC_HARDENING_COMBINED &&
+        hardening != CCX_PLASTIC_HARDENING_JOHNSON_COOK) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "不支持的塑性硬化类型：%d", hardening);
         return error->code;
@@ -834,6 +835,156 @@ int ccx_model_set_plastic_hardening(CcxModel *model, ccx_int material_index,
         return error->code;
     }
     material->plastic_hardening = hardening;
+    return CCX_OK;
+}
+
+/*
+ * 保存 Johnson-Cook 塑性参数并校验数据行。
+ * model：模型；material_index：材料的 0 基索引；a、b、n、m：Johnson-Cook
+ * 参数 A、B、硬化指数 n 和温度软化指数 m；thermal_defined：非零表示数据行
+ * 给出了 Tmelt（5 或 6 字段）；tmelt、ttransition：熔化温度和转变温度。
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，材料状态、组合或参数无效返回相应错误码。
+ * 要求材料已处于 HARDENING=JOHNSON COOK 的 *PLASTIC 定义序列、具有各向同性
+ * *ELASTIC，且不与蠕变、超弹性、循环硬化或各向异性热膨胀组合；A>0、B>=0、
+ * n>0、m>0，热参数必须为有限数。
+ */
+int ccx_model_set_johnson_cook(CcxModel *model, ccx_int material_index,
+                               double a, double b, double n, double m,
+                               int thermal_defined, double tmelt,
+                               double ttransition, CcxError *error)
+{
+    CcxMaterial *material;
+
+    if (model == NULL || material_index < 0 ||
+        material_index >= model->material_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "Johnson-Cook 参数引用了不存在的材料");
+        return error->code;
+    }
+    material = &model->materials[material_index];
+    if (material->plastic_hardening != CCX_PLASTIC_HARDENING_JOHNSON_COOK) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "材料未设置为 Johnson-Cook 硬化类型：%s",
+                      material->name);
+        return error->code;
+    }
+    if (material->plastic_defined || material->johnson_cook_defined) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "材料 Johnson-Cook 塑性定义重复：%s", material->name);
+        return error->code;
+    }
+    if (model_material_check_anisotropic_expansion(
+            material, "*PLASTIC", error) != CCX_OK) {
+        return error->code;
+    }
+    if (ccx_material_is_anisotropic_elastic(material)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "各向异性/正交各向异性/工程常数线弹性不支持 "
+                      "Johnson-Cook *PLASTIC：%s", material->name);
+        return error->code;
+    }
+    if (material->hyperelastic_defined || material->hyperfoam_defined) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "材料不能同时定义 Johnson-Cook *PLASTIC 和"
+                      "*HYPERELASTIC/*HYPERFOAM：%s", material->name);
+        return error->code;
+    }
+    if (material->creep_defined) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "材料不能同时定义 Johnson-Cook *PLASTIC 和 *CREEP：%s",
+                      material->name);
+        return error->code;
+    }
+    if (material->cyclic_point_count > 0) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "Johnson-Cook *PLASTIC 不支持 *CYCLIC HARDENING：%s",
+                      material->name);
+        return error->code;
+    }
+    if (!material->elastic_defined) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "Johnson-Cook *PLASTIC 前必须定义 *ELASTIC：%s",
+                      material->name);
+        return error->code;
+    }
+    if (!isfinite(a) || !(a > 0.0) || !isfinite(b) || b < 0.0 ||
+        !isfinite(n) || !(n > 0.0) || !isfinite(m) || !(m > 0.0)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "Johnson-Cook 参数要求 A>0、B>=0、n>0、m>0 且为有限数：%s",
+                      material->name);
+        return error->code;
+    }
+    if (thermal_defined) {
+        if (!isfinite(tmelt) || !isfinite(ttransition)) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "Johnson-Cook 温度参数必须为有限数：%s",
+                          material->name);
+            return error->code;
+        }
+    } else {
+        tmelt = 0.0;
+        ttransition = 0.0;
+    }
+    material->johnson_cook_a = a;
+    material->johnson_cook_b = b;
+    material->johnson_cook_n = n;
+    material->johnson_cook_m = m;
+    material->johnson_cook_thermal_defined = thermal_defined ? 1 : 0;
+    material->johnson_cook_tmelt = tmelt;
+    material->johnson_cook_ttransition = ttransition;
+    material->johnson_cook_defined = 1;
+    material->plastic_defined = 1;
+    return CCX_OK;
+}
+
+/*
+ * 保存 Johnson-Cook 率相关参数 *RATE DEPENDENT。
+ * model：模型；material_index：材料的 0 基索引；c：应变率系数 C；
+ * epsdot0：参考应变率。error：错误对象。
+ * 返回值：成功返回 CCX_OK，顺序、重复、组合或数值无效返回相应错误码。
+ * 要求材料已定义 HARDENING=JOHNSON COOK 的 *PLASTIC，C>=0 且 epsdot0>0，
+ * 均为有限数；重复定义或作用于其他硬化/无塑性材料明确报错。
+ */
+int ccx_model_set_rate_dependent(CcxModel *model, ccx_int material_index,
+                                 double c, double epsdot0, CcxError *error)
+{
+    CcxMaterial *material;
+
+    if (model == NULL || material_index < 0 ||
+        material_index >= model->material_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "*RATE DEPENDENT 引用了不存在的材料");
+        return error->code;
+    }
+    material = &model->materials[material_index];
+    if (!material->plastic_defined ||
+        material->plastic_hardening != CCX_PLASTIC_HARDENING_JOHNSON_COOK) {
+        if (material->plastic_defined) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "*RATE DEPENDENT 仅支持 HARDENING=JOHNSON COOK 的 "
+                          "*PLASTIC：%s", material->name);
+        } else {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "*RATE DEPENDENT 前必须定义 HARDENING=JOHNSON COOK "
+                          "的 *PLASTIC：%s", material->name);
+        }
+        return error->code;
+    }
+    if (material->johnson_cook_rate_defined) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "材料 *RATE DEPENDENT 定义重复：%s", material->name);
+        return error->code;
+    }
+    if (!isfinite(c) || c < 0.0 || !isfinite(epsdot0) || !(epsdot0 > 0.0)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "*RATE DEPENDENT 要求 C>=0、epsdot0>0 且为有限数：%s",
+                      material->name);
+        return error->code;
+    }
+    material->johnson_cook_c = c;
+    material->johnson_cook_epsdot0 = epsdot0;
+    material->johnson_cook_rate_defined = 1;
     return CCX_OK;
 }
 

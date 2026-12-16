@@ -11,6 +11,9 @@ int main(int argc, char *argv[])
         g_mat_workdir = argv[1];
     }
     test_material_point_j2();
+    test_johnson_cook_parser();
+    test_johnson_cook_material_point();
+    test_johnson_cook_cube_and_tangent();
     test_material_point_kinematic_combined();
     test_material_point_neo_hooke();
     test_material_point_hyperelastic_models();

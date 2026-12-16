@@ -651,3 +651,12 @@
 - 仍明确拒绝/未实现：`*DISTRIBUTING` 的 `CYCLIC SYMMETRY` 选项、`*COUPLING` 的 `ORIENTATION=` 选项、独立关键字 `*DISTRIBUTING COUPLING`；`*SURFACE,TYPE=NODE` 节点面、壳面、二维/轴对称实体面、梁/桁架/连接等其他单元表面和面节点数非 3/4/6/8 的面；非整数/越界/逆序/重复自由度数据；同参考节点或非空约束名重复定义（含与 `*KINEMATIC` 的重复）；参考节点连接单元、属于任何表面、参与刚性体/多点约束/运动耦合、受 `*BOUNDARY`、`*TEMPERATURE`、初始温度/初始位移/初始速度、预载残留载荷等非 `*CLOAD` 用法，以及参考节点残留未转换集中载荷；参考节点转动自由度受 `*CLOAD` 但未在 `*DISTRIBUTING` 数据行选择。
 - 语义限制：权重/主惯量轴/系数按参考构型计算一次，几何非线性不更新，不支持随动分布耦合；参考节点不进入活动自由度，不建模为单元节点或独立广义自由度；耦合只做静力等效载荷分配，不生成 MPC 方程；`*CLOAD` 只接受整体自由度 1～6 且仅按给定参考节点与表面节点坐标进行线性分配；参考节点位于表面几何上但不在面节点列表中是允许的（如官方算例），但不得属于表面节点集合；当前只支持三维实体单元面，不支持 `*DISTRIBUTING` 与接触/绑定/温度/刚性体等的专门组合（这些作用于参考节点的用法明确报错）。
 - 计数与验证：自建断言 49758→49849 项（`test_core` 2539→2630，+91）；官方算例 61→66 个、脚本实际 PASS 比较 139→144 项、`make test` 总 PASS 行 143→148（含阶段9集成检查 4 行）；普通干净构建完整 `make test`、ASan/UBSan 完整 `make test`、恢复普通干净构建再次完整 `make test` 均通过；未创建提交或推送。
+
+## 阶段85 Johnson-Cook 硬化与率相关塑性限制更新
+
+本节记录阶段85实现 `*PLASTIC,HARDENING=JOHNSON COOK` + `*RATE DEPENDENT,TYPE=JOHNSON COOK` 后的支持范围与限制；此前 `*PLASTIC` 行中“JOHNSON COOK 明确拒绝”的历史说明按本节更新，历史原文保留。
+
+- 新增支持：三维实体全部 8 种类型 `C3D4/C3D6/C3D8/C3D8R/C3D10/C3D15/C3D20/C3D20R` 的小应变材料非线性静力（`*STATIC`，不含 `NLGEOM`）；Johnson-Cook 屈服硬化（`A,B,n,m`）、`delta=1e-4` 小应变线性化、率相关因子 `C,epsdot0`（分段 `ln`/线性）、温度软化 `Tmelt,Ttransition,m`（4/5/6 字段）；初始温度与 `*TEMPERATURE` ramp 的总温度传递（热应变沿用 `*EXPANSION`/温度相关弹性）；工程剪应变塑性演化和累积等效塑性应变/PEEQ 输出、塑性应变率历史 `dep/dt`；对称一致切线与带保护 Newton 回映。解析正反例、单点解析/两种应变率/温度软化/卸载/切线有限差分/三维端到端/C3D8R/C3D20R 测试通过。
+- 明确拒绝/未实现：`NLGEOM` 几何非线性；全部二维实体（`CPE*`/`CPS*`/`CAX*`，入口与 `nl_solid_internal`/平面应力材料更新双重拒绝）；梁/壳/桁架/连接单元、点质量；接触/绑定；预载静力后第二分析步、模态/屈曲/动力/模态动力/稳态频响；与各向异性/正交/工程常数弹性、各向异性/正交/各向异性热膨胀、`*CREEP`、`*HYPERELASTIC`/`*HYPERFOAM`、`*CYCLIC HARDENING` 组合；JC `*PLASTIC` 缺少 `*RATE DEPENDENT` 或反之；`*RATE DEPENDENT` 用于非 JC 材料、缺失/其他 TYPE、未知选项、重复定义、先于 `*PLASTIC`；JC 参数 `n<=0`、`m<=0`、`A<=0`、`B<0`、`C<0`、`epsdot0<=0`、非有限或字段不足/多余；`*RATE DEPENDENT` 仅支持 `TYPE=JOHNSON COOK`；`*EL PRINT,SDV` 等未实现输出保持拒绝；显式动力仍为线弹性且不支持 JC。
+- 语义限定：`time_increment` 必须为正有限数（显式材料更新接口）；`dep` 为当前增量等效塑性应变，试算判据使用 `Y(ep_old,0,T)`（与旧程序按上一应变率试探不同，按本阶段约定实现）；`n` 很小/`ep` 接近 `delta` 采用线性化以消除奇异；`Tmelt<=Ttransition` 时温度因子恒 1；`T>=Tmelt` 时温度因子为 0，塑性求解因 `Y>0` 校验会明确报错；最终残差/结果重构在零时间增量时走弹性状态恢复，不产生二次塑性流动；不输出 SDV/塑性应变率、不支持 `*DISTRIBUTING`/接触等专门组合；官方 `beam8pjc`/`scheibejc` 为显式动力 + JC，不纳入本实现自动比较（官方算例保持 66 个、脚本实际 PASS 比较 144 项、`make test` 总 PASS 行 148，含阶段9集成检查 4 行）。
+- 计数与验证：自建断言 49849→49947 项（`test_material` 6405→6503，+98；其余不变）；普通干净构建完整 `make test`、ASan/UBSan 完整 `make test`、恢复普通干净构建再次完整 `make test` 均通过；未创建提交或推送。

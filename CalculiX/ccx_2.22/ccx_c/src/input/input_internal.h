@@ -49,6 +49,7 @@ typedef enum CcxBlock {
     BLOCK_ORIENTATION,
     BLOCK_DISTRIBUTION,
     BLOCK_PLASTIC,
+    BLOCK_RATE_DEPENDENT,
     BLOCK_CYCLIC_HARDENING,
     BLOCK_HYPERELASTIC,
     BLOCK_HYPERFOAM,
@@ -244,6 +245,7 @@ int parse_orientation_data(CcxParserState *state, char *fields[], int count);
 int parse_distribution_data(CcxParserState *state, char *fields[], int count);
 int parse_heading_data(CcxParserState *state, char *fields[], int count);
 int parse_plastic_data(CcxParserState *state, char *fields[], int count);
+int parse_rate_dependent_data(CcxParserState *state, char *fields[], int count);
 int parse_cyclic_data(CcxParserState *state, char *fields[], int count);
 int parse_creep_data(CcxParserState *state, char *fields[], int count);
 int parse_hyperelastic_data(CcxParserState *state, char *fields[], int count);
@@ -314,6 +316,7 @@ int handle_distribution(CcxParserState *state, const CcxKeyword *keyword);
 int resolve_pending_sections(CcxParserState *state);
 int handle_heading(CcxParserState *state, const CcxKeyword *keyword);
 int handle_plastic(CcxParserState *state, const CcxKeyword *keyword);
+int handle_rate_dependent(CcxParserState *state, const CcxKeyword *keyword);
 int handle_creep(CcxParserState *state, const CcxKeyword *keyword);
 int handle_cyclic_hardening(CcxParserState *state, const CcxKeyword *keyword);
 int handle_hyperelastic(CcxParserState *state, const CcxKeyword *keyword);

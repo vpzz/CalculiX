@@ -741,8 +741,8 @@ void test_hardening_parser_extensions(void)
     MAT_REQUIRE(build_cube_case(text, sizeof(text), material, "", "", "", "",
                                 260.0),
                 "构造 Johnson-Cook 硬化输入失败");
-    expect_parse_error("mat_err_johnson_cook.inp", text, "不支持",
-                       "Johnson-Cook 硬化应明确报错");
+    expect_parse_error("mat_err_johnson_cook.inp", text, "JOHNSON COOK",
+                       "Johnson-Cook 字段不足应明确报错");
 
     snprintf(material, sizeof(material),
              "*MATERIAL,NAME=M\n*ELASTIC\n200000.,0.3\n"
@@ -981,4 +981,3 @@ void test_creep_parser_and_errors(void)
     expect_parse_error("mat_err_creep_missing.inp", text, "数据",
                        "缺少数据行的 *CREEP 应明确报错");
 }
-

@@ -223,6 +223,12 @@ int ccx_material_plane_stress_update(
                       material->name);
         return error->code;
     }
+    if (ccx_material_is_johnson_cook(material)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "Johnson-Cook 塑性暂不支持平面应力单元：%s",
+                      material->name);
+        return error->code;
+    }
     ccx_material_history_init(&zero_history);
     history = (old_history != NULL) ? old_history : &zero_history;
     if (material->elastic_defined &&

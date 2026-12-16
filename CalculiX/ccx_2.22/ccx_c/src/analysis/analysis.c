@@ -988,6 +988,25 @@ int ccx_analysis_validate_model(const CcxModel *model,
                           model->materials[i].name);
             return error->code;
         }
+        if (model->materials[i].plastic_defined &&
+            model->materials[i].plastic_hardening ==
+                CCX_PLASTIC_HARDENING_JOHNSON_COOK &&
+            (!model->materials[i].johnson_cook_defined ||
+             !model->materials[i].johnson_cook_rate_defined)) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "Johnson-Cook *PLASTIC 缺少 *RATE DEPENDENT "
+                          "或参数不完整：%s", model->materials[i].name);
+            return error->code;
+        }
+        if (model->materials[i].johnson_cook_rate_defined &&
+            (!model->materials[i].plastic_defined ||
+             model->materials[i].plastic_hardening !=
+                 CCX_PLASTIC_HARDENING_JOHNSON_COOK)) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "*RATE DEPENDENT 仅能与 HARDENING=JOHNSON COOK 的 "
+                          "*PLASTIC 配对：%s", model->materials[i].name);
+            return error->code;
+        }
     }
     for (i = 0; i < (size_t)model->material_count; ++i) {
         if (model->materials[i].elastic_type != CCX_ELASTIC_ISOTROPIC &&

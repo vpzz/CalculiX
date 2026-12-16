@@ -525,6 +525,7 @@ int nl_solid_internal(const CcxNlElementCache *cache,
     int dof_count;
     int small_strain = cache->small_strain;
     int hyperelastic = cache->material->hyperelastic_defined;
+    int johnson_cook = ccx_material_is_johnson_cook(cache->material);
     int plane_stress =
         (dimension == 2 && nl_solid_plane_stress_type(cache->element->type));
     int plane_stress_large =
@@ -546,6 +547,12 @@ int nl_solid_internal(const CcxNlElementCache *cache,
         return error->code;
     }
     if (dimension == 2) {
+        if (johnson_cook) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "Johnson-Cook 塑性仅支持三维实体单元：%" PRId64,
+                          cache->element->id);
+            return error->code;
+        }
         if (!small_strain) {
             if (!nl_solid_2d_nlgeom_supported(cache->element->type)) {
                 ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
@@ -578,6 +585,12 @@ int nl_solid_internal(const CcxNlElementCache *cache,
                 return error->code;
             }
         }
+    }
+    if (dimension == 3 && johnson_cook && !small_strain) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "Johnson-Cook 塑性不支持几何非线性：%" PRId64,
+                      cache->element->id);
+        return error->code;
     }
     rule = ccx_solid_quadrature(cache->element->type);
     if (rule == NULL) {
@@ -856,7 +869,11 @@ int nl_solid_internal(const CcxNlElementCache *cache,
         } else {
             const CcxMaterialHistory *old =
                 (history != NULL) ? &history[point] : &zero_history;
-            if (plane_stress && small_strain) {
+            if (johnson_cook && time_increment == 0.0) {
+                status = ccx_material_johnson_cook_recover(
+                    &point_material, mechanical_strain, old,
+                    &material_result, error);
+            } else if (plane_stress && small_strain) {
                 double in_plane[3];
                 double out_of_plane = 0.0;
 
