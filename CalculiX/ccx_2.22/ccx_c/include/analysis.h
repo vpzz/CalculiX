@@ -74,6 +74,18 @@ typedef struct CcxSteadyBaseMotion {
 } CcxSteadyBaseMotion;
 
 /*
+ * *TIME POINTS 命名的输出时间点集合。
+ * values 为按升序保存的时间点数组，由分析请求拥有并由输入关键字填充；
+ * count 为时间点数量，capacity 为已分配的数组容量。
+ */
+typedef struct CcxTimePointSet {
+    char name[CCX_NAME_MAX];          /* 时间点集合名称。 */
+    double *values;                   /* 严格递增的非负时间点数组。 */
+    ccx_int count;                    /* 时间点数量。 */
+    size_t capacity;                  /* 时间点数组容量。 */
+} CcxTimePointSet;
+
+/*
  * 线性静力预载步的 DAT 打印请求快照。
  * 保存第一分析步的节点/单元/接触打印分量、频率、集合过滤与步时间，
  * 供预载后模态或屈曲结果的 .dat 输出重现预载步打印块。
@@ -204,6 +216,13 @@ typedef struct CcxAnalysisSpec {
     double modal_dynamic_time_period;           /* *MODAL DYNAMIC 分析步总时间。 */
     double modal_dynamic_min_increment;         /* *MODAL DYNAMIC 可选最小时间增量。 */
     double modal_dynamic_max_increment;         /* *MODAL DYNAMIC 可选最大时间增量。 */
+    double modal_dynamic_deltmx;                /* *MODAL DYNAMIC,DIRECT=NO 力增量上限，缺省 1e30。 */
+    int modal_dynamic_steady;                   /* *MODAL DYNAMIC 是否使用 STEADY STATE 终止判据。 */
+    double modal_dynamic_precision;             /* STEADY STATE 数据行相对位移精度。 */
+    char node_print_timepoints[CCX_NAME_MAX];   /* *NODE PRINT,TIMEPOINTS 引用的时间点集名称。 */
+    CcxTimePointSet *time_point_sets;           /* *TIME POINTS 定义的命名时间点集数组。 */
+    ccx_int time_point_set_count;               /* 时间点集数量。 */
+    size_t time_point_set_capacity;             /* 时间点集数组容量。 */
     int nlgeom;                                 /* 当前静力步是否启用几何非线性。 */
     double static_initial_increment;            /* *STATIC 初始增量比例。 */
     double static_time_period;                  /* *STATIC 分析步总时间。 */
@@ -470,6 +489,13 @@ int ccx_analysis_spec_add_modal_damping_range(CcxAnalysisSpec *spec,
 int ccx_analysis_spec_add_steady_node_print(CcxAnalysisSpec *spec,
                                             const char *nset,
                                             CcxError *error);
+int ccx_analysis_spec_add_time_point_set(CcxAnalysisSpec *spec,
+                                         const char *name, ccx_int *index,
+                                         CcxError *error);
+int ccx_analysis_spec_add_time_point(CcxAnalysisSpec *spec, ccx_int set_index,
+                                     double value, CcxError *error);
+ccx_int ccx_analysis_spec_find_time_point_set(const CcxAnalysisSpec *spec,
+                                              const char *name);
 int ccx_analysis_spec_add_steady_boundary_override(
     CcxAnalysisSpec *spec, ccx_int node_index, int dof, double value,
     CcxError *error);

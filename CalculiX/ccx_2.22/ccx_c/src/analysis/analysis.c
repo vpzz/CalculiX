@@ -28,6 +28,7 @@ void ccx_analysis_spec_init(CcxAnalysisSpec *spec)
     spec->dynamic_time_period = 1.0;
     spec->dynamic_min_increment = 1.0e-10;
     spec->dynamic_max_increment = 1.0;
+    spec->modal_dynamic_deltmx = 1.0e30;
     spec->el_print_frequency = 1.0;
     spec->node_print_frequency = 1.0;
     spec->node_file_frequency = 1;
@@ -56,6 +57,14 @@ void ccx_analysis_spec_free(CcxAnalysisSpec *spec)
     free(spec->steady_boundary_overrides);
     free(spec->steady_base_motions);
     free(spec->section_prints);
+    {
+        ccx_int i;
+
+        for (i = 0; i < spec->time_point_set_count; ++i) {
+            free(spec->time_point_sets[i].values);
+        }
+    }
+    free(spec->time_point_sets);
     ccx_analysis_spec_init(spec);
 }
 

@@ -738,3 +738,9 @@
 - 阶段85未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数（`log`/`pow`/`sqrt`/`fabs`/`isfinite`）。新增 `src/materials/material_johnson_cook.c`（474 行，加入 `Makefile` 的 `COMMON_SOURCES`）实现单积分点温度因子、分段 `xstrain`/`dxstrain`/`xrate`/`hard` 解析式、带区间保护的标量 Newton（最多 40 次、相对/绝对残差判据与二分保护）和 6x6 解析一致切线；每次更新为常量规模（6 分量矩阵乘与标量求值）运算，未调用 LAPACK/SLATEC/TOMS，不新增线性求解器或动态规模线性代数。
 - 内存与历史：`CcxMaterialHistory` 新增一个 `double plastic_strain_rate` 字段，历史数组仍按 `sizeof(CcxMaterialHistory)` `calloc/free`，提交/回滚为整结构复制；无新增动态分配、无全局状态、无新增模型数组；JC 参数直接存放在 `CcxMaterial` 中（模型释放路径无需额外释放）。`nl_solid_internal` 在 `time_increment==0` 的既有最终结果/初始刚度路径调用 `ccx_material_johnson_cook_recover` 做弹性应力恢复，避免零时间增量进入塑性回映。
 - 测试 `tests/material/test_material_johnson_cook.c`（567 行）仅使用 C 标准库与既有断言框架；切线一致性采用 6 分量应力中心差分（步长 `1e-7`）验证解析切线，无新增 Python 依赖或比较脚本修改。
+
+## 阶段86 模态动力自适应/时间点数值实现登记
+
+- 阶段86未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数（`fabs`/`fmin`/`pow`/`sqrt`/`isfinite`/`exp`/`sin`/`cos` 等）；模态动力精确积分仍复用既有 `modal_integrate_step` 闭式解，步长控制为标量运算（`tmin/tmax` 归一化、时间点二分查找 `modal_timepoint_count_le`、`fextmax` 自由方程载荷差最大值 O(free_count)），未调用 LAPACK/SLATEC/TOMS 或新增线性求解器。
+- 新增源文件 `src/analysis/analysis_modal_adaptive.c`（445 行）与内部头 `src/analysis/analysis_modal_internal.h`（64 行）承载自适应/稳态循环与时间点落点；`src/analysis/analysis_timepoints.c`（139 行）实现时间点集合动态数组（`realloc` 倍增容量，`malloc/free` 统一释放，容量溢出检查）；`src/input/input_time_points.c`（229 行）解析 `*TIME POINTS`，`GENERATE` 使用 `double` 比值上限 `1e7` 防止异常内存请求；`include/analysis.h` 的 `CcxAnalysisSpec` 持有 `time_point_sets` 并在 `ccx_analysis_spec_free` 逐个释放 `values` 后释放数组；`analysis_modal_adaptive.c` 在循环中分配两块长度 `free_count` 的载荷差分缓冲，错误路径统一释放。无全局状态、无并列线程。
+- 比较脚本 `tests/compare_modal_dynamic_examples.py` 仅使用 Python 标准库 `math`/`re`/`sys`/`pathlib`，新增 `read_displacement_history`/`compare_adaptive_displacements` 解析增量/时间/节点/三分量并做容差统计；测试仅使用 C 标准库与既有断言框架，无新增第三方依赖。

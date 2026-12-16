@@ -226,17 +226,19 @@ int parse_dynamic_data(CcxParserState *state, char *fields[], int count)
 }
 
 /*
- * 解析 *MODAL DYNAMIC 数据行：初始时间增量、总时间及可选最小/最大增量。
+ * 解析 *MODAL DYNAMIC 数据行：普通模态动力读取初始时间增量、总时间及
+ * 可选最小/最大增量；STEADY STATE 模式第二字段为相对位移精度，总时间
+ * 固定为 1e10，第一字段仍为初始时间增量。
  * state：解析器状态；fields：字段数组；count：字段数量。
  * 返回值：成功返回 CCX_OK，格式、范围或字段数量错误返回相应错误码。
- * 当前采用固定步长精确模态积分，min/max 字段保存并校验但不自适应调步。
  */
 int parse_modal_dynamic_data(CcxParserState *state, char *fields[], int count)
 {
     double initial;
-    double period;
+    double second;
     double minimum = 0.0;
     double maximum = 0.0;
+    int steady = state->spec->modal_dynamic_steady;
 
     if (state->block_data_count >= 1) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
@@ -254,16 +256,26 @@ int parse_modal_dynamic_data(CcxParserState *state, char *fields[], int count)
                       "*MODAL DYNAMIC 初始增量必须为正的有限数");
         return state->error->code;
     }
-    if (!ccx_parse_double(fields[1], &period) || !(period > 0.0) ||
-        !isfinite(period)) {
-        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*MODAL DYNAMIC 分析步总时间必须为正的有限数");
-        return state->error->code;
-    }
-    if (initial > period) {
-        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*MODAL DYNAMIC 初始增量不能大于分析步总时间");
-        return state->error->code;
+    if (steady) {
+        if (!ccx_parse_double(fields[1], &second) || !(second > 0.0) ||
+            !isfinite(second)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*MODAL DYNAMIC,STEADY STATE 的相对位移精度必须"
+                          "为正的有限数");
+            return state->error->code;
+        }
+    } else {
+        if (!ccx_parse_double(fields[1], &second) || !(second > 0.0) ||
+            !isfinite(second)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*MODAL DYNAMIC 分析步总时间必须为正的有限数");
+            return state->error->code;
+        }
+        if (initial > second) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*MODAL DYNAMIC 初始增量不能大于分析步总时间");
+            return state->error->code;
+        }
     }
     if (count >= 3 &&
         (!ccx_parse_double(fields[2], &minimum) || !(minimum > 0.0) ||
@@ -285,10 +297,16 @@ int parse_modal_dynamic_data(CcxParserState *state, char *fields[], int count)
         return state->error->code;
     }
     state->spec->modal_dynamic_initial_increment = initial;
-    state->spec->modal_dynamic_time_period = period;
+    if (steady) {
+        state->spec->modal_dynamic_precision = second;
+        state->spec->modal_dynamic_time_period = 1.0e10;
+        state->spec->step_time = 1.0e10;
+    } else {
+        state->spec->modal_dynamic_time_period = second;
+        state->spec->step_time = second;
+    }
     state->spec->modal_dynamic_min_increment = minimum;
     state->spec->modal_dynamic_max_increment = maximum;
-    state->spec->step_time = period;
     return CCX_OK;
 }
 
@@ -424,6 +442,7 @@ static void reset_second_step_requests(CcxParserState *state)
     spec->node_print_frequency = 1.0;
     spec->el_print_elset[0] = '\0';
     spec->node_print_nset[0] = '\0';
+    spec->node_print_timepoints[0] = '\0';
     spec->steady_node_print_count = 0;
     spec->contact_file_cdisp = 0;
     spec->contact_file_cstress = 0;
@@ -612,6 +631,10 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
     state->spec->modal_dynamic_time_period = 1.0;
     state->spec->modal_dynamic_min_increment = 0.0;
     state->spec->modal_dynamic_max_increment = 0.0;
+    state->spec->modal_dynamic_deltmx = 1.0e30;
+    state->spec->modal_dynamic_steady = 0;
+    state->spec->modal_dynamic_precision = 0.0;
+    state->spec->node_print_timepoints[0] = '\0';
     state->spec->dynamic_explicit = 0;
     state->spec->dynamic_direct = 0;
     state->spec->dynamic_alpha = -0.05;
@@ -941,22 +964,103 @@ int handle_buckle(CcxParserState *state, const CcxKeyword *keyword)
 }
 
 /*
+ * 比较选项名称与目标文本是否忽略空白和大小写相等。
+ * name：选项名称；target：大写目标文本。
+ * 返回值：忽略空白与大小写相等返回 1，否则返回 0。
+ */
+static int modal_option_name_equal(const char *name, const char *target)
+{
+    while (*name != '\0' || *target != '\0') {
+        while (*name != '\0' && isspace((unsigned char)*name)) {
+            ++name;
+        }
+        while (*target != '\0' && isspace((unsigned char)*target)) {
+            ++target;
+        }
+        if (*name == '\0' || *target == '\0') {
+            return *name == '\0' && *target == '\0';
+        }
+        if (toupper((unsigned char)*name) !=
+            toupper((unsigned char)*target)) {
+            return 0;
+        }
+        ++name;
+        ++target;
+    }
+    return 1;
+}
+
+/*
  * 处理 *MODAL DYNAMIC 关键字：要求前一个分析步为 *FREQUENCY,STORAGE=YES，
- * 初始化模态动力时间积分默认值并开始数据块。
+ * 解析 DIRECT、DELTMX、STEADY STATE 与 SOLVER 选项，初始化模态动力时间
+ * 积分默认值并开始数据块。
  * state：解析器状态；keyword：关键字结构。
  * 返回值：成功返回 CCX_OK，位置、步结构或选项错误返回相应错误码。
  */
 int handle_modal_dynamic(CcxParserState *state, const CcxKeyword *keyword)
 {
-    static const char *const allowed[] = {"DIRECT", "SOLVER"};
-    const char *direct_text;
-    const char *solver_text;
-    int status;
+    const char *direct_text = NULL;
+    const char *solver_text = NULL;
+    int direct_seen = 0;
+    int solver_seen = 0;
+    int deltmx_seen = 0;
+    int steady_seen = 0;
+    int direct_no = 0;
+    double deltmx = 1.0e30;
+    int option_index;
 
-    status = validate_options(keyword, allowed,
-                              sizeof(allowed) / sizeof(allowed[0]), state);
-    if (status != CCX_OK) {
-        return status;
+    for (option_index = 0; option_index < keyword->option_count;
+         ++option_index) {
+        const char *name = keyword->option_name[option_index];
+        const char *value = keyword->option_value[option_index];
+
+        if (ccx_names_equal(name, "SOLVER")) {
+            if (solver_seen) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*MODAL DYNAMIC 的 SOLVER 选项重复");
+                return state->error->code;
+            }
+            solver_seen = 1;
+            solver_text = value;
+        } else if (ccx_names_equal(name, "DIRECT")) {
+            if (direct_seen) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*MODAL DYNAMIC 的 DIRECT 选项重复");
+                return state->error->code;
+            }
+            direct_seen = 1;
+            direct_text = value;
+        } else if (ccx_names_equal(name, "DELTMX")) {
+            if (deltmx_seen) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*MODAL DYNAMIC 的 DELTMX 选项重复");
+                return state->error->code;
+            }
+            deltmx_seen = 1;
+            if (!ccx_parse_double(value, &deltmx) || !(deltmx > 0.0) ||
+                !isfinite(deltmx)) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*MODAL DYNAMIC 的 DELTMX 必须为正的有限数");
+                return state->error->code;
+            }
+        } else if (modal_option_name_equal(name, "STEADY STATE") ||
+                   modal_option_name_equal(name, "STEADYSTATE")) {
+            if (steady_seen) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*MODAL DYNAMIC 的 STEADY STATE 选项重复");
+                return state->error->code;
+            }
+            steady_seen = 1;
+            if (*value != '\0') {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*MODAL DYNAMIC 的 STEADY STATE 选项不接受取值");
+                return state->error->code;
+            }
+        } else {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*MODAL DYNAMIC 不支持选项 %s", name);
+            return state->error->code;
+        }
     }
     if (!state->spec->has_step || state->spec->step_closed) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
@@ -976,20 +1080,21 @@ int handle_modal_dynamic(CcxParserState *state, const CcxKeyword *keyword)
                       "同一分析步中分析类型重复定义");
         return state->error->code;
     }
-    direct_text = find_option(keyword, "DIRECT");
     if (direct_text != NULL && *direct_text != '\0') {
         if (ccx_names_equal(direct_text, "NO")) {
-            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "*MODAL DYNAMIC,DIRECT=NO 自适应时间步暂未实现");
-            return state->error->code;
-        }
-        if (!ccx_names_equal(direct_text, "YES")) {
+            direct_no = 1;
+        } else if (!ccx_names_equal(direct_text, "YES")) {
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                          "*MODAL DYNAMIC 的 DIRECT 选项只支持无值或 YES");
+                          "*MODAL DYNAMIC 的 DIRECT 选项只支持 NO、无值或 "
+                          "YES");
             return state->error->code;
         }
     }
-    solver_text = find_option(keyword, "SOLVER");
+    if (deltmx_seen && !direct_no) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*MODAL DYNAMIC 的 DELTMX 仅允许与 DIRECT=NO 同时使用");
+        return state->error->code;
+    }
     if (solver_text != NULL) {
         if (*solver_text == '\0') {
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
@@ -1006,11 +1111,14 @@ int handle_modal_dynamic(CcxParserState *state, const CcxKeyword *keyword)
         }
     }
     state->spec->has_modal_dynamic = 1;
-    state->spec->modal_dynamic_direct = 1;
+    state->spec->modal_dynamic_direct = direct_no ? 0 : 1;
     state->spec->modal_dynamic_initial_increment = 1.0;
     state->spec->modal_dynamic_time_period = 1.0;
     state->spec->modal_dynamic_min_increment = 0.0;
     state->spec->modal_dynamic_max_increment = 0.0;
+    state->spec->modal_dynamic_deltmx = deltmx_seen ? deltmx : 1.0e30;
+    state->spec->modal_dynamic_steady = steady_seen ? 1 : 0;
+    state->spec->modal_dynamic_precision = 0.0;
     begin_block(state, BLOCK_MODAL_DYNAMIC);
     return CCX_OK;
 }

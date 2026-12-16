@@ -6,6 +6,7 @@
 
 #include "dynamics_internal.h"
 #include "analysis_modal_base.h"
+#include "analysis_modal_internal.h"
 
 /*
  * 判断模型中是否包含阻尼器单元。
@@ -68,6 +69,7 @@ static void modal_clear_frequency_outputs(CcxAnalysisSpec *spec,
     spec->node_print_frequency = 1.0;
     spec->el_print_frequency = 1.0;
     spec->node_print_nset[0] = '\0';
+    spec->node_print_timepoints[0] = '\0';
     spec->el_print_elset[0] = '\0';
     spec->contact_file_cdisp = 0;
     spec->contact_file_cstress = 0;
@@ -634,9 +636,9 @@ cleanup:
  * modes：模态结果；external：长度 global_dof_count 的整体外载荷；
  * mode_count：模态数；global_dof_count：整体自由度数；forces：输出广义力。
  */
-static void modal_project_forces(const CcxEigenResult *modes,
-                                 const double *external, ccx_int mode_count,
-                                 size_t global_dof_count, double *forces)
+void ccx_modal_project_forces(const CcxEigenResult *modes,
+                              const double *external, ccx_int mode_count,
+                              size_t global_dof_count, double *forces)
 {
     ccx_int mode;
     size_t d;
@@ -662,9 +664,9 @@ static void modal_project_forces(const CcxEigenResult *modes,
  * 广义力；q、v：输入为增量起点的模态位移/速度，输出为终点的模态位移/速度；
  * a：输出终点模态加速度；error：错误对象。返回值：成功返回 CCX_OK。
  */
-static int modal_integrate_step(double omega, double zeta, double h,
-                                double f0, double f1, double *q, double *v,
-                                double *a, CcxError *error)
+int ccx_modal_integrate_step(double omega, double zeta, double h, double f0,
+                             double f1, double *q, double *v, double *a,
+                             CcxError *error)
 {
     double q0 = *q;
     double v0 = *v;
@@ -782,11 +784,11 @@ static int modal_integrate_step(double omega, double zeta, double h,
  * modes：模态结果；mode_count：模态数；global_dof_count：整体自由度数；
  * q、v、a：模态位移、速度、加速度；u、vel、acc：输出整体状态向量。
  */
-static void modal_assemble_global(const CcxEigenResult *modes,
-                                  ccx_int mode_count, size_t global_dof_count,
-                                  const double *q, const double *v,
-                                  const double *a, double *u, double *vel,
-                                  double *acc)
+void ccx_modal_assemble_global(const CcxEigenResult *modes,
+                               ccx_int mode_count, size_t global_dof_count,
+                               const double *q, const double *v,
+                               const double *a, double *u, double *vel,
+                               double *acc)
 {
     ccx_int mode;
     size_t d;
@@ -810,8 +812,8 @@ static void modal_assemble_global(const CcxEigenResult *modes,
  * 由整体状态提取自由方程向量（仅基本自由方程分量，约束依赖项由后续展开恢复）。
  * system：动力系统；global：整体向量；free_vector：输出自由方程向量。
  */
-static void modal_extract_free(const CcxDynamicSystem *system,
-                               const double *global, double *free_vector)
+void ccx_modal_extract_free(const CcxDynamicSystem *system,
+                            const double *global, double *free_vector)
 {
     ccx_int g;
 
@@ -1038,6 +1040,21 @@ int ccx_analyze_modal_dynamic(const CcxModel *model,
                       "*MODAL DYNAMIC 最小增量不能大于最大增量");
         return error->code;
     }
+    if (spec->modal_dynamic_steady &&
+        (!(spec->modal_dynamic_precision > 0.0) ||
+         !isfinite(spec->modal_dynamic_precision))) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "*MODAL DYNAMIC,STEADY STATE 的相对位移精度必须为正"
+                      "有限数");
+        return error->code;
+    }
+    if (spec->modal_dynamic_direct == 0 &&
+        (!(spec->modal_dynamic_deltmx > 0.0) ||
+         !isfinite(spec->modal_dynamic_deltmx))) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "*MODAL DYNAMIC,DIRECT=NO 的 DELTMX 必须为正有限数");
+        return error->code;
+    }
     status = modal_build_system(model, spec, &system, error);
     if (status != CCX_OK) {
         goto cleanup;
@@ -1139,6 +1156,14 @@ int ccx_analyze_modal_dynamic(const CcxModel *model,
                        spec->steady_boundary_override_count > 0)
                           ? 1
                           : 0;
+    if (has_base_motion &&
+        (spec->modal_dynamic_direct == 0 || spec->modal_dynamic_steady)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "*MODAL DYNAMIC,DIRECT=NO 或 STEADY STATE 暂不支持与 "
+                      "*BASE MOTION 或步内 *BOUNDARY,AMPLITUDE 组合");
+        status = error->code;
+        goto cleanup;
+    }
     if (has_base_motion) {
         status = ccx_modal_build_base_bases(model, spec, &system, modes,
                                             global_dof_count,
@@ -1165,7 +1190,8 @@ int ccx_analyze_modal_dynamic(const CcxModel *model,
     system.loads.total_time_offset = 0.0;
     dyn_evaluate_load_vector(model, &system.loads, 0.0, free_count,
                              (ccx_int)global_dof_count, NULL, external);
-    modal_project_forces(modes, external, mode_count, global_dof_count, f0);
+    ccx_modal_project_forces(modes, external, mode_count, global_dof_count,
+                             f0);
     if (has_base_motion) {
         status = ccx_modal_base_force(model, &base_bases, modes, omega, zeta,
                                       base_rayleigh_damping,
@@ -1181,6 +1207,43 @@ int ccx_analyze_modal_dynamic(const CcxModel *model,
                          : 100000;
     stride = dyn_output_stride(spec);
     store_energy = spec->el_file_ener;
+    if (spec->modal_dynamic_direct == 0 || spec->modal_dynamic_steady) {
+        CcxModalLoopContext loop;
+
+        memset(&loop, 0, sizeof(loop));
+        loop.model = model;
+        loop.spec = spec;
+        loop.system = &system;
+        loop.modes = modes;
+        loop.result = result;
+        loop.u_free = u_free;
+        loop.v_free = v_free;
+        loop.a_free = a_free;
+        loop.u_global = u_global;
+        loop.v_global = v_global;
+        loop.a_global = a_global;
+        loop.external = external;
+        loop.f0 = f0;
+        loop.f1 = f1;
+        loop.q = q;
+        loop.v = v;
+        loop.a = a;
+        loop.omega = omega;
+        loop.zeta = zeta;
+        loop.mode_count = mode_count;
+        loop.free_count = free_count;
+        loop.max_increments = max_increments;
+        loop.stride = stride;
+        loop.global_dof_count = global_dof_count;
+        loop.store_energy = store_energy;
+        loop.initial_step = initial_step;
+        loop.period = period;
+        status = ccx_modal_run_variable_loop(&loop, &increment, &min_step,
+                                             &max_step, error);
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
+    } else {
     while (time < period - 1.0e-12 * period) {
         double remaining = period - time;
         double step = (remaining < initial_step) ? remaining : initial_step;
@@ -1204,8 +1267,8 @@ int ccx_analyze_modal_dynamic(const CcxModel *model,
         }
         dyn_evaluate_load_vector(model, &system.loads, t_new, free_count,
                                  (ccx_int)global_dof_count, NULL, external);
-        modal_project_forces(modes, external, mode_count, global_dof_count,
-                             f1);
+        ccx_modal_project_forces(modes, external, mode_count,
+                                 global_dof_count, f1);
         if (has_base_motion) {
             status = ccx_modal_base_force(model, &base_bases, modes, omega,
                                           zeta, base_rayleigh_damping,
@@ -1217,23 +1280,23 @@ int ccx_analyze_modal_dynamic(const CcxModel *model,
             }
         }
         for (mode = 0; mode < mode_count; ++mode) {
-            status = modal_integrate_step(omega[mode], zeta[mode], step,
-                                          f0[mode], f1[mode], &q[mode],
-                                          &v[mode], &a[mode], error);
+            status = ccx_modal_integrate_step(
+                omega[mode], zeta[mode], step, f0[mode], f1[mode],
+                &q[mode], &v[mode], &a[mode], error);
             if (status != CCX_OK) {
                 goto cleanup;
             }
         }
-        modal_assemble_global(modes, mode_count, global_dof_count, q, v, a,
-                              u_global, v_global, a_global);
+        ccx_modal_assemble_global(modes, mode_count, global_dof_count, q, v,
+                                  a, u_global, v_global, a_global);
         time = t_new;
         ++increment;
         if ((stride > 0 && (increment % stride) == 0) ||
             time >= period - 1.0e-12 * period) {
             if (!has_base_motion) {
-                modal_extract_free(&system, u_global, u_free);
-                modal_extract_free(&system, v_global, v_free);
-                modal_extract_free(&system, a_global, a_free);
+                ccx_modal_extract_free(&system, u_global, u_free);
+                ccx_modal_extract_free(&system, v_global, v_free);
+                ccx_modal_extract_free(&system, a_global, a_free);
                 status = dyn_store_snapshot(model, &system, result, u_free,
                                             v_free, a_free, time, increment,
                                             store_energy, error);
@@ -1274,6 +1337,7 @@ int ccx_analyze_modal_dynamic(const CcxModel *model,
             f0 = f1;
             f1 = swap;
         }
+    }
     }
     if (result->dynamic_output_count <= 0) {
         ccx_error_set(error, CCX_ERR_SOLVER, 0, "模态动力分析没有生成结果快照");

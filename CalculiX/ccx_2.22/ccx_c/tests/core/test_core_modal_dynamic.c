@@ -363,7 +363,23 @@ void test_modal_dynamic_parser(void)
     snprintf(text, sizeof(text), "%s%s", base, first_step_load);
     expect_parse_failure("modal_first_step_load.inp", text, "CLOAD");
     snprintf(text, sizeof(text), "%s%s", base, outer_direct_no);
-    expect_parse_failure("modal_direct_no.inp", text, "DIRECT=NO");
+    {
+        CcxModel direct_model;
+        CcxAnalysisSpec direct_spec;
+        CcxError direct_error;
+
+        ccx_error_init(&direct_error);
+        ccx_model_init(&direct_model);
+        ccx_analysis_spec_init(&direct_spec);
+        status = parse_text_case("modal_direct_no.inp", text, &direct_model,
+                                 &direct_spec, &direct_error);
+        CHECK(status == CCX_OK, direct_error.message);
+        CHECK(direct_spec.modal_dynamic_direct == 0 &&
+                  fabs(direct_spec.modal_dynamic_deltmx - 1.0e30) < 1.0e29,
+              "DIRECT=NO 应启用自适应步长并保存缺省 DELTMX");
+        ccx_analysis_spec_free(&direct_spec);
+        ccx_model_free(&direct_model);
+    }
     snprintf(text, sizeof(text), "%s%s", base, bad_option);
     expect_parse_failure("modal_bad_option.inp", text, "不支持");
     snprintf(text, sizeof(text), "%s%s", base, unsupported_storage);

@@ -62,6 +62,7 @@ typedef enum CcxBlock {
     BLOCK_FREQUENCY,
     BLOCK_BUCKLE,
     BLOCK_MODAL_DYNAMIC,
+    BLOCK_TIME_POINTS,
     BLOCK_STEADY_STATE,
     BLOCK_MODAL_DAMPING,
     BLOCK_BASE_MOTION,
@@ -192,6 +193,8 @@ typedef struct CcxParserState {
     CcxShellLayer shell_layers[CCX_SHELL_MAX_LAYERS];     /* 复合壳截面暂存层记录。 */
     int shell_layer_count;                                /* 复合壳暂存层数。 */
     ccx_int active_amplitude;                             /* 当前振幅索引，无则为 -1。 */
+    ccx_int active_time_point_set;                        /* 当前 *TIME POINTS 集合索引，无则为 -1。 */
+    int time_point_generate;                              /* 当前 *TIME POINTS 是否使用 GENERATE 模式。 */
     ccx_int load_amplitude;                               /* 当前载荷块的振幅索引，无则为 -1。 */
     int load_case;                                        /* 当前载荷块的载荷工况：1 实部（缺省），2 稳态虚部。 */
     ccx_int boundary_amplitude;                           /* 当前 *BOUNDARY 的振幅索引，无则为 -1。 */
@@ -297,6 +300,9 @@ int parse_buckle_data(CcxParserState *state, char *fields[], int count);
 int parse_static_data(CcxParserState *state, char *fields[], int count);
 int parse_dynamic_data(CcxParserState *state, char *fields[], int count);
 int parse_modal_dynamic_data(CcxParserState *state, char *fields[], int count);
+int handle_time_points(CcxParserState *state, const CcxKeyword *keyword);
+int parse_time_points_data(CcxParserState *state, char *fields[], int count);
+int finish_time_points_block(CcxParserState *state, size_t line);
 int parse_steady_state_data(CcxParserState *state, char *fields[], int count);
 int parse_modal_damping_data(CcxParserState *state, char *fields[], int count);
 int parse_modal_damping_rayleigh_line(CcxParserState *state, char *line);

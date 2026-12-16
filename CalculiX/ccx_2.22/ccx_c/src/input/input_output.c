@@ -321,6 +321,11 @@ int handle_el_print(CcxParserState *state, const CcxKeyword *keyword)
     const char *totals;
     int status;
 
+    if (find_option(keyword, "TIMEPOINTS") != NULL) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*EL PRINT 的 TIMEPOINTS 输出本阶段尚未实现");
+        return state->error->code;
+    }
     if (!state->spec->has_step ||
         !(state->spec->has_static || state->spec->has_frequency ||
           state->spec->has_buckle || state->spec->has_dynamic ||
@@ -428,9 +433,11 @@ int handle_el_print(CcxParserState *state, const CcxKeyword *keyword)
  */
 int handle_node_print(CcxParserState *state, const CcxKeyword *keyword)
 {
-    static const char *const allowed[] = {"NSET", "FREQUENCY"};
+    static const char *const allowed[] = {"NSET", "FREQUENCY",
+                                          "TIMEPOINTS"};
     const char *nset;
     const char *frequency;
+    const char *timepoints;
     int status;
 
     if (!state->spec->has_step ||
@@ -476,6 +483,46 @@ int handle_node_print(CcxParserState *state, const CcxKeyword *keyword)
         return state->error->code;
     }
     frequency = find_option(keyword, "FREQUENCY");
+    timepoints = find_option(keyword, "TIMEPOINTS");
+    if (timepoints != NULL) {
+        ccx_int timepoint_index;
+
+        if (*timepoints == '\0') {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*NODE PRINT 的 TIMEPOINTS 不能为空");
+            return state->error->code;
+        }
+        if (!state->spec->has_modal_dynamic ||
+            state->spec->modal_dynamic_direct != 0) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*NODE PRINT,TIMEPOINTS 仅允许用于 "
+                          "*MODAL DYNAMIC,DIRECT=NO 分析步");
+            return state->error->code;
+        }
+        if (frequency != NULL) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*NODE PRINT 的 TIMEPOINTS 与 FREQUENCY 不能同时"
+                          "使用");
+            return state->error->code;
+        }
+        if (strlen(timepoints) >=
+            sizeof(state->spec->node_print_timepoints)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "TIMEPOINTS 名称过长");
+            return state->error->code;
+        }
+        timepoint_index = ccx_analysis_spec_find_time_point_set(
+            state->spec, timepoints);
+        if (timepoint_index == CCX_INDEX_NONE) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*NODE PRINT 引用了未知的时间点集：%s",
+                          timepoints);
+            return state->error->code;
+        }
+        snprintf(state->spec->node_print_timepoints,
+                 sizeof(state->spec->node_print_timepoints), "%s",
+                 timepoints);
+    }
     if (frequency != NULL) {
         if (state->spec->has_steady_state) {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
@@ -823,6 +870,11 @@ int handle_contact_print(CcxParserState *state, const CcxKeyword *keyword)
     const char *totals;
     int status;
 
+    if (find_option(keyword, "TIMEPOINTS") != NULL) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*CONTACT PRINT 的 TIMEPOINTS 输出本阶段尚未实现");
+        return state->error->code;
+    }
     if (!state->spec->has_step || !state->spec->has_static ||
         state->spec->step_closed) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,

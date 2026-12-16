@@ -67,6 +67,11 @@ int handle_section_print(CcxParserState *state, const CcxKeyword *keyword)
     ccx_int surface_index;
     int status;
 
+    if (find_option(keyword, "TIMEPOINTS") != NULL) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*SECTION PRINT 的 TIMEPOINTS 输出本阶段尚未实现");
+        return state->error->code;
+    }
     if (!state->spec->has_step || !state->spec->has_static ||
         state->spec->step_closed) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,

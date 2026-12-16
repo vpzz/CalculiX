@@ -399,6 +399,9 @@ static int finish_block(CcxParserState *state)
     case BLOCK_SECTION_PRINT:
         status = finish_section_print_block(state, line);
         break;
+    case BLOCK_TIME_POINTS:
+        status = finish_time_points_block(state, line);
+        break;
     case BLOCK_DENSITY:
     case BLOCK_FREQUENCY:
     case BLOCK_BUCKLE:
@@ -1002,6 +1005,9 @@ static int process_data_line(CcxParserState *state, char *line)
     case BLOCK_MODAL_DYNAMIC:
         status = parse_modal_dynamic_data(state, fields, count);
         break;
+    case BLOCK_TIME_POINTS:
+        status = parse_time_points_data(state, fields, count);
+        break;
     case BLOCK_STEADY_STATE:
         status = parse_steady_state_data(state, fields, count);
         break;
@@ -1151,6 +1157,10 @@ static int process_keyword_line(CcxParserState *state, char *line)
     if (!ccx_names_equal(keyword.keyword, "*AMPLITUDE")) {
         state->active_amplitude = CCX_INDEX_NONE;
     }
+    if (!ccx_names_equal(keyword.keyword, "*TIME POINTS")) {
+        state->active_time_point_set = CCX_INDEX_NONE;
+        state->time_point_generate = 0;
+    }
     if (!ccx_names_equal(keyword.keyword, "*SURFACE INTERACTION") &&
         !ccx_names_equal(keyword.keyword, "*SURFACE BEHAVIOR") &&
         !ccx_names_equal(keyword.keyword, "*FRICTION")) {
@@ -1211,6 +1221,8 @@ static int process_keyword_line(CcxParserState *state, char *line)
         status = handle_steady_state(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*MODAL DAMPING")) {
         status = handle_modal_damping(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*TIME POINTS")) {
+        status = handle_time_points(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*BASE MOTION") ||
                ccx_names_equal(keyword.keyword, "*BASEMOTION")) {
         status = handle_base_motion(state, &keyword);
@@ -1372,6 +1384,17 @@ static int validate_final_state(CcxParserState *state)
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                       "*STEADY STATE DYNAMICS 需要前一个 "
                       "*FREQUENCY,STORAGE=YES 分析步");
+        return state->error->code;
+    }
+    if (state->spec->node_print_timepoints[0] != '\0' &&
+        (!state->spec->has_modal_dynamic ||
+         state->spec->modal_dynamic_direct != 0 ||
+         ccx_analysis_spec_find_time_point_set(
+             state->spec, state->spec->node_print_timepoints) ==
+             CCX_INDEX_NONE)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*NODE PRINT,TIMEPOINTS 仅支持引用了已定义时间点集的 "
+                      "*MODAL DYNAMIC,DIRECT=NO 分析步");
         return state->error->code;
     }
     if (!state->spec->step_closed) {
@@ -1686,6 +1709,7 @@ int ccx_input_parse_file(const char *path, CcxModel *model, CcxAnalysisSpec *spe
     state.coupling_surface = CCX_INDEX_NONE;
     state.distributing_rotational_mask = 0;
     state.active_amplitude = CCX_INDEX_NONE;
+    state.active_time_point_set = CCX_INDEX_NONE;
     state.load_amplitude = CCX_INDEX_NONE;
     state.boundary_amplitude = CCX_INDEX_NONE;
     state.section_orientation_index = CCX_INDEX_NONE;

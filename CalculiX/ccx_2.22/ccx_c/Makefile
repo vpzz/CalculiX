@@ -61,11 +61,13 @@ COMMON_SOURCES = \
 	src/solver/solver_spooles.c \
 	src/solver/solver_arpack.c \
 	src/analysis/analysis.c \
+	src/analysis/analysis_timepoints.c \
 	src/analysis/analysis_coupling.c \
 	src/analysis/analysis_results.c \
 	src/analysis/analysis_static.c \
 	src/analysis/analysis_eigen.c \
 	src/analysis/analysis_modal.c \
+	src/analysis/analysis_modal_adaptive.c \
 	src/analysis/analysis_modal_base.c \
 	src/analysis/analysis_steady.c \
 	src/analysis/analysis_steady_boundary.c \
@@ -86,6 +88,7 @@ COMMON_SOURCES = \
 	src/input/input_coupling.c \
 	src/input/input_rigid.c \
 	src/input/input_step.c \
+	src/input/input_time_points.c \
 	src/input/input_steady.c \
 	src/input/input_output.c \
 	src/input/input_section_print.c \
@@ -114,6 +117,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_spring_nonlinear.c \
 	tests/core/test_core_empty_print_zero_free.c \
 	tests/core/test_core_modal_dynamic.c \
+	tests/core/test_core_modal_adaptive.c \
 	tests/core/test_core_steady_state.c \
 	tests/core/test_core_steady_file.c \
 	tests/core/test_core_steady_phs.c \
@@ -237,6 +241,7 @@ DYNAMICS_TEST_SOURCES = \
 	tests/dynamics/test_dynamics_2d_anisotropic.c \
 	tests/dynamics/test_dynamics_spring_nonlinear.c \
 	tests/dynamics/test_dynamics_modal.c \
+	tests/dynamics/test_dynamics_modal_adaptive.c \
 	tests/dynamics/test_dynamics_steady.c \
 	tests/dynamics/test_dynamics_steady_structural.c \
 	tests/dynamics/test_dynamics_steady_dashpot.c \

@@ -48,6 +48,17 @@ for CASE in beamdy1 beamdy7 beamdy2 beamdy3 beamdy4 beamdy5 beamdy6; do
     python3 "$SCRIPT_DIR/compare_modal_dynamic_examples.py" "$CASE" \
         "$OFFICIAL_TEST_DIR/$CASE.dat.ref" "$OUTPUT_DIR/$CASE.dat"
 done
+for CASE in beamdy14 beamdy15 beamdy16 beamdy17; do
+    OUTPUT_DIR="$PROJECT_DIR/tests/output/dynamics/$CASE"
+    rm -rf "$OUTPUT_DIR"
+    mkdir -p "$OUTPUT_DIR"
+    (
+        cd "$OUTPUT_DIR"
+        "$CCX_C" "$OFFICIAL_TEST_DIR/$CASE.inp" > run.log
+    )
+    python3 "$SCRIPT_DIR/compare_modal_dynamic_examples.py" "$CASE" \
+        "$OFFICIAL_TEST_DIR/$CASE.dat.ref" "$OUTPUT_DIR/$CASE.dat"
+done
 OUTPUT_DIR="$PROJECT_DIR/tests/output/dynamics/beamfstrucdamp"
 rm -rf "$OUTPUT_DIR"
 mkdir -p "$OUTPUT_DIR"

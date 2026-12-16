@@ -41,6 +41,9 @@ int main(int argc, char **argv)
     test_empty_print_block_parser();
     test_spring_active_mask_translations();
     test_modal_dynamic_parser();
+    test_modal_adaptive_parser();
+    test_time_points_parser();
+    test_node_print_timepoints_parser();
     test_steady_state_parser_positive();
     test_steady_state_parser_errors();
     test_steady_file_parser_positive();
