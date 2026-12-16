@@ -38,6 +38,17 @@ int parse_el_print_data(CcxParserState *state, char *fields[], int count)
         return state->error->code;
     }
     for (i = 0; i < count; ++i) {
+        if (state->spec->el_print_totals == 1 &&
+            (ccx_names_equal(fields[i], "S") ||
+             ccx_names_equal(fields[i], "E") ||
+             ccx_names_equal(fields[i], "PEEQ") ||
+             ccx_names_equal(fields[i], "CENT") ||
+             ccx_names_equal(fields[i], "COORD"))) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*EL PRINT,TOTALS=YES 目前仅支持 ELSE/ELKE/EVOL "
+                          "逐单元与总量输出，不支持 %s", fields[i]);
+            return state->error->code;
+        }
         if (ccx_names_equal(fields[i], "S")) {
             state->spec->el_print_s = 1;
         } else if (ccx_names_equal(fields[i], "E")) {
@@ -75,10 +86,10 @@ int parse_el_print_data(CcxParserState *state, char *fields[], int count)
                               "*MODAL DYNAMIC 分析", fields[i]);
                 return state->error->code;
             }
-            if (state->spec->el_print_totals != 2) {
+            if (state->spec->el_print_totals == 0) {
                 ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                              "*EL PRINT 的 %s 目前仅支持 TOTALS=ONLY "
-                              "总量输出", fields[i]);
+                              "*EL PRINT 的 %s 仅支持配合 TOTALS=YES 或 "
+                              "ONLY 输出", fields[i]);
                 return state->error->code;
             }
             if (ccx_names_equal(fields[i], "ELSE")) {
@@ -384,10 +395,7 @@ int handle_el_print(CcxParserState *state, const CcxKeyword *keyword)
         if (ccx_names_equal(totals, "ONLY")) {
             state->spec->el_print_totals = 2;
         } else if (ccx_names_equal(totals, "YES")) {
-            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "*EL PRINT,TOTALS=YES 的逐单元与总量输出暂未实现，"
-                          "仅支持 TOTALS=ONLY");
-            return state->error->code;
+            state->spec->el_print_totals = 1;
         } else {
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                           "*EL PRINT 的 TOTALS 仅支持 YES 或 ONLY");
@@ -400,6 +408,12 @@ int handle_el_print(CcxParserState *state, const CcxKeyword *keyword)
         !state->spec->has_modal_dynamic) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                       "*EL PRINT,TOTALS=ONLY 目前仅支持 *MODAL DYNAMIC 分析");
+        return state->error->code;
+    }
+    if (state->spec->el_print_totals == 1 &&
+        !state->spec->has_modal_dynamic) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*EL PRINT,TOTALS=YES 目前仅支持 *MODAL DYNAMIC 分析");
         return state->error->code;
     }
     state->el_print_seen = 1;

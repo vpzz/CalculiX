@@ -355,6 +355,9 @@ typedef struct CcxStaticResult {
     double *dynamic_total_internal_energy; /* 每个快照所选单元总内能，长度快照数。 */
     double *dynamic_total_kinetic_energy; /* 每个快照所选单元总动能，长度快照数。 */
     double *dynamic_total_volume;       /* 每个快照所选单元总体积，长度快照数。 */
+    double *dynamic_element_internal_energy; /* 逐单元内能，长度单元数×快照数，按快照连续存放。 */
+    double *dynamic_element_kinetic_energy; /* 逐单元动能，长度单元数×快照数，按快照连续存放。 */
+    double *dynamic_element_volume;     /* 逐单元体积，长度单元数×快照数，按快照连续存放。 */
     double dynamic_critical_time_step;  /* 显式计算稳定临界时间步，0 表示无刚度限制。 */
     double dynamic_min_time_step;       /* 实际使用的最小时间增量。 */
     double dynamic_max_time_step;       /* 实际使用的最大时间增量。 */

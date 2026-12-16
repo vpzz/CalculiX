@@ -719,3 +719,9 @@
 - 阶段82未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数。每个保存快照对所选 ELSET 单元复用 `dyn_element_local_matrices` 形成局部刚度/一致质量矩阵，按 `0.5*u_e^T*K_e*u_e`、`0.5*v_e^T*M_e*v_e` 做 O(n_local²) 标量矩阵-向量乘（局部自由度 ≤120）；体积对三维实体按既有积分规则逐积分点求 `weight*|J|`（C3D20R 8 点），总计算量 O(快照数×所选单元数×局部自由度²)，仅在请求总量时执行，不影响无总量请求的模态动力路径。
 - `CcxAnalysisSpec` 新增 4 个整型标志；`CcxStaticResult` 新增 3 个长度 `dynamic_output_count` 的双精度数组（`calloc` 分配、`free` 释放），局部矩阵缓冲以 `CCX_MAX_ELEMENT_DOFS²` 双精度数为界由 `malloc/free` 复用，无全局状态、无新增持久矩阵分解或求解器调用；`SOLVER=ITERATIVE SCALING/CHOLESKY` 仅解析接受，实际线性求解仍由内部既有路径完成。
 - 官方比较脚本 `tests/compare_modal_dynamic_examples.py` 仅使用 Python 标准库（新增总量块正则解析与 `math.isclose(rel_tol=1e-4, abs_tol=1e-8)` 比较）；C 测试仅使用标准库与既有断言框架，无新增第三方依赖。
+
+## 阶段83逐单元能量/体积输出数值实现登记
+
+- 阶段83未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库函数。逐单元计算复用阶段82 `modal_snapshot_energy_totals` 的单元循环与 `dyn_element_local_matrices` 局部矩阵（局部自由度 ≤120），在原有 `0.5*u_e^T*K_e*u_e`/`0.5*v_e^T*M_e*v_e` O(n_local²) 标量乘与三维实体体积积分上增加 O(1) 写入逐单元数组，总计算量与阶段82一致；未选中单元仅写 0 不构造矩阵。`TOTALS=ONLY` 不分配逐单元数组，无额外内存开销。
+- `CcxStaticResult` 新增 3 个逐单元双精度数组，长度 `element_count * dynamic_output_count`，仅当 `TOTALS=YES` 且请求对应分量时 `calloc` 分配，由 `ccx_static_result_free` `free`；单次快照索引 `snapshot*element_count + element` 为 O(1) 算术；无全局状态、无新增矩阵分解或求解器调用。输出逐单元块按模型单元 O(element_count) 扫描并 O(集合成员数×选中判定) 过滤（小规模模型），行格式 `%10lld %13.6E` 不引入新数值库。
+- 测试仅使用 C 标准库与既有断言框架，无新增 Python 依赖或比较脚本修改；官方比较脚本未修改。

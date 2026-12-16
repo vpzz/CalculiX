@@ -54,6 +54,9 @@ void ccx_static_result_free(CcxStaticResult *result)
     free(result->dynamic_total_internal_energy);
     free(result->dynamic_total_kinetic_energy);
     free(result->dynamic_total_volume);
+    free(result->dynamic_element_internal_energy);
+    free(result->dynamic_element_kinetic_energy);
+    free(result->dynamic_element_volume);
     ccx_static_result_init(result);
 }
 

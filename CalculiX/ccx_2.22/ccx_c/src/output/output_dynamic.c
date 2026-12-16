@@ -69,6 +69,174 @@ failure:
 }
 
 /*
+ * 解析 *EL PRINT 能量输出使用的 ELSET 名称。
+ * model：模型；spec：分析请求；set_name：输出集合名（未指定时为 ALL）；
+ * error：错误对象。返回值：成功返回 CCX_OK，集合不存在返回模型错误。
+ */
+static int dynamic_energy_set_name(const CcxModel *model,
+                                   const CcxAnalysisSpec *spec,
+                                   const char **set_name, CcxError *error)
+{
+    *set_name = "ALL";
+    if (spec->el_print_elset[0] != '\0') {
+        ccx_int set_index =
+            ccx_model_find_element_set(model, spec->el_print_elset);
+        if (set_index == CCX_INDEX_NONE) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "单元打印集合不存在");
+            return error->code;
+        }
+        *set_name = model->element_sets[set_index].name;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 判断指定单元是否属于 *EL PRINT 能量输出的 ELSET 选择集合。
+ * model：模型；spec：分析请求；element_index：单元数组索引；
+ * selected：输出是否选中；error：错误对象。空集合名选择全部单元。
+ * 返回值：成功返回 CCX_OK，集合不存在返回模型错误。
+ */
+static int dynamic_energy_element_selected(const CcxModel *model,
+                                           const CcxAnalysisSpec *spec,
+                                           size_t element_index,
+                                           int *selected, CcxError *error)
+{
+    ccx_int set_index;
+    size_t i;
+
+    if (spec->el_print_elset[0] == '\0') {
+        *selected = 1;
+        return CCX_OK;
+    }
+    set_index = ccx_model_find_element_set(model, spec->el_print_elset);
+    if (set_index == CCX_INDEX_NONE) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "单元打印集合不存在");
+        return error->code;
+    }
+    *selected = 0;
+    for (i = 0; i < (size_t)model->element_sets[set_index].count; ++i) {
+        if (model->elements[element_index].id ==
+            model->element_sets[set_index].ids[i]) {
+            *selected = 1;
+            break;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 写出模态动力某个快照的单个逐单元能量/体积 DAT 块。
+ * model：模型；spec：分析请求；values：逐单元数值数组，长度
+ * element_count*dynamic_output_count，按快照连续；snapshot：快照索引；
+ * time：分析步时间；title：块标题前缀；file：输出文件；error：错误对象。
+ * 仅按模型单元顺序写选中 ELSET 单元，行格式为 "%10单元号 %13.6E"。
+ * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+static int write_dat_energy_element_block(const CcxModel *model,
+                                          const CcxAnalysisSpec *spec,
+                                          const double *values,
+                                          ccx_int snapshot, double time,
+                                          const char *title, FILE *file,
+                                          CcxError *error)
+{
+    const char *set_name;
+    size_t element_count = (size_t)model->element_count;
+    size_t offset = (size_t)snapshot * element_count;
+    size_t i;
+    int status;
+
+    status = dynamic_energy_set_name(model, spec, &set_name, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (write_text(file, "\n %s for set %s and time %14.7E\n\n",
+                   title, set_name, time) == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < element_count; ++i) {
+        int selected = 0;
+
+        status = dynamic_energy_element_selected(model, spec, i, &selected,
+                                                 error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        if (!selected) {
+            continue;
+        }
+        if (write_text(file, "%10" PRId64 " %13.6E\n",
+                       model->elements[i].id, values[offset + i]) == EOF) {
+            goto failure;
+        }
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入模态动力逐单元能量块失败");
+    return error->code;
+}
+
+/*
+ * 写出模态动力某个快照的逐单元内能、动能和体积 DAT 块。
+ * model：模型；spec：分析请求；result：模态动力结果；snapshot：快照索引；
+ * time：分析步时间；file：输出文件；error：错误对象。仅在 TOTALS=YES 时
+ * 按 ELSE、ELKE、EVOL 固定顺序写所请求的分量；TOTALS=ONLY 不写逐单元块。
+ * 返回值：成功返回 CCX_OK，数组缺失或写入失败返回相应错误码。
+ */
+static int write_dat_energy_elements(const CcxModel *model,
+                                     const CcxAnalysisSpec *spec,
+                                     const CcxStaticResult *result,
+                                     ccx_int snapshot, double time, FILE *file,
+                                     CcxError *error)
+{
+    int status;
+
+    if (spec->el_print_totals != 1) {
+        return CCX_OK;
+    }
+    if (spec->el_print_else) {
+        if (result->dynamic_element_internal_energy == NULL) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "模态动力逐单元内能数组缺失");
+            return error->code;
+        }
+        status = write_dat_energy_element_block(
+            model, spec, result->dynamic_element_internal_energy, snapshot,
+            time, "internal energy (element, energy)", file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (spec->el_print_elke) {
+        if (result->dynamic_element_kinetic_energy == NULL) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "模态动力逐单元动能数组缺失");
+            return error->code;
+        }
+        status = write_dat_energy_element_block(
+            model, spec, result->dynamic_element_kinetic_energy, snapshot,
+            time, "kinetic energy (elem, energy)", file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (spec->el_print_evol) {
+        if (result->dynamic_element_volume == NULL) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "模态动力逐单元体积数组缺失");
+            return error->code;
+        }
+        status = write_dat_energy_element_block(
+            model, spec, result->dynamic_element_volume, snapshot, time,
+            "volume (element, volume)", file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
  * 写出模态动力某个时间快照的总内能、总动能和总体积 DAT 块。
  * model：模型；spec：分析请求；result：模态动力结果；snapshot：快照索引；
  * time：分析步时间；file：输出文件；error：错误对象。
@@ -82,16 +250,12 @@ static int write_dat_energy_totals(const CcxModel *model,
                                    ccx_int snapshot, double time, FILE *file,
                                    CcxError *error)
 {
-    const char *set_name = "ALL";
+    const char *set_name;
+    int status;
 
-    if (spec->el_print_elset[0] != '\0') {
-        ccx_int set_index =
-            ccx_model_find_element_set(model, spec->el_print_elset);
-        if (set_index == CCX_INDEX_NONE) {
-            ccx_error_set(error, CCX_ERR_MODEL, 0, "单元打印集合不存在");
-            return error->code;
-        }
-        set_name = model->element_sets[set_index].name;
+    status = dynamic_energy_set_name(model, spec, &set_name, error);
+    if (status != CCX_OK) {
+        return status;
     }
     if (spec->el_print_else) {
         if (result->dynamic_total_internal_energy == NULL) {
@@ -277,6 +441,13 @@ int write_dat_dynamic_file(const CcxModel *model,
             if (status == CCX_OK && spec->el_print_peeq) {
                 status = write_dat_peeq(model, spec, &snapshot_result, time,
                                         file, error);
+            }
+            if (status == CCX_OK && spec->el_print_totals == 1 &&
+                (spec->el_print_else || spec->el_print_elke ||
+                 spec->el_print_evol)) {
+                status = write_dat_energy_elements(model, spec, result,
+                                                   snapshot, time, file,
+                                                   error);
             }
             if (status == CCX_OK &&
                 (spec->el_print_else || spec->el_print_elke ||

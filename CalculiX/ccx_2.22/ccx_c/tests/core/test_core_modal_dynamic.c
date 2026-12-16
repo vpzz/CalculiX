@@ -412,7 +412,14 @@ void test_modal_dynamic_parser(void)
         static const char *const totals_yes =
             "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n"
             "*STEP\n*MODAL DYNAMIC\n0.1,1.\n"
-            "*EL PRINT,ELSET=ES,TOTALS=YES\nELSE\n*END STEP\n";
+            "*EL PRINT,ELSET=ES,TOTALS=YES\nELSE,ELKE,EVOL\n*END STEP\n";
+        static const char *const totals_yes_static =
+            "*STEP\n*STATIC\n*EL PRINT,ELSET=ES,TOTALS=YES\n"
+            "ELSE\n*END STEP\n";
+        static const char *const totals_yes_mixed =
+            "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n"
+            "*STEP\n*MODAL DYNAMIC\n0.1,1.\n"
+            "*EL PRINT,ELSET=ES,TOTALS=YES\nS,ELSE\n*END STEP\n";
         static const char *const totals_invalid =
             "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n"
             "*STEP\n*MODAL DYNAMIC\n0.1,1.\n"
@@ -473,7 +480,22 @@ void test_modal_dynamic_parser(void)
         ccx_model_free(&model);
 
         snprintf(text, sizeof(text), "%s%s", base, totals_yes);
-        expect_parse_failure("modal_totals_yes.inp", text, "暂未实现");
+        ccx_error_init(&error);
+        ccx_model_init(&model);
+        ccx_analysis_spec_init(&spec);
+        status = parse_text_case("modal_totals_yes.inp", text, &model, &spec,
+                                 &error);
+        REQUIRE(status == CCX_OK, error.message);
+        CHECK(spec.el_print_totals == 1 && spec.el_print_else &&
+                  spec.el_print_elke && spec.el_print_evol,
+              "*EL PRINT,TOTALS=YES 与 ELSE/ELKE/EVOL 应正确保存");
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+        snprintf(text, sizeof(text), "%s%s", base, totals_yes_static);
+        expect_parse_failure("static_totals_yes.inp", text, "MODAL DYNAMIC");
+        snprintf(text, sizeof(text), "%s%s", base, totals_yes_mixed);
+        expect_parse_failure("modal_totals_yes_mixed.inp", text,
+                             "ELSE/ELKE/EVOL");
         snprintf(text, sizeof(text), "%s%s", base, totals_invalid);
         expect_parse_failure("modal_totals_invalid.inp", text, "YES 或 ONLY");
         snprintf(text, sizeof(text), "%s%s", base, totals_empty);
@@ -481,7 +503,7 @@ void test_modal_dynamic_parser(void)
         snprintf(text, sizeof(text), "%s%s", base, totals_duplicate);
         expect_parse_failure("modal_totals_duplicate.inp", text, "重复");
         snprintf(text, sizeof(text), "%s%s", base, label_without_totals);
-        expect_parse_failure("modal_label_no_totals.inp", text, "TOTALS=ONLY");
+        expect_parse_failure("modal_label_no_totals.inp", text, "TOTALS=YES");
         snprintf(text, sizeof(text), "%s%s", base, static_label);
         expect_parse_failure("static_el_label.inp", text, "MODAL DYNAMIC");
         snprintf(text, sizeof(text), "%s%s", base, static_totals);

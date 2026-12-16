@@ -1094,6 +1094,116 @@ void test_modal_dynamic_energy_totals(void)
             free_modal_case(&model, &spec, &result, &modes);
         }
     }
+
+    {
+        static const char *const solid_yes_base =
+            "*NODE,NSET=NALL\n"
+            "1,0,0,0\n2,1,0,0\n3,2,0,0\n"
+            "4,0,1,0\n5,1,1,0\n6,2,1,0\n"
+            "7,0,0,1\n8,1,0,1\n9,2,0,1\n"
+            "10,0,1,1\n11,1,1,1\n12,2,1,1\n"
+            "*ELEMENT,TYPE=C3D8,ELSET=EALL\n"
+            "1,1,2,5,4,7,8,11,10\n"
+            "2,2,3,6,5,8,9,12,11\n"
+            "*ELSET,ELSET=ELEFT\n1\n"
+            "*BOUNDARY\n1,1,3\n2,1,3\n3,1,3\n4,1,3\n5,1,3\n6,1,3\n"
+            "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*DENSITY\n1.\n"
+            "*SOLID SECTION,MATERIAL=M,ELSET=EALL\n"
+            "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n"
+            "*STEP\n*MODAL DYNAMIC\n0.01,0.01\n"
+            "*CLOAD\n11,1,1.\n"
+            "*EL PRINT,ELSET=%s,TOTALS=YES\n"
+            "%s\n*END STEP\n";
+        static const char *const sets[2] = {"EALL", "ELEFT"};
+        static const double expected_volume[2] = {2.0, 1.0};
+        char filled[4096];
+        size_t i;
+
+        for (i = 0; i < 2; ++i) {
+            snprintf(filled, sizeof(filled), solid_yes_base, sets[i],
+                     "ELSE,ELKE,EVOL");
+            status = run_modal_case("modal_totals_yes_solid.inp", filled,
+                                    &model, &spec, &result, &modes,
+                                    &error);
+            DYN_REQUIRE(status == CCX_OK, error.message);
+            DYN_REQUIRE(result.dynamic_output_count == 1 &&
+                            result.dynamic_total_internal_energy != NULL &&
+                            result.dynamic_total_kinetic_energy != NULL &&
+                            result.dynamic_total_volume != NULL &&
+                            result.dynamic_element_internal_energy != NULL &&
+                            result.dynamic_element_kinetic_energy != NULL &&
+                            result.dynamic_element_volume != NULL,
+                        "TOTALS=YES 应保存逐单元与总量数组");
+            DYN_CHECK(
+                modal_close(result.dynamic_element_volume[0], 1.0, 1.0e-10,
+                            1.0) &&
+                    modal_close(result.dynamic_element_volume[1],
+                                (i == 0) ? 1.0 : 0.0, 1.0e-10, 1.0) &&
+                    modal_close(result.dynamic_total_volume[0],
+                                expected_volume[i], 1.0e-10, 1.0),
+                "逐单元体积应与总量体积一致且未选单元为 0");
+            DYN_CHECK(
+                modal_close(result.dynamic_element_internal_energy[0] +
+                                result.dynamic_element_internal_energy[1],
+                            result.dynamic_total_internal_energy[0],
+                            1.0e-10, 1.0) &&
+                    modal_close(result.dynamic_element_kinetic_energy[0] +
+                                    result.dynamic_element_kinetic_energy[1],
+                                result.dynamic_total_kinetic_energy[0],
+                                1.0e-10, 1.0) &&
+                    result.dynamic_element_internal_energy[0] > 0.0,
+                "逐单元内能/动能之和应等于总量");
+            if (i == 1) {
+                DYN_CHECK(result.dynamic_element_internal_energy[1] == 0.0 &&
+                              result.dynamic_element_kinetic_energy[1] == 0.0,
+                          "未选中单元的能量数组值应为 0");
+            }
+            snprintf(base, sizeof(base), "%s/modal_totals_yes_%s",
+                     g_dyn_workdir, sets[i]);
+            status = ccx_output_write_modal_dynamic_results(
+                &model, &spec, &result, &modes, base, &error);
+            DYN_REQUIRE(status == CCX_OK, error.message);
+            snprintf(dat_path, sizeof(dat_path), "%s.dat", base);
+            DYN_CHECK(
+                count_lines_with(
+                    dat_path,
+                    "internal energy (element, energy) for set") == 1 &&
+                    count_lines_with(
+                        dat_path,
+                        "kinetic energy (elem, energy) for set") == 1 &&
+                    count_lines_with(
+                        dat_path, "volume (element, volume) for set") == 1 &&
+                    count_lines_with(
+                        dat_path, "total internal energy for set") == 1 &&
+                    count_lines_with(
+                        dat_path, "total kinetic energy for set") == 1 &&
+                    count_lines_with(
+                        dat_path, "total volume for set") == 1,
+                "TOTALS=YES DAT 应写逐单元块与总量块");
+            DYN_CHECK(
+                file_contains(dat_path, "         1  1.000000E+00") &&
+                    ((i == 0)
+                         ? file_contains(dat_path,
+                                         "         2  1.000000E+00")
+                         : !file_contains(dat_path,
+                                          "         2  1.000000E+00")),
+                "逐单元行格式与选中单元输出应正确");
+            free_modal_case(&model, &spec, &result, &modes);
+        }
+
+        snprintf(filled, sizeof(filled), solid_yes_base, "EALL", "ELSE");
+        status = run_modal_case("modal_totals_yes_else_only.inp", filled,
+                                &model, &spec, &result, &modes, &error);
+        DYN_REQUIRE(status == CCX_OK, error.message);
+        DYN_CHECK(result.dynamic_element_internal_energy != NULL &&
+                      result.dynamic_element_kinetic_energy == NULL &&
+                      result.dynamic_element_volume == NULL &&
+                      result.dynamic_total_internal_energy != NULL &&
+                      result.dynamic_total_kinetic_energy == NULL &&
+                      result.dynamic_total_volume == NULL,
+                  "TOTALS=YES 仅请求 ELSE 时不分配其他能量数组");
+        free_modal_case(&model, &spec, &result, &modes);
+    }
 }
 
 /*

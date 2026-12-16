@@ -737,3 +737,9 @@
 - ELSET 与物理状态：`*EL PRINT,ELSET=名称,TOTALS=ONLY` 对集合内单元分别累加内能、动能、体积；未指定 `ELSET` 时选择全部单元。若模型含基础运动或步内指定位移覆盖，固定自由度非零位移/速度按 `u^T K u`/`v^T M v` 计入对应单元能量（能量是整体物理状态定义，不扣边界输入功）；含阻尼时能量定义不变；模态动力仍拒绝预载、温度、接触/绑定、材料/几何非线性、非零无振幅约束与阻尼器单元。
 - 时间/频率与输出：总量与模态快照一一对应，按 `*EL PRINT` 的 `FREQUENCY` 间隔（经 `dyn_output_stride` 保存快照并按 `dynamic_output_due` 输出）写出；每个快照先写各自既有节点/单元块，再依次写总内能、总动能、总体积块；标题集合名使用模型 `*ELSET` 定义名（保持原始大小写，如 `EALL`），未指定集合为 `ALL`；数值 `%20.6E` 与旧程序 `write(5,'(6x,1p,1x,e13.6)')` 宽度一致，时间沿用现有 DAT `%14.7E`。
 - 官方 `beamdy1` 验证：`*MODAL DYNAMIC,SOLVER=ITERATIVE SCALING`、`*CLOAD,AMPLITUDE=A1`、`ELSET=Eall,TOTALS=ONLY`、`ELSE,ELKE,EVOL`；10 个快照（1e-5～1e-4）总内能 0.2731237、1.921842、2.206380、...，总动能 0.5495467、0.2763451、0.1595096、...，总体积 12.0，与参考 `beamdy1.dat.ref` 全部 30 个块 7 位有效数字一致；模态展开与单元矩阵能量等价性及时间积分/载荷幅值无需修正。
+
+## 阶段83逐单元能量与体积物理约定
+
+- 逐单元定义：对每个模态动力保存快照的整体位移/速度状态，选中 ELSET 集合内单元 e 的 `ELSE_e=0.5*u_e^T*K_e*u_e`、`ELKE_e=0.5*v_e^T*M_e*v_e`，`K_e`/`M_e` 为既有 `dyn_element_local_matrices` 生成的单元局部刚度/一致质量矩阵（含实体/壳/梁/桁架/连接/点质量的既有主自由度与偏移约定）；`EVOL_e` 为三维实体单元参考构型几何体积 `Σ_gp weight_gp*|J_gp|`，非三维实体请求 `EVOL` 明确报错。未选中单元逐单元值定义为 0 且不输出；总量 `ELSE`/`ELKE`/`EVOL` 等于选中单元逐单元值之和（同一循环同一数值累加，避免重复求积差异）。
+- 存储布局：逐单元数组长度 `element_count * dynamic_output_count`，按快照连续存放（元素索引 `snapshot*element_count + element`）；仅 `TOTALS=YES` 且请求对应分量时分配，`TOTALS=ONLY` 不分配逐单元数组；未请求分量既不分配也不输出。基础运动/步内指定位移覆盖时按包含边界自由度的整体物理状态计能量，与阶段82一致；含阻尼时能量定义不变。
+- 输出块顺序与格式：每个 `el_due` 快照先写既有节点/位移/速度/反力/应变/应力/离心/坐标/PEEQ 块，再写逐单元能量块（固定顺序 `ELSE`、`ELKE`、`EVOL`），最后写总量块（固定顺序内能、动能、体积）。逐单元块标题与旧程序一致：` internal energy (element, energy) for set <集合名> and time <时间>`、` kinetic energy (elem, energy) for set <集合名> and time <时间>`、` volume (element, volume) for set <集合名> and time <时间>`，标题前后空行；行格式 `%10单元号 %13.6E`（与旧 `printoutelem.f` 的 `(i10,1p,1x,e13.6)` 对齐），按模型单元数组顺序仅输出选中单元；总量块保持阶段82 `%20.6E` 与 `total ...` 标题。集合名保持 `*ELSET` 原始大小写，未指定为 `ALL`；时间沿用现有 DAT `%14.7E`（与参考 Fortran E14.7 的数值等价由既有比较/测试按数值判断）。

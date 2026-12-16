@@ -125,19 +125,26 @@ static int modal_energy_element_selected(const CcxModel *model,
 }
 
 /*
- * 计算一个时间快照下所选 ELSET 单元的总内能、总动能和总体积。
+ * 计算一个时间快照下所选 ELSET 单元的逐单元与总内能、动能和体积。
  * 内能为 0.5*u^T*K_e*u，动能为 0.5*v^T*M_e*v，分别用单元局部刚度/一致
- * 质量矩阵积分；体积仅支持三维实体单元，按实体几何积分得到。
+ * 质量矩阵积分；体积仅支持三维实体单元，按实体几何积分得到。逐单元数组
+ * 可选（未请求对应项时为 NULL），未选中单元写 0；总量为选中单元之和。
  * model：模型；spec：分析请求；u、v：快照整体位移和速度，长度 6*node_count；
- * internal、kinetic、volume：输出总量；stiffness、mass：局部矩阵工作缓冲；
- * error：错误对象。返回值：成功返回 CCX_OK，否则返回相应错误码。
+ * internal、kinetic、volume：输出总量；element_internal、element_kinetic、
+ * element_volume：逐单元输出数组（长度 element_count，可为 NULL）；
+ * stiffness、mass：局部矩阵工作缓冲；error：错误对象。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
 static int modal_snapshot_energy_totals(const CcxModel *model,
                                         const CcxAnalysisSpec *spec,
                                         const double *u, const double *v,
                                         double *internal, double *kinetic,
-                                        double *volume, double *stiffness,
-                                        double *mass, CcxError *error)
+                                        double *volume,
+                                        double *element_internal,
+                                        double *element_kinetic,
+                                        double *element_volume,
+                                        double *stiffness, double *mass,
+                                        CcxError *error)
 {
     size_t i;
     int status;
@@ -161,6 +168,15 @@ static int modal_snapshot_energy_totals(const CcxModel *model,
             return status;
         }
         if (!selected) {
+            if (element_internal != NULL) {
+                element_internal[i] = 0.0;
+            }
+            if (element_kinetic != NULL) {
+                element_kinetic[i] = 0.0;
+            }
+            if (element_volume != NULL) {
+                element_volume[i] = 0.0;
+            }
             continue;
         }
         if (info == NULL) {
@@ -194,6 +210,9 @@ static int modal_snapshot_energy_totals(const CcxModel *model,
                 energy += up * row;
             }
             *internal += 0.5 * energy;
+            if (element_internal != NULL) {
+                element_internal[i] = 0.5 * energy;
+            }
         }
         if (spec->el_print_elke) {
             double energy = 0.0;
@@ -212,6 +231,9 @@ static int modal_snapshot_energy_totals(const CcxModel *model,
                 energy += vp * row;
             }
             *kinetic += 0.5 * energy;
+            if (element_kinetic != NULL) {
+                element_kinetic[i] = 0.5 * energy;
+            }
         }
         if (spec->el_print_evol) {
             double coordinates[CCX_MAX_ELEMENT_NODES][3];
@@ -219,6 +241,7 @@ static int modal_snapshot_energy_totals(const CcxModel *model,
             const CcxQuadratureRule *rule;
             int node;
             size_t point;
+            double element_value = 0.0;
 
             if (info->category != CCX_CATEGORY_SOLID ||
                 info->dimension != 3 ||
@@ -255,8 +278,12 @@ static int modal_snapshot_energy_totals(const CcxModel *model,
                 if (status != CCX_OK) {
                     return status;
                 }
-                *volume += rule->points[point].weight *
-                           shape.jacobian_det;
+                element_value += rule->points[point].weight *
+                                 shape.jacobian_det;
+            }
+            *volume += element_value;
+            if (element_volume != NULL) {
+                element_volume[i] = element_value;
             }
         }
     }
@@ -264,7 +291,9 @@ static int modal_snapshot_energy_totals(const CcxModel *model,
 }
 
 /*
- * 为模态动力结果的全部快照填充所选 ELSET 的总内能、总动能和总体积数组。
+ * 为模态动力结果的全部快照填充所选 ELSET 的总内能、总动能和总体积数组，
+ * 并在 TOTALS=YES 时同时填充逐单元数组（按快照连续存放，长度
+ * element_count*dynamic_output_count；仅请求对应项时分配）。
  * model：模型；spec：分析请求；result：模态动力结果；error：错误对象。
  * 未请求任何总量项时直接返回；内存不足或计算失败返回相应错误码。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
@@ -275,6 +304,8 @@ static int modal_fill_energy_totals(const CcxModel *model,
                                     CcxError *error)
 {
     size_t count = (size_t)result->dynamic_output_count;
+    size_t element_count = (size_t)model->element_count;
+    size_t element_total = count * element_count;
     size_t snapshot;
     size_t matrix_size = (size_t)CCX_MAX_ELEMENT_DOFS *
                          (size_t)CCX_MAX_ELEMENT_DOFS;
@@ -316,6 +347,33 @@ static int modal_fill_energy_totals(const CcxModel *model,
             return error->code;
         }
     }
+    if (spec->el_print_totals == 1 && spec->el_print_else) {
+        result->dynamic_element_internal_energy =
+            (double *)calloc(element_total, sizeof(double));
+        if (result->dynamic_element_internal_energy == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配逐单元内能数组失败");
+            return error->code;
+        }
+    }
+    if (spec->el_print_totals == 1 && spec->el_print_elke) {
+        result->dynamic_element_kinetic_energy =
+            (double *)calloc(element_total, sizeof(double));
+        if (result->dynamic_element_kinetic_energy == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配逐单元动能数组失败");
+            return error->code;
+        }
+    }
+    if (spec->el_print_totals == 1 && spec->el_print_evol) {
+        result->dynamic_element_volume =
+            (double *)calloc(element_total, sizeof(double));
+        if (result->dynamic_element_volume == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配逐单元体积数组失败");
+            return error->code;
+        }
+    }
     if (spec->el_print_else) {
         stiffness = (double *)malloc(matrix_size * sizeof(double));
         if (stiffness == NULL) {
@@ -333,6 +391,7 @@ static int modal_fill_energy_totals(const CcxModel *model,
     }
     for (snapshot = 0; snapshot < count; ++snapshot) {
         size_t base = snapshot * (size_t)model->node_count * 6;
+        size_t element_base = snapshot * element_count;
         double internal = 0.0;
         double kinetic = 0.0;
         double volume = 0.0;
@@ -340,6 +399,15 @@ static int modal_fill_energy_totals(const CcxModel *model,
         status = modal_snapshot_energy_totals(
             model, spec, &result->dynamic_displacements[base],
             &result->dynamic_velocities[base], &internal, &kinetic, &volume,
+            result->dynamic_element_internal_energy != NULL
+                ? &result->dynamic_element_internal_energy[element_base]
+                : NULL,
+            result->dynamic_element_kinetic_energy != NULL
+                ? &result->dynamic_element_kinetic_energy[element_base]
+                : NULL,
+            result->dynamic_element_volume != NULL
+                ? &result->dynamic_element_volume[element_base]
+                : NULL,
             stiffness, mass, error);
         if (status != CCX_OK) {
             break;
