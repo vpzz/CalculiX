@@ -1145,6 +1145,11 @@ int ccx_analyze_geometric_static(const CcxModel *model,
                       "*RIGID BODY 暂不支持几何/材料/接触非线性静力分析");
         return error->code;
     }
+    if (ccx_model_has_composite_shell_section(model)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "复合壳截面暂不支持几何、材料或接触非线性组合");
+        return error->code;
+    }
     if (model_has_shell_offset(model)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "壳截面非零 OFFSET 暂不支持几何、材料或接触非线性组合");

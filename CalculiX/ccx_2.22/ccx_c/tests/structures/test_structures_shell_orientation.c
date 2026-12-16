@@ -153,8 +153,8 @@ void test_shell_orientation_parser(void)
              "0.1,EL,0.\n*STEP\n*STATIC\n*END STEP\n",
              orientation_shell_mesh, orientation_iso_material);
     STRUCT_CHECK(expect_orientation_parse_failure(
-                     "shell_orientation_composite.inp", text, "不支持选项"),
-                 "壳复合材料选项应保持明确报未支持");
+                     "shell_orientation_composite.inp", text, "互斥"),
+                 "壳 COMPOSITE 与 MATERIAL 互斥应明确报错");
 }
 
 /*

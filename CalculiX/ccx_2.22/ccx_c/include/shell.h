@@ -22,6 +22,28 @@
  * 材料轴由积分点整体坐标按圆柱轴定义计算：material_axis_origin 为轴线上
  * 一点（整体坐标），material_axis_direction 为归一化轴向单位向量。
  */
+/*
+ * 复合壳单层几何数据。
+ * thickness 为层厚度；z_center 为层中心相对壳总厚度中面的坐标（层按输入
+ * 顺序自底向上，第一层位于 -t_total/2 一侧）；material 指向该层材料；
+ * orientation_index 为层材料方向索引（-1 表示未指定）；integration_points
+ * 为输入积分点字段（0 表示未指定）；has_material_axes/material_axes 与
+ * material_cylindrical_defined/axis 字段保存该层解析后的材料方向约定，
+ * 与单层壳的截面方向字段含义一致。
+ */
+typedef struct CcxShellCompositeLayer {
+    double thickness;                       /* 层厚度。 */
+    double z_center;                        /* 层中心相对总厚度中面的 z 坐标。 */
+    const CcxMaterial *material;            /* 层材料指针。 */
+    ccx_int orientation_index;              /* 层材料方向索引，-1 表示无。 */
+    int integration_points;                 /* 输入积分点字段，0 表示未指定。 */
+    int has_material_axes;                  /* 非零表示该层有常量材料轴旋转。 */
+    double material_axes[3][3];             /* 该层材料轴在壳局部坐标中的方向余弦。 */
+    int material_cylindrical_defined;       /* 非零表示该层使用圆柱材料方向。 */
+    double material_axis_origin[3];         /* 该层圆柱轴线上一点（整体坐标）。 */
+    double material_axis_direction[3];      /* 该层归一化圆柱轴向。 */
+} CcxShellCompositeLayer;
+
 typedef struct CcxShellGeometry {
     CcxElementType type;                    /* S3、S4、S4R、S6、S8 或 S8R。 */
     const CcxElementTypeInfo *info;         /* 单元类型静态信息。 */
@@ -38,6 +60,11 @@ typedef struct CcxShellGeometry {
     int material_cylindrical_defined;       /* 非零表示使用圆柱坐标系材料方向。 */
     double material_axis_origin[3];         /* 圆柱轴线上一点（整体坐标）。 */
     double material_axis_direction[3];      /* 归一化圆柱轴向单位向量。 */
+    int composite;                          /* 非零表示复合层合壳。 */
+    int composite_layer_count;              /* 复合壳层数。 */
+    CcxShellCompositeLayer composite_layers[CCX_SHELL_MAX_LAYERS]; /* 复合层数据。 */
+    double composite_temperature;           /* 复合壳单元平均当前总温度。 */
+    double composite_initial_temperature;   /* 复合壳单元平均初始总温度。 */
 } CcxShellGeometry;
 
 int ccx_shell_geometry_init(CcxElementType type,
@@ -115,5 +142,30 @@ int ccx_shell_integration_results(const CcxShellGeometry *geometry,
                                   const double nodal_temperature_change[],
                                   CcxSolidPointResult *points, int point_capacity,
                                   int *point_count, CcxError *error);
+int ccx_shell_geometry_init_composite(
+    CcxElementType type, const double coordinates[][3], int node_count,
+    const CcxMaterial *const *materials, const double *thicknesses,
+    const int *integration_points, int layer_count,
+    CcxShellGeometry *geometry, CcxError *error);
+int ccx_shell_geometry_build(const CcxModel *model, const CcxElement *element,
+                             const CcxSection *section,
+                             const double *total_temperature,
+                             CcxShellGeometry *geometry, CcxError *error);
+int ccx_shell_geometry_set_composite_orientation(
+    CcxShellGeometry *geometry, int layer, const double orientation_axes[9],
+    CcxError *error);
+int ccx_shell_geometry_set_composite_cylindrical_orientation(
+    CcxShellGeometry *geometry, int layer, const double axis_origin[3],
+    const double axis_direction[3], CcxError *error);
+int ccx_shell_geometry_set_composite_temperature(
+    CcxShellGeometry *geometry, double current_temperature,
+    double initial_temperature, CcxError *error);
+int ccx_shell_composite_abd(const CcxShellGeometry *geometry,
+                            const double *point_global, double A[3][3],
+                            double B[3][3], double D[3][3], double *shear,
+                            CcxError *error);
+int ccx_shell_composite_thermal_resultants(
+    const CcxShellGeometry *geometry, const double *point_global,
+    double delta_temperature, double N[3], double M[3], CcxError *error);
 
 #endif

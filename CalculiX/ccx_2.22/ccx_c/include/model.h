@@ -305,10 +305,27 @@ typedef enum CcxSectionKind {
     CCX_SECTION_SHELL = 2
 } CcxSectionKind;
 
+#define CCX_SHELL_MAX_LAYERS 100
+
+/*
+ * 复合壳截面单层输入记录。
+ * thickness 为层厚度；material_index 为该层材料索引；orientation_index 为
+ * 该层材料方向索引，-1 表示使用截面默认方向或壳局部坐标轴；
+ * integration_points 为输入积分点字段，0 表示未指定。
+ */
+typedef struct CcxShellLayer {
+    double thickness;                 /* 层厚度。 */
+    ccx_int material_index;           /* 层材料数组索引。 */
+    ccx_int orientation_index;        /* 层材料方向索引，-1 表示未指定。 */
+    int integration_points;           /* 层积分点数，0 表示未指定。 */
+} CcxShellLayer;
+
 /*
  * 截面记录。
  * 实体桁架解释 area 为截面积，平面实体解释 area 为厚度，三维实体固定为 1；
  * 壳截面把 area 当作厚度；梁截面保存形状、两个方向尺寸和局部 1 方向。
+ * 复合壳截面 composite 非零时 layers 指向 layer_count 个层记录，area 保存
+ * 各层厚度之和，material_index 为第一层材料索引，layers 由模型拥有。
  */
 typedef struct CcxSection {
     ccx_int material_index;           /* 材料数组索引。 */
@@ -326,6 +343,9 @@ typedef struct CcxSection {
     double beam_params[6];            /* 截面参数：RECT/CIRC 前两项，PIPE 半径与壁厚，BOX 六项。 */
     double beam_axis[3];              /* 梁截面局部 1 方向参考向量。 */
     int nodal_thickness;              /* 1 表示 *SHELL SECTION 使用 *NODAL THICKNESS。 */
+    int composite;                    /* 1 表示复合壳截面（*SHELL SECTION,COMPOSITE）。 */
+    ccx_int layer_count;              /* 复合壳层数。 */
+    CcxShellLayer *layers;            /* 复合壳层数组，由模型拥有。 */
 } CcxSection;
 
 /*
@@ -833,6 +853,14 @@ int ccx_model_add_shell_section_oriented(CcxModel *model,
                                          double offset,
                                          ccx_int orientation_index,
                                          CcxError *error);
+int ccx_model_add_shell_section_composite(CcxModel *model,
+                                          const char *elset_name,
+                                          ccx_int default_orientation_index,
+                                          const CcxShellLayer *layers,
+                                          int layer_count, CcxError *error);
+int ccx_model_has_composite_shell_section(const CcxModel *model);
+int ccx_model_validate_composite_shell_sections(const CcxModel *model,
+                                                CcxError *error);
 int ccx_model_set_nodal_thickness(CcxModel *model, ccx_int node_index,
                                   double thickness, CcxError *error);
 int ccx_model_get_nodal_thickness(const CcxModel *model, ccx_int node_index,

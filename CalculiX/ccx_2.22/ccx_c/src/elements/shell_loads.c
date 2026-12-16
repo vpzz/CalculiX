@@ -65,6 +65,7 @@ int ccx_shell_gravity_load(const CcxShellGeometry *geometry, double density,
     double shape[CCX_MAX_ELEMENT_NODES];
     double dshape[CCX_MAX_ELEMENT_NODES][2];
     double local_acceleration[3] = {0.0, 0.0, 0.0};
+    double area_density = 0.0;
     double local[CCX_MAX_ELEMENT_DOFS];
     double global[CCX_MAX_ELEMENT_DOFS];
     double jacobian;
@@ -74,8 +75,13 @@ int ccx_shell_gravity_load(const CcxShellGeometry *geometry, double density,
     int k;
     int status;
 
-    if (!(density > 0.0) || !isfinite(density)) {
-        ccx_error_set(error, CCX_ERR_INPUT, 0, "壳重力需要正的有限密度");
+    if (!geometry->composite) {
+        if (!(density > 0.0) || !isfinite(density)) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0, "壳重力需要正的有限密度");
+            return error->code;
+        }
+    } else if (shell_composite_area_density(geometry, &area_density, error) !=
+               CCX_OK) {
         return error->code;
     }
     for (k = 0; k < 3; ++k) {
@@ -100,8 +106,11 @@ int ccx_shell_gravity_load(const CcxShellGeometry *geometry, double density,
         }
         point_thickness = shell_shape_thickness(geometry, shape);
         point_offset = geometry->offset * point_thickness;
+        if (!geometry->composite) {
+            area_density = density * point_thickness;
+        }
         for (i = 0; i < geometry->node_count; ++i) {
-            double factor = density * point_thickness * shape[i] *
+            double factor = area_density * shape[i] *
                             points[p].weight * jacobian;
 
             local[i * 6 + 0] += factor * local_acceleration[0];
@@ -146,6 +155,7 @@ int ccx_shell_centrifugal_load(const CcxShellGeometry *geometry,
     double projection;
     double body_force[3];
     double local_force[3];
+    double area_density = 0.0;
     double norm;
     double jacobian;
     double weight;
@@ -161,9 +171,14 @@ int ccx_shell_centrifugal_load(const CcxShellGeometry *geometry,
         ccx_error_set(error, CCX_ERR_MODEL, 0, "壳离心载荷输入为空");
         return error->code;
     }
-    if (!(density > 0.0) || !isfinite(density)) {
-        ccx_error_set(error, CCX_ERR_INPUT, 0,
-                      "壳离心载荷需要正的有限密度");
+    if (!geometry->composite) {
+        if (!(density > 0.0) || !isfinite(density)) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "壳离心载荷需要正的有限密度");
+            return error->code;
+        }
+    } else if (shell_composite_area_density(geometry, &area_density, error) !=
+               CCX_OK) {
         return error->code;
     }
     if (!isfinite(omega_squared) || !(omega_squared > 0.0)) {
@@ -203,6 +218,9 @@ int ccx_shell_centrifugal_load(const CcxShellGeometry *geometry,
         }
         point_thickness = shell_shape_thickness(geometry, shape);
         point_offset = geometry->offset * point_thickness;
+        if (!geometry->composite) {
+            area_density = density * point_thickness;
+        }
         local_x = 0.0;
         local_y = 0.0;
         for (i = 0; i < geometry->node_count; ++i) {
@@ -221,7 +239,7 @@ int ccx_shell_centrifugal_load(const CcxShellGeometry *geometry,
             projection += relative[k] * normalized[k];
         }
         for (k = 0; k < 3; ++k) {
-            body_force[k] = density * point_thickness * omega_squared *
+            body_force[k] = area_density * omega_squared *
                             (relative[k] - projection * normalized[k]);
         }
         for (k = 0; k < 3; ++k) {
@@ -283,8 +301,17 @@ int ccx_shell_thermal_load(const CcxShellGeometry *geometry,
     int j;
     int status;
 
-    if (geometry == NULL || material == NULL ||
-        nodal_temperature_change == NULL || load == NULL) {
+    if (geometry == NULL || nodal_temperature_change == NULL ||
+        load == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "壳温度载荷输入为空");
+        return error->code;
+    }
+    if (geometry->composite) {
+        return shell_composite_thermal_load(geometry,
+                                            nodal_temperature_change, load,
+                                            error);
+    }
+    if (material == NULL) {
         ccx_error_set(error, CCX_ERR_MODEL, 0, "壳温度载荷输入为空");
         return error->code;
     }

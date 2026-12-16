@@ -343,8 +343,8 @@ void test_shell_anisotropic(void)
              "*SHELL SECTION,ELSET=EALL,MATERIAL=EL,COMPOSITE\n"
              "0.1,EL,0.\n*STEP\n*STATIC\n*END STEP\n", shell_mesh);
     STRUCT_CHECK(expect_structure_parse_failure("shell_composite.inp", text,
-                                                "不支持选项"),
-                 "壳复合材料应明确报未支持");
+                                                "互斥"),
+                 "壳 COMPOSITE 与 MATERIAL 互斥应明确报错");
 
     /* 各向异性壳与 NLGEOM 组合保持拒绝。 */
     snprintf(text, sizeof(text), "%s%s%s",

@@ -109,6 +109,9 @@ void ccx_model_free(CcxModel *model)
     for (i = 0; i < (size_t)model->dashpot_table_count; ++i) {
         free(model->dashpot_tables[i].points);
     }
+    for (i = 0; i < (size_t)model->section_count; ++i) {
+        free(model->sections[i].layers);
+    }
     free(model->dashpot_tables);
     free(model->amplitudes);
     free(model->equations);

@@ -373,8 +373,9 @@ int analysis_collect_linear_results(
         } else if (info->category == CCX_CATEGORY_SHELL) {
             double local_u[CCX_MAX_ELEMENT_DOFS];
             int shell_ip = 0;
-            status = build_shell_geometry(model, element, section,
-                                          &shell_geometry, error);
+            status = build_shell_geometry_temperature(
+                model, element, section, temperature_total, &shell_geometry,
+                error);
             if (status != CCX_OK) {
                 goto cleanup;
             }

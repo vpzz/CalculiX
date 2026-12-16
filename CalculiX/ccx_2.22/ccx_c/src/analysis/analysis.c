@@ -741,7 +741,25 @@ int build_beam_geometry(const CcxModel *model, const CcxElement *element,
 }
 
 /*
- * 由模型节点和壳截面构造当前壳单元的几何对象。
+ * 由模型节点、壳截面和节点总温度构造当前壳单元的几何对象。
+ * model：模型；element：壳单元；section：壳截面；total_temperature：节点
+ * 总温度数组，NULL 表示使用初始温度；geometry：输出几何；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ * 复合壳按单元平均温度保存层材料解析温度；单层壳行为与既有构造一致。
+ */
+int build_shell_geometry_temperature(const CcxModel *model,
+                                     const CcxElement *element,
+                                     const CcxSection *section,
+                                     const double *total_temperature,
+                                     CcxShellGeometry *geometry,
+                                     CcxError *error)
+{
+    return ccx_shell_geometry_build(model, element, section,
+                                    total_temperature, geometry, error);
+}
+
+/*
+ * 由模型节点和壳截面构造当前壳单元的几何对象，使用节点初始温度。
  * model：模型；element：壳单元；section：壳截面；geometry：输出几何；
  * error：错误对象。返回值：成功返回 CCX_OK，失败返回相应错误码。
  */
@@ -749,37 +767,8 @@ int build_shell_geometry(const CcxModel *model, const CcxElement *element,
                                 const CcxSection *section,
                                 CcxShellGeometry *geometry, CcxError *error)
 {
-    double coordinates[CCX_MAX_ELEMENT_NODES][3];
-    double nodal_thickness[CCX_MAX_ELEMENT_NODES];
-    int status;
-    int i;
-
-    for (i = 0; i < element->node_count; ++i) {
-        coordinates[i][0] = model->nodes[element->node_index[i]].xyz[0];
-        coordinates[i][1] = model->nodes[element->node_index[i]].xyz[1];
-        coordinates[i][2] = model->nodes[element->node_index[i]].xyz[2];
-    }
-    if (section->nodal_thickness) {
-        status = ccx_model_element_nodal_thickness(model, element,
-                                                   nodal_thickness, error);
-        if (status != CCX_OK) {
-            return status;
-        }
-        status = ccx_shell_geometry_init_nodal_offset(
-            element->type, (const double (*)[3])coordinates,
-            element->node_count, section->area, nodal_thickness,
-            section->offset, geometry, error);
-    } else {
-        status = ccx_shell_geometry_init_offset(
-            element->type, (const double (*)[3])coordinates,
-            element->node_count, section->area, section->offset, geometry,
-            error);
-    }
-    if (status != CCX_OK) {
-        return status;
-    }
-    return ccx_shell_geometry_apply_section_orientation(
-        model, element, section, geometry, error);
+    return build_shell_geometry_temperature(model, element, section, NULL,
+                                            geometry, error);
 }
 
 /*
@@ -870,6 +859,26 @@ int ccx_analysis_validate_model(const CcxModel *model,
     if (model->element_count == 0) {
         ccx_error_set(error, CCX_ERR_INPUT, 0, "模型中没有单元");
         return error->code;
+    }
+    if (ccx_model_validate_composite_shell_sections(model, error) != CCX_OK) {
+        return error->code;
+    }
+    if (ccx_model_has_composite_shell_section(model)) {
+        if (model->contact_pair_count > 0 || model->tie_count > 0) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "复合壳截面暂不支持接触或绑定组合");
+            return error->code;
+        }
+        if (spec->has_buckle) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "复合壳截面暂不支持屈曲分析");
+            return error->code;
+        }
+        if (spec->has_modal_dynamic || spec->has_steady_state) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "复合壳截面暂不支持模态动力或稳态频响分析");
+            return error->code;
+        }
     }
     if (ccx_model_validate_spring_curves(model, error) != CCX_OK) {
         return error->code;

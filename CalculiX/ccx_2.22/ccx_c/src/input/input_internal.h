@@ -185,6 +185,9 @@ typedef struct CcxParserState {
     double beam_params[6];                                /* 当前梁截面参数数组。 */
     double beam_axis[3];                                  /* 梁截面局部 1 方向参考向量。 */
     int shell_nodal_thickness;                            /* 当前 *SHELL SECTION 是否带 NODAL THICKNESS。 */
+    int shell_composite;                                  /* 当前 *SHELL SECTION 是否带 COMPOSITE。 */
+    CcxShellLayer shell_layers[CCX_SHELL_MAX_LAYERS];     /* 复合壳截面暂存层记录。 */
+    int shell_layer_count;                                /* 复合壳暂存层数。 */
     ccx_int active_amplitude;                             /* 当前振幅索引，无则为 -1。 */
     ccx_int load_amplitude;                               /* 当前载荷块的振幅索引，无则为 -1。 */
     int load_case;                                        /* 当前载荷块的载荷工况：1 实部（缺省），2 稳态虚部。 */
@@ -263,6 +266,7 @@ int finish_section_print_block(CcxParserState *state, size_t line);
 int validate_section_print_final(CcxParserState *state);
 int parse_beam_section_data(CcxParserState *state, char *fields[], int count);
 int parse_shell_section_data(CcxParserState *state, char *fields[], int count);
+int parse_shell_composite_data(CcxParserState *state, char *line);
 int parse_nodal_thickness_data(CcxParserState *state, char *fields[], int count);
 int parse_equation_data(CcxParserState *state, char *fields[], int count);
 int parse_surface_data(CcxParserState *state, char *fields[], int count);

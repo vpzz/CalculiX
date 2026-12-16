@@ -669,8 +669,8 @@ int shell_plane_stress_matrix(const CcxShellGeometry *geometry,
  * 矩阵 Q 旋转到壳局部坐标再取对角元，无方向或各向同性极限下退化为阶段73
  * 既有公式。温度相关各向异性材料必须已由调用方解析到单元平均温度。
  */
-static int shell_shear_modulus(const CcxShellGeometry *geometry,
-                               const CcxMaterial *material,
+int shell_shear_modulus(const CcxShellGeometry *geometry,
+                        const CcxMaterial *material,
                                const double *point_global, double *shear,
                                CcxError *error)
 {
@@ -850,8 +850,14 @@ int ccx_shell_stiffness(const CcxShellGeometry *geometry,
     int k;
     int l;
 
-    if (geometry == NULL || material == NULL || stiffness == NULL ||
-        !material->elastic_defined) {
+    if (geometry == NULL || stiffness == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "壳单元刚度输入无效");
+        return error->code;
+    }
+    if (geometry->composite) {
+        return shell_composite_stiffness(geometry, stiffness, error);
+    }
+    if (material == NULL || !material->elastic_defined) {
         ccx_error_set(error, CCX_ERR_MODEL, 0, "壳单元刚度输入无效");
         return error->code;
     }
@@ -1034,9 +1040,9 @@ int ccx_shell_stiffness(const CcxShellGeometry *geometry,
  * geometry：壳几何；dof_count：局部自由度数；local：局部矩阵；
  * global：输出同阶整体矩阵。
  */
-static void shell_transform_matrix(const CcxShellGeometry *geometry,
-                                   int dof_count, const double *local,
-                                   double *global)
+void shell_transform_matrix(const CcxShellGeometry *geometry,
+                            int dof_count, const double *local,
+                            double *global)
 {
     double transform[CCX_MAX_ELEMENT_DOFS * CCX_MAX_ELEMENT_DOFS];
     double middle[CCX_MAX_ELEMENT_DOFS * CCX_MAX_ELEMENT_DOFS];
@@ -1108,7 +1114,14 @@ int ccx_shell_mass(const CcxShellGeometry *geometry,
     int component;
     int status;
 
-    if (geometry == NULL || material == NULL || mass == NULL) {
+    if (geometry == NULL || mass == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "壳质量矩阵输入为空");
+        return error->code;
+    }
+    if (geometry->composite) {
+        return shell_composite_mass(geometry, mass, error);
+    }
+    if (material == NULL) {
         ccx_error_set(error, CCX_ERR_MODEL, 0, "壳质量矩阵输入为空");
         return error->code;
     }
@@ -1271,9 +1284,9 @@ int ccx_shell_geometric_stiffness(const CcxShellGeometry *geometry,
  * axes：局部坐标轴；local：局部六分量；global：输出整体六分量；
  * is_strain：非零表示应变换算，对剪切分量取半张量分量后恢复工程剪应变。
  */
-static void shell_transform_result(const double axes[3][3],
-                                   const double local[6], double global[6],
-                                   int is_strain)
+void shell_transform_result(const double axes[3][3],
+                            const double local[6], double global[6],
+                            int is_strain)
 {
     double tensor[3][3] = {{0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}};
     double result[3][3] = {{0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}};
@@ -1342,6 +1355,16 @@ int ccx_shell_integration_results(const CcxShellGeometry *geometry,
     int j;
     int status;
 
+    if (geometry == NULL || local_displacement == NULL || points == NULL ||
+        point_count == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "壳积分点结果输入为空");
+        return error->code;
+    }
+    if (geometry->composite) {
+        return shell_composite_integration_results(
+            geometry, local_displacement, nodal_temperature_change, points,
+            point_capacity, point_count, error);
+    }
     if (!shell_rule(geometry->type, 0, &rule_points, &rule_count)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "壳单元类型不支持");
         return error->code;

@@ -115,5 +115,6 @@ void test_shell_orientation_parser(void);
 void test_shell_orientation_analytic(void);
 void test_shell_orientation_distribution_thermal_modal(void);
 void test_shell_orientation_cylindrical(void);
+void test_shell_composite(void);
 
 #endif /* TEST_STRUCTURES_COMMON_H */

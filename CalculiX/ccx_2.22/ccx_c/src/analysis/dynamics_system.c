@@ -274,32 +274,8 @@ static int dyn_build_shell_geometry(const CcxModel *model,
                                     CcxShellGeometry *geometry,
                                     CcxError *error)
 {
-    double coordinates[CCX_MAX_ELEMENT_NODES][3];
-    double nodal_thickness[CCX_MAX_ELEMENT_NODES];
-    int status;
-
-    dyn_element_coordinates(model, element, coordinates);
-    if (section->nodal_thickness) {
-        status = ccx_model_element_nodal_thickness(model, element,
-                                                   nodal_thickness, error);
-        if (status != CCX_OK) {
-            return status;
-        }
-        status = ccx_shell_geometry_init_nodal_offset(
-            element->type, (const double (*)[3])coordinates,
-            element->node_count, section->area, nodal_thickness,
-            section->offset, geometry, error);
-    } else {
-        status = ccx_shell_geometry_init_offset(
-            element->type, (const double (*)[3])coordinates,
-            element->node_count, section->area, section->offset, geometry,
-            error);
-    }
-    if (status != CCX_OK) {
-        return status;
-    }
-    return ccx_shell_geometry_apply_section_orientation(
-        model, element, section, geometry, error);
+    return ccx_shell_geometry_build(model, element, section, NULL, geometry,
+                                    error);
 }
 
 /*

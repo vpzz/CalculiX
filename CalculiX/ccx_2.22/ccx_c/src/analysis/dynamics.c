@@ -233,7 +233,8 @@ static int dyn_run_explicit(const CcxModel *model,
     size_t mass_entry_count = 0;
     CcxSolverInfo mass_info;
     int use_offset_mass = ccx_dynamics_model_has_beam_offset(model) ||
-                          ccx_dynamics_model_has_shell_offset(model);
+                          ccx_dynamics_model_has_shell_offset(model) ||
+                          ccx_model_has_composite_shell_section(model);
     double stable;
     double step;
     double time = 0.0;

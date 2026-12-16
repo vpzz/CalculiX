@@ -49,6 +49,7 @@ int analysis_set_solid_temperature(const CcxModel *model, const CcxElement *elem
 int analysis_resolve_element_material(const CcxModel *model, const CcxElement *element, const CcxMaterial *material, const double *total_temperature, CcxMaterial *resolved, CcxError *error);
 int build_beam_geometry(const CcxModel *model, const CcxElement *element, const CcxSection *section, CcxBeamGeometry *geometry, CcxError *error);
 int build_shell_geometry(const CcxModel *model, const CcxElement *element, const CcxSection *section, CcxShellGeometry *geometry, CcxError *error);
+int build_shell_geometry_temperature(const CcxModel *model, const CcxElement *element, const CcxSection *section, const double *total_temperature, CcxShellGeometry *geometry, CcxError *error);
 void element_coordinates(const CcxModel *model, const CcxElement *element, double coordinates[CCX_MAX_ELEMENT_NODES][3]);
 int ccx_analysis_validate_model(const CcxModel *model, const CcxAnalysisSpec *spec, CcxError *error);
 int ccx_analysis_build_active_mask(const CcxModel *model, unsigned char **active, CcxError *error);

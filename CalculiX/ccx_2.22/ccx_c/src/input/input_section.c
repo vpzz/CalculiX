@@ -111,6 +111,125 @@ int parse_shell_section_data(CcxParserState *state, char *fields[],
 }
 
 /*
+ * 去除复合壳层数据行单个逗号字段的首尾空白。
+ * text：字段文本，函数就地修改。
+ * 返回值：指向第一个非空白字符的指针。
+ */
+static char *trim_composite_field(char *text)
+{
+    char *end;
+
+    while (*text != '\0' && isspace((unsigned char)*text)) {
+        ++text;
+    }
+    end = text + strlen(text);
+    while (end > text && isspace((unsigned char)end[-1])) {
+        --end;
+    }
+    *end = '\0';
+    return text;
+}
+
+/*
+ * 解析复合壳截面一层数据行：厚度,积分点数(可空),材料名,方向名(可空)。
+ * state：解析器状态；line：原始数据行文本，函数会就地拆分修改。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ * 数据行按逗号保留空字段拆分，必须为 3 或 4 个字段；厚度为正有限数；
+ * 第二字段为空或正整数（1 到 100），0 表示未指定；第三字段材料名必须
+ * 已定义；第四字段为空表示无方向，非空时必须引用已定义材料方向。
+ * 解析成功的层记录暂存到解析器状态，整块结束时写入模型。
+ */
+int parse_shell_composite_data(CcxParserState *state, char *line)
+{
+    char *pieces[5];
+    int piece_count = 0;
+    char *cursor = line;
+    char *comma;
+    double thickness;
+    ccx_int integration_points = 0;
+    ccx_int material_index;
+    ccx_int orientation_index = CCX_INDEX_NONE;
+    CcxShellLayer *layer;
+    char *first;
+    char *second;
+    char *third;
+    char *fourth = NULL;
+
+    for (;;) {
+        if (piece_count >= 5) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "复合壳层数据字段过多");
+            return state->error->code;
+        }
+        comma = strchr(cursor, ',');
+        if (comma != NULL) {
+            *comma = '\0';
+        }
+        pieces[piece_count++] = trim_composite_field(cursor);
+        if (comma == NULL) {
+            break;
+        }
+        cursor = comma + 1;
+    }
+    if (piece_count < 3 || piece_count > 4) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "复合壳层数据行需要 3 或 4 个字段");
+        return state->error->code;
+    }
+    first = pieces[0];
+    second = pieces[1];
+    third = pieces[2];
+    if (piece_count == 4) {
+        fourth = pieces[3];
+    }
+    if (!ccx_parse_double(first, &thickness) || !(thickness > 0.0) ||
+        !isfinite(thickness)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "复合壳层厚度必须为正的有限数");
+        return state->error->code;
+    }
+    if (*second != '\0') {
+        if (!ccx_parse_int64(second, &integration_points) ||
+            integration_points <= 0 || integration_points > 100) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "复合壳层积分点数必须为 1 到 100 的整数");
+            return state->error->code;
+        }
+    }
+    if (*third == '\0') {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "复合壳层缺少材料名称");
+        return state->error->code;
+    }
+    material_index = ccx_model_find_material(state->model, third);
+    if (material_index == CCX_INDEX_NONE) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "复合壳层引用了不存在的材料：%s", third);
+        return state->error->code;
+    }
+    if (fourth != NULL && *fourth != '\0') {
+        orientation_index = ccx_model_find_orientation(state->model, fourth);
+        if (orientation_index == CCX_INDEX_NONE) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "复合壳层引用了不存在的材料方向：%s", fourth);
+            return state->error->code;
+        }
+    }
+    if (state->shell_layer_count >= CCX_SHELL_MAX_LAYERS) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "复合壳层数超过上限 %d", CCX_SHELL_MAX_LAYERS);
+        return state->error->code;
+    }
+    layer = &state->shell_layers[state->shell_layer_count];
+    layer->thickness = thickness;
+    layer->material_index = material_index;
+    layer->orientation_index = orientation_index;
+    layer->integration_points = (int)integration_points;
+    ++state->shell_layer_count;
+    return CCX_OK;
+}
+
+/*
  * 解析 *NODAL THICKNESS 数据行：节点号或节点集、壳厚度。
  * state：解析器状态；fields：数据字段；count：字段数量。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
@@ -1107,15 +1226,18 @@ int handle_beam_section(CcxParserState *state, const CcxKeyword *keyword)
 int handle_shell_section(CcxParserState *state, const CcxKeyword *keyword)
 {
     static const char *const allowed[] = {
-        "ELSET", "MATERIAL", "OFFSET", "NODAL THICKNESS", "ORIENTATION"
+        "ELSET", "MATERIAL", "OFFSET", "NODAL THICKNESS", "ORIENTATION",
+        "COMPOSITE"
     };
     const char *elset;
     const char *material;
     const char *offset;
     const char *nodal_thickness;
     const char *orientation_option;
+    const char *composite_option;
     ccx_int orientation_index = CCX_INDEX_NONE;
     double offset_value = 0.0;
+    int composite = 0;
     int status;
 
     if (state->spec->has_step) {
@@ -1130,7 +1252,37 @@ int handle_shell_section(CcxParserState *state, const CcxKeyword *keyword)
     }
     elset = find_option(keyword, "ELSET");
     material = find_option(keyword, "MATERIAL");
-    if (elset == NULL || material == NULL) {
+    composite_option = find_option(keyword, "COMPOSITE");
+    if (composite_option != NULL) {
+        if (*composite_option != '\0') {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*SHELL SECTION 的 COMPOSITE 是无值选项");
+            return state->error->code;
+        }
+        composite = 1;
+    }
+    if (composite) {
+        if (elset == NULL) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "复合壳截面需要 ELSET 选项");
+            return state->error->code;
+        }
+        if (material != NULL) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*SHELL SECTION,COMPOSITE 与 MATERIAL 互斥");
+            return state->error->code;
+        }
+        if (find_option(keyword, "OFFSET") != NULL) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "复合壳截面暂不支持 OFFSET 选项");
+            return state->error->code;
+        }
+        if (find_option(keyword, "NODAL THICKNESS") != NULL) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "复合壳截面暂不支持 NODAL THICKNESS 选项");
+            return state->error->code;
+        }
+    } else if (elset == NULL || material == NULL) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*SHELL SECTION 需要 ELSET 和 MATERIAL 选项");
         return state->error->code;
@@ -1164,15 +1316,22 @@ int handle_shell_section(CcxParserState *state, const CcxKeyword *keyword)
         }
     }
     if (strlen(elset) >= sizeof(state->section_elset) ||
-        strlen(material) >= sizeof(state->section_material)) {
+        (material != NULL &&
+         strlen(material) >= sizeof(state->section_material))) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*SHELL SECTION 名称过长");
         return state->error->code;
     }
     snprintf(state->section_elset, sizeof(state->section_elset), "%s", elset);
-    snprintf(state->section_material, sizeof(state->section_material), "%s",
-             material);
+    if (material != NULL) {
+        snprintf(state->section_material, sizeof(state->section_material),
+                 "%s", material);
+    } else {
+        state->section_material[0] = '\0';
+    }
     state->shell_nodal_thickness = (nodal_thickness != NULL) ? 1 : 0;
+    state->shell_composite = composite;
+    state->shell_layer_count = 0;
     state->section_offset = offset_value;
     state->section_orientation_index = orientation_index;
     begin_block(state, BLOCK_SHELL_SECTION);

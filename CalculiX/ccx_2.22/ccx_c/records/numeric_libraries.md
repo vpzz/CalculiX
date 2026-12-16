@@ -707,3 +707,9 @@
 ## 阶段80稳态频响 FRD 过滤数值实现登记
 
 - 阶段80未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库函数。`src/output/output_frd_steady.c` 新增节点/单元过滤掩码构造：节点集合 O(集合成员数×查找节点) 标记掩码，单元集合 O(集合成员数×查找单元 + Σ单元节点数) 合并节点集合并去重，输出遍历模型节点 O(node_count) 过滤；`calloc/free` 分配并释放长度 `node_count` 的字节掩码，过滤集合为空名称时不分配。频率间隔判定为 O(1) 整数取模，`FREQUENCY=0` 直接跳过该请求结果块；线性结果评估仅在单元块需要写出的频率点执行，频率过滤可减少不必要的全场线性结果计算。未修改 SPOOLES/ARPACK 调用、求解算法、容差或输出数值精度，`.frd` 数值格式仍为既有 `%12.5E`。测试仅使用 C 标准库与既有断言框架，无新增 Python 依赖或脚本。
+
+## 阶段81复合层合壳数值实现登记
+
+- 阶段81未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数（`sqrt`/`fabs`/`isfinite` 等）。复合壳每积分点逐层（最多 100 层）复用既有线弹性平面应力缩聚、方向旋转（`ccx_elastic_matrix_rotate`/`ccx_elastic_thermal_strain_rotate`）和 `shell_shear_modulus` 标量计算；层合 A/B/D 为 3x3 常量规模累加，刚度局部装配为 24/48 阶小矩阵既有复杂度乘层数 O(积分点数×层数×3^2)，无新增线性方程组求解器或矩阵分解。
+- `CcxShellGeometry` 增加固定大小 100 层描述数组（每层材料指针、厚度、层中心、方向字段约 160 字节，结构约 18 KB，栈上单实例）；层材料温度副本按需在栈上构造，无动态分配；模型 `CcxSection.layers` 动态数组由模型创建/释放（`calloc`/`free`），`model.c` 释放循环清理。复合壳刚度和质量复用既有 `shell_transform_matrix` 整体变换；显式动力一致质量块复用既有 SPOOLES 质量方程求解路径；压力/重力/离心/热载荷与积分点结果复用既有壳积分规则和 `shell_transform_result` 坐标变换。官方比较脚本/Python 依赖未修改。
+- 测试 `tests/structures/test_structures_shell_composite.c`（299 行）仅使用 C 标准库与既有断言框架，无新增外部库。

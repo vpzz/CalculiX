@@ -776,7 +776,8 @@ int dyn_build_explicit_mass(const CcxModel *model,
                 }
             }
         } else if (info->category == CCX_CATEGORY_SHELL &&
-                   model->sections[element->section_index].offset != 0.0) {
+                   (model->sections[element->section_index].offset != 0.0 ||
+                    model->sections[element->section_index].composite)) {
             /*
              * 偏移壳采用一致质量块装配：偏移引起的平动-转角耦合会使
              * 质量行和的转角分量可能非正，直接对角集中会失去正性；

@@ -614,7 +614,21 @@ static int finish_block(CcxParserState *state)
         }
         break;
     case BLOCK_SHELL_SECTION:
-        if (state->block_data_count != 1) {
+        if (state->shell_composite) {
+            if (state->shell_layer_count < 1) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                              "复合壳截面至少需要一层数据");
+                status = state->error->code;
+            } else {
+                status = ccx_model_add_shell_section_composite(
+                    state->model, state->section_elset,
+                    state->section_orientation_index, state->shell_layers,
+                    state->shell_layer_count, state->error);
+                if (status != CCX_OK) {
+                    stamp_error_line(state);
+                }
+            }
+        } else if (state->block_data_count != 1) {
             ccx_error_set(state->error, CCX_ERR_INPUT, line,
                           "*SHELL SECTION 需要且只能有一行厚度数据");
             status = state->error->code;
@@ -880,6 +894,13 @@ static int process_data_line(CcxParserState *state, char *line)
     }
     line_length = strlen(line);
     trailing_comma = (line_length > 0 && line[line_length - 1] == ',');
+    if (state->block == BLOCK_SHELL_SECTION && state->shell_composite) {
+        status = parse_shell_composite_data(state, line);
+        if (status == CCX_OK) {
+            ++state->block_data_count;
+        }
+        return status;
+    }
     if (state->block == BLOCK_MODAL_DAMPING &&
         state->spec->modal_damping_rayleigh) {
         status = parse_modal_damping_rayleigh_line(state, line);
@@ -1522,6 +1543,18 @@ static int validate_final_state(CcxParserState *state)
                 return state->error->code;
             }
         }
+    }
+    if (ccx_model_has_composite_shell_section(state->model) &&
+        (state->model->contact_pair_count > 0 ||
+         state->model->tie_count > 0)) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "复合壳截面暂不支持接触或绑定组合");
+        return state->error->code;
+    }
+    if (ccx_model_validate_composite_shell_sections(state->model,
+                                                    state->error) != CCX_OK) {
+        stamp_error_line(state);
+        return state->error->code;
     }
     if (ccx_model_validate_nodal_thickness_sections(state->model,
                                                     state->error) != CCX_OK) {

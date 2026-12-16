@@ -28,8 +28,16 @@ double shell_shape_thickness(const CcxShellGeometry *geometry, const double *sha
 int shell_point_basis(const CcxShellGeometry *geometry, double r, double s, double *shape, double dshape[][2], double *jacobian, CcxError *error);
 void shell_shape_global_point(const CcxShellGeometry *geometry, const double *shape, double point[3]);
 void ccx_shell_local_to_global(const CcxShellGeometry *geometry, const double *local_values, double *global_values);
+int shell_shear_modulus(const CcxShellGeometry *geometry, const CcxMaterial *material, const double *point_global, double *shear, CcxError *error);
 int shell_plane_stress_matrix(const CcxShellGeometry *geometry, const CcxMaterial *material, const double *point_global, double matrix[3][3], CcxError *error);
 int shell_thermal_strain(const CcxShellGeometry *geometry, const CcxMaterial *material, const double *point_global, double delta_temperature, double strain[6], CcxError *error);
 int shell_strain_matrices(const CcxShellGeometry *geometry, double r, double s, double bm[3][CCX_MAX_ELEMENT_DOFS], double bb[3][CCX_MAX_ELEMENT_DOFS], double bs[2][CCX_MAX_ELEMENT_DOFS], double *jacobian, CcxError *error);
+void shell_transform_matrix(const CcxShellGeometry *geometry, int dof_count, const double *local, double *global);
+void shell_transform_result(const double axes[3][3], const double local[6], double global[6], int is_strain);
+int shell_composite_stiffness(const CcxShellGeometry *geometry, double *stiffness, CcxError *error);
+int shell_composite_mass(const CcxShellGeometry *geometry, double *mass, CcxError *error);
+int shell_composite_thermal_load(const CcxShellGeometry *geometry, const double *nodal_temperature_change, double *load, CcxError *error);
+int shell_composite_integration_results(const CcxShellGeometry *geometry, const double *local_displacement, const double *nodal_temperature_change, CcxSolidPointResult *points, int point_capacity, int *point_count, CcxError *error);
+int shell_composite_area_density(const CcxShellGeometry *geometry, double *area_density, CcxError *error);
 
 #endif /* SHELL_INTERNAL_H */

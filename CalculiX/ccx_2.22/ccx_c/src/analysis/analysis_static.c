@@ -642,8 +642,9 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
                     model, element, material, temperature_total,
                     &resolved_material, error);
                 if (status == CCX_OK) {
-                    status = build_shell_geometry(model, element, section,
-                                                  &shell_geometry, error);
+                    status = build_shell_geometry_temperature(
+                        model, element, section, temperature_total,
+                        &shell_geometry, error);
                 }
                 if (status == CCX_OK) {
                     status = ccx_shell_stiffness(&shell_geometry,
@@ -950,8 +951,9 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
                 model, element, material, temperature_total,
                 &resolved_material, error);
             if (status == CCX_OK) {
-                status = build_shell_geometry(model, element, section,
-                                              &shell_geometry, error);
+                status = build_shell_geometry_temperature(
+                    model, element, section, temperature_total,
+                    &shell_geometry, error);
             }
             if (status == CCX_OK) {
                 status = ccx_shell_thermal_load(
