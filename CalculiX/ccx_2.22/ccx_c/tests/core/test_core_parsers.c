@@ -485,7 +485,7 @@ void test_kinematic_rotational_parser(void)
              "%s*COUPLING,REF NODE=3,SURFACE=TIP,ORIENTATION=O1,"
              "CONSTRAINT NAME=C1\n*KINEMATIC\n4,6\n*STEP\n*STATIC\n*END STEP\n",
              beam_prefix);
-    expect_parse_failure("coupling_orientation.inp", text, "不支持选项");
+    expect_parse_failure("coupling_orientation.inp", text, "不存在的方向");
     snprintf(text, sizeof(text),
              "%s*COUPLING,REF NODE=3,SURFACE=TIP,CONSTRAINT NAME=C1\n"
              "*KINEMATIC\n4,6\n5,6\n*STEP\n*STATIC\n*END STEP\n",

@@ -808,8 +808,23 @@ int handle_solid_section(CcxParserState *state,
         return state->error->code;
     }
     set_index = ccx_model_find_element_set(state->model, elset);
-    if (set_index == CCX_INDEX_NONE || state->model->element_sets[set_index].count == 0) {
-        if (set_index == CCX_INDEX_NONE) {
+    if (set_index == CCX_INDEX_NONE ||
+        state->model->element_sets[set_index].count == 0) {
+        int has_pending_element = 0;
+
+        if (set_index != CCX_INDEX_NONE) {
+            size_t pending_i;
+
+            for (pending_i = 0;
+                 pending_i < state->pending_element_count; ++pending_i) {
+                if (state->pending_elements[pending_i].elset_index ==
+                    set_index) {
+                    has_pending_element = 1;
+                    break;
+                }
+            }
+        }
+        if (set_index == CCX_INDEX_NONE || has_pending_element) {
             if (ccx_model_find_material(state->model, material) ==
                 CCX_INDEX_NONE) {
                 ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
@@ -851,7 +866,8 @@ int handle_solid_section(CcxParserState *state,
         return state->error->code;
     }
     if (info->category != CCX_CATEGORY_SOLID &&
-        info->category != CCX_CATEGORY_TRUSS) {
+        info->category != CCX_CATEGORY_TRUSS &&
+        info->category != CCX_CATEGORY_DCOUP) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                       "梁、壳和连接单元需要使用对应的截面或属性关键字");
         return state->error->code;
@@ -1509,7 +1525,9 @@ int resolve_pending_sections(CcxParserState *state)
             }
             info = ccx_element_type_info(
                 state->model->elements[element_index].type);
-            if (info == NULL || info->category != CCX_CATEGORY_SOLID ||
+            if (info == NULL ||
+                (info->category != CCX_CATEGORY_SOLID &&
+                 info->category != CCX_CATEGORY_DCOUP) ||
                 info->dimension != 3 ||
                 ccx_element_type_is_axisymmetric(info->type)) {
                 ccx_error_set(state->error, CCX_ERR_UNSUPPORTED,

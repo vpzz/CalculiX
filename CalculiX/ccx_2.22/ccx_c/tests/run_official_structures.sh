@@ -41,8 +41,8 @@ for CASE in beamptied1 beamptied1noadjust beamptied2; do
         "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
 done
 
-# 阶段84：分布耦合官方算例（*SECTION PRINT 统计块比较）。
-for CASE in coupling6 coupling8 coupling9 coupling11 coupling12; do
+# 阶段84/90：分布耦合官方算例（*SECTION PRINT 统计块比较）。
+for CASE in coupling6 coupling7 coupling8 coupling9 coupling10 coupling11 coupling12; do
     OUTPUT_DIR="$PROJECT_DIR/tests/output/structures/coupling/$CASE"
     rm -rf "$OUTPUT_DIR"
     mkdir -p "$OUTPUT_DIR"
@@ -51,5 +51,18 @@ for CASE in coupling6 coupling8 coupling9 coupling11 coupling12; do
         "$CCX_C" "$OFFICIAL_TEST_DIR/$CASE.inp" > run.log
     )
     python3 "$SCRIPT_DIR/compare_coupling_examples.py" "$CASE" \
+        "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
+done
+
+# 阶段90：独立 *DISTRIBUTING COUPLING/DCOUP3D 官方算例。
+for CASE in distcoup distcoup2 distcoupspring; do
+    OUTPUT_DIR="$PROJECT_DIR/tests/output/structures/coupling/$CASE"
+    rm -rf "$OUTPUT_DIR"
+    mkdir -p "$OUTPUT_DIR"
+    (
+        cd "$OUTPUT_DIR"
+        "$CCX_C" "$OFFICIAL_TEST_DIR/$CASE.inp" > run.log
+    )
+    python3 "$SCRIPT_DIR/compare_dcoup_examples.py" "$CASE" \
         "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
 done

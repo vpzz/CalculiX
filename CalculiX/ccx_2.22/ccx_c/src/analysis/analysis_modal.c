@@ -56,6 +56,7 @@ static void modal_clear_frequency_outputs(CcxAnalysisSpec *spec,
     spec->node_print_rot = 0;
     spec->node_print_nt = 0;
     spec->node_print_rf = 0;
+    spec->node_print_totals = 0;
     spec->node_print_v = 0;
     spec->el_print_s = 0;
     spec->el_print_e = 0;
@@ -164,6 +165,18 @@ static int modal_snapshot_energy_totals(const CcxModel *model,
         int p;
         int q;
 
+        if (info != NULL && info->category == CCX_CATEGORY_DCOUP) {
+            if (element_internal != NULL) {
+                element_internal[i] = 0.0;
+            }
+            if (element_kinetic != NULL) {
+                element_kinetic[i] = 0.0;
+            }
+            if (element_volume != NULL) {
+                element_volume[i] = 0.0;
+            }
+            continue;
+        }
         status = modal_energy_element_selected(
             model, spec, (ccx_int)i, &selected, error);
         if (status != CCX_OK) {
@@ -524,6 +537,9 @@ static int modal_mass_times_vectors(const CcxModel *model, const double *u0,
         int p;
         int q;
 
+        if (info->category == CCX_CATEGORY_DCOUP) {
+            continue;
+        }
         status = dyn_element_local_matrices(model, element, NULL, local_mass,
                                             NULL, error);
         if (status != CCX_OK) {

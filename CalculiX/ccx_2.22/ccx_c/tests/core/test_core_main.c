@@ -89,6 +89,9 @@ int main(int argc, char **argv)
     test_distributing_coupling_parser();
     test_distributing_coupling_errors();
     test_perturbation_parser();
+    test_stage90_coupling_orientation_parser();
+    test_stage90_distributing_coupling_parser();
+    test_stage90_node_print_totals_parser();
     if (g_failures != 0) {
         fprintf(stderr, "模块测试失败：%d/%d 项检查未通过\n", g_failures,
                 g_checks);

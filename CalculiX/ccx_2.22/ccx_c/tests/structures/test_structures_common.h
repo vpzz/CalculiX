@@ -117,5 +117,7 @@ void test_shell_orientation_distribution_thermal_modal(void);
 void test_shell_orientation_cylindrical(void);
 void test_shell_composite(void);
 void test_solid_perturbation_tangent(void);
+void test_stage90_dcoup_static_and_totals(void);
+void test_stage90_dcoup_overlap(void);
 
 #endif /* TEST_STRUCTURES_COMMON_H */

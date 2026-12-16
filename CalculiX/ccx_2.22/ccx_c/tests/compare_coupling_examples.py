@@ -9,6 +9,10 @@ from pathlib import Path
 REL_TOL = 1.0e-4
 ABS_TOL = 1.0e-6
 SCALE_FACTOR = 1.0e-5
+SECTION_PRINT_CASES = (
+    "coupling6", "coupling7", "coupling8", "coupling9", "coupling10",
+    "coupling11", "coupling12",
+)
 
 
 def parse_section_print_blocks(path):
@@ -167,6 +171,8 @@ def main():
     ref_dir = Path(sys.argv[2])
     out_dir = Path(sys.argv[3])
     try:
+        if case not in SECTION_PRINT_CASES:
+            raise RuntimeError(f"未知算例：{case}")
         compare_coupling(case, ref_dir, out_dir)
     except (OSError, RuntimeError, ValueError) as error:
         print(f"FAIL {case}: {error}", file=sys.stderr)

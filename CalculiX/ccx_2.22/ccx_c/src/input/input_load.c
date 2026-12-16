@@ -1329,6 +1329,12 @@ int handle_kinematic(CcxParserState *state, const CcxKeyword *keyword)
                       "*KINEMATIC 必须紧跟在 *COUPLING 之后");
         return state->error->code;
     }
+    if (state->coupling_orientation_index != CCX_INDEX_NONE) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*KINEMATIC 的 ORIENTATION 选项尚未支持；"
+                      "ORIENTATION 仅允许用于 *COUPLING,*DISTRIBUTING");
+        return state->error->code;
+    }
     state->coupling_pending = 0;
     state->kinematic_dofs[0] = 0;
     state->kinematic_dofs[1] = 0;

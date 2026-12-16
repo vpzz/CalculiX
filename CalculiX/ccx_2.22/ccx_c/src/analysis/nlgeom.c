@@ -151,6 +151,12 @@ static int nl_validate_geometry(const CcxModel *model,
                           element->id);
             return error->code;
         }
+        if (info->category == CCX_CATEGORY_DCOUP) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "DCOUP3D 分布耦合不支持几何非线性、材料非线性或"
+                          "接触/绑定静力分析：%" PRId64, element->id);
+            return error->code;
+        }
         if (info->category != CCX_CATEGORY_SPRING &&
             info->category != CCX_CATEGORY_DASHPOT &&
             element->section_index >= 0 &&

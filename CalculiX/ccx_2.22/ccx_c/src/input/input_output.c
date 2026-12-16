@@ -434,10 +434,11 @@ int handle_el_print(CcxParserState *state, const CcxKeyword *keyword)
 int handle_node_print(CcxParserState *state, const CcxKeyword *keyword)
 {
     static const char *const allowed[] = {"NSET", "FREQUENCY",
-                                          "TIMEPOINTS"};
+                                          "TIMEPOINTS", "TOTALS"};
     const char *nset;
     const char *frequency;
     const char *timepoints;
+    const char *totals;
     int status;
 
     if (!state->spec->has_step ||
@@ -459,6 +460,31 @@ int handle_node_print(CcxParserState *state, const CcxKeyword *keyword)
                               sizeof(allowed) / sizeof(allowed[0]), state);
     if (status != CCX_OK) {
         return status;
+    }
+    state->spec->node_print_totals = 0;
+    totals = find_option(keyword, "TOTALS");
+    if (totals != NULL) {
+        if (*totals == '\0') {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*NODE PRINT 的 TOTALS 不能为空");
+            return state->error->code;
+        }
+        if (ccx_names_equal(totals, "YES")) {
+            state->spec->node_print_totals = 1;
+        } else if (ccx_names_equal(totals, "ONLY")) {
+            state->spec->node_print_totals = 2;
+        } else {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*NODE PRINT 的 TOTALS 仅支持 YES 或 ONLY：%s",
+                          totals);
+            return state->error->code;
+        }
+        if (state->spec->has_steady_state) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*STEADY STATE DYNAMICS 暂不支持 *NODE PRINT 的 "
+                          "TOTALS 选项");
+            return state->error->code;
+        }
     }
     nset = find_option(keyword, "NSET");
     if (nset != NULL) {

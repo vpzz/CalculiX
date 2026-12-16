@@ -97,6 +97,9 @@ static int modal_base_project_stiffness_vector(
             ccx_error_set(error, CCX_ERR_MODEL, 0, "单元类型无效");
             goto failure;
         }
+        if (info->category == CCX_CATEGORY_DCOUP) {
+            continue;
+        }
         local_count = element->node_count * info->dof_per_node;
         if (local_count <= 0 || local_count > CCX_MAX_ELEMENT_DOFS) {
             ccx_error_set(error, CCX_ERR_MODEL, 0,

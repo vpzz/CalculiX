@@ -312,6 +312,9 @@ int dyn_element_local_matrices(const CcxModel *model,
     if (damping != NULL) {
         memset(damping, 0, matrix_size * sizeof(*damping));
     }
+    if (info->category == CCX_CATEGORY_DCOUP) {
+        return CCX_OK;
+    }
     if (info->category == CCX_CATEGORY_SPRING ||
         info->category == CCX_CATEGORY_DASHPOT) {
         double coordinates[CCX_MAX_ELEMENT_NODES][3];

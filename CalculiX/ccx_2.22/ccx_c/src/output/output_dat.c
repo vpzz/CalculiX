@@ -472,6 +472,76 @@ failure:
 }
 
 /*
+ * 写出 .dat 中选定节点集合的反力总和块（TOTALS=YES/ONLY）。
+ * model：模型；spec：分析请求；result：静力结果；file：输出文件；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，集合/节点无效或写入失败返回相应错误码。
+ * 合计值为所选 NSET 全部节点三个平移反力分量之和，标题和数值行沿用旧
+ * printout.f 的总力块格式。
+ */
+static int write_dat_reaction_total(const CcxModel *model,
+                                    const CcxAnalysisSpec *spec,
+                                    const CcxStaticResult *result, FILE *file,
+                                    CcxError *error)
+{
+    size_t count = 0;
+    size_t i;
+    ccx_int node_index;
+    const char *set_name;
+    double sum[3] = {0.0, 0.0, 0.0};
+    int status;
+
+    status = printed_node_count(model, spec, &count, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    set_name = (spec->node_print_nset[0] != '\0')
+                   ? spec->node_print_nset
+                   : "ALL";
+    for (i = 0; i < count; ++i) {
+        int c;
+
+        status = printed_node_at(model, spec, i, &node_index, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        for (c = 0; c < 3; ++c) {
+            double value = result->reactions[node_index * 3 + (ccx_int)c];
+
+            if (!isfinite(value)) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "节点反力总计含非有限值");
+                return error->code;
+            }
+            sum[c] += value;
+        }
+    }
+    for (i = 0; i < 3; ++i) {
+        if (!isfinite(sum[i])) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "节点反力总计含非有限值");
+            return error->code;
+        }
+    }
+    {
+        char time_buffer[32];
+
+        format_fortran_e14_7(spec->step_time, time_buffer,
+                             sizeof(time_buffer));
+        if (write_text(file, "\n total force (fx,fy,fz) for set %s and time"
+                             " %s\n\n"
+                             "      %14.6E%14.6E%14.6E\n",
+                       set_name, time_buffer, sum[0], sum[1], sum[2]) ==
+            EOF) {
+            ccx_error_set(error, CCX_ERR_IO, 0,
+                          "写入 .dat 节点反力总计块失败");
+            return error->code;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
  * 判断单元是否属于 .dat 应力打印的筛选集合。
  * model：模型；spec：分析请求；element_index：单元索引；include：输出是否包含；
  * error：错误对象。
@@ -1034,8 +1104,14 @@ int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
             return status;
         }
     }
-    if (spec->node_print_rf) {
+    if (spec->node_print_rf && spec->node_print_totals != 2) {
         status = write_dat_reaction(model, spec, result, file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (spec->node_print_totals != 0) {
+        status = write_dat_reaction_total(model, spec, result, file, error);
         if (status != CCX_OK) {
             return status;
         }

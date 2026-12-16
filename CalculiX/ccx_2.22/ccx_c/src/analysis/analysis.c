@@ -1105,6 +1105,17 @@ int ccx_analysis_validate_model(const CcxModel *model,
             }
             continue;
         }
+        if (info->category == CCX_CATEGORY_DCOUP) {
+            if (element->node_count != 1 ||
+                element->node_index[0] < 0 ||
+                element->node_index[0] >= model->node_count) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "DCOUP3D 单元节点定义无效：%" PRId64,
+                              element->id);
+                return error->code;
+            }
+            continue;
+        }
         if (element->section_index < 0 ||
             element->section_index >= model->section_count) {
             ccx_error_set(error, CCX_ERR_INPUT, 0, "单元缺少截面：%" PRId64,
@@ -1510,6 +1521,13 @@ int ccx_analysis_build_active_mask(const CcxModel *model,
                 (geometry_class & 4) != 0) {
                 mask[base + 2] = 1;
             }
+            continue;
+        }
+        if (info->category == CCX_CATEGORY_DCOUP) {
+            size_t base = (size_t)element->node_index[0] * 6;
+            mask[base + 0] = 1;
+            mask[base + 1] = 1;
+            mask[base + 2] = 1;
             continue;
         }
         for (j = 0; j < element->node_count; ++j) {

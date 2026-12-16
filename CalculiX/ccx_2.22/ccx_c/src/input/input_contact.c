@@ -717,10 +717,12 @@ int handle_tie(CcxParserState *state, const CcxKeyword *keyword)
 int handle_coupling(CcxParserState *state, const CcxKeyword *keyword)
 {
     static const char *const allowed[] = {"REF NODE", "SURFACE",
-                                          "CONSTRAINT NAME"};
+                                          "CONSTRAINT NAME", "ORIENTATION"};
     const char *ref;
     const char *surface;
     const char *name;
+    const char *orientation;
+    ccx_int orientation_index = CCX_INDEX_NONE;
     ccx_int ref_id;
     ccx_int ref_index;
     ccx_int surface_index;
@@ -762,6 +764,29 @@ int handle_coupling(CcxParserState *state, const CcxKeyword *keyword)
     }
     state->coupling_ref_node = ref_index;
     state->coupling_surface = surface_index;
+    orientation = find_option(keyword, "ORIENTATION");
+    if (orientation != NULL) {
+        if (*orientation == '\0') {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*COUPLING 的 ORIENTATION 不能为空");
+            return state->error->code;
+        }
+        orientation_index =
+            ccx_model_find_orientation(state->model, orientation);
+        if (orientation_index == CCX_INDEX_NONE) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*COUPLING 引用了不存在的方向：%s", orientation);
+            return state->error->code;
+        }
+        if (state->model->orientations[orientation_index]
+                .distribution_index != CCX_INDEX_NONE) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*COUPLING 的 ORIENTATION 不支持引用 *DISTRIBUTION "
+                          "的方向：%s", orientation);
+            return state->error->code;
+        }
+    }
+    state->coupling_orientation_index = orientation_index;
     name = find_option(keyword, "CONSTRAINT NAME");
     if (name != NULL) {
         snprintf(state->coupling_name, sizeof(state->coupling_name), "%s", name);

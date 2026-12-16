@@ -377,6 +377,22 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
     int any_temperature;
     CcxSolverInfo solver_info;
 
+    if (spec->nlgeom || ccx_model_has_material_nonlinearity(model) ||
+        model->contact_pair_count > 0 || model->tie_count > 0) {
+        for (i = 0; i < (size_t)model->element_count; ++i) {
+            const CcxElementTypeInfo *element_info =
+                ccx_element_type_info(model->elements[i].type);
+
+            if (element_info != NULL &&
+                element_info->category == CCX_CATEGORY_DCOUP) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "DCOUP3D 分布耦合不支持几何非线性、材料非线性或"
+                              "接触/绑定组合：%" PRId64,
+                              model->elements[i].id);
+                return error->code;
+            }
+        }
+    }
     if (model->rigid_body_count > 0 &&
         (spec->nlgeom || ccx_model_has_material_nonlinearity(model) ||
          model->contact_pair_count > 0 || model->tie_count > 0)) {
@@ -593,7 +609,8 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
         memset(stiffness, 0,
                (size_t)local_dof_count * (size_t)local_dof_count *
                    sizeof(*stiffness));
-        if (info->category == CCX_CATEGORY_MASS) {
+        if (info->category == CCX_CATEGORY_MASS ||
+            info->category == CCX_CATEGORY_DCOUP) {
             status = CCX_OK;
         } else if (info->category == CCX_CATEGORY_SPRING ||
             info->category == CCX_CATEGORY_DASHPOT) {

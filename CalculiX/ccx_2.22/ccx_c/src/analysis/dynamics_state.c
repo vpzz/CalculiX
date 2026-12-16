@@ -105,6 +105,9 @@ static int dyn_global_state_residual(const CcxModel *model,
         int q;
         double element_energy = 0.0;
 
+        if (info->category == CCX_CATEGORY_DCOUP) {
+            continue;
+        }
         status = dyn_element_local_matrices(model, element, stiffness, mass,
                                             damping, error);
         if (status != CCX_OK) {
@@ -679,6 +682,9 @@ int dyn_build_explicit_mass(const CcxModel *model,
         int j;
         int k;
 
+        if (info->category == CCX_CATEGORY_DCOUP) {
+            continue;
+        }
         dyn_element_global_dofs(element, global_dof);
         status = dyn_element_local_matrices(model, element, NULL, local_mass,
                                             NULL, error);

@@ -762,3 +762,9 @@
 - 阶段89未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数（`fabs`/`isfinite` 等）。`ccx_solid_initial_displacement_stiffness` 在每个积分点按常量规模做 3x3 位移梯度/变形梯度累加、每局部自由度 3x3 对称 `B_F` 构造与 6x6 材料矩阵乘（`B_F^T D B_F - B_0^T D B_0`），局部矩阵规模为每单元 `dof_count×dof_count`（最大 C3D20 为 `60×60`），计算复杂度 `O(point_count × dof_count² × 6)`，使用栈上固定数组 `b_vectors/b_reference/db_vectors/db_reference`（各 `CCX_MAX_ELEMENT_DOFS×6`）不新增动态分配；与既有 `ccx_solid_geometric_stiffness` 共享积分规则、形函数与材料矩阵路径，无新增线性求解器或第三方依赖。
 - 输入状态 `CcxAnalysisSpec.perturbation` 为单个 `int`，无持久内存分配；`include/element.h` 新增公开函数声明，`src/elements/solid_stiffness.c` 实现，`src/analysis/analysis_eigen.c` 仅在 `spec->perturbation` 三维实体预载路径调用；其他元素类别沿用既有初始应力几何刚度函数。测试仅使用 C 标准库与既有断言框架，无新增 Python 依赖。
 - 官方比较脚本 `tests/compare_stage4_examples.py`（157 行）与 `tests/compare_modal_dynamic_examples.py`（709 行）仅使用 Python 标准库 `math`/`re`/`sys`/`pathlib`，新增分支沿用既有数值解析与 `math.isclose` 容差判定；`tests/run_official_eigen.sh`/`run_official_dynamics.sh` 仅追加只读官方算例循环项，未修改既有容差或旧目录文件。
+
+## 阶段90 分布耦合完整化数值实现登记
+
+- 阶段90未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数（`sqrt`/`fabs`/`isfinite`/`sin`/`cos` 等）。方向变换在 `src/model/model_coupling.c` 中用常量规模 3x3 向量/矩阵运算（圆柱方向投影、归一化、叉积；矩形方向复制存储的正交基），`ccx_model_expand_distributing_load` 对每个参考载荷做一次方向基查询与 3x3 投影，再复用既有系数分配循环；无新增求解器或动态规模线性代数。
+- 独立分布耦合解析在 `src/input/input_coupling.c` 中使用解析器内动态数组（容量倍增、溢出检查、错误路径统一释放）：数据项保存原始字段，解析结束后按节点号/节点集展开为节点索引/权重数组并检查重复，逐项生成 `node_count+1` 项方程（常数规模每方程），调用既有 `ccx_model_add_equation` 保存；`DCOUP3D` 类型表项为常量表新增一行，不引入新数值算法。前向节点单元在 `src/input/input_mesh.c` 用延迟数组记录，解析结束后调用既有 `ccx_model_add_element_typed` 建立。
+- `*NODE PRINT,TOTALS` 仅对所选节点做三次双精度累加与有限性检查，使用既有 `format_fortran_e14_7` 格式化总计标题时间；`write_dat_reaction_total` 复用 `printed_node_count`/`printed_node_at` 与文件写出函数，无新增第三方依赖。测试仅使用 C 标准库与既有断言框架；新增比较脚本 `tests/compare_dcoup_examples.py` 仅使用 Python 标准库 `math`/`sys`/`pathlib`，解析数值块沿用 `math.isclose` rel `1e-4`/abs `1e-6`；`tests/run_official_structures.sh` 仅追加只读官方算例循环项，不修改旧目录或既有脚本容差。

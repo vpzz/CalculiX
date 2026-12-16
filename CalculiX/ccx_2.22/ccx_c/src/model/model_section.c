@@ -924,6 +924,29 @@ int ccx_model_add_section_oriented(CcxModel *model, const char *elset_name,
                           model->elements[element_index].id);
             return error->code;
         }
+        if (info->category == CCX_CATEGORY_DCOUP) {
+            if (orientation_index != CCX_INDEX_NONE) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "DCOUP3D 单元不支持材料方向：%" PRId64,
+                              model->elements[element_index].id);
+                return error->code;
+            }
+            if (dimension == 0) {
+                dimension = info->dimension;
+            } else if (dimension != info->dimension) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "同一截面的单元集合混用了不同维数的单元");
+                return error->code;
+            }
+            if (model->elements[element_index].section_index !=
+                CCX_INDEX_NONE) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "单元截面重复定义：%" PRId64,
+                              model->elements[element_index].id);
+                return error->code;
+            }
+            continue;
+        }
         if (orientation_index != CCX_INDEX_NONE) {
             const CcxOrientation *orientation =
                 &model->orientations[orientation_index];

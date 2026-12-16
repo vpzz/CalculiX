@@ -548,6 +548,9 @@ int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
         int local_j;
         double row_sum;
 
+        if (info->category == CCX_CATEGORY_DCOUP) {
+            continue;
+        }
         dyn_element_global_dofs(element, global_dof);
         status = dyn_element_local_matrices(model, element, local_stiffness,
                                             local_mass, local_damping, error);

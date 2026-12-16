@@ -190,7 +190,8 @@ int analysis_collect_linear_results(
         for (a = 0; a < local_dof_count; ++a) {
             global_displacement[a] = global_solution[global_dof[a]];
         }
-        if (info->category == CCX_CATEGORY_MASS) {
+        if (info->category == CCX_CATEGORY_MASS ||
+            info->category == CCX_CATEGORY_DCOUP) {
             continue;
         }
         if (info->category == CCX_CATEGORY_SPRING ||

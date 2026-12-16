@@ -630,6 +630,7 @@ typedef struct CcxDistributingCoupling {
     double center[3];                 /* 表面加权重心。 */
     double axes[3][3];                /* axes[k][g] 局部轴 k 的整体分量 g。 */
     double *coefficients;             /* 每节点每方向 6 个分配系数，模型拥有。 */
+    ccx_int orientation_index;        /* 参考节点方向索引，-1 表示整体坐标轴。 */
 } CcxDistributingCoupling;
 
 /*
@@ -1091,6 +1092,10 @@ int ccx_model_add_distributing_coupling(CcxModel *model, const char *name,
                                         ccx_int surface_index,
                                         int rotational_mask,
                                         CcxError *error);
+int ccx_model_add_distributing_coupling_oriented(
+    CcxModel *model, const char *name, ccx_int ref_node_index,
+    ccx_int surface_index, int rotational_mask, ccx_int orientation_index,
+    CcxError *error);
 int ccx_model_expand_distributing_load(CcxModel *model,
                                        ccx_int coupling_index, int dof,
                                        double value, ccx_int amplitude_index,

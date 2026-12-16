@@ -95,6 +95,7 @@ typedef struct CcxPreloadPrintSpec {
     int node_print_rot;                         /* 是否打印预载步节点转角。 */
     int node_print_nt;                          /* 是否打印预载步节点温度。 */
     int node_print_rf;                          /* 是否打印预载步节点反力。 */
+    int node_print_totals;                      /* 预载步节点反力总计模式：0 无、1 YES、2 ONLY。 */
     int el_print_s;                             /* 是否打印预载步单元应力。 */
     int el_print_e;                             /* 是否打印预载步单元应变。 */
     int el_print_peeq;                          /* 是否打印预载步等效塑性应变。 */
@@ -173,6 +174,7 @@ typedef struct CcxAnalysisSpec {
     int node_print_rot;                         /* 是否在 DAT 打印节点转角。 */
     int node_print_nt;                          /* 是否在 DAT 打印节点温度（静力/动力）。 */
     int node_print_rf;                          /* 是否在 DAT 打印节点反力。 */
+    int node_print_totals;                      /* 节点反力总计模式：0 无、1 YES、2 ONLY。 */
     double node_print_frequency;                /* 节点打印频率。 */
     char node_print_nset[CCX_NAME_MAX];         /* 节点打印集合，空串表示全部。 */
     CcxSteadyNodePrint *steady_node_prints;     /* 稳态频响多个 *NODE PRINT 块请求。 */

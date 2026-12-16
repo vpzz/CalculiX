@@ -371,6 +371,7 @@ void steady_clear_frequency_outputs(CcxAnalysisSpec *spec)
     spec->node_print_rot = 0;
     spec->node_print_nt = 0;
     spec->node_print_rf = 0;
+    spec->node_print_totals = 0;
     spec->node_print_v = 0;
     spec->el_print_s = 0;
     spec->el_print_e = 0;
@@ -758,6 +759,9 @@ int steady_add_internal_force(const CcxModel *model,
         if (info == NULL) {
             ccx_error_set(error, CCX_ERR_MODEL, 0, "单元类型无效");
             return error->code;
+        }
+        if (info->category == CCX_CATEGORY_DCOUP) {
+            continue;
         }
         local_count = element->node_count * info->dof_per_node;
         status = dyn_element_local_matrices(model, element, stiffness, NULL,

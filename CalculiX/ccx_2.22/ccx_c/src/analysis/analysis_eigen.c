@@ -521,6 +521,9 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
         memset(stiffness, 0, dof_size * sizeof(*stiffness));
         memset(mass, 0, dof_size * sizeof(*mass));
         memset(geometric, 0, dof_size * sizeof(*geometric));
+        if (info->category == CCX_CATEGORY_DCOUP) {
+            continue;
+        }
         if (info->category == CCX_CATEGORY_MASS) {
             if (!is_buckling) {
                 status = ccx_mass_local_mass(element, mass, error);

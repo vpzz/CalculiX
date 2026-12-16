@@ -93,6 +93,7 @@ typedef enum CcxBlock {
     BLOCK_COUPLING,
     BLOCK_KINEMATIC,
     BLOCK_DISTRIBUTING,
+    BLOCK_DISTRIBUTING_COUPLING,
     BLOCK_SPRING,
     BLOCK_DASHPOT,
     BLOCK_MASS
@@ -110,6 +111,40 @@ typedef struct CcxPendingSection {
     ccx_int orientation_index;        /* 材料方向索引。 */
     size_t line;                      /* 关键字所在输入行号。 */
 } CcxPendingSection;
+
+/*
+ * 前向节点引用的 DCOUP3D 单元延迟记录。
+ * id 为单元号；type 为单元类型；node_id 为尚未定义的节点用户号；
+ * elset_index 为单元集合索引，无则为 -1；line 为数据行号。
+ */
+typedef struct CcxPendingElement {
+    ccx_int id;                       /* 单元号。 */
+    CcxElementType type;              /* 单元类型。 */
+    ccx_int node_id;                  /* 前向引用的节点用户号。 */
+    ccx_int elset_index;              /* 单元集合索引，无则为 -1。 */
+    size_t line;                      /* 数据行号。 */
+} CcxPendingElement;
+
+/*
+ * *DISTRIBUTING COUPLING 数据项：节点号或节点集合名称及权重。
+ * target 保存原始字段文本，解析结束时再解析节点号或展开节点集合。
+ */
+typedef struct CcxDistributingTermInput {
+    char target[CCX_NAME_MAX];        /* 节点号或节点集合名称文本。 */
+    double weight;                    /* 权重。 */
+} CcxDistributingTermInput;
+
+/*
+ * 延迟解析的独立 *DISTRIBUTING COUPLING 定义。
+ * elset 为 DCOUP3D 单元集合名称；terms 为数据项数组；count 为项数；
+ * line 为关键字行号。
+ */
+typedef struct CcxPendingDistributingCoupling {
+    char elset[CCX_NAME_MAX];         /* 单元集合名称。 */
+    CcxDistributingTermInput *terms;  /* 节点/集合与权重数据项。 */
+    ccx_int count;                    /* 数据项数量。 */
+    size_t line;                      /* 关键字所在输入行号。 */
+} CcxPendingDistributingCoupling;
 
 /*
  * 输入文件解析过程中的临时状态。
@@ -159,6 +194,7 @@ typedef struct CcxParserState {
     ccx_int coupling_ref_node;                            /* *COUPLING 参考节点索引。 */
     ccx_int coupling_surface;                             /* *COUPLING 引用的面索引。 */
     int coupling_pending;                                 /* 是否等待紧随的 *KINEMATIC。 */
+    ccx_int coupling_orientation_index;                   /* *COUPLING 的方向索引，无则为 -1。 */
     int kinematic_dofs[6];                                /* *KINEMATIC 选择的自由度 1 到 6。 */
     int distributing_rotational_mask;                     /* *DISTRIBUTING 选择的转动自由度位掩码。 */
     char coupling_name[CCX_NAME_MAX];                     /* *COUPLING 约束名。 */
@@ -229,6 +265,17 @@ typedef struct CcxParserState {
     CcxPendingSection *pending_sections;                  /* 延迟截面记录数组，由解析器释放。 */
     size_t pending_section_count;                         /* 延迟截面数量。 */
     size_t pending_section_capacity;                      /* 延迟截面数组容量。 */
+    CcxPendingElement *pending_elements;                  /* 延迟 DCOUP3D 单元数组。 */
+    size_t pending_element_count;                         /* 延迟单元数量。 */
+    size_t pending_element_capacity;                      /* 延迟单元数组容量。 */
+    char distributing_coupling_elset[CCX_NAME_MAX];       /* 当前 *DISTRIBUTING COUPLING 集合名。 */
+    CcxDistributingTermInput *distributing_coupling_terms; /* 当前耦合数据项数组。 */
+    ccx_int distributing_coupling_count;                  /* 当前耦合数据项数量。 */
+    size_t distributing_coupling_capacity;                /* 当前数组容量。 */
+    size_t distributing_coupling_line;                    /* 当前关键字行号。 */
+    CcxPendingDistributingCoupling *pending_distributing_couplings; /* 延迟耦合定义数组。 */
+    size_t pending_distributing_coupling_count;           /* 延迟耦合定义数量。 */
+    size_t pending_distributing_coupling_capacity;        /* 延迟耦合数组容量。 */
 } CcxParserState;
 
 /* 模块内部跨文件函数声明。 */
@@ -320,6 +367,11 @@ int handle_elastic(CcxParserState *state, const CcxKeyword *keyword);
 int handle_orientation(CcxParserState *state, const CcxKeyword *keyword);
 int handle_distribution(CcxParserState *state, const CcxKeyword *keyword);
 int resolve_pending_sections(CcxParserState *state);
+int resolve_pending_elements(CcxParserState *state);
+int handle_distributing_coupling(CcxParserState *state, const CcxKeyword *keyword);
+int parse_distributing_coupling_data(CcxParserState *state, char *fields[], int count);
+int finish_distributing_coupling_block(CcxParserState *state, size_t line);
+int resolve_pending_distributing_couplings(CcxParserState *state);
 int handle_heading(CcxParserState *state, const CcxKeyword *keyword);
 int handle_plastic(CcxParserState *state, const CcxKeyword *keyword);
 int handle_rate_dependent(CcxParserState *state, const CcxKeyword *keyword);

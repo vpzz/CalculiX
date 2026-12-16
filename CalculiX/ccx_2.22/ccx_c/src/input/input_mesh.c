@@ -47,6 +47,110 @@ int parse_node_data(CcxParserState *state, char *fields[], int count)
 }
 
 /*
+ * 记录一个因节点尚未定义而延迟创建的 DCOUP3D 单元。
+ * state：解析器状态；id：单元号；node_id：节点用户号；error：错误对象。
+ * 返回值：成功返回 CCX_OK；单元号重复或内存分配失败返回相应错误码。
+ * 延迟记录保存当前活动单元集合索引，解析结束时再检查节点并加入模型。
+ */
+static int append_pending_element(CcxParserState *state, ccx_int id,
+                                  ccx_int node_id, CcxError *error)
+{
+    size_t i;
+    size_t new_capacity;
+    CcxPendingElement *new_entries;
+
+    for (i = 0; i < state->pending_element_count; ++i) {
+        if (state->pending_elements[i].id == id) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "单元重复定义：%" PRId64, id);
+            return error->code;
+        }
+    }
+    if (state->pending_element_count == state->pending_element_capacity) {
+        new_capacity = (state->pending_element_capacity == 0)
+                           ? 4
+                           : state->pending_element_capacity * 2;
+        if (new_capacity > SIZE_MAX / sizeof(*new_entries)) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0, "延迟单元数组过大");
+            return error->code;
+        }
+        new_entries = (CcxPendingElement *)realloc(
+            state->pending_elements, new_capacity * sizeof(*new_entries));
+        if (new_entries == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配延迟单元数组失败");
+            return error->code;
+        }
+        state->pending_elements = new_entries;
+        state->pending_element_capacity = new_capacity;
+    }
+    memset(&state->pending_elements[state->pending_element_count], 0,
+           sizeof(CcxPendingElement));
+    state->pending_elements[state->pending_element_count].id = id;
+    state->pending_elements[state->pending_element_count].type =
+        state->active_element_type;
+    state->pending_elements[state->pending_element_count].node_id = node_id;
+    state->pending_elements[state->pending_element_count].elset_index =
+        state->active_element_set;
+    state->pending_elements[state->pending_element_count].line = state->line;
+    ++state->pending_element_count;
+    return CCX_OK;
+}
+
+/*
+ * 解析结束后建立延迟的 DCOUP3D 单元并加入其单元集合。
+ * state：解析器状态。
+ * 返回值：成功返回 CCX_OK；节点仍不存在、单元重复或模型加入失败返回相应
+ * 错误码，并恢复存储的关键字行号。
+ */
+int resolve_pending_elements(CcxParserState *state)
+{
+    size_t i;
+
+    for (i = 0; i < state->pending_element_count; ++i) {
+        CcxPendingElement *pending = &state->pending_elements[i];
+        ccx_int node_index;
+        int status;
+
+        state->line = pending->line;
+        if (pending->id <= 0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, pending->line,
+                          "单元号必须为正整数：%" PRId64, pending->id);
+            return state->error->code;
+        }
+        if (ccx_model_find_element(state->model, pending->id) !=
+            CCX_INDEX_NONE) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, pending->line,
+                          "单元重复定义：%" PRId64, pending->id);
+            return state->error->code;
+        }
+        node_index = ccx_model_find_node(state->model, pending->node_id);
+        if (node_index == CCX_INDEX_NONE) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, pending->line,
+                          "单元 %" PRId64 " 引用了不存在的节点：%" PRId64,
+                          pending->id, pending->node_id);
+            return state->error->code;
+        }
+        status = ccx_model_add_element_typed(
+            state->model, pending->id, pending->type, &node_index, 1,
+            state->error);
+        stamp_error_line(state);
+        if (status != CCX_OK) {
+            return status;
+        }
+        if (pending->elset_index != CCX_INDEX_NONE) {
+            status = ccx_model_add_element_to_set(
+                state->model, pending->elset_index, pending->id,
+                state->error);
+            stamp_error_line(state);
+            if (status != CCX_OK) {
+                return status;
+            }
+        }
+    }
+    return CCX_OK;
+}
+
+/*
  * 解析单元数据，支持多行续接以及 T3D2、平面和三维实体连接。
  * state：解析器状态；fields：当前行字段；count：字段数量；
  * trailing_comma：当前行是否以逗号结尾。
@@ -102,6 +206,17 @@ int parse_element_data(CcxParserState *state, char *fields[], int count,
         node_indices[i] = ccx_model_find_node(
             state->model, state->element_pending[i + 1]);
         if (node_indices[i] == CCX_INDEX_NONE) {
+            if (state->active_element_type == CCX_ELEMENT_DCOUP3D &&
+                i == 0) {
+                status = append_pending_element(
+                    state, id, state->element_pending[1], state->error);
+                stamp_error_line(state);
+                state->element_pending_count = 0;
+                if (status == CCX_OK) {
+                    ++state->block_data_count;
+                }
+                return status;
+            }
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                           "单元 %" PRId64 " 引用了不存在的节点：%" PRId64,
                           id, state->element_pending[i + 1]);

@@ -207,6 +207,113 @@ static ccx_int coupling_find_node_position(const ccx_int *coupling_nodes,
 }
 
 /*
+ * 计算参考节点处的方向坐标基，按旧 transformatrix 语义返回方向矩阵。
+ * model：模型；orientation_index：方向索引；ref_node_index：参考节点索引；
+ * axes：输出 axes[local][g]，第 local 个局部轴在整体方向 g 的分量；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK；方向索引无效、方向引用分布、数值非有限或
+ * 坐标系不支持返回相应错误码。矩形方向直接返回存储的方向余弦；圆柱方向
+ * 按参考节点坐标构造径向、环向、轴向局部基，节点位于轴上时按旧规则选取
+ * 与轴向垂直的任意单位向量。
+ */
+static int coupling_orientation_axes_at(const CcxModel *model,
+                                        ccx_int orientation_index,
+                                        ccx_int ref_node_index,
+                                        double axes[3][3], CcxError *error)
+{
+    const CcxOrientation *orientation;
+    const double *point;
+    double e1[3];
+    double e2[3];
+    double e3[3];
+    double dot;
+    double length;
+    int local;
+    int g;
+
+    if (orientation_index < 0 ||
+        orientation_index >= model->orientation_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "耦合方向索引无效");
+        return error->code;
+    }
+    if (ref_node_index < 0 || ref_node_index >= model->node_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "耦合参考节点索引无效");
+        return error->code;
+    }
+    orientation = &model->orientations[orientation_index];
+    if (orientation->distribution_index != CCX_INDEX_NONE) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "*COUPLING 的 ORIENTATION 不支持引用 *DISTRIBUTION 的方向：%s",
+                      orientation->name);
+        return error->code;
+    }
+    if (orientation->system == 1) {
+        for (local = 0; local < 3; ++local) {
+            for (g = 0; g < 3; ++g) {
+                axes[local][g] = orientation->axes[g * 3 + local];
+                if (!isfinite(axes[local][g])) {
+                    ccx_error_set(error, CCX_ERR_MODEL, 0,
+                                  "耦合方向余弦非有限");
+                    return error->code;
+                }
+            }
+        }
+        return CCX_OK;
+    }
+    if (orientation->system != 2) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "耦合方向坐标系类型不支持：%d", orientation->system);
+        return error->code;
+    }
+    point = model->nodes[ref_node_index].xyz;
+    for (g = 0; g < 3; ++g) {
+        e3[g] = orientation->cylindrical_axis[g];
+        e1[g] = point[g] - orientation->cylindrical_origin[g];
+        if (!isfinite(e1[g]) || !isfinite(e3[g])) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "耦合圆柱方向数据非有限");
+            return error->code;
+        }
+    }
+    dot = e1[0] * e3[0] + e1[1] * e3[1] + e1[2] * e3[2];
+    for (g = 0; g < 3; ++g) {
+        e1[g] -= dot * e3[g];
+    }
+    length = sqrt(e1[0] * e1[0] + e1[1] * e1[1] + e1[2] * e1[2]);
+    if (!(length >= 1.0e-10) || !isfinite(length)) {
+        if (fabs(e3[0]) > 1.0e-10) {
+            e1[0] = -e3[1] / e3[0];
+            e1[1] = 1.0;
+            e1[2] = 0.0;
+        } else if (fabs(e3[1]) > 1.0e-10) {
+            e1[0] = 0.0;
+            e1[1] = -e3[2] / e3[1];
+            e1[2] = 1.0;
+        } else {
+            e1[0] = 1.0;
+            e1[1] = 0.0;
+            e1[2] = -e3[0] / e3[2];
+        }
+        length = sqrt(e1[0] * e1[0] + e1[1] * e1[1] + e1[2] * e1[2]);
+    }
+    if (!(length > 1.0e-12) || !isfinite(length)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "耦合圆柱方向径向基退化");
+        return error->code;
+    }
+    for (g = 0; g < 3; ++g) {
+        e1[g] /= length;
+    }
+    e2[0] = e3[1] * e1[2] - e1[1] * e3[2];
+    e2[1] = e3[2] * e1[0] - e1[2] * e3[0];
+    e2[2] = e3[0] * e1[1] - e1[0] * e3[1];
+    for (g = 0; g < 3; ++g) {
+        axes[0][g] = e1[g];
+        axes[1][g] = e2[g];
+        axes[2][g] = e3[g];
+    }
+    return CCX_OK;
+}
+
+/*
  * 向模型登记一条耦合定义并检查参考节点与约束名冲突。
  * model：模型；name：约束名，可为空串；ref_node_index：参考节点数组索引；
  * distributing：1 表示分布耦合，0 表示运动耦合；error：错误对象。
@@ -274,6 +381,24 @@ int ccx_model_add_distributing_coupling(CcxModel *model, const char *name,
                                         int rotational_mask,
                                         CcxError *error)
 {
+    return ccx_model_add_distributing_coupling_oriented(
+        model, name, ref_node_index, surface_index, rotational_mask,
+        CCX_INDEX_NONE, error);
+}
+
+/*
+ * 在分布耦合定义中保存参考节点方向索引并建立载荷分配系数。
+ * model：模型；name：约束名；ref_node_index：参考节点数组索引；
+ * surface_index：表面索引；rotational_mask：转动自由度 4～6 选择位掩码；
+ * orientation_index：参考节点方向索引，-1 表示整体坐标轴；error：错误对象。
+ * 返回值：成功返回 CCX_OK，输入、方向或几何无效返回相应错误码。
+ * 方向仅允许常量矩形或圆柱方向；引用 *DISTRIBUTION 的方向明确拒绝。
+ */
+int ccx_model_add_distributing_coupling_oriented(
+    CcxModel *model, const char *name, ccx_int ref_node_index,
+    ccx_int surface_index, int rotational_mask, ccx_int orientation_index,
+    CcxError *error)
+{
     const CcxSurface *surface;
     ccx_int node_count;
     ccx_int *node_indices = NULL;
@@ -312,6 +437,16 @@ int ccx_model_add_distributing_coupling(CcxModel *model, const char *name,
     if (ref_node_index < 0 || ref_node_index >= model->node_count) {
         ccx_error_set(error, CCX_ERR_MODEL, 0, "分布耦合参考节点索引无效");
         return error->code;
+    }
+    if (orientation_index != CCX_INDEX_NONE) {
+        double orientation_axes[3][3];
+
+        status = coupling_orientation_axes_at(
+            model, orientation_index, ref_node_index, orientation_axes,
+            error);
+        if (status != CCX_OK) {
+            return status;
+        }
     }
     status = ccx_model_validate_solid_face_surface(
         model, surface_index, "*DISTRIBUTING", error);
@@ -619,6 +754,7 @@ int ccx_model_add_distributing_coupling(CcxModel *model, const char *name,
         }
     }
     coupling->coefficients = coefficients;
+    coupling->orientation_index = orientation_index;
     node_indices = NULL;
     weights = NULL;
     coefficients = NULL;
@@ -687,6 +823,8 @@ int ccx_model_expand_distributing_load(CcxModel *model,
                                        int load_case, CcxError *error)
 {
     const CcxDistributingCoupling *coupling;
+    double direction[3];
+    double local_load[3];
     ccx_int i;
     int g;
     int k;
@@ -725,6 +863,33 @@ int ccx_model_expand_distributing_load(CcxModel *model,
             return error->code;
         }
     }
+    for (g = 0; g < 3; ++g) {
+        direction[g] = 0.0;
+    }
+    if (coupling->orientation_index != CCX_INDEX_NONE) {
+        double orientation_axes[3][3];
+        int local_axis = (dof <= 3) ? dof - 1 : dof - 4;
+
+        status = coupling_orientation_axes_at(
+            model, coupling->orientation_index, coupling->ref_node_index,
+            orientation_axes, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        for (g = 0; g < 3; ++g) {
+            direction[g] = orientation_axes[local_axis][g];
+        }
+    } else {
+        direction[(dof <= 3) ? dof - 1 : dof - 4] = 1.0;
+    }
+    for (k = 0; k < 3; ++k) {
+        local_load[k] = coupling_dot3(coupling->axes[k], direction);
+        if (!isfinite(local_load[k])) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "分布耦合载荷方向投影非有限");
+            return error->code;
+        }
+    }
     for (i = 0; i < coupling->node_count; ++i) {
         for (g = 0; g < 3; ++g) {
             const double *coeff = &coupling->coefficients[
@@ -733,11 +898,11 @@ int ccx_model_expand_distributing_load(CcxModel *model,
 
             if (dof <= 3) {
                 for (k = 0; k < 3; ++k) {
-                    force += coupling->axes[k][dof - 1] * coeff[k];
+                    force += local_load[k] * coeff[k];
                 }
             } else {
                 for (k = 0; k < 3; ++k) {
-                    force += coupling->axes[k][dof - 4] * coeff[3 + k];
+                    force += local_load[k] * coeff[3 + k];
                 }
             }
             force *= value;

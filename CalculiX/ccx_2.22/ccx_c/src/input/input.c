@@ -358,6 +358,9 @@ static int finish_block(CcxParserState *state)
     case BLOCK_DISTRIBUTING:
         status = finish_distributing_block(state, line);
         break;
+    case BLOCK_DISTRIBUTING_COUPLING:
+        status = finish_distributing_coupling_block(state, line);
+        break;
     case BLOCK_EL_PRINT:
         if (state->block_data_count == 0 &&
             (state->spec->has_frequency || state->spec->has_buckle)) {
@@ -706,6 +709,18 @@ static int finish_block(CcxParserState *state)
         ccx_error_set(state->error, CCX_ERR_INPUT, line,
                       "*NODE PRINT 的输出项必须包含 U、ROT、NT、V 或 RF");
         status = state->error->code;
+    }
+    if (status == CCX_OK && state->block == BLOCK_NODE_PRINT &&
+        state->spec->node_print_totals != 0) {
+        if (!state->spec->has_static || state->spec->nlgeom) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, line,
+                          "*NODE PRINT,TOTALS 仅支持线性静力分析步");
+            status = state->error->code;
+        } else if (!state->spec->node_print_rf) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, line,
+                          "*NODE PRINT,TOTALS 仅支持 RF 分量总计");
+            status = state->error->code;
+        }
     }
     if (status == CCX_OK && state->block == BLOCK_NODE_PRINT &&
         state->spec->has_steady_state) {
@@ -1089,6 +1104,9 @@ static int process_data_line(CcxParserState *state, char *line)
     case BLOCK_DISTRIBUTING:
         status = parse_distributing_data(state, fields, count);
         break;
+    case BLOCK_DISTRIBUTING_COUPLING:
+        status = parse_distributing_coupling_data(state, fields, count);
+        break;
     case BLOCK_SPRING:
         status = parse_spring_data(state, fields, count);
         break;
@@ -1284,9 +1302,7 @@ static int process_keyword_line(CcxParserState *state, char *line)
     } else if (ccx_names_equal(keyword.keyword, "*KINEMATIC")) {
         status = handle_kinematic(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*DISTRIBUTING COUPLING")) {
-        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "关键字 *DISTRIBUTING COUPLING 尚未实现");
-        status = state->error->code;
+        status = handle_distributing_coupling(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*DISTRIBUTING")) {
         status = handle_distributing(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*SPRING")) {
@@ -1413,6 +1429,25 @@ static int validate_final_state(CcxParserState *state)
     if (validate_steady_file_filters(state) != CCX_OK) {
         return state->error->code;
     }
+    if (state->spec->node_print_totals != 0) {
+        if (!state->spec->has_static || state->spec->nlgeom) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*NODE PRINT,TOTALS 仅支持线性静力分析步");
+            return state->error->code;
+        }
+        if (!state->spec->node_print_rf) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*NODE PRINT,TOTALS 仅支持 RF 分量总计");
+            return state->error->code;
+        }
+        if (ccx_model_has_material_nonlinearity(state->model) ||
+            state->model->contact_pair_count > 0 ||
+            state->model->tie_count > 0) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*NODE PRINT,TOTALS 仅支持线性静力分析步");
+            return state->error->code;
+        }
+    }
     if (state->model->node_count == 0) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "模型中没有节点");
@@ -1516,6 +1551,9 @@ static int validate_final_state(CcxParserState *state)
         }
         if (info->category == CCX_CATEGORY_SPRING ||
             info->category == CCX_CATEGORY_DASHPOT) {
+            continue;
+        }
+        if (info->category == CCX_CATEGORY_DCOUP) {
             continue;
         }
         if (info->category == CCX_CATEGORY_MASS) {
@@ -1717,6 +1755,7 @@ int ccx_input_parse_file(const char *path, CcxModel *model, CcxAnalysisSpec *spe
     state.active_distribution = CCX_INDEX_NONE;
     state.coupling_ref_node = CCX_INDEX_NONE;
     state.coupling_surface = CCX_INDEX_NONE;
+    state.coupling_orientation_index = CCX_INDEX_NONE;
     state.distributing_rotational_mask = 0;
     state.active_amplitude = CCX_INDEX_NONE;
     state.active_time_point_set = CCX_INDEX_NONE;
@@ -1761,6 +1800,12 @@ int ccx_input_parse_file(const char *path, CcxModel *model, CcxAnalysisSpec *spe
     }
     status = finish_block(&state);
     if (status == CCX_OK) {
+        status = resolve_pending_elements(&state);
+    }
+    if (status == CCX_OK) {
+        status = resolve_pending_distributing_couplings(&state);
+    }
+    if (status == CCX_OK) {
         status = resolve_pending_sections(&state);
     }
     if (status == CCX_OK) {
@@ -1770,6 +1815,18 @@ int ccx_input_parse_file(const char *path, CcxModel *model, CcxAnalysisSpec *spe
 cleanup:
     fclose(file);
     free(state.pending_sections);
+    free(state.pending_elements);
+    free(state.distributing_coupling_terms);
+    {
+        size_t pending_i;
+
+        for (pending_i = 0;
+             pending_i < state.pending_distributing_coupling_count;
+             ++pending_i) {
+            free(state.pending_distributing_couplings[pending_i].terms);
+        }
+        free(state.pending_distributing_couplings);
+    }
     spring_parser_reset(&state);
     free(state.dashpot_points);
     return status;

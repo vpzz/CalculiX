@@ -207,7 +207,7 @@ void test_distributing_coupling_errors(void)
     snprintf(text, sizeof(text),
              "%s*DISTRIBUTING COUPLING\n*STEP\n*STATIC\n*END STEP\n",
              distributing_base);
-    expect_parse_failure("dist_standalone_keyword.inp", text, "尚未实现");
+    expect_parse_failure("dist_standalone_keyword.inp", text, "ELSET");
     snprintf(text, sizeof(text),
              "%s*DISTRIBUTING\n*STEP\n*STATIC\n*END STEP\n",
              distributing_base);

@@ -1552,7 +1552,8 @@ int input_validate_anisotropic_rules(const CcxModel *model,
 
         if (info == NULL || info->category == CCX_CATEGORY_SPRING ||
             info->category == CCX_CATEGORY_DASHPOT ||
-            info->category == CCX_CATEGORY_MASS) {
+            info->category == CCX_CATEGORY_MASS ||
+            info->category == CCX_CATEGORY_DCOUP) {
             continue;
         }
         if (element->section_index < 0 ||
