@@ -966,6 +966,137 @@ void test_modal_dynamic_output(void)
 }
 
 /*
+ * 检查模态动力 *EL PRINT,TOTALS=ONLY 的 ELSE/ELKE/EVOL 总量输出：
+ * 单自由度弹簧-质量总内能与总动能解析值、DAT 总量块格式、
+ * 非三维实体 EVOL 明确报错，以及两个 C3D8 单元模型总体积与 ELSET 子集选择。
+ */
+void test_modal_dynamic_energy_totals(void)
+{
+    static const char *const sdof_totals =
+        "*ELSET,ELSET=EALL\n1,2\n"
+        "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n"
+        "*STEP\n*MODAL DYNAMIC\n0.001,0.1\n"
+        "*CLOAD\n1,1,1.\n"
+        "*EL PRINT,ELSET=EALL,TOTALS=ONLY\n"
+        "ELSE,ELKE\n*END STEP\n";
+    static const char *const sdof_evol =
+        "*ELSET,ELSET=EALL\n1,2\n"
+        "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n"
+        "*STEP\n*MODAL DYNAMIC\n0.001,0.1\n"
+        "*CLOAD\n1,1,1.\n"
+        "*EL PRINT,ELSET=EALL,TOTALS=ONLY\n"
+        "EVOL\n*END STEP\n";
+    static const char *const solid_base =
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,1,0,0\n3,2,0,0\n"
+        "4,0,1,0\n5,1,1,0\n6,2,1,0\n"
+        "7,0,0,1\n8,1,0,1\n9,2,0,1\n"
+        "10,0,1,1\n11,1,1,1\n12,2,1,1\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=EALL\n"
+        "1,1,2,5,4,7,8,11,10\n"
+        "2,2,3,6,5,8,9,12,11\n"
+        "*ELSET,ELSET=ELEFT\n1\n"
+        "*BOUNDARY\n1,1,3\n2,1,3\n3,1,3\n4,1,3\n5,1,3\n6,1,3\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*DENSITY\n1.\n"
+        "*SOLID SECTION,MATERIAL=M,ELSET=EALL\n"
+        "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n"
+        "*STEP\n*MODAL DYNAMIC\n0.01,0.01\n"
+        "*CLOAD\n11,1,1.\n"
+        "*EL PRINT,ELSET=%s,TOTALS=ONLY\n"
+        "ELSE,ELKE,EVOL\n*END STEP\n";
+    char text[4096];
+    char base[1024];
+    char dat_path[1100];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxEigenResult modes;
+    CcxError error;
+    ccx_int s;
+    int status;
+
+    snprintf(text, sizeof(text), "%s%s", modal_sdof_base, sdof_totals);
+    status = run_modal_case("modal_totals_sdof.inp", text, &model, &spec,
+                            &result, &modes, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    DYN_REQUIRE(result.dynamic_total_internal_energy != NULL &&
+                    result.dynamic_total_kinetic_energy != NULL &&
+                    result.dynamic_total_volume == NULL &&
+                    result.dynamic_output_count == 100,
+                "模态动力应保存 ELSE/ELKE 总能量数组");
+    for (s = 0; s < result.dynamic_output_count; ++s) {
+        size_t index = (size_t)s * 6;
+        double u = result.dynamic_displacements[index];
+        double v = result.dynamic_velocities[index];
+        double expected_internal = 0.5 * 1000.0 * u * u;
+        double expected_kinetic = 0.5 * 1.0 * v * v;
+
+        DYN_CHECK(modal_close(result.dynamic_total_internal_energy[s],
+                              expected_internal, 1.0e-8, 1.0e-3) &&
+                      modal_close(result.dynamic_total_kinetic_energy[s],
+                                  expected_kinetic, 1.0e-8, 1.0e-3),
+                  "单自由度总内能/总动能应与 0.5*k*u^2 和 0.5*m*v^2 一致");
+    }
+    snprintf(base, sizeof(base), "%s/modal_totals_sdof", g_dyn_workdir);
+    status = ccx_output_write_modal_dynamic_results(&model, &spec, &result,
+                                                    &modes, base, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    snprintf(dat_path, sizeof(dat_path), "%s.dat", base);
+    DYN_CHECK(count_lines_with(
+                  dat_path, "total internal energy for set EALL and time") ==
+                  100 &&
+                  count_lines_with(
+                      dat_path, "total kinetic energy for set EALL and time") ==
+                      100 &&
+                  count_lines_with(dat_path, "total volume") == 0,
+              "模态动力 DAT 应逐快照写出 ELSE/ELKE 总量块且不写体积块");
+    free_modal_case(&model, &spec, &result, &modes);
+
+    snprintf(text, sizeof(text), "%s%s", modal_sdof_base, sdof_evol);
+    status = run_modal_case("modal_totals_evol.inp", text, &model, &spec,
+                            &result, &modes, &error);
+    DYN_CHECK(status != CCX_OK && strstr(error.message, "三维实体") != NULL,
+              "非三维实体模型的 EVOL 应明确报错");
+    free_modal_case(&model, &spec, &result, &modes);
+
+    {
+        static const char *const sets[2] = {"EALL", "ELEFT"};
+        static const double expected_volume[2] = {2.0, 1.0};
+        size_t i;
+
+        for (i = 0; i < 2; ++i) {
+            char filled[4096];
+
+            snprintf(filled, sizeof(filled), solid_base, sets[i]);
+            status = run_modal_case("modal_totals_solid.inp", filled,
+                                    &model, &spec, &result, &modes,
+                                    &error);
+            DYN_REQUIRE(status == CCX_OK, error.message);
+            DYN_REQUIRE(result.dynamic_output_count == 1 &&
+                            result.dynamic_total_internal_energy != NULL &&
+                            result.dynamic_total_kinetic_energy != NULL &&
+                            result.dynamic_total_volume != NULL,
+                        "三维实体模态动力应保存 ELSE/ELKE/EVOL 总量数组");
+            DYN_CHECK(modal_close(result.dynamic_total_volume[0],
+                                  expected_volume[i], 1.0e-10, 1.0) &&
+                          result.dynamic_total_internal_energy[0] > 0.0 &&
+                          result.dynamic_total_kinetic_energy[0] >= 0.0,
+                      "三维实体总体积应等于 ELSET 所选单元体积和");
+            snprintf(base, sizeof(base), "%s/modal_totals_%s",
+                     g_dyn_workdir, sets[i]);
+            status = ccx_output_write_modal_dynamic_results(
+                &model, &spec, &result, &modes, base, &error);
+            DYN_REQUIRE(status == CCX_OK, error.message);
+            snprintf(dat_path, sizeof(dat_path), "%s.dat", base);
+            DYN_CHECK(file_contains(dat_path, "total volume for set") &&
+                          (file_contains(dat_path, sets[i])),
+                      "三维实体 DAT 应写出所请求 ELSET 的总体积块");
+            free_modal_case(&model, &spec, &result, &modes);
+        }
+    }
+}
+
+/*
  * 运行模态动力新增测试。
  */
 void test_modal_dynamic(void)
@@ -977,4 +1108,5 @@ void test_modal_dynamic(void)
     test_modal_dynamic_modal_damping();
     test_modal_dynamic_superposition_consistency();
     test_modal_dynamic_output();
+    test_modal_dynamic_energy_totals();
 }

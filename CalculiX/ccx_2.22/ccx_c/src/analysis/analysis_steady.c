@@ -377,6 +377,10 @@ void steady_clear_frequency_outputs(CcxAnalysisSpec *spec)
     spec->el_print_peeq = 0;
     spec->el_print_cent = 0;
     spec->el_print_coord = 0;
+    spec->el_print_else = 0;
+    spec->el_print_elke = 0;
+    spec->el_print_evol = 0;
+    spec->el_print_totals = 0;
     spec->node_print_frequency = 1.0;
     spec->el_print_frequency = 1.0;
     spec->node_print_nset[0] = '\0';
@@ -912,7 +916,9 @@ int ccx_analyze_steady_state(const CcxModel *model,
         return error->code;
     }
     if (spec->node_print_nt || spec->node_print_v || spec->el_print_peeq ||
-        spec->el_print_cent || spec->el_print_coord) {
+        spec->el_print_cent || spec->el_print_coord ||
+        spec->el_print_else || spec->el_print_elke ||
+        spec->el_print_evol || spec->el_print_totals != 0) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "稳态频响不支持该打印分量，仅支持 *NODE PRINT 的 "
                       "U/ROT/RF 与 *EL PRINT 的 S/E");

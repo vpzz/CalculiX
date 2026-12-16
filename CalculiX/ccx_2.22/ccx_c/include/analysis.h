@@ -150,6 +150,10 @@ typedef struct CcxAnalysisSpec {
     int el_print_peeq;                          /* 是否在 DAT 打印等效塑性应变。 */
     int el_print_cent;                          /* 是否在 DAT 打印离心力 ω² 块。 */
     int el_print_coord;                         /* 是否在 DAT 打印积分点整体坐标。 */
+    int el_print_else;                          /* 是否打印总内能 ELSE 总量块。 */
+    int el_print_elke;                          /* 是否打印总动能 ELKE 总量块。 */
+    int el_print_evol;                          /* 是否打印总体积 EVOL 总量块。 */
+    int el_print_totals;                        /* *EL PRINT 总计模式：0 无、1 YES、2 ONLY。 */
     double el_print_frequency;                  /* 单元打印频率。 */
     char el_print_elset[CCX_NAME_MAX];          /* 单元打印集合，空串表示全部。 */
 
@@ -348,6 +352,9 @@ typedef struct CcxStaticResult {
     double *dynamic_accelerations;      /* 快照加速度，每个快照 6*node_count 分量。 */
     double *dynamic_reactions;          /* 快照节点残差力，每个快照 6*node_count 分量。 */
     double *dynamic_energies;           /* 快照节点分配应变能，每个快照 node_count 分量。 */
+    double *dynamic_total_internal_energy; /* 每个快照所选单元总内能，长度快照数。 */
+    double *dynamic_total_kinetic_energy; /* 每个快照所选单元总动能，长度快照数。 */
+    double *dynamic_total_volume;       /* 每个快照所选单元总体积，长度快照数。 */
     double dynamic_critical_time_step;  /* 显式计算稳定临界时间步，0 表示无刚度限制。 */
     double dynamic_min_time_step;       /* 实际使用的最小时间增量。 */
     double dynamic_max_time_step;       /* 实际使用的最大时间增量。 */

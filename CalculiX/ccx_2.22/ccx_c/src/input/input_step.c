@@ -416,6 +416,10 @@ static void reset_second_step_requests(CcxParserState *state)
     spec->el_print_peeq = 0;
     spec->el_print_cent = 0;
     spec->el_print_coord = 0;
+    spec->el_print_else = 0;
+    spec->el_print_elke = 0;
+    spec->el_print_evol = 0;
+    spec->el_print_totals = 0;
     spec->el_print_frequency = 1.0;
     spec->node_print_frequency = 1.0;
     spec->el_print_elset[0] = '\0';
@@ -944,8 +948,9 @@ int handle_buckle(CcxParserState *state, const CcxKeyword *keyword)
  */
 int handle_modal_dynamic(CcxParserState *state, const CcxKeyword *keyword)
 {
-    static const char *const allowed[] = {"DIRECT"};
+    static const char *const allowed[] = {"DIRECT", "SOLVER"};
     const char *direct_text;
+    const char *solver_text;
     int status;
 
     status = validate_options(keyword, allowed,
@@ -981,6 +986,22 @@ int handle_modal_dynamic(CcxParserState *state, const CcxKeyword *keyword)
         if (!ccx_names_equal(direct_text, "YES")) {
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                           "*MODAL DYNAMIC 的 DIRECT 选项只支持无值或 YES");
+            return state->error->code;
+        }
+    }
+    solver_text = find_option(keyword, "SOLVER");
+    if (solver_text != NULL) {
+        if (*solver_text == '\0') {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*MODAL DYNAMIC 的 SOLVER 不能为空");
+            return state->error->code;
+        }
+        if (!ccx_names_equal(solver_text, "ITERATIVE SCALING") &&
+            !ccx_names_equal(solver_text, "ITERATIVE CHOLESKY")) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*MODAL DYNAMIC 的 SOLVER 选项不支持：%s"
+                          "（仅支持 ITERATIVE SCALING 或 ITERATIVE CHOLESKY）",
+                          solver_text);
             return state->error->code;
         }
     }

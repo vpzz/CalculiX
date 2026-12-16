@@ -37,7 +37,7 @@ mkdir -p "$OUTPUT_DIR"
 )
 python3 "$SCRIPT_DIR/compare_modal_dynamic_examples.py" beamdy7bm \
     "$OFFICIAL_TEST_DIR/beamdy7bm.dat.ref" "$OUTPUT_DIR/beamdy7bm.dat"
-for CASE in beamdy7 beamdy2 beamdy3 beamdy4 beamdy5 beamdy6; do
+for CASE in beamdy1 beamdy7 beamdy2 beamdy3 beamdy4 beamdy5 beamdy6; do
     OUTPUT_DIR="$PROJECT_DIR/tests/output/dynamics/$CASE"
     rm -rf "$OUTPUT_DIR"
     mkdir -p "$OUTPUT_DIR"

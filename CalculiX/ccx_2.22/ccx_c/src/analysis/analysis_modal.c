@@ -61,6 +61,10 @@ static void modal_clear_frequency_outputs(CcxAnalysisSpec *spec,
     spec->el_print_peeq = 0;
     spec->el_print_cent = 0;
     spec->el_print_coord = 0;
+    spec->el_print_else = 0;
+    spec->el_print_elke = 0;
+    spec->el_print_evol = 0;
+    spec->el_print_totals = 0;
     spec->node_print_frequency = 1.0;
     spec->el_print_frequency = 1.0;
     spec->node_print_nset[0] = '\0';
@@ -84,6 +88,275 @@ static void modal_clear_frequency_outputs(CcxAnalysisSpec *spec,
     spec->contact_print_frequency = 0.0;
     spec->contact_print_slave[0] = '\0';
     spec->contact_print_master[0] = '\0';
+}
+
+/*
+ * 判断单元是否属于 *EL PRINT 总量输出的 ELSET 选择集合。
+ * model：模型；spec：分析请求；element_index：单元索引；selected：输出是否选中；
+ * error：错误对象。空 ELSET 选择全部单元，集合不存在时报错。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+static int modal_energy_element_selected(const CcxModel *model,
+                                         const CcxAnalysisSpec *spec,
+                                         ccx_int element_index,
+                                         int *selected, CcxError *error)
+{
+    ccx_int set_index;
+    size_t i;
+
+    if (spec->el_print_elset[0] == '\0') {
+        *selected = 1;
+        return CCX_OK;
+    }
+    set_index = ccx_model_find_element_set(model, spec->el_print_elset);
+    if (set_index == CCX_INDEX_NONE) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "单元打印集合不存在");
+        return error->code;
+    }
+    *selected = 0;
+    for (i = 0; i < (size_t)model->element_sets[set_index].count; ++i) {
+        if (model->elements[element_index].id ==
+            model->element_sets[set_index].ids[i]) {
+            *selected = 1;
+            break;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 计算一个时间快照下所选 ELSET 单元的总内能、总动能和总体积。
+ * 内能为 0.5*u^T*K_e*u，动能为 0.5*v^T*M_e*v，分别用单元局部刚度/一致
+ * 质量矩阵积分；体积仅支持三维实体单元，按实体几何积分得到。
+ * model：模型；spec：分析请求；u、v：快照整体位移和速度，长度 6*node_count；
+ * internal、kinetic、volume：输出总量；stiffness、mass：局部矩阵工作缓冲；
+ * error：错误对象。返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+static int modal_snapshot_energy_totals(const CcxModel *model,
+                                        const CcxAnalysisSpec *spec,
+                                        const double *u, const double *v,
+                                        double *internal, double *kinetic,
+                                        double *volume, double *stiffness,
+                                        double *mass, CcxError *error)
+{
+    size_t i;
+    int status;
+
+    *internal = 0.0;
+    *kinetic = 0.0;
+    *volume = 0.0;
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        const CcxElement *element = &model->elements[i];
+        const CcxElementTypeInfo *info =
+            ccx_element_type_info(element->type);
+        int selected = 0;
+        int local_count;
+        int dof_per_node;
+        int p;
+        int q;
+
+        status = modal_energy_element_selected(
+            model, spec, (ccx_int)i, &selected, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        if (!selected) {
+            continue;
+        }
+        if (info == NULL) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "总量输出遇到无效单元类型");
+            return error->code;
+        }
+        dof_per_node = info->dof_per_node;
+        local_count = element->node_count * dof_per_node;
+        if (spec->el_print_else || spec->el_print_elke) {
+            status = dyn_element_local_matrices(
+                model, element, spec->el_print_else ? stiffness : NULL,
+                spec->el_print_elke ? mass : NULL, NULL, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+        }
+        if (spec->el_print_else) {
+            double energy = 0.0;
+
+            for (p = 0; p < local_count; ++p) {
+                ccx_int node = element->node_index[p / dof_per_node];
+                ccx_int dof = node * 6 + (p % dof_per_node);
+                double row = 0.0;
+                double up = u[dof];
+
+                for (q = 0; q < local_count; ++q) {
+                    ccx_int node_q = element->node_index[q / dof_per_node];
+                    ccx_int dof_q = node_q * 6 + (q % dof_per_node);
+                    row += stiffness[p * local_count + q] * u[dof_q];
+                }
+                energy += up * row;
+            }
+            *internal += 0.5 * energy;
+        }
+        if (spec->el_print_elke) {
+            double energy = 0.0;
+
+            for (p = 0; p < local_count; ++p) {
+                ccx_int node = element->node_index[p / dof_per_node];
+                ccx_int dof = node * 6 + (p % dof_per_node);
+                double row = 0.0;
+                double vp = v[dof];
+
+                for (q = 0; q < local_count; ++q) {
+                    ccx_int node_q = element->node_index[q / dof_per_node];
+                    ccx_int dof_q = node_q * 6 + (q % dof_per_node);
+                    row += mass[p * local_count + q] * v[dof_q];
+                }
+                energy += vp * row;
+            }
+            *kinetic += 0.5 * energy;
+        }
+        if (spec->el_print_evol) {
+            double coordinates[CCX_MAX_ELEMENT_NODES][3];
+            CcxSolidGeometry geometry;
+            const CcxQuadratureRule *rule;
+            int node;
+            size_t point;
+
+            if (info->category != CCX_CATEGORY_SOLID ||
+                info->dimension != 3 ||
+                ccx_element_type_is_axisymmetric(info->type)) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "EVOL 总体积仅支持三维实体单元：%" PRId64,
+                              element->id);
+                return error->code;
+            }
+            for (node = 0; node < element->node_count; ++node) {
+                const CcxNode *model_node =
+                    &model->nodes[element->node_index[node]];
+                coordinates[node][0] = model_node->xyz[0];
+                coordinates[node][1] = model_node->xyz[1];
+                coordinates[node][2] = model_node->xyz[2];
+            }
+            status = ccx_solid_geometry_init(
+                element->type, (const double (*)[3])coordinates,
+                element->node_count, 1.0, &geometry, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            rule = ccx_solid_quadrature(element->type);
+            if (rule == NULL) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "实体单元积分规则缺失：%" PRId64, element->id);
+                return error->code;
+            }
+            for (point = 0; point < (size_t)rule->point_count; ++point) {
+                CcxSolidShape shape;
+
+                status = ccx_solid_shape_evaluate(
+                    &geometry, &rule->points[point], &shape, error);
+                if (status != CCX_OK) {
+                    return status;
+                }
+                *volume += rule->points[point].weight *
+                           shape.jacobian_det;
+            }
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 为模态动力结果的全部快照填充所选 ELSET 的总内能、总动能和总体积数组。
+ * model：模型；spec：分析请求；result：模态动力结果；error：错误对象。
+ * 未请求任何总量项时直接返回；内存不足或计算失败返回相应错误码。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+static int modal_fill_energy_totals(const CcxModel *model,
+                                    const CcxAnalysisSpec *spec,
+                                    CcxStaticResult *result,
+                                    CcxError *error)
+{
+    size_t count = (size_t)result->dynamic_output_count;
+    size_t snapshot;
+    size_t matrix_size = (size_t)CCX_MAX_ELEMENT_DOFS *
+                         (size_t)CCX_MAX_ELEMENT_DOFS;
+    double *stiffness = NULL;
+    double *mass = NULL;
+    int status = CCX_OK;
+
+    if (!spec->el_print_else && !spec->el_print_elke &&
+        !spec->el_print_evol) {
+        return CCX_OK;
+    }
+    if (result->dynamic_displacements == NULL ||
+        result->dynamic_velocities == NULL ||
+        result->dynamic_output_count <= 0) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "模态动力快照缺失，无法计算总量输出");
+        return error->code;
+    }
+    if (spec->el_print_else) {
+        result->dynamic_total_internal_energy =
+            (double *)calloc(count, sizeof(double));
+        if (result->dynamic_total_internal_energy == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配总内能数组失败");
+            return error->code;
+        }
+    }
+    if (spec->el_print_elke) {
+        result->dynamic_total_kinetic_energy =
+            (double *)calloc(count, sizeof(double));
+        if (result->dynamic_total_kinetic_energy == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配总动能数组失败");
+            return error->code;
+        }
+    }
+    if (spec->el_print_evol) {
+        result->dynamic_total_volume =
+            (double *)calloc(count, sizeof(double));
+        if (result->dynamic_total_volume == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配总体积数组失败");
+            return error->code;
+        }
+    }
+    if (spec->el_print_else) {
+        stiffness = (double *)malloc(matrix_size * sizeof(double));
+        if (stiffness == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配总量刚度缓冲失败");
+            return error->code;
+        }
+    }
+    if (spec->el_print_elke) {
+        mass = (double *)malloc(matrix_size * sizeof(double));
+        if (mass == NULL) {
+            free(stiffness);
+            ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配总量质量缓冲失败");
+            return error->code;
+        }
+    }
+    for (snapshot = 0; snapshot < count; ++snapshot) {
+        size_t base = snapshot * (size_t)model->node_count * 6;
+        double internal = 0.0;
+        double kinetic = 0.0;
+        double volume = 0.0;
+
+        status = modal_snapshot_energy_totals(
+            model, spec, &result->dynamic_displacements[base],
+            &result->dynamic_velocities[base], &internal, &kinetic, &volume,
+            stiffness, mass, error);
+        if (status != CCX_OK) {
+            break;
+        }
+        if (result->dynamic_total_internal_energy != NULL) {
+            result->dynamic_total_internal_energy[snapshot] = internal;
+        }
+        if (result->dynamic_total_kinetic_energy != NULL) {
+            result->dynamic_total_kinetic_energy[snapshot] = kinetic;
+        }
+        if (result->dynamic_total_volume != NULL) {
+            result->dynamic_total_volume[snapshot] = volume;
+        }
+    }
+    free(mass);
+    free(stiffness);
+    return status;
 }
 
 /*
@@ -937,6 +1210,10 @@ int ccx_analyze_modal_dynamic(const CcxModel *model,
     if (result->dynamic_output_count <= 0) {
         ccx_error_set(error, CCX_ERR_SOLVER, 0, "模态动力分析没有生成结果快照");
         status = error->code;
+        goto cleanup;
+    }
+    status = modal_fill_energy_totals(model, spec, result, error);
+    if (status != CCX_OK) {
         goto cleanup;
     }
     result->dynamic_increment_count = increment;

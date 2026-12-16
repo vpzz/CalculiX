@@ -713,3 +713,9 @@
 - 阶段81未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数（`sqrt`/`fabs`/`isfinite` 等）。复合壳每积分点逐层（最多 100 层）复用既有线弹性平面应力缩聚、方向旋转（`ccx_elastic_matrix_rotate`/`ccx_elastic_thermal_strain_rotate`）和 `shell_shear_modulus` 标量计算；层合 A/B/D 为 3x3 常量规模累加，刚度局部装配为 24/48 阶小矩阵既有复杂度乘层数 O(积分点数×层数×3^2)，无新增线性方程组求解器或矩阵分解。
 - `CcxShellGeometry` 增加固定大小 100 层描述数组（每层材料指针、厚度、层中心、方向字段约 160 字节，结构约 18 KB，栈上单实例）；层材料温度副本按需在栈上构造，无动态分配；模型 `CcxSection.layers` 动态数组由模型创建/释放（`calloc`/`free`），`model.c` 释放循环清理。复合壳刚度和质量复用既有 `shell_transform_matrix` 整体变换；显式动力一致质量块复用既有 SPOOLES 质量方程求解路径；压力/重力/离心/热载荷与积分点结果复用既有壳积分规则和 `shell_transform_result` 坐标变换。官方比较脚本/Python 依赖未修改。
 - 测试 `tests/structures/test_structures_shell_composite.c`（299 行）仅使用 C 标准库与既有断言框架，无新增外部库。
+
+## 阶段82模态动力总量输出数值实现登记
+
+- 阶段82未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数。每个保存快照对所选 ELSET 单元复用 `dyn_element_local_matrices` 形成局部刚度/一致质量矩阵，按 `0.5*u_e^T*K_e*u_e`、`0.5*v_e^T*M_e*v_e` 做 O(n_local²) 标量矩阵-向量乘（局部自由度 ≤120）；体积对三维实体按既有积分规则逐积分点求 `weight*|J|`（C3D20R 8 点），总计算量 O(快照数×所选单元数×局部自由度²)，仅在请求总量时执行，不影响无总量请求的模态动力路径。
+- `CcxAnalysisSpec` 新增 4 个整型标志；`CcxStaticResult` 新增 3 个长度 `dynamic_output_count` 的双精度数组（`calloc` 分配、`free` 释放），局部矩阵缓冲以 `CCX_MAX_ELEMENT_DOFS²` 双精度数为界由 `malloc/free` 复用，无全局状态、无新增持久矩阵分解或求解器调用；`SOLVER=ITERATIVE SCALING/CHOLESKY` 仅解析接受，实际线性求解仍由内部既有路径完成。
+- 官方比较脚本 `tests/compare_modal_dynamic_examples.py` 仅使用 Python 标准库（新增总量块正则解析与 `math.isclose(rel_tol=1e-4, abs_tol=1e-8)` 比较）；C 测试仅使用标准库与既有断言框架，无新增第三方依赖。

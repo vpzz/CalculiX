@@ -16,6 +16,12 @@ NODE_ROW = re.compile(
 EIGEN_ROW = re.compile(r"^\s*(\d+)\s+(" + NUMBER + r")")
 TABLE_ROW = re.compile(r"^\s*(\d+)\s+(.+)")
 VALUE_ROW = re.compile(r"^\s*((?:" + NUMBER + r"\s*){6})$")
+ENERGY_HEADER = re.compile(
+    r"total (internal energy|kinetic energy|volume) for set (\S+) and time\s+("
+    + NUMBER
+    + r")"
+)
+ENERGY_VALUE_ROW = re.compile(r"^\s*(" + NUMBER + r")\s*$")
 
 
 def parse_number(text):
@@ -70,6 +76,32 @@ def read_displacements(path):
             row_seen = True
         elif row_seen and raw.strip() == "":
             in_block = False
+    return entries
+
+
+def read_energy_totals(path):
+    """读取全部总内能、总动能和总体积块的 (类型, 集合名, 时间, 数值)。"""
+    lines = path.open("r", encoding="ascii", errors="replace").read().splitlines()
+    entries = []
+    index = 0
+    while index < len(lines):
+        match = ENERGY_HEADER.search(lines[index])
+        if not match:
+            index += 1
+            continue
+        kind = match.group(1)
+        set_name = match.group(2)
+        time = parse_number(match.group(3))
+        value_index = index + 1
+        while value_index < len(lines) and lines[value_index].strip() == "":
+            value_index += 1
+        if value_index < len(lines):
+            value_match = ENERGY_VALUE_ROW.match(lines[value_index])
+            if value_match:
+                entries.append(
+                    (kind, set_name, time, parse_number(value_match.group(1)))
+                )
+        index = value_index + 1
     return entries
 
 
@@ -417,9 +449,65 @@ def compare_displacements(reference, output, case_name="spring5"):
     return True
 
 
+def compare_energy_totals(reference, output, case_name):
+    """比较总内能、总动能和总体积块的数量、顺序、时间及数值。"""
+    if not reference:
+        print(f"FAIL {case_name} 总能量与体积：参考为空", file=sys.stderr)
+        return False
+    if len(reference) != len(output):
+        print(
+            f"FAIL {case_name} 总能量与体积：参考 {len(reference)} 个块，"
+            f"当前 {len(output)} 个",
+            file=sys.stderr,
+        )
+        return False
+    max_abs = 0.0
+    max_rel = 0.0
+    max_time_error = 0.0
+    for expected, actual in zip(reference, output):
+        time_error = abs(actual[2] - expected[2])
+        max_time_error = max(max_time_error, time_error)
+        if actual[0] != expected[0] or actual[1] != expected[1]:
+            print(
+                f"FAIL {case_name} 总能量与体积：块类型或集合不一致 "
+                f"（官方 {expected[0]}/{expected[1]}，"
+                f"当前 {actual[0]}/{actual[1]}）",
+                file=sys.stderr,
+            )
+            return False
+        if time_error > 1.0e-12:
+            print(
+                f"FAIL {case_name} 总能量与体积：时间不一致 "
+                f"（官方 {expected[2]:.7e}，当前 {actual[2]:.7e}）",
+                file=sys.stderr,
+            )
+            return False
+        difference = abs(actual[3] - expected[3])
+        max_abs = max(max_abs, difference)
+        if abs(expected[3]) > 1.0e-12:
+            max_rel = max(max_rel, difference / abs(expected[3]))
+        if not math.isclose(
+            actual[3], expected[3], rel_tol=1.0e-4, abs_tol=1.0e-8
+        ):
+            print(
+                f"FAIL {case_name} 总能量与体积 {expected[0]} 时刻 "
+                f"{expected[2]:.7e}：官方 {expected[3]:.7e}，"
+                f"当前 {actual[3]:.7e}",
+                file=sys.stderr,
+            )
+            return False
+    print(
+        f"PASS {case_name} 总能量与体积：{len(reference)} 个块，"
+        f"最大绝对差 {max_abs:.3e}，最大相对差 {max_rel:.3e}，"
+        f"最大时间差 {max_time_error:.3e}"
+    )
+    return True
+
+
 def main():
     """解析命令行并运行对应模态动力官方算例比较。"""
     beam_cases = (
+        "beamdy1",
         "beamdy7bm",
         "beamdy7",
         "beamdy2",
@@ -432,8 +520,8 @@ def main():
     if len(sys.argv) != 4 or sys.argv[1] not in cases:
         print(
             "用法：compare_modal_dynamic_examples.py "
-            "{spring5|beamdy7bm|beamdy7|beamdy2|beamdy3|beamdy4|beamdy5|"
-            "beamdy6} 参考DAT 输出DAT",
+            "{spring5|beamdy1|beamdy7bm|beamdy7|beamdy2|beamdy3|beamdy4|"
+            "beamdy5|beamdy6} 参考DAT 输出DAT",
             file=sys.stderr,
         )
         return 2
@@ -445,11 +533,16 @@ def main():
         output_eigen = read_eigenvalues(output_path)
         reference_u = read_displacements(reference_path)
         output_u = read_displacements(output_path)
+        reference_energy = None
+        output_energy = None
         reference_tables = None
         output_tables = None
         if case_name in beam_cases:
             reference_tables = read_modal_tables(reference_path)
             output_tables = read_modal_tables(output_path)
+        if case_name == "beamdy1":
+            reference_energy = read_energy_totals(reference_path)
+            output_energy = read_energy_totals(output_path)
     except OSError as error:
         print(f"FAIL {case_name}: {error}", file=sys.stderr)
         return 1
@@ -469,6 +562,11 @@ def main():
             reference_tables, output_tables, case_name
         )
     displacement_ok = compare_displacements(reference_u, output_u, case_name)
+    energy_ok = True
+    if case_name == "beamdy1":
+        energy_ok = compare_energy_totals(
+            reference_energy, output_energy, case_name
+        )
     return (
         0
         if (
@@ -477,6 +575,7 @@ def main():
             and table_mass_ok
             and table_combined_ok
             and displacement_ok
+            and energy_ok
         )
         else 1
     )

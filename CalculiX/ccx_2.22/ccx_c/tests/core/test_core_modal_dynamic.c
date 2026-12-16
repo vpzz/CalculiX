@@ -398,4 +398,97 @@ void test_modal_dynamic_parser(void)
     expect_parse_failure("modal_material_in_step.inp", text, "STEP 之前");
     snprintf(text, sizeof(text), "%s%s", base, nlgeom_previous);
     expect_parse_failure("modal_nlgeom_previous.inp", text, "几何非线性");
+
+    {
+        static const char *const el_totals_ok =
+            "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n"
+            "*STEP\n*MODAL DYNAMIC,SOLVER=ITERATIVE SCALING\n0.1,1.\n"
+            "*EL PRINT,ELSET=ES,FREQUENCY=2,TOTALS=ONLY\n"
+            "ELSE,ELKE,EVOL\n*END STEP\n";
+        static const char *const cholesky_ok =
+            "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n"
+            "*STEP\n*MODAL DYNAMIC,SOLVER=ITERATIVE CHOLESKY\n0.1,1.\n"
+            "*END STEP\n";
+        static const char *const totals_yes =
+            "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n"
+            "*STEP\n*MODAL DYNAMIC\n0.1,1.\n"
+            "*EL PRINT,ELSET=ES,TOTALS=YES\nELSE\n*END STEP\n";
+        static const char *const totals_invalid =
+            "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n"
+            "*STEP\n*MODAL DYNAMIC\n0.1,1.\n"
+            "*EL PRINT,ELSET=ES,TOTALS=MAYBE\nELSE\n*END STEP\n";
+        static const char *const totals_empty =
+            "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n"
+            "*STEP\n*MODAL DYNAMIC\n0.1,1.\n"
+            "*EL PRINT,ELSET=ES,TOTALS\nELSE\n*END STEP\n";
+        static const char *const totals_duplicate =
+            "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n"
+            "*STEP\n*MODAL DYNAMIC\n0.1,1.\n"
+            "*EL PRINT,ELSET=ES,TOTALS=ONLY,TOTALS=ONLY\n"
+            "ELSE\n*END STEP\n";
+        static const char *const label_without_totals =
+            "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n"
+            "*STEP\n*MODAL DYNAMIC\n0.1,1.\n"
+            "*EL PRINT,ELSET=ES\nELSE,ELKE,EVOL\n*END STEP\n";
+        static const char *const static_label =
+            "*STEP\n*STATIC\n*EL PRINT,ELSET=ES\nELSE\n*END STEP\n";
+        static const char *const static_totals =
+            "*STEP\n*STATIC\n*EL PRINT,ELSET=ES,TOTALS=ONLY\n"
+            "ELSE\n*END STEP\n";
+        static const char *const solver_bad =
+            "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n"
+            "*STEP\n*MODAL DYNAMIC,SOLVER=ITERATIVE FOO\n"
+            "0.1,1.\n*END STEP\n";
+        static const char *const solver_empty =
+            "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n"
+            "*STEP\n*MODAL DYNAMIC,SOLVER\n0.1,1.\n*END STEP\n";
+
+        REQUIRE(snprintf(text, sizeof(text), "%s%s", base,
+                         el_totals_ok) < (int)sizeof(text),
+                "构造模态动力总能量解析输入失败");
+        ccx_error_init(&error);
+        ccx_model_init(&model);
+        ccx_analysis_spec_init(&spec);
+        status = parse_text_case("modal_el_totals.inp", text, &model, &spec,
+                                 &error);
+        REQUIRE(status == CCX_OK, error.message);
+        CHECK(spec.el_print_totals == 2 && spec.el_print_else &&
+                  spec.el_print_elke && spec.el_print_evol &&
+                  spec.el_print_frequency == 2.0 &&
+                  strcmp(spec.el_print_elset, "ES") == 0,
+              "*EL PRINT,TOTALS=ONLY 与 ELSE/ELKE/EVOL 应正确保存");
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+
+        snprintf(text, sizeof(text), "%s%s", base, cholesky_ok);
+        ccx_error_init(&error);
+        ccx_model_init(&model);
+        ccx_analysis_spec_init(&spec);
+        status = parse_text_case("modal_solver_cholesky.inp", text, &model,
+                                 &spec, &error);
+        REQUIRE(status == CCX_OK, error.message);
+        CHECK(spec.has_modal_dynamic == 1,
+              "*MODAL DYNAMIC 应接受 SOLVER=ITERATIVE CHOLESKY");
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+
+        snprintf(text, sizeof(text), "%s%s", base, totals_yes);
+        expect_parse_failure("modal_totals_yes.inp", text, "暂未实现");
+        snprintf(text, sizeof(text), "%s%s", base, totals_invalid);
+        expect_parse_failure("modal_totals_invalid.inp", text, "YES 或 ONLY");
+        snprintf(text, sizeof(text), "%s%s", base, totals_empty);
+        expect_parse_failure("modal_totals_empty.inp", text, "不能为空");
+        snprintf(text, sizeof(text), "%s%s", base, totals_duplicate);
+        expect_parse_failure("modal_totals_duplicate.inp", text, "重复");
+        snprintf(text, sizeof(text), "%s%s", base, label_without_totals);
+        expect_parse_failure("modal_label_no_totals.inp", text, "TOTALS=ONLY");
+        snprintf(text, sizeof(text), "%s%s", base, static_label);
+        expect_parse_failure("static_el_label.inp", text, "MODAL DYNAMIC");
+        snprintf(text, sizeof(text), "%s%s", base, static_totals);
+        expect_parse_failure("static_el_totals.inp", text, "MODAL DYNAMIC");
+        snprintf(text, sizeof(text), "%s%s", base, solver_bad);
+        expect_parse_failure("modal_solver_bad.inp", text, "不支持");
+        snprintf(text, sizeof(text), "%s%s", base, solver_empty);
+        expect_parse_failure("modal_solver_empty.inp", text, "不能为空");
+    }
 }

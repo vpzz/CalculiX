@@ -69,6 +69,82 @@ failure:
 }
 
 /*
+ * 写出模态动力某个时间快照的总内能、总动能和总体积 DAT 块。
+ * model：模型；spec：分析请求；result：模态动力结果；snapshot：快照索引；
+ * time：分析步时间；file：输出文件；error：错误对象。
+ * 块标题使用 ELSET 在模型中保存的原始大小写名称，未指定集合时为 ALL；
+ * 数值按参考格式写为 20 字符宽科学计数。返回值：成功返回 CCX_OK，
+ * 总量数组缺失或写入失败返回相应错误码。
+ */
+static int write_dat_energy_totals(const CcxModel *model,
+                                   const CcxAnalysisSpec *spec,
+                                   const CcxStaticResult *result,
+                                   ccx_int snapshot, double time, FILE *file,
+                                   CcxError *error)
+{
+    const char *set_name = "ALL";
+
+    if (spec->el_print_elset[0] != '\0') {
+        ccx_int set_index =
+            ccx_model_find_element_set(model, spec->el_print_elset);
+        if (set_index == CCX_INDEX_NONE) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "单元打印集合不存在");
+            return error->code;
+        }
+        set_name = model->element_sets[set_index].name;
+    }
+    if (spec->el_print_else) {
+        if (result->dynamic_total_internal_energy == NULL) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "模态动力总内能数组缺失");
+            return error->code;
+        }
+        if (write_text(file,
+                       "\n total internal energy for set %s and time"
+                       " %14.7E\n\n%20.6E\n",
+                       set_name, time,
+                       result->dynamic_total_internal_energy[snapshot]) ==
+            EOF) {
+            goto failure;
+        }
+    }
+    if (spec->el_print_elke) {
+        if (result->dynamic_total_kinetic_energy == NULL) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "模态动力总动能数组缺失");
+            return error->code;
+        }
+        if (write_text(file,
+                       "\n total kinetic energy for set %s and time"
+                       " %14.7E\n\n%20.6E\n",
+                       set_name, time,
+                       result->dynamic_total_kinetic_energy[snapshot]) ==
+            EOF) {
+            goto failure;
+        }
+    }
+    if (spec->el_print_evol) {
+        if (result->dynamic_total_volume == NULL) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "模态动力总体积数组缺失");
+            return error->code;
+        }
+        if (write_text(file,
+                       "\n total volume for set %s and time %14.7E\n\n"
+                       "%20.6E\n",
+                       set_name, time,
+                       result->dynamic_total_volume[snapshot]) == EOF) {
+            goto failure;
+        }
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入模态动力总能量块失败");
+    return error->code;
+}
+
+/*
  * 写出动态分析的 DAT 文件，按节点打印频率输出位移、转角、速度、反力和节点
  * 温度块，按单元打印频率输出各时刻由快照位移计算的积分点应变、应力、离心力
  * 和零等效塑性应变块。
@@ -91,7 +167,9 @@ int write_dat_dynamic_file(const CcxModel *model,
                      spec->node_print_nt || spec->node_print_v ||
                      spec->node_print_rf;
     int el_print = spec->el_print_e || spec->el_print_s ||
-                   spec->el_print_cent || spec->el_print_peeq;
+                   spec->el_print_cent || spec->el_print_peeq ||
+                   spec->el_print_else || spec->el_print_elke ||
+                   spec->el_print_evol;
 
     if (!node_print && !el_print) {
         return CCX_OK;
@@ -166,13 +244,20 @@ int write_dat_dynamic_file(const CcxModel *model,
         }
         if (el_due) {
             CcxStaticResult snapshot_result;
+            int has_result = 0;
+            int need_result = spec->el_print_e || spec->el_print_s ||
+                              spec->el_print_peeq;
 
+            status = CCX_OK;
             ccx_static_result_init(&snapshot_result);
-            status = ccx_analysis_evaluate_linear_results(
-                model, spec, u, &snapshot_result, error);
-            if (status != CCX_OK) {
-                ccx_static_result_free(&snapshot_result);
-                return status;
+            if (need_result) {
+                status = ccx_analysis_evaluate_linear_results(
+                    model, spec, u, &snapshot_result, error);
+                if (status != CCX_OK) {
+                    ccx_static_result_free(&snapshot_result);
+                    return status;
+                }
+                has_result = 1;
             }
             if (spec->el_print_e) {
                 status = write_dat_strain(model, spec, &snapshot_result, time,
@@ -193,7 +278,15 @@ int write_dat_dynamic_file(const CcxModel *model,
                 status = write_dat_peeq(model, spec, &snapshot_result, time,
                                         file, error);
             }
-            ccx_static_result_free(&snapshot_result);
+            if (status == CCX_OK &&
+                (spec->el_print_else || spec->el_print_elke ||
+                 spec->el_print_evol)) {
+                status = write_dat_energy_totals(model, spec, result,
+                                                 snapshot, time, file, error);
+            }
+            if (has_result) {
+                ccx_static_result_free(&snapshot_result);
+            }
             if (status != CCX_OK) {
                 return status;
             }
