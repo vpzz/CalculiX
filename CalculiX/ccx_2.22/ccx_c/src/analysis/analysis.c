@@ -888,12 +888,32 @@ int ccx_analysis_build_active_mask(const CcxModel *model,
                 if (first >= 1 && first <= 6) {
                     mask[element->node_index[0] * 6 + first - 1] = 1;
                 }
+                if (element->type == CCX_ELEMENT_SPRING1) {
+                    int node_pos;
+                    int k;
+                    for (node_pos = 0; node_pos < element->node_count;
+                         ++node_pos) {
+                        for (k = 0; k < 3; ++k) {
+                            mask[element->node_index[node_pos] * 6 + k] = 1;
+                        }
+                    }
+                }
             } else {
                 if (first >= 1 && first <= 6) {
                     mask[element->node_index[0] * 6 + first - 1] = 1;
                 }
                 if (second >= 1 && second <= 6) {
                     mask[element->node_index[1] * 6 + second - 1] = 1;
+                }
+                if (element->type == CCX_ELEMENT_SPRING2) {
+                    int node_pos;
+                    int k;
+                    for (node_pos = 0; node_pos < element->node_count;
+                         ++node_pos) {
+                        for (k = 0; k < 3; ++k) {
+                            mask[element->node_index[node_pos] * 6 + k] = 1;
+                        }
+                    }
                 }
             }
             continue;

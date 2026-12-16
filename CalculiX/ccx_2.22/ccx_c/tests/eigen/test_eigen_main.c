@@ -36,6 +36,8 @@ int main(int argc, char *argv[])
     test_cylindrical_orientation_eigen();
     test_2d_anisotropic_eigen();
     test_spring_nonlinear_eigen();
+    test_eigen_empty_print_and_zero_free();
+    test_eigen_preload_print_output();
     if (g_eigen_failures == 0) {
         printf("模态与屈曲测试通过：%d 项检查\n", g_eigen_checks);
     } else {

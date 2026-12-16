@@ -500,10 +500,6 @@ static int nl_workspace_init(CcxNlWorkspace *workspace, const CcxModel *model,
     }
     free(dep_equation);
     free(mpc_state);
-    if (workspace->free_count == 0) {
-        ccx_error_set(error, CCX_ERR_MODEL, 0, "模型没有自由自由度");
-        return error->code;
-    }
     workspace->use_dense = (workspace->free_count <= 800) ? 1 : 0;
     free_alloc = workspace->free_count > 0 ? workspace->free_count : 1;
     workspace->u_free = (double *)calloc(free_alloc, sizeof(*workspace->u_free));

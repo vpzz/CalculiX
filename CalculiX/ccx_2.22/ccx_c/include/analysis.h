@@ -24,6 +24,33 @@ typedef struct CcxInitialCondition {
 } CcxInitialCondition;
 
 /*
+ * 线性静力预载步的 DAT 打印请求快照。
+ * 保存第一分析步的节点/单元/接触打印分量、频率、集合过滤与步时间，
+ * 供预载后模态或屈曲结果的 .dat 输出重现预载步打印块。
+ */
+typedef struct CcxPreloadPrintSpec {
+    int node_print_u;                           /* 是否打印预载步节点位移。 */
+    int node_print_rot;                         /* 是否打印预载步节点转角。 */
+    int node_print_nt;                          /* 是否打印预载步节点温度。 */
+    int node_print_rf;                          /* 是否打印预载步节点反力。 */
+    int el_print_s;                             /* 是否打印预载步单元应力。 */
+    int el_print_e;                             /* 是否打印预载步单元应变。 */
+    int el_print_peeq;                          /* 是否打印预载步等效塑性应变。 */
+    int el_print_cent;                          /* 是否打印预载步离心力。 */
+    int el_print_coord;                         /* 是否打印预载步积分点坐标。 */
+    double node_print_frequency;                /* 预载步节点打印频率。 */
+    double el_print_frequency;                  /* 预载步单元打印频率。 */
+    char node_print_nset[CCX_NAME_MAX];         /* 预载步节点打印集合。 */
+    char el_print_elset[CCX_NAME_MAX];          /* 预载步单元打印集合。 */
+    int contact_print_cdis;                     /* 预载步接触位移打印请求。 */
+    int contact_print_cstr;                     /* 预载步接触应力打印请求。 */
+    double contact_print_frequency;             /* 预载步接触打印频率。 */
+    char contact_print_slave[CCX_NAME_MAX];     /* 预载步接触从面过滤。 */
+    char contact_print_master[CCX_NAME_MAX];    /* 预载步接触主面过滤。 */
+    double step_time;                           /* 预载步保存的分析步时间。 */
+} CcxPreloadPrintSpec;
+
+/*
  * 分析请求和求解控制信息。
  * 包含分析步标记、输出请求、打印频率以及当前步的节点温度覆盖值。
  */
@@ -97,6 +124,7 @@ typedef struct CcxAnalysisSpec {
     CcxTemperatureEntry *preload_temperatures;  /* 预载静力步的温度覆盖。 */
     ccx_int preload_temperature_count;          /* 预载温度记录数量。 */
     size_t preload_temperature_capacity;        /* 预载温度容量。 */
+    CcxPreloadPrintSpec preload_print;          /* 预载静力步 DAT 打印请求快照。 */
 
     CcxInitialCondition *initial_displacements; /* 动力学初始位移记录。 */
     ccx_int initial_displacement_count;         /* 初始位移记录数量。 */
@@ -258,6 +286,8 @@ typedef struct CcxEigenResult {
     double *frequencies;                /* 模态频率 cycles/time。 */
     double *mode_shapes;                /* mode_count*6*node_count 整体振型。 */
     CcxStaticResult *mode_results;      /* 每个模态的线性弹性单元结果，可为 NULL。 */
+    CcxStaticResult preload_result;     /* 静力预载步结果，仅 has_preload_result 为 1 时有效。 */
+    int has_preload_result;             /* 是否存在预载步静力结果。 */
 } CcxEigenResult;
 
 void ccx_eigen_result_init(CcxEigenResult *result);

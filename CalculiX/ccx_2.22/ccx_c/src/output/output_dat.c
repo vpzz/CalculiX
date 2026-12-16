@@ -978,17 +978,19 @@ static int write_dat_eigen_mode_header(const CcxEigenResult *result,
 {
     if (result->is_buckling) {
         if (write_text(file,
-                       "\n                        S T E P       1\n\n\n"
+                       "\n                        S T E P%8d\n\n\n"
                        "                        M O D E %10" PRId64
                        "  BUCKLING FACTOR %14.7E\n",
+                       result->has_preload_result ? 2 : 1,
                        mode + 1, result->eigenvalues[mode]) == EOF) {
             goto failure;
         }
     } else {
         if (write_text(file,
-                       "\n                        S T E P       1\n\n\n"
+                       "\n                        S T E P%8d\n\n\n"
                        "                        M O D E %10" PRId64
                        "  EIGENVALUE %14.7E  FREQUENCY %14.7E\n",
+                       result->has_preload_result ? 2 : 1,
                        mode + 1, result->eigenvalues[mode],
                        result->frequencies[mode]) == EOF) {
             goto failure;

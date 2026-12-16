@@ -83,6 +83,7 @@ void ccx_eigen_result_free(CcxEigenResult *result)
         }
         free(result->mode_results);
     }
+    ccx_static_result_free(&result->preload_result);
     free(result->eigenvalues);
     free(result->omegas);
     free(result->frequencies);

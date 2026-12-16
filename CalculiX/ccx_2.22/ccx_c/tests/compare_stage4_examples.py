@@ -26,11 +26,65 @@ def read_values(path, buckle):
     return values
 
 
+def read_displacements(path):
+    """读取 .dat 文件中的节点位移表。"""
+    values = {}
+    in_table = False
+    row = re.compile(
+        r"^\s*(\d+)\s+([+-]?(?:\d+\.\d*|\.\d+)(?:[EeDd][+-]?\d+)?)"
+        r"\s+([+-]?(?:\d+\.\d*|\.\d+)(?:[EeDd][+-]?\d+)?)"
+        r"\s+([+-]?(?:\d+\.\d*|\.\d+)(?:[EeDd][+-]?\d+)?)"
+    )
+    for raw in path.open("r", encoding="ascii", errors="replace"):
+        if "displacements (vx,vy,vz)" in raw:
+            in_table = True
+            continue
+        if not in_table:
+            continue
+        match = row.match(raw)
+        if match:
+            values[int(match.group(1))] = tuple(
+                float(match.group(index).replace("D", "E").replace("d", "e"))
+                for index in range(2, 5)
+            )
+        elif values and raw.strip() == "":
+            break
+    return values
+
+
+def compare_displacements(reference, output):
+    """比较预载步节点位移表，返回是否全部一致。"""
+    if not reference or set(reference) != set(output):
+        print(
+            f"FAIL spring4 静力预载位移：节点集合不一致，"
+            f"官方 {len(reference)} 个，当前 {len(output)} 个",
+            file=sys.stderr,
+        )
+        return False
+    for node in sorted(reference):
+        for component in range(3):
+            if not math.isclose(
+                output[node][component],
+                reference[node][component],
+                rel_tol=1.0e-5,
+                abs_tol=1.0e-8,
+            ):
+                print(
+                    f"FAIL spring4 静力预载位移 节点 {node} 分量 "
+                    f"{component + 1}：官方 {reference[node][component]:.7e}，"
+                    f"当前 {output[node][component]:.7e}",
+                    file=sys.stderr,
+                )
+                return False
+    return True
+
+
 def main():
-    """比较官方参考和当前输出的首组特征值。"""
+    """比较官方参考和当前输出的首组特征值（spring4 另比较预载位移）。"""
     if len(sys.argv) != 4:
         print(
-            "用法：compare_stage4_examples.py beam8f|beam8b 参考DAT 输出DAT",
+            "用法：compare_stage4_examples.py beam8f|beam8b|mass2|spring4 "
+            "参考DAT 输出DAT",
             file=sys.stderr,
         )
         return 2
@@ -47,6 +101,10 @@ def main():
         buckle = False
         compare_count = 10
         label = "mass2 十阶模态"
+    elif case == "spring4":
+        buckle = False
+        compare_count = 1
+        label = "spring4 特征值"
     else:
         print(f"未知算例：{case}", file=sys.stderr)
         return 2
@@ -62,6 +120,16 @@ def main():
             file=sys.stderr,
         )
         return 1
+    if case == "spring4":
+        try:
+            reference_u = read_displacements(Path(sys.argv[2]))
+            output_u = read_displacements(Path(sys.argv[3]))
+        except OSError as error:
+            print(f"FAIL spring4 静力预载位移: {error}", file=sys.stderr)
+            return 1
+        if not compare_displacements(reference_u, output_u):
+            return 1
+        print("PASS spring4 静力预载位移与官方参考一致")
     for index in range(compare_count):
         if not math.isclose(
             output[index], reference[index], rel_tol=1.0e-4, abs_tol=1.0e-10

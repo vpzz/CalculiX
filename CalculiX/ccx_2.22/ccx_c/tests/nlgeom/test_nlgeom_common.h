@@ -206,5 +206,8 @@ void test_spring_nonlinear_springa_solve(void);
 void test_spring_nonlinear_fixed_direction(void);
 void test_spring_nonlinear_mixed(void);
 void test_spring_nonlinear_increments(void);
+void test_nlgeom_zero_free_spring(void);
+void test_nlgeom_zero_free_solid_and_material(void);
+void test_nlgeom_zero_free_contact(void);
 
 #endif /* TEST_NLGEOM_COMMON_H */

@@ -36,6 +36,8 @@ int main(int argc, char **argv)
     test_coord_output();
     test_2d_anisotropic_parser();
     test_spring_nonlinear_parser();
+    test_empty_print_block_parser();
+    test_spring_active_mask_translations();
     if (g_failures != 0) {
         fprintf(stderr, "模块测试失败：%d/%d 项检查未通过\n", g_failures,
                 g_checks);

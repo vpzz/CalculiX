@@ -551,3 +551,9 @@
 - 温度数据二维求值：复用 `ccx_material_elastic_matrix_temperature` 的分段线性插值/端点截断和 `ccx_elastic_matrix_validate` 的 6x6 对称正定 Cholesky 校验；二维平面应力在温度插值得到完整矩阵后再执行同一缩聚/校验流程，无新增数值库。
 - 二维沙漏剪切模量：`src/elements/solid_geometry.c` 的 `solid_hourglass_accumulate` 对二维各向异性单点减缩类型取 `solid_material_matrix` 返回的二维有效矩阵面内剪切分量 `D[3][3]`，不再调用三维三剪切对角均值接口（三维路径保持原规则）；温度为沙漏平均温度。
 - 外部库：本阶段未引入 SPOOLES/ARPACK/LAPACK/BLAS 以外的库，也未改变任何求解器、积分规则或既有数值库调用；其余矩阵装配、结果计算和静力/模态/屈曲/动力线性代数路径不变。
+
+## 阶段56零自由方程与预载输出的数值实现登记
+
+- 阶段56未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES 与 ARPACK（以及标准 C 库）。零自由方程非线性静力在 `nl_workspace_init` 保留工作区/单元缓存/接触工作区后，`nl_assemble_system` 仅装配内力和历史（自由方程数 0、残差 0），`nl_solve_increment` 直接收敛，不调用 `nl_dense_solve` 或 `ccx_solver_spooles_solve`；线性静力 `free_count==0` 同样跳过 SPOOLES 求解；模态/屈曲零自由方程仍在调用 ARPACK 前明确报错。
+- 预载静力结果复用既有静态分析（`ccx_analyze_static`）和 SPOOLES 求解，仅增加结果所有权移交（`CcxEigenResult.preload_result`）与 DAT 打印快照（`CcxPreloadPrintSpec`），不引入新的线性代数或迭代算法；`CcxEigenResult` 释放函数负责释放预载结果。
+- 比较脚本：`tests/compare_stage5_examples.py` 新增标准库 Python 反力表读取与比较，`tests/compare_stage4_examples.py` 新增标准库 Python 位移表读取与 `spring4` 双项比较；均未引入 NumPy/SciPy 或其他外部依赖；官方比较容差分别为反力/位移 rel `1e-5`/abs `1e-8`、特征值 rel `1e-4`/abs `1e-10`。自建测试只使用 C 标准库与既有断言框架。

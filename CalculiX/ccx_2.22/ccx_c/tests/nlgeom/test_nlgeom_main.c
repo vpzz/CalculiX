@@ -83,6 +83,9 @@ int main(int argc, char *argv[])
     test_spring_nonlinear_fixed_direction();
     test_spring_nonlinear_mixed();
     test_spring_nonlinear_increments();
+    test_nlgeom_zero_free_spring();
+    test_nlgeom_zero_free_solid_and_material();
+    test_nlgeom_zero_free_contact();
     if (g_nl_failures == 0) {
         printf("几何非线性测试通过：%d 项检查\n", g_nl_checks);
     } else {

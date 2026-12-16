@@ -91,6 +91,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_advanced_parsers.c \
 	tests/core/test_core_2d_anisotropic.c \
 	tests/core/test_core_spring_nonlinear.c \
+	tests/core/test_core_empty_print_zero_free.c \
 	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_HEADER = tests/solids/test_solids_common.h
@@ -119,6 +120,7 @@ STRUCT_TEST_SOURCES = \
 	tests/structures/test_structures_rigid_overall.c \
 	tests/structures/test_structures_kinematic_mass.c \
 	tests/structures/test_structures_spring_nonlinear.c \
+	tests/structures/test_structures_zero_free.c \
 	tests/structures/test_structures_main.c
 STRUCT_TEST_BIN = $(TEST_DIR)/test_structures
 EIGEN_TEST_HEADER = tests/eigen/test_eigen_common.h
@@ -130,6 +132,7 @@ EIGEN_TEST_SOURCES = \
 	tests/eigen/test_eigen_rotational_anisotropic.c \
 	tests/eigen/test_eigen_2d_anisotropic.c \
 	tests/eigen/test_eigen_spring_nonlinear.c \
+	tests/eigen/test_eigen_stage56.c \
 	tests/eigen/test_eigen_main.c
 EIGEN_TEST_BIN = $(TEST_DIR)/test_eigen
 NLGEOM_TEST_HEADER = tests/nlgeom/test_nlgeom_common.h
@@ -147,6 +150,7 @@ NLGEOM_TEST_SOURCES = \
 	tests/nlgeom/test_nlgeom_2d_reduced_hyperelastic.c \
 	tests/nlgeom/test_nlgeom_2d_reduced_hyperelastic_analytical.c \
 	tests/nlgeom/test_nlgeom_spring_nonlinear.c \
+	tests/nlgeom/test_nlgeom_zero_free.c \
 	tests/nlgeom/test_nlgeom_main.c
 NLGEOM_TEST_BIN = $(TEST_DIR)/test_nlgeom
 MATERIAL_TEST_HEADER = tests/material/test_material_common.h

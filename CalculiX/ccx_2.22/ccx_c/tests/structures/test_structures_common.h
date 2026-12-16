@@ -107,5 +107,6 @@ double kinematic_result_max_difference(const CcxStaticResult *a, const CcxStatic
 void test_kinematic_rotational_overall(void);
 void test_mass_static_overall(void);
 void test_spring_nonlinear_static_rejection(void);
+void test_zero_free_linear_static(void);
 
 #endif /* TEST_STRUCTURES_COMMON_H */

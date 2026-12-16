@@ -354,6 +354,8 @@ tests/
 | | `test_core_centrifugal_output.c` | 离心/输出及基础系统测试（离心解析与 DAT、悬空自由度、奇异系统、输出分量、ROT/NT 输出） |
 | | `test_core_parsers.c` | 梁偏移、刚性体转动、运动耦合转动、点质量、各向异性解析测试 |
 | | `test_core_advanced_parsers.c` | 工程常数、方向/各向异性温度、分布方向解析和元件坐标输出测试 |
+| | `test_core_spring_nonlinear.c` | 非线性弹簧解析/曲线/错误边界测试 |
+| | `test_core_empty_print_zero_free.c` | 模态/屈曲空打印块解析边界与弹簧活动自由度掩码测试 |
 | | `test_core_main.c` | 原 `main` 入口，测试调用顺序与输出不变 |
 | `tests/solids/` | `test_solids_common.h` | 共享头（宏、计数、实体类型/坐标常量 extern 声明、支持函数和测试函数原型） |
 | | `test_solids_support.c` | 全局计数/工作目录、单元类型与节点坐标常量定义、几何/载荷/解析辅助函数 |
@@ -375,6 +377,8 @@ tests/
 | | `test_structures_rigid_input.c` | 刚性体输入/方程、ELSET 和梁壳转动输入测试 |
 | | `test_structures_rigid_overall.c` | 刚性体整体与梁壳转动整体测试 |
 | | `test_structures_kinematic_mass.c` | 运动耦合转动输入/整体与点质量静力整体测试 |
+| | `test_structures_spring_nonlinear.c` | 非线性弹簧路径拒绝测试 |
+| | `test_structures_zero_free.c` | 全固定零自由方程线性静力弹簧/实体解析测试 |
 | | `test_structures_main.c` | 原 `main` 入口 |
 | `tests/eigen/` | `test_eigen_common.h` | 共享头（宏、计数、辅助函数/测试函数原型） |
 | | `test_eigen_support.c` | 计数/工作目录、解析/运行和输出文本辅助函数 |
@@ -382,6 +386,8 @@ tests/
 | | `test_eigen_output.c` | 模态文本解析、数值输出和输出块测试 |
 | | `test_eigen_geometry.c` | 轴对称减缩、节点厚度、壳/梁偏移、点质量、分布方向和工程常数特征值测试 |
 | | `test_eigen_rotational_anisotropic.c` | 刚性体转动、运动耦合转动、各向异性和方向各向异性特征值测试 |
+| | `test_eigen_spring_nonlinear.c` | 非线性弹簧模态/屈曲拒绝测试 |
+| | `test_eigen_stage56.c` | 模态/屈曲空打印输出、零自由方程拒绝与预载 DAT 输出测试 |
 | | `test_eigen_main.c` | 原 `main` 入口 |
 | `tests/nlgeom/` | `test_nlgeom_common.h` | 共享头（宏、计数、共享常量/数组 extern 声明、函数原型） |
 | | `test_nlgeom_support.c` | 计数/工作目录、共享数据与文本/解析/构造辅助函数 |
@@ -396,6 +402,8 @@ tests/
 | | `test_nlgeom_2d_hyperelastic_cases.c` | 二维超弹性大变形、载荷、输出、拒绝，以及泡沫实体和运动耦合非线性测试 |
 | | `test_nlgeom_2d_reduced_hyperelastic.c` | 二维减缩超弹性类型、模型、均匀一致性和沙漏测试 |
 | | `test_nlgeom_2d_reduced_hyperelastic_analytical.c` | 二维减缩超弹性解析、载荷、输出、拒绝和圆柱测试 |
+| | `test_nlgeom_spring_nonlinear.c` | 非线性弹簧内部力/整体求解/增量/路径测试 |
+| | `test_nlgeom_zero_free.c` | 全固定零自由方程弹簧/实体/材料/接触非线性静力测试 |
 | | `test_nlgeom_main.c` | 原 `main` 入口 |
 | `tests/material/` | `test_material_common.h` | 共享头（宏、计数、共享网格/材料字符串宏和常量 extern 声明、函数原型） |
 | | `test_material_support.c` | 计数/工作目录/共享常量和网格文本辅助函数 |
@@ -489,3 +497,10 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 修改 `include/model.h`（新增曲线点/曲线结构、单元非线性标志/曲线索引、模型曲线数组和曲线接口声明）、`include/connection.h`（新增非线性弹簧内力/切线接口声明）、`src/model/model.c`（释放曲线、单元初始化）、`src/elements/connection.c`（非线性弹簧内力和切线，线性刚度函数拒绝非线性弹簧）、`src/input/input_internal.h`（解析暂存曲线状态和块结束接口）、`src/input/input_section.c`（`*SPRING,NONLINEAR` 解析、曲线暂存、`finish_spring_block`、`NONLINEAR` 无值校验）、`src/input/input.c`（块结束调用、解析末曲线校验、清理暂存数组）、`src/analysis/analysis.c`（曲线校验）、`src/analysis/analysis_static.c`/`analysis_eigen.c`/`dynamics.c`/`input_step.c`（线性静力/模态/屈曲/动力/第二分析步拒绝）、`src/analysis/nlgeom_internal.h`/`nlgeom_kinematics.c`/`nlgeom_solid.c`（缓存模型指针和非线性弹簧分派）。未修改旧 `src/`、旧 `test/` 或其他仓库文件。
 - 新增测试源文件：`tests/core/test_core_spring_nonlinear.c`（325 行）、`tests/nlgeom/test_nlgeom_spring_nonlinear.c`（522 行）、`tests/structures/test_structures_spring_nonlinear.c`（51 行）、`tests/eigen/test_eigen_spring_nonlinear.c`（28 行）、`tests/dynamics/test_dynamics_spring_nonlinear.c`（42 行），分别加入 `CORE_TEST_SOURCES`、`NLGEOM_TEST_SOURCES`、`STRUCT_TEST_SOURCES`、`EIGEN_TEST_SOURCES`、`DYNAMICS_TEST_SOURCES`，并在各 `test_<name>_common.h`/`test_<name>_main.c` 新增原型/调用；测试源文件总数由 77 个 `.c` + 8 个 `.h` 增至 82 个 `.c` + 8 个 `.h`（90 个文件）。修改 `tests/run_official_nlgeom.sh`（加入 `spring2`）、`tests/compare_stage5_examples.py`（新增 `spring2` 标签）和 `Makefile`（新增曲线源与五个测试源）。
 - 阶段55验证：自建断言合计 41464 项（`test_core` 977、`test_solids` 10168、`test_structures` 11696、`test_eigen` 1857、`test_nlgeom` 6407、`test_material` 6313、`test_contact` 493、`test_dynamics` 964、`test_beam_section` 78、`test_hyperelastic` 2511）；官方算例 34 个、脚本实际 PASS 比较 65 项、`make test` 总 PASS 行 69（含阶段9集成检查 4 行）全部通过；普通和 ASan/UBSan 干净构建完整测试均通过。
+
+## 阶段56新增测试源文件
+
+- 新增 `tests/core/test_core_empty_print_zero_free.c`、`tests/structures/test_structures_zero_free.c`、`tests/nlgeom/test_nlgeom_zero_free.c`、`tests/eigen/test_eigen_stage56.c`，分别实现 `test_empty_print_block_parser`/`test_spring_active_mask_translations`、`test_zero_free_linear_static`、`test_nlgeom_zero_free_spring`/`test_nlgeom_zero_free_solid_and_material`/`test_nlgeom_zero_free_contact`、`test_eigen_empty_print_and_zero_free`/`test_eigen_preload_print_output`；已加入 `Makefile` 对应测试源列表，并在各 `test_<name>_common.h` 与 `test_<name>_main.c` 增加原型与调用。
+- 修改生产文件：`src/analysis/analysis.c`（SPRING1/2 平移活动自由度）、`src/analysis/nlgeom.c`（零自由方程接受）、`src/input/input.c`（模态/屈曲空打印块）、`src/input/input_step.c`（预载打印快照）、`include/analysis.h`（`CcxPreloadPrintSpec`/预载结果字段）、`src/analysis/analysis_eigen.c`（预载结果移交）、`src/analysis/analysis_results.c`（释放预载结果）、`src/output/output.c`（预载 DAT 输出与步骤号）、`src/output/output_dat.c`（模态块步骤号）。未新增生产源文件或内部头文件；`src/` 仍为 59 个 `.c` 文件和 10 个内部 `.h` 文件。
+- 修改比较脚本：`tests/run_official_nlgeom.sh`、`tests/run_official_eigen.sh`、`tests/compare_stage5_examples.py`、`tests/compare_stage4_examples.py`。
+- 目录规模：测试源文件由阶段55的 82 个 `.c` + 8 个 `.h`（90 个文件）增至 86 个 `.c` + 8 个 `.h`（94 个文件）；新增测试源文件均不超过 1500 行；阶段56验证自建断言合计 41589 项（`test_core` 1008、`test_solids` 10168、`test_structures` 11721、`test_eigen` 1885、`test_nlgeom` 6448、`test_material` 6313、`test_contact` 493、`test_dynamics` 964、`test_beam_section` 78、`test_hyperelastic` 2511），官方算例 36 个、脚本实际 PASS 比较 68 项、`make test` 总 PASS 行 72（含阶段9集成检查 4 行）全部通过。

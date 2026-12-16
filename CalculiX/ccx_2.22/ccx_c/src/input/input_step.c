@@ -279,6 +279,32 @@ static int snapshot_preload(CcxParserState *state)
         spec->preload_temperature_capacity = (size_t)spec->temperature_count;
         spec->temperature_count = 0;
     }
+    spec->preload_print.node_print_u = spec->node_print_u;
+    spec->preload_print.node_print_rot = spec->node_print_rot;
+    spec->preload_print.node_print_nt = spec->node_print_nt;
+    spec->preload_print.node_print_rf = spec->node_print_rf;
+    spec->preload_print.el_print_s = spec->el_print_s;
+    spec->preload_print.el_print_e = spec->el_print_e;
+    spec->preload_print.el_print_peeq = spec->el_print_peeq;
+    spec->preload_print.el_print_cent = spec->el_print_cent;
+    spec->preload_print.el_print_coord = spec->el_print_coord;
+    spec->preload_print.node_print_frequency = spec->node_print_frequency;
+    spec->preload_print.el_print_frequency = spec->el_print_frequency;
+    memcpy(spec->preload_print.node_print_nset, spec->node_print_nset,
+           sizeof(spec->preload_print.node_print_nset));
+    memcpy(spec->preload_print.el_print_elset, spec->el_print_elset,
+           sizeof(spec->preload_print.el_print_elset));
+    spec->preload_print.contact_print_cdis = spec->contact_print_cdis;
+    spec->preload_print.contact_print_cstr = spec->contact_print_cstr;
+    spec->preload_print.contact_print_frequency =
+        spec->contact_print_frequency;
+    memcpy(spec->preload_print.contact_print_slave,
+           spec->contact_print_slave,
+           sizeof(spec->preload_print.contact_print_slave));
+    memcpy(spec->preload_print.contact_print_master,
+           spec->contact_print_master,
+           sizeof(spec->preload_print.contact_print_master));
+    spec->preload_print.step_time = spec->step_time;
     spec->has_preload = 1;
     return CCX_OK;
 }

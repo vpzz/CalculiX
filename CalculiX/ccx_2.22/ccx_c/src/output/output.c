@@ -287,6 +287,47 @@ int ccx_output_write_results(const CcxModel *model, const CcxAnalysisSpec *spec,
 }
 
 /*
+ * 把预载步打印请求快照写入分析请求副本，供复用静态 DAT 写出函数。
+ * target：分析请求副本；spec：当前分析请求（含预载打印快照）。
+ * 返回值：无。函数修改 target 的打印分量、频率、集合/接触过滤、温度覆盖和
+ * 步时间字段，不修改指针所有权或模型数据。
+ */
+static void apply_preload_print_snapshot(CcxAnalysisSpec *target,
+                                         const CcxAnalysisSpec *spec)
+{
+    target->node_print_u = spec->preload_print.node_print_u;
+    target->node_print_rot = spec->preload_print.node_print_rot;
+    target->node_print_nt = spec->preload_print.node_print_nt;
+    target->node_print_rf = spec->preload_print.node_print_rf;
+    target->el_print_s = spec->preload_print.el_print_s;
+    target->el_print_e = spec->preload_print.el_print_e;
+    target->el_print_peeq = spec->preload_print.el_print_peeq;
+    target->el_print_cent = spec->preload_print.el_print_cent;
+    target->el_print_coord = spec->preload_print.el_print_coord;
+    target->node_print_frequency = spec->preload_print.node_print_frequency;
+    target->el_print_frequency = spec->preload_print.el_print_frequency;
+    memcpy(target->node_print_nset, spec->preload_print.node_print_nset,
+           sizeof(target->node_print_nset));
+    memcpy(target->el_print_elset, spec->preload_print.el_print_elset,
+           sizeof(target->el_print_elset));
+    target->contact_print_cdis = spec->preload_print.contact_print_cdis;
+    target->contact_print_cstr = spec->preload_print.contact_print_cstr;
+    target->contact_print_frequency =
+        spec->preload_print.contact_print_frequency;
+    memcpy(target->contact_print_slave,
+           spec->preload_print.contact_print_slave,
+           sizeof(target->contact_print_slave));
+    memcpy(target->contact_print_master,
+           spec->preload_print.contact_print_master,
+           sizeof(target->contact_print_master));
+    target->temperatures = (CcxTemperatureEntry *)spec->preload_temperatures;
+    target->temperature_count = spec->preload_temperature_count;
+    target->step_time = spec->preload_print.step_time;
+    target->has_static = 1;
+    target->has_dynamic = 0;
+}
+
+/*
  * 写出模态特征值或屈曲因子表到 .dat 文件。
  * model：模型；spec：分析请求；result：特征值结果；file：输出文件；
  * error：错误对象。返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
@@ -297,15 +338,16 @@ static int write_dat_eigen_file(const CcxModel *model,
                                 CcxError *error)
 {
     ccx_int mode;
+    int step_number = result->has_preload_result ? 2 : 1;
 
     (void)model;
     (void)spec;
     if (result->is_buckling) {
         if (write_text(file,
-                       "\n                        S T E P       1\n\n\n"
+                       "\n                        S T E P%8d\n\n\n"
                        "     B U C K L I N G   F A C T O R   O U T P U T\n\n"
                        " MODE NO       BUCKLING\n"
-                       "                FACTOR\n\n") == EOF) {
+                       "                FACTOR\n\n", step_number) == EOF) {
             ccx_error_set(error, CCX_ERR_IO, 0, "写入屈曲输出表头失败");
             return error->code;
         }
@@ -318,13 +360,13 @@ static int write_dat_eigen_file(const CcxModel *model,
         }
     } else {
         if (write_text(file,
-                       "\n                        S T E P       1\n\n\n"
+                       "\n                        S T E P%8d\n\n\n"
                        "     E I G E N V A L U E   O U T P U T\n\n"
                        " MODE NO    EIGENVALUE                       FREQUENCY\n"
                        "                                     REAL PART"
                        "            IMAGINARY PART\n"
                        "                           (RAD/TIME)      "
-                       "(CYCLES/TIME     (RAD/TIME)\n\n") == EOF) {
+                       "(CYCLES/TIME     (RAD/TIME)\n\n", step_number) == EOF) {
             ccx_error_set(error, CCX_ERR_IO, 0, "写入模态输出表头失败");
             return error->code;
         }
@@ -362,7 +404,16 @@ int ccx_output_write_eigen_results(const CcxModel *model,
     if (status != CCX_OK) {
         return status;
     }
-    status = write_dat_eigen_file(model, spec, result, file, error);
+    if (result->has_preload_result) {
+        CcxAnalysisSpec preload_spec = *spec;
+
+        apply_preload_print_snapshot(&preload_spec, spec);
+        status = write_dat_file(model, &preload_spec, &result->preload_result,
+                                file, error);
+    }
+    if (status == CCX_OK) {
+        status = write_dat_eigen_file(model, spec, result, file, error);
+    }
     if (status == CCX_OK) {
         for (mode = 0; mode < result->mode_count && status == CCX_OK;
              ++mode) {

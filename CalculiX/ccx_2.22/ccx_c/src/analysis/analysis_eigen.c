@@ -127,6 +127,7 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
     double max_lambda = 0.0;
 
     ccx_eigen_result_init(result);
+    ccx_static_result_init(&result->preload_result);
     ccx_static_result_init(&pre_result);
     ccx_static_result_init(&ref_result);
     is_buckling = spec->has_buckle;
@@ -731,6 +732,11 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
     final_frequencies = NULL;
     final_mode_shapes = NULL;
     status = CCX_OK;
+    if (spec->has_preload) {
+        result->preload_result = pre_result;
+        ccx_static_result_init(&pre_result);
+        result->has_preload_result = 1;
+    }
     (void)node_dof_count;
     (void)requested_values;
     if (eigen_mode_results_requested(spec)) {

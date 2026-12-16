@@ -354,7 +354,10 @@ static int finish_block(CcxParserState *state)
         break;
     case BLOCK_EL_PRINT:
         if (state->block_data_count == 0 &&
-            state->spec->el_print_frequency != 0.0) {
+            (state->spec->has_frequency || state->spec->has_buckle)) {
+            state->spec->el_print_frequency = 0.0;
+        } else if (state->block_data_count == 0 &&
+                   state->spec->el_print_frequency != 0.0) {
             ccx_error_set(state->error, CCX_ERR_INPUT, line,
                           "*EL PRINT 缺少输出分量行");
             status = state->error->code;
@@ -362,7 +365,10 @@ static int finish_block(CcxParserState *state)
         break;
     case BLOCK_NODE_PRINT:
         if (state->block_data_count == 0 &&
-            state->spec->node_print_frequency != 0.0) {
+            (state->spec->has_frequency || state->spec->has_buckle)) {
+            state->spec->node_print_frequency = 0.0;
+        } else if (state->block_data_count == 0 &&
+                   state->spec->node_print_frequency != 0.0) {
             ccx_error_set(state->error, CCX_ERR_INPUT, line,
                           "*NODE PRINT 缺少输出分量行");
             status = state->error->code;
@@ -654,6 +660,8 @@ static int finish_block(CcxParserState *state)
     }
     if (status == CCX_OK && state->block == BLOCK_NODE_PRINT &&
         state->spec->node_print_frequency != 0.0 &&
+        !(state->block_data_count == 0 &&
+          (state->spec->has_frequency || state->spec->has_buckle)) &&
         !state->spec->node_print_u && !state->spec->node_print_rot &&
         !state->spec->node_print_nt && !state->spec->node_print_rf &&
         !state->spec->node_print_v) {

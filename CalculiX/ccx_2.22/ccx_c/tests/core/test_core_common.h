@@ -73,5 +73,7 @@ void test_distribution_parser(void);
 void test_coord_output(void);
 void test_2d_anisotropic_parser(void);
 void test_spring_nonlinear_parser(void);
+void test_empty_print_block_parser(void);
+void test_spring_active_mask_translations(void);
 
 #endif /* TEST_CORE_COMMON_H */
