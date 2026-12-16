@@ -319,6 +319,7 @@ static int snapshot_preload(CcxParserState *state)
 {
     CcxAnalysisSpec *spec = state->spec;
     CcxModel *model = state->model;
+    int status;
 
     if (model->load_count > 0) {
         spec->preload_loads = (CcxLoad *)malloc(
@@ -363,6 +364,13 @@ static int snapshot_preload(CcxParserState *state)
         spec->preload_temperature_count = spec->temperature_count;
         spec->preload_temperature_capacity = (size_t)spec->temperature_count;
         spec->temperature_count = 0;
+    }
+    status = ccx_model_copy_equations(state->model,
+                                      &spec->preload_equations,
+                                      &spec->preload_equation_count,
+                                      state->error);
+    if (status != CCX_OK) {
+        return status;
     }
     spec->preload_print.node_print_u = spec->node_print_u;
     spec->preload_print.node_print_rot = spec->node_print_rot;

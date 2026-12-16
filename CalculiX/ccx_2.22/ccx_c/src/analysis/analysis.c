@@ -50,6 +50,8 @@ void ccx_analysis_spec_free(CcxAnalysisSpec *spec)
     free(spec->preload_loads);
     free(spec->preload_dloads);
     free(spec->preload_temperatures);
+    ccx_model_free_equation_snapshot(spec->preload_equations,
+                                     spec->preload_equation_count);
     free(spec->initial_displacements);
     free(spec->initial_velocities);
     free(spec->modal_damping_ranges);
@@ -66,6 +68,23 @@ void ccx_analysis_spec_free(CcxAnalysisSpec *spec)
     }
     free(spec->time_point_sets);
     ccx_analysis_spec_init(spec);
+}
+
+/*
+ * 为预载静力求解副本恢复打开第二分析步前保存的原始方程快照。
+ * spec：分析请求，提供 preload_equations/preload_equation_count；
+ * preload_model：临时模型副本，调用后其方程数组指向快照，不拥有快照内存。
+ * 返回值：无。
+ */
+void ccx_analysis_apply_preload_equations(const CcxAnalysisSpec *spec,
+                                          CcxModel *preload_model)
+{
+    preload_model->equations = spec->preload_equations;
+    preload_model->equation_count = spec->preload_equation_count;
+    preload_model->equation_capacity =
+        (spec->preload_equation_count > 0)
+            ? (size_t)spec->preload_equation_count
+            : 0;
 }
 
 /*

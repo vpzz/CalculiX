@@ -228,3 +228,9 @@
 - `*EL FILE` 行新增数据项 `THE`（大小写不敏感，仅允许静力分析步；动力/模态/屈曲/稳态/频率步明确报错），请求节点平均热应变 FRD `THSTRAIN` 块并隐式输出 `TOSTRAIN`/`MESTRAIN`；`THE` 与 `S`/`E`/`PEEQ`/`ENER`/`NOE` 共存规则沿用既有块输出规则；缺失数据项校验消息纳入 THE。`*EL PRINT,THE` 明确报“尚未实现”。
 - `*ELSET` 数据行按阶段91扩展：除直接单元号外，字段可为已定义单元集合名（大小写不敏感），解析时按出现顺序把被引用集合成员加入当前集合，拒绝不存在的集合、自身引用和重复成员；`GENERATE` 规则不变。
 - `*BEAM SECTION` 的 `MATERIAL=名称` 允许材料在截面之后定义：解析时暂存截面（形状、尺寸、方向、OFFSET1/2、ELSET、材料名），输入结束时在 `resolve_pending_sections` 校验集合并创建截面；仍未定义的材料在输入末明确报错。`*SOLID SECTION` 既有延迟单元集合规则保持。历史关键字表原文保留，以本节为准。
+## 阶段92 `*EQUATION,REMOVE`/`*EQUATION,REMOVE ALL`
+
+- `*EQUATION` 选项扩展：支持无值（大小写/空白不敏感）`REMOVE`、`REMOVE ALL` 及紧凑拼写 `REMOVEALL`；未知选项、`REMOVE=值`/`REMOVE ALL=值`、同一关键字多个 REMOVE 类选项、普通 `*EQUATION` 位于 `*STEP` 内或步后明确报错；普通 `*EQUATION`（无选项）仍必须位于 `*STEP` 之前并保持项数行/三元组解析。
+- `*EQUATION,REMOVE`：仅允许位于未结束的第二分析步内、前一分析步为已完成线性静力预载（`has_preload` 已置位且非 `previous_frequency_storage`）；位于步前、第一步、步外、频率存储步后的第二分析步明确报错。数据块一行或多行 `节点号或节点集,起始自由度[,终止自由度]`，自由度 1～6、起始不大于终止，按出现顺序对每个选定节点自由度匹配方程首项依赖自由度并移除；字段数、非整数自由度、越界/逆序、未知节点、未知/空节点集、空数据块、未找到匹配方程明确报错（未匹配采用明确报错而非静默警告）；支持同一分析步多个 `*EQUATION,REMOVE` 块顺序应用。
+- `*EQUATION,REMOVE ALL`：无数据行，接受后清空模型当前全部多点约束方程并保留原方程快照；出现数据行明确报错。打开第二分析步时原始方程深拷贝存入 `CcxAnalysisSpec.preload_equations`，预载静力步使用快照，第二分析步使用移除后的模型方程（频率/屈曲/动力按既有第二分析步规则）。
+- 处理函数与测试：`src/input/input_equation.c`（`handle_equation`、`parse_equation_data`、`parse_equation_remove_data`）、`src/model/model_contact.c`（`ccx_model_remove_equation_dof`、`ccx_model_remove_all_equations`、`ccx_model_copy_equations`、`ccx_model_free_equation_snapshot`）、`analysis.c`/`analysis_eigen.c`/`dynamics.c` 的预载快照应用；`tests/core/test_core_equation_remove.c`、`tests/eigen/test_eigen_equation_remove.c`、`tests/dynamics/test_dynamics_equation_remove.c`。官方 `equrem1`–`equrem4` 因双动力步/`*BOUNDARY,OP=NEW`/壳动力等未支持组合未接入自动比较。历史关键字表原文保留，以本节为准。

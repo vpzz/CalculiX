@@ -68,6 +68,157 @@ int ccx_model_add_equation(CcxModel *model, const CcxMpcTerm *terms,
 }
 
 /*
+ * 按依赖自由度移除一条多点约束方程并压缩方程数组。
+ * model：模型；node_index：依赖自由度节点数组索引；dof：自由度 1 到 6；
+ * error：错误对象。未找到匹配方程或参数无效时写入错误信息，不修改模型。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_model_remove_equation_dof(CcxModel *model, ccx_int node_index,
+                                  int dof, CcxError *error)
+{
+    ccx_int i;
+
+    if (model == NULL || error == NULL) {
+        if (error != NULL) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0, "移除多点约束参数为空");
+            return error->code;
+        }
+        return CCX_ERR_INPUT;
+    }
+    if (node_index < 0 || node_index >= model->node_count ||
+        dof < 1 || dof > 6) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "移除多点约束的节点或自由度无效");
+        return error->code;
+    }
+    for (i = 0; i < model->equation_count; ++i) {
+        CcxMpcEquation *equation = &model->equations[i];
+
+        if (equation->term_count < 1 || equation->terms == NULL) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "多点约束方程结构无效");
+            return error->code;
+        }
+        if (equation->terms[0].node_index != node_index ||
+            equation->terms[0].dof != dof) {
+            continue;
+        }
+        free(equation->terms);
+        equation->terms = NULL;
+        equation->term_count = 0;
+        for (; i + 1 < model->equation_count; ++i) {
+            model->equations[i] = model->equations[i + 1];
+        }
+        --model->equation_count;
+        model->equations[model->equation_count].terms = NULL;
+        model->equations[model->equation_count].term_count = 0;
+        return CCX_OK;
+    }
+    ccx_error_set(error, CCX_ERR_INPUT, 0,
+                  "未找到与节点 %" PRId64 " 自由度 %d 对应的多点约束方程",
+                  model->nodes[node_index].id, dof);
+    return error->code;
+}
+
+/*
+ * 清空模型中的全部多点约束方程并释放各项数组。
+ * model：模型，允许为 NULL；保留方程数组容量供后续使用。
+ */
+void ccx_model_remove_all_equations(CcxModel *model)
+{
+    ccx_int i;
+
+    if (model == NULL) {
+        return;
+    }
+    for (i = 0; i < model->equation_count; ++i) {
+        free(model->equations[i].terms);
+        model->equations[i].terms = NULL;
+        model->equations[i].term_count = 0;
+    }
+    model->equation_count = 0;
+}
+
+/*
+ * 深拷贝模型的多点约束方程及其项数组，用于预载静力步方程快照。
+ * model：源模型；out_equations：输出方程数组地址，成功时由调用方拥有；
+ * out_count：输出方程数量地址；error：错误对象。
+ * 返回值：成功返回 CCX_OK，内存不足或参数无效返回相应错误码；
+ * 失败时不保留任何部分分配。
+ */
+int ccx_model_copy_equations(const CcxModel *model,
+                             CcxMpcEquation **out_equations,
+                             ccx_int *out_count, CcxError *error)
+{
+    CcxMpcEquation *copy;
+    ccx_int i;
+
+    if (out_equations == NULL || out_count == NULL || error == NULL ||
+        model == NULL) {
+        if (error != NULL) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0, "拷贝多点约束方程参数无效");
+            return error->code;
+        }
+        return CCX_ERR_INPUT;
+    }
+    *out_equations = NULL;
+    *out_count = 0;
+    if (model->equation_count <= 0) {
+        return CCX_OK;
+    }
+    if ((size_t)model->equation_count >
+        SIZE_MAX / sizeof(*copy)) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0, "多点约束方程数量过多");
+        return error->code;
+    }
+    copy = (CcxMpcEquation *)calloc((size_t)model->equation_count,
+                                    sizeof(*copy));
+    if (copy == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配多点约束方程快照失败");
+        return error->code;
+    }
+    for (i = 0; i < model->equation_count; ++i) {
+        const CcxMpcEquation *source = &model->equations[i];
+
+        if (source->term_count < 1 || source->terms == NULL) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "多点约束方程结构无效");
+            ccx_model_free_equation_snapshot(copy, i);
+            return error->code;
+        }
+        copy[i].term_count = source->term_count;
+        copy[i].terms = (CcxMpcTerm *)malloc(
+            (size_t)source->term_count * sizeof(*copy[i].terms));
+        if (copy[i].terms == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配多点约束方程项快照失败");
+            ccx_model_free_equation_snapshot(copy, i);
+            return error->code;
+        }
+        memcpy(copy[i].terms, source->terms,
+               (size_t)source->term_count * sizeof(*copy[i].terms));
+    }
+    *out_equations = copy;
+    *out_count = model->equation_count;
+    return CCX_OK;
+}
+
+/*
+ * 释放多点约束方程快照及其项数组。
+ * equations：快照方程数组，允许为 NULL；equation_count：方程数量。
+ */
+void ccx_model_free_equation_snapshot(CcxMpcEquation *equations,
+                                      ccx_int equation_count)
+{
+    ccx_int i;
+
+    if (equations == NULL) {
+        return;
+    }
+    for (i = 0; i < equation_count; ++i) {
+        free(equations[i].terms);
+    }
+    free(equations);
+}
+
+/*
  * 创建节点面；名称已存在时直接返回其索引。
  * model：模型；name：面名称；surface_index：输出面索引；error：错误对象。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。

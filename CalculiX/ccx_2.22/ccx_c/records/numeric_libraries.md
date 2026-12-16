@@ -774,3 +774,8 @@
 - 阶段91未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数；热应变与机械应变均为既有积分点热应变结果的常量规模六分量减法与节点外推/平均，无新增矩阵求解或迭代算法。
 - 内存与复杂度：`CcxSolidPointResult` 增加 6 个 double 的 `mechanical_strain`（恒定栈/数组开销，不引入动态分配）；`CcxStaticResult` 增加 `element_mechanical_strain` 与 `nodal_mechanical_strain` 两个与既有总应变同规模的动态数组（长度分别为 `6*总积分点数` 与 `6*node_count`），由既有 `ccx_static_result_free` 释放；线性结果收集在实体分支对机械应变额外执行一次 `ccx_solid_extrapolate_to_nodes`，壳分支额外一次积分平均，梁/桁架做 6 分量减法与节点累加，复杂度与既有总应变路径同阶。
 - 输入修改：`CcxPendingSection` 增加梁截面延迟字段（固定大小数组/标量），复用解析器既有延迟数组扩容/释放逻辑；`parse_elset_data` 集合名引用按被引用集合成员数做线性复制与重复检查；无新增状态文件或全局数据；测试仅使用 C 标准库与既有断言框架，新增比较逻辑仅使用 Python 标准库 `math`/`pathlib`/`sys`。
+## 阶段92 多步约束移除数值实现登记
+
+- 阶段92未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库函数（`toupper`/`isspace`/`strcmp`/`memcpy`/`free` 等）；方程移除与快照深拷贝为线性扫描和数组压缩（O(方程数×项数)），不新增矩阵求解或动态规模线性代数，所有索引计数继续使用 64 位整数、字节数使用 `size_t`。
+- 内存与所有权：`CcxAnalysisSpec` 新增 `preload_equations`（深拷贝的 `CcxMpcEquation` 数组及每方程 `terms` 数组）与 `preload_equation_count`，由 `ccx_model_copy_equations` 在打开第二分析步时分配，`ccx_analysis_spec_free` 调用 `ccx_model_free_equation_snapshot` 逐个释放；`ccx_analysis_apply_preload_equations` 仅把预载模型副本的方程指针/数量/容量指向快照，不转移所有权；`ccx_model_remove_equation_dof` 释放命中方程项数组并顺序前移压缩数组，`ccx_model_remove_all_equations` 释放全部项数组并清零计数，模型释放路径按当前 `equation_count` 释放无重复释放；错误路径不保留部分分配。
+- 输入与测试：新增 `src/input/input_equation.c`（287 行，加入 `Makefile`）承载普通方程与 REMOVE 解析，`src/input/input_load.c` 相应迁出 101 行并缩减至 1299 行；`src/model/model_contact.c` 增至 1165 行；测试仅使用 C 标准库与既有断言框架，无新增 Python 依赖或官方比较脚本修改。

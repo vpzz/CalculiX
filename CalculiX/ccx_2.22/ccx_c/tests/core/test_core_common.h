@@ -130,5 +130,8 @@ void test_stage90_coupling_orientation_parser(void);
 void test_stage90_distributing_coupling_parser(void);
 void test_stage90_node_print_totals_parser(void);
 void test_stage91_el_file_the(void);
+void test_stage92_equation_remove_parser_positive(void);
+void test_stage92_equation_remove_parser_errors(void);
+void test_stage92_equation_remove_model_api(void);
 
 #endif /* TEST_CORE_COMMON_H */

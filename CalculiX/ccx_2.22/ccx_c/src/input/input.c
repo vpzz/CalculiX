@@ -654,6 +654,18 @@ static int finish_block(CcxParserState *state)
         }
         break;
     case BLOCK_EQUATION:
+        if (state->equation_mode == 1) {
+            ccx_model_remove_all_equations(state->model);
+            break;
+        }
+        if (state->equation_mode == 2) {
+            if (state->block_data_count == 0) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                              "*EQUATION,REMOVE 缺少数据行");
+                status = state->error->code;
+            }
+            break;
+        }
         if (state->equation_expected != 0 || state->equation_in_block == 0) {
             ccx_error_set(state->error, CCX_ERR_INPUT, line,
                           "*EQUATION 数据不完整或没有方程");

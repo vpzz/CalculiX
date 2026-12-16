@@ -190,6 +190,7 @@ typedef struct CcxParserState {
     ccx_int equation_collected;                           /* 当前方程已读取的项数。 */
     CcxMpcTerm equation_terms[CCX_EQUATION_TERM_MAX];     /* 当前方程项缓存。 */
     ccx_int equation_in_block;                            /* 当前 *EQUATION 块完成的方程数。 */
+    int equation_mode;                                    /* 当前 *EQUATION 模式：0 普通，1 REMOVE ALL，2 REMOVE。 */
     ccx_int active_surface;                               /* 当前 *SURFACE 索引，无则为 -1。 */
     ccx_int active_interaction;                           /* 当前接触相互作用索引，无则为 -1。 */
     int surface_behavior_mode;                            /* 当前 *SURFACE BEHAVIOR：1 线性，2 HARD，3 指数，4 TIED，5 TABULAR。 */

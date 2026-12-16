@@ -461,6 +461,7 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
         preload_model.load_count = spec->preload_load_count;
         preload_model.dloads = spec->preload_dloads;
         preload_model.dload_count = spec->preload_dload_count;
+        ccx_analysis_apply_preload_equations(spec, &preload_model);
         preload_spec.temperatures = spec->preload_temperatures;
         preload_spec.temperature_count = spec->preload_temperature_count;
         status = ccx_analyze_static(&preload_model, &preload_spec,

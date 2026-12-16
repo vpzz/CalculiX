@@ -96,6 +96,7 @@ int dyn_store_snapshot_global(const CcxModel *model, const CcxDynamicSystem *sys
 ccx_int dyn_output_stride(const CcxAnalysisSpec *spec);
 int dyn_initial_from_preload(const CcxModel *model, double *free_u, const CcxStaticResult *preload, const ccx_int *free_index, const CcxDofExpansion *expansions, ccx_int global_dof_count, CcxError *error);
 int dyn_prepare_initial_state(const CcxModel *model, const CcxAnalysisSpec *spec, const CcxDynamicSystem *system, int has_preload, double *u_free, double *v_free, CcxError *error);
+void ccx_analysis_apply_preload_equations(const CcxAnalysisSpec *spec, CcxModel *preload_model);
 void dyn_system_free(CcxDynamicSystem *system);
 int ccx_dynamics_model_has_beam_offset(const CcxModel *model);
 int ccx_dynamics_model_has_shell_offset(const CcxModel *model);

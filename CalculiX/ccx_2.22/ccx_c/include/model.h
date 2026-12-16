@@ -1054,6 +1054,14 @@ int ccx_model_add_element_to_set(CcxModel *model, ccx_int set_index, ccx_int ele
 
 int ccx_model_add_equation(CcxModel *model, const CcxMpcTerm *terms,
                            int term_count, CcxError *error);
+int ccx_model_remove_equation_dof(CcxModel *model, ccx_int node_index,
+                                  int dof, CcxError *error);
+void ccx_model_remove_all_equations(CcxModel *model);
+int ccx_model_copy_equations(const CcxModel *model,
+                             CcxMpcEquation **out_equations,
+                             ccx_int *out_count, CcxError *error);
+void ccx_model_free_equation_snapshot(CcxMpcEquation *equations,
+                                      ccx_int equation_count);
 int ccx_model_add_rigid_body(CcxModel *model, const char *nset_name,
                              ccx_int ref_node_index, ccx_int rot_node_index,
                              const ccx_int *node_indices, ccx_int node_count,

@@ -85,6 +85,7 @@ COMMON_SOURCES = \
 	src/input/input_section.c \
 	src/input/input_dashpot.c \
 	src/input/input_load.c \
+	src/input/input_equation.c \
 	src/input/input_contact.c \
 	src/input/input_coupling.c \
 	src/input/input_rigid.c \
@@ -137,6 +138,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_perturbation.c \
 	tests/core/test_core_stage90.c \
 	tests/core/test_core_stage91.c \
+	tests/core/test_core_equation_remove.c \
 	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_HEADER = tests/solids/test_solids_common.h
@@ -189,6 +191,7 @@ EIGEN_TEST_SOURCES = \
 	tests/eigen/test_eigen_stage56.c \
 	tests/eigen/test_eigen_modal_storage.c \
 	tests/eigen/test_eigen_perturbation.c \
+	tests/eigen/test_eigen_equation_remove.c \
 	tests/eigen/test_eigen_main.c
 EIGEN_TEST_BIN = $(TEST_DIR)/test_eigen
 NLGEOM_TEST_HEADER = tests/nlgeom/test_nlgeom_common.h
@@ -262,6 +265,7 @@ DYNAMICS_TEST_SOURCES = \
 	tests/dynamics/test_dynamics_steady_base_motion.c \
 	tests/dynamics/test_dynamics_steady_harmonic_no.c \
 	tests/dynamics/test_dynamics_modal_base_motion.c \
+	tests/dynamics/test_dynamics_equation_remove.c \
 	tests/dynamics/test_dynamics_main.c
 DYNAMICS_TEST_BIN = $(TEST_DIR)/test_dynamics
 BEAM_SECTION_TEST_SOURCE = tests/beam_section/test_beam_section.c

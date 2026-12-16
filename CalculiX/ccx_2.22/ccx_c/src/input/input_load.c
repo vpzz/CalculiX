@@ -804,82 +804,6 @@ int parse_dsload_data(CcxParserState *state, char *fields[], int count)
 }
 
 /*
- * 解析 *EQUATION 的项数行和方程项数据行。
- * state：解析器状态；fields：数据字段；count：字段数量。
- * 返回值：成功返回 CCX_OK，失败返回相应错误码。
- */
-int parse_equation_data(CcxParserState *state, char *fields[],
-                               int count)
-{
-    int i;
-    ccx_int value;
-    ccx_int node_index;
-    ccx_int dof_value;
-    double coefficient;
-    int status;
-
-    if (state->equation_expected == 0) {
-        if (count != 1 || !ccx_parse_int64(fields[0], &value) ||
-            value < 2 || value > CCX_EQUATION_TERM_MAX) {
-            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                          "*EQUATION 项数必须为 2 到 %d 的整数",
-                          CCX_EQUATION_TERM_MAX);
-            return state->error->code;
-        }
-        state->equation_expected = value;
-        state->equation_collected = 0;
-        return CCX_OK;
-    }
-    if (count == 0 || count % 3 != 0) {
-        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*EQUATION 方程项需要 节点,自由度,系数 三元组");
-        return state->error->code;
-    }
-    for (i = 0; i < count; i += 3) {
-        if (!ccx_parse_int64(fields[i], &node_index) ||
-            !ccx_parse_int64(fields[i + 1], &dof_value) ||
-            !ccx_parse_double(fields[i + 2], &coefficient)) {
-            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                          "*EQUATION 方程项格式无效");
-            return state->error->code;
-        }
-        if (dof_value < 1 || dof_value > 6) {
-            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                          "*EQUATION 自由度必须为 1 到 6");
-            return state->error->code;
-        }
-        if (state->equation_collected >= state->equation_expected) {
-            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                          "*EQUATION 方程项多于声明数量");
-            return state->error->code;
-        }
-        node_index = ccx_model_find_node(state->model, node_index);
-        if (node_index == CCX_INDEX_NONE) {
-            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                          "*EQUATION 引用了不存在的节点");
-            return state->error->code;
-        }
-        state->equation_terms[state->equation_collected].node_index = node_index;
-        state->equation_terms[state->equation_collected].dof = (int)dof_value;
-        state->equation_terms[state->equation_collected].coefficient = coefficient;
-        ++state->equation_collected;
-    }
-    if (state->equation_collected == state->equation_expected) {
-        status = ccx_model_add_equation(state->model, state->equation_terms,
-                                        (int)state->equation_expected,
-                                        state->error);
-        stamp_error_line(state);
-        if (status != CCX_OK) {
-            return status;
-        }
-        state->equation_expected = 0;
-        state->equation_collected = 0;
-        ++state->equation_in_block;
-    }
-    return CCX_OK;
-}
-
-/*
  * 解析 *KINEMATIC 的自由度范围数据行。
  * state：解析器状态；fields：数据字段；count：字段数量。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
@@ -1283,31 +1207,6 @@ int handle_dsload(CcxParserState *state, const CcxKeyword *keyword)
         state->load_amplitude = amplitude_index;
     }
     begin_block(state, BLOCK_DSLOAD);
-    return CCX_OK;
-}
-
-/*
- * 处理 *EQUATION 关键字：开始读取一组齐次线性多点约束方程。
- * state：解析器状态；keyword：关键字结构。
- * 返回值：成功返回 CCX_OK，否则返回相应错误码。
- */
-int handle_equation(CcxParserState *state, const CcxKeyword *keyword)
-{
-    int status;
-
-    if (state->spec->has_step) {
-        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*EQUATION 必须位于 *STEP 之前");
-        return state->error->code;
-    }
-    status = validate_options(keyword, NULL, 0, state);
-    if (status != CCX_OK) {
-        return status;
-    }
-    state->equation_expected = 0;
-    state->equation_collected = 0;
-    state->equation_in_block = 0;
-    begin_block(state, BLOCK_EQUATION);
     return CCX_OK;
 }
 

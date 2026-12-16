@@ -60,5 +60,6 @@ int assemble_element_stiffness(const double *element_stiffness, int local_dof_co
 int analysis_collect_linear_results( const CcxModel *model, const double *global_solution, const double *temperature_change, const double *temperature_total, double *reaction_global, double *free_internal, const ccx_int *free_index, const CcxDofExpansion *expansions, CcxStaticResult *result, CcxError *error);
 int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec, CcxStaticResult *result, CcxError *error);
 void expand_free_vector(const double *free_vector, const ccx_int *free_index, const CcxDofExpansion *expansions, size_t global_dof_count, double *global_vector);
+void ccx_analysis_apply_preload_equations(const CcxAnalysisSpec *spec, CcxModel *preload_model);
 
 #endif /* ANALYSIS_INTERNAL_H */

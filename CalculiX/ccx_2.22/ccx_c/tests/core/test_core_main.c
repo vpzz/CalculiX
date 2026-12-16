@@ -93,6 +93,9 @@ int main(int argc, char **argv)
     test_stage90_distributing_coupling_parser();
     test_stage90_node_print_totals_parser();
     test_stage91_el_file_the();
+    test_stage92_equation_remove_parser_positive();
+    test_stage92_equation_remove_parser_errors();
+    test_stage92_equation_remove_model_api();
     if (g_failures != 0) {
         fprintf(stderr, "模块测试失败：%d/%d 项检查未通过\n", g_failures,
                 g_checks);

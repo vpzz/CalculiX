@@ -262,6 +262,8 @@ typedef struct CcxAnalysisSpec {
     CcxTemperatureEntry *preload_temperatures;  /* 预载静力步的温度覆盖。 */
     ccx_int preload_temperature_count;          /* 预载温度记录数量。 */
     size_t preload_temperature_capacity;        /* 预载温度容量。 */
+    CcxMpcEquation *preload_equations;          /* 预载静力步打开第二分析步前的原始方程深拷贝。 */
+    ccx_int preload_equation_count;             /* 预载方程快照数量。 */
     CcxPreloadPrintSpec preload_print;          /* 预载静力步 DAT 打印请求快照。 */
 
     CcxInitialCondition *initial_displacements; /* 动力学初始位移记录。 */
