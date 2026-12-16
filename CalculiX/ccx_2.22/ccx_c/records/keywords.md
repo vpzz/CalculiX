@@ -258,3 +258,10 @@
 - `*SOLID SECTION`：新增无值选项 `NODAL THICKNESS`（大小写不敏感；`NODAL THICKNESS=值` 明确报错；带 NODAL THICKNESS 时不允许厚度数据行）；仅允许用于二维平面应力/平面应变实体 `CPS3/CPS4/CPS4R/CPS6/CPS8/CPS8R`、`CPE3/CPE4/CPE4R/CPE6/CPE8/CPE8R`，CAX/三维实体/桁架/梁/壳/质量/DCOUP3D 组合明确报错；ELSET/MATERIAL/ORIENTATION 选项规则保持，OFFSET 仍只接受 0；支持单元集合尚未定义时的延迟截面解析。截面名义面积保存占位值 1，实际厚度来自节点厚度表。
 - `*NODAL THICKNESS`：复用既有节点号或节点集、单厚度形式（多值梁格式继续拒绝）与正有限/重复/未知节点校验；用于同一模型的壳与二维平面实体截面节点厚度，必须位于所有 `*STEP` 前。
 - 二维实体节点厚度与线性静力、静力预载、`*FREQUENCY`、`*BUCKLE`、隐式/显式 `*DYNAMIC`、温度/热膨胀、材料非线性、各向异性和 `*DLOAD`/`*DSLOAD` 压力组合生效；同一截面单元混用不同维数、截面引用未知/空集合或材料、缺失节点厚度仍在解析末明确报错。历史关键字表原文保留，以本节为准。
+
+## 阶段97 `*EL PRINT,ME`/`*EL FILE,ME` 关键字更新
+
+- `*EL PRINT`：数据行新增大小写不敏感 `ME`（机械应变，6 分量工程应变），可与 S、E、PEEQ、CENT、COORD 组合；`TOTALS=YES` 与 ME 混用按既有 S/E/PEEQ/CENT/COORD 规则明确报错，`TOTALS`/`ELSET`/`FREQUENCY`/`GLOBAL` 选项规则保持；`THE` 仍明确报“尚未实现”；`*STEADY STATE DYNAMICS,HARMONIC=NO` 不支持 EL PRINT 的规则保持，谐波稳态 ME 允许。DAT 标题为 `mechanical strains (elem, integ.pnt.,exx,eyy,ezz,exy,exz,eyz) for set <集合> and time <时间>`，行格式与 S/E 相同，输出顺序 E、ME、S。
+- `*EL FILE`：数据行新增 `ME`，仅允许位于静力分析步（动力/模态/屈曲/稳态/频率步明确报“仅支持静力分析步”）；仅请求 ME 时 FRD 只写 `MESTRAIN` 块，请求 THE 仍按阶段91 隐式写出总应变/机械应变/热应变块；`S/E/PEEQ/NOE/PHS/ENER/CENT` 规则保持；非静力/空块/OUTPUT 选项校验保持。
+- `*HYPERELASTIC`：材料数据中绝对值小于 `1e-10` 的体积系数按旧程序规则自动替换为 `D_i=(0.1/um)^i`（`um` 按模型为 `2*C10`、`2*(C10+C01)`、`mu` 或 `sum(mu)`），负值与非有限值继续由模型校验拒绝；不改变非零参数解析与已有模型校验。
+- 官方测试文件兼容：输入解析器跳过行首为 `>**` 的注释标记行（官方 `beamfsh1` 等测试文件首行）；模态无质量自由度判定仅拒绝相对最大质量小于等于 `1e-30` 的自由度。

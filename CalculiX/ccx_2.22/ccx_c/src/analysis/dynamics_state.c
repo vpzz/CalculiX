@@ -418,7 +418,8 @@ ccx_int dyn_output_stride(const CcxAnalysisSpec *spec)
                      spec->node_print_nt || spec->node_print_rf ||
                      spec->node_print_v;
     int el_print = spec->el_print_s || spec->el_print_e ||
-                   spec->el_print_cent || spec->el_print_peeq ||
+                   spec->el_print_me || spec->el_print_cent ||
+                   spec->el_print_peeq ||
                    spec->el_print_coord || spec->el_print_else ||
                    spec->el_print_elke || spec->el_print_evol;
 

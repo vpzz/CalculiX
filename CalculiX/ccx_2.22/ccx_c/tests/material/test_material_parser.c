@@ -366,16 +366,52 @@ void test_material_parser(void)
     MAT_REQUIRE(build_cube_case(text, sizeof(text), material, "", ",NLGEOM",
                                 "", "", 20.0),
                 "构造零 D1 Ogden 超弹性输入失败");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_mat_case("mat_parser_ogden_zero_d.inp", text, &model,
+                            &spec, &error);
+    MAT_REQUIRE(status == CCX_OK, "零 D1 的 Ogden 模型应按默认值解析成功");
+    MAT_CHECK(model.materials[0].hyperelastic_model == 5 &&
+                  fabs(model.materials[0].hyperelastic_d[0] -
+                       (0.1 / 3.4)) < 1.0e-12,
+              "零 D1 的 Ogden 模型应替换为默认体积系数 0.1/um");
+    ccx_model_free(&model);
+    ccx_analysis_spec_free(&spec);
+
+    snprintf(material, sizeof(material),
+             "*MATERIAL,NAME=M\n*HYPERELASTIC,OGDEN,N=1\n3.4,2.1,-0.1\n");
+    MAT_REQUIRE(build_cube_case(text, sizeof(text), material, "", ",NLGEOM",
+                                "", "", 20.0),
+                "构造负 D1 Ogden 超弹性输入失败");
     expect_parse_error("mat_err_ogden_d.inp", text, "Ogden",
-                       "零 D1 的 Ogden 模型应明确报错");
+                       "负 D1 的 Ogden 模型应明确报错");
 
     snprintf(material, sizeof(material),
              "*MATERIAL,NAME=M\n*HYPERELASTIC,NEO HOOKE\n50.,0.\n");
     MAT_REQUIRE(build_cube_case(text, sizeof(text), material, "", ",NLGEOM",
                                 "", "", 20.0),
                 "构造零 D1 超弹性输入失败");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_mat_case("mat_parser_neohooke_zero_d.inp", text, &model,
+                            &spec, &error);
+    MAT_REQUIRE(status == CCX_OK, "零 D1 的 Neo-Hooke 模型应按默认值解析成功");
+    MAT_CHECK(model.materials[0].hyperelastic_model == 1 &&
+                  fabs(model.materials[0].hyperelastic_d1 -
+                       (0.1 / 100.0)) < 1.0e-12,
+              "零 D1 的 Neo-Hooke 模型应替换为默认体积系数 0.1/(2*C10)");
+    ccx_model_free(&model);
+    ccx_analysis_spec_free(&spec);
+
+    snprintf(material, sizeof(material),
+             "*MATERIAL,NAME=M\n*HYPERELASTIC,NEO HOOKE\n50.,-0.1\n");
+    MAT_REQUIRE(build_cube_case(text, sizeof(text), material, "", ",NLGEOM",
+                                "", "", 20.0),
+                "构造负 D1 超弹性输入失败");
     expect_parse_error("mat_err_bad_d1.inp", text, "D1",
-                       "非正 D1 应明确报错");
+                       "负 D1 应明确报错");
 
     snprintf(material, sizeof(material),
              "*MATERIAL,NAME=M\n*ELASTIC\n200000.,0.3\n"

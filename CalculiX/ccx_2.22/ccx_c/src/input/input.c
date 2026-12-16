@@ -718,11 +718,11 @@ static int finish_block(CcxParserState *state)
     }
     if (status == CCX_OK && state->block == BLOCK_EL_FILE &&
         !state->spec->el_file_s && !state->spec->el_file_e &&
-        !state->spec->el_file_the &&
+        !state->spec->el_file_the && !state->spec->el_file_me &&
         !state->spec->el_file_phs && !state->spec->el_file_peeq &&
         !state->spec->el_file_ener) {
         ccx_error_set(state->error, CCX_ERR_INPUT, line,
-                      "*EL FILE 的输出项必须包含 S、E、THE、PHS、PEEQ 或 ENER");
+                      "*EL FILE 的输出项必须包含 S、E、ME、THE、PHS、PEEQ 或 ENER");
         status = state->error->code;
     }
     if (status == CCX_OK && state->block == BLOCK_NODE_FILE &&
@@ -1826,6 +1826,9 @@ int ccx_input_parse_file(const char *path, CcxModel *model, CcxAnalysisSpec *spe
             continue;
         }
         if (line[0] == '*' && line[1] == '*') {
+            continue;
+        }
+        if (line[0] == '>' && line[1] == '*' && line[2] == '*') {
             continue;
         }
         if (line[0] == '*') {

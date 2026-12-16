@@ -400,6 +400,7 @@ int write_dat_dynamic_file(const CcxModel *model,
                      effective.node_print_nt || effective.node_print_v ||
                      effective.node_print_rf;
         el_print = effective.el_print_e || effective.el_print_s ||
+                   effective.el_print_me ||
                    effective.el_print_cent || effective.el_print_peeq ||
                    effective.el_print_else || effective.el_print_elke ||
                    effective.el_print_evol;
@@ -468,6 +469,7 @@ int write_dat_dynamic_file(const CcxModel *model,
             CcxStaticResult snapshot_result;
             int has_result = 0;
             int need_result = effective.el_print_e || effective.el_print_s ||
+                              effective.el_print_me ||
                               effective.el_print_peeq;
 
             status = CCX_OK;
@@ -484,6 +486,10 @@ int write_dat_dynamic_file(const CcxModel *model,
             if (effective.el_print_e) {
                 status = write_dat_strain(model, &effective, &snapshot_result,
                                           time, file, error);
+            }
+            if (status == CCX_OK && effective.el_print_me) {
+                status = write_dat_mechanical_strain(
+                    model, &effective, &snapshot_result, time, file, error);
             }
             if (status == CCX_OK && effective.el_print_s) {
                 status = write_dat_stress(model, &effective, &snapshot_result,

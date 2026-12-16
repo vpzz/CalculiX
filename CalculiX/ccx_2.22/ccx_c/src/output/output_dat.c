@@ -876,6 +876,84 @@ int write_dat_strain(const CcxModel *model,
 }
 
 /*
+ * 按给定标题后缀写出单元积分点机械应变块，按单元和积分点逐行输出。
+ * model：模型；spec：分析请求；result：静力结果；label：块标题后缀
+ * （"and time ..." 或模态标识）；file：输出文件；error：错误对象。
+ * 机械应变取结果中的积分点机械应变数组；数组缺失时明确报错。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+static int write_dat_mechanical_strain_labeled(
+    const CcxModel *model, const CcxAnalysisSpec *spec,
+    const CcxStaticResult *result, const char *label, FILE *file,
+    CcxError *error)
+{
+    size_t i;
+    size_t point;
+    ccx_int offset;
+    int include = 0;
+    int status;
+    const char *set_name = (spec->el_print_elset[0] != '\0')
+                               ? spec->el_print_elset
+                               : "ALL";
+
+    if (result == NULL || result->element_mechanical_strain == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "缺少单元积分点机械应变结果，无法写出 ME 块");
+        return error->code;
+    }
+    if (write_text(file,
+                   "\n mechanical strains (elem, integ.pnt.,exx,eyy,ezz,"
+                   "exy,exz,eyz) for set %s %s\n\n",
+                   set_name, label) == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        status = element_in_print_set(model, spec, (ccx_int)i, &include, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        if (!include) {
+            continue;
+        }
+        offset = result->element_ip_offset[i];
+        for (point = 0; point < (size_t)result->element_ip_count[i]; ++point) {
+            const double *value =
+                &result->element_mechanical_strain[((size_t)offset + point) * 6];
+            if (write_text(file, "%10" PRId64 " %3zu%14.6E%14.6E%14.6E"
+                                 "%14.6E%14.6E%14.6E\n",
+                           model->elements[i].id, point + 1,
+                           value[0], value[1], value[2], value[3], value[4],
+                           value[5]) == EOF) {
+                goto failure;
+            }
+        }
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入 .dat 机械应变块失败");
+    return error->code;
+}
+
+/*
+ * 在 .dat 文件中按给定时间写出单元积分点机械应变块。
+ * model：模型；spec：分析请求；result：静力结果；time：块标题中的时间；
+ * file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int write_dat_mechanical_strain(const CcxModel *model,
+                                const CcxAnalysisSpec *spec,
+                                const CcxStaticResult *result, double time,
+                                FILE *file, CcxError *error)
+{
+    char label[64];
+
+    format_output_time_label(time, label, sizeof(label));
+    return write_dat_mechanical_strain_labeled(model, spec, result, label,
+                                               file, error);
+}
+
+/*
  * 在 .dat 文件中写出等效塑性应变块，按单元和积分点逐行输出。
  * model：模型；spec：分析请求；result：静力结果；time：块标题中的时间；
  * file：输出文件；error：错误对象。线性弹性结果的等效塑性应变按零输出。
@@ -1082,7 +1160,8 @@ int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
                       spec->contact_print_cfs)) ? 1 : 0;
     if (spec->node_print_u || spec->node_print_rot || spec->node_print_nt ||
         spec->node_print_rf || spec->el_print_s || spec->el_print_e ||
-        spec->el_print_peeq || spec->el_print_cent || spec->el_print_coord ||
+        spec->el_print_me || spec->el_print_peeq || spec->el_print_cent ||
+        spec->el_print_coord ||
         contact_print || section_print) {
         if (write_text(file, "\n                        S T E P       1\n\n\n"
                              "                                INCREMENT     1\n")
@@ -1130,6 +1209,13 @@ int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
             return status;
         }
     }
+    if (spec->el_print_me) {
+        status = write_dat_mechanical_strain(model, spec, result,
+                                             spec->step_time, file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
     if (spec->el_print_s) {
         status = write_dat_stress(model, spec, result, spec->step_time, file,
                                   error);
@@ -1162,8 +1248,8 @@ int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
         preceding_print = (spec->node_print_u || spec->node_print_rot ||
                            spec->node_print_nt || spec->node_print_rf ||
                            spec->el_print_s || spec->el_print_e ||
-                           spec->el_print_peeq || spec->el_print_cent ||
-                           spec->el_print_coord) ? 1 : 0;
+                           spec->el_print_me || spec->el_print_peeq ||
+                           spec->el_print_cent || spec->el_print_coord) ? 1 : 0;
         status = write_dat_section_prints(model, spec, result,
                                           preceding_print, file, error);
         if (status != CCX_OK) {
@@ -1272,7 +1358,8 @@ int write_dat_eigen_mode(const CcxModel *model,
     int element_due = eigen_mode_output_due(mode_number,
                                             spec->el_print_frequency);
     int has_node = node_due && (spec->node_print_u || spec->node_print_rot);
-    int has_element = element_due && (spec->el_print_s || spec->el_print_e);
+    int has_element = element_due && (spec->el_print_s || spec->el_print_e ||
+                                      spec->el_print_me);
     size_t global_dof_count = (size_t)model->node_count * 6;
     const double *mode_shape;
     char label[160];
@@ -1314,6 +1401,13 @@ int write_dat_eigen_mode(const CcxModel *model,
         status = write_dat_strain_labeled(model, spec,
                                           &result->mode_results[mode], label,
                                           file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (has_element && spec->el_print_me) {
+        status = write_dat_mechanical_strain_labeled(
+            model, spec, &result->mode_results[mode], label, file, error);
         if (status != CCX_OK) {
             return status;
         }

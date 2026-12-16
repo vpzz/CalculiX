@@ -11,7 +11,7 @@
  */
 static int eigen_mode_results_requested(const CcxAnalysisSpec *spec)
 {
-    if ((spec->el_print_s || spec->el_print_e) &&
+    if ((spec->el_print_s || spec->el_print_e || spec->el_print_me) &&
         spec->el_print_frequency >= 1.0) {
         return 1;
     }
@@ -345,11 +345,12 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
         spec->el_print_else || spec->el_print_elke ||
         spec->el_print_evol || spec->el_print_totals != 0 ||
         spec->node_file_nt || spec->node_file_rf || spec->node_file_v ||
-        spec->node_file_pu || spec->el_file_the || spec->el_file_phs ||
+        spec->node_file_pu || spec->el_file_the || spec->el_file_me ||
+        spec->el_file_phs ||
         spec->el_file_peeq || spec->el_file_ener) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "模态或屈曲步暂不支持该输出分量：仅支持 *NODE PRINT/FILE "
-                      "的 U、ROT 与 *EL PRINT/FILE 的 S、E");
+                      "的 U、ROT 与 *EL PRINT/FILE 的 S、E、ME");
         return error->code;
     }
     status = ccx_analysis_validate_model(model, spec, error);
@@ -806,7 +807,7 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
             }
         }
         for (i = 0; i < free_count; ++i) {
-            if (fabs(diagonal_b[i]) <= max_mass * 1.0e-14) {
+            if (fabs(diagonal_b[i]) <= max_mass * 1.0e-30) {
                 ccx_error_set(error, CCX_ERR_MODEL, 0,
                               "模态分析中存在无质量自由度");
                 status = error->code;

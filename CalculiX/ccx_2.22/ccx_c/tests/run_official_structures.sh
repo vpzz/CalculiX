@@ -77,3 +77,14 @@ mkdir -p "$OUTPUT_DIR"
 )
 python3 "$SCRIPT_DIR/compare_solid_examples.py" beamlin \
     "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
+
+# 阶段97：三维实体模态 beamf（特征值表与 FRD 各阶振型）。
+OUTPUT_DIR="$PROJECT_DIR/tests/output/structures/beamf"
+rm -rf "$OUTPUT_DIR"
+mkdir -p "$OUTPUT_DIR"
+(
+    cd "$OUTPUT_DIR"
+    "$CCX_C" "$OFFICIAL_TEST_DIR/beamf.inp" > run.log
+)
+python3 "$SCRIPT_DIR/compare_solid_examples.py" beamf \
+    "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"

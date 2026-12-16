@@ -202,7 +202,7 @@ static int steady_write_response_pass(const CcxModel *model,
             return status;
         }
     }
-    if (spec->el_print_e || spec->el_print_s) {
+    if (spec->el_print_e || spec->el_print_s || spec->el_print_me) {
         CcxStaticResult linear_result;
 
         ccx_static_result_init(&linear_result);
@@ -215,6 +215,10 @@ static int steady_write_response_pass(const CcxModel *model,
         if (spec->el_print_e) {
             status = write_dat_strain(model, &local_spec, &linear_result,
                                       time, file, error);
+        }
+        if (status == CCX_OK && spec->el_print_me) {
+            status = write_dat_mechanical_strain(
+                model, &local_spec, &linear_result, time, file, error);
         }
         if (status == CCX_OK && spec->el_print_s) {
             status = write_dat_stress(model, &local_spec, &linear_result,
@@ -347,7 +351,7 @@ int ccx_output_write_steady_state_results(const CcxModel *model,
     int has_print = spec->node_print_u || spec->node_print_rot ||
                     spec->node_print_rf || spec->steady_node_print_count > 0 ||
                     spec->el_print_s ||
-                    spec->el_print_e;
+                    spec->el_print_e || spec->el_print_me;
 
     status = open_output_file(output_base, ".dat", &file, error);
     if (status != CCX_OK) {

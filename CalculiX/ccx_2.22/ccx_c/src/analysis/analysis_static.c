@@ -377,12 +377,12 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
     int any_temperature;
     CcxSolverInfo solver_info;
 
-    if (spec->el_file_the &&
+    if ((spec->el_file_the || spec->el_file_me) &&
         (spec->nlgeom || ccx_model_has_material_nonlinearity(model) ||
          model->contact_pair_count > 0 || model->tie_count > 0)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "*EL FILE 的 THE 输出仅支持线性静力路径，不支持几何非线性、"
-                      "材料非线性或接触/绑定组合");
+                      "*EL FILE 的 THE/ME 输出仅支持线性静力路径，不支持几何"
+                      "非线性、材料非线性或接触/绑定组合");
         return error->code;
     }
     if (spec->nlgeom || ccx_model_has_material_nonlinearity(model) ||

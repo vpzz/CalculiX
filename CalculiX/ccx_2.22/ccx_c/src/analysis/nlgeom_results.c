@@ -33,6 +33,9 @@ int nl_prepare_result(CcxNlWorkspace *workspace,
         (size_t)model->node_count * 6, sizeof(*result->nodal_stress));
     result->nodal_strain = (double *)calloc(
         (size_t)model->node_count * 6, sizeof(*result->nodal_strain));
+    result->nodal_mechanical_strain = (double *)calloc(
+        (size_t)model->node_count * 6,
+        sizeof(*result->nodal_mechanical_strain));
     result->nodal_equivalent_plastic_strain = (double *)calloc(
         (size_t)model->node_count,
         sizeof(*result->nodal_equivalent_plastic_strain));
@@ -47,6 +50,7 @@ int nl_prepare_result(CcxNlWorkspace *workspace,
     if (result->displacements == NULL || result->rotations == NULL ||
         result->reactions == NULL || result->reaction_moments == NULL ||
         result->nodal_stress == NULL || result->nodal_strain == NULL ||
+        result->nodal_mechanical_strain == NULL ||
         result->nodal_equivalent_plastic_strain == NULL ||
         result->element_axial_stress == NULL ||
         result->element_axial_force == NULL ||
@@ -78,6 +82,9 @@ int nl_prepare_result(CcxNlWorkspace *workspace,
         (total_ip > 0 ? total_ip : 1) * 6, sizeof(*result->element_stress));
     result->element_strain = (double *)calloc(
         (total_ip > 0 ? total_ip : 1) * 6, sizeof(*result->element_strain));
+    result->element_mechanical_strain = (double *)calloc(
+        (total_ip > 0 ? total_ip : 1) * 6,
+        sizeof(*result->element_mechanical_strain));
     result->element_plastic_strain = (double *)calloc(
         (total_ip > 0 ? total_ip : 1) * 6,
         sizeof(*result->element_plastic_strain));
@@ -85,6 +92,7 @@ int nl_prepare_result(CcxNlWorkspace *workspace,
         total_ip > 0 ? total_ip : 1,
         sizeof(*result->element_equivalent_plastic_strain));
     if (result->element_stress == NULL || result->element_strain == NULL ||
+        result->element_mechanical_strain == NULL ||
         result->element_plastic_strain == NULL ||
         result->element_equivalent_plastic_strain == NULL) {
         ccx_error_set(error, CCX_ERR_MEMORY, 0,
@@ -129,8 +137,10 @@ int nl_collect_element_results(CcxNlWorkspace *workspace,
     CcxSolidPointResult points[27];
     double point_stress_values[27 * CCX_SOLID_COMPONENTS];
     double point_strain_values[27 * CCX_SOLID_COMPONENTS];
+    double point_mechanical_values[27 * CCX_SOLID_COMPONENTS];
     double local_nodal_stress[CCX_MAX_ELEMENT_NODES * CCX_SOLID_COMPONENTS];
     double local_nodal_strain[CCX_MAX_ELEMENT_NODES * CCX_SOLID_COMPONENTS];
+    double local_nodal_mechanical[CCX_MAX_ELEMENT_NODES * CCX_SOLID_COMPONENTS];
     double point_peeq_values[27];
     double local_nodal_peeq[CCX_MAX_ELEMENT_NODES];
     double local_displacement[CCX_MAX_ELEMENT_DOFS];
@@ -201,12 +211,17 @@ int nl_collect_element_results(CcxNlWorkspace *workspace,
                 for (c = 0; c < 6; ++c) {
                     point_stress_values[b * 6 + c] = points[b].stress[c];
                     point_strain_values[b * 6 + c] = points[b].strain[c];
+                    point_mechanical_values[b * 6 + c] =
+                        points[b].mechanical_strain[c];
                     result->element_stress[
                         ((size_t)offset + (size_t)b) * 6 + (size_t)c] =
                         points[b].stress[c];
                     result->element_strain[
                         ((size_t)offset + (size_t)b) * 6 + (size_t)c] =
                         points[b].strain[c];
+                    result->element_mechanical_strain[
+                        ((size_t)offset + (size_t)b) * 6 + (size_t)c] =
+                        points[b].mechanical_strain[c];
                 }
                 if (history != NULL) {
                     for (c = 0; c < 6; ++c) {
@@ -232,6 +247,11 @@ int nl_collect_element_results(CcxNlWorkspace *workspace,
             }
             if (status == CCX_OK) {
                 status = ccx_solid_extrapolate_to_nodes(
+                    &cache->solid, point_mechanical_values, ip_count,
+                    local_nodal_mechanical, 6, error);
+            }
+            if (status == CCX_OK) {
+                status = ccx_solid_extrapolate_to_nodes(
                     &cache->solid, point_peeq_values, ip_count,
                     local_nodal_peeq, 1, error);
             }
@@ -246,6 +266,9 @@ int nl_collect_element_results(CcxNlWorkspace *workspace,
                         local_nodal_stress[a * 6 + c];
                     result->nodal_strain[node_index * 6 + (size_t)c] +=
                         local_nodal_strain[a * 6 + c];
+                    result->nodal_mechanical_strain[node_index * 6 +
+                                                     (size_t)c] +=
+                        local_nodal_mechanical[a * 6 + c];
                 }
                 result->nodal_equivalent_plastic_strain[node_index] +=
                     local_nodal_peeq[a];
@@ -321,6 +344,9 @@ int nl_collect_element_results(CcxNlWorkspace *workspace,
                     local_stress[c];
                 result->element_strain[(size_t)offset * 6 + (size_t)c] =
                     local_strain[c];
+                result->element_mechanical_strain[
+                    (size_t)offset * 6 + (size_t)c] =
+                    local_strain[c] - thermal_strain[c];
             }
             for (a = 0; a < 2; ++a) {
                 ccx_int node_index = element->node_index[a];
@@ -329,6 +355,9 @@ int nl_collect_element_results(CcxNlWorkspace *workspace,
                         local_stress[c];
                     result->nodal_strain[node_index * 6 + (size_t)c] +=
                         local_strain[c];
+                    result->nodal_mechanical_strain[node_index * 6 +
+                                                     (size_t)c] +=
+                        local_strain[c] - thermal_strain[c];
                 }
                 node_weights[node_index] += 1.0;
             }
@@ -373,6 +402,9 @@ int nl_collect_element_results(CcxNlWorkspace *workspace,
                     local_stress[c];
                 result->element_strain[(size_t)offset * 6 + (size_t)c] =
                     local_strain[c];
+                result->element_mechanical_strain[
+                    (size_t)offset * 6 + (size_t)c] =
+                    local_strain[c] - thermal_strain[c];
             }
             for (a = 0; a < element->node_count; ++a) {
                 ccx_int node_index = element->node_index[a];
@@ -381,6 +413,9 @@ int nl_collect_element_results(CcxNlWorkspace *workspace,
                         local_stress[c];
                     result->nodal_strain[node_index * 6 + (size_t)c] +=
                         local_strain[c];
+                    result->nodal_mechanical_strain[node_index * 6 +
+                                                     (size_t)c] +=
+                        local_strain[c] - thermal_strain[c];
                 }
                 node_weights[node_index] += 1.0;
             }
@@ -405,21 +440,34 @@ int nl_collect_element_results(CcxNlWorkspace *workspace,
             }
             memset(local_nodal_stress, 0, sizeof(local_nodal_stress));
             memset(local_nodal_strain, 0, sizeof(local_nodal_strain));
-            for (b = 0; b < shell_ip; ++b) {
-                for (c = 0; c < 6; ++c) {
-                    result->element_stress[
-                        ((size_t)offset + (size_t)b) * 6 + (size_t)c] =
-                        points[b].stress[c];
-                    result->element_strain[
-                        ((size_t)offset + (size_t)b) * 6 + (size_t)c] =
-                        points[b].strain[c];
-                    local_nodal_stress[c] += points[b].stress[c];
-                    local_nodal_strain[c] += points[b].strain[c];
+            memset(local_nodal_mechanical, 0,
+                   sizeof(local_nodal_mechanical));
+            {
+                double averaged_mechanical[6] = {0.0, 0.0, 0.0,
+                                                 0.0, 0.0, 0.0};
+                for (b = 0; b < shell_ip; ++b) {
+                    for (c = 0; c < 6; ++c) {
+                        result->element_stress[
+                            ((size_t)offset + (size_t)b) * 6 + (size_t)c] =
+                            points[b].stress[c];
+                        result->element_strain[
+                            ((size_t)offset + (size_t)b) * 6 + (size_t)c] =
+                            points[b].strain[c];
+                        result->element_mechanical_strain[
+                            ((size_t)offset + (size_t)b) * 6 + (size_t)c] =
+                            points[b].mechanical_strain[c];
+                        local_nodal_stress[c] += points[b].stress[c];
+                        local_nodal_strain[c] += points[b].strain[c];
+                        averaged_mechanical[c] +=
+                            points[b].mechanical_strain[c];
+                    }
                 }
-            }
-            for (c = 0; c < 6; ++c) {
-                local_nodal_stress[c] /= (double)shell_ip;
-                local_nodal_strain[c] /= (double)shell_ip;
+                for (c = 0; c < 6; ++c) {
+                    local_nodal_stress[c] /= (double)shell_ip;
+                    local_nodal_strain[c] /= (double)shell_ip;
+                    averaged_mechanical[c] /= (double)shell_ip;
+                    local_nodal_mechanical[c] = averaged_mechanical[c];
+                }
             }
             for (a = 0; a < element->node_count; ++a) {
                 ccx_int node_index = element->node_index[a];
@@ -428,6 +476,9 @@ int nl_collect_element_results(CcxNlWorkspace *workspace,
                         local_nodal_stress[c];
                     result->nodal_strain[node_index * 6 + (size_t)c] +=
                         local_nodal_strain[c];
+                    result->nodal_mechanical_strain[node_index * 6 +
+                                                     (size_t)c] +=
+                        local_nodal_mechanical[c];
                 }
                 node_weights[node_index] += 1.0;
             }
@@ -439,6 +490,9 @@ int nl_collect_element_results(CcxNlWorkspace *workspace,
                 result->nodal_stress[(size_t)a * 6 + (size_t)c] /=
                     node_weights[a];
                 result->nodal_strain[(size_t)a * 6 + (size_t)c] /=
+                    node_weights[a];
+                result->nodal_mechanical_strain[(size_t)a * 6 +
+                                                 (size_t)c] /=
                     node_weights[a];
             }
             result->nodal_equivalent_plastic_strain[a] /= node_weights[a];

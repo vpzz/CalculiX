@@ -482,7 +482,7 @@ void test_2d_hyperelastic_rejections(void)
 
     {
         static const char *const invalid_materials[4] = {
-            "*HYPERELASTIC,NEO HOOKE\n50.,0.\n",
+            "*HYPERELASTIC,NEO HOOKE\n50.,-0.1\n",
             "*HYPERELASTIC,NEO HOOKE\n50.,0.001,300.\n",
             "*HYPERELASTIC,OGDEN,N=4\n"
             "1.,2.,1.,2.,1.,2.,0.001,0.002,0.003\n",

@@ -117,3 +117,14 @@ mkdir -p "$OUTPUT_DIR"
 python3 "$SCRIPT_DIR/compare_steady_examples.py" beamdy20 \
     "$OFFICIAL_TEST_DIR/beamdy20.dat.ref" "$OUTPUT_DIR/beamdy20.dat" \
     "$OFFICIAL_TEST_DIR/beamdy20.frd.ref" "$OUTPUT_DIR/beamdy20.frd"
+
+# 阶段97：含壳稳态频响 beamfsh1（特征值、频率点与位移块，壳压力符号按绝对值）。
+OUTPUT_DIR="$PROJECT_DIR/tests/output/dynamics/beamfsh1"
+rm -rf "$OUTPUT_DIR"
+mkdir -p "$OUTPUT_DIR"
+(
+    cd "$OUTPUT_DIR"
+    "$CCX_C" "$OFFICIAL_TEST_DIR/beamfsh1.inp" > run.log
+)
+python3 "$SCRIPT_DIR/compare_beamfsh1_examples.py" beamfsh1 \
+    "$OFFICIAL_TEST_DIR/beamfsh1.dat.ref" "$OUTPUT_DIR/beamfsh1.dat"

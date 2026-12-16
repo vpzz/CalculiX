@@ -74,6 +74,7 @@ typedef struct CcxModalDynamicStep {
     int el_file_s;                              /* 单元文件应力请求。 */
     int el_file_e;                              /* 单元文件应变请求。 */
     int el_file_the;                            /* 单元文件热应变请求。 */
+    int el_file_me;                             /* 单元文件机械应变请求。 */
     int el_file_phs;                            /* 单元文件幅值相位请求。 */
     int el_file_peeq;                           /* 单元文件等效塑性应变请求。 */
     int el_file_noe;                            /* 单元文件节点外推标记。 */
@@ -91,6 +92,7 @@ typedef struct CcxModalDynamicStep {
     char node_print_timepoints[CCX_NAME_MAX];   /* 节点打印时间点集名称。 */
     int el_print_s;                             /* 单元打印应力请求。 */
     int el_print_e;                             /* 单元打印应变请求。 */
+    int el_print_me;                            /* 单元打印机械应变请求。 */
     int el_print_peeq;                          /* 单元打印塑性应变请求。 */
     int el_print_cent;                          /* 单元打印离心力请求。 */
     int el_print_coord;                         /* 单元打印坐标请求。 */
@@ -182,6 +184,7 @@ typedef struct CcxPreloadPrintSpec {
     int node_print_totals;                      /* 预载步节点反力总计模式：0 无、1 YES、2 ONLY。 */
     int el_print_s;                             /* 是否打印预载步单元应力。 */
     int el_print_e;                             /* 是否打印预载步单元应变。 */
+    int el_print_me;                            /* 是否打印预载步单元机械应变。 */
     int el_print_peeq;                          /* 是否打印预载步等效塑性应变。 */
     int el_print_cent;                          /* 是否打印预载步离心力。 */
     int el_print_coord;                         /* 是否打印预载步积分点坐标。 */
@@ -238,6 +241,7 @@ typedef struct CcxAnalysisSpec {
     int el_file_s;                              /* 是否输出节点平均应力到 FRD。 */
     int el_file_e;                              /* 是否输出节点平均总应变到 FRD。 */
     int el_file_the;                            /* 是否输出节点平均热应变（同时隐式输出总/机械应变）到 FRD。 */
+    int el_file_me;                             /* 是否输出节点平均机械应变到 FRD。 */
     int el_file_phs;                            /* 是否输出稳态频响节点应力幅值/相位到 FRD。 */
     int el_file_peeq;                           /* 是否输出节点平均等效塑性应变到 FRD（动力按零）。 */
     int el_file_noe;                            /* *EL FILE 是否请求节点外推。 */
@@ -245,6 +249,7 @@ typedef struct CcxAnalysisSpec {
 
     int el_print_s;                             /* 是否在 DAT 打印积分点应力。 */
     int el_print_e;                             /* 是否在 DAT 打印积分点总应变。 */
+    int el_print_me;                            /* 是否在 DAT 打印积分点机械应变。 */
     int el_print_peeq;                          /* 是否在 DAT 打印等效塑性应变。 */
     int el_print_cent;                          /* 是否在 DAT 打印离心力 ω² 块。 */
     int el_print_coord;                         /* 是否在 DAT 打印积分点整体坐标。 */

@@ -495,6 +495,42 @@ int parse_hyperelastic_data(CcxParserState *state, char *fields[],
         for (i = 0; i < state->hyperelastic_required; ++i) {
             parameters[i] = state->hyperelastic_pending[i];
         }
+        /*
+         * 与旧程序一致：缺省或零体积系数按初始剪切模量的 0.1 倍数关系
+         * 替换（D_i=(0.1/um)^i），负值或非有限值仍交由模型设置校验拒绝。
+         */
+        if (state->hyperelastic_model == 1) {
+            double um = 2.0 * parameters[0];
+            if (um > 0.0 && fabs(parameters[1]) < 1.0e-10) {
+                parameters[1] = 0.1 / um;
+            }
+        } else if (state->hyperelastic_model == 2) {
+            double um = 2.0 * (parameters[0] + parameters[1]);
+            if (um > 0.0 && fabs(parameters[2]) < 1.0e-10) {
+                parameters[2] = 0.1 / um;
+            }
+        } else if (state->hyperelastic_model == 3) {
+            double um = 2.0 * parameters[0];
+            if (um > 0.0) {
+                for (i = 3; i < 6; ++i) {
+                    if (fabs(parameters[i]) < 1.0e-10) {
+                        int power = i - 2;
+                        double base = 0.1 / um;
+                        double value = 1.0;
+                        int k;
+                        for (k = 0; k < power; ++k) {
+                            value *= base;
+                        }
+                        parameters[i] = value;
+                    }
+                }
+            }
+        } else {
+            double um = parameters[0];
+            if (um > 0.0 && fabs(parameters[2]) < 1.0e-10) {
+                parameters[2] = 0.1 / um;
+            }
+        }
         status = ccx_model_set_hyperelastic(
             state->model, state->active_material,
             state->hyperelastic_model, parameters,
@@ -505,6 +541,20 @@ int parse_hyperelastic_data(CcxParserState *state, char *fields[],
             mu[i] = state->hyperelastic_pending[2 * i];
             alpha[i] = state->hyperelastic_pending[2 * i + 1];
             d[i] = state->hyperelastic_pending[2 * state->hyperelastic_order + i];
+        }
+        if (mu[0] + (state->hyperelastic_order > 1 ? mu[1] : 0.0) +
+                (state->hyperelastic_order > 2 ? mu[2] : 0.0) >
+            0.0) {
+            double um = mu[0] + (state->hyperelastic_order > 1 ? mu[1] : 0.0) +
+                        (state->hyperelastic_order > 2 ? mu[2] : 0.0);
+            double base = 0.1 / um;
+            double value = 1.0;
+            for (i = 0; i < state->hyperelastic_order; ++i) {
+                value *= base;
+                if (fabs(d[i]) < 1.0e-10) {
+                    d[i] = value;
+                }
+            }
         }
         status = ccx_model_set_hyperelastic_ogden(
             state->model, state->active_material,
@@ -517,6 +567,19 @@ int parse_hyperelastic_data(CcxParserState *state, char *fields[],
         }
         for (i = 0; i < state->hyperelastic_order; ++i) {
             d[i] = state->hyperelastic_pending[coefficient_count + i];
+        }
+        {
+            double um = 2.0 * (coefficients[0] + coefficients[1]);
+            if (um > 0.0) {
+                double base = 0.1 / um;
+                double value = 1.0;
+                for (i = 0; i < state->hyperelastic_order; ++i) {
+                    value *= base;
+                    if (fabs(d[i]) < 1.0e-10) {
+                        d[i] = value;
+                    }
+                }
+            }
         }
         status = ccx_model_set_hyperelastic_polynomial(
             state->model, state->active_material,
@@ -532,6 +595,19 @@ int parse_hyperelastic_data(CcxParserState *state, char *fields[],
         }
         for (i = 0; i < state->hyperelastic_order; ++i) {
             d[i] = state->hyperelastic_pending[state->hyperelastic_order + i];
+        }
+        {
+            double um = 2.0 * coefficients[0];
+            if (um > 0.0) {
+                double base = 0.1 / um;
+                double value = 1.0;
+                for (i = 0; i < state->hyperelastic_order; ++i) {
+                    value *= base;
+                    if (fabs(d[i]) < 1.0e-10) {
+                        d[i] = value;
+                    }
+                }
+            }
         }
         status = ccx_model_set_hyperelastic_polynomial(
             state->model, state->active_material,

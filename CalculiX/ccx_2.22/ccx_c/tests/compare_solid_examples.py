@@ -426,6 +426,122 @@ def compare_plane_frd_displacement(case, ref_path, out_path):
           f"最大绝对差 {max_abs:.3e}，显著值最大相对差 {max_rel:.3e}")
 
 
+def parse_eigen_dat_table(path):
+    """读取模态 .dat 特征值表的模态号、特征值与圆频率。"""
+    rows = []
+    with path.open("r", encoding="ascii", errors="replace") as handle:
+        for line in handle:
+            fields = line.split()
+            if len(fields) != 5:
+                continue
+            try:
+                mode = int(fields[0])
+                values = [float(item) for item in fields[1:4]]
+            except ValueError:
+                continue
+            rows.append((mode, values))
+    return rows
+
+
+def parse_mode_frd_blocks(path):
+    """读取 FRD 中按模态号分块的 DISP 节点位移。"""
+    blocks = {}
+    current = None
+    in_disp = False
+    with path.open("r", encoding="ascii", errors="replace") as handle:
+        for line in handle:
+            if line.startswith("    1PMODE"):
+                try:
+                    mode = int(line.split()[-1])
+                except ValueError:
+                    current = None
+                    continue
+                current = {}
+                blocks[mode] = current
+                in_disp = False
+            elif line.startswith(" -4  DISP"):
+                in_disp = current is not None
+            elif line.startswith(" -3"):
+                in_disp = False
+            elif in_disp and line.startswith(" -1"):
+                try:
+                    node_id = int(line[3:13])
+                    values = [
+                        float(line[13 + 12 * index:25 + 12 * index])
+                        for index in range(3)
+                    ]
+                except ValueError:
+                    continue
+                current[node_id] = values
+    return blocks
+
+
+def compare_modal_frd(case, ref_dir, out_dir):
+    """比较模态 .dat 特征值表与 FRD 各阶振型（允许整体符号相反）。"""
+    ref_rows = parse_eigen_dat_table(ref_dir / f"{case}.dat.ref")
+    out_rows = parse_eigen_dat_table(out_dir / f"{case}.dat")
+    if len(ref_rows) != len(out_rows) or not ref_rows:
+        raise RuntimeError(
+            f"{case} 模态特征值表行数不一致：官方 {len(ref_rows)}，"
+            f"输出 {len(out_rows)}")
+    max_eig_rel = 0.0
+    for (ref_mode, ref_values), (out_mode, out_values) in zip(
+            ref_rows, out_rows):
+        if ref_mode != out_mode:
+            raise RuntimeError(f"{case} 模态号不一致")
+        for index, (ref_value, out_value) in enumerate(
+                zip(ref_values, out_values)):
+            if not math.isclose(out_value, ref_value, rel_tol=1.0e-4,
+                                abs_tol=1.0e-8):
+                raise RuntimeError(
+                    f"{case} 模态 {ref_mode} 特征值列 {index} 不一致："
+                    f"官方 {ref_value:.9e}，输出 {out_value:.9e}")
+            if abs(ref_value) > 1.0e-8:
+                max_eig_rel = max(max_eig_rel,
+                                  abs(out_value - ref_value) / abs(ref_value))
+    print(f"PASS {case} .dat 模态特征值表与官方参考一致："
+          f"{len(ref_rows)} 阶，最大相对差 {max_eig_rel:.3e}")
+    ref_blocks = parse_mode_frd_blocks(ref_dir / f"{case}.frd.ref")
+    out_blocks = parse_mode_frd_blocks(out_dir / f"{case}.frd")
+    if set(ref_blocks) != set(out_blocks) or not ref_blocks:
+        raise RuntimeError(f"{case} FRD 模态块集合不一致")
+    max_abs = 0.0
+    max_rel = 0.0
+    for mode in sorted(ref_blocks):
+        ref_nodes = ref_blocks[mode]
+        out_nodes = out_blocks[mode]
+        if set(ref_nodes) != set(out_nodes):
+            raise RuntimeError(f"{case} 模态 {mode} FRD 节点集合不一致")
+        scale = max(
+            (abs(value) for values in ref_nodes.values() for value in values),
+            default=1.0)
+        abs_tol = max(1.0e-3 * scale, 1.0e-8)
+        for node_id in sorted(ref_nodes):
+            ref_values = ref_nodes[node_id]
+            out_values = out_nodes[node_id]
+            sign = 1.0
+            for ref_value, out_value in zip(ref_values, out_values):
+                if abs(ref_value) > 1.0e-6 * scale:
+                    sign = -1.0 if ref_value * out_value < 0.0 else 1.0
+                    break
+            for ref_value, out_value in zip(ref_values, out_values):
+                expected = ref_value
+                actual = sign * out_value
+                if not math.isclose(actual, expected, rel_tol=1.0e-4,
+                                    abs_tol=abs_tol):
+                    raise RuntimeError(
+                        f"{case} 模态 {mode} 节点 {node_id} 振型不一致："
+                        f"官方 {expected:.9e}，输出 {actual:.9e}")
+                diff = abs(actual - expected)
+                if diff > max_abs:
+                    max_abs = diff
+                if abs(expected) > 1.0e-6 * scale:
+                    max_rel = max(max_rel, diff / abs(expected))
+    print(f"PASS {case} .frd 各阶振型与官方参考一致："
+          f"{len(ref_blocks)} 阶，最大绝对差 {max_abs:.3e}，"
+          f"显著值最大相对差 {max_rel:.3e}")
+
+
 def parse_section_print_blocks(path):
     """解析 .dat 中全部 *SECTION PRINT 截面统计块。"""
     blocks = []
@@ -615,6 +731,8 @@ def main():
     try:
         if case == "beamp":
             compare_beamp(case, ref_dir, out_dir)
+        elif case == "beamf":
+            compare_modal_frd(case, ref_dir, out_dir)
         elif case == "planestress4":
             compare_plane_frd_displacement(
                 case, ref_dir / f"{case}.frd.ref",

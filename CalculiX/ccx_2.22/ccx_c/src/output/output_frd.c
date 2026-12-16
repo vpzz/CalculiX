@@ -767,7 +767,8 @@ int write_frd_file(const CcxModel *model, const CcxAnalysisSpec *spec,
                      spec->contact_file_cels)) ? 1 : 0;
     if (spec->node_file_u || spec->node_file_rot || spec->node_file_nt ||
         spec->node_file_rf || spec->el_file_s || spec->el_file_e ||
-        spec->el_file_the || spec->el_file_peeq || contact_file) {
+        spec->el_file_me || spec->el_file_the || spec->el_file_peeq ||
+        contact_file) {
         status = write_frd_step_header(model, spec, file, error);
         if (status != CCX_OK) {
             return status;
@@ -804,11 +805,13 @@ int write_frd_file(const CcxModel *model, const CcxAnalysisSpec *spec,
             return status;
         }
     }
-    if (spec->el_file_the) {
+    if (spec->el_file_me || spec->el_file_the) {
         status = write_frd_mechanical_strain(model, result, file, error);
         if (status != CCX_OK) {
             return status;
         }
+    }
+    if (spec->el_file_the) {
         status = write_frd_thermal_strain(model, result, file, error);
         if (status != CCX_OK) {
             return status;

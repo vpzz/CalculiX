@@ -138,5 +138,6 @@ void test_stage94_boundary_op_parser_positive(void);
 void test_stage94_boundary_op_parser_errors(void);
 void test_plane8r_type_and_parser(void);
 void test_stage96_nodal_thickness_parser(void);
+void test_stage97_me_output(void);
 
 #endif /* TEST_CORE_COMMON_H */

@@ -41,6 +41,7 @@ int parse_el_print_data(CcxParserState *state, char *fields[], int count)
         if (state->spec->el_print_totals == 1 &&
             (ccx_names_equal(fields[i], "S") ||
              ccx_names_equal(fields[i], "E") ||
+             ccx_names_equal(fields[i], "ME") ||
              ccx_names_equal(fields[i], "PEEQ") ||
              ccx_names_equal(fields[i], "CENT") ||
              ccx_names_equal(fields[i], "COORD"))) {
@@ -53,6 +54,15 @@ int parse_el_print_data(CcxParserState *state, char *fields[], int count)
             state->spec->el_print_s = 1;
         } else if (ccx_names_equal(fields[i], "E")) {
             state->spec->el_print_e = 1;
+        } else if (ccx_names_equal(fields[i], "ME")) {
+            if (state->spec->has_steady_state &&
+                state->spec->steady_state_harmonic == 0) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                              "*STEADY STATE DYNAMICS,HARMONIC=NO 暂不支持 "
+                              "*EL PRINT 的 ME 输出");
+                return state->error->code;
+            }
+            state->spec->el_print_me = 1;
         } else if (ccx_names_equal(fields[i], "PEEQ")) {
             if (state->spec->has_steady_state) {
                 ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
@@ -264,6 +274,18 @@ int parse_el_file_data(CcxParserState *state, char *fields[], int count)
             state->spec->el_file_s = 1;
         } else if (ccx_names_equal(fields[i], "E")) {
             state->spec->el_file_e = 1;
+        } else if (ccx_names_equal(fields[i], "ME")) {
+            if (!state->spec->has_static ||
+                state->spec->has_frequency ||
+                state->spec->has_buckle ||
+                state->spec->has_dynamic ||
+                state->spec->has_modal_dynamic ||
+                state->spec->has_steady_state) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                              "*EL FILE 的 ME 输出仅支持静力分析步");
+                return state->error->code;
+            }
+            state->spec->el_file_me = 1;
         } else if (ccx_names_equal(fields[i], "THE")) {
             if (!state->spec->has_static ||
                 state->spec->has_frequency ||

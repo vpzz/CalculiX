@@ -114,6 +114,7 @@ void ccx_analysis_modal_step_snapshot(CcxModalDynamicStep *step,
     step->el_file_s = spec->el_file_s;
     step->el_file_e = spec->el_file_e;
     step->el_file_the = spec->el_file_the;
+    step->el_file_me = spec->el_file_me;
     step->el_file_phs = spec->el_file_phs;
     step->el_file_peeq = spec->el_file_peeq;
     step->el_file_noe = spec->el_file_noe;
@@ -134,6 +135,7 @@ void ccx_analysis_modal_step_snapshot(CcxModalDynamicStep *step,
            sizeof(step->node_print_timepoints));
     step->el_print_s = spec->el_print_s;
     step->el_print_e = spec->el_print_e;
+    step->el_print_me = spec->el_print_me;
     step->el_print_peeq = spec->el_print_peeq;
     step->el_print_cent = spec->el_print_cent;
     step->el_print_coord = spec->el_print_coord;
@@ -206,6 +208,7 @@ void ccx_analysis_modal_step_apply(CcxAnalysisSpec *target,
     target->el_file_s = step->el_file_s;
     target->el_file_e = step->el_file_e;
     target->el_file_the = step->el_file_the;
+    target->el_file_me = step->el_file_me;
     target->el_file_phs = step->el_file_phs;
     target->el_file_peeq = step->el_file_peeq;
     target->el_file_noe = step->el_file_noe;
@@ -226,6 +229,7 @@ void ccx_analysis_modal_step_apply(CcxAnalysisSpec *target,
            sizeof(target->node_print_timepoints));
     target->el_print_s = step->el_print_s;
     target->el_print_e = step->el_print_e;
+    target->el_print_me = step->el_print_me;
     target->el_print_peeq = step->el_print_peeq;
     target->el_print_cent = step->el_print_cent;
     target->el_print_coord = step->el_print_coord;

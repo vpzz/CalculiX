@@ -390,6 +390,7 @@ static int snapshot_preload(CcxParserState *state)
     spec->preload_print.node_print_totals = spec->node_print_totals;
     spec->preload_print.el_print_s = spec->el_print_s;
     spec->preload_print.el_print_e = spec->el_print_e;
+    spec->preload_print.el_print_me = spec->el_print_me;
     spec->preload_print.el_print_peeq = spec->el_print_peeq;
     spec->preload_print.el_print_cent = spec->el_print_cent;
     spec->preload_print.el_print_coord = spec->el_print_coord;
@@ -526,6 +527,7 @@ static void reset_second_step_requests(CcxParserState *state)
     spec->el_file_s = 0;
     spec->el_file_e = 0;
     spec->el_file_the = 0;
+    spec->el_file_me = 0;
     spec->el_file_phs = 0;
     spec->el_file_peeq = 0;
     spec->el_file_noe = 0;
@@ -540,6 +542,7 @@ static void reset_second_step_requests(CcxParserState *state)
     spec->node_print_v = 0;
     spec->el_print_s = 0;
     spec->el_print_e = 0;
+    spec->el_print_me = 0;
     spec->el_print_peeq = 0;
     spec->el_print_cent = 0;
     spec->el_print_coord = 0;
