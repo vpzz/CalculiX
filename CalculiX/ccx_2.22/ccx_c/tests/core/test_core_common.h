@@ -100,5 +100,8 @@ void test_steady_boundary_parser_errors(void);
 void test_base_motion_parser_positive(void);
 void test_base_motion_spec_api(void);
 void test_base_motion_parser_errors(void);
+void test_modal_base_motion_modal_parser_positive(void);
+void test_modal_base_motion_modal_parser_errors(void);
+void test_modal_base_motion_modal_spec_lifecycle(void);
 
 #endif /* TEST_CORE_COMMON_H */

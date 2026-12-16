@@ -343,12 +343,13 @@ int handle_modal_damping(CcxParserState *state, const CcxKeyword *keyword)
 }
 
 /*
- * 处理 *BASE MOTION 关键字：只允许位于未结束的 *STEADY STATE DYNAMICS
- * 分析步内（其他静力、动力、模态、屈曲和模态动力步明确报不支持）。
- * 选项 DOF=1..3 与 AMPLITUDE=步前已定义振幅名必填，TYPE 缺省为
- * ACCELERATION，也支持 DISPLACEMENT（大小写不敏感）；未知选项、选项
- * 重复/空值、非法 DOF/TYPE/振幅名均明确报错。同一 DOF 重复定义时按
- * 后定义覆盖前定义保存。关键字本身不接受数据行。
+ * 处理 *BASE MOTION 关键字：允许位于未结束的 *STEADY STATE DYNAMICS 或
+ * *MODAL DYNAMIC 分析步内（静力、动力、模态、屈曲和其他位置明确报错）。
+ * 选项 DOF=1..3 与 AMPLITUDE=步前已定义振幅名必填；稳态步 TYPE 缺省为
+ * ACCELERATION，也支持 DISPLACEMENT；模态动力步仅支持显式
+ * TYPE=DISPLACEMENT，缺省 ACCELERATION 或显式 ACCELERATION、其他取值均
+ * 明确报错。未知选项、选项重复/空值、非法 DOF/TYPE/振幅名均明确报错。
+ * 同一 DOF 重复定义时按后定义覆盖前定义保存。关键字本身不接受数据行。
  * state：解析器状态；keyword：关键字结构。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
@@ -361,6 +362,7 @@ int handle_base_motion(CcxParserState *state, const CcxKeyword *keyword)
     ccx_int dof;
     ccx_int amplitude_index;
     int acceleration = 1;
+    int modal_dynamic_step = 0;
     int status;
 
     if (!state->spec->has_step || state->spec->step_closed) {
@@ -368,12 +370,17 @@ int handle_base_motion(CcxParserState *state, const CcxKeyword *keyword)
                       "*BASE MOTION 必须位于未结束的 *STEP 内");
         return state->error->code;
     }
-    if (!state->spec->has_steady_state || state->spec->has_static ||
-        state->spec->has_dynamic || state->spec->has_frequency ||
-        state->spec->has_buckle || state->spec->has_modal_dynamic) {
+    if (state->spec->has_modal_dynamic && !state->spec->has_steady_state &&
+        !state->spec->has_static && !state->spec->has_dynamic &&
+        !state->spec->has_frequency && !state->spec->has_buckle) {
+        modal_dynamic_step = 1;
+    } else if (!(state->spec->has_steady_state &&
+                 !state->spec->has_static && !state->spec->has_dynamic &&
+                 !state->spec->has_frequency && !state->spec->has_buckle &&
+                 !state->spec->has_modal_dynamic)) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "*BASE MOTION 仅支持 *STEADY STATE DYNAMICS 分析步，"
-                      "当前分析步未支持（包括模态动力）");
+                      "*BASE MOTION 仅支持 *STEADY STATE DYNAMICS 或 "
+                      "*MODAL DYNAMIC 分析步，当前分析步未支持");
         return state->error->code;
     }
     status = validate_options(keyword, allowed,
@@ -411,7 +418,32 @@ int handle_base_motion(CcxParserState *state, const CcxKeyword *keyword)
         return state->error->code;
     }
     type_text = find_option(keyword, "TYPE");
-    if (type_text != NULL) {
+    if (modal_dynamic_step) {
+        if (type_text == NULL) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*MODAL DYNAMIC 中的 *BASE MOTION 仅支持显式 "
+                          "TYPE=DISPLACEMENT，缺省 ACCELERATION 不支持");
+            return state->error->code;
+        }
+        if (*type_text == '\0') {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*BASE MOTION 的 TYPE 不能为空");
+            return state->error->code;
+        }
+        if (ccx_names_equal(type_text, "DISPLACEMENT")) {
+            acceleration = 0;
+        } else if (ccx_names_equal(type_text, "ACCELERATION")) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*MODAL DYNAMIC 中的 *BASE MOTION 不支持 "
+                          "TYPE=ACCELERATION，仅支持 TYPE=DISPLACEMENT");
+            return state->error->code;
+        } else {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*BASE MOTION 的 TYPE 只支持 ACCELERATION 或 "
+                          "DISPLACEMENT");
+            return state->error->code;
+        }
+    } else if (type_text != NULL) {
         if (*type_text == '\0') {
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                           "*BASE MOTION 的 TYPE 不能为空");

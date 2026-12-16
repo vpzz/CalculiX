@@ -775,15 +775,17 @@ int ccx_analysis_validate_model(const CcxModel *model,
                       "*STEADY STATE DYNAMICS 分析步");
         return error->code;
     }
-    if (spec->steady_base_motion_count > 0 && !spec->has_steady_state) {
+    if (spec->steady_base_motion_count > 0 && !spec->has_steady_state &&
+        !spec->has_modal_dynamic) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "*BASE MOTION 仅支持 *STEADY STATE DYNAMICS 分析步");
+                      "*BASE MOTION 仅支持 *STEADY STATE DYNAMICS 或 "
+                      "*MODAL DYNAMIC 分析步");
         return error->code;
     }
     if (spec->steady_base_motion_count > 0 &&
         spec->steady_base_motions == NULL) {
         ccx_error_set(error, CCX_ERR_MODEL, 0,
-                      "稳态频响基础运动请求数组为空");
+                      "基础运动请求数组为空");
         return error->code;
     }
     for (i = 0; i < (size_t)spec->steady_base_motion_count; ++i) {
@@ -794,7 +796,13 @@ int ccx_analysis_validate_model(const CcxModel *model,
             entry->amplitude_index >= model->amplitude_count ||
             (entry->acceleration != 0 && entry->acceleration != 1)) {
             ccx_error_set(error, CCX_ERR_INPUT, 0,
-                          "稳态频响基础运动请求无效或引用了不存在的振幅");
+                          "基础运动请求无效或引用了不存在的振幅");
+            return error->code;
+        }
+        if (spec->has_modal_dynamic && entry->acceleration != 0) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "*MODAL DYNAMIC 中的 *BASE MOTION 仅支持 "
+                          "TYPE=DISPLACEMENT，不支持 TYPE=ACCELERATION");
             return error->code;
         }
     }

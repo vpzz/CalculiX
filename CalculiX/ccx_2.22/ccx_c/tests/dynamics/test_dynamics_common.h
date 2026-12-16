@@ -133,6 +133,14 @@ void test_steady_base_motion_multiple_dofs_and_override(void);
 void test_steady_base_motion_equation_mpc(void);
 void test_steady_base_motion_output_and_frd(void);
 void test_steady_base_motion_regression_and_errors(void);
+void test_modal_base_motion(void);
+void test_modal_base_motion_sdof_undamped(void);
+void test_modal_base_motion_sdof_damped(void);
+void test_modal_base_motion_multidof_equivalent_load(void);
+void test_modal_base_motion_multiple_directions_override(void);
+void test_modal_base_motion_mpc_equation(void);
+void test_modal_base_motion_initial_conditions_output(void);
+void test_modal_base_motion_errors(void);
 int run_steady_case(const char *name, const char *text, CcxModel *model,
                     CcxAnalysisSpec *spec, CcxSteadyStateResult *result,
                     CcxEigenResult *modes, CcxError *error);

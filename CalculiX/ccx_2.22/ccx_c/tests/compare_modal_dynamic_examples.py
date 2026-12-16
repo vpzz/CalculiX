@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""比较 spring5 官方模态动力算例的特征值和位移时间历程。"""
+"""比较模态动力官方算例的特征值、模态质量和位移时间历程。"""
 
 import math
 import re
@@ -14,6 +14,8 @@ NODE_ROW = re.compile(
     r"^\s*(\d+)\s+(" + NUMBER + r")\s+(" + NUMBER + r")\s+(" + NUMBER + r")"
 )
 EIGEN_ROW = re.compile(r"^\s*(\d+)\s+(" + NUMBER + r")")
+TABLE_ROW = re.compile(r"^\s*(\d+)\s+(.+)")
+VALUE_ROW = re.compile(r"^\s*((?:" + NUMBER + r"\s*){6})$")
 
 
 def parse_number(text):
@@ -71,14 +73,114 @@ def read_displacements(path):
     return entries
 
 
-def compare_eigenvalues(reference, output):
+def _read_six_value_row(raw, has_mode_number):
+    """解析包含六个数值的表格行，可带前导模态号。"""
+    if has_mode_number:
+        match = TABLE_ROW.match(raw)
+        if not match or "MODE" in raw:
+            return None
+        text = match.group(2)
+        mode = int(match.group(1))
+    else:
+        match = VALUE_ROW.match(raw)
+        if not match:
+            return None
+        text = match.group(1)
+        mode = None
+    values = [parse_number(item) for item in re.findall(NUMBER, text)]
+    if len(values) != 6:
+        return None
+    return mode, values
+
+
+def read_modal_tables(path):
+    """读取参与系数、有效模态质量、合计与总有效质量表。"""
+    lines = path.open("r", encoding="ascii", errors="replace").read().splitlines()
+    tables = {
+        "participation": [],
+        "effective_mass": [],
+        "effective_mass_total": None,
+        "total_effective_mass": None,
+    }
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        if "P A R T I C I P A T I O N" in line:
+            index += 1
+            while index < len(lines) and "MODE NO." not in lines[index]:
+                index += 1
+            index += 1
+            rows = []
+            while index < len(lines):
+                parsed = _read_six_value_row(lines[index], True)
+                if parsed is not None and not lines[index].strip().startswith("TOTAL"):
+                    rows.append(parsed)
+                    index += 1
+                elif rows:
+                    break
+                else:
+                    index += 1
+            tables["participation"] = rows
+            continue
+        if "E F F E C T I V E   M O D A L   M A S S" in line:
+            index += 1
+            while index < len(lines) and "MODE NO." not in lines[index]:
+                index += 1
+            index += 1
+            rows = []
+            total = None
+            while index < len(lines):
+                if lines[index].strip().startswith("TOTAL"):
+                    match = VALUE_ROW.match(lines[index].split("TOTAL", 1)[1])
+                    if match:
+                        total = [
+                            parse_number(item)
+                            for item in re.findall(NUMBER, match.group(1))
+                        ]
+                        if len(total) != 6:
+                            total = None
+                    index += 1
+                    continue
+                parsed = _read_six_value_row(lines[index], True)
+                if parsed is not None:
+                    rows.append(parsed)
+                    index += 1
+                elif rows or total is not None:
+                    break
+                else:
+                    index += 1
+            tables["effective_mass"] = rows
+            tables["effective_mass_total"] = total
+            continue
+        if "T O T A L   E F F E C T I V E   M A S S" in line:
+            index += 1
+            while index < len(lines) and "MODE NO." not in lines[index]:
+                index += 1
+            index += 1
+            values = None
+            while index < len(lines):
+                parsed = _read_six_value_row(lines[index], False)
+                if parsed is not None:
+                    values = parsed[1]
+                    break
+                if "S T E P" in lines[index] or "INCREMENT" in lines[index]:
+                    break
+                index += 1
+            tables["total_effective_mass"] = values
+            continue
+        index += 1
+    return tables
+
+
+def compare_eigenvalues(reference, output, case_name="spring5"):
     """比较参考与当前输出中的特征值表，返回是否通过。"""
     if not reference:
-        print("FAIL spring5 特征值：参考表为空", file=sys.stderr)
+        print(f"FAIL {case_name} 特征值：参考表为空", file=sys.stderr)
         return False
     if len(output) < len(reference):
         print(
-            f"FAIL spring5 特征值：参考 {len(reference)} 阶，当前 {len(output)} 阶",
+            f"FAIL {case_name} 特征值：参考 {len(reference)} 阶，"
+            f"当前 {len(output)} 阶",
             file=sys.stderr,
         )
         return False
@@ -89,26 +191,167 @@ def compare_eigenvalues(reference, output):
         max_relative = max(max_relative, relative)
         if not math.isclose(actual, expected, rel_tol=1.0e-4, abs_tol=1.0e-10):
             print(
-                f"FAIL spring5 特征值 第 {index + 1} 阶：官方 {expected:.7e}，"
-                f"当前 {actual:.7e}",
+                f"FAIL {case_name} 特征值 第 {index + 1} 阶："
+                f"官方 {expected:.7e}，当前 {actual:.7e}",
                 file=sys.stderr,
             )
             return False
     print(
-        f"PASS spring5 特征值：{len(reference)} 阶，"
+        f"PASS {case_name} 特征值：{len(reference)} 阶，"
         f"最大相对差 {max_relative:.3e}"
     )
     return True
 
 
-def compare_displacements(reference, output):
+def compare_participation_tables(reference, output, case_name):
+    """比较参与系数表，允许每阶模态整体符号翻转。"""
+    reference_rows = reference["participation"]
+    output_rows = output["participation"]
+    if not reference_rows:
+        print(f"FAIL {case_name} 参与系数：参考表为空", file=sys.stderr)
+        return False
+    if len(reference_rows) != len(output_rows):
+        print(
+            f"FAIL {case_name} 参与系数：参考 {len(reference_rows)} 阶，"
+            f"当前 {len(output_rows)} 阶",
+            file=sys.stderr,
+        )
+        return False
+    max_abs = 0.0
+    max_relative = 0.0
+    flipped = []
+    for (ref_mode, ref_values), (out_mode, out_values) in zip(
+        reference_rows, output_rows
+    ):
+        if ref_mode != out_mode:
+            print(
+                f"FAIL {case_name} 参与系数：模态号不一致 "
+                f"（官方 {ref_mode}，当前 {out_mode}）",
+                file=sys.stderr,
+            )
+            return False
+        best_sign = 1
+        best_ok = False
+        best_abs = None
+        best_rel = None
+        for sign in (1, -1):
+            ok = True
+            max_abs_row = 0.0
+            max_rel_row = 0.0
+            for expected, actual in zip(ref_values, out_values):
+                difference = abs(sign * actual - expected)
+                max_abs_row = max(max_abs_row, difference)
+                if abs(expected) > 1.0e-12:
+                    max_rel_row = max(max_rel_row, difference / abs(expected))
+                if difference > 1.0e-4 * abs(expected) + 1.0e-8:
+                    ok = False
+            if best_abs is None or max_abs_row < best_abs:
+                best_sign = sign
+                best_ok = ok
+                best_abs = max_abs_row
+                best_rel = max_rel_row
+        if not best_ok:
+            print(
+                f"FAIL {case_name} 参与系数 第 {ref_mode} 阶："
+                f"超出容差（最大绝对差 {best_abs:.3e}）",
+                file=sys.stderr,
+            )
+            return False
+        max_abs = max(max_abs, best_abs)
+        max_relative = max(max_relative, best_rel)
+        if best_sign < 0:
+            flipped.append(ref_mode)
+    print(
+        f"PASS {case_name} 参与系数：{len(reference_rows)} 阶，"
+        f"最大绝对差 {max_abs:.3e}，最大相对差 {max_relative:.3e}，"
+        f"符号翻转 {flipped}"
+    )
+    return True
+
+
+def compare_effective_mass_tables(reference, output, case_name):
+    """比较有效模态质量、合计行与总有效质量表。"""
+    reference_rows = reference["effective_mass"]
+    output_rows = output["effective_mass"]
+    if not reference_rows or len(reference_rows) != len(output_rows):
+        print(
+            f"FAIL {case_name} 有效模态质量：参考 {len(reference_rows)} 阶，"
+            f"当前 {len(output_rows)} 阶",
+            file=sys.stderr,
+        )
+        return False
+    max_abs = 0.0
+    max_relative = 0.0
+    pairs = list(zip(reference_rows, output_rows))
+    for (ref_mode, ref_values), (out_mode, out_values) in pairs:
+        if ref_mode != out_mode:
+            print(
+                f"FAIL {case_name} 有效模态质量：模态号不一致 "
+                f"（官方 {ref_mode}，当前 {out_mode}）",
+                file=sys.stderr,
+            )
+            return False
+        for expected, actual in zip(ref_values, out_values):
+            difference = abs(actual - expected)
+            max_abs = max(max_abs, difference)
+            if abs(expected) > 1.0e-12:
+                max_relative = max(max_relative, difference / abs(expected))
+            if difference > 1.0e-4 * abs(expected) + 1.0e-12:
+                print(
+                    f"FAIL {case_name} 有效模态质量 第 {ref_mode} 阶："
+                    f"官方 {expected:.7e}，当前 {actual:.7e}",
+                    file=sys.stderr,
+                )
+                return False
+    if reference["effective_mass_total"] is None or output["effective_mass_total"] is None:
+        print(f"FAIL {case_name} 有效模态质量：缺少 TOTAL 行", file=sys.stderr)
+        return False
+    for expected, actual in zip(
+        reference["effective_mass_total"], output["effective_mass_total"]
+    ):
+        difference = abs(actual - expected)
+        max_abs = max(max_abs, difference)
+        if abs(expected) > 1.0e-12:
+            max_relative = max(max_relative, difference / abs(expected))
+        if difference > 1.0e-4 * abs(expected) + 1.0e-12:
+            print(
+                f"FAIL {case_name} 有效模态质量 TOTAL："
+                f"官方 {expected:.7e}，当前 {actual:.7e}",
+                file=sys.stderr,
+            )
+            return False
+    if reference["total_effective_mass"] is None or output["total_effective_mass"] is None:
+        print(f"FAIL {case_name} 总有效质量：缺少数据行", file=sys.stderr)
+        return False
+    for expected, actual in zip(
+        reference["total_effective_mass"], output["total_effective_mass"]
+    ):
+        difference = abs(actual - expected)
+        max_abs = max(max_abs, difference)
+        if abs(expected) > 1.0e-12:
+            max_relative = max(max_relative, difference / abs(expected))
+        if difference > 1.0e-4 * abs(expected) + 1.0e-12:
+            print(
+                f"FAIL {case_name} 总有效质量："
+                f"官方 {expected:.7e}，当前 {actual:.7e}",
+                file=sys.stderr,
+            )
+            return False
+    print(
+        f"PASS {case_name} 有效模态质量：{len(reference_rows)} 阶含 TOTAL，"
+        f"最大绝对差 {max_abs:.3e}，最大相对差 {max_relative:.3e}"
+    )
+    return True
+
+
+def compare_displacements(reference, output, case_name="spring5"):
     """比较参考与当前输出的位移时间历程，返回是否通过。"""
     if not reference:
-        print("FAIL spring5 位移时间历程：参考为空", file=sys.stderr)
+        print(f"FAIL {case_name} 位移时间历程：参考为空", file=sys.stderr)
         return False
     if len(reference) != len(output):
         print(
-            f"FAIL spring5 位移时间历程：参考 {len(reference)} 个时刻，"
+            f"FAIL {case_name} 位移时间历程：参考 {len(reference)} 个时刻，"
             f"当前 {len(output)} 个",
             file=sys.stderr,
         )
@@ -121,7 +364,7 @@ def compare_displacements(reference, output):
         max_time_error = max(max_time_error, time_error)
         if time_error > 1.0e-12 or actual[1] != expected[1]:
             print(
-                f"FAIL spring5 位移时间历程：时间或节点不一致 "
+                f"FAIL {case_name} 位移时间历程：时间或节点不一致 "
                 f"（官方 {expected[0]:.7e}/{expected[1]}，"
                 f"当前 {actual[0]:.7e}/{actual[1]}）",
                 file=sys.stderr,
@@ -141,14 +384,14 @@ def compare_displacements(reference, output):
                 abs_tol=1.0e-8,
             ):
                 print(
-                    f"FAIL spring5 位移时间历程 节点 {expected[1]} 时刻 "
+                    f"FAIL {case_name} 位移时间历程 节点 {expected[1]} 时刻 "
                     f"{expected[0]:.7e} 分量 {component - 1}：官方 "
                     f"{expected[component]:.7e}，当前 {actual[component]:.7e}",
                     file=sys.stderr,
                 )
                 return False
     print(
-        f"PASS spring5 位移时间历程：{len(reference)} 个时刻，"
+        f"PASS {case_name} 位移时间历程：{len(reference)} 个时刻，"
         f"最大绝对差 {max_abs:.3e}，最大相对差 {max_rel:.3e}，"
         f"最大时间差 {max_time_error:.3e}"
     )
@@ -156,13 +399,16 @@ def compare_displacements(reference, output):
 
 
 def main():
-    """解析命令行并运行 spring5 比较。"""
-    if len(sys.argv) != 4 or sys.argv[1] != "spring5":
+    """解析命令行并运行对应模态动力官方算例比较。"""
+    cases = ("spring5", "beamdy7bm")
+    if len(sys.argv) != 4 or sys.argv[1] not in cases:
         print(
-            "用法：compare_modal_dynamic_examples.py spring5 参考DAT 输出DAT",
+            "用法：compare_modal_dynamic_examples.py "
+            "{spring5|beamdy7bm} 参考DAT 输出DAT",
             file=sys.stderr,
         )
         return 2
+    case_name = sys.argv[1]
     reference_path = Path(sys.argv[2])
     output_path = Path(sys.argv[3])
     try:
@@ -170,12 +416,30 @@ def main():
         output_eigen = read_eigenvalues(output_path)
         reference_u = read_displacements(reference_path)
         output_u = read_displacements(output_path)
+        reference_tables = None
+        output_tables = None
+        if case_name == "beamdy7bm":
+            reference_tables = read_modal_tables(reference_path)
+            output_tables = read_modal_tables(output_path)
     except OSError as error:
-        print(f"FAIL spring5: {error}", file=sys.stderr)
+        print(f"FAIL {case_name}: {error}", file=sys.stderr)
         return 1
-    eigen_ok = compare_eigenvalues(reference_eigen, output_eigen)
-    displacement_ok = compare_displacements(reference_u, output_u)
-    return 0 if eigen_ok and displacement_ok else 1
+    eigen_ok = compare_eigenvalues(reference_eigen, output_eigen, case_name)
+    table_part_ok = True
+    table_mass_ok = True
+    if case_name == "beamdy7bm":
+        table_part_ok = compare_participation_tables(
+            reference_tables, output_tables, case_name
+        )
+        table_mass_ok = compare_effective_mass_tables(
+            reference_tables, output_tables, case_name
+        )
+    displacement_ok = compare_displacements(reference_u, output_u, case_name)
+    return (
+        0
+        if eigen_ok and table_part_ok and table_mass_ok and displacement_ok
+        else 1
+    )
 
 
 if __name__ == "__main__":

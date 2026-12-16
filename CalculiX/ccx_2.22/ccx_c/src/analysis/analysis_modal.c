@@ -5,6 +5,7 @@
  */
 
 #include "dynamics_internal.h"
+#include "analysis_modal_base.h"
 
 /*
  * 判断模型中是否包含阻尼器单元。
@@ -563,12 +564,16 @@ int ccx_analyze_modal_dynamic(const CcxModel *model,
     CcxDynamicSystem system;
     CcxAnalysisSpec frequency_spec;
     CcxModel frequency_model;
+    CcxModalBaseBases base_bases;
     double *u_free = NULL;
     double *v_free = NULL;
     double *a_free = NULL;
     double *u_global = NULL;
     double *v_global = NULL;
     double *a_global = NULL;
+    double *base_u = NULL;
+    double *base_v = NULL;
+    double *base_a = NULL;
     double *external = NULL;
     double *f0 = NULL;
     double *f1 = NULL;
@@ -590,10 +595,15 @@ int ccx_analyze_modal_dynamic(const CcxModel *model,
     ccx_int max_increments;
     ccx_int stride;
     int store_energy;
+    int has_base_motion;
+    int base_rayleigh_damping = 1;
+    double base_rayleigh_alpha = 0.0;
+    double base_rayleigh_beta = 0.0;
     int status = CCX_OK;
     size_t i;
 
     memset(&system, 0, sizeof(system));
+    ccx_modal_base_bases_init(&base_bases);
     if (model == NULL || spec == NULL || result == NULL || modes == NULL ||
         error == NULL) {
         ccx_error_set(error, CCX_ERR_INPUT, 0, "模态动力分析参数为空");
@@ -691,6 +701,12 @@ int ccx_analyze_modal_dynamic(const CcxModel *model,
     frequency_spec.nlgeom = 0;
     frequency_spec.frequency_storage = 1;
     frequency_spec.step_max_increments = 0;
+    frequency_spec.steady_base_motion_count = 0;
+    frequency_spec.steady_base_motions = NULL;
+    frequency_spec.steady_base_motion_capacity = 0;
+    frequency_spec.steady_boundary_override_count = 0;
+    frequency_spec.steady_boundary_overrides = NULL;
+    frequency_spec.steady_boundary_override_capacity = 0;
     modal_clear_frequency_outputs(&frequency_spec, model);
     frequency_model = *model;
     frequency_model.loads = NULL;
@@ -750,6 +766,40 @@ int ccx_analyze_modal_dynamic(const CcxModel *model,
     if (status != CCX_OK) {
         goto cleanup;
     }
+    if (spec->modal_damping_defined) {
+        if (spec->modal_damping_rayleigh) {
+            base_rayleigh_damping = 1;
+            base_rayleigh_alpha = spec->modal_damping_alpha;
+            base_rayleigh_beta = spec->modal_damping_beta;
+        } else {
+            base_rayleigh_damping = 0;
+            base_rayleigh_alpha = 0.0;
+            base_rayleigh_beta = 0.0;
+        }
+    } else {
+        base_rayleigh_damping = 1;
+        base_rayleigh_alpha = spec->rayleigh_alpha;
+        base_rayleigh_beta = spec->rayleigh_beta;
+    }
+    has_base_motion = (spec->steady_base_motion_count > 0) ? 1 : 0;
+    if (has_base_motion) {
+        status = ccx_modal_build_base_bases(model, spec, &system, modes,
+                                            global_dof_count,
+                                            (size_t)mode_count, &base_bases,
+                                            error);
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
+        base_u = (double *)calloc(global_dof_count, sizeof(*base_u));
+        base_v = (double *)calloc(global_dof_count, sizeof(*base_v));
+        base_a = (double *)calloc(global_dof_count, sizeof(*base_a));
+        if (base_u == NULL || base_v == NULL || base_a == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配模态动力基础运动状态数组失败");
+            status = error->code;
+            goto cleanup;
+        }
+    }
     status = modal_initial_coordinates(model, spec, &system, modes, u_free,
                                        v_free, q, v, error);
     if (status != CCX_OK) {
@@ -759,6 +809,16 @@ int ccx_analyze_modal_dynamic(const CcxModel *model,
     dyn_evaluate_load_vector(model, &system.loads, 0.0, free_count,
                              (ccx_int)global_dof_count, NULL, external);
     modal_project_forces(modes, external, mode_count, global_dof_count, f0);
+    if (has_base_motion) {
+        status = ccx_modal_base_force(model, &base_bases, modes, omega, zeta,
+                                      base_rayleigh_damping,
+                                      base_rayleigh_alpha,
+                                      base_rayleigh_beta, 0.0, initial_step,
+                                      1, f0, error);
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
+    }
     max_increments = spec->step_max_increments > 0
                          ? spec->step_max_increments
                          : 100000;
@@ -789,6 +849,16 @@ int ccx_analyze_modal_dynamic(const CcxModel *model,
                                  (ccx_int)global_dof_count, NULL, external);
         modal_project_forces(modes, external, mode_count, global_dof_count,
                              f1);
+        if (has_base_motion) {
+            status = ccx_modal_base_force(model, &base_bases, modes, omega,
+                                          zeta, base_rayleigh_damping,
+                                          base_rayleigh_alpha,
+                                          base_rayleigh_beta, t_new, step, 0,
+                                          f1, error);
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
+        }
         for (mode = 0; mode < mode_count; ++mode) {
             status = modal_integrate_step(omega[mode], zeta[mode], step,
                                           f0[mode], f1[mode], &q[mode],
@@ -799,16 +869,44 @@ int ccx_analyze_modal_dynamic(const CcxModel *model,
         }
         modal_assemble_global(modes, mode_count, global_dof_count, q, v, a,
                               u_global, v_global, a_global);
-        modal_extract_free(&system, u_global, u_free);
-        modal_extract_free(&system, v_global, v_free);
-        modal_extract_free(&system, a_global, a_free);
         time = t_new;
         ++increment;
         if ((stride > 0 && (increment % stride) == 0) ||
             time >= period - 1.0e-12 * period) {
-            status = dyn_store_snapshot(model, &system, result, u_free,
-                                        v_free, a_free, time, increment,
-                                        store_energy, error);
+            if (!has_base_motion) {
+                modal_extract_free(&system, u_global, u_free);
+                modal_extract_free(&system, v_global, v_free);
+                modal_extract_free(&system, a_global, a_free);
+                status = dyn_store_snapshot(model, &system, result, u_free,
+                                            v_free, a_free, time, increment,
+                                            store_energy, error);
+            } else {
+                size_t d;
+
+                status = ccx_modal_base_state(
+                    model, &base_bases, global_dof_count, time, step, 0,
+                    base_u, base_v, base_a, error);
+                if (status == CCX_OK) {
+                    for (d = 0; d < global_dof_count; ++d) {
+                        u_global[d] += base_u[d];
+                        v_global[d] += base_v[d];
+                        a_global[d] += base_a[d];
+                        if (!isfinite(u_global[d]) ||
+                            !isfinite(v_global[d]) ||
+                            !isfinite(a_global[d])) {
+                            ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                                          "模态动力总位移/速度/加速度非有限");
+                            status = error->code;
+                            break;
+                        }
+                    }
+                }
+                if (status == CCX_OK) {
+                    status = dyn_store_snapshot_global(
+                        model, &system, result, u_global, v_global, a_global,
+                        time, increment, store_energy, error);
+                }
+            }
             if (status != CCX_OK) {
                 goto cleanup;
             }
@@ -898,6 +996,10 @@ cleanup:
     free(a_free);
     free(v_free);
     free(u_free);
+    free(base_a);
+    free(base_v);
+    free(base_u);
+    ccx_modal_base_bases_free(&base_bases);
     dyn_system_free(&system);
     return status;
 }

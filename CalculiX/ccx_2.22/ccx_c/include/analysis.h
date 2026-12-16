@@ -59,12 +59,12 @@ typedef struct CcxSteadyBoundaryOverride {
 } CcxSteadyBoundaryOverride;
 
 /*
- * 稳态频响步内 *BASE MOTION 基础运动请求记录。
+ * *BASE MOTION 基础运动请求记录（稳态频响与模态动力共用）。
  * dof 为整体平移自由度 1 到 3；amplitude_index 为定义在步前的振幅曲线
- * 索引；acceleration 为 1 表示 TYPE=ACCELERATION（振幅视为加速度，稳态
- * 求解按 A/(-omega^2) 转换为边界位移幅值），0 表示 TYPE=DISPLACEMENT
- * （振幅直接作为边界位移幅值）。该记录由分析请求拥有，同一自由度重复
- * 定义时后定义覆盖前定义。
+ * 索引；acceleration 为 1 表示 TYPE=ACCELERATION（稳态求解按 A/(-omega^2)
+ * 转换为边界位移幅值，仅稳态频响支持），0 表示 TYPE=DISPLACEMENT
+ * （稳态按频率幅值、模态动力按时间幅值直接作为边界位移）。该记录由分析
+ * 请求拥有，新 *STEP 开始时清空，同一自由度重复定义时后定义覆盖前定义。
  */
 typedef struct CcxSteadyBaseMotion {
     int dof;                          /* 基础运动方向自由度 1 到 3。 */

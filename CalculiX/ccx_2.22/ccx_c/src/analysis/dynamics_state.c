@@ -326,6 +326,64 @@ cleanup:
 }
 
 /*
+ * 计算并保存给定整体状态向量的动态结果快照（用于模态动力基础运动等
+ * 含非零固定自由度位移与速度的路径）。
+ * model：模型；system：动力学系统；result：动态结果；u、v、a：长度
+ * global_dof_count 的整体位移、速度和加速度；time：分析步时间；
+ * increment：增量序号；store_energy：是否保存应变能；error：错误对象。
+ * 外部载荷按给定时间从系统载荷组求值，残差和单元应变能按整体状态计算，
+ * 快照直接复制整体状态数组。返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int dyn_store_snapshot_global(const CcxModel *model,
+                              const CcxDynamicSystem *system,
+                              CcxStaticResult *result, const double *u,
+                              const double *v, const double *a, double time,
+                              ccx_int increment, int store_energy,
+                              CcxError *error)
+{
+    double *external = NULL;
+    double *residual = NULL;
+    double *energy = NULL;
+    int status;
+
+    if (model == NULL || system == NULL || result == NULL || u == NULL ||
+        v == NULL || a == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "动态整体快照参数为空");
+        return error->code;
+    }
+    external = (double *)calloc((size_t)system->global_dof_count,
+                                sizeof(*external));
+    residual = (double *)calloc((size_t)system->global_dof_count,
+                                sizeof(*residual));
+    if (store_energy) {
+        energy = (double *)calloc((size_t)system->node_count, sizeof(*energy));
+    }
+    if (external == NULL || residual == NULL ||
+        (store_energy && energy == NULL)) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "分配动态整体快照状态数组失败");
+        status = error->code;
+        goto cleanup;
+    }
+    dyn_evaluate_load_vector(model, &system->loads, time, system->free_count,
+                             system->global_dof_count, NULL, external);
+    status = dyn_global_state_residual(model, system, u, v, a, external,
+                                       residual, energy, error);
+    if (status != CCX_OK) {
+        goto cleanup;
+    }
+    status = dyn_result_append_snapshot(result, increment, time, u, v, a,
+                                        residual, energy, store_energy,
+                                        system->node_count, error);
+
+cleanup:
+    free(energy);
+    free(residual);
+    free(external);
+    return status;
+}
+
+/*
  * 计算两个正整数的最大公约数。
  * a、b：输入整数；返回值：最大公约数，零输入按另一个数返回。
  */

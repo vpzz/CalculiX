@@ -261,9 +261,9 @@ void test_base_motion_spec_api(void)
 
 /*
  * 检查 *BASE MOTION 解析错误边界：步外、非稳态分析步（静力、动力、
- * 频率、屈曲、模态动力）、数据行、未知选项、缺/非法/重复 DOF、
- * 缺/未知/空 AMPLITUDE、非法/空 TYPE、步结束后出现以及频率存储步
- * 中的基础运动均明确报错且不被静默忽略。
+ * 频率、屈曲）、模态动力步缺省 TYPE（ACCELERATION）拒绝、数据行、
+ * 未知选项、缺/非法/重复 DOF、缺/未知/空 AMPLITUDE、非法/空 TYPE、
+ * 步结束后出现以及频率存储步中的基础运动均明确报错且不被静默忽略。
  */
 void test_base_motion_parser_errors(void)
 {
@@ -278,7 +278,7 @@ void test_base_motion_parser_errors(void)
         "*STEP\n*BUCKLE\n1\n*BASE MOTION,DOF=1,AMPLITUDE=A1\n*END STEP\n",
         "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n"
         "*STEP\n*MODAL DYNAMIC\n0.1,1.\n"
-        "*BASE MOTION,DOF=2,AMPLITUDE=A1,TYPE=DISPLACEMENT\n*END STEP\n"
+        "*BASE MOTION,DOF=2,AMPLITUDE=A1\n*END STEP\n"
     };
     static const char *const special_names[] = {
         "base_motion_outside.inp",
@@ -287,7 +287,7 @@ void test_base_motion_parser_errors(void)
         "base_motion_dynamic.inp",
         "base_motion_frequency.inp",
         "base_motion_buckle.inp",
-        "base_motion_modal_dynamic.inp"
+        "base_motion_modal_dynamic_default.inp"
     };
     static const char *const special_needles[] = {
         "必须位于未结束的 *STEP 内",
@@ -296,7 +296,7 @@ void test_base_motion_parser_errors(void)
         "仅支持 *STEADY STATE DYNAMICS",
         "仅支持 *STEADY STATE DYNAMICS",
         "仅支持 *STEADY STATE DYNAMICS",
-        "仅支持 *STEADY STATE DYNAMICS"
+        "仅支持显式 TYPE=DISPLACEMENT"
     };
     static const char *const steady_bodies[][2] = {
         {"*BASE MOTION,AMPLITUDE=A1\n", "缺少 DOF"},

@@ -630,3 +630,9 @@
 - 阶段67未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数（`isfinite` 等）。每个基础运动方向基向量的静力特解复用既有 `ccx_steady_solve_static_particular` 与 `ccx_solver_spooles_solve`（同一自由方程空间稀疏刚度矩阵，按基向量分别求解一次；最多为 1 个阶段65常量覆盖基加 3 个方向基），质量投影复用既有 `ccx_steady_project_mass_vector` 单元局部质量矩阵乘法，常值阻尼器静态投影复用 `ccx_steady_dashpot_displacement_vector`；频率相关阻尼器仍在每个频率点调用一次既有投影函数（输入为线性组合后的静态位移）。未新增求解器、矩阵分解或外部库调用。
 - 每频率点系数计算仅为标量振幅求值 `ccx_model_amplitude_value_time`（分段线性 O(N)）与加速度转换 `amplitude/(-omega^2)`；基向量线性组合为 O(基向量数×整体自由度 + 基向量数×模态数) 标量乘加，并对组合后的静态位移/质量投影/阻尼器投影进行有限性检查。内存使用标准 `calloc/malloc/free` 管理，无新线程或 OpenMP/pthread。
 - 官方比较脚本仅在既有 `tests/compare_steady_examples.py` 中将 `beamdy10bm` 纳入 `beamdy8/9/10/10dd` 的 `run_beamdy_case` 分支并更新用法文本，未修改 `math`/`re`/`sys`/`pathlib` 之外的依赖或既有容差/逻辑；自建测试中的复数除法/2x2 求解为测试文件内本地标量实现（C 标准库），未引入新 Python 第三方库或数值库。测试与验证保持 SPOOLES/ARPACK 为唯一外部数值库。
+
+## 阶段68模态动力基础运动的数值实现登记
+
+- 阶段68未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数（`sqrt`/`fabs`/`isfinite`/`sin`/`cos`/`exp` 等）。每个模态动力基础运动方向的零阶静态边界场、自由方程静力特解复用阶段65/67的 `ccx_steady_build_static_field` 与 `ccx_steady_solve_static_particular`（自由方程空间稀疏刚度矩阵 SPOOLES 求解，复用同一模态动力自由度映射），质量投影复用 `ccx_steady_project_mass_vector`（单元局部一致质量矩阵按展开模态乘法），新增刚度投影 `modal_base_project_stiffness_vector` 仅复用既有 `dyn_element_local_matrices` 装配的单元局部刚度矩阵并做局部矩阵-向量乘与模态投影，不新增矩阵分解或外部库调用。
+- 时间振幅幅值与中心差分导数 `B'(t),B''(t)` 为标量 `ccx_model_amplitude_value_time` 查表线性插值与差商；模态等效基础力、模态精确步进（既有 `modal_integrate_step` 解析闭式）、整体静态场组合与快照峰值检查均为 O(模态数×自由度数) 标量乘加，内存由标准 `calloc/malloc/free` 管理；无基础运动时不构造基础基向量、不分配基础状态数组且完全复用既有模态动力路径与内存布局。`dyn_store_snapshot_global` 仅复用既有 `dyn_evaluate_load_vector` 与 `dyn_global_state_residual` 单元刚度/质量/阻尼装配和能量计算，不增加求解器。
+- 官方比较脚本 `tests/compare_modal_dynamic_examples.py` 扩展仅使用 Python 标准库 `math`/`re`/`sys`/`pathlib`（新增特征值、参与系数/有效质量表与位移时间块解析比较），测试代码仅使用 C 标准库数学函数与既有断言框架，未引入新 Python 第三方库或外部数值库；测试与验证保持 SPOOLES/ARPACK 为唯一外部数值库。

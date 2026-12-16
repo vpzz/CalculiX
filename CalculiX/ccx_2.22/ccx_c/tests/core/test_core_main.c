@@ -63,6 +63,9 @@ int main(int argc, char **argv)
     test_base_motion_parser_positive();
     test_base_motion_spec_api();
     test_base_motion_parser_errors();
+    test_modal_base_motion_modal_parser_positive();
+    test_modal_base_motion_modal_parser_errors();
+    test_modal_base_motion_modal_spec_lifecycle();
     if (g_failures != 0) {
         fprintf(stderr, "模块测试失败：%d/%d 项检查未通过\n", g_failures,
                 g_checks);
