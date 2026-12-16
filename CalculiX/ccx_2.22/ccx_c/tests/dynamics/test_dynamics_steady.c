@@ -1113,7 +1113,11 @@ void test_steady_state_analysis_errors(void)
     static const char *const node_file_input =
         "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n"
         "*STEP\n*STEADY STATE DYNAMICS\n10.,10.\n"
-        "*NODE FILE\nU\n*END STEP\n";
+        "*NODE FILE\nNT\n*END STEP\n";
+    static const char *const el_file_input =
+        "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n"
+        "*STEP\n*STEADY STATE DYNAMICS\n10.,10.\n"
+        "*EL FILE\nPEEQ\n*END STEP\n";
     char text[4096];
     CcxModel model;
     CcxAnalysisSpec spec;
@@ -1130,7 +1134,8 @@ void test_steady_state_analysis_errors(void)
         {"steady_err_mode_range.inp", damping_range,
          "超过存储模态数量", 1},
         {"steady_err_centrif.inp", centrif_base, "离心", 0},
-        {"steady_err_node_file.inp", node_file_input, "NODE FILE", 1}
+        {"steady_err_node_file.inp", node_file_input, "NT", 1},
+        {"steady_err_el_file.inp", el_file_input, "PEEQ", 1}
     };
     int i;
 
@@ -1146,13 +1151,8 @@ void test_steady_state_analysis_errors(void)
         }
         status = run_steady_case(cases[i].name, text, &model, &spec, &result,
                                  &modes, &error);
-        if (strcmp(cases[i].name, "steady_err_node_file.inp") == 0) {
-            DYN_CHECK(status != CCX_OK && strstr(error.message, cases[i].needle),
-                  "稳态频响应明确拒绝 *NODE FILE 输出");
-        } else {
-            DYN_CHECK(status != CCX_OK && strstr(error.message, cases[i].needle),
-                  "稳态频响错误输入应明确报错");
-        }
+        DYN_CHECK(status != CCX_OK && strstr(error.message, cases[i].needle),
+              "稳态频响错误输入应明确报错");
         free_steady_case(&model, &spec, &result, &modes);
     }
 }

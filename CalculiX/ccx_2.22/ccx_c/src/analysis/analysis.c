@@ -691,6 +691,12 @@ int ccx_analysis_validate_model(const CcxModel *model,
                       "频率相关阻尼器表仅支持稳态频响分析，不支持当前分析类型");
         return error->code;
     }
+    if (spec->node_file_pu && !spec->has_steady_state) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "*NODE FILE 的 PU 输出仅支持 "
+                      "*STEADY STATE DYNAMICS 分析步");
+        return error->code;
+    }
     for (i = 0; i < (size_t)model->material_count; ++i) {
         if (!model->materials[i].elastic_defined &&
             !model->materials[i].hyperelastic_defined) {

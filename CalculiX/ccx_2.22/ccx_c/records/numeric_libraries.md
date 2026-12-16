@@ -618,3 +618,9 @@
 
 - 阶段65未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数（`isfinite` 等）。指定位移静力特解通过既有 `ccx_solver_spooles_solve` 在自由方程空间求解稀疏线性方程（矩阵条目由 `dyn_assemble_element_matrix` 装配、局部矩阵由 `dyn_element_local_matrices` 给出），不新增求解器或直接调用 LAPACK；静态特解仅在存在稳态边界覆盖时调用一次（与频率无关），无覆盖/全零覆盖不调用求解器且跳过质量/阻尼器静态投影。
 - 零阶静态边界场、质量投影 `phi_i^T M u_p` 与阻尼器静态位移投影 `phi_i^T C_dashpot(f)(u_p+u_0)` 均复用既有单元局部矩阵接口并以 `malloc/calloc/free` 管理临时数组；频率相关阻尼器表在每频率循环内按既有 `ccx_model_element_dashpot_coefficient`/`ccx_connection_damping_coefficient` 求值并重算投影。无阻尼器或常值阻尼器时静态投影预计算一次，标量/复数矩阵路径均复用既有 `steady_complex_solve` 与标量复除法。官方比较脚本仅扩展既有 Python 标准库解析/比较分支，未引入第三方库。
+
+## 阶段66稳态频响 FRD 输出与幅值/相位的数值实现登记
+
+- 阶段66未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数（`sqrt`/`atan`/`fabs`/`log10`/`floor`/`snprintf` 等）。新增 `src/output/output_frd_steady.c` 仅做逐频率、逐节点、逐六分量的标量格式化和文本写出；`PDISP` 幅值用 `sqrt(re*re+im*im)`、相位用旧程序标量 `atan(im/re)*180/pi`（`<1e-10` 幅值阈值与 90 度分支）计算，不调用 `atan2` 或外部数学库；`100CL` 频率时间按 `log10`/`floor` 选固定小数位或 `%12.5E`，与旧 FRD 头格式一致。
+- 稳态 `*EL FILE E/S` 的实部与虚部结果使用既有 `ccx_analysis_evaluate_linear_results`，内部复用既有单元刚度/积分点结果/节点外推与平均代码（含已有 SPOOLES 无关的线性结果装配，未新增线性代数求解、迭代或矩阵分解）；新增代码仅遍历节点平均数组、交换分量顺序并将三个应变剪分量乘 `0.5`。稳态求解、频率采样、阻尼、复载荷、指定位移与输出文件路径均未改变，未新增求解器或数值库调用。
+- 比较脚本 `tests/compare_steady_examples.py` 新增 `beamdy20` 分支与 FRD 解析函数，只使用 Python 标准库 `math`/`re`/`sys`/`pathlib`（无 NumPy/SciPy）；自建测试仅使用 C 标准库数学函数与既有断言框架，未创建线程，保持 SPOOLES/ARPACK 为唯一外部数值库。

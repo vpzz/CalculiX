@@ -671,14 +671,242 @@ def run_beamdy_case(case_name, reference_path, output_path):
     return 0 if eigen_ok and table_ok and block_ok else 1
 
 
+def parse_frd_result_blocks(path):
+    """解析 FRD 结果块及其记录头，返回块名、头字段与节点行列表。
+
+    每个结果块保存前一条 1PSTEP/100CL 头中的块序号、kode、频率时间、
+    节点数量和步号，以及后续 -1 节点行的节点号与六个数值分量。
+    """
+    blocks = []
+    header = None
+    lines = path.read_text(encoding="ascii", errors="replace").splitlines()
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        if line.startswith("    1PSTEP"):
+            pstep_counter = int(line[24:36])
+            pstep_increment = int(line[36:48])
+            pstep_step = int(line[48:60])
+            header = None
+            index += 1
+            if index < len(lines) and lines[index].startswith("  100CL"):
+                cl_line = lines[index]
+                header = {
+                    "pstep_counter": pstep_counter,
+                    "pstep_increment": pstep_increment,
+                    "pstep_step": pstep_step,
+                    "kode_field": cl_line[7:12].strip(),
+                    "time": parse_number(cl_line[12:24]),
+                    "node_count": int(cl_line[24:36]),
+                    "kode": cl_line[58:63].strip(),
+                }
+                index += 1
+            continue
+        if line.startswith(" -4"):
+            name = line[3:].split()[0]
+            index += 1
+            component_lines = []
+            while index < len(lines) and lines[index].startswith(" -5"):
+                component_lines.append(lines[index].rstrip())
+                index += 1
+            rows = []
+            while index < len(lines) and lines[index].startswith(" -1"):
+                row = lines[index]
+                node_id = int(row[3:13])
+                values = [
+                    parse_number(row[13 + 12 * k:13 + 12 * (k + 1)])
+                    for k in range(6)
+                ]
+                rows.append((node_id, values))
+                index += 1
+            if index >= len(lines) or not lines[index].startswith(" -3"):
+                raise ValueError("FRD 结果块缺少 -3 结束行")
+            index += 1
+            blocks.append(
+                {
+                    "name": name,
+                    "header": header,
+                    "components": component_lines,
+                    "rows": rows,
+                }
+            )
+            header = None
+            continue
+        index += 1
+    return blocks
+
+
+def compare_frd_block_group(case_name, label, block_name, reference_blocks,
+                            output_blocks, abs_tol=2.0e-7):
+    """比较指定名称的 FRD 结果块序列、记录头与六分量节点数值。"""
+    expected = [block for block in reference_blocks
+                if block["name"] == block_name]
+    actual = [block for block in output_blocks
+              if block["name"] == block_name]
+    if not expected:
+        print(f"FAIL {case_name} FRD {label}：参考块为空", file=sys.stderr)
+        return False
+    if len(expected) != len(actual):
+        print(
+            f"FAIL {case_name} FRD {label}：参考 {len(expected)} 个块，"
+            f"当前 {len(actual)} 个",
+            file=sys.stderr,
+        )
+        return False
+    max_abs = 0.0
+    max_rel = 0.0
+    max_time_rel = 0.0
+    row_count = 0
+    for block_index, (expected_block, actual_block) in enumerate(
+        zip(expected, actual)
+    ):
+        exp_header = expected_block["header"]
+        act_header = actual_block["header"]
+        if exp_header is None or act_header is None:
+            print(
+                f"FAIL {case_name} FRD {label} 第 {block_index + 1} 块："
+                f"缺少 1PSTEP/100CL 记录头",
+                file=sys.stderr,
+            )
+            return False
+        for key in ("pstep_counter", "pstep_step", "kode_field", "node_count",
+                    "kode"):
+            if exp_header[key] != act_header[key]:
+                print(
+                    f"FAIL {case_name} FRD {label} 第 {block_index + 1} 块"
+                    f"记录头字段 {key}：官方 {exp_header[key]}，"
+                    f"当前 {act_header[key]}",
+                    file=sys.stderr,
+                )
+                return False
+        time_rel = (
+            abs(act_header["time"] - exp_header["time"])
+            / abs(exp_header["time"])
+        )
+        max_time_rel = max(max_time_rel, time_rel)
+        if not math.isclose(act_header["time"], exp_header["time"],
+                            rel_tol=1.0e-4, abs_tol=1.0e-8):
+            print(
+                f"FAIL {case_name} FRD {label} 第 {block_index + 1} 块时间："
+                f"官方 {exp_header['time']:.7e}，"
+                f"当前 {act_header['time']:.7e}",
+                file=sys.stderr,
+            )
+            return False
+        if expected_block["components"] != actual_block["components"]:
+            print(
+                f"FAIL {case_name} FRD {label} 第 {block_index + 1} 块："
+                f"分量行定义与参考不一致",
+                file=sys.stderr,
+            )
+            return False
+        expected_rows = expected_block["rows"]
+        actual_rows = actual_block["rows"]
+        if len(expected_rows) != len(actual_rows):
+            print(
+                f"FAIL {case_name} FRD {label} 第 {block_index + 1} 块节点数："
+                f"官方 {len(expected_rows)}，当前 {len(actual_rows)}",
+                file=sys.stderr,
+            )
+            return False
+        for expected_row, actual_row in zip(expected_rows, actual_rows):
+            if expected_row[0] != actual_row[0]:
+                print(
+                    f"FAIL {case_name} FRD {label} 第 {block_index + 1} 块"
+                    f"节点号：官方 {expected_row[0]}，当前 {actual_row[0]}",
+                    file=sys.stderr,
+                )
+                return False
+            for component in range(6):
+                expected_value = expected_row[1][component]
+                actual_value = actual_row[1][component]
+                difference = abs(actual_value - expected_value)
+                max_abs = max(max_abs, difference)
+                if abs(expected_value) > 1.0e-6:
+                    max_rel = max(
+                        max_rel, difference / abs(expected_value)
+                    )
+                if not math.isclose(actual_value, expected_value,
+                                    rel_tol=1.0e-4, abs_tol=abs_tol):
+                    print(
+                        f"FAIL {case_name} FRD {label} 第 {block_index + 1} 块 "
+                        f"节点 {expected_row[0]} 分量 {component + 1}：官方 "
+                        f"{expected_value:.7e}，当前 {actual_value:.7e}",
+                        file=sys.stderr,
+                    )
+                    return False
+            row_count += 1
+    print(
+        f"PASS {case_name} FRD {label}：{len(expected)} 个块，{row_count} 行，"
+        f"最大绝对差 {max_abs:.3e}，显著分量最大相对差 {max_rel:.3e}，"
+        f"最大时间相对差 {max_time_rel:.3e}"
+    )
+    return True
+
+
+def compare_beamdy20_frd(reference_blocks, output_blocks):
+    """比较 beamdy20 FRD 的块顺序及应变实部/虚部和位移幅相块。"""
+    reference_sequence = [block["name"] for block in reference_blocks]
+    output_sequence = [block["name"] for block in output_blocks]
+    if reference_sequence != output_sequence:
+        print(
+            f"FAIL beamdy20 FRD 块顺序：官方 {reference_sequence}，"
+            f"当前 {output_sequence}",
+            file=sys.stderr,
+        )
+        return False
+    strain_real_ok = compare_frd_block_group(
+        "beamdy20", "应变实部 TOSTRAIN", "TOSTRAIN",
+        reference_blocks, output_blocks
+    )
+    strain_imag_ok = compare_frd_block_group(
+        "beamdy20", "应变虚部 TOSTRAII", "TOSTRAII",
+        reference_blocks, output_blocks
+    )
+    pdisp_ok = compare_frd_block_group(
+        "beamdy20", "位移幅值/相位 PDISP", "PDISP",
+        reference_blocks, output_blocks
+    )
+    return strain_real_ok and strain_imag_ok and pdisp_ok
+
+
+def run_beamdy20_case(reference_dat, output_dat, reference_frd, output_frd):
+    """比较 beamdy20 的特征值、参与坐标表以及 FRD 结果块。"""
+    try:
+        reference_eigen = read_eigenvalues(reference_dat)
+        output_eigen = read_eigenvalues(output_dat)
+        reference_tables = read_participation_tables(reference_dat)
+        output_tables = read_participation_tables(output_dat)
+        reference_blocks = parse_frd_result_blocks(reference_frd)
+        output_blocks = parse_frd_result_blocks(output_frd)
+    except (OSError, ValueError) as error:
+        print(f"FAIL beamdy20: {error}", file=sys.stderr)
+        return 1
+    eigen_ok = compare_case_eigenvalues(
+        "beamdy20", reference_eigen, output_eigen
+    )
+    table_ok = compare_participation_modal_sign(
+        "beamdy20", reference_tables, output_tables
+    )
+    frd_ok = compare_beamdy20_frd(reference_blocks, output_blocks)
+    return 0 if eigen_ok and table_ok and frd_ok else 1
+
+
 def main():
     """解析命令行并运行稳态频响算例比较。"""
+    usage = (
+        "用法：compare_steady_examples.py "
+        "{beamfstrucdamp,dashpot2,dashpot3,beamdy8,beamdy9,"
+        "beamdy10,beamdy10dd,beamdy20} 参考DAT 输出DAT"
+    )
+    if len(sys.argv) == 6 and sys.argv[1] == "beamdy20":
+        return run_beamdy20_case(
+            Path(sys.argv[2]), Path(sys.argv[3]),
+            Path(sys.argv[4]), Path(sys.argv[5])
+        )
     if len(sys.argv) != 4:
         print(
-            "用法：compare_steady_examples.py "
-            "{beamfstrucdamp,dashpot2,dashpot3,beamdy8,beamdy9,"
-            "beamdy10,beamdy10dd} "
-            "参考DAT 输出DAT",
+            usage + "（beamdy20 另需 参考FRD 输出FRD）",
             file=sys.stderr,
         )
         return 2
@@ -690,10 +918,7 @@ def main():
                                Path(sys.argv[3]))
     if sys.argv[1] != "beamfstrucdamp":
         print(
-            "用法：compare_steady_examples.py "
-            "{beamfstrucdamp,dashpot2,dashpot3,beamdy8,beamdy9,"
-            "beamdy10,beamdy10dd} "
-            "参考DAT 输出DAT",
+            usage + "（beamdy20 另需 参考FRD 输出FRD）",
             file=sys.stderr,
         )
         return 2

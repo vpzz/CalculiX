@@ -80,6 +80,7 @@ COMMON_SOURCES = \
 	src/input/input_output.c \
 	src/output/output.c \
 	src/output/output_frd.c \
+	src/output/output_frd_steady.c \
 	src/output/output_dat.c \
 	src/output/output_dynamic.c \
 	src/output/output_steady.c
@@ -101,6 +102,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_empty_print_zero_free.c \
 	tests/core/test_core_modal_dynamic.c \
 	tests/core/test_core_steady_state.c \
+	tests/core/test_core_steady_file.c \
 	tests/core/test_core_anisotropic_expansion.c \
 	tests/core/test_core_dashpot.c \
 	tests/core/test_core_load_case.c \
@@ -212,6 +214,7 @@ DYNAMICS_TEST_SOURCES = \
 	tests/dynamics/test_dynamics_steady_dashpot.c \
 	tests/dynamics/test_dynamics_steady_complex_loads.c \
 	tests/dynamics/test_dynamics_steady_boundary.c \
+	tests/dynamics/test_dynamics_steady_frd.c \
 	tests/dynamics/test_dynamics_main.c
 DYNAMICS_TEST_BIN = $(TEST_DIR)/test_dynamics
 BEAM_SECTION_TEST_SOURCE = tests/beam_section/test_beam_section.c

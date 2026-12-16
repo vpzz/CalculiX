@@ -284,11 +284,7 @@ int ccx_output_write_steady_state_results(const CcxModel *model,
     if (status != CCX_OK) {
         return status;
     }
-    status = write_frd_mesh(model, file, error);
-    if (status == CCX_OK && write_text(file, " 9999\n") == EOF) {
-        ccx_error_set(error, CCX_ERR_IO, 0, "写入稳态频响 FRD 结束标记失败");
-        status = error->code;
-    }
+    status = write_frd_steady_file(model, spec, result, file, error);
     if (status == CCX_OK) {
         status = close_output_file(file, "frd", error);
     } else {

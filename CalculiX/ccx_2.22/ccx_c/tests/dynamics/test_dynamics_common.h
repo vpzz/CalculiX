@@ -120,6 +120,10 @@ void test_steady_prescribed_multidof_direct(void);
 void test_steady_prescribed_equation_mpc(void);
 void test_steady_prescribed_truss_beam_direct(void);
 void test_steady_prescribed_output_and_errors(void);
+void test_steady_frd_pdisp_phases(void);
+void test_steady_frd_minimal_order(void);
+void test_steady_frd_solid_components(void);
+void test_steady_frd_errors_and_write_failure(void);
 int run_steady_case(const char *name, const char *text, CcxModel *model,
                     CcxAnalysisSpec *spec, CcxSteadyStateResult *result,
                     CcxEigenResult *modes, CcxError *error);

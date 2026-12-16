@@ -126,9 +126,11 @@ int parse_node_print_data(CcxParserState *state, char *fields[],
 }
 
 /*
- * 解析 *NODE FILE 的一行输出分量，支持 U、ROT、NT、V 和 RF。
+ * 解析 *NODE FILE 的一行输出分量，支持 U、ROT、NT、V、RF，以及仅用于
+ * 稳态频响步的幅值/相位分量 PU。
  * state：解析器状态；fields：数据字段；count：字段数量。
- * 返回值：成功返回 CCX_OK，出现未支持分量返回 CCX_ERR_UNSUPPORTED。
+ * 返回值：成功返回 CCX_OK，出现未支持分量或分析类型不匹配返回
+ * CCX_ERR_UNSUPPORTED。
  */
 int parse_node_file_data(CcxParserState *state, char *fields[],
                                 int count)
@@ -146,6 +148,12 @@ int parse_node_file_data(CcxParserState *state, char *fields[],
         } else if (ccx_names_equal(fields[i], "ROT")) {
             state->spec->node_file_rot = 1;
         } else if (ccx_names_equal(fields[i], "NT")) {
+            if (state->spec->has_steady_state) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                              "*STEADY STATE DYNAMICS 暂不支持 *NODE FILE 的 "
+                              "NT 输出");
+                return state->error->code;
+            }
             state->spec->node_file_nt = 1;
         } else if (ccx_names_equal(fields[i], "V")) {
             if (!state->spec->has_dynamic &&
@@ -158,6 +166,14 @@ int parse_node_file_data(CcxParserState *state, char *fields[],
             state->spec->node_file_v = 1;
         } else if (ccx_names_equal(fields[i], "RF")) {
             state->spec->node_file_rf = 1;
+        } else if (ccx_names_equal(fields[i], "PU")) {
+            if (!state->spec->has_steady_state) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                              "*NODE FILE 的 PU 输出仅支持 "
+                              "*STEADY STATE DYNAMICS 分析步");
+                return state->error->code;
+            }
+            state->spec->node_file_pu = 1;
         } else {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                           "*NODE FILE 不支持输出项 %s", fields[i]);
@@ -188,10 +204,22 @@ int parse_el_file_data(CcxParserState *state, char *fields[], int count)
         } else if (ccx_names_equal(fields[i], "E")) {
             state->spec->el_file_e = 1;
         } else if (ccx_names_equal(fields[i], "PEEQ")) {
+            if (state->spec->has_steady_state) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                              "*STEADY STATE DYNAMICS 暂不支持 *EL FILE 的 "
+                              "PEEQ 输出");
+                return state->error->code;
+            }
             state->spec->el_file_peeq = 1;
         } else if (ccx_names_equal(fields[i], "NOE")) {
             state->spec->el_file_noe = 1;
         } else if (ccx_names_equal(fields[i], "ENER")) {
+            if (state->spec->has_steady_state) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                              "*STEADY STATE DYNAMICS 暂不支持 *EL FILE 的 "
+                              "ENER 输出");
+                return state->error->code;
+            }
             if (!state->spec->has_dynamic &&
                 !state->spec->has_modal_dynamic) {
                 ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
@@ -364,7 +392,8 @@ int handle_node_print(CcxParserState *state, const CcxKeyword *keyword)
 }
 
 /*
- * 处理 *NODE FILE 关键字：建立节点文件输出请求，支持 OUTPUT=3D。
+ * 处理 *NODE FILE 关键字：建立节点文件输出请求，支持 OUTPUT=3D；
+ * 稳态频响步支持 U/ROT/RF/PU，FREQUENCY 选项在稳态频响步仍明确拒绝。
  * state：解析器状态；keyword：关键字结构。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
@@ -376,15 +405,10 @@ int handle_node_file(CcxParserState *state, const CcxKeyword *keyword)
     ccx_int frequency_value;
     int status;
 
-    if (state->spec->has_steady_state && !state->spec->step_closed) {
-        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "*STEADY STATE DYNAMICS 暂不支持 *NODE FILE 输出");
-        return state->error->code;
-    }
     if (!state->spec->has_step ||
         !(state->spec->has_static || state->spec->has_frequency ||
           state->spec->has_buckle || state->spec->has_dynamic ||
-          state->spec->has_modal_dynamic) ||
+          state->spec->has_modal_dynamic || state->spec->has_steady_state) ||
         state->spec->step_closed) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*NODE FILE 必须位于未结束的分析步内");
@@ -408,6 +432,12 @@ int handle_node_file(CcxParserState *state, const CcxKeyword *keyword)
     }
     frequency = find_option(keyword, "FREQUENCY");
     if (frequency != NULL) {
+        if (state->spec->has_steady_state) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*STEADY STATE DYNAMICS 暂不支持 *NODE FILE 的 "
+                          "FREQUENCY 选项");
+            return state->error->code;
+        }
         if (!ccx_parse_int64(frequency, &frequency_value) ||
             frequency_value < 0 || frequency_value > INT_MAX) {
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
@@ -422,7 +452,8 @@ int handle_node_file(CcxParserState *state, const CcxKeyword *keyword)
 }
 
 /*
- * 处理 *EL FILE 关键字：建立单元应力文件输出请求。
+ * 处理 *EL FILE 关键字：建立单元应力/应变文件输出请求；稳态频响步支持
+ * E、S 与 NOE，FREQUENCY 选项在稳态频响步仍明确拒绝。
  * state：解析器状态；keyword：关键字结构。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
@@ -434,15 +465,10 @@ int handle_el_file(CcxParserState *state, const CcxKeyword *keyword)
     ccx_int frequency_value;
     int status;
 
-    if (state->spec->has_steady_state && !state->spec->step_closed) {
-        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "*STEADY STATE DYNAMICS 暂不支持 *EL FILE 输出");
-        return state->error->code;
-    }
     if (!state->spec->has_step ||
         !(state->spec->has_static || state->spec->has_frequency ||
           state->spec->has_buckle || state->spec->has_dynamic ||
-          state->spec->has_modal_dynamic) ||
+          state->spec->has_modal_dynamic || state->spec->has_steady_state) ||
         state->spec->step_closed) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*EL FILE 必须位于未结束的分析步内");
@@ -466,6 +492,12 @@ int handle_el_file(CcxParserState *state, const CcxKeyword *keyword)
     }
     frequency = find_option(keyword, "FREQUENCY");
     if (frequency != NULL) {
+        if (state->spec->has_steady_state) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*STEADY STATE DYNAMICS 暂不支持 *EL FILE 的 "
+                          "FREQUENCY 选项");
+            return state->error->code;
+        }
         if (!ccx_parse_int64(frequency, &frequency_value) ||
             frequency_value < 0 || frequency_value > INT_MAX) {
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,

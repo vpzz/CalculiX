@@ -65,6 +65,10 @@ int main(int argc, char *argv[])
     test_steady_prescribed_equation_mpc();
     test_steady_prescribed_truss_beam_direct();
     test_steady_prescribed_output_and_errors();
+    test_steady_frd_pdisp_phases();
+    test_steady_frd_minimal_order();
+    test_steady_frd_solid_components();
+    test_steady_frd_errors_and_write_failure();
     if (g_dyn_failures == 0) {
         printf("结构动力学测试通过：%d 项检查\n", g_dyn_checks);
     } else {

@@ -80,6 +80,8 @@ void test_spring_active_mask_translations(void);
 void test_modal_dynamic_parser(void);
 void test_steady_state_parser_positive(void);
 void test_steady_state_parser_errors(void);
+void test_steady_file_parser_positive(void);
+void test_steady_file_parser_errors(void);
 void test_modal_damping_parser_errors(void);
 void test_structural_damping_parser(void);
 void test_expansion_anisotropic_parser_positive(void);

@@ -354,6 +354,7 @@ static void steady_clear_frequency_outputs(CcxAnalysisSpec *spec)
     spec->node_file_rot = 0;
     spec->node_file_nt = 0;
     spec->node_file_rf = 0;
+    spec->node_file_pu = 0;
     spec->node_file_v = 0;
     spec->node_file_frequency = 1;
     spec->el_file_s = 0;
@@ -885,14 +886,13 @@ int ccx_analyze_steady_state(const CcxModel *model,
             return error->code;
         }
     }
-    if (spec->node_file_u || spec->node_file_rot || spec->node_file_nt ||
-        spec->node_file_rf || spec->node_file_v || spec->el_file_s ||
-        spec->el_file_e || spec->el_file_peeq || spec->el_file_ener ||
-        spec->contact_file_cdisp || spec->contact_file_cstress ||
-        spec->contact_print_cdis || spec->contact_print_cstr) {
+    if (spec->node_file_nt || spec->node_file_v || spec->el_file_peeq ||
+        spec->el_file_ener || spec->contact_file_cdisp ||
+        spec->contact_file_cstress || spec->contact_print_cdis ||
+        spec->contact_print_cstr) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "稳态频响暂不支持文件输出或接触输出，仅支持 *NODE PRINT "
-                      "的 U/ROT/RF 与 *EL PRINT 的 S/E");
+                      "稳态频响不支持该文件或接触输出分量，仅支持 *NODE FILE "
+                      "的 U/ROT/RF/PU 与 *EL FILE 的 E/S");
         return error->code;
     }
     if (spec->node_print_nt || spec->node_print_v || spec->el_print_peeq ||

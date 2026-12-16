@@ -67,3 +67,13 @@ for CASE in beamdy8 beamdy9 beamdy10 beamdy10dd; do
     python3 "$SCRIPT_DIR/compare_steady_examples.py" "$CASE" \
         "$OFFICIAL_TEST_DIR/$CASE.dat.ref" "$OUTPUT_DIR/$CASE.dat"
 done
+OUTPUT_DIR="$PROJECT_DIR/tests/output/dynamics/beamdy20"
+rm -rf "$OUTPUT_DIR"
+mkdir -p "$OUTPUT_DIR"
+(
+    cd "$OUTPUT_DIR"
+    "$CCX_C" "$OFFICIAL_TEST_DIR/beamdy20.inp" > run.log
+)
+python3 "$SCRIPT_DIR/compare_steady_examples.py" beamdy20 \
+    "$OFFICIAL_TEST_DIR/beamdy20.dat.ref" "$OUTPUT_DIR/beamdy20.dat" \
+    "$OFFICIAL_TEST_DIR/beamdy20.frd.ref" "$OUTPUT_DIR/beamdy20.frd"

@@ -43,6 +43,8 @@ int main(int argc, char **argv)
     test_modal_dynamic_parser();
     test_steady_state_parser_positive();
     test_steady_state_parser_errors();
+    test_steady_file_parser_positive();
+    test_steady_file_parser_errors();
     test_modal_damping_parser_errors();
     test_structural_damping_parser();
     test_expansion_anisotropic_parser_positive();

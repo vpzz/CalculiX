@@ -272,14 +272,6 @@ void test_steady_state_parser_errors(void)
         "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n"
         "*STEP\n*STEADY STATE DYNAMICS\n10.,20.\n"
         "*EL PRINT\nCOORD\n*END STEP\n";
-    static const char *const node_file =
-        "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n"
-        "*STEP\n*STEADY STATE DYNAMICS\n10.,20.\n"
-        "*NODE FILE\nU\n*END STEP\n";
-    static const char *const el_file =
-        "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n"
-        "*STEP\n*STEADY STATE DYNAMICS\n10.,20.\n"
-        "*EL FILE\nS\n*END STEP\n";
     static const char *const print_frequency =
         "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n"
         "*STEP\n*STEADY STATE DYNAMICS\n10.,20.\n"
@@ -326,8 +318,6 @@ void test_steady_state_parser_errors(void)
         {"steady_bad_el_print.inp", bad_el_print, "PEEQ"},
         {"steady_bad_el_print_cent.inp", bad_el_print_cent, "CENT"},
         {"steady_bad_el_print_coord.inp", bad_el_print_coord, "COORD"},
-        {"steady_node_file.inp", node_file, "NODE FILE"},
-        {"steady_el_file.inp", el_file, "EL FILE"},
         {"steady_print_frequency.inp", print_frequency, "FREQUENCY"},
         {"steady_nonzero_freq_load.inp", nonzero_freq_load, "CLOAD"}
     };

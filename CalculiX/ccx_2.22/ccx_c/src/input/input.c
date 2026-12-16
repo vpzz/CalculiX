@@ -663,9 +663,9 @@ static int finish_block(CcxParserState *state)
     if (status == CCX_OK && state->block == BLOCK_NODE_FILE &&
         !state->spec->node_file_u && !state->spec->node_file_rot &&
         !state->spec->node_file_nt && !state->spec->node_file_rf &&
-        !state->spec->node_file_v) {
+        !state->spec->node_file_pu && !state->spec->node_file_v) {
         ccx_error_set(state->error, CCX_ERR_INPUT, line,
-                      "*NODE FILE 的输出项必须包含 U、ROT、NT、V 或 RF");
+                      "*NODE FILE 的输出项必须包含 U、ROT、NT、RF、PU 或 V");
         status = state->error->code;
     }
     if (status == CCX_OK && state->block == BLOCK_NODE_PRINT &&

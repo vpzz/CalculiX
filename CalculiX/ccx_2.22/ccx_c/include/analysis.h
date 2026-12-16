@@ -99,6 +99,7 @@ typedef struct CcxAnalysisSpec {
     int node_file_rot;                          /* 是否输出节点转角到 FRD。 */
     int node_file_nt;                           /* 是否输出节点温度到 FRD。 */
     int node_file_rf;                           /* 是否输出节点反力到 FRD。 */
+    int node_file_pu;                           /* 是否输出稳态频响节点位移幅值/相位到 FRD。 */
     int el_file_s;                              /* 是否输出节点平均应力到 FRD。 */
     int el_file_e;                              /* 是否输出节点平均总应变到 FRD。 */
     int el_file_peeq;                           /* 是否输出节点平均等效塑性应变到 FRD（动力按零）。 */
