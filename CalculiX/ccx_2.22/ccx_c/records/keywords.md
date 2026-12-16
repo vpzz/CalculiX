@@ -145,3 +145,9 @@
 - 上表 `*MODAL DYNAMIC` 行按阶段78扩展：除 `*BASE MOTION,TYPE=DISPLACEMENT` 外，步内接受 `*BOUNDARY,AMPLITUDE` 覆盖既有零约束固定自由度，与 `*BASE MOTION` 按线性叠加，支持 `*NODE PRINT`/`*NODE FILE` 既有模态动力输出、模态阻尼/全局 Rayleigh、初始条件与 `*CLOAD`/`*DLOAD`/`*DSLOAD` 共存；仍拒绝非零无振幅 `*BOUNDARY`、预载/非线性/接触/温度/几何非线性/模型修改卡片及既有模态动力限制。
 - 实现接口：`src/input/input_load.c` 的 `apply_modal_dynamic_boundary` 与 `parse_boundary_data` 分派；`src/analysis/analysis_modal_base.h/.c` 的 `CcxModalBaseBasis.kind`、`modal_base_build_basis`、`modal_base_validate_override`、`ccx_modal_build_base_bases`；`src/analysis/analysis_modal.c` 的 `has_base_motion` 条件与超阻尼线性载荷特解修正；`src/analysis/analysis.c` 既有覆盖数组清空/释放/追加接口复用；`Makefile` 未修改。
 - 阶段78测试登记：`tests/core/test_core_modal_base_motion.c` 新增 `test_modal_boundary_override_parser`；`tests/dynamics/test_dynamics_modal_base_motion.c` 新增 `test_modal_boundary_override_sdof`；共享头与入口登记；官方 `beamdy7`、`beamdy2`–`beamdy6` 比较见 tests.md。
+
+## 阶段79绑定接触梁算例 `*TIE` 选项验证更新
+
+- 上表 `*TIE` 行及阶段7/15/40 绑定说明按阶段79验证补充：通过官方 `beamptied1`（缺省 `ADJUST`）、`beamptied1noadjust`（`ADJUST=NO,POSITION TOLERANCE=0.15`）、`beamptied2`（面从面）三算例确认 `ADJUST=YES/NO` 默认与显式语义、`POSITION TOLERANCE` 阳性校验、节点/面从面投影与线性静力绑定罚函数路径可用，相关解析与模型代码无需修改。
+- 比较脚本与输出格式：新增 `tests/compare_contact_examples.py` 兼容官方无列标题位移块与当前 `node vx vy vz` 标题行；应力只按单元平均比较（C3D20R 积分点顺序与官方 3/4、7/8 互换）；未新增关键字或选项，未修改生产 C 源码与 `Makefile`。
+- 计数与验证：自建断言保持 49396 项；官方算例 57→60 个、脚本实际 PASS 比较 129→135 项、`make test` 总 PASS 行 133→139（含阶段9集成检查 4 行）；普通干净构建、ASan/UBSan 完整构建测试与恢复普通干净构建复测均通过；未创建提交或推送。

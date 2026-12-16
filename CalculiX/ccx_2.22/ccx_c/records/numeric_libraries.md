@@ -698,3 +698,8 @@
 - 阶段78未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数（`sqrt`/`fabs`/`sin`/`cos`/`exp`/`isfinite` 等）。步内 `*BOUNDARY,AMPLITUDE` 覆盖基向量复用 `ccx_steady_build_static_field`、`ccx_steady_solve_static_particular`（自由方程空间 SPOOLES 稀疏刚度求解）、`ccx_steady_project_mass_vector`（单元局部一致质量矩阵投影）与 `modal_base_project_stiffness_vector`（单元局部刚度矩阵乘与模态投影），按振幅曲线索引分组构造 `ub` 线性叠加；不新增矩阵分解、迭代或外部库调用。
 - 时间幅值、中心差分导数、模态等效力、静态场叠加与快照复用既有 `ccx_model_amplitude_value_time` 标量查表/差商与 `modal_integrate_step` 解析闭式；超阻尼线性载荷特解修正仅为标量分母运算，无新增数值方法。`CcxModalBaseBasis` 新增 `kind` 字段，无额外数值数组分配（基向量仍复用 `static_total`/`mass_projection`/`stiffness_projection` 三个长度 `global_dof_count`/`mode_count` 的 `double` 数组，由 `calloc/malloc/free` 管理）；无边界覆盖时不构造基向量且路径不变。
 - 官方比较脚本 `tests/compare_modal_dynamic_examples.py` 仅使用 Python 标准库 `math`/`re`/`sys`/`pathlib`（新增算例复用特征值、参与系数/有效质量表与位移时间块解析比较）；测试仅使用 C 标准库数学函数与既有断言框架，未新增 Python 第三方库、线程或 OpenMP/pthread，SPOOLES/ARPACK 仍为唯一外部数值库。
+
+## 阶段79绑定接触官方算例比较数值实现登记
+
+- 阶段79未修改生产 C 源码，未引入新的外部数值库、线程或并行计算；绑定计算仍使用既有 SPOOLES 与 C 标准库数学函数。新增 `tests/compare_contact_examples.py`（174 行）仅使用 Python 标准库 `math`、`sys`、`pathlib`：线性扫描 `.dat` 文本识别位移/应力块并跳过标题行，位移 O(节点数×3) 逐分量比较，应力按单元 O(积分点数×6) 求算术平均后比较，`math.isclose` 做 `rel_tol/abs_tol` 判定并统计最大绝对差与显著值最大相对差；无 NumPy/SciPy 或其他第三方依赖。
+- `tests/run_official_structures.sh` 仅增加三算例循环调用既有 `ccx_c` 可执行文件与上述脚本，无新编译单元、`Makefile` 未修改，无新动态分配或数据结构变化；官方输入只读运行，输出写入 `tests/output/structures/contact/`。

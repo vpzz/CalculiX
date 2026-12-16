@@ -948,3 +948,13 @@
 - 官方比较：扩展 `tests/compare_modal_dynamic_examples.py`（保持 `spring5` 与 `beamdy7bm` 既有逻辑和容差不变）支持 `beamdy7` 与 `beamdy2`–`beamdy6`：解析 STEP 1 特征值、参与系数/有效模态质量表（新算例合并为 1 项 PASS）与 STEP 2 位移时间块；`tests/run_official_dynamics.sh` 接入六算例。`beamdy7` 与同结构 `beamdy7bm` 参考响应一致（`*BOUNDARY,AMPLITUDE=A1 CN7,2,2,1.` 覆盖固定 y 自由度）；每例 3 项 PASS。官方算例 51→57 个、脚本实际 PASS 比较 111→129 项、`make test` 总 PASS 行 115→133（含阶段9集成检查 4 行）。
 - 测试与计数：扩展 `tests/core/test_core_modal_base_motion.c` 新增 `test_modal_boundary_override_parser`（模态动力覆盖正例、节点集展开、幂等、零约束保持与未知振幅/未固定/非有限/重复冲突/全局非零/稳态 HARMONIC=YES 代表负例），`test_core` 2472→2499（+27）；扩展 `tests/dynamics/test_dynamics_modal_base_motion.c` 新增 `test_modal_boundary_override_sdof`（与同振幅 `*BASE MOTION` 绝对位移/速度/加速度/反力一致、固定自由度 `value*amplitude(t)`、同自由度组合线性叠加加倍），`test_dynamics` 5842→5947（+105）；其余 `test_solids` 10870、`test_structures` 11907、`test_eigen` 1958、`test_nlgeom` 6528、`test_material` 6405、`test_contact` 693、`test_beam_section` 78、`test_hyperelastic` 2511 不变；自建断言合计 49264→49396（+132）。
 - 验证：普通干净构建完整 `make test`、ASan/UBSan 完整 `make test`、恢复普通干净构建再次完整 `make test` 全部通过；阶段9集成检查 4 组通过。
+
+## 阶段79绑定接触官方梁算例比较（`beamptied1`/`beamptied1noadjust`/`beamptied2`）
+
+以下验证在阶段78之后新增；阶段79不改变生产 C 功能，只扩展官方比较脚本与算例接入，验证既有 `*TIE` 能力。
+
+- 官方算例：`beamptied1`（282 节点、32 个 C3D20R、节点从面 `Ndep` 绑定到 `indf`、`*TIE,NAME=T1`）、`beamptied1noadjust`（节点 90 参考坐标移至 z=4.1、`*TIE,NAME=T1,ADJUST=NO,POSITION TOLERANCE=0.15`）、`beamptied2`（面从面 `depf` 绑定到 `indf`、`*TIE,NAME=T1`），均为单线性静力步、`*CLOAD` 顶面 y 向单位载荷与 `*BOUNDARY,FIX` 三向固定；三算例当前均可完整运行并写出 `.dat`/`.frd`/`.sta`/`.cvg`。
+- 比较脚本：新增 `tests/compare_contact_examples.py`，解析 `.dat` 位移块（兼容官方无列标题行与当前 `node vx vy vz` 标题行），逐节点比较三向位移；解析应力块（`elem, integ.pnt., sxx..syz`）并按单元平均后比较（消除 C3D20R 积分点 3/4、7/8 顺序差异）；`tests/run_official_structures.sh` 增加三算例运行与比较循环。
+- 实测结果：三算例各 2 项 PASS（位移、单元平均应力）；`beamptied1`/`beamptied2` 位移最大绝对差 `1.000e-7`、显著分量最大相对差 `2.628e-6`，应力最大绝对差 `2.213e-4`、显著分量最大相对差 `4.951e-3`；`beamptied1noadjust` 位移最大绝对差 `2.800e-7`、显著分量最大相对差 `5.988e-6`、小分量最大相对差 `2.918e-3`（绝对差 `7.3e-10`），应力最大绝对差 `8.865e-4`、显著分量最大相对差 `3.468e-3`；差异来自绑定罚函数近似（官方为精确绑定 MPC），`ADJUST=NO` 初始偏移保持与位置容差行为一致。
+- 测试与计数：未新增/修改自建 C 测试；自建断言保持 49396 项；官方算例 57→60 个、脚本实际 PASS 比较 129→135 项、`make test` 总 PASS 行 133→139（含阶段9集成检查 4 行）；阶段9集成检查 4 组通过；普通干净构建完整 `make test`、ASan/UBSan 完整 `make test`、恢复普通干净构建再次完整 `make test` 全部通过。
+- 限制：位移容差采用 rel `1e-4`/abs `1e-7`、应力平均容差 rel `1e-4`/abs `5e-3`；比较脚本不比较 `.frd`、反力、逐积分点应力或接触状态；绑定仍按既有罚函数实现，既有 `*TIE` 组合限制不变。

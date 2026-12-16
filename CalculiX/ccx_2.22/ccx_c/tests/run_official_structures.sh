@@ -27,3 +27,16 @@ mkdir -p "$OUTPUT_DIR"
 )
 python3 "$SCRIPT_DIR/compare_shell_examples.py" shell1lin \
     "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
+
+# 阶段79：绑定接触梁算例（节点从面、ADJUST=NO/位置容差、面从面）。
+for CASE in beamptied1 beamptied1noadjust beamptied2; do
+    OUTPUT_DIR="$PROJECT_DIR/tests/output/structures/contact/$CASE"
+    rm -rf "$OUTPUT_DIR"
+    mkdir -p "$OUTPUT_DIR"
+    (
+        cd "$OUTPUT_DIR"
+        "$CCX_C" "$OFFICIAL_TEST_DIR/$CASE.inp" > run.log
+    )
+    python3 "$SCRIPT_DIR/compare_contact_examples.py" "$CASE" \
+        "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
+done
