@@ -59,6 +59,20 @@ typedef struct CcxSteadyBoundaryOverride {
 } CcxSteadyBoundaryOverride;
 
 /*
+ * 稳态频响步内 *BASE MOTION 基础运动请求记录。
+ * dof 为整体平移自由度 1 到 3；amplitude_index 为定义在步前的振幅曲线
+ * 索引；acceleration 为 1 表示 TYPE=ACCELERATION（振幅视为加速度，稳态
+ * 求解按 A/(-omega^2) 转换为边界位移幅值），0 表示 TYPE=DISPLACEMENT
+ * （振幅直接作为边界位移幅值）。该记录由分析请求拥有，同一自由度重复
+ * 定义时后定义覆盖前定义。
+ */
+typedef struct CcxSteadyBaseMotion {
+    int dof;                          /* 基础运动方向自由度 1 到 3。 */
+    ccx_int amplitude_index;          /* 振幅曲线索引。 */
+    int acceleration;                 /* 1 为加速度，0 为位移。 */
+} CcxSteadyBaseMotion;
+
+/*
  * 线性静力预载步的 DAT 打印请求快照。
  * 保存第一分析步的节点/单元/接触打印分量、频率、集合过滤与步时间，
  * 供预载后模态或屈曲结果的 .dat 输出重现预载步打印块。
@@ -125,6 +139,9 @@ typedef struct CcxAnalysisSpec {
     CcxSteadyBoundaryOverride *steady_boundary_overrides; /* 稳态步内指定位移覆盖数组。 */
     ccx_int steady_boundary_override_count;     /* 稳态步内指定位移覆盖数量。 */
     size_t steady_boundary_override_capacity;   /* 稳态指定位移覆盖数组容量。 */
+    CcxSteadyBaseMotion *steady_base_motions;   /* 稳态步内基础运动请求数组。 */
+    ccx_int steady_base_motion_count;           /* 稳态步内基础运动请求数量。 */
+    size_t steady_base_motion_capacity;         /* 稳态基础运动请求数组容量。 */
 
     CcxTemperatureEntry *temperatures;          /* 当前分析步的温度覆盖数组。 */
     ccx_int temperature_count;                  /* 温度记录数量。 */
@@ -403,6 +420,11 @@ int ccx_analysis_spec_add_steady_boundary_override(
     CcxAnalysisSpec *spec, ccx_int node_index, int dof, double value,
     CcxError *error);
 void ccx_analysis_spec_clear_steady_boundaries(CcxAnalysisSpec *spec);
+int ccx_analysis_spec_add_steady_base_motion(CcxAnalysisSpec *spec, int dof,
+                                             ccx_int amplitude_index,
+                                             int acceleration,
+                                             CcxError *error);
+void ccx_analysis_spec_clear_steady_base_motions(CcxAnalysisSpec *spec);
 void ccx_steady_state_result_init(CcxSteadyStateResult *result);
 void ccx_steady_state_result_free(CcxSteadyStateResult *result);
 

@@ -50,6 +50,7 @@ void ccx_analysis_spec_free(CcxAnalysisSpec *spec)
     free(spec->modal_damping_ranges);
     free(spec->steady_node_prints);
     free(spec->steady_boundary_overrides);
+    free(spec->steady_base_motions);
     ccx_analysis_spec_init(spec);
 }
 
@@ -252,6 +253,83 @@ void ccx_analysis_spec_clear_steady_boundaries(CcxAnalysisSpec *spec)
     spec->steady_boundary_overrides = NULL;
     spec->steady_boundary_override_count = 0;
     spec->steady_boundary_override_capacity = 0;
+}
+
+/*
+ * 向分析请求追加或覆盖一条稳态频响 *BASE MOTION 基础运动请求。
+ * spec：分析请求；dof：基础运动方向自由度 1 到 3；amplitude_index：振幅
+ * 曲线索引（非负）；acceleration：1 表示 TYPE=ACCELERATION，0 表示
+ * TYPE=DISPLACEMENT；error：错误对象。同一 dof 已存在时按旧程序语义用
+ * 后定义覆盖前定义的振幅与类型，不新增记录；参数非法或内存不足报错。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int ccx_analysis_spec_add_steady_base_motion(CcxAnalysisSpec *spec, int dof,
+                                             ccx_int amplitude_index,
+                                             int acceleration,
+                                             CcxError *error)
+{
+    CcxSteadyBaseMotion *new_entries;
+    size_t new_capacity;
+    ccx_int i;
+
+    if (spec == NULL || dof < 1 || dof > 3 || amplitude_index < 0 ||
+        (acceleration != 0 && acceleration != 1)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "稳态频响基础运动请求参数无效");
+        return error->code;
+    }
+    for (i = 0; i < spec->steady_base_motion_count; ++i) {
+        CcxSteadyBaseMotion *entry = &spec->steady_base_motions[i];
+
+        if (entry->dof == dof) {
+            entry->amplitude_index = amplitude_index;
+            entry->acceleration = acceleration;
+            return CCX_OK;
+        }
+    }
+    if ((size_t)spec->steady_base_motion_count ==
+        spec->steady_base_motion_capacity) {
+        new_capacity = (spec->steady_base_motion_capacity == 0)
+                           ? 4
+                           : spec->steady_base_motion_capacity * 2;
+        if (new_capacity < spec->steady_base_motion_capacity ||
+            new_capacity > SIZE_MAX / sizeof(*new_entries)) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "稳态频响基础运动请求数量过大");
+            return error->code;
+        }
+        new_entries = (CcxSteadyBaseMotion *)realloc(
+            spec->steady_base_motions, new_capacity * sizeof(*new_entries));
+        if (new_entries == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配稳态频响基础运动请求数组失败");
+            return error->code;
+        }
+        spec->steady_base_motions = new_entries;
+        spec->steady_base_motion_capacity = new_capacity;
+    }
+    spec->steady_base_motions[spec->steady_base_motion_count].dof = dof;
+    spec->steady_base_motions[spec->steady_base_motion_count]
+        .amplitude_index = amplitude_index;
+    spec->steady_base_motions[spec->steady_base_motion_count].acceleration =
+        acceleration;
+    ++spec->steady_base_motion_count;
+    return CCX_OK;
+}
+
+/*
+ * 清空分析请求拥有的稳态频响 *BASE MOTION 请求并释放其数组。
+ * spec：分析请求，允许为 NULL。用于新分析步开始时复位基础运动状态。
+ */
+void ccx_analysis_spec_clear_steady_base_motions(CcxAnalysisSpec *spec)
+{
+    if (spec == NULL) {
+        return;
+    }
+    free(spec->steady_base_motions);
+    spec->steady_base_motions = NULL;
+    spec->steady_base_motion_count = 0;
+    spec->steady_base_motion_capacity = 0;
 }
 
 /*
@@ -696,6 +774,29 @@ int ccx_analysis_validate_model(const CcxModel *model,
                       "*NODE FILE 的 PU 输出仅支持 "
                       "*STEADY STATE DYNAMICS 分析步");
         return error->code;
+    }
+    if (spec->steady_base_motion_count > 0 && !spec->has_steady_state) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "*BASE MOTION 仅支持 *STEADY STATE DYNAMICS 分析步");
+        return error->code;
+    }
+    if (spec->steady_base_motion_count > 0 &&
+        spec->steady_base_motions == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "稳态频响基础运动请求数组为空");
+        return error->code;
+    }
+    for (i = 0; i < (size_t)spec->steady_base_motion_count; ++i) {
+        const CcxSteadyBaseMotion *entry = &spec->steady_base_motions[i];
+
+        if (entry->dof < 1 || entry->dof > 3 ||
+            entry->amplitude_index < 0 ||
+            entry->amplitude_index >= model->amplitude_count ||
+            (entry->acceleration != 0 && entry->acceleration != 1)) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "稳态频响基础运动请求无效或引用了不存在的振幅");
+            return error->code;
+        }
     }
     for (i = 0; i < (size_t)model->material_count; ++i) {
         if (!model->materials[i].elastic_defined &&

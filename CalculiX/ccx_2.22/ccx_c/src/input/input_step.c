@@ -570,6 +570,7 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
     state->spec->has_modal_dynamic = 0;
     state->spec->has_steady_state = 0;
     ccx_analysis_spec_clear_steady_boundaries(state->spec);
+    ccx_analysis_spec_clear_steady_base_motions(state->spec);
     if (state->spec->step_count == 1) {
         state->spec->previous_frequency_storage = 0;
         state->spec->frequency_storage = 0;

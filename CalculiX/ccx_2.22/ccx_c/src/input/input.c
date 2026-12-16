@@ -628,6 +628,7 @@ static int finish_block(CcxParserState *state)
         status = finish_spring_block(state, line);
         break;
     case BLOCK_COUPLING:
+    case BLOCK_BASE_MOTION:
         break;
     case BLOCK_DASHPOT:
         status = finish_dashpot_block(state, line);
@@ -860,7 +861,8 @@ static int process_data_line(CcxParserState *state, char *line)
     if (state->block == BLOCK_NONE || state->block == BLOCK_MATERIAL ||
         state->block == BLOCK_STEP ||
         state->block == BLOCK_SURFACE_INTERACTION ||
-        state->block == BLOCK_COUPLING) {
+        state->block == BLOCK_COUPLING ||
+        state->block == BLOCK_BASE_MOTION) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "关键字 %s 不接受数据行", state->last_keyword);
         return state->error->code;
@@ -1146,6 +1148,9 @@ static int process_keyword_line(CcxParserState *state, char *line)
         status = handle_steady_state(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*MODAL DAMPING")) {
         status = handle_modal_damping(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*BASE MOTION") ||
+               ccx_names_equal(keyword.keyword, "*BASEMOTION")) {
+        status = handle_base_motion(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*DAMPING")) {
         status = handle_damping(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*FREQUENCY")) {

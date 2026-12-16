@@ -646,7 +646,7 @@ def compare_participation_modal_sign(case_name, reference_tables,
 
 
 def run_beamdy_case(case_name, reference_path, output_path):
-    """比较 beamdy8/beamdy9/beamdy10/beamdy10dd 稳态算例：特征值、
+    """比较 beamdy8/beamdy9/beamdy10/beamdy10dd/beamdy10bm 稳态算例：特征值、
     频率点/参与坐标表和全部 N1 位移块（实部/虚部），参与坐标表允许
     模态特征向量符号翻转。"""
     try:
@@ -897,7 +897,7 @@ def main():
     usage = (
         "用法：compare_steady_examples.py "
         "{beamfstrucdamp,dashpot2,dashpot3,beamdy8,beamdy9,"
-        "beamdy10,beamdy10dd,beamdy20} 参考DAT 输出DAT"
+        "beamdy10,beamdy10dd,beamdy10bm,beamdy20} 参考DAT 输出DAT"
     )
     if len(sys.argv) == 6 and sys.argv[1] == "beamdy20":
         return run_beamdy20_case(
@@ -913,7 +913,8 @@ def main():
     if sys.argv[1] in ("dashpot2", "dashpot3"):
         return run_generic_case(sys.argv[1], Path(sys.argv[2]),
                                 Path(sys.argv[3]))
-    if sys.argv[1] in ("beamdy8", "beamdy9", "beamdy10", "beamdy10dd"):
+    if sys.argv[1] in ("beamdy8", "beamdy9", "beamdy10", "beamdy10dd",
+                       "beamdy10bm"):
         return run_beamdy_case(sys.argv[1], Path(sys.argv[2]),
                                Path(sys.argv[3]))
     if sys.argv[1] != "beamfstrucdamp":

@@ -97,5 +97,8 @@ void test_load_case_parser_errors(void);
 void test_steady_boundary_parser_positive(void);
 void test_steady_boundary_spec_api(void);
 void test_steady_boundary_parser_errors(void);
+void test_base_motion_parser_positive(void);
+void test_base_motion_spec_api(void);
+void test_base_motion_parser_errors(void);
 
 #endif /* TEST_CORE_COMMON_H */

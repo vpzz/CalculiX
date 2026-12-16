@@ -107,6 +107,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_dashpot.c \
 	tests/core/test_core_load_case.c \
 	tests/core/test_core_steady_boundary.c \
+	tests/core/test_core_base_motion.c \
 	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_HEADER = tests/solids/test_solids_common.h
@@ -215,6 +216,7 @@ DYNAMICS_TEST_SOURCES = \
 	tests/dynamics/test_dynamics_steady_complex_loads.c \
 	tests/dynamics/test_dynamics_steady_boundary.c \
 	tests/dynamics/test_dynamics_steady_frd.c \
+	tests/dynamics/test_dynamics_steady_base_motion.c \
 	tests/dynamics/test_dynamics_main.c
 DYNAMICS_TEST_BIN = $(TEST_DIR)/test_dynamics
 BEAM_SECTION_TEST_SOURCE = tests/beam_section/test_beam_section.c

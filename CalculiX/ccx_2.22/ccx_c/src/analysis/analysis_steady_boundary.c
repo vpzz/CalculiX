@@ -297,7 +297,9 @@ cleanup:
  * K_ff u_p = -K_fb u_b（包含多点约束自由度展开），用于旧程序约定的
  * 模态叠加 u = u_p + u_b + sum(phi_i * q_i)。无指定位移或全部指定位移
  * 为零时返回全零向量；若右端刚度力向量为零（刚体平动情形），按旧程序
- * 将全部自由方程取首个非零边界值。u_p 在固定自由度上为零，依赖自由度
+ * 将全部自由方程取首个非零边界值；若边界非零分量方向与任何自由方程
+ * 方向都不相同（边界位移作用在无刚度耦合的方向），则保持零特解，避免
+ * 把正交方向的基础运动误当刚体平动。u_p 在固定自由度上为零，依赖自由度
  * 按齐次展开填充。
  * model：模型；system：已建立自由度映射的动力系统；ub：长度
  * global_dof_count 的指定位移向量；global_dof_count：整体自由度数；
@@ -469,8 +471,21 @@ int ccx_steady_solve_static_particular(const CcxModel *model,
         rhs_norm += rhs[index] * rhs[index];
     }
     if (rhs_norm == 0.0) {
-        for (index = 0; index < system->free_count; ++index) {
-            u_free[index] = first_boundary;
+        unsigned int boundary_directions = 0;
+        unsigned int free_directions = 0;
+
+        for (g = 0; g < global_dof_count; ++g) {
+            if (ub[g] != 0.0) {
+                boundary_directions |= 1U << (unsigned int)(g % 6);
+            }
+            if (system->free_index[g] != CCX_INDEX_NONE) {
+                free_directions |= 1U << (unsigned int)(g % 6);
+            }
+        }
+        if ((boundary_directions & free_directions) != 0) {
+            for (index = 0; index < system->free_count; ++index) {
+                u_free[index] = first_boundary;
+            }
         }
     } else {
         status = ccx_solver_spooles_solve(
@@ -749,3 +764,467 @@ int ccx_steady_dashpot_displacement_vector(const CcxModel *model,
     return CCX_OK;
 }
 
+/*
+ * 初始化稳态频响边界激励基向量集合为空。
+ * bases：待初始化的集合，允许为 NULL。
+ */
+void ccx_steady_boundary_bases_init(CcxSteadyBoundaryBases *bases)
+{
+    if (bases != NULL) {
+        bases->items = NULL;
+        bases->count = 0;
+    }
+}
+
+/*
+ * 释放单个边界激励基向量拥有的数组并清零。
+ * basis：待释放的基向量。
+ */
+static void steady_boundary_basis_free(CcxSteadyBoundaryBasis *basis)
+{
+    if (basis == NULL) {
+        return;
+    }
+    free(basis->static_total);
+    free(basis->mass_projection);
+    free(basis->dashpot_projection);
+    memset(basis, 0, sizeof(*basis));
+}
+
+/*
+ * 释放稳态频响边界激励基向量集合的全部基向量并清零。
+ * bases：待释放的集合，允许为 NULL。
+ */
+void ccx_steady_boundary_bases_free(CcxSteadyBoundaryBases *bases)
+{
+    int i;
+
+    if (bases == NULL) {
+        return;
+    }
+    if (bases->items != NULL) {
+        for (i = 0; i < bases->count; ++i) {
+            steady_boundary_basis_free(&bases->items[i]);
+        }
+        free(bases->items);
+    }
+    bases->items = NULL;
+    bases->count = 0;
+}
+
+/*
+ * 由单位边界向量 ub 计算单个边界激励基向量：零阶静态边界场 u0、
+ * 静力特解 u_p、两者之和 static_total、质量投影 A_i（多点约束依赖
+ * 自由度偏移计入质量场，固定边界自由度质量耦合按阶段65约定省略），
+ * 以及常值阻尼器静态位移投影（仅常值阻尼器且要求预计算时）。
+ * model：模型；system：自由度映射与静力矩阵条目；modes：存储模态；
+ * ub：长度 global_dof_count 的边界向量；global_dof_count：整体自由度数；
+ * mode_count：模态数；has_dashpot：模型是否含阻尼器；dashpot_frequency_
+ * dependent：阻尼器是否使用频率相关表；basis：输出基向量（调用前已清零）；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+static int steady_build_one_basis(const CcxModel *model,
+                                  const CcxDynamicSystem *system,
+                                  const CcxEigenResult *modes, const double *ub,
+                                  size_t global_dof_count, size_t mode_count,
+                                  int has_dashpot,
+                                  int dashpot_frequency_dependent,
+                                  CcxSteadyBoundaryBasis *basis,
+                                  CcxError *error)
+{
+    double *u0 = NULL;
+    double *up = NULL;
+    double *mass_field = NULL;
+    const double *mass_input;
+    size_t i;
+    int status;
+
+    status = ccx_steady_build_static_field(model, ub, global_dof_count, &u0,
+                                           error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = ccx_steady_solve_static_particular(model, system, u0,
+                                                global_dof_count, &up, error);
+    if (status != CCX_OK) {
+        free(u0);
+        return status;
+    }
+    basis->static_total = (double *)calloc(
+        global_dof_count > 0 ? global_dof_count : 1,
+        sizeof(*basis->static_total));
+    if (basis->static_total == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "分配稳态频响边界静态位移基向量失败");
+        free(up);
+        free(u0);
+        return error->code;
+    }
+    for (i = 0; i < global_dof_count; ++i) {
+        basis->static_total[i] = up[i] + u0[i];
+        if (!isfinite(basis->static_total[i])) {
+            ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                          "稳态频响边界静态位移非有限");
+            free(up);
+            free(u0);
+            return error->code;
+        }
+    }
+    if (model->equation_count > 0) {
+        mass_field = (double *)malloc(
+            (global_dof_count > 0 ? global_dof_count : 1) *
+            sizeof(*mass_field));
+        if (mass_field == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配稳态频响边界质量场基向量失败");
+            free(up);
+            free(u0);
+            return error->code;
+        }
+        for (i = 0; i < global_dof_count; ++i) {
+            mass_field[i] = up[i];
+        }
+        for (i = 0; i < (size_t)model->equation_count; ++i) {
+            const CcxMpcEquation *equation = &model->equations[i];
+            ccx_int dependent = equation->terms[0].node_index * 6 +
+                                (ccx_int)(equation->terms[0].dof - 1);
+
+            if (dependent >= 0 && (size_t)dependent < global_dof_count) {
+                mass_field[dependent] += u0[dependent];
+            }
+        }
+        mass_input = mass_field;
+    } else {
+        mass_input = up;
+    }
+    status = ccx_steady_project_mass_vector(
+        model, modes, mass_input, global_dof_count, mode_count,
+        &basis->mass_projection, error);
+    free(mass_field);
+    free(up);
+    free(u0);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (has_dashpot && !dashpot_frequency_dependent) {
+        basis->dashpot_projection = (double *)calloc(
+            mode_count > 0 ? mode_count : 1,
+            sizeof(*basis->dashpot_projection));
+        if (basis->dashpot_projection == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配稳态频响边界阻尼器投影基向量失败");
+            return error->code;
+        }
+        status = ccx_steady_dashpot_displacement_vector(
+            model, modes, basis->static_total, 0.0,
+            basis->dashpot_projection, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 构造稳态频响全部边界激励基向量：若存在阶段65步内 *BOUNDARY 覆盖，
+ * 第一个基向量为常值指定位移覆盖向量；随后每个 *BASE MOTION 请求生成
+ * 一个基向量，其单位边界向量在模型全部固定约束中该方向自由度的位置
+ * 取 1，其他为 0。基础运动不修改模型全局约束。
+ * model：模型；spec：分析请求；system：自由度映射与静力矩阵条目；
+ * modes：存储模态；global_dof_count：整体自由度数；mode_count：模态数；
+ * has_dashpot：模型是否含阻尼器；dashpot_frequency_dependent：阻尼器是否
+ * 使用频率相关表；bases：输出基向量集合；error：错误对象。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int ccx_steady_build_boundary_bases(const CcxModel *model,
+                                    const CcxAnalysisSpec *spec,
+                                    const CcxDynamicSystem *system,
+                                    const CcxEigenResult *modes,
+                                    size_t global_dof_count,
+                                    size_t mode_count, int has_dashpot,
+                                    int dashpot_frequency_dependent,
+                                    CcxSteadyBoundaryBases *bases,
+                                    CcxError *error)
+{
+    int base_count = 0;
+    int total_count;
+    int item_index = 0;
+    int base_index;
+    int status;
+
+    ccx_steady_boundary_bases_init(bases);
+    if (spec->steady_base_motion_count > 0) {
+        if (spec->steady_base_motions == NULL) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "稳态频响基础运动请求数组为空");
+            return error->code;
+        }
+        base_count = (int)spec->steady_base_motion_count;
+    }
+    total_count = base_count +
+                  ((spec->steady_boundary_override_count > 0) ? 1 : 0);
+    if (total_count <= 0) {
+        return CCX_OK;
+    }
+    bases->items = (CcxSteadyBoundaryBasis *)calloc(
+        (size_t)total_count, sizeof(*bases->items));
+    if (bases->items == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "分配稳态频响边界激励基向量数组失败");
+        return error->code;
+    }
+    bases->count = total_count;
+    if (spec->steady_boundary_override_count > 0) {
+        double *ub = NULL;
+        CcxSteadyBoundaryBasis *item = &bases->items[item_index];
+
+        status = ccx_steady_build_displacement_boundary(
+            model, spec, global_dof_count, &ub, error);
+        if (status != CCX_OK) {
+            ccx_steady_boundary_bases_free(bases);
+            return status;
+        }
+        if (ub == NULL) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "稳态频响步内指定位移向量构造失败");
+            ccx_steady_boundary_bases_free(bases);
+            return error->code;
+        }
+        item->kind = 0;
+        item->dof = 0;
+        item->amplitude_index = -1;
+        item->acceleration = 0;
+        status = steady_build_one_basis(
+            model, system, modes, ub, global_dof_count, mode_count,
+            has_dashpot, dashpot_frequency_dependent, item, error);
+        free(ub);
+        if (status != CCX_OK) {
+            ccx_steady_boundary_bases_free(bases);
+            return status;
+        }
+        ++item_index;
+    }
+    for (base_index = 0; base_index < base_count; ++base_index) {
+        const CcxSteadyBaseMotion *entry =
+            &spec->steady_base_motions[base_index];
+        CcxSteadyBoundaryBasis *item = &bases->items[item_index];
+        double *ub;
+        size_t constraint_index;
+
+        if (entry->dof < 1 || entry->dof > 3 ||
+            entry->amplitude_index < 0 ||
+            entry->amplitude_index >= model->amplitude_count ||
+            (entry->acceleration != 0 && entry->acceleration != 1)) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "稳态频响基础运动请求无效或引用了不存在的振幅");
+            ccx_steady_boundary_bases_free(bases);
+            return error->code;
+        }
+        ub = (double *)calloc(
+            global_dof_count > 0 ? global_dof_count : 1, sizeof(*ub));
+        if (ub == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配稳态频响基础运动单位边界向量失败");
+            ccx_steady_boundary_bases_free(bases);
+            return error->code;
+        }
+        for (constraint_index = 0;
+             constraint_index < (size_t)model->constraint_count;
+             ++constraint_index) {
+            const CcxConstraint *constraint =
+                &model->constraints[constraint_index];
+            unsigned int bit =
+                1U << (unsigned int)(entry->dof - 1);
+
+            if ((constraint->dof_mask & bit) == 0) {
+                continue;
+            }
+            if (constraint->node_index < 0 ||
+                constraint->node_index >= model->node_count) {
+                free(ub);
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "稳态频响基础运动约束节点索引无效");
+                ccx_steady_boundary_bases_free(bases);
+                return error->code;
+            }
+            {
+                size_t index =
+                    (size_t)constraint->node_index * 6 +
+                    (size_t)(entry->dof - 1);
+
+                if (index < global_dof_count) {
+                    ub[index] = 1.0;
+                }
+            }
+        }
+        item->kind = 1;
+        item->dof = entry->dof;
+        item->amplitude_index = entry->amplitude_index;
+        item->acceleration = entry->acceleration;
+        status = steady_build_one_basis(
+            model, system, modes, ub, global_dof_count, mode_count,
+            has_dashpot, dashpot_frequency_dependent, item, error);
+        free(ub);
+        if (status != CCX_OK) {
+            ccx_steady_boundary_bases_free(bases);
+            return status;
+        }
+        ++item_index;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 按当前角频率计算各边界激励基向量的缩放系数：常值指定位移覆盖基
+ * 系数恒为 1；基础运动基按振幅曲线在当前频率（cycles/time）的幅值
+ * A(f) 求值，TYPE=DISPLACEMENT 时系数为 A(f)，TYPE=ACCELERATION 时
+ * 按旧程序约定系数为 A(f)/(-omega^2)。参数或结果非有限时明确报错。
+ * model：模型；bases：边界激励基向量集合；omega：角频率（rad/time）；
+ * frequency_cycles：频率（cycles/time），用于振幅求值；coefficients：输出
+ * 长度 bases->count 的系数数组；error：错误对象。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int ccx_steady_evaluate_boundary_coefficients(
+    const CcxModel *model, const CcxSteadyBoundaryBases *bases, double omega,
+    double frequency_cycles, double *coefficients, CcxError *error)
+{
+    int i;
+
+    if (bases->count <= 0) {
+        return CCX_OK;
+    }
+    if (coefficients == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "稳态频响基础运动系数数组为空");
+        return error->code;
+    }
+    for (i = 0; i < bases->count; ++i) {
+        const CcxSteadyBoundaryBasis *basis = &bases->items[i];
+        double coefficient;
+
+        if (basis->kind == 0) {
+            coefficient = 1.0;
+        } else if (basis->kind == 1) {
+            double amplitude;
+            double omega_squared;
+
+            if (basis->amplitude_index < 0 ||
+                basis->amplitude_index >= model->amplitude_count) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "稳态频响基础运动振幅索引无效");
+                return error->code;
+            }
+            amplitude = ccx_model_amplitude_value_time(
+                model, basis->amplitude_index, frequency_cycles, 0.0);
+            if (!isfinite(amplitude)) {
+                ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                              "稳态频响基础运动振幅值非有限");
+                return error->code;
+            }
+            if (basis->acceleration) {
+                omega_squared = omega * omega;
+                if (!isfinite(omega_squared) || !(omega_squared > 0.0)) {
+                    ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                                  "稳态频响基础运动角频率无效");
+                    return error->code;
+                }
+                coefficient = amplitude / (-omega_squared);
+            } else {
+                coefficient = amplitude;
+            }
+        } else {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "稳态频响边界激励基向量类型无效");
+            return error->code;
+        }
+        if (!isfinite(coefficient)) {
+            ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                          "稳态频响基础运动边界系数非有限");
+            return error->code;
+        }
+        coefficients[i] = coefficient;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 按给定基向量系数线性组合静态位移、质量投影与（常值阻尼器）阻尼器
+ * 投影；组合结果逐分量累加并检查有限性。
+ * bases：边界激励基向量集合；coefficients：长度 bases->count 的系数；
+ * global_dof_count：整体自由度数；mode_count：模态数；include_dashpot：
+ * 是否组合阻尼器投影；static_total：输出整体静态位移（长度
+ * global_dof_count）；mass_projection：输出质量投影（长度 mode_count）；
+ * dashpot_projection：输出阻尼器投影（长度 mode_count，可为 NULL）；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，结果非有限返回 CCX_ERR_SOLVER。
+ */
+int ccx_steady_combine_boundary_bases(
+    const CcxSteadyBoundaryBases *bases, const double *coefficients,
+    size_t global_dof_count, size_t mode_count, int include_dashpot,
+    double *static_total, double *mass_projection, double *dashpot_projection,
+    CcxError *error)
+{
+    int i;
+    size_t g;
+    size_t mode;
+
+    if (bases->count <= 0) {
+        return CCX_OK;
+    }
+    if (coefficients == NULL || static_total == NULL ||
+        mass_projection == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "稳态频响边界激励组合参数为空");
+        return error->code;
+    }
+    memset(static_total, 0, global_dof_count * sizeof(*static_total));
+    memset(mass_projection, 0, mode_count * sizeof(*mass_projection));
+    if (include_dashpot && dashpot_projection != NULL) {
+        memset(dashpot_projection, 0,
+               mode_count * sizeof(*dashpot_projection));
+    }
+    for (i = 0; i < bases->count; ++i) {
+        const CcxSteadyBoundaryBasis *basis = &bases->items[i];
+        double coefficient = coefficients[i];
+
+        if (coefficient == 0.0) {
+            continue;
+        }
+        for (g = 0; g < global_dof_count; ++g) {
+            static_total[g] += coefficient * basis->static_total[g];
+        }
+        for (mode = 0; mode < mode_count; ++mode) {
+            mass_projection[mode] +=
+                coefficient * basis->mass_projection[mode];
+        }
+        if (include_dashpot && dashpot_projection != NULL &&
+            basis->dashpot_projection != NULL) {
+            for (mode = 0; mode < mode_count; ++mode) {
+                dashpot_projection[mode] +=
+                    coefficient * basis->dashpot_projection[mode];
+            }
+        }
+    }
+    for (g = 0; g < global_dof_count; ++g) {
+        if (!isfinite(static_total[g])) {
+            ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                          "稳态频响基础运动静态位移非有限");
+            return error->code;
+        }
+    }
+    for (mode = 0; mode < mode_count; ++mode) {
+        if (!isfinite(mass_projection[mode])) {
+            ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                          "稳态频响基础运动质量投影非有限");
+            return error->code;
+        }
+        if (include_dashpot && dashpot_projection != NULL &&
+            !isfinite(dashpot_projection[mode])) {
+            ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                          "稳态频响基础运动阻尼器投影非有限");
+            return error->code;
+        }
+    }
+    return CCX_OK;
+}

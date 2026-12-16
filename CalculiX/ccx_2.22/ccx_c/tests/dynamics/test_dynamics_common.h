@@ -124,6 +124,15 @@ void test_steady_frd_pdisp_phases(void);
 void test_steady_frd_minimal_order(void);
 void test_steady_frd_solid_components(void);
 void test_steady_frd_errors_and_write_failure(void);
+void test_steady_base_motion_sdof_displacement(void);
+void test_steady_base_motion_sdof_acceleration(void);
+void test_steady_base_motion_sdof_damping(void);
+void test_steady_base_motion_multidof_direct(void);
+void test_steady_base_motion_truss_beam_direct(void);
+void test_steady_base_motion_multiple_dofs_and_override(void);
+void test_steady_base_motion_equation_mpc(void);
+void test_steady_base_motion_output_and_frd(void);
+void test_steady_base_motion_regression_and_errors(void);
 int run_steady_case(const char *name, const char *text, CcxModel *model,
                     CcxAnalysisSpec *spec, CcxSteadyStateResult *result,
                     CcxEigenResult *modes, CcxError *error);

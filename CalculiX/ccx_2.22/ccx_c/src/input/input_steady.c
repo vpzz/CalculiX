@@ -341,3 +341,99 @@ int handle_modal_damping(CcxParserState *state, const CcxKeyword *keyword)
     begin_block(state, BLOCK_MODAL_DAMPING);
     return CCX_OK;
 }
+
+/*
+ * 处理 *BASE MOTION 关键字：只允许位于未结束的 *STEADY STATE DYNAMICS
+ * 分析步内（其他静力、动力、模态、屈曲和模态动力步明确报不支持）。
+ * 选项 DOF=1..3 与 AMPLITUDE=步前已定义振幅名必填，TYPE 缺省为
+ * ACCELERATION，也支持 DISPLACEMENT（大小写不敏感）；未知选项、选项
+ * 重复/空值、非法 DOF/TYPE/振幅名均明确报错。同一 DOF 重复定义时按
+ * 后定义覆盖前定义保存。关键字本身不接受数据行。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int handle_base_motion(CcxParserState *state, const CcxKeyword *keyword)
+{
+    static const char *const allowed[] = {"DOF", "AMPLITUDE", "TYPE"};
+    const char *dof_text;
+    const char *amplitude_name;
+    const char *type_text;
+    ccx_int dof;
+    ccx_int amplitude_index;
+    int acceleration = 1;
+    int status;
+
+    if (!state->spec->has_step || state->spec->step_closed) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*BASE MOTION 必须位于未结束的 *STEP 内");
+        return state->error->code;
+    }
+    if (!state->spec->has_steady_state || state->spec->has_static ||
+        state->spec->has_dynamic || state->spec->has_frequency ||
+        state->spec->has_buckle || state->spec->has_modal_dynamic) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*BASE MOTION 仅支持 *STEADY STATE DYNAMICS 分析步，"
+                      "当前分析步未支持（包括模态动力）");
+        return state->error->code;
+    }
+    status = validate_options(keyword, allowed,
+                              sizeof(allowed) / sizeof(allowed[0]), state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    dof_text = find_option(keyword, "DOF");
+    if (dof_text == NULL) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*BASE MOTION 缺少 DOF 选项");
+        return state->error->code;
+    }
+    if (!ccx_parse_int64(dof_text, &dof) || dof < 1 || dof > 3) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*BASE MOTION 的 DOF 必须为 1 到 3 的整数");
+        return state->error->code;
+    }
+    amplitude_name = find_option(keyword, "AMPLITUDE");
+    if (amplitude_name == NULL) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*BASE MOTION 缺少 AMPLITUDE 选项");
+        return state->error->code;
+    }
+    if (*amplitude_name == '\0') {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*BASE MOTION 的 AMPLITUDE 不能为空");
+        return state->error->code;
+    }
+    amplitude_index = ccx_model_find_amplitude(state->model, amplitude_name);
+    if (amplitude_index == CCX_INDEX_NONE) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*BASE MOTION 引用了不存在的振幅：%s",
+                      amplitude_name);
+        return state->error->code;
+    }
+    type_text = find_option(keyword, "TYPE");
+    if (type_text != NULL) {
+        if (*type_text == '\0') {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*BASE MOTION 的 TYPE 不能为空");
+            return state->error->code;
+        }
+        if (ccx_names_equal(type_text, "ACCELERATION")) {
+            acceleration = 1;
+        } else if (ccx_names_equal(type_text, "DISPLACEMENT")) {
+            acceleration = 0;
+        } else {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*BASE MOTION 的 TYPE 只支持 ACCELERATION 或 "
+                          "DISPLACEMENT");
+            return state->error->code;
+        }
+    }
+    status = ccx_analysis_spec_add_steady_base_motion(
+        state->spec, (int)dof, amplitude_index, acceleration, state->error);
+    stamp_error_line(state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    begin_block(state, BLOCK_BASE_MOTION);
+    return CCX_OK;
+}

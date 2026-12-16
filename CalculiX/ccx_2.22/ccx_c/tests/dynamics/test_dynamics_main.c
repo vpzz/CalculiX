@@ -69,6 +69,15 @@ int main(int argc, char *argv[])
     test_steady_frd_minimal_order();
     test_steady_frd_solid_components();
     test_steady_frd_errors_and_write_failure();
+    test_steady_base_motion_sdof_displacement();
+    test_steady_base_motion_sdof_acceleration();
+    test_steady_base_motion_sdof_damping();
+    test_steady_base_motion_multidof_direct();
+    test_steady_base_motion_truss_beam_direct();
+    test_steady_base_motion_multiple_dofs_and_override();
+    test_steady_base_motion_equation_mpc();
+    test_steady_base_motion_output_and_frd();
+    test_steady_base_motion_regression_and_errors();
     if (g_dyn_failures == 0) {
         printf("结构动力学测试通过：%d 项检查\n", g_dyn_checks);
     } else {

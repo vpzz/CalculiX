@@ -796,13 +796,11 @@ int ccx_analyze_steady_state(const CcxModel *model,
     double *forces_imag = NULL;
     double *stiffness = NULL;
     ccx_int *global_dof = NULL;
-    double *displacement_boundary = NULL;
-    double *static_field = NULL;
-    double *boundary_particular = NULL;
-    double *mass_field = NULL;
-    double *boundary_a = NULL;
-    double *static_total = NULL;
-    double *boundary_c = NULL;
+    CcxSteadyBoundaryBases boundary_bases;
+    double *boundary_coefficients = NULL;
+    double *boundary_static_total = NULL;
+    double *boundary_a_projection = NULL;
+    double *boundary_c_projection = NULL;
     double *c_modal = NULL;
     double *matrix_real = NULL;
     double *matrix_imag = NULL;
@@ -827,6 +825,7 @@ int ccx_analyze_steady_state(const CcxModel *model,
 
     memset(&system, 0, sizeof(system));
     memset(&imaginary_loads, 0, sizeof(imaginary_loads));
+    ccx_steady_boundary_bases_init(&boundary_bases);
     if (model == NULL || spec == NULL || result == NULL || modes == NULL ||
         error == NULL) {
         ccx_error_set(error, CCX_ERR_INPUT, 0, "稳态频响分析参数为空");
@@ -911,11 +910,6 @@ int ccx_analyze_steady_state(const CcxModel *model,
         goto cleanup;
     }
     global_dof_count = (size_t)system.global_dof_count;
-    status = ccx_steady_build_displacement_boundary(
-        model, spec, global_dof_count, &displacement_boundary, error);
-    if (status != CCX_OK) {
-        goto cleanup;
-    }
     has_imaginary_load = steady_model_has_imaginary_load(model);
     if (has_imaginary_load) {
         status = dyn_build_load_set_case(model, &system, 2,
@@ -924,7 +918,9 @@ int ccx_analyze_steady_state(const CcxModel *model,
             goto cleanup;
         }
     }
-    has_rhs_imag = (has_imaginary_load || displacement_boundary != NULL)
+    has_rhs_imag = (has_imaginary_load ||
+                    spec->steady_boundary_override_count > 0 ||
+                    spec->steady_base_motion_count > 0)
                        ? 1
                        : 0;
 
@@ -942,6 +938,9 @@ int ccx_analyze_steady_state(const CcxModel *model,
     frequency_spec.steady_boundary_overrides = NULL;
     frequency_spec.steady_boundary_override_count = 0;
     frequency_spec.steady_boundary_override_capacity = 0;
+    frequency_spec.steady_base_motions = NULL;
+    frequency_spec.steady_base_motion_count = 0;
+    frequency_spec.steady_base_motion_capacity = 0;
     steady_clear_frequency_outputs(&frequency_spec);
     frequency_model = *model;
     frequency_model.loads = NULL;
@@ -966,67 +965,18 @@ int ccx_analyze_steady_state(const CcxModel *model,
         goto cleanup;
     }
     mode_count_size = (size_t)modes->mode_count;
-    has_boundary = (displacement_boundary != NULL) ? 1 : 0;
     has_dashpot_elements = steady_model_has_dashpot(model);
     dashpot_frequency_dependent =
         ccx_model_has_frequency_dependent_dashpot(model);
+    status = ccx_steady_build_boundary_bases(
+        model, spec, &system, modes, global_dof_count, mode_count_size,
+        has_dashpot_elements, dashpot_frequency_dependent, &boundary_bases,
+        error);
+    if (status != CCX_OK) {
+        goto cleanup;
+    }
+    has_boundary = (boundary_bases.count > 0) ? 1 : 0;
     if (has_boundary) {
-        status = ccx_steady_build_static_field(
-            model, displacement_boundary, global_dof_count, &static_field,
-            error);
-        if (status != CCX_OK) {
-            goto cleanup;
-        }
-        status = ccx_steady_solve_static_particular(
-            model, &system, static_field, global_dof_count,
-            &boundary_particular, error);
-        if (status != CCX_OK) {
-            goto cleanup;
-        }
-        static_total = (double *)calloc(
-            global_dof_count > 0 ? global_dof_count : 1,
-            sizeof(*static_total));
-        if (static_total == NULL) {
-            ccx_error_set(error, CCX_ERR_MEMORY, 0,
-                          "分配稳态频响静态位移数组失败");
-            status = error->code;
-            goto cleanup;
-        }
-        for (i = 0; i < global_dof_count; ++i) {
-            static_total[i] =
-                boundary_particular[i] + static_field[i];
-        }
-        if (model->equation_count > 0) {
-            mass_field = (double *)malloc(
-                (global_dof_count > 0 ? global_dof_count : 1) *
-                sizeof(*mass_field));
-            if (mass_field == NULL) {
-                ccx_error_set(error, CCX_ERR_MEMORY, 0,
-                              "分配稳态频响多点约束质量场失败");
-                status = error->code;
-                goto cleanup;
-            }
-            for (i = 0; i < global_dof_count; ++i) {
-                mass_field[i] = boundary_particular[i];
-            }
-            for (i = 0; i < (size_t)model->equation_count; ++i) {
-                const CcxMpcEquation *equation = &model->equations[i];
-                ccx_int dependent = equation->terms[0].node_index * 6 +
-                                    (ccx_int)(equation->terms[0].dof - 1);
-
-                if (dependent >= 0 &&
-                    (size_t)dependent < global_dof_count) {
-                    mass_field[dependent] += static_field[dependent];
-                }
-            }
-        }
-        status = ccx_steady_project_mass_vector(
-            model, modes,
-            (mass_field != NULL) ? mass_field : boundary_particular,
-            global_dof_count, mode_count_size, &boundary_a, error);
-        if (status != CCX_OK) {
-            goto cleanup;
-        }
         if (spec->modal_damping_defined) {
             if (spec->modal_damping_rayleigh) {
                 boundary_alpha_damping = spec->modal_damping_alpha;
@@ -1036,22 +986,30 @@ int ccx_analyze_steady_state(const CcxModel *model,
         } else {
             boundary_alpha_damping = spec->rayleigh_alpha;
         }
+        boundary_coefficients = (double *)calloc(
+            (size_t)boundary_bases.count, sizeof(*boundary_coefficients));
+        boundary_static_total = (double *)calloc(
+            global_dof_count > 0 ? global_dof_count : 1,
+            sizeof(*boundary_static_total));
+        boundary_a_projection = (double *)calloc(
+            mode_count_size, sizeof(*boundary_a_projection));
         if (has_dashpot_elements) {
-            boundary_c = (double *)calloc(mode_count_size,
-                                          sizeof(*boundary_c));
-            if (boundary_c == NULL) {
+            boundary_c_projection = (double *)calloc(
+                mode_count_size, sizeof(*boundary_c_projection));
+        }
+        if (boundary_coefficients == NULL ||
+            boundary_static_total == NULL ||
+            boundary_a_projection == NULL ||
+            (has_dashpot_elements && boundary_c_projection == NULL)) {
+            if (boundary_c_projection == NULL && has_dashpot_elements) {
                 ccx_error_set(error, CCX_ERR_MEMORY, 0,
-                              "分配稳态频响阻尼器指定位移投影数组失败");
-                status = error->code;
-                goto cleanup;
+                              "分配稳态频响基础运动阻尼投影数组失败");
+            } else {
+                ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                              "分配稳态频响基础运动边界响应数组失败");
             }
-            if (!dashpot_frequency_dependent) {
-                status = ccx_steady_dashpot_displacement_vector(
-                    model, modes, static_total, 0.0, boundary_c, error);
-                if (status != CCX_OK) {
-                    goto cleanup;
-                }
-            }
+            status = error->code;
+            goto cleanup;
         }
     }
     fric = (double *)calloc(mode_count_size, sizeof(*fric));
@@ -1198,12 +1156,26 @@ int ccx_analyze_steady_state(const CcxModel *model,
             if (status != CCX_OK) {
                 goto cleanup;
             }
-            if (has_boundary && boundary_c != NULL) {
-                memset(boundary_c, 0,
-                       mode_count_size * sizeof(*boundary_c));
+        }
+        if (has_boundary) {
+            status = ccx_steady_evaluate_boundary_coefficients(
+                model, &boundary_bases, omega, frequency_cycles,
+                boundary_coefficients, error);
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
+            status = ccx_steady_combine_boundary_bases(
+                &boundary_bases, boundary_coefficients, global_dof_count,
+                mode_count_size, has_dashpot_elements,
+                boundary_static_total, boundary_a_projection,
+                boundary_c_projection, error);
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
+            if (has_dashpot_elements && dashpot_frequency_dependent) {
                 status = ccx_steady_dashpot_displacement_vector(
-                    model, modes, static_total, frequency_cycles,
-                    boundary_c, error);
+                    model, modes, boundary_static_total, frequency_cycles,
+                    boundary_c_projection, error);
                 if (status != CCX_OK) {
                     goto cleanup;
                 }
@@ -1230,8 +1202,8 @@ int ccx_analyze_steady_state(const CcxModel *model,
 
             for (mode_index = 0; mode_index < modes->mode_count;
                  ++mode_index) {
-                double c_term = (boundary_c != NULL)
-                                    ? boundary_c[mode_index]
+                double c_term = (boundary_c_projection != NULL)
+                                    ? boundary_c_projection[mode_index]
                                     : 0.0;
                 double mode_omega = sqrt(modes->eigenvalues[mode_index]);
                 double rhs_damping;
@@ -1244,9 +1216,10 @@ int ccx_analyze_steady_state(const CcxModel *model,
                                       : 0.0;
                 }
                 forces[mode_index] +=
-                    omega_squared * boundary_a[mode_index];
+                    omega_squared * boundary_a_projection[mode_index];
                 forces_imag[mode_index] +=
-                    -omega * rhs_damping * boundary_a[mode_index] -
+                    -omega * rhs_damping *
+                        boundary_a_projection[mode_index] -
                     omega * c_term;
                 if (!isfinite(forces[mode_index]) ||
                     !isfinite(forces_imag[mode_index])) {
@@ -1400,7 +1373,7 @@ int ccx_analyze_steady_state(const CcxModel *model,
         if (has_boundary) {
             for (i = 0; i < global_dof_count; ++i) {
                 result->displacements_real[disp_base + i] +=
-                    boundary_particular[i] + static_field[i];
+                    boundary_static_total[i];
             }
         }
         status = steady_add_internal_force(
@@ -1426,13 +1399,11 @@ int ccx_analyze_steady_state(const CcxModel *model,
     status = CCX_OK;
 
 cleanup:
-    free(boundary_c);
-    free(static_total);
-    free(boundary_a);
-    free(mass_field);
-    free(boundary_particular);
-    free(static_field);
-    free(displacement_boundary);
+    ccx_steady_boundary_bases_free(&boundary_bases);
+    free(boundary_c_projection);
+    free(boundary_a_projection);
+    free(boundary_static_total);
+    free(boundary_coefficients);
     free(global_dof);
     free(stiffness);
     free(forces_imag);

@@ -624,3 +624,9 @@
 - 阶段66未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数（`sqrt`/`atan`/`fabs`/`log10`/`floor`/`snprintf` 等）。新增 `src/output/output_frd_steady.c` 仅做逐频率、逐节点、逐六分量的标量格式化和文本写出；`PDISP` 幅值用 `sqrt(re*re+im*im)`、相位用旧程序标量 `atan(im/re)*180/pi`（`<1e-10` 幅值阈值与 90 度分支）计算，不调用 `atan2` 或外部数学库；`100CL` 频率时间按 `log10`/`floor` 选固定小数位或 `%12.5E`，与旧 FRD 头格式一致。
 - 稳态 `*EL FILE E/S` 的实部与虚部结果使用既有 `ccx_analysis_evaluate_linear_results`，内部复用既有单元刚度/积分点结果/节点外推与平均代码（含已有 SPOOLES 无关的线性结果装配，未新增线性代数求解、迭代或矩阵分解）；新增代码仅遍历节点平均数组、交换分量顺序并将三个应变剪分量乘 `0.5`。稳态求解、频率采样、阻尼、复载荷、指定位移与输出文件路径均未改变，未新增求解器或数值库调用。
 - 比较脚本 `tests/compare_steady_examples.py` 新增 `beamdy20` 分支与 FRD 解析函数，只使用 Python 标准库 `math`/`re`/`sys`/`pathlib`（无 NumPy/SciPy）；自建测试仅使用 C 标准库数学函数与既有断言框架，未创建线程，保持 SPOOLES/ARPACK 为唯一外部数值库。
+
+## 阶段67稳态频响基础运动的数值实现登记
+
+- 阶段67未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数（`isfinite` 等）。每个基础运动方向基向量的静力特解复用既有 `ccx_steady_solve_static_particular` 与 `ccx_solver_spooles_solve`（同一自由方程空间稀疏刚度矩阵，按基向量分别求解一次；最多为 1 个阶段65常量覆盖基加 3 个方向基），质量投影复用既有 `ccx_steady_project_mass_vector` 单元局部质量矩阵乘法，常值阻尼器静态投影复用 `ccx_steady_dashpot_displacement_vector`；频率相关阻尼器仍在每个频率点调用一次既有投影函数（输入为线性组合后的静态位移）。未新增求解器、矩阵分解或外部库调用。
+- 每频率点系数计算仅为标量振幅求值 `ccx_model_amplitude_value_time`（分段线性 O(N)）与加速度转换 `amplitude/(-omega^2)`；基向量线性组合为 O(基向量数×整体自由度 + 基向量数×模态数) 标量乘加，并对组合后的静态位移/质量投影/阻尼器投影进行有限性检查。内存使用标准 `calloc/malloc/free` 管理，无新线程或 OpenMP/pthread。
+- 官方比较脚本仅在既有 `tests/compare_steady_examples.py` 中将 `beamdy10bm` 纳入 `beamdy8/9/10/10dd` 的 `run_beamdy_case` 分支并更新用法文本，未修改 `math`/`re`/`sys`/`pathlib` 之外的依赖或既有容差/逻辑；自建测试中的复数除法/2x2 求解为测试文件内本地标量实现（C 标准库），未引入新 Python 第三方库或数值库。测试与验证保持 SPOOLES/ARPACK 为唯一外部数值库。
