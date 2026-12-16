@@ -98,6 +98,7 @@ typedef struct CcxPreloadPrintSpec {
     int contact_print_cf;                       /* 预载步总接触力统计打印请求。 */
     int contact_print_cfn;                      /* 预载步法向接触力统计打印请求。 */
     int contact_print_cfs;                      /* 预载步切向接触力统计打印请求。 */
+    int contact_print_totals;                   /* 预载步接触打印总计模式：0 无、1 YES、2 ONLY。 */
     double contact_print_frequency;             /* 预载步接触打印频率。 */
     char contact_print_slave[CCX_NAME_MAX];     /* 预载步接触从面过滤。 */
     char contact_print_master[CCX_NAME_MAX];    /* 预载步接触主面过滤。 */
@@ -227,6 +228,7 @@ typedef struct CcxAnalysisSpec {
     int el_file_frequency;                      /* 单元文件输出间隔，0 表示仅末端。 */
     int contact_file_cdisp;                     /* *CONTACT FILE 是否请求接触位移。 */
     int contact_file_cstress;                   /* *CONTACT FILE 是否请求接触应力。 */
+    int contact_file_cels;                      /* *CONTACT FILE 是否请求接触弹簧能量。 */
     double contact_file_frequency;              /* *CONTACT FILE 输出频率，0 表示关闭。 */
     char contact_file_nset[CCX_NAME_MAX];       /* *CONTACT FILE 节点过滤集合，空串表示全部。 */
     int contact_print_cdis;                     /* *CONTACT PRINT 是否请求接触位移。 */
@@ -236,6 +238,7 @@ typedef struct CcxAnalysisSpec {
     int contact_print_cf;                       /* *CONTACT PRINT 是否请求总接触力统计。 */
     int contact_print_cfn;                      /* *CONTACT PRINT 是否请求法向接触力统计。 */
     int contact_print_cfs;                      /* *CONTACT PRINT 是否请求切向接触力统计。 */
+    int contact_print_totals;                   /* *CONTACT PRINT 总计模式：0 无、1 TOTALS=YES、2 TOTALS=ONLY。 */
     double contact_print_frequency;             /* *CONTACT PRINT 输出频率，0 表示关闭。 */
     char contact_print_slave[CCX_NAME_MAX];     /* *CONTACT PRINT 从面过滤名，空串表示全部。 */
     char contact_print_master[CCX_NAME_MAX];    /* *CONTACT PRINT 主面过滤名，空串表示全部。 */

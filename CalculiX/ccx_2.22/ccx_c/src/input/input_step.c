@@ -368,6 +368,7 @@ static int snapshot_preload(CcxParserState *state)
     spec->preload_print.contact_print_cf = spec->contact_print_cf;
     spec->preload_print.contact_print_cfn = spec->contact_print_cfn;
     spec->preload_print.contact_print_cfs = spec->contact_print_cfs;
+    spec->preload_print.contact_print_totals = spec->contact_print_totals;
     spec->preload_print.contact_print_frequency =
         spec->contact_print_frequency;
     memcpy(spec->preload_print.contact_print_slave,
@@ -420,6 +421,7 @@ static void reset_second_step_requests(CcxParserState *state)
     spec->steady_node_print_count = 0;
     spec->contact_file_cdisp = 0;
     spec->contact_file_cstress = 0;
+    spec->contact_file_cels = 0;
     spec->contact_file_frequency = 1.0;
     spec->contact_file_nset[0] = '\0';
     spec->contact_print_cdis = 0;
@@ -429,6 +431,7 @@ static void reset_second_step_requests(CcxParserState *state)
     spec->contact_print_cf = 0;
     spec->contact_print_cfn = 0;
     spec->contact_print_cfs = 0;
+    spec->contact_print_totals = 0;
     spec->contact_print_frequency = 1.0;
     spec->contact_print_slave[0] = '\0';
     spec->contact_print_master[0] = '\0';

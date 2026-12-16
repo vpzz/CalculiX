@@ -648,3 +648,9 @@
 - 阶段70未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数（`sqrt`/`atan`/`fabs` 等）。`PSTRESS` 幅值/相位在 `src/output/output_frd_steady.c` 中复用阶段66静态 `steady_frd_magnitude_phase` 对每个节点六个应力复分量做标量 `sqrt`/`atan` 运算，相位规则与 `PDISP` 完全相同；不调用 `atan2` 或外部数学库。节点应力数值复用既有 `ccx_analysis_evaluate_linear_results`（线性弹性积分点结果与节点外推/平均，无新增线性代数求解、迭代或矩阵分解）。
 - 新增输出仅扩展 `write_frd_steady_file` 的遍历/文本写出：`has_el_file` 纳入 `el_file_phs`，每频率点将 `PSTRESS` 的 12 个分量（6 幅值 + 6 相位）按旧 FRD 列宽用 `write_text`/`%12.5E` 写出两行节点记录；未增加任何数值积分、矩阵运算或动态内存分配（仅使用栈上 6+6 标量数组）。均复用 `FILE*` 文本输出与既有错误返回/生命周期。
 - 测试与验证：新增 `tests/core/test_core_steady_phs.c` 与 `tests/dynamics/test_dynamics_steady_phs.c` 仅使用 C 标准库字符串/数学函数与既有断言框架；未新增 Python 依赖或修改官方比较脚本/容差；保持 SPOOLES/ARPACK 为唯一外部数值库，保持无 OpenMP/pthread。
+
+## 阶段71接触总能量与 FRD CELS 的数值实现登记
+
+- 阶段71未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数（本阶段无需新增数学函数）。总接触能计算为对过滤后的接触状态 `contact_energy` 做 O(状态数) 标量累加（与逐节点写出相同的 `contact_print_selected` 过滤与错误传播），无数值积分或矩阵求解；DAT 总能量行与标题使用 `fprintf`/`write_text` 的 `%14.7E`/`%13.6E` 标量格式化，与旧程序 `e14.7`/`e13.6` 输出约定对齐。
+- FRD `CELS` 块按接触状态数分配临时数组（`malloc/free`，长度 `contact_status_count`），线性查找已记录节点号去重并累加 `contact_energy`，复杂度 O(状态数×唯一节点数)，仅含整数索引与 `double` 标量运算；节点号/状态索引校验与内存失败返回既有错误码，未新增动态模型或结果存储字段。`NSET` 过滤仅做节点集线性成员查询，与既有接触文件 `CONTACT` 块一致；输出仅通过 `write_text`/`%12.5E` 文本写出，不改变网格或其他结果数值路径。
+- 测试与验证：新增 `tests/core/test_core_contact_totals_cels.c` 与 `tests/contact/test_contact_output_totals_cels.c` 仅使用 C 标准库字符串/文件/数学函数与既有断言框架；未修改官方比较脚本/容差或引入 Python 第三方库；保持 SPOOLES/ARPACK 为唯一外部数值库，保持无 OpenMP/pthread。

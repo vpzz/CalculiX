@@ -525,8 +525,9 @@ int handle_el_file(CcxParserState *state, const CcxKeyword *keyword)
 }
 
 /*
- * 解析 *CONTACT FILE 的一行输出分量，支持 CDISP/CDIS 接触位移和
- * CSTRESS/CSTR 接触应力；CELS 接触能尚未实现，明确报错。
+ * 解析 *CONTACT FILE 的一行输出分量，支持 CDISP/CDIS 接触位移、
+ * CSTRESS/CSTR 接触应力和 CELS 接触弹簧能量；CNUM/CF/CFN/CFS 接触力或
+ * 数量分量仍明确报未实现，其他未知分量明确报错。
  * state：解析器状态；fields：数据字段；count：字段数量。
  * 返回值：成功返回 CCX_OK，出现未支持分量返回 CCX_ERR_UNSUPPORTED。
  */
@@ -547,9 +548,7 @@ int parse_contact_file_data(CcxParserState *state, char *fields[], int count)
                    ccx_names_equal(fields[i], "CSTR")) {
             state->spec->contact_file_cstress = 1;
         } else if (ccx_names_equal(fields[i], "CELS")) {
-            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "*CONTACT FILE 的 CELS 接触能输出尚未实现");
-            return state->error->code;
+            state->spec->contact_file_cels = 1;
         } else if (ccx_names_equal(fields[i], "CNUM") ||
                    ccx_names_equal(fields[i], "CF") ||
                    ccx_names_equal(fields[i], "CFN") ||
@@ -611,17 +610,22 @@ int parse_contact_print_data(CcxParserState *state, char *fields[], int count)
 }
 
 /*
- * 处理 *CONTACT PRINT 关键字：建立接触位移/接触应力 DAT 打印请求，
- * 支持 FREQUENCY、SLAVE 和 MASTER 选项。仅允许位于未结束的静力分析步内。
+ * 处理 *CONTACT PRINT 关键字：建立接触位移/接触应力/接触能量/接触力
+ * DAT 打印请求，支持 FREQUENCY、SLAVE、MASTER 和 TOTALS 选项；TOTALS
+ * 仅接受大小写不敏感的 YES（逐从节点块后追加总能量块）或 ONLY（抑制
+ * 逐从节点块，仅输出总能量与统计块），其他取值明确报错。仅允许位于
+ * 未结束的静力分析步内。
  * state：解析器状态；keyword：关键字结构。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
 int handle_contact_print(CcxParserState *state, const CcxKeyword *keyword)
 {
-    static const char *const allowed[] = {"FREQUENCY", "SLAVE", "MASTER"};
+    static const char *const allowed[] = {"FREQUENCY", "SLAVE", "MASTER",
+                                          "TOTALS"};
     const char *slave;
     const char *master;
     const char *frequency;
+    const char *totals;
     int status;
 
     if (!state->spec->has_step || !state->spec->has_static ||
@@ -683,13 +687,27 @@ int handle_contact_print(CcxParserState *state, const CcxKeyword *keyword)
             return status;
         }
     }
+    totals = find_option(keyword, "TOTALS");
+    if (totals != NULL) {
+        if (ccx_names_equal(totals, "YES")) {
+            state->spec->contact_print_totals = 1;
+        } else if (ccx_names_equal(totals, "ONLY")) {
+            state->spec->contact_print_totals = 2;
+        } else {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*CONTACT PRINT 的 TOTALS 仅支持 YES 或 ONLY");
+            return state->error->code;
+        }
+    } else {
+        state->spec->contact_print_totals = 0;
+    }
     state->contact_print_seen = 1;
     begin_block(state, BLOCK_CONTACT_PRINT);
     return CCX_OK;
 }
 
 /*
- * 处理 *CONTACT FILE 关键字：建立接触位移/接触应力 FRD 输出请求，
+ * 处理 *CONTACT FILE 关键字：建立接触位移/接触应力/接触弹簧能量 FRD 输出请求，
  * 支持 FREQUENCY、OUTPUT=3D 和 NSET 节点过滤选项。仅允许位于未结束的
  * 静力分析步内。
  * state：解析器状态；keyword：关键字结构。

@@ -38,6 +38,10 @@ int main(int argc, char *argv[])
     test_contact_cels_friction_forces();
     test_contact_cels_force_filters();
     test_contact_cels_inactive_and_tied();
+    test_contact_totals_yes_dat();
+    test_contact_totals_only_dat();
+    test_contact_totals_filters_zero_and_inactive();
+    test_contact_file_cels_frd();
     if (g_ct_failures == 0) {
         printf("接触非线性测试通过：%d 项检查\n", g_ct_checks);
     } else {

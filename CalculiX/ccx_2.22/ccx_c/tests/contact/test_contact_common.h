@@ -129,5 +129,9 @@ void test_contact_cels_cnum_linear_stats(void);
 void test_contact_cels_friction_forces(void);
 void test_contact_cels_force_filters(void);
 void test_contact_cels_inactive_and_tied(void);
+void test_contact_totals_yes_dat(void);
+void test_contact_totals_only_dat(void);
+void test_contact_totals_filters_zero_and_inactive(void);
+void test_contact_file_cels_frd(void);
 
 #endif /* TEST_CONTACT_COMMON_H */

@@ -142,7 +142,7 @@ void test_contact_print_parser_positive(void)
 /*
  * 检查 *CONTACT PRINT 新分量的解析错误边界：空块、未知分量/选项、
  * 未知主从面、重复定义、步外与非静力分析拒绝、无接触对拒绝以及
- * *CONTACT FILE 对这些分量仍明确报未实现。
+ * *CONTACT FILE 的接触力/数量分量仍明确报未实现。
  */
 void test_contact_print_parser_errors(void)
 {
@@ -156,7 +156,7 @@ void test_contact_print_parser_errors(void)
         {"contact_print_unknown.inp", "*STEP\n*STATIC\n*CONTACT PRINT\n"
          "BOGUS\n*END STEP\n", "BOGUS"},
         {"contact_print_option.inp", "*STEP\n*STATIC\n*CONTACT PRINT,"
-         "TOTALS=YES\nCELS\n*END STEP\n", "不支持选项"},
+         "GLOBAL=YES\nCELS\n*END STEP\n", "不支持选项"},
         {"contact_print_slave.inp", "*STEP\n*STATIC\n*CONTACT PRINT,"
          "SLAVE=NOPE\nCELS\n*END STEP\n", "不存在的从面"},
         {"contact_print_master.inp", "*STEP\n*STATIC\n*CONTACT PRINT,"
@@ -169,8 +169,6 @@ void test_contact_print_parser_errors(void)
          "*CONTACT PRINT\nCNUM\n*END STEP\n", "静力分析步"},
         {"contact_print_buckle.inp", "*STEP\n*BUCKLE\n1\n"
          "*CONTACT PRINT\nCF\n*END STEP\n", "静力分析步"},
-        {"contact_print_file_cels.inp", "*STEP\n*STATIC\n*CONTACT FILE\n"
-         "CELS\n*END STEP\n", "CELS"},
         {"contact_print_file_cnum.inp", "*STEP\n*STATIC\n*CONTACT FILE\n"
          "CNUM\n*END STEP\n", "CNUM"},
         {"contact_print_file_cf.inp", "*STEP\n*STATIC\n*CONTACT FILE\n"
@@ -235,7 +233,7 @@ void test_contact_print_preload_snapshot(void)
 {
     static const char *const input =
         "*STEP\n*STATIC\n"
-        "*CONTACT PRINT,FREQUENCY=0\n"
+        "*CONTACT PRINT,FREQUENCY=0,TOTALS=ONLY\n"
         "CDIS,CSTR,CELS,CNUM,CF,CFN,CFS\n"
         "*END STEP\n"
         "*STEP\n*FREQUENCY\n1\n*END STEP\n";
@@ -261,16 +259,18 @@ void test_contact_print_preload_snapshot(void)
               spec.preload_print.contact_print_cf == 1 &&
               spec.preload_print.contact_print_cfn == 1 &&
               spec.preload_print.contact_print_cfs == 1 &&
+              spec.preload_print.contact_print_totals == 2 &&
               spec.preload_print.contact_print_frequency == 0.0,
-          "预载快照应完整复制新旧接触打印请求与频率");
+          "预载快照应完整复制新旧接触打印请求、TOTALS 模式与频率");
     CHECK(spec.contact_print_cdis == 0 && spec.contact_print_cstr == 0 &&
               spec.contact_print_cels == 0 &&
               spec.contact_print_cnum == 0 &&
               spec.contact_print_cf == 0 &&
               spec.contact_print_cfn == 0 &&
               spec.contact_print_cfs == 0 &&
+              spec.contact_print_totals == 0 &&
               spec.contact_print_frequency == 1.0,
-          "第二分析步开始时应复位全部接触打印分量标志与频率");
+          "第二分析步开始时应复位全部接触打印分量标志、TOTALS 模式与频率");
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
 }

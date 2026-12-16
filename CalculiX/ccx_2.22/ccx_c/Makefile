@@ -113,6 +113,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_base_motion.c \
 	tests/core/test_core_modal_base_motion.c \
 	tests/core/test_core_contact_print.c \
+	tests/core/test_core_contact_totals_cels.c \
 	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_HEADER = tests/solids/test_solids_common.h
@@ -203,6 +204,7 @@ CONTACT_TEST_SOURCES = \
 	tests/contact/test_contact_blocks_laws.c \
 	tests/contact/test_contact_output.c \
 	tests/contact/test_contact_energy_force.c \
+	tests/contact/test_contact_output_totals_cels.c \
 	tests/contact/test_contact_main.c
 CONTACT_TEST_BIN = $(TEST_DIR)/test_contact
 DYNAMICS_TEST_HEADER = tests/dynamics/test_dynamics_common.h

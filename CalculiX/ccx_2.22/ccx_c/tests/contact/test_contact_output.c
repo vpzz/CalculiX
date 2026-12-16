@@ -21,7 +21,7 @@ void test_contact_output_parser(void)
                         "*CONTACT PRINT,FREQUENCY=2,SLAVE=SSLAV,"
                         "MASTER=SMAST\nCDIS,CSTR,CELS,CNUM,CF,CFN,CFS\n"
                         "*CONTACT FILE,FREQUENCY=3,OUTPUT=3D,NSET=NSLAV\n"
-                        "CDISP,CSTRESS\n*END STEP\n",
+                        "CDISP,CSTRESS,CELS\n*END STEP\n",
                         CT_STACK_PREFIX, CT_ELEMENTS, CT_BOUNDARY_STACK,
                         CT_PROPERTIES, CT_CONTACT_NORMAL) < (int)sizeof(text),
                "构造接触输出解析输入失败");
@@ -41,6 +41,7 @@ void test_contact_output_parser(void)
              "*CONTACT PRINT 分量、频率和面过滤选项应正确保存");
     CT_CHECK(spec.contact_file_cdisp == 1 &&
                  spec.contact_file_cstress == 1 &&
+                 spec.contact_file_cels == 1 &&
                  fabs(spec.contact_file_frequency - 3.0) < 1.0e-12 &&
                  strcmp(spec.contact_file_nset, "NSLAV") == 0,
              "*CONTACT FILE 分量、频率和 NSET 过滤选项应正确保存");
@@ -105,7 +106,7 @@ void test_contact_output_parser(void)
                             "FREQUENCY=2\n"
                             "CDIS,CSTR,CELS,CNUM,CF,CFN,CFS\n"
                             "*CONTACT FILE,NSET=NSLAV,FREQUENCY=3\n"
-                            "CDISP,CSTRESS\n*END STEP\n"
+                            "CDISP,CSTRESS,CELS\n*END STEP\n"
                             "*STEP\n*FREQUENCY\n1\n*END STEP\n",
                             CT_STACK_PREFIX, CT_ELEMENTS, CT_BOUNDARY_STACK,
                             CT_PROPERTIES, surfaces) < (int)sizeof(text),
@@ -123,6 +124,7 @@ void test_contact_output_parser(void)
                  spec.contact_print_cfs == 0 &&
                  spec.contact_file_cdisp == 0 &&
                  spec.contact_file_cstress == 0 &&
+                 spec.contact_file_cels == 0 &&
                  fabs(spec.contact_print_frequency - 1.0) < 1.0e-12 &&
                  fabs(spec.contact_file_frequency - 1.0) < 1.0e-12 &&
                  spec.contact_print_slave[0] == '\0' &&
@@ -136,10 +138,6 @@ void test_contact_output_parser(void)
         "ct_err_print_label.inp",
         "*STEP\n*STATIC\n*CONTACT PRINT\nBOGUS\n*END STEP\n", "BOGUS",
         "*CONTACT PRINT 的未知分量应报错");
-    expect_contact_output_error(
-        "ct_err_print_cels_file.inp",
-        "*STEP\n*STATIC\n*CONTACT FILE\nCELS\n*END STEP\n", "CELS",
-        "*CONTACT FILE 的 CELS 仍应明确报未实现");
     {
         CcxModel alias_model;
         CcxAnalysisSpec alias_spec;
@@ -169,7 +167,7 @@ void test_contact_output_parser(void)
     }
     expect_contact_output_error(
         "ct_err_print_option.inp",
-        "*STEP\n*STATIC\n*CONTACT PRINT,TOTALS=YES\nCDIS\n*END STEP\n",
+        "*STEP\n*STATIC\n*CONTACT PRINT,GLOBAL=YES\nCDIS\n*END STEP\n",
         "不支持选项", "*CONTACT PRINT 的未知选项应报错");
     expect_contact_output_error(
         "ct_err_print_slave.inp",
@@ -192,10 +190,6 @@ void test_contact_output_parser(void)
         "ct_err_file_label.inp",
         "*STEP\n*STATIC\n*CONTACT FILE\nFOO\n*END STEP\n", "不支持输出项",
         "*CONTACT FILE 的未知分量应报错");
-    expect_contact_output_error(
-        "ct_err_file_cels.inp",
-        "*STEP\n*STATIC\n*CONTACT FILE\nCELS\n*END STEP\n", "CELS",
-        "*CONTACT FILE 的 CELS 应明确报未实现");
     expect_contact_output_error(
         "ct_err_file_option.inp",
         "*STEP\n*STATIC\n*CONTACT FILE,GLOBAL=YES\nCSTRESS\n*END STEP\n",

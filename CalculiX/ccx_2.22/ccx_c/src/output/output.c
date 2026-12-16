@@ -321,6 +321,7 @@ static void apply_preload_print_snapshot(CcxAnalysisSpec *target,
     target->contact_print_cf = spec->preload_print.contact_print_cf;
     target->contact_print_cfn = spec->preload_print.contact_print_cfn;
     target->contact_print_cfs = spec->preload_print.contact_print_cfs;
+    target->contact_print_totals = spec->preload_print.contact_print_totals;
     target->contact_print_frequency =
         spec->preload_print.contact_print_frequency;
     memcpy(target->contact_print_slave,

@@ -519,8 +519,131 @@ failure:
 }
 
 /*
+ * 判断单个节点号是否通过 *CONTACT FILE 的 NSET 节点过滤。
+ * model：模型；set_index：节点集索引，CCX_INDEX_NONE 表示不过滤；
+ * node_id：节点号。
+ * 返回值：无需过滤或节点号属于集合返回 1，否则返回 0。
+ */
+static int frd_contact_node_selected(const CcxModel *model,
+                                     ccx_int set_index, ccx_int node_id)
+{
+    size_t k;
+
+    if (set_index == CCX_INDEX_NONE) {
+        return 1;
+    }
+    for (k = 0; k < (size_t)model->node_sets[set_index].count; ++k) {
+        if (model->node_sets[set_index].ids[k] == node_id) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/*
+ * 写出 FRD 的 CELS 接触弹簧能量标量块。
+ * model：模型；spec：分析请求；result：静力结果；file：输出文件；
+ * error：错误对象。仅当 contact_file_frequency 非零且请求 contact_file_cels
+ * 时写出：块头 ` -4  CELS        1    1`、分量行
+ * ` -5  CELS        1    1    0    0`，随后按接触状态中从节点首次出现
+ * 顺序每节点一行（` -1` + 10 宽节点号 + `%12.5E`），节点值为该节点
+ * 全部接触状态接触弹簧能量之和（同一节点多条状态求和），未激活节点
+ * 能量为零；非从节点不输出行。NSET 过滤沿用接触文件节点集合规则，
+ * 仅保留属于集合的从节点；最后写 ` -3` 块结束标记。
+ * 返回值：成功返回 CCX_OK，节点集合或状态无效返回 CCX_ERR_MODEL，
+ * 内存不足返回 CCX_ERR_MEMORY，写入失败返回 CCX_ERR_IO。
+ */
+static int write_frd_contact_cels(const CcxModel *model,
+                                  const CcxAnalysisSpec *spec,
+                                  const CcxStaticResult *result, FILE *file,
+                                  CcxError *error)
+{
+    ccx_int set_index = CCX_INDEX_NONE;
+    size_t status_count = (size_t)result->contact_status_count;
+    ccx_int *node_ids = NULL;
+    double *energies = NULL;
+    size_t unique_count = 0;
+    size_t i;
+
+    if (spec->contact_file_frequency == 0.0 || !spec->contact_file_cels) {
+        return CCX_OK;
+    }
+    if (spec->contact_file_nset[0] != '\0') {
+        set_index = ccx_model_find_node_set(model, spec->contact_file_nset);
+        if (set_index == CCX_INDEX_NONE) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "接触文件输出的节点过滤集合不存在");
+            return error->code;
+        }
+    }
+    if (status_count > 0) {
+        node_ids = (ccx_int *)malloc(status_count * sizeof(*node_ids));
+        energies = (double *)malloc(status_count * sizeof(*energies));
+        if (node_ids == NULL || energies == NULL) {
+            free(node_ids);
+            free(energies);
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配 FRD 接触弹簧能量输出缓冲区失败");
+            return error->code;
+        }
+        for (i = 0; i < status_count; ++i) {
+            const CcxContactStatus *status = &result->contact_statuses[i];
+            ccx_int node_id;
+            size_t k;
+
+            if (status->slave_node_index < 0 ||
+                status->slave_node_index >= model->node_count) {
+                free(node_ids);
+                free(energies);
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "接触状态的从节点索引越界");
+                return error->code;
+            }
+            node_id = model->nodes[status->slave_node_index].id;
+            if (!frd_contact_node_selected(model, set_index, node_id)) {
+                continue;
+            }
+            for (k = 0; k < unique_count; ++k) {
+                if (node_ids[k] == node_id) {
+                    break;
+                }
+            }
+            if (k < unique_count) {
+                energies[k] += status->contact_energy;
+            } else {
+                node_ids[unique_count] = node_id;
+                energies[unique_count] = status->contact_energy;
+                ++unique_count;
+            }
+        }
+    }
+    if (write_text(file, " -4  CELS        1    1\n"
+                         " -5  CELS        1    1    0    0\n") == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < unique_count; ++i) {
+        if (write_text(file, " -1%10" PRId64 "%12.5E\n", node_ids[i],
+                       energies[i]) == EOF) {
+            goto failure;
+        }
+    }
+    if (write_text(file, " -3\n") == EOF) {
+        goto failure;
+    }
+    free(node_ids);
+    free(energies);
+    return CCX_OK;
+
+failure:
+    free(node_ids);
+    free(energies);
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入 FRD 接触弹簧能量结果失败");
+    return error->code;
+}
+
+/*
  * 写出完整 FRD 文件：网格、步长记录以及请求的位移、转角、应力、应变、
- * 等效塑性应变和反力块。
+ * 等效塑性应变、反力和接触块（含 CELS 标量块）。
  * model：模型；spec：分析请求；result：静力结果；file：输出文件；
  * error：错误对象。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
@@ -538,7 +661,8 @@ int write_frd_file(const CcxModel *model, const CcxAnalysisSpec *spec,
     }
     contact_file = (spec->contact_file_frequency != 0.0 &&
                     (spec->contact_file_cdisp ||
-                     spec->contact_file_cstress)) ? 1 : 0;
+                     spec->contact_file_cstress ||
+                     spec->contact_file_cels)) ? 1 : 0;
     if (spec->node_file_u || spec->node_file_rot || spec->node_file_nt ||
         spec->node_file_rf || spec->el_file_s || spec->el_file_e ||
         spec->el_file_peeq || contact_file) {
@@ -592,6 +716,10 @@ int write_frd_file(const CcxModel *model, const CcxAnalysisSpec *spec,
     }
     if (contact_file) {
         status = write_frd_contact(model, spec, result, file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        status = write_frd_contact_cels(model, spec, result, file, error);
         if (status != CCX_OK) {
             return status;
         }

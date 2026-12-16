@@ -712,9 +712,10 @@ static int finish_block(CcxParserState *state)
     if (status == CCX_OK && state->block == BLOCK_CONTACT_FILE &&
         state->spec->contact_file_frequency != 0.0 &&
         !state->spec->contact_file_cdisp &&
-        !state->spec->contact_file_cstress) {
+        !state->spec->contact_file_cstress &&
+        !state->spec->contact_file_cels) {
         ccx_error_set(state->error, CCX_ERR_INPUT, line,
-                      "*CONTACT FILE 的输出项必须包含 CDISP 或 CSTRESS");
+                      "*CONTACT FILE 的输出项必须包含 CDISP、CSTRESS 或 CELS");
         status = state->error->code;
     }
     if (status == CCX_OK && state->block == BLOCK_KINEMATIC) {
@@ -1425,7 +1426,8 @@ static int validate_final_state(CcxParserState *state)
         }
     }
     if (((state->spec->contact_file_cdisp ||
-          state->spec->contact_file_cstress) &&
+          state->spec->contact_file_cstress ||
+          state->spec->contact_file_cels) &&
          state->spec->contact_file_frequency != 0.0) ||
         ((state->spec->contact_print_cdis ||
           state->spec->contact_print_cstr ||

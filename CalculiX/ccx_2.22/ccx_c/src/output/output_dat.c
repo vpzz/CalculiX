@@ -897,11 +897,13 @@ static int write_dat_contact(const CcxModel *model,
 }
 
 /*
- * 按 *CONTACT PRINT 请求在 DAT 文件中写出接触位移和接触应力块。
- * CDIS 块每行给出从节点号、法向相对接触位移（即间隙 COPEN）以及局部
- * 切向基下的两个相对位移分量；CSTR 块每行给出从节点号、接触压力以及
- * 局部切向基下的两个切向接触应力分量。未激活从节点仍输出，压力和切向
- * 应力为零；可通过 SLAVE/MASTER 面过滤记录。
+ * 按 *CONTACT PRINT 请求在 DAT 文件中写出接触位移、接触应力、逐从节点
+ * 接触能块及其后的总量统计块。CDIS 块每行给出从节点号、法向相对接触
+ * 位移（即间隙 COPEN）以及局部切向基下的两个相对位移分量；CSTR 块每行
+ * 给出从节点号、接触压力以及局部切向基下的两个切向接触应力分量。未激活
+ * 从节点仍输出，压力和切向应力为零；可通过 SLAVE/MASTER 面过滤记录。
+ * 当 TOTALS=ONLY（contact_print_totals==2）时抑制 CDIS/CSTR 逐从节点块，
+ * 仅由后续扩展接口写出总接触能及 CNUM/CF/CFN/CFS 统计块。
  * model：模型；spec：分析请求；result：静力结果；file：输出文件；
  * error：错误对象。
  * 返回值：成功返回 CCX_OK，接触对无效或写入失败返回相应错误码。
@@ -917,7 +919,7 @@ static int write_dat_contact_print(const CcxModel *model,
     if (spec->contact_print_frequency == 0.0) {
         return CCX_OK;
     }
-    if (spec->contact_print_cdis) {
+    if (spec->contact_print_cdis && spec->contact_print_totals != 2) {
         if (write_text(file,
                        "\n relative contact displacement (slave node,"
                        "normal,tang1,tang2) for all contact elements and "
@@ -945,7 +947,7 @@ static int write_dat_contact_print(const CcxModel *model,
             }
         }
     }
-    if (spec->contact_print_cstr) {
+    if (spec->contact_print_cstr && spec->contact_print_totals != 2) {
         if (write_text(file,
                        "\n contact stress (slave node,press,tang1,tang2) "
                        "for all contact elements and time %14.7E\n\n",

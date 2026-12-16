@@ -41,6 +41,37 @@ int contact_print_selected(const CcxModel *model,
 }
 
 /*
+ * 计算经过 SLAVE/MASTER 面过滤后的全部从节点接触弹簧能量之和。
+ * model：模型；spec：分析请求；result：静力结果；total：输出总能量，
+ * 无匹配状态时为 0；error：错误对象。
+ * 返回值：成功返回 CCX_OK，接触对索引无效或状态引用错误返回相应错误码。
+ */
+static int contact_print_total_energy(const CcxModel *model,
+                                      const CcxAnalysisSpec *spec,
+                                      const CcxStaticResult *result,
+                                      double *total, CcxError *error)
+{
+    ccx_int i;
+
+    *total = 0.0;
+    for (i = 0; i < result->contact_status_count; ++i) {
+        const CcxContactStatus *contact = &result->contact_statuses[i];
+        int include = 0;
+        int status;
+
+        status = contact_print_selected(model, spec, contact, &include,
+                                        error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        if (include) {
+            *total += contact->contact_energy;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
  * 按旧程序统计块格式写出六个实数分量行。
  * file：输出文件；values：至少包含 count 个数值的数组；count：分量数
  * （期望 3 或 6）；error：错误对象。
@@ -81,7 +112,8 @@ failure:
  * 写出 *CONTACT PRINT 的 CELS 接触弹簧能量逐从节点块。
  * model：模型；spec：分析请求；result：静力结果；file：输出文件；
  * error：错误对象。每行给出从节点号和该节点接触弹簧能量，未激活节点
- * 能量为零；按 SLAVE/MASTER 面过滤；无匹配状态时仅输出标题。
+ * 能量为零；按 SLAVE/MASTER 面过滤；无匹配状态时仅输出标题。当
+ * TOTALS=ONLY（contact_print_totals==2）时不写逐节点标题和数据行。
  * 返回值：成功返回 CCX_OK，接触对无效或写入失败返回相应错误码。
  */
 static int write_dat_contact_cels(const CcxModel *model,
@@ -91,6 +123,9 @@ static int write_dat_contact_cels(const CcxModel *model,
 {
     ccx_int i;
 
+    if (spec->contact_print_totals == 2) {
+        return CCX_OK;
+    }
     if (write_text(file,
                    "\n contact spring energy (slave node,energy) for all "
                    "contact elements and time %14.7E\n\n",
@@ -122,6 +157,41 @@ static int write_dat_contact_cels(const CcxModel *model,
 failure:
     ccx_error_set(error, CCX_ERR_IO, 0, "写入 .dat 接触弹簧能量块失败");
     return error->code;
+}
+
+/*
+ * 写出 *CONTACT PRINT 的总接触弹簧能量块。
+ * model：模型；spec：分析请求；result：静力结果；file：输出文件；
+ * error：错误对象。仅在 TOTALS=YES（1）或 TOTALS=ONLY（2）时写出；
+ * 总能量为经过 SLAVE/MASTER 面过滤后全部从节点接触能之和，无匹配状态
+ * 时为有限零值。标题和数值格式与旧程序 write(5,125)/write(5,'(6x,1p,1x,e13.6)')
+ * 对齐：标题行 ` total contact spring energy for time %14.7E`，数值行
+ * 7 个空格后接 `%13.6E`。
+ * 返回值：成功返回 CCX_OK，接触对无效或写入失败返回相应错误码。
+ */
+static int write_dat_contact_total_energy(const CcxModel *model,
+                                          const CcxAnalysisSpec *spec,
+                                          const CcxStaticResult *result,
+                                          FILE *file, CcxError *error)
+{
+    double total;
+    int status;
+
+    if (spec->contact_print_totals == 0) {
+        return CCX_OK;
+    }
+    status = contact_print_total_energy(model, spec, result, &total, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (write_text(file,
+                   "\n total contact spring energy for time %14.7E\n\n",
+                   spec->step_time) == EOF ||
+        write_text(file, "       %13.6E\n", total) == EOF) {
+        ccx_error_set(error, CCX_ERR_IO, 0, "写入 .dat 总接触弹簧能量块失败");
+        return error->code;
+    }
+    return CCX_OK;
 }
 
 /*
@@ -369,10 +439,13 @@ failure:
 }
 
 /*
- * 按固定顺序写出 *CONTACT PRINT 新增的 CELS、CNUM、CF、CFN、CFS 块。
+ * 按固定顺序写出 *CONTACT PRINT 新增的 CELS（含可选总能量块）、CNUM、
+ * CF、CFN、CFS 块。
  * model：模型；spec：分析请求；result：静力结果；file：输出文件；
  * error：错误对象。各块仅在其请求标志置位时写出，块顺序固定为
- * CELS、CNUM、CF、CFN、CFS，位于既有 CDIS/CSTR 块之后。
+ * CELS 逐从节点块（TOTALS=ONLY 时省略）、总接触能块（TOTALS=YES/ONLY
+ * 时）、CNUM、CF、CFN、CFS，位于既有 CDIS/CSTR 块之后；CNUM/CF/CFN/CFS
+ * 为总量统计块，不受 TOTALS=ONLY 抑制。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
 int write_dat_contact_extended(const CcxModel *model,
@@ -384,6 +457,11 @@ int write_dat_contact_extended(const CcxModel *model,
 
     if (spec->contact_print_cels) {
         status = write_dat_contact_cels(model, spec, result, file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        status = write_dat_contact_total_energy(model, spec, result, file,
+                                                error);
         if (status != CCX_OK) {
             return status;
         }

@@ -109,5 +109,9 @@ void test_modal_base_motion_modal_spec_lifecycle(void);
 void test_contact_print_parser_positive(void);
 void test_contact_print_parser_errors(void);
 void test_contact_print_preload_snapshot(void);
+void test_contact_totals_parser_positive(void);
+void test_contact_totals_parser_errors(void);
+void test_contact_file_cels_parser(void);
+void test_contact_totals_lifecycle(void);
 
 #endif /* TEST_CORE_COMMON_H */
