@@ -794,3 +794,9 @@
 - 独立 `*DISTRIBUTING COUPLING` 方程：对每个 DCOUP3D 参考节点与所列节点（节点集按集合成员顺序展开、重复项拒绝）生成 3 个平移自由度方程 `Σ_i w_i u_i - W u_ref = 0`，`W=Σw_i` 且非零；依赖自由度取首个非零权重节点（首个从节点），参考节点为独立项；同一耦合中重复节点拒绝，不同耦合依赖自由度重复在解析末报错，重叠从节点作为其他方程的独立项时由既有 MPC 递归展开处理。方程在活动掩码中激活全部引用自由度，参考节点 3 个平移自由度由 DCOUP3D 激活；DCOUP3D 单元本身无刚度/质量/结果积分，所有装配/结果/输出路径跳过。该方程与旧程序 `distributingcouplings.f` 的首节点依赖、参考节点系数 `-W` 及自由度 1～3 生成方式一致；静力解与按权重分配到节点的集中力模型等价。
 - `*NODE PRINT,TOTALS` 物理与格式：总计为所选 `NSET` 节点（无 NSET 时为全部节点）三个平移反力分量之和；`TOTALS=YES` 先按既有格式输出逐节点 `forces (fx,fy,fz) for set <集合> and time <时间>` 块再输出 `total force (fx,fy,fz) for set <集合> and time <时间>` 块，`TOTALS=ONLY` 仅输出总计块；总计块标题时间采用旧 `E14.7` 归一化尾数格式，数值行 `6 空格 + 3×%14.6E`（每项对正数含前导空格等价于旧 `1x,E13.6`）；集合名保持模型定义名（如 FIX），与 U/ROT 共存时仅 RF 产生总计。
 - 边界：ORIENTATION 仅用于 `*COUPLING,*DISTRIBUTING`，不用于 `*KINEMATIC`；方向只支持常量矩形（含额外旋转）和圆柱参考点方向，不支持引用 `*DISTRIBUTION` 的方向；DCOUP3D 仅支持线性静力及既有 MPC 可用的弹性/模态/动力路径，不支持几何/材料非线性、接触/绑定；`*NODE PRINT,TOTALS` 仅线性静力 RF，不支持总计 `NO` 或其他分量/非静力步。
+
+## 阶段91 热应变 FRD 物理约定
+
+- 热应变定义与旧程序 `frd.c` 一致：节点热应变 `ε_th = ε_total - ε_mech`，其中 `ε_total` 为总应变（线性静力结果节点平均总应变），`ε_mech = ε_total - ε_th` 为扣除热应变后的机械应变。各单元积分点热应变沿用既有 `solid_point_thermal_strain`、壳 `shell_thermal_strain`、梁/桁架 `ccx_elastic_thermal_strain` 结果（含温度相关 secant 膨胀、各向异性/正交膨胀与材料方向旋转，二维平面应力/平面应变/轴对称约定一致），由积分点机械应变经实体节点外推、壳积分点平均、梁/桁架/节点权重平均得到节点机械应变；无温度变化且无热膨胀时热应变为零。
+- FRD 块约定：`THSTRAIN` 六分量顺序为 `THXX,THYY,THZZ,THXY,THYZ,THZX`；`MESTRAIN` 为 `MEXX,MEYY,MEZZ,MEXY,MEYZ,MEZX`；`TOSTRAIN` 沿用既有 `EXX,EYY,EZZ,EXY,EYZ,EZX`。内部六分量为 `xx,yy,zz,xy,xz,yz`，FRD 输出时按既有 `TOSTRAIN` 分量映射写出（`xy,yz,zx` 对应内部 `3,5,4`）。剪切分量沿用 `output_frd.c` 静态总应变既有写法（内部工程剪应变，不折半）；稳态频响独立写出器既有折半约定不在本阶段变更。由于总应变、机械应变、热应变三者采用同一约定，节点热应变可直接由两者相减，单位与数值与旧程序 THSTRAIN 参考（beamt，剪分量为零）一致。
+- 支持范围：线性静力及静力预载路径的实体（三维/二维/轴对称，含各向异性/温度相关膨胀和材料方向）、壳/复合壳、梁、桁架；非线性静力（几何非线性、材料非线性、接触/绑定）明确拒绝；`*EL FILE,THE` 不改变既有 S/E/PEEQ/RF 块物理含义。

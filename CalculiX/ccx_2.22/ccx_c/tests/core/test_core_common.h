@@ -129,5 +129,6 @@ void test_perturbation_parser(void);
 void test_stage90_coupling_orientation_parser(void);
 void test_stage90_distributing_coupling_parser(void);
 void test_stage90_node_print_totals_parser(void);
+void test_stage91_el_file_the(void);
 
 #endif /* TEST_CORE_COMMON_H */

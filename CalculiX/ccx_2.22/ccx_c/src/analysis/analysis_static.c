@@ -377,6 +377,14 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
     int any_temperature;
     CcxSolverInfo solver_info;
 
+    if (spec->el_file_the &&
+        (spec->nlgeom || ccx_model_has_material_nonlinearity(model) ||
+         model->contact_pair_count > 0 || model->tie_count > 0)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "*EL FILE 的 THE 输出仅支持线性静力路径，不支持几何非线性、"
+                      "材料非线性或接触/绑定组合");
+        return error->code;
+    }
     if (spec->nlgeom || ccx_model_has_material_nonlinearity(model) ||
         model->contact_pair_count > 0 || model->tie_count > 0) {
         for (i = 0; i < (size_t)model->element_count; ++i) {
@@ -1023,6 +1031,8 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
                                             sizeof(*result->nodal_stress));
     result->nodal_strain = (double *)calloc((size_t)model->node_count * 6,
                                             sizeof(*result->nodal_strain));
+    result->nodal_mechanical_strain = (double *)calloc(
+        (size_t)model->node_count * 6, sizeof(*result->nodal_mechanical_strain));
     result->element_axial_stress =
         (double *)calloc((size_t)model->element_count,
                          sizeof(*result->element_axial_stress));
@@ -1038,6 +1048,7 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
     if (result->displacements == NULL || result->rotations == NULL ||
         result->reactions == NULL || result->reaction_moments == NULL ||
         result->nodal_stress == NULL || result->nodal_strain == NULL ||
+        result->nodal_mechanical_strain == NULL ||
         result->element_axial_stress == NULL ||
         result->element_axial_force == NULL ||
         result->element_ip_offset == NULL ||
@@ -1070,8 +1081,11 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
             (double *)calloc(alloc_ip * 6, sizeof(*result->element_stress));
         result->element_strain =
             (double *)calloc(alloc_ip * 6, sizeof(*result->element_strain));
+        result->element_mechanical_strain = (double *)calloc(
+            alloc_ip * 6, sizeof(*result->element_mechanical_strain));
     }
-    if (result->element_stress == NULL || result->element_strain == NULL) {
+    if (result->element_stress == NULL || result->element_strain == NULL ||
+        result->element_mechanical_strain == NULL) {
         ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配单元积分点结果数组失败");
         status = error->code;
         goto cleanup;

@@ -1343,6 +1343,7 @@ int ccx_shell_integration_results(const CcxShellGeometry *geometry,
     double bs[2][CCX_MAX_ELEMENT_DOFS];
     double local_strain[6];
     double local_stress[6];
+    double local_mechanical[6];
     double mechanical_strain[3];
     double thermal_strain[6];
     double shape[CCX_MAX_ELEMENT_NODES];
@@ -1405,8 +1406,8 @@ int ccx_shell_integration_results(const CcxShellGeometry *geometry,
         }
         for (i = 0; i < 3; ++i) {
             mechanical_strain[i] = local_strain[i];
-            thermal_strain[i] = 0.0;
         }
+        memset(thermal_strain, 0, sizeof(thermal_strain));
         if (nodal_temperature_change != NULL) {
             delta_temperature = 0.0;
             for (i = 0; i < geometry->node_count; ++i) {
@@ -1446,11 +1447,20 @@ int ccx_shell_integration_results(const CcxShellGeometry *geometry,
         local_strain[5] = 0.0;
         local_stress[4] = 0.0;
         local_stress[5] = 0.0;
+        memset(local_mechanical, 0, sizeof(local_mechanical));
+        local_mechanical[0] = mechanical_strain[0];
+        local_mechanical[1] = mechanical_strain[1];
+        local_mechanical[3] = mechanical_strain[2];
+        local_mechanical[2] = -thermal_strain[2];
+        local_mechanical[4] = -thermal_strain[4];
+        local_mechanical[5] = -thermal_strain[5];
         memset(&points[p], 0, sizeof(points[p]));
         points[p].natural[0] = rule_points[p].natural[0];
         points[p].natural[1] = rule_points[p].natural[1];
         points[p].weight = rule_points[p].weight * jacobian;
         shell_transform_result(geometry->axes, local_strain, points[p].strain, 1);
+        shell_transform_result(geometry->axes, local_mechanical,
+                               points[p].mechanical_strain, 1);
         shell_transform_result(geometry->axes, local_stress, points[p].stress, 0);
     }
     *point_count = rule_count;

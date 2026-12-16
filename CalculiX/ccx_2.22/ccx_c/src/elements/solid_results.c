@@ -112,6 +112,7 @@ int ccx_solid_integration_results(const CcxSolidGeometry *geometry,
         }
         for (i = 0; i < CCX_SOLID_COMPONENTS; ++i) {
             mechanical_strain[i] = result->strain[i] - thermal_strain[i];
+            result->mechanical_strain[i] = mechanical_strain[i];
         }
         for (i = 0; i < CCX_SOLID_COMPONENTS; ++i) {
             result->stress[i] = 0.0;
@@ -152,6 +153,8 @@ int ccx_solid_integration_results(const CcxSolidGeometry *geometry,
                 result->strain[2] = mechanical_ezz + shape_temperature;
             }
             result->stress[2] = 0.0;
+            result->mechanical_strain[2] =
+                result->strain[2] - shape_temperature;
         }
     }
     *point_count = rule->point_count;

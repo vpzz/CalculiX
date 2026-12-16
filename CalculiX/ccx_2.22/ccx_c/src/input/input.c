@@ -615,6 +615,13 @@ static int finish_block(CcxParserState *state)
             ccx_error_set(state->error, CCX_ERR_INPUT, line,
                           "*BEAM SECTION 缺少截面尺寸行");
             status = state->error->code;
+        } else if (ccx_model_find_material(state->model,
+                                          state->section_material) ==
+                   CCX_INDEX_NONE) {
+            status = append_pending_beam_section(state, state->error);
+            if (status != CCX_OK) {
+                stamp_error_line(state);
+            }
         } else {
             status = ccx_model_add_beam_section_offset(
                 state->model, state->section_elset, state->section_material,
@@ -685,10 +692,11 @@ static int finish_block(CcxParserState *state)
     }
     if (status == CCX_OK && state->block == BLOCK_EL_FILE &&
         !state->spec->el_file_s && !state->spec->el_file_e &&
+        !state->spec->el_file_the &&
         !state->spec->el_file_phs && !state->spec->el_file_peeq &&
         !state->spec->el_file_ener) {
         ccx_error_set(state->error, CCX_ERR_INPUT, line,
-                      "*EL FILE 的输出项必须包含 S、E、PHS、PEEQ 或 ENER");
+                      "*EL FILE 的输出项必须包含 S、E、THE、PHS、PEEQ 或 ENER");
         status = state->error->code;
     }
     if (status == CCX_OK && state->block == BLOCK_NODE_FILE &&

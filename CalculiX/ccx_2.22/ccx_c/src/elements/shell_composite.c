@@ -1109,6 +1109,8 @@ int shell_composite_integration_results(
         double bending[3];
         double average_strain[3] = {0.0, 0.0, 0.0};
         double average_stress[3] = {0.0, 0.0, 0.0};
+        double average_thermal[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        double local_mechanical[6];
         double total_thickness = 0.0;
         double delta_temperature = 0.0;
 
@@ -1187,6 +1189,9 @@ int shell_composite_integration_results(
                 average_strain[i] += layer_strain[i] * t;
                 average_stress[i] += layer_stress[i] * t;
             }
+            for (i = 0; i < 6; ++i) {
+                average_thermal[i] += thermal_strain[i] * t;
+            }
             total_thickness += t;
         }
         if (!(total_thickness > 0.0) || !isfinite(total_thickness)) {
@@ -1197,6 +1202,9 @@ int shell_composite_integration_results(
             average_strain[i] /= total_thickness;
             average_stress[i] /= total_thickness;
         }
+        for (i = 0; i < 6; ++i) {
+            average_thermal[i] /= total_thickness;
+        }
         memset(local_strain, 0, sizeof(local_strain));
         memset(local_stress, 0, sizeof(local_stress));
         local_strain[0] = average_strain[0];
@@ -1205,12 +1213,17 @@ int shell_composite_integration_results(
         local_stress[0] = average_stress[0];
         local_stress[1] = average_stress[1];
         local_stress[3] = average_stress[2];
+        for (i = 0; i < 6; ++i) {
+            local_mechanical[i] = local_strain[i] - average_thermal[i];
+        }
         memset(&points[p], 0, sizeof(points[p]));
         points[p].natural[0] = rule_points[p].natural[0];
         points[p].natural[1] = rule_points[p].natural[1];
         points[p].weight = rule_points[p].weight * jacobian;
         shell_transform_result(geometry->axes, local_strain,
                                points[p].strain, 1);
+        shell_transform_result(geometry->axes, local_mechanical,
+                               points[p].mechanical_strain, 1);
         shell_transform_result(geometry->axes, local_stress,
                                points[p].stress, 0);
     }

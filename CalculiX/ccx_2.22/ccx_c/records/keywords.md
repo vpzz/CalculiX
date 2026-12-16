@@ -222,3 +222,9 @@
 - 上表 `*COUPLING` 行按阶段90更新：新增 `ORIENTATION=名称` 选项，仅允许与紧随的 `*DISTRIBUTING` 组合（与 `*KINEMATIC` 组合明确报尚未支持）；方向必须已定义，空值/未知方向/引用 `*DISTRIBUTION` 的方向明确报错；方向保存到分布耦合定义，用于参考节点载荷和力矩的局部方向变换；`REF NODE`、`SURFACE`、`CONSTRAINT NAME`、`*DISTRIBUTING` 自由度范围规则保持。
 - 上表新增/更新独立 `*DISTRIBUTING COUPLING`（位于 `*STEP` 前，`ELSET=名称` 必填非空且必须恰好包含一个 `DCOUP3D` 单元；数据行 `节点号或节点集,权重`，权重有限、总权重非零、至少一行、节点/集合在解析结束前存在，节点集可稍后定义，重复节点/集合/单元/依赖自由度明确报错）；新增单元类型 `DCOUP3D`（`*ELEMENT,TYPE=DCOUP3D,ELSET=...` 单节点、节点可后定义、零刚度/零质量/无积分点，接受指向其集合的 `*SOLID SECTION` 但忽略材料属性）；为该单元生成平移自由度 1～3 的 `Σ w_i u_i - W u_ref = 0` 齐次方程；与 `*KINEMATIC` 的 `*COUPLING` 机制互不混用。
 - 上表 `*NODE PRINT` 行按阶段90更新：新增大小写不敏感 `TOTALS=YES|ONLY`（不支持 `TOTALS=NO`；空/非法/重复/与 `TIMEPOINTS` 或非允许步类型冲突明确报错）；仅线性静力分析步 `RF` 分量支持，`YES` 在逐节点 RF 块后输出 `total force (fx,fy,fz) for set <名> and time <时间>` 块，`ONLY` 抑制逐节点 RF 块仅输出总计块；与 `U/ROT/NT` 共存时仅 RF 输出总计，非 RF 单独请求总计报错；预载步快照复制并随第二分析步复位。历史关键字表原文保留，以本节为准。
+
+## 阶段91 热应变输出与嵌套集合/材料前向引用关键字更新
+
+- `*EL FILE` 行新增数据项 `THE`（大小写不敏感，仅允许静力分析步；动力/模态/屈曲/稳态/频率步明确报错），请求节点平均热应变 FRD `THSTRAIN` 块并隐式输出 `TOSTRAIN`/`MESTRAIN`；`THE` 与 `S`/`E`/`PEEQ`/`ENER`/`NOE` 共存规则沿用既有块输出规则；缺失数据项校验消息纳入 THE。`*EL PRINT,THE` 明确报“尚未实现”。
+- `*ELSET` 数据行按阶段91扩展：除直接单元号外，字段可为已定义单元集合名（大小写不敏感），解析时按出现顺序把被引用集合成员加入当前集合，拒绝不存在的集合、自身引用和重复成员；`GENERATE` 规则不变。
+- `*BEAM SECTION` 的 `MATERIAL=名称` 允许材料在截面之后定义：解析时暂存截面（形状、尺寸、方向、OFFSET1/2、ELSET、材料名），输入结束时在 `resolve_pending_sections` 校验集合并创建截面；仍未定义的材料在输入末明确报错。`*SOLID SECTION` 既有延迟单元集合规则保持。历史关键字表原文保留，以本节为准。

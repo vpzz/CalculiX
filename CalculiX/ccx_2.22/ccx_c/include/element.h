@@ -71,6 +71,7 @@ typedef struct CcxSolidPointResult {
     double natural[3];                /* 该结果对应的自然坐标。 */
     double weight;                    /* 该积分点当前积分权重。 */
     double strain[6];                 /* 总应变分量。 */
+    double mechanical_strain[6];      /* 机械应变（总应变减热应变）分量。 */
     double stress[6];                 /* 应力分量。 */
 } CcxSolidPointResult;
 

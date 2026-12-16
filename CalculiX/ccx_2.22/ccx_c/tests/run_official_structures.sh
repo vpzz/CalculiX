@@ -66,3 +66,14 @@ for CASE in distcoup distcoup2 distcoupspring; do
     python3 "$SCRIPT_DIR/compare_dcoup_examples.py" "$CASE" \
         "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
 done
+
+# 阶段91：B32 线性静力 beamlin（仅位移比较，应力参考为三维展开梁截面分布）。
+OUTPUT_DIR="$PROJECT_DIR/tests/output/structures/beamlin"
+rm -rf "$OUTPUT_DIR"
+mkdir -p "$OUTPUT_DIR"
+(
+    cd "$OUTPUT_DIR"
+    "$CCX_C" "$OFFICIAL_TEST_DIR/beamlin.inp" > run.log
+)
+python3 "$SCRIPT_DIR/compare_solid_examples.py" beamlin \
+    "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"

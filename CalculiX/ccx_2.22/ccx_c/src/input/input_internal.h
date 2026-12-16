@@ -105,10 +105,16 @@ typedef enum CcxBlock {
  * orientation_index 为材料方向索引，无则为 -1；line 为关键字所在行号。
  */
 typedef struct CcxPendingSection {
+    int kind;                         /* 延迟截面类型：1 三维实体，2 梁。 */
     char elset[CCX_NAME_MAX];         /* 单元集合名称。 */
     char material[CCX_NAME_MAX];      /* 材料名称。 */
     double offset;                    /* 截面偏移。 */
     ccx_int orientation_index;        /* 材料方向索引。 */
+    int beam_shape;                   /* 梁截面形状。 */
+    double beam_params[6];            /* 梁截面参数。 */
+    double beam_axis[3];              /* 梁截面方向向量。 */
+    double beam_offset1;              /* 梁截面 OFFSET1。 */
+    double beam_offset2;              /* 梁截面 OFFSET2。 */
     size_t line;                      /* 关键字所在输入行号。 */
 } CcxPendingSection;
 
@@ -367,6 +373,7 @@ int handle_elastic(CcxParserState *state, const CcxKeyword *keyword);
 int handle_orientation(CcxParserState *state, const CcxKeyword *keyword);
 int handle_distribution(CcxParserState *state, const CcxKeyword *keyword);
 int resolve_pending_sections(CcxParserState *state);
+int append_pending_beam_section(CcxParserState *state, CcxError *error);
 int resolve_pending_elements(CcxParserState *state);
 int handle_distributing_coupling(CcxParserState *state, const CcxKeyword *keyword);
 int parse_distributing_coupling_data(CcxParserState *state, char *fields[], int count);

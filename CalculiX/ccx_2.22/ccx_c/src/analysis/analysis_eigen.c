@@ -15,7 +15,7 @@ static int eigen_mode_results_requested(const CcxAnalysisSpec *spec)
         spec->el_print_frequency >= 1.0) {
         return 1;
     }
-    if ((spec->el_file_s || spec->el_file_e) &&
+    if ((spec->el_file_s || spec->el_file_e || spec->el_file_the) &&
         spec->el_file_frequency >= 1) {
         return 1;
     }
@@ -345,8 +345,8 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
         spec->el_print_else || spec->el_print_elke ||
         spec->el_print_evol || spec->el_print_totals != 0 ||
         spec->node_file_nt || spec->node_file_rf || spec->node_file_v ||
-        spec->node_file_pu || spec->el_file_phs || spec->el_file_peeq ||
-        spec->el_file_ener) {
+        spec->node_file_pu || spec->el_file_the || spec->el_file_phs ||
+        spec->el_file_peeq || spec->el_file_ener) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "模态或屈曲步暂不支持该输出分量：仅支持 *NODE PRINT/FILE "
                       "的 U、ROT 与 *EL PRINT/FILE 的 S、E");

@@ -312,9 +312,11 @@ int parse_nset_data(CcxParserState *state, char *fields[], int count)
 }
 
 /*
- * 解析一行单元集合成员，允许一行列出多个单元号。
+ * 解析一行单元集合成员，允许一行列出多个单元号或已定义的单元集合名。
  * state：解析器状态；fields：数据字段；count：字段数量。
- * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ * 返回值：成功返回 CCX_OK；非数字字段引用不存在的集合、自身引用、
+ * 重复成员或编号非法时返回相应错误码。
+ * 集合名引用按出现顺序把被引用集合的成员复制到当前集合，不改变被引用集合。
  */
 int parse_elset_data(CcxParserState *state, char *fields[], int count)
 {
@@ -361,17 +363,43 @@ int parse_elset_data(CcxParserState *state, char *fields[], int count)
         return CCX_OK;
     }
     for (i = 0; i < count; ++i) {
-        if (!ccx_parse_int64(fields[i], &id)) {
-            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "*ELSET 仅支持直接列出单元号：%s", fields[i]);
-            return state->error->code;
+        if (ccx_parse_int64(fields[i], &id)) {
+            status = ccx_model_add_element_to_set(
+                state->model, state->active_element_set, id, state->error);
+            stamp_error_line(state);
+            if (status != CCX_OK) {
+                return status;
+            }
+            continue;
         }
-        status = ccx_model_add_element_to_set(state->model,
-                                              state->active_element_set, id,
-                                              state->error);
-        stamp_error_line(state);
-        if (status != CCX_OK) {
-            return status;
+        {
+            ccx_int reference =
+                ccx_model_find_element_set(state->model, fields[i]);
+            ccx_int member;
+            ccx_int k;
+            ccx_int member_count;
+
+            if (reference == CCX_INDEX_NONE) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*ELSET 引用了不存在的单元集合：%s", fields[i]);
+                return state->error->code;
+            }
+            if (reference == state->active_element_set) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*ELSET 不能引用自身：%s", fields[i]);
+                return state->error->code;
+            }
+            member_count = state->model->element_sets[reference].count;
+            for (k = 0; k < member_count; ++k) {
+                member = state->model->element_sets[reference].ids[k];
+                status = ccx_model_add_element_to_set(
+                    state->model, state->active_element_set, member,
+                    state->error);
+                stamp_error_line(state);
+                if (status != CCX_OK) {
+                    return status;
+                }
+            }
         }
     }
     return CCX_OK;

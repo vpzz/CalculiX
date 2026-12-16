@@ -136,6 +136,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_distributing.c \
 	tests/core/test_core_perturbation.c \
 	tests/core/test_core_stage90.c \
+	tests/core/test_core_stage91.c \
 	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_HEADER = tests/solids/test_solids_common.h

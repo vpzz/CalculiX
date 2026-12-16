@@ -153,6 +153,7 @@ typedef struct CcxAnalysisSpec {
     char node_file_nset[CCX_NAME_MAX];          /* 稳态频响 *NODE FILE 节点过滤集合，空串表示全部。 */
     int el_file_s;                              /* 是否输出节点平均应力到 FRD。 */
     int el_file_e;                              /* 是否输出节点平均总应变到 FRD。 */
+    int el_file_the;                            /* 是否输出节点平均热应变（同时隐式输出总/机械应变）到 FRD。 */
     int el_file_phs;                            /* 是否输出稳态频响节点应力幅值/相位到 FRD。 */
     int el_file_peeq;                           /* 是否输出节点平均等效塑性应变到 FRD（动力按零）。 */
     int el_file_noe;                            /* *EL FILE 是否请求节点外推。 */
@@ -335,12 +336,14 @@ typedef struct CcxStaticResult {
     double *reaction_moments;           /* 全部节点力矩反力，长度 3*node_count。 */
     double *element_stress;             /* 全部积分点应力，长度 6*总积分点数。 */
     double *element_strain;             /* 全部积分点总应变，长度 6*总积分点数。 */
+    double *element_mechanical_strain;  /* 全部积分点机械应变，长度 6*总积分点数。 */
     double *element_plastic_strain;     /* 全部积分点工程塑性应变，长度 6*总积分点数。 */
     double *element_equivalent_plastic_strain; /* 每个积分点等效塑性应变，长度总积分点数。 */
     double *element_axial_stress;       /* 桁架轴向应力，长度 element_count。 */
     double *element_axial_force;        /* 桁架轴向力，长度 element_count。 */
     double *nodal_stress;               /* 节点平均应力，长度 6*node_count。 */
     double *nodal_strain;               /* 节点平均总应变，长度 6*node_count。 */
+    double *nodal_mechanical_strain;    /* 节点平均机械应变，长度 6*node_count。 */
     double *nodal_equivalent_plastic_strain; /* 节点平均等效塑性应变，长度 node_count。 */
     CcxContactStatus *contact_statuses; /* 全部接触对从节点最终状态。 */
     ccx_int *element_ip_offset;         /* 每个单元在积分点数组中的起始偏移。 */

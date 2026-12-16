@@ -436,6 +436,106 @@ failure:
 }
 
 /*
+ * 写出 FRD 节点机械应变结果块，分量顺序为 MEXX、MEYY、MEZZ、MEXY、MEYZ、
+ * MEZX；机械应变为总应变扣除热应变后的结果，取自 results 的节点机械应变。
+ * model：模型；result：静力结果；file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，缺少结果数组或写入失败返回相应错误码。
+ */
+static int write_frd_mechanical_strain(const CcxModel *model,
+                                       const CcxStaticResult *result,
+                                       FILE *file, CcxError *error)
+{
+    size_t i;
+    const double *strain;
+
+    if (result == NULL || result->nodal_mechanical_strain == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "缺少节点机械应变结果，无法写出 MESTRAIN 块");
+        return error->code;
+    }
+    if (write_text(file, " -4  MESTRAIN    6    1\n"
+                         " -5  MEXX        1    4    1    1\n"
+                         " -5  MEYY        1    4    2    2\n"
+                         " -5  MEZZ        1    4    3    3\n"
+                         " -5  MEXY        1    4    1    2\n"
+                         " -5  MEYZ        1    4    2    3\n"
+                         " -5  MEZX        1    4    3    1\n") == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < (size_t)model->node_count; ++i) {
+        strain = &result->nodal_mechanical_strain[i * 6];
+        if (write_text(file, " -1%10" PRId64 "%12.5E%12.5E%12.5E%12.5E"
+                             "%12.5E%12.5E\n",
+                       model->nodes[i].id, strain[0], strain[1], strain[2],
+                       strain[3], strain[5], strain[4]) == EOF) {
+            goto failure;
+        }
+    }
+    if (write_text(file, " -3\n") == EOF) {
+        goto failure;
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入 FRD 机械应变结果失败");
+    return error->code;
+}
+
+/*
+ * 写出 FRD 节点热应变结果块，分量顺序为 THXX、THYY、THZZ、THXY、THYZ、
+ * THZX；节点热应变按总应变减机械应变计算。
+ * model：模型；result：静力结果；file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，缺少结果数组或写入失败返回相应错误码。
+ */
+static int write_frd_thermal_strain(const CcxModel *model,
+                                    const CcxStaticResult *result,
+                                    FILE *file, CcxError *error)
+{
+    size_t i;
+    const double *total;
+    const double *mechanical;
+    double thermal[6];
+
+    if (result == NULL || result->nodal_strain == NULL ||
+        result->nodal_mechanical_strain == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "缺少节点总应变或机械应变结果，无法写出 THSTRAIN 块");
+        return error->code;
+    }
+    if (write_text(file, " -4  THSTRAIN    6    1\n"
+                         " -5  THXX        1    4    1    1\n"
+                         " -5  THYY        1    4    2    2\n"
+                         " -5  THZZ        1    4    3    3\n"
+                         " -5  THXY        1    4    1    2\n"
+                         " -5  THYZ        1    4    2    3\n"
+                         " -5  THZX        1    4    3    1\n") == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < (size_t)model->node_count; ++i) {
+        int c;
+        total = &result->nodal_strain[i * 6];
+        mechanical = &result->nodal_mechanical_strain[i * 6];
+        for (c = 0; c < 6; ++c) {
+            thermal[c] = total[c] - mechanical[c];
+        }
+        if (write_text(file, " -1%10" PRId64 "%12.5E%12.5E%12.5E%12.5E"
+                             "%12.5E%12.5E\n",
+                       model->nodes[i].id, thermal[0], thermal[1], thermal[2],
+                       thermal[3], thermal[5], thermal[4]) == EOF) {
+            goto failure;
+        }
+    }
+    if (write_text(file, " -3\n") == EOF) {
+        goto failure;
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入 FRD 热应变结果失败");
+    return error->code;
+}
+
+/*
  * 写出 FRD 接触结果块，按从节点输出 COPEN、CSLIP1、CSLIP2、CPRESS、
  * CSHEAR1 和 CSHEAR2 六个分量。COPEN 为当前法向间隙，CSLIP1/CSLIP2 为
  * 相对接触位移在主面投影局部切向基下的分量，CPRESS 为接触压力，
@@ -642,8 +742,8 @@ failure:
 }
 
 /*
- * 写出完整 FRD 文件：网格、步长记录以及请求的位移、转角、应力、应变、
- * 等效塑性应变、反力和接触块（含 CELS 标量块）。
+ * 写出完整 FRD 文件：网格、步长记录以及请求的位移、转角、应力、总应变、
+ * 机械/热应变、等效塑性应变、反力和接触块（含 CELS 标量块）。
  * model：模型；spec：分析请求；result：静力结果；file：输出文件；
  * error：错误对象。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
@@ -665,7 +765,7 @@ int write_frd_file(const CcxModel *model, const CcxAnalysisSpec *spec,
                      spec->contact_file_cels)) ? 1 : 0;
     if (spec->node_file_u || spec->node_file_rot || spec->node_file_nt ||
         spec->node_file_rf || spec->el_file_s || spec->el_file_e ||
-        spec->el_file_peeq || contact_file) {
+        spec->el_file_the || spec->el_file_peeq || contact_file) {
         status = write_frd_step_header(model, spec, file, error);
         if (status != CCX_OK) {
             return status;
@@ -696,8 +796,18 @@ int write_frd_file(const CcxModel *model, const CcxAnalysisSpec *spec,
             return status;
         }
     }
-    if (spec->el_file_e) {
+    if (spec->el_file_e || spec->el_file_the) {
         status = write_frd_strain(model, result, file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (spec->el_file_the) {
+        status = write_frd_mechanical_strain(model, result, file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        status = write_frd_thermal_strain(model, result, file, error);
         if (status != CCX_OK) {
             return status;
         }
@@ -876,6 +986,11 @@ int write_frd_dynamic_file(const CcxModel *model,
     int el_file = spec->el_file_ener || spec->el_file_s || spec->el_file_e ||
                   spec->el_file_peeq;
 
+    if (spec->el_file_the) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "*EL FILE 的 THE 输出仅支持静力路径，不能写入动力 FRD");
+        return error->code;
+    }
     status = write_frd_mesh(model, file, error);
     if (status != CCX_OK) {
         return status;

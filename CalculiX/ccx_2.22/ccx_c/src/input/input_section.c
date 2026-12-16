@@ -729,6 +729,7 @@ static int append_pending_section(CcxParserState *state, const char *elset,
     }
     memset(&state->pending_sections[state->pending_section_count], 0,
            sizeof(CcxPendingSection));
+    state->pending_sections[state->pending_section_count].kind = 1;
     snprintf(state->pending_sections[state->pending_section_count].elset,
              CCX_NAME_MAX, "%s", elset);
     snprintf(state->pending_sections[state->pending_section_count].material,
@@ -737,6 +738,52 @@ static int append_pending_section(CcxParserState *state, const char *elset,
     state->pending_sections[state->pending_section_count].orientation_index =
         orientation_index;
     state->pending_sections[state->pending_section_count].line = state->line;
+    ++state->pending_section_count;
+    return CCX_OK;
+}
+
+/*
+ * 记录一个因材料尚未定义而延迟创建的 *BEAM SECTION。
+ * state：解析器状态；error：错误对象。
+ * 返回值：成功返回 CCX_OK，内存分配失败返回 CCX_ERR_MEMORY。
+ * 截面集合、材料、形状、尺寸、方向、偏移取自当前解析器状态；在输入结束时
+ * 由 resolve_pending_sections 解析材料前向引用并创建梁截面。
+ */
+int append_pending_beam_section(CcxParserState *state, CcxError *error)
+{
+    size_t new_capacity;
+    CcxPendingSection *new_entries;
+    CcxPendingSection *pending;
+
+    if (state->pending_section_count == state->pending_section_capacity) {
+        new_capacity = (state->pending_section_capacity == 0)
+                           ? 4
+                           : state->pending_section_capacity * 2;
+        if (new_capacity > SIZE_MAX / sizeof(*new_entries)) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0, "延迟截面数组过大");
+            return error->code;
+        }
+        new_entries = (CcxPendingSection *)realloc(
+            state->pending_sections, new_capacity * sizeof(*new_entries));
+        if (new_entries == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配延迟截面数组失败");
+            return error->code;
+        }
+        state->pending_sections = new_entries;
+        state->pending_section_capacity = new_capacity;
+    }
+    pending = &state->pending_sections[state->pending_section_count];
+    memset(pending, 0, sizeof(*pending));
+    pending->kind = 2;
+    snprintf(pending->elset, CCX_NAME_MAX, "%s", state->section_elset);
+    snprintf(pending->material, CCX_NAME_MAX, "%s", state->section_material);
+    pending->beam_shape = state->beam_shape;
+    memcpy(pending->beam_params, state->beam_params,
+           sizeof(pending->beam_params));
+    memcpy(pending->beam_axis, state->beam_axis, sizeof(pending->beam_axis));
+    pending->beam_offset1 = state->beam_offset1;
+    pending->beam_offset2 = state->beam_offset2;
+    pending->line = (state->block_line != 0) ? state->block_line : state->line;
     ++state->pending_section_count;
     return CCX_OK;
 }
@@ -1487,12 +1534,12 @@ int handle_mass(CcxParserState *state, const CcxKeyword *keyword)
 }
 
 /*
- * 在全部输入读完后解析前向引用单元集合的 *SOLID SECTION。
+ * 在全部输入读完后解析延迟创建的 *SOLID SECTION 和 *BEAM SECTION。
  * state：解析器状态。
  * 返回值：成功返回 CCX_OK；引用的单元集合仍不存在/为空、集合含非三维
- * 实体单元或模型创建截面失败返回相应错误码。
- * 延迟截面只支持无需数据行的三维实体截面；解析时使用原关键字行号记录
- * 错误位置。
+ * 实体单元、材料仍不存在或模型创建截面失败返回相应错误码。
+ * 延迟实体截面只支持无需数据行的三维实体截面；梁截面保留形状、尺寸、
+ * 方向和偏移；解析时使用原关键字行号记录错误位置。
  */
 int resolve_pending_sections(CcxParserState *state)
 {
@@ -1506,6 +1553,31 @@ int resolve_pending_sections(CcxParserState *state)
         ccx_int k;
 
         state->line = pending->line;
+        if (pending->kind == 2) {
+            if (set_index == CCX_INDEX_NONE ||
+                state->model->element_sets[set_index].count == 0) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, pending->line,
+                              "*BEAM SECTION 引用了不存在或为空的单元集合：%s",
+                              pending->elset);
+                return state->error->code;
+            }
+            if (ccx_model_find_material(state->model, pending->material) ==
+                CCX_INDEX_NONE) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, pending->line,
+                              "截面引用了不存在的材料：%s",
+                              pending->material);
+                return state->error->code;
+            }
+            status = ccx_model_add_beam_section_offset(
+                state->model, pending->elset, pending->material,
+                pending->beam_shape, pending->beam_params, pending->beam_axis,
+                pending->beam_offset1, pending->beam_offset2, state->error);
+            if (status != CCX_OK) {
+                stamp_error_line(state);
+                return status;
+            }
+            continue;
+        }
         if (set_index == CCX_INDEX_NONE ||
             state->model->element_sets[set_index].count == 0) {
             ccx_error_set(state->error, CCX_ERR_INPUT, pending->line,

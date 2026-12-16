@@ -768,3 +768,9 @@
 - 阶段90未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数（`sqrt`/`fabs`/`isfinite`/`sin`/`cos` 等）。方向变换在 `src/model/model_coupling.c` 中用常量规模 3x3 向量/矩阵运算（圆柱方向投影、归一化、叉积；矩形方向复制存储的正交基），`ccx_model_expand_distributing_load` 对每个参考载荷做一次方向基查询与 3x3 投影，再复用既有系数分配循环；无新增求解器或动态规模线性代数。
 - 独立分布耦合解析在 `src/input/input_coupling.c` 中使用解析器内动态数组（容量倍增、溢出检查、错误路径统一释放）：数据项保存原始字段，解析结束后按节点号/节点集展开为节点索引/权重数组并检查重复，逐项生成 `node_count+1` 项方程（常数规模每方程），调用既有 `ccx_model_add_equation` 保存；`DCOUP3D` 类型表项为常量表新增一行，不引入新数值算法。前向节点单元在 `src/input/input_mesh.c` 用延迟数组记录，解析结束后调用既有 `ccx_model_add_element_typed` 建立。
 - `*NODE PRINT,TOTALS` 仅对所选节点做三次双精度累加与有限性检查，使用既有 `format_fortran_e14_7` 格式化总计标题时间；`write_dat_reaction_total` 复用 `printed_node_count`/`printed_node_at` 与文件写出函数，无新增第三方依赖。测试仅使用 C 标准库与既有断言框架；新增比较脚本 `tests/compare_dcoup_examples.py` 仅使用 Python 标准库 `math`/`sys`/`pathlib`，解析数值块沿用 `math.isclose` rel `1e-4`/abs `1e-6`；`tests/run_official_structures.sh` 仅追加只读官方算例循环项，不修改旧目录或既有脚本容差。
+
+## 阶段91 热应变 FRD 输出数值实现登记
+
+- 阶段91未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数；热应变与机械应变均为既有积分点热应变结果的常量规模六分量减法与节点外推/平均，无新增矩阵求解或迭代算法。
+- 内存与复杂度：`CcxSolidPointResult` 增加 6 个 double 的 `mechanical_strain`（恒定栈/数组开销，不引入动态分配）；`CcxStaticResult` 增加 `element_mechanical_strain` 与 `nodal_mechanical_strain` 两个与既有总应变同规模的动态数组（长度分别为 `6*总积分点数` 与 `6*node_count`），由既有 `ccx_static_result_free` 释放；线性结果收集在实体分支对机械应变额外执行一次 `ccx_solid_extrapolate_to_nodes`，壳分支额外一次积分平均，梁/桁架做 6 分量减法与节点累加，复杂度与既有总应变路径同阶。
+- 输入修改：`CcxPendingSection` 增加梁截面延迟字段（固定大小数组/标量），复用解析器既有延迟数组扩容/释放逻辑；`parse_elset_data` 集合名引用按被引用集合成员数做线性复制与重复检查；无新增状态文件或全局数据；测试仅使用 C 标准库与既有断言框架，新增比较逻辑仅使用 Python 标准库 `math`/`pathlib`/`sys`。

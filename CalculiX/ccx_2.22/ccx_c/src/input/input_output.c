@@ -99,6 +99,10 @@ int parse_el_print_data(CcxParserState *state, char *fields[], int count)
             } else {
                 state->spec->el_print_evol = 1;
             }
+        } else if (ccx_names_equal(fields[i], "THE")) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*EL PRINT 的 THE 输出尚未实现");
+            return state->error->code;
         } else if (ccx_names_equal(fields[i], "PHS")) {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                           "*EL PRINT 的 PHS 输出尚未实现");
@@ -260,6 +264,18 @@ int parse_el_file_data(CcxParserState *state, char *fields[], int count)
             state->spec->el_file_s = 1;
         } else if (ccx_names_equal(fields[i], "E")) {
             state->spec->el_file_e = 1;
+        } else if (ccx_names_equal(fields[i], "THE")) {
+            if (!state->spec->has_static ||
+                state->spec->has_frequency ||
+                state->spec->has_buckle ||
+                state->spec->has_dynamic ||
+                state->spec->has_modal_dynamic ||
+                state->spec->has_steady_state) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                              "*EL FILE 的 THE 输出仅支持静力分析步");
+                return state->error->code;
+            }
+            state->spec->el_file_the = 1;
         } else if (ccx_names_equal(fields[i], "PEEQ")) {
             if (state->spec->has_steady_state) {
                 ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,

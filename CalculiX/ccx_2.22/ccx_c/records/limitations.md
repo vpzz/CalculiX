@@ -703,3 +703,11 @@
 - 新增支持：`*COUPLING,*DISTRIBUTING` 的 `ORIENTATION=名称` 常量矩形（含额外旋转）及圆柱参考节点方向；独立 `*DISTRIBUTING COUPLING,ELSET=名称` 与单节点 `DCOUP3D` 单元（节点后定义、`*SOLID SECTION` 接受、3 平移自由度方程、多耦合共存与节点重叠、线性静力及既有 MPC 静力预载/模态/屈曲/隐式显式动力/稳态路径、参考节点可连接弹簧等）；线性静力 `*NODE PRINT,TOTALS=YES/ONLY` 的 RF 逐节点块+总计块/仅总计块输出（含预载打印快照）。
 - 明确拒绝/未实现：`*KINEMATIC` 的 ORIENTATION；`*COUPLING` 的 ORIENTATION 引用 `*DISTRIBUTION` 方向；`*DISTRIBUTING COUPLING` 的 ELSET 不唯一/为空/非 DCOUP3D、数据无项、未知节点/集合、重复节点/依赖自由度、总权重为零、步内定义；DCOUP3D 与几何/材料非线性、接触/绑定、NLGEOM 组合（解析/分析入口明确报错）；DCOUP3D 不输出 FRD 网格或单元结果、不参与温度/重力/离心/压力载荷、不进入实体几何/刚度/质量/结果积分；`*DISTRIBUTING COUPLING` 节点集须在解析结束时存在（支持输入后部定义），DCOUP3D 单元前向节点定义仅延迟该单元行；`*NODE PRINT,TOTALS` 仅线性静力 RF，`TOTALS=NO`/空/非法/重复及其他分量（单独 U/ROT/NT/V 或非 RF 总计）、非静力/模态/动力/稳态分析步、材料非线性/接触/绑定组合均明确报错；总计仅按节点反力求和，不含力矩/其他分量；输出标题时间沿用旧 E14.7（总计块）而既有逐节点块沿用现有时间格式；既有 `*COUPLING,*DISTRIBUTING` 参考节点规则保持（不进入活动自由度、只能受 `*CLOAD` 及既有载荷限制）。
 - 计数与验证：自建断言 50390 项（`test_core` 2835、`test_solids` 10941、`test_structures` 12002、`test_eigen` 1967、`test_nlgeom` 6528、`test_material` 6580、`test_contact` 693、`test_dynamics` 6255、`test_beam_section` 78、`test_hyperelastic` 2511）；官方算例 78 个、脚本实际 PASS 比较 167 项、`make test` 总 PASS 行 171（含阶段9集成检查 4 行）；普通与 ASan/UBSan 干净构建完整测试及恢复普通干净构建复测均通过；未创建提交或推送。
+
+## 阶段91 热应变 FRD 输出限制更新
+
+本节记录阶段91新增 `*EL FILE,THE` 热应变 FRD 输出及官方 `beamt*`/`beamlin` 接入后的支持范围和限制；历史原文保留。
+
+- 新增支持：线性静力及静力预载路径（实体三维/二维/轴对称、壳/复合壳、梁、桁架）的 `*EL FILE,THE`，输出 `THSTRAIN` 节点平均热应变块并隐式输出 `TOSTRAIN`/`MESTRAIN`；`*ELSET` 数据行可引用已定义集合名；`*BEAM SECTION` 材料前向引用在输入末解析。官方 `beamt`、`beamt2`、`beamt3`、`beam8t` 接入实体脚本，`beamlin` 接入结构脚本仅比较位移。
+- 明确拒绝/未实现：`*EL FILE,THE` 仅支持静力分析步（`has_static`），动力、模态动力、模态、屈曲、稳态频响、频率步及 `*EL PRINT,THE` 明确报错；几何非线性、材料非线性、接触/绑定静力步明确报错（不支持非线性结果机械应变数组）；`*EL FILE` 静态 NSET/ELSET 过滤、局部坐标、节点外推开关 NOE 语义等沿用既有规则，不因 THE 新增。静态 FRD 应变块剪切分量沿用既有工程剪应变输出（未改为旧程序张量剪应变折半；稳态频响独立实现保持既有折半），因此与旧程序 FRD 参考在含非零剪应变时存在既有格式差异；本阶段未修改既有 TOSTRAIN 行为。
+- 官方算例：`beamlin` 输入所需嵌套 ELSET 与梁截面材料前向引用已修复，但一维梁 B32 的位移/应力与 CalculiX 三维展开梁参考存在模型差异（位移最大相对差约 `1.737%`，参考截面横向泊松应力约 `11.08` 而一维梁为零），故仅以位移 rel `2e-2`/abs `1e-8` 比较并跳过应力平均比较，在脚本中打印 NOTE，不计应力 PASS；未为凑数放宽既有算例容差。预载静力步 FRD 仍不写出（既有阶段89限制），因此预载步 `*EL FILE,THE` 无对应 FRD 输出块，仅求解路径支持热应变结果计算。
