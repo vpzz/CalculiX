@@ -88,5 +88,9 @@ void test_dashpot_parser_constant_compat(void);
 void test_dashpot_parser_table_positive(void);
 void test_dashpot_parser_table_errors(void);
 void test_dashpot_table_analysis_restrictions(void);
+void test_load_case_cload_parser(void);
+void test_load_case_frequency_storage_rules(void);
+void test_load_case_distributed_parser(void);
+void test_load_case_parser_errors(void);
 
 #endif /* TEST_CORE_COMMON_H */

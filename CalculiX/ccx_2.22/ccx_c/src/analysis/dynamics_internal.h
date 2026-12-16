@@ -85,6 +85,8 @@ int dyn_element_local_matrices(const CcxModel *model, const CcxElement *element,
 int dyn_assemble_element_matrix(const double *local, int local_count, const ccx_int *global_dof, const CcxDynamicSystem *system, CcxSolverEntry **entries, size_t *count, size_t *capacity, double *diagonal, CcxError *error);
 int dyn_build_dof_map(const CcxModel *model, const unsigned char *active, const unsigned char *fixed, ccx_int **free_index_out, CcxDofExpansion **expansions_out, ccx_int *free_count_out, CcxError *error);
 int dyn_build_load_set(const CcxModel *model, const CcxDynamicSystem *system, CcxDynamicLoadSet *loads, CcxError *error);
+int dyn_build_load_set_case(const CcxModel *model, const CcxDynamicSystem *system, int load_case, CcxDynamicLoadSet *loads, CcxError *error);
+void dyn_load_set_free(CcxDynamicLoadSet *loads);
 void dyn_evaluate_load_vector(const CcxModel *model, const CcxDynamicLoadSet *loads, double time, ccx_int free_count, ccx_int global_count, double *free_out, double *global_out);
 void dyn_expand_free_vector(const CcxDynamicSystem *system, const double *free_vector, double *global_vector);
 int dyn_build_lumped_free_mass(const CcxDynamicSystem *system, double **mass_out, CcxError *error);

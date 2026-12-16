@@ -52,6 +52,12 @@ int main(int argc, char *argv[])
     test_steady_state_dashpot_output();
     test_steady_state_dashpot_errors();
     test_steady_state_dynamics();
+    test_steady_complex_load_sdof();
+    test_steady_complex_load_matrix_paths();
+    test_steady_complex_load_multidof();
+    test_steady_complex_load_equation_projection();
+    test_steady_complex_load_output();
+    test_steady_complex_load_errors();
     if (g_dyn_failures == 0) {
         printf("结构动力学测试通过：%d 项检查\n", g_dyn_checks);
     } else {

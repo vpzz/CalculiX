@@ -927,7 +927,7 @@ cleanup:
  * 释放动力学载荷组及其向量。
  * loads：待释放的载荷组，允许为 NULL。
  */
-static void dyn_load_set_free(CcxDynamicLoadSet *loads)
+void dyn_load_set_free(CcxDynamicLoadSet *loads)
 {
     ccx_int i;
 
@@ -951,13 +951,33 @@ static void dyn_load_set_free(CcxDynamicLoadSet *loads)
 }
 
 /*
- * 按振幅分组预装配动力学外载荷，供各时间点线性组合求值。
- * model：模型；system：自由度映射；loads：输出载荷组；error：错误对象。
- * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ * 判断载荷记录的载荷工况是否属于请求的载荷工况编号。
+ * record_case：记录载荷工况（0 或 1 为实部，2 为虚部）；
+ * requested：请求载荷工况（1 实部，2 虚部）。
+ * 返回值：匹配返回 1，否则返回 0。
  */
-int dyn_build_load_set(const CcxModel *model,
-                              const CcxDynamicSystem *system,
-                              CcxDynamicLoadSet *loads, CcxError *error)
+static int dyn_load_case_matches(int record_case, int requested)
+{
+    if (record_case == 0 || record_case == 1) {
+        return requested == 1;
+    }
+    if (record_case == 2) {
+        return requested == 2;
+    }
+    return 0;
+}
+
+/*
+ * 按振幅分组预装配指定载荷工况的动力学外载荷，供各时间点线性组合求值。
+ * model：模型；system：自由度映射；load_case：载荷工况（1 实部，2 虚部）；
+ * loads：输出载荷组；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ * 记录载荷工况为 0 或 1 的载荷仅进入实部载荷组，载荷工况为 2 的载荷仅
+ * 进入虚部载荷组；非法载荷工况编号明确报错。
+ */
+int dyn_build_load_set_case(const CcxModel *model,
+                            const CcxDynamicSystem *system, int load_case,
+                            CcxDynamicLoadSet *loads, CcxError *error)
 {
     ccx_int group_count = 1 + model->amplitude_count;
     size_t i;
@@ -968,6 +988,11 @@ int dyn_build_load_set(const CcxModel *model,
     double *local_load = NULL;
     ccx_int *global_dof = NULL;
 
+    if (load_case != 1 && load_case != 2) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "动力学载荷工况必须为 1 或 2");
+        return error->code;
+    }
     memset(loads, 0, sizeof(*loads));
     loads->group_count = group_count;
     loads->amplitudes = (ccx_int *)malloc((size_t)group_count *
@@ -1017,6 +1042,15 @@ int dyn_build_load_set(const CcxModel *model,
         int count;
         int j;
 
+        if (load->load_case < 0 || load->load_case > 2) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "集中载荷记录的 LOAD CASE 无效");
+            status = error->code;
+            goto cleanup;
+        }
+        if (!dyn_load_case_matches(load->load_case, load_case)) {
+            continue;
+        }
         loads->global_vectors[group][dof] += load->value;
         dyn_dof_terms(system->free_index, system->expansions, dof, &single,
                       &terms, &count);
@@ -1035,6 +1069,15 @@ int dyn_build_load_set(const CcxModel *model,
                             ? dload->amplitude_index + 1
                             : 0;
 
+        if (dload->load_case < 0 || dload->load_case > 2) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "分布载荷记录的 LOAD CASE 无效");
+            status = error->code;
+            goto cleanup;
+        }
+        if (!dyn_load_case_matches(dload->load_case, load_case)) {
+            continue;
+        }
         status = dyn_build_dload_local(model, dload, local_load, error);
         if (status != CCX_OK) {
             goto cleanup;
@@ -1061,6 +1104,19 @@ cleanup:
         dyn_load_set_free(loads);
     }
     return status;
+}
+
+/*
+ * 按振幅分组预装配动力学外载荷，默认仅使用实部载荷，供既有动力和模态
+ * 动力路径使用。
+ * model：模型；system：自由度映射；loads：输出载荷组；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int dyn_build_load_set(const CcxModel *model,
+                              const CcxDynamicSystem *system,
+                              CcxDynamicLoadSet *loads, CcxError *error)
+{
+    return dyn_build_load_set_case(model, system, 1, loads, error);
 }
 
 /*

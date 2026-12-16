@@ -56,3 +56,14 @@ mkdir -p "$OUTPUT_DIR"
 )
 python3 "$SCRIPT_DIR/compare_steady_examples.py" dashpot3 \
     "$OFFICIAL_TEST_DIR/dashpot3.dat.ref" "$OUTPUT_DIR/dashpot3.dat"
+for CASE in beamdy8 beamdy9; do
+    OUTPUT_DIR="$PROJECT_DIR/tests/output/dynamics/$CASE"
+    rm -rf "$OUTPUT_DIR"
+    mkdir -p "$OUTPUT_DIR"
+    (
+        cd "$OUTPUT_DIR"
+        "$CCX_C" "$OFFICIAL_TEST_DIR/$CASE.inp" > run.log
+    )
+    python3 "$SCRIPT_DIR/compare_steady_examples.py" "$CASE" \
+        "$OFFICIAL_TEST_DIR/$CASE.dat.ref" "$OUTPUT_DIR/$CASE.dat"
+done

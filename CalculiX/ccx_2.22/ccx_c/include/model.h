@@ -399,6 +399,7 @@ typedef struct CcxLoad {
     int dof;                          /* 自由度方向 1、2 或 3。 */
     double value;                     /* 集中力值。 */
     ccx_int amplitude_index;          /* 振幅曲线索引，-1 表示线性按步时间加载。 */
+    int load_case;                    /* 载荷工况：0 或缺省视为实部 1，2 为稳态虚部。 */
 } CcxLoad;
 
 /*
@@ -428,6 +429,7 @@ typedef struct CcxDistributedLoad {
     double center[3];                 /* 旋转轴上的参考点 (x0,y0,z0)。 */
     double axis[3];                   /* 归一化旋转轴方向向量。 */
     ccx_int amplitude_index;          /* 振幅曲线索引，-1 表示线性按步时间加载。 */
+    int load_case;                    /* 载荷工况：0 或缺省视为实部 1，2 为稳态虚部。 */
 } CcxDistributedLoad;
 
 /*
@@ -878,22 +880,48 @@ int ccx_model_add_constraint(CcxModel *model, ccx_int node_index, int first_dof,
 int ccx_model_has_nonzero_constraint(const CcxModel *model);
 int ccx_model_add_load(CcxModel *model, ccx_int node_index, int dof, double value,
                        CcxError *error);
+int ccx_model_add_load_case(CcxModel *model, ccx_int node_index, int dof,
+                            double value, int load_case, CcxError *error);
 int ccx_model_add_pressure(CcxModel *model, const CcxElement *element,
                            int face, double pressure, CcxError *error);
+int ccx_model_add_pressure_case(CcxModel *model, const CcxElement *element,
+                                int face, double pressure, int load_case,
+                                CcxError *error);
 int ccx_model_add_gravity(CcxModel *model, const CcxElement *element,
                           double magnitude, const double direction[3],
                           CcxError *error);
+int ccx_model_add_gravity_case(CcxModel *model, const CcxElement *element,
+                               double magnitude, const double direction[3],
+                               int load_case, CcxError *error);
 int ccx_model_add_centrifugal(CcxModel *model, const CcxElement *element,
                               double omega_squared, const double center[3],
                               const double axis[3], CcxError *error);
+int ccx_model_add_centrifugal_case(CcxModel *model, const CcxElement *element,
+                                   double omega_squared,
+                                   const double center[3],
+                                   const double axis[3], int load_case,
+                                   CcxError *error);
 int ccx_model_add_shell_pressure(CcxModel *model, const CcxElement *element,
                                  double pressure, CcxError *error);
+int ccx_model_add_shell_pressure_case(CcxModel *model,
+                                      const CcxElement *element,
+                                      double pressure, int load_case,
+                                      CcxError *error);
 int ccx_model_add_surface_pressure(CcxModel *model, ccx_int surface_index,
                                    double pressure, ccx_int amplitude_index,
                                    CcxError *error);
+int ccx_model_add_surface_pressure_case(CcxModel *model,
+                                        ccx_int surface_index,
+                                        double pressure,
+                                        ccx_int amplitude_index,
+                                        int load_case, CcxError *error);
 int ccx_model_add_beam_pressure(CcxModel *model, const CcxElement *element,
                                 int local_axis, double magnitude,
                                 CcxError *error);
+int ccx_model_add_beam_pressure_case(CcxModel *model,
+                                     const CcxElement *element,
+                                     int local_axis, double magnitude,
+                                     int load_case, CcxError *error);
 int ccx_model_set_initial_temperature(CcxModel *model, ccx_int node_index,
                                       double temperature, CcxError *error);
 

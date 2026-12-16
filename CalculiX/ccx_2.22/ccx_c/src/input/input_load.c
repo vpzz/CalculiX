@@ -144,6 +144,56 @@ int parse_amplitude_data(CcxParserState *state, char *fields[],
 }
 
 /*
+ * 从关键字选项中解析 LOAD CASE 载荷工况。
+ * state：解析器状态；keyword：关键字结构；keyword_name：关键字名称文本
+ * （用于错误信息）；load_case：输出载荷工况，缺省为 1（实部），2 为虚部。
+ * 兼容官方写法 "LOAD CASE" 和无空格 "LOADCASE"，取值只能为整数 1 或 2；
+ * 该选项仅允许出现在 *STEADY STATE DYNAMICS 分析步内，非整数、0、负数、
+ * 大于 2、空值、重复冲突值和非稳态步使用均明确报错。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+static int parse_load_case_options(CcxParserState *state,
+                                   const CcxKeyword *keyword,
+                                   const char *keyword_name, int *load_case)
+{
+    int found = 0;
+    int value = 1;
+    int i;
+
+    for (i = 0; i < keyword->option_count; ++i) {
+        const char *name = keyword->option_name[i];
+        const char *text = keyword->option_value[i];
+        ccx_int parsed;
+
+        if (!ccx_names_equal(name, "LOAD CASE") &&
+            !ccx_names_equal(name, "LOADCASE")) {
+            continue;
+        }
+        if (text == NULL || *text == '\0' || !ccx_parse_int64(text, &parsed) ||
+            (parsed != 1 && parsed != 2)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "%s 的 LOAD CASE 必须为整数 1 或 2", keyword_name);
+            return state->error->code;
+        }
+        if (found && (int)parsed != value) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "%s 的 LOAD CASE 重复给出冲突值", keyword_name);
+            return state->error->code;
+        }
+        value = (int)parsed;
+        found = 1;
+    }
+    if (found && !state->spec->has_steady_state) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "%s 的 LOAD CASE 仅允许用于 *STEADY STATE DYNAMICS "
+                      "分析步", keyword_name);
+        return state->error->code;
+    }
+    *load_case = value;
+    return CCX_OK;
+}
+
+/*
  * 解析一行 *CLOAD 数据：节点号、自由度和集中力值。
  * state：解析器状态；fields：数据字段；count：字段数量。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
@@ -176,8 +226,9 @@ int parse_cload_data(CcxParserState *state, char *fields[], int count)
                           "*CLOAD 引用了不存在的节点：%" PRId64, token_id);
             return state->error->code;
         }
-        status = ccx_model_add_load(state->model, node_index, (int)dof_value,
-                                    value, state->error);
+        status = ccx_model_add_load_case(state->model, node_index,
+                                         (int)dof_value, value,
+                                         state->load_case, state->error);
         stamp_error_line(state);
         if (status == CCX_OK) {
             state->model->loads[state->model->load_count - 1].amplitude_index =
@@ -199,8 +250,9 @@ int parse_cload_data(CcxParserState *state, char *fields[], int count)
     for (i = 0; i < (size_t)state->model->node_sets[set_index].count; ++i) {
         node_index = ccx_model_find_node(
             state->model, state->model->node_sets[set_index].ids[i]);
-        status = ccx_model_add_load(state->model, node_index, (int)dof_value,
-                                    value, state->error);
+        status = ccx_model_add_load_case(state->model, node_index,
+                                         (int)dof_value, value,
+                                         state->load_case, state->error);
         stamp_error_line(state);
         if (status == CCX_OK) {
             state->model->loads[state->model->load_count - 1].amplitude_index =
@@ -328,8 +380,9 @@ static int add_dload_for_element(CcxParserState *state, const CcxElement *elemen
         return error->code;
     }
     if (gravity) {
-        status = ccx_model_add_gravity(state->model, element, magnitude,
-                                       direction, error);
+        status = ccx_model_add_gravity_case(state->model, element, magnitude,
+                                            direction, state->load_case,
+                                            error);
         if (status != CCX_OK) {
             stamp_error_line(state);
         }
@@ -341,8 +394,8 @@ static int add_dload_for_element(CcxParserState *state, const CcxElement *elemen
                           "标签 P 只用于壳单元");
             return error->code;
         }
-        status = ccx_model_add_shell_pressure(state->model, element, magnitude,
-                                              error);
+        status = ccx_model_add_shell_pressure_case(
+            state->model, element, magnitude, state->load_case, error);
         if (status != CCX_OK) {
             stamp_error_line(state);
         }
@@ -354,8 +407,9 @@ static int add_dload_for_element(CcxParserState *state, const CcxElement *elemen
                           "梁单元只支持 P1 和 P2 分布载荷");
             return error->code;
         }
-        status = ccx_model_add_beam_pressure(state->model, element, face,
-                                             magnitude, error);
+        status = ccx_model_add_beam_pressure_case(
+            state->model, element, face, magnitude, state->load_case,
+            error);
         if (status != CCX_OK) {
             stamp_error_line(state);
         }
@@ -366,8 +420,8 @@ static int add_dload_for_element(CcxParserState *state, const CcxElement *elemen
                       "该单元类别不支持 *DLOAD 标签 %s", label);
         return error->code;
     }
-    status = ccx_model_add_pressure(state->model, element, face, magnitude,
-                                    error);
+    status = ccx_model_add_pressure_case(state->model, element, face,
+                                         magnitude, state->load_case, error);
     if (status != CCX_OK) {
         stamp_error_line(state);
     }
@@ -392,9 +446,9 @@ static int apply_dload_to_element(CcxParserState *state,
     int status;
 
     if (centrifugal) {
-        status = ccx_model_add_centrifugal(state->model, element,
-                                           omega_squared, center, axis,
-                                           state->error);
+        status = ccx_model_add_centrifugal_case(
+            state->model, element, omega_squared, center, axis,
+            state->load_case, state->error);
         if (status != CCX_OK) {
             stamp_error_line(state);
             return status;
@@ -566,9 +620,9 @@ int parse_dsload_data(CcxParserState *state, char *fields[], int count)
                       "*DSLOAD 引用了不存在的表面：%s", fields[0]);
         return state->error->code;
     }
-    status = ccx_model_add_surface_pressure(state->model, surface_index,
-                                            pressure, state->load_amplitude,
-                                            state->error);
+    status = ccx_model_add_surface_pressure_case(
+        state->model, surface_index, pressure, state->load_amplitude,
+        state->load_case, state->error);
     if (status != CCX_OK) {
         stamp_error_line(state);
     }
@@ -948,13 +1002,15 @@ int handle_temperature(CcxParserState *state,
 }
 
 /*
- * 处理 *DLOAD 关键字：要求位于未结束的静力或屈曲步内。
+ * 处理 *DLOAD 关键字：要求位于未结束的分析步内，解析 AMPLITUDE 与
+ * LOAD CASE 选项并开始载荷数据块。
  * state：解析器状态；keyword：关键字结构。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
 int handle_dload(CcxParserState *state, const CcxKeyword *keyword)
 {
-    static const char *const allowed[] = {"AMPLITUDE"};
+    static const char *const allowed[] = {"AMPLITUDE", "LOAD CASE",
+                                          "LOADCASE"};
     const char *amplitude_name;
     ccx_int amplitude_index;
     int status;
@@ -972,6 +1028,11 @@ int handle_dload(CcxParserState *state, const CcxKeyword *keyword)
     }
     status = validate_options(keyword, allowed,
                               sizeof(allowed) / sizeof(allowed[0]), state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = parse_load_case_options(state, keyword, "*DLOAD",
+                                     &state->load_case);
     if (status != CCX_OK) {
         return status;
     }
@@ -993,13 +1054,14 @@ int handle_dload(CcxParserState *state, const CcxKeyword *keyword)
 
 /*
  * 处理 *DSLOAD 关键字：要求位于未结束的静力、屈曲或动力步内，
- * 支持与 *DLOAD 相同的 AMPLITUDE 选项和位置规则。
+ * 支持与 *DLOAD 相同的 AMPLITUDE、LOAD CASE 选项和位置规则。
  * state：解析器状态；keyword：关键字结构。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
 int handle_dsload(CcxParserState *state, const CcxKeyword *keyword)
 {
-    static const char *const allowed[] = {"AMPLITUDE"};
+    static const char *const allowed[] = {"AMPLITUDE", "LOAD CASE",
+                                          "LOADCASE"};
     const char *amplitude_name;
     ccx_int amplitude_index;
     int status;
@@ -1017,6 +1079,11 @@ int handle_dsload(CcxParserState *state, const CcxKeyword *keyword)
     }
     status = validate_options(keyword, allowed,
                               sizeof(allowed) / sizeof(allowed[0]), state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = parse_load_case_options(state, keyword, "*DSLOAD",
+                                     &state->load_case);
     if (status != CCX_OK) {
         return status;
     }
@@ -1091,13 +1158,15 @@ int handle_kinematic(CcxParserState *state, const CcxKeyword *keyword)
 }
 
 /*
- * 处理 *CLOAD 关键字：要求位于已开始静力步内，并开始载荷数据块。
+ * 处理 *CLOAD 关键字：要求位于已开始分析步内，解析 AMPLITUDE 与
+ * LOAD CASE 选项并开始载荷数据块。
  * state：解析器状态；keyword：关键字结构。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
 int handle_cload(CcxParserState *state, const CcxKeyword *keyword)
 {
-    static const char *const allowed[] = {"AMPLITUDE"};
+    static const char *const allowed[] = {"AMPLITUDE", "LOAD CASE",
+                                          "LOADCASE"};
     const char *amplitude_name;
     ccx_int amplitude_index;
     int status;
@@ -1119,6 +1188,11 @@ int handle_cload(CcxParserState *state, const CcxKeyword *keyword)
                       "*BUCKLE、*MODAL DYNAMIC 或 *STEADY STATE DYNAMICS "
                       "分析步内");
         return state->error->code;
+    }
+    status = parse_load_case_options(state, keyword, "*CLOAD",
+                                     &state->load_case);
+    if (status != CCX_OK) {
+        return status;
     }
     state->load_amplitude = CCX_INDEX_NONE;
     amplitude_name = find_option(keyword, "AMPLITUDE");

@@ -5,6 +5,22 @@
 #include "model_internal.h"
 
 /*
+ * 校验载荷工况编号。
+ * load_case：载荷工况，0 表示缺省实部，1 为实部，2 为稳态频响虚部；
+ * error：错误对象。
+ * 返回值：有效返回 CCX_OK，否则返回 CCX_ERR_INPUT。
+ */
+static int validate_load_case(int load_case, CcxError *error)
+{
+    if (load_case != 0 && load_case != 1 && load_case != 2) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "载荷工况 LOAD CASE 必须为 1 或 2");
+        return error->code;
+    }
+    return CCX_OK;
+}
+
+/*
  * 查找指定名称的振幅曲线。
  * model：模型；name：振幅名称，不区分大小写。
  * 返回值：找到返回从 0 开始的索引，找不到返回 CCX_INDEX_NONE。
@@ -279,13 +295,15 @@ int ccx_model_has_nonzero_constraint(const CcxModel *model)
 }
 
 /*
- * 向模型加入一条集中力记录，校验节点索引、自由度和数值有限性。
- * model：模型；node_index：节点的 0 基索引；dof：自由度方向 1 到 3；
- * value：集中力值；error：错误对象。
+ * 向模型加入一条带载荷工况的集中力记录，校验节点索引、自由度、数值
+ * 有限性和载荷工况。
+ * model：模型；node_index：节点的 0 基索引；dof：自由度方向 1 到 6；
+ * value：集中力值；load_case：载荷工况（0 缺省实部，1 实部，2 虚部）；
+ * error：错误对象。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
  */
-int ccx_model_add_load(CcxModel *model, ccx_int node_index, int dof, double value,
-                       CcxError *error)
+int ccx_model_add_load_case(CcxModel *model, ccx_int node_index, int dof,
+                            double value, int load_case, CcxError *error)
 {
     int status;
     CcxLoad *load;
@@ -302,6 +320,10 @@ int ccx_model_add_load(CcxModel *model, ccx_int node_index, int dof, double valu
         ccx_error_set(error, CCX_ERR_INPUT, 0, "集中力数值必须为有限数");
         return error->code;
     }
+    status = validate_load_case(load_case, error);
+    if (status != CCX_OK) {
+        return status;
+    }
     status = reserve_array((void **)&model->loads, &model->load_capacity,
                            model->load_count + 1, sizeof(*model->loads),
                            "集中力数组", error);
@@ -313,17 +335,31 @@ int ccx_model_add_load(CcxModel *model, ccx_int node_index, int dof, double valu
     load->dof = dof;
     load->value = value;
     load->amplitude_index = -1;
+    load->load_case = load_case;
     return CCX_OK;
 }
 
 /*
- * 为指定实体单元添加一个边或面压力载荷记录。
- * model：模型；element：模型内单元指针；face：边或面编号，从 1 开始；
- * pressure：压力值；error：错误对象。
+ * 向模型加入一条集中力记录，保留原有缺省实部载荷工况接口。
+ * model：模型；node_index：节点的 0 基索引；dof：自由度方向 1 到 6；
+ * value：集中力值；error：错误对象。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
  */
-int ccx_model_add_pressure(CcxModel *model, const CcxElement *element,
-                           int face, double pressure, CcxError *error)
+int ccx_model_add_load(CcxModel *model, ccx_int node_index, int dof, double value,
+                       CcxError *error)
+{
+    return ccx_model_add_load_case(model, node_index, dof, value, 0, error);
+}
+
+/*
+ * 为指定实体单元添加一个带载荷工况的边或面压力载荷记录。
+ * model：模型；element：模型内单元指针；face：边或面编号，从 1 开始；
+ * pressure：压力值；load_case：载荷工况；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_model_add_pressure_case(CcxModel *model, const CcxElement *element,
+                                int face, double pressure, int load_case,
+                                CcxError *error)
 {
     const CcxElementTypeInfo *info;
     ccx_int element_index;
@@ -353,6 +389,10 @@ int ccx_model_add_pressure(CcxModel *model, const CcxElement *element,
         ccx_error_set(error, CCX_ERR_INPUT, 0, "压力值必须为有限数");
         return error->code;
     }
+    status = validate_load_case(load_case, error);
+    if (status != CCX_OK) {
+        return status;
+    }
     status = reserve_array((void **)&model->dloads, &model->dload_capacity,
                            model->dload_count + 1, sizeof(*model->dloads),
                            "分布载荷数组", error);
@@ -366,18 +406,32 @@ int ccx_model_add_pressure(CcxModel *model, const CcxElement *element,
     load->face = face;
     load->magnitude = pressure;
     load->amplitude_index = -1;
+    load->load_case = load_case;
     return CCX_OK;
 }
 
 /*
- * 为指定实体单元添加重力体力记录，方向向量会被归一化。
- * model：模型；element：模型内单元指针；magnitude：重力加速度幅值；
- * direction：三个方向分量；error：错误对象。
+ * 为指定实体单元添加边或面压力载荷记录，保留原有缺省实部工况接口。
+ * model：模型；element：模型内单元指针；face：边或面编号，从 1 开始；
+ * pressure：压力值；error：错误对象。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
  */
-int ccx_model_add_gravity(CcxModel *model, const CcxElement *element,
-                          double magnitude, const double direction[3],
-                          CcxError *error)
+int ccx_model_add_pressure(CcxModel *model, const CcxElement *element,
+                           int face, double pressure, CcxError *error)
+{
+    return ccx_model_add_pressure_case(model, element, face, pressure, 0,
+                                       error);
+}
+
+/*
+ * 为指定实体单元添加带载荷工况的重力体力记录，方向向量会被归一化。
+ * model：模型；element：模型内单元指针；magnitude：重力加速度幅值；
+ * direction：三个方向分量；load_case：载荷工况；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_model_add_gravity_case(CcxModel *model, const CcxElement *element,
+                               double magnitude, const double direction[3],
+                               int load_case, CcxError *error)
 {
     const CcxElementTypeInfo *info;
     ccx_int element_index;
@@ -419,6 +473,10 @@ int ccx_model_add_gravity(CcxModel *model, const CcxElement *element,
         ccx_error_set(error, CCX_ERR_INPUT, 0, "重力方向向量长度必须为正");
         return error->code;
     }
+    status = validate_load_case(load_case, error);
+    if (status != CCX_OK) {
+        return status;
+    }
     status = reserve_array((void **)&model->dloads, &model->dload_capacity,
                            model->dload_count + 1, sizeof(*model->dloads),
                            "分布载荷数组", error);
@@ -434,21 +492,40 @@ int ccx_model_add_gravity(CcxModel *model, const CcxElement *element,
         load->direction[i] = direction[i] / norm;
     }
     load->amplitude_index = -1;
+    load->load_case = load_case;
     return CCX_OK;
 }
 
 /*
- * 为指定单元添加离心体力载荷记录，保存角速度平方、轴上参考点和归一化轴向。
+ * 为指定单元添加重力体力记录，保留原有缺省实部工况接口。
+ * model：模型；element：模型内单元指针；magnitude：重力加速度幅值；
+ * direction：三个方向分量；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_model_add_gravity(CcxModel *model, const CcxElement *element,
+                          double magnitude, const double direction[3],
+                          CcxError *error)
+{
+    return ccx_model_add_gravity_case(model, element, magnitude, direction, 0,
+                                      error);
+}
+
+/*
+ * 为指定单元添加带载荷工况的离心体力载荷记录，保存角速度平方、轴上
+ * 参考点和归一化轴向。
  * model：模型；element：模型内单元指针；omega_squared：角速度平方 ω²；
  * center：旋转轴上的参考点 (x0,y0,z0)；axis：旋转轴方向向量，函数内部归一化；
- * error：错误对象。
+ * load_case：载荷工况；error：错误对象。
  * 返回值：成功返回 CCX_OK；ω²、轴上点、轴向、单元类型、密度或重复载荷无效时
  * 返回相应错误码。平面单元要求轴平行全局 z 轴，轴对称单元要求轴平行全局 y 轴
  * 且轴上点的 x 分量为零；同一单元只允许一个 CENTRIF 记录。
  */
-int ccx_model_add_centrifugal(CcxModel *model, const CcxElement *element,
-                              double omega_squared, const double center[3],
-                              const double axis[3], CcxError *error)
+int ccx_model_add_centrifugal_case(CcxModel *model,
+                                   const CcxElement *element,
+                                   double omega_squared,
+                                   const double center[3],
+                                   const double axis[3], int load_case,
+                                   CcxError *error)
 {
     const CcxElementTypeInfo *info;
     ccx_int element_index;
@@ -480,6 +557,10 @@ int ccx_model_add_centrifugal(CcxModel *model, const CcxElement *element,
                       "CENTRIF 离心载荷只作用于实体、桁架、梁、壳和 MASS "
                       "点质量单元");
         return error->code;
+    }
+    status = validate_load_case(load_case, error);
+    if (status != CCX_OK) {
+        return status;
     }
     if (!isfinite(omega_squared) || !(omega_squared > 0.0)) {
         ccx_error_set(error, CCX_ERR_INPUT, 0,
@@ -554,6 +635,7 @@ int ccx_model_add_centrifugal(CcxModel *model, const CcxElement *element,
             load->axis[i] = normalized[i];
         }
         load->amplitude_index = -1;
+        load->load_case = load_case;
         return CCX_OK;
     }
     if (element->section_index < 0 ||
@@ -593,16 +675,34 @@ int ccx_model_add_centrifugal(CcxModel *model, const CcxElement *element,
         load->axis[i] = normalized[i];
     }
     load->amplitude_index = -1;
+    load->load_case = load_case;
     return CCX_OK;
 }
 
 /*
- * 为壳单元添加法向压力载荷记录。
- * model：模型；element：壳单元；pressure：压力值；error：错误对象。
+ * 为指定单元添加离心体力载荷记录，保留原有缺省实部工况接口。
+ * model：模型；element：模型内单元指针；omega_squared：角速度平方 ω²；
+ * center：旋转轴上的参考点；axis：旋转轴方向向量；error：错误对象。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
  */
-int ccx_model_add_shell_pressure(CcxModel *model, const CcxElement *element,
-                                 double pressure, CcxError *error)
+int ccx_model_add_centrifugal(CcxModel *model, const CcxElement *element,
+                              double omega_squared, const double center[3],
+                              const double axis[3], CcxError *error)
+{
+    return ccx_model_add_centrifugal_case(model, element, omega_squared,
+                                          center, axis, 0, error);
+}
+
+/*
+ * 为壳单元添加带载荷工况的法向压力载荷记录。
+ * model：模型；element：壳单元；pressure：压力值；load_case：载荷工况；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_model_add_shell_pressure_case(CcxModel *model,
+                                      const CcxElement *element,
+                                      double pressure, int load_case,
+                                      CcxError *error)
 {
     const CcxElementTypeInfo *info;
     ccx_int element_index;
@@ -625,6 +725,10 @@ int ccx_model_add_shell_pressure(CcxModel *model, const CcxElement *element,
         ccx_error_set(error, CCX_ERR_INPUT, 0, "壳压力必须为有限数");
         return error->code;
     }
+    status = validate_load_case(load_case, error);
+    if (status != CCX_OK) {
+        return status;
+    }
     status = reserve_array((void **)&model->dloads, &model->dload_capacity,
                            model->dload_count + 1, sizeof(*model->dloads),
                            "分布载荷数组", error);
@@ -637,13 +741,27 @@ int ccx_model_add_shell_pressure(CcxModel *model, const CcxElement *element,
     load->element_index = element_index;
     load->magnitude = pressure;
     load->amplitude_index = -1;
+    load->load_case = load_case;
     return CCX_OK;
 }
 
 /*
- * 把一个 *SURFACE,TYPE=ELEMENT 表面展开为逐单元面压力载荷记录。
+ * 为壳单元添加法向压力载荷记录，保留原有缺省实部工况接口。
+ * model：模型；element：壳单元；pressure：压力值；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_model_add_shell_pressure(CcxModel *model, const CcxElement *element,
+                                 double pressure, CcxError *error)
+{
+    return ccx_model_add_shell_pressure_case(model, element, pressure, 0,
+                                             error);
+}
+
+/*
+ * 把一个 *SURFACE,TYPE=ELEMENT 表面展开为带载荷工况的逐单元面压力记录。
  * model：模型；surface_index：表面索引；pressure：压力值，正负号沿用
- * *DLOAD 压力约定；amplitude_index：振幅索引，-1 表示无振幅；error：错误对象。
+ * *DLOAD 压力约定；amplitude_index：振幅索引，-1 表示无振幅；
+ * load_case：载荷工况；error：错误对象。
  * 返回值：成功返回 CCX_OK；表面类型、空面列表、单元类别、压力或振幅无效时
  * 返回相应错误码。
  * 实体面按面编号生成 CCX_DLOAD_PRESSURE 记录；壳面按面 1/2 生成
@@ -651,9 +769,11 @@ int ccx_model_add_shell_pressure(CcxModel *model, const CcxElement *element,
  * 并把面编号写入记录供追溯。所有新记录的振幅索引设为 amplitude_index；
  * 重叠面或重复表面按现有分布载荷规则逐条累加。
  */
-int ccx_model_add_surface_pressure(CcxModel *model, ccx_int surface_index,
-                                   double pressure, ccx_int amplitude_index,
-                                   CcxError *error)
+int ccx_model_add_surface_pressure_case(CcxModel *model,
+                                        ccx_int surface_index,
+                                        double pressure,
+                                        ccx_int amplitude_index,
+                                        int load_case, CcxError *error)
 {
     const CcxSurface *surface;
     size_t i;
@@ -675,6 +795,10 @@ int ccx_model_add_surface_pressure(CcxModel *model, ccx_int surface_index,
         amplitude_index >= model->amplitude_count) {
         ccx_error_set(error, CCX_ERR_INPUT, 0, "表面压力载荷的振幅索引无效");
         return error->code;
+    }
+    status = validate_load_case(load_case, error);
+    if (status != CCX_OK) {
+        return status;
     }
     surface = &model->surfaces[surface_index];
     if (surface->type != CCX_SURFACE_ELEMENT) {
@@ -707,8 +831,8 @@ int ccx_model_add_surface_pressure(CcxModel *model, ccx_int surface_index,
             return error->code;
         }
         if (info->category == CCX_CATEGORY_SOLID) {
-            status = ccx_model_add_pressure(model, element, face->face,
-                                            pressure, error);
+            status = ccx_model_add_pressure_case(model, element, face->face,
+                                                 pressure, load_case, error);
         } else if (info->category == CCX_CATEGORY_SHELL) {
             double effective;
             if (face->face != 1 && face->face != 2) {
@@ -717,8 +841,9 @@ int ccx_model_add_surface_pressure(CcxModel *model, ccx_int surface_index,
                 return error->code;
             }
             effective = (face->face == 2) ? -pressure : pressure;
-            status = ccx_model_add_shell_pressure(model, element, effective,
-                                                  error);
+            status = ccx_model_add_shell_pressure_case(model, element,
+                                                       effective, load_case,
+                                                       error);
             if (status == CCX_OK) {
                 model->dloads[model->dload_count - 1].face = face->face;
             }
@@ -737,13 +862,29 @@ int ccx_model_add_surface_pressure(CcxModel *model, ccx_int surface_index,
 }
 
 /*
- * 为梁单元添加局部 1 或 2 方向的均布载荷记录。
- * model：模型；element：梁单元；local_axis：1 或 2；magnitude：单位长度载荷；
- * error：错误对象。返回值：成功返回 CCX_OK，失败返回相应错误码。
+ * 把一个表面展开为逐单元压力载荷记录，保留原有缺省实部工况接口。
+ * model：模型；surface_index：表面索引；pressure：压力值；
+ * amplitude_index：振幅索引；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
  */
-int ccx_model_add_beam_pressure(CcxModel *model, const CcxElement *element,
-                                int local_axis, double magnitude,
-                                CcxError *error)
+int ccx_model_add_surface_pressure(CcxModel *model, ccx_int surface_index,
+                                   double pressure, ccx_int amplitude_index,
+                                   CcxError *error)
+{
+    return ccx_model_add_surface_pressure_case(
+        model, surface_index, pressure, amplitude_index, 0, error);
+}
+
+/*
+ * 为梁单元添加带载荷工况的局部 1 或 2 方向均布载荷记录。
+ * model：模型；element：梁单元；local_axis：1 或 2；magnitude：单位长度载荷；
+ * load_case：载荷工况；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_model_add_beam_pressure_case(CcxModel *model,
+                                     const CcxElement *element,
+                                     int local_axis, double magnitude,
+                                     int load_case, CcxError *error)
 {
     const CcxElementTypeInfo *info;
     ccx_int element_index;
@@ -770,6 +911,10 @@ int ccx_model_add_beam_pressure(CcxModel *model, const CcxElement *element,
         ccx_error_set(error, CCX_ERR_INPUT, 0, "梁分布载荷必须为有限数");
         return error->code;
     }
+    status = validate_load_case(load_case, error);
+    if (status != CCX_OK) {
+        return status;
+    }
     status = reserve_array((void **)&model->dloads, &model->dload_capacity,
                            model->dload_count + 1, sizeof(*model->dloads),
                            "分布载荷数组", error);
@@ -783,7 +928,21 @@ int ccx_model_add_beam_pressure(CcxModel *model, const CcxElement *element,
     load->face = local_axis;
     load->magnitude = magnitude;
     load->amplitude_index = -1;
+    load->load_case = load_case;
     return CCX_OK;
+}
+
+/*
+ * 为梁单元添加局部 1 或 2 方向均布载荷记录，保留原有缺省实部工况接口。
+ * model：模型；element：梁单元；local_axis：1 或 2；magnitude：单位长度载荷；
+ * error：错误对象。返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_model_add_beam_pressure(CcxModel *model, const CcxElement *element,
+                                int local_axis, double magnitude,
+                                CcxError *error)
+{
+    return ccx_model_add_beam_pressure_case(model, element, local_axis,
+                                            magnitude, 0, error);
 }
 
 /*

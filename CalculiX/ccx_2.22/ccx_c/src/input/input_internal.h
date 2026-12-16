@@ -185,6 +185,7 @@ typedef struct CcxParserState {
     int shell_nodal_thickness;                            /* 当前 *SHELL SECTION 是否带 NODAL THICKNESS。 */
     ccx_int active_amplitude;                             /* 当前振幅索引，无则为 -1。 */
     ccx_int load_amplitude;                               /* 当前载荷块的振幅索引，无则为 -1。 */
+    int load_case;                                        /* 当前载荷块的载荷工况：1 实部（缺省），2 稳态虚部。 */
     ccx_int boundary_amplitude;                           /* 当前 *BOUNDARY 的振幅索引，无则为 -1。 */
     int initial_condition_type;                           /* 0 温度，1 位移，2 速度。 */
     int hyperelastic_model;                               /* 当前 *HYPERELASTIC 模型编号。 */

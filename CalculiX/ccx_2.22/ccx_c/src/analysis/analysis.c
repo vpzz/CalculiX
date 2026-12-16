@@ -811,12 +811,35 @@ int ccx_analysis_validate_model(const CcxModel *model,
             ccx_error_set(error, CCX_ERR_MODEL, 0, "集中载荷记录无效");
             return error->code;
         }
+        if (model->loads[i].load_case < 0 ||
+            model->loads[i].load_case > 2) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "集中载荷记录的 LOAD CASE 无效");
+            return error->code;
+        }
+        if (model->loads[i].load_case == 2 && !spec->has_steady_state) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "*CLOAD 的 LOAD CASE=2 仅支持 "
+                          "*STEADY STATE DYNAMICS 分析");
+            return error->code;
+        }
     }
     for (i = 0; i < (size_t)model->dload_count; ++i) {
         const CcxDistributedLoad *load = &model->dloads[i];
         if (load->element_index < 0 ||
             load->element_index >= model->element_count) {
             ccx_error_set(error, CCX_ERR_MODEL, 0, "分布载荷单元索引无效");
+            return error->code;
+        }
+        if (load->load_case < 0 || load->load_case > 2) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "分布载荷记录的 LOAD CASE 无效");
+            return error->code;
+        }
+        if (load->load_case == 2 && !spec->has_steady_state) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "*DLOAD/*DSLOAD 的 LOAD CASE=2 仅支持 "
+                          "*STEADY STATE DYNAMICS 分析");
             return error->code;
         }
         element = &model->elements[load->element_index];

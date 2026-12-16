@@ -61,6 +61,28 @@ static int steady_model_has_dashpot(const CcxModel *model)
 }
 
 /*
+ * 判断模型中是否存在稳态虚部载荷（LOAD CASE=2）。
+ * model：模型。
+ * 返回值：存在集中力或分布载荷的 load_case 为 2 时返回 1，否则返回 0。
+ */
+static int steady_model_has_imaginary_load(const CcxModel *model)
+{
+    size_t i;
+
+    for (i = 0; i < (size_t)model->load_count; ++i) {
+        if (model->loads[i].load_case == 2) {
+            return 1;
+        }
+    }
+    for (i = 0; i < (size_t)model->dload_count; ++i) {
+        if (model->dloads[i].load_case == 2) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/*
  * 求解稠密复数线性方程组 (A_re + i A_im) x = b_re + i b_im。
  * n：方程维数；a_re、a_im：行主序 n×n 系数矩阵，调用时被选主元消元覆盖；
  * b_re、b_im：右端向量，调用时被消元覆盖；x_re、x_im：输出解；error：
@@ -411,7 +433,8 @@ static int steady_build_system(const CcxModel *model,
     if (status != CCX_OK) {
         return status;
     }
-    status = dyn_build_load_set(model, system, &system->loads, error);
+    status = dyn_build_load_set_case(model, system, 1, &system->loads,
+                                     error);
     if (status != CCX_OK) {
         return status;
     }
@@ -766,7 +789,9 @@ int ccx_analyze_steady_state(const CcxModel *model,
     double *fric = NULL;
     double *structural = NULL;
     double *load_global = NULL;
+    double *load_imag_global = NULL;
     double *forces = NULL;
+    double *forces_imag = NULL;
     double *stiffness = NULL;
     ccx_int *global_dof = NULL;
     double *c_modal = NULL;
@@ -774,6 +799,7 @@ int ccx_analyze_steady_state(const CcxModel *model,
     double *matrix_imag = NULL;
     double *rhs_real = NULL;
     double *rhs_imag = NULL;
+    CcxDynamicLoadSet imaginary_loads;
     size_t global_dof_count;
     size_t frequency_count_size;
     size_t mode_count_size;
@@ -781,11 +807,13 @@ int ccx_analyze_steady_state(const CcxModel *model,
     int has_dashpot_elements = 0;
     int dashpot_frequency_dependent = 0;
     int c_modal_nonzero = 0;
+    int has_imaginary_load = 0;
     ccx_int l;
     int status = CCX_OK;
     size_t i;
 
     memset(&system, 0, sizeof(system));
+    memset(&imaginary_loads, 0, sizeof(imaginary_loads));
     if (model == NULL || spec == NULL || result == NULL || modes == NULL ||
         error == NULL) {
         ccx_error_set(error, CCX_ERR_INPUT, 0, "稳态频响分析参数为空");
@@ -868,6 +896,14 @@ int ccx_analyze_steady_state(const CcxModel *model,
     status = steady_build_system(model, spec, &system, error);
     if (status != CCX_OK) {
         goto cleanup;
+    }
+    has_imaginary_load = steady_model_has_imaginary_load(model);
+    if (has_imaginary_load) {
+        status = dyn_build_load_set_case(model, &system, 2,
+                                         &imaginary_loads, error);
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
     }
     global_dof_count = (size_t)system.global_dof_count;
 
@@ -969,6 +1005,13 @@ int ccx_analyze_steady_state(const CcxModel *model,
     load_global = (double *)calloc(global_dof_count > 0 ? global_dof_count : 1,
                                    sizeof(*load_global));
     forces = (double *)calloc(mode_count_size, sizeof(*forces));
+    if (has_imaginary_load) {
+        load_imag_global = (double *)calloc(
+            global_dof_count > 0 ? global_dof_count : 1,
+            sizeof(*load_imag_global));
+        forces_imag = (double *)calloc(mode_count_size,
+                                       sizeof(*forces_imag));
+    }
     stiffness = (double *)malloc(
         (size_t)CCX_MAX_ELEMENT_DOFS * (size_t)CCX_MAX_ELEMENT_DOFS *
         sizeof(*stiffness));
@@ -981,7 +1024,9 @@ int ccx_analyze_steady_state(const CcxModel *model,
         result->displacements_imag == NULL ||
         result->reactions_real == NULL || result->reactions_imag == NULL ||
         load_global == NULL || forces == NULL || stiffness == NULL ||
-        global_dof == NULL) {
+        global_dof == NULL ||
+        (has_imaginary_load &&
+         (load_imag_global == NULL || forces_imag == NULL))) {
         ccx_error_set(error, CCX_ERR_MEMORY, 0,
                       "分配稳态频响结果数组失败");
         status = error->code;
@@ -1039,6 +1084,14 @@ int ccx_analyze_steady_state(const CcxModel *model,
                                  system.global_dof_count, NULL, load_global);
         steady_project_forces(modes, load_global, modes->mode_count,
                               global_dof_count, forces);
+        if (has_imaginary_load) {
+            dyn_evaluate_load_vector(model, &imaginary_loads,
+                                     frequency_cycles, system.free_count,
+                                     system.global_dof_count, NULL,
+                                     load_imag_global);
+            steady_project_forces(modes, load_imag_global, modes->mode_count,
+                                  global_dof_count, forces_imag);
+        }
         if (has_dashpot_elements && dashpot_frequency_dependent) {
             memset(c_modal, 0, matrix_size * sizeof(*c_modal));
             status = steady_dashpot_modal_matrix(
@@ -1057,6 +1110,10 @@ int ccx_analyze_steady_state(const CcxModel *model,
                 double denominator = x * x + y * y;
                 double q_real;
                 double q_imag;
+                double f_re = forces[mode_index];
+                double f_im = has_imaginary_load
+                                  ? forces_imag[mode_index]
+                                  : 0.0;
                 const double *shape =
                     &modes->mode_shapes[(size_t)mode_index *
                                         global_dof_count];
@@ -1085,8 +1142,8 @@ int ccx_analyze_steady_state(const CcxModel *model,
                     status = error->code;
                     goto cleanup;
                 }
-                q_real = forces[mode_index] * x / denominator;
-                q_imag = -forces[mode_index] * y / denominator;
+                q_real = (f_re * x + f_im * y) / denominator;
+                q_imag = (f_im * x - f_re * y) / denominator;
                 if (!isfinite(q_real) || !isfinite(q_imag)) {
                     ccx_error_set(error, CCX_ERR_SOLVER, 0,
                                   "稳态频响模态坐标非有限");
@@ -1154,7 +1211,8 @@ int ccx_analyze_steady_state(const CcxModel *model,
                     matrix_imag[row * mode_count_size + col] = imag_value;
                 }
                 rhs_real[row] = forces[row];
-                rhs_imag[row] = 0.0;
+                rhs_imag[row] =
+                    has_imaginary_load ? forces_imag[row] : 0.0;
             }
             status = steady_complex_solve(
                 modes->mode_count, matrix_real, matrix_imag, rhs_real,
@@ -1197,6 +1255,10 @@ int ccx_analyze_steady_state(const CcxModel *model,
         }
         for (i = 0; i < global_dof_count; ++i) {
             result->reactions_real[disp_base + i] -= load_global[i];
+            if (has_imaginary_load) {
+                result->reactions_imag[disp_base + i] -=
+                    load_imag_global[i];
+            }
         }
     }
     status = CCX_OK;
@@ -1204,7 +1266,9 @@ int ccx_analyze_steady_state(const CcxModel *model,
 cleanup:
     free(global_dof);
     free(stiffness);
+    free(forces_imag);
     free(forces);
+    free(load_imag_global);
     free(load_global);
     free(rhs_imag);
     free(rhs_real);
@@ -1214,6 +1278,7 @@ cleanup:
     free(fric);
     free(structural);
     free(frequencies_rad);
+    dyn_load_set_free(&imaginary_loads);
     dyn_system_free(&system);
     if (status != CCX_OK) {
         ccx_steady_state_result_free(result);
