@@ -407,6 +407,7 @@ int nl_build_element_cache(const CcxModel *model, ccx_int element_index,
     }
     if (info->category == CCX_CATEGORY_SOLID) {
         double temperatures[CCX_MAX_ELEMENT_NODES];
+        double nodal_thickness[CCX_MAX_ELEMENT_NODES];
 
         cache->length_scale = fmax(cache->length_scale, max_extent);
         status = ccx_solid_geometry_init(
@@ -415,6 +416,18 @@ int nl_build_element_cache(const CcxModel *model, ccx_int element_index,
             element->node_count, cache->section->area, &cache->solid, error);
         if (status != CCX_OK) {
             return status;
+        }
+        if (cache->section->nodal_thickness) {
+            status = ccx_model_element_nodal_thickness(
+                model, element, nodal_thickness, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            status = ccx_solid_geometry_set_nodal_thickness(
+                &cache->solid, nodal_thickness, element->node_count, error);
+            if (status != CCX_OK) {
+                return status;
+            }
         }
         for (i = 0; i < element->node_count; ++i) {
             temperatures[i] =

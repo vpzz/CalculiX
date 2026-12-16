@@ -105,11 +105,12 @@ typedef enum CcxBlock {
  * orientation_index 为材料方向索引，无则为 -1；line 为关键字所在行号。
  */
 typedef struct CcxPendingSection {
-    int kind;                         /* 延迟截面类型：1 三维实体，2 梁。 */
+    int kind;                         /* 延迟截面类型：1 实体，2 梁。 */
     char elset[CCX_NAME_MAX];         /* 单元集合名称。 */
     char material[CCX_NAME_MAX];      /* 材料名称。 */
     double offset;                    /* 截面偏移。 */
     ccx_int orientation_index;        /* 材料方向索引。 */
+    int nodal_thickness;              /* 1 表示二维平面实体 *NODAL THICKNESS 截面。 */
     int beam_shape;                   /* 梁截面形状。 */
     double beam_params[6];            /* 梁截面参数。 */
     double beam_axis[3];              /* 梁截面方向向量。 */
@@ -180,6 +181,7 @@ typedef struct CcxParserState {
     int expansion_type;                                   /* 当前 *EXPANSION 的类型编号。 */
     char section_elset[CCX_NAME_MAX];                     /* 当前截面单元集合名。 */
     char section_material[CCX_NAME_MAX];                  /* 当前截面材料名。 */
+    int section_nodal_thickness;                          /* 当前 *SOLID SECTION 是否带 NODAL THICKNESS。 */
     int node_file_seen;                                   /* 是否已出现 *NODE FILE。 */
     int el_file_seen;                                     /* 是否已出现 *EL FILE。 */
     int node_print_seen;                                  /* 是否已出现 *NODE PRINT。 */

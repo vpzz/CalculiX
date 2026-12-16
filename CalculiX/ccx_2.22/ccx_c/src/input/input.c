@@ -584,6 +584,20 @@ static int finish_block(CcxParserState *state)
                 status = state->error->code;
             }
             state->section_pending = 0;
+        } else if (state->section_nodal_thickness) {
+            if (state->block_data_count != 0) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                              "*SOLID SECTION,NODAL THICKNESS 不接受厚度数据行");
+                status = state->error->code;
+            } else {
+                status = ccx_model_add_section_nodal_oriented(
+                    state->model, state->section_elset,
+                    state->section_material, state->section_offset,
+                    state->section_orientation_index, state->error);
+                if (status != CCX_OK) {
+                    stamp_error_line(state);
+                }
+            }
         } else if (state->section_data_optional) {
             if (state->block_data_count > 1) {
                 ccx_error_set(state->error, CCX_ERR_INPUT, line,
@@ -1017,7 +1031,11 @@ static int process_data_line(CcxParserState *state, char *line)
         status = parse_amplitude_data(state, fields, count);
         break;
     case BLOCK_SOLID_SECTION:
-        if (!state->section_needs_data) {
+        if (state->section_nodal_thickness) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*SOLID SECTION,NODAL THICKNESS 不接受厚度数据行");
+            status = state->error->code;
+        } else if (!state->section_needs_data) {
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                           "三维实体截面不接受数据行");
             status = state->error->code;

@@ -1080,3 +1080,9 @@
 - 材料与非线性：二维各向异性/正交/工程常数、温度相关弹性/膨胀、二维材料方向（矩形/分布/圆柱）复用既有二维维度分支；塑性/蠕变/JC/软化、几何非线性 StVK、超弹性与泡沫路径按既有二维支持列表加入 `CPS8R`/`CPE8R`（2x2 四点减缩、无单点沙漏项）；`nlgeom.c`/`nlgeom_solid.c` 支持列表与错误消息同步，平面应力判定加入 `CPS8R`。
 - 显式动力集中质量：对实体 QUAD8/HEX20 单元行和集中质量出现非正值时改用对角缩放（HRZ）集中质量并保持总质量，其他单元保持既有行和路径。
 - 官方比较：`planestress`（CPS8R 线性静力压力、位移+单元平均应力）与 `planestress2`（CPS8R 变厚度、仅单元平均应力）接入 `tests/run_official_solids.sh`；`compare_solid_examples.py` 支持参考无位移块时跳过位移比较，既有逻辑/容差不变。
+
+## 阶段96 二维实体节点厚度 `*NODAL THICKNESS` + `*SOLID SECTION,NODAL THICKNESS`
+
+- 输入/模型：`*SOLID SECTION` 新增无值选项 `NODAL THICKNESS`（带值报错、不允许厚度数据行），仅接受二维平面应力/应变实体 `CPS3/CPS4/CPS4R/CPS6/CPS8/CPS8R` 与 `CPE3/CPE4/CPE4R/CPE6/CPE8/CPE8R`；CAX、三维实体、桁架/梁/壳/质量/DCOUP3D 明确拒绝。`CcxSection.nodal_thickness` 复用壳模式保存标志，占位名义面积 1；`*NODAL THICKNESS` 复用全局逐节点厚度表（节点/节点集、单厚度、重复/未知/非正/非有限校验）；`ccx_model_validate_nodal_thickness_sections` 扩展校验二维实体截面所有节点厚度；支持延迟 ELSET 的实体截面（三维常厚度或二维平面实体节点厚度）。
+- 几何与积分：`CcxSolidGeometry` 新增 `variable_thickness`、`node_thickness[]`、`ccx_solid_geometry_set_nodal_thickness`、`ccx_solid_shape_thickness`；均匀节点厚度退化为常厚度，非均匀按 `t(ξ)=Σ N_i t_i` 插值。`build_solid_geometry`/`dyn_build_solid_geometry`/`nl_build_element_cache` 从模型节点厚度填充几何。刚度、一致质量、几何刚度、重力/离心、热载荷/热应变体积权重、积分点结果、单点减缩沙漏完全积分、二维压力边载荷（`*DLOAD`/`*DSLOAD` 共用路径）、`nl_solid_measure_2d`（几何/材料/超弹性非线性）均逐积分点使用插值厚度；轴对称测度保持 `2*pi*r` 不使用厚度。既有线性静力/预载/模态/屈曲/隐式显式动力/温度/材料非线性/各向异性方向路径复用；未启用节点厚度时常厚度行为不变。
+- 结果输出：节点位移/应力/应变按既有二维积分/外推路径输出；FRD 网格保持二维原节点，不生成 3D 展开网格。`*EL PRINT`/`*EL FILE`/`*NODE PRINT`/`*NODE FILE` 选项与回归保持不变。

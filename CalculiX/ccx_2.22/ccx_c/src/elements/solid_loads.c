@@ -141,6 +141,7 @@ int ccx_solid_pressure_load(const CcxSolidGeometry *geometry, int face,
     double second[3];
     double normal[3];
     double weight;
+    double point_thickness;
     int surface_point_count;
     int surface_family_node_count;
     CcxShapeFamily surface_family;
@@ -208,7 +209,24 @@ int ccx_solid_pressure_load(const CcxSolidGeometry *geometry, int face,
                 weight = surface_points[a].weight * 2.0 * ccx_pi *
                          point_radius;
             } else {
-                weight = surface_points[a].weight * geometry->thickness;
+                if (geometry->variable_thickness) {
+                    point_thickness = 0.0;
+                    for (i = 0; i < face_node_count; ++i) {
+                        point_thickness +=
+                            shape[i] *
+                            geometry->node_thickness[face_indices[i]];
+                    }
+                    if (!(point_thickness > 0.0) ||
+                        !isfinite(point_thickness)) {
+                        ccx_error_set(
+                            error, CCX_ERR_MODEL, 0,
+                            "二维实体压力边积分点插值厚度必须为正的有限数");
+                        return error->code;
+                    }
+                } else {
+                    point_thickness = geometry->thickness;
+                }
+                weight = surface_points[a].weight * point_thickness;
             }
             for (i = 0; i < face_node_count; ++i) {
                 node = face_indices[i];

@@ -132,8 +132,16 @@ static int nl_solid_measure_2d(const CcxSolidGeometry *geometry,
         *volume_weight = rule_weight * shape->jacobian_det * 2.0 * CCX_NL_PI *
                          point_radius;
     } else {
+        double point_thickness =
+            ccx_solid_shape_thickness(geometry, shape);
+
+        if (!(point_thickness > 0.0) || !isfinite(point_thickness)) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "二维实体积分点插值厚度必须为正的有限数");
+            return error->code;
+        }
         *volume_weight = rule_weight * shape->jacobian_det *
-                         geometry->thickness;
+                         point_thickness;
     }
     *radius = point_radius;
     return CCX_OK;

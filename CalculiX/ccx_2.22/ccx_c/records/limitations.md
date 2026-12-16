@@ -743,3 +743,12 @@
 - 明确拒绝/未实现：二维实体接触/绑定仍仅支持三维实体单元（非线性静力入口明确拒绝）；二维材料方向与各向异性/热膨胀的既有组合限制保持；二维 `NLGEOM` 与塑性/蠕变组合、二维 JC 大变形等既有拒绝保持；`*SECTION PRINT`/分布耦合/接触对二维线边面当前明确拒绝（`*SURFACE` 线边仅用于 `*DSLOAD` 压力）；二维接触/绑定本身仍不支持；`planestress4` 的 `*SOLID SECTION,NODAL THICKNESS` 实体节点厚度未实现，`bolt`/`plate` 依赖接触/绑定或 NLGEOM 等未支持组合，均未纳入官方比较；`*DLOAD`/`*DSLOAD` 的 OP 等既有未支持选项保持。
 - 积分约定：`CPS8R`/`CPE8R` 采用 2x2 四点减缩且无单点沙漏项（与 `CAX8R` 一致）；结果输出 4 个积分点（官方参考为展开 C3D20R 的 8 个三维积分点，比较脚本对单元积分点取平均后比较，单元平均差异见 status 阶段95）。
 - 计数与验证：自建断言 51165→51714 项（`test_core` 3042、`test_solids` 11427、`test_structures` 12002、`test_eigen` 1990、`test_nlgeom` 6564、`test_material` 6580、`test_contact` 693、`test_dynamics` 6827、`test_beam_section` 78、`test_hyperelastic` 2511）；官方算例 84→86 个、脚本实际 PASS 比较 180→183 项、`make test` 总 PASS 行 184→187（含阶段9集成检查 4 行）；普通与 ASan/UBSan 干净构建完整测试及恢复普通干净构建复测均通过；未创建提交或推送。
+
+## 阶段96 二维实体节点厚度限制更新
+
+本节记录阶段96新增二维实体 `*NODAL THICKNESS` / `*SOLID SECTION,NODAL THICKNESS` 后的支持范围和限制；此前阶段95“`planestress4` 的 `*SOLID SECTION,NODAL THICKNESS` 实体节点厚度未实现”限制按本节解除，历史原文保留。
+
+- 新增支持：平面应变 `CPE3/CPE4/CPE4R/CPE6/CPE8/CPE8R` 与平面应力 `CPS3/CPS4/CPS4R/CPS6/CPS8/CPS8R` 的 `*SOLID SECTION,NODAL THICKNESS` + `*NODAL THICKNESS`（节点号或节点集单厚度），均匀节点厚度退化为常厚度；变厚度插值接入刚度、一致质量、几何刚度、重力/离心、热载荷、材料非线性（塑性/蠕变/JC/软化）、几何非线性/超弹性/泡沫、二维压力载荷（`*DLOAD`/`*DSLOAD`）、各向异性/材料方向、线性静力/静力预载/模态/屈曲/隐式显式动力/温度与结果输出；支持 ELSET 尚未定义时的延迟节点厚度截面。
+- 明确拒绝/未实现：CAX 轴对称、三维实体、桁架、梁、壳、MASS 和 DCOUP3D 单元的 `*SOLID SECTION,NODAL THICKNESS` 明确报错；`*SOLID SECTION,NODAL THICKNESS=值`、带厚度数据行、`OFFSET` 非零、节点厚度缺失/非正/非有限/未知节点/重复定义明确报错；二维实体接触/绑定、二维接触/绑定组合与既有二维非线性/方向拒绝规则保持；`*NODAL THICKNESS` 仍只支持单厚度形式，梁节点厚度多值格式未支持。
+- 语义边界：`*SOLID SECTION,NODAL THICKNESS` 截面 `area` 保存占位值 1，实际厚度来自节点表；节点厚度插值要求积分点插值厚度正有限（负形函数/退化厚度明确报错）；FRD 网格输出仍为原始二维节点坐标/单元，不进行 `OUTPUT=3D` 三维展开，不输出三维展开网格节点/单元；`planestress4` 仅自动比较原始 21 节点厚度层聚合位移（abs `2e-8`/rel `2e-3`），其 `.dat.ref` 为空且官方 3D 展开应力含面外伪分量，未比较 DAT/应力和 3D 网格节点；二维各向异性/非线性组合的既有阶段限制保持。
+- 计数与验证：自建断言 51714→51884 项（`test_core` 3042→3078、`test_solids` 11427→11561，其余不变）；官方算例 86→87 个、脚本实际 PASS 比较 183→184 项、`make test` 总 PASS 行 187→188（含阶段9集成检查 4 行）；普通与 ASan/UBSan 干净构建完整测试及恢复普通干净构建复测均通过；未创建提交或推送。

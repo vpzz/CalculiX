@@ -142,6 +142,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_boundary_op.c \
 	tests/core/test_core_modal_multistep.c \
 	tests/core/test_core_plane8r.c \
+	tests/core/test_core_stage96.c \
 	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_HEADER = tests/solids/test_solids_common.h
@@ -160,6 +161,7 @@ SOLID_TEST_SOURCES = \
 	tests/solids/test_solids_anisotropic_expansion_2d.c \
 	tests/solids/test_solids_section_print.c \
 	tests/solids/test_solids_plane8r.c \
+	tests/solids/test_solids_nodal_thickness.c \
 	tests/solids/test_solids_main.c
 SOLID_TEST_BIN = $(TEST_DIR)/test_solids
 STRUCT_TEST_HEADER = tests/structures/test_structures_common.h

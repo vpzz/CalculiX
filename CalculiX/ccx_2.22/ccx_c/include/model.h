@@ -356,7 +356,7 @@ typedef struct CcxSection {
     double beam_offset2;              /* 梁截面局部 2 方向偏移比例（尺寸分数）。 */
     double beam_params[6];            /* 截面参数：RECT/CIRC 前两项，PIPE 半径与壁厚，BOX 六项。 */
     double beam_axis[3];              /* 梁截面局部 1 方向参考向量。 */
-    int nodal_thickness;              /* 1 表示 *SHELL SECTION 使用 *NODAL THICKNESS。 */
+    int nodal_thickness;              /* 1 表示壳或二维平面实体截面使用 *NODAL THICKNESS。 */
     int composite;                    /* 1 表示复合壳截面（*SHELL SECTION,COMPOSITE）。 */
     ccx_int layer_count;              /* 复合壳层数。 */
     CcxShellLayer *layers;            /* 复合壳层数组，由模型拥有。 */
@@ -885,6 +885,12 @@ int ccx_model_add_section_oriented(CcxModel *model, const char *elset_name,
                                    const char *material_name, double area,
                                    double offset, ccx_int orientation_index,
                                    CcxError *error);
+int ccx_model_add_section_nodal_oriented(CcxModel *model,
+                                         const char *elset_name,
+                                         const char *material_name,
+                                         double offset,
+                                         ccx_int orientation_index,
+                                         CcxError *error);
 int ccx_model_add_beam_section(CcxModel *model, const char *elset_name,
                                const char *material_name, int shape,
                                const double parameters[6],

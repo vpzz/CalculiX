@@ -252,3 +252,9 @@
 - `*ELEMENT,TYPE=CPS8R`/`CPE8R`：新增二维8节点减缩积分实体类型（名称大小写不敏感），8节点连接、每节点2平移自由度、2x2 四点减缩积分，边界面 S1..S4 为 2/3 节点线边；`*SOLID SECTION` 需给正厚度数据行（与既有平面实体一致），`*DLOAD` 支持 P1..P4 线边压力，`*SURFACE,TYPE=ELEMENT` 数据行支持二维实体 S1..S4 线边面供 `*DSLOAD` 压力使用；`*SECTION PRINT`、接触/绑定、分布耦合等对二维线边面明确拒绝。
 - `*EL PRINT`/`*EL FILE`/`*NODE PRINT`/`*NODE FILE`：沿用既有二维实体输出路径，积分点数量 4（2x2），节点外推采用双线性 4 项基，不新增输出选项。
 - 与既有二维各向异性/正交/工程常数弹性、温度相关弹性/膨胀、`*ORIENTATION` 材料方向（面内矩形/分布/圆柱）、塑性/蠕变/JC、`*STEP,NLGEOM`、`*HYPERELASTIC`/`*HYPERFOAM` 等组合按既有二维支持规则生效，二维接触/绑定及二维非线性组合拒绝规则保持。历史关键字表原文保留，以本节为准。
+
+## 阶段96 二维实体节点厚度关键字更新
+
+- `*SOLID SECTION`：新增无值选项 `NODAL THICKNESS`（大小写不敏感；`NODAL THICKNESS=值` 明确报错；带 NODAL THICKNESS 时不允许厚度数据行）；仅允许用于二维平面应力/平面应变实体 `CPS3/CPS4/CPS4R/CPS6/CPS8/CPS8R`、`CPE3/CPE4/CPE4R/CPE6/CPE8/CPE8R`，CAX/三维实体/桁架/梁/壳/质量/DCOUP3D 组合明确报错；ELSET/MATERIAL/ORIENTATION 选项规则保持，OFFSET 仍只接受 0；支持单元集合尚未定义时的延迟截面解析。截面名义面积保存占位值 1，实际厚度来自节点厚度表。
+- `*NODAL THICKNESS`：复用既有节点号或节点集、单厚度形式（多值梁格式继续拒绝）与正有限/重复/未知节点校验；用于同一模型的壳与二维平面实体截面节点厚度，必须位于所有 `*STEP` 前。
+- 二维实体节点厚度与线性静力、静力预载、`*FREQUENCY`、`*BUCKLE`、隐式/显式 `*DYNAMIC`、温度/热膨胀、材料非线性、各向异性和 `*DLOAD`/`*DSLOAD` 压力组合生效；同一截面单元混用不同维数、截面引用未知/空集合或材料、缺失节点厚度仍在解析末明确报错。历史关键字表原文保留，以本节为准。

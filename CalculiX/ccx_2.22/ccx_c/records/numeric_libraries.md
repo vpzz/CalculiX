@@ -797,3 +797,9 @@
 - 阶段95未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数（`sin`/`cos`/`sqrt`/`fabs`/`isfinite` 等）；新增类型复用既有 `quad4_rule_points`（2x2 四点，权重 1）与 `quad8_rule_points`/`quad8_full_rule`（3x3 Gauss）常量积分表，无新数值算法或动态规模矩阵求解；所有索引/计数使用 64 位整数，数组长度/字节数使用 `size_t`。
 - 内存与所有权：未新增动态数组或持久状态；结果积分点数量来自类型表 4 与既有 `ccx_solid_quadrature`，外推沿用既有临时数组分配/释放路径；显式集中质量对角缩放复用既有 `local_mass`/`system.lumped_global` 数组，不新增分配；`*SURFACE` 二维线边记录复用既有 `CcxSurfaceFace` 定长节点数组（`CCX_MAX_ELEMENT_NODES`）。
 - 测试/脚本：新增测试仅使用 C 标准库与既有断言框架；`tests/compare_solid_examples.py` 仅增加参考无位移块时跳过位移比较的条件，仍仅使用 Python 标准库 `math`/`sys`/`pathlib` 与既有 `math.isclose` 容差，不新增第三方依赖；`tests/run_official_solids.sh` 仅追加 `planestress`/`planestress2` 只读循环项。
+
+## 阶段96 二维实体节点厚度数值实现登记
+
+- 阶段96未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库函数（`fabs`/`isfinite`/`snprintf`/`memcpy` 等）；节点厚度插值为每积分点 O(节点数) 的形函数加权求和，压力边为 O(边节点数) 的线形函数加权求和，体积/质量/载荷/结果积分逐点复用既有高斯规则与矩阵运算，不新增线性代数算法或动态规模求解；索引/计数继续使用 64 位整数，字节数使用 `size_t`。
+- 模型/几何数据：`CcxSolidGeometry` 新增标量 `variable_thickness` 与定长数组 `node_thickness[CCX_MAX_ELEMENT_NODES]`（无动态分配）；`CcxSection.nodal_thickness` 复用既有定长标志；未新增模型动态数组；厚度设置函数逐节点校验正有限并在均匀时退化为常厚度，积分点插值厚度非正/非有限时返回 `CCX_ERR_MODEL`，不静默继续。
+- 输入/测试：修改 `src/input/input_internal.h` 的 `CcxPendingSection.nodal_thickness` 与解析器 `section_nodal_thickness` 标量，复用既有延迟截面数组分配/释放；`src/input/input_section.c`/`input.c`/`src/model/model_section.c` 仅新增线性校验/分支；新增测试仅使用 C 标准库与既有断言框架；`tests/compare_solid_examples.py` 新增 `compare_plane_frd_displacement` 仅使用标准库 `math`/`pathlib`/`sys` 与既有 `aggregate_plane_nodes`/`compare_number_lists`，不新增第三方依赖；`tests/run_official_solids.sh` 仅追加 `planestress4` 只读循环项。

@@ -179,6 +179,7 @@ int solid_integration_measure(const CcxSolidGeometry *geometry,
                                      CcxError *error)
 {
     double point_radius = 0.0;
+    double point_thickness;
     int i;
 
     if (ccx_element_type_is_axisymmetric(geometry->type)) {
@@ -195,7 +196,13 @@ int solid_integration_measure(const CcxSolidGeometry *geometry,
     } else {
         *volume_weight = rule_weight * shape->jacobian_det;
         if (geometry->dimension == 2) {
-            *volume_weight *= geometry->thickness;
+            point_thickness = ccx_solid_shape_thickness(geometry, shape);
+            if (!(point_thickness > 0.0) || !isfinite(point_thickness)) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "二维实体积分点插值厚度必须为正的有限数");
+                return error->code;
+            }
+            *volume_weight *= point_thickness;
         }
     }
     if (radius != NULL) {
@@ -565,6 +572,7 @@ int solid_hourglass_accumulate(const CcxSolidGeometry *geometry,
     double scale;
     double radial_scale;
     double value;
+    double point_thickness;
     int mode_count = 0;
     int node_count;
     int dof_count;
@@ -733,7 +741,14 @@ int solid_hourglass_accumulate(const CcxSolidGeometry *geometry,
                 }
                 weight *= 2.0 * ccx_pi * point_radius;
             } else if (dimension == 2) {
-                weight *= geometry->thickness;
+                point_thickness = ccx_solid_shape_thickness(geometry, &shape);
+                if (!(point_thickness > 0.0) || !isfinite(point_thickness)) {
+                    ccx_error_set(
+                        error, CCX_ERR_MODEL, 0,
+                        "二维实体沙漏积分点插值厚度必须为正的有限数");
+                    return error->code;
+                }
+                weight *= point_thickness;
             }
             for (axis = 0; axis < dimension; ++axis) {
                 gradient = 0.0;
@@ -1208,6 +1223,10 @@ int ccx_solid_geometry_init(CcxElementType type,
     geometry->dimension = info->dimension;
     geometry->dof_per_node = info->dof_per_node;
     geometry->thickness = (info->dimension == 2) ? thickness : 1.0;
+    geometry->variable_thickness = 0;
+    for (i = 0; i < node_count; ++i) {
+        geometry->node_thickness[i] = geometry->thickness;
+    }
     for (i = 0; i < 3; ++i) {
         geometry->material_rotation[i * 3 + i] = 1.0;
     }
@@ -1217,6 +1236,81 @@ int ccx_solid_geometry_init(CcxElementType type,
         geometry->node_coordinates[i][2] = node_coordinates[i][2];
     }
     return CCX_OK;
+}
+
+/*
+ * 为二维平面实体设置逐节点厚度，用于 *NODAL THICKNESS 截面。
+ * geometry：实体单元几何；nodal_thickness：按单元节点顺序排列的厚度数组；
+ * node_count：厚度数组长度，必须等于几何节点数；error：错误对象。
+ * 返回值：成功返回 CCX_OK；输入为空、节点数不符、单元为三维或轴对称、
+ * 节点厚度非正或非有限返回相应错误码。
+ * 所有节点厚度相同时退化为常厚度（thickness 取该值且关闭插值），否则保留
+ * 名义 thickness 并启用形函数线性插值。
+ */
+int ccx_solid_geometry_set_nodal_thickness(CcxSolidGeometry *geometry,
+                                           const double nodal_thickness[],
+                                           int node_count, CcxError *error)
+{
+    int uniform = 1;
+    int i;
+
+    if (geometry == NULL || nodal_thickness == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "实体节点厚度输入为空");
+        return error->code;
+    }
+    if (geometry->dimension != 2 ||
+        ccx_element_type_is_axisymmetric(geometry->type)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "节点厚度仅支持二维平面实体单元");
+        return error->code;
+    }
+    if (node_count != geometry->node_count) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "实体节点厚度数量与单元节点数不符");
+        return error->code;
+    }
+    for (i = 0; i < node_count; ++i) {
+        if (!(nodal_thickness[i] > 0.0) ||
+            !isfinite(nodal_thickness[i])) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "二维实体节点厚度必须为正的有限数");
+            return error->code;
+        }
+    }
+    for (i = 0; i < node_count; ++i) {
+        geometry->node_thickness[i] = nodal_thickness[i];
+        if (nodal_thickness[i] != nodal_thickness[0]) {
+            uniform = 0;
+        }
+    }
+    if (uniform) {
+        geometry->thickness = nodal_thickness[0];
+        geometry->variable_thickness = 0;
+    } else {
+        geometry->variable_thickness = 1;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 计算二维实体当前形状函数对应的积分点厚度。
+ * geometry：实体几何；shape：当前积分点的形状函数。
+ * 返回值：常厚度单元返回 geometry->thickness；启用节点厚度插值时返回
+ * Σ N_i t_i。三维单元节点的厚度统一为 1，不受插值影响。
+ */
+double ccx_solid_shape_thickness(const CcxSolidGeometry *geometry,
+                                 const CcxSolidShape *shape)
+{
+    double thickness = 0.0;
+    int i;
+
+    if (!geometry->variable_thickness) {
+        return geometry->thickness;
+    }
+    for (i = 0; i < geometry->node_count; ++i) {
+        thickness += shape->shape[i] * geometry->node_thickness[i];
+    }
+    return thickness;
 }
 
 /*

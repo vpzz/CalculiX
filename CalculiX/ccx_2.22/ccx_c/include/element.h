@@ -40,7 +40,9 @@ typedef struct CcxSolidGeometry {
     int node_count;                         /* 单元节点数。 */
     int dimension;                          /* 单元空间维数。 */
     int dof_per_node;                       /* 每节点自由度数。 */
-    double thickness;                       /* 二维单元厚度，三维单元为 1。 */
+    double thickness;                       /* 二维常数厚度或名义厚度，三维单元为 1。 */
+    int variable_thickness;                 /* 非零表示二维平面实体按节点厚度插值。 */
+    double node_thickness[CCX_MAX_ELEMENT_NODES]; /* 各节点厚度。 */
     double node_coordinates[CCX_MAX_ELEMENT_NODES][3]; /* 节点整体坐标。 */
     double node_temperature[CCX_MAX_ELEMENT_NODES]; /* 节点总温度。 */
     int temperature_defined;                /* 是否已设置节点温度。 */
@@ -83,6 +85,11 @@ int ccx_solid_geometry_init(CcxElementType type,
 int ccx_solid_geometry_set_temperature(CcxSolidGeometry *geometry,
                                        const double nodal_temperature[],
                                        int node_count, CcxError *error);
+int ccx_solid_geometry_set_nodal_thickness(CcxSolidGeometry *geometry,
+                                           const double nodal_thickness[],
+                                           int node_count, CcxError *error);
+double ccx_solid_shape_thickness(const CcxSolidGeometry *geometry,
+                                 const CcxSolidShape *shape);
 int ccx_solid_geometry_set_orientation(CcxSolidGeometry *geometry,
                                        const double axes[9],
                                        CcxError *error);

@@ -393,6 +393,39 @@ def compare_plane_frd(case, ref_path, out_path):
         print(f"PASS {case} .frd 节点{label}与官方厚度层平均值一致")
 
 
+def compare_plane_frd_displacement(case, ref_path, out_path):
+    """比较平面算例原始节点的 FRD 位移并聚合官方三维展开厚度层。
+
+    官方 planestress4 参考为 OUTPUT=3D 展开网格，节点号与二维网格不同；
+    按原始平面坐标聚合各厚度层位移，且不比较三维展开产生的面外应力分量。
+    """
+    ref_nodes, ref_results = parse_frd(ref_path)
+    out_nodes, out_results = parse_frd(out_path)
+    if "DISP" not in ref_results or "DISP" not in out_results:
+        raise RuntimeError("平面算例 FRD DISP 块缺失")
+    max_abs = 0.0
+    max_rel = 0.0
+    for node_id, xyz in out_nodes.items():
+        if node_id not in out_results["DISP"]:
+            raise RuntimeError(f"输出 .frd 缺少节点 {node_id} 位移")
+        expected = aggregate_plane_nodes(
+            ref_nodes, ref_results["DISP"], node_id, (xyz[0], xyz[1])
+        )
+        actual = out_results["DISP"][node_id]
+        compare_number_lists(expected, actual, 2.0e-8, 2.0e-3,
+                             f"{case} FRD 节点 {node_id} 位移")
+        for ref_value, out_value in zip(expected, actual):
+            diff = abs(out_value - ref_value)
+            if diff > max_abs:
+                max_abs = diff
+            if abs(ref_value) > 1.0e-8:
+                rel = diff / abs(ref_value)
+                if rel > max_rel:
+                    max_rel = rel
+    print(f"PASS {case} .frd 原始节点位移与官方厚度层聚合值一致："
+          f"最大绝对差 {max_abs:.3e}，显著值最大相对差 {max_rel:.3e}")
+
+
 def parse_section_print_blocks(path):
     """解析 .dat 中全部 *SECTION PRINT 截面统计块。"""
     blocks = []
@@ -582,6 +615,10 @@ def main():
     try:
         if case == "beamp":
             compare_beamp(case, ref_dir, out_dir)
+        elif case == "planestress4":
+            compare_plane_frd_displacement(
+                case, ref_dir / f"{case}.frd.ref",
+                out_dir / f"{case}.frd")
         else:
             compare_dat(case, ref_dir / f"{case}.dat.ref",
                         out_dir / f"{case}.dat")

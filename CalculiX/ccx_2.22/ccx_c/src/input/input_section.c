@@ -230,10 +230,11 @@ int parse_shell_composite_data(CcxParserState *state, char *line)
 }
 
 /*
- * 解析 *NODAL THICKNESS 数据行：节点号或节点集、壳厚度。
+ * 解析 *NODAL THICKNESS 数据行：节点号或节点集、节点厚度。
  * state：解析器状态；fields：数据字段；count：字段数量。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
- * 仅支持壳使用的单厚度形式；多于一个厚度值按未支持的梁节点厚度格式报错。
+ * 仅支持壳和二维平面实体使用的单厚度形式；多于一个厚度值按未支持的梁节点
+ * 厚度格式报错。
  */
 int parse_nodal_thickness_data(CcxParserState *state, char *fields[],
                                       int count)
@@ -252,7 +253,7 @@ int parse_nodal_thickness_data(CcxParserState *state, char *fields[],
     }
     if (count > 2) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "*NODAL THICKNESS 只支持壳的单厚度形式；"
+                      "*NODAL THICKNESS 只支持单厚度形式；"
                       "梁节点厚度多值格式未支持");
         return state->error->code;
     }
@@ -698,12 +699,14 @@ int finish_spring_block(CcxParserState *state, size_t line)
 /*
  * 记录一个因单元集合尚未定义而延迟创建的 *SOLID SECTION。
  * state：解析器状态；elset：单元集合名称；material：材料名称；
- * offset：截面偏移；orientation_index：材料方向索引；error：错误对象。
+ * offset：截面偏移；orientation_index：材料方向索引；nodal_thickness：非零
+ * 表示二维平面实体 *NODAL THICKNESS 截面；error：错误对象。
  * 返回值：成功返回 CCX_OK，内存分配失败返回 CCX_ERR_MEMORY。
  */
 static int append_pending_section(CcxParserState *state, const char *elset,
                                   const char *material, double offset,
-                                  ccx_int orientation_index, CcxError *error)
+                                  ccx_int orientation_index,
+                                  int nodal_thickness, CcxError *error)
 {
     size_t new_capacity;
     CcxPendingSection *new_entries;
@@ -737,6 +740,8 @@ static int append_pending_section(CcxParserState *state, const char *elset,
     state->pending_sections[state->pending_section_count].offset = offset;
     state->pending_sections[state->pending_section_count].orientation_index =
         orientation_index;
+    state->pending_sections[state->pending_section_count].nodal_thickness =
+        (nodal_thickness != 0) ? 1 : 0;
     state->pending_sections[state->pending_section_count].line = state->line;
     ++state->pending_section_count;
     return CCX_OK;
@@ -789,7 +794,9 @@ int append_pending_beam_section(CcxParserState *state, CcxError *error)
 }
 
 /*
- * 处理 *SOLID SECTION 关键字，按单元维数决定是否需要厚度或面积数据行。
+ * 处理 *SOLID SECTION 关键字，按单元维数和 NODAL THICKNESS 选项决定是否
+ * 需要厚度或面积数据行。NODAL THICKNESS 仅允许用于二维平面应力/应变实体
+ * （CPS/CPE），不接受厚度数据行。
  * state：解析器状态；keyword：关键字结构。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  * 单元集合尚未定义时先记录延迟截面，在输入结束时解析，以支持官方
@@ -799,17 +806,19 @@ int handle_solid_section(CcxParserState *state,
                                 const CcxKeyword *keyword)
 {
     static const char *const allowed[] = {
-        "ELSET", "MATERIAL", "OFFSET", "ORIENTATION"
+        "ELSET", "MATERIAL", "OFFSET", "ORIENTATION", "NODAL THICKNESS"
     };
     const char *elset;
     const char *material;
     const char *offset;
     const char *orientation_option;
+    const char *nodal_option;
     ccx_int orientation_index = CCX_INDEX_NONE;
     ccx_int set_index;
     ccx_int element_index;
     const CcxElementTypeInfo *info;
     double offset_value = 0.0;
+    int nodal_thickness = 0;
     int status;
 
     if (state->spec->has_step) {
@@ -817,6 +826,7 @@ int handle_solid_section(CcxParserState *state,
                       "*SOLID SECTION 必须位于 *STEP 之前");
         return state->error->code;
     }
+    state->section_nodal_thickness = 0;
     status = validate_options(keyword, allowed,
                               sizeof(allowed) / sizeof(allowed[0]), state);
     if (status != CCX_OK) {
@@ -829,6 +839,14 @@ int handle_solid_section(CcxParserState *state,
                       "*SOLID SECTION 需要 ELSET 和 MATERIAL 选项");
         return state->error->code;
     }
+    nodal_option = find_option(keyword, "NODAL THICKNESS");
+    if (nodal_option != NULL && *nodal_option != '\0') {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*SOLID SECTION 的 NODAL THICKNESS 是无值选项");
+        return state->error->code;
+    }
+    nodal_thickness = (nodal_option != NULL) ? 1 : 0;
+    state->section_nodal_thickness = nodal_thickness;
     orientation_option = find_option(keyword, "ORIENTATION");
     if (orientation_option != NULL) {
         orientation_index =
@@ -888,6 +906,7 @@ int handle_solid_section(CcxParserState *state,
             state->section_pending = 1;
             status = append_pending_section(state, elset, material,
                                             offset_value, orientation_index,
+                                            nodal_thickness,
                                             state->error);
             if (status != CCX_OK) {
                 stamp_error_line(state);
@@ -907,6 +926,15 @@ int handle_solid_section(CcxParserState *state,
         ccx_error_set(state->error, CCX_ERR_MODEL, state->line, "单元类型无效");
         return state->error->code;
     }
+    if (nodal_thickness &&
+        (info->category != CCX_CATEGORY_SOLID ||
+         info->dimension != 2 ||
+         ccx_element_type_is_axisymmetric(info->type))) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*SOLID SECTION 的 NODAL THICKNESS 仅支持二维平面"
+                      "应力/平面应变实体（CPS/CPE）");
+        return state->error->code;
+    }
     if (info->category == CCX_CATEGORY_MASS) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                       "MASS 点质量单元不需要也不接受 *SOLID SECTION");
@@ -923,6 +951,12 @@ int handle_solid_section(CcxParserState *state,
     snprintf(state->section_material, sizeof(state->section_material), "%s",
              material);
     state->section_offset = offset_value;
+    if (nodal_thickness) {
+        state->section_needs_data = 0;
+        state->section_data_optional = 0;
+        begin_block(state, BLOCK_SOLID_SECTION);
+        return CCX_OK;
+    }
     state->section_needs_data = (info->dimension != 3);
     state->section_data_optional =
         (info->category == CCX_CATEGORY_SOLID &&
@@ -1536,10 +1570,11 @@ int handle_mass(CcxParserState *state, const CcxKeyword *keyword)
 /*
  * 在全部输入读完后解析延迟创建的 *SOLID SECTION 和 *BEAM SECTION。
  * state：解析器状态。
- * 返回值：成功返回 CCX_OK；引用的单元集合仍不存在/为空、集合含非三维
- * 实体单元、材料仍不存在或模型创建截面失败返回相应错误码。
- * 延迟实体截面只支持无需数据行的三维实体截面；梁截面保留形状、尺寸、
- * 方向和偏移；解析时使用原关键字行号记录错误位置。
+ * 返回值：成功返回 CCX_OK；引用的单元集合仍不存在/为空、集合含与截面类型
+ * 不兼容的单元、材料仍不存在或模型创建截面失败返回相应错误码。
+ * 延迟实体截面只支持无需数据行的三维实体截面和二维平面实体 NODAL THICKNESS
+ * 截面；梁截面保留形状、尺寸、方向和偏移；解析时使用原关键字行号记录错误
+ * 位置。
  */
 int resolve_pending_sections(CcxParserState *state)
 {
@@ -1597,11 +1632,23 @@ int resolve_pending_sections(CcxParserState *state)
             }
             info = ccx_element_type_info(
                 state->model->elements[element_index].type);
-            if (info == NULL ||
-                (info->category != CCX_CATEGORY_SOLID &&
-                 info->category != CCX_CATEGORY_DCOUP) ||
-                info->dimension != 3 ||
-                ccx_element_type_is_axisymmetric(info->type)) {
+            if (pending->nodal_thickness) {
+                if (info == NULL ||
+                    info->category != CCX_CATEGORY_SOLID ||
+                    info->dimension != 2 ||
+                    ccx_element_type_is_axisymmetric(info->type)) {
+                    ccx_error_set(state->error, CCX_ERR_UNSUPPORTED,
+                                  pending->line,
+                                  "*SOLID SECTION 的 NODAL THICKNESS 仅支持"
+                                  "二维平面应力/平面应变实体（CPS/CPE）：%s",
+                                  pending->elset);
+                    return state->error->code;
+                }
+            } else if (info == NULL ||
+                       (info->category != CCX_CATEGORY_SOLID &&
+                        info->category != CCX_CATEGORY_DCOUP) ||
+                       info->dimension != 3 ||
+                       ccx_element_type_is_axisymmetric(info->type)) {
                 ccx_error_set(state->error, CCX_ERR_UNSUPPORTED,
                               pending->line,
                               "单元集合尚未定义时的 *SOLID SECTION 仅支持"
@@ -1609,9 +1656,15 @@ int resolve_pending_sections(CcxParserState *state)
                 return state->error->code;
             }
         }
-        status = ccx_model_add_section_oriented(
-            state->model, pending->elset, pending->material, 1.0,
-            pending->offset, pending->orientation_index, state->error);
+        if (pending->nodal_thickness) {
+            status = ccx_model_add_section_nodal_oriented(
+                state->model, pending->elset, pending->material,
+                pending->offset, pending->orientation_index, state->error);
+        } else {
+            status = ccx_model_add_section_oriented(
+                state->model, pending->elset, pending->material, 1.0,
+                pending->offset, pending->orientation_index, state->error);
+        }
         if (status != CCX_OK) {
             stamp_error_line(state);
             return status;

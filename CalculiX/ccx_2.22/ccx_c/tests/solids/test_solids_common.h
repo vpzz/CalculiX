@@ -141,5 +141,7 @@ void test_plane8r_pressure_surface_and_compare(void);
 void test_plane8r_extrapolation(void);
 void test_plane8r_thermal_and_anisotropic(void);
 void test_plane8r_modal_dynamic_buckling(void);
+void test_solid_nodal_thickness_modules(void);
+void test_solid_nodal_thickness_static_modal(void);
 
 #endif /* TEST_SOLIDS_COMMON_H */

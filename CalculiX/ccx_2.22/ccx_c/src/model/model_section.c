@@ -844,18 +844,19 @@ int ccx_model_validate_solid_orientations(const CcxModel *model,
 }
 
 /*
- * 为单元集合创建带材料方向索引的截面并绑定材料。
+ * 为单元集合创建实体/桁架截面并绑定材料，供常厚度和节点厚度两种入口复用。
  * model：模型；elset_name：单元集合名称；material_name：材料名称；
- * area：桁架截面积或二维厚度；offset：平面截面偏移；orientation_index：
- * 材料方向数组索引，CCX_INDEX_NONE 表示使用整体坐标轴；error：错误对象。
- * 返回值：成功返回 CCX_OK；方向索引越界、方向用于非三维实体、参数无效或
- * 重复定义返回相应错误码。
- * 当前只允许三维实体单元使用 ORIENTATION，其余单元类别明确拒绝。
+ * area：桁架截面积或二维常数厚度（节点厚度模式下忽略）；offset：平面截面
+ * 偏移；orientation_index：材料方向数组索引，CCX_INDEX_NONE 表示整体坐标轴；
+ * nodal_thickness：非零表示二维平面实体的 *NODAL THICKNESS 截面；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK；方向索引越界、方向与单元类型不兼容、参数无效、
+ * 节点厚度用于非二维平面实体或重复定义返回相应错误码。
  */
-int ccx_model_add_section_oriented(CcxModel *model, const char *elset_name,
-                                   const char *material_name, double area,
-                                   double offset, ccx_int orientation_index,
-                                   CcxError *error)
+static int add_section_oriented_impl(CcxModel *model, const char *elset_name,
+                                     const char *material_name, double area,
+                                     double offset, ccx_int orientation_index,
+                                     int nodal_thickness, CcxError *error)
 {
     ccx_int set_index;
     ccx_int material_index;
@@ -916,6 +917,16 @@ int ccx_model_add_section_oriented(CcxModel *model, const char *elset_name,
         info = ccx_element_type_info(model->elements[element_index].type);
         if (info == NULL) {
             ccx_error_set(error, CCX_ERR_MODEL, 0, "单元类型无效");
+            return error->code;
+        }
+        if (nodal_thickness &&
+            (info->category != CCX_CATEGORY_SOLID ||
+             info->dimension != 2 ||
+             ccx_element_type_is_axisymmetric(info->type))) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "NODAL THICKNESS 的 *SOLID SECTION 仅支持二维平面"
+                          "应力/平面应变实体（CPS/CPE）：%" PRId64,
+                          model->elements[element_index].id);
             return error->code;
         }
         if (info->category == CCX_CATEGORY_MASS) {
@@ -989,7 +1000,8 @@ int ccx_model_add_section_oriented(CcxModel *model, const char *elset_name,
     section->orientation_index = orientation_index;
     section->kind = CCX_SECTION_SOLID;
     section->dimension = dimension;
-    section->area = (dimension == 3) ? 1.0 : area;
+    section->area = (dimension == 3 || nodal_thickness) ? 1.0 : area;
+    section->nodal_thickness = (nodal_thickness != 0) ? 1 : 0;
     section->offset = offset;
     snprintf(section->elset, sizeof(section->elset), "%s", elset_name);
     for (i = 0; i < (size_t)model->element_sets[set_index].count; ++i) {
@@ -999,6 +1011,45 @@ int ccx_model_add_section_oriented(CcxModel *model, const char *elset_name,
     }
     ++model->section_count;
     return CCX_OK;
+}
+
+/*
+ * 为单元集合创建带材料方向索引的截面并绑定材料。
+ * model：模型；elset_name：单元集合名称；material_name：材料名称；
+ * area：桁架截面积或二维厚度；offset：平面截面偏移；orientation_index：
+ * 材料方向数组索引，CCX_INDEX_NONE 表示使用整体坐标轴；error：错误对象。
+ * 返回值：成功返回 CCX_OK；方向索引越界、方向用于非三维实体、参数无效或
+ * 重复定义返回相应错误码。
+ * 当前只允许三维实体单元使用 ORIENTATION，其余单元类别明确拒绝。
+ */
+int ccx_model_add_section_oriented(CcxModel *model, const char *elset_name,
+                                   const char *material_name, double area,
+                                   double offset, ccx_int orientation_index,
+                                   CcxError *error)
+{
+    return add_section_oriented_impl(model, elset_name, material_name, area,
+                                     offset, orientation_index, 0, error);
+}
+
+/*
+ * 为二维平面实体（CPS/CPE）创建带 *NODAL THICKNESS 标志的截面。
+ * model：模型；elset_name：单元集合名称；material_name：材料名称；
+ * offset：平面截面偏移（当前必须为 0）；orientation_index：材料方向数组
+ * 索引，CCX_INDEX_NONE 表示整体坐标轴；error：错误对象。
+ * 返回值：成功返回 CCX_OK；单元集合含非二维平面实体（三维实体、CAX、
+ * 桁架、DCOUP3D、质量/梁/壳等）或其它校验失败返回相应错误码。
+ * 截面名义面积保存为占位值 1，实际厚度在各单元构造几何时由 *NODAL THICKNESS
+ * 逐节点取值并按形函数插值。
+ */
+int ccx_model_add_section_nodal_oriented(CcxModel *model,
+                                         const char *elset_name,
+                                         const char *material_name,
+                                         double offset,
+                                         ccx_int orientation_index,
+                                         CcxError *error)
+{
+    return add_section_oriented_impl(model, elset_name, material_name, 1.0,
+                                     offset, orientation_index, 1, error);
 }
 
 /*
@@ -1372,7 +1423,7 @@ int ccx_model_element_nodal_thickness(const CcxModel *model,
         }
         if (!model->nodes[node_index].nodal_thickness_defined) {
             ccx_error_set(error, CCX_ERR_INPUT, 0,
-                          "使用 NODAL THICKNESS 的壳截面缺少节点 %" PRId64
+                          "使用 NODAL THICKNESS 的截面缺少节点 %" PRId64
                           " 的厚度定义（单元 %" PRId64 "）",
                           model->nodes[node_index].id, element->id);
             return error->code;
@@ -1439,8 +1490,8 @@ int ccx_model_set_mass(CcxModel *model, const char *elset_name,
 }
 
 /*
- * 校验所有启用 NODAL THICKNESS 的壳截面：截面内每个壳单元的全部节点必须
- * 已由 *NODAL THICKNESS 定义厚度。
+ * 校验所有启用 NODAL THICKNESS 的壳及二维平面实体截面：截面内每个单元的
+ * 全部节点必须已由 *NODAL THICKNESS 定义正有限厚度。
  * model：模型；error：错误对象。
  * 返回值：全部满足返回 CCX_OK，否则返回 CCX_ERR_INPUT。
  */
@@ -1453,23 +1504,50 @@ int ccx_model_validate_nodal_thickness_sections(const CcxModel *model,
 
     for (i = 0; i < (size_t)model->section_count; ++i) {
         const CcxSection *section = &model->sections[i];
-        if (section->kind != CCX_SECTION_SHELL ||
+        if ((section->kind != CCX_SECTION_SHELL &&
+             section->kind != CCX_SECTION_SOLID) ||
             !section->nodal_thickness) {
             continue;
         }
         for (j = 0; j < (size_t)model->element_count; ++j) {
             const CcxElement *element = &model->elements[j];
+            const CcxElementTypeInfo *info;
+
             if ((size_t)element->section_index != i) {
                 continue;
             }
+            info = ccx_element_type_info(element->type);
+            if (section->kind == CCX_SECTION_SOLID &&
+                (info == NULL || info->category != CCX_CATEGORY_SOLID ||
+                 info->dimension != 2 ||
+                 ccx_element_type_is_axisymmetric(info->type))) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "NODAL THICKNESS 的 *SOLID SECTION 仅支持二维"
+                              "平面应力/平面应变实体（CPS/CPE）：%" PRId64,
+                              element->id);
+                return error->code;
+            }
             for (k = 0; k < element->node_count; ++k) {
                 ccx_int node_index = element->node_index[k];
+                if (node_index < 0 || node_index >= model->node_count) {
+                    ccx_error_set(error, CCX_ERR_MODEL, 0,
+                                  "单元节点索引无效");
+                    return error->code;
+                }
                 if (!model->nodes[node_index].nodal_thickness_defined) {
                     ccx_error_set(
                         error, CCX_ERR_INPUT, 0,
-                        "使用 NODAL THICKNESS 的壳截面缺少节点 %" PRId64
+                        "使用 NODAL THICKNESS 的截面缺少节点 %" PRId64
                         " 的厚度定义（单元 %" PRId64 "）",
                         model->nodes[node_index].id, element->id);
+                    return error->code;
+                }
+                if (!(model->nodes[node_index].nodal_thickness > 0.0) ||
+                    !isfinite(model->nodes[node_index].nodal_thickness)) {
+                    ccx_error_set(
+                        error, CCX_ERR_INPUT, 0,
+                        "节点厚度必须为正的有限数：%" PRId64,
+                        model->nodes[node_index].id);
                     return error->code;
                 }
             }

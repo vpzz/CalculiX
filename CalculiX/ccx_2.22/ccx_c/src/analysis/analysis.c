@@ -813,6 +813,7 @@ int build_solid_geometry(const CcxModel *model, const CcxElement *element,
 {
     double coordinates[CCX_MAX_ELEMENT_NODES][3];
     double temperatures[CCX_MAX_ELEMENT_NODES];
+    double nodal_thickness[CCX_MAX_ELEMENT_NODES];
     int status;
     int i;
 
@@ -829,6 +830,18 @@ int build_solid_geometry(const CcxModel *model, const CcxElement *element,
                                      geometry, error);
     if (status != CCX_OK) {
         return status;
+    }
+    if (section->nodal_thickness) {
+        status = ccx_model_element_nodal_thickness(
+            model, element, nodal_thickness, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        status = ccx_solid_geometry_set_nodal_thickness(
+            geometry, nodal_thickness, element->node_count, error);
+        if (status != CCX_OK) {
+            return status;
+        }
     }
     status = ccx_solid_geometry_set_temperature(geometry, temperatures,
                                                 element->node_count, error);
