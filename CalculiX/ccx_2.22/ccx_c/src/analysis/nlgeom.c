@@ -161,6 +161,16 @@ static int nl_validate_geometry(const CcxModel *model,
                 material = &model->materials[section->material_index];
                 material_nonlinear = ccx_material_is_nonlinear(material);
             }
+            if (info->category == CCX_CATEGORY_SOLID &&
+                info->dimension == 2 &&
+                section->orientation_index != CCX_INDEX_NONE &&
+                material != NULL && ccx_material_is_johnson_cook(material)) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "二维 Johnson-Cook 塑性不支持材料方向组合：%"
+                              PRId64,
+                              element->id);
+                return error->code;
+            }
         }
         if (info->category == CCX_CATEGORY_SOLID && info->dimension == 2) {
             if (spec->nlgeom) {
@@ -287,9 +297,12 @@ static int nl_validate_geometry(const CcxModel *model,
         }
         if (material != NULL && ccx_material_is_johnson_cook(material) &&
             (info->category != CCX_CATEGORY_SOLID ||
-             info->dimension != 3)) {
+             (info->dimension != 3 &&
+              !(info->dimension == 2 &&
+                nl_solid_2d_material_supported(element->type))))) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "Johnson-Cook 塑性仅支持三维实体单元：%" PRId64,
+                          "Johnson-Cook 塑性仅支持三维实体或平面应变/平面应力/"
+                          "轴对称二维实体单元：%" PRId64,
                           element->id);
             return error->code;
         }

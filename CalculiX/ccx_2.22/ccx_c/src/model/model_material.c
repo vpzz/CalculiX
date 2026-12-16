@@ -642,7 +642,7 @@ int ccx_model_add_expansion_point_vector(CcxModel *model,
  * plastic_strain：等效塑性应变；error：错误对象。
  * 返回值：成功返回 CCX_OK，材料、曲线顺序或数值无效返回相应错误码。
  * 第一个数据点的等效塑性应变必须为 0，后续数据点应变必须严格递增，
- * 屈服应力不得下降。
+ * 屈服应力必须为正有限数，允许非单调（含负斜率软化）曲线。
  */
 int ccx_model_add_plastic_point(CcxModel *model, ccx_int material_index,
                                 double yield_stress, double plastic_strain,
@@ -659,7 +659,8 @@ int ccx_model_add_plastic_point(CcxModel *model, ccx_int material_index,
  * has_temperature：非零表示该数据行给出了温度列；error：错误对象。
  * 返回值：成功返回 CCX_OK，材料、曲线顺序或数值无效返回相应错误码。
  * 同一材料不能混用常值行和温度相关行；每个温度段的第一个数据点应变必须为 0，
- * 段内应变严格递增且屈服应力不下降，各温度段的温度必须严格递增。
+ * 段内应变严格递增，屈服应力必须为正有限数并允许非单调（含负斜率软化）变化，
+ * 各温度段的温度必须严格递增。
  */
 int ccx_model_add_plastic_point_temperature(CcxModel *model,
                                             ccx_int material_index,
@@ -748,12 +749,6 @@ int ccx_model_add_plastic_point_temperature(CcxModel *model,
             if (!(plastic_strain > last->plastic_strain)) {
                 ccx_error_set(error, CCX_ERR_INPUT, 0,
                               "*PLASTIC 等效塑性应变必须严格递增：%s",
-                              material->name);
-                return error->code;
-            }
-            if (yield_stress < last->yield_stress) {
-                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                              "当前实现只支持非软化塑性硬化曲线：%s",
                               material->name);
                 return error->code;
             }
@@ -994,7 +989,7 @@ int ccx_model_set_rate_dependent(CcxModel *model, ccx_int material_index,
  * plastic_strain：对应等效塑性应变；error：错误对象。
  * 返回值：成功返回 CCX_OK，材料类型、曲线顺序或数值无效返回相应错误码。
  * 要求材料已定义 *PLASTIC 且硬化类型为 COMBINED；首点等效塑性应变为 0，
- * 后续应变严格递增且屈服应力不下降。
+ * 后续应变严格递增，屈服应力必须为正有限数并允许非单调（含负斜率软化）曲线。
  */
 int ccx_model_add_cyclic_point(CcxModel *model, ccx_int material_index,
                                double yield_stress, double plastic_strain,
@@ -1011,8 +1006,8 @@ int ccx_model_add_cyclic_point(CcxModel *model, ccx_int material_index,
  * has_temperature：非零表示该数据行给出了温度列；error：错误对象。
  * 返回值：成功返回 CCX_OK，材料、硬化类型、曲线顺序或数值无效返回相应错误码。
  * 要求材料已定义 *PLASTIC 且硬化类型为 COMBINED；不能混用常值行和温度相关行；
- * 每个温度段首点应变为 0、段内应变严格递增且屈服应力不下降，
- * 各温度段的温度必须严格递增。
+ * 每个温度段首点应变为 0、段内应变严格递增，屈服应力必须为正有限数并允许
+ * 非单调（含负斜率软化）变化，各温度段的温度必须严格递增。
  */
 int ccx_model_add_cyclic_point_temperature(CcxModel *model,
                                            ccx_int material_index,
@@ -1105,12 +1100,6 @@ int ccx_model_add_cyclic_point_temperature(CcxModel *model,
             if (!(plastic_strain > last->plastic_strain)) {
                 ccx_error_set(error, CCX_ERR_INPUT, 0,
                               "*CYCLIC HARDENING 等效塑性应变必须严格递增：%s",
-                              material->name);
-                return error->code;
-            }
-            if (yield_stress < last->yield_stress) {
-                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                              "当前实现只支持非软化 *CYCLIC HARDENING 曲线：%s",
                               material->name);
                 return error->code;
             }

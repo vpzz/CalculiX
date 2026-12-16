@@ -551,16 +551,14 @@ void test_johnson_cook_cube_and_tangent(void)
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
 
-    MAT_REQUIRE(build_2d_type_creep_disp_case(
-                    text, sizeof(text), "CPE4", jc_material, 0.02, 1, 0, "",
-                    "*NODE PRINT,NSET=NALL\nU\n"
-                    "*EL PRINT,ELSET=EALL\nS,PEEQ\n", ""),
-                "构造 CPE4 Johnson-Cook 拒绝输入失败");
-    status = run_mat_case("mat_jc_cpe4.inp", text, &model, &spec, &result,
-                          &error);
+    MAT_REQUIRE(build_2d_type_case(text, sizeof(text), "CPE4", jc_material,
+                                   ",NLGEOM"),
+                "构造 CPE4 Johnson-Cook NLGEOM 拒绝输入失败");
+    status = run_mat_case("mat_jc_cpe4_nlgeom.inp", text, &model, &spec,
+                          &result, &error);
     MAT_CHECK(status != CCX_OK &&
                   strstr(error.message, "Johnson-Cook") != NULL,
-              "Johnson-Cook 与二维实体组合应明确拒绝");
+              "Johnson-Cook 与二维 NLGEOM 组合应明确拒绝");
     ccx_static_result_free(&result);
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);

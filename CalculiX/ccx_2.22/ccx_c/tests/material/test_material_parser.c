@@ -362,15 +362,6 @@ void test_material_parser(void)
                        "塑性应变非严格递增应明确报错");
 
     snprintf(material, sizeof(material),
-             "*MATERIAL,NAME=M\n*ELASTIC\n200000.,0.3\n"
-             "*PLASTIC\n300.,0.\n200.,0.05\n");
-    MAT_REQUIRE(build_cube_case(text, sizeof(text), material, "", "", "", "",
-                                260.0),
-                "构造软化塑性输入失败");
-    expect_parse_error("mat_err_plastic_softening.inp", text, "软化",
-                       "软化塑性曲线应明确报错");
-
-    snprintf(material, sizeof(material),
              "*MATERIAL,NAME=M\n*HYPERELASTIC,OGDEN,N=1\n3.4,2.1,0.\n");
     MAT_REQUIRE(build_cube_case(text, sizeof(text), material, "", ",NLGEOM",
                                 "", "", 20.0),
@@ -774,16 +765,6 @@ void test_hardening_parser_extensions(void)
                 "构造温度顺序错误的循环曲线输入失败");
     expect_parse_error("mat_err_cyclic_temp.inp", text, "温度",
                        "温度相关 *CYCLIC HARDENING 温度非递增应明确报错");
-
-    snprintf(material, sizeof(material),
-             "*MATERIAL,NAME=M\n*ELASTIC\n200000.,0.3\n"
-             "*PLASTIC,HARDENING=COMBINED\n200.,0.\n400.,0.1\n"
-             "*CYCLIC HARDENING\n300.,0.\n200.,0.1\n");
-    MAT_REQUIRE(build_cube_case(text, sizeof(text), material, "", "", "", "",
-                                260.0),
-                "构造软化循环曲线输入失败");
-    expect_parse_error("mat_err_cyclic_softening.inp", text, "软化",
-                       "软化 *CYCLIC HARDENING 曲线应明确报错");
 
     snprintf(material, sizeof(material),
              "*MATERIAL,NAME=M\n*ELASTIC\n200000.,0.3\n"

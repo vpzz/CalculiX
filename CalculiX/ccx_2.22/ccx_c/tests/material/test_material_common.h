@@ -290,5 +290,7 @@ void test_2d_anisotropic_temperature(void);
 void test_anisotropic_expansion_material_vectors(void);
 void test_thermal_strain_rotation_material(void);
 void test_anisotropic_expansion_material_errors(void);
+void test_stage88_2d_johnson_cook(void);
+void test_stage88_softening(void);
 
 #endif /* TEST_MATERIAL_COMMON_H */

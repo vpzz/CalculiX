@@ -547,12 +547,6 @@ int nl_solid_internal(const CcxNlElementCache *cache,
         return error->code;
     }
     if (dimension == 2) {
-        if (johnson_cook) {
-            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "Johnson-Cook 塑性仅支持三维实体单元：%" PRId64,
-                          cache->element->id);
-            return error->code;
-        }
         if (!small_strain) {
             if (!nl_solid_2d_nlgeom_supported(cache->element->type)) {
                 ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
@@ -869,7 +863,8 @@ int nl_solid_internal(const CcxNlElementCache *cache,
         } else {
             const CcxMaterialHistory *old =
                 (history != NULL) ? &history[point] : &zero_history;
-            if (johnson_cook && time_increment == 0.0) {
+            if (johnson_cook && time_increment == 0.0 &&
+                !(plane_stress && small_strain)) {
                 status = ccx_material_johnson_cook_recover(
                     &point_material, mechanical_strain, old,
                     &material_result, error);

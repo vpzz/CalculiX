@@ -105,17 +105,24 @@ int ccx_material_yield_stress(const CcxMaterial *material,
 
 
 /*
- * 用径向回映和一致切线完成 J2 各向同性硬化塑性更新。
+ * 求解 J2 各向同性硬化塑性在给定总应变下的应力、试验历史和切线辅助量。
  * material：含 *ELASTIC 与 *PLASTIC 的材料；strain：总应变工程六分量；
- * old_history：增量开始时的历史变量；result：输出应力、切线、试验历史和
- * 是否发生塑性流动；error：错误对象。
+ * old_history：增量开始时的历史变量；stress：输出应力六分量；
+ * new_history：输出试验历史；plastic：输出是否发生塑性流动；
+ * delta_out：输出等效塑性应变增量；q_trial_out：输出弹性试探等效应力；
+ * normal：输出当前塑性流动方向六分量；slope_out：输出屈服曲线在更新点的
+ * 斜率（允许负值）；error：错误对象。
  * 返回值：成功返回 CCX_OK，材料或迭代无效返回相应错误码。
+ * 屈服曲线允许负斜率软化：一致性方程在区间 [0, q_trial/(3G)] 上二分求解，
+ * 左端残差为 q_trial-Y(ep_old)>0，右端残差为 -Y(ep_old+hi)<0，不依赖
+ * Newton 分母，因此负硬化斜率不会导致发散或越界。
  */
-static int material_j2_update_isotropic(const CcxMaterial *material,
-                                        const double strain[6],
-                                        const CcxMaterialHistory *old_history,
-                                        CcxMaterialPointResult *result,
-                                        CcxError *error)
+static int material_j2_isotropic_evaluate(
+    const CcxMaterial *material, const double strain[6],
+    const CcxMaterialHistory *old_history, double stress[6],
+    CcxMaterialHistory *new_history, int *plastic, double *delta_out,
+    double *q_trial_out, double normal[6], double *slope_out,
+    CcxError *error)
 {
     double d_matrix[36];
     double elastic_strain[6];
@@ -127,6 +134,8 @@ static int material_j2_update_isotropic(const CcxMaterial *material,
     double slope_old;
     double yield_new;
     double slope_new;
+    double yield_hi;
+    double slope_hi;
     double shear_modulus;
     double flow_start;
     double lo;
@@ -136,17 +145,14 @@ static int material_j2_update_isotropic(const CcxMaterial *material,
     double delta;
     double q_new;
     double alpha;
-    double normal[6];
-    double d_normal[6];
-    double flow_scale;
-    double normal_scale;
-    double column_sum;
-    double base;
     int i;
     int j;
     int k;
     int status;
 
+    memset(normal, 0, 6 * sizeof(*normal));
+    *delta_out = 0.0;
+    *slope_out = 0.0;
     status = ccx_elastic_solid_matrix(material, 3, 1, d_matrix, error);
     if (status != CCX_OK) {
         return status;
@@ -179,13 +185,13 @@ static int material_j2_update_isotropic(const CcxMaterial *material,
     if (status != CCX_OK) {
         return status;
     }
-    (void)slope_old;
-    result->history = *old_history;
-    result->plastic = 0;
+    *q_trial_out = q_trial;
+    *slope_out = slope_old;
+    *new_history = *old_history;
+    *plastic = 0;
     flow_start = q_trial - yield_old;
     if (flow_start <= 1.0e-12 * fmax(1.0, yield_old)) {
-        memcpy(result->stress, trial_stress, sizeof(result->stress));
-        memcpy(result->tangent, d_matrix, sizeof(result->tangent));
+        memcpy(stress, trial_stress, sizeof(trial_stress));
         return CCX_OK;
     }
     shear_modulus = material->young / (2.0 * (1.0 + material->poisson));
@@ -194,6 +200,20 @@ static int material_j2_update_isotropic(const CcxMaterial *material,
     if (!(hi > 0.0) || !isfinite(hi)) {
         ccx_error_set(error, CCX_ERR_MODEL, 0, "塑性一致性参数初值无效");
         return error->code;
+    }
+    status = ccx_material_yield_stress(
+        material, old_history->equivalent_plastic_strain + hi, &yield_hi,
+        &slope_hi, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (q_trial - 3.0 * shear_modulus * hi - yield_hi > 0.0) {
+        hi = q_trial / (3.0 * shear_modulus);
+        if (!(hi > 0.0) || !isfinite(hi)) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "塑性一致性参数上界无效");
+            return error->code;
+        }
     }
     for (k = 0; k < 100; ++k) {
         mid = 0.5 * (lo + hi);
@@ -204,7 +224,6 @@ static int material_j2_update_isotropic(const CcxMaterial *material,
         if (status != CCX_OK) {
             return status;
         }
-        (void)slope_new;
         f = q_trial - 3.0 * shear_modulus * mid - yield_new;
         if (f > 0.0) {
             lo = mid;
@@ -228,49 +247,162 @@ static int material_j2_update_isotropic(const CcxMaterial *material,
         return error->code;
     }
     alpha = q_new / q_trial;
-    memcpy(result->stress, deviator, sizeof(deviator));
+    memcpy(stress, deviator, sizeof(deviator));
     for (i = 0; i < 3; ++i) {
-        result->stress[i] = deviator[i] * alpha + mean;
+        stress[i] = deviator[i] * alpha + mean;
         normal[i] = 1.5 * (deviator[i] * alpha) / q_new;
     }
     for (i = 3; i < 6; ++i) {
-        result->stress[i] = deviator[i] * alpha;
+        stress[i] = deviator[i] * alpha;
         normal[i] = 3.0 * (deviator[i] * alpha) / q_new;
     }
-    result->history = *old_history;
+    *new_history = *old_history;
     for (i = 0; i < 6; ++i) {
-        result->history.plastic_strain[i] =
+        new_history->plastic_strain[i] =
             old_history->plastic_strain[i] + delta * normal[i];
     }
-    result->history.equivalent_plastic_strain =
+    new_history->equivalent_plastic_strain =
         old_history->equivalent_plastic_strain + delta;
-    for (i = 0; i < 6; ++i) {
-        d_normal[i] = 0.0;
-        for (j = 0; j < 6; ++j) {
-            d_normal[i] += d_matrix[i * 6 + j] * normal[j];
-        }
+    *delta_out = delta;
+    *slope_out = slope_new;
+    *plastic = 1;
+    return CCX_OK;
+}
+
+/*
+ * 用径向回映和一致切线完成 J2 各向同性硬化塑性更新。
+ * material：含 *ELASTIC 与 *PLASTIC 的材料；strain：总应变工程六分量；
+ * old_history：增量开始时的历史变量；result：输出应力、切线、试验历史和
+ * 是否发生塑性流动；error：错误对象。
+ * 返回值：成功返回 CCX_OK，材料或迭代无效返回相应错误码。
+ * 屈服曲线允许负斜率软化；一致切线优先采用解析公式，当 3G+H 非正或接近
+ * 零导致分母失效时改用面内/全分量应力中心差分，保证切线与材料更新一致。
+ */
+static int material_j2_update_isotropic(const CcxMaterial *material,
+                                        const double strain[6],
+                                        const CcxMaterialHistory *old_history,
+                                        CcxMaterialPointResult *result,
+                                        CcxError *error)
+{
+    double d_matrix[36];
+    double plus_strain[6];
+    double minus_strain[6];
+    double plus_stress[6];
+    double minus_stress[6];
+    CcxMaterialHistory plus_history;
+    CcxMaterialHistory minus_history;
+    double normal[6];
+    double d_normal[6];
+    double delta;
+    double q_trial;
+    double slope_new;
+    double shear_modulus;
+    double denominator;
+    double flow_scale;
+    double normal_scale;
+    double column_sum;
+    double base;
+    double scale = 1.0;
+    double step;
+    double value;
+    int plus_plastic;
+    int minus_plastic;
+    int i;
+    int j;
+    int k;
+    int status;
+
+    status = material_j2_isotropic_evaluate(
+        material, strain, old_history, result->stress, &result->history,
+        &result->plastic, &delta, &q_trial, normal, &slope_new, error);
+    if (status != CCX_OK) {
+        return status;
     }
-    flow_scale = 3.0 * shear_modulus * delta / q_trial;
-    normal_scale = 2.0 * shear_modulus * delta / q_trial -
-                   2.0 * shear_modulus /
-                       (3.0 * shear_modulus + slope_new);
-    for (i = 0; i < 6; ++i) {
+    status = ccx_elastic_solid_matrix(material, 3, 1, d_matrix, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (!result->plastic) {
+        memcpy(result->tangent, d_matrix, sizeof(result->tangent));
+        return CCX_OK;
+    }
+    shear_modulus = material->young / (2.0 * (1.0 + material->poisson));
+    denominator = 3.0 * shear_modulus + slope_new;
+    if (isfinite(denominator) &&
+        denominator > 1.0e-12 * fmax(3.0 * shear_modulus,
+                                      fabs(slope_new))) {
+        for (i = 0; i < 6; ++i) {
+            d_normal[i] = 0.0;
+            for (j = 0; j < 6; ++j) {
+                d_normal[i] += d_matrix[i * 6 + j] * normal[j];
+            }
+        }
+        flow_scale = 3.0 * shear_modulus * delta / q_trial;
+        normal_scale = 2.0 * shear_modulus * delta / q_trial -
+                       2.0 * shear_modulus / denominator;
+        for (i = 0; i < 6; ++i) {
+            for (j = 0; j < 6; ++j) {
+                column_sum =
+                    d_matrix[j] + d_matrix[6 + j] + d_matrix[12 + j];
+                base = d_matrix[i * 6 + j];
+                if (i < 3) {
+                    base -= flow_scale *
+                            (d_matrix[i * 6 + j] - column_sum / 3.0);
+                    result->tangent[i * 6 + j] =
+                        base + normal_scale * normal[i] * d_normal[j];
+                } else {
+                    base -= flow_scale * d_matrix[i * 6 + j];
+                    result->tangent[i * 6 + j] =
+                        base + 0.5 * normal_scale * normal[i] * d_normal[j];
+                }
+            }
+        }
+    } else {
+        for (i = 0; i < 6; ++i) {
+            scale = fmax(scale, fabs(strain[i]));
+        }
+        step = 1.0e-7 * scale;
         for (j = 0; j < 6; ++j) {
-            column_sum = d_matrix[j] + d_matrix[6 + j] + d_matrix[12 + j];
-            base = d_matrix[i * 6 + j];
-            if (i < 3) {
-                base -= flow_scale *
-                        (d_matrix[i * 6 + j] - column_sum / 3.0);
+            memcpy(plus_strain, strain, sizeof(plus_strain));
+            memcpy(minus_strain, strain, sizeof(minus_strain));
+            plus_strain[j] += step;
+            minus_strain[j] -= step;
+            status = material_j2_isotropic_evaluate(
+                material, plus_strain, old_history, plus_stress,
+                &plus_history, &plus_plastic, &delta, &q_trial, normal,
+                &slope_new, error);
+            if (status == CCX_OK) {
+                status = material_j2_isotropic_evaluate(
+                    material, minus_strain, old_history, minus_stress,
+                    &minus_history, &minus_plastic, &delta, &q_trial, normal,
+                    &slope_new, error);
+            }
+            if (status != CCX_OK) {
+                return status;
+            }
+            for (i = 0; i < 6; ++i) {
                 result->tangent[i * 6 + j] =
-                    base + normal_scale * normal[i] * d_normal[j];
-            } else {
-                base -= flow_scale * d_matrix[i * 6 + j];
-                result->tangent[i * 6 + j] =
-                    base + 0.5 * normal_scale * normal[i] * d_normal[j];
+                    (plus_stress[i] - minus_stress[i]) / (2.0 * step);
+            }
+        }
+        for (i = 0; i < 6; ++i) {
+            for (j = i + 1; j < 6; ++j) {
+                value = 0.5 * (result->tangent[i * 6 + j] +
+                               result->tangent[j * 6 + i]);
+                result->tangent[i * 6 + j] = value;
+                result->tangent[j * 6 + i] = value;
             }
         }
     }
-    result->plastic = 1;
+    for (i = 0; i < 6; ++i) {
+        for (k = 0; k < 6; ++k) {
+            if (!isfinite(result->tangent[i * 6 + k])) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "各向同性硬化材料切线包含非有限数");
+                return error->code;
+            }
+        }
+    }
     return CCX_OK;
 }
 
@@ -303,6 +435,11 @@ static int material_curve_block_value(const CcxPlasticPoint *points,
     if (count == 1) {
         *value = points[start].yield_stress;
         *slope = 0.0;
+        if (!isfinite(*value) || !(*value > 0.0)) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "%s硬化曲线屈服应力必须为正的有限数", name);
+            return error->code;
+        }
         return CCX_OK;
     }
     for (i = start; i + 1 < end; ++i) {
@@ -315,6 +452,12 @@ static int material_curve_block_value(const CcxPlasticPoint *points,
             *value = left->yield_stress +
                      local_slope * (x - left->plastic_strain);
             *slope = local_slope;
+            if (!isfinite(*value) || !isfinite(*slope) || !(*value > 0.0)) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "%s硬化曲线插值/外推得到非正或非有限屈服应力",
+                              name);
+                return error->code;
+            }
             return CCX_OK;
         }
     }
@@ -469,6 +612,54 @@ static int material_hardening_value(const CcxMaterial *material, int cyclic,
 }
 
 /*
+ * 计算 J2 随动/混合硬化软化曲线在给定一致性参数下的返回映射残差。
+ * material：含 *PLASTIC（及 *CYCLIC HARDENING）的材料；
+ * ep_new：更新后的等效塑性应变；h2_old：增量开始时的 *PLASTIC 曲线值；
+ * h2_zero：*PLASTIC 曲线在零应变处的值；q_trial：弹性试探相对等效应力；
+ * shear_modulus：剪切模量；delta：等效塑性应变增量；
+ * h2_new：输出更新点 *PLASTIC 曲线值；radius_new：输出更新点屈服半径；
+ * residual：输出残差 q_trial-3G*delta-(h2_new-h2_old)-radius_new；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，曲线求值失败返回相应错误码。
+ * 残差对负硬化斜率仍按同一表达式计算，供区间二分与无根判定使用。
+ */
+static int material_j2_hardening_residual(
+    const CcxMaterial *material, double ep_new, double h2_old,
+    double h2_zero, double q_trial, double shear_modulus, double delta,
+    double *h2_new, double *radius_new, double *residual, CcxError *error)
+{
+    double h1_new;
+    double slope;
+    double radius;
+    int status;
+
+    status = material_hardening_value(material, 0, ep_new, h2_new, &slope,
+                                      error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (material->plastic_hardening == CCX_PLASTIC_HARDENING_COMBINED) {
+        status = material_hardening_value(material, 1, ep_new, &h1_new,
+                                          &slope, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        radius = h1_new;
+    } else {
+        radius = h2_zero;
+    }
+    *radius_new = radius;
+    *residual = q_trial - 3.0 * shear_modulus * delta -
+                (*h2_new - h2_old) - radius;
+    if (!isfinite(*residual)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "塑性返回映射残差非有限：%s", material->name);
+        return error->code;
+    }
+    return CCX_OK;
+}
+
+/*
  * 计算单个材料点的 J2 随动或混合硬化弹塑性应力与历史更新结果。
  * material：含 *ELASTIC 与 *PLASTIC 的材料，硬化类型为 KINEMATIC 或 COMBINED；
  * strain：总应变工程六分量；old_history：增量开始时的历史变量；
@@ -498,8 +689,6 @@ static int material_j2_evaluate_hardening(
     double h2_new;
     double h2_mid;
     double h1_old = 0.0;
-    double h1_new = 0.0;
-    double h1_mid = 0.0;
     double radius_old;
     double radius_new;
     double radius_mid;
@@ -510,6 +699,13 @@ static int material_j2_evaluate_hardening(
     double mid;
     double delta;
     double residual;
+    double residual_hi;
+    double residual_trial;
+    double h2_hi;
+    double radius_hi;
+    double right;
+    double left;
+    int bracket_found;
     double slope;
     double ep_old;
     int i;
@@ -590,25 +786,48 @@ static int material_j2_evaluate_hardening(
         ccx_error_set(error, CCX_ERR_MODEL, 0, "塑性一致性参数上界无效");
         return error->code;
     }
-    for (k = 0; k < 100; ++k) {
-        mid = 0.5 * (lo + hi);
-        status = material_hardening_value(material, 0, ep_old + mid,
-                                          &h2_mid, &slope, error);
-        if (status != CCX_OK) {
-            return status;
-        }
-        if (material->plastic_hardening == CCX_PLASTIC_HARDENING_COMBINED) {
-            status = material_hardening_value(material, 1, ep_old + mid,
-                                              &h1_mid, &slope, error);
+    status = material_j2_hardening_residual(
+        material, ep_old + hi, h2_old, h2_zero, q_trial, shear_modulus, hi,
+        &h2_hi, &radius_hi, &residual_hi, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (!(residual_hi <= 0.0)) {
+        bracket_found = 0;
+        left = 0.0;
+        right = hi;
+        for (k = 1; k <= 64; ++k) {
+            right = hi * (double)k / 64.0;
+            status = material_j2_hardening_residual(
+                material, ep_old + right, h2_old, h2_zero, q_trial,
+                shear_modulus, right, &h2_hi, &radius_hi, &residual_trial,
+                error);
             if (status != CCX_OK) {
                 return status;
             }
-            radius_mid = h1_mid;
-        } else {
-            radius_mid = h2_zero;
+            if (residual_trial <= 0.0) {
+                bracket_found = 1;
+                break;
+            }
+            left = right;
         }
-        residual = q_trial - 3.0 * shear_modulus * mid -
-                   (h2_mid - h2_old) - radius_mid;
+        if (!bracket_found) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "软化塑性返回映射在 [0, q/(3G)] 内无根或未收敛：%s",
+                          material->name);
+            return error->code;
+        }
+        lo = left;
+        hi = right;
+    }
+    for (k = 0; k < 100; ++k) {
+        mid = 0.5 * (lo + hi);
+        status = material_j2_hardening_residual(
+            material, ep_old + mid, h2_old, h2_zero, q_trial, shear_modulus,
+            mid, &h2_mid, &radius_mid, &residual, error);
+        if (status != CCX_OK) {
+            return status;
+        }
         if (residual > 0.0) {
             lo = mid;
         } else {
@@ -619,20 +838,11 @@ static int material_j2_evaluate_hardening(
         }
     }
     delta = 0.5 * (lo + hi);
-    status = material_hardening_value(material, 0, ep_old + delta, &h2_new,
-                                      &slope, error);
+    status = material_j2_hardening_residual(
+        material, ep_old + delta, h2_old, h2_zero, q_trial, shear_modulus,
+        delta, &h2_new, &radius_new, &residual, error);
     if (status != CCX_OK) {
         return status;
-    }
-    if (material->plastic_hardening == CCX_PLASTIC_HARDENING_COMBINED) {
-        status = material_hardening_value(material, 1, ep_old + delta,
-                                          &h1_new, &slope, error);
-        if (status != CCX_OK) {
-            return status;
-        }
-        radius_new = h1_new;
-    } else {
-        radius_new = h2_zero;
     }
     (void)radius_new;
     delta_backstress = h2_new - h2_old;

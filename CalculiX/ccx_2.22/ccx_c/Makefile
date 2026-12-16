@@ -221,6 +221,7 @@ MATERIAL_TEST_SOURCES = \
 	tests/material/test_material_2d_anisotropic.c \
 	tests/material/test_material_anisotropic_expansion.c \
 	tests/material/test_material_johnson_cook.c \
+	tests/material/test_material_stage88.c \
 	tests/material/test_material_main.c
 MATERIAL_TEST_BIN = $(TEST_DIR)/test_material
 CONTACT_TEST_HEADER = tests/contact/test_contact_common.h

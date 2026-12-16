@@ -1,5 +1,5 @@
 /*
- * 材料非线性：平面应力小应变 J2 与 Norton 蠕变材料更新源文件。
+ * 材料非线性：平面应力小应变 J2、Norton 蠕变与 Johnson-Cook 材料更新源文件。
  */
 
 #include "material_nl.h"
@@ -15,7 +15,8 @@
  * 时间；result：输出完整材料点结果（6x6 切线）；error：错误对象。
  * 返回值：成功返回 CCX_OK，材料更新失败返回相应错误码。
  * 面外剪切应变固定为零，材料更新返回完整六分量应力与切线，供外层标量求解
- * 使用。
+ * 使用。Johnson-Cook 材料在时间增量为零时仅按已提交历史做弹性状态恢复，
+ * 用于初始刚度估算和收敛后结果重构；正时间增量走完整率相关塑性更新。
  */
 static int material_plane_stress_evaluate(
     const CcxMaterial *material, const double in_plane_strain[3],
@@ -30,6 +31,10 @@ static int material_plane_stress_evaluate(
     strain[1] = in_plane_strain[1];
     strain[2] = out_of_plane_strain;
     strain[3] = in_plane_strain[2];
+    if (ccx_material_is_johnson_cook(material) && time_increment == 0.0) {
+        return ccx_material_johnson_cook_recover(
+            material, strain, old_history, result, error);
+    }
     return ccx_material_solid_update_step(material, strain, old_history,
                                           time_increment, analysis_time,
                                           result, error);
@@ -62,6 +67,7 @@ static int material_plane_stress_root(
     double hi;
     double f_lo;
     double f_hi;
+    double tolerance_factor;
     double f_mid;
     double mid;
     int i;
@@ -70,6 +76,8 @@ static int material_plane_stress_root(
     for (i = 0; i < 3; ++i) {
         scale = fmax(scale, fabs(in_plane_strain[i]));
     }
+    tolerance_factor =
+        ccx_material_is_johnson_cook(material) ? 1.0e-9 : 1.0e-15;
     *out_of_plane_strain = initial_guess;
     for (i = 0; i < 50; ++i) {
         status = material_plane_stress_evaluate(
@@ -78,7 +86,7 @@ static int material_plane_stress_root(
         if (status != CCX_OK) {
             return status;
         }
-        tolerance = 1.0e-15 *
+        tolerance = tolerance_factor *
                     fmax(1.0, fmax(fabs(candidate.stress[0]),
                                    fabs(candidate.stress[1])));
         if (fabs(candidate.stress[2]) <= tolerance) {
@@ -146,7 +154,7 @@ static int material_plane_stress_root(
             return status;
         }
         f_mid = candidate.stress[2];
-        tolerance = 1.0e-15 *
+        tolerance = tolerance_factor *
                     fmax(1.0, fmax(fabs(candidate.stress[0]),
                                    fabs(candidate.stress[1])));
         if (fabs(f_mid) <= tolerance || mid <= lo || mid >= hi ||
@@ -180,7 +188,9 @@ static int material_plane_stress_root(
  * 先求解 σzz(εzz)=0，再由完整 6x6 切线按 D_ij - D_i2*D_2j/D_22 缩聚为面内
  * 一致切线并对称化；当 D_22 过小时改用面内应变中心差分计算同一缩聚切线。
  * *CREEP 材料在嵌套求解中把时间增量和分析步时间传入三维 Norton 更新，满足
- * σzz=0 的机械面外应变与蠕变历史同时收敛。
+ * σzz=0 的机械面外应变与蠕变历史同时收敛。Johnson-Cook 材料在正时间增量
+ * 下同样嵌套调用三维率相关塑性更新，面外应变与热软化/率相关应力同时满足
+ * σzz=0；零时间增量下使用弹性状态恢复。
  */
 int ccx_material_plane_stress_update(
     const CcxMaterial *material, const double in_plane_strain[3],
@@ -220,12 +230,6 @@ int ccx_material_plane_stress_update(
     if (material->hyperelastic_defined) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "平面应力材料更新暂不支持 *HYPERELASTIC/*HYPERFOAM：%s",
-                      material->name);
-        return error->code;
-    }
-    if (ccx_material_is_johnson_cook(material)) {
-        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "Johnson-Cook 塑性暂不支持平面应力单元：%s",
                       material->name);
         return error->code;
     }
