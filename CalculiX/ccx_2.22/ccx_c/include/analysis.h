@@ -350,6 +350,9 @@ typedef struct CcxAnalysisSpec {
     size_t preload_temperature_capacity;        /* 预载温度容量。 */
     CcxMpcEquation *preload_equations;          /* 预载静力步打开第二分析步前的原始方程深拷贝。 */
     ccx_int preload_equation_count;             /* 预载方程快照数量。 */
+    CcxConstraint *preload_constraints;         /* 预载静力步打开第二分析步前的原始位移约束深拷贝。 */
+    ccx_int preload_constraint_count;           /* 预载位移约束快照数量。 */
+    size_t preload_constraint_capacity;         /* 预载位移约束快照容量。 */
     CcxPreloadPrintSpec preload_print;          /* 预载静力步 DAT 打印请求快照。 */
 
     CcxInitialCondition *initial_displacements; /* 动力学初始位移记录。 */

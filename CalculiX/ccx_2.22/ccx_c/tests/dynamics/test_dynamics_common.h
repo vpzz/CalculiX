@@ -154,6 +154,7 @@ void test_modal_base_motion_initial_conditions_output(void);
 void test_modal_base_motion_errors(void);
 void test_modal_boundary_override_sdof(void);
 void test_equation_remove_dynamics(void);
+void test_boundary_op_dynamics(void);
 int run_steady_case(const char *name, const char *text, CcxModel *model,
                     CcxAnalysisSpec *spec, CcxSteadyStateResult *result,
                     CcxEigenResult *modes, CcxError *error);

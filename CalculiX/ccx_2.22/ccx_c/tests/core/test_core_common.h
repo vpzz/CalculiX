@@ -134,5 +134,7 @@ void test_stage91_el_file_the(void);
 void test_stage92_equation_remove_parser_positive(void);
 void test_stage92_equation_remove_parser_errors(void);
 void test_stage92_equation_remove_model_api(void);
+void test_stage94_boundary_op_parser_positive(void);
+void test_stage94_boundary_op_parser_errors(void);
 
 #endif /* TEST_CORE_COMMON_H */

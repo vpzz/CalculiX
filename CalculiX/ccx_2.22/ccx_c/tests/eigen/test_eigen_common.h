@@ -92,5 +92,6 @@ void test_eigen_steady_state_storage(void);
 void test_eigen_modal_mass_tables(void);
 void test_perturbation_truss_analytic(void);
 void test_equation_remove_eigen(void);
+void test_boundary_op_eigen(void);
 
 #endif /* TEST_EIGEN_COMMON_H */

@@ -978,6 +978,11 @@ int ccx_model_add_constraint(CcxModel *model, ccx_int node_index, int first_dof,
                              int last_dof, double value,
                              ccx_int amplitude_index, CcxError *error);
 int ccx_model_has_nonzero_constraint(const CcxModel *model);
+void ccx_model_clear_constraints(CcxModel *model);
+int ccx_model_copy_constraints(const CcxModel *model,
+                               CcxConstraint **out_constraints,
+                               ccx_int *out_count, CcxError *error);
+void ccx_model_free_constraint_snapshot(CcxConstraint *constraints);
 int ccx_model_add_load(CcxModel *model, ccx_int node_index, int dof, double value,
                        CcxError *error);
 int ccx_model_add_load_case(CcxModel *model, ccx_int node_index, int dof,

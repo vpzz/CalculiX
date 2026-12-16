@@ -295,6 +295,79 @@ int ccx_model_has_nonzero_constraint(const CcxModel *model)
 }
 
 /*
+ * 清除模型中的全部位移约束并释放约束数组，用于 *BOUNDARY,OP=NEW。
+ * model：模型对象，允许为 NULL；调用后约束数量与容量均为 0。
+ */
+void ccx_model_clear_constraints(CcxModel *model)
+{
+    if (model == NULL) {
+        return;
+    }
+    free(model->constraints);
+    model->constraints = NULL;
+    model->constraint_count = 0;
+    model->constraint_capacity = 0;
+}
+
+/*
+ * 深拷贝模型的位移约束数组，用于预载静力步约束快照。
+ * model：源模型；out_constraints：输出约束数组地址，成功时由调用方拥有；
+ * out_count：输出约束数量地址；error：错误对象。
+ * 返回值：成功返回 CCX_OK，参数无效或内存不足返回相应错误码；
+ * 失败时不保留部分分配。
+ */
+int ccx_model_copy_constraints(const CcxModel *model,
+                               CcxConstraint **out_constraints,
+                               ccx_int *out_count, CcxError *error)
+{
+    CcxConstraint *copy;
+
+    if (model == NULL || out_constraints == NULL || out_count == NULL ||
+        error == NULL) {
+        if (error != NULL) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0, "拷贝位移约束参数无效");
+            return error->code;
+        }
+        return CCX_ERR_INPUT;
+    }
+    *out_constraints = NULL;
+    *out_count = 0;
+    if (model->constraint_count <= 0) {
+        return CCX_OK;
+    }
+    if (model->constraints == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "位移约束数组结构无效");
+        return error->code;
+    }
+    if ((size_t)model->constraint_count >
+        SIZE_MAX / sizeof(*copy)) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0, "位移约束数量过多");
+        return error->code;
+    }
+    copy = (CcxConstraint *)malloc((size_t)model->constraint_count *
+                                   sizeof(*copy));
+    if (copy == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "分配预载位移约束快照失败");
+        return error->code;
+    }
+    memcpy(copy, model->constraints,
+           (size_t)model->constraint_count * sizeof(*copy));
+    *out_constraints = copy;
+    *out_count = model->constraint_count;
+    return CCX_OK;
+}
+
+/*
+ * 释放位移约束快照数组。
+ * constraints：快照数组，允许为 NULL。
+ */
+void ccx_model_free_constraint_snapshot(CcxConstraint *constraints)
+{
+    free(constraints);
+}
+
+/*
  * 向模型加入一条带载荷工况的集中力记录，校验节点索引、自由度、数值
  * 有限性和载荷工况。
  * model：模型；node_index：节点的 0 基索引；dof：自由度方向 1 到 6；

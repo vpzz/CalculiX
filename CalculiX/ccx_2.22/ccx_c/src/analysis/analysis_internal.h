@@ -61,5 +61,6 @@ int analysis_collect_linear_results( const CcxModel *model, const double *global
 int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec, CcxStaticResult *result, CcxError *error);
 void expand_free_vector(const double *free_vector, const ccx_int *free_index, const CcxDofExpansion *expansions, size_t global_dof_count, double *global_vector);
 void ccx_analysis_apply_preload_equations(const CcxAnalysisSpec *spec, CcxModel *preload_model);
+void ccx_analysis_apply_preload_constraints(const CcxAnalysisSpec *spec, CcxModel *preload_model);
 
 #endif /* ANALYSIS_INTERNAL_H */

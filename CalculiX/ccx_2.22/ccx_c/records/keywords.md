@@ -241,3 +241,8 @@
 - `*MODAL DYNAMIC`：第三步（第二个模态动力步）仅支持固定步长，出现 `DIRECT=NO`/`DELTMX` 或 `STEADY STATE` 明确报错；`SOLVER`、数据行字段/范围既有规则保持。多步模态动力两模态动力步的 `*CLOAD`/`*DLOAD`、`*AMPLITUDE` 引用、`*MODAL DAMPING`、`*NODE PRINT`/`*EL PRINT`/`*NODE FILE`/`*EL FILE` 请求与频率相互独立，第二模态动力步使用同一存储模态基；`*BASE MOTION`、步内 `*BOUNDARY,AMPLITUDE`、`*NODE PRINT,TIMEPOINTS` 与多步组合明确报错。`*MODAL DAMPING` 只作用于当前模态动力步，打开新 `*STEP` 时复位（区间数组容量保留但计数清零）。
 - `*FREQUENCY,STORAGE=YES`：仍只求解并写出一次 STEP 1 特征值表和参与系数/有效模态质量表，不因后续两个模态动力步重复计算或重复输出；频率步输出请求复位规则保持。
 - `*NSET`：允许重复定义同名节点集合及重复列出同一节点，重复节点保持集合中已有成员不重复添加（官方 `beamdy19` 重复 `*NSET,NSET=N1`）；`*ELSET` 重复成员规则保持拒绝。历史关键字表原文保留，以本节为准。
+
+## 阶段94 `*BOUNDARY,OP=NEW`/`OP=MOD` 关键字更新
+
+- `*BOUNDARY`：选项 `AMPLITUDE` 保持，新增大小写不敏感 `OP=NEW`、`OP=MOD` 以及无空格紧凑写法 `OPNEW`、`OPMOD`；空值、未知值、紧凑写法带值、`OP` 选项重复（含 `OP=NEW,OPNEW` 等混合）和未知选项明确报错。`OP=NEW` 在当前数据块施加前清除模型全部位移约束（包括步前/步内既有约束），再按本块数据重建；`OP=MOD` 或缺省保持既有追加/合并/修改语义。同一分析步允许多个 `OP=NEW` 块，每次清除后重建；允许出现在 `*STEP` 前的全局约束路径并清除既有模型约束；分析步结束后仍拒绝。`OP=NEW` 在 `*STEADY STATE DYNAMICS` 与 `*MODAL DYNAMIC` 步内（含其边界覆盖路径）明确报未支持；与 `AMPLITUDE` 组合按既有振幅解析与错误规则执行。数据行 `节点或集合,起始自由度[,终止自由度[,数值]]` 格式、空块、未知节点/集合/振幅、非法自由度/数值规则保持。
+- `*CLOAD`、`*DLOAD`、`*DSLOAD`：出现 `OP=NEW`/`OP=MOD`/紧凑 `OPNEW`/`OPMOD` 时明确报“尚未支持”，不静默忽略；其余选项、步位置和数据行规则保持。历史关键字表原文保留，以本节为准。

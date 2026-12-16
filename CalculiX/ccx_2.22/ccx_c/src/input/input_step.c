@@ -372,6 +372,17 @@ static int snapshot_preload(CcxParserState *state)
     if (status != CCX_OK) {
         return status;
     }
+    status = ccx_model_copy_constraints(state->model,
+                                        &spec->preload_constraints,
+                                        &spec->preload_constraint_count,
+                                        state->error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    spec->preload_constraint_capacity =
+        (spec->preload_constraint_count > 0)
+            ? (size_t)spec->preload_constraint_count
+            : 0;
     spec->preload_print.node_print_u = spec->node_print_u;
     spec->preload_print.node_print_rot = spec->node_print_rot;
     spec->preload_print.node_print_nt = spec->node_print_nt;

@@ -946,21 +946,132 @@ int parse_initial_condition_data(CcxParserState *state, char *fields[],
 }
 
 /*
- * 处理 *BOUNDARY 关键字：只接受固定约束，并开始约束数据块。
+ * 解析 *BOUNDARY 的 OP 选项：支持大小写不敏感的 OP=NEW、OP=MOD 以及
+ * 无等号的紧凑写法 OPNEW、OPMOD；拒绝空值、未知值、带值紧凑写法和
+ * 多个 OP 选项重复冲突。
+ * state：解析器状态；keyword：关键字结构；op_new：输出 1 表示 NEW，
+ * 0 表示 MOD；op_defined：输出是否显式给出 OP 选项。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+static int parse_boundary_op(CcxParserState *state, const CcxKeyword *keyword,
+                             int *op_new, int *op_defined)
+{
+    int found = 0;
+    int new_mode = 0;
+    int i;
+
+    for (i = 0; i < keyword->option_count; ++i) {
+        const char *name = keyword->option_name[i];
+        const char *value = keyword->option_value[i];
+        int current_new;
+
+        if (ccx_names_equal(name, "OP")) {
+            if (value == NULL || *value == '\0') {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*BOUNDARY 的 OP 选项必须给出 NEW 或 MOD");
+                return state->error->code;
+            }
+            if (ccx_names_equal(value, "NEW")) {
+                current_new = 1;
+            } else if (ccx_names_equal(value, "MOD")) {
+                current_new = 0;
+            } else {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*BOUNDARY 的 OP 选项只支持 NEW 或 MOD：%s",
+                              value);
+                return state->error->code;
+            }
+        } else if (ccx_names_equal(name, "OPNEW") ||
+                   ccx_names_equal(name, "OPMOD")) {
+            if (value != NULL && *value != '\0') {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*BOUNDARY 的 %s 选项不接受取值：%s", name,
+                              value);
+                return state->error->code;
+            }
+            current_new = ccx_names_equal(name, "OPNEW") ? 1 : 0;
+        } else {
+            continue;
+        }
+        if (found) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*BOUNDARY 的 OP 选项重复给出");
+            return state->error->code;
+        }
+        found = 1;
+        new_mode = current_new;
+    }
+    *op_new = new_mode;
+    *op_defined = found;
+    return CCX_OK;
+}
+
+/*
+ * 拒绝 *CLOAD、*DLOAD 或 *DSLOAD 上的 OP 选项，本阶段集中力与分布载荷
+ * 的 OP=NEW/OP=MOD 尚未实现，必须明确报错而非静默忽略。
+ * state：解析器状态；keyword：关键字结构；keyword_name：关键字名称。
+ * 返回值：发现 OP 选项返回 CCX_ERR_UNSUPPORTED，否则返回 CCX_OK。
+ */
+static int reject_load_op_option(CcxParserState *state,
+                                 const CcxKeyword *keyword,
+                                 const char *keyword_name)
+{
+    int i;
+
+    for (i = 0; i < keyword->option_count; ++i) {
+        const char *name = keyword->option_name[i];
+
+        if (ccx_names_equal(name, "OP") ||
+            ccx_names_equal(name, "OPNEW") ||
+            ccx_names_equal(name, "OPMOD")) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "%s 的 OP=NEW/OP=MOD 选项尚未支持", keyword_name);
+            return state->error->code;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 处理 *BOUNDARY 关键字：解析 AMPLITUDE 与 OP=NEW/OP=MOD 并开始约束数据块。
  * state：解析器状态；keyword：关键字结构。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
 int handle_boundary(CcxParserState *state, const CcxKeyword *keyword)
 {
-    static const char *const allowed[] = {"AMPLITUDE"};
+    static const char *const allowed[] = {"AMPLITUDE", "OP", "OPNEW",
+                                          "OPMOD"};
     const char *amplitude_name;
     ccx_int amplitude_index = CCX_INDEX_NONE;
+    int op_new = 0;
+    int op_defined = 0;
+    int in_steady;
+    int in_modal_dynamic;
     int status;
 
     status = validate_options(keyword, allowed,
                               sizeof(allowed) / sizeof(allowed[0]), state);
     if (status != CCX_OK) {
         return status;
+    }
+    status = parse_boundary_op(state, keyword, &op_new, &op_defined);
+    if (status != CCX_OK) {
+        return status;
+    }
+    in_steady = (state->spec->has_steady_state && state->spec->has_step &&
+                 !state->spec->step_closed) ? 1 : 0;
+    in_modal_dynamic = (state->spec->has_modal_dynamic &&
+                        state->spec->has_step &&
+                        !state->spec->step_closed) ? 1 : 0;
+    if (op_new && in_steady) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*BOUNDARY,OP=NEW 不支持用于稳态频响分析步");
+        return state->error->code;
+    }
+    if (op_new && in_modal_dynamic) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*BOUNDARY,OP=NEW 不支持用于模态动力分析步");
+        return state->error->code;
     }
     if (state->spec->has_steady_state && state->spec->has_step &&
         !state->spec->step_closed &&
@@ -987,6 +1098,11 @@ int handle_boundary(CcxParserState *state, const CcxKeyword *keyword)
         }
     }
     state->boundary_amplitude = amplitude_index;
+    state->boundary_op_new = op_new;
+    state->boundary_op_defined = op_defined;
+    if (op_new) {
+        ccx_model_clear_constraints(state->model);
+    }
     begin_block(state, BLOCK_BOUNDARY);
     return CCX_OK;
 }
@@ -1127,6 +1243,10 @@ int handle_dload(CcxParserState *state, const CcxKeyword *keyword)
     ccx_int amplitude_index;
     int status;
 
+    status = reject_load_op_option(state, keyword, "*DLOAD");
+    if (status != CCX_OK) {
+        return status;
+    }
     if (!state->spec->has_step ||
         !(state->spec->has_static || state->spec->has_buckle ||
           state->spec->has_dynamic || state->spec->has_modal_dynamic ||
@@ -1178,6 +1298,10 @@ int handle_dsload(CcxParserState *state, const CcxKeyword *keyword)
     ccx_int amplitude_index;
     int status;
 
+    status = reject_load_op_option(state, keyword, "*DSLOAD");
+    if (status != CCX_OK) {
+        return status;
+    }
     if (!state->spec->has_step ||
         !(state->spec->has_static || state->spec->has_buckle ||
           state->spec->has_dynamic || state->spec->has_modal_dynamic ||
@@ -1264,6 +1388,10 @@ int handle_cload(CcxParserState *state, const CcxKeyword *keyword)
     ccx_int amplitude_index;
     int status;
 
+    status = reject_load_op_option(state, keyword, "*CLOAD");
+    if (status != CCX_OK) {
+        return status;
+    }
     status = validate_options(keyword, allowed,
                               sizeof(allowed) / sizeof(allowed[0]), state);
     if (status != CCX_OK) {

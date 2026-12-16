@@ -57,6 +57,7 @@ void ccx_analysis_spec_free(CcxAnalysisSpec *spec)
     free(spec->preload_temperatures);
     ccx_model_free_equation_snapshot(spec->preload_equations,
                                      spec->preload_equation_count);
+    ccx_model_free_constraint_snapshot(spec->preload_constraints);
     free(spec->initial_displacements);
     free(spec->initial_velocities);
     free(spec->modal_damping_ranges);
@@ -271,6 +272,21 @@ void ccx_analysis_apply_preload_equations(const CcxAnalysisSpec *spec,
         (spec->preload_equation_count > 0)
             ? (size_t)spec->preload_equation_count
             : 0;
+}
+
+/*
+ * 为预载静力求解副本恢复打开第二分析步前保存的原始位移约束快照。
+ * spec：分析请求，提供 preload_constraints/preload_constraint_count/
+ * preload_constraint_capacity；preload_model：临时模型副本，调用后其
+ * 约束数组指向快照，不拥有快照内存。
+ * 返回值：无。
+ */
+void ccx_analysis_apply_preload_constraints(const CcxAnalysisSpec *spec,
+                                            CcxModel *preload_model)
+{
+    preload_model->constraints = spec->preload_constraints;
+    preload_model->constraint_count = spec->preload_constraint_count;
+    preload_model->constraint_capacity = spec->preload_constraint_capacity;
 }
 
 /*
