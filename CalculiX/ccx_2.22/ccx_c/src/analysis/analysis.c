@@ -1054,9 +1054,10 @@ int ccx_analysis_validate_model(const CcxModel *model,
             return error->code;
         }
         if (material->elastic_type != CCX_ELASTIC_ISOTROPIC &&
-            info->category != CCX_CATEGORY_SOLID) {
+            info->category != CCX_CATEGORY_SOLID &&
+            info->category != CCX_CATEGORY_SHELL) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "各向异性/正交各向异性/工程常数线弹性只支持实体单元：%"
+                          "各向异性/正交各向异性/工程常数线弹性只支持实体单元和壳单元：%"
                           PRId64,
                           element->id);
             return error->code;

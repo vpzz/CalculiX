@@ -661,3 +661,8 @@
 - 阶段72未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数（`sqrt`/`fabs`/`isfinite` 等）。截面统计全部在 `src/output/output_section_print.c` 中完成：面形函数（3/4/6/8 节点）与各实体面高斯规则为本地 `double` 标量与常数表计算，按面记录遍历面节点/高斯点做坐标、应力张量插值与面积/力/力矩/重心/平均法向的 `double` 累加，复杂度 O(表面面数×每面高斯点数×面节点数)，无矩阵分解、线性求解、迭代或外部积分库。
 - DAT 文本输出使用 `write_text`/`snprintf` 与 `%13.6E`/Fortran E14.7 标量格式化（复用 `output_dat.c` 的 `format_fortran_e14_7`），无新动态数值库；请求数组使用 `realloc/free` 管理，解析器表面校验复用 `ccx_element_type_info` 类型表与模型面记录，无新线程、OpenMP/pthread 或外部 Python 依赖。
 - 官方 `beamp` 比较扩展 `tests/compare_solid_examples.py` 仅使用 Python 标准库 `math`、`sys`、`pathlib` 与既有 `parse_frd`，无 NumPy/SciPy；自建测试仅使用 C 标准库字符串/文件/数学函数与既有断言框架。
+
+## 阶段73各向异性平面壳数值实现登记
+
+- 阶段73未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数（`isfinite`/`fabs` 等）。壳各向异性平面应力矩阵复用 `src/materials/material.c` 的 `ccx_elastic_solid_matrix` 与既有 `material_plane_stress_condense`（3x3 Cholesky 正定校验与 `D_ab-D_a2*D_2b/D_22` 缩聚标量运算，O(27) 常量计算）；横向剪切等效模量仅对 6x6 对角元做标量平均与正性检查；不新增矩阵分解、线性求解、迭代或外部积分库，无新增动态分配或数据结构变化（仅复用既有材料副本解析路径）。
+- 壳刚度/质量/几何刚度、静力/模态/屈曲/动力/结果与输出均沿用既有 64 位索引、`double` 标量和 SPOOLES/ARPACK 求解器；新增测试 `tests/structures/test_structures_shell_anisotropic.c` 仅使用 C 标准库 `stdio`/`string`/`math` 与既有断言框架，输出文件读写使用标准 `fopen`/`fgets`/`sscanf`/`strtod`，未修改官方比较脚本或引入 Python 第三方库；保持无 OpenMP/pthread，SPOOLES/ARPACK 为唯一外部数值库。

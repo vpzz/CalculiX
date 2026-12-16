@@ -483,18 +483,34 @@ void ccx_shell_local_to_global(const CcxShellGeometry *geometry,
 
 /*
  * 形成平面应力 3x3 材料矩阵。
- * material：线弹性材料；matrix：输出 xx、yy、xy 顺序的 3x3 矩阵；
- * error：错误对象。返回值：成功返回 CCX_OK，失败返回相应错误码。
+ * material：线弹性材料，允许各向同性及各向异性/正交各向异性/工程常数，
+ * 各向异性材料轴固定为壳局部坐标轴；matrix：输出 xx、yy、xy 顺序的
+ * 3x3 矩阵；error：错误对象。
+ * 返回值：成功返回 CCX_OK，材料无效、温度未解析或缩聚失败返回相应错误码。
+ * 各向同性材料保持既有平面应力结果；各向异性材料由 6x6 完整刚度按
+ * σzz=0 缩聚得到面内 3x3 矩阵（Voigt 面内索引 xx/yy/xy 为 0/1/3，
+ * 对应完整 6x6 的 [0,1,3;6,7,9;18,19,21]），面内剪切-正应力耦合保留。
+ * 温度相关各向异性材料必须由调用方先按单元平均温度解析成材料副本，
+ * 未解析时明确报错。
  */
 int shell_plane_stress_matrix(const CcxMaterial *material,
                                      double matrix[3][3], CcxError *error)
 {
+    static const int in_plane[3] = {0, 1, 3};
     double full[36];
+    int i;
+    int j;
     int status;
 
-    if (ccx_material_is_anisotropic_elastic(material)) {
+    if (material == NULL || matrix == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "壳平面应力矩阵输入为空");
+        return error->code;
+    }
+    if (ccx_material_is_anisotropic_elastic(material) &&
+        material->elastic_temperature_dependent &&
+        !material->temperature_resolved) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "各向异性/正交各向异性/工程常数线弹性不支持壳单元：%s",
+                      "温度相关各向异性壳材料需先按单元温度解析：%s",
                       material->name);
         return error->code;
     }
@@ -502,15 +518,74 @@ int shell_plane_stress_matrix(const CcxMaterial *material,
     if (status != CCX_OK) {
         return status;
     }
-    matrix[0][0] = full[0];
-    matrix[0][1] = full[1];
-    matrix[0][2] = full[2];
-    matrix[1][0] = full[6];
-    matrix[1][1] = full[7];
-    matrix[1][2] = full[8];
-    matrix[2][0] = full[18];
-    matrix[2][1] = full[19];
-    matrix[2][2] = full[21];
+    for (i = 0; i < 3; ++i) {
+        for (j = 0; j < 3; ++j) {
+            matrix[i][j] = full[in_plane[i] * 6 + in_plane[j]];
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 求壳单元横向剪切与钻转稳定使用的等效剪切模量。
+ * material：已按温度解析的线弹性材料；shear：输出等效剪切模量；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，材料无效、温度未解析或剪切刚度非正/非有限
+ * 返回相应错误码。
+ * 各向同性材料按 G=E/(2(1+ν)) 计算，与既有壳结果完全一致；各向异性/
+ * 正交各向异性/工程常数材料从 6x6 局部刚度矩阵取横向剪切对角元
+ * D_xz,xz（索引 28）与 D_yz,yz（索引 35）的算术平均作为等效剪切模量，
+ * 各向同性极限下两对角元均等于 G，退化为既有公式。温度相关各向异性
+ * 材料必须已由调用方解析到单元平均温度。
+ */
+static int shell_shear_modulus(const CcxMaterial *material, double *shear,
+                               CcxError *error)
+{
+    double value;
+
+    if (material == NULL || shear == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "壳剪切模量输入为空");
+        return error->code;
+    }
+    if (ccx_material_is_anisotropic_elastic(material)) {
+        double dxz;
+        double dyz;
+
+        if (material->elastic_temperature_dependent &&
+            !material->temperature_resolved) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "温度相关各向异性壳材料需先按单元温度解析：%s",
+                          material->name);
+            return error->code;
+        }
+        dxz = material->elastic_matrix[4 * 6 + 4];
+        dyz = material->elastic_matrix[5 * 6 + 5];
+        if (!(dxz > 0.0) || !(dyz > 0.0) || !isfinite(dxz) ||
+            !isfinite(dyz)) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "各向异性壳材料需要正的有限横向剪切刚度：%s",
+                          material->name);
+            return error->code;
+        }
+        value = 0.5 * (dxz + dyz);
+    } else {
+        if (!(material->young > 0.0) || !isfinite(material->young) ||
+            !(material->poisson > -1.0 && material->poisson < 0.5) ||
+            !isfinite(material->poisson)) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "壳剪切模量需要有效的弹性模量和泊松比：%s",
+                          material->name);
+            return error->code;
+        }
+        value = material->young / (2.0 * (1.0 + material->poisson));
+    }
+    if (!(value > 0.0) || !isfinite(value)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "壳等效剪切模量必须为正的有限数：%s",
+                      material->name);
+        return error->code;
+    }
+    *shear = value;
     return CCX_OK;
 }
 
@@ -607,7 +682,7 @@ int ccx_shell_stiffness(const CcxShellGeometry *geometry,
     double local[CCX_MAX_ELEMENT_DOFS * CCX_MAX_ELEMENT_DOFS];
     double transform[CCX_MAX_ELEMENT_DOFS * CCX_MAX_ELEMENT_DOFS];
     double middle[CCX_MAX_ELEMENT_DOFS * CCX_MAX_ELEMENT_DOFS];
-    double shear_modulus;
+    double shear_modulus = 0.0;
     double drill_basis[CCX_MAX_ELEMENT_DOFS];
     double jacobian;
     int dof_count;
@@ -634,7 +709,10 @@ int ccx_shell_stiffness(const CcxShellGeometry *geometry,
             ds[i][j] = 0.0;
         }
     }
-    shear_modulus = material->young / (2.0 * (1.0 + material->poisson));
+    status = shell_shear_modulus(material, &shear_modulus, error);
+    if (status != CCX_OK) {
+        return status;
+    }
     dof_count = geometry->node_count * 6;
     memset(local, 0, sizeof(local));
     if (!shell_rule(geometry->type, 0, &points, &count)) {

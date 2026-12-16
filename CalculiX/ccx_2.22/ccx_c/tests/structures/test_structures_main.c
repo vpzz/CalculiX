@@ -43,6 +43,8 @@ int main(int argc, char *argv[])
     test_mass_static_overall();
     test_spring_nonlinear_static_rejection();
     test_zero_free_linear_static();
+    test_shell_anisotropic();
+    test_shell_anisotropic_analytic();
     if (g_struct_failures == 0) {
         printf("结构单元测试通过：%d 项检查\n", g_struct_checks);
     } else {

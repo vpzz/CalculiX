@@ -1007,7 +1007,7 @@ void test_anisotropic_elastic_parser(void)
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
 
-    /* 二维实体与轴对称使用各向异性材料允许；桁架、梁和壳明确拒绝。 */
+    /* 二维实体、轴对称与壳使用各向异性材料允许；桁架、梁明确拒绝。 */
     snprintf(text, sizeof(text),
              "*NODE\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
              "*ELEMENT,TYPE=CPS4,ELSET=EALL\n1,1,2,3,4\n"
@@ -1062,7 +1062,16 @@ void test_anisotropic_elastic_parser(void)
              "%s%s*SHELL SECTION,ELSET=EALL,MATERIAL=EL\n1.\n"
              "*STEP\n*STATIC\n*END STEP\n",
              aniso_material, aniso_constants);
-    expect_parse_failure("aniso_shell.inp", text, "只支持实体单元");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("aniso_shell.inp", text, &model, &spec,
+                             &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(model.materials[0].elastic_type == CCX_ELASTIC_ANISOTROPIC,
+          "各向异性材料应允许用于平面壳单元");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
 
     /* 接触/绑定与各向异性材料组合明确拒绝。 */
     snprintf(text, sizeof(text), "%s%s%s*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n"

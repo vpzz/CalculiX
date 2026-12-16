@@ -1300,8 +1300,8 @@ int handle_expansion(CcxParserState *state, const CcxKeyword *keyword)
  * 校验各向异性弹性、各向异性热膨胀与材料组合、分析类型和单元类别的限制。
  * model：模型；spec：分析请求；line：错误记录行号；error：错误对象。
  * 返回值：允许返回 CCX_OK；各向异性弹性与接触/绑定组合、ORTHO/ANISO
- * 热膨胀与接触/绑定、塑性/循环硬化/蠕变/超弹性组合、NLGEOM、非实体单元
- * 或二维实体面外剪系数非零时返回 CCX_ERR_UNSUPPORTED。
+ * 热膨胀与接触/绑定、塑性/循环硬化/蠕变/超弹性组合、NLGEOM、非实体非壳
+ * 单元或二维实体面外剪系数非零时返回 CCX_ERR_UNSUPPORTED。
  */
 int input_validate_anisotropic_rules(const CcxModel *model,
                                      const CcxAnalysisSpec *spec,
@@ -1372,9 +1372,10 @@ int input_validate_anisotropic_rules(const CcxModel *model,
         }
         material = &model->materials[section->material_index];
         if (material->elastic_type != CCX_ELASTIC_ISOTROPIC &&
-            info->category != CCX_CATEGORY_SOLID) {
+            info->category != CCX_CATEGORY_SOLID &&
+            info->category != CCX_CATEGORY_SHELL) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, line,
-                          "各向异性/正交各向异性/工程常数线弹性只支持实体单元：%"
+                          "各向异性/正交各向异性/工程常数线弹性只支持实体单元和壳单元：%"
                           PRId64,
                           element->id);
             return error->code;

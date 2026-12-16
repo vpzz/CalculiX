@@ -871,8 +871,8 @@ int ccx_elastic_axial(const CcxMaterial *material, double strain, double *stress
     }
     if (ccx_material_is_anisotropic_elastic(material)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "各向异性/正交各向异性/工程常数线弹性不支持桁架/梁/壳等"
-                      "非实体单元：%s",
+                      "各向异性/正交各向异性/工程常数线弹性不支持桁架/梁等"
+                      "非实体非壳单元：%s",
                       material->name);
         return error->code;
     }
