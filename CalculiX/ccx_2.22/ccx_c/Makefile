@@ -66,6 +66,7 @@ COMMON_SOURCES = \
 	src/analysis/analysis.c \
 	src/analysis/analysis_timepoints.c \
 	src/analysis/analysis_coupling.c \
+	src/analysis/analysis_energy.c \
 	src/analysis/analysis_results.c \
 	src/analysis/analysis_static.c \
 	src/analysis/analysis_eigen.c \
@@ -152,6 +153,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_stage101.c \
 	tests/core/test_core_stage103.c \
 	tests/core/test_core_stage104.c \
+	tests/core/test_core_stage107.c \
 	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_HEADER = tests/solids/test_solids_common.h
@@ -196,6 +198,7 @@ STRUCT_TEST_SOURCES = \
 	tests/structures/test_structures_stage90.c \
 	tests/structures/test_structures_membrane.c \
 	tests/structures/test_structures_shell_follower.c \
+	tests/structures/test_structures_stage107.c \
 	tests/structures/test_structures_main.c
 STRUCT_TEST_BIN = $(TEST_DIR)/test_structures
 EIGEN_TEST_HEADER = tests/eigen/test_eigen_common.h

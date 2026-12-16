@@ -16,6 +16,7 @@
 #include "membrane.h"
 #include "shell.h"
 #include "solver.h"
+#include "static_energy.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>

@@ -861,3 +861,9 @@
 
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；仍只使用 SPOOLES、ARPACK 与 C 标准库（`fabs`/`fmin`/`isfinite`/`sqrt`/`pow`/`log`/`snprintf` 等）。实现仅调整 `src/analysis/nlgeom.c` 的二维接触/材料非线性入口校验与 `nlgeom_solid.c` 文档注释，沿用既有二维材料更新、接触律、装配、历史提交/回滚、稀疏/稠密求解与输出路径，未新增数值算法或持久动态数组。
 - 测试：新增 `tests/contact/test_contact_2d_material.c`（340 行）仅使用既有接触测试框架（含 `run_contact_case`、`expect_analysis_error`、`dat_contact_lookup`、`frd_contact_row`、`ccx_output_write_results`）与 C 标准库，无第三方依赖；索引/计数保持 64 位整数、实数 double、字节数 `size_t`；未修改官方比较脚本或新增第三方依赖。
+
+## 阶段107 静力能量输出数值实现登记
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；仍只使用 SPOOLES、ARPACK 与 C 标准库（`fabs`/`isfinite`/`calloc`/`free`/`memset` 等）。新增 `src/analysis/analysis_energy.c`（101 行）与内部头 `src/analysis/static_energy.h`（20 行）只含标量能量密度计算、类别判定与壳积分点厚度权重循环（逐积分点调用既有 `ccx_shell_thickness_at`），无新增数值算法、矩阵求解器或动态库。
+- 内存与所有权：`CcxStaticResult` 新增 `nodal_energy_density`，在 `analysis_static.c`、`ccx_analysis_evaluate_linear_results`、`nl_prepare_result` 中按 `node_count` 分配并由 `ccx_static_result_free` 释放；能量/体积/节点能量均写入既有 `element_energy_density`/`element_internal_energy`/`element_volume`/新增节点数组，不新增持久工作数组，线性与非线性结果收集继续使用栈上固定积分点/节点暂存数组。索引与计数使用 64 位整数、实数 double、字节数 `size_t`。
+- 测试：新增 `tests/core/test_core_stage107.c`（155 行）与 `tests/structures/test_structures_stage107.c`（224 行）仅使用既有测试框架与 C 标准库，无第三方依赖；官方脚本与既有比较容差未修改。

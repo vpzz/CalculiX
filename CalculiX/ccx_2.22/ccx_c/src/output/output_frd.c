@@ -3,6 +3,7 @@
  */
 
 #include "output_internal.h"
+#include "element.h"
 
 /*
  * 写出 FRD 网格节点块、单元块和材料表头。
@@ -361,6 +362,44 @@ static int write_frd_pe(const CcxModel *model, const CcxStaticResult *result,
 
 failure:
     ccx_error_set(error, CCX_ERR_IO, 0, "写入 FRD 等效塑性应变结果失败");
+    return error->code;
+}
+
+/*
+ * 写出静力 FRD 节点平均机械能量密度标量块，格式与旧程序 ENER 块一致。
+ * model：模型；result：静力结果（需含 nodal_energy_density）；
+ * file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，缺少结果数组或写入失败返回相应错误码。
+ */
+static int write_frd_static_energy(const CcxModel *model,
+                                   const CcxStaticResult *result,
+                                   FILE *file, CcxError *error)
+{
+    size_t i;
+
+    if (result == NULL || result->nodal_energy_density == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "缺少节点能量密度结果，无法写出 ENER 块");
+        return error->code;
+    }
+    if (write_text(file, " -4  ENER        1    1\n"
+                         " -5  ENER        1    1    0    0\n") == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < (size_t)model->node_count; ++i) {
+        if (write_text(file, " -1%10" PRId64 "%12.5E\n",
+                       model->nodes[i].id,
+                       result->nodal_energy_density[i]) == EOF) {
+            goto failure;
+        }
+    }
+    if (write_text(file, " -3\n") == EOF) {
+        goto failure;
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入静力 FRD 能量块失败");
     return error->code;
 }
 
@@ -852,6 +891,29 @@ int write_frd_file(const CcxModel *model, const CcxAnalysisSpec *spec,
 {
     int status;
     int contact_file;
+    size_t element_index;
+
+    if (spec->el_file_ener) {
+        if (result == NULL || result->nodal_energy_density == NULL) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "静力 ENER 输出缺少节点能量密度结果");
+            return error->code;
+        }
+        for (element_index = 0;
+             element_index < (size_t)model->element_count;
+             ++element_index) {
+            const CcxElementTypeInfo *info = ccx_element_type_info(
+                model->elements[element_index].type);
+
+            if (info == NULL ||
+                !ccx_static_energy_category_supported(info->category)) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "静力 ENER 输出无法获得单元能量：%" PRId64,
+                              model->elements[element_index].id);
+                return error->code;
+            }
+        }
+    }
 
     status = write_frd_mesh(model, file, error);
     if (status != CCX_OK) {
@@ -864,7 +926,7 @@ int write_frd_file(const CcxModel *model, const CcxAnalysisSpec *spec,
     if (spec->node_file_u || spec->node_file_rot || spec->node_file_nt ||
         spec->node_file_rf || spec->el_file_s || spec->el_file_e ||
         spec->el_file_me || spec->el_file_the || spec->el_file_peeq ||
-        contact_file) {
+        spec->el_file_ener || contact_file) {
         status = write_frd_step_header(model, spec, file, error);
         if (status != CCX_OK) {
             return status;
@@ -913,14 +975,20 @@ int write_frd_file(const CcxModel *model, const CcxAnalysisSpec *spec,
             return status;
         }
     }
+    if (spec->node_file_rf) {
+        status = write_frd_reaction(model, result, file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
     if (spec->el_file_peeq) {
         status = write_frd_pe(model, result, file, error);
         if (status != CCX_OK) {
             return status;
         }
     }
-    if (spec->node_file_rf) {
-        status = write_frd_reaction(model, result, file, error);
+    if (spec->el_file_ener) {
+        status = write_frd_static_energy(model, result, file, error);
         if (status != CCX_OK) {
             return status;
         }

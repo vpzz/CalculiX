@@ -107,6 +107,7 @@ int main(int argc, char **argv)
     test_stage103_density_temperature();
     test_stage103_contact_file_cels_parser();
     test_stage104_section_defaults();
+    test_stage107_file_energy();
     if (g_failures != 0) {
         fprintf(stderr, "模块测试失败：%d/%d 项检查未通过\n", g_failures,
                 g_checks);

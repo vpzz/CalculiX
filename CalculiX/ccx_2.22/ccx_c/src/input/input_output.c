@@ -349,16 +349,23 @@ int parse_el_file_data(CcxParserState *state, char *fields[], int count)
             }
             state->spec->el_file_phs = 1;
         } else if (ccx_names_equal(fields[i], "ENER")) {
+            int static_step =
+                state->spec->has_static && !state->spec->has_dynamic &&
+                !state->spec->has_frequency &&
+                !state->spec->has_buckle &&
+                !state->spec->has_modal_dynamic &&
+                !state->spec->has_steady_state;
+
             if (state->spec->has_steady_state) {
                 ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                               "*STEADY STATE DYNAMICS 暂不支持 *EL FILE 的 "
                               "ENER 输出");
                 return state->error->code;
             }
-            if (!state->spec->has_dynamic &&
+            if (!static_step && !state->spec->has_dynamic &&
                 !state->spec->has_modal_dynamic) {
                 ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                              "*EL FILE 的 ENER 输出仅支持 *DYNAMIC 或 "
+                              "*EL FILE 的 ENER 输出仅支持静力、*DYNAMIC 或 "
                               "*MODAL DYNAMIC 分析步");
                 return state->error->code;
             }

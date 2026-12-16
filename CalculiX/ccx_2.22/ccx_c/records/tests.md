@@ -1246,3 +1246,11 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 计数：`test_contact` 834→949（+115），自建断言合计 52679→52794（+115）；其余 `test_core` 3298、`test_solids` 11727、`test_structures` 12184、`test_eigen` 1990、`test_nlgeom` 6644、`test_material` 6586、`test_dynamics` 6827、`test_beam_section` 78、`test_hyperelastic` 2511 不变。
 - 官方算例：现有官方二维接触算例（`ring1`–`ring4`、`bolt`、`plate`、`thread`）仍依赖面-面接触、耦合温度位移、TIE/PRE-TENSION/EQUATION/多步等未支持组合，保持官方算例 112 个、脚本实际 PASS 比较 230 项、`make test` 总 PASS 行 234（含阶段9集成检查 4 行），未修改官方脚本/计数。
 - 验证：普通干净构建完整 `make test`（234 PASS 行）通过；ASan/UBSan（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）完整 `make test` 通过且无 sanitizer 报错；恢复普通干净构建再次完整 `make test` 通过；阶段9集成检查 4 组通过；未创建提交或推送。
+
+## 阶段107 静力能量输出补全测试记录
+
+- 新增 `tests/core/test_core_stage107.c`（155 行，`test_stage107_file_energy`）：静力 `*EL FILE,ENER` 与 `S/E/THE/ME/PEEQ/NOE` 组合及 `FREQUENCY=2` 保存、第二分析步复位、静态预载后频率步复位、非静力频率/屈曲拒绝与 `NSET` 拒绝、动力既有 ENER 路径、静力 `*EL PRINT ENER/ELSE/EVOL` 解析；单轴 C3D8 静力结果的 `nodal_energy_density`、FRD `ENER` 块头格式与节点 1 值 `0.05`，以及缺少 `element_energy_density`（DAT 明确报错）和缺少 `nodal_energy_density`（FRD 明确报错）路径。
+- 新增 `tests/structures/test_structures_stage107.c`（224 行，`test_stage107_structures_energy`）：S4 壳单轴（密度 `0.05`、体积 `0.1`、内能 `0.005`）与纯剪（`0.02`、`0.1`、`0.002`）、节点厚度 `0.1~0.4` 加 `OFFSET=0.5` 壳（`0.05`、体积 `0.25`）、两层复合壳总厚度 `0.3`、M3D4 薄膜单轴/纯剪、B31 梁轴向（`0.05`、`0.01`）与弯曲工况（既有应力结果零能量、体积 `0.01`）、T3D2 桁架轴向（`0.05`、`0.01`）；每个算例检查逐积分点能量密度、`element_internal_energy=density*volume`、`element_volume`、节点平均能量及 DAT `ENER/ELSE/EVOL` 块标题；NLGEOM 桁架 `*CLOAD` 检查非线性结果既有公式内能/体积/节点能量；SPRINGA 线性静力 `*EL PRINT ENER` 输出明确报“无法获得”错误。
+- 计数：`test_core` 3298→3322（+24）、`test_structures` 12184→12262（+78），合计 52794→52896（+102）；其余 `test_solids` 11727、`test_eigen` 1990、`test_nlgeom` 6644、`test_material` 6586、`test_contact` 949、`test_dynamics` 6827、`test_beam_section` 78、`test_hyperelastic` 2511 不变；共享头/入口/`Makefile` 已登记。
+- 官方算例：检索官方输入中静力 `*EL FILE,ENER` 或壳/梁能量输出候选，`equrem4` 因 `*SURFACE` `SPOS` 面标签解析未支持不可运行，`contact18` 依赖三维 NLGEOM 接触及显式动力第二分析步，`simplebeam` 依赖静力 `*EL PRINT,TOTALS=YES`，未接入自动比较，官方算例保持 112 个、脚本实际 PASS 比较 230 项、`make test` 总 PASS 行 234（含阶段9集成检查 4 行）。
+- 验证：普通干净构建完整 `make test`（234 PASS 行）通过；ASan/UBSan（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）完整 `make test` 退出码 0 且无 sanitizer 报错；恢复普通干净构建再次完整 `make test` 通过；阶段9集成检查 4 组通过；未创建提交或推送。

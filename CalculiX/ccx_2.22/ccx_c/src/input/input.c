@@ -1732,9 +1732,10 @@ static int validate_final_state(CcxParserState *state)
     }
     if (!state->spec->has_dynamic && !state->spec->has_modal_dynamic &&
         (state->spec->node_file_v || state->spec->node_print_v ||
-         state->spec->el_file_ener)) {
+         (!state->spec->has_static && state->spec->el_file_ener))) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "速度或 ENER 输出仅支持 *DYNAMIC 或 *MODAL DYNAMIC 分析");
+                      "速度或 ENER 输出仅支持静力、*DYNAMIC 或 "
+                      "*MODAL DYNAMIC 分析");
         return state->error->code;
     }
     for (i = 0; i < (size_t)state->model->contact_pair_count; ++i) {

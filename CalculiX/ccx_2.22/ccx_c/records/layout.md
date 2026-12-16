@@ -842,3 +842,9 @@ make -C CalculiX/ccx_2.22/ccx_c test
 
 - 修改生产文件：`src/analysis/nlgeom.c`（1401 行，二维小应变接触分支移除已支持材料非线性拒绝、Johnson-Cook 接触拒绝限定为二维小应变非绑定接触以外组合、保留二维 NLGEOM/TIE/温度/各向异性等边界并补充注释）；`src/analysis/nlgeom_solid.c`（1360 行，仅更新二维材料非线性/接触组合函数说明注释）。未新增生产 `.c` 或公共/内部头文件。
 - 修改测试：`tests/contact/test_contact_2d.c`（646 行，旧二维塑性接触拒绝改为二维 NLGEOM 接触+塑性拒绝）、`tests/contact/test_contact_common.h`（150 行，新增 4 个测试声明）、`tests/contact/test_contact_main.c`（65 行，新增 4 个调用）、`Makefile`（380 行，`CONTACT_TEST_SOURCES` 加入新测试源）；新增 `tests/contact/test_contact_2d_material.c`（340 行，4 个测试函数）。所有新增/修改文件低于约 1500 行；未修改旧 `CalculiX/ccx_2.22/src/`、旧 `test/` 或仓库其他文件；官方脚本/计数未改。
+
+## 阶段107 静力能量输出源码与测试布局
+
+- 新增生产文件：`src/analysis/analysis_energy.c`（101 行，能量密度口径/类别判定/壳积分点体积权重）、`src/analysis/static_energy.h`（20 行，线性与非线性分析内部共享声明）；修改生产文件：`include/analysis.h`（新增 `nodal_energy_density` 与能量类别支持声明）、`src/analysis/analysis_internal.h`/`nlgeom_internal.h`（包含共享头）、`src/analysis/analysis_results.c`（1010 行，线性壳/薄膜/梁/桁架能量权重与节点能量）、`src/analysis/analysis_static.c`（1290 行，节点能量数组分配）、`src/analysis/nlgeom_results.c`（720 行，非线性壳/薄膜/梁/桁架能量与节点能量）、`src/input/input_output.c`（1127 行，静力 `*EL FILE ENER` 解析）、`src/input/input.c`（1969 行，静力 ENER 最终校验）、`src/output/output_frd.c`（1477 行，静力 FRD ENER 块与块顺序/类别校验）、`src/output/output_dat.c`（1584 行，DAT ENER/ELSE/EVOL 类别支持与报错）；`Makefile` 加入 `analysis_energy.c` 与新测试源。
+- 修改/新增测试：新增 `tests/core/test_core_stage107.c`（155 行）与 `tests/structures/test_structures_stage107.c`（224 行），登记 `tests/core/test_core_common.h`/`test_core_main.c` 与 `tests/structures/test_structures_common.h`/`test_structures_main.c`；`tests/` 下 `.c` 源文件共 166 个；生产 `src/` 共 90 个 `.c` 与 16 个 `.h`（其中新增 `analysis_energy.c`/`static_energy.h`）；所有新增/修改文件低于 1500 行（`input.c`、`output_dat.c` 为既有超长文件延续）。
+- 未修改旧 `CalculiX/ccx_2.22/src/`、旧 `test/` 或仓库其他文件；官方脚本/容差与官方计数未改。

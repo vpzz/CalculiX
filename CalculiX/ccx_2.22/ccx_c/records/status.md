@@ -858,3 +858,12 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 官方算例：官方二维接触算例（`ring1`–`ring4`、`bolt`、`plate`、`thread`）仍依赖面-面/耦合温度/TIE/PRE-TENSION/EQUATION/多步等未支持组合，保持官方算例 112 个、脚本实际 PASS 比较 230 项、`make test` 总 PASS 行 234（含阶段9集成检查 4 行）。
 - 验证：普通干净构建完整 `make test`（234 PASS 行）通过；ASan/UBSan（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）完整 `make test` 退出码 0 无 sanitizer 报错；恢复普通干净构建再次完整 `make test` 通过；阶段9集成检查 4 组通过；更新 records 各文件与根目录计划第10节；未创建提交或推送。
 - 剩余限制：二维 TIE、二维 NLGEOM 接触+材料非线性、二维接触+温度载荷、二维各向异性弹性/热膨胀、二维 Johnson-Cook 材料方向、二维小应变接触+超弹性/泡沫、三维 Johnson-Cook 接触保持拒绝；二维接触输出仅最终状态及既有 `*CONTACT FILE` 力分量限制；轴对称从节点面积仍为 lumped tributary 测度（单边节点压力可离散非均匀，加权合力/反力解析一致）；二维接触+颈缩/大变形不支持。
+
+## 阶段107 静力能量输出补全完成状态（最近一次验证）
+
+- 阶段107已完成：扩展 `*EL FILE` 支持线性/非线性静力 `ENER`（FRD 旧格式 ` -4  ENER        1    1` / ` -5  ENER        1    1    0    0`，节点值由积分点能量密度按既有外推/平均规则得到），并将静力 `*EL PRINT,ENER/ELSE/EVOL` 从实体扩展到壳、复合壳、梁、桁架、薄膜（线性与非线性静力路径），沿用旧 `resultsmech` 能量密度口径与各单元既有几何体积权重（壳/薄膜面积×厚度、梁长度×截面积、桁架长度×截面积、实体既有 2πr/厚度测度），补齐 `CcxStaticResult.nodal_energy_density` 与 FRD/DAT 输出/报错；动力/模态/稳态既有 ENER 路径、实体能量输出、模态动力逐单元能量及既有回归保持不变。
+- 解析/输出/拒绝：静力 `*EL FILE,ENER` 支持与 `S/E/ME/THE/PEEQ/NOE` 组合、`FREQUENCY` 既有规则、预载快照与第二分析步复位；频率/屈曲/稳态 `*EL FILE ENER` 明确拒绝；非稳态 `*EL FILE` 的 NSET/ELSET 选项规则保持；无法获得能量/体积的 MASS/DCOUP/SPRING/DASHPOT 与缺少结果数组路径明确报错；预载步 FRD 仍按既有规则不写出。
+- 官方算例：检索并评估 `equrem4`（S8 壳静力 `*EL FILE ENER`）因 `*SURFACE SPOS` 未支持不可运行、`contact18` 依赖三维 NLGEOM 接触及显式动力第二分析步、`simplebeam` 依赖静力 `TOTALS=YES`，未接入自动比较；保持官方算例 112 个、脚本实际 PASS 比较 230 项、`make test` 总 PASS 行 234（含阶段9集成检查 4 行）。
+- 测试与计数：新增 `tests/core/test_core_stage107.c`（155 行）与 `tests/structures/test_structures_stage107.c`（224 行）；`test_core` 3298→3322（+24）、`test_structures` 12184→12262（+78），合计 52794→52896（+102）；其余 `test_solids` 11727、`test_eigen` 1990、`test_nlgeom` 6644、`test_material` 6586、`test_contact` 949、`test_dynamics` 6827、`test_beam_section` 78、`test_hyperelastic` 2511 不变。
+- 验证：普通干净构建完整 `make test`（234 PASS 行）通过；ASan/UBSan（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）完整 `make test` 退出码 0 无 sanitizer 报错；恢复普通干净构建再次完整 `make test` 通过；阶段9集成检查 4 组通过；更新 records 各文件与根目录计划第10节；未创建提交或推送。
+- 剩余限制：静力能量密度沿用既有简化积分点应力/机械应变结果（壳/复合壳仅中面/厚度平均膜结果、梁仅重心轴向结果、薄膜无弯曲），纯弯梁按既有结果能量密度为零；MASS/DCOUP/SPRING/DASHPOT 与缺失结果数组继续明确报错；静力 `TOTALS`、`THE` 打印、预载 FRD 及非稳态 NSET/ELSET 规则保持既有；各向异性/材料非线性/接触/绑定未新增专门接触能到 ELSE。

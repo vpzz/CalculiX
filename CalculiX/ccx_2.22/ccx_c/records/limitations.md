@@ -824,3 +824,11 @@
 - 语义边界：二维接触+材料非线性的接触状态与材料历史按增量试验/提交分离保存，线搜索/回退不污染已提交状态；Norton 蠕变与 Johnson-Cook 需要正时间增量，零增量结果重构按既有弹性恢复路径；二维平面应力面外应变与接触独立求解但共享总位移/历史；轴对称从节点仍为 lumped tributary × `2*pi*r` 测度（单轴压缩下 CAX4 单边节点压力可离散非均匀，加权合力和反力满足解析）；二维接触输出仍仅最终状态及既有 `*CONTACT FILE` 非 CELS 力分量等限制。
 - 官方算例：`ring1`–`ring4`、`bolt`、`plate`、`thread` 等仍依赖面-面接触、耦合温度位移、TIE/PRE-TENSION/EQUATION/多步等未支持组合，未接入自动比较；保持官方算例 112 个、脚本实际 PASS 比较 230 项、`make test` 总 PASS 行 234（含阶段9集成检查 4 行）。
 - 计数与验证：自建断言 `test_contact` 834→949（+115），合计 52679→52794（+115），其余测试程序计数不变；普通干净构建完整 `make test`、ASan/UBSan 完整 `make test`（无 sanitizer 报错）、恢复普通干净构建再次完整 `make test` 均通过；未创建提交或推送。
+
+## 阶段107 静力能量输出限制更新
+
+- 已解除旧限制中“静力 ENER/ELSE/EVOL 仅支持实体单元，壳/梁/桁架/MASS/DCOUP 明确报错”的壳、复合壳、梁、桁架、薄膜部分：现支持实体、壳（含复合壳/节点厚度/偏移）、薄膜、梁、桁架在线性/非线性静力的 `*EL PRINT,ENER/ELSE/EVOL` 与静力 `*EL FILE,ENER` 输出；静力 FRD ENER 块格式与块顺序按旧程序，预载 DAT 快照与第二分析步复位规则与实体一致。
+- 仍明确拒绝/报错：MASS、DCOUP3D、SPRING、DASHPOT 等无法获得积分点能量密度/参考体积的单元请求静力 ENER/ELSE/EVOL 或静力 `*EL FILE,ENER`（模型含此类单元时 FRD ENER 输出明确报错，DAT 按选中单元明确报错）；缺少 `element_energy_density`/`nodal_energy_density` 结果数组时明确报错；稳态频响、频率、屈曲步 `*EL FILE,ENER` 仍拒绝；动力/模态动力既有 ENER 路径保持；非稳态 `*EL FILE` 的 `NSET`/`ELSET` 选项仍拒绝；静力 `TOTALS=YES/ONLY`、`*EL PRINT,THE` 与 `ELKE` 限制保持；预载步 FRD 输出仍不写出（既有规则）。
+- 语义限制：能量密度严格沿用各单元既有积分点结果（实体/壳/复合壳/薄膜/梁/桁架），壳/复合壳只含中面/厚度平均膜应力应变（无弯曲/横向剪应力），梁只含重心轴向结果（无弯曲应力分布，纯弯能量密度按既有简化结果为零，弯曲工况仅保证体积与基于既有结果的内能/能量密度自洽），薄膜无弯曲刚度；各向异性/材料非线性/接触/绑定静力能量按既有结果机械应变数组输出，未单独实现接触能/大变形能量一致性修正；轴对称能量体积继续按既有实体 `2*pi*r` 测度。
+- 官方算例：`equrem4`（S8 壳静力 `*EL FILE,ENER`）因 `*SURFACE` `SPOS` 面标签未支持不可运行；`contact18` 依赖三维 NLGEOM 接触后的显式动力第二分析步及接触增量输出；`simplebeam`（B32R 静力 EVOL,TOTALS=YES）依赖静力 `TOTALS` 未实现；未接入自动比较，保持官方算例 112 个、脚本实际 PASS 比较 230 项、`make test` 总 PASS 行 234（含阶段9集成检查 4 行）。
+- 计数与验证：自建断言 52794→52896（`test_core` 3298→3322、`test_structures` 12184→12262，其余不变）；普通干净构建完整 `make test`、ASan/UBSan 完整 `make test`（无 sanitizer 报错）、恢复普通干净构建再次完整 `make test` 均通过；未创建提交或推送。

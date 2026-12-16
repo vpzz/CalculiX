@@ -1116,6 +1116,9 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
                                             sizeof(*result->nodal_strain));
     result->nodal_mechanical_strain = (double *)calloc(
         (size_t)model->node_count * 6, sizeof(*result->nodal_mechanical_strain));
+    result->nodal_energy_density = (double *)calloc(
+        (size_t)model->node_count > 0 ? (size_t)model->node_count : 1,
+        sizeof(*result->nodal_energy_density));
     result->element_axial_stress =
         (double *)calloc((size_t)model->element_count,
                          sizeof(*result->element_axial_stress));
@@ -1132,6 +1135,7 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
         result->reactions == NULL || result->reaction_moments == NULL ||
         result->nodal_stress == NULL || result->nodal_strain == NULL ||
         result->nodal_mechanical_strain == NULL ||
+        result->nodal_energy_density == NULL ||
         result->element_axial_stress == NULL ||
         result->element_axial_force == NULL ||
         result->element_ip_offset == NULL ||

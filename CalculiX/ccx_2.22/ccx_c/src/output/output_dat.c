@@ -1010,7 +1010,8 @@ failure:
  * 在 .dat 文件中写出静力积分点内部能量密度块。
  * model：模型；spec：分析请求（提供 ELSET 过滤）；result：静力结果；
  * time：块标题时间；file：输出文件；error：错误对象。
- * 仅支持实体单元；非实体单元或缺少能量数组时明确报错。
+ * 支持实体、壳、薄膜、梁和桁架单元；MASS/DCOUP/弹簧/阻尼器等无法获得
+ * 积分点能量或参考体积的单元以及缺少能量数组时明确报错。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
 int write_dat_energy_density(const CcxModel *model,
@@ -1050,9 +1051,11 @@ int write_dat_energy_density(const CcxModel *model,
         if (!include) {
             continue;
         }
-        if (info == NULL || info->category != CCX_CATEGORY_SOLID) {
+        if (info == NULL ||
+            !ccx_static_energy_category_supported(info->category) ||
+            result->element_ip_count[i] <= 0) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "静力能量输出仅支持实体单元：%" PRId64,
+                          "静力能量输出无法获得该单元类别的能量：%" PRId64,
                           model->elements[i].id);
             return error->code;
         }
@@ -1078,7 +1081,8 @@ failure:
  * 在 .dat 文件中写出静力逐单元内能或体积块。
  * model：模型；spec：分析请求；result：静力结果；time：块标题时间；
  * values：逐单元数值数组；title：块标题；file：输出文件；error：错误对象。
- * 仅支持实体单元；非实体单元、数组缺失或写入失败明确报错。
+ * 支持实体、壳、薄膜、梁和桁架单元；其他无法获得能量/体积的单元、
+ * 数组缺失或写入失败明确报错。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
 static int write_dat_static_element_block(const CcxModel *model,
@@ -1116,9 +1120,10 @@ static int write_dat_static_element_block(const CcxModel *model,
         if (!include) {
             continue;
         }
-        if (info == NULL || info->category != CCX_CATEGORY_SOLID) {
+        if (info == NULL ||
+            !ccx_static_energy_category_supported(info->category)) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "静力能量/体积输出仅支持实体单元：%" PRId64,
+                          "静力能量/体积输出无法获得该单元类别的数据：%" PRId64,
                           model->elements[i].id);
             return error->code;
         }

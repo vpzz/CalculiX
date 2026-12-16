@@ -452,6 +452,7 @@ typedef struct CcxStaticResult {
     double *nodal_stress;               /* 节点平均应力，长度 6*node_count。 */
     double *nodal_strain;               /* 节点平均总应变，长度 6*node_count。 */
     double *nodal_mechanical_strain;    /* 节点平均机械应变，长度 6*node_count。 */
+    double *nodal_energy_density;       /* 节点平均机械能量密度，长度 node_count。 */
     double *nodal_equivalent_plastic_strain; /* 节点平均等效塑性应变，长度 node_count。 */
     CcxContactStatus *contact_statuses; /* 全部接触对从节点最终状态。 */
     ccx_int *element_ip_offset;         /* 每个单元在积分点数组中的起始偏移。 */
@@ -498,6 +499,7 @@ typedef struct CcxStaticResult {
 } CcxStaticResult;
 
 void ccx_analysis_spec_init(CcxAnalysisSpec *spec);
+int ccx_static_energy_category_supported(CcxElementCategory category);
 void ccx_analysis_spec_free(CcxAnalysisSpec *spec);
 int ccx_analysis_spec_add_temperature(CcxAnalysisSpec *spec, ccx_int node_index,
                                       double value, CcxError *error);

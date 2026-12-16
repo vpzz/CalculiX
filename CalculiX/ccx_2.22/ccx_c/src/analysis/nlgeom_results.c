@@ -36,6 +36,9 @@ int nl_prepare_result(CcxNlWorkspace *workspace,
     result->nodal_mechanical_strain = (double *)calloc(
         (size_t)model->node_count * 6,
         sizeof(*result->nodal_mechanical_strain));
+    result->nodal_energy_density = (double *)calloc(
+        (size_t)model->node_count > 0 ? (size_t)model->node_count : 1,
+        sizeof(*result->nodal_energy_density));
     result->nodal_equivalent_plastic_strain = (double *)calloc(
         (size_t)model->node_count,
         sizeof(*result->nodal_equivalent_plastic_strain));
@@ -51,6 +54,7 @@ int nl_prepare_result(CcxNlWorkspace *workspace,
         result->reactions == NULL || result->reaction_moments == NULL ||
         result->nodal_stress == NULL || result->nodal_strain == NULL ||
         result->nodal_mechanical_strain == NULL ||
+        result->nodal_energy_density == NULL ||
         result->nodal_equivalent_plastic_strain == NULL ||
         result->element_axial_stress == NULL ||
         result->element_axial_force == NULL ||
@@ -150,9 +154,11 @@ int nl_collect_element_results(CcxNlWorkspace *workspace,
     double point_stress_values[27 * CCX_SOLID_COMPONENTS];
     double point_strain_values[27 * CCX_SOLID_COMPONENTS];
     double point_mechanical_values[27 * CCX_SOLID_COMPONENTS];
+    double point_energy_values[27];
     double local_nodal_stress[CCX_MAX_ELEMENT_NODES * CCX_SOLID_COMPONENTS];
     double local_nodal_strain[CCX_MAX_ELEMENT_NODES * CCX_SOLID_COMPONENTS];
     double local_nodal_mechanical[CCX_MAX_ELEMENT_NODES * CCX_SOLID_COMPONENTS];
+    double local_nodal_energy[CCX_MAX_ELEMENT_NODES];
     double point_peeq_values[27];
     double local_nodal_peeq[CCX_MAX_ELEMENT_NODES];
     double local_displacement[CCX_MAX_ELEMENT_DOFS];
@@ -271,23 +277,14 @@ int nl_collect_element_results(CcxNlWorkspace *workspace,
                 result->element_volume[element_index] = volume;
                 result->element_internal_energy[element_index] = 0.0;
                 for (b = 0; b < ip_count; ++b) {
-                    double energy = 0.5 *
-                        (points[b].stress[0] *
-                             points[b].mechanical_strain[0] +
-                         points[b].stress[1] *
-                             points[b].mechanical_strain[1] +
-                         points[b].stress[2] *
-                             points[b].mechanical_strain[2] +
-                         points[b].stress[3] *
-                             points[b].mechanical_strain[3] +
-                         points[b].stress[4] *
-                             points[b].mechanical_strain[4] +
-                         points[b].stress[5] *
-                             points[b].mechanical_strain[5]);
+                    double energy = ccx_static_energy_density_value(
+                        CCX_CATEGORY_SOLID, points[b].stress,
+                        points[b].mechanical_strain);
                     result->element_energy_density[
                         (size_t)offset + (size_t)b] = energy;
                     result->element_internal_energy[element_index] +=
                         weights[b] * energy;
+                    point_energy_values[b] = energy;
                 }
             }
             status = ccx_solid_extrapolate_to_nodes(
@@ -308,6 +305,11 @@ int nl_collect_element_results(CcxNlWorkspace *workspace,
                     &cache->solid, point_peeq_values, ip_count,
                     local_nodal_peeq, 1, error);
             }
+            if (status == CCX_OK) {
+                status = ccx_solid_extrapolate_to_nodes(
+                    &cache->solid, point_energy_values, ip_count,
+                    local_nodal_energy, 1, error);
+            }
             if (status != CCX_OK) {
                 free(node_weights);
                 return status;
@@ -319,10 +321,12 @@ int nl_collect_element_results(CcxNlWorkspace *workspace,
                         local_nodal_stress[a * 6 + c];
                     result->nodal_strain[node_index * 6 + (size_t)c] +=
                         local_nodal_strain[a * 6 + c];
-                    result->nodal_mechanical_strain[node_index * 6 +
-                                                     (size_t)c] +=
+                result->nodal_mechanical_strain[node_index * 6 +
+                                                 (size_t)c] +=
                         local_nodal_mechanical[a * 6 + c];
                 }
+                result->nodal_energy_density[node_index] +=
+                    local_nodal_energy[a];
                 result->nodal_equivalent_plastic_strain[node_index] +=
                     local_nodal_peeq[a];
                 node_weights[node_index] += 1.0;
@@ -401,6 +405,29 @@ int nl_collect_element_results(CcxNlWorkspace *workspace,
                     (size_t)offset * 6 + (size_t)c] =
                     local_strain[c] - thermal_strain[c];
             }
+            {
+                double energy = ccx_static_energy_density_value(
+                    CCX_CATEGORY_TRUSS, local_stress,
+                    &result->element_mechanical_strain[
+                        (size_t)offset * 6]);
+                double volume =
+                    cache->truss.length * cache->section->area;
+                if (!(cache->section->area > 0.0) || !(volume > 0.0) ||
+                    !isfinite(energy) || !isfinite(volume)) {
+                    ccx_error_set(error, CCX_ERR_MODEL, 0,
+                                  "非线性桁架单元能量或参考体积无效");
+                    free(node_weights);
+                    return error->code;
+                }
+                result->element_energy_density[(size_t)offset] = energy;
+                result->element_volume[element_index] = volume;
+                result->element_internal_energy[element_index] =
+                    energy * volume;
+                for (a = 0; a < 2; ++a) {
+                    result->nodal_energy_density[element->node_index[a]] +=
+                        energy;
+                }
+            }
             for (a = 0; a < 2; ++a) {
                 ccx_int node_index = element->node_index[a];
                 for (c = 0; c < 6; ++c) {
@@ -459,6 +486,29 @@ int nl_collect_element_results(CcxNlWorkspace *workspace,
                     (size_t)offset * 6 + (size_t)c] =
                     local_strain[c] - thermal_strain[c];
             }
+            {
+                double energy = ccx_static_energy_density_value(
+                    CCX_CATEGORY_BEAM, local_stress,
+                    &result->element_mechanical_strain[
+                        (size_t)offset * 6]);
+                double volume =
+                    cache->beam.length * cache->section->area;
+                if (!(cache->section->area > 0.0) || !(volume > 0.0) ||
+                    !isfinite(energy) || !isfinite(volume)) {
+                    ccx_error_set(error, CCX_ERR_MODEL, 0,
+                                  "非线性梁单元能量或参考体积无效");
+                    free(node_weights);
+                    return error->code;
+                }
+                result->element_energy_density[(size_t)offset] = energy;
+                result->element_volume[element_index] = volume;
+                result->element_internal_energy[element_index] =
+                    energy * volume;
+                for (a = 0; a < element->node_count; ++a) {
+                    result->nodal_energy_density[element->node_index[a]] +=
+                        energy;
+                }
+            }
             for (a = 0; a < element->node_count; ++a) {
                 ccx_int node_index = element->node_index[a];
                 for (c = 0; c < 6; ++c) {
@@ -482,6 +532,7 @@ int nl_collect_element_results(CcxNlWorkspace *workspace,
                                                         0.0, 0.0, 0.0};
             double membrane_volume = 0.0;
             double membrane_internal_energy = 0.0;
+            double membrane_nodal_energy = 0.0;
             status = nl_membrane_internal(
                 cache, local_displacement, workspace->local_f, NULL, points,
                 &membrane_ip, local_temperature, 0.0, 0.0, error);
@@ -489,14 +540,16 @@ int nl_collect_element_results(CcxNlWorkspace *workspace,
                 free(node_weights);
                 return status;
             }
+            if (membrane_ip <= 0) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "非线性薄膜单元积分点数量无效");
+                free(node_weights);
+                return error->code;
+            }
             for (b = 0; b < membrane_ip; ++b) {
-                double energy = 0.5 *
-                    (points[b].stress[0] * points[b].mechanical_strain[0] +
-                     points[b].stress[1] * points[b].mechanical_strain[1] +
-                     points[b].stress[2] * points[b].mechanical_strain[2] +
-                     points[b].stress[3] * points[b].mechanical_strain[3] +
-                     points[b].stress[4] * points[b].mechanical_strain[4] +
-                     points[b].stress[5] * points[b].mechanical_strain[5]);
+                double energy = ccx_static_energy_density_value(
+                    CCX_CATEGORY_MEMBRANE, points[b].stress,
+                    points[b].mechanical_strain);
                 for (c = 0; c < 6; ++c) {
                     result->element_stress[
                         ((size_t)offset + (size_t)b) * 6 + (size_t)c] =
@@ -516,15 +569,23 @@ int nl_collect_element_results(CcxNlWorkspace *workspace,
                     (size_t)offset + (size_t)b] = energy;
                 membrane_internal_energy += points[b].weight * energy;
                 membrane_volume += points[b].weight;
+                membrane_nodal_energy += energy;
             }
             for (c = 0; c < 6; ++c) {
                 local_nodal_membrane_stress[c] /= (double)membrane_ip;
                 local_nodal_membrane_strain[c] /= (double)membrane_ip;
                 local_nodal_membrane_mechanical[c] /= (double)membrane_ip;
             }
+            membrane_nodal_energy /= (double)membrane_ip;
             result->element_internal_energy[element_index] =
                 membrane_internal_energy;
             result->element_volume[element_index] = membrane_volume;
+            if (!(membrane_volume > 0.0) || !isfinite(membrane_volume)) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "非线性薄膜单元参考体积无效");
+                free(node_weights);
+                return error->code;
+            }
             for (a = 0; a < element->node_count; ++a) {
                 ccx_int node_index = element->node_index[a];
                 for (c = 0; c < 6; ++c) {
@@ -536,11 +597,14 @@ int nl_collect_element_results(CcxNlWorkspace *workspace,
                                                      (size_t)c] +=
                         local_nodal_membrane_mechanical[c];
                 }
+                result->nodal_energy_density[node_index] +=
+                    membrane_nodal_energy;
                 node_weights[node_index] += 1.0;
             }
         } else if (info->category == CCX_CATEGORY_SHELL) {
             double local_deformation[CCX_MAX_ELEMENT_DOFS];
             double axes_current[3][3];
+            double shell_nodal_energy = 0.0;
             int shell_ip = 0;
             status = nl_shell_local_deformation(
                 cache, local_displacement, local_deformation, axes_current,
@@ -557,10 +621,41 @@ int nl_collect_element_results(CcxNlWorkspace *workspace,
                 free(node_weights);
                 return status;
             }
+            if (shell_ip <= 0 ||
+                shell_ip != result->element_ip_count[element_index]) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "非线性壳单元积分点数量与结果布局不一致");
+                free(node_weights);
+                return error->code;
+            }
             memset(local_nodal_stress, 0, sizeof(local_nodal_stress));
             memset(local_nodal_strain, 0, sizeof(local_nodal_strain));
             memset(local_nodal_mechanical, 0,
                    sizeof(local_nodal_mechanical));
+            {
+                double shell_weights[27];
+                double shell_volume = 0.0;
+                status = ccx_static_shell_point_weights(
+                    &cache->shell, points, shell_ip, shell_weights,
+                    &shell_volume, error);
+                if (status != CCX_OK) {
+                    free(node_weights);
+                    return status;
+                }
+                result->element_volume[element_index] = shell_volume;
+                result->element_internal_energy[element_index] = 0.0;
+                for (b = 0; b < shell_ip; ++b) {
+                    double energy = ccx_static_energy_density_value(
+                        CCX_CATEGORY_SHELL, points[b].stress,
+                        points[b].mechanical_strain);
+                    result->element_energy_density[
+                        (size_t)offset + (size_t)b] = energy;
+                    result->element_internal_energy[element_index] +=
+                        shell_weights[b] * energy;
+                    shell_nodal_energy += energy;
+                }
+                shell_nodal_energy /= (double)shell_ip;
+            }
             {
                 double averaged_mechanical[6] = {0.0, 0.0, 0.0,
                                                  0.0, 0.0, 0.0};
@@ -599,6 +694,8 @@ int nl_collect_element_results(CcxNlWorkspace *workspace,
                                                      (size_t)c] +=
                         local_nodal_mechanical[c];
                 }
+                result->nodal_energy_density[node_index] +=
+                    shell_nodal_energy;
                 node_weights[node_index] += 1.0;
             }
         }
@@ -614,6 +711,7 @@ int nl_collect_element_results(CcxNlWorkspace *workspace,
                                                  (size_t)c] /=
                     node_weights[a];
             }
+            result->nodal_energy_density[a] /= node_weights[a];
             result->nodal_equivalent_plastic_strain[a] /= node_weights[a];
         }
     }

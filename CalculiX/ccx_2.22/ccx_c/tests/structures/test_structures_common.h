@@ -121,5 +121,6 @@ void test_stage90_dcoup_static_and_totals(void);
 void test_stage90_dcoup_overlap(void);
 void test_membrane_structures(void);
 void test_shell_follower_pressure_modules(void);
+void test_stage107_structures_energy(void);
 
 #endif /* TEST_STRUCTURES_COMMON_H */

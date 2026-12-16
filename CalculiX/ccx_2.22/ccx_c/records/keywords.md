@@ -321,3 +321,8 @@
 
 - `*CONTACT PAIR`/`*SURFACE BEHAVIOR`/`*FRICTION`/`*CLEARANCE`：二维 CPE/CPS/CAX（含 4R/6/8/8R）小应变 `*STATIC` 非绑定节点-面接触现可与 `*PLASTIC`（各向同性/随动/混合、`*CYCLIC HARDENING`、软化曲线）、`*CREEP,LAW=NORTON`、`*PLASTIC,HARDENING=JOHNSON COOK` + `*RATE DEPENDENT,TYPE=JOHNSON COOK` 及常值/温度相关材料曲线组合；`*CONTACT PRINT`/`*CONTACT FILE` 的既有 CDIS/CSTR/CELS/CNUM/CF/CFN/CFS 与 CDISP/CSTRESS/CELS 分量继续可用。
 - 明确拒绝组合：二维 `*TIE`（含 TIED 接触对）、二维 `*STEP,NLGEOM` 与材料非线性（塑性/循环/蠕变/超弹性/泡沫/Johnson-Cook）、二维 NLGEOM 接触+材料非线性、二维接触与 `*TEMPERATURE` 载荷、二维接触与各向异性/正交/工程常数弹性或各向异性热膨胀、二维 `*ORIENTATION` 与 Johnson-Cook、二维小应变接触与 `*HYPERELASTIC`/`*HYPERFOAM`、二维/三维混合接触和非实体接触；三维 Johnson-Cook 接触保持拒绝。历史关键字表原文保留，以本节为准。
+
+## 阶段107 静力能量输出关键字更新
+
+- `*EL FILE`：数据项 `ENER` 由仅支持动力/模态动力扩展为支持线性/非线性静力分析步（与 `S/E/ME/THE/PEEQ/NOE` 任意组合，`OUTPUT=3D`、`FREQUENCY` 既有解析规则保持）；稳态频响步 `ENER`、频率/屈曲步 `ENER` 仍明确拒绝，动力与模态动力既有 `ENER` 路径保持；非稳态 `NSET`/`ELSET` 选项仍按未知选项拒绝；同时请求 `S/E/THE/ME/PEEQ/RF` 时 FRD 块顺序与旧程序一致（RF 在 PEEQ 前、ENER 在 PEEQ 后），静力 ENER 块头为 ` -4  ENER        1    1`、` -5  ENER        1    1    0    0`，节点值为既有外推/平均规则得到的节点平均机械能量密度；第二分析步复位与预载 FRD 既有规则保持。
+- `*EL PRINT`：静力数据项 `ENER/ELSE/EVOL` 的解析、`ELSET/FREQUENCY`、预载快照、第二分析步复位与错误边界不变；实现范围由实体扩展到实体、壳、复合壳、梁、桁架、薄膜单元（`ENER` 为逐积分点机械能量密度，`ELSE` 为逐单元内能，`EVOL` 为逐单元参考体积，块标题/行格式与实体一致）；MASS/DCOUP/SPRING/DASHPOT 等无法获得积分点能量或参考体积的单元请求输出时明确报错，不静默输出零值；静力 `ELKE`/`TOTALS`、动力/稳态等既有拒绝规则保持。历史关键字表原文保留，以本节为准。
