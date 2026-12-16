@@ -672,3 +672,10 @@
 
 - 阶段74未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数（`sqrt`/`fabs`/`sin`/`cos`/`atan`/`floor`/`isfinite` 等）。时间采样 DFT 在 `src/analysis/analysis_steady_nonharmonic.c` 中以本地 O(nfour²) 实数离散傅里叶变换实现（与旧程序 SLATEC `drfftf` 相同排列/归一化：直流、m 阶余弦与负正弦对、偶数长度 Nyquist），不引入 FFTW/FFTPACK 或其他外部数值库；频率列表/阻尼/阻尼器矩阵/模态叠加/刚度内力全部复用既有 `analysis_steady.c` 与 `analysis_steady_boundary.c` 中的 `steady_build_frequency_list`、`steady_build_damping`、`steady_dashpot_modal_matrix`、`steady_complex_solve`、`steady_add_internal_force` 等接口与 SPOOLES/ARPACK 求解器。
 - 负载采样对每个时间点调用既有 `dyn_evaluate_load_vector`，逐自由度做 O(nfour²) DFT；边界振幅采样对每个边界基分组做 O(nfour²) DFT；谐波求解规模为 `基础频率数 × nfour` 次模态复响应（标量或既有阻尼器稠密复数消元），时间重构为 O(基础频率数×nfour×整体自由度数) 标量三角/乘加，内存由 `calloc/malloc/free` 管理并做尺寸溢出检查。未新增线程、OpenMP/pthread 或 Python 第三方依赖；官方比较脚本仅使用 Python 标准库 `math`/`re`/`sys`/`pathlib`。
+
+
+## 阶段75平面壳各向异性热膨胀的数值实现登记
+
+- 阶段75未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数。壳膜热载荷直接在 `src/elements/shell_loads.c` 的 `ccx_shell_thermal_load` 中以现有 3x3 平面应力缩聚矩阵 `dm`、膜应变-位移矩阵 `Bm` 与积分点厚度/雅可比积分 `∫Bm^T dm ε_th t dA`，热应变向量复用 `src/materials/material.c` 的 `ccx_elastic_thermal_strain`/`ccx_elastic_thermal_strain_temperature` 与既有 `*EXPANSION` 六分量插值/端点/`ZERO` 逻辑，不新增求解器或数值积分规则。
+- 壳积分点结果在 `src/elements/shell.c` 的 `ccx_shell_integration_results` 中复用原有积分点规则、`shell_strain_matrices`/`shell_plane_stress_matrix` 与 `shell_transform_result` 局部→整体变换，仅增加热应变面内剪分量 `strain[3]` 从机械膜应变扣除；温度相关 `*EXPANSION` 的逐分量 secant 由 `src/analysis/analysis.c` 的 `analysis_resolve_element_material` 调用 `ccx_elastic_thermal_strain_temperature` 得到六分量热应变后按温差归一化存入材料解析副本，复用既有单元平均温度线性插值，不引入新库或额外迭代。
+- 性能与内存：无新增动态内存分配、全局状态或线程；每积分点仅增加至多 6 分量热应变向量和 3 分量膜热应变运算，O(n_ip) 复杂度与原壳热载荷/结果一致。官方比较脚本未修改，未引入 Python 第三方依赖。

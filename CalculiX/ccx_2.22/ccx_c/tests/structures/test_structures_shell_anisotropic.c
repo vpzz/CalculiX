@@ -281,7 +281,7 @@ void test_shell_anisotropic(void)
         }
     }
 
-    /* 温度相关 ORTHO 壳输入接受；壳各向异性膨胀、ORIENTATION 与复合材料拒绝。 */
+    /* 温度相关 ORTHO 壳与壳各向异性膨胀接受；ORIENTATION 与复合材料拒绝。 */
     snprintf(text, sizeof(text),
              "%s*MATERIAL,NAME=EL\n*ELASTIC,TYPE=ORTHO\n"
              "1346.1538461538462,576.9230769230769,1346.1538461538462,"
@@ -311,9 +311,17 @@ void test_shell_anisotropic(void)
              "*EXPANSION,TYPE=ORTHO\n1e-5,2e-5,3e-5\n"
              "*SHELL SECTION,ELSET=EALL,MATERIAL=EL\n0.1\n"
              "*STEP\n*STATIC\n*END STEP\n", shell_mesh);
-    STRUCT_CHECK(expect_structure_parse_failure("shell_ortho_exp.inp", text,
-                                                "只支持实体单元"),
-                 "壳单元各向异性热膨胀应保持拒绝");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_structure_case("shell_ortho_exp.inp", text, &model,
+                                  &spec, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(model.materials[0].expansion_type ==
+                     CCX_EXPANSION_ORTHOTROPIC,
+                 "壳单元应接受 ORTHO 热膨胀解析");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
     snprintf(text, sizeof(text),
              "%s*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
              "*ORIENTATION,NAME=OR\n1.,0.,0.,0.,1.,0.\n"
@@ -709,4 +717,194 @@ void test_shell_anisotropic_analytic(void)
     ccx_static_result_free(&result);
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
+}
+
+/*
+ * 测试平面壳各向异性/正交各向异性热膨胀：自由膨胀解析位移、约束热应力、
+ * 剪切热膨胀 αxy、温度相关正交膨胀 secant、拒绝边界与 DAT/FRD 数值输出。
+ */
+void test_shell_anisotropic_expansion(void)
+{
+    static const char *const ortho_exp =
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*EXPANSION,TYPE=ORTHO,ZERO=0.\n1e-5,2e-5,3e-5\n";
+    static const char *const aniso_exp =
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*EXPANSION,TYPE=ANISO,ZERO=0.\n"
+        "1e-5,2e-5,3e-5,4e-6,0.,0.\n";
+    static const char *const temp_ortho_exp =
+        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+        "*EXPANSION,TYPE=ORTHO,ZERO=0.\n"
+        "1e-5,2e-5,3e-5,0.\n2e-5,4e-5,6e-5,100.\n";
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxMaterial material;
+    CcxShellGeometry geometry;
+    CcxError error;
+    char text[8192];
+    int status;
+    int i;
+
+    /* 正交膨胀自由热膨胀：位移等于 alpha*DeltaT*坐标，应力为零。 */
+    snprintf(text, sizeof(text),
+             "%s%s*SHELL SECTION,ELSET=EALL,MATERIAL=EL\n0.1\n"
+             "*INITIAL CONDITIONS,TYPE=TEMPERATURE\nNALL,0.\n"
+             "*BOUNDARY\n1,1,2\n2,2,2\n4,1,1\nNALL,3,6\n"
+             "*STEP\n*STATIC\n*TEMPERATURE\nNALL,100.\n*END STEP\n",
+             shell_mesh, ortho_exp);
+    status = run_structure_case("shell_ortho_exp_free.inp", text, &model,
+                                &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(fabs(result.displacements[3] - 1.0e-3) < 1.0e-12 &&
+                     fabs(result.displacements[6] - 1.0e-3) < 1.0e-12 &&
+                     fabs(result.displacements[7] - 2.0e-3) < 1.0e-12 &&
+                     fabs(result.displacements[10] - 2.0e-3) < 1.0e-12,
+                 "壳正交膨胀自由热膨胀位移应等于 alpha*T*坐标");
+    STRUCT_CHECK(fabs(result.element_strain[0] - 1.0e-3) < 1.0e-10 &&
+                     fabs(result.element_strain[1] - 2.0e-3) < 1.0e-10 &&
+                     fabs(result.element_strain[3]) < 1.0e-10,
+                 "壳正交膨胀积分点总膜应变应与热应变一致");
+    for (i = 0; i < 4 * 6; ++i) {
+        STRUCT_CHECK(fabs(result.element_stress[i]) < 1.0e-9,
+                     "壳正交自由热膨胀膜应力应为零");
+    }
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 各向异性膨胀全约束热应力（含 alpha_xy 工程剪应变），并核对 DAT/FRD。 */
+    snprintf(text, sizeof(text),
+             "%s%s*SHELL SECTION,ELSET=EALL,MATERIAL=EL\n0.1\n"
+             "*INITIAL CONDITIONS,TYPE=TEMPERATURE\nNALL,0.\n"
+             "*BOUNDARY\nNALL,1,6\n"
+             "*STEP\n*STATIC\n*TEMPERATURE\nNALL,100.\n"
+             "*NODE PRINT,NSET=NALL\nU\n*EL PRINT,ELSET=EALL\nS,E\n"
+             "*NODE FILE\nU\n*EL FILE\nS,E\n*END STEP\n",
+             shell_mesh, aniso_exp);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_static_result_init(&result);
+    status = parse_structure_case("shell_aniso_exp_clamped.inp", text,
+                                  &model, &spec, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    status = ccx_analyze_static(&model, &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    {
+        static const double d11 = 1098.901098901099;
+        static const double d12 = 329.6703296703297;
+        static const double g = 384.61538461538464;
+        double sxx = -(d11 * 1.0e-3 + d12 * 2.0e-3);
+        double syy = -(d12 * 1.0e-3 + d11 * 2.0e-3);
+        double sxy = -g * 4.0e-4;
+        char base[1024];
+        char dat_path[1040];
+        char frd_path[1040];
+        double values[6];
+        double value;
+
+        STRUCT_CHECK(fabs(result.element_stress[0] - sxx) < 1.0e-9 &&
+                         fabs(result.element_stress[1] - syy) < 1.0e-9 &&
+                         fabs(result.element_stress[3] - sxy) < 1.0e-9,
+                     "壳各向异性约束热应力应含 alpha_xy 剪应力");
+        snprintf(base, sizeof(base), "%s/shell_aniso_exp_clamped",
+                 g_struct_workdir);
+        status = ccx_output_write_results(&model, &spec, &result, base,
+                                          &error);
+        STRUCT_REQUIRE(status == CCX_OK, error.message);
+        snprintf(dat_path, sizeof(dat_path), "%s.dat", base);
+        snprintf(frd_path, sizeof(frd_path), "%s.frd", base);
+        STRUCT_CHECK(read_dat_displacement(dat_path, 1, values) == 1 &&
+                         fabs(values[0]) < 1.0e-10,
+                     "DAT 全约束壳热膨胀位移应为零");
+        STRUCT_CHECK(read_dat_stress(dat_path, 1, values) == 1 &&
+                         fabs(values[0] - sxx) < 1.0e-6 &&
+                         fabs(values[1] - syy) < 1.0e-6 &&
+                         fabs(values[3] - sxy) < 1.0e-6,
+                     "DAT 壳热应力应含法向与 alpha_xy 剪应力");
+        STRUCT_CHECK(read_frd_value(frd_path, "STRESS", 1, 0, &value) == 1 &&
+                         fabs(value - sxx) < 1.0e-4 &&
+                         read_frd_value(frd_path, "STRESS", 1, 1, &value) ==
+                             1 &&
+                         fabs(value - syy) < 1.0e-4 &&
+                         read_frd_value(frd_path, "STRESS", 1, 3, &value) ==
+                             1 &&
+                         fabs(value - sxy) < 1.0e-4,
+                     "FRD 壳热应力应与解析约束热应力一致");
+    }
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 直接积分点结果：给定热膨胀总应变场，应力归零且应变输出含 gamma_xy。 */
+    status = parse_shell_material(aniso_exp, &material, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    status = ccx_shell_geometry_init(CCX_ELEMENT_S4, quad_unit_coords, 4,
+                                     0.1, &geometry, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    {
+        double local_u[CCX_MAX_ELEMENT_DOFS] = {0.0};
+        double delta_t[4] = {100.0, 100.0, 100.0, 100.0};
+        CcxSolidPointResult points[4];
+        int point_count = 0;
+
+        for (i = 0; i < 4; ++i) {
+            double x = quad_unit_coords[i][0];
+            double y = quad_unit_coords[i][1];
+            local_u[i * 6 + 0] = 1.0e-3 * x + 0.5 * 4.0e-4 * y;
+            local_u[i * 6 + 1] = 2.0e-3 * y + 0.5 * 4.0e-4 * x;
+        }
+        status = ccx_shell_integration_results(&geometry, &material, local_u,
+                                               delta_t, points, 4,
+                                               &point_count, &error);
+        STRUCT_REQUIRE(status == CCX_OK, error.message);
+        STRUCT_CHECK(point_count == 4 &&
+                         fabs(points[0].strain[0] - 1.0e-3) < 1.0e-9 &&
+                         fabs(points[0].strain[1] - 2.0e-3) < 1.0e-9 &&
+                         fabs(points[0].strain[3] - 4.0e-4) < 1.0e-9,
+                     "壳积分点总膜应变应保留工程剪热应变 gamma_xy");
+        for (i = 0; i < 6; ++i) {
+            STRUCT_CHECK(fabs(points[0].stress[i]) < 1.0e-9,
+                         "给定热膨胀总应变场时壳积分点应力应为零");
+        }
+    }
+
+    /* 温度相关正交膨胀（50->100）按 secant 热应变自由膨胀。 */
+    snprintf(text, sizeof(text),
+             "%s%s*SHELL SECTION,ELSET=EALL,MATERIAL=EL\n0.1\n"
+             "*INITIAL CONDITIONS,TYPE=TEMPERATURE\nNALL,50.\n"
+             "*BOUNDARY\n1,1,2\n2,2,2\n4,1,1\nNALL,3,6\n"
+             "*STEP\n*STATIC\n*TEMPERATURE\nNALL,100.\n*END STEP\n",
+             shell_mesh, temp_ortho_exp);
+    status = run_structure_case("shell_temp_ortho_exp_free.inp", text,
+                                &model, &spec, &result, &error);
+    STRUCT_REQUIRE(status == CCX_OK, error.message);
+    STRUCT_CHECK(fabs(result.displacements[3] - 1.25e-3) < 1.0e-12 &&
+                     fabs(result.displacements[7] - 2.5e-3) < 1.0e-12 &&
+                     fabs(result.element_stress[0]) < 1.0e-9 &&
+                     fabs(result.element_stress[1]) < 1.0e-9,
+                 "壳温度相关正交膨胀应按 secant 热应变自由膨胀");
+    ccx_static_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    /* 拒绝边界：壳 ORTHO 膨胀 + NLGEOM；桁架 ORTHO 膨胀仍拒绝。 */
+    snprintf(text, sizeof(text),
+             "%s%s*SHELL SECTION,ELSET=EALL,MATERIAL=EL\n0.1\n"
+             "*STEP,NLGEOM\n*STATIC\n*TEMPERATURE\nNALL,100.\n*END STEP\n",
+             shell_mesh, ortho_exp);
+    STRUCT_CHECK(expect_structure_parse_failure(
+                     "shell_ortho_exp_nlgeom.inp", text, "线性静力"),
+                 "壳正交各向异性膨胀与 NLGEOM 组合应保持拒绝");
+    snprintf(text, sizeof(text),
+             "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n"
+             "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,2\n"
+             "%s*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n1.\n"
+             "*STEP\n*STATIC\n*END STEP\n",
+             "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+             "*EXPANSION,TYPE=ORTHO\n1e-5,2e-5,3e-5\n");
+    STRUCT_CHECK(expect_structure_parse_failure(
+                     "truss_ortho_exp.inp", text, "只支持实体单元"),
+                 "桁架各向异性热膨胀应保持拒绝");
 }

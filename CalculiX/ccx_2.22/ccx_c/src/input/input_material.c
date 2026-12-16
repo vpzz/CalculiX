@@ -1382,9 +1382,10 @@ int input_validate_anisotropic_rules(const CcxModel *model,
         }
         if (material->expansion_defined &&
             material->expansion_type != CCX_EXPANSION_ISOTROPIC &&
-            info->category != CCX_CATEGORY_SOLID) {
+            info->category != CCX_CATEGORY_SOLID &&
+            info->category != CCX_CATEGORY_SHELL) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, line,
-                          "各向异性热膨胀只支持实体单元：%" PRId64,
+                          "各向异性热膨胀只支持实体单元和壳单元：%" PRId64,
                           element->id);
             return error->code;
         }

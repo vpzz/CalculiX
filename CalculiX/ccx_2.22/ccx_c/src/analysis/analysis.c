@@ -670,9 +670,6 @@ int analysis_resolve_element_material(const CcxModel *model,
 {
     double current_temperature = 0.0;
     double initial_temperature = 0.0;
-    double alpha_current;
-    double alpha_initial;
-    double thermal;
     double delta;
     double weight;
     int i;
@@ -701,23 +698,21 @@ int analysis_resolve_element_material(const CcxModel *model,
     }
     if (material->expansion_defined &&
         material->expansion_temperature_dependent) {
-        status = ccx_material_expansion_coefficient(
-            material, current_temperature, &alpha_current, error);
+        double thermal_strain[6];
+
+        status = ccx_elastic_thermal_strain_temperature(
+            material, current_temperature, initial_temperature,
+            thermal_strain, error);
         if (status != CCX_OK) {
             return status;
         }
-        status = ccx_material_expansion_coefficient(
-            material, initial_temperature, &alpha_initial, error);
-        if (status != CCX_OK) {
-            return status;
-        }
-        thermal = alpha_current *
-                      (current_temperature - material->expansion_zero) -
-                  alpha_initial *
-                      (initial_temperature - material->expansion_zero);
         delta = current_temperature - initial_temperature;
-        resolved->expansion = (delta != 0.0) ? (thermal / delta)
-                                             : alpha_current;
+        for (i = 0; i < 6; ++i) {
+            resolved->expansion_vector[i] =
+                (delta != 0.0) ? (thermal_strain[i] / delta)
+                               : resolved->expansion_vector[i];
+        }
+        resolved->expansion = resolved->expansion_vector[0];
     }
     return CCX_OK;
 }
@@ -1087,9 +1082,10 @@ int ccx_analysis_validate_model(const CcxModel *model,
         }
         if (material->expansion_defined &&
             material->expansion_type != CCX_EXPANSION_ISOTROPIC &&
-            info->category != CCX_CATEGORY_SOLID) {
+            info->category != CCX_CATEGORY_SOLID &&
+            info->category != CCX_CATEGORY_SHELL) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "各向异性热膨胀只支持实体单元：%" PRId64,
+                          "各向异性热膨胀只支持实体单元和壳单元：%" PRId64,
                           element->id);
             return error->code;
         }

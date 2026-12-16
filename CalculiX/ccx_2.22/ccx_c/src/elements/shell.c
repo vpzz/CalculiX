@@ -1220,9 +1220,11 @@ int ccx_shell_integration_results(const CcxShellGeometry *geometry,
                 delta_temperature +=
                     shape[i] * nodal_temperature_change[i];
             }
-            if (!ccx_material_expansion_is_isotropic(material)) {
+            if (material->expansion_defined &&
+                material->expansion_temperature_dependent &&
+                !material->temperature_resolved) {
                 ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                              "壳单元不支持各向异性热膨胀：%s",
+                              "温度相关热膨胀壳材料需先按单元温度解析：%s",
                               material->name);
                 return error->code;
             }
@@ -1234,6 +1236,7 @@ int ccx_shell_integration_results(const CcxShellGeometry *geometry,
             for (i = 0; i < 2; ++i) {
                 mechanical_strain[i] -= thermal_strain[i];
             }
+            mechanical_strain[2] -= thermal_strain[3];
         }
         memset(local_stress, 0, sizeof(local_stress));
         for (i = 0; i < 3; ++i) {

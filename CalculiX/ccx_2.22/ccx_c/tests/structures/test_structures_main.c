@@ -45,6 +45,7 @@ int main(int argc, char *argv[])
     test_zero_free_linear_static();
     test_shell_anisotropic();
     test_shell_anisotropic_analytic();
+    test_shell_anisotropic_expansion();
     if (g_struct_failures == 0) {
         printf("结构单元测试通过：%d 项检查\n", g_struct_checks);
     } else {

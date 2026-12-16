@@ -252,7 +252,9 @@ int ccx_shell_centrifugal_load(const CcxShellGeometry *geometry,
  * geometry：壳几何；material：含热膨胀系数的材料；
  * nodal_temperature_change：各节点温差；load：输出整体节点载荷；
  * error：错误对象。返回值：成功返回 CCX_OK，输入或材料无效返回错误码。
- * 热应变只作用于膜分量，等效载荷为积分点膜矩阵转置乘热应力再乘厚度。
+ * 热应变作用于面内膜分量 (εxx,εyy,γxy)，取局部热应变分量
+ * [strain[0],strain[1],strain[3]]（strain[3] 为工程剪应变），等效载荷为
+ * 积分点膜矩阵转置乘热应力再乘厚度；材料轴固定为壳局部坐标轴。
  */
 int ccx_shell_thermal_load(const CcxShellGeometry *geometry,
                            const CcxMaterial *material,
@@ -286,9 +288,11 @@ int ccx_shell_thermal_load(const CcxShellGeometry *geometry,
         return error->code;
     }
     if (material->expansion_defined &&
-        material->expansion_type != CCX_EXPANSION_ISOTROPIC) {
+        material->expansion_temperature_dependent &&
+        !material->temperature_resolved) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "壳单元不支持各向异性热膨胀");
+                      "温度相关热膨胀壳材料需先按单元温度解析：%s",
+                      material->name);
         return error->code;
     }
     status = shell_plane_stress_matrix(material, dm, error);
@@ -329,7 +333,7 @@ int ccx_shell_thermal_load(const CcxShellGeometry *geometry,
         }
         thermal_membrane[0] = thermal_strain[0];
         thermal_membrane[1] = thermal_strain[1];
-        thermal_membrane[2] = 0.0;
+        thermal_membrane[2] = thermal_strain[3];
         thermal_stress[0] = 0.0;
         thermal_stress[1] = 0.0;
         thermal_stress[2] = 0.0;

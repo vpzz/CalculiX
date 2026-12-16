@@ -371,7 +371,7 @@ void test_expansion_anisotropic_parser_errors(void)
             "构造空 EXPANSION 输入失败");
     expect_parse_failure("exp_empty.inp", text, "数据行");
 
-    /* 非实体单元拒绝各向异性热膨胀。 */
+    /* 桁架/梁拒绝各向异性热膨胀，壳接受各向异性与正交各向异性膨胀。 */
     length = snprintf(
         text, sizeof(text),
         "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n"
@@ -393,7 +393,18 @@ void test_expansion_anisotropic_parser_errors(void)
         mat_iso);
     REQUIRE(length > 0 && (size_t)length < sizeof(text),
             "构造壳各向异性膨胀输入失败");
-    expect_parse_failure("exp_shell_aniso.inp", text, "只支持实体单元");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("exp_shell_aniso_ok.inp", text, &model, &spec,
+                             &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(model.materials[0].expansion_type ==
+                  CCX_EXPANSION_ANISOTROPIC &&
+              fabs(model.materials[0].expansion_vector[3] - 0.) < 1.0e-18,
+          "壳单元应接受 ANISO 热膨胀并保存六分量系数");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
 
     length = snprintf(
         text, sizeof(text),
