@@ -316,6 +316,11 @@ static void apply_preload_print_snapshot(CcxAnalysisSpec *target,
            sizeof(target->el_print_elset));
     target->contact_print_cdis = spec->preload_print.contact_print_cdis;
     target->contact_print_cstr = spec->preload_print.contact_print_cstr;
+    target->contact_print_cels = spec->preload_print.contact_print_cels;
+    target->contact_print_cnum = spec->preload_print.contact_print_cnum;
+    target->contact_print_cf = spec->preload_print.contact_print_cf;
+    target->contact_print_cfn = spec->preload_print.contact_print_cfn;
+    target->contact_print_cfs = spec->preload_print.contact_print_cfs;
     target->contact_print_frequency =
         spec->preload_print.contact_print_frequency;
     memcpy(target->contact_print_slave,

@@ -897,40 +897,6 @@ static int write_dat_contact(const CcxModel *model,
 }
 
 /*
- * 判断单条接触状态是否属于 *CONTACT PRINT 的 SLAVE/MASTER 面过滤范围。
- * model：模型；spec：分析请求；status：接触状态；include：输出是否包含；
- * error：错误对象。
- * 返回值：成功返回 CCX_OK，接触对索引无效返回 CCX_ERR_MODEL。
- */
-static int contact_print_selected(const CcxModel *model,
-                                  const CcxAnalysisSpec *spec,
-                                  const CcxContactStatus *status,
-                                  int *include, CcxError *error)
-{
-    const CcxContactPair *pair;
-
-    *include = 0;
-    if (status->pair_index < 0 ||
-        status->pair_index >= model->contact_pair_count) {
-        ccx_error_set(error, CCX_ERR_MODEL, 0, "接触状态引用了无效的接触对");
-        return error->code;
-    }
-    pair = &model->contact_pairs[status->pair_index];
-    if (spec->contact_print_slave[0] != '\0' &&
-        !ccx_names_equal(model->surfaces[pair->slave_surface].name,
-                         spec->contact_print_slave)) {
-        return CCX_OK;
-    }
-    if (spec->contact_print_master[0] != '\0' &&
-        !ccx_names_equal(model->surfaces[pair->master_surface].name,
-                         spec->contact_print_master)) {
-        return CCX_OK;
-    }
-    *include = 1;
-    return CCX_OK;
-}
-
-/*
  * 按 *CONTACT PRINT 请求在 DAT 文件中写出接触位移和接触应力块。
  * CDIS 块每行给出从节点号、法向相对接触位移（即间隙 COPEN）以及局部
  * 切向基下的两个相对位移分量；CSTR 块每行给出从节点号、接触压力以及
@@ -948,8 +914,7 @@ static int write_dat_contact_print(const CcxModel *model,
     ccx_int i;
     int status;
 
-    if (spec->contact_print_frequency == 0.0 ||
-        (!spec->contact_print_cdis && !spec->contact_print_cstr)) {
+    if (spec->contact_print_frequency == 0.0) {
         return CCX_OK;
     }
     if (spec->contact_print_cdis) {
@@ -1007,6 +972,10 @@ static int write_dat_contact_print(const CcxModel *model,
             }
         }
     }
+    status = write_dat_contact_extended(model, spec, result, file, error);
+    if (status != CCX_OK) {
+        return status;
+    }
     return CCX_OK;
 
 failure:
@@ -1030,7 +999,12 @@ int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
 
     contact_print = (spec->contact_print_frequency != 0.0 &&
                      (spec->contact_print_cdis ||
-                      spec->contact_print_cstr)) ? 1 : 0;
+                      spec->contact_print_cstr ||
+                      spec->contact_print_cels ||
+                      spec->contact_print_cnum ||
+                      spec->contact_print_cf ||
+                      spec->contact_print_cfn ||
+                      spec->contact_print_cfs)) ? 1 : 0;
     if (spec->node_print_u || spec->node_print_rot || spec->node_print_nt ||
         spec->node_print_rf || spec->el_print_s || spec->el_print_e ||
         spec->el_print_peeq || spec->el_print_cent || spec->el_print_coord ||

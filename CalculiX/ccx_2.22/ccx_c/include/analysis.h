@@ -93,6 +93,11 @@ typedef struct CcxPreloadPrintSpec {
     char el_print_elset[CCX_NAME_MAX];          /* 预载步单元打印集合。 */
     int contact_print_cdis;                     /* 预载步接触位移打印请求。 */
     int contact_print_cstr;                     /* 预载步接触应力打印请求。 */
+    int contact_print_cels;                     /* 预载步接触弹簧能量打印请求。 */
+    int contact_print_cnum;                     /* 预载步接触单元数量打印请求。 */
+    int contact_print_cf;                       /* 预载步总接触力统计打印请求。 */
+    int contact_print_cfn;                      /* 预载步法向接触力统计打印请求。 */
+    int contact_print_cfs;                      /* 预载步切向接触力统计打印请求。 */
     double contact_print_frequency;             /* 预载步接触打印频率。 */
     char contact_print_slave[CCX_NAME_MAX];     /* 预载步接触从面过滤。 */
     char contact_print_master[CCX_NAME_MAX];    /* 预载步接触主面过滤。 */
@@ -225,6 +230,11 @@ typedef struct CcxAnalysisSpec {
     char contact_file_nset[CCX_NAME_MAX];       /* *CONTACT FILE 节点过滤集合，空串表示全部。 */
     int contact_print_cdis;                     /* *CONTACT PRINT 是否请求接触位移。 */
     int contact_print_cstr;                     /* *CONTACT PRINT 是否请求接触应力。 */
+    int contact_print_cels;                     /* *CONTACT PRINT 是否请求接触弹簧能量。 */
+    int contact_print_cnum;                     /* *CONTACT PRINT 是否请求接触单元数量。 */
+    int contact_print_cf;                       /* *CONTACT PRINT 是否请求总接触力统计。 */
+    int contact_print_cfn;                      /* *CONTACT PRINT 是否请求法向接触力统计。 */
+    int contact_print_cfs;                      /* *CONTACT PRINT 是否请求切向接触力统计。 */
     double contact_print_frequency;             /* *CONTACT PRINT 输出频率，0 表示关闭。 */
     char contact_print_slave[CCX_NAME_MAX];     /* *CONTACT PRINT 从面过滤名，空串表示全部。 */
     char contact_print_master[CCX_NAME_MAX];    /* *CONTACT PRINT 主面过滤名，空串表示全部。 */
@@ -244,11 +254,14 @@ typedef struct CcxContactStatus {
     double tangent1[3];                /* 主面投影点局部切向基第一向量。 */
     double tangent2[3];                /* 主面投影点局部切向基第二向量。 */
     double pressure;                   /* 法向接触压力。 */
+    double normal[3];                   /* 主面朝外单位法向。 */
     double traction[3];                /* 从节点处物理切向接触应力向量。 */
     double local_traction[2];          /* 切向接触应力的局部切向基分量。 */
     double local_relative[2];          /* 相对接触位移的局部切向基分量。 */
     double relative_displacement[3];   /* 从节点相对主面插值位移。 */
     double slip;                       /* 累计滑移量。 */
+    double slave_area;                 /* 从节点代表面积。 */
+    double contact_energy;             /* 从节点接触弹簧能量（面积积分）。 */
     double xi;                         /* 主面投影自然坐标 xi。 */
     double eta;                        /* 主面投影自然坐标 eta。 */
     ccx_int master_face_index;         /* 主面内部单元面记录索引。 */

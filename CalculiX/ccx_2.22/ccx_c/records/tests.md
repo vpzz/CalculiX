@@ -1,4 +1,4 @@
-# 阶段1至阶段9及阶段10至阶段68扩展测试登记与运行状态
+# 阶段1至阶段9及阶段10至阶段69扩展测试登记与运行状态
 
 当前阶段状态、未提交改动和下一次会话的接续入口见 `records/status.md`。
 
@@ -16,7 +16,7 @@ make -C CalculiX/ccx_2.22/ccx_c test
 
 - 测试程序输出的“X 项检查”是 `tests/core/`、`tests/solids/`、`tests/structures/`、`tests/eigen/`、`tests/nlgeom/`、`tests/material/`、`tests/contact/`、`tests/dynamics/` 各测试程序（阶段52前为单个 `test_<name>.c`）中 `CHECK`/`REQUIRE` 宏实际执行的断言次数，以及 `tests/beam_section/test_beam_section.c` 和 `tests/hyperelastic/test_hyperelastic.c` 自身的检查次数；不是测试算例数量，也不是官方算例数量。
 - 很多检查位于单元、节点、自由度或积分点循环内部，因此一次测试函数会累计大量检查。例如 `test_structures` 程序有多个测试函数，当前累计 11721 次断言检查。
-- 当前干净构建后自建测试的断言次数为：`test_core` 2037、`test_solids` 10593、`test_structures` 11721、`test_eigen` 1958、`test_nlgeom` 6528、`test_material` 6405、`test_contact` 493、`test_dynamics` 3563、`test_beam_section` 78、`test_hyperelastic` 2511，合计 45887 次（阶段68更新）。
+- 当前干净构建后自建测试的断言次数为：`test_core` 2106、`test_solids` 10593、`test_structures` 11721、`test_eigen` 1958、`test_nlgeom` 6528、`test_material` 6405、`test_contact` 595、`test_dynamics` 3563、`test_beam_section` 78、`test_hyperelastic` 2511，合计 46058 次（阶段69更新）。
 - 官方算例由 `tests/run_official_truss.sh`、`tests/run_official_solids.sh`、`tests/run_official_structures.sh`、`tests/run_official_eigen.sh`、`tests/run_official_nlgeom.sh`、`tests/run_official_dynamics.sh` 和 `tests/run_official_pipe.sh` 单独运行，每个比较项输出独立 `PASS`，不计入上述自建断言次数。
 - 阶段9集成检查由 `tests/check_phase9_integration.py` 运行，输出 4 组 `PASS`，不计入上述 C 断言次数，也不计入官方算例比较项。
 
@@ -938,3 +938,12 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 计数：按 10 个测试程序实际输出 `test_core` 1966→2037（+71）、`test_dynamics` 3420→3563（+143），其余 `test_solids` 10593、`test_structures` 11721、`test_eigen` 1958、`test_nlgeom` 6528、`test_material` 6405、`test_contact` 493、`test_beam_section` 78、`test_hyperelastic` 2511 不变；自建断言合计 45673→45887（+214）。
 - 官方 `beamdy7bm`：只读运行 `CalculiX/ccx_2.22/test/beamdy7bm.inp`（261 节点、32 个 C3D20R、10 阶存储模态、`*BOUNDARY CN7,1,3`、`*MODAL DYNAMIC 1.E-6,1.E-4`、`*BASE MOTION,DOF=2,AMPLITUDE=A1,TYPE=DISPLACEMENT`、`*NODE PRINT,NSET=N1,FREQUENCY=10 U`；10 个 N1 位移块，时刻 1e-5～1e-4）。扩展 `tests/compare_modal_dynamic_examples.py`（保持 `spring5` 逻辑与容差不变，新增 `beamdy7bm` 分支：STEP 1 特征值、参与系数表按每阶模态统一符号翻转、有效模态质量/TOTAL/总有效质量表、STEP 2 全部 N1 位移块时间/节点/三分量，rel `1e-4`/abs `1e-8`），并接入 `tests/run_official_dynamics.sh`。实测 4 项 PASS：特征值 10 阶最大相对差 `3.814e-7`；参与系数 10 阶最大绝对差 `1.173e-15`/最大相对差 0、符号翻转 `[4,5,7,8,9]`；有效模态质量 10 阶含 TOTAL 最大绝对差 `5.171e-31`/最大相对差 0；10 个 N1 位移块最大绝对差 `5.140e-11`/最大相对差 `2.401e-4`（首时刻微小 y 分量，按 abs 容差通过；末时刻节点 100 y 与参考 `7.280809E-01` 一致）、最大时间差 0。官方算例 46→47 个、脚本实际 PASS 比较 99→103 项、`make test` 总 PASS 行 103→107（含阶段9集成检查 4 行）。
 - 验证：普通干净构建 `make -C CalculiX/ccx_2.22/ccx_c clean` 后完整 `make test` 无警告通过（自建 45887 项、官方 47 个算例/103 项 PASS 比较/总 PASS 行 107、阶段9集成检查 4 组全部通过）；`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"` 完整 `make test` 退出码 0 无 sanitizer 报错；恢复普通干净构建后再次完整 `make test` 通过。
+
+## 阶段69接触输出分量 `CELS`/`CNUM`/`CF`/`CFN`/`CFS` 测试
+
+- 新增测试源文件：`tests/core/test_core_contact_print.c`（276 行，加入 `CORE_TEST_SOURCES`，在 `tests/core/test_core_common.h`/`test_core_main.c` 登记原型与调用）含 `test_contact_print_parser_positive`、`test_contact_print_parser_errors`、`test_contact_print_preload_snapshot`；新增 `tests/contact/test_contact_energy_force.c`（1051 行，加入 `CONTACT_TEST_SOURCES`，在 `tests/contact/test_contact_common.h`/`test_contact_main.c` 登记原型与调用）含 `test_contact_energy_laws_workspace`、`test_contact_cels_cnum_linear_stats`、`test_contact_cels_friction_forces`、`test_contact_cels_force_filters`、`test_contact_cels_inactive_and_tied`；修改 `tests/contact/test_contact_output.c` 解析正例加入新分量、步复位加入新标志、更新旧 CNUM/CELS 未实现断言为未知分量与 `*CONTACT FILE CELS` 拒绝并增加 `CELST` 别名解析。
+- `test_core`（2037→2106，+69）：覆盖 `*CONTACT PRINT` 混合 `CDIS/CSTR/CELS/CELST/CNUM/CF/CFN/CFS`、部分分量、默认/显式频率、SLAVE/MASTER、`FREQUENCY=0` 省略数据行或带数据行、空块、未知分量、`TOTALS=YES` 未知选项、未知主从面、重复定义、步外、动力/频率/屈曲/模态动力拒绝、无接触对拒绝、`*CONTACT FILE` 的 CELS/CNUM/CF/CFN/CFS 未实现错误，以及预载快照复制全部新旧接触打印标志/频率与第二分析步复位。
+- `test_contact`（493→595，+102）：工作区装配路径覆盖线性 law 0 能量 `0.5*k*overclosure^2*area`（1.25e-5）、未激活零能量/零压力且保留面积与法向、线性扩展 arctan 解析积分（压缩与张拉带）、指数 `(p-p0)/beta` 积分与 c0 失活、表格分段梯形/内部断点/两端外推/失活及负首点初项约定；整体接触覆盖线性双块 CELS 四节点能量与 DAT/CELS/CNUM/CF/CFN/CFS 顺序及解析统计（总力 +10z、力矩 (5,-5,0)、重心变形后 z、平均法向 -z、面积 1、法向力 -10、切向力 0）、摩擦双块 CFS/CF/CFN 与水平/竖向支反力及外载平衡、双接触对 SLAVE/MASTER 过滤（面积/合力减半、力矩与重心、不匹配零行/零值且有限）、未激活从节点零能量/计数/面积汇总及 TIED-only 空 CELS、CNUM=0、统计零值。
+- 计数：按 10 个测试程序实际输出 `test_core` 2037→2106（+69）、`test_contact` 493→595（+102），其余 `test_solids` 10593、`test_structures` 11721、`test_eigen` 1958、`test_nlgeom` 6528、`test_material` 6405、`test_dynamics` 3563、`test_beam_section` 78、`test_hyperelastic` 2511 不变；自建断言合计 45887→46058（+171）。
+- 官方检索与验证：检索 `CalculiX/ccx_2.22/test/*.inp` 中含 `*CONTACT PRINT` 或 `CELS`/`CNUM`/`CF` 的算例：`contact5.inp` 使用 `TYPE=SURFACE TO SURFACE`、NLGEOM、C3D20、摩擦与 `*NODE PRINT,TOTALS=ONLY` 和 `CF`；`contactenergy.inp` 使用 `TYPE=SURFACE TO SURFACE` 与 `*CONTACT PRINT,TOTALS=YES`（TOTALS 选项未支持）；`contact18.inp` 在两个 `*STEP,NLGEOM` 步中第二步使用 `*DYNAMIC,EXPLICIT` 并请求 `CELS` 与 `*CONTACT FILE`（显式动力与多步未支持）；其余 `friction*`/`metalforming`/`thread` 使用未支持的 `NSET`/`set` 选项或接触输出分量；均无仅依赖本实现已支持功能的独立 `CELS`/`CNUM`/`CF` 自动算例，故未新增官方算例，保持官方算例 47 个、脚本实际 PASS 比较 103 项、`make test` 总 PASS 行 107（含阶段9集成检查 4 行）。
+- 验证：普通干净构建 `make -C CalculiX/ccx_2.22/ccx_c clean` 后完整 `make test` 无警告通过（自建 46058 项、官方 47 个算例/103 项 PASS 比较/总 PASS 行 107、阶段9集成检查 4 组全部通过）；`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"` 完整 `make test` 退出码 0 无 sanitizer 报错；恢复普通干净构建后再次完整 `make test` 通过。

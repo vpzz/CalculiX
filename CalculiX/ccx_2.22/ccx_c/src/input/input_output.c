@@ -537,6 +537,14 @@ int parse_contact_file_data(CcxParserState *state, char *fields[], int count)
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                           "*CONTACT FILE 的 CELS 接触能输出尚未实现");
             return state->error->code;
+        } else if (ccx_names_equal(fields[i], "CNUM") ||
+                   ccx_names_equal(fields[i], "CF") ||
+                   ccx_names_equal(fields[i], "CFN") ||
+                   ccx_names_equal(fields[i], "CFS")) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*CONTACT FILE 的接触力/数量分量 %s 尚未实现",
+                          fields[i]);
+            return state->error->code;
         } else {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                           "*CONTACT FILE 不支持输出项 %s", fields[i]);
@@ -547,9 +555,9 @@ int parse_contact_file_data(CcxParserState *state, char *fields[], int count)
 }
 
 /*
- * 解析 *CONTACT PRINT 的一行输出分量，支持 CDIS/CDISP 接触位移和
- * CSTR/CSTRESS 接触应力；CELS、CNUM、CF 等接触能/接触力分量尚未
- * 实现，明确报错。
+ * 解析 *CONTACT PRINT 的一行输出分量，支持 CDIS/CDISP 接触位移、
+ * CSTR/CSTRESS 接触应力、CELS/CELST 接触弹簧能量、CNUM 接触单元数量
+ * 以及 CF/CFN/CFS 接触力统计；其他分量明确报未支持。
  * state：解析器状态；fields：数据字段；count：字段数量。
  * 返回值：成功返回 CCX_OK，出现未支持分量返回 CCX_ERR_UNSUPPORTED。
  */
@@ -569,18 +577,17 @@ int parse_contact_print_data(CcxParserState *state, char *fields[], int count)
         } else if (ccx_names_equal(fields[i], "CSTR") ||
                    ccx_names_equal(fields[i], "CSTRESS")) {
             state->spec->contact_print_cstr = 1;
-        } else if (ccx_names_equal(fields[i], "CELS")) {
-            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "*CONTACT PRINT 的 CELS 接触能输出尚未实现");
-            return state->error->code;
-        } else if (ccx_names_equal(fields[i], "CNUM") ||
-                   ccx_names_equal(fields[i], "CF") ||
-                   ccx_names_equal(fields[i], "CFN") ||
-                   ccx_names_equal(fields[i], "CFS")) {
-            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "*CONTACT PRINT 的接触力分量 %s 尚未实现",
-                          fields[i]);
-            return state->error->code;
+        } else if (ccx_names_equal(fields[i], "CELS") ||
+                   ccx_names_equal(fields[i], "CELST")) {
+            state->spec->contact_print_cels = 1;
+        } else if (ccx_names_equal(fields[i], "CNUM")) {
+            state->spec->contact_print_cnum = 1;
+        } else if (ccx_names_equal(fields[i], "CF")) {
+            state->spec->contact_print_cf = 1;
+        } else if (ccx_names_equal(fields[i], "CFN")) {
+            state->spec->contact_print_cfn = 1;
+        } else if (ccx_names_equal(fields[i], "CFS")) {
+            state->spec->contact_print_cfs = 1;
         } else {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                           "*CONTACT PRINT 不支持输出项 %s", fields[i]);

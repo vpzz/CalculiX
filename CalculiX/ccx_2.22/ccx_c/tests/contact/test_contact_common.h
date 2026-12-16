@@ -124,5 +124,10 @@ void test_contact_output_parser(void);
 void test_contact_output_blocks(void);
 void test_contact_output_inactive_and_filters(void);
 void test_contact_output_friction_sliding(void);
+void test_contact_energy_laws_workspace(void);
+void test_contact_cels_cnum_linear_stats(void);
+void test_contact_cels_friction_forces(void);
+void test_contact_cels_force_filters(void);
+void test_contact_cels_inactive_and_tied(void);
 
 #endif /* TEST_CONTACT_COMMON_H */

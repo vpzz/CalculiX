@@ -83,6 +83,7 @@ COMMON_SOURCES = \
 	src/output/output_frd.c \
 	src/output/output_frd_steady.c \
 	src/output/output_dat.c \
+	src/output/output_contact.c \
 	src/output/output_dynamic.c \
 	src/output/output_steady.c
 
@@ -110,6 +111,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_steady_boundary.c \
 	tests/core/test_core_base_motion.c \
 	tests/core/test_core_modal_base_motion.c \
+	tests/core/test_core_contact_print.c \
 	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_HEADER = tests/solids/test_solids_common.h
@@ -199,6 +201,7 @@ CONTACT_TEST_SOURCES = \
 	tests/contact/test_contact_parser.c \
 	tests/contact/test_contact_blocks_laws.c \
 	tests/contact/test_contact_output.c \
+	tests/contact/test_contact_energy_force.c \
 	tests/contact/test_contact_main.c
 CONTACT_TEST_BIN = $(TEST_DIR)/test_contact
 DYNAMICS_TEST_HEADER = tests/dynamics/test_dynamics_common.h

@@ -42,6 +42,14 @@ int write_dat_centrifugal(const CcxModel *model, const CcxAnalysisSpec *spec, do
 double output_node_total_temperature(const CcxModel *model, const CcxAnalysisSpec *spec, ccx_int node_index);
 int write_dat_temperature(const CcxModel *model, const CcxAnalysisSpec *spec, double time, int initial_only, FILE *file, CcxError *error);
 int write_dat_peeq(const CcxModel *model, const CcxAnalysisSpec *spec, const CcxStaticResult *result, double time, FILE *file, CcxError *error);
+int contact_print_selected(const CcxModel *model,
+                           const CcxAnalysisSpec *spec,
+                           const CcxContactStatus *status,
+                           int *include, CcxError *error);
+int write_dat_contact_extended(const CcxModel *model,
+                               const CcxAnalysisSpec *spec,
+                               const CcxStaticResult *result, FILE *file,
+                               CcxError *error);
 int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec, const CcxStaticResult *result, FILE *file, CcxError *error);
 int write_dat_dynamic_file(const CcxModel *model, const CcxAnalysisSpec *spec, const CcxStaticResult *result, FILE *file, CcxError *error);
 int eigen_mode_output_due(ccx_int mode_index, double frequency);

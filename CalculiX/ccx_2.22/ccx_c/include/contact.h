@@ -49,6 +49,8 @@ typedef struct CcxContactNodeState {
     double local_relative[2];           /* 相对位移在局部切向基下的分量。 */
     double slip;                        /* 累计滑移量。 */
     double relative_displacement[3];    /* 已提交相对位移向量。 */
+    double slave_area;                  /* 从节点代表面积。 */
+    double contact_energy;              /* 当前激活法向接触弹簧能量（面积积分）。 */
 } CcxContactNodeState;
 
 /*

@@ -636,3 +636,8 @@
 - 阶段68未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数（`sqrt`/`fabs`/`isfinite`/`sin`/`cos`/`exp` 等）。每个模态动力基础运动方向的零阶静态边界场、自由方程静力特解复用阶段65/67的 `ccx_steady_build_static_field` 与 `ccx_steady_solve_static_particular`（自由方程空间稀疏刚度矩阵 SPOOLES 求解，复用同一模态动力自由度映射），质量投影复用 `ccx_steady_project_mass_vector`（单元局部一致质量矩阵按展开模态乘法），新增刚度投影 `modal_base_project_stiffness_vector` 仅复用既有 `dyn_element_local_matrices` 装配的单元局部刚度矩阵并做局部矩阵-向量乘与模态投影，不新增矩阵分解或外部库调用。
 - 时间振幅幅值与中心差分导数 `B'(t),B''(t)` 为标量 `ccx_model_amplitude_value_time` 查表线性插值与差商；模态等效基础力、模态精确步进（既有 `modal_integrate_step` 解析闭式）、整体静态场组合与快照峰值检查均为 O(模态数×自由度数) 标量乘加，内存由标准 `calloc/malloc/free` 管理；无基础运动时不构造基础基向量、不分配基础状态数组且完全复用既有模态动力路径与内存布局。`dyn_store_snapshot_global` 仅复用既有 `dyn_evaluate_load_vector` 与 `dyn_global_state_residual` 单元刚度/质量/阻尼装配和能量计算，不增加求解器。
 - 官方比较脚本 `tests/compare_modal_dynamic_examples.py` 扩展仅使用 Python 标准库 `math`/`re`/`sys`/`pathlib`（新增特征值、参与系数/有效质量表与位移时间块解析比较），测试代码仅使用 C 标准库数学函数与既有断言框架，未引入新 Python 第三方库或外部数值库；测试与验证保持 SPOOLES/ARPACK 为唯一外部数值库。
+
+## 阶段69接触能量/接触力统计的数值实现登记
+
+- 阶段69未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数（`sqrt`/`atan`/`log`/`exp`/`fabs`/`isfinite` 等）。接触弹簧能量仅进行标量压力规律解析/梯形积分乘以既有从节点代表面积，不新增矩阵求解或积分库调用；线性扩展 law 2 使用实现内解析原函数，表格 law 3 为 O(表格点数) 标量梯形累加；接触力统计为 O(选中状态数) 标量面积加权力、力矩、重心、平均法向与切向力大小的累加，输出格式化使用 `fprintf`/`%13.6E` 标量。
+- 数值数据完全存放在既有 `CcxContactNodeState`/`CcxContactStatus` 固定字段中，不新增动态分配；测试文件 `tests/core/test_core_contact_print.c` 与 `tests/contact/test_contact_energy_force.c` 仅使用 C 标准库字符串/文件/数学函数与既有断言框架，未创建线程，保持 SPOOLES/ARPACK 为唯一外部数值库。

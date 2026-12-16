@@ -342,6 +342,104 @@ failed:
 }
 
 /*
+ * 计算表格压力-过盈接触在给定过盈量下的单位面积弹簧能量积分。
+ * points、count：按过盈量严格递增的表格点和点数；
+ * overclosure：当前过盈量（d = -gap，可为正或负）；
+ * pressure：表格规律在当前过盈量下的压力。
+ * 返回值：按旧程序 calcspringforc 表格积分约定得到的单位面积能量：
+ * 从表格首点之前取首点常值压力乘过盈量，首点处计入 p0*d0 初项，
+ * 表内按分段线性梯形积分，末点之后按末点常值压力线性累加；
+ * 因此表格从零过盈、零压力开始时能量从零连续增长，否则包含首点初项。
+ */
+static double contact_tabular_energy(
+    const CcxContactTabularPoint *points, ccx_int count,
+    double overclosure, double pressure)
+{
+    double energy;
+    ccx_int last;
+    ccx_int low;
+    ccx_int high;
+    ccx_int i;
+
+    if (count <= 0) {
+        return 0.0;
+    }
+    last = count - 1;
+    if (overclosure < points[0].overclosure) {
+        return points[0].pressure * overclosure;
+    }
+    energy = points[0].pressure * points[0].overclosure;
+    low = 0;
+    high = last;
+    while (high - low > 1) {
+        ccx_int middle = low + (high - low) / 2;
+        if (overclosure >= points[middle].overclosure) {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    if (overclosure >= points[last].overclosure) {
+        low = last;
+    }
+    for (i = 1; i <= low; ++i) {
+        energy += (points[i].overclosure - points[i - 1].overclosure) *
+                  (points[i].pressure + points[i - 1].pressure) * 0.5;
+    }
+    if (low == last) {
+        energy += (overclosure - points[last].overclosure) *
+                  points[last].pressure;
+    } else {
+        energy += (overclosure - points[low].overclosure) *
+                  (pressure + points[low].pressure) * 0.5;
+    }
+    return energy;
+}
+
+/*
+ * 计算激活接触弹簧在当前过盈量下的单位面积法向接触能量。
+ * pressure_law：0 线性，1 指数，2 线性扩展 arctan，3 表格；
+ * normal_stiffness：线性法向罚刚度；exponential_beta、exponential_p0：
+ * 指数规律参数；linear_epsilon：线性扩展平滑长度；
+ * tabular_points、tabular_count：表格点与点数；
+ * gap：当前法向间隙（负值为过盈）；pressure：当前压力规律给出的压力。
+ * 返回值：单位面积能量 ∫ p(u) du（按各压力规律的过盈量积分约定），
+ * 线性规律为 0.5*K*max(-gap,0)^2，指数规律为 (p-p0)/beta，
+ * 线性扩展为 arctan 压力函数的解析原函数，表格按旧程序分段梯形规则。
+ */
+static double contact_normal_energy_density(
+    int pressure_law, double normal_stiffness, double exponential_beta,
+    double exponential_p0, double linear_epsilon,
+    const CcxContactTabularPoint *tabular_points, ccx_int tabular_count,
+    double gap, double pressure)
+{
+    double overclosure = -gap;
+
+    if (pressure_law == 1) {
+        if (!(exponential_beta > 0.0)) {
+            return 0.0;
+        }
+        return (pressure - exponential_p0) / exponential_beta;
+    }
+    if (pressure_law == 2) {
+        const double pi = 3.14159265358979323846;
+        double ratio = overclosure / linear_epsilon;
+        double angle = atan(ratio);
+        return normal_stiffness *
+               (0.25 * overclosure * overclosure +
+                (0.5 * (overclosure * overclosure +
+                        linear_epsilon * linear_epsilon) * angle -
+                 0.5 * linear_epsilon * overclosure) /
+                    pi);
+    }
+    if (pressure_law == 3) {
+        return contact_tabular_energy(tabular_points, tabular_count,
+                                      overclosure, pressure);
+    }
+    return 0.5 * pressure * overclosure;
+}
+
+/*
  * 计算单个从节点在指定法向压力-过盈规律下的接触与库仑摩擦贡献。
  * model：模型；master_surface：主面；slave_node：从节点索引；
  * u_global：整体位移向量；committed：已提交接触状态；finite_sliding：
@@ -457,6 +555,7 @@ static int contact_evaluate_node_law(
     gap += gap_shift;
     *trial = *committed;
     trial->face_index = projection.face_index;
+    trial->slave_area = slave_area;
     trial->xi = projection.xi;
     trial->eta = projection.eta;
     trial->gap = gap;
@@ -487,6 +586,7 @@ static int contact_evaluate_node_law(
         trial->active = 0;
         trial->stick = 0;
         trial->pressure = 0.0;
+        trial->contact_energy = 0.0;
         trial->traction[0] = 0.0;
         trial->traction[1] = 0.0;
         trial->traction[2] = 0.0;
@@ -502,6 +602,7 @@ static int contact_evaluate_node_law(
         double active_gap = gap < 0.0 ? gap : 0.0;
         double pressure;
         double tangent_stiffness;
+        double energy_density;
         double residual_traction[3] = {0.0, 0.0, 0.0};
         double tangent_relative[3][3] = {{0.0}};
         double projection_tangent[3][3] = {{0.0}};
@@ -564,6 +665,10 @@ static int contact_evaluate_node_law(
             pressure = -normal_stiffness * active_gap;
             tangent_stiffness = normal_stiffness;
         }
+        energy_density = contact_normal_energy_density(
+            pressure_law, normal_stiffness, exponential_beta,
+            exponential_p0, linear_epsilon, tabular_points,
+            tabular_count, gap, pressure);
 
         for (a = 0; a < 3; ++a) {
             for (b = 0; b < 3; ++b) {
@@ -658,6 +763,7 @@ static int contact_evaluate_node_law(
         trial->active = 1;
         trial->stick = stick;
         trial->pressure = pressure;
+        trial->contact_energy = slave_area * energy_density;
         for (a = 0; a < 3; ++a) {
             trial->traction[a] = -residual_traction[a];
             trial->relative_displacement[a] = relative_displacement[a];
@@ -971,6 +1077,9 @@ int ccx_contact_fill_result(const CcxContactWorkspace *workspace,
             status->tangent2[1] = state->tangent2[1];
             status->tangent2[2] = state->tangent2[2];
             status->pressure = state->pressure;
+            status->normal[0] = state->normal[0];
+            status->normal[1] = state->normal[1];
+            status->normal[2] = state->normal[2];
             status->traction[0] = state->traction[0];
             status->traction[1] = state->traction[1];
             status->traction[2] = state->traction[2];
@@ -982,6 +1091,8 @@ int ccx_contact_fill_result(const CcxContactWorkspace *workspace,
             status->relative_displacement[1] = state->relative_displacement[1];
             status->relative_displacement[2] = state->relative_displacement[2];
             status->slip = state->slip;
+            status->slave_area = state->slave_area;
+            status->contact_energy = state->contact_energy;
             status->xi = state->xi;
             status->eta = state->eta;
             status->master_face_index = state->face_index;

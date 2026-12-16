@@ -697,9 +697,15 @@ static int finish_block(CcxParserState *state)
     if (status == CCX_OK && state->block == BLOCK_CONTACT_PRINT &&
         state->spec->contact_print_frequency != 0.0 &&
         !state->spec->contact_print_cdis &&
-        !state->spec->contact_print_cstr) {
+        !state->spec->contact_print_cstr &&
+        !state->spec->contact_print_cels &&
+        !state->spec->contact_print_cnum &&
+        !state->spec->contact_print_cf &&
+        !state->spec->contact_print_cfn &&
+        !state->spec->contact_print_cfs) {
         ccx_error_set(state->error, CCX_ERR_INPUT, line,
-                      "*CONTACT PRINT 的输出项必须包含 CDIS 或 CSTR");
+                      "*CONTACT PRINT 的输出项必须包含 CDIS、CSTR、CELS、"
+                      "CNUM、CF、CFN 或 CFS");
         status = state->error->code;
     }
     if (status == CCX_OK && state->block == BLOCK_CONTACT_FILE &&
@@ -1421,7 +1427,12 @@ static int validate_final_state(CcxParserState *state)
           state->spec->contact_file_cstress) &&
          state->spec->contact_file_frequency != 0.0) ||
         ((state->spec->contact_print_cdis ||
-          state->spec->contact_print_cstr) &&
+          state->spec->contact_print_cstr ||
+          state->spec->contact_print_cels ||
+          state->spec->contact_print_cnum ||
+          state->spec->contact_print_cf ||
+          state->spec->contact_print_cfn ||
+          state->spec->contact_print_cfs) &&
          state->spec->contact_print_frequency != 0.0)) {
         if (state->model->contact_pair_count <= 0) {
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,

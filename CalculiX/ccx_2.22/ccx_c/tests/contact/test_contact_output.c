@@ -19,7 +19,7 @@ void test_contact_output_parser(void)
                         "*STEP\n*STATIC\n0.1,1.,1e-6,0.1\n"
                         "*CLOAD\nNTOP,3,-2.5\n"
                         "*CONTACT PRINT,FREQUENCY=2,SLAVE=SSLAV,"
-                        "MASTER=SMAST\nCDIS,CSTR\n"
+                        "MASTER=SMAST\nCDIS,CSTR,CELS,CNUM,CF,CFN,CFS\n"
                         "*CONTACT FILE,FREQUENCY=3,OUTPUT=3D,NSET=NSLAV\n"
                         "CDISP,CSTRESS\n*END STEP\n",
                         CT_STACK_PREFIX, CT_ELEMENTS, CT_BOUNDARY_STACK,
@@ -30,6 +30,11 @@ void test_contact_output_parser(void)
     CT_REQUIRE(status == CCX_OK, error.message);
     CT_CHECK(spec.contact_print_cdis == 1 &&
                  spec.contact_print_cstr == 1 &&
+                 spec.contact_print_cels == 1 &&
+                 spec.contact_print_cnum == 1 &&
+                 spec.contact_print_cf == 1 &&
+                 spec.contact_print_cfn == 1 &&
+                 spec.contact_print_cfs == 1 &&
                  fabs(spec.contact_print_frequency - 2.0) < 1.0e-12 &&
                  strcmp(spec.contact_print_slave, "SSLAV") == 0 &&
                  strcmp(spec.contact_print_master, "SMAST") == 0,
@@ -98,7 +103,7 @@ void test_contact_output_parser(void)
                             "*STEP\n*STATIC\n"
                             "*CONTACT PRINT,SLAVE=SSLAV,MASTER=SMAST,"
                             "FREQUENCY=2\n"
-                            "CDIS,CSTR\n"
+                            "CDIS,CSTR,CELS,CNUM,CF,CFN,CFS\n"
                             "*CONTACT FILE,NSET=NSLAV,FREQUENCY=3\n"
                             "CDISP,CSTRESS\n*END STEP\n"
                             "*STEP\n*FREQUENCY\n1\n*END STEP\n",
@@ -111,6 +116,11 @@ void test_contact_output_parser(void)
     CT_CHECK(status == CCX_OK &&
                  spec.contact_print_cdis == 0 &&
                  spec.contact_print_cstr == 0 &&
+                 spec.contact_print_cels == 0 &&
+                 spec.contact_print_cnum == 0 &&
+                 spec.contact_print_cf == 0 &&
+                 spec.contact_print_cfn == 0 &&
+                 spec.contact_print_cfs == 0 &&
                  spec.contact_file_cdisp == 0 &&
                  spec.contact_file_cstress == 0 &&
                  fabs(spec.contact_print_frequency - 1.0) < 1.0e-12 &&
@@ -124,12 +134,39 @@ void test_contact_output_parser(void)
 
     expect_contact_output_error(
         "ct_err_print_label.inp",
-        "*STEP\n*STATIC\n*CONTACT PRINT\nCNUM\n*END STEP\n", "CNUM",
-        "*CONTACT PRINT 的 CNUM 应明确报未实现");
+        "*STEP\n*STATIC\n*CONTACT PRINT\nBOGUS\n*END STEP\n", "BOGUS",
+        "*CONTACT PRINT 的未知分量应报错");
     expect_contact_output_error(
-        "ct_err_print_cels.inp",
-        "*STEP\n*STATIC\n*CONTACT PRINT\nCELS\n*END STEP\n", "CELS",
-        "*CONTACT PRINT 的 CELS 应明确报未实现");
+        "ct_err_print_cels_file.inp",
+        "*STEP\n*STATIC\n*CONTACT FILE\nCELS\n*END STEP\n", "CELS",
+        "*CONTACT FILE 的 CELS 仍应明确报未实现");
+    {
+        CcxModel alias_model;
+        CcxAnalysisSpec alias_spec;
+        CcxError alias_error;
+        char alias_text[16384];
+
+        ccx_model_init(&alias_model);
+        ccx_analysis_spec_init(&alias_spec);
+        ccx_error_init(&alias_error);
+        CT_REQUIRE(snprintf(alias_text, sizeof(alias_text),
+                            "%s%s%s%s%s"
+                            "*STEP\n*STATIC\n*CONTACT PRINT\n"
+                            "CELST\n*END STEP\n",
+                            CT_STACK_PREFIX, CT_ELEMENTS,
+                            CT_BOUNDARY_STACK, CT_PROPERTIES,
+                            CT_CONTACT_NORMAL) < (int)sizeof(alias_text),
+                   "构造 CELST 别名输入失败");
+        status = parse_contact_case("ct_output_celst_alias.inp",
+                                    alias_text, &alias_model, &alias_spec,
+                                    &alias_error);
+        CT_CHECK(status == CCX_OK &&
+                     alias_spec.contact_print_cels == 1 &&
+                     alias_spec.contact_print_cdis == 0,
+                 "CELST 应作为 CELS 别名解析");
+        ccx_analysis_spec_free(&alias_spec);
+        ccx_model_free(&alias_model);
+    }
     expect_contact_output_error(
         "ct_err_print_option.inp",
         "*STEP\n*STATIC\n*CONTACT PRINT,TOTALS=YES\nCDIS\n*END STEP\n",
@@ -589,4 +626,3 @@ void test_contact_output_friction_sliding(void)
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
 }
-

@@ -68,6 +68,11 @@ static void modal_clear_frequency_outputs(CcxAnalysisSpec *spec,
     spec->contact_file_nset[0] = '\0';
     spec->contact_print_cdis = 0;
     spec->contact_print_cstr = 0;
+    spec->contact_print_cels = 0;
+    spec->contact_print_cnum = 0;
+    spec->contact_print_cf = 0;
+    spec->contact_print_cfn = 0;
+    spec->contact_print_cfs = 0;
     spec->contact_print_frequency = 0.0;
     spec->contact_print_slave[0] = '\0';
     spec->contact_print_master[0] = '\0';
