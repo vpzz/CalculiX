@@ -358,6 +358,7 @@ void steady_clear_frequency_outputs(CcxAnalysisSpec *spec)
     spec->node_file_pu = 0;
     spec->node_file_v = 0;
     spec->node_file_frequency = 1;
+    spec->node_file_nset[0] = '\0';
     spec->el_file_s = 0;
     spec->el_file_e = 0;
     spec->el_file_phs = 0;
@@ -365,6 +366,7 @@ void steady_clear_frequency_outputs(CcxAnalysisSpec *spec)
     spec->el_file_noe = 0;
     spec->el_file_ener = 0;
     spec->el_file_frequency = 1;
+    spec->el_file_elset[0] = '\0';
     spec->node_print_u = 0;
     spec->node_print_rot = 0;
     spec->node_print_nt = 0;

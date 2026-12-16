@@ -703,3 +703,7 @@
 
 - 阶段79未修改生产 C 源码，未引入新的外部数值库、线程或并行计算；绑定计算仍使用既有 SPOOLES 与 C 标准库数学函数。新增 `tests/compare_contact_examples.py`（174 行）仅使用 Python 标准库 `math`、`sys`、`pathlib`：线性扫描 `.dat` 文本识别位移/应力块并跳过标题行，位移 O(节点数×3) 逐分量比较，应力按单元 O(积分点数×6) 求算术平均后比较，`math.isclose` 做 `rel_tol/abs_tol` 判定并统计最大绝对差与显著值最大相对差；无 NumPy/SciPy 或其他第三方依赖。
 - `tests/run_official_structures.sh` 仅增加三算例循环调用既有 `ccx_c` 可执行文件与上述脚本，无新编译单元、`Makefile` 未修改，无新动态分配或数据结构变化；官方输入只读运行，输出写入 `tests/output/structures/contact/`。
+
+## 阶段80稳态频响 FRD 过滤数值实现登记
+
+- 阶段80未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库函数。`src/output/output_frd_steady.c` 新增节点/单元过滤掩码构造：节点集合 O(集合成员数×查找节点) 标记掩码，单元集合 O(集合成员数×查找单元 + Σ单元节点数) 合并节点集合并去重，输出遍历模型节点 O(node_count) 过滤；`calloc/free` 分配并释放长度 `node_count` 的字节掩码，过滤集合为空名称时不分配。频率间隔判定为 O(1) 整数取模，`FREQUENCY=0` 直接跳过该请求结果块；线性结果评估仅在单元块需要写出的频率点执行，频率过滤可减少不必要的全场线性结果计算。未修改 SPOOLES/ARPACK 调用、求解算法、容差或输出数值精度，`.frd` 数值格式仍为既有 `%12.5E`。测试仅使用 C 标准库与既有断言框架，无新增 Python 依赖或脚本。

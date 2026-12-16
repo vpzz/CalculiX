@@ -137,11 +137,13 @@ typedef struct CcxAnalysisSpec {
     int node_file_nt;                           /* 是否输出节点温度到 FRD。 */
     int node_file_rf;                           /* 是否输出节点反力到 FRD。 */
     int node_file_pu;                           /* 是否输出稳态频响节点位移幅值/相位到 FRD。 */
+    char node_file_nset[CCX_NAME_MAX];          /* 稳态频响 *NODE FILE 节点过滤集合，空串表示全部。 */
     int el_file_s;                              /* 是否输出节点平均应力到 FRD。 */
     int el_file_e;                              /* 是否输出节点平均总应变到 FRD。 */
     int el_file_phs;                            /* 是否输出稳态频响节点应力幅值/相位到 FRD。 */
     int el_file_peeq;                           /* 是否输出节点平均等效塑性应变到 FRD（动力按零）。 */
     int el_file_noe;                            /* *EL FILE 是否请求节点外推。 */
+    char el_file_elset[CCX_NAME_MAX];           /* 稳态频响 *EL FILE 单元过滤集合，空串表示全部。 */
 
     int el_print_s;                             /* 是否在 DAT 打印积分点应力。 */
     int el_print_e;                             /* 是否在 DAT 打印积分点总应变。 */
@@ -243,10 +245,10 @@ typedef struct CcxAnalysisSpec {
     size_t initial_velocity_capacity;           /* 初始速度记录容量。 */
 
     int node_file_v;                            /* 是否输出节点速度到 FRD。 */
-    int node_file_frequency;                    /* 节点文件输出间隔，0 表示仅末端。 */
+    int node_file_frequency;                    /* 节点文件输出间隔；模态每 n 阶、稳态每 n 个频率点，0 关闭。 */
     int node_print_v;                           /* 是否在 DAT 打印节点速度。 */
     int el_file_ener;                           /* 是否输出单元应变能到 FRD。 */
-    int el_file_frequency;                      /* 单元文件输出间隔，0 表示仅末端。 */
+    int el_file_frequency;                      /* 单元文件输出间隔；模态每 n 阶、稳态每 n 个频率点，0 关闭。 */
     int contact_file_cdisp;                     /* *CONTACT FILE 是否请求接触位移。 */
     int contact_file_cstress;                   /* *CONTACT FILE 是否请求接触应力。 */
     int contact_file_cels;                      /* *CONTACT FILE 是否请求接触弹簧能量。 */

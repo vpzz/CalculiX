@@ -5,6 +5,25 @@
 #include "input_internal.h"
 
 /*
+ * 统计单个关键字中指定选项名出现的次数，用于拒绝重复选项。
+ * keyword：关键字结构；name：选项名称（大小写不敏感）。
+ * 返回值：该选项在关键字中出现的次数。
+ */
+static int option_occurrence_count(const CcxKeyword *keyword,
+                                   const char *name)
+{
+    int count = 0;
+    int i;
+
+    for (i = 0; i < keyword->option_count; ++i) {
+        if (ccx_names_equal(keyword->option_name[i], name)) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+/*
  * 解析 *EL PRINT 的一行输出分量并登记 S、E、PEEQ 或 CENT 输出请求。
  * state：解析器状态；fields：数据字段；count：字段数量。
  * 返回值：成功返回 CCX_OK，出现未支持分量返回 CCX_ERR_UNSUPPORTED。
@@ -411,17 +430,22 @@ int handle_node_print(CcxParserState *state, const CcxKeyword *keyword)
 }
 
 /*
- * 处理 *NODE FILE 关键字：建立节点文件输出请求，支持 OUTPUT=3D；
- * 稳态频响步支持 U/ROT/RF/PU，FREQUENCY 选项在稳态频响步仍明确拒绝。
+ * 处理 *NODE FILE 关键字：建立节点文件输出请求，支持 OUTPUT=3D 与
+ * FREQUENCY；稳态频响步另支持 NSET=节点集过滤（非稳态拒绝 NSET），
+ * 稳态 FREQUENCY 表示每 n 个频率点输出一次（0 关闭该节点输出）。
  * state：解析器状态；keyword：关键字结构。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
 int handle_node_file(CcxParserState *state, const CcxKeyword *keyword)
 {
     static const char *const allowed[] = {"OUTPUT", "FREQUENCY"};
+    static const char *const allowed_steady[] = {"OUTPUT", "FREQUENCY",
+                                                 "NSET"};
     const char *output;
     const char *frequency;
+    const char *nset;
     ccx_int frequency_value;
+    int steady;
     int status;
 
     if (!state->spec->has_step ||
@@ -444,10 +468,25 @@ int handle_node_file(CcxParserState *state, const CcxKeyword *keyword)
                       "*STEADY STATE DYNAMICS,HARMONIC=NO 暂不支持 *NODE FILE");
         return state->error->code;
     }
-    status = validate_options(keyword, allowed,
-                              sizeof(allowed) / sizeof(allowed[0]), state);
+    steady = state->spec->has_steady_state;
+    if (steady) {
+        status = validate_options(
+            keyword, allowed_steady,
+            sizeof(allowed_steady) / sizeof(allowed_steady[0]), state);
+    } else {
+        status = validate_options(keyword, allowed,
+                                  sizeof(allowed) / sizeof(allowed[0]),
+                                  state);
+    }
     if (status != CCX_OK) {
         return status;
+    }
+    if (steady &&
+        (option_occurrence_count(keyword, "NSET") > 1 ||
+         option_occurrence_count(keyword, "FREQUENCY") > 1)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*NODE FILE 的 NSET 或 FREQUENCY 选项重复定义");
+        return state->error->code;
     }
     output = find_option(keyword, "OUTPUT");
     if (output != NULL && !ccx_names_equal(output, "3D")) {
@@ -455,14 +494,40 @@ int handle_node_file(CcxParserState *state, const CcxKeyword *keyword)
                       "当前实现只支持 *NODE FILE,OUTPUT=3D");
         return state->error->code;
     }
+    if (steady) {
+        nset = find_option(keyword, "NSET");
+        if (nset != NULL) {
+            ccx_int set_index;
+
+            if (*nset == '\0') {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*NODE FILE 的 NSET 不能为空");
+                return state->error->code;
+            }
+            if (strlen(nset) >= sizeof(state->spec->node_file_nset)) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "NSET 名称过长");
+                return state->error->code;
+            }
+            set_index = ccx_model_find_node_set(state->model, nset);
+            if (set_index == CCX_INDEX_NONE) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*NODE FILE 引用了不存在的节点集合：%s", nset);
+                return state->error->code;
+            }
+            if (state->model->node_sets[set_index].count <= 0) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*NODE FILE 引用的节点集合为空：%s", nset);
+                return state->error->code;
+            }
+            snprintf(state->spec->node_file_nset,
+                     sizeof(state->spec->node_file_nset), "%s", nset);
+        } else {
+            state->spec->node_file_nset[0] = '\0';
+        }
+    }
     frequency = find_option(keyword, "FREQUENCY");
     if (frequency != NULL) {
-        if (state->spec->has_steady_state) {
-            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "*STEADY STATE DYNAMICS 暂不支持 *NODE FILE 的 "
-                          "FREQUENCY 选项");
-            return state->error->code;
-        }
         if (!ccx_parse_int64(frequency, &frequency_value) ||
             frequency_value < 0 || frequency_value > INT_MAX) {
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
@@ -477,17 +542,22 @@ int handle_node_file(CcxParserState *state, const CcxKeyword *keyword)
 }
 
 /*
- * 处理 *EL FILE 关键字：建立单元应力/应变文件输出请求；稳态频响步支持
- * E、S、PHS 与 NOE，FREQUENCY 选项在稳态频响步仍明确拒绝。
+ * 处理 *EL FILE 关键字：建立单元应力/应变文件输出请求，支持 OUTPUT=3D
+ * 与 FREQUENCY；稳态频响步另支持 ELSET=单元集过滤（非稳态拒绝 ELSET），
+ * 稳态 FREQUENCY 表示每 n 个频率点输出一次（0 关闭该单元结果输出）。
  * state：解析器状态；keyword：关键字结构。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
 int handle_el_file(CcxParserState *state, const CcxKeyword *keyword)
 {
     static const char *const allowed[] = {"OUTPUT", "FREQUENCY"};
+    static const char *const allowed_steady[] = {"OUTPUT", "FREQUENCY",
+                                                 "ELSET"};
     const char *output;
     const char *frequency;
+    const char *elset;
     ccx_int frequency_value;
+    int steady;
     int status;
 
     if (!state->spec->has_step ||
@@ -510,10 +580,25 @@ int handle_el_file(CcxParserState *state, const CcxKeyword *keyword)
                       "*STEADY STATE DYNAMICS,HARMONIC=NO 暂不支持 *EL FILE");
         return state->error->code;
     }
-    status = validate_options(keyword, allowed,
-                              sizeof(allowed) / sizeof(allowed[0]), state);
+    steady = state->spec->has_steady_state;
+    if (steady) {
+        status = validate_options(
+            keyword, allowed_steady,
+            sizeof(allowed_steady) / sizeof(allowed_steady[0]), state);
+    } else {
+        status = validate_options(keyword, allowed,
+                                  sizeof(allowed) / sizeof(allowed[0]),
+                                  state);
+    }
     if (status != CCX_OK) {
         return status;
+    }
+    if (steady &&
+        (option_occurrence_count(keyword, "ELSET") > 1 ||
+         option_occurrence_count(keyword, "FREQUENCY") > 1)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*EL FILE 的 ELSET 或 FREQUENCY 选项重复定义");
+        return state->error->code;
     }
     output = find_option(keyword, "OUTPUT");
     if (output != NULL && !ccx_names_equal(output, "3D")) {
@@ -521,14 +606,40 @@ int handle_el_file(CcxParserState *state, const CcxKeyword *keyword)
                       "当前实现只支持 *EL FILE,OUTPUT=3D");
         return state->error->code;
     }
+    if (steady) {
+        elset = find_option(keyword, "ELSET");
+        if (elset != NULL) {
+            ccx_int set_index;
+
+            if (*elset == '\0') {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*EL FILE 的 ELSET 不能为空");
+                return state->error->code;
+            }
+            if (strlen(elset) >= sizeof(state->spec->el_file_elset)) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "ELSET 名称过长");
+                return state->error->code;
+            }
+            set_index = ccx_model_find_element_set(state->model, elset);
+            if (set_index == CCX_INDEX_NONE) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*EL FILE 引用了不存在的单元集合：%s", elset);
+                return state->error->code;
+            }
+            if (state->model->element_sets[set_index].count <= 0) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*EL FILE 引用的单元集合为空：%s", elset);
+                return state->error->code;
+            }
+            snprintf(state->spec->el_file_elset,
+                     sizeof(state->spec->el_file_elset), "%s", elset);
+        } else {
+            state->spec->el_file_elset[0] = '\0';
+        }
+    }
     frequency = find_option(keyword, "FREQUENCY");
     if (frequency != NULL) {
-        if (state->spec->has_steady_state) {
-            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "*STEADY STATE DYNAMICS 暂不支持 *EL FILE 的 "
-                          "FREQUENCY 选项");
-            return state->error->code;
-        }
         if (!ccx_parse_int64(frequency, &frequency_value) ||
             frequency_value < 0 || frequency_value > INT_MAX) {
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,

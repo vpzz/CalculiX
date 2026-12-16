@@ -38,14 +38,23 @@ void test_steady_file_parser_positive(void)
     static const char *const first_step_files =
         "*STEP\n"
         "*FREQUENCY,STORAGE=YES\n1\n"
-        "*NODE FILE\nU\n"
-        "*EL FILE\nS\n"
+        "*NODE FILE,FREQUENCY=4\nU\n"
+        "*EL FILE,FREQUENCY=5\nS\n"
         "*END STEP\n";
     static const char *const second_step_files =
         "*STEP\n"
         "*STEADY STATE DYNAMICS\n10.,20.\n"
         "*NODE FILE\nPU\n"
         "*EL FILE\nE\n"
+        "*END STEP\n";
+    static const char *const filtered_steady =
+        "*STEP\n"
+        "*STEADY STATE DYNAMICS\n10.,20.\n"
+        "*CLOAD\n2,1,1.\n"
+        "*NODE FILE,nset=nAll,frequency=2\n"
+        "U,PU\n"
+        "*EL FILE,ELSET=EALL,FREQUENCY=3\n"
+        "E,S,PHS\n"
         "*END STEP\n";
     char text[4096];
     CcxModel model;
@@ -88,11 +97,31 @@ void test_steady_file_parser_positive(void)
     REQUIRE(status == CCX_OK, error.message);
     CHECK(!spec.node_file_u && !spec.node_file_rot && !spec.node_file_rf &&
               !spec.node_file_nt && !spec.node_file_v &&
-              spec.node_file_pu && spec.node_file_frequency == 1,
-          "第二分析步应清空第一分析步节点文件请求并仅保留本步 PU");
+              spec.node_file_pu && spec.node_file_frequency == 1 &&
+              spec.node_file_nset[0] == '\0',
+          "第二分析步应清空第一分析步节点文件请求、过滤集合与频率并仅保留本步 PU");
     CHECK(!spec.el_file_s && !spec.el_file_noe && !spec.el_file_peeq &&
-              spec.el_file_e && spec.el_file_frequency == 1,
-          "第二分析步应清空第一分析步单元文件请求并仅保留本步 E");
+              spec.el_file_e && spec.el_file_frequency == 1 &&
+              spec.el_file_elset[0] == '\0',
+          "第二分析步应清空第一分析步单元文件请求、过滤集合与频率并仅保留本步 E");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    REQUIRE(snprintf(text, sizeof(text), "%s%s%s", steady_file_base,
+                     steady_file_freq, filtered_steady) < (int)sizeof(text),
+            "构造稳态文件输出过滤解析正例失败");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("steady_file_filters.inp", text, &model, &spec,
+                             &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(strcmp(spec.node_file_nset, "nAll") == 0 &&
+              spec.node_file_frequency == 2,
+          "稳态 *NODE FILE 应保存 NSET 名与 FREQUENCY 间隔（大小写不敏感）");
+    CHECK(strcmp(spec.el_file_elset, "EALL") == 0 &&
+              spec.el_file_frequency == 3,
+          "稳态 *EL FILE 应保存 ELSET 名与 FREQUENCY 间隔");
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
 }
@@ -125,10 +154,14 @@ void test_steady_file_parser_errors(void)
         "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n"
         "*STEP\n*STEADY STATE DYNAMICS\n10.,20.\n"
         "*NODE FILE\nBOGUS\n*END STEP\n";
-    static const char *const steady_node_frequency =
+    static const char *const steady_node_bad_frequency =
         "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n"
         "*STEP\n*STEADY STATE DYNAMICS\n10.,20.\n"
-        "*NODE FILE,FREQUENCY=1\nU\n*END STEP\n";
+        "*NODE FILE,FREQUENCY=-1\nU\n*END STEP\n";
+    static const char *const steady_node_unknown_nset =
+        "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n"
+        "*STEP\n*STEADY STATE DYNAMICS\n10.,20.\n"
+        "*NODE FILE,NSET=NO_SUCH\nU\n*END STEP\n";
     static const char *const steady_node_output =
         "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n"
         "*STEP\n*STEADY STATE DYNAMICS\n10.,20.\n"
@@ -157,10 +190,19 @@ void test_steady_file_parser_errors(void)
         "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n"
         "*STEP\n*STEADY STATE DYNAMICS\n10.,20.\n"
         "*EL FILE\nSDV\n*END STEP\n";
-    static const char *const steady_el_frequency =
+    static const char *const steady_el_bad_frequency =
         "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n"
         "*STEP\n*STEADY STATE DYNAMICS\n10.,20.\n"
-        "*EL FILE,FREQUENCY=1\nS\n*END STEP\n";
+        "*EL FILE,FREQUENCY=abc\nS\n*END STEP\n";
+    static const char *const steady_el_unknown_elset =
+        "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n"
+        "*STEP\n*STEADY STATE DYNAMICS\n10.,20.\n"
+        "*EL FILE,ELSET=NO_SUCH\nS\n*END STEP\n";
+    static const char *const steady_harmonic_no =
+        "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n"
+        "*STEP\n*STEADY STATE DYNAMICS,HARMONIC=NO\n"
+        "0.5,1.,5,1.,10,0.,1.\n"
+        "*NODE FILE,NSET=NALL\nU\n*END STEP\n";
     static const char *const steady_el_output =
         "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n"
         "*STEP\n*STEADY STATE DYNAMICS\n10.,20.\n"
@@ -179,8 +221,10 @@ void test_steady_file_parser_errors(void)
         {"steady_file_v.inp", steady_v, "V"},
         {"steady_file_node_empty.inp", steady_node_empty, "数据行"},
         {"steady_file_node_unknown.inp", steady_node_unknown, "BOGUS"},
-        {"steady_file_node_frequency.inp", steady_node_frequency,
+        {"steady_file_node_bad_frequency.inp", steady_node_bad_frequency,
          "FREQUENCY"},
+        {"steady_file_node_unknown_nset.inp", steady_node_unknown_nset,
+         "NO_SUCH"},
         {"steady_file_node_output.inp", steady_node_output, "OUTPUT=3D"},
         {"steady_file_node_duplicate.inp", steady_node_duplicate,
          "重复定义"},
@@ -189,7 +233,11 @@ void test_steady_file_parser_errors(void)
         {"steady_file_cent.inp", steady_cent, "CENT"},
         {"steady_file_el_empty.inp", steady_el_empty, "数据行"},
         {"steady_file_sdv.inp", steady_sdv, "SDV"},
-        {"steady_file_el_frequency.inp", steady_el_frequency, "FREQUENCY"},
+        {"steady_file_el_bad_frequency.inp", steady_el_bad_frequency,
+         "FREQUENCY"},
+        {"steady_file_el_unknown_elset.inp", steady_el_unknown_elset,
+         "NO_SUCH"},
+        {"steady_file_harmonic_no.inp", steady_harmonic_no, "HARMONIC=NO"},
         {"steady_file_el_output.inp", steady_el_output, "OUTPUT=3D"}
     };
 

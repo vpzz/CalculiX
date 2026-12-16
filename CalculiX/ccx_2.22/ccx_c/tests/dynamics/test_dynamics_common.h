@@ -124,6 +124,7 @@ void test_steady_frd_pdisp_phases(void);
 void test_steady_frd_minimal_order(void);
 void test_steady_frd_solid_components(void);
 void test_steady_frd_errors_and_write_failure(void);
+void test_steady_frd_filters(void);
 void test_steady_phs_truss_phases(void);
 void test_steady_phs_solid_components(void);
 void test_steady_phs_combinations(void);

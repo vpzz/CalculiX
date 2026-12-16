@@ -10,6 +10,196 @@
 static const double steady_frd_pi = 3.14159265358979323846;
 
 /*
+ * 稳态频响 FRD 节点过滤结果。
+ * mask 为 NULL 表示不过滤（全部节点）；否则按模型节点顺序保存 1 选中、
+ * 0 未选中的掩码；count 为选中节点数量。
+ */
+typedef struct SteadyFrdSelection {
+    unsigned char *mask;               /* 节点掩码，NULL 表示全部节点。 */
+    size_t count;                      /* 选中节点数量。 */
+} SteadyFrdSelection;
+
+/*
+ * 构造稳态频响节点块过滤集合：空名称表示全部节点，否则按节点集合标记
+ * 模型节点顺序上的成员。集合不存在、为空或集合成员无效时明确报错。
+ * model：模型；set_name：NSET 名称或空串；selection：输出过滤集合；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+static int steady_frd_build_node_selection(const CcxModel *model,
+                                           const char *set_name,
+                                           SteadyFrdSelection *selection,
+                                           CcxError *error)
+{
+    const CcxIdSet *set;
+    ccx_int set_index;
+    size_t i;
+
+    memset(selection, 0, sizeof(*selection));
+    if (set_name == NULL || set_name[0] == '\0') {
+        selection->count = (size_t)model->node_count;
+        return CCX_OK;
+    }
+    set_index = ccx_model_find_node_set(model, set_name);
+    if (set_index == CCX_INDEX_NONE) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "稳态频响 FRD 节点集合不存在：%s", set_name);
+        return error->code;
+    }
+    set = &model->node_sets[set_index];
+    if (set->count <= 0) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "稳态频响 FRD 节点集合为空：%s", set_name);
+        return error->code;
+    }
+    selection->mask = (unsigned char *)calloc((size_t)model->node_count, 1);
+    if (selection->mask == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "分配稳态频响 FRD 节点过滤掩码失败");
+        return error->code;
+    }
+    for (i = 0; i < (size_t)set->count; ++i) {
+        ccx_int node_index = ccx_model_find_node(model, set->ids[i]);
+
+        if (node_index == CCX_INDEX_NONE) {
+            free(selection->mask);
+            selection->mask = NULL;
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "稳态频响 FRD 节点集合引用了不存在的节点");
+            return error->code;
+        }
+        if (!selection->mask[node_index]) {
+            selection->mask[node_index] = 1;
+            ++selection->count;
+        }
+    }
+    if (selection->count == 0) {
+        free(selection->mask);
+        selection->mask = NULL;
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "稳态频响 FRD 节点集合为空：%s", set_name);
+        return error->code;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 构造稳态频响单元块过滤集合：空名称表示全部节点；否则取选中单元集合
+ * 中全部单元节点的并集，按模型节点顺序去重，供节点平均应力/应变等单元
+ * 结果块过滤。单元集合不存在、为空或含无效单元/节点时明确报错。
+ * model：模型；set_name：ELSET 名称或空串；selection：输出过滤集合；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+static int steady_frd_build_element_selection(const CcxModel *model,
+                                              const char *set_name,
+                                              SteadyFrdSelection *selection,
+                                              CcxError *error)
+{
+    const CcxIdSet *set;
+    ccx_int set_index;
+    size_t i;
+
+    memset(selection, 0, sizeof(*selection));
+    if (set_name == NULL || set_name[0] == '\0') {
+        selection->count = (size_t)model->node_count;
+        return CCX_OK;
+    }
+    set_index = ccx_model_find_element_set(model, set_name);
+    if (set_index == CCX_INDEX_NONE) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "稳态频响 FRD 单元集合不存在：%s", set_name);
+        return error->code;
+    }
+    set = &model->element_sets[set_index];
+    if (set->count <= 0) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "稳态频响 FRD 单元集合为空：%s", set_name);
+        return error->code;
+    }
+    selection->mask = (unsigned char *)calloc((size_t)model->node_count, 1);
+    if (selection->mask == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "分配稳态频响 FRD 单元过滤掩码失败");
+        return error->code;
+    }
+    for (i = 0; i < (size_t)set->count; ++i) {
+        ccx_int element_index = ccx_model_find_element(model, set->ids[i]);
+        const CcxElement *element;
+        int j;
+
+        if (element_index == CCX_INDEX_NONE) {
+            free(selection->mask);
+            selection->mask = NULL;
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "稳态频响 FRD 单元集合引用了不存在的单元");
+            return error->code;
+        }
+        element = &model->elements[element_index];
+        for (j = 0; j < element->node_count; ++j) {
+            ccx_int node_index = element->node_index[j];
+
+            if (node_index < 0 || node_index >= model->node_count) {
+                free(selection->mask);
+                selection->mask = NULL;
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "稳态频响 FRD 单元集合节点索引无效");
+                return error->code;
+            }
+            if (!selection->mask[node_index]) {
+                selection->mask[node_index] = 1;
+                ++selection->count;
+            }
+        }
+    }
+    if (selection->count == 0) {
+        free(selection->mask);
+        selection->mask = NULL;
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "稳态频响 FRD 单元集合未包含任何节点：%s", set_name);
+        return error->code;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 判断模型节点是否属于过滤集合。
+ * selection：过滤集合；node_index：模型节点数组索引。
+ * 返回值：选中返回 1，未选中返回 0。
+ */
+static int steady_frd_selected(const SteadyFrdSelection *selection,
+                               size_t node_index)
+{
+    return selection->mask == NULL || selection->mask[node_index] != 0;
+}
+
+/*
+ * 释放过滤集合的节点掩码并清零。
+ * selection：待释放的过滤集合。
+ */
+static void steady_frd_selection_free(SteadyFrdSelection *selection)
+{
+    free(selection->mask);
+    selection->mask = NULL;
+    selection->count = 0;
+}
+
+/*
+ * 判断稳态频响频率点是否按 FREQUENCY 间隔选中：正间隔 n 选中从 0 开始
+ * 索引可被 n 整除的频率点（0,n,2n,...，与旧程序 steadystate.c 频率循环
+ * l=0;l<ndatatot;l+=jout 一致）；0 或负值关闭该输出。
+ * frequency_index：从 0 开始的频率点索引；interval：输出间隔。
+ * 返回值：应输出返回 1，否则返回 0。
+ */
+static int steady_frd_frequency_due(ccx_int frequency_index, int interval)
+{
+    if (interval <= 0 || frequency_index < 0) {
+        return 0;
+    }
+    return (frequency_index % (ccx_int)interval) == 0 ? 1 : 0;
+}
+
+/*
  * 把文本按固定宽度写入目标字段：不足宽度右侧补空格，超出宽度截断。
  * dest：目标字段首地址，至少 width 字节；width：字段宽度；
  * text：源文本。
@@ -58,12 +248,13 @@ static void steady_frd_time_text(double time, char out[13])
 
 /*
  * 写出稳态频响单个 FRD 结果块的 1PSTEP 与 100CL 记录头。
- * model：模型，提供节点数量；block_counter：结果块序号（从 1 开始）；
+ * output_node_count：该结果块写出的节点行数量（过滤后数量）；
+ * block_counter：结果块序号（从 1 开始）；
  * kode：旧格式增量/频率块标识（模态数加频率点序号加一）；time：频率值
  * （cycles/time）；file：输出文件；error：错误对象。
  * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
  */
-static int steady_frd_step_header(const CcxModel *model,
+static int steady_frd_step_header(size_t output_node_count,
                                   ccx_int block_counter, ccx_int kode,
                                   double time, FILE *file, CcxError *error)
 {
@@ -89,7 +280,7 @@ static int steady_frd_step_header(const CcxModel *model,
     steady_frd_put_field(line2 + 7, 5, field);
     steady_frd_time_text(time, time_text);
     memcpy(line2 + 12, time_text, 12);
-    snprintf(field, sizeof(field), "%12zu", (size_t)model->node_count);
+    snprintf(field, sizeof(field), "%12zu", output_node_count);
     steady_frd_put_field(line2 + 24, 12, field);
     line2[57] = '1';
     snprintf(field, sizeof(field), "%5" PRId64, kode);
@@ -109,13 +300,15 @@ static int steady_frd_step_header(const CcxModel *model,
  * 指定块名和分量行标签）。
  * model：模型；values：按 stride 连续存放的节点状态数组；stride：每节点
  * 数值数量；offset：首个分量偏移；block：块名（最多 8 字符）；labels：三个
- * 分量标签与 ALL 标签数组，共 4 项；file：输出文件；error：错误对象。
+ * 分量标签与 ALL 标签数组，共 4 项；selection：节点过滤集合；file：输出
+ * 文件；error：错误对象。
  * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
  */
 static int steady_frd_write_vector_block(const CcxModel *model,
                                          const double *values, size_t stride,
                                          size_t offset, const char *block,
                                          const char *const labels[4],
+                                         const SteadyFrdSelection *selection,
                                          FILE *file, CcxError *error)
 {
     size_t i;
@@ -132,6 +325,9 @@ static int steady_frd_write_vector_block(const CcxModel *model,
     for (i = 0; i < (size_t)model->node_count; ++i) {
         const double *value = &values[i * stride + offset];
 
+        if (!steady_frd_selected(selection, i)) {
+            continue;
+        }
         if (write_text(file, " -1%10" PRId64 "%12.5E%12.5E%12.5E\n",
                        model->nodes[i].id, value[0], value[1], value[2]) ==
             EOF) {
@@ -154,13 +350,15 @@ failure:
  * EXY/EYZ/EZX 或对应应力形式；应变的三个剪分量由内部工程剪应变除以二
  * 转为张量剪应变，与旧程序 FRD 输出约定一致。
  * model：模型；result：线性弹性节点结果；strain：1 写应变，0 写应力；
- * block：FRD 块名；file：输出文件；error：错误对象。
+ * block：FRD 块名；selection：节点过滤集合；file：输出文件；error：错误
+ * 对象。
  * 返回值：成功返回 CCX_OK，结果缺失返回 CCX_ERR_MODEL，写入失败返回
  * CCX_ERR_IO。
  */
 static int steady_frd_write_tensor_block(const CcxModel *model,
                                          const CcxStaticResult *result,
                                          int strain, const char *block,
+                                         const SteadyFrdSelection *selection,
                                          FILE *file, CcxError *error)
 {
     const double *values = strain ? result->nodal_strain
@@ -189,6 +387,9 @@ static int steady_frd_write_tensor_block(const CcxModel *model,
         const double *value = &values[i * 6];
         double shear_scale = strain ? 0.5 : 1.0;
 
+        if (!steady_frd_selected(selection, i)) {
+            continue;
+        }
         if (write_text(file, " -1%10" PRId64 "%12.5E%12.5E%12.5E%12.5E"
                              "%12.5E%12.5E\n",
                        model->nodes[i].id, value[0], value[1], value[2],
@@ -239,12 +440,14 @@ static void steady_frd_magnitude_phase(double real, double imag,
  * 写出稳态频响 FRD 节点位移幅值/相位块 PDISP，每节点依次输出 MAG1、MAG2、
  * MAG3、PHA1、PHA2、PHA3。
  * model：模型；real：复位移实部（每节点 6 分量）；imag：复位移虚部（每节点
- * 6 分量）；file：输出文件；error：错误对象。
+ * 6 分量）；selection：节点过滤集合；file：输出文件；error：错误对象。
  * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
  */
 static int steady_frd_write_pdisp_block(const CcxModel *model,
                                         const double *real,
-                                        const double *imag, FILE *file,
+                                        const double *imag,
+                                        const SteadyFrdSelection *selection,
+                                        FILE *file,
                                         CcxError *error)
 {
     size_t i;
@@ -264,6 +467,9 @@ static int steady_frd_write_pdisp_block(const CcxModel *model,
         double magnitude[3];
         double phase[3];
 
+        if (!steady_frd_selected(selection, i)) {
+            continue;
+        }
         for (c = 0; c < 3; ++c) {
             steady_frd_magnitude_phase(real[i * 6 + (size_t)c],
                                        imag[i * 6 + (size_t)c],
@@ -291,13 +497,14 @@ failure:
  * MAGXX 到 MAGZX 与 PHAXX 到 PHAZX。幅值和相位由实部/虚部节点平均应力
  * 按 FRD 分量顺序（XX、YY、ZZ、XY、YZ、ZX）换算，相位规则与 PDISP 一致。
  * model：模型；real_result：实部线性节点结果；imag_result：虚部线性节点
- * 结果；file：输出文件；error：错误对象。
+ * 结果；selection：节点过滤集合；file：输出文件；error：错误对象。
  * 返回值：成功返回 CCX_OK，结果缺失返回 CCX_ERR_MODEL，写入失败返回
  * CCX_ERR_IO。
  */
 static int steady_frd_write_pstress_block(const CcxModel *model,
                                           const CcxStaticResult *real_result,
                                           const CcxStaticResult *imag_result,
+                                          const SteadyFrdSelection *selection,
                                           FILE *file, CcxError *error)
 {
     static const int component_order[6] = {0, 1, 2, 3, 5, 4};
@@ -330,6 +537,9 @@ static int steady_frd_write_pstress_block(const CcxModel *model,
         double magnitude[6];
         double phase[6];
 
+        if (!steady_frd_selected(selection, i)) {
+            continue;
+        }
         for (c = 0; c < 6; ++c) {
             size_t component = (size_t)component_order[c];
 
@@ -365,7 +575,10 @@ failure:
  * （DISP/DISPI、ROT/ROTI、STRESS/STRESSI、TOSTRAIN/TOSTRAII、
  * FORC/FORCI）、位移幅值/相位块 PDISP 及请求时的应力幅值/相位块 PSTRESS，
  * 最后写出结束标记。每个结果块前写出 1PSTEP/100CL 头；同一频率点各块
- * 使用相同 kode，kode 为存储模态数量加频率点序号加一。
+ * 使用相同 kode，kode 为存储模态数量加频率点序号加一。过滤约定：
+ * *NODE FILE 的 NSET 只过滤节点块，*EL FILE 的 ELSET 只过滤单元结果块
+ * 且取选中单元全部节点的并集，两者均按模型节点顺序写出；FREQUENCY=n
+ * 对每个请求独立按频率点索引（从 0 开始）每 n 点输出一次，0 关闭。
  * model：模型；spec：分析请求；result：稳态频响结果；file：输出文件；
  * error：错误对象。
  * 返回值：成功返回 CCX_OK，线性结果计算或写入失败返回相应错误码。
@@ -383,9 +596,13 @@ int write_frd_steady_file(const CcxModel *model,
                         spec->node_file_rf || spec->node_file_pu;
     int has_el_file = spec->el_file_s || spec->el_file_e ||
                       spec->el_file_phs;
+    int node_will_write;
+    int el_will_write;
+    int status = CCX_OK;
     ccx_int block_counter = 1;
     ccx_int frequency_index;
-    int status;
+    SteadyFrdSelection node_selection;
+    SteadyFrdSelection element_selection;
 
     if (model == NULL || spec == NULL || result == NULL || file == NULL ||
         error == NULL) {
@@ -393,38 +610,57 @@ int write_frd_steady_file(const CcxModel *model,
                       "稳态频响 FRD 输出参数为空");
         return error->code;
     }
+    memset(&node_selection, 0, sizeof(node_selection));
+    memset(&element_selection, 0, sizeof(element_selection));
+    status = steady_frd_build_node_selection(model, spec->node_file_nset,
+                                             &node_selection, error);
+    if (status != CCX_OK) {
+        goto cleanup;
+    }
+    status = steady_frd_build_element_selection(model, spec->el_file_elset,
+                                                &element_selection, error);
+    if (status != CCX_OK) {
+        goto cleanup;
+    }
     status = write_frd_mesh(model, file, error);
     if (status != CCX_OK) {
-        return status;
+        goto cleanup;
     }
-    if (!has_node_file && !has_el_file) {
+    node_will_write = has_node_file && spec->node_file_frequency > 0;
+    el_will_write = has_el_file && spec->el_file_frequency > 0;
+    if (!node_will_write && !el_will_write) {
         if (write_text(file, " 9999\n") == EOF) {
             ccx_error_set(error, CCX_ERR_IO, 0,
                           "写入稳态频响 FRD 结束标记失败");
-            return error->code;
+            status = error->code;
         }
-        return CCX_OK;
+        goto cleanup;
     }
     if (result->frequency_count > 0 &&
         (result->frequencies == NULL ||
          result->displacements_real == NULL ||
          result->displacements_imag == NULL ||
-         (spec->node_file_rf &&
+         (node_will_write && spec->node_file_rf &&
           (result->reactions_real == NULL ||
            result->reactions_imag == NULL)))) {
         ccx_error_set(error, CCX_ERR_MODEL, 0,
                       "稳态频响 FRD 输出所需结果数组缺失");
-        return error->code;
+        status = error->code;
+        goto cleanup;
     }
     for (frequency_index = 0; frequency_index < result->frequency_count;
          ++frequency_index) {
         size_t base = (size_t)frequency_index * global_dof_count;
         double time = result->frequencies[frequency_index];
         ccx_int kode = result->mode_count + frequency_index + 1;
-        const double *displacement_real =
-            &result->displacements_real[base];
-        const double *displacement_imag =
-            &result->displacements_imag[base];
+        int node_due = node_will_write &&
+                       steady_frd_frequency_due(frequency_index,
+                                                spec->node_file_frequency);
+        int el_due = el_will_write &&
+                     steady_frd_frequency_due(frequency_index,
+                                              spec->el_file_frequency);
+        const double *displacement_real;
+        const double *displacement_imag;
         const double *reaction_real = NULL;
         const double *reaction_imag = NULL;
         CcxAnalysisSpec local_spec = *spec;
@@ -432,190 +668,215 @@ int write_frd_steady_file(const CcxModel *model,
         CcxStaticResult imag_result;
         int has_results = 0;
 
-        if (spec->node_file_rf) {
+        if (!node_due && !el_due) {
+            continue;
+        }
+        displacement_real = &result->displacements_real[base];
+        displacement_imag = &result->displacements_imag[base];
+        if (node_due && spec->node_file_rf) {
             reaction_real = &result->reactions_real[base];
             reaction_imag = &result->reactions_imag[base];
         }
         ccx_static_result_init(&real_result);
         ccx_static_result_init(&imag_result);
         local_spec.step_time = time;
-        if (has_el_file) {
+        if (el_due) {
             status = ccx_analysis_evaluate_linear_results(
                 model, &local_spec, displacement_real, &real_result, error);
             if (status != CCX_OK) {
-                goto cleanup;
+                goto frequency_cleanup;
             }
             status = ccx_analysis_evaluate_linear_results(
                 model, &local_spec, displacement_imag, &imag_result, error);
             if (status != CCX_OK) {
-                goto cleanup;
+                goto frequency_cleanup;
             }
             has_results = 1;
         }
-
-        if (spec->node_file_u) {
-            status = steady_frd_step_header(model, block_counter++, kode,
-                                            time, file, error);
+        if (node_due && spec->node_file_u) {
+            status = steady_frd_step_header(node_selection.count,
+                                            block_counter++, kode, time,
+                                            file, error);
             if (status != CCX_OK) {
-                goto cleanup;
+                goto frequency_cleanup;
             }
             status = steady_frd_write_vector_block(
-                model, displacement_real, 6, 0, "DISP", disp_labels, file,
-                error);
+                model, displacement_real, 6, 0, "DISP", disp_labels,
+                &node_selection, file, error);
             if (status != CCX_OK) {
-                goto cleanup;
+                goto frequency_cleanup;
             }
         }
-        if (spec->node_file_rot) {
-            status = steady_frd_step_header(model, block_counter++, kode,
-                                            time, file, error);
+        if (node_due && spec->node_file_rot) {
+            status = steady_frd_step_header(node_selection.count,
+                                            block_counter++, kode, time,
+                                            file, error);
             if (status != CCX_OK) {
-                goto cleanup;
+                goto frequency_cleanup;
             }
             status = steady_frd_write_vector_block(
-                model, displacement_real, 6, 3, "ROT", rot_labels, file,
-                error);
+                model, displacement_real, 6, 3, "ROT", rot_labels,
+                &node_selection, file, error);
             if (status != CCX_OK) {
-                goto cleanup;
+                goto frequency_cleanup;
             }
         }
         if (has_results && spec->el_file_s) {
-            status = steady_frd_step_header(model, block_counter++, kode,
-                                            time, file, error);
+            status = steady_frd_step_header(element_selection.count,
+                                            block_counter++, kode, time,
+                                            file, error);
             if (status != CCX_OK) {
-                goto cleanup;
+                goto frequency_cleanup;
             }
             status = steady_frd_write_tensor_block(
-                model, &real_result, 0, "STRESS", file, error);
+                model, &real_result, 0, "STRESS", &element_selection, file,
+                error);
             if (status != CCX_OK) {
-                goto cleanup;
+                goto frequency_cleanup;
             }
         }
         if (has_results && spec->el_file_e) {
-            status = steady_frd_step_header(model, block_counter++, kode,
-                                            time, file, error);
+            status = steady_frd_step_header(element_selection.count,
+                                            block_counter++, kode, time,
+                                            file, error);
             if (status != CCX_OK) {
-                goto cleanup;
+                goto frequency_cleanup;
             }
             status = steady_frd_write_tensor_block(
-                model, &real_result, 1, "TOSTRAIN", file, error);
+                model, &real_result, 1, "TOSTRAIN", &element_selection,
+                file, error);
             if (status != CCX_OK) {
-                goto cleanup;
+                goto frequency_cleanup;
             }
         }
-        if (spec->node_file_rf) {
-            status = steady_frd_step_header(model, block_counter++, kode,
-                                            time, file, error);
+        if (node_due && spec->node_file_rf) {
+            status = steady_frd_step_header(node_selection.count,
+                                            block_counter++, kode, time,
+                                            file, error);
             if (status != CCX_OK) {
-                goto cleanup;
+                goto frequency_cleanup;
             }
             status = steady_frd_write_vector_block(
-                model, reaction_real, 6, 0, "FORC", force_labels, file,
-                error);
+                model, reaction_real, 6, 0, "FORC", force_labels,
+                &node_selection, file, error);
             if (status != CCX_OK) {
-                goto cleanup;
+                goto frequency_cleanup;
             }
         }
-        if (spec->node_file_u) {
-            status = steady_frd_step_header(model, block_counter++, kode,
-                                            time, file, error);
+        if (node_due && spec->node_file_u) {
+            status = steady_frd_step_header(node_selection.count,
+                                            block_counter++, kode, time,
+                                            file, error);
             if (status != CCX_OK) {
-                goto cleanup;
+                goto frequency_cleanup;
             }
             status = steady_frd_write_vector_block(
-                model, displacement_imag, 6, 0, "DISPI", disp_labels, file,
-                error);
+                model, displacement_imag, 6, 0, "DISPI", disp_labels,
+                &node_selection, file, error);
             if (status != CCX_OK) {
-                goto cleanup;
+                goto frequency_cleanup;
             }
         }
-        if (spec->node_file_rot) {
-            status = steady_frd_step_header(model, block_counter++, kode,
-                                            time, file, error);
+        if (node_due && spec->node_file_rot) {
+            status = steady_frd_step_header(node_selection.count,
+                                            block_counter++, kode, time,
+                                            file, error);
             if (status != CCX_OK) {
-                goto cleanup;
+                goto frequency_cleanup;
             }
             status = steady_frd_write_vector_block(
-                model, displacement_imag, 6, 3, "ROTI", rot_labels, file,
-                error);
+                model, displacement_imag, 6, 3, "ROTI", rot_labels,
+                &node_selection, file, error);
             if (status != CCX_OK) {
-                goto cleanup;
+                goto frequency_cleanup;
             }
         }
         if (has_results && spec->el_file_s) {
-            status = steady_frd_step_header(model, block_counter++, kode,
-                                            time, file, error);
+            status = steady_frd_step_header(element_selection.count,
+                                            block_counter++, kode, time,
+                                            file, error);
             if (status != CCX_OK) {
-                goto cleanup;
+                goto frequency_cleanup;
             }
             status = steady_frd_write_tensor_block(
-                model, &imag_result, 0, "STRESSI", file, error);
+                model, &imag_result, 0, "STRESSI", &element_selection,
+                file, error);
             if (status != CCX_OK) {
-                goto cleanup;
+                goto frequency_cleanup;
             }
         }
         if (has_results && spec->el_file_e) {
-            status = steady_frd_step_header(model, block_counter++, kode,
-                                            time, file, error);
+            status = steady_frd_step_header(element_selection.count,
+                                            block_counter++, kode, time,
+                                            file, error);
             if (status != CCX_OK) {
-                goto cleanup;
+                goto frequency_cleanup;
             }
             status = steady_frd_write_tensor_block(
-                model, &imag_result, 1, "TOSTRAII", file, error);
+                model, &imag_result, 1, "TOSTRAII", &element_selection,
+                file, error);
             if (status != CCX_OK) {
-                goto cleanup;
+                goto frequency_cleanup;
             }
         }
-        if (spec->node_file_rf) {
-            status = steady_frd_step_header(model, block_counter++, kode,
-                                            time, file, error);
+        if (node_due && spec->node_file_rf) {
+            status = steady_frd_step_header(node_selection.count,
+                                            block_counter++, kode, time,
+                                            file, error);
             if (status != CCX_OK) {
-                goto cleanup;
+                goto frequency_cleanup;
             }
             status = steady_frd_write_vector_block(
-                model, reaction_imag, 6, 0, "FORCI", force_labels, file,
-                error);
+                model, reaction_imag, 6, 0, "FORCI", force_labels,
+                &node_selection, file, error);
             if (status != CCX_OK) {
-                goto cleanup;
+                goto frequency_cleanup;
             }
         }
-        if (spec->node_file_pu) {
-            status = steady_frd_step_header(model, block_counter++, kode,
-                                            time, file, error);
+        if (node_due && spec->node_file_pu) {
+            status = steady_frd_step_header(node_selection.count,
+                                            block_counter++, kode, time,
+                                            file, error);
             if (status != CCX_OK) {
-                goto cleanup;
+                goto frequency_cleanup;
             }
             status = steady_frd_write_pdisp_block(
-                model, displacement_real, displacement_imag, file, error);
+                model, displacement_real, displacement_imag,
+                &node_selection, file, error);
             if (status != CCX_OK) {
-                goto cleanup;
+                goto frequency_cleanup;
             }
         }
         if (has_results && spec->el_file_phs) {
-            status = steady_frd_step_header(model, block_counter++, kode,
-                                            time, file, error);
+            status = steady_frd_step_header(element_selection.count,
+                                            block_counter++, kode, time,
+                                            file, error);
             if (status != CCX_OK) {
-                goto cleanup;
+                goto frequency_cleanup;
             }
             status = steady_frd_write_pstress_block(
-                model, &real_result, &imag_result, file, error);
+                model, &real_result, &imag_result, &element_selection,
+                file, error);
             if (status != CCX_OK) {
-                goto cleanup;
+                goto frequency_cleanup;
             }
         }
-        status = CCX_OK;
 
-cleanup:
+frequency_cleanup:
         ccx_static_result_free(&real_result);
         ccx_static_result_free(&imag_result);
         if (status != CCX_OK) {
-            return status;
+            goto cleanup;
         }
     }
     if (write_text(file, " 9999\n") == EOF) {
         ccx_error_set(error, CCX_ERR_IO, 0,
                       "写入稳态频响 FRD 结束标记失败");
-        return error->code;
+        status = error->code;
     }
-    return CCX_OK;
+
+cleanup:
+    steady_frd_selection_free(&node_selection);
+    steady_frd_selection_free(&element_selection);
+    return status;
 }

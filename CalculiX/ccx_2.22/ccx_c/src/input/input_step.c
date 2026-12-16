@@ -397,6 +397,7 @@ static void reset_second_step_requests(CcxParserState *state)
     spec->node_file_pu = 0;
     spec->node_file_v = 0;
     spec->node_file_frequency = 1;
+    spec->node_file_nset[0] = '\0';
     spec->el_file_s = 0;
     spec->el_file_e = 0;
     spec->el_file_phs = 0;
@@ -404,6 +405,7 @@ static void reset_second_step_requests(CcxParserState *state)
     spec->el_file_noe = 0;
     spec->el_file_ener = 0;
     spec->el_file_frequency = 1;
+    spec->el_file_elset[0] = '\0';
     spec->node_print_u = 0;
     spec->node_print_rot = 0;
     spec->node_print_nt = 0;

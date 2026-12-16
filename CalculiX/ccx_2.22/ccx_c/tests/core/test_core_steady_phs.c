@@ -164,7 +164,7 @@ void test_steady_phs_parser_errors(void)
     static const char *const el_steady_freq =
         "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n"
         "*STEP\n*STEADY STATE DYNAMICS\n10.,20.\n"
-        "*EL FILE,FREQUENCY=1\nPHS\n*END STEP\n";
+        "*EL FILE,FREQUENCY=-1\nPHS\n*END STEP\n";
     static const char *const el_output =
         "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n"
         "*STEP\n*STEADY STATE DYNAMICS\n10.,20.\n"

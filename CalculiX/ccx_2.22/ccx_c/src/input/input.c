@@ -1243,6 +1243,47 @@ static int process_keyword_line(CcxParserState *state, char *line)
 }
 
 /*
+ * 校验稳态频响 *NODE FILE 与 *EL FILE 的集合过滤引用在解析结束时仍然有效：
+ * 非空名称必须指向已定义且非空的节点集合或单元集合。
+ * state：解析器状态。
+ * 返回值：有效返回 CCX_OK，否则返回相应错误码。
+ */
+static int validate_steady_file_filters(CcxParserState *state)
+{
+    ccx_int set_index;
+
+    if (state->spec->node_file_nset[0] != '\0') {
+        set_index = ccx_model_find_node_set(state->model,
+                                            state->spec->node_file_nset);
+        if (set_index == CCX_INDEX_NONE ||
+            state->model->node_sets[set_index].count <= 0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*NODE FILE 的节点集合不存在或为空：%s",
+                          state->spec->node_file_nset);
+            return state->error->code;
+        }
+    }
+    if (state->spec->el_file_elset[0] != '\0') {
+        set_index = ccx_model_find_element_set(state->model,
+                                               state->spec->el_file_elset);
+        if (set_index == CCX_INDEX_NONE ||
+            state->model->element_sets[set_index].count <= 0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*EL FILE 的单元集合不存在或为空：%s",
+                          state->spec->el_file_elset);
+            return state->error->code;
+        }
+    }
+    if (state->spec->node_file_frequency < 0 ||
+        state->spec->el_file_frequency < 0) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "文件输出 FREQUENCY 不能为负数");
+        return state->error->code;
+    }
+    return CCX_OK;
+}
+
+/*
  * 在输入结束时检查模型语义和当前实现必需的分析步结构。
  * state：解析器状态。
  * 返回值：完整有效返回 CCX_OK，否则返回相应错误码。
@@ -1284,6 +1325,9 @@ static int validate_final_state(CcxParserState *state)
         return state->error->code;
     }
     if (validate_section_print_final(state) != CCX_OK) {
+        return state->error->code;
+    }
+    if (validate_steady_file_filters(state) != CCX_OK) {
         return state->error->code;
     }
     if (state->model->node_count == 0) {

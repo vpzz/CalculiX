@@ -751,7 +751,7 @@ void test_steady_frd_errors_and_write_failure(void)
     static const char *const steady_freq_step =
         "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n"
         "*STEP\n*STEADY STATE DYNAMICS\n2.,4.\n"
-        "*NODE FILE,FREQUENCY=1\nU\n*END STEP\n";
+        "*NODE FILE,FREQUENCY=-1\nU\n*END STEP\n";
     static const char *const steady_empty_step =
         "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n"
         "*STEP\n*STEADY STATE DYNAMICS\n2.,4.\n"
@@ -798,9 +798,9 @@ void test_steady_frd_errors_and_write_failure(void)
                        "稳态 *EL FILE 的 PEEQ 应明确报错");
     DYN_REQUIRE(snprintf(text, sizeof(text), "%s%s", truss_base,
                          steady_freq_step) < (int)sizeof(text),
-                "构造稳态 FREQUENCY 错误输入失败");
+                "构造稳态非法 FREQUENCY 错误输入失败");
     expect_parse_error("steady_frd_freq.inp", text, "FREQUENCY",
-                       "稳态文件输出 FREQUENCY 选项应明确报错");
+                       "稳态文件输出非法 FREQUENCY 值应明确报错");
     DYN_REQUIRE(snprintf(text, sizeof(text), "%s%s", truss_base,
                          steady_empty_step) < (int)sizeof(text),
                 "构造稳态空文件块错误输入失败");
@@ -876,4 +876,244 @@ void test_steady_frd_errors_and_write_failure(void)
               "模型校验应明确拒绝非稳态 *NODE FILE PU 请求");
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
+}
+
+/*
+ * 按块名与频率时间在解析块数组中查找对应块索引。
+ * blocks：块数组；count：块数量；name：块名；time：频率时间。
+ * 返回值：找到返回索引，否则返回 -1。
+ */
+static int steady_frd_find_block(const SteadyFrdBlock *blocks, int count,
+                                 const char *name, double time)
+{
+    int i;
+
+    for (i = 0; i < count; ++i) {
+        if (strcmp(blocks[i].name, name) == 0 &&
+            fabs(blocks[i].time - time) <= 1.0e-4 * fabs(time) + 1.0e-8) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+/*
+ * 检查过滤块的块头节点数与节点行是否等于期望节点集合（按模型节点顺序），
+ * 并逐行与未过滤对应块中相同节点号的数值比较。
+ * filtered：过滤块；full：未过滤对应块；expected_ids：期望节点号数组；
+ * expected_count：期望节点数量；description：断言说明。
+ */
+static void steady_frd_check_filtered_rows(const SteadyFrdBlock *filtered,
+                                           const SteadyFrdBlock *full,
+                                           const int *expected_ids,
+                                           int expected_count,
+                                           const char *description)
+{
+    int i;
+    int c;
+    int rows_ok = 1;
+    int values_ok = 1;
+
+    DYN_CHECK(filtered->header_node_count == expected_count &&
+                  filtered->row_count == expected_count,
+              description);
+    DYN_CHECK(full->header_node_count == 12 && full->row_count == 12,
+              description);
+    for (i = 0; i < expected_count; ++i) {
+        int j;
+        int matched = -1;
+
+        if (filtered->node_ids[i] != expected_ids[i]) {
+            rows_ok = 0;
+        }
+        for (j = 0; j < full->row_count; ++j) {
+            if (full->node_ids[j] == filtered->node_ids[i]) {
+                matched = j;
+                break;
+            }
+        }
+        if (matched < 0) {
+            rows_ok = 0;
+            continue;
+        }
+        for (c = 0; c < 6; ++c) {
+            if (!steady_frd_close(filtered->values[i][c],
+                                  full->values[matched][c])) {
+                values_ok = 0;
+            }
+        }
+    }
+    DYN_CHECK(rows_ok, description);
+    DYN_CHECK(values_ok, description);
+}
+
+/*
+ * 检查稳态频响 FRD 的 NSET/ELSET 节点过滤与 FREQUENCY 频率点过滤：
+ * 两个 C3D8 单元模型上分别请求节点块 U/PU 与单元块 E/S/PHS，验证
+ * 过滤块头节点数、节点行顺序、数值与未过滤对应行一致，频率间隔独立
+ * 生效且 kode/时间保持既有，以及空集合/未知集合错误路径。
+ */
+void test_steady_frd_filters(void)
+{
+    static const char *const mesh =
+        "*NODE,NSET=NALL\n"
+        "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+        "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
+        "9,0,0,2\n10,1,0,2\n11,1,1,2\n12,0,1,2\n"
+        "*ELEMENT,TYPE=C3D8,ELSET=EALL\n"
+        "1,1,2,3,4,5,6,7,8\n"
+        "2,5,6,7,8,9,10,11,12\n"
+        "*NSET,NSET=N1\n8,1,5\n"
+        "*ELSET,ELSET=E2\n2\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*DENSITY\n1.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=M\n"
+        "*BOUNDARY\n1,1,3\n2,1,3\n3,1,3\n4,1,3\n";
+    static const char *const freq_step =
+        "*STEP\n*FREQUENCY,STORAGE=YES\n3\n*END STEP\n";
+    static const char *const steady_format =
+        "*STEP\n*STEADY STATE DYNAMICS\n0.2,0.4,4,1.\n"
+        "*CLOAD\n9,1,1.\n10,2,1.\n"
+        "*MODAL DAMPING,RAYLEIGH\n,,1.,0.001\n"
+        "*NODE FILE%s\nU,PU\n"
+        "*EL FILE%s\nE,S,PHS\n"
+        "*END STEP\n";
+    static const char *const expected_names[16] = {
+        "DISP", "STRESS", "TOSTRAIN", "DISPI", "STRESSI", "TOSTRAII",
+        "PDISP", "PSTRESS",
+        "DISP", "DISPI", "PDISP",
+        "STRESS", "TOSTRAIN", "STRESSI", "TOSTRAII", "PSTRESS"
+    };
+    static const int expected_freq[16] = {
+        0, 0, 0, 0, 0, 0, 0, 0,
+        2, 2, 2,
+        3, 3, 3, 3, 3
+    };
+    static const int node_ids[3] = {1, 5, 8};
+    static const int element_ids[8] = {5, 6, 7, 8, 9, 10, 11, 12};
+    static const int is_node_block[16] = {
+        1, 0, 0, 1, 0, 0, 1, 0,
+        1, 1, 1,
+        0, 0, 0, 0, 0
+    };
+    char text[4096];
+    CcxModel model_full;
+    CcxAnalysisSpec spec_full;
+    CcxSteadyStateResult result_full;
+    CcxEigenResult modes_full;
+    CcxModel model_filt;
+    CcxAnalysisSpec spec_filt;
+    CcxSteadyStateResult result_filt;
+    CcxEigenResult modes_filt;
+    SteadyFrdBlock full_blocks[STEADY_FRD_MAX_BLOCKS];
+    SteadyFrdBlock filt_blocks[STEADY_FRD_MAX_BLOCKS];
+    CcxError error;
+    int full_count = 0;
+    int filt_count = 0;
+    int status;
+    int k;
+
+    DYN_REQUIRE(snprintf(text, sizeof(text), "%s%s", mesh, freq_step) <
+                    (int)sizeof(text),
+                "构造过滤测试基础输入失败");
+    {
+        size_t used = strlen(text);
+
+        DYN_REQUIRE(snprintf(text + used, sizeof(text) - used, steady_format,
+                             "", "") < (int)(sizeof(text) - used),
+                    "构造未过滤稳态输入失败");
+    }
+    status = run_steady_case("steady_frd_filter_base.inp", text, &model_full,
+                             &spec_full, &result_full, &modes_full, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    DYN_REQUIRE(result_full.frequency_count == 4,
+                "过滤测试应产生 4 个频率点");
+    status = steady_frd_write_and_parse(
+        &model_full, &spec_full, &result_full, &modes_full,
+        "steady_frd_filter_base", full_blocks, STEADY_FRD_MAX_BLOCKS,
+        &full_count, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    DYN_REQUIRE(full_count == 32, "未过滤每频率点应写出 8 个结果块");
+
+    DYN_REQUIRE(snprintf(text, sizeof(text), "%s%s", mesh, freq_step) <
+                    (int)sizeof(text),
+                "构造过滤测试基础输入失败");
+    {
+        size_t used = strlen(text);
+
+        DYN_REQUIRE(snprintf(text + used, sizeof(text) - used, steady_format,
+                             ",NSET=N1,FREQUENCY=2",
+                             ",ELSET=E2,FREQUENCY=3") <
+                        (int)(sizeof(text) - used),
+                    "构造过滤稳态输入失败");
+    }
+    status = run_steady_case("steady_frd_filter.inp", text, &model_filt,
+                             &spec_filt, &result_filt, &modes_filt, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    status = steady_frd_write_and_parse(
+        &model_filt, &spec_filt, &result_filt, &modes_filt,
+        "steady_frd_filter", filt_blocks, STEADY_FRD_MAX_BLOCKS,
+        &filt_count, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    DYN_REQUIRE(filt_count == 16,
+                "独立频率过滤应仅写出 16 个结果块（f0 全块、f2 节点块、f3 单元块）");
+    for (k = 0; k < 16; ++k) {
+        double time = result_filt.frequencies[expected_freq[k]];
+        ccx_int kode = modes_filt.mode_count + expected_freq[k] + 1;
+        const SteadyFrdBlock *block = &filt_blocks[k];
+        int full_index = steady_frd_find_block(full_blocks, full_count,
+                                               expected_names[k], time);
+
+        DYN_REQUIRE(full_index >= 0, "未过滤文件应包含对应块名与时间");
+        DYN_CHECK(strcmp(block->name, expected_names[k]) == 0,
+                  "过滤块顺序应与既有块顺序一致");
+        DYN_CHECK(block->pstep_counter == k + 1 &&
+                      block->pstep_increment == 0 &&
+                      block->pstep_step == 2 &&
+                      block->kode_field == 100 + (int)kode &&
+                      block->kode == (int)kode,
+                  "过滤块记录头块序号与 kode 应保持既有约定");
+        DYN_CHECK(fabs(block->time - time) <=
+                      1.0e-4 * fabs(time) + 1.0e-8,
+                  "过滤块时间应为所选频率点时间");
+        if (is_node_block[k]) {
+            steady_frd_check_filtered_rows(block, &full_blocks[full_index],
+                                           node_ids, 3,
+                                           "NSET 过滤节点块应仅含 N1 节点并按模型顺序且数值不变");
+        } else {
+            steady_frd_check_filtered_rows(
+                block, &full_blocks[full_index], element_ids, 8,
+                "ELSET 过滤单元结果块应含 E2 节点并集且数值不变");
+        }
+    }
+
+    {
+        ccx_int set_index;
+        char bad_base[1024];
+
+        status = ccx_model_add_node_set(&model_filt, "EMPTY", &set_index,
+                                        &error);
+        DYN_REQUIRE(status == CCX_OK, error.message);
+        snprintf(spec_filt.node_file_nset,
+                 sizeof(spec_filt.node_file_nset), "EMPTY");
+        snprintf(bad_base, sizeof(bad_base), "%s/steady_frd_filter_empty",
+                 g_dyn_workdir);
+        ccx_error_init(&error);
+        status = ccx_output_write_steady_state_results(
+            &model_filt, &spec_filt, &result_filt, &modes_filt, bad_base,
+            &error);
+        DYN_CHECK(status != CCX_OK && strstr(error.message, "为空") != NULL,
+                  "空节点集合过滤应在输出时明确报错");
+        snprintf(spec_filt.node_file_nset,
+                 sizeof(spec_filt.node_file_nset), "N1");
+        snprintf(spec_filt.el_file_elset,
+                 sizeof(spec_filt.el_file_elset), "NO_SUCH");
+        ccx_error_init(&error);
+        status = ccx_output_write_steady_state_results(
+            &model_filt, &spec_filt, &result_filt, &modes_filt, bad_base,
+            &error);
+        DYN_CHECK(status != CCX_OK && strstr(error.message, "不存在") != NULL,
+                  "未知单元集合过滤应在输出时明确报错");
+    }
+    free_steady_case(&model_full, &spec_full, &result_full, &modes_full);
+    free_steady_case(&model_filt, &spec_filt, &result_filt, &modes_filt);
 }
