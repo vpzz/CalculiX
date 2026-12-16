@@ -83,6 +83,10 @@ int main(int argc, char *argv[])
     test_spring_nonlinear_fixed_direction();
     test_spring_nonlinear_mixed();
     test_spring_nonlinear_increments();
+    test_spring_nonlinear_temperature_internal();
+    test_spring_nonlinear_temperature_solves();
+    test_spring_nonlinear_temperature_mixed();
+    test_spring_nonlinear_temperature_rejections();
     test_nlgeom_zero_free_spring();
     test_nlgeom_zero_free_solid_and_material();
     test_nlgeom_zero_free_contact();

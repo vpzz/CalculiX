@@ -590,3 +590,10 @@
 - 阶段61未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数。稳态频响仍复用 `ccx_analyze_eigen` 的既有 SPOOLES/ARPACK 特征值路径和质量归一化存储模态，未新增特征值或线性方程组求解方法。
 - 结构阻尼在 `analysis_steady.c` 的 `steady_build_damping` 中生成每阶模态附加虚部 `structural_i = eta*lambda_i`（`omega_i<=1e-10` 时置 0；给出 `*MODAL DAMPING` 时 `eta=0`），与既有粘性项 `fric_i*omega` 相加得到 `y=eta*lambda_i+fric_i*omega`；每个频率点逐模态标量计算 `x=lambda_i-omega^2`、`denom=x^2+y^2`、`q_real=F*x/denom`、`q_imag=-F*y/denom`，复杂度为 O(频率点数×模态数)，无新矩阵分解或迭代。复反力与输出仍复用既有单元刚度矩阵、线性结果与文本写出路径。
 - 数值保护：检查 `x`、`y` 有限性，`denom` 有限且为正，`q` 实/虚部有限；仅 `y==0` 且 `|x|<=1e-12*(|lambda|+omega^2)` 报无阻尼共振奇异，非零 η 在特征频率处返回有限商。新增比较脚本 `tests/compare_steady_examples.py` 只使用 Python 标准库 `math`、`re`、`sys`、`pathlib`，无 NumPy/SciPy 依赖，未修改既有官方比较脚本容差或逻辑。
+
+## 阶段62温度相关非线性弹簧曲线数值实现登记
+
+- 阶段62未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数（`isfinite`/`fabs`/`sqrt` 等）。弹簧曲线求值、温度组间插值为本地 `double` 标量运算：`spring_points_eval` 对给定温度组做 O(log N) 二分定位和分段线性插值（内部断点取右侧斜率、端点常值零切线外推）；`ccx_model_spring_curve_eval_temperature` 对温度相关曲线先在首/末温度组或相邻两温度组求值（O(log G) 温度组二分），再按温度比例线性混合力和切线并将结果有限性检查作为错误返回；无矩阵分解、迭代求解或外部插值库。
+- 模型保存与温度暂存仅使用标准 `malloc/realloc/calloc/free` 深拷贝温度组及各组 `CcxSpringCurvePoint` 数组，`model.c` 释放路径逐一释放；解析器 `spring_group_append_point` 的数组扩容与容量溢出检查使用 64 位 `size_t`，未使用旧数值库或并行代码。
+- 非线性静力温度路径沿用既有工作区 `temperature_total` 与线性 ramp，连接单元局部温度按节点总温度算术平均/单节点取值（O(节点数) 标量循环），传入 `ccx_connection_nonlinear_internal` 后调用同一曲线求值函数；`nl_estimate_stiffness_scale` 复用同一局部温度计算，不引入新的线性求解或迭代方法。
+- 测试与验证：自建测试仅使用 C 标准库数学函数和既有断言框架；官方检索确认 `test/spring2.inp` 为唯一含 `*SPRING,NONLINEAR` 的官方输入且无三列温度曲线，未新增官方比较脚本或外部 Python 依赖；保持 SPOOLES/ARPACK 为唯一外部数值库，保持无 OpenMP/pthread。

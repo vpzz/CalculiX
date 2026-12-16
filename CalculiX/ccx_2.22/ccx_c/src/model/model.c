@@ -97,7 +97,13 @@ void ccx_model_free(CcxModel *model)
         free(model->distributions[i].entries);
     }
     for (i = 0; i < (size_t)model->spring_curve_count; ++i) {
+        size_t g;
+
         free(model->spring_curves[i].points);
+        for (g = 0; g < model->spring_curves[i].group_count; ++g) {
+            free(model->spring_curves[i].groups[g].points);
+        }
+        free(model->spring_curves[i].groups);
     }
     free(model->spring_curves);
     free(model->amplitudes);

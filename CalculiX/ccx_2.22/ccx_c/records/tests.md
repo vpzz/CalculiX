@@ -1,4 +1,4 @@
-# 阶段1至阶段9及阶段10至阶段61扩展测试登记与运行状态
+# 阶段1至阶段9及阶段10至阶段62扩展测试登记与运行状态
 
 当前阶段状态、未提交改动和下一次会话的接续入口见 `records/status.md`。
 
@@ -15,8 +15,8 @@ make -C CalculiX/ccx_2.22/ccx_c test
 ## 测试计数口径
 
 - 测试程序输出的“X 项检查”是 `tests/core/`、`tests/solids/`、`tests/structures/`、`tests/eigen/`、`tests/nlgeom/`、`tests/material/`、`tests/contact/`、`tests/dynamics/` 各测试程序（阶段52前为单个 `test_<name>.c`）中 `CHECK`/`REQUIRE` 宏实际执行的断言次数，以及 `tests/beam_section/test_beam_section.c` 和 `tests/hyperelastic/test_hyperelastic.c` 自身的检查次数；不是测试算例数量，也不是官方算例数量。
-- 很多检查位于单元、节点、自由度或积分点循环内部，因此一次测试函数会累计大量检查。例如 `test_structures` 程序有多个测试函数，当前累计 11693 次断言检查。
-- 当前干净构建后自建测试的断言次数为：`test_core` 1449、`test_solids` 10593、`test_structures` 11721、`test_eigen` 1958、`test_nlgeom` 6472、`test_material` 6405、`test_contact` 493、`test_dynamics` 1698、`test_beam_section` 78、`test_hyperelastic` 2511，合计 43378 次（阶段61更新）。
+- 很多检查位于单元、节点、自由度或积分点循环内部，因此一次测试函数会累计大量检查。例如 `test_structures` 程序有多个测试函数，当前累计 11721 次断言检查。
+- 当前干净构建后自建测试的断言次数为：`test_core` 1522、`test_solids` 10593、`test_structures` 11721、`test_eigen` 1958、`test_nlgeom` 6528、`test_material` 6405、`test_contact` 493、`test_dynamics` 1698、`test_beam_section` 78、`test_hyperelastic` 2511，合计 43507 次（阶段62更新）。
 - 官方算例由 `tests/run_official_truss.sh`、`tests/run_official_solids.sh`、`tests/run_official_structures.sh`、`tests/run_official_eigen.sh`、`tests/run_official_nlgeom.sh`、`tests/run_official_dynamics.sh` 和 `tests/run_official_pipe.sh` 单独运行，每个比较项输出独立 `PASS`，不计入上述自建断言次数。
 - 阶段9集成检查由 `tests/check_phase9_integration.py` 运行，输出 4 组 `PASS`，不计入上述 C 断言次数，也不计入官方算例比较项。
 
@@ -876,3 +876,11 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 计数：按 10 个测试程序实际输出 `test_core` 1449、`test_solids` 10593、`test_structures` 11721、`test_eigen` 1958、`test_nlgeom` 6472、`test_material` 6405、`test_contact` 493、`test_dynamics` 1698、`test_beam_section` 78、`test_hyperelastic` 2511；自建断言合计 43257→43378（+121）。
 - 官方 `beamfstrucdamp`：只读运行 `CalculiX/ccx_2.22/test/beamfstrucdamp.inp`（261 节点、32 个 C3D20R 单元、`*DAMPING,STRUCTURAL=0.03`、10 阶存储模态、`*STEADY STATE DYNAMICS 13000.,13200.` 默认 n=20/bias=3 产生 39 个频率点、N1 位移块 78 个），运行约 0.38 s；新增 `tests/compare_steady_examples.py`，解析参考与当前 `.dat` 的 STEP 1 十阶特征值表、STEP 2 参与坐标表频率标签序列及全部 N1 位移块（节点号、时间、vx/vy/vz），容差 rel `1e-4`/abs `1e-8`；接入 `tests/run_official_dynamics.sh` 末尾。实测特征值最大相对差 `3.814e-07`、频率点最大相对差 `1.985e-12`、位移最大绝对差 `1.770e-11`（显著分量 `|ref|>1e-6` 最大相对差 0，近零分量按 abs 1e-8 通过）、最大时间相对差 `3.844e-07`；输出两行 PASS，官方算例 37→38 个、脚本实际 PASS 比较 70→72 项、`make test` 总 PASS 行 74→76（含阶段9集成检查 4 行）。未修改既有算例容差或逻辑。
 - 验证：干净构建 `make -C CalculiX/ccx_2.22/ccx_c clean` 后完整 `make test` 无警告通过（阶段9集成检查 4 组通过）；`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"` 完整 `make test` 退出码 0 无 sanitizer 报错；恢复普通干净构建后再次完整 `make test` 通过。
+
+## 阶段62温度相关非线性弹簧 `*SPRING,NONLINEAR` 测试
+
+- 新增/扩展测试：扩展 `tests/core/test_core_spring_nonlinear.c`（新增 `test_spring_nonlinear_temperature_parser`、`test_spring_nonlinear_temperature_eval`，并在既有常数曲线断言中加入温度组字段检查、把旧“第三列温度拒绝”用例改为两列/三列混用错误；`test_core` 1449→1522，+73）与 `tests/nlgeom/test_nlgeom_spring_nonlinear.c`（新增 `test_spring_nonlinear_temperature_internal`、`test_spring_nonlinear_temperature_solves`、`test_spring_nonlinear_temperature_mixed`、`test_spring_nonlinear_temperature_rejections` 并同步既有 `nl_connection_internal` 调用温度参数；`test_nlgeom` 6472→6528，+56），在 `tests/core/test_core_common.h`/`test_core_main.c`、`tests/nlgeom/test_nlgeom_common.h`/`test_nlgeom_main.c` 新增原型与调用；未新增测试源文件，测试源文件数量与阶段61一致。其余 `test_solids` 10593、`test_structures` 11721、`test_eigen` 1958、`test_material` 6405、`test_contact` 493、`test_dynamics` 1698、`test_beam_section` 78、`test_hyperelastic` 2511 不变。
+- 解析/模型/求值覆盖（`test_core`）：SPRINGA/SPRING1/SPRING2 三列温度曲线正例、多温度组与每组多点保存（组温、点数、点数据）、`temperature_dependent`/`groups`/`points` 字段、模型校验与 `ccx_model_has_temperature_dependent_spring`/`ccx_model_spring_curve_is_temperature_dependent`、常值两列曲线兼容与组字段清零；混用两列/三列、温度组回退/重复、每组少于 2 点、少于 2 个温度组、组内位移重复/递减、字段数 1/4、非有限温度/力/位移、空数据、非弹簧 ELSET、重复定义、步内位置错误；温度曲线在各查询温度（低于首组、等于组温、组间比例、高于末组）、组内断点右侧斜率、端点常值零切线、软化曲线负切线插值、常值包装接口温度 0 等价、非有限温度/位移、索引错误与模型校验对温度组/点/容量/温度非有限的拒绝。
+- 非线性静力行为覆盖（`test_nlgeom`）：直接 `nl_connection_internal` 在给定局部温度下 SPRINGA/SPRING1/SPRING2 力与切线（含 SPRINGA 轴向/横向切线中心差分）；SPRINGA 无温度场默认初始温度 0、初始条件温度 50、两端不同温度 `*TEMPERATURE` 算术平均、`*STATIC,DIRECT` 四增量温度 ramp（解析位移 0.75/反力 -15/增量历史/DAT-FRD-STA-CVG 输出）、自动增量温度 ramp、`*AMPLITUDE` 组合、SPRING1 非零指定位移（反力 +10）、SPRING2 两节点平均温度（位移 -1/反力 +15）、温度曲线末点超载报错；温度相关弹簧与线性弹簧串联（初始温度 50）、与带 `*EXPANSION` 桁架及 `*TEMPERATURE` 组合、与实体零膨胀温度场及线性弹簧 k=20 等效一致、与高屈服塑性实体材料非线性温度场组合；线性弹簧+非线性温度载荷、线性弹簧+线性静力温度载荷、常值非线性曲线+温度载荷、温度曲线弹簧+线性静力、温度曲线弹簧+绑定/温度组合的明确拒绝及既有路径拒绝回归。
+- 计数与官方算例：按 10 个测试程序实际输出 `test_core` 1449→1522（+73）、`test_nlgeom` 6472→6528（+56），自建断言合计 43378→43507（+129）；官方算例保持 38 个、脚本实际 PASS 比较 72 项、`make test` 总 PASS 行 76（含阶段9集成检查 4 行），`spring2`/`spring7` 等既有比较全部 PASS；检索 `CalculiX/ccx_2.22/test/` 仅 `spring2.inp` 含 `*SPRING,NONLINEAR` 且为两列常值曲线，无三列温度曲线官方输入，未新增官方自动算例。
+- 验证：干净构建 `make -C CalculiX/ccx_2.22/ccx_c clean` 后完整 `make test` 无警告通过；`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"` 完整 `make test` 退出码 0 无 sanitizer 报错；恢复普通干净构建后再次完整 `make test` 通过；阶段9集成检查 4 组通过。

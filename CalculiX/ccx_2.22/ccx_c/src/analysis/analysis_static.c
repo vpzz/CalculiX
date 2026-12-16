@@ -394,6 +394,21 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
                       "非线性静力分析，不能按线性静力计算");
         return error->code;
     }
+    if (spec->temperature_count > 0) {
+        for (i = 0; i < (size_t)model->element_count; ++i) {
+            const CcxElementTypeInfo *connection_info =
+                ccx_element_type_info(model->elements[i].type);
+
+            if (connection_info != NULL &&
+                (connection_info->category == CCX_CATEGORY_SPRING ||
+                 connection_info->category == CCX_CATEGORY_DASHPOT)) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "线性弹簧或阻尼器等连接单元不支持温度载荷：%" PRId64,
+                              model->elements[i].id);
+                return error->code;
+            }
+        }
+    }
     if (model->amplitude_count > 0) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "*AMPLITUDE 仅支持几何/材料非线性增量静力分析");

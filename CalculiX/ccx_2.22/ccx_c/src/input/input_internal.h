@@ -165,6 +165,10 @@ typedef struct CcxParserState {
     CcxSpringCurvePoint *spring_points;                   /* 当前非线性弹簧曲线暂存点。 */
     size_t spring_point_count;                            /* 当前非线性弹簧曲线点数。 */
     size_t spring_point_capacity;                         /* 当前非线性弹簧曲线容量。 */
+    int spring_columns;                                   /* 当前非线性弹簧曲线列模式：0 未定，2 两列常值，3 三列温度。 */
+    CcxSpringCurveGroup *spring_groups;                   /* 当前温度相关曲线暂存温度组。 */
+    size_t spring_group_count;                            /* 当前暂存温度组数量。 */
+    size_t spring_group_capacity;                         /* 当前暂存温度组数组容量。 */
     int mass_completed;                                   /* 当前 *MASS 质量是否已写入模型。 */
     int beam_dims_read;                                   /* 梁截面尺寸行是否已读。 */
     int beam_shape;                                       /* 当前梁截面形状：1 矩形，2 圆，3 管，4 箱。 */
@@ -258,6 +262,7 @@ int parse_tie_data(CcxParserState *state, char *fields[], int count);
 int parse_kinematic_data(CcxParserState *state, char *fields[], int count);
 int parse_spring_data(CcxParserState *state, char *fields[], int count);
 int finish_spring_block(CcxParserState *state, size_t line);
+void spring_parser_reset(CcxParserState *state);
 int parse_dashpot_data(CcxParserState *state, char *fields[], int count);
 int parse_mass_data(CcxParserState *state, char *fields[], int count);
 int parse_frequency_data(CcxParserState *state, char *fields[], int count);

@@ -1539,6 +1539,6 @@ int ccx_input_parse_file(const char *path, CcxModel *model, CcxAnalysisSpec *spe
 cleanup:
     fclose(file);
     free(state.pending_sections);
-    free(state.spring_points);
+    spring_parser_reset(&state);
     return status;
 }

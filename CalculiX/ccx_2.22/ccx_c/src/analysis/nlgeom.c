@@ -174,7 +174,35 @@ static int nl_validate_geometry(const CcxModel *model,
                 return error->code;
             }
         }
-        if (spec->temperature_count > 0) {
+        if (spec->temperature_count > 0 &&
+            info->category == CCX_CATEGORY_SPRING) {
+            int curve_temperature_dependent = 0;
+
+            if (element->spring_nonlinear &&
+                element->spring_curve_index >= 0 &&
+                element->spring_curve_index < model->spring_curve_count &&
+                model->spring_curves[element->spring_curve_index]
+                    .temperature_dependent) {
+                curve_temperature_dependent = 1;
+            }
+            if (!curve_temperature_dependent) {
+                ccx_error_set(
+                    error, CCX_ERR_UNSUPPORTED, 0,
+                    element->spring_nonlinear
+                        ? "非线性静力温度载荷不支持常值非线性弹簧曲线"
+                          "（连接单元曲线无温度列）：%" PRId64
+                        : "非线性静力温度载荷不支持线性弹簧等连接单元：%" PRId64,
+                    element->id);
+                return error->code;
+            }
+            if (has_contact_constraint) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "非线性静力非实体单元温度载荷暂不支持与接触或"
+                              "绑定组合：%" PRId64,
+                              element->id);
+                return error->code;
+            }
+        } else if (spec->temperature_count > 0) {
             int temperature_category_supported =
                 ((info->category == CCX_CATEGORY_SOLID &&
                   (info->dimension == 3 ||

@@ -116,6 +116,7 @@ int ccx_connection_stiffness(const CcxElement *element,
  * model：模型；element：弹簧单元；coordinates：参考节点坐标数组；
  * u_local：长度 6*node_count 的局部节点位移；f_local：输出局部内力；
  * k_local：输出局部切线刚度，传 NULL 时跳过；error：错误对象。
+ * temperature：弹簧局部查询温度（节点总温度按单元约定平均或单节点值）。
  * SPRINGA 按当前长度与参考长度之差查力-位移曲线并包含轴向几何切线；
  * SPRING1/SPRING2 按指定全局自由度相对位移查曲线并保持固定方向。
  * 返回值：成功返回 CCX_OK，长度、自由度或曲线无效返回相应错误码。
@@ -124,6 +125,7 @@ int ccx_connection_nonlinear_internal(const CcxModel *model,
                                       const CcxElement *element,
                                       const double coordinates[][3],
                                       const double *u_local,
+                                      double temperature,
                                       double *f_local, double *k_local,
                                       CcxError *error)
 {
@@ -184,9 +186,9 @@ int ccx_connection_nonlinear_internal(const CcxModel *model,
         for (i = 0; i < 3; ++i) {
             direction[i] = dx[i] / length;
         }
-        status = ccx_model_spring_curve_eval(
-            model, element->spring_curve_index, length - length0, &fk,
-            &xk, error);
+        status = ccx_model_spring_curve_eval_temperature(
+            model, element->spring_curve_index, length - length0, temperature,
+            &fk, &xk, error);
         if (status != CCX_OK) {
             return status;
         }
@@ -228,9 +230,9 @@ int ccx_connection_nonlinear_internal(const CcxModel *model,
             return error->code;
         }
         slot = element->spring_dof1 - 1;
-        status = ccx_model_spring_curve_eval(
-            model, element->spring_curve_index, u_local[slot], &fk, &xk,
-            error);
+        status = ccx_model_spring_curve_eval_temperature(
+            model, element->spring_curve_index, u_local[slot], temperature,
+            &fk, &xk, error);
         if (status != CCX_OK) {
             return status;
         }
@@ -252,8 +254,9 @@ int ccx_connection_nonlinear_internal(const CcxModel *model,
         slot1 = element->spring_dof1 - 1;
         slot2 = 6 + element->spring_dof2 - 1;
         value = u_local[slot1] - u_local[slot2];
-        status = ccx_model_spring_curve_eval(
-            model, element->spring_curve_index, value, &fk, &xk, error);
+        status = ccx_model_spring_curve_eval_temperature(
+            model, element->spring_curve_index, value, temperature, &fk, &xk,
+            error);
         if (status != CCX_OK) {
             return status;
         }

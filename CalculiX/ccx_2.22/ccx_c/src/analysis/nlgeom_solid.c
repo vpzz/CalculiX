@@ -1198,14 +1198,16 @@ int nl_truss_internal(const CcxNlElementCache *cache,
 /*
  * 计算弹簧或阻尼器单元的当前位置内力和切线刚度。
  * cache：单元缓存；u_local：长度 6*node_count 的局部位移；f_local：输出局部内力；
- * k_local：输出局部切线，传 NULL 时跳过；error：错误对象。
+ * k_local：输出局部切线，传 NULL 时跳过；temperature：弹簧局部总温度；
+ * error：错误对象。
  * 返回值：成功返回 CCX_OK，长度无效或材料/截面缺失返回相应错误码。
  * 非线性弹簧按模型力-位移曲线计算内力和切线；线性 SPRINGA 按当前长度
  * 计算轴向力，线性 SPRING1/SPRING2 保持固定方向线性刚度。
  */
 int nl_connection_internal(const CcxNlElementCache *cache,
-                                  const double *u_local, double *f_local,
-                                  double *k_local, CcxError *error)
+                           const double *u_local, double *f_local,
+                           double *k_local, double temperature,
+                           CcxError *error)
 {
     const CcxElement *element = cache->element;
     const CcxElementTypeInfo *info = cache->info;
@@ -1241,7 +1243,7 @@ int nl_connection_internal(const CcxNlElementCache *cache,
         return ccx_connection_nonlinear_internal(
             cache->model, element,
             (const double (*)[3])cache->reference_coordinates, u_local,
-            f_local, k_local, error);
+            temperature, f_local, k_local, error);
     }
     if (element->type == CCX_ELEMENT_SPRINGA) {
         k = element->spring_stiffness;

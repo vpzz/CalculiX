@@ -152,7 +152,7 @@ int nl_solid_2d_nlgeom_supported(CcxElementType type);
 int nl_solid_2d_hyperelastic_supported(CcxElementType type);
 int nl_solid_internal(const CcxNlElementCache *cache, const double *u_local, double *f_local, double *k_local, CcxSolidPointResult *points, int *point_count, const CcxMaterialHistory *history, CcxMaterialHistory *trial_history, const double *nodal_temperature, const double *nodal_total_temperature, double time_increment, double step_time, CcxError *error);
 int nl_truss_internal(const CcxNlElementCache *cache, const double *u_local, double *f_local, double *k_local, const double *nodal_temperature_change, CcxError *error);
-int nl_connection_internal(const CcxNlElementCache *cache, const double *u_local, double *f_local, double *k_local, CcxError *error);
+int nl_connection_internal(const CcxNlElementCache *cache, const double *u_local, double *f_local, double *k_local, double temperature, CcxError *error);
 int nl_beam_local_deformation(const CcxNlElementCache *cache, const double *u_local, double *d_local, double axes_current[3][3], CcxError *error);
 int nl_shell_local_deformation(const CcxNlElementCache *cache, const double *u_local, double *d_local, double axes_current[3][3], CcxError *error);
 int nl_numerical_tangent( const CcxNlElementCache *cache, const double *u_local, double *f_local, double *k_local, int (*force_function)(const CcxNlElementCache *, const double *, double *, const double *, CcxError *), const double *nodal_temperature_change, CcxError *error);

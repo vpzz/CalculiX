@@ -210,6 +210,132 @@ static const CcxElementTypeInfo *property_element_info(CcxParserState *state,
 }
 
 /*
+ * 释放当前 *SPRING,NONLINEAR 的暂存曲线数据并清零计数。
+ * state：解析器状态；释放常值点数组、每个温度组的点数组和温度组数组，
+ * 并把列模式、点数和温度组计数复位。无返回值。
+ */
+void spring_parser_reset(CcxParserState *state)
+{
+    size_t g;
+
+    if (state == NULL) {
+        return;
+    }
+    for (g = 0; g < state->spring_group_count; ++g) {
+        free(state->spring_groups[g].points);
+    }
+    free(state->spring_groups);
+    state->spring_groups = NULL;
+    state->spring_group_count = 0;
+    state->spring_group_capacity = 0;
+    free(state->spring_points);
+    state->spring_points = NULL;
+    state->spring_point_count = 0;
+    state->spring_point_capacity = 0;
+    state->spring_columns = 0;
+}
+
+/*
+ * 向暂存温度相关曲线追加一个 (力,位移,温度) 数据点。
+ * state：解析器状态；force：弹簧力；displacement：相对位移；temperature：温度。
+ * 温度与当前温度组相同则追加到当前组；温度大于当前组则新建下一个温度组；
+ * 温度小于当前组温度明确报错。同一温度组内位移必须严格递增。所有数值有限性
+ * 由调用方先行检查；分配失败不破坏既有数据。
+ * 返回值：成功返回 CCX_OK，温度不递增、位移不递增或内存不足返回相应错误码。
+ */
+static int spring_group_append_point(CcxParserState *state, double force,
+                                     double displacement, double temperature)
+{
+    CcxSpringCurveGroup *group;
+    CcxSpringCurvePoint *new_points;
+    size_t new_capacity;
+
+    if (state->spring_group_count == 0) {
+        if (state->spring_group_capacity == 0) {
+            size_t capacity = 4;
+            CcxSpringCurveGroup *groups = (CcxSpringCurveGroup *)calloc(
+                capacity, sizeof(*groups));
+
+            if (groups == NULL) {
+                ccx_error_set(state->error, CCX_ERR_MEMORY, state->line,
+                              "分配非线性弹簧温度组暂存数组失败");
+                return state->error->code;
+            }
+            state->spring_groups = groups;
+            state->spring_group_capacity = capacity;
+        }
+        group = &state->spring_groups[0];
+        group->temperature = temperature;
+        group->points = NULL;
+        group->count = 0;
+        group->capacity = 0;
+        state->spring_group_count = 1;
+    } else {
+        group = &state->spring_groups[state->spring_group_count - 1];
+        if (temperature > group->temperature) {
+            if (state->spring_group_count == state->spring_group_capacity) {
+                size_t capacity = state->spring_group_capacity * 2;
+                CcxSpringCurveGroup *groups;
+
+                if (capacity < state->spring_group_capacity ||
+                    capacity > SIZE_MAX / sizeof(*groups)) {
+                    ccx_error_set(state->error, CCX_ERR_MEMORY, state->line,
+                                  "非线性弹簧温度组数量过大");
+                    return state->error->code;
+                }
+                groups = (CcxSpringCurveGroup *)realloc(
+                    state->spring_groups, capacity * sizeof(*groups));
+                if (groups == NULL) {
+                    ccx_error_set(state->error, CCX_ERR_MEMORY, state->line,
+                                  "分配非线性弹簧温度组暂存数组失败");
+                    return state->error->code;
+                }
+                state->spring_groups = groups;
+                state->spring_group_capacity = capacity;
+            }
+            group = &state->spring_groups[state->spring_group_count];
+            group->temperature = temperature;
+            group->points = NULL;
+            group->count = 0;
+            group->capacity = 0;
+            ++state->spring_group_count;
+        } else if (temperature < group->temperature) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "非线性弹簧温度组温度必须严格递增（不允许回退温度）");
+            return state->error->code;
+        }
+    }
+    if (group->count > 0 &&
+        !(displacement > group->points[group->count - 1].displacement)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "非线性弹簧曲线位移必须严格递增（不允许重复或递减）");
+        return state->error->code;
+    }
+    if (group->count == group->capacity) {
+        new_capacity = (group->capacity == 0) ? 8 : group->capacity * 2;
+        if (new_capacity < group->capacity ||
+            new_capacity > SIZE_MAX / sizeof(*new_points)) {
+            ccx_error_set(state->error, CCX_ERR_MEMORY, state->line,
+                          "非线性弹簧温度组点数过大");
+            return state->error->code;
+        }
+        new_points = (CcxSpringCurvePoint *)realloc(
+            group->points, new_capacity * sizeof(*new_points));
+        if (new_points == NULL) {
+            ccx_error_set(state->error, CCX_ERR_MEMORY, state->line,
+                          "分配非线性弹簧温度组数据点失败");
+            return state->error->code;
+        }
+        group->points = new_points;
+        group->capacity = new_capacity;
+    }
+    group->points[group->count].force = force;
+    group->points[group->count].displacement = displacement;
+    ++group->count;
+    return CCX_OK;
+}
+
+/*
  * 解析 *SPRING 的自由度行、线性刚度行或非线性力-位移曲线数据行。
  * 线性弹簧在刚度行写入模型；非线性弹簧暂存多行曲线点并在块结束时写入模型。
  * state：解析器状态；fields：数据字段；count：字段数量。
@@ -222,6 +348,7 @@ int parse_spring_data(CcxParserState *state, char *fields[], int count)
     double stiffness;
     double force;
     double displacement;
+    double temperature;
     int status;
     int needs_dofs;
 
@@ -268,12 +395,18 @@ int parse_spring_data(CcxParserState *state, char *fields[], int count)
             state->connection_has_dofs = 1;
             return CCX_OK;
         }
-        if (count != 2) {
+        if (count != 2 && count != 3) {
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                          count == 3
-                              ? "非线性弹簧暂不支持温度相关曲线，数据行只能给出 "
-                                "力和位移两列"
-                              : "非线性弹簧数据行需要力和位移两个字段");
+                          "非线性弹簧数据行需要力和位移两个字段，或力和位移、"
+                          "温度三个字段");
+            return state->error->code;
+        }
+        if (state->spring_columns == 0) {
+            state->spring_columns = count;
+        } else if (state->spring_columns != count) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "同一 *SPRING,NONLINEAR 块内不能混用两列常值曲线行和"
+                          "三列温度相关曲线行");
             return state->error->code;
         }
         if (!ccx_parse_double(fields[0], &force) ||
@@ -281,6 +414,19 @@ int parse_spring_data(CcxParserState *state, char *fields[], int count)
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                           "非线性弹簧力和位移必须为有限数");
             return state->error->code;
+        }
+        if (count == 3) {
+            if (!ccx_parse_double(fields[2], &temperature)) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "非线性弹簧温度必须为有限数");
+                return state->error->code;
+            }
+            status = spring_group_append_point(state, force, displacement,
+                                               temperature);
+            if (status != CCX_OK) {
+                return status;
+            }
+            return CCX_OK;
         }
         if (state->spring_point_count > 0 &&
             !(displacement >
@@ -369,6 +515,7 @@ int parse_spring_data(CcxParserState *state, char *fields[], int count)
 int finish_spring_block(CcxParserState *state, size_t line)
 {
     const CcxElementTypeInfo *info;
+    size_t g;
     int status;
     int needs_dofs;
 
@@ -393,19 +540,38 @@ int finish_spring_block(CcxParserState *state, size_t line)
                       "非线性弹簧 SPRING1/2 缺少整数自由度行");
         return state->error->code;
     }
-    if (state->spring_point_count < 2) {
-        ccx_error_set(state->error, CCX_ERR_INPUT, line,
-                      "非线性弹簧曲线至少需要 2 个数据点");
-        return state->error->code;
+    if (state->spring_columns == 3) {
+        if (state->spring_group_count < 2) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "非线性弹簧温度相关曲线至少需要 2 个温度组");
+            return state->error->code;
+        }
+        for (g = 0; g < state->spring_group_count; ++g) {
+            if (state->spring_groups[g].count < 2) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                              "非线性弹簧每个温度组至少需要 2 个数据点");
+                return state->error->code;
+            }
+        }
+        status = ccx_model_set_spring_nonlinear_temperature(
+            state->model, state->property_elset, state->connection_dof1,
+            state->connection_dof2, state->spring_groups,
+            state->spring_group_count, state->error);
+    } else {
+        if (state->spring_point_count < 2) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "非线性弹簧曲线至少需要 2 个数据点");
+            return state->error->code;
+        }
+        status = ccx_model_set_spring_nonlinear(
+            state->model, state->property_elset, state->connection_dof1,
+            state->connection_dof2, state->spring_points,
+            state->spring_point_count, state->error);
     }
-    status = ccx_model_set_spring_nonlinear(
-        state->model, state->property_elset, state->connection_dof1,
-        state->connection_dof2, state->spring_points,
-        state->spring_point_count, state->error);
     stamp_error_line(state);
     if (status == CCX_OK) {
         state->connection_completed = 1;
-        state->spring_point_count = 0;
+        spring_parser_reset(state);
     }
     return status;
 }
@@ -1120,7 +1286,7 @@ int handle_spring(CcxParserState *state, const CcxKeyword *keyword)
     state->connection_dof1 = 0;
     state->connection_dof2 = 0;
     state->connection_completed = 0;
-    state->spring_point_count = 0;
+    spring_parser_reset(state);
     begin_block(state, BLOCK_SPRING);
     return CCX_OK;
 }

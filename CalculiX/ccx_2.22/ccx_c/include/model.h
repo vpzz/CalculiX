@@ -32,14 +32,33 @@ typedef struct CcxSpringCurvePoint {
 } CcxSpringCurvePoint;
 
 /*
+ * 非线性弹簧温度相关曲线的单个温度组。
+ * temperature 为该组温度；points 为该温度下按位移严格递增的力-位移数据点；
+ * count 为点数，capacity 为点数组容量，points 由曲线拥有。
+ */
+typedef struct CcxSpringCurveGroup {
+    double temperature;               /* 该组温度。 */
+    CcxSpringCurvePoint *points;      /* 该温度下的力-位移数据点数组。 */
+    size_t count;                     /* 该组数据点数量。 */
+    size_t capacity;                  /* 该组点数组容量。 */
+} CcxSpringCurveGroup;
+
+/*
  * 非线性弹簧力-位移曲线。
- * points 由曲线拥有，count 为点数，capacity 为分配容量；
- * 区间内按位移分段线性插值，区间外保持端点力且切线为零。
+ * 常值曲线使用 points/count/capacity，temperature_dependent 为 0；
+ * 温度相关曲线使用 groups/group_count/group_capacity，temperature_dependent
+ * 为 1，groups 由曲线拥有，每个温度组包含自己的点数组。
+ * 区间内按位移分段线性插值，区间外保持端点力且切线为零；温度相关曲线先在
+ * 各温度组内按位移求值和切线，再按温度在相邻温度组间线性插值。
  */
 typedef struct CcxSpringCurve {
     CcxSpringCurvePoint *points;      /* 按位移严格递增的数据点数组。 */
     size_t count;                     /* 数据点数量。 */
     size_t capacity;                  /* 数据点数组容量。 */
+    int temperature_dependent;        /* 1 表示温度相关曲线，使用 groups。 */
+    CcxSpringCurveGroup *groups;      /* 温度组数组，模型拥有。 */
+    size_t group_count;               /* 温度组数量。 */
+    size_t group_capacity;            /* 温度组数组容量。 */
 } CcxSpringCurve;
 
 /*
@@ -794,11 +813,20 @@ int ccx_model_set_spring_nonlinear(CcxModel *model, const char *elset_name,
                                    int dof1, int dof2,
                                    const CcxSpringCurvePoint *points,
                                    size_t point_count, CcxError *error);
+int ccx_model_set_spring_nonlinear_temperature(
+    CcxModel *model, const char *elset_name, int dof1, int dof2,
+    const CcxSpringCurveGroup *groups, size_t group_count, CcxError *error);
 int ccx_model_validate_spring_curves(const CcxModel *model, CcxError *error);
 int ccx_model_has_nonlinear_spring(const CcxModel *model);
+int ccx_model_has_temperature_dependent_spring(const CcxModel *model);
+int ccx_model_spring_curve_is_temperature_dependent(const CcxModel *model,
+                                                    ccx_int curve_index);
 int ccx_model_spring_curve_eval(const CcxModel *model, ccx_int curve_index,
                                 double displacement, double *force,
                                 double *tangent, CcxError *error);
+int ccx_model_spring_curve_eval_temperature(
+    const CcxModel *model, ccx_int curve_index, double displacement,
+    double temperature, double *force, double *tangent, CcxError *error);
 int ccx_model_set_dashpot(CcxModel *model, const char *elset_name,
                           int dof1, int dof2, double coefficient,
                           CcxError *error);

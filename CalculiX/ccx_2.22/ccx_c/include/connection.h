@@ -13,6 +13,7 @@ int ccx_connection_nonlinear_internal(const CcxModel *model,
                                       const CcxElement *element,
                                       const double coordinates[][3],
                                       const double *u_local,
+                                      double temperature,
                                       double *f_local, double *k_local,
                                       CcxError *error);
 

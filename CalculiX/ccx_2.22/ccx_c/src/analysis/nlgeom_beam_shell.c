@@ -440,6 +440,38 @@ static int nl_shell_internal(const CcxNlElementCache *cache,
 }
 
 /*
+ * 计算连接单元（弹簧）的局部查询温度。
+ * cache：连接单元缓存；nodal_total_temperature：长度 node_count 的节点总温度
+ * 数组，传 NULL 时回退到模型节点初始温度。
+ * SPRINGA/SPRING2 取两节点温度算术平均，SPRING1 取单节点温度；通用按单元
+ * 节点数取算术平均以实现上述约定。
+ * 返回值：局部温度。
+ */
+static double nl_connection_temperature(
+    const CcxNlElementCache *cache, const double *nodal_total_temperature)
+{
+    const CcxElement *element = cache->element;
+    int node_count = element->node_count;
+    double sum = 0.0;
+    int a;
+
+    if (node_count <= 0) {
+        return 0.0;
+    }
+    for (a = 0; a < node_count; ++a) {
+        if (nodal_total_temperature != NULL) {
+            sum += nodal_total_temperature[a];
+        } else if (cache->model != NULL &&
+                   element->node_index[a] >= 0 &&
+                   element->node_index[a] < cache->model->node_count) {
+            sum += cache->model->nodes[element->node_index[a]]
+                       .initial_temperature;
+        }
+    }
+    return sum / (double)node_count;
+}
+
+/*
  * 按单元类别分派并计算当前位置内力和切线刚度。
  * cache：单元缓存；u_local：局部自由度向量；f_local：输出内力；
  * k_local：输出切线，传 NULL 时跳过；history：已提交的积分点材料历史；
@@ -480,7 +512,10 @@ int nl_element_internal(const CcxNlElementCache *cache,
     }
     if (category == CCX_CATEGORY_SPRING ||
         category == CCX_CATEGORY_DASHPOT) {
-        return nl_connection_internal(cache, u_local, f_local, k_local, error);
+        double temperature = nl_connection_temperature(
+            cache, nodal_total_temperature);
+        return nl_connection_internal(cache, u_local, f_local, k_local,
+                                      temperature, error);
     }
     ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "几何非线性单元类别不支持");
     return error->code;
