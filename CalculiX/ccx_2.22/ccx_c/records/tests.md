@@ -1196,3 +1196,10 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 计数：`test_contact` 693→758 项（+65）；自建断言合计 52187→52252 项（`test_core` 3200、`test_solids` 11727、`test_structures` 12002、`test_eigen` 1990、`test_nlgeom` 6573、`test_material` 6586、`test_contact` 758、`test_dynamics` 6827、`test_beam_section` 78、`test_hyperelastic` 2511）。
 - 官方检索：`test/ring1`–`ring4`（面-面接触、NLGEOM、温度/热膨胀、耦合温度-位移/生热）、`bolt`（CAX8R/CPS8R、NLGEOM、EXPONENTIAL、温度）、`plate`（CPS8R、NLGEOM、面-面）、`thread`（面-面、预应力截面、TIE/EQUATION）均依赖未支持或大组合，未新增官方自动比较；官方算例保持 97 个、脚本实际 PASS 比较 205 项、`make test` 总 PASS 行 209（含阶段9集成检查 4 行）。
 - 验证：普通干净构建完整 `make test`（209 PASS 行）通过；ASan/UBSan 完整 `make test` 退出码 0 无 sanitizer 报错；恢复普通干净构建再次完整 `make test` 通过；阶段9集成检查 4 组通过；既有 3D 接触/绑定全部回归。
+
+## 阶段101 薄膜单元测试更新
+
+- 新增测试源：`tests/core/test_core_stage101.c`（173 行，`test_stage101_membrane_parser`）、`tests/structures/test_structures_membrane.c`（322 行，`test_membrane_structures`）、`tests/nlgeom/test_nlgeom_membrane.c`（159 行，`test_nlgeom_membrane`），登记于对应 `common.h`/`main.c` 与 `Makefile`；测试 `.c` 源文件由 154 个增至 157 个，内部共享头保持 8 个。
+- 覆盖内容：类型表节点数/3 平移自由度/积分点数；`*MEMBRANE SECTION` 正例（M3D3/M3D4/M3D8、OFFSET 缺省/0、厚度保存、步内 `*CONTROLS` 两行参数保存）与负例（M3D6/M3D4R/M3D8R、未知/空 ELSET、未知材料、0/负/缺失厚度、OFFSET 非零、未知选项、缺 MATERIAL、多余数据、步后位置、压力、频率/屈曲/动力、刚性体、非平面初始几何）；单轴解析拉伸（M3D3/M3D4/M3D8 位移、泊松收缩、反力合力、积分点/节点应力应变）、倾斜 45° 平面全指定位移应力应变旋转解析、自由/约束热膨胀解析、重力/离心反力解析、一致质量矩阵总和与对称性；NLGEOM 小载荷与线性一致、均匀大伸缩 Green-Lagrange 应变与二阶 PK 应力解析、四象限固定方膜中心横向载荷收敛/支反力平衡/对称性与载荷加倍挠度非线性刚化趋势。
+- 自建断言：`test_core` 3200→3251（+51）、`test_structures` 12002→12091（+89）、`test_nlgeom` 6573→6592（+19），其余不变；合计 52252→52411 项（+159）。
+- 官方算例保持 97 个、脚本实际 PASS 比较 205 项、`make test` 总 PASS 行 209（含阶段9集成检查 4 行）；新增官方 membrane1/2/3 仅手工运行核验，不修改官方脚本/计数（原因见 features/limitations/status）。

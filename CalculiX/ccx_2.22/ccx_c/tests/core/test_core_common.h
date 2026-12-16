@@ -140,5 +140,6 @@ void test_plane8r_type_and_parser(void);
 void test_stage96_nodal_thickness_parser(void);
 void test_stage97_me_output(void);
 void test_stage98_energy_boundary(void);
+void test_stage101_membrane_parser(void);
 
 #endif /* TEST_CORE_COMMON_H */

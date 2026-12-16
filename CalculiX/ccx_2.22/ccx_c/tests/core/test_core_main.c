@@ -103,6 +103,7 @@ int main(int argc, char **argv)
     test_stage96_nodal_thickness_parser();
     test_stage97_me_output();
     test_stage98_energy_boundary();
+    test_stage101_membrane_parser();
     if (g_failures != 0) {
         fprintf(stderr, "模块测试失败：%d/%d 项检查未通过\n", g_failures,
                 g_checks);

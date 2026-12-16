@@ -68,7 +68,8 @@ int nl_prepare_result(CcxNlWorkspace *workspace,
             info->category == CCX_CATEGORY_BEAM) {
             ip_count = 1;
         } else if (info->category == CCX_CATEGORY_SOLID ||
-                   info->category == CCX_CATEGORY_SHELL) {
+                   info->category == CCX_CATEGORY_SHELL ||
+                   info->category == CCX_CATEGORY_MEMBRANE) {
             ip_count = info->integration_point_count;
         } else {
             ip_count = 0;
@@ -195,7 +196,8 @@ int nl_collect_element_results(CcxNlWorkspace *workspace,
         }
         if (info->category == CCX_CATEGORY_TRUSS ||
             info->category == CCX_CATEGORY_BEAM ||
-            info->category == CCX_CATEGORY_SHELL) {
+            info->category == CCX_CATEGORY_SHELL ||
+            info->category == CCX_CATEGORY_MEMBRANE) {
             status = nl_update_element_temperature_material(
                 cache, workspace->temperature_total, error);
             if (status != CCX_OK) {
@@ -467,6 +469,72 @@ int nl_collect_element_results(CcxNlWorkspace *workspace,
                     result->nodal_mechanical_strain[node_index * 6 +
                                                      (size_t)c] +=
                         local_strain[c] - thermal_strain[c];
+                }
+                node_weights[node_index] += 1.0;
+            }
+        } else if (info->category == CCX_CATEGORY_MEMBRANE) {
+            int membrane_ip = 0;
+            double local_nodal_membrane_stress[6] = {0.0, 0.0, 0.0,
+                                                     0.0, 0.0, 0.0};
+            double local_nodal_membrane_strain[6] = {0.0, 0.0, 0.0,
+                                                     0.0, 0.0, 0.0};
+            double local_nodal_membrane_mechanical[6] = {0.0, 0.0, 0.0,
+                                                        0.0, 0.0, 0.0};
+            double membrane_volume = 0.0;
+            double membrane_internal_energy = 0.0;
+            status = nl_membrane_internal(
+                cache, local_displacement, workspace->local_f, NULL, points,
+                &membrane_ip, local_temperature, 0.0, 0.0, error);
+            if (status != CCX_OK) {
+                free(node_weights);
+                return status;
+            }
+            for (b = 0; b < membrane_ip; ++b) {
+                double energy = 0.5 *
+                    (points[b].stress[0] * points[b].mechanical_strain[0] +
+                     points[b].stress[1] * points[b].mechanical_strain[1] +
+                     points[b].stress[2] * points[b].mechanical_strain[2] +
+                     points[b].stress[3] * points[b].mechanical_strain[3] +
+                     points[b].stress[4] * points[b].mechanical_strain[4] +
+                     points[b].stress[5] * points[b].mechanical_strain[5]);
+                for (c = 0; c < 6; ++c) {
+                    result->element_stress[
+                        ((size_t)offset + (size_t)b) * 6 + (size_t)c] =
+                        points[b].stress[c];
+                    result->element_strain[
+                        ((size_t)offset + (size_t)b) * 6 + (size_t)c] =
+                        points[b].strain[c];
+                    result->element_mechanical_strain[
+                        ((size_t)offset + (size_t)b) * 6 + (size_t)c] =
+                        points[b].mechanical_strain[c];
+                    local_nodal_membrane_stress[c] += points[b].stress[c];
+                    local_nodal_membrane_strain[c] += points[b].strain[c];
+                    local_nodal_membrane_mechanical[c] +=
+                        points[b].mechanical_strain[c];
+                }
+                result->element_energy_density[
+                    (size_t)offset + (size_t)b] = energy;
+                membrane_internal_energy += points[b].weight * energy;
+                membrane_volume += points[b].weight;
+            }
+            for (c = 0; c < 6; ++c) {
+                local_nodal_membrane_stress[c] /= (double)membrane_ip;
+                local_nodal_membrane_strain[c] /= (double)membrane_ip;
+                local_nodal_membrane_mechanical[c] /= (double)membrane_ip;
+            }
+            result->element_internal_energy[element_index] =
+                membrane_internal_energy;
+            result->element_volume[element_index] = membrane_volume;
+            for (a = 0; a < element->node_count; ++a) {
+                ccx_int node_index = element->node_index[a];
+                for (c = 0; c < 6; ++c) {
+                    result->nodal_stress[node_index * 6 + (size_t)c] +=
+                        local_nodal_membrane_stress[c];
+                    result->nodal_strain[node_index * 6 + (size_t)c] +=
+                        local_nodal_membrane_strain[c];
+                    result->nodal_mechanical_strain[node_index * 6 +
+                                                     (size_t)c] +=
+                        local_nodal_membrane_mechanical[c];
                 }
                 node_weights[node_index] += 1.0;
             }

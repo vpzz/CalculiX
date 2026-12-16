@@ -48,6 +48,7 @@ COMMON_SOURCES = \
 	src/elements/beam_loads.c \
 	src/elements/beam_section.c \
 	src/elements/shell.c \
+	src/elements/membrane.c \
 	src/elements/shell_orientation.c \
 	src/elements/shell_composite.c \
 	src/elements/shell_loads.c \
@@ -79,11 +80,13 @@ COMMON_SOURCES = \
 	src/analysis/nlgeom_kinematics.c \
 	src/analysis/nlgeom_solid.c \
 	src/analysis/nlgeom_beam_shell.c \
+	src/analysis/nlgeom_membrane.c \
 	src/analysis/nlgeom_results.c \
 	src/input/input.c \
 	src/input/input_mesh.c \
 	src/input/input_material.c \
 	src/input/input_section.c \
+	src/input/input_controls.c \
 	src/input/input_dashpot.c \
 	src/input/input_load.c \
 	src/input/input_equation.c \
@@ -146,6 +149,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_stage96.c \
 	tests/core/test_core_stage97.c \
 	tests/core/test_core_stage98.c \
+	tests/core/test_core_stage101.c \
 	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_HEADER = tests/solids/test_solids_common.h
@@ -188,6 +192,7 @@ STRUCT_TEST_SOURCES = \
 	tests/structures/test_structures_shell_composite.c \
 	tests/structures/test_structures_perturbation.c \
 	tests/structures/test_structures_stage90.c \
+	tests/structures/test_structures_membrane.c \
 	tests/structures/test_structures_main.c
 STRUCT_TEST_BIN = $(TEST_DIR)/test_structures
 EIGEN_TEST_HEADER = tests/eigen/test_eigen_common.h
@@ -225,6 +230,7 @@ NLGEOM_TEST_SOURCES = \
 	tests/nlgeom/test_nlgeom_anisotropic_expansion.c \
 	tests/nlgeom/test_nlgeom_plane8r.c \
 	tests/nlgeom/test_nlgeom_follower_pressure.c \
+	tests/nlgeom/test_nlgeom_membrane.c \
 	tests/nlgeom/test_nlgeom_main.c
 NLGEOM_TEST_BIN = $(TEST_DIR)/test_nlgeom
 MATERIAL_TEST_HEADER = tests/material/test_material_common.h

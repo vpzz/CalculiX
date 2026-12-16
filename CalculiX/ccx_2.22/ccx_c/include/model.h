@@ -316,7 +316,8 @@ typedef struct CcxAmplitude {
 typedef enum CcxSectionKind {
     CCX_SECTION_SOLID = 0,
     CCX_SECTION_BEAM = 1,
-    CCX_SECTION_SHELL = 2
+    CCX_SECTION_SHELL = 2,
+    CCX_SECTION_MEMBRANE = 3
 } CcxSectionKind;
 
 #define CCX_SHELL_MAX_LAYERS 100
@@ -924,6 +925,10 @@ int ccx_model_add_shell_section_oriented(CcxModel *model,
                                          double offset,
                                          ccx_int orientation_index,
                                          CcxError *error);
+int ccx_model_add_membrane_section(CcxModel *model, const char *elset_name,
+                                   const char *material_name, double thickness,
+                                   CcxError *error);
+int ccx_model_has_membrane(const CcxModel *model);
 int ccx_model_add_shell_section_composite(CcxModel *model,
                                           const char *elset_name,
                                           ccx_int default_orientation_index,

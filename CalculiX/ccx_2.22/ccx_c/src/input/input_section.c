@@ -1672,3 +1672,86 @@ int resolve_pending_sections(CcxParserState *state)
     }
     return CCX_OK;
 }
+
+/*
+ * 处理 *MEMBRANE SECTION 关键字：读取薄膜截面的单元集合、材料和零偏移选项。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ * 仅支持 ELSET、MATERIAL 与 OFFSET=0；NODAL THICKNESS、COMPOSITE、ORIENTATION
+ * 等未支持选项通过 allowed 列表明确拒绝；关键字必须位于 *STEP 之前。
+ */
+int handle_membrane_section(CcxParserState *state,
+                                  const CcxKeyword *keyword)
+{
+    static const char *const allowed[] = {"ELSET", "MATERIAL", "OFFSET"};
+    const char *elset;
+    const char *material;
+    const char *offset;
+    double offset_value = 0.0;
+    int status;
+
+    if (state->spec->has_step) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*MEMBRANE SECTION 必须位于 *STEP 之前");
+        return state->error->code;
+    }
+    status = validate_options(keyword, allowed,
+                              sizeof(allowed) / sizeof(allowed[0]), state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    elset = find_option(keyword, "ELSET");
+    material = find_option(keyword, "MATERIAL");
+    if (elset == NULL || material == NULL) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*MEMBRANE SECTION 需要 ELSET 和 MATERIAL 选项");
+        return state->error->code;
+    }
+    offset = find_option(keyword, "OFFSET");
+    if (offset != NULL && !ccx_parse_double(offset, &offset_value)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "薄膜截面 OFFSET 必须为有限数");
+        return state->error->code;
+    }
+    if (offset_value != 0.0) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "薄膜截面暂只支持 OFFSET=0（非零偏移未实现）");
+        return state->error->code;
+    }
+    if (strlen(elset) >= sizeof(state->section_elset) ||
+        strlen(material) >= sizeof(state->section_material)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*MEMBRANE SECTION 名称过长");
+        return state->error->code;
+    }
+    snprintf(state->section_elset, sizeof(state->section_elset), "%s", elset);
+    snprintf(state->section_material, sizeof(state->section_material), "%s",
+             material);
+    state->section_offset = 0.0;
+    begin_block(state, BLOCK_MEMBRANE_SECTION);
+    return CCX_OK;
+}
+
+/*
+ * 解析 *MEMBRANE SECTION 的厚度数据行并立即建立薄膜截面。
+ * state：解析器状态；fields：数据字段；count：字段数量。
+ * 返回值：成功返回 CCX_OK，厚度非正/非有限或字段数不符返回相应错误码。
+ */
+int parse_membrane_section_data(CcxParserState *state, char *fields[],
+                                      int count)
+{
+    double thickness;
+    int status;
+
+    if (count != 1 || !ccx_parse_double(fields[0], &thickness) ||
+        !isfinite(thickness) || !(thickness > 0.0)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*MEMBRANE SECTION 需要且只能给出一个正的有限厚度");
+        return state->error->code;
+    }
+    status = ccx_model_add_membrane_section(
+        state->model, state->section_elset, state->section_material,
+        thickness, state->error);
+    stamp_error_line(state);
+    return status;
+}

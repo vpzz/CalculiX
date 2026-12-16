@@ -1073,7 +1073,8 @@ static int mass_node_geometry_class(const CcxModel *model,
         } else if (info->category == CCX_CATEGORY_SOLID ||
                    info->category == CCX_CATEGORY_TRUSS ||
                    info->category == CCX_CATEGORY_BEAM ||
-                   info->category == CCX_CATEGORY_SHELL) {
+                   info->category == CCX_CATEGORY_SHELL ||
+                   info->category == CCX_CATEGORY_MEMBRANE) {
             mask |= 4;
         }
     }
@@ -1094,6 +1095,7 @@ int ccx_analysis_validate_model(const CcxModel *model,
     CcxSolidGeometry solid_geometry;
     CcxBeamGeometry beam_geometry;
     CcxShellGeometry shell_geometry;
+    CcxMembraneGeometry membrane_geometry;
     const CcxElement *element;
     const CcxSection *section;
     const CcxElementTypeInfo *info;
@@ -1443,6 +1445,33 @@ int ccx_analysis_validate_model(const CcxModel *model,
                                      error) != CCX_OK) {
                 return error->code;
             }
+        } else if (info->category == CCX_CATEGORY_MEMBRANE) {
+            if (section->kind != CCX_SECTION_MEMBRANE) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "薄膜单元缺少薄膜截面：%" PRId64, element->id);
+                return error->code;
+            }
+            if (!material->elastic_defined || material->hyperelastic_defined ||
+                material->hyperfoam_defined || material->plastic_defined ||
+                material->creep_defined || material->johnson_cook_defined ||
+                material->elastic_type != CCX_ELASTIC_ISOTROPIC) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "薄膜单元只支持各向同性线弹性材料：%" PRId64,
+                              element->id);
+                return error->code;
+            }
+            if (material->expansion_defined &&
+                material->expansion_type != CCX_EXPANSION_ISOTROPIC) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "薄膜单元只支持各向同性热膨胀：%" PRId64,
+                              element->id);
+                return error->code;
+            }
+            if (build_membrane_geometry(model, element, section,
+                                        &membrane_geometry,
+                                        error) != CCX_OK) {
+                return error->code;
+            }
         } else {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "单元类别不支持");
             return error->code;
@@ -1537,9 +1566,10 @@ int ccx_analysis_validate_model(const CcxModel *model,
             if (info->category != CCX_CATEGORY_SOLID &&
                 info->category != CCX_CATEGORY_BEAM &&
                 info->category != CCX_CATEGORY_SHELL &&
-                info->category != CCX_CATEGORY_MASS) {
+                info->category != CCX_CATEGORY_MASS &&
+                info->category != CCX_CATEGORY_MEMBRANE) {
                 ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                              "GRAV 体力只作用于实体、梁、壳和 MASS "
+                              "GRAV 体力只作用于实体、梁、壳、薄膜和 MASS "
                               "点质量单元");
                 return error->code;
             }
@@ -1565,9 +1595,10 @@ int ccx_analysis_validate_model(const CcxModel *model,
                 info->category != CCX_CATEGORY_TRUSS &&
                 info->category != CCX_CATEGORY_BEAM &&
                 info->category != CCX_CATEGORY_SHELL &&
-                info->category != CCX_CATEGORY_MASS) {
+                info->category != CCX_CATEGORY_MASS &&
+                info->category != CCX_CATEGORY_MEMBRANE) {
                 ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                              "CENTRIF 离心载荷只作用于实体、桁架、梁、壳和 "
+                              "CENTRIF 离心载荷只作用于实体、桁架、梁、壳、薄膜和 "
                               "MASS 点质量单元");
                 return error->code;
             }
@@ -1788,7 +1819,8 @@ int ccx_analysis_build_active_mask(const CcxModel *model,
                     mask[base + 1] = 1;
                     mask[base + 2] = 1;
                 }
-            } else if (info->category == CCX_CATEGORY_TRUSS) {
+            } else if (info->category == CCX_CATEGORY_TRUSS ||
+                       info->category == CCX_CATEGORY_MEMBRANE) {
                 mask[base + 0] = 1;
                 mask[base + 1] = 1;
                 mask[base + 2] = 1;
@@ -1816,4 +1848,23 @@ int ccx_analysis_build_active_mask(const CcxModel *model,
     }
     *active = mask;
     return CCX_OK;
+}
+
+/*
+ * 由模型节点、薄膜截面构造薄膜单元参考几何对象。
+ * model：模型；element：薄膜单元；section：薄膜截面（area 为厚度）；
+ * geometry：输出几何；error：错误对象。
+ * 返回值：成功返回 CCX_OK；节点不足、平面性超差或厚度无效返回错误码。
+ */
+int build_membrane_geometry(const CcxModel *model,
+                            const CcxElement *element,
+                            const CcxSection *section,
+                            CcxMembraneGeometry *geometry, CcxError *error)
+{
+    double coordinates[CCX_MAX_ELEMENT_NODES][3];
+
+    element_coordinates(model, element, coordinates);
+    return ccx_membrane_geometry_init(
+        element->type, (const double (*)[3])coordinates, element->node_count,
+        section->area, geometry, error);
 }

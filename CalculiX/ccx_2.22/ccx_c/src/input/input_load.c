@@ -563,6 +563,11 @@ static int add_dload_for_element(CcxParserState *state, const CcxElement *elemen
         return status;
     }
     if (ccx_names_equal(label, "P")) {
+        if (info->category == CCX_CATEGORY_MEMBRANE) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, state->line,
+                          "薄膜单元不支持压力载荷（*DLOAD P）");
+            return error->code;
+        }
         if (info->category != CCX_CATEGORY_SHELL) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, state->line,
                           "标签 P 只用于壳单元");
@@ -588,6 +593,11 @@ static int add_dload_for_element(CcxParserState *state, const CcxElement *elemen
             stamp_error_line(state);
         }
         return status;
+    }
+    if (info->category == CCX_CATEGORY_MEMBRANE) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, state->line,
+                      "薄膜单元不支持压力载荷（*DLOAD %s）", label);
+        return error->code;
     }
     if (info->category != CCX_CATEGORY_SOLID) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, state->line,
@@ -638,6 +648,11 @@ static int apply_pressure_node_to_element(CcxParserState *state,
     if (info == NULL) {
         ccx_error_set(state->error, CCX_ERR_MODEL, state->line,
                       "*DLOAD P?NP 目标单元类型无效");
+        return state->error->code;
+    }
+    if (info->category == CCX_CATEGORY_MEMBRANE) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "薄膜单元不支持压力载荷（*DLOAD P%dNP）", face);
         return state->error->code;
     }
     if (info->category == CCX_CATEGORY_SHELL) {

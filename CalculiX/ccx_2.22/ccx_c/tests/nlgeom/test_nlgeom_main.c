@@ -93,6 +93,7 @@ int main(int argc, char *argv[])
     test_nlgeom_anisotropic_expansion_rejections();
     test_plane8r_nlgeom_and_plastic();
     test_nlgeom_follower_pressure();
+    test_nlgeom_membrane();
     if (g_nl_failures == 0) {
         printf("几何非线性测试通过：%d 项检查\n", g_nl_checks);
     } else {

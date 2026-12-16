@@ -484,6 +484,14 @@ int handle_element(CcxParserState *state, const CcxKeyword *keyword)
         return state->error->code;
     }
     if (!ccx_element_type_from_name(type, &state->active_element_type)) {
+        if (ccx_names_equal(type, "M3D6") ||
+            ccx_names_equal(type, "M3D4R") ||
+            ccx_names_equal(type, "M3D8R")) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "薄膜单元类型 %s 尚未支持（仅支持 M3D3/M3D4/M3D8）",
+                          type);
+            return state->error->code;
+        }
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                       "不支持单元类型：%s", type);
         return state->error->code;

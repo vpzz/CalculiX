@@ -233,6 +233,10 @@ typedef struct CcxSectionPrintRequest {
 typedef struct CcxAnalysisSpec {
     int has_step;                               /* 是否已读取 *STEP。 */
     int has_static;                             /* 是否已读取 *STATIC。 */
+    int controls_time_incrementation;           /* 是否读取 *CONTROLS,TIME INCREMENTATION。 */
+    int controls_i0;                            /* 控制参数 i0（最大迭代次数），0 表示未给出。 */
+    int controls_integer[8];                    /* 第一行时间增量控制整数参数。 */
+    double controls_real[8];                    /* 第二行时间增量控制实数参数。 */
     int step_closed;                            /* 是否已读取 *END STEP。 */
     double step_time;                           /* 分析步时间，阶段3固定为 1。 */
 

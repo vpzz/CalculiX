@@ -781,3 +781,11 @@
 - 测度语义：二维从节点代表面积采用 lumped tributary 长度乘节点厚度或 `2πr`（与轴对称单元一致节点力分布在有限网格上存在离散差异，测试按节点力/压力解析与总力平衡验证）；`*SURFACE` 二维线边法向仍自动由单元面 orientation 外翻，不提供显式方向选项；轴对称为全 360° `2πr` 测度，轴对称从节点半径必须为正。
 - 官方算例：`ring1`–`ring4`、`bolt`、`plate`、`thread` 均依赖面-面接触、NLGEOM、耦合温度位移/`*GAP HEAT GENERATION`、`*PRE-TENSION SECTION`、TIE/EQUATION 等未支持组合，未接入自动比较；保持官方算例 97 个、脚本实际 PASS 比较 205 项、`make test` 总 PASS 行 209（含阶段9集成检查 4 行）。
 - 计数与验证：自建断言 52187→52252 项（`test_contact` 693→758，其余不变）；普通与 ASan/UBSan 干净构建完整测试及恢复普通干净构建复测均通过；未创建提交或推送。
+
+## 阶段101 薄膜单元限制更新
+
+- 已支持：`M3D3/M3D4/M3D8` 与 `*MEMBRANE SECTION`（厚度、OFFSET=0）、线性静力与 `*STEP,NLGEOM` 总拉格朗日几何非线性静力、集中载荷、重力/离心、温度热膨胀、一致质量矩阵 API、DAT/FRD 原生节点/单元输出，以及 `*CONTROLS,PARAMETERS=TIME INCREMENTATION` 的解析与 `i0` 迭代上限应用。
+- 未实现/明确拒绝：`M3D6`、`M3D4R`、`M3D8R`；`*MEMBRANE SECTION` 的 `NODAL THICKNESS`、`COMPOSITE`、`ORIENTATION`/材料方向、非零 `OFFSET`；各向异性/正交各向异性/工程常数弹性、塑性、循环硬化、蠕变、超弹性、泡沫、Johnson-Cook、各向异性/正交热膨胀；薄膜与压力 `*DLOAD`/`*DSLOAD`、`*CONTACT PAIR`、`*TIE`、`*RIGID BODY` 及 *SURFACE 薄膜面组合；薄膜模型的模态、屈曲、隐式/显式动力、模态动力、稳态频响及预载/第二分析步路径；薄膜与耦合/运动耦合/分布耦合等未专门验证组合（`*KINEMATIC` 转动自由度仍仅允许梁/壳）。`*CONTROLS` 除 `i0` 外的增量控制参数仅校验保存，不改变既有增量/线搜索/回退默认策略。
+- 数值语义：线性小应变薄膜局部面外位移没有刚度，面外自由度未约束或奇异时保持既有悬空/奇异自由度报错；NLGEOM 初始平面横向加载依赖切线对角正则与既有线搜索启动，收敛结果不动点仍满足原始残差；薄膜厚度方向弯曲刚度为 0（与官方将薄膜展开成单层 C3D8 含弯曲刚度的参考不同）；线性结果静态 FRD 应变沿用既有工程剪应变输出约定；`*EL PRINT ENER/ELSE/EVOL` 输出仍仅限实体单元（薄膜结果数组内部已填充能量/体积字段但 DAT 输出路径报仅支持实体）；`*EL FILE` 的 THE/ME 与非线性结果输出沿用既有通用路径限制。
+- 官方算例：membrane1/2/3 可手工完整运行；未接入 `tests/run_official_*.sh` 自动比较（参考 FRD 为官方展开 3D C3D8 实体网格、复制节点且含厚度方向弯曲刚度，本实现为零弯曲原生薄膜网格，无法逐块比较；membrane2 小载荷中心挠度与参考相差约 0.096%，membrane1/3 大变形差异主要来自参考实体厚度弯曲刚度），保持官方算例 97 个、脚本 PASS 205 项、`make test` PASS 行 209。
+- 计数：新增测试使 `test_core` 3251、`test_structures` 12091、`test_nlgeom` 6592，自建断言合计 52411 项（+159）；其余测试程序计数不变。

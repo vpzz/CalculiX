@@ -13,6 +13,7 @@
 #include "element.h"
 #include "material.h"
 #include "material_nl.h"
+#include "membrane.h"
 #include "shell.h"
 #include "solver.h"
 #include <math.h>
@@ -45,6 +46,7 @@ typedef struct CcxNlElementCache {
     CcxTrussGeometry truss;                 /* 桁架参考几何。 */
     CcxBeamGeometry beam;                   /* 梁参考几何。 */
     CcxShellGeometry shell;                 /* 壳参考几何。 */
+    CcxMembraneGeometry membrane;           /* 薄膜参考几何。 */
     double *local_stiffness;                /* 梁/壳参考局部刚度，行主序存储。 */
     int symmetrize_tangent;                 /* 是否把数值切线对称化。 */
     int integration_point_count;            /* 实体单元积分点数量，非实体为 0。 */
@@ -155,6 +157,7 @@ int nl_truss_internal(const CcxNlElementCache *cache, const double *u_local, dou
 int nl_connection_internal(const CcxNlElementCache *cache, const double *u_local, double *f_local, double *k_local, double temperature, CcxError *error);
 int nl_beam_local_deformation(const CcxNlElementCache *cache, const double *u_local, double *d_local, double axes_current[3][3], CcxError *error);
 int nl_shell_local_deformation(const CcxNlElementCache *cache, const double *u_local, double *d_local, double axes_current[3][3], CcxError *error);
+int nl_membrane_internal(const CcxNlElementCache *cache, const double *u_local, double *f_local, double *k_local, CcxSolidPointResult *points, int *point_count, const double *nodal_temperature_change, double time_increment, double step_time, CcxError *error);
 int nl_numerical_tangent( const CcxNlElementCache *cache, const double *u_local, double *f_local, double *k_local, int (*force_function)(const CcxNlElementCache *, const double *, double *, const double *, CcxError *), const double *nodal_temperature_change, CcxError *error);
 int nl_element_internal(const CcxNlElementCache *cache, const double *u_local, double *f_local, double *k_local, const CcxMaterialHistory *history, CcxMaterialHistory *trial_history, const double *nodal_temperature, const double *nodal_total_temperature, double time_increment, double step_time, CcxError *error);
 int nl_assemble_external_loads(CcxNlWorkspace *workspace, double time, CcxError *error);

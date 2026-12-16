@@ -54,6 +54,7 @@ int main(int argc, char *argv[])
     test_solid_perturbation_tangent();
     test_stage90_dcoup_static_and_totals();
     test_stage90_dcoup_overlap();
+    test_membrane_structures();
     if (g_struct_failures == 0) {
         printf("结构单元测试通过：%d 项检查\n", g_struct_checks);
     } else {

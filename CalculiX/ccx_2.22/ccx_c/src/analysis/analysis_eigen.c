@@ -303,6 +303,12 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
     ccx_static_result_init(&pre_result);
     ccx_static_result_init(&ref_result);
     is_buckling = spec->has_buckle;
+    if (ccx_model_has_membrane(model)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "薄膜单元仅支持静力分析（线性静力或 *STEP,NLGEOM），"
+                      "暂不支持模态或屈曲分析");
+        return error->code;
+    }
     if (ccx_model_has_material_nonlinearity(model)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "模态或屈曲暂不支持材料非线性模型");

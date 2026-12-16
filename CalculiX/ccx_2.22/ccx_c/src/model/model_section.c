@@ -1622,3 +1622,107 @@ int ccx_model_set_spring(CcxModel *model, const char *elset_name,
     }
     return CCX_OK;
 }
+
+/*
+ * 向模型加入薄膜截面并绑定薄膜单元集合。
+ * model：模型；elset_name：薄膜单元集合名称；material_name：材料名称；
+ * thickness：薄膜厚度，必须为正的有限数；error：错误对象。
+ * 返回值：成功返回 CCX_OK；集合或材料不存在/为空、集合包含非薄膜单元、
+ * 单元截面重复定义或厚度无效时返回相应错误码。
+ * 薄膜截面保存 kind=CCX_SECTION_MEMBRANE、dimension=2、area=thickness，
+ * offset 固定为 0，不引用材料方向。
+ */
+int ccx_model_add_membrane_section(CcxModel *model, const char *elset_name,
+                                   const char *material_name, double thickness,
+                                   CcxError *error)
+{
+    ccx_int set_index;
+    ccx_int material_index;
+    ccx_int element_index;
+    const CcxElementTypeInfo *info;
+    size_t i;
+    int status;
+    CcxSection *section;
+
+    if (!(thickness > 0.0) || !isfinite(thickness)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "薄膜截面厚度必须为正的有限数");
+        return error->code;
+    }
+    set_index = ccx_model_find_element_set(model, elset_name);
+    if (set_index == CCX_INDEX_NONE ||
+        model->element_sets[set_index].count == 0) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "薄膜截面引用了不存在或为空的单元集合：%s", elset_name);
+        return error->code;
+    }
+    material_index = ccx_model_find_material(model, material_name);
+    if (material_index == CCX_INDEX_NONE) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "薄膜截面引用了不存在的材料：%s",
+                      material_name);
+        return error->code;
+    }
+    for (i = 0; i < (size_t)model->element_sets[set_index].count; ++i) {
+        element_index = ccx_model_find_element(
+            model, model->element_sets[set_index].ids[i]);
+        if (element_index == CCX_INDEX_NONE) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "单元集合引用了不存在的单元");
+            return error->code;
+        }
+        info = ccx_element_type_info(model->elements[element_index].type);
+        if (info == NULL || info->category != CCX_CATEGORY_MEMBRANE) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "薄膜截面只能赋予薄膜单元：%" PRId64,
+                          model->elements[element_index].id);
+            return error->code;
+        }
+        if (model->elements[element_index].section_index != CCX_INDEX_NONE) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0, "单元截面重复定义：%" PRId64,
+                          model->elements[element_index].id);
+            return error->code;
+        }
+    }
+    status = reserve_array((void **)&model->sections, &model->section_capacity,
+                           model->section_count + 1, sizeof(*model->sections),
+                           "截面数组", error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    section = &model->sections[model->section_count];
+    memset(section, 0, sizeof(*section));
+    section->material_index = material_index;
+    section->orientation_index = CCX_INDEX_NONE;
+    section->kind = CCX_SECTION_MEMBRANE;
+    section->dimension = 2;
+    section->area = thickness;
+    section->offset = 0.0;
+    snprintf(section->elset, sizeof(section->elset), "%s", elset_name);
+    for (i = 0; i < (size_t)model->element_sets[set_index].count; ++i) {
+        element_index = ccx_model_find_element(
+            model, model->element_sets[set_index].ids[i]);
+        model->elements[element_index].section_index =
+            (ccx_int)model->section_count;
+    }
+    ++model->section_count;
+    return CCX_OK;
+}
+
+/*
+ * 判断模型中是否存在薄膜单元。
+ * model：模型；返回值：存在 M3D3/M3D4/M3D8 返回 1，否则返回 0。
+ */
+int ccx_model_has_membrane(const CcxModel *model)
+{
+    ccx_int i;
+
+    if (model == NULL) {
+        return 0;
+    }
+    for (i = 0; i < model->element_count; ++i) {
+        const CcxElementTypeInfo *info =
+            ccx_element_type_info(model->elements[i].type);
+        if (info != NULL && info->category == CCX_CATEGORY_MEMBRANE) {
+            return 1;
+        }
+    }
+    return 0;
+}

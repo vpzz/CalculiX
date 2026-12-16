@@ -119,5 +119,6 @@ void test_shell_composite(void);
 void test_solid_perturbation_tangent(void);
 void test_stage90_dcoup_static_and_totals(void);
 void test_stage90_dcoup_overlap(void);
+void test_membrane_structures(void);
 
 #endif /* TEST_STRUCTURES_COMMON_H */

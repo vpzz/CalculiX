@@ -480,6 +480,15 @@ int nl_build_element_cache(const CcxModel *model, ccx_int element_index,
         if (status != CCX_OK) {
             return status;
         }
+    } else if (info->category == CCX_CATEGORY_MEMBRANE) {
+        status = ccx_membrane_geometry_init(
+            element->type,
+            (const double (*)[3])cache->reference_coordinates,
+            element->node_count, cache->section->area, &cache->membrane,
+            error);
+        if (status != CCX_OK) {
+            return status;
+        }
     } else if (info->category == CCX_CATEGORY_SHELL) {
         status = ccx_shell_geometry_build(
             model, element, cache->section, NULL, &cache->shell, error);

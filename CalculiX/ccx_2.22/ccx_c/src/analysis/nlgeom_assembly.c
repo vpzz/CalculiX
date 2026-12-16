@@ -434,6 +434,11 @@ int nl_assemble_external_loads(CcxNlWorkspace *workspace,
                     &cache->shell, cache->material->density,
                     dload->omega_squared, dload->center, dload->axis,
                     local_load, error);
+            } else if (cache->info->category == CCX_CATEGORY_MEMBRANE) {
+                status = ccx_membrane_centrifugal_load(
+                    &cache->membrane, cache->material->density,
+                    dload->omega_squared, dload->center, dload->axis,
+                    local_load, error);
             } else {
                 status = ccx_solid_centrifugal_load(
                     &cache->solid, cache->material->density,
@@ -453,6 +458,10 @@ int nl_assemble_external_loads(CcxNlWorkspace *workspace,
             } else if (cache->info->category == CCX_CATEGORY_SHELL) {
                 status = ccx_shell_gravity_load(
                     &cache->shell, cache->material->density, acceleration,
+                    local_load, error);
+            } else if (cache->info->category == CCX_CATEGORY_MEMBRANE) {
+                status = ccx_membrane_gravity_load(
+                    &cache->membrane, cache->material->density, acceleration,
                     local_load, error);
             } else {
                 status = ccx_solid_body_load(
@@ -667,7 +676,8 @@ int nl_assemble_system(CcxNlWorkspace *workspace,
         }
         if (cache->info->category == CCX_CATEGORY_TRUSS ||
             cache->info->category == CCX_CATEGORY_BEAM ||
-            cache->info->category == CCX_CATEGORY_SHELL) {
+            cache->info->category == CCX_CATEGORY_SHELL ||
+            cache->info->category == CCX_CATEGORY_MEMBRANE) {
             status = nl_update_element_temperature_material(
                 cache, workspace->temperature_total, error);
             if (status != CCX_OK) {

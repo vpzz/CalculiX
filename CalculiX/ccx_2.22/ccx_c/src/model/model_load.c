@@ -559,9 +559,10 @@ int ccx_model_add_gravity_case(CcxModel *model, const CcxElement *element,
     if (info == NULL || (info->category != CCX_CATEGORY_SOLID &&
                          info->category != CCX_CATEGORY_BEAM &&
                          info->category != CCX_CATEGORY_SHELL &&
-                         info->category != CCX_CATEGORY_MASS)) {
+                         info->category != CCX_CATEGORY_MASS &&
+                         info->category != CCX_CATEGORY_MEMBRANE)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "GRAV 体力只作用于实体、梁、壳和 MASS 点质量单元");
+                      "GRAV 体力只作用于实体、梁、壳、薄膜和 MASS 点质量单元");
         return error->code;
     }
     if (!isfinite(magnitude)) {
@@ -661,10 +662,11 @@ int ccx_model_add_centrifugal_case(CcxModel *model,
          info->category != CCX_CATEGORY_TRUSS &&
          info->category != CCX_CATEGORY_BEAM &&
          info->category != CCX_CATEGORY_SHELL &&
-         info->category != CCX_CATEGORY_MASS)) {
+         info->category != CCX_CATEGORY_MASS &&
+         info->category != CCX_CATEGORY_MEMBRANE)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "CENTRIF 离心载荷只作用于实体、桁架、梁、壳和 MASS "
-                      "点质量单元");
+                      "CENTRIF 离心载荷只作用于实体、桁架、梁、壳、薄膜和 "
+                      "MASS 点质量单元");
         return error->code;
     }
     status = validate_load_case(load_case, error);

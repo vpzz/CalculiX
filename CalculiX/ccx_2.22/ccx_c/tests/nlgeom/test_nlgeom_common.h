@@ -203,6 +203,7 @@ double nl_kinematic_result_scale(const CcxStaticResult *result, ccx_int node_cou
 void test_kinematic_rotational_nonlinear(void);
 void test_plane8r_nlgeom_and_plastic(void);
 void test_nlgeom_follower_pressure(void);
+void test_nlgeom_membrane(void);
 void test_spring_nonlinear_internal(void);
 void test_spring_nonlinear_springa_solve(void);
 void test_spring_nonlinear_fixed_direction(void);

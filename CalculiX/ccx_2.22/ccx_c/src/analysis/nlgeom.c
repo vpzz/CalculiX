@@ -181,6 +181,32 @@ static int nl_validate_geometry(const CcxModel *model,
                 return error->code;
             }
         }
+        if (info->category == CCX_CATEGORY_MEMBRANE) {
+            if (has_contact_constraint) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "薄膜单元不支持接触或绑定组合：%" PRId64,
+                              element->id);
+                return error->code;
+            }
+            if (material == NULL || !material->elastic_defined ||
+                material->elastic_type != CCX_ELASTIC_ISOTROPIC ||
+                ccx_material_is_nonlinear(material) ||
+                material->plastic_defined || material->creep_defined ||
+                material->johnson_cook_defined) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "几何非线性薄膜单元只支持各向同性线弹性材料：%"
+                              PRId64,
+                              element->id);
+                return error->code;
+            }
+            if (material->expansion_defined &&
+                !ccx_material_expansion_is_isotropic(material)) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "薄膜单元只支持各向同性热膨胀：%" PRId64,
+                              element->id);
+                return error->code;
+            }
+        }
         if (info->category == CCX_CATEGORY_SOLID && info->dimension == 2) {
             if (spec->nlgeom) {
                 if (!nl_solid_2d_nlgeom_supported(element->type)) {
@@ -293,7 +319,8 @@ static int nl_validate_geometry(const CcxModel *model,
                     nl_solid_2d_material_supported(element->type)))) ||
                  info->category == CCX_CATEGORY_TRUSS ||
                  info->category == CCX_CATEGORY_BEAM ||
-                 info->category == CCX_CATEGORY_SHELL) ? 1 : 0;
+                 info->category == CCX_CATEGORY_SHELL ||
+                 info->category == CCX_CATEGORY_MEMBRANE) ? 1 : 0;
 
             if (!temperature_category_supported) {
                 ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
@@ -816,7 +843,7 @@ static int nl_line_search(CcxNlWorkspace *workspace,
     int attempt;
     int status;
 
-    for (attempt = 0; attempt < 14; ++attempt) {
+    for (attempt = 0; attempt < 60; ++attempt) {
         for (i = 0; i < workspace->free_count; ++i) {
             workspace->trial_u[i] =
                 u_free[i] + alpha * direction[i];
@@ -857,6 +884,10 @@ static int nl_solve_increment(CcxNlWorkspace *workspace,
     CcxSolverInfo solver_info;
     size_t i;
 
+    if (workspace->spec->controls_i0 > 0 &&
+        workspace->spec->controls_i0 <= 10000) {
+        max_iterations = workspace->spec->controls_i0;
+    }
     memcpy(workspace->work_u, start_u,
            workspace->free_count * sizeof(*workspace->work_u));
     for (iteration = 0;; ++iteration) {

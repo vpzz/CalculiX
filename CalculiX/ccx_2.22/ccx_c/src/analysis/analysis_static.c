@@ -366,6 +366,7 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
     CcxSolidGeometry solid_geometry;
     CcxBeamGeometry beam_geometry;
     CcxShellGeometry shell_geometry;
+    CcxMembraneGeometry membrane_geometry;
     double truss_stiffness[36];
     double max_diagonal = 0.0;
     double diag_limit;
@@ -676,6 +677,20 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
                                                  &resolved_material,
                                                  stiffness, error);
                 }
+            } else if (info->category == CCX_CATEGORY_MEMBRANE) {
+                status = analysis_resolve_element_material(
+                    model, element, material, temperature_total,
+                    &resolved_material, error);
+                if (status == CCX_OK) {
+                    status = build_membrane_geometry(model, element, section,
+                                                     &membrane_geometry,
+                                                     error);
+                }
+                if (status == CCX_OK) {
+                    status = ccx_membrane_stiffness(&membrane_geometry,
+                                                    &resolved_material,
+                                                    stiffness, error);
+                }
             } else {
                 status = build_solid_geometry(model, element, section,
                                               &solid_geometry, error);
@@ -847,6 +862,15 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
                         dload->omega_squared, dload->center, dload->axis,
                         local_load, error);
                 }
+            } else if (info->category == CCX_CATEGORY_MEMBRANE) {
+                status = build_membrane_geometry(model, element, section,
+                                                 &membrane_geometry, error);
+                if (status == CCX_OK) {
+                    status = ccx_membrane_centrifugal_load(
+                        &membrane_geometry, material->density,
+                        dload->omega_squared, dload->center, dload->axis,
+                        local_load, error);
+                }
             } else {
                 status = build_solid_geometry(model, element, section,
                                               &solid_geometry, error);
@@ -883,6 +907,18 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
             if (status == CCX_OK) {
                 status = ccx_shell_gravity_load(
                     &shell_geometry, material->density, acceleration,
+                    local_load, error);
+            }
+        } else if (info->category == CCX_CATEGORY_MEMBRANE) {
+            double acceleration[3];
+            status = build_membrane_geometry(model, element, section,
+                                             &membrane_geometry, error);
+            for (a = 0; a < 3 && status == CCX_OK; ++a) {
+                acceleration[a] = dload->magnitude * dload->direction[a];
+            }
+            if (status == CCX_OK) {
+                status = ccx_membrane_gravity_load(
+                    &membrane_geometry, material->density, acceleration,
                     local_load, error);
             }
         } else {
@@ -933,9 +969,10 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
         if (info->category != CCX_CATEGORY_SOLID &&
             info->category != CCX_CATEGORY_TRUSS &&
             info->category != CCX_CATEGORY_BEAM &&
-            info->category != CCX_CATEGORY_SHELL) {
+            info->category != CCX_CATEGORY_SHELL &&
+            info->category != CCX_CATEGORY_MEMBRANE) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "温度载荷只支持实体、桁架、梁和壳单元");
+                          "温度载荷只支持实体、桁架、梁、壳和薄膜单元");
             status = error->code;
             goto cleanup;
         }
@@ -986,6 +1023,19 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
                     element->type, &beam_geometry, section,
                     &resolved_material,
                     nodal_temperature, local_load, error);
+            }
+        } else if (info->category == CCX_CATEGORY_MEMBRANE) {
+            status = analysis_resolve_element_material(
+                model, element, material, temperature_total,
+                &resolved_material, error);
+            if (status == CCX_OK) {
+                status = build_membrane_geometry(model, element, section,
+                                                 &membrane_geometry, error);
+            }
+            if (status == CCX_OK) {
+                status = ccx_membrane_thermal_load(
+                    &membrane_geometry, &resolved_material, nodal_temperature,
+                    local_load, error);
             }
         } else {
             status = analysis_resolve_element_material(
@@ -1081,7 +1131,8 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
         } else if (info->category == CCX_CATEGORY_BEAM) {
             ip_count = 1;
         } else if (info->category == CCX_CATEGORY_SOLID ||
-                   info->category == CCX_CATEGORY_SHELL) {
+                   info->category == CCX_CATEGORY_SHELL ||
+                   info->category == CCX_CATEGORY_MEMBRANE) {
             ip_count = info->integration_point_count;
         } else {
             ip_count = 0;

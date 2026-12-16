@@ -828,3 +828,8 @@
 - 未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库（`sqrt`/`fabs`/`isfinite`/`calloc`/`free` 等）；二维接触几何在 `contact_geometry.c` 内使用 2/3 点 Gauss 积分、1D Newton 线投影（最多 24 次迭代/候选点）和 `2πr` 常数；接触律、组装和求解复用既有 3x3 局部切线、节点/主面局部自由度数组与稀疏/稠密求解路径，无新迭代算法。
 - 索引与内存：节点/单元/接触计数保持 64 位整数，字节数和数组偏移使用 `size_t`；新增 `CcxContactPairCache.dimension2/axisymmetric` 标志；二维线边积分与从节点面积计算只使用调用方缓存的 `slave_areas` 数组，不新增工作区持久数组；`contact_surface_planar_dimension` 置于新增 `src/contact/contact_geometry_dim.c`（156 行），避免单源超过约 1500 行。
 - 测试：新增 `tests/contact/test_contact_2d.c`（646 行）仅使用既有接触测试框架与标准库，无第三方依赖；未新增脚本或修改官方比较脚本。
+
+## 阶段101 数值库与并行限制记录
+
+- 本阶段未引入任何新的外部数值库、线程、OpenMP 或 pthread；薄膜线性/几何非线性刚度、质量、载荷、Green-Lagrange 应变与切线、热应变和结果旋转均为本地 C 实现。
+- 线性静力仍通过既有 SPOOLES 适配层求解（固定自由方程数）；几何非线性静力沿用既有自由方程 ≤800 稠密高斯消元与 SPOOLES 稀疏路径，新增仅为薄膜单元局部内力/切线（含 `1e-12*max|diag|` 切线正则）及线搜索尝试次数 60。索引与计数使用 64 位整数、实数使用 double、内存字节数使用 size_t；无并行或线程创建。

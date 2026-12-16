@@ -992,6 +992,11 @@ static int modal_validate_common(const CcxModel *model,
         ccx_error_set(error, CCX_ERR_INPUT, 0, "模态动力分析参数为空");
         return error->code;
     }
+    if (ccx_model_has_membrane(model)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "薄膜单元仅支持静力分析，暂不支持模态动力分析");
+        return error->code;
+    }
     if (!spec->has_modal_dynamic) {
         ccx_error_set(error, CCX_ERR_INPUT, 0, "当前分析步不是 *MODAL DYNAMIC");
         return error->code;

@@ -154,6 +154,7 @@ int analysis_collect_linear_results(
     CcxSolidGeometry solid_geometry;
     CcxBeamGeometry beam_geometry;
     CcxShellGeometry shell_geometry;
+    CcxMembraneGeometry membrane_geometry;
     double end_force[3];
     int dof_per_node;
     int local_dof_count;
@@ -466,6 +467,111 @@ int analysis_collect_linear_results(
             }
             scatter_internal_vector(global_dof, local_internal, local_dof_count,
                                     free_internal, free_index, expansions);
+        } else if (info->category == CCX_CATEGORY_MEMBRANE) {
+            int ip_offset;
+            int any_temperature;
+            status = build_membrane_geometry(model, element, section,
+                                             &membrane_geometry, error);
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
+            ip = 0;
+            status = ccx_membrane_integration_results(
+                &membrane_geometry, material, global_displacement,
+                nodal_temperature, points, 27, &ip, error);
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
+            ip_offset = (int)result->element_ip_offset[i];
+            memset(local_nodal_stress, 0, sizeof(local_nodal_stress));
+            memset(local_nodal_strain, 0, sizeof(local_nodal_strain));
+            memset(local_nodal_mechanical, 0, sizeof(local_nodal_mechanical));
+            result->element_volume[i] = 0.0;
+            result->element_internal_energy[i] = 0.0;
+            for (b = 0; b < ip; ++b) {
+                double energy = 0.5 *
+                    (points[b].stress[0] * points[b].mechanical_strain[0] +
+                     points[b].stress[1] * points[b].mechanical_strain[1] +
+                     points[b].stress[2] * points[b].mechanical_strain[2] +
+                     points[b].stress[3] * points[b].mechanical_strain[3] +
+                     points[b].stress[4] * points[b].mechanical_strain[4] +
+                     points[b].stress[5] * points[b].mechanical_strain[5]);
+                for (c = 0; c < 6; ++c) {
+                    result->element_stress[
+                        ((size_t)ip_offset + (size_t)b) * 6 + (size_t)c] =
+                        points[b].stress[c];
+                    result->element_strain[
+                        ((size_t)ip_offset + (size_t)b) * 6 + (size_t)c] =
+                        points[b].strain[c];
+                    result->element_mechanical_strain[
+                        ((size_t)ip_offset + (size_t)b) * 6 + (size_t)c] =
+                        points[b].mechanical_strain[c];
+                    local_nodal_stress[c] += points[b].stress[c];
+                    local_nodal_strain[c] += points[b].strain[c];
+                    local_nodal_mechanical[c] +=
+                        points[b].mechanical_strain[c];
+                }
+                result->element_energy_density[(size_t)ip_offset + (size_t)b] =
+                    energy;
+                result->element_internal_energy[i] += points[b].weight * energy;
+                result->element_volume[i] += points[b].weight;
+            }
+            for (c = 0; c < 6; ++c) {
+                local_nodal_stress[c] /= (double)ip;
+                local_nodal_strain[c] /= (double)ip;
+                local_nodal_mechanical[c] /= (double)ip;
+            }
+            for (a = 0; a < element->node_count; ++a) {
+                ccx_int node_index = element->node_index[a];
+                for (c = 0; c < 6; ++c) {
+                    result->nodal_stress[node_index * 6 + (size_t)c] +=
+                        local_nodal_stress[c];
+                    result->nodal_strain[node_index * 6 + (size_t)c] +=
+                        local_nodal_strain[c];
+                    result->nodal_mechanical_strain[node_index * 6 +
+                                                     (size_t)c] +=
+                        local_nodal_mechanical[c];
+                }
+                node_weights[node_index] += 1.0;
+            }
+            status = ccx_membrane_stiffness(&membrane_geometry, material,
+                                            stiffness, error);
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
+            memset(local_internal, 0,
+                   (size_t)local_dof_count * sizeof(*local_internal));
+            for (a = 0; a < local_dof_count; ++a) {
+                for (b = 0; b < local_dof_count; ++b) {
+                    local_internal[a] +=
+                        stiffness[a * local_dof_count + b] *
+                        global_displacement[b];
+                }
+            }
+            any_temperature = 0;
+            for (a = 0; a < element->node_count; ++a) {
+                if (nodal_temperature[a] != 0.0) {
+                    any_temperature = 1;
+                }
+            }
+            if (any_temperature) {
+                memset(local_load, 0,
+                       (size_t)local_dof_count * sizeof(*local_load));
+                status = ccx_membrane_thermal_load(
+                    &membrane_geometry, material, nodal_temperature,
+                    local_load, error);
+                if (status != CCX_OK) {
+                    goto cleanup;
+                }
+                for (a = 0; a < local_dof_count; ++a) {
+                    local_internal[a] -= local_load[a];
+                }
+            }
+            for (a = 0; a < local_dof_count; ++a) {
+                reaction_global[global_dof[a]] += local_internal[a];
+            }
+            scatter_internal_vector(global_dof, local_internal, local_dof_count,
+                                    free_internal, free_index, expansions);
         } else {
             for (a = 0; a < local_dof_count; ++a) {
                 local_displacement[a] = global_displacement[a];
@@ -753,7 +859,8 @@ int ccx_analysis_evaluate_linear_results(const CcxModel *model,
             info->category == CCX_CATEGORY_BEAM) {
             ip_count = 1;
         } else if (info->category == CCX_CATEGORY_SOLID ||
-                   info->category == CCX_CATEGORY_SHELL) {
+                   info->category == CCX_CATEGORY_SHELL ||
+                   info->category == CCX_CATEGORY_MEMBRANE) {
             ip_count = info->integration_point_count;
         } else {
             ip_count = 0;

@@ -59,7 +59,10 @@ typedef enum CcxElementType {
     CCX_ELEMENT_MASS,
     CCX_ELEMENT_DCOUP3D,
     CCX_ELEMENT_CPS8R,
-    CCX_ELEMENT_CPE8R
+    CCX_ELEMENT_CPE8R,
+    CCX_ELEMENT_M3D3,
+    CCX_ELEMENT_M3D4,
+    CCX_ELEMENT_M3D8
 } CcxElementType;
 
 /*
@@ -89,7 +92,8 @@ typedef enum CcxElementCategory {
     CCX_CATEGORY_SPRING,
     CCX_CATEGORY_DASHPOT,
     CCX_CATEGORY_MASS,
-    CCX_CATEGORY_DCOUP
+    CCX_CATEGORY_DCOUP,
+    CCX_CATEGORY_MEMBRANE
 } CcxElementCategory;
 
 /*

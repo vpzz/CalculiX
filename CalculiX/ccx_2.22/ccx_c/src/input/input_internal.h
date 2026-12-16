@@ -96,7 +96,9 @@ typedef enum CcxBlock {
     BLOCK_DISTRIBUTING_COUPLING,
     BLOCK_SPRING,
     BLOCK_DASHPOT,
-    BLOCK_MASS
+    BLOCK_MASS,
+    BLOCK_MEMBRANE_SECTION,
+    BLOCK_CONTROLS
 } CcxBlock;
 
 /*
@@ -333,6 +335,10 @@ int parse_beam_section_data(CcxParserState *state, char *fields[], int count);
 int parse_shell_section_data(CcxParserState *state, char *fields[], int count);
 int parse_shell_composite_data(CcxParserState *state, char *line);
 int parse_nodal_thickness_data(CcxParserState *state, char *fields[], int count);
+int handle_membrane_section(CcxParserState *state, const CcxKeyword *keyword);
+int parse_membrane_section_data(CcxParserState *state, char *fields[], int count);
+int handle_controls(CcxParserState *state, const CcxKeyword *keyword);
+int parse_controls_data(CcxParserState *state, char *fields[], int count);
 int parse_equation_data(CcxParserState *state, char *fields[], int count);
 int parse_surface_data(CcxParserState *state, char *fields[], int count);
 int parse_surface_behavior_data(CcxParserState *state, char *fields[], int count);

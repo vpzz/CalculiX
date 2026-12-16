@@ -285,3 +285,11 @@
 - `*CONTACT PAIR`：`TYPE=NODE TO SURFACE` 在二维实体小应变路径支持非绑定接触（主面线边、从面节点/线边）；不支持 `SURFACE TO SURFACE`、二维 `*TIE`、二维 `NLGEOM`、二维接触+材料非线性/温度、二维与三维混合接触，均明确报错。
 - `*SURFACE BEHAVIOR` / `*FRICTION` / `*CLEARANCE`：既有 HARD/LINEAR/EXPONENTIAL/TABULAR、摩擦和间隙调整语义在二维接触上保持一致。
 - `*CONTACT PRINT`/`*CONTACT FILE`：CDIS/CSTR/CELS/CNUM/CF/CFN/CFS 与 CDISP/CSTRESS/CELS 在二维状态可用，面外分量为零，面积/能量按二维厚度或 `2πr` 测度；`TOTALS` 与既有非静力限制保持。历史关键字表原文保留，以本节为准。
+
+## 阶段101 薄膜单元与 `*MEMBRANE SECTION` 关键字更新
+
+- `*ELEMENT`：新增 `TYPE=M3D3`（3 节点三角）、`TYPE=M3D4`（4 节点四边）、`TYPE=M3D8`（8 节点二次四边），每节点 3 个平移自由度、无转动自由度，分别使用 1 点、2x2、3x3 完全积分；`M3D6`/`M3D4R`/`M3D8R` 明确报尚未支持。
+- `*MEMBRANE SECTION`：必需 `ELSET`、`MATERIAL`，可选 `OFFSET`（仅接受 0，非零报未实现）；下一行一行正有限厚度（缺失/非正/非有限/多字段/多行报错）；未知选项（含 ORIENTATION/NODAL THICKNESS/COMPOSITE）、未知/空集合、未知材料、非薄膜单元集合、单元截面重复定义、位于 `*STEP` 之后均明确报错。截面绑定集合内所有薄膜单元，厚度保存为 `CcxSection.area`。
+- `*CONTROLS`：仅接受 `PARAMETERS=TIME INCREMENTATION`（缺失/其他值/未知选项报错）；允许位于 `*STEP` 前或步内（`*STATIC` 后），读取最多两行、每行最多 8 个参数：第一行整数、第二行有限实数；第一行 `i0` 作为非线性静力 Newton 最大迭代次数（合法范围 1..10000），其余参数校验保存但本阶段不改变既有控制默认行为。
+- `*DLOAD`：`GRAV`/`CENTRIF` 接受薄膜单元并生成面内一致体力；`P/P1..P6/P?NP` 对薄膜元素明确报“薄膜单元不支持压力载荷”；`*DSLOAD` 表面压力随表面记录仍只接受实体/壳面，薄膜面不支持。
+- 组合限制：薄膜模型不与 `*CONTACT PAIR`、`*TIE`、`*RIGID BODY` 共同使用（解析末明确报错）；薄膜单元仅支持线性静力/`*STEP,NLGEOM` 静力，出现 `*DYNAMIC`、`*FREQUENCY`、`*BUCKLE`、`*MODAL DYNAMIC`、`*STEADY STATE DYNAMICS` 明确报仅支持静力；各向异性/正交/工程常数弹性与各向异性热膨胀、塑性/蠕变/超弹性/泡沫/JC 与薄膜组合明确报错；薄膜 ORIENTATION/材料方向未实现。历史关键字表原文保留，以本节为准。

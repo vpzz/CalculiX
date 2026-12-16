@@ -646,6 +646,20 @@ static int finish_block(CcxParserState *state)
             }
         }
         break;
+    case BLOCK_MEMBRANE_SECTION:
+        if (state->block_data_count != 1) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "*MEMBRANE SECTION 需要且只能有一行厚度数据");
+            status = state->error->code;
+        }
+        break;
+    case BLOCK_CONTROLS:
+        if (state->block_data_count < 1) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "*CONTROLS 缺少时间增量控制数据行");
+            status = state->error->code;
+        }
+        break;
     case BLOCK_SHELL_SECTION:
         if (state->shell_composite) {
             if (state->shell_layer_count < 1) {
@@ -1115,6 +1129,12 @@ static int process_data_line(CcxParserState *state, char *line)
     case BLOCK_SHELL_SECTION:
         status = parse_shell_section_data(state, fields, count);
         break;
+    case BLOCK_MEMBRANE_SECTION:
+        status = parse_membrane_section_data(state, fields, count);
+        break;
+    case BLOCK_CONTROLS:
+        status = parse_controls_data(state, fields, count);
+        break;
     case BLOCK_NODAL_THICKNESS:
         status = parse_nodal_thickness_data(state, fields, count);
         break;
@@ -1315,6 +1335,10 @@ static int process_keyword_line(CcxParserState *state, char *line)
         status = handle_beam_section(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*SHELL SECTION")) {
         status = handle_shell_section(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*MEMBRANE SECTION")) {
+        status = handle_membrane_section(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*CONTROLS")) {
+        status = handle_controls(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*NODAL THICKNESS")) {
         status = handle_nodal_thickness(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*EQUATION")) {
@@ -1764,6 +1788,27 @@ static int validate_final_state(CcxParserState *state)
                                                     state->error) != CCX_OK) {
         stamp_error_line(state);
         return state->error->code;
+    }
+    if (ccx_model_has_membrane(state->model)) {
+        if (state->model->contact_pair_count > 0 ||
+            state->model->tie_count > 0) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "薄膜单元不支持接触或绑定组合");
+            return state->error->code;
+        }
+        if (state->model->rigid_body_count > 0) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "薄膜单元不支持 *RIGID BODY 组合");
+            return state->error->code;
+        }
+        if (!state->spec->has_static || state->spec->has_dynamic ||
+            state->spec->has_frequency || state->spec->has_buckle ||
+            state->spec->has_modal_dynamic || state->spec->has_steady_state) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "薄膜单元仅支持静力分析（线性静力或 *STEP,NLGEOM），"
+                          "暂不支持模态、屈曲、动力或频响分析");
+            return state->error->code;
+        }
     }
     if (state->model->rigid_body_count > 0) {
         if (state->spec->nlgeom) {

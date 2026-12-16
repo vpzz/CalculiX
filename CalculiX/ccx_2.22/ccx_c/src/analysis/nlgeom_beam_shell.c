@@ -510,6 +510,11 @@ int nl_element_internal(const CcxNlElementCache *cache,
         return nl_shell_internal(cache, u_local, f_local, k_local,
                                  nodal_temperature, error);
     }
+    if (category == CCX_CATEGORY_MEMBRANE) {
+        return nl_membrane_internal(cache, u_local, f_local, k_local, NULL,
+                                    NULL, nodal_temperature, time_increment,
+                                    step_time, error);
+    }
     if (category == CCX_CATEGORY_SPRING ||
         category == CCX_CATEGORY_DASHPOT) {
         double temperature = nl_connection_temperature(
