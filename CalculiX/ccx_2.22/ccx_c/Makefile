@@ -202,6 +202,7 @@ DYNAMICS_TEST_SOURCES = \
 	tests/dynamics/test_dynamics_spring_nonlinear.c \
 	tests/dynamics/test_dynamics_modal.c \
 	tests/dynamics/test_dynamics_steady.c \
+	tests/dynamics/test_dynamics_steady_structural.c \
 	tests/dynamics/test_dynamics_main.c
 DYNAMICS_TEST_BIN = $(TEST_DIR)/test_dynamics
 BEAM_SECTION_TEST_SOURCE = tests/beam_section/test_beam_section.c

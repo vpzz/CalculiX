@@ -98,6 +98,22 @@ void test_steady_state_multidof_direct(void);
 void test_steady_state_equation_projection(void);
 void test_steady_state_output(void);
 void test_steady_state_analysis_errors(void);
+void test_steady_state_structural_damping(void);
 void test_steady_state_dynamics(void);
+int run_steady_case(const char *name, const char *text, CcxModel *model,
+                    CcxAnalysisSpec *spec, CcxSteadyStateResult *result,
+                    CcxEigenResult *modes, CcxError *error);
+void free_steady_case(CcxModel *model, CcxAnalysisSpec *spec,
+                      CcxSteadyStateResult *result, CcxEigenResult *modes);
+int steady_close(double actual, double expected, double tolerance,
+                 double scale);
+int steady_direct_response_structural(int n, const double *k,
+                                      const double *m, double omega,
+                                      double alpha, double beta, double eta,
+                                      const double *force, double *u_re,
+                                      double *u_im);
+int steady_read_nodal_block(const char *path, const char *needle,
+                            int occurrence, int node_id,
+                            double values[3]);
 
 #endif /* TEST_DYNAMICS_COMMON_H */

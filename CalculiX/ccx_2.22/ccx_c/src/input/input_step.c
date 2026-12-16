@@ -730,7 +730,7 @@ int handle_dynamic(CcxParserState *state, const CcxKeyword *keyword)
 }
 
 /*
- * 处理 *DAMPING 关键字：解析全局 Rayleigh 阻尼系数。
+ * 处理 *DAMPING 关键字：解析全局 Rayleigh 阻尼系数与结构阻尼损耗因子。
  * state：解析器状态；keyword：关键字结构。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
@@ -742,8 +742,9 @@ int handle_damping(CcxParserState *state, const CcxKeyword *keyword)
     const char *structural_text;
     double alpha = state->spec->rayleigh_alpha;
     double beta = state->spec->rayleigh_beta;
+    double structural = state->spec->structural_damping;
     int status;
-    int has_value = 0;
+    int has_rayleigh = 0;
 
     if (state->spec->has_step) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
@@ -756,38 +757,44 @@ int handle_damping(CcxParserState *state, const CcxKeyword *keyword)
         return status;
     }
     structural_text = find_option(keyword, "STRUCTURAL");
-    if (structural_text != NULL) {
-        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "*DAMPING,STRUCTURAL 尚未纳入，当前只支持 ALPHA/BETA "
-                      "Rayleigh 阻尼");
-        return state->error->code;
-    }
     alpha_text = find_option(keyword, "ALPHA");
     beta_text = find_option(keyword, "BETA");
-    if (alpha_text == NULL && beta_text == NULL) {
+    if (alpha_text == NULL && beta_text == NULL &&
+        structural_text == NULL) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*DAMPING 需要 ALPHA 或 BETA 选项");
+                      "*DAMPING 需要 ALPHA、BETA 或 STRUCTURAL 选项");
         return state->error->code;
     }
     if (alpha_text != NULL) {
         if (*alpha_text == '\0' || !ccx_parse_double(alpha_text, &alpha) ||
             alpha < 0.0 || !isfinite(alpha)) {
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                          "*DAMPING ALPHA 必须为非负有限数");
+                      "*DAMPING ALPHA 必须为非负有限数");
             return state->error->code;
         }
-        has_value = 1;
+        has_rayleigh = 1;
     }
     if (beta_text != NULL) {
         if (*beta_text == '\0' || !ccx_parse_double(beta_text, &beta) ||
             beta < 0.0 || !isfinite(beta)) {
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                          "*DAMPING BETA 必须为非负有限数");
+                      "*DAMPING BETA 必须为非负有限数");
             return state->error->code;
         }
-        has_value = 1;
+        has_rayleigh = 1;
     }
-    if (has_value) {
+    if (structural_text != NULL) {
+        if (*structural_text == '\0' ||
+            !ccx_parse_double(structural_text, &structural) ||
+            structural < 0.0 || !isfinite(structural)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*DAMPING STRUCTURAL 必须为非负有限数");
+            return state->error->code;
+        }
+        state->spec->structural_damping = structural;
+        state->spec->structural_damping_defined = 1;
+    }
+    if (has_rayleigh) {
         state->spec->rayleigh_alpha = alpha;
         state->spec->rayleigh_beta = beta;
         state->spec->rayleigh_damping_defined = 1;

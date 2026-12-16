@@ -42,6 +42,7 @@ int main(int argc, char **argv)
     test_steady_state_parser_positive();
     test_steady_state_parser_errors();
     test_modal_damping_parser_errors();
+    test_structural_damping_parser();
     test_expansion_anisotropic_parser_positive();
     test_expansion_anisotropic_parser_errors();
     if (g_failures != 0) {

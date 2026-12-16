@@ -23,7 +23,7 @@ static const char *const steady_sdof_freq =
  * name：测试文件名；text：输入文本；model、spec、result、modes：输出对象；
  * error：错误对象。返回值：成功返回 CCX_OK，失败返回相应错误码。
  */
-static int run_steady_case(const char *name, const char *text,
+int run_steady_case(const char *name, const char *text,
                            CcxModel *model, CcxAnalysisSpec *spec,
                            CcxSteadyStateResult *result,
                            CcxEigenResult *modes, CcxError *error)
@@ -46,7 +46,7 @@ static int run_steady_case(const char *name, const char *text,
  * 释放稳态频响测试对象。
  * model、spec、result、modes：待释放对象。
  */
-static void free_steady_case(CcxModel *model, CcxAnalysisSpec *spec,
+void free_steady_case(CcxModel *model, CcxAnalysisSpec *spec,
                              CcxSteadyStateResult *result,
                              CcxEigenResult *modes)
 {
@@ -61,7 +61,7 @@ static void free_steady_case(CcxModel *model, CcxAnalysisSpec *spec,
  * actual、expected：比较值；tolerance：容差；scale：绝对尺度下限。
  * 返回值：一致返回 1，否则返回 0。
  */
-static int steady_close(double actual, double expected, double tolerance,
+int steady_close(double actual, double expected, double tolerance,
                         double scale)
 {
     return fabs(actual - expected) <=
@@ -197,15 +197,18 @@ cleanup:
 }
 
 /*
- * 直接求解复频响方程 (K - ω²M + iω(αM + βK)) u = F。
+ * 直接求解含结构阻尼的复频响方程
+ * ((1+iη)K - ω²M + iω(αM + βK)) u = F。
  * n：自由度数；k、m：行主序 n×n 刚度/质量矩阵；omega：角频率；
- * alpha、beta：Rayleigh 系数；force：载荷实向量；u_re、u_im：输出复位移。
+ * alpha、beta：Rayleigh 系数；eta：结构阻尼损耗因子；force：载荷实向量；
+ * u_re、u_im：输出复位移。
  * 返回值：成功返回 1，奇异或内存不足返回 0。
  */
-static int steady_direct_response(int n, const double *k, const double *m,
-                                  double omega, double alpha, double beta,
-                                  const double *force, double *u_re,
-                                  double *u_im)
+int steady_direct_response_structural(int n, const double *k,
+                                             const double *m, double omega,
+                                             double alpha, double beta,
+                                             double eta, const double *force,
+                                             double *u_re, double *u_im)
 {
     size_t size = (size_t)n * (size_t)n;
     double *ar = (double *)malloc(size * sizeof(*ar));
@@ -227,6 +230,7 @@ static int steady_direct_response(int n, const double *k, const double *m,
 
             ar[(size_t)i * n + j] = stiffness - omega2 * mass;
             ai[(size_t)i * n + j] =
+                eta * stiffness +
                 omega * (alpha * mass + beta * stiffness);
         }
     }
@@ -237,11 +241,26 @@ static int steady_direct_response(int n, const double *k, const double *m,
 }
 
 /*
+ * 直接求解复频响方程 (K - ω²M + iω(αM + βK)) u = F。
+ * n：自由度数；k、m：行主序 n×n 刚度/质量矩阵；omega：角频率；
+ * alpha、beta：Rayleigh 系数；force：载荷实向量；u_re、u_im：输出复位移。
+ * 返回值：成功返回 1，奇异或内存不足返回 0。
+ */
+static int steady_direct_response(int n, const double *k, const double *m,
+                                  double omega, double alpha, double beta,
+                                  const double *force, double *u_re,
+                                  double *u_im)
+{
+    return steady_direct_response_structural(n, k, m, omega, alpha, beta, 0.0,
+                                             force, u_re, u_im);
+}
+
+/*
  * 从 DAT 文件读取稳态频响第 occurrence 次出现的节点块中指定节点的三分量。
  * path：文件路径；needle：块标题片段；occurrence：从 1 开始的块序号；
  * node_id：节点号；values：输出三分量。返回值：成功返回 1，否则 0。
  */
-static int steady_read_nodal_block(const char *path, const char *needle,
+int steady_read_nodal_block(const char *path, const char *needle,
                                    int occurrence, int node_id,
                                    double values[3])
 {
@@ -250,6 +269,7 @@ static int steady_read_nodal_block(const char *path, const char *needle,
     int seen = 0;
     int in_block = 0;
     int found = 0;
+    int row_seen = 0;
 
     if (file == NULL) {
         return 0;
@@ -258,6 +278,7 @@ static int steady_read_nodal_block(const char *path, const char *needle,
         if (strstr(line, needle) != NULL) {
             ++seen;
             in_block = (seen == occurrence);
+            row_seen = 0;
             continue;
         }
         if (!in_block) {
@@ -267,6 +288,21 @@ static int steady_read_nodal_block(const char *path, const char *needle,
             strstr(line, " S T E P") != NULL) {
             in_block = 0;
             continue;
+        }
+        {
+            const char *cursor = line;
+
+            while (*cursor != '\0' &&
+                   (*cursor == ' ' || *cursor == '\t' ||
+                    *cursor == '\r' || *cursor == '\n')) {
+                ++cursor;
+            }
+            if (*cursor == '\0') {
+                if (row_seen) {
+                    in_block = 0;
+                }
+                continue;
+            }
         }
         {
             long long id;
@@ -279,6 +315,12 @@ static int steady_read_nodal_block(const char *path, const char *needle,
                 values[1] = data[1];
                 values[2] = data[2];
                 found = 1;
+            }
+            if (sscanf(line, "%lld %lf %lf %lf", &id, &data[0], &data[1],
+                       &data[2]) == 4) {
+                row_seen = 1;
+            } else if (strstr(line, "node") == NULL && row_seen) {
+                in_block = 0;
             }
         }
     }
@@ -661,6 +703,18 @@ void test_steady_state_multidof_direct(void)
         "*CLOAD\n3,2,1.\n"
         "*MODAL DAMPING,RAYLEIGH\n,,2.,0.001\n"
         "*END STEP\n";
+    static const char *const beam_struct_input =
+        "*NODE\n1,0,0,0\n2,0.5,0,0\n3,1,0,0\n"
+        "*ELEMENT,TYPE=B31,ELSET=EALL\n1,1,2\n2,2,3\n"
+        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*DENSITY\n1.\n"
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=M,SECTION=RECT\n"
+        "0.1,0.1\n0.,1.,0.\n"
+        "*BOUNDARY\n1,1,6\n"
+        "*DAMPING,ALPHA=2.,BETA=0.001,STRUCTURAL=0.03\n"
+        "*STEP\n*FREQUENCY,STORAGE=YES\n12\n*END STEP\n"
+        "*STEP\n*STEADY STATE DYNAMICS\n2.,2.\n"
+        "*CLOAD\n3,2,1.\n"
+        "*END STEP\n";
     CcxModel model;
     CcxAnalysisSpec spec;
     CcxSteadyStateResult result;
@@ -870,6 +924,29 @@ void test_steady_state_multidof_direct(void)
                       steady_close(result.displacements_imag[i],
                                    u_im[index], 1.0e-4, 1.0e-7),
                   "B31 梁多模态叠加应与直接复频响方程解一致");
+        }
+        free_steady_case(&model, &spec, &result, &modes);
+        status = run_steady_case("steady_beam_struct.inp", beam_struct_input,
+                                 &model, &spec, &result, &modes, &error);
+        DYN_REQUIRE(status == CCX_OK, error.message);
+        DYN_REQUIRE(result.mode_count == 12,
+                    "结构阻尼十二自由度悬臂梁稳态频响应使用全部模态");
+        l = 0;
+        DYN_REQUIRE(steady_direct_response_structural(
+                        free_count, k_full, m_full, result.omegas[l], 2.0,
+                        0.001, 0.03, force, u_re, u_im),
+                    "梁结构阻尼直接复系数求解失败");
+        for (i = 0; i < (size_t)node_count * 6; ++i) {
+            int index = map[i];
+
+            if (index < 0) {
+                continue;
+            }
+            DYN_CHECK(steady_close(result.displacements_real[i],
+                                   u_re[index], 1.0e-4, 1.0e-7) &&
+                      steady_close(result.displacements_imag[i],
+                                   u_im[index], 1.0e-4, 1.0e-7),
+                      "B31 梁多模态结构阻尼应与直接复频响方程解一致");
         }
         free(u_im);
         free(u_re);
@@ -1103,4 +1180,5 @@ void test_steady_state_dynamics(void)
     test_steady_state_equation_projection();
     test_steady_state_output();
     test_steady_state_analysis_errors();
+    test_steady_state_structural_damping();
 }

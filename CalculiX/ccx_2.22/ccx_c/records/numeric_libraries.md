@@ -584,3 +584,9 @@
 
 - 各向异性热膨胀向量插值、secant 热应变和热应变旋转全部使用本实现内置 `double`/`<math.h>` 计算，不调用旧数值库，也不新增 SPOOLES/ARPACK 以外依赖。
 - 热应变旋转按 3x3 对称张量显式三阶矩阵乘（`g_ij = Σ_a,b axes[i,a] axes[j,b] t_ab`），工程剪应变在旋转前后分别除 2 和乘 2，与既有四阶刚度旋转一致，复杂度常数级。
+
+## 阶段61稳态结构阻尼的数值实现登记
+
+- 阶段61未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数。稳态频响仍复用 `ccx_analyze_eigen` 的既有 SPOOLES/ARPACK 特征值路径和质量归一化存储模态，未新增特征值或线性方程组求解方法。
+- 结构阻尼在 `analysis_steady.c` 的 `steady_build_damping` 中生成每阶模态附加虚部 `structural_i = eta*lambda_i`（`omega_i<=1e-10` 时置 0；给出 `*MODAL DAMPING` 时 `eta=0`），与既有粘性项 `fric_i*omega` 相加得到 `y=eta*lambda_i+fric_i*omega`；每个频率点逐模态标量计算 `x=lambda_i-omega^2`、`denom=x^2+y^2`、`q_real=F*x/denom`、`q_imag=-F*y/denom`，复杂度为 O(频率点数×模态数)，无新矩阵分解或迭代。复反力与输出仍复用既有单元刚度矩阵、线性结果与文本写出路径。
+- 数值保护：检查 `x`、`y` 有限性，`denom` 有限且为正，`q` 实/虚部有限；仅 `y==0` 且 `|x|<=1e-12*(|lambda|+omega^2)` 报无阻尼共振奇异，非零 η 在特征频率处返回有限商。新增比较脚本 `tests/compare_steady_examples.py` 只使用 Python 标准库 `math`、`re`、`sys`、`pathlib`，无 NumPy/SciPy 依赖，未修改既有官方比较脚本容差或逻辑。

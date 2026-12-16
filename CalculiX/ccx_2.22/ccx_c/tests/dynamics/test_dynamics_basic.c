@@ -42,7 +42,7 @@ void test_dynamics_parser(void)
          "*NODE\n1,0,0,0\n2,1,0,0\n*ELEMENT,TYPE=T3D2,ELSET=E1\n1,1,2\n"
          "*MATERIAL,NAME=M\n*ELASTIC\n1.,0.\n*DENSITY\n1.\n*SOLID SECTION,ELSET=E1,MATERIAL=M\n1.\n"
          "*DAMPING,STRUCTURAL=0.02\n*STEP\n*DYNAMIC\n0.1,1.\n*END STEP\n",
-         "STRUCTURAL"},
+         "仅支持"},
         {"dyn_err_damping_order.inp",
          "*NODE\n1,0,0,0\n2,1,0,0\n*ELEMENT,TYPE=T3D2,ELSET=E1\n1,1,2\n"
          "*MATERIAL,NAME=M\n*ELASTIC\n1.,0.\n*DENSITY\n1.\n*SOLID SECTION,ELSET=E1,MATERIAL=M\n1.\n"
@@ -238,6 +238,7 @@ void test_dynamics_parser(void)
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
 }
+
 
 /*
  * 测试单自由度隐式无阻尼阶跃响应、初始条件和 Rayleigh 阻尼。
@@ -612,4 +613,3 @@ void test_temperature_dependent_dynamics(void)
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
 }
-

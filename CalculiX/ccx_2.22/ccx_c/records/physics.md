@@ -556,3 +556,12 @@
 - 二维实体约定：平面应变/平面应力采用 `(xx,yy,zz,xy,xz,yz)`，zz 为面外；轴对称采用 x=径向、y=轴向、z=环向、xy=γr-z。二维 ANISO 支持 αxx、αyy、αzz、αxy；二维运动学无面外剪应变，αxz/αyz 非零明确报错。平面应变在自由面内膨胀时因面外约束产生机械面内泊松应变 `ν αzz ΔT` 与 σzz=-E αzz ΔT（各向同性弹性）；平面应力 σzz=0，总 εzz = 机械 εzz + 热 εzz，各向同性弹性机械项 `-ν/(1-ν)(εxx^mech+εyy^mech)`，各向异性弹性由完整矩阵 σzz=0 条件 `ccx_material_plane_stress_ezz` 以机械面内应变确定；面外剪应力保持 0。
 - 热载荷与结果：积分点热应力为 `D * ε_th`，等效节点载荷 `∫ B^T D ε_th dV`；总应变由 B 矩阵得到，机械应变 = 总应变 - 热应变，应力 = D * 机械应变；二维/轴对称体积权重含厚度/2πr；`.dat`/`.frd` 节点平均与积分点输出沿用既有路径。线性静力装配和结果/反力评估两条路径均施加温度载荷；线性静力预载复用同路径；模态、屈曲、隐式/显式动力仅按初始温度求弹性矩阵，不施加温度载荷。
 - 组合限制：允许各向异性膨胀与各 `*ELASTIC` 类型在实体单元线性静力组合；ORTHO/ANISO 膨胀与非弹性材料（`*PLASTIC`/`*CYCLIC HARDENING`/`*CREEP`/`*HYPERELASTIC`/`*HYPERFOAM`）、接触/绑定、`NLGEOM` 及任何非线性静力组合明确拒绝。
+
+## 阶段61稳态结构阻尼物理约定
+
+- 模型方程：结构阻尼以复刚度 `K*(1+i*eta)` 引入稳态频响，`eta` 为全局均匀损耗因子（`*DAMPING,STRUCTURAL=value`，非负有限数），与全局 Rayleigh 阻尼 `C=alpha*M+beta*K` 可同时存在。质量归一化模态（`phi_i^T M phi_i=1`、`phi_i^T K phi_i=lambda_i`）下模态方程为 `(lambda_i*(1+i*eta) - omega^2 + i*omega*(alpha+beta*lambda_i)) q_i = phi_i^T F`，实部 `x=lambda_i-omega^2`、虚部 `y=eta*lambda_i + fric_i*omega`，`q_i=(phi_i^T F)*(x - i*y)/(x^2+y^2)`。
+- 阻尼来源与优先级：稳态步给出 `*MODAL DAMPING`（`RAYLEIGH` 或直接模态阻尼区间）时完全覆盖全局 `*DAMPING`，此时 `eta=0`（即全局 `ALPHA/BETA` 与 `STRUCTURAL` 都不参与）；未给出 `*MODAL DAMPING` 时使用全局 `*DAMPING`，`ALPHA/BETA` 的粘性项与 `STRUCTURAL` 的结构项在虚部线性叠加。
+- 刚体与零频模态：对 `omega_i<=1e-10` 的刚体模态，结构项 `eta*lambda_i` 与 Rayleigh 质量项按既有规则置 0（`lambda=0` 同样为 0）；其余频点对刚体模态仍按 `x=-omega^2, y=0` 给出有限响应，不改变既有刚体模态响应。
+- 共振与数值边界：仅当 `y==0` 且 `|x|<=1e-12*(|lambda_i|+omega^2)` 时判为无阻尼共振奇异并报错；非零 `eta` 在 `omega^2=lambda_i` 处分母虚部为 `eta*lambda_i`，响应有限并退化为 `F/(i*eta*lambda_i)`（实部 0、虚部 `-F/(eta*lambda_i)`）。`x`、`y`、`x^2+y^2` 非有限或分母非正/零/溢出以及模态坐标非有限均明确报错。
+- 与直接复系数方程一致：模态叠加结果等价于直接求解 `((1+i*eta)K - omega^2*M + i*omega*(alpha*M+beta*K)) u = F`；复位移叠加、复反力 `K*u-F`、实部/虚部 `U/ROT/RF/S/E` 输出、参与坐标表与无结构阻尼路径一致，结构阻尼仅改变模态坐标复数值，不改变无结构阻尼结果。
+- 分析类型限制：`*DAMPING,STRUCTURAL` 仅支持位于 `*FREQUENCY,STORAGE=YES` 之后的 `*STEADY STATE DYNAMICS`；与 `*DYNAMIC`、`*MODAL DYNAMIC`、静力或仅频率步组合明确拒绝，模态动力不使用结构阻尼。

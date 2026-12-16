@@ -138,6 +138,8 @@ typedef struct CcxAnalysisSpec {
     int rayleigh_damping_defined;               /* 是否读取了全局 Rayleigh *DAMPING。 */
     double rayleigh_alpha;                      /* Rayleigh 质量比例阻尼系数。 */
     double rayleigh_beta;                       /* Rayleigh 刚度比例阻尼系数。 */
+    int structural_damping_defined;             /* 是否读取了全局 *DAMPING,STRUCTURAL。 */
+    double structural_damping;                  /* 结构阻尼损耗因子 η。 */
     ccx_int step_max_increments;                /* *STEP,INC 的增量上限，0 表示默认。 */
     ccx_int eigen_count;                        /* 请求的模态或屈曲因子数量。 */
     double frequency_lower;                     /* 模态频率下界，单位 cycles/time。 */

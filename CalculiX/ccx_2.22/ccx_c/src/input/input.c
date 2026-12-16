@@ -1351,6 +1351,17 @@ static int validate_final_state(CcxParserState *state)
                       "*STEADY STATE DYNAMICS 分析");
         return state->error->code;
     }
+    if (state->spec->structural_damping_defined &&
+        (!state->spec->has_steady_state || state->spec->has_dynamic ||
+         state->spec->has_modal_dynamic || state->spec->has_frequency ||
+         state->spec->has_static || state->spec->has_buckle)) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*DAMPING,STRUCTURAL 仅支持位于 "
+                      "*FREQUENCY,STORAGE=YES 之后的 "
+                      "*STEADY STATE DYNAMICS 分析步，不支持 *DYNAMIC、"
+                      "*MODAL DYNAMIC、静力或仅频率分析");
+        return state->error->code;
+    }
     if (!state->spec->has_dynamic && !state->spec->has_modal_dynamic &&
         (state->spec->initial_displacement_count > 0 ||
          state->spec->initial_velocity_count > 0)) {

@@ -1,4 +1,4 @@
-# 阶段1至阶段9及阶段10至阶段58扩展测试登记与运行状态
+# 阶段1至阶段9及阶段10至阶段61扩展测试登记与运行状态
 
 当前阶段状态、未提交改动和下一次会话的接续入口见 `records/status.md`。
 
@@ -16,7 +16,7 @@ make -C CalculiX/ccx_2.22/ccx_c test
 
 - 测试程序输出的“X 项检查”是 `tests/core/`、`tests/solids/`、`tests/structures/`、`tests/eigen/`、`tests/nlgeom/`、`tests/material/`、`tests/contact/`、`tests/dynamics/` 各测试程序（阶段52前为单个 `test_<name>.c`）中 `CHECK`/`REQUIRE` 宏实际执行的断言次数，以及 `tests/beam_section/test_beam_section.c` 和 `tests/hyperelastic/test_hyperelastic.c` 自身的检查次数；不是测试算例数量，也不是官方算例数量。
 - 很多检查位于单元、节点、自由度或积分点循环内部，因此一次测试函数会累计大量检查。例如 `test_structures` 程序有多个测试函数，当前累计 11693 次断言检查。
-- 当前干净构建后自建测试的断言次数为：`test_core` 1276、`test_solids` 10168、`test_structures` 11721、`test_eigen` 1915、`test_nlgeom` 6448、`test_material` 6313、`test_contact` 493、`test_dynamics` 1622、`test_beam_section` 78、`test_hyperelastic` 2511，合计 42545 次（阶段58更新）。
+- 当前干净构建后自建测试的断言次数为：`test_core` 1449、`test_solids` 10593、`test_structures` 11721、`test_eigen` 1958、`test_nlgeom` 6472、`test_material` 6405、`test_contact` 493、`test_dynamics` 1698、`test_beam_section` 78、`test_hyperelastic` 2511，合计 43378 次（阶段61更新）。
 - 官方算例由 `tests/run_official_truss.sh`、`tests/run_official_solids.sh`、`tests/run_official_structures.sh`、`tests/run_official_eigen.sh`、`tests/run_official_nlgeom.sh`、`tests/run_official_dynamics.sh` 和 `tests/run_official_pipe.sh` 单独运行，每个比较项输出独立 `PASS`，不计入上述自建断言次数。
 - 阶段9集成检查由 `tests/check_phase9_integration.py` 运行，输出 4 组 `PASS`，不计入上述 C 断言次数，也不计入官方算例比较项。
 
@@ -869,3 +869,10 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - `test_solids` 新增 `tests/solids/test_solids_anisotropic_expansion.c` 与 `tests/solids/test_solids_anisotropic_expansion_2d.c`：全部 8 种三维实体 ORTHO/ANISO 自由膨胀、各向同性/正交/各向异性弹性约束热应力解析、矩形 90°/45°/额外旋转与分布方向等价、圆柱逐积分点方向解析、温度相关 ORTHO 膨胀与正交弹性矩阵、ZERO/初始温度、DAT/FRD 应力应变数值；全部 16 种二维实体自由/约束 ORTHO 膨胀、平面应变泊松机械应变与 σzz、平面应力 εzz 含热应变、轴对称环向与 ANISO γrz、CPS/CPE ANISO 面内剪、厚度反力缩放、二维温度相关与 DAT/FRD EZZ、二维 ANISO 面外剪单元入口拒绝。`test_solids` 10168→10593 项。
 - `test_nlgeom` 新增 `tests/nlgeom/test_nlgeom_anisotropic_expansion.c`：NLGEOM 解析拒绝、直接调用非线性静力入口拒绝（即使未设 NLGEOM）、J2/CREEP/接触对/绑定拒绝、二维 NLGEOM 拒绝与 ISO 膨胀 NLGEOM 回归。`test_nlgeom` 6448→6472 项。
 - 自建断言合计 42609→43257 项；官方算例保持 37 个、脚本实际 PASS 比较 70 项、`make test` 总 PASS 行 74（含阶段9集成检查 4 行）。ASan/UBSan 完整 `make test` 通过。
+
+## 阶段61稳态结构阻尼 `*DAMPING,STRUCTURAL` 测试与官方 `beamfstrucdamp` 比较
+
+- 修改/新增测试：`tests/core/test_core_steady_state.c` 新增 `test_structural_damping_parser`（仅 `STRUCTURAL=0.03`、`ALPHA/BETA/STRUCTURAL` 组合、重复调用保留/更新语义、零 η、与 `*MODAL DAMPING` 共存解析正例；空选项/空值/非数值/负数/nan/inf/未知选项/无选项/步内/`*DYNAMIC`/`*DYNAMIC`+ALPHA/仅频率/静力/`*MODAL DYNAMIC` 错误边界；`test_core` 1392→1449，+57）。新建 `tests/dynamics/test_dynamics_steady_structural.c`（421 行，加入 `DYNAMICS_TEST_SOURCES`、`test_dynamics_common.h` 原型与 `test_dynamics_steady.c` 调用）并导出 `run_steady_case`/`free_steady_case`/`steady_close`/`steady_direct_response_structural`/`steady_read_nodal_block` 共享测试辅助，覆盖单自由度结构阻尼解析实部/虚部/幅值/相位/复反力、结构阻尼+Rayleigh 与直接复方程 `((1+iη)K-ω²M+iω(αM+βK))u=F` 一致、`*MODAL DAMPING,RAYLEIGH` 与直接模态阻尼完全覆盖全局结构阻尼（η=0）、特征频率处非零 η 有限解析响应与零 η 仍报奇异、零 η 非共振退化、双自由度弹簧质量/桁架链/B31 悬臂梁多模态与直接复方程一致、频率扫描 5 点逐点解析及 `.dat` 首频率实部/虚部块数值、`*DYNAMIC`/`*MODAL DYNAMIC` 拒绝（`test_dynamics` 1634→1698，+64）；更新 `tests/dynamics/test_dynamics_basic.c` 中 `dyn_err_structural` 的错误断言为“仅支持”；增强 `steady_read_nodal_block` 块终止判断（在数据行后的空行/非数据行结束读取，避免仅请求 U 时读到后续参与坐标表）。
+- 计数：按 10 个测试程序实际输出 `test_core` 1449、`test_solids` 10593、`test_structures` 11721、`test_eigen` 1958、`test_nlgeom` 6472、`test_material` 6405、`test_contact` 493、`test_dynamics` 1698、`test_beam_section` 78、`test_hyperelastic` 2511；自建断言合计 43257→43378（+121）。
+- 官方 `beamfstrucdamp`：只读运行 `CalculiX/ccx_2.22/test/beamfstrucdamp.inp`（261 节点、32 个 C3D20R 单元、`*DAMPING,STRUCTURAL=0.03`、10 阶存储模态、`*STEADY STATE DYNAMICS 13000.,13200.` 默认 n=20/bias=3 产生 39 个频率点、N1 位移块 78 个），运行约 0.38 s；新增 `tests/compare_steady_examples.py`，解析参考与当前 `.dat` 的 STEP 1 十阶特征值表、STEP 2 参与坐标表频率标签序列及全部 N1 位移块（节点号、时间、vx/vy/vz），容差 rel `1e-4`/abs `1e-8`；接入 `tests/run_official_dynamics.sh` 末尾。实测特征值最大相对差 `3.814e-07`、频率点最大相对差 `1.985e-12`、位移最大绝对差 `1.770e-11`（显著分量 `|ref|>1e-6` 最大相对差 0，近零分量按 abs 1e-8 通过）、最大时间相对差 `3.844e-07`；输出两行 PASS，官方算例 37→38 个、脚本实际 PASS 比较 70→72 项、`make test` 总 PASS 行 74→76（含阶段9集成检查 4 行）。未修改既有算例容差或逻辑。
+- 验证：干净构建 `make -C CalculiX/ccx_2.22/ccx_c clean` 后完整 `make test` 无警告通过（阶段9集成检查 4 组通过）；`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"` 完整 `make test` 退出码 0 无 sanitizer 报错；恢复普通干净构建后再次完整 `make test` 通过。

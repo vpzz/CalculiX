@@ -1,8 +1,8 @@
 /*
  * 稳态谐响应分析：analysis_steady 源文件。
  * 该模块在 *FREQUENCY,STORAGE=YES 之后按存储的质量归一化特征模态计算
- * *STEADY STATE DYNAMICS 的复频响，支持无阻尼、全局/Rayleigh 和
- * *MODAL DAMPING 直接模态阻尼，并输出复位移、复反力及模态参与坐标。
+ * *STEADY STATE DYNAMICS 的复频响，支持无阻尼、全局 Rayleigh 与结构阻尼、
+ * 以及 *MODAL DAMPING 直接模态阻尼，并输出复位移、复反力及模态参与坐标。
  */
 
 #include "dynamics_internal.h"
@@ -327,17 +327,21 @@ static int steady_build_frequency_list(const CcxEigenResult *modes,
 }
 
 /*
- * 按 *MODAL DAMPING、全局 *DAMPING 和模态频率计算各阶模态的等效阻尼系数
- * fric_i = 2*zeta_i*omega_i（Rayleigh 时为 alpha + beta*lambda_i）。
- * spec：分析请求；modes：特征模态结果；fric：输出长度 mode_count 的阻尼系数；
+ * 按 *MODAL DAMPING、全局 *DAMPING 和模态频率计算各阶模态的粘性阻尼系数
+ * fric_i = 2*zeta_i*omega_i（Rayleigh 时为 alpha + beta*lambda_i）以及
+ * 结构阻尼虚部项 structural_i = eta*lambda_i（刚体模态为 0）。
+ * spec：分析请求；modes：特征模态结果；fric：输出长度 mode_count 的粘性
+ * 阻尼系数；structural：输出长度 mode_count 的结构阻尼虚部项；
  * error：错误对象。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
 static int steady_build_damping(const CcxAnalysisSpec *spec,
                                 const CcxEigenResult *modes, double *fric,
-                                CcxError *error)
+                                double *structural, CcxError *error)
 {
     ccx_int mode;
+    double eta = spec->modal_damping_defined ? 0.0
+                                             : spec->structural_damping;
 
     if (spec->modal_damping_defined) {
         if (spec->modal_damping_rayleigh) {
@@ -403,7 +407,13 @@ static int steady_build_damping(const CcxAnalysisSpec *spec,
         }
     }
     for (mode = 0; mode < modes->mode_count; ++mode) {
-        if (!isfinite(fric[mode]) || fric[mode] < 0.0) {
+        double lambda = modes->eigenvalues[mode];
+        double omega = sqrt(lambda);
+        double eta_term = (omega > 1.0e-10) ? eta * lambda : 0.0;
+
+        structural[mode] = eta_term;
+        if (!isfinite(fric[mode]) || fric[mode] < 0.0 ||
+            !isfinite(eta_term) || eta_term < 0.0) {
             ccx_error_set(error, CCX_ERR_MODEL, 0,
                           "稳态频响模态阻尼系数无效");
             return error->code;
@@ -473,9 +483,10 @@ static int steady_add_internal_force(const CcxModel *model,
 
 /*
  * 执行稳态谐响应分析：先求解并存储前一频率步的特征模态，按旧程序规则
- * 构造频率采样点，对每个频率点求复模态坐标 q_i = (phi_i^T F) /
- * (omega_i^2 - omega^2 + i*fric_i*omega)，叠加得到节点复位移，并由单元
- * 弹性刚度内力和外载得到复反力。
+ * 构造频率采样点，对每个频率点求复模态坐标
+ * q_i = (phi_i^T F) / (lambda_i*(1+i*eta) - omega^2
+ *                      + i*omega*(alpha + beta*lambda_i))，
+ * 叠加得到节点复位移，并由单元弹性刚度内力和外载得到复反力。
  * model：已解析模型；spec：分析请求；result：输出稳态频响结果；
  * modes：输出前一频率步的特征模态结果；error：错误对象。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
@@ -491,6 +502,7 @@ int ccx_analyze_steady_state(const CcxModel *model,
     double *frequencies_rad = NULL;
     ccx_int frequency_count = 0;
     double *fric = NULL;
+    double *structural = NULL;
     double *load_global = NULL;
     double *forces = NULL;
     double *stiffness = NULL;
@@ -630,13 +642,14 @@ int ccx_analyze_steady_state(const CcxModel *model,
     }
     mode_count_size = (size_t)modes->mode_count;
     fric = (double *)calloc(mode_count_size, sizeof(*fric));
-    if (fric == NULL) {
+    structural = (double *)calloc(mode_count_size, sizeof(*structural));
+    if (fric == NULL || structural == NULL) {
         ccx_error_set(error, CCX_ERR_MEMORY, 0,
-                      "分配稳态频响阻尼系数数组失败");
+                      "分配稳态频响阻尼系数或结构阻尼数组失败");
         status = error->code;
         goto cleanup;
     }
-    status = steady_build_damping(spec, modes, fric, error);
+    status = steady_build_damping(spec, modes, fric, structural, error);
     if (status != CCX_OK) {
         goto cleanup;
     }
@@ -727,7 +740,7 @@ int ccx_analyze_steady_state(const CcxModel *model,
         for (mode_index = 0; mode_index < modes->mode_count; ++mode_index) {
             double lambda = modes->eigenvalues[mode_index];
             double x = lambda - omega * omega;
-            double y = fric[mode_index] * omega;
+            double y = structural[mode_index] + fric[mode_index] * omega;
             double denominator = x * x + y * y;
             double q_real;
             double q_imag;
@@ -740,10 +753,21 @@ int ccx_analyze_steady_state(const CcxModel *model,
             if (frequency_scale <= 0.0) {
                 frequency_scale = 1.0;
             }
-            if (!(denominator > 0.0) ||
-                (y == 0.0 && fabs(x) <= 1.0e-12 * frequency_scale)) {
+            if (!isfinite(x) || !isfinite(y)) {
+                ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                              "稳态频响分母实部或虚部非有限");
+                status = error->code;
+                goto cleanup;
+            }
+            if (y == 0.0 && fabs(x) <= 1.0e-12 * frequency_scale) {
                 ccx_error_set(error, CCX_ERR_SOLVER, 0,
                               "稳态频响在无阻尼共振频率处奇异");
+                status = error->code;
+                goto cleanup;
+            }
+            if (!isfinite(denominator) || !(denominator > 0.0)) {
+                ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                              "稳态频响分母为零或溢出");
                 status = error->code;
                 goto cleanup;
             }
@@ -790,6 +814,7 @@ cleanup:
     free(forces);
     free(load_global);
     free(fric);
+    free(structural);
     free(frequencies_rad);
     dyn_system_free(&system);
     if (status != CCX_OK) {

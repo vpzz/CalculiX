@@ -28,3 +28,13 @@ mkdir -p "$OUTPUT_DIR"
 )
 python3 "$SCRIPT_DIR/compare_modal_dynamic_examples.py" spring5 \
     "$OFFICIAL_TEST_DIR/spring5.dat.ref" "$OUTPUT_DIR/spring5.dat"
+OUTPUT_DIR="$PROJECT_DIR/tests/output/dynamics/beamfstrucdamp"
+rm -rf "$OUTPUT_DIR"
+mkdir -p "$OUTPUT_DIR"
+(
+    cd "$OUTPUT_DIR"
+    "$CCX_C" "$OFFICIAL_TEST_DIR/beamfstrucdamp.inp" > run.log
+)
+python3 "$SCRIPT_DIR/compare_steady_examples.py" beamfstrucdamp \
+    "$OFFICIAL_TEST_DIR/beamfstrucdamp.dat.ref" \
+    "$OUTPUT_DIR/beamfstrucdamp.dat"

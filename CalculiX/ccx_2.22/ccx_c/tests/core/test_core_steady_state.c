@@ -341,6 +341,170 @@ void test_steady_state_parser_errors(void)
 }
 
 /*
+ * 检查 *DAMPING,STRUCTURAL 的解析正例、组合、重复更新语义、零值边界，
+ * 以及空/非数值/负数/非有限/未知选项/步内位置和非稳态分析步错误边界。
+ */
+void test_structural_damping_parser(void)
+{
+    static const char *const steady_step =
+        "*STEP\n*STEADY STATE DYNAMICS\n10.,10.\n*END STEP\n";
+    static const char *const dynamic_step =
+        "*STEP\n*DYNAMIC\n0.1,1.\n*END STEP\n";
+    static const char *const static_step =
+        "*STEP\n*STATIC\n1.,1.\n*END STEP\n";
+    static const char *const freq_only_step =
+        "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n";
+    static const char *const freq_modal_step =
+        "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n"
+        "*STEP\n*MODAL DYNAMIC\n0.01,0.1\n*END STEP\n";
+    char text[4096];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxError error;
+    int status;
+    struct {
+        const char *name;
+        const char *pre;
+        const char *step;
+        const char *needle;
+    } cases[] = {
+        {"struct_damping_option_empty.inp", "*DAMPING,STRUCTURAL\n",
+         steady_step, "STRUCTURAL"},
+        {"struct_damping_value_empty.inp", "*DAMPING,STRUCTURAL=\n",
+         steady_step, "名称=值"},
+        {"struct_damping_text.inp", "*DAMPING,STRUCTURAL=abc\n",
+         steady_step, "STRUCTURAL"},
+        {"struct_damping_negative.inp", "*DAMPING,STRUCTURAL=-0.01\n",
+         steady_step, "非负"},
+        {"struct_damping_nan.inp", "*DAMPING,STRUCTURAL=nan\n",
+         steady_step, "非负"},
+        {"struct_damping_inf.inp", "*DAMPING,STRUCTURAL=inf\n",
+         steady_step, "非负"},
+        {"struct_damping_unknown_option.inp",
+         "*DAMPING,STRUCTURAL=0.03,FOO=1\n", steady_step, "FOO"},
+        {"struct_damping_no_option.inp", "*DAMPING\n", steady_step,
+         "需要"},
+        {"struct_damping_inside_step.inp", "",
+         "*STEP\n*FREQUENCY,STORAGE=YES\n1\n"
+         "*DAMPING,STRUCTURAL=0.03\n*END STEP\n", "STEP 之前"},
+        {"struct_damping_dynamic.inp", "*DAMPING,STRUCTURAL=0.02\n",
+         dynamic_step, "STRUCTURAL"},
+        {"struct_damping_alpha_dynamic.inp",
+         "*DAMPING,ALPHA=1.,STRUCTURAL=0.02\n", dynamic_step,
+         "STRUCTURAL"},
+        {"struct_damping_freq_only.inp", "*DAMPING,STRUCTURAL=0.02\n",
+         freq_only_step, "STRUCTURAL"},
+        {"struct_damping_static.inp", "*DAMPING,STRUCTURAL=0.02\n",
+         static_step, "STRUCTURAL"},
+        {"struct_damping_modal_dynamic.inp",
+         "*DAMPING,STRUCTURAL=0.02\n", freq_modal_step, "STRUCTURAL"}
+    };
+    size_t i;
+
+    REQUIRE(snprintf(text, sizeof(text),
+                     "%s*DAMPING,STRUCTURAL=0.03\n%s%s", steady_base,
+                     steady_freq_step, steady_step) < (int)sizeof(text),
+            "构造结构阻尼解析正例失败");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("struct_damping_only.inp", text, &model, &spec,
+                             &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(spec.structural_damping_defined == 1 &&
+              fabs(spec.structural_damping - 0.03) < 1.0e-12 &&
+              spec.rayleigh_damping_defined == 0 &&
+              spec.rayleigh_alpha == 0.0 && spec.rayleigh_beta == 0.0,
+          "*DAMPING,STRUCTURAL 应保存结构阻尼且不设置 Rayleigh 标记");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    REQUIRE(snprintf(text, sizeof(text),
+                     "%s*DAMPING,ALPHA=2.,BETA=0.001,STRUCTURAL=0.04\n%s%s",
+                     steady_base, steady_freq_step, steady_step) <
+                (int)sizeof(text),
+            "构造结构阻尼与 Rayleigh 组合解析正例失败");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("struct_damping_combined.inp", text, &model,
+                             &spec, &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(spec.rayleigh_damping_defined == 1 &&
+              spec.structural_damping_defined == 1 &&
+              fabs(spec.rayleigh_alpha - 2.0) < 1.0e-12 &&
+              fabs(spec.rayleigh_beta - 0.001) < 1.0e-12 &&
+              fabs(spec.structural_damping - 0.04) < 1.0e-12,
+          "*DAMPING 应同时保存 ALPHA/BETA 与 STRUCTURAL");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    REQUIRE(snprintf(text, sizeof(text),
+                     "%s*DAMPING,ALPHA=1.\n"
+                     "*DAMPING,STRUCTURAL=0.02\n"
+                     "*DAMPING,BETA=0.1,STRUCTURAL=0.03\n%s%s",
+                     steady_base, steady_freq_step, steady_step) <
+                (int)sizeof(text),
+            "构造重复 *DAMPING 解析正例失败");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("struct_damping_repeat.inp", text, &model, &spec,
+                             &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(spec.rayleigh_damping_defined == 1 &&
+              spec.structural_damping_defined == 1 &&
+              fabs(spec.rayleigh_alpha - 1.0) < 1.0e-12 &&
+              fabs(spec.rayleigh_beta - 0.1) < 1.0e-12 &&
+              fabs(spec.structural_damping - 0.03) < 1.0e-12,
+          "重复 *DAMPING 调用应保留未给选项并更新 STRUCTURAL");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    REQUIRE(snprintf(text, sizeof(text),
+                     "%s*DAMPING,STRUCTURAL=0.\n%s%s", steady_base,
+                     steady_freq_step, steady_step) < (int)sizeof(text),
+            "构造零结构阻尼解析正例失败");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("struct_damping_zero.inp", text, &model, &spec,
+                             &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(spec.structural_damping_defined == 1 &&
+              spec.structural_damping == 0.0 &&
+              spec.rayleigh_damping_defined == 0,
+          "*DAMPING,STRUCTURAL=0 应接受并保存零结构阻尼");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    REQUIRE(snprintf(text, sizeof(text),
+                     "%s*DAMPING,STRUCTURAL=0.03\n%s"
+                     "*STEP\n*STEADY STATE DYNAMICS\n10.,10.\n"
+                     "*MODAL DAMPING,RAYLEIGH\n,,2.,0.\n*END STEP\n",
+                     steady_base, steady_freq_step) < (int)sizeof(text),
+            "构造结构阻尼与模态阻尼共存解析正例失败");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("struct_damping_modal_coexist.inp", text,
+                             &model, &spec, &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(spec.structural_damping_defined == 1 &&
+              spec.modal_damping_defined == 1,
+          "稳态步应允许全局结构阻尼与 *MODAL DAMPING 同时出现供后者覆盖");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        REQUIRE(snprintf(text, sizeof(text), "%s%s%s", steady_base,
+                         cases[i].pre, cases[i].step) < (int)sizeof(text),
+                "构造结构阻尼错误输入失败");
+        expect_parse_failure(cases[i].name, text, cases[i].needle);
+    }
+}
+
+/*
  * 检查 *MODAL DAMPING 的选项、数据行、重复定义、范围和拓扑错误边界。
  */
 void test_modal_damping_parser_errors(void)
