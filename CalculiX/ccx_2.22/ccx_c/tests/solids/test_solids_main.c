@@ -74,6 +74,11 @@ int main(int argc, char **argv)
     test_section_print_bending_and_torque();
     test_section_print_output_and_nonlinear();
     test_section_print_errors();
+    test_plane8r_uniaxial_and_outputs();
+    test_plane8r_pressure_surface_and_compare();
+    test_plane8r_extrapolation();
+    test_plane8r_thermal_and_anisotropic();
+    test_plane8r_modal_dynamic_buckling();
     if (g_solid_failures != 0) {
         fprintf(stderr, "实体测试失败：%d/%d 项检查未通过\n",
                 g_solid_failures, g_solid_checks);

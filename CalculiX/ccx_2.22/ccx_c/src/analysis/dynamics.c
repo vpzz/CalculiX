@@ -547,6 +547,9 @@ int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
         int local_i;
         int local_j;
         double row_sum;
+        double total_mass = 0.0;
+        double diagonal_sum = 0.0;
+        int positive_row_sum = 1;
 
         if (info->category == CCX_CATEGORY_DCOUP) {
             continue;
@@ -581,7 +584,35 @@ int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
             for (local_j = 0; local_j < local_count; ++local_j) {
                 row_sum += local_mass[local_i * local_count + local_j];
             }
-            system.lumped_global[global_dof[local_i]] += row_sum;
+            total_mass += row_sum;
+            diagonal_sum += local_mass[local_i * local_count + local_i];
+            if (!(row_sum > 0.0)) {
+                positive_row_sum = 0;
+            }
+        }
+        if (positive_row_sum || !(total_mass > 0.0) ||
+            !(diagonal_sum > 0.0) ||
+            info->category != CCX_CATEGORY_SOLID ||
+            (info->family != CCX_SHAPE_QUAD8 &&
+             info->family != CCX_SHAPE_HEX20)) {
+            for (local_i = 0; local_i < local_count; ++local_i) {
+                row_sum = 0.0;
+                for (local_j = 0; local_j < local_count; ++local_j) {
+                    row_sum += local_mass[local_i * local_count + local_j];
+                }
+                system.lumped_global[global_dof[local_i]] += row_sum;
+            }
+        } else {
+            /*
+             * 八节点 Serendipity 等二次单元角点一致质量行和可能为负，
+             * 此时改用对角缩放（HRZ）集中质量保持总质量和非负节点质量。
+             */
+            double scale = total_mass / diagonal_sum;
+
+            for (local_i = 0; local_i < local_count; ++local_i) {
+                system.lumped_global[global_dof[local_i]] +=
+                    local_mass[local_i * local_count + local_i] * scale;
+            }
         }
     }
     status = dyn_combine_entries(

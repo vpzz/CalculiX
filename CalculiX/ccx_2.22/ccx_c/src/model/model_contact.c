@@ -354,6 +354,7 @@ int ccx_model_add_surface_face(CcxModel *model, ccx_int surface_index,
     CcxSurface *surface;
     CcxSurfaceFace *record;
     const CcxElement *element;
+    const CcxElementTypeInfo *info;
     double face_center[3] = {0.0, 0.0, 0.0};
     double element_center[3] = {0.0, 0.0, 0.0};
     double normal[3] = {0.0, 0.0, 0.0};
@@ -376,13 +377,20 @@ int ccx_model_add_surface_face(CcxModel *model, ccx_int surface_index,
         ccx_error_set(error, CCX_ERR_MODEL, 0, "面引用了不存在的单元");
         return error->code;
     }
-    if (node_count < 3 || node_count > 8 ||
-        node_indices == NULL) {
+    if (node_count < 2 || node_count > 8 || node_indices == NULL) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "面只支持 2、3、4、6、8 节点面：%s", surface->name);
+        return error->code;
+    }
+    element = &model->elements[element_index];
+    info = ccx_element_type_info(element->type);
+    if (node_count == 2 &&
+        !(info != NULL && info->category == CCX_CATEGORY_SOLID &&
+          info->dimension == 2)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "接触面只支持 3、4、6、8 节点面：%s", surface->name);
         return error->code;
     }
-    element = &model->elements[element_index];
     for (i = 0; i < node_count; ++i) {
         if (node_indices[i] < 0 || node_indices[i] >= model->node_count) {
             ccx_error_set(error, CCX_ERR_MODEL, 0, "面引用了不存在的节点");
@@ -405,8 +413,22 @@ int ccx_model_add_surface_face(CcxModel *model, ccx_int surface_index,
     }
     element = &model->elements[element_index];
     {
-        const CcxElementTypeInfo *info = ccx_element_type_info(element->type);
-        if (info != NULL && info->category == CCX_CATEGORY_SOLID) {
+        if (info != NULL && info->category == CCX_CATEGORY_SOLID &&
+            info->dimension == 2) {
+            const double *p0 = model->nodes[node_indices[0]].xyz;
+            const double *p1 = model->nodes[node_indices[1]].xyz;
+            double line_normal[3];
+            double dot;
+
+            line_normal[0] = p1[1] - p0[1];
+            line_normal[1] = -(p1[0] - p0[0]);
+            line_normal[2] = 0.0;
+            dot = line_normal[0] * outward[0] +
+                  line_normal[1] * outward[1];
+            if (dot < 0.0) {
+                orientation = -1;
+            }
+        } else if (info != NULL && info->category == CCX_CATEGORY_SOLID) {
             const double *p0 = model->nodes[node_indices[0]].xyz;
             const double *p1 = model->nodes[node_indices[1]].xyz;
             const double *p2 = model->nodes[node_indices[2]].xyz;

@@ -7,8 +7,8 @@
 /*
  * 判断二维实体单元类型是否属于小应变材料非线性支持范围。
  * type：单元类型。
- * 返回值：平面应变 CPE3/CPE4/CPE4R/CPE6/CPE8、平面应力
- * CPS3/CPS4/CPS4R/CPS6/CPS8 或轴对称
+ * 返回值：平面应变 CPE3/CPE4/CPE4R/CPE6/CPE8/CPE8R、平面应力
+ * CPS3/CPS4/CPS4R/CPS6/CPS8/CPS8R 或轴对称
  * CAX3/CAX4/CAX4R/CAX6/CAX8/CAX8R 单元返回 1，其余类型返回 0。
  */
 int nl_solid_2d_material_supported(CcxElementType type)
@@ -16,9 +16,11 @@ int nl_solid_2d_material_supported(CcxElementType type)
     return type == CCX_ELEMENT_CPE3 || type == CCX_ELEMENT_CPE4 ||
            type == CCX_ELEMENT_CPE4R ||
            type == CCX_ELEMENT_CPE6 || type == CCX_ELEMENT_CPE8 ||
+           type == CCX_ELEMENT_CPE8R ||
            type == CCX_ELEMENT_CPS3 || type == CCX_ELEMENT_CPS4 ||
            type == CCX_ELEMENT_CPS4R ||
            type == CCX_ELEMENT_CPS6 || type == CCX_ELEMENT_CPS8 ||
+           type == CCX_ELEMENT_CPS8R ||
            type == CCX_ELEMENT_CAX3 || type == CCX_ELEMENT_CAX4 ||
            type == CCX_ELEMENT_CAX4R ||
            type == CCX_ELEMENT_CAX6 || type == CCX_ELEMENT_CAX8 ||
@@ -28,20 +30,23 @@ int nl_solid_2d_material_supported(CcxElementType type)
 /*
  * 判断二维实体单元类型是否属于几何非线性（StVK）支持范围。
  * type：单元类型。
- * 返回值：平面应变 CPE3/CPE4/CPE4R/CPE6/CPE8、平面应力
- * CPS3/CPS4/CPS4R/CPS6/CPS8 或轴对称
+ * 返回值：平面应变 CPE3/CPE4/CPE4R/CPE6/CPE8/CPE8R、平面应力
+ * CPS3/CPS4/CPS4R/CPS6/CPS8/CPS8R 或轴对称
  * CAX3/CAX4/CAX4R/CAX6/CAX8/CAX8R 返回 1，其余二维类型返回 0。
  * 单点减缩单元 CPS4R/CPE4R/CAX4R 同样走 StVK 总拉格朗日格式，并在非线性
- * 内力与切线中叠加参考构型沙漏刚度；CAX8R 为 2x2 四点减缩积分，不设沙漏项。
+ * 内力与切线中叠加参考构型沙漏刚度；CAX8R、CPS8R 和 CPE8R 为 2x2 四点
+ * 减缩积分，不设沙漏项。
  */
 int nl_solid_2d_nlgeom_supported(CcxElementType type)
 {
     return type == CCX_ELEMENT_CPE3 || type == CCX_ELEMENT_CPE4 ||
            type == CCX_ELEMENT_CPE4R ||
            type == CCX_ELEMENT_CPE6 || type == CCX_ELEMENT_CPE8 ||
+           type == CCX_ELEMENT_CPE8R ||
            type == CCX_ELEMENT_CPS3 || type == CCX_ELEMENT_CPS4 ||
            type == CCX_ELEMENT_CPS4R ||
            type == CCX_ELEMENT_CPS6 || type == CCX_ELEMENT_CPS8 ||
+           type == CCX_ELEMENT_CPS8R ||
            type == CCX_ELEMENT_CAX3 || type == CCX_ELEMENT_CAX4 ||
            type == CCX_ELEMENT_CAX4R ||
            type == CCX_ELEMENT_CAX6 || type == CCX_ELEMENT_CAX8 ||
@@ -51,21 +56,24 @@ int nl_solid_2d_nlgeom_supported(CcxElementType type)
 /*
  * 判断二维实体单元类型是否属于超弹性支持范围。
  * type：单元类型。
- * 返回值：平面应变 CPE3/CPE4/CPE4R/CPE6/CPE8、平面应力
- * CPS3/CPS4/CPS4R/CPS6/CPS8 或轴对称
+ * 返回值：平面应变 CPE3/CPE4/CPE4R/CPE6/CPE8/CPE8R、平面应力
+ * CPS3/CPS4/CPS4R/CPS6/CPS8/CPS8R 或轴对称
  * CAX3/CAX4/CAX4R/CAX6/CAX8/CAX8R 返回 1，其余类型返回 0。
  * 二维超弹性沿用总拉格朗日格式，阶段38起同时开放减缩积分单元；
  * 单点减缩单元 CPS4R/CPE4R/CAX4R 在单点本构之后累加与线性静力相同的
- * 参考构型沙漏稳定内力和常切线，CAX8R 为 2x2 四点减缩积分且不设沙漏项。
+ * 参考构型沙漏稳定内力和常切线，CAX8R、CPS8R 和 CPE8R 为 2x2 四点减缩
+ * 积分且不设沙漏项。
  */
 int nl_solid_2d_hyperelastic_supported(CcxElementType type)
 {
     return type == CCX_ELEMENT_CPE3 || type == CCX_ELEMENT_CPE4 ||
            type == CCX_ELEMENT_CPE4R ||
            type == CCX_ELEMENT_CPE6 || type == CCX_ELEMENT_CPE8 ||
+           type == CCX_ELEMENT_CPE8R ||
            type == CCX_ELEMENT_CPS3 || type == CCX_ELEMENT_CPS4 ||
            type == CCX_ELEMENT_CPS4R ||
            type == CCX_ELEMENT_CPS6 || type == CCX_ELEMENT_CPS8 ||
+           type == CCX_ELEMENT_CPS8R ||
            type == CCX_ELEMENT_CAX3 || type == CCX_ELEMENT_CAX4 ||
            type == CCX_ELEMENT_CAX4R ||
            type == CCX_ELEMENT_CAX6 || type == CCX_ELEMENT_CAX8 ||
@@ -75,13 +83,14 @@ int nl_solid_2d_hyperelastic_supported(CcxElementType type)
 /*
  * 判断二维实体单元是否按平面应力条件求解面外应变。
  * type：单元类型。
- * 返回值：CPS3/CPS4/CPS4R/CPS6/CPS8 返回 1，其余类型返回 0。
+ * 返回值：CPS3/CPS4/CPS4R/CPS6/CPS8/CPS8R 返回 1，其余类型返回 0。
  */
 static int nl_solid_plane_stress_type(CcxElementType type)
 {
     return type == CCX_ELEMENT_CPS3 || type == CCX_ELEMENT_CPS4 ||
            type == CCX_ELEMENT_CPS4R ||
-           type == CCX_ELEMENT_CPS6 || type == CCX_ELEMENT_CPS8;
+           type == CCX_ELEMENT_CPS6 || type == CCX_ELEMENT_CPS8 ||
+           type == CCX_ELEMENT_CPS8R;
 }
 
 /*
@@ -465,15 +474,15 @@ static int nl_solid_plane_stress_tangent(double d_matrix[36],
  * 返回值：成功返回 CCX_OK，变形梯度非正或材料更新失败返回相应错误码。
  * 小应变模式下三维应变取位移梯度的对称部分且不装配几何刚度；大变形模式采用
  * 总拉格朗日 Green-Lagrange 应变和第二 Piola-Kirchhoff 应力。二维实体的大变形
- * 模式支持平面应变 CPE3/CPE4/CPE4R/CPE6/CPE8（Fzz=1、Ezz=0、面内剪切）、
- * 平面应力 CPS3/CPS4/CPS4R/CPS6/CPS8（由 Szz=0 确定 Ezz 与厚度伸长
+ * 模式支持平面应变 CPE3/CPE4/CPE4R/CPE6/CPE8/CPE8R（Fzz=1、Ezz=0、面内剪切）、
+ * 平面应力 CPS3/CPS4/CPS4R/CPS6/CPS8/CPS8R（由 Szz=0 确定 Ezz 与厚度伸长
  * λz=sqrt(1+2Ezz)，要求 1+2Ezz>0，面内应力用缩聚切线）和轴对称
  * CAX3/CAX4/CAX4R/CAX6/CAX8/CAX8R（当前半径 r_cur=ΣN_i(r_i+u_ri)、环向
  * 伸长 λθ=r_cur/r_ref、Eθθ=0.5(λθ²-1)、参考构型 2*pi*r_ref 体积权重）的
  * StVK 线弹性，并装配材料切线加几何切线（轴对称含 Sθθ*N_a*N_b/R² 环向项）；
  * 单点减缩单元 CPS4R/CPE4R/CAX4R 在这一 StVK 内力和切线基础上叠加参考构型
  * 沙漏项（内力加 K_hg*u、切线加 K_hg，CAX4R 含环向 u_r/r 项与 2*pi*r 测度），
- * CAX8R 的 2x2 四点减缩积分不设沙漏项。二维大变形模式还支持全部二维实体
+ * CAX8R、CPS8R 和 CPE8R 的 2x2 四点减缩积分不设沙漏项。二维大变形模式还支持全部二维实体
  * 单元的可压缩超弹性：完全积分 CPE3/CPE4/CPE6/CPE8、CPS3/CPS4/CPS6/CPS8、
  * CAX3/CAX4/CAX6/CAX8 和减缩积分 CPS4R/CPE4R/CAX4R/CAX8R；平面应变/
  * 轴对称构造三维变形梯度后调用既有超弹性应力与材料切线，平面应力以标量
@@ -488,7 +497,7 @@ static int nl_solid_plane_stress_tangent(double d_matrix[36],
  * 应变和切线。二维实体在提供正时间增量和分析步时间时按 Norton 蠕变法则更新
  * 积分点蠕变历史，零或负时间增量退化为纯弹性。二维单点减缩单元
  * （CPS4R、CPE4R、CAX4R）在单点本构积分后按参考构型累加沙漏稳定内力和切线，
- * CAX8R 的 2x2 减缩积分不设沙漏项。积分点结果在三维与二维大变形模式下输出
+ * CAX8R、CPS8R 和 CPE8R 的 2x2 减缩积分不设沙漏项。积分点结果在三维与二维大变形模式下输出
  * Green-Lagrange 应变和 Cauchy 应力 F*S*F^T/J。
  */
 int nl_solid_internal(const CcxNlElementCache *cache,
@@ -551,8 +560,8 @@ int nl_solid_internal(const CcxNlElementCache *cache,
             if (!nl_solid_2d_nlgeom_supported(cache->element->type)) {
                 ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                               "二维实体的几何非线性只支持平面应变 "
-                              "CPE3/CPE4/CPE4R/CPE6/CPE8、平面应力 "
-                              "CPS3/CPS4/CPS4R/CPS6/CPS8 或轴对称 "
+                              "CPE3/CPE4/CPE4R/CPE6/CPE8/CPE8R、平面应力 "
+                              "CPS3/CPS4/CPS4R/CPS6/CPS8/CPS8R 或轴对称 "
                               "CAX3/CAX4/CAX4R/CAX6/CAX8/CAX8R 单元：%" PRId64,
                               cache->element->id);
                 return error->code;
@@ -1037,7 +1046,7 @@ int nl_solid_internal(const CcxNlElementCache *cache,
      * 积分后按参考构型沙漏刚度累加内力 K_hg*u 与常切线 K_hg；沙漏刚度对
      * 刚体运动、常应变场零作用，材料切线/历史仍由单点本构给出，几何非线性
      * 路径的沙漏项与线性静力 ccx_solid_stiffness 使用的 K_hg 完全相同。
-     * CAX8R 为 2x2 减缩积分，与 C3D20R 约定一致不设沙漏项。
+     * CAX8R、CPS8R 和 CPE8R 为 2x2 减缩积分，与 C3D20R 约定一致不设沙漏项。
      */
     if (cache->element->type == CCX_ELEMENT_C3D8R ||
         (dimension == 2 &&

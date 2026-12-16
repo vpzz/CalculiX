@@ -287,17 +287,18 @@ def compare_dat(case, ref_path, out_path):
     disp_abs = case_tol.get("disp_abs", 1.0e-8)
     stress_rel = case_tol.get("stress_rel", 1.0e-4)
     stress_abs = case_tol.get("stress_abs", 5.0e-3)
-    if "disp" not in ref_blocks or "disp" not in out_blocks:
-        raise RuntimeError(".dat 位移块缺失")
-    ref_disp = {node: values for node, values in ref_blocks["disp"]}
-    out_disp = {node: values for node, values in out_blocks["disp"]}
-    if set(ref_disp) != set(out_disp):
-        raise RuntimeError(".dat 位移节点集合不一致")
-    for node in sorted(ref_disp):
-        compare_number_lists(ref_disp[node], out_disp[node], disp_abs,
-                             disp_rel,
-                             f"{case} 节点 {node} 位移")
-    print(f"PASS {case} .dat 位移与官方参考一致")
+    if "disp" in ref_blocks or "disp" in out_blocks:
+        if "disp" not in ref_blocks or "disp" not in out_blocks:
+            raise RuntimeError(".dat 位移块缺失")
+        ref_disp = {node: values for node, values in ref_blocks["disp"]}
+        out_disp = {node: values for node, values in out_blocks["disp"]}
+        if set(ref_disp) != set(out_disp):
+            raise RuntimeError(".dat 位移节点集合不一致")
+        for node in sorted(ref_disp):
+            compare_number_lists(ref_disp[node], out_disp[node], disp_abs,
+                                 disp_rel,
+                                 f"{case} 节点 {node} 位移")
+        print(f"PASS {case} .dat 位移与官方参考一致")
     for kind, name in (("strain", "应变"), ("stress", "应力")):
         if kind not in ref_blocks:
             continue

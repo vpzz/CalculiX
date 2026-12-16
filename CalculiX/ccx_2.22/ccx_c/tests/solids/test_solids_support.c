@@ -23,7 +23,7 @@ const CcxElementType solid_test_types[] = {
     CCX_ELEMENT_CPS6, CCX_ELEMENT_CPE6, CCX_ELEMENT_CPS8, CCX_ELEMENT_CPE8,
     CCX_ELEMENT_C3D4, CCX_ELEMENT_C3D8, CCX_ELEMENT_C3D10, CCX_ELEMENT_C3D20,
     CCX_ELEMENT_C3D20R, CCX_ELEMENT_CPS4R, CCX_ELEMENT_CPE4R,
-    CCX_ELEMENT_C3D8R
+    CCX_ELEMENT_C3D8R, CCX_ELEMENT_CPS8R, CCX_ELEMENT_CPE8R
 };
 
 /*
@@ -34,7 +34,7 @@ int solid_test_is_plane_strain(CcxElementType type)
 {
     return type == CCX_ELEMENT_CPE3 || type == CCX_ELEMENT_CPE4 ||
            type == CCX_ELEMENT_CPE4R || type == CCX_ELEMENT_CPE6 ||
-           type == CCX_ELEMENT_CPE8;
+           type == CCX_ELEMENT_CPE8 || type == CCX_ELEMENT_CPE8R;
 }
 
 /* 标准单位三角形、四边形、四面体和六面体节点坐标表。 */

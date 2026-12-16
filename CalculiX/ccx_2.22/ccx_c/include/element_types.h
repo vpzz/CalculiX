@@ -57,7 +57,9 @@ typedef enum CcxElementType {
     CCX_ELEMENT_CAX4R,
     CCX_ELEMENT_CAX8R,
     CCX_ELEMENT_MASS,
-    CCX_ELEMENT_DCOUP3D
+    CCX_ELEMENT_DCOUP3D,
+    CCX_ELEMENT_CPS8R,
+    CCX_ELEMENT_CPE8R
 } CcxElementType;
 
 /*

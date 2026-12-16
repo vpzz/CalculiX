@@ -791,3 +791,9 @@
 - 阶段94未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库函数（`malloc`/`memcpy`/`free`/`strlen`/`snprintf` 等）；`*BOUNDARY,OP` 解析为常数规模选项扫描（最多 16 个选项），`OP=NEW` 约束清除为释放固定数组并清零计数/容量，随后按既有 `ccx_model_add_constraint` 线性查找/合并，不新增矩阵求解或迭代算法，索引计数继续使用 64 位整数、字节数使用 `size_t`。
 - 内存与所有权：`CcxAnalysisSpec` 新增 `preload_constraints`（深拷贝的 `CcxConstraint` 数组）、`preload_constraint_count`、`preload_constraint_capacity`，由 `ccx_model_copy_constraints` 在 `snapshot_preload` 中分配（含 `SIZE_MAX` 溢出检查），`ccx_analysis_spec_free` 调用 `ccx_model_free_constraint_snapshot` 释放；`ccx_analysis_apply_preload_constraints` 仅将预载模型副本的约束指针/数量/容量指向快照而不转移所有权；`ccx_model_clear_constraints` 释放模型当前约束数组并清零，模型释放路径无重复释放；错误路径不保留部分分配。
 - 输入与测试：`src/input/input_load.c` 增至 1432 行（新增 `parse_boundary_op`、`reject_load_op_option` 与 `handle_boundary` 扩展），`src/model/model_load.c` 增至 1040 行，`src/input/input_step.c` 增至 1384 行，`src/analysis/analysis.c` 增至 1786 行；测试仅使用 C 标准库与既有断言框架，无新增 Python 依赖、官方比较脚本或比较容差修改。
+
+## 阶段95 二维8节点减缩积分实体数值实现登记
+
+- 阶段95未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数（`sin`/`cos`/`sqrt`/`fabs`/`isfinite` 等）；新增类型复用既有 `quad4_rule_points`（2x2 四点，权重 1）与 `quad8_rule_points`/`quad8_full_rule`（3x3 Gauss）常量积分表，无新数值算法或动态规模矩阵求解；所有索引/计数使用 64 位整数，数组长度/字节数使用 `size_t`。
+- 内存与所有权：未新增动态数组或持久状态；结果积分点数量来自类型表 4 与既有 `ccx_solid_quadrature`，外推沿用既有临时数组分配/释放路径；显式集中质量对角缩放复用既有 `local_mass`/`system.lumped_global` 数组，不新增分配；`*SURFACE` 二维线边记录复用既有 `CcxSurfaceFace` 定长节点数组（`CCX_MAX_ELEMENT_NODES`）。
+- 测试/脚本：新增测试仅使用 C 标准库与既有断言框架；`tests/compare_solid_examples.py` 仅增加参考无位移块时跳过位移比较的条件，仍仅使用 Python 标准库 `math`/`sys`/`pathlib` 与既有 `math.isclose` 容差，不新增第三方依赖；`tests/run_official_solids.sh` 仅追加 `planestress`/`planestress2` 只读循环项。

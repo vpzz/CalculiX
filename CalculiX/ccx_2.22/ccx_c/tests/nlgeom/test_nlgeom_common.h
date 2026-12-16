@@ -201,6 +201,7 @@ void test_hyperfoam_solid_overall(void);
 double nl_kinematic_result_difference(const CcxStaticResult *a, const CcxStaticResult *b, ccx_int node_count, ccx_int element_count);
 double nl_kinematic_result_scale(const CcxStaticResult *result, ccx_int node_count);
 void test_kinematic_rotational_nonlinear(void);
+void test_plane8r_nlgeom_and_plastic(void);
 void test_spring_nonlinear_internal(void);
 void test_spring_nonlinear_springa_solve(void);
 void test_spring_nonlinear_fixed_direction(void);

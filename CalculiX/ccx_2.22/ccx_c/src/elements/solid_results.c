@@ -404,8 +404,9 @@ static int invert_square(const double *matrix, int size, double *inverse,
  * 选择节点外推所用的多项式基函数族。
  * geometry：实体单元几何。C3D20R 虽使用 20 节点形状函数族，但只有 8 个减缩
  * 积分点，因此外推基函数采用与 HEX8 相同的 8 项三线性基；其他类型沿用形状
- * 函数族。CAX8R 使用 8 节点形状函数族但只有 4 个 2x2 积分点，外推基函数
- * 采用与 QUAD4 相同的 4 项双线性基。返回值：用于多项式基函数的形状函数族。
+ * 函数族。CAX8R、CPS8R 和 CPE8R 使用 8 节点形状函数族但只有 4 个 2x2
+ * 积分点，外推基函数采用与 QUAD4 相同的 4 项双线性基。返回值：用于多项式
+ * 基函数的形状函数族。
  */
 static CcxShapeFamily extrapolation_basis_family(
     const CcxSolidGeometry *geometry)
@@ -413,7 +414,9 @@ static CcxShapeFamily extrapolation_basis_family(
     if (geometry->type == CCX_ELEMENT_C3D20R) {
         return CCX_SHAPE_HEX8;
     }
-    if (geometry->type == CCX_ELEMENT_CAX8R) {
+    if (geometry->type == CCX_ELEMENT_CAX8R ||
+        geometry->type == CCX_ELEMENT_CPS8R ||
+        geometry->type == CCX_ELEMENT_CPE8R) {
         return CCX_SHAPE_QUAD4;
     }
     return geometry->info->family;

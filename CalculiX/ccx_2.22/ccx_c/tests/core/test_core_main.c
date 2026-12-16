@@ -99,6 +99,7 @@ int main(int argc, char **argv)
     test_stage92_equation_remove_model_api();
     test_stage94_boundary_op_parser_positive();
     test_stage94_boundary_op_parser_errors();
+    test_plane8r_type_and_parser();
     if (g_failures != 0) {
         fprintf(stderr, "模块测试失败：%d/%d 项检查未通过\n", g_failures,
                 g_checks);

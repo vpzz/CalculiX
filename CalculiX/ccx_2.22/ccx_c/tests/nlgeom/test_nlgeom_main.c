@@ -91,6 +91,7 @@ int main(int argc, char *argv[])
     test_nlgeom_zero_free_solid_and_material();
     test_nlgeom_zero_free_contact();
     test_nlgeom_anisotropic_expansion_rejections();
+    test_plane8r_nlgeom_and_plastic();
     if (g_nl_failures == 0) {
         printf("几何非线性测试通过：%d 项检查\n", g_nl_checks);
     } else {

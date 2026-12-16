@@ -89,7 +89,7 @@ const CcxQuadraturePoint quad8_rule_points[] = {
      ccx_gauss3_weight_outer * ccx_gauss3_weight_outer}
 };
 
-/* 八节点四边形（含 CAX8R）用于质量和体力积分的 3x3 完全积分规则视图。 */
+/* 八节点四边形（含 CAX8R、CPS8R、CPE8R）质量和体力积分的 3x3 完全积分规则视图。 */
 const CcxQuadratureRule quad8_full_rule = {
     (int)(sizeof(quad8_rule_points) / sizeof(quad8_rule_points[0])),
     quad8_rule_points
@@ -275,4 +275,3 @@ const double wedge15_node_natural[15][3] = {
     {0.5, 0.0, 1.0}, {0.5, 0.5, 1.0}, {0.0, 0.5, 1.0},
     {0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}
 };
-

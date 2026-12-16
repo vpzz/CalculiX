@@ -92,6 +92,8 @@ const CcxQuadratureRule *ccx_solid_quadrature(CcxElementType type)
     case CCX_ELEMENT_CAX8:
         return &quad8_rule;
     case CCX_ELEMENT_CAX8R:
+    case CCX_ELEMENT_CPS8R:
+    case CCX_ELEMENT_CPE8R:
         return &quad4_rule;
     case CCX_ELEMENT_C3D4:
         return &tet1_rule;
@@ -134,14 +136,15 @@ int solid_plane_strain_type(CcxElementType type)
 {
     return type == CCX_ELEMENT_CPE3 || type == CCX_ELEMENT_CPE4 ||
            type == CCX_ELEMENT_CPE4R || type == CCX_ELEMENT_CPE6 ||
-           type == CCX_ELEMENT_CPE8;
+           type == CCX_ELEMENT_CPE8 || type == CCX_ELEMENT_CPE8R;
 }
 
 /*
  * 返回用于质量矩阵和体力载荷积分的规则。
  * type：单元类型。减缩积分四节点四边形和八节点六面体的质量与体力使用
  * 完全积分，使单元体积、总质量和总重力载荷保持精确；其他类型沿用其标准规则。
- * 轴对称 CAX4R 的质量和体力使用 2x2 完全积分，CAX8R 使用 3x3 完全积分；
+ * 轴对称 CAX4R 的质量和体力使用 2x2 完全积分，CAX8R、CPS8R 和 CPE8R
+ * 使用 3x3 完全积分；
  * 返回值：积分规则只读视图，无效类型返回 NULL。
  */
 const CcxQuadratureRule *solid_load_quadrature(CcxElementType type)
@@ -150,7 +153,8 @@ const CcxQuadratureRule *solid_load_quadrature(CcxElementType type)
         type == CCX_ELEMENT_CAX4R) {
         return &quad4_full_rule;
     }
-    if (type == CCX_ELEMENT_CAX8R) {
+    if (type == CCX_ELEMENT_CAX8R || type == CCX_ELEMENT_CPS8R ||
+        type == CCX_ELEMENT_CPE8R) {
         return &quad8_full_rule;
     }
     if (type == CCX_ELEMENT_C3D8R) {

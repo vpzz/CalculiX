@@ -316,7 +316,7 @@ void test_section_print_parser_errors(void)
          "*ELEMENT,TYPE=CPS4,ELSET=QUAD2\n2,1,2,3,4\n"
          "*SURFACE,NAME=QS\nQUAD2,S2\n",
          "*STEP\n*STATIC\n*SECTION PRINT,SURFACE=QS,NAME=SP1\n"
-         "SOF\n*END STEP\n", "接触面"},
+         "SOF\n*END STEP\n", "三维实体"},
         {"sp_invalid_face.inp", "",
          "*SURFACE,NAME=BAD\nEALL,S7\n"
          "*STEP\n*STATIC\n*SECTION PRINT,SURFACE=BAD,NAME=SP1\n"

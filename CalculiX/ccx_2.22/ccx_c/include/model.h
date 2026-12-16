@@ -516,7 +516,7 @@ typedef enum CcxSurfaceType {
 typedef struct CcxSurfaceFace {
     ccx_int element_index;                          /* 所属单元数组索引。 */
     int face;                                       /* 单元面编号，从 1 开始。 */
-    int node_count;                                 /* 面节点数量，3、4、6 或 8。 */
+    int node_count;                                 /* 面节点数量，2、3、4、6 或 8。 */
     ccx_int node_indices[CCX_MAX_ELEMENT_NODES];    /* 有序面节点数组索引。 */
     int orientation;                                /* 外法向相对面节点顺序的符号。 */
 } CcxSurfaceFace;

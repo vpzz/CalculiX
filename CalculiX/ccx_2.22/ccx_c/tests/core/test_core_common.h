@@ -136,5 +136,6 @@ void test_stage92_equation_remove_parser_errors(void);
 void test_stage92_equation_remove_model_api(void);
 void test_stage94_boundary_op_parser_positive(void);
 void test_stage94_boundary_op_parser_errors(void);
+void test_plane8r_type_and_parser(void);
 
 #endif /* TEST_CORE_COMMON_H */

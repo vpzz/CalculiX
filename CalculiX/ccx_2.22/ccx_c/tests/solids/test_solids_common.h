@@ -44,7 +44,7 @@ extern const CcxElementType axisym_test_types[6];
 /* 测试中使用的圆周率常数。 */
 extern const double solid_test_pi;
 /* 单元测试覆盖的全部实体类型。 */
-extern const CcxElementType solid_test_types[16];
+extern const CcxElementType solid_test_types[18];
 /* 标准单位三角形、四边形、四面体和六面体节点坐标表。 */
 extern const double tri_unit_coords[6][3];
 extern const double quad_unit_coords[8][3];
@@ -136,5 +136,10 @@ void test_section_print_solid_types(void);
 void test_section_print_bending_and_torque(void);
 void test_section_print_output_and_nonlinear(void);
 void test_section_print_errors(void);
+void test_plane8r_uniaxial_and_outputs(void);
+void test_plane8r_pressure_surface_and_compare(void);
+void test_plane8r_extrapolation(void);
+void test_plane8r_thermal_and_anisotropic(void);
+void test_plane8r_modal_dynamic_buckling(void);
 
 #endif /* TEST_SOLIDS_COMMON_H */
