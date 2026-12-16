@@ -52,6 +52,182 @@ int ccx_shell_pressure_load(const CcxShellGeometry *geometry, double pressure,
 }
 
 /*
+ * 计算壳单元在变形后中面上的随动压力等效节点力及一致载荷切线。
+ * geometry：壳参考几何（局部基、原点、节点面内坐标与单元类型）；
+ * nodal_displacement：当前节点局部位移数组，长度 node_count*6，平移分量
+ * 决定当前中面节点位置，转动分量不改变中面位置，传 NULL 表示零位移；
+ * pressure：压力值，正号沿变形后壳法向反方向，与参考构型壳压力符号一致；
+ * load：输出整体节点力，长度 node_count*6；
+ * stiffness：可选输出切线矩阵，行主序 node_count*6 阶，等于 -df_ext/du；
+ * symmetrize_stiffness：非零时把切线对称化为 (K+K^T)/2；error：错误对象。
+ * 返回值：成功返回 CCX_OK；输入为空、压力非有限、单元类型不支持或几何
+ * 坐标非有限返回相应错误码。
+ * 当前面微元由变形后节点坐标的等参切向量叉积 a1×a2 表示，节点力为
+ * -p ∫ N_i (a1×a2) dξdη；载荷切线由叉积对节点坐标的导数解析求得。
+ * 压力只作用在中面平移自由度，不产生转角自由度载荷，厚度、偏移和复合
+ * 层数据不影响压强积分与当前中面几何。
+ */
+int ccx_shell_pressure_load_follower(
+    const CcxShellGeometry *geometry, const double *nodal_displacement,
+    double pressure, double *load, double *stiffness,
+    int symmetrize_stiffness, CcxError *error)
+{
+    const CcxQuadraturePoint *points = NULL;
+    double current[CCX_MAX_ELEMENT_NODES][3];
+    double shape[CCX_MAX_ELEMENT_NODES];
+    double dnatural[CCX_MAX_ELEMENT_NODES][2];
+    double reference[3];
+    double first[3];
+    double second[3];
+    double area_normal[3];
+    double cross1[3];
+    double cross2[3];
+    double weight;
+    double factor;
+    double base;
+    double derivative;
+    double average;
+    double r;
+    double s;
+    int node_count;
+    int dof_count;
+    int count = 0;
+    int p;
+    int i;
+    int j;
+    int m;
+    int a;
+
+    if (geometry == NULL || load == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "壳随动压力载荷输入为空");
+        return error->code;
+    }
+    if (!isfinite(pressure)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "壳随动压力必须为有限数");
+        return error->code;
+    }
+    node_count = geometry->node_count;
+    dof_count = node_count * 6;
+    memset(load, 0, (size_t)dof_count * sizeof(*load));
+    if (stiffness != NULL) {
+        memset(stiffness, 0,
+               (size_t)dof_count * (size_t)dof_count * sizeof(*stiffness));
+    }
+    for (i = 0; i < node_count; ++i) {
+        for (a = 0; a < 3; ++a) {
+            reference[a] =
+                geometry->origin[a] +
+                geometry->node_xy[i][0] * geometry->axes[0][a] +
+                geometry->node_xy[i][1] * geometry->axes[1][a];
+            current[i][a] = reference[a];
+            if (nodal_displacement != NULL) {
+                current[i][a] += nodal_displacement[i * 6 + a];
+            }
+            if (!isfinite(current[i][a])) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "壳随动压力当前节点坐标包含非有限数");
+                return error->code;
+            }
+        }
+    }
+    if (!shell_rule(geometry->type, 0, &points, &count)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "壳单元类型不支持");
+        return error->code;
+    }
+    for (p = 0; p < count; ++p) {
+        r = points[p].natural[0];
+        s = points[p].natural[1];
+        shell_shape_natural(geometry, r, s, shape, dnatural);
+        for (a = 0; a < 3; ++a) {
+            first[a] = 0.0;
+            second[a] = 0.0;
+        }
+        for (i = 0; i < node_count; ++i) {
+            for (a = 0; a < 3; ++a) {
+                first[a] += dnatural[i][0] * current[i][a];
+                second[a] += dnatural[i][1] * current[i][a];
+            }
+        }
+        area_normal[0] =
+            first[1] * second[2] - first[2] * second[1];
+        area_normal[1] =
+            first[2] * second[0] - first[0] * second[2];
+        area_normal[2] =
+            first[0] * second[1] - first[1] * second[0];
+        for (a = 0; a < 3; ++a) {
+            if (!isfinite(area_normal[a])) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "壳随动压力当前面法向包含非有限数");
+                return error->code;
+            }
+        }
+        weight = points[p].weight;
+        for (i = 0; i < node_count; ++i) {
+            factor = -pressure * shape[i] * weight;
+            load[i * 6 + 0] += factor * area_normal[0];
+            load[i * 6 + 1] += factor * area_normal[1];
+            load[i * 6 + 2] += factor * area_normal[2];
+        }
+        if (stiffness == NULL) {
+            continue;
+        }
+        for (m = 0; m < 3; ++m) {
+            if (m == 0) {
+                cross1[0] = 0.0;
+                cross1[1] = -second[2];
+                cross1[2] = second[1];
+                cross2[0] = 0.0;
+                cross2[1] = first[2];
+                cross2[2] = -first[1];
+            } else if (m == 1) {
+                cross1[0] = second[2];
+                cross1[1] = 0.0;
+                cross1[2] = -second[0];
+                cross2[0] = -first[2];
+                cross2[1] = 0.0;
+                cross2[2] = first[0];
+            } else {
+                cross1[0] = -second[1];
+                cross1[1] = second[0];
+                cross1[2] = 0.0;
+                cross2[0] = first[1];
+                cross2[1] = -first[0];
+                cross2[2] = 0.0;
+            }
+            for (i = 0; i < node_count; ++i) {
+                base = pressure * shape[i] * weight;
+                for (j = 0; j < node_count; ++j) {
+                    for (a = 0; a < 3; ++a) {
+                        derivative = dnatural[j][0] * cross1[a] +
+                                     dnatural[j][1] * cross2[a];
+                        stiffness[((size_t)i * 6 + (size_t)a) *
+                                      (size_t)dof_count +
+                                  (size_t)j * 6 + (size_t)m] +=
+                            base * derivative;
+                    }
+                }
+            }
+        }
+    }
+    if (stiffness != NULL && symmetrize_stiffness) {
+        for (i = 0; i < dof_count; ++i) {
+            for (j = i + 1; j < dof_count; ++j) {
+                average =
+                    0.5 * (stiffness[(size_t)i * (size_t)dof_count +
+                                     (size_t)j] +
+                           stiffness[(size_t)j * (size_t)dof_count +
+                                     (size_t)i]);
+                stiffness[(size_t)i * (size_t)dof_count + (size_t)j] =
+                    average;
+                stiffness[(size_t)j * (size_t)dof_count + (size_t)i] =
+                    average;
+            }
+        }
+    }
+    return CCX_OK;
+}
+
+/*
  * 计算壳单元重力等效节点力。
  * geometry：壳几何；density：材料密度；acceleration：整体加速度向量（含幅值）；
  * load：输出整体节点载荷；error：错误对象。

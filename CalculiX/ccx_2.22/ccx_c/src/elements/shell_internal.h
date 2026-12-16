@@ -26,6 +26,7 @@ extern const CcxQuadraturePoint shell_quad3_points[9];
 int shell_rule(CcxElementType type, int shear, const CcxQuadraturePoint **points, int *count);
 double shell_shape_thickness(const CcxShellGeometry *geometry, const double *shape);
 int shell_point_basis(const CcxShellGeometry *geometry, double r, double s, double *shape, double dshape[][2], double *jacobian, CcxError *error);
+void shell_shape_natural(const CcxShellGeometry *geometry, double r, double s, double *shape, double dnatural[][2]);
 void shell_shape_global_point(const CcxShellGeometry *geometry, const double *shape, double point[3]);
 void ccx_shell_local_to_global(const CcxShellGeometry *geometry, const double *local_values, double *global_values);
 int shell_shear_modulus(const CcxShellGeometry *geometry, const CcxMaterial *material, const double *point_global, double *shear, CcxError *error);

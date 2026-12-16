@@ -833,3 +833,9 @@
 
 - 本阶段未引入任何新的外部数值库、线程、OpenMP 或 pthread；薄膜线性/几何非线性刚度、质量、载荷、Green-Lagrange 应变与切线、热应变和结果旋转均为本地 C 实现。
 - 线性静力仍通过既有 SPOOLES 适配层求解（固定自由方程数）；几何非线性静力沿用既有自由方程 ≤800 稠密高斯消元与 SPOOLES 稀疏路径，新增仅为薄膜单元局部内力/切线（含 `1e-12*max|diag|` 切线正则）及线搜索尝试次数 60。索引与计数使用 64 位整数、实数使用 double、内存字节数使用 size_t；无并行或线程创建。
+
+## 阶段102 壳随动压力数值实现登记
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；仍只使用 SPOOLES、ARPACK 与 C 标准库（`fabs`/`isfinite`/`memset`/`sin`/`cos`/`sqrt` 等）；壳随动压力残差与解析切线在既有壳积分规则内逐积分点 O(节点数²) 计算，复用 `workspace->local_u`/`local_f`/`local_k` 与既有稀疏条目散射路径，无新增矩阵求解器或迭代算法；稠密自由方程 ≤800 使用完整非对称切线，SPOOLES 路径复用既有切线对称化 `(K+K^T)/2`。
+- 内存与所有权：未新增持久动态数组；`ccx_shell_pressure_load_follower` 在栈上使用定长 `current[CCX_MAX_ELEMENT_NODES][3]`、形函数/自然导数数组与 3 向量临时数组，载荷/切线写入调用方缓冲区；切线在调用方 `local_k` 中归零后装配。索引/计数保持 64 位整数，实数 double，矩阵/数组偏移与字节数使用 `size_t`。
+- 测试与接口：`src/elements/shell.c` 新增自然坐标形函数包装 `shell_shape_natural`，`src/elements/shell_internal.h` 增加声明；新增 `tests/structures/test_structures_shell_follower.c`（309 行）与 `tests/nlgeom/test_nlgeom_shell_follower.c`（289 行）仅使用既有测试框架与标准库，无第三方依赖；未修改官方比较脚本或新增脚本。

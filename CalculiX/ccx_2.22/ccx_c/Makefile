@@ -193,6 +193,7 @@ STRUCT_TEST_SOURCES = \
 	tests/structures/test_structures_perturbation.c \
 	tests/structures/test_structures_stage90.c \
 	tests/structures/test_structures_membrane.c \
+	tests/structures/test_structures_shell_follower.c \
 	tests/structures/test_structures_main.c
 STRUCT_TEST_BIN = $(TEST_DIR)/test_structures
 EIGEN_TEST_HEADER = tests/eigen/test_eigen_common.h
@@ -231,6 +232,7 @@ NLGEOM_TEST_SOURCES = \
 	tests/nlgeom/test_nlgeom_plane8r.c \
 	tests/nlgeom/test_nlgeom_follower_pressure.c \
 	tests/nlgeom/test_nlgeom_membrane.c \
+	tests/nlgeom/test_nlgeom_shell_follower.c \
 	tests/nlgeom/test_nlgeom_main.c
 NLGEOM_TEST_BIN = $(TEST_DIR)/test_nlgeom
 MATERIAL_TEST_HEADER = tests/material/test_material_common.h

@@ -343,7 +343,7 @@ static int nl_pressure_and_scale(CcxNlWorkspace *workspace,
  * 按给定分析步时间装配当前步全部机械外载荷。
  * workspace：已初始化工作区；time：当前分析步时间；
  * error：错误对象。无振幅载荷按时间占分析步总时间的比例线性加载，
- * 带振幅载荷按振幅曲线在 time 处的值缩放。NLGEOM 下实体面压力在当前
+ * 带振幅载荷按振幅曲线在 time 处的值缩放。NLGEOM 下实体面压力和壳中面压力在当前
  * 变形构型上计算，使用 workspace->u_global 的当前节点位移。
  * 返回值：成功返回 CCX_OK，载荷或内存错误返回相应错误码。
  */
@@ -410,8 +410,12 @@ int nl_assemble_external_loads(CcxNlWorkspace *workspace,
                 &cache->solid, local_u, dload->face, pressure_value,
                 local_load, NULL, 0, error);
         } else if (dload->kind == CCX_DLOAD_SHELL_PRESSURE) {
-            status = ccx_shell_pressure_load(&cache->shell, pressure_value,
-                                             local_load, error);
+            for (a = 0; a < local_dof_count; ++a) {
+                local_u[a] = workspace->u_global[global_dof[a]];
+            }
+            status = ccx_shell_pressure_load_follower(
+                &cache->shell, local_u, pressure_value, local_load, NULL, 0,
+                error);
         } else if (dload->kind == CCX_DLOAD_BEAM_PRESSURE) {
             status = ccx_beam_distributed_load_section(
                 element->type, &cache->beam, cache->section, dload->face,
@@ -715,7 +719,8 @@ int nl_assemble_system(CcxNlWorkspace *workspace,
             double scale;
             double effective_pressure;
 
-            if (dload->kind != CCX_DLOAD_PRESSURE) {
+            if (dload->kind != CCX_DLOAD_PRESSURE &&
+                dload->kind != CCX_DLOAD_SHELL_PRESSURE) {
                 continue;
             }
             status = nl_pressure_and_scale(workspace, dload, time,
@@ -731,10 +736,17 @@ int nl_assemble_system(CcxNlWorkspace *workspace,
             for (a = 0; a < local_dof_count; ++a) {
                 workspace->local_u[a] = workspace->u_global[global_dof[a]];
             }
-            status = ccx_solid_pressure_load_follower(
-                &cache->solid, workspace->local_u, dload->face,
-                effective_pressure, workspace->local_f, workspace->local_k,
-                !workspace->use_dense, error);
+            if (dload->kind == CCX_DLOAD_PRESSURE) {
+                status = ccx_solid_pressure_load_follower(
+                    &cache->solid, workspace->local_u, dload->face,
+                    effective_pressure, workspace->local_f,
+                    workspace->local_k, !workspace->use_dense, error);
+            } else {
+                status = ccx_shell_pressure_load_follower(
+                    &cache->shell, workspace->local_u, effective_pressure,
+                    workspace->local_f, workspace->local_k,
+                    !workspace->use_dense, error);
+            }
             if (status != CCX_OK) {
                 return status;
             }

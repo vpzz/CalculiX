@@ -1203,3 +1203,11 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 覆盖内容：类型表节点数/3 平移自由度/积分点数；`*MEMBRANE SECTION` 正例（M3D3/M3D4/M3D8、OFFSET 缺省/0、厚度保存、步内 `*CONTROLS` 两行参数保存）与负例（M3D6/M3D4R/M3D8R、未知/空 ELSET、未知材料、0/负/缺失厚度、OFFSET 非零、未知选项、缺 MATERIAL、多余数据、步后位置、压力、频率/屈曲/动力、刚性体、非平面初始几何）；单轴解析拉伸（M3D3/M3D4/M3D8 位移、泊松收缩、反力合力、积分点/节点应力应变）、倾斜 45° 平面全指定位移应力应变旋转解析、自由/约束热膨胀解析、重力/离心反力解析、一致质量矩阵总和与对称性；NLGEOM 小载荷与线性一致、均匀大伸缩 Green-Lagrange 应变与二阶 PK 应力解析、四象限固定方膜中心横向载荷收敛/支反力平衡/对称性与载荷加倍挠度非线性刚化趋势。
 - 自建断言：`test_core` 3200→3251（+51）、`test_structures` 12002→12091（+89）、`test_nlgeom` 6573→6592（+19），其余不变；合计 52252→52411 项（+159）。
 - 官方算例保持 97 个、脚本实际 PASS 比较 205 项、`make test` 总 PASS 行 209（含阶段9集成检查 4 行）；新增官方 membrane1/2/3 仅手工运行核验，不修改官方脚本/计数（原因见 features/limitations/status）。
+
+## 阶段102 壳单元随动压力测试记录
+
+- 新增 `tests/structures/test_structures_shell_follower.c`（309 行，`test_shell_follower_pressure_modules`）并登记于 `tests/structures/test_structures_common.h`/`test_structures_main.c` 与 `Makefile`：覆盖 S3/S4/S4R/S6/S8/S8R 零位移随动/参考壳压力逐自由度一致与转角载荷零、面内均匀伸缩总力按当前面积缩放、刚体转动后总力沿当前法向、解析载荷切线对中心差分的全部自由度列一致、对称化 `(K+K^T)/2`，以及偏移、变节点厚度、复合两层几何与材料方向几何下中面随动压力语义。
+- 新增 `tests/nlgeom/test_nlgeom_shell_follower.c`（289 行，`test_nlgeom_shell_follower`）并登记于 `tests/nlgeom/test_nlgeom_common.h`/`test_nlgeom_main.c` 与 `Makefile`：S3/S4/S6/S8 及 S4 节点厚度/方向代表的小载荷线性静力与 NLGEOM 位移、转角、积分点应力一致性（S6 单壳采用固定除节点5外全部节点的稳定约束）；NLGEOM 下 S4 `*DSLOAD` 壳面压力与 `*DLOAD P` 一致、`P1NP` 与等效 `P` 压力位移/转角一致；四单元 S4 悬臂壳大弯折随动压力增量收敛、尖端明显面内回缩/法向位移、固定端反力水平分量随当前法向偏转且竖向分量小于参考面积总载荷。
+- 官方 shell2：`test/shell2.inp` 用本实现手工运行完整收敛并生成 DAT/FRD/STA/CVG；因官方参考为 S8 展开 C3D20 全积分实体壳而本实现 S8 为既有二维壳，位移/应力差异显著（位移最大绝对差 `1.0165e-05`/显著相对差 `10.98`，单元平均应力最大绝对差 `1.559e-01`/最大相对差 `13.29`）且壳压力符号与官方相反，未修改 `tests/run_official_structures.sh`/`tests/compare_shell_examples.py` 容差、未接入自动比较；官方算例保持 97 个、脚本实际 PASS 比较 205 项、`make test` 总 PASS 行 209（含阶段9集成检查 4 行）。
+- 计数：自建断言 `test_structures` 12091→12184（+93）、`test_nlgeom` 6592→6644（+52），合计 52411→52556 项（+145）；其余 `test_core` 3251、`test_solids` 11727、`test_eigen` 1990、`test_material` 6586、`test_contact` 758、`test_dynamics` 6827、`test_beam_section` 78、`test_hyperelastic` 2511 不变。
+- 验证：普通干净构建完整 `make test`（209 PASS 行）、ASan/UBSan（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）完整 `make test` 退出码 0 无 sanitizer 报错、恢复普通干净构建再次完整 `make test` 均通过；阶段9集成检查 4 组通过；未创建提交或推送。

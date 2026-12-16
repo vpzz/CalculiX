@@ -134,6 +134,19 @@ static void shell_shape_values(CcxShapeFamily family, int node_count,
 }
 
 /*
+ * 计算壳单元自然坐标下的形状函数及其对自然坐标 (r,s) 的导数。
+ * geometry：壳几何，提供单元类型和节点数；r、s：自然坐标；
+ * shape：输出长度 node_count 的形状函数；dnatural：输出对 r、s 的导数。
+ * 该辅助函数供壳压力随动残差与切线装配直接使用参考面内映射。
+ */
+void shell_shape_natural(const CcxShellGeometry *geometry, double r,
+                         double s, double *shape, double dnatural[][2])
+{
+    shell_shape_values(geometry->info->family, geometry->node_count, r, s,
+                       shape, dnatural);
+}
+
+/*
  * 按当前积分点形函数计算有效壳厚度。
  * geometry：壳几何；shape：长度为 node_count 的形状函数数组。
  * 返回值：等厚壳返回统一厚度，变厚度壳返回 Σ N_i t_i。

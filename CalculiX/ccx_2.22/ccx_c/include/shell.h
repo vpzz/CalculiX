@@ -123,6 +123,12 @@ int ccx_shell_geometric_stiffness(const CcxShellGeometry *geometry,
                                   CcxError *error);
 int ccx_shell_pressure_load(const CcxShellGeometry *geometry, double pressure,
                             double *load, CcxError *error);
+int ccx_shell_pressure_load_follower(const CcxShellGeometry *geometry,
+                                     const double *nodal_displacement,
+                                     double pressure, double *load,
+                                     double *stiffness,
+                                     int symmetrize_stiffness,
+                                     CcxError *error);
 int ccx_shell_gravity_load(const CcxShellGeometry *geometry, double density,
                            const double acceleration[3], double *load,
                            CcxError *error);
