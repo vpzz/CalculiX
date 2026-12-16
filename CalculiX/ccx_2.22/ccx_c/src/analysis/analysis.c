@@ -860,6 +860,12 @@ int ccx_analysis_validate_model(const CcxModel *model,
         ccx_error_set(error, CCX_ERR_INPUT, 0, "模型中没有单元");
         return error->code;
     }
+    if (ccx_model_validate_distributing_couplings(model, error) != CCX_OK) {
+        return error->code;
+    }
+    if (analysis_validate_distributing_spec(model, spec, error) != CCX_OK) {
+        return error->code;
+    }
     if (ccx_model_validate_composite_shell_sections(model, error) != CCX_OK) {
         return error->code;
     }

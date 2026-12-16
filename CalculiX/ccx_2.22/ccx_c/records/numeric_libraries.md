@@ -725,3 +725,10 @@
 - 阶段83未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库函数。逐单元计算复用阶段82 `modal_snapshot_energy_totals` 的单元循环与 `dyn_element_local_matrices` 局部矩阵（局部自由度 ≤120），在原有 `0.5*u_e^T*K_e*u_e`/`0.5*v_e^T*M_e*v_e` O(n_local²) 标量乘与三维实体体积积分上增加 O(1) 写入逐单元数组，总计算量与阶段82一致；未选中单元仅写 0 不构造矩阵。`TOTALS=ONLY` 不分配逐单元数组，无额外内存开销。
 - `CcxStaticResult` 新增 3 个逐单元双精度数组，长度 `element_count * dynamic_output_count`，仅当 `TOTALS=YES` 且请求对应分量时 `calloc` 分配，由 `ccx_static_result_free` `free`；单次快照索引 `snapshot*element_count + element` 为 O(1) 算术；无全局状态、无新增矩阵分解或求解器调用。输出逐单元块按模型单元 O(element_count) 扫描并 O(集合成员数×选中判定) 过滤（小规模模型），行格式 `%10lld %13.6E` 不引入新数值库。
 - 测试仅使用 C 标准库与既有断言框架，无新增 Python 依赖或比较脚本修改；官方比较脚本未修改。
+
+
+## 阶段84分布耦合数值实现登记
+
+- 阶段84未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数（`sqrt`/`fabs`/`isfinite` 等）。分布耦合权重与面面积在 `src/elements/solid_face.c` 共享面形函数/高斯规则基础上做常量规模（每面 1/3/4/9 点）面形函数计算与 3 维叉积，`src/model/model_coupling.c` 做 3x3 对称矩阵的本地 Jacobi 相似变换（最多 64 次扫描、绝对 off-diagonal 阈值 `1e-15*(Σ|diag|+1)`）求特征值与特征向量，未调用 LAPACK/SLATEC/TOMS，不新增矩阵求解器或动态规模线性代数。
+- 内存与复杂度：每分布耦合按表面节点数 `n` 分配节点索引 `n*8` 字节、权重 `n*8` 字节、特征向量临时 `n*9*8` 字节、系数 `n*18*8` 字节（`malloc/calloc/free`，错误路径统一释放），系数生成 O(n) 标量运算，参考节点载荷转换 O(n×3×3)；`*CLOAD` 转换仅为普通 `CcxLoad` 数组追加（`reserve_array` 动态扩展），参考节点不进入活动自由度和线性方程组，求解规模与普通节点载荷模型相同。`ccx_model_free` 释放模型拥有的分布耦合数组、节点/权重/系数数组及耦合登记数组；无全局状态、无并列线程。
+- 官方比较脚本 `tests/compare_coupling_examples.py`（178 行）仅使用 Python 标准库 `math`/`sys`/`pathlib`，线性扫描文本解析 SECTION PRINT 统计块数值并用 `math.isclose` 做容差判定与最大差统计；C 测试仅使用 C 标准库与既有断言框架，无新增第三方依赖。官方算例只读运行，输出写入 `tests/output/structures/coupling/`。

@@ -52,6 +52,7 @@ int build_shell_geometry(const CcxModel *model, const CcxElement *element, const
 int build_shell_geometry_temperature(const CcxModel *model, const CcxElement *element, const CcxSection *section, const double *total_temperature, CcxShellGeometry *geometry, CcxError *error);
 void element_coordinates(const CcxModel *model, const CcxElement *element, double coordinates[CCX_MAX_ELEMENT_NODES][3]);
 int ccx_analysis_validate_model(const CcxModel *model, const CcxAnalysisSpec *spec, CcxError *error);
+int analysis_validate_distributing_spec(const CcxModel *model, const CcxAnalysisSpec *spec, CcxError *error);
 int ccx_analysis_build_active_mask(const CcxModel *model, unsigned char **active, CcxError *error);
 int resolve_dependent_dof(const CcxModel *model, ccx_int dof, const ccx_int *dep_equation, const ccx_int *free_index, const unsigned char *active, const unsigned char *fixed, CcxDofExpansion *expansions, unsigned char *state, CcxError *error);
 void scatter_internal_vector(const ccx_int *global_dof, const double *local_internal, int local_dof_count, double *free_internal, const ccx_int *free_index, const CcxDofExpansion *expansions);

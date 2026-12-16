@@ -82,6 +82,8 @@ int main(int argc, char **argv)
     test_section_print_parser_positive();
     test_section_print_parser_errors();
     test_section_print_lifecycle();
+    test_distributing_coupling_parser();
+    test_distributing_coupling_errors();
     if (g_failures != 0) {
         fprintf(stderr, "模块测试失败：%d/%d 项检查未通过\n", g_failures,
                 g_checks);

@@ -112,6 +112,13 @@ void ccx_model_free(CcxModel *model)
     for (i = 0; i < (size_t)model->section_count; ++i) {
         free(model->sections[i].layers);
     }
+    for (i = 0; i < (size_t)model->distributing_coupling_count; ++i) {
+        free(model->distributing_couplings[i].node_indices);
+        free(model->distributing_couplings[i].weights);
+        free(model->distributing_couplings[i].coefficients);
+    }
+    free(model->distributing_couplings);
+    free(model->coupling_definitions);
     free(model->dashpot_tables);
     free(model->amplitudes);
     free(model->equations);

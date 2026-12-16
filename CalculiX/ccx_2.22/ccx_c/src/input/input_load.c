@@ -351,6 +351,37 @@ static int parse_load_case_options(CcxParserState *state,
 }
 
 /*
+ * 将一行 *CLOAD 施加到目标节点：若节点是分布耦合参考节点，则转换为
+ * 耦合表面节点上的等效集中力；否则按普通集中载荷加入模型。
+ * state：解析器状态；node_index：目标节点索引；dof：自由度 1～6；
+ * value：载荷值。返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+static int apply_cload_node(CcxParserState *state, ccx_int node_index,
+                            int dof, double value)
+{
+    ccx_int coupling_index;
+    int status;
+
+    coupling_index = ccx_model_find_distributing_coupling_by_ref(
+        state->model, node_index);
+    if (coupling_index != CCX_INDEX_NONE) {
+        status = ccx_model_expand_distributing_load(
+            state->model, coupling_index, dof, value,
+            state->load_amplitude, state->load_case, state->error);
+        stamp_error_line(state);
+        return status;
+    }
+    status = ccx_model_add_load_case(state->model, node_index, dof, value,
+                                     state->load_case, state->error);
+    stamp_error_line(state);
+    if (status == CCX_OK) {
+        state->model->loads[state->model->load_count - 1].amplitude_index =
+            state->load_amplitude;
+    }
+    return status;
+}
+
+/*
  * 解析一行 *CLOAD 数据：节点号、自由度和集中力值。
  * state：解析器状态；fields：数据字段；count：字段数量。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
@@ -383,15 +414,7 @@ int parse_cload_data(CcxParserState *state, char *fields[], int count)
                           "*CLOAD 引用了不存在的节点：%" PRId64, token_id);
             return state->error->code;
         }
-        status = ccx_model_add_load_case(state->model, node_index,
-                                         (int)dof_value, value,
-                                         state->load_case, state->error);
-        stamp_error_line(state);
-        if (status == CCX_OK) {
-            state->model->loads[state->model->load_count - 1].amplitude_index =
-                state->load_amplitude;
-        }
-        return status;
+        return apply_cload_node(state, node_index, (int)dof_value, value);
     }
     set_index = ccx_model_find_node_set(state->model, fields[0]);
     if (set_index == CCX_INDEX_NONE) {
@@ -407,14 +430,8 @@ int parse_cload_data(CcxParserState *state, char *fields[], int count)
     for (i = 0; i < (size_t)state->model->node_sets[set_index].count; ++i) {
         node_index = ccx_model_find_node(
             state->model, state->model->node_sets[set_index].ids[i]);
-        status = ccx_model_add_load_case(state->model, node_index,
-                                         (int)dof_value, value,
-                                         state->load_case, state->error);
-        stamp_error_line(state);
-        if (status == CCX_OK) {
-            state->model->loads[state->model->load_count - 1].amplitude_index =
-                state->load_amplitude;
-        }
+        status = apply_cload_node(state, node_index, (int)dof_value,
+                                  value);
         if (status != CCX_OK) {
             return status;
         }

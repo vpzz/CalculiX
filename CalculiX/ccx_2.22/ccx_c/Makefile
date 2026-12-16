@@ -29,6 +29,7 @@ COMMON_SOURCES = \
 	src/model/model_load.c \
 	src/model/model_contact.c \
 	src/model/model_rigid.c \
+	src/model/model_coupling.c \
 	src/elements/element_types.c \
 	src/materials/material.c \
 	src/materials/material_nl.c \
@@ -40,6 +41,7 @@ COMMON_SOURCES = \
 	src/elements/solid_loads.c \
 	src/elements/solid_results.c \
 	src/elements/solid_data.c \
+	src/elements/solid_face.c \
 	src/elements/beam.c \
 	src/elements/beam_loads.c \
 	src/elements/beam_section.c \
@@ -58,6 +60,7 @@ COMMON_SOURCES = \
 	src/solver/solver_spooles.c \
 	src/solver/solver_arpack.c \
 	src/analysis/analysis.c \
+	src/analysis/analysis_coupling.c \
 	src/analysis/analysis_results.c \
 	src/analysis/analysis_static.c \
 	src/analysis/analysis_eigen.c \
@@ -79,6 +82,7 @@ COMMON_SOURCES = \
 	src/input/input_dashpot.c \
 	src/input/input_load.c \
 	src/input/input_contact.c \
+	src/input/input_coupling.c \
 	src/input/input_rigid.c \
 	src/input/input_step.c \
 	src/input/input_steady.c \
@@ -122,6 +126,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_contact_print.c \
 	tests/core/test_core_contact_totals_cels.c \
 	tests/core/test_core_section_print.c \
+	tests/core/test_core_distributing.c \
 	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_HEADER = tests/solids/test_solids_common.h

@@ -119,5 +119,7 @@ void test_contact_totals_lifecycle(void);
 void test_section_print_parser_positive(void);
 void test_section_print_parser_errors(void);
 void test_section_print_lifecycle(void);
+void test_distributing_coupling_parser(void);
+void test_distributing_coupling_errors(void);
 
 #endif /* TEST_CORE_COMMON_H */

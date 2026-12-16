@@ -586,6 +586,39 @@ typedef struct CcxTie {
 } CcxTie;
 
 /*
+ * 耦合定义登记记录，用于检查同一模型内参考节点与约束名冲突。
+ * name 为约束名（可为空串）；ref_node_index 为参考节点索引；
+ * distributing 为 1 表示分布耦合，0 表示运动耦合。
+ */
+typedef struct CcxCouplingDefinition {
+    char name[CCX_NAME_MAX];          /* 约束名称。 */
+    ccx_int ref_node_index;           /* 参考节点数组索引。 */
+    int distributing;                 /* 1 分布耦合，0 运动耦合。 */
+} CcxCouplingDefinition;
+
+/*
+ * 分布耦合定义与等效载荷分配系数。
+ * name 为约束名；ref_node_index、surface_index 为参考节点与表面索引；
+ * rotational_mask 的第 k 位表示参考节点转动自由度 k+4 是否参与耦合；
+ * node_indices 为表面去重节点数组；weights 为各节点权重；
+ * center 为加权重心；axes[k][g] 为第 k 个局部轴在整体方向 g 的分量；
+ * coefficients 按 ((节点*3+整体方向)*6+j) 保存 6 个系数 c0..c2、m0..m2，
+ * 上述数组均由模型拥有。
+ */
+typedef struct CcxDistributingCoupling {
+    char name[CCX_NAME_MAX];          /* 约束名称，可为空串。 */
+    ccx_int ref_node_index;           /* 参考节点数组索引。 */
+    ccx_int surface_index;            /* 耦合表面索引。 */
+    int rotational_mask;              /* 转动自由度 4、5、6 选择位掩码。 */
+    ccx_int node_count;               /* 表面去重节点数量。 */
+    ccx_int *node_indices;            /* 表面节点数组索引，模型拥有。 */
+    double *weights;                  /* 各节点面积权重，模型拥有。 */
+    double center[3];                 /* 表面加权重心。 */
+    double axes[3][3];                /* axes[k][g] 局部轴 k 的整体分量 g。 */
+    double *coefficients;             /* 每节点每方向 6 个分配系数，模型拥有。 */
+} CcxDistributingCoupling;
+
+/*
  * 编号集合，用于 NSET 和 ELSET。
  * ids 由集合拥有，count 为逻辑元素数量，capacity 为分配容量。
  */
@@ -668,6 +701,14 @@ typedef struct CcxModel {
     CcxTie *ties;                     /* *TIE 定义的绑定数组。 */
     ccx_int tie_count;                /* 绑定数量。 */
     size_t tie_capacity;              /* 绑定数组容量。 */
+
+    CcxCouplingDefinition *coupling_definitions; /* 耦合定义登记数组。 */
+    ccx_int coupling_definition_count; /* 耦合定义数量。 */
+    size_t coupling_definition_capacity; /* 耦合定义数组容量。 */
+
+    CcxDistributingCoupling *distributing_couplings; /* *DISTRIBUTING 分布耦合数组。 */
+    ccx_int distributing_coupling_count; /* 分布耦合数量。 */
+    size_t distributing_coupling_capacity; /* 分布耦合数组容量。 */
 
     CcxAmplitude *amplitudes;         /* *AMPLITUDE 定义的振幅曲线数组。 */
     ccx_int amplitude_count;          /* 振幅曲线数量。 */
@@ -1012,6 +1053,28 @@ int ccx_model_element_face_nodes(const CcxModel *model, const CcxElement *elemen
 int ccx_model_validate_section_print_surface(const CcxModel *model,
                                              ccx_int surface_index,
                                              CcxError *error);
+int ccx_model_validate_solid_face_surface(const CcxModel *model,
+                                          ccx_int surface_index,
+                                          const char *context,
+                                          CcxError *error);
+int ccx_model_add_coupling_definition(CcxModel *model, const char *name,
+                                      ccx_int ref_node_index,
+                                      int distributing, CcxError *error);
+ccx_int ccx_model_find_distributing_coupling(const CcxModel *model,
+                                             const char *name);
+ccx_int ccx_model_find_distributing_coupling_by_ref(
+    const CcxModel *model, ccx_int ref_node_index);
+int ccx_model_add_distributing_coupling(CcxModel *model, const char *name,
+                                        ccx_int ref_node_index,
+                                        ccx_int surface_index,
+                                        int rotational_mask,
+                                        CcxError *error);
+int ccx_model_expand_distributing_load(CcxModel *model,
+                                       ccx_int coupling_index, int dof,
+                                       double value, ccx_int amplitude_index,
+                                       int load_case, CcxError *error);
+int ccx_model_validate_distributing_couplings(const CcxModel *model,
+                                              CcxError *error);
 
 int ccx_model_add_interaction(CcxModel *model, const char *name,
                               ccx_int *interaction_index, CcxError *error);

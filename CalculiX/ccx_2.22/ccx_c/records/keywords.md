@@ -177,3 +177,12 @@
 - 输出约定：逐单元块标题对齐旧程序 `internal energy (element, energy) for set ... and time ...`、`kinetic energy (elem, energy) for set ...`、`volume (element, volume) for set ...`，数据行 `%10单元号 %13.6E`；逐单元块按模型单元顺序仅输出选中单元，随后写既有 `total internal energy`/`total kinetic energy`/`total volume` 总量块（`%20.6E`）。
 - 实现接口：`include/analysis.h` 的 `CcxStaticResult.dynamic_element_internal_energy/kinetic_energy/volume`；`src/input/input_output.c` 的 `parse_el_print_data`/`handle_el_print`；`src/analysis/analysis_modal.c` 的 `modal_snapshot_energy_totals`/`modal_fill_energy_totals`；`src/analysis/analysis_results.c` 的 `ccx_static_result_free`；`src/output/output_dynamic.c` 的逐单元与总量写出辅助。
 - 阶段83测试登记：`tests/core/test_core_modal_dynamic.c` 更新 `TOTALS=YES` 正例（保存三标签与模式）并新增静力 `TOTALS=YES`、模态动力 `TOTALS=YES`+`S` 混用负例，能量标签无 `TOTALS` 错误文本更新；`tests/dynamics/test_dynamics_modal.c` 的 `test_modal_dynamic_energy_totals` 扩展双 C3D8 `TOTALS=YES` 逐单元/总量一致性、DAT 标题与行格式、未选单元不输出及仅 `ELSE` 不分配其他数组。
+
+
+## 阶段84分布耦合 `*COUPLING`/`*DISTRIBUTING` 关键字更新
+
+- 上表 `*COUPLING` 行按阶段84更新：选项 `REF NODE`、`SURFACE`、`CONSTRAINT NAME` 保持，`REF NODE` 必须引用已定义且不与单元连接、不属于任何表面的节点，`SURFACE` 必须引用已定义非空 `TYPE=ELEMENT` 三维实体面表面；`ORIENTATION=` 及未知选项继续明确报未支持（“不支持选项”）；关键字后必须紧跟 `*KINEMATIC` 或 `*DISTRIBUTING` 之一（其它关键字报“*COUPLING 之后必须紧跟 *KINEMATIC 或 *DISTRIBUTING”，输入结束缺失报错），并位于 `*STEP` 前。同一模型内参考节点重复或非空约束名重复明确报错（KINEMATIC/DISTRIBUTING 共用耦合登记）。
+- 新增 `*DISTRIBUTING` 关键字：必须紧跟 `*COUPLING` 且位于 `*STEP` 前；不带选项，`CYCLIC SYMMETRY`/`CYCLICSYMMETRY` 明确报未支持，其它未知选项明确报错；数据行 0 到多行 `起始自由度[,终止自由度]`，严格要求整数且 4≤起始≤终止≤6，非整数、越界、范围逆序、重复自由度明确报错，空数据表示仅平移耦合；块在下一关键字或文件结束时提交计算权重/主惯量轴/系数并登记模型分布耦合。参考节点节点面/壳面/二维/轴对称/梁/桁架表面明确报错；仅接受三维实体 C3D4/C3D6/C3D8/C3D8R/C3D10/C3D15/C3D20/C3D20R 表面（面节点 3/4/6/8）。
+- 独立关键字 `*DISTRIBUTING COUPLING` 明确报尚未实现。
+- `*CLOAD` 作用在分布耦合参考节点（直接节点号或节点集合成员）时按阶段84分布系数转换为表面节点 `1..3` 方向等效集中力，保留原振幅与 `LOAD CASE`；使用未被 `*DISTRIBUTING` 选择的参考节点转动自由度 `4..6` 明确报错；参考节点上不再保留集中载荷。`*BOUNDARY`、`*TEMPERATURE`、初始温度/初始位移/初始速度、`*EQUATION`/运动耦合、`*RIGID BODY`、预载残留载荷等作用于参考节点明确报错。
+- 实现接口：`include/model.h` 的 `CcxCouplingDefinition`/`CcxDistributingCoupling` 与 `ccx_model_add_coupling_definition`/`ccx_model_add_distributing_coupling`/`ccx_model_expand_distributing_load`/`ccx_model_validate_distributing_couplings` 等；`src/input/input_coupling.c` 的 `handle_distributing`/`parse_distributing_data`/`finish_distributing_block`/`validate_distributing_spec_uses`；`src/model/model_coupling.c` 的权重/主惯量轴/系数与载荷转换；`src/elements/solid_face.c/.h` 的共享面形函数与积分规则；`src/input/input_load.c` 的 `apply_cload_node`。历史关键字表原文保留，以本节为准。

@@ -90,6 +90,7 @@ typedef enum CcxBlock {
     BLOCK_TIE,
     BLOCK_COUPLING,
     BLOCK_KINEMATIC,
+    BLOCK_DISTRIBUTING,
     BLOCK_SPRING,
     BLOCK_DASHPOT,
     BLOCK_MASS
@@ -157,6 +158,7 @@ typedef struct CcxParserState {
     ccx_int coupling_surface;                             /* *COUPLING 引用的面索引。 */
     int coupling_pending;                                 /* 是否等待紧随的 *KINEMATIC。 */
     int kinematic_dofs[6];                                /* *KINEMATIC 选择的自由度 1 到 6。 */
+    int distributing_rotational_mask;                     /* *DISTRIBUTING 选择的转动自由度位掩码。 */
     char coupling_name[CCX_NAME_MAX];                     /* *COUPLING 约束名。 */
     char property_elset[CCX_NAME_MAX];                    /* 当前 SPRING、DASHPOT 或 MASS 属性的单元集合名。 */
     int connection_has_dofs;                              /* SPRING1/2、DASHPOT1/2 是否已读自由度行。 */
@@ -275,6 +277,10 @@ int parse_friction_data(CcxParserState *state, char *fields[], int count);
 int parse_contact_pair_data(CcxParserState *state, char *fields[], int count);
 int parse_tie_data(CcxParserState *state, char *fields[], int count);
 int parse_kinematic_data(CcxParserState *state, char *fields[], int count);
+int handle_distributing(CcxParserState *state, const CcxKeyword *keyword);
+int parse_distributing_data(CcxParserState *state, char *fields[], int count);
+int finish_distributing_block(CcxParserState *state, size_t line);
+int validate_distributing_spec_uses(CcxParserState *state);
 int parse_spring_data(CcxParserState *state, char *fields[], int count);
 int finish_spring_block(CcxParserState *state, size_t line);
 void spring_parser_reset(CcxParserState *state);

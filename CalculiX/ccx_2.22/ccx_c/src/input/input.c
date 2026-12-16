@@ -353,6 +353,9 @@ static int finish_block(CcxParserState *state)
             status = state->error->code;
         }
         break;
+    case BLOCK_DISTRIBUTING:
+        status = finish_distributing_block(state, line);
+        break;
     case BLOCK_EL_PRINT:
         if (state->block_data_count == 0 &&
             (state->spec->has_frequency || state->spec->has_buckle)) {
@@ -741,6 +744,16 @@ static int finish_block(CcxParserState *state)
         int has_rotation;
         int d;
         int node_pos;
+        status = ccx_model_add_coupling_definition(
+            state->model, state->coupling_name, state->coupling_ref_node,
+            0, state->error);
+        if (status != CCX_OK) {
+            stamp_error_line(state);
+            state->block = BLOCK_NONE;
+            state->block_line = 0;
+            state->block_data_count = 0;
+            return status;
+        }
         surface = &state->model->surfaces[state->coupling_surface];
         ref_node = &state->model->nodes[state->coupling_ref_node];
         has_rotation = state->kinematic_dofs[3] ||
@@ -1061,6 +1074,9 @@ static int process_data_line(CcxParserState *state, char *line)
     case BLOCK_KINEMATIC:
         status = parse_kinematic_data(state, fields, count);
         break;
+    case BLOCK_DISTRIBUTING:
+        status = parse_distributing_data(state, fields, count);
+        break;
     case BLOCK_SPRING:
         status = parse_spring_data(state, fields, count);
         break;
@@ -1107,9 +1123,10 @@ static int process_keyword_line(CcxParserState *state, char *line)
         return status;
     }
     if (state->coupling_pending &&
-        !ccx_names_equal(keyword.keyword, "*KINEMATIC")) {
+        !ccx_names_equal(keyword.keyword, "*KINEMATIC") &&
+        !ccx_names_equal(keyword.keyword, "*DISTRIBUTING")) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*COUPLING 之后必须紧跟 *KINEMATIC");
+                      "*COUPLING 之后必须紧跟 *KINEMATIC 或 *DISTRIBUTING");
         return state->error->code;
     }
     if (!ccx_names_equal(keyword.keyword, "*MATERIAL") &&
@@ -1243,6 +1260,12 @@ static int process_keyword_line(CcxParserState *state, char *line)
         status = handle_coupling(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*KINEMATIC")) {
         status = handle_kinematic(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*DISTRIBUTING COUPLING")) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "关键字 *DISTRIBUTING COUPLING 尚未实现");
+        status = state->error->code;
+    } else if (ccx_names_equal(keyword.keyword, "*DISTRIBUTING")) {
+        status = handle_distributing(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*SPRING")) {
         status = handle_spring(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*DASHPOT")) {
@@ -1455,7 +1478,15 @@ static int validate_final_state(CcxParserState *state)
     }
     if (state->coupling_pending) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*COUPLING 之后缺少 *KINEMATIC");
+                      "*COUPLING 之后缺少 *KINEMATIC 或 *DISTRIBUTING");
+        return state->error->code;
+    }
+    if (ccx_model_validate_distributing_couplings(state->model,
+                                                  state->error) != CCX_OK) {
+        stamp_error_line(state);
+        return state->error->code;
+    }
+    if (validate_distributing_spec_uses(state) != CCX_OK) {
         return state->error->code;
     }
     if (state->spec->rayleigh_damping_defined &&
@@ -1621,6 +1652,7 @@ int ccx_input_parse_file(const char *path, CcxModel *model, CcxAnalysisSpec *spe
     state.active_distribution = CCX_INDEX_NONE;
     state.coupling_ref_node = CCX_INDEX_NONE;
     state.coupling_surface = CCX_INDEX_NONE;
+    state.distributing_rotational_mask = 0;
     state.active_amplitude = CCX_INDEX_NONE;
     state.load_amplitude = CCX_INDEX_NONE;
     state.boundary_amplitude = CCX_INDEX_NONE;
