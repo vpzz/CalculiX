@@ -58,6 +58,12 @@ int ccx_truss_local_stiffness(const CcxTrussGeometry *geometry,
         ccx_error_set(error, CCX_ERR_MODEL, 0, "桁架截面面积无效");
         return error->code;
     }
+    if (material->expansion_defined &&
+        material->expansion_type != CCX_EXPANSION_ISOTROPIC) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "桁架单元不支持各向异性热膨胀");
+        return error->code;
+    }
     k = material->young * area / geometry->length;
     stiffness[0] = k;
     stiffness[1] = -k;

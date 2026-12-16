@@ -3,6 +3,7 @@
  */
 
 #include "input_internal.h"
+#include "material.h"
 
 /*
  * 返回 *ELASTIC 类型对应的名称文本。
@@ -558,26 +559,58 @@ int parse_density_data(CcxParserState *state, char *fields[], int count)
 }
 
 /*
- * 解析 *EXPANSION 的一行数据：热膨胀系数，可选温度列。
+ * 解析 *EXPANSION 的一行数据：按关键字 TYPE 读取 1/3/6 个热膨胀系数，
+ * 末尾可带温度列形成温度相关数据点。
  * state：解析器状态；fields：数据字段；count：字段数量。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
- * 一字段行定义常热膨胀系数；两字段行定义温度相关数据点，要求温度严格递增
- * 且同一 *EXPANSION 块内不能混用常值行和温度相关行。
+ * ISO 常值 1 字段、温度点 2 字段；ORTHO 常值 3 字段、温度点 4 字段；
+ * ANISO 常值 6 字段、温度点 7 字段。同一 *EXPANSION 块内不能混用常值行
+ * 和温度相关行，也不能混用不同的 TYPE；温度数据点由模型接口校验严格递增
+ * 和 ZERO 一致性。
  */
 int parse_expansion_data(CcxParserState *state, char *fields[], int count)
 {
     const CcxMaterial *material;
-    double expansion;
-    double temperature;
+    double coefficients[6];
+    double temperature = 0.0;
+    int expansion_type = state->expansion_type;
+    int coefficient_count;
+    int temperature_row;
+    int i;
     int status;
 
-    if (count < 1 || count > 2) {
+    if (expansion_type == CCX_EXPANSION_ORTHOTROPIC) {
+        coefficient_count = 3;
+    } else if (expansion_type == CCX_EXPANSION_ANISOTROPIC) {
+        coefficient_count = 6;
+    } else {
+        coefficient_count = 1;
+    }
+    if (count == coefficient_count) {
+        temperature_row = 0;
+    } else if (count == coefficient_count + 1) {
+        temperature_row = 1;
+    } else {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*EXPANSION 需要 alpha 或 alpha,温度");
+                      "*EXPANSION,TYPE=%s 需要 %d 个系数或 %d 个系数加温度",
+                      expansion_type == CCX_EXPANSION_ORTHOTROPIC
+                          ? "ORTHO"
+                          : (expansion_type == CCX_EXPANSION_ANISOTROPIC
+                                 ? "ANISO"
+                                 : "ISO"),
+                      coefficient_count, coefficient_count);
         return state->error->code;
     }
-    if (!ccx_parse_double(fields[0], &expansion) ||
-        (count == 2 && !ccx_parse_double(fields[1], &temperature))) {
+    memset(coefficients, 0, sizeof(coefficients));
+    for (i = 0; i < coefficient_count; ++i) {
+        if (!ccx_parse_double(fields[i], &coefficients[i])) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*EXPANSION 参数必须为有限数");
+            return state->error->code;
+        }
+    }
+    if (temperature_row &&
+        !ccx_parse_double(fields[coefficient_count], &temperature)) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*EXPANSION 参数必须为有限数");
         return state->error->code;
@@ -591,24 +624,43 @@ int parse_expansion_data(CcxParserState *state, char *fields[], int count)
     material = &state->model->materials[state->active_material];
     if (state->block_data_count == 0 && material->expansion_defined) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "材料热膨胀重复定义：%s", material->name);
+            "材料热膨胀重复定义：%s", material->name);
         return state->error->code;
     }
-    if (count == 1) {
+    if (temperature_row) {
+        if (material->expansion_defined &&
+            !material->expansion_temperature_dependent) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "材料不能混合常值和温度相关热膨胀数据：%s",
+                          material->name);
+            return state->error->code;
+        }
+        if (material->expansion_defined &&
+            material->expansion_type != expansion_type) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "材料不能混用不同类型的热膨胀系数：%s",
+                          material->name);
+            return state->error->code;
+        }
+        status = ccx_model_add_expansion_point_vector(
+            state->model, state->active_material, expansion_type,
+            coefficients, temperature, state->expansion_zero,
+            state->error);
+    } else {
         if (material->expansion_temperature_dependent) {
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                           "材料不能混合常值和温度相关热膨胀数据：%s",
                           material->name);
             return state->error->code;
         }
-        status = ccx_model_set_expansion(state->model,
-                                         state->active_material, expansion,
-                                         state->expansion_zero,
-                                         state->error);
-    } else {
-        status = ccx_model_add_expansion_point(
-            state->model, state->active_material, expansion, temperature,
-            state->expansion_zero, state->error);
+        if (state->block_data_count > 0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*EXPANSION 常值数据只能有一行");
+            return state->error->code;
+        }
+        status = ccx_model_set_expansion_vector(
+            state->model, state->active_material, expansion_type,
+            coefficients, state->expansion_zero, state->error);
     }
     stamp_error_line(state);
     return status;
@@ -717,13 +769,6 @@ int handle_elastic(CcxParserState *state, const CcxKeyword *keyword)
     if (material->creep_defined) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                       "材料不能同时定义 *ELASTIC 与 *CREEP：%s",
-                      material->name);
-        return state->error->code;
-    }
-    if (elastic_type != CCX_ELASTIC_ISOTROPIC &&
-        material->expansion_defined) {
-        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "各向异性/正交各向异性/工程常数线弹性不支持与 *EXPANSION 组合：%s",
                       material->name);
         return state->error->code;
     }
@@ -1193,9 +1238,10 @@ int handle_density(CcxParserState *state, const CcxKeyword *keyword)
 }
 
 /*
- * 处理 *EXPANSION 关键字：支持 TYPE=ISO 和 ZERO 参考温度。
+ * 处理 *EXPANSION 关键字：支持 TYPE=ISO/ISOTROPIC、ORTHO/ORTHOTROPIC、
+ * ANISO/ANISOTROPIC 和 ZERO 参考温度。
  * state：解析器状态；keyword：关键字结构。
- * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ * 返回值：成功返回 CCX_OK，位置、选项、类型或材料状态无效返回错误码。
  */
 int handle_expansion(CcxParserState *state, const CcxKeyword *keyword)
 {
@@ -1203,6 +1249,7 @@ int handle_expansion(CcxParserState *state, const CcxKeyword *keyword)
     const char *type;
     const char *zero;
     double zero_value = 0.0;
+    int expansion_type = CCX_EXPANSION_ISOTROPIC;
     int status;
 
     if (state->spec->has_step) {
@@ -1216,11 +1263,21 @@ int handle_expansion(CcxParserState *state, const CcxKeyword *keyword)
         return status;
     }
     type = find_option(keyword, "TYPE");
-    if (type != NULL && !ccx_names_equal(type, "ISO") &&
-        !ccx_names_equal(type, "ISOTROPIC")) {
-        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "当前实现只支持各向同性热膨胀：%s", type);
-        return state->error->code;
+    if (type != NULL) {
+        if (ccx_names_equal(type, "ISO") ||
+            ccx_names_equal(type, "ISOTROPIC")) {
+            expansion_type = CCX_EXPANSION_ISOTROPIC;
+        } else if (ccx_names_equal(type, "ORTHO") ||
+                   ccx_names_equal(type, "ORTHOTROPIC")) {
+            expansion_type = CCX_EXPANSION_ORTHOTROPIC;
+        } else if (ccx_names_equal(type, "ANISO") ||
+                   ccx_names_equal(type, "ANISOTROPIC")) {
+            expansion_type = CCX_EXPANSION_ANISOTROPIC;
+        } else {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "不支持的 *EXPANSION,TYPE 选项：%s", type);
+            return state->error->code;
+        }
     }
     if (!in_material_context(state)) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
@@ -1234,15 +1291,113 @@ int handle_expansion(CcxParserState *state, const CcxKeyword *keyword)
         return state->error->code;
     }
     state->expansion_zero = zero_value;
-    if (state->active_material >= 0 &&
-        state->active_material < state->model->material_count &&
-        state->model->materials[state->active_material].elastic_type !=
-            CCX_ELASTIC_ISOTROPIC) {
-        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "各向异性/正交各向异性/工程常数线弹性不支持 *EXPANSION：%s",
-                      state->model->materials[state->active_material].name);
-        return state->error->code;
-    }
+    state->expansion_type = expansion_type;
     begin_block(state, BLOCK_EXPANSION);
+    return CCX_OK;
+}
+
+/*
+ * 校验各向异性弹性、各向异性热膨胀与材料组合、分析类型和单元类别的限制。
+ * model：模型；spec：分析请求；line：错误记录行号；error：错误对象。
+ * 返回值：允许返回 CCX_OK；各向异性弹性与接触/绑定组合、ORTHO/ANISO
+ * 热膨胀与接触/绑定、塑性/循环硬化/蠕变/超弹性组合、NLGEOM、非实体单元
+ * 或二维实体面外剪系数非零时返回 CCX_ERR_UNSUPPORTED。
+ */
+int input_validate_anisotropic_rules(const CcxModel *model,
+                                     const CcxAnalysisSpec *spec,
+                                     size_t line, CcxError *error)
+{
+    size_t i;
+    int has_contact_or_tie =
+        (model->contact_pair_count > 0 || model->tie_count > 0) ? 1 : 0;
+
+    if (model == NULL || spec == NULL) {
+        ccx_error_set(error, CCX_ERR_INPUT, line, "各向异性规则校验输入为空");
+        return error->code;
+    }
+    for (i = 0; i < (size_t)model->material_count; ++i) {
+        const CcxMaterial *material = &model->materials[i];
+        if (material->elastic_type != CCX_ELASTIC_ISOTROPIC &&
+            has_contact_or_tie) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, line,
+                          "各向异性/正交各向异性/工程常数线弹性暂不支持接触或绑定：%s",
+                          material->name);
+            return error->code;
+        }
+        if (material->expansion_defined &&
+            material->expansion_type != CCX_EXPANSION_ISOTROPIC) {
+            if (has_contact_or_tie) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, line,
+                              "各向异性热膨胀不支持接触或绑定：%s",
+                              material->name);
+                return error->code;
+            }
+            if (material->plastic_defined || material->creep_defined ||
+                material->hyperelastic_defined ||
+                material->hyperfoam_defined) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, line,
+                              "各向异性热膨胀不支持与塑性、循环硬化、蠕变或"
+                              "超弹性组合：%s",
+                              material->name);
+                return error->code;
+            }
+            if (spec->nlgeom) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, line,
+                              "各向异性热膨胀仅支持线性静力，不支持 NLGEOM：%s",
+                              material->name);
+                return error->code;
+            }
+        }
+    }
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        const CcxElement *element = &model->elements[i];
+        const CcxElementTypeInfo *info =
+            ccx_element_type_info(element->type);
+        const CcxSection *section;
+        const CcxMaterial *material;
+
+        if (info == NULL || info->category == CCX_CATEGORY_SPRING ||
+            info->category == CCX_CATEGORY_DASHPOT ||
+            info->category == CCX_CATEGORY_MASS) {
+            continue;
+        }
+        if (element->section_index < 0 ||
+            element->section_index >= model->section_count) {
+            continue;
+        }
+        section = &model->sections[element->section_index];
+        if (section->material_index < 0 ||
+            section->material_index >= model->material_count) {
+            continue;
+        }
+        material = &model->materials[section->material_index];
+        if (material->elastic_type != CCX_ELASTIC_ISOTROPIC &&
+            info->category != CCX_CATEGORY_SOLID) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, line,
+                          "各向异性/正交各向异性/工程常数线弹性只支持实体单元：%"
+                          PRId64,
+                          element->id);
+            return error->code;
+        }
+        if (material->expansion_defined &&
+            material->expansion_type != CCX_EXPANSION_ISOTROPIC &&
+            info->category != CCX_CATEGORY_SOLID) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, line,
+                          "各向异性热膨胀只支持实体单元：%" PRId64,
+                          element->id);
+            return error->code;
+        }
+        if (material->expansion_defined &&
+            material->expansion_type == CCX_EXPANSION_ANISOTROPIC &&
+            info->category == CCX_CATEGORY_SOLID &&
+            info->dimension == 2 &&
+            ccx_material_expansion_has_out_of_plane_shear(material)) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, line,
+                          "二维实体不支持 αxz/αyz 非零的各向异性热膨胀：%"
+                          PRId64,
+                          element->id);
+            return error->code;
+        }
+    }
     return CCX_OK;
 }

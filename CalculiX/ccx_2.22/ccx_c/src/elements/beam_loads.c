@@ -344,6 +344,12 @@ int ccx_beam_thermal_load(CcxElementType type,
         ccx_error_set(error, CCX_ERR_MODEL, 0, "梁温度载荷输入为空");
         return error->code;
     }
+    if (material->expansion_defined &&
+        material->expansion_type != CCX_EXPANSION_ISOTROPIC) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "梁单元不支持各向异性热膨胀");
+        return error->code;
+    }
     status = beam_section_properties(section, material, &area, &inertia1,
                                      &inertia2, &torsion, &shear_area, error);
     if (status != CCX_OK) {

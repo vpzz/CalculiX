@@ -1142,6 +1142,12 @@ int ccx_shell_integration_results(const CcxShellGeometry *geometry,
                 delta_temperature +=
                     shape[i] * nodal_temperature_change[i];
             }
+            if (!ccx_material_expansion_is_isotropic(material)) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "壳单元不支持各向异性热膨胀：%s",
+                              material->name);
+                return error->code;
+            }
             status = ccx_elastic_thermal_strain(material, delta_temperature,
                                                 thermal_strain, error);
             if (status != CCX_OK) {

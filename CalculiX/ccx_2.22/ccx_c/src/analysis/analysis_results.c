@@ -247,6 +247,13 @@ int analysis_collect_linear_results(
                 double delta_temperature =
                     0.5 * (nodal_temperature[0] + nodal_temperature[1]);
                 double mechanical_axial_strain = axial_strain;
+                if (!ccx_material_expansion_is_isotropic(material)) {
+                    ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                                  "非实体单元不支持各向异性热膨胀：%s",
+                                  material->name);
+                    status = error->code;
+                    goto cleanup;
+                }
                 status = ccx_elastic_thermal_strain(
                     material, delta_temperature, thermal_strain, error);
                 if (status != CCX_OK) {
@@ -312,6 +319,13 @@ int analysis_collect_linear_results(
                     delta_temperature = (nodal_temperature[0] +
                                          4.0 * nodal_temperature[1] +
                                          nodal_temperature[2]) / 6.0;
+                }
+                if (!ccx_material_expansion_is_isotropic(material)) {
+                    ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                                  "非实体单元不支持各向异性热膨胀：%s",
+                                  material->name);
+                    status = error->code;
+                    goto cleanup;
                 }
                 status = ccx_elastic_thermal_strain(
                     material, delta_temperature, thermal_strain, error);

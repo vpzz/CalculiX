@@ -476,3 +476,10 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 物理与路径：模态坐标方程载荷增量闭式积分对临界/过阻尼稳定实现（过阻尼用双实根及 `r1=ω²/r2`），终点加速度由运动方程回代；`*MODAL DAMPING,RAYLEIGH` 与直接阻尼覆盖全局 `*DAMPING`，直接阻尼未列模态 ζ=0，未定义 `*MODAL DAMPING` 时回退全局 Rayleigh；反力/能量/快照/初始条件沿用阶段57，不破坏阶段57/58。参与系数/有效质量按旧程序 `effectivemodalmass.f` 的六个刚体影响向量（平移单位向量与绕参考坐标的刚体转动平动分量）在基本自由方程空间计算 `Γ=φ^T M x`、`Γ²`、合计和 `x^T M x`；`.dat` 块顺序与 Fortran E14.7 列格式与 `spring4/spring5/beam8f/shellf` 参考一致。
 - 测试与计数：`test_core` 新增模态动力步 `*MODAL DAMPING` 正反例（1276→1285，+9），`test_dynamics` 新增 `test_modal_dynamic_modal_damping` 及临界/过阻尼/覆盖/直接区间解析（1622→1634，+12），`test_eigen` 新增 `test_eigen_modal_mass_tables` 覆盖单自由度与三点弹簧质量六分量质量表、块顺序和格式（1915→1958，+43）；更新 `test_dynamics_steady` 输出参与系数表行数 3→4 并移除 `test_core_steady_state` 旧模态动力拒绝用例；自建断言合计 42545→42609（+64）。官方算例保持 37 个、脚本实际 PASS 比较 70 项、`make test` 总 PASS 行 74（含阶段9集成检查 4 行），阶段9集成检查 4 组通过；`spring5` 新表平移参与系数 `0.7899367E-05`、有效模态质量/总有效质量与参考一致。
 - 验证与限制：普通干净构建 `make -C CalculiX/ccx_2.22/ccx_c clean` + 完整 `make test` 无警告通过，ASan/UBSan 完整 `make test` 通过，恢复普通干净构建后再次完整 `make test` 通过；未创建提交或推送。仍不支持：谱分析、复特征值、阻尼器/结构阻尼、静力预载模态动力/频响、非线性/接触频响、频率存储振型输出重放、`DIRECT=NO` 自适应步长、`*DAMPING,STRUCTURAL`、静态/频率/屈曲步中的 `*MODAL DAMPING`、非零指定位移/温度/材料与接触非线性组合；参与系数/有效质量表未加入官方比较脚本。
+
+## 阶段60完成状态
+
+- 阶段60已完成：实现 `*EXPANSION,TYPE=ISO/ORTHO/ANISO`（含 ISO/ORTHOTROPIC/ANISOTROPIC 别名与 ZERO）、六分量系数/温度数据点、模型与材料向量接口、各分量温度插值与 secant 热应变、热应变方向旋转、二维 ANISO 面外剪拒绝，以及全部三维实体（8 种）和二维实体（16 种）线性静力路径的各向异性热膨胀、温度载荷、材料方向（矩形/额外旋转/分布/圆柱）、平面应力 εzz 热应变修正、轴对称环向/γrz、温度相关各向异性弹性+膨胀、DAT/FRD 与预载路径。
+- 组合拒绝：非实体单元 ORTHO/ANISO 膨胀、各向异性膨胀与 `*PLASTIC`/`*CYCLIC HARDENING`/`*CREEP`/`*HYPERELASTIC`/`*HYPERFOAM`、接触/绑定、`NLGEOM` 及任何非线性静力（含 `nlgeom.c` 入口）明确报错；各向异性弹性+接触/绑定保持拒绝。
+- 测试与计数：自建断言 42609→43257 项（`test_core` 1285→1392、`test_solids` 10168→10593、`test_nlgeom` 6448→6472、`test_material` 6313→6405，其余不变）；官方算例保持 37 个、脚本实际 PASS 比较 70 项、`make test` 总 PASS 行 74（含阶段9集成检查 4 行）；官方测试集未发现 `*EXPANSION,TYPE=ORTHO/ANISO` 输入，未新增官方自动算例。
+- 验证：干净构建完整 `make test` 无警告通过；ASan/UBSan 完整 `make test` 退出码 0 无 sanitizer 报错；恢复普通干净构建后再次完整 `make test` 通过；按约定未创建提交或推送。剩余限制：二维实体材料方向仍不支持；模态/屈曲/动力不施加温度载荷；各向异性膨胀不支持任何非线性/接触/绑定组合与二维面外剪系数；官方参考集暂无各向异性膨胀算例。

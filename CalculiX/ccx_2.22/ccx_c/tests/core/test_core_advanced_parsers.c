@@ -319,16 +319,37 @@ void test_engineering_constants_parser(void)
     snprintf(text, sizeof(text),
              "%s%s*EXPANSION\n1e-5\n%s", mesh3d, single_format,
              section_step);
-    expect_parse_failure("engineering_expansion.inp", text, "EXPANSION");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("engineering_expansion_ok.inp", text, &model,
+                             &spec, &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(model.materials[0].elastic_type == CCX_ELASTIC_ENGINEERING &&
+              model.materials[0].expansion_defined == 1,
+          "工程常数实体应接受 *EXPANSION");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
     snprintf(text, sizeof(text),
              "%s%s*HYPERELASTIC,NEO HOOKE\n0.5,0.01\n%s", mesh3d,
              single_format, section_step);
     expect_parse_failure("engineering_hyperelastic.inp", text,
                          "HYPERELASTIC");
     snprintf(text, sizeof(text),
-             "%s%s*STEP\n*STATIC\n*TEMPERATURE\nNALL,100.\n*END STEP\n",
+             "%s%s*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n"
+             "*STEP\n*STATIC\n*TEMPERATURE\nNALL,100.\n*END STEP\n",
              mesh3d, single_format);
-    expect_parse_failure("engineering_temperature_load.inp", text, "温度载荷");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("engineering_temperature_ok.inp", text, &model,
+                             &spec, &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(spec.temperature_count == model.node_count &&
+              model.materials[0].elastic_type == CCX_ELASTIC_ENGINEERING,
+          "工程常数实体应接受温度载荷输入");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
     snprintf(text, sizeof(text),
              "%s%s*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n"
              "*SURFACE,NAME=SSLAV,TYPE=NODE\nNALL\n"

@@ -861,3 +861,11 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 计数：按 10 个测试程序实际输出 `test_core` 1285、`test_solids` 10168、`test_structures` 11721、`test_eigen` 1958、`test_nlgeom` 6448、`test_material` 6313、`test_contact` 493、`test_dynamics` 1634、`test_beam_section` 78、`test_hyperelastic` 2511；自建断言合计 42545→42609（+64）。
 - 官方算例与参考：未新增官方自动算例，保持官方算例 37 个、脚本实际 PASS 比较 70 项、`make test` 总 PASS 行 74（含阶段9集成检查 4 行）；手工核对 `spring5.dat` 新增质量表与参考一致（平移参与系数 `0.7899367E-05`、有效模态质量 `0.6240000E-10`、总有效质量 x `0.6240000E-10` 及 y/z 转动 `0.2080000E-12`），`spring4`/`spring5`/`beam8f`/`mass2` 既有比较脚本全部 PASS；模态动力/稳态特征值表后的质量表未加入脚本比较。
 - 验证：阶段1至阶段58全部自建测试、官方算例 37 个 70 项实际 PASS 比较、阶段9集成检查 4 组全部回归通过；干净构建 `make -C CalculiX/ccx_2.22/ccx_c clean` 后完整 `make test` 无警告通过；`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"` 完整 `make test` 通过；恢复普通干净构建后再次完整 `make test` 通过。
+
+## 阶段60各向异性热膨胀自建测试
+
+- `test_core` 新增 `tests/core/test_core_anisotropic_expansion.c`：覆盖 `*EXPANSION` TYPE=ISO/ISOTROPIC/ORTHO/ORTHOTROPIC/ANISO/ANISOTROPIC、1/3/6 字段与温度列、ZERO、字段/类型/非有限/缺 MATERIAL/步内/重复/常值温度混用/温度递减/空数据错误、桁架/梁/壳非实体与各向异性膨胀拒绝、塑性/蠕变/超弹性/泡沫组合、接触/绑定、NLGEOM、二维 ANISO 面外剪拒绝以及各向异性弹性+膨胀/温度载荷接受。`test_core` 1285→1392 项。
+- `test_material` 新增 `tests/material/test_material_anisotropic_expansion.c`：六分量常值与温度点插值/端点、ISO 旧结构兼容、secant 与 ZERO、材料解析副本、90°/45°/任意正交基热应变旋转、与旋转刚度乘积一致性、类型/顺序/ZERO/重复/组合错误边界。`test_material` 6313→6405 项。
+- `test_solids` 新增 `tests/solids/test_solids_anisotropic_expansion.c` 与 `tests/solids/test_solids_anisotropic_expansion_2d.c`：全部 8 种三维实体 ORTHO/ANISO 自由膨胀、各向同性/正交/各向异性弹性约束热应力解析、矩形 90°/45°/额外旋转与分布方向等价、圆柱逐积分点方向解析、温度相关 ORTHO 膨胀与正交弹性矩阵、ZERO/初始温度、DAT/FRD 应力应变数值；全部 16 种二维实体自由/约束 ORTHO 膨胀、平面应变泊松机械应变与 σzz、平面应力 εzz 含热应变、轴对称环向与 ANISO γrz、CPS/CPE ANISO 面内剪、厚度反力缩放、二维温度相关与 DAT/FRD EZZ、二维 ANISO 面外剪单元入口拒绝。`test_solids` 10168→10593 项。
+- `test_nlgeom` 新增 `tests/nlgeom/test_nlgeom_anisotropic_expansion.c`：NLGEOM 解析拒绝、直接调用非线性静力入口拒绝（即使未设 NLGEOM）、J2/CREEP/接触对/绑定拒绝、二维 NLGEOM 拒绝与 ISO 膨胀 NLGEOM 回归。`test_nlgeom` 6448→6472 项。
+- 自建断言合计 42609→43257 项；官方算例保持 37 个、脚本实际 PASS 比较 70 项、`make test` 总 PASS 行 74（含阶段9集成检查 4 行）。ASan/UBSan 完整 `make test` 通过。

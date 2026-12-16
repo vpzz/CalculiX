@@ -62,6 +62,9 @@ int main(int argc, char *argv[])
     test_2d_anisotropic_matrices();
     test_2d_orthotropic_engineering_matrices();
     test_2d_anisotropic_temperature();
+    test_anisotropic_expansion_material_vectors();
+    test_thermal_strain_rotation_material();
+    test_anisotropic_expansion_material_errors();
     if (g_mat_failures == 0) {
         printf("材料非线性测试通过：%d 项检查\n", g_mat_checks);
     } else {

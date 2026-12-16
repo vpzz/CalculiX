@@ -3,6 +3,7 @@
  */
 
 #include "input_internal.h"
+#include "material.h"
 
 /*
  * 去除字符串首尾的 ASCII 空白字符。
@@ -1298,25 +1299,9 @@ static int validate_final_state(CcxParserState *state)
             return state->error->code;
         }
     }
-    for (i = 0; i < (size_t)state->model->material_count; ++i) {
-        if (state->model->materials[i].elastic_type ==
-            CCX_ELASTIC_ISOTROPIC) {
-            continue;
-        }
-        if (state->spec->temperature_count > 0 ||
-            state->spec->preload_temperature_count > 0) {
-            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "各向异性/正交各向异性/工程常数线弹性暂不支持温度载荷：%s",
-                          state->model->materials[i].name);
-            return state->error->code;
-        }
-        if (state->model->contact_pair_count > 0 ||
-            state->model->tie_count > 0) {
-            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "各向异性/正交各向异性/工程常数线弹性暂不支持接触或绑定：%s",
-                          state->model->materials[i].name);
-            return state->error->code;
-        }
+    if (input_validate_anisotropic_rules(state->model, state->spec,
+                                         state->line, state->error) != CCX_OK) {
+        return state->error->code;
     }
     for (i = 0; i < (size_t)state->model->element_count; ++i) {
         const CcxElementTypeInfo *info =
@@ -1351,22 +1336,6 @@ static int validate_final_state(CcxParserState *state)
                           "单元缺少截面：%" PRId64,
                           state->model->elements[i].id);
             return state->error->code;
-        }
-        {
-            const CcxSection *section =
-                &state->model->sections[state->model->elements[i]
-                                            .section_index];
-            if (section->material_index >= 0 &&
-                section->material_index < state->model->material_count &&
-                state->model->materials[section->material_index].elastic_type !=
-                    CCX_ELASTIC_ISOTROPIC &&
-                info->category != CCX_CATEGORY_SOLID) {
-                ccx_error_set(
-                    state->error, CCX_ERR_UNSUPPORTED, state->line,
-                    "各向异性/正交各向异性/工程常数线弹性只支持实体单元：%" PRId64,
-                    state->model->elements[i].id);
-                return state->error->code;
-            }
         }
     }
     if (state->coupling_pending) {

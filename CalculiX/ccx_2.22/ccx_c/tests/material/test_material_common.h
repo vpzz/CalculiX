@@ -284,5 +284,8 @@ void test_cylindrical_orientation_materials(void);
 void test_2d_anisotropic_matrices(void);
 void test_2d_orthotropic_engineering_matrices(void);
 void test_2d_anisotropic_temperature(void);
+void test_anisotropic_expansion_material_vectors(void);
+void test_thermal_strain_rotation_material(void);
+void test_anisotropic_expansion_material_errors(void);
 
 #endif /* TEST_MATERIAL_COMMON_H */

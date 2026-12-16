@@ -1000,16 +1000,21 @@ void test_cylindrical_orientation_loads_and_rejections(void)
     double max_diff = 0.0;
     double max_value = 0.0;
 
-    /* 圆柱方向各向异性与温度载荷组合应明确拒绝。 */
+    /* 圆柱方向各向异性未定义 *EXPANSION 时热载荷在分析入口明确报错。 */
     snprintf(text, sizeof(text), "%s%s%s%s", prefix, material, cylindrical,
              temperature_step);
     ccx_error_init(&error);
     ccx_model_init(&model);
     ccx_analysis_spec_init(&spec);
-    status = parse_solid_case("cylindrical_temperature.inp", text, &model,
-                              &spec, &error);
-    SOLID_CHECK(status != CCX_OK && strstr(error.message, "温度载荷") != NULL,
-                "圆柱方向各向异性应明确拒绝温度载荷");
+    ccx_static_result_init(&result);
+    status = parse_solid_case("cylindrical_temperature_missing_exp.inp",
+                              text, &model, &spec, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    status = ccx_analyze_static(&model, &spec, &result, &error);
+    SOLID_CHECK(status != CCX_OK &&
+                    strstr(error.message, "EXPANSION") != NULL,
+                "圆柱方向各向异性缺少 *EXPANSION 应明确报错");
+    ccx_static_result_free(&result);
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
 

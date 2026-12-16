@@ -496,6 +496,75 @@ int ccx_solid_centrifugal_load(const CcxSolidGeometry *geometry,
 }
 
 /*
+ * 计算实体单元积分点的整体坐标热应变向量。
+ * geometry：实体几何；material：材料；point_temperature：积分点当前总温度；
+ * delta_temperature：积分点当前温度减初始温度；point_coordinates：积分点
+ * 整体坐标（圆柱方向旋转与三维材料方向旋转使用）；thermal_strain：输出
+ * 六个整体坐标热应变分量；error：错误对象。
+ * 返回值：成功返回 CCX_OK；材料缺少膨胀、温度数据无效、二维实体含非零
+ * 面外剪热膨胀系数、二维实体设置材料方向或方向旋转失败返回相应错误码。
+ * 三维实体在存在矩形、分布或圆柱材料方向且膨胀系数各向异性时把局部材料
+ * 坐标系热应变旋转到整体坐标；各向同性膨胀不旋转以保持既有数值不变。
+ */
+int solid_point_thermal_strain(const CcxSolidGeometry *geometry,
+                               const CcxMaterial *material,
+                               double point_temperature,
+                               double delta_temperature,
+                               const double point_coordinates[3],
+                               double thermal_strain[6], CcxError *error)
+{
+    double local_strain[6];
+    double axes[9];
+    int status;
+
+    if (geometry == NULL || material == NULL || thermal_strain == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "实体热应变输入为空");
+        return error->code;
+    }
+    status = ccx_elastic_thermal_strain_temperature(
+        material, point_temperature, point_temperature - delta_temperature,
+        local_strain, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (geometry->dimension == 2) {
+        if (geometry->material_rotation_defined ||
+            geometry->material_cylindrical_defined) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "二维实体不支持材料方向旋转热膨胀应变");
+            return error->code;
+        }
+        if (local_strain[4] != 0.0 || local_strain[5] != 0.0 ||
+            ccx_material_expansion_has_out_of_plane_shear(material)) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "二维实体不支持 αxz/αyz 非零的各向异性热膨胀");
+            return error->code;
+        }
+        memcpy(thermal_strain, local_strain, sizeof(local_strain));
+        return CCX_OK;
+    }
+    if (geometry->dimension == 3 &&
+        !ccx_material_expansion_is_isotropic(material) &&
+        (geometry->material_rotation_defined ||
+         geometry->material_cylindrical_defined)) {
+        if (point_coordinates == NULL) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "材料方向热应变旋转需要积分点整体坐标");
+            return error->code;
+        }
+        status = ccx_solid_orientation_axes_at(geometry, point_coordinates,
+                                               axes, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        return ccx_elastic_thermal_strain_rotate(
+            local_strain, axes, thermal_strain, error);
+    }
+    memcpy(thermal_strain, local_strain, sizeof(local_strain));
+    return CCX_OK;
+}
+
+/*
  * 计算节点温差引起的等效热载荷向量。
  * geometry：实体单元几何；material：含热膨胀系数的材料；
  * nodal_temperature_change：每个节点的当前温度减初始温度数组；
@@ -564,10 +633,9 @@ int ccx_solid_thermal_load(const CcxSolidGeometry *geometry,
             if (status != CCX_OK) {
                 return status;
             }
-            status = ccx_elastic_thermal_strain_temperature(
-                material, point_temperature,
-                point_temperature - delta_temperature, thermal_strain,
-                error);
+            status = solid_point_thermal_strain(
+                geometry, material, point_temperature, delta_temperature,
+                point_coordinates, thermal_strain, error);
         }
         if (status != CCX_OK) {
             return status;

@@ -142,7 +142,7 @@ void test_2d_anisotropic_parser(void)
     expect_parse_failure("aniso2d_distribution.inp", text,
                          "ORIENTATION 只支持三维实体单元");
 
-    /* 二维各向异性与塑性、蠕变、膨胀、温度载荷组合明确拒绝。 */
+    /* 二维各向异性与塑性、蠕变组合明确拒绝；膨胀与温度载荷接受。 */
     length = snprintf(text, sizeof(text), "%s%s%s*PLASTIC\n300.,0.\n%s%s",
                       plane_mesh, aniso_material, aniso_constants,
                       section_plane, step);
@@ -161,16 +161,34 @@ void test_2d_anisotropic_parser(void)
                       plane_mesh, aniso_material, aniso_constants,
                       section_plane, step);
     REQUIRE(length > 0 && (size_t)length < sizeof(text),
-            "构造二维膨胀拒绝输入失败");
-    expect_parse_failure("aniso2d_expansion.inp", text, "EXPANSION");
+            "构造二维膨胀输入失败");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("aniso2d_expansion_ok.inp", text, &model, &spec,
+                             &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(model.materials[0].expansion_defined == 1,
+          "二维各向异性实体应接受 *EXPANSION");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
     length = snprintf(text, sizeof(text),
                       "%s%s%s%s*STEP\n*STATIC\n*TEMPERATURE\nNALL,50.\n"
                       "*END STEP\n",
                       plane_mesh, aniso_material, aniso_constants,
                       section_plane);
     REQUIRE(length > 0 && (size_t)length < sizeof(text),
-            "构造二维温度载荷拒绝输入失败");
-    expect_parse_failure("aniso2d_temperature.inp", text, "温度载荷");
+            "构造二维温度载荷输入失败");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("aniso2d_temperature_ok.inp", text, &model,
+                             &spec, &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(spec.temperature_count == model.node_count,
+          "二维各向异性实体应接受温度载荷输入");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
 
     /* 二维各向异性与绑定组合明确拒绝（使用三维主面与二维从面混合模型）。 */
     length = snprintf(

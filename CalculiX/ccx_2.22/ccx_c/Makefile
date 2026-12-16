@@ -98,6 +98,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_empty_print_zero_free.c \
 	tests/core/test_core_modal_dynamic.c \
 	tests/core/test_core_steady_state.c \
+	tests/core/test_core_anisotropic_expansion.c \
 	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_HEADER = tests/solids/test_solids_common.h
@@ -111,6 +112,8 @@ SOLID_TEST_SOURCES = \
 	tests/solids/test_solids_cylindrical.c \
 	tests/solids/test_solids_distribution_engineering.c \
 	tests/solids/test_solids_2d_anisotropic.c \
+	tests/solids/test_solids_anisotropic_expansion.c \
+	tests/solids/test_solids_anisotropic_expansion_2d.c \
 	tests/solids/test_solids_main.c
 SOLID_TEST_BIN = $(TEST_DIR)/test_solids
 STRUCT_TEST_HEADER = tests/structures/test_structures_common.h
@@ -158,6 +161,7 @@ NLGEOM_TEST_SOURCES = \
 	tests/nlgeom/test_nlgeom_2d_reduced_hyperelastic_analytical.c \
 	tests/nlgeom/test_nlgeom_spring_nonlinear.c \
 	tests/nlgeom/test_nlgeom_zero_free.c \
+	tests/nlgeom/test_nlgeom_anisotropic_expansion.c \
 	tests/nlgeom/test_nlgeom_main.c
 NLGEOM_TEST_BIN = $(TEST_DIR)/test_nlgeom
 MATERIAL_TEST_HEADER = tests/material/test_material_common.h
@@ -175,6 +179,7 @@ MATERIAL_TEST_SOURCES = \
 	tests/material/test_material_2d_creep_output.c \
 	tests/material/test_material_anisotropic.c \
 	tests/material/test_material_2d_anisotropic.c \
+	tests/material/test_material_anisotropic_expansion.c \
 	tests/material/test_material_main.c
 MATERIAL_TEST_BIN = $(TEST_DIR)/test_material
 CONTACT_TEST_HEADER = tests/contact/test_contact_common.h

@@ -214,15 +214,16 @@ void test_anisotropic_elastic_materials(void)
               "各向异性线弹性不应接受 *CREEP");
     ccx_error_init(&error);
     status = ccx_model_set_expansion(&model, 0, 1.0e-5, 0.0, &error);
-    MAT_CHECK(status != CCX_OK && strstr(error.message, "EXPANSION") != NULL,
-              "各向异性线弹性不应接受 *EXPANSION");
+    MAT_CHECK(status == CCX_OK && model.materials[0].expansion_defined == 1 &&
+                  fabs(model.materials[0].expansion - 1.0e-5) < 1.0e-16,
+              "各向异性线弹性实体应接受 *EXPANSION");
     ccx_error_init(&error);
     status = ccx_model_add_expansion_point(&model, 0, 1.0e-5, 20.0, 0.0,
                                            &error);
-    MAT_CHECK(status != CCX_OK && strstr(error.message, "EXPANSION") != NULL,
-              "各向异性线弹性不应接受温度相关 *EXPANSION");
+    MAT_CHECK(status != CCX_OK && strstr(error.message, "混合") != NULL,
+              "常值 *EXPANSION 后不应接受温度相关数据点");
 
-    /* 先定义 *EXPANSION 再定义各向异性弹性也应拒绝。 */
+    /* 先定义 *EXPANSION 再定义各向异性弹性也应允许。 */
     ccx_error_init(&error);
     ccx_model_init(&expansion_model);
     MAT_REQUIRE(ccx_model_add_material(&expansion_model, "EXP", &error) ==
@@ -233,8 +234,12 @@ void test_anisotropic_elastic_materials(void)
                 error.message);
     status = ccx_model_set_elastic_anisotropic(
         &expansion_model, 0, aniso_iso_constants, &error);
-    MAT_CHECK(status != CCX_OK && strstr(error.message, "EXPANSION") != NULL,
-              "已定义 *EXPANSION 时不应接受各向异性弹性");
+    MAT_CHECK(status == CCX_OK &&
+                  expansion_model.materials[0].elastic_type ==
+                      CCX_ELASTIC_ANISOTROPIC &&
+                  fabs(expansion_model.materials[0].expansion - 1.0e-5) <
+                      1.0e-16,
+              "已定义 *EXPANSION 时应接受各向异性弹性");
     ccx_model_free(&expansion_model);
 
     /* 密度仍允许；温度解析副本保留各向异性矩阵。 */
@@ -255,13 +260,17 @@ void test_anisotropic_elastic_materials(void)
                   max_diff == 0.0,
               "材料温度解析副本应保留各向异性类型和矩阵");
 
-    /* 热应变路径拒绝非零温差；零温差保持零应变。 */
+    /* 各向异性弹性与常值 *EXPANSION 组合产生各向同性热应变。 */
     ccx_error_init(&error);
     status = ccx_elastic_thermal_strain(&model.materials[0], 1.0, strain,
                                         &error);
-    MAT_CHECK(status != CCX_OK &&
-                  strstr(error.message, "热膨胀") != NULL,
-              "各向异性线弹性应拒绝常热膨胀温度载荷");
+    MAT_CHECK(status == CCX_OK &&
+                  fabs(strain[0] - 1.0e-5) < 1.0e-16 &&
+                  fabs(strain[1] - 1.0e-5) < 1.0e-16 &&
+                  fabs(strain[2] - 1.0e-5) < 1.0e-16 &&
+                  fabs(strain[3]) < 1.0e-18 && fabs(strain[4]) < 1.0e-18 &&
+                  fabs(strain[5]) < 1.0e-18,
+              "各向异性线弹性常热膨胀应变应等于各向同性膨胀系数乘温差");
     ccx_error_init(&error);
     status = ccx_elastic_thermal_strain(&model.materials[0], 0.0, strain,
                                         &error);
@@ -273,9 +282,11 @@ void test_anisotropic_elastic_materials(void)
     ccx_error_init(&error);
     status = ccx_elastic_thermal_strain_temperature(
         &model.materials[0], 25.0, 20.0, strain, &error);
-    MAT_CHECK(status != CCX_OK &&
-                  strstr(error.message, "热膨胀") != NULL,
-              "各向异性线弹性应拒绝温度相关热应变路径");
+    MAT_CHECK(status == CCX_OK &&
+                  fabs(strain[0] - 5.0e-5) < 1.0e-15 &&
+                  fabs(strain[1] - 5.0e-5) < 1.0e-15 &&
+                  fabs(strain[2] - 5.0e-5) < 1.0e-15,
+              "各向异性线弹性温度热应变应按温差计算");
     ccx_error_init(&error);
     status = ccx_elastic_thermal_strain_temperature(
         &model.materials[0], 20.0, 20.0, strain, &error);
@@ -976,12 +987,15 @@ void test_engineering_constants_materials(void)
               "工程常数线弹性不应接受 *CREEP");
     ccx_error_init(&error);
     status = ccx_model_set_expansion(&model, 0, 1.0e-5, 0.0, &error);
-    MAT_CHECK(status != CCX_OK && strstr(error.message, "EXPANSION") != NULL,
-              "工程常数线弹性不应接受 *EXPANSION");
+    MAT_CHECK(status == CCX_OK && model.materials[0].expansion_defined == 1,
+              "工程常数线弹性实体应接受 *EXPANSION");
     ccx_error_init(&error);
     status = ccx_elastic_thermal_strain(&model.materials[0], 1.0, strain,
                                         &error);
-    MAT_CHECK(status != CCX_OK && strstr(error.message, "热膨胀") != NULL,
-              "工程常数线弹性应拒绝热应变温度载荷");
+    MAT_CHECK(status == CCX_OK &&
+                  fabs(strain[0] - 1.0e-5) < 1.0e-16 &&
+                  fabs(strain[1] - 1.0e-5) < 1.0e-16 &&
+                  fabs(strain[2] - 1.0e-5) < 1.0e-16,
+              "工程常数线弹性热应变应返回各向同性膨胀系数乘温差");
     ccx_model_free(&model);
 }

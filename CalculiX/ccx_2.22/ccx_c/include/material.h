@@ -80,6 +80,41 @@ int ccx_elastic_thermal_strain_temperature(const CcxMaterial *material,
                                            double current_temperature,
                                            double initial_temperature,
                                            double strain[6], CcxError *error);
+/*
+ * 按给定温度求材料六分量热膨胀系数向量。
+ * material：材料对象；temperature：查询温度；coefficients：输出六个系数，
+ * 顺序 xx、yy、zz、xy、xz、yz，后三个为工程剪应变热膨胀系数；
+ * error：错误对象。ISO 返回 [a,a,a,0,0,0]，ORTHO 返回
+ * [a1,a2,a3,0,0,0]，ANISO 返回六分量。温度相关数据按各分量分段线性插值，
+ * 区间外取端点值。返回值：成功返回 CCX_OK，未定义或参数无效返回错误码。
+ */
+int ccx_material_expansion_coefficients(const CcxMaterial *material,
+                                        double temperature,
+                                        double coefficients[6],
+                                        CcxError *error);
+/*
+ * 判断材料热膨胀是否按各向同性处理。
+ * material：材料对象。返回值：未定义膨胀或类型为各向同性返回 1，
+ * 正交各向异性或各向异性膨胀返回 0。
+ */
+int ccx_material_expansion_is_isotropic(const CcxMaterial *material);
+/*
+ * 判断材料热膨胀是否包含非零面外剪应变系数（αxz 或 αyz）。
+ * material：材料对象。返回值：ANISO 类型且常值或任一温度点的第 5、6 分量
+ * 非零返回 1，否则返回 0。
+ */
+int ccx_material_expansion_has_out_of_plane_shear(const CcxMaterial *material);
+/*
+ * 把局部材料坐标系下的工程剪应变 Voigt 热应变旋转到整体坐标系。
+ * local：局部六分量热应变 xx、yy、zz、xy、xz、yz；axes：行主序 3x3
+ * 方向余弦，第 j 列为局部轴 j 在整体坐标中的单位向量，与
+ * ccx_elastic_matrix_rotate 约定一致；global：输出整体热应变；error：错误对象。
+ * 转换时先把工程剪应变除以 2 得到对称张量，旋转后再把剪分量乘 2。
+ * 返回值：成功返回 CCX_OK，输入为空、非有限或结果非有限返回错误码。
+ */
+int ccx_elastic_thermal_strain_rotate(const double local[6],
+                                      const double axes[9],
+                                      double global[6], CcxError *error);
 
 int ccx_material_elastic_properties(const CcxMaterial *material,
                                     double temperature, double *young,

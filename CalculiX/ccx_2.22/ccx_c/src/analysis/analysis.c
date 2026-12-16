@@ -565,21 +565,37 @@ int ccx_analysis_validate_model(const CcxModel *model,
         }
     }
     for (i = 0; i < (size_t)model->material_count; ++i) {
-        if (model->materials[i].elastic_type == CCX_ELASTIC_ISOTROPIC) {
-            continue;
-        }
-        if (spec->temperature_count > 0 ||
-            spec->preload_temperature_count > 0) {
-            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "各向异性/正交各向异性/工程常数线弹性暂不支持温度载荷：%s",
-                          model->materials[i].name);
-            return error->code;
-        }
-        if (model->contact_pair_count > 0 || model->tie_count > 0) {
+        if (model->materials[i].elastic_type != CCX_ELASTIC_ISOTROPIC &&
+            (model->contact_pair_count > 0 || model->tie_count > 0)) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                           "各向异性/正交各向异性/工程常数线弹性暂不支持接触或绑定：%s",
                           model->materials[i].name);
             return error->code;
+        }
+        if (model->materials[i].expansion_defined &&
+            model->materials[i].expansion_type != CCX_EXPANSION_ISOTROPIC) {
+            if (model->contact_pair_count > 0 || model->tie_count > 0) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "各向异性热膨胀不支持接触或绑定：%s",
+                              model->materials[i].name);
+                return error->code;
+            }
+            if (model->materials[i].plastic_defined ||
+                model->materials[i].creep_defined ||
+                model->materials[i].hyperelastic_defined ||
+                model->materials[i].hyperfoam_defined) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "各向异性热膨胀不支持与塑性、循环硬化、蠕变或"
+                              "超弹性组合：%s",
+                              model->materials[i].name);
+                return error->code;
+            }
+            if (spec->nlgeom) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "各向异性热膨胀仅支持线性静力，不支持 NLGEOM：%s",
+                              model->materials[i].name);
+                return error->code;
+            }
         }
     }
     for (i = 0; i < (size_t)model->element_count; ++i) {
@@ -655,6 +671,24 @@ int ccx_analysis_validate_model(const CcxModel *model,
             info->category != CCX_CATEGORY_SOLID) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                           "各向异性/正交各向异性/工程常数线弹性只支持实体单元：%"
+                          PRId64,
+                          element->id);
+            return error->code;
+        }
+        if (material->expansion_defined &&
+            material->expansion_type != CCX_EXPANSION_ISOTROPIC &&
+            info->category != CCX_CATEGORY_SOLID) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "各向异性热膨胀只支持实体单元：%" PRId64,
+                          element->id);
+            return error->code;
+        }
+        if (material->expansion_defined &&
+            material->expansion_type == CCX_EXPANSION_ANISOTROPIC &&
+            info->category == CCX_CATEGORY_SOLID && info->dimension == 2 &&
+            ccx_material_expansion_has_out_of_plane_shear(material)) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "二维实体不支持 αxz/αyz 非零的各向异性热膨胀：%"
                           PRId64,
                           element->id);
             return error->code;

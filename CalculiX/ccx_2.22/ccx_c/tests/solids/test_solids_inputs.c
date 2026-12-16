@@ -910,8 +910,8 @@ void test_solid_temperature_properties(void)
         {100.0, 500.0, 0.25}
     };
     CcxExpansionPoint expansion_points[2] = {
-        {0.0, 1.0e-5},
-        {100.0, 2.0e-5}
+        {0.0, 1.0e-5, {0.0, 0.0, 0.0, 0.0, 0.0, 0.0}},
+        {100.0, 2.0e-5, {0.0, 0.0, 0.0, 0.0, 0.0, 0.0}}
     };
     CcxMaterial variable_material;
     CcxMaterial constant_material;

@@ -103,9 +103,9 @@ int ccx_solid_integration_results(const CcxSolidGeometry *geometry,
                           "温度相关热膨胀需要设置实体节点温度");
             return error->code;
         }
-        status = ccx_elastic_thermal_strain_temperature(
-            material, point_temperature,
-            point_temperature - delta_temperature, thermal_strain, error);
+        status = solid_point_thermal_strain(
+            geometry, material, point_temperature, delta_temperature,
+            point_coordinates, thermal_strain, error);
         if (status != CCX_OK) {
             return status;
         }
@@ -139,11 +139,10 @@ int ccx_solid_integration_results(const CcxSolidGeometry *geometry,
                 result->strain[2] =
                     out_of_plane_strain + shape_temperature;
             } else {
-                result->strain[2] =
-                    (1.0 + point_poisson) / (1.0 - point_poisson) *
-                        shape_temperature -
-                    point_poisson / (1.0 - point_poisson) *
-                        (result->strain[0] + result->strain[1]);
+                double mechanical_ezz =
+                    -point_poisson / (1.0 - point_poisson) *
+                    (mechanical_strain[0] + mechanical_strain[1]);
+                result->strain[2] = mechanical_ezz + shape_temperature;
             }
             result->stress[2] = 0.0;
         }

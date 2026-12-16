@@ -58,12 +58,6 @@ static int model_set_elastic_matrix(CcxModel *model, ccx_int material_index,
                       material->name);
         return error->code;
     }
-    if (material->expansion_defined) {
-        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "各向异性/正交各向异性/工程常数线弹性不支持与 *EXPANSION 组合：%s",
-                      material->name);
-        return error->code;
-    }
     status = ccx_elastic_matrix_validate(matrix, error);
     if (status != CCX_OK) {
         return status;
@@ -342,12 +336,6 @@ static int model_add_elastic_matrix_point(CcxModel *model,
     if (material->creep_defined) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "各向异性/正交各向异性/工程常数线弹性不支持与 *CREEP 组合：%s",
-                      material->name);
-        return error->code;
-    }
-    if (material->expansion_defined) {
-        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "各向异性/正交各向异性/工程常数线弹性不支持与 *EXPANSION 组合：%s",
                       material->name);
         return error->code;
     }

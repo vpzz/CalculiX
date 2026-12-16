@@ -956,11 +956,32 @@ void test_anisotropic_elastic_parser(void)
     expect_parse_failure("aniso_creep.inp", text, "CREEP");
     snprintf(text, sizeof(text), "%s%s%s*EXPANSION\n1e-5\n%s", mesh3d,
              aniso_material, aniso_constants, section_step);
-    expect_parse_failure("aniso_expansion.inp", text, "EXPANSION");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("aniso_expansion_ok.inp", text, &model, &spec,
+                             &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(model.materials[0].expansion_defined == 1 &&
+              model.materials[0].expansion_type ==
+                  CCX_EXPANSION_ISOTROPIC,
+          "各向异性线弹性实体应接受常值 *EXPANSION");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
     snprintf(text, sizeof(text), "%s*MATERIAL,NAME=EL\n*EXPANSION\n1e-5\n"
              "*ELASTIC,TYPE=ANISOTROPIC\n%s%s", mesh3d, aniso_constants,
              section_step);
-    expect_parse_failure("aniso_expansion_first.inp", text, "EXPANSION");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("aniso_expansion_first_ok.inp", text, &model,
+                             &spec, &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(model.materials[0].expansion_defined == 1 &&
+              model.materials[0].elastic_type == CCX_ELASTIC_ANISOTROPIC,
+          "*EXPANSION 先于各向异性弹性定义应允许");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
     snprintf(text, sizeof(text), "%s%s%s*HYPERELASTIC,NEO HOOKE\n0.5,0.01\n%s",
              mesh3d, aniso_material, aniso_constants, section_step);
     expect_parse_failure("aniso_hyperelastic.inp", text, "HYPERELASTIC");
@@ -969,11 +990,22 @@ void test_anisotropic_elastic_parser(void)
              section_step);
     expect_parse_failure("aniso_duplicate.inp", text, "重复定义");
 
-    /* 温度载荷仍明确拒绝；非零初始温度允许用于温度相关矩阵求值。 */
-    snprintf(text, sizeof(text), "%s%s%s*STEP\n*STATIC\n*TEMPERATURE\n"
-             "NALL,100.\n*END STEP\n", mesh3d, aniso_material,
-             aniso_constants);
-    expect_parse_failure("aniso_temperature.inp", text, "温度载荷");
+    /* 各向异性弹性实体接受温度载荷输入；非零初始温度仍允许。 */
+    snprintf(text, sizeof(text),
+             "%s%s%s*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n"
+             "*STEP\n*STATIC\n*TEMPERATURE\nNALL,100.\n*END STEP\n",
+             mesh3d, aniso_material, aniso_constants);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("aniso_temperature_ok.inp", text, &model,
+                             &spec, &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(spec.temperature_count == model.node_count &&
+              model.materials[0].elastic_type == CCX_ELASTIC_ANISOTROPIC,
+          "各向异性弹性实体应接受温度载荷输入");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
 
     /* 二维实体与轴对称使用各向异性材料允许；桁架、梁和壳明确拒绝。 */
     snprintf(text, sizeof(text),

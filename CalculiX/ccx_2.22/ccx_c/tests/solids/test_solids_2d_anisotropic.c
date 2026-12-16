@@ -1283,11 +1283,15 @@ void test_2d_anisotropic_rejections(void)
     ccx_error_init(&error);
     ccx_model_init(&model);
     ccx_analysis_spec_init(&spec);
-    status = parse_solid_case("aniso2d_temperature.inp", text, &model,
-                              &spec, &error);
+    ccx_static_result_init(&result);
+    status = parse_solid_case("aniso2d_temperature_missing_exp.inp", text,
+                              &model, &spec, &error);
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    status = ccx_analyze_static(&model, &spec, &result, &error);
     SOLID_CHECK(status != CCX_OK &&
-                    strstr(error.message, "温度载荷") != NULL,
-                "二维各向异性与温度载荷组合应明确报错");
+                    strstr(error.message, "EXPANSION") != NULL,
+                "二维各向异性缺少 *EXPANSION 时应明确报错");
+    ccx_static_result_free(&result);
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
 }

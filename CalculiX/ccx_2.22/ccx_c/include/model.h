@@ -128,8 +128,21 @@ typedef struct CcxElasticMatrixPoint {
  */
 typedef struct CcxExpansionPoint {
     double temperature;               /* 数据点温度。 */
-    double expansion;                 /* 热膨胀系数。 */
+    double expansion;                 /* 热膨胀系数（第一分量，兼容旧接口）。 */
+    double coefficients[6];           /* 六分量热膨胀系数，工程剪应变约定。 */
 } CcxExpansionPoint;
+
+/*
+ * 热膨胀类型。
+ * ISOTROPIC 表示各向同性单系数膨胀；ORTHOTROPIC 表示三个正应变方向
+ * 独立膨胀；ANISOTROPIC 表示六个 Voigt 分量的各向异性膨胀（后三个为
+ * 工程剪应变热膨胀系数）。
+ */
+typedef enum CcxExpansionType {
+    CCX_EXPANSION_ISOTROPIC = 0,      /* 各向同性热膨胀。 */
+    CCX_EXPANSION_ORTHOTROPIC = 1,    /* 正交各向异性热膨胀。 */
+    CCX_EXPANSION_ANISOTROPIC = 2     /* 一般各向异性热膨胀。 */
+} CcxExpansionType;
 
 /*
  * 线弹性材料类型。
@@ -167,6 +180,8 @@ typedef struct CcxMaterial {
     double density;                   /* 质量密度，用于 GRAV 体力。 */
     double expansion;                 /* 常热膨胀系数。 */
     double expansion_zero;            /* *EXPANSION 的 ZERO 参考温度。 */
+    int expansion_type;               /* 热膨胀类型，零值表示各向同性。 */
+    double expansion_vector[6];       /* 常值六分量热膨胀系数，工程剪应变约定。 */
     CcxExpansionPoint *expansion_points; /* 温度相关膨胀数据点数组，由模型拥有。 */
     ccx_int expansion_point_count;    /* 温度相关膨胀数据点数量。 */
     size_t expansion_point_capacity;  /* 温度相关膨胀数据点数组容量。 */
@@ -675,6 +690,17 @@ int ccx_model_set_expansion(CcxModel *model, ccx_int material_index, double expa
 int ccx_model_add_expansion_point(CcxModel *model, ccx_int material_index,
                                   double expansion, double temperature,
                                   double zero_temperature, CcxError *error);
+int ccx_model_set_expansion_vector(CcxModel *model, ccx_int material_index,
+                                   int expansion_type,
+                                   const double coefficients[6],
+                                   double zero_temperature, CcxError *error);
+int ccx_model_add_expansion_point_vector(CcxModel *model,
+                                         ccx_int material_index,
+                                         int expansion_type,
+                                         const double coefficients[6],
+                                         double temperature,
+                                         double zero_temperature,
+                                         CcxError *error);
 int ccx_model_add_plastic_point(CcxModel *model, ccx_int material_index,
                                 double yield_stress, double plastic_strain,
                                 CcxError *error);

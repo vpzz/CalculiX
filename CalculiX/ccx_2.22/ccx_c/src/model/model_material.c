@@ -6,6 +6,103 @@
 #include "material.h"
 
 /*
+ * 判断材料是否已定义各向异性热膨胀（ORTHO 或 ANISO）。
+ * material：材料对象。返回值：已定义且类型非各向同性返回 1，否则返回 0。
+ */
+static int material_has_anisotropic_expansion(const CcxMaterial *material)
+{
+    return material->expansion_defined &&
+           material->expansion_type != CCX_EXPANSION_ISOTROPIC;
+}
+
+/*
+ * 校验热膨胀类型与六分量系数，并规范化为类型对应的六分量形式。
+ * expansion_type：热膨胀类型编号 0/1/2；coefficients：输入六个系数；
+ * canonical：输出规范化后的六个系数（ISO 三正分量相同、ORTHO 后三为零）；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，类型无效或系数非有限返回相应错误码。
+ */
+static int model_expansion_validate(int expansion_type,
+                                    const double coefficients[6],
+                                    double canonical[6], CcxError *error)
+{
+    int i;
+
+    if (expansion_type != CCX_EXPANSION_ISOTROPIC &&
+        expansion_type != CCX_EXPANSION_ORTHOTROPIC &&
+        expansion_type != CCX_EXPANSION_ANISOTROPIC) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "热膨胀类型无效");
+        return error->code;
+    }
+    if (coefficients == NULL) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "热膨胀系数数组为空");
+        return error->code;
+    }
+    for (i = 0; i < 6; ++i) {
+        if (!isfinite(coefficients[i])) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "热膨胀系数必须为有限数");
+            return error->code;
+        }
+    }
+    memset(canonical, 0, 6 * sizeof(*canonical));
+    if (expansion_type == CCX_EXPANSION_ISOTROPIC) {
+        canonical[0] = coefficients[0];
+        canonical[1] = coefficients[0];
+        canonical[2] = coefficients[0];
+    } else if (expansion_type == CCX_EXPANSION_ORTHOTROPIC) {
+        canonical[0] = coefficients[0];
+        canonical[1] = coefficients[1];
+        canonical[2] = coefficients[2];
+    } else {
+        memcpy(canonical, coefficients, 6 * sizeof(*canonical));
+    }
+    return CCX_OK;
+}
+
+/*
+ * 检查各向异性热膨胀与材料非线性定义的组合冲突。
+ * material：材料对象；expansion_type：待保存的膨胀类型；error：错误对象。
+ * 返回值：组合允许返回 CCX_OK，ORTHO/ANISO 与 *PLASTIC、*CYCLIC HARDENING、
+ * *CREEP、*HYPERELASTIC 或 *HYPERFOAM 组合返回 CCX_ERR_UNSUPPORTED。
+ */
+static int model_expansion_check_combinations(const CcxMaterial *material,
+                                              int expansion_type,
+                                              CcxError *error)
+{
+    if (expansion_type == CCX_EXPANSION_ISOTROPIC) {
+        return CCX_OK;
+    }
+    if (material->plastic_defined || material->creep_defined ||
+        material->hyperelastic_defined || material->hyperfoam_defined) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "各向异性热膨胀不支持与塑性、循环硬化、蠕变或"
+                      "超弹性组合：%s",
+                      material->name);
+        return error->code;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 检查材料非线性定义与已有各向异性热膨胀的组合冲突。
+ * material：材料对象；feature：当前定义的功能名称；error：错误对象。
+ * 返回值：允许返回 CCX_OK，材料已有 ORTHO/ANISO 热膨胀时返回
+ * CCX_ERR_UNSUPPORTED。
+ */
+static int model_material_check_anisotropic_expansion(
+    const CcxMaterial *material, const char *feature, CcxError *error)
+{
+    if (material_has_anisotropic_expansion(material)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "各向异性热膨胀不支持与 %s 组合：%s", feature,
+                      material->name);
+        return error->code;
+    }
+    return CCX_OK;
+}
+
+/*
  * 为材料设置线弹性常数，校验弹性模量、泊松比及重复定义。
  * model：模型；material_index：材料的 0 基索引；young：弹性模量；
  * poisson：泊松比；error：错误对象。
@@ -197,6 +294,10 @@ int ccx_model_add_creep_point(CcxModel *model, ccx_int material_index,
         return error->code;
     }
     material = &model->materials[material_index];
+    if (model_material_check_anisotropic_expansion(
+            material, "*CREEP", error) != CCX_OK) {
+        return error->code;
+    }
     if (ccx_material_is_anisotropic_elastic(material)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "各向异性/正交各向异性/工程常数线弹性不支持 *CREEP：%s",
@@ -338,39 +439,17 @@ int ccx_model_set_expansion(CcxModel *model, ccx_int material_index,
                             double expansion, double zero_temperature,
                             CcxError *error)
 {
-    CcxMaterial *material;
+    double coefficients[6];
 
-    if (material_index < 0 || material_index >= model->material_count) {
-        ccx_error_set(error, CCX_ERR_MODEL, 0, "热膨胀引用了不存在的材料");
-        return error->code;
-    }
-    material = &model->materials[material_index];
-    if (material->expansion_defined) {
-        ccx_error_set(error, CCX_ERR_INPUT, 0, "材料热膨胀重复定义：%s",
-                      material->name);
-        return error->code;
-    }
-    if (ccx_material_is_anisotropic_elastic(material)) {
-        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "各向异性/正交各向异性/工程常数线弹性不支持 *EXPANSION：%s",
-                      material->name);
-        return error->code;
-    }
-    if (material->expansion_temperature_dependent) {
-        ccx_error_set(error, CCX_ERR_INPUT, 0,
-                      "材料不能同时使用常值和温度相关热膨胀数据：%s",
-                      material->name);
-        return error->code;
-    }
-    if (!isfinite(expansion) || !isfinite(zero_temperature)) {
-        ccx_error_set(error, CCX_ERR_INPUT, 0, "热膨胀参数必须为有限数：%s",
-                      material->name);
-        return error->code;
-    }
-    material->expansion = expansion;
-    material->expansion_zero = zero_temperature;
-    material->expansion_defined = 1;
-    return CCX_OK;
+    coefficients[0] = expansion;
+    coefficients[1] = expansion;
+    coefficients[2] = expansion;
+    coefficients[3] = 0.0;
+    coefficients[4] = 0.0;
+    coefficients[5] = 0.0;
+    return ccx_model_set_expansion_vector(
+        model, material_index, CCX_EXPANSION_ISOTROPIC, coefficients,
+        zero_temperature, error);
 }
 
 /*
@@ -386,7 +465,99 @@ int ccx_model_add_expansion_point(CcxModel *model, ccx_int material_index,
                                   double expansion, double temperature,
                                   double zero_temperature, CcxError *error)
 {
+    double coefficients[6];
+
+    coefficients[0] = expansion;
+    coefficients[1] = expansion;
+    coefficients[2] = expansion;
+    coefficients[3] = 0.0;
+    coefficients[4] = 0.0;
+    coefficients[5] = 0.0;
+    return ccx_model_add_expansion_point_vector(
+        model, material_index, CCX_EXPANSION_ISOTROPIC, coefficients,
+        temperature, zero_temperature, error);
+}
+
+/*
+ * 为材料设置常值六分量热膨胀系数向量和参考温度。
+ * model：模型；material_index：材料索引；expansion_type：热膨胀类型
+ * （ISO/ORTHO/ANISO）；coefficients：输入六分量系数，顺序 xx、yy、zz、xy、
+ * xz、yz，后三个为工程剪应变热膨胀系数；zero_temperature：*EXPANSION 的
+ * ZERO 参考温度；error：错误对象。
+ * 返回值：成功返回 CCX_OK，重复定义、常值与温度数据混用、类型无效、数值
+ * 非有限或与材料非线性组合冲突返回相应错误码。校验全部通过后才写入材料
+ * 的 expansion_type、expansion_vector、expansion 与 expansion_zero 字段。
+ */
+int ccx_model_set_expansion_vector(CcxModel *model, ccx_int material_index,
+                                   int expansion_type,
+                                   const double coefficients[6],
+                                   double zero_temperature, CcxError *error)
+{
     CcxMaterial *material;
+    double canonical[6];
+    int status;
+
+    if (model == NULL || material_index < 0 ||
+        material_index >= model->material_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "热膨胀引用了不存在的材料");
+        return error->code;
+    }
+    material = &model->materials[material_index];
+    if (material->expansion_defined) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "材料热膨胀重复定义：%s",
+                      material->name);
+        return error->code;
+    }
+    if (material->expansion_temperature_dependent) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "材料不能同时使用常值和温度相关热膨胀数据：%s",
+                      material->name);
+        return error->code;
+    }
+    if (!isfinite(zero_temperature)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "热膨胀参数必须为有限数：%s",
+                      material->name);
+        return error->code;
+    }
+    status = model_expansion_validate(expansion_type, coefficients,
+                                      canonical, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = model_expansion_check_combinations(material, expansion_type,
+                                                error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    material->expansion_type = expansion_type;
+    memcpy(material->expansion_vector, canonical,
+           sizeof(material->expansion_vector));
+    material->expansion = canonical[0];
+    material->expansion_zero = zero_temperature;
+    material->expansion_defined = 1;
+    return CCX_OK;
+}
+
+/*
+ * 向材料追加一个温度相关六分量热膨胀系数数据点。
+ * model：模型；material_index：材料索引；expansion_type：热膨胀类型；
+ * coefficients：该温度下的六分量系数；temperature：数据点温度；
+ * zero_temperature：*EXPANSION 的 ZERO 参考温度；error：错误对象。
+ * 返回值：成功返回 CCX_OK，材料无效、混用常值数据、类型混用、温度非递增、
+ * ZERO 不一致、数值无效或与材料非线性组合冲突返回相应错误码。数据点按
+ * 温度严格递增保存，ZERO 参考温度在数据点间必须一致。
+ */
+int ccx_model_add_expansion_point_vector(CcxModel *model,
+                                         ccx_int material_index,
+                                         int expansion_type,
+                                         const double coefficients[6],
+                                         double temperature,
+                                         double zero_temperature,
+                                         CcxError *error)
+{
+    CcxMaterial *material;
+    double canonical[6];
+    CcxExpansionPoint *point;
     int status;
 
     if (model == NULL || material_index < 0 ||
@@ -402,17 +573,27 @@ int ccx_model_add_expansion_point(CcxModel *model, ccx_int material_index,
                       material->name);
         return error->code;
     }
-    if (ccx_material_is_anisotropic_elastic(material)) {
-        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "各向异性/正交各向异性/工程常数线弹性不支持 *EXPANSION：%s",
+    if (material->expansion_defined &&
+        material->expansion_type != expansion_type) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "材料不能混用不同类型的热膨胀系数：%s",
                       material->name);
         return error->code;
     }
-    if (!isfinite(expansion) || !isfinite(temperature) ||
-        !isfinite(zero_temperature)) {
+    if (!isfinite(temperature) || !isfinite(zero_temperature)) {
         ccx_error_set(error, CCX_ERR_INPUT, 0,
                       "热膨胀参数必须为有限数：%s", material->name);
         return error->code;
+    }
+    status = model_expansion_validate(expansion_type, coefficients,
+                                      canonical, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = model_expansion_check_combinations(material, expansion_type,
+                                                error);
+    if (status != CCX_OK) {
+        return status;
     }
     if (material->expansion_point_count > 0) {
         if (zero_temperature != material->expansion_zero) {
@@ -437,14 +618,18 @@ int ccx_model_add_expansion_point(CcxModel *model, ccx_int material_index,
     if (status != CCX_OK) {
         return status;
     }
-    material->expansion_points[material->expansion_point_count].temperature =
-        temperature;
-    material->expansion_points[material->expansion_point_count].expansion =
-        expansion;
+    point = &material->expansion_points[material->expansion_point_count];
+    memset(point, 0, sizeof(*point));
+    point->temperature = temperature;
+    point->expansion = canonical[0];
+    memcpy(point->coefficients, canonical, sizeof(point->coefficients));
     ++material->expansion_point_count;
     material->expansion_temperature_dependent = 1;
     if (!material->expansion_defined) {
-        material->expansion = expansion;
+        material->expansion_type = expansion_type;
+        memcpy(material->expansion_vector, canonical,
+               sizeof(material->expansion_vector));
+        material->expansion = canonical[0];
         material->expansion_zero = zero_temperature;
     }
     material->expansion_defined = 1;
@@ -496,6 +681,10 @@ int ccx_model_add_plastic_point_temperature(CcxModel *model,
         return error->code;
     }
     material = &model->materials[material_index];
+    if (model_material_check_anisotropic_expansion(
+            material, "*PLASTIC", error) != CCX_OK) {
+        return error->code;
+    }
     if (ccx_material_is_anisotropic_elastic(material)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "各向异性/正交各向异性/工程常数线弹性不支持 *PLASTIC：%s",
@@ -614,6 +803,10 @@ int ccx_model_set_plastic_hardening(CcxModel *model, ccx_int material_index,
         return error->code;
     }
     material = &model->materials[material_index];
+    if (model_material_check_anisotropic_expansion(
+            material, "*PLASTIC", error) != CCX_OK) {
+        return error->code;
+    }
     if (ccx_material_is_anisotropic_elastic(material)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "各向异性/正交各向异性/工程常数线弹性不支持 *PLASTIC：%s",
@@ -691,6 +884,10 @@ int ccx_model_add_cyclic_point_temperature(CcxModel *model,
         return error->code;
     }
     material = &model->materials[material_index];
+    if (model_material_check_anisotropic_expansion(
+            material, "*CYCLIC HARDENING", error) != CCX_OK) {
+        return error->code;
+    }
     if (material->hyperelastic_defined) {
         ccx_error_set(error, CCX_ERR_INPUT, 0,
                       "材料不能同时定义 *PLASTIC 和 *HYPERELASTIC：%s",
@@ -812,6 +1009,10 @@ int ccx_model_set_hyperelastic_neo_hooke(CcxModel *model,
         return error->code;
     }
     material = &model->materials[material_index];
+    if (model_material_check_anisotropic_expansion(
+            material, "*HYPERELASTIC", error) != CCX_OK) {
+        return error->code;
+    }
     if (material->hyperelastic_defined) {
         ccx_error_set(error, CCX_ERR_INPUT, 0, "材料超弹性定义重复：%s",
                       material->name);
@@ -860,6 +1061,10 @@ int ccx_model_set_hyperelastic_ogden(CcxModel *model, ccx_int material_index,
         return error->code;
     }
     material = &model->materials[material_index];
+    if (model_material_check_anisotropic_expansion(
+            material, "*HYPERELASTIC", error) != CCX_OK) {
+        return error->code;
+    }
     if (order < 1 || order > 3) {
         ccx_error_set(error, CCX_ERR_INPUT, 0,
                       "Ogden 阶数必须为 1 到 3：%s", material->name);
@@ -937,6 +1142,10 @@ int ccx_model_set_hyperelastic_polynomial(CcxModel *model,
         return error->code;
     }
     material = &model->materials[material_index];
+    if (model_material_check_anisotropic_expansion(
+            material, "*HYPERELASTIC", error) != CCX_OK) {
+        return error->code;
+    }
     if (order < 1 || order > 3) {
         ccx_error_set(error, CCX_ERR_INPUT, 0,
                       "多项式超弹性阶数必须为 1 到 3：%s", material->name);
@@ -1041,6 +1250,11 @@ int ccx_model_set_hyperelastic(CcxModel *model, ccx_int material_index,
 
     if (material_index < 0 || material_index >= model->material_count) {
         ccx_error_set(error, CCX_ERR_MODEL, 0, "超弹性参数引用了不存在的材料");
+        return error->code;
+    }
+    if (model_material_check_anisotropic_expansion(
+            &model->materials[material_index], "*HYPERELASTIC",
+            error) != CCX_OK) {
         return error->code;
     }
     if (parameters == NULL) {
@@ -1165,6 +1379,10 @@ int ccx_model_set_hyperfoam(CcxModel *model, ccx_int material_index,
         return error->code;
     }
     material = &model->materials[material_index];
+    if (model_material_check_anisotropic_expansion(
+            material, "*HYPERFOAM", error) != CCX_OK) {
+        return error->code;
+    }
     if (order < 1 || order > 3) {
         ccx_error_set(error, CCX_ERR_INPUT, 0,
                       "*HYPERFOAM 阶数 N 必须为 1 到 3：%s", material->name);

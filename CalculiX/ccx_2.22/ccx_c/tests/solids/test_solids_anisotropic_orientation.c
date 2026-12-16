@@ -330,8 +330,8 @@ void test_anisotropic_solid_loads_and_rejections(void)
     status = ccx_solid_thermal_load(&geometry, &aniso, temperature_change,
                                     load, &error);
     SOLID_CHECK(status != CCX_OK &&
-                    strstr(error.message, "热膨胀") != NULL,
-                "各向异性实体热载荷路径应明确拒绝");
+                    strstr(error.message, "EXPANSION") != NULL,
+                "各向异性实体缺少 *EXPANSION 时热载荷应明确报错");
     ccx_error_init(&error);
     for (i = 0; i < 8; ++i) {
         temperature_change[i] = 0.0;
@@ -997,15 +997,20 @@ void test_orientation_static_inputs(void)
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
 
-    /* 温度相关各向异性仍明确拒绝温度载荷。 */
+    /* 温度相关各向异性未定义 *EXPANSION 时热载荷在分析入口明确报错。 */
     snprintf(text, sizeof(text), "%s%s", prefix, temperature_field_rejected);
     ccx_error_init(&error);
     ccx_model_init(&model);
     ccx_analysis_spec_init(&spec);
-    status = parse_solid_case("orientation_temperature_rejected.inp",
+    ccx_static_result_init(&result);
+    status = parse_solid_case("orientation_temperature_missing_exp.inp",
                               text, &model, &spec, &error);
-    SOLID_CHECK(status != CCX_OK && strstr(error.message, "温度载荷") != NULL,
-                "温度相关各向异性应明确拒绝温度载荷");
+    SOLID_REQUIRE(status == CCX_OK, error.message);
+    status = ccx_analyze_static(&model, &spec, &result, &error);
+    SOLID_CHECK(status != CCX_OK &&
+                    strstr(error.message, "EXPANSION") != NULL,
+                "温度相关各向异性缺少 *EXPANSION 应明确报错");
+    ccx_static_result_free(&result);
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
 }

@@ -121,5 +121,13 @@ void test_2d_anisotropic_integration_results(void);
 void test_2d_anisotropic_static_types(void);
 void test_2d_anisotropic_mass_and_loads(void);
 void test_2d_anisotropic_rejections(void);
+void test_3d_anisotropic_free_expansion_types(void);
+void test_3d_anisotropic_constrained_stress(void);
+void test_3d_orientation_thermal_rotation(void);
+void test_3d_cylindrical_thermal_rotation(void);
+void test_3d_anisotropic_temperature_and_output(void);
+void test_2d_anisotropic_free_expansion_types(void);
+void test_2d_anisotropic_constrained_stress(void);
+void test_2d_anisotropic_temperature_and_output(void);
 
 #endif /* TEST_SOLIDS_COMMON_H */

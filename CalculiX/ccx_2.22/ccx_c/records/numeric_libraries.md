@@ -579,3 +579,8 @@
 - 参与系数与有效模态质量：在频率 eigensolve 完成后复用已装配的基本自由方程稀疏质量矩阵 `entries_b`，构造 6×free_count 刚体影响向量（平动为单位向量，转动按节点参考坐标 `u=ω×r` 的平动分量），以稀疏矩阵-向量乘 `y=Mx`（重复条目累加）计算 `φ_i^T y`、平方、合计和 `x^T y`；仅使用双精度加法乘法，无新矩阵分解、迭代或外部库；新增 12*free_count + 12*mode_count 规模的临时数组并由既有 `ccx_eigen_result_free` 释放。
 - `.dat` 质量表格式化：`format_fortran_e14_7` 通过对数/乘除标量循环把双精度数归一化为 `[0.1,1)` 尾数并用 `llround` 舍入到 7 位，`snprintf` 输出 14 字符 Fortran E14.7 列；`write_dat_eigen_modal_mass` 仅做文本写出，无外部格式化库。
 - 测试与验证：自建测试只使用 C 标准库 `exp/sqrt/sin/cos/fabs` 与既有断言框架；未引入 NumPy/SciPy 或修改官方比较脚本；未创建线程。
+
+## 阶段60新增接口的数值实现
+
+- 各向异性热膨胀向量插值、secant 热应变和热应变旋转全部使用本实现内置 `double`/`<math.h>` 计算，不调用旧数值库，也不新增 SPOOLES/ARPACK 以外依赖。
+- 热应变旋转按 3x3 对称张量显式三阶矩阵乘（`g_ij = Σ_a,b axes[i,a] axes[j,b] t_ab`），工程剪应变在旋转前后分别除 2 和乘 2，与既有四阶刚度旋转一致，复杂度常数级。

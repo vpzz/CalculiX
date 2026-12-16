@@ -64,6 +64,17 @@ static int nl_validate_geometry(const CcxModel *model,
         return status;
     }
     for (i = 0; i < model->material_count; ++i) {
+        if (model->materials[i].expansion_defined &&
+            model->materials[i].expansion_type !=
+                CCX_EXPANSION_ISOTROPIC) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "各向异性热膨胀仅支持线性静力，不支持非线性静力"
+                          "（含几何、材料、接触或绑定非线性）：%s",
+                          model->materials[i].name);
+            return error->code;
+        }
+    }
+    for (i = 0; i < model->material_count; ++i) {
         if (model->materials[i].elastic_type != CCX_ELASTIC_ISOTROPIC) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                           "各向异性/正交各向异性/工程常数线弹性暂不支持几何非线性、"

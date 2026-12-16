@@ -362,21 +362,122 @@ int ccx_material_elastic_properties(const CcxMaterial *material,
 }
 
 /*
- * 按给定温度求材料热膨胀系数。
- * material：材料对象；temperature：查询温度；expansion：输出热膨胀系数；
- * error：错误对象。
- * 返回值：成功返回 CCX_OK，未定义 *EXPANSION 或参数无效返回相应错误码。
- * 无温度数据时直接返回常值；有温度数据时按分段线性插值并在区间外取端点值。
+ * 返回材料常值六分量热膨胀系数向量，兼容手工初始化的各向同性材料。
+ * material：材料对象；coefficients：输出六个热膨胀系数。
+ * 返回值：无。ISO 使用 expansion 字段复制到三个正分量；ORTHO 使用
+ * expansion_vector 前三项；ANISO 使用全部六项；高阶未用分量清零。
  */
-int ccx_material_expansion_coefficient(const CcxMaterial *material,
-                                       double temperature, double *expansion,
-                                       CcxError *error)
+static void material_expansion_constant_vector(const CcxMaterial *material,
+                                               double coefficients[6])
+{
+    int type = material->expansion_type;
+
+    memset(coefficients, 0, 6 * sizeof(*coefficients));
+    if (type == CCX_EXPANSION_ORTHOTROPIC) {
+        coefficients[0] = material->expansion_vector[0];
+        coefficients[1] = material->expansion_vector[1];
+        coefficients[2] = material->expansion_vector[2];
+    } else if (type == CCX_EXPANSION_ANISOTROPIC) {
+        memcpy(coefficients, material->expansion_vector,
+               6 * sizeof(*coefficients));
+    } else {
+        coefficients[0] = material->expansion;
+        coefficients[1] = material->expansion;
+        coefficients[2] = material->expansion;
+    }
+}
+
+/*
+ * 返回单个温度相关热膨胀数据点的六分量系数向量。
+ * material：材料对象（提供膨胀类型）；point：数据点；coefficients：输出
+ * 六个系数。返回值：无。ISO 使用 point->expansion 兼容旧数据结构，
+ * ORTHO/ANISO 使用 point->coefficients。
+ */
+static void material_expansion_point_vector(const CcxMaterial *material,
+                                            const CcxExpansionPoint *point,
+                                            double coefficients[6])
+{
+    int type = material->expansion_type;
+
+    memset(coefficients, 0, 6 * sizeof(*coefficients));
+    if (type == CCX_EXPANSION_ORTHOTROPIC) {
+        coefficients[0] = point->coefficients[0];
+        coefficients[1] = point->coefficients[1];
+        coefficients[2] = point->coefficients[2];
+    } else if (type == CCX_EXPANSION_ANISOTROPIC) {
+        memcpy(coefficients, point->coefficients,
+               6 * sizeof(*coefficients));
+    } else {
+        coefficients[0] = point->expansion;
+        coefficients[1] = point->expansion;
+        coefficients[2] = point->expansion;
+    }
+}
+
+/*
+ * 判断材料热膨胀是否按各向同性处理。
+ * material：材料对象。返回值：未定义膨胀或各向同性返回 1，否则返回 0。
+ */
+int ccx_material_expansion_is_isotropic(const CcxMaterial *material)
+{
+    if (material == NULL || !material->expansion_defined) {
+        return 1;
+    }
+    return material->expansion_type == CCX_EXPANSION_ISOTROPIC;
+}
+
+/*
+ * 判断材料热膨胀是否包含非零面外剪应变系数（αxz 或 αyz）。
+ * material：材料对象。返回值：ANISO 类型且常值或任一温度点第 5、6 分量
+ * 非零返回 1，否则返回 0。
+ */
+int ccx_material_expansion_has_out_of_plane_shear(
+    const CcxMaterial *material)
+{
+    ccx_int i;
+
+    if (material == NULL || !material->expansion_defined ||
+        material->expansion_type != CCX_EXPANSION_ANISOTROPIC) {
+        return 0;
+    }
+    if (!material->expansion_temperature_dependent) {
+        return material->expansion_vector[4] != 0.0 ||
+               material->expansion_vector[5] != 0.0;
+    }
+    if (material->expansion_points == NULL) {
+        return 0;
+    }
+    for (i = 0; i < material->expansion_point_count; ++i) {
+        if (material->expansion_points[i].coefficients[4] != 0.0 ||
+            material->expansion_points[i].coefficients[5] != 0.0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/*
+ * 按给定温度求材料六分量热膨胀系数向量。
+ * material：材料对象；temperature：查询温度；coefficients：输出六个系数，
+ * 顺序 xx、yy、zz、xy、xz、yz；error：错误对象。
+ * 返回值：成功返回 CCX_OK，未定义 *EXPANSION、类型无效、数据缺失、温度
+ * 非有限或结果非有限返回相应错误码。温度相关数据按各分量独立分段线性
+ * 插值，区间外取端点值。
+ */
+int ccx_material_expansion_coefficients(const CcxMaterial *material,
+                                        double temperature,
+                                        double coefficients[6],
+                                        CcxError *error)
 {
     const CcxExpansionPoint *left;
     const CcxExpansionPoint *right;
+    double left_vector[6];
+    double right_vector[6];
+    double ratio;
     ccx_int i;
+    int component;
 
-    if (material == NULL || expansion == NULL) {
+    if (material == NULL || coefficients == NULL) {
         ccx_error_set(error, CCX_ERR_MODEL, 0, "热膨胀系数查询输入为空");
         return error->code;
     }
@@ -384,8 +485,15 @@ int ccx_material_expansion_coefficient(const CcxMaterial *material,
         ccx_error_set(error, CCX_ERR_MODEL, 0, "材料缺少 *EXPANSION 定义");
         return error->code;
     }
+    if (material->expansion_type != CCX_EXPANSION_ISOTROPIC &&
+        material->expansion_type != CCX_EXPANSION_ORTHOTROPIC &&
+        material->expansion_type != CCX_EXPANSION_ANISOTROPIC) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "材料热膨胀类型无效：%s",
+                      material->name);
+        return error->code;
+    }
     if (!material->expansion_temperature_dependent) {
-        *expansion = material->expansion;
+        material_expansion_constant_vector(material, coefficients);
     } else {
         if (material->expansion_point_count <= 0 ||
             material->expansion_points == NULL) {
@@ -399,36 +507,147 @@ int ccx_material_expansion_coefficient(const CcxMaterial *material,
         }
         if (material->expansion_point_count == 1 ||
             temperature <= material->expansion_points[0].temperature) {
-            *expansion = material->expansion_points[0].expansion;
+            material_expansion_point_vector(
+                material, &material->expansion_points[0], coefficients);
         } else if (temperature >=
-                   material
-                       ->expansion_points[material->expansion_point_count - 1]
-                       .temperature) {
-            *expansion =
-                material
-                    ->expansion_points[material->expansion_point_count - 1]
-                    .expansion;
+                   material->expansion_points
+                       [material->expansion_point_count - 1]
+                           .temperature) {
+            material_expansion_point_vector(
+                material,
+                &material->expansion_points[material->expansion_point_count -
+                                            1],
+                coefficients);
         } else {
-            *expansion = material->expansion_points[0].expansion;
+            material_expansion_point_vector(
+                material, &material->expansion_points[0], coefficients);
             for (i = 0; i + 1 < material->expansion_point_count; ++i) {
                 left = &material->expansion_points[i];
                 right = &material->expansion_points[i + 1];
                 if (temperature <= right->temperature) {
-                    double ratio =
-                        (temperature - left->temperature) /
-                        (right->temperature - left->temperature);
-                    *expansion =
-                        left->expansion +
-                        (right->expansion - left->expansion) * ratio;
+                    ratio = (temperature - left->temperature) /
+                            (right->temperature - left->temperature);
+                    material_expansion_point_vector(material, left,
+                                                    left_vector);
+                    material_expansion_point_vector(material, right,
+                                                    right_vector);
+                    for (component = 0; component < 6; ++component) {
+                        coefficients[component] =
+                            left_vector[component] +
+                            (right_vector[component] -
+                             left_vector[component]) *
+                                ratio;
+                    }
                     break;
                 }
             }
         }
     }
-    if (!isfinite(*expansion)) {
-        ccx_error_set(error, CCX_ERR_MODEL, 0, "热膨胀系数无效：%s",
-                      material->name);
+    for (component = 0; component < 6; ++component) {
+        if (!isfinite(coefficients[component])) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "热膨胀系数无效：%s",
+                          material->name);
+            return error->code;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 按给定温度求材料热膨胀系数第一分量（兼容旧接口）。
+ * material：材料对象；temperature：查询温度；expansion：输出热膨胀系数；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，未定义 *EXPANSION 或参数无效返回相应错误码。
+ * 各向同性材料返回唯一系数；ORTHO/ANISO 返回六分量向量的第一分量。
+ */
+int ccx_material_expansion_coefficient(const CcxMaterial *material,
+                                       double temperature, double *expansion,
+                                       CcxError *error)
+{
+    double coefficients[6];
+    int status;
+
+    if (material == NULL || expansion == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "热膨胀系数查询输入为空");
         return error->code;
+    }
+    status = ccx_material_expansion_coefficients(
+        material, temperature, coefficients, error);
+    if (status == CCX_OK) {
+        *expansion = coefficients[0];
+    }
+    return status;
+}
+
+/*
+ * 把局部材料坐标系下的工程剪应变 Voigt 热应变旋转到整体坐标系。
+ * local：局部六分量热应变；axes：行主序 3x3 方向余弦，第 j 列为局部轴 j
+ * 在整体坐标中的单位向量；global：输出整体热应变；error：错误对象。
+ * 返回值：成功返回 CCX_OK，输入为空、非有限或结果非有限返回错误码。
+ */
+int ccx_elastic_thermal_strain_rotate(const double local[6],
+                                      const double axes[9],
+                                      double global[6], CcxError *error)
+{
+    double tensor[3][3];
+    double rotated[3][3];
+    double sum;
+    int i;
+    int j;
+    int a;
+    int b;
+
+    if (local == NULL || axes == NULL || global == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "热应变方向变换输入为空");
+        return error->code;
+    }
+    for (i = 0; i < 6; ++i) {
+        if (!isfinite(local[i])) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "热应变方向变换含非有限数");
+            return error->code;
+        }
+    }
+    for (i = 0; i < 9; ++i) {
+        if (!isfinite(axes[i])) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "热应变方向余弦含非有限数");
+            return error->code;
+        }
+    }
+    tensor[0][0] = local[0];
+    tensor[1][1] = local[1];
+    tensor[2][2] = local[2];
+    tensor[0][1] = 0.5 * local[3];
+    tensor[1][0] = tensor[0][1];
+    tensor[0][2] = 0.5 * local[4];
+    tensor[2][0] = tensor[0][2];
+    tensor[1][2] = 0.5 * local[5];
+    tensor[2][1] = tensor[1][2];
+    for (i = 0; i < 3; ++i) {
+        for (j = 0; j < 3; ++j) {
+            sum = 0.0;
+            for (a = 0; a < 3; ++a) {
+                for (b = 0; b < 3; ++b) {
+                    sum += axes[i * 3 + a] * axes[j * 3 + b] *
+                           tensor[a][b];
+                }
+            }
+            rotated[i][j] = sum;
+        }
+    }
+    global[0] = rotated[0][0];
+    global[1] = rotated[1][1];
+    global[2] = rotated[2][2];
+    global[3] = 2.0 * rotated[0][1];
+    global[4] = 2.0 * rotated[0][2];
+    global[5] = 2.0 * rotated[1][2];
+    for (i = 0; i < 6; ++i) {
+        if (!isfinite(global[i])) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "热应变方向变换结果出现非有限数");
+            return error->code;
+        }
     }
     return CCX_OK;
 }
@@ -469,11 +688,16 @@ int ccx_material_resolve_temperature(const CcxMaterial *material,
     }
     if (material->expansion_defined &&
         material->expansion_temperature_dependent) {
-        status = ccx_material_expansion_coefficient(
-            material, temperature, &resolved->expansion, error);
+        double coefficients[6];
+
+        status = ccx_material_expansion_coefficients(
+            material, temperature, coefficients, error);
         if (status != CCX_OK) {
             return status;
         }
+        memcpy(resolved->expansion_vector, coefficients,
+               sizeof(resolved->expansion_vector));
+        resolved->expansion = coefficients[0];
     }
     if ((material->plastic_temperature_dependent ||
          material->cyclic_temperature_dependent ||
@@ -938,14 +1162,14 @@ int ccx_elastic_thermal_strain(const CcxMaterial *material,
                                double temperature_change, double strain[6],
                                CcxError *error)
 {
-    memset(strain, 0, 6 * sizeof(*strain));
-    if (ccx_material_is_anisotropic_elastic(material) &&
-        temperature_change != 0.0) {
-        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "各向异性/正交各向异性/工程常数线弹性暂不支持热膨胀或温度载荷：%s",
-                      material->name);
+    double coefficients[6];
+    int i;
+
+    if (material == NULL || strain == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "热应变输入为空");
         return error->code;
     }
+    memset(strain, 0, 6 * sizeof(*strain));
     if (!material->expansion_defined) {
         if (temperature_change != 0.0) {
             ccx_error_set(error, CCX_ERR_MODEL, 0,
@@ -955,9 +1179,15 @@ int ccx_elastic_thermal_strain(const CcxMaterial *material,
         }
         return CCX_OK;
     }
-    strain[0] = material->expansion * temperature_change;
-    strain[1] = strain[0];
-    strain[2] = strain[0];
+    material_expansion_constant_vector(material, coefficients);
+    for (i = 0; i < 6; ++i) {
+        strain[i] = coefficients[i] * temperature_change;
+        if (!isfinite(strain[i])) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "热应变计算出现非有限数");
+            return error->code;
+        }
+    }
     return CCX_OK;
 }
 
@@ -976,9 +1206,10 @@ int ccx_elastic_thermal_strain_temperature(const CcxMaterial *material,
                                            double initial_temperature,
                                            double strain[6], CcxError *error)
 {
-    double alpha_current;
-    double alpha_initial;
+    double alpha_current[6];
+    double alpha_initial[6];
     double thermal;
+    int i;
     int status;
 
     if (material == NULL || strain == NULL ||
@@ -987,13 +1218,6 @@ int ccx_elastic_thermal_strain_temperature(const CcxMaterial *material,
         return error->code;
     }
     memset(strain, 0, 6 * sizeof(*strain));
-    if (ccx_material_is_anisotropic_elastic(material) &&
-        current_temperature != initial_temperature) {
-        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "各向异性/正交各向异性/工程常数线弹性暂不支持热膨胀或温度载荷：%s",
-                      material->name);
-        return error->code;
-    }
     if (!material->expansion_defined) {
         if (current_temperature != initial_temperature) {
             ccx_error_set(error, CCX_ERR_MODEL, 0,
@@ -1003,26 +1227,27 @@ int ccx_elastic_thermal_strain_temperature(const CcxMaterial *material,
         }
         return CCX_OK;
     }
-    status = ccx_material_expansion_coefficient(
-        material, current_temperature, &alpha_current, error);
+    status = ccx_material_expansion_coefficients(
+        material, current_temperature, alpha_current, error);
     if (status != CCX_OK) {
         return status;
     }
-    status = ccx_material_expansion_coefficient(
-        material, initial_temperature, &alpha_initial, error);
+    status = ccx_material_expansion_coefficients(
+        material, initial_temperature, alpha_initial, error);
     if (status != CCX_OK) {
         return status;
     }
-    thermal = alpha_current *
-                  (current_temperature - material->expansion_zero) -
-              alpha_initial *
-                  (initial_temperature - material->expansion_zero);
-    if (!isfinite(thermal)) {
-        ccx_error_set(error, CCX_ERR_MODEL, 0, "热应变计算出现非有限数");
-        return error->code;
+    for (i = 0; i < 6; ++i) {
+        thermal = alpha_current[i] *
+                      (current_temperature - material->expansion_zero) -
+                  alpha_initial[i] *
+                      (initial_temperature - material->expansion_zero);
+        if (!isfinite(thermal)) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "热应变计算出现非有限数");
+            return error->code;
+        }
+        strain[i] = thermal;
     }
-    strain[0] = thermal;
-    strain[1] = thermal;
-    strain[2] = thermal;
     return CCX_OK;
 }

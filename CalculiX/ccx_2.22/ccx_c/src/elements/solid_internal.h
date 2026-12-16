@@ -59,6 +59,12 @@ int solid_integration_measure(const CcxSolidGeometry *geometry, const CcxSolidSh
 int solid_material_matrix(const CcxSolidGeometry *geometry, const CcxMaterial *material, double temperature, const double point_coordinates[3], double d_matrix[36], CcxError *error);
 void solid_point_coordinates(const CcxSolidGeometry *geometry, const CcxSolidShape *shape, double point[3]);
 double solid_point_temperature(const CcxSolidGeometry *geometry, const CcxSolidShape *shape);
+int solid_point_thermal_strain(const CcxSolidGeometry *geometry,
+                               const CcxMaterial *material,
+                               double point_temperature,
+                               double delta_temperature,
+                               const double point_coordinates[3],
+                               double thermal_strain[6], CcxError *error);
 int solid_hourglass_accumulate(const CcxSolidGeometry *geometry, const CcxMaterial *material, double *stiffness, CcxError *error);
 void shape_function_2d(CcxShapeFamily family, int node_count, double r, double s, double *shape, double dshape[][3]);
 void shape_function_line(int node_count, double r, double *shape, double *dshape);

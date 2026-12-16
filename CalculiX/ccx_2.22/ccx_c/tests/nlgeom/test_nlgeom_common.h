@@ -209,5 +209,6 @@ void test_spring_nonlinear_increments(void);
 void test_nlgeom_zero_free_spring(void);
 void test_nlgeom_zero_free_solid_and_material(void);
 void test_nlgeom_zero_free_contact(void);
+void test_nlgeom_anisotropic_expansion_rejections(void);
 
 #endif /* TEST_NLGEOM_COMMON_H */

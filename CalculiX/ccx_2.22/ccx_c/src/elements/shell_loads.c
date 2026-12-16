@@ -285,6 +285,12 @@ int ccx_shell_thermal_load(const CcxShellGeometry *geometry,
         ccx_error_set(error, CCX_ERR_MODEL, 0, "壳温度载荷输入为空");
         return error->code;
     }
+    if (material->expansion_defined &&
+        material->expansion_type != CCX_EXPANSION_ISOTROPIC) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "壳单元不支持各向异性热膨胀");
+        return error->code;
+    }
     status = shell_plane_stress_matrix(material, dm, error);
     if (status != CCX_OK) {
         return status;

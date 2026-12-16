@@ -131,6 +131,7 @@ typedef struct CcxParserState {
     double section_offset;                                /* 当前 *SOLID SECTION 或 *SHELL SECTION 的 OFFSET。 */
     ccx_int section_orientation_index;                    /* 当前 *SOLID SECTION 的材料方向索引，无则为 -1。 */
     double expansion_zero;                                /* 当前 *EXPANSION 的 ZERO 参考温度。 */
+    int expansion_type;                                   /* 当前 *EXPANSION 的类型编号。 */
     char section_elset[CCX_NAME_MAX];                     /* 当前截面单元集合名。 */
     char section_material[CCX_NAME_MAX];                  /* 当前截面材料名。 */
     int node_file_seen;                                   /* 是否已出现 *NODE FILE。 */
@@ -288,6 +289,9 @@ int handle_hyperelastic(CcxParserState *state, const CcxKeyword *keyword);
 int handle_hyperfoam(CcxParserState *state, const CcxKeyword *keyword);
 int handle_amplitude(CcxParserState *state, const CcxKeyword *keyword);
 int handle_density(CcxParserState *state, const CcxKeyword *keyword);
+int input_validate_anisotropic_rules(const CcxModel *model,
+                                     const CcxAnalysisSpec *spec,
+                                     size_t line, CcxError *error);
 int handle_expansion(CcxParserState *state, const CcxKeyword *keyword);
 int handle_initial_conditions(CcxParserState *state, const CcxKeyword *keyword);
 int handle_temperature(CcxParserState *state, const CcxKeyword *keyword);

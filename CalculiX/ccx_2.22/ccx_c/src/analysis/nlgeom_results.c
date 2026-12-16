@@ -263,6 +263,13 @@ int nl_collect_element_results(CcxNlWorkspace *workspace,
             double thermal_strain[6];
             double delta_temperature =
                 0.5 * (local_temperature[0] + local_temperature[1]);
+            if (!ccx_material_expansion_is_isotropic(cache->material)) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "非实体单元不支持各向异性热膨胀：%s",
+                              cache->material->name);
+                free(node_weights);
+                return error->code;
+            }
             status = ccx_elastic_thermal_strain(
                 cache->material, delta_temperature, thermal_strain, error);
             if (status != CCX_OK) {
