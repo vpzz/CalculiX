@@ -321,6 +321,10 @@ typedef struct CcxEigenResult {
     CcxStaticResult *mode_results;      /* 每个模态的线性弹性单元结果，可为 NULL。 */
     CcxStaticResult preload_result;     /* 静力预载步结果，仅 has_preload_result 为 1 时有效。 */
     int has_preload_result;             /* 是否存在预载步静力结果。 */
+    double *participation_factors;      /* mode_count*6 各阶模态六分量参与系数。 */
+    double *effective_modal_mass;       /* mode_count*6 各阶模态六分量有效模态质量。 */
+    double *effective_modal_mass_total; /* 六个分量已输出有效模态质量之和。 */
+    double *total_effective_mass;       /* 六个分量系统总有效质量。 */
 } CcxEigenResult;
 
 /*

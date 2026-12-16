@@ -226,3 +226,155 @@ void test_eigen_steady_state_storage(void)
                                    "未支持"),
                 "频率步中 *MODAL DAMPING 应明确报错");
 }
+
+/*
+ * 检查频率模态分析输出的参与系数、有效模态质量、有效模态质量合计与
+ * 总有效质量：包括单自由度平移模态和含三点弹簧质量的三维平移/转动
+ * 影响向量；同时检查 .dat 中特征值表后的参考格式块顺序与 Fortran
+ * E14.7 数值格式，以及频率存储步同样生成质量表。
+ */
+void test_eigen_modal_mass_tables(void)
+{
+    static const char *const sdof =
+        "*NODE,NSET=NALL\n1,0,0,0\n"
+        "*ELEMENT,TYPE=SPRING1,ELSET=ES\n1,1\n"
+        "*ELEMENT,TYPE=MASS,ELSET=EM\n2,1\n"
+        "*SPRING,ELSET=ES\n1\n400.\n"
+        "*MASS,ELSET=EM\n2.\n"
+        "*BOUNDARY\n1,2,3\n"
+        "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n";
+    static const char *const three_dof =
+        "*NODE,NSET=NALL\n1,1.,2.,3.\n"
+        "*ELEMENT,TYPE=SPRING1,ELSET=ES1\n1,1\n"
+        "*ELEMENT,TYPE=SPRING1,ELSET=ES2\n2,1\n"
+        "*ELEMENT,TYPE=SPRING1,ELSET=ES3\n3,1\n"
+        "*ELEMENT,TYPE=MASS,ELSET=EM\n4,1\n"
+        "*SPRING,ELSET=ES1\n1\n100.\n"
+        "*SPRING,ELSET=ES2\n2\n200.\n"
+        "*SPRING,ELSET=ES3\n3\n300.\n"
+        "*MASS,ELSET=EM\n2.\n"
+        "*STEP\n*FREQUENCY,STORAGE=YES\n3\n*END STEP\n";
+    static const double total_expected[6] = {2.0, 2.0, 2.0, 26.0, 20.0, 10.0};
+    char text[4096];
+    char base[1024];
+    char dat_path[1100];
+    char *dat = NULL;
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxEigenResult result;
+    CcxError error;
+    int status;
+    size_t m;
+    size_t k;
+
+    EIGEN_REQUIRE(snprintf(text, sizeof(text), "%s", three_dof) <
+                      (int)sizeof(text),
+                  "构造三维质量表输入失败");
+    status = run_eigen_case("eigen_mass_table_3dof.inp", text, &model, &spec,
+                            &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 3 &&
+                      result.participation_factors != NULL &&
+                      result.effective_modal_mass != NULL &&
+                      result.effective_modal_mass_total != NULL &&
+                      result.total_effective_mass != NULL,
+                  "频率模态应生成参与系数与有效模态质量数组");
+    EIGEN_CHECK(fabs(result.eigenvalues[0] - 50.0) < 1.0e-8 &&
+                    fabs(result.eigenvalues[1] - 100.0) < 1.0e-8 &&
+                    fabs(result.eigenvalues[2] - 150.0) < 1.0e-8,
+                "三点弹簧质量模型特征值应为 50/100/150");
+    for (k = 0; k < 6; ++k) {
+        EIGEN_CHECK(fabs(result.total_effective_mass[k] -
+                         total_expected[k]) < 1.0e-8 * (1.0 +
+                                                         total_expected[k]),
+                    "总有效质量应包含平移与绕 x/y/z 转动的质量惯性结果");
+        EIGEN_CHECK(fabs(result.effective_modal_mass_total[k] -
+                         total_expected[k]) <
+                        1.0e-8 * (1.0 + total_expected[k]),
+                    "各阶有效模态质量之和应等于总有效质量");
+    }
+    for (m = 0; m < 3; ++m) {
+        for (k = 0; k < 6; ++k) {
+            double part = result.participation_factors[m * 6 + k];
+            EIGEN_CHECK(fabs(result.effective_modal_mass[m * 6 + k] -
+                             part * part) < 1.0e-12,
+                        "有效模态质量应为参与系数平方");
+        }
+    }
+    EIGEN_CHECK(fabs(fabs(result.participation_factors[0]) - sqrt(2.0)) <
+                    1.0e-8 &&
+                    fabs(fabs(result.participation_factors[7]) -
+                         sqrt(2.0)) < 1.0e-8 &&
+                    fabs(fabs(result.participation_factors[14]) -
+                         sqrt(2.0)) < 1.0e-8 &&
+                    fabs(result.participation_factors[1]) < 1.0e-10 &&
+                    fabs(result.participation_factors[2]) < 1.0e-10,
+                "平移参与系数应为质量归一化振型与质量影响向量投影");
+    EIGEN_CHECK(fabs(result.effective_modal_mass[0 * 6 + 3]) < 1.0e-10 &&
+                    fabs(result.effective_modal_mass[1 * 6 + 4]) < 1.0e-10 &&
+                    fabs(result.effective_modal_mass[2 * 6 + 5]) < 1.0e-10 &&
+                    fabs(result.effective_modal_mass[0 * 6 + 4] - 18.0) <
+                        1.0e-8 &&
+                    fabs(result.effective_modal_mass[1 * 6 + 3] - 18.0) <
+                        1.0e-8 &&
+                    fabs(result.effective_modal_mass[0 * 6 + 5] - 8.0) <
+                        1.0e-8,
+                "转动有效模态质量应按节点参考坐标的刚体转动影响向量计算");
+    snprintf(base, sizeof(base), "%s/eigen_mass_table_3dof", g_eigen_workdir);
+    status = ccx_output_write_eigen_results(&model, &spec, &result, base,
+                                            &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    snprintf(dat_path, sizeof(dat_path), "%s.dat", base);
+    dat = eigen_read_text(dat_path);
+    EIGEN_REQUIRE(dat != NULL, "模态质量表 .dat 文件未生成");
+    {
+        const char *eigen_pos = strstr(dat, "E I G E N V A L U E   O U T P U T");
+        const char *part_pos =
+            strstr(dat, "P A R T I C I P A T I O N   F A C T O R S");
+        const char *eff_pos =
+            strstr(dat, "E F F E C T I V E   M O D A L   M A S S");
+        const char *tot_pos =
+            strstr(dat, "T O T A L   E F F E C T I V E   M A S S");
+
+        EIGEN_CHECK(eigen_pos != NULL && part_pos != NULL &&
+                        eff_pos != NULL && tot_pos != NULL &&
+                        eigen_pos < part_pos && part_pos < eff_pos &&
+                        eff_pos < tot_pos,
+                    "质量表应按特征值、参与系数、有效模态质量、总有效质量顺序输出");
+        EIGEN_CHECK(strstr(dat,
+                           "MODE NO.   X-COMPONENT     Y-COMPONENT     "
+                           "Z-COMPONENT     X-ROTATION      Y-ROTATION      "
+                           "Z-ROTATION") != NULL &&
+                        strstr(dat, "      1   0.1414214E+01") != NULL &&
+                        strstr(dat, "      1   0.2000000E+01") != NULL &&
+                        strstr(dat,
+                               "          0.2000000E+01   0.2000000E+01   "
+                               "0.2000000E+01   0.2600000E+02   "
+                               "0.2000000E+02   0.1000000E+02") != NULL,
+                    "参与系数/有效质量表应采用参考 Fortran E14.7 列格式与数值");
+    }
+    free(dat);
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    status = run_eigen_case("eigen_mass_table_sdof.inp", sdof, &model, &spec,
+                            &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_REQUIRE(result.mode_count == 1 &&
+                      result.participation_factors != NULL &&
+                      result.total_effective_mass != NULL,
+                  "单自由度频率存储步应生成质量表");
+    EIGEN_CHECK(fabs(result.total_effective_mass[0] - 2.0) < 1.0e-10 &&
+                    fabs(result.total_effective_mass[1]) < 1.0e-12 &&
+                    fabs(result.total_effective_mass[2]) < 1.0e-12 &&
+                    fabs(fabs(result.participation_factors[0]) - sqrt(2.0)) <
+                        1.0e-8 &&
+                    fabs(result.effective_modal_mass[0] - 2.0) < 1.0e-8 &&
+                    fabs(result.effective_modal_mass_total[0] - 2.0) <
+                        1.0e-8,
+                "单自由度模态质量表数值应与质量矩阵一致");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+}

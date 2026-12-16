@@ -45,6 +45,7 @@ int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec, const Ccx
 int write_dat_dynamic_file(const CcxModel *model, const CcxAnalysisSpec *spec, const CcxStaticResult *result, FILE *file, CcxError *error);
 int eigen_mode_output_due(ccx_int mode_index, double frequency);
 int write_dat_eigen_mode(const CcxModel *model, const CcxAnalysisSpec *spec, const CcxEigenResult *result, ccx_int mode, FILE *file, CcxError *error);
+int write_dat_eigen_modal_mass(const CcxEigenResult *result, FILE *file, CcxError *error);
 int write_frd_eigen_mode(const CcxModel *model, const CcxAnalysisSpec *spec, const CcxEigenResult *result, ccx_int mode, FILE *file, CcxError *error);
 
 #endif /* OUTPUT_INTERNAL_H */

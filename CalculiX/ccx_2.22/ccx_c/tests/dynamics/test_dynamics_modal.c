@@ -395,8 +395,8 @@ void test_modal_dynamic_equation_projection(void)
 }
 
 /*
- * 检查全局 Rayleigh 阻尼欠阻尼精确解、临界/过阻尼拒绝、阻尼器拒绝、
- * *STEP,INC 增量上限和固定自由度非零初始条件错误。
+ * 检查全局 Rayleigh 阻尼欠阻尼精确解、阻尼器拒绝、*STEP,INC 增量上限
+ * 和固定自由度非零初始条件错误。
  */
 void test_modal_dynamic_damping_and_errors(void)
 {
@@ -408,8 +408,6 @@ void test_modal_dynamic_damping_and_errors(void)
         "*STEP\n*MODAL DYNAMIC\n0.001,0.1\n"
         "*CLOAD\n1,1,1.\n"
         "*NODE PRINT,NSET=NALL\nU\n*END STEP\n";
-    static const char *const overload_pre =
-        "*DAMPING,ALPHA=1000.\n";
     static const char *const dashpot_base =
         "*NODE,NSET=NALL\n1,0,0,0\n"
         "*ELEMENT,TYPE=SPRING1,ELSET=ES\n1,1\n"
@@ -468,14 +466,6 @@ void test_modal_dynamic_damping_and_errors(void)
     }
     free_modal_case(&model, &spec, &result, &modes);
 
-    snprintf(text, sizeof(text), "%s%s%s%s", modal_sdof_base, overload_pre,
-             freq_step, load_step);
-    status = run_modal_case("modal_sdof_overdamped.inp", text, &model, &spec,
-                            &result, &modes, &error);
-    DYN_CHECK(status != CCX_OK && strstr(error.message, "阻尼比") != NULL,
-              "过阻尼模态应明确报错");
-    free_modal_case(&model, &spec, &result, &modes);
-
     snprintf(text, sizeof(text), "%s%s%s", dashpot_base, freq_step,
              load_step);
     status = run_modal_case("modal_sdof_dashpot.inp", text, &model, &spec,
@@ -500,6 +490,241 @@ void test_modal_dynamic_damping_and_errors(void)
     DYN_CHECK(status != CCX_OK &&
                   strstr(error.message, "固定自由度") != NULL,
               "固定自由度非零初始条件应明确报错");
+    free_modal_case(&model, &spec, &result, &modes);
+}
+
+/*
+ * 检查 *MODAL DYNAMIC 中 *MODAL DAMPING 的临界阻尼、过阻尼、直接模态
+ * 阻尼区间、未覆盖模态零阻尼以及覆盖全局 *DAMPING 的行为，并与解析解比较。
+ */
+void test_modal_dynamic_modal_damping(void)
+{
+    static const char *const freq_step =
+        "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n";
+    static const char *const load_step =
+        "*STEP\n*MODAL DYNAMIC\n0.001,0.1\n"
+        "*CLOAD\n1,1,1.\n"
+        "*NODE PRINT,NSET=NALL\nU\n*END STEP\n";
+    static const char *const critical_step =
+        "*STEP\n*MODAL DYNAMIC\n0.001,0.1\n"
+        "*CLOAD\n1,1,1.\n"
+        "*MODAL DAMPING,RAYLEIGH\n,,%.17g,0.\n"
+        "*NODE PRINT,NSET=NALL\nU\n*END STEP\n";
+    static const char *const direct_critical_step =
+        "*STEP\n*MODAL DYNAMIC\n0.001,0.1\n"
+        "*CLOAD\n1,1,1.\n"
+        "*MODAL DAMPING\n1,1.0\n"
+        "*NODE PRINT,NSET=NALL\nU\n*END STEP\n";
+    static const char *const direct_over_step =
+        "*STEP\n*MODAL DYNAMIC\n0.001,0.1\n"
+        "*CLOAD\n1,1,1.\n"
+        "*MODAL DAMPING,MODAL=DIRECT\n1,1.5\n"
+        "*NODE PRINT,NSET=NALL\nU\n*END STEP\n";
+    static const char *const two_dof_base =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n"
+        "*ELEMENT,TYPE=SPRING1,ELSET=ES1\n1,1\n"
+        "*ELEMENT,TYPE=SPRING1,ELSET=ES2\n2,2\n"
+        "*ELEMENT,TYPE=MASS,ELSET=EM1\n3,1\n"
+        "*ELEMENT,TYPE=MASS,ELSET=EM2\n4,2\n"
+        "*SPRING,ELSET=ES1\n1\n400.\n"
+        "*SPRING,ELSET=ES2\n1\n300.\n"
+        "*MASS,ELSET=EM1\n2.\n"
+        "*MASS,ELSET=EM2\n3.\n"
+        "*BOUNDARY\n1,2,3\n2,2,3\n";
+    static const char *const global_rayleigh =
+        "*DAMPING,ALPHA=1000.\n";
+    static const char *const two_dof_freq =
+        "*STEP\n*FREQUENCY,STORAGE=YES\n2\n*END STEP\n";
+    static const char *const two_dof_step =
+        "*STEP\n*MODAL DYNAMIC\n0.001,0.1\n"
+        "*CLOAD\n1,1,1.\n2,1,1.\n"
+        "*MODAL DAMPING\n1,0.3\n"
+        "*NODE PRINT,NSET=NALL\nU\n*END STEP\n";
+    static const char *const range_error_step =
+        "*STEP\n*MODAL DYNAMIC\n0.001,0.1\n"
+        "*MODAL DAMPING\n2,0.1\n*END STEP\n";
+    char text[4096];
+    char step_text[1024];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxEigenResult modes;
+    CcxError error;
+    double omega = sqrt(1000.0);
+    double t = 0.1;
+    int status;
+
+    snprintf(step_text, sizeof(step_text), critical_step, 2.0 * omega);
+    snprintf(text, sizeof(text), "%s%s%s", modal_sdof_base, freq_step,
+             step_text);
+    status = run_modal_case("modal_critical_rayleigh.inp", text, &model,
+                            &spec, &result, &modes, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    {
+        ccx_int last = result.dynamic_output_count - 1;
+        size_t base = (size_t)last * 6;
+        double decay = exp(-omega * t);
+        double u_exact = (1.0 / 1000.0) * (1.0 - (1.0 + omega * t) * decay);
+        double v_exact = (1.0 / 1000.0) * omega * omega * t * decay;
+        double a_exact = 1.0 - 2.0 * omega * v_exact - 1000.0 * u_exact;
+
+        DYN_CHECK(modal_close(result.dynamic_displacements[base], u_exact,
+                              1.0e-8, 1.0e-3) &&
+                      modal_close(result.dynamic_velocities[base], v_exact,
+                                  1.0e-8, 1.0e-2) &&
+                      modal_close(result.dynamic_accelerations[base],
+                                  a_exact, 1.0e-7, 1.0),
+                  "Rayleigh 临界阻尼模态响应应与解析解一致");
+    }
+    free_modal_case(&model, &spec, &result, &modes);
+
+    snprintf(text, sizeof(text), "%s%s%s", modal_sdof_base, freq_step,
+             direct_critical_step);
+    status = run_modal_case("modal_critical_direct.inp", text, &model, &spec,
+                            &result, &modes, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    {
+        ccx_int last = result.dynamic_output_count - 1;
+        size_t base = (size_t)last * 6;
+        double decay = exp(-omega * t);
+        double u_exact = (1.0 / 1000.0) * (1.0 - (1.0 + omega * t) * decay);
+        double v_exact = (1.0 / 1000.0) * omega * omega * t * decay;
+        double a_exact = 1.0 - 2.0 * omega * v_exact - 1000.0 * u_exact;
+
+        DYN_CHECK(modal_close(result.dynamic_displacements[base], u_exact,
+                              1.0e-8, 1.0e-3) &&
+                      modal_close(result.dynamic_velocities[base], v_exact,
+                                  1.0e-8, 1.0e-2) &&
+                      modal_close(result.dynamic_accelerations[base],
+                                  a_exact, 1.0e-7, 1.0),
+                  "直接模态阻尼临界模态响应应与解析解一致");
+    }
+    free_modal_case(&model, &spec, &result, &modes);
+
+    snprintf(text, sizeof(text), "%s%s%s", modal_sdof_base, freq_step,
+             direct_over_step);
+    status = run_modal_case("modal_overdamped_direct.inp", text, &model,
+                            &spec, &result, &modes, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    {
+        ccx_int last = result.dynamic_output_count - 1;
+        size_t base = (size_t)last * 6;
+        double zeta = 1.5;
+        double damping = zeta * omega;
+        double beta = omega * sqrt(zeta * zeta - 1.0);
+        double r2 = -damping - beta;
+        double r1 = 1000.0 / r2;
+        double a_p = 1.0 / 1000.0;
+        double c1 = r2 * a_p / (2.0 * beta);
+        double c2 = -a_p - c1;
+        double e1 = exp(r1 * t);
+        double e2 = exp(r2 * t);
+        double u_exact = a_p + c1 * e1 + c2 * e2;
+        double v_exact = r1 * c1 * e1 + r2 * c2 * e2;
+        double a_exact = 1.0 - 2.0 * damping * v_exact - 1000.0 * u_exact;
+
+        DYN_CHECK(modal_close(result.dynamic_displacements[base], u_exact,
+                              1.0e-8, 1.0e-3) &&
+                      modal_close(result.dynamic_velocities[base], v_exact,
+                                  1.0e-7, 1.0e-2) &&
+                      modal_close(result.dynamic_accelerations[base],
+                                  a_exact, 1.0e-6, 1.0),
+                  "直接模态阻尼过阻尼模态响应应与解析解一致");
+    }
+    free_modal_case(&model, &spec, &result, &modes);
+
+    snprintf(text, sizeof(text), "%s%s%s%s", modal_sdof_base, global_rayleigh,
+             freq_step, load_step);
+    status = run_modal_case("modal_global_overdamped.inp", text, &model,
+                            &spec, &result, &modes, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    {
+        ccx_int last = result.dynamic_output_count - 1;
+        size_t base = (size_t)last * 6;
+        double zeta = 1000.0 / (2.0 * omega);
+        double damping = zeta * omega;
+        double beta = omega * sqrt(zeta * zeta - 1.0);
+        double r2 = -damping - beta;
+        double r1 = 1000.0 / r2;
+        double a_p = 1.0 / 1000.0;
+        double c1 = r2 * a_p / (2.0 * beta);
+        double c2 = -a_p - c1;
+        double e1 = exp(r1 * t);
+        double e2 = exp(r2 * t);
+        double u_exact = a_p + c1 * e1 + c2 * e2;
+        double v_exact = r1 * c1 * e1 + r2 * c2 * e2;
+        double a_exact = 1.0 - 2.0 * damping * v_exact - 1000.0 * u_exact;
+
+        DYN_CHECK(modal_close(result.dynamic_displacements[base], u_exact,
+                              1.0e-8, 1.0e-3) &&
+                      modal_close(result.dynamic_velocities[base], v_exact,
+                                  1.0e-7, 1.0e-2) &&
+                      modal_close(result.dynamic_accelerations[base],
+                                  a_exact, 1.0e-6, 1.0),
+                  "全局 Rayleigh 过阻尼模态响应应与解析解一致");
+    }
+    free_modal_case(&model, &spec, &result, &modes);
+
+    snprintf(text, sizeof(text), "%s%s%s%s", modal_sdof_base, global_rayleigh,
+             freq_step,
+             "*STEP\n*MODAL DYNAMIC\n0.001,0.1\n"
+             "*CLOAD\n1,1,1.\n"
+             "*MODAL DAMPING,RAYLEIGH\n,,0.,0.\n"
+             "*NODE PRINT,NSET=NALL\nU\n*END STEP\n");
+    status = run_modal_case("modal_damping_override_rayleigh.inp", text,
+                            &model, &spec, &result, &modes, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    {
+        ccx_int last = result.dynamic_output_count - 1;
+        size_t base = (size_t)last * 6;
+        double u_exact = (1.0 - cos(omega * t)) / 1000.0;
+        double v_exact = omega * sin(omega * t) / 1000.0;
+        double a_exact = cos(omega * t);
+
+        DYN_CHECK(modal_close(result.dynamic_displacements[base], u_exact,
+                              1.0e-8, 1.0e-3) &&
+                      modal_close(result.dynamic_velocities[base], v_exact,
+                                  1.0e-7, 1.0e-2) &&
+                      modal_close(result.dynamic_accelerations[base],
+                                  a_exact, 1.0e-6, 1.0),
+                  "*MODAL DAMPING,RAYLEIGH 应覆盖全局 *DAMPING");
+    }
+    free_modal_case(&model, &spec, &result, &modes);
+
+    snprintf(text, sizeof(text), "%s%s%s%s", two_dof_base, global_rayleigh,
+             two_dof_freq, two_dof_step);
+    status = run_modal_case("modal_direct_partial_range.inp", text, &model,
+                            &spec, &result, &modes, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    {
+        ccx_int last = result.dynamic_output_count - 1;
+        size_t base = (size_t)last * 12;
+        double omega1 = 10.0;
+        double zeta1 = 0.3;
+        double omega_d = omega1 * sqrt(1.0 - zeta1 * zeta1);
+        double decay = exp(-zeta1 * omega1 * t);
+        double g1 = 1.0 - decay * (cos(omega_d * t) +
+                                   zeta1 / sqrt(1.0 - zeta1 * zeta1) *
+                                       sin(omega_d * t));
+        double u_node2 = (1.0 / 300.0) * g1;
+        double omega2 = sqrt(200.0);
+        double u_node1 = (1.0 - cos(omega2 * t)) / 400.0;
+
+        DYN_CHECK(modal_close(result.dynamic_displacements[base + 0], u_node1,
+                              1.0e-8, 1.0e-4) &&
+                      modal_close(result.dynamic_displacements[base + 6],
+                                  u_node2, 1.0e-8, 1.0e-4),
+                  "直接模态阻尼区间应只作用于覆盖模态，未覆盖模态保持零阻尼");
+    }
+    free_modal_case(&model, &spec, &result, &modes);
+
+    snprintf(text, sizeof(text), "%s%s%s", modal_sdof_base, freq_step,
+             range_error_step);
+    status = run_modal_case("modal_damping_range_error.inp", text, &model,
+                            &spec, &result, &modes, &error);
+    DYN_CHECK(status != CCX_OK &&
+                  strstr(error.message, "超过存储模态数量") != NULL,
+              "*MODAL DAMPING 模态号超过存储模态数应明确报错");
     free_modal_case(&model, &spec, &result, &modes);
 }
 
@@ -749,6 +974,7 @@ void test_modal_dynamic(void)
     test_modal_dynamic_harmonic_and_amplitude();
     test_modal_dynamic_equation_projection();
     test_modal_dynamic_damping_and_errors();
+    test_modal_dynamic_modal_damping();
     test_modal_dynamic_superposition_consistency();
     test_modal_dynamic_output();
 }

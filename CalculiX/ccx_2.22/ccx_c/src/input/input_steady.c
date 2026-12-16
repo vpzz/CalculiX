@@ -275,7 +275,8 @@ int handle_steady_state(CcxParserState *state, const CcxKeyword *keyword)
 }
 
 /*
- * 处理 *MODAL DAMPING 关键字：只允许位于 *STEADY STATE DYNAMICS 分析步内，
+ * 处理 *MODAL DAMPING 关键字：只允许位于 *STEADY STATE DYNAMICS 或
+ * *MODAL DYNAMIC 分析步内，
  * 支持 RAYLEIGH 与直接模态阻尼（MODAL=DIRECT 或缺省）。
  * state：解析器状态；keyword：关键字结构。
  * 返回值：成功返回 CCX_OK，位置、选项、重复定义错误返回相应错误码。
@@ -289,17 +290,17 @@ int handle_modal_damping(CcxParserState *state, const CcxKeyword *keyword)
 
     if (!state->spec->has_step || state->spec->step_closed) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "*MODAL DAMPING 必须位于未结束的 *STEADY STATE DYNAMICS "
-                      "分析步内，其他位置未支持");
+                      "*MODAL DAMPING 必须位于未结束的 *STEADY STATE "
+                      "DYNAMICS 或 *MODAL DYNAMIC 分析步内，其他位置未支持");
         return state->error->code;
     }
-    if (!state->spec->has_steady_state ||
+    if (!(state->spec->has_steady_state ||
+          state->spec->has_modal_dynamic) ||
         state->spec->has_static || state->spec->has_dynamic ||
-        state->spec->has_frequency || state->spec->has_buckle ||
-        state->spec->has_modal_dynamic) {
+        state->spec->has_frequency || state->spec->has_buckle) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "*MODAL DAMPING 仅支持 *STEADY STATE DYNAMICS 分析步，"
-                      "其他分析类型未支持");
+                      "*MODAL DAMPING 仅支持 *STEADY STATE DYNAMICS 或 "
+                      "*MODAL DYNAMIC 分析步，其他分析类型未支持");
         return state->error->code;
     }
     if (state->spec->modal_damping_defined) {

@@ -343,6 +343,7 @@ int write_dat_eigen_file(const CcxModel *model,
 {
     ccx_int mode;
     int step_number = result->has_preload_result ? 2 : 1;
+    int status;
 
     (void)model;
     (void)spec;
@@ -384,6 +385,10 @@ int write_dat_eigen_file(const CcxModel *model,
                 ccx_error_set(error, CCX_ERR_IO, 0, "写入模态特征值失败");
                 return error->code;
             }
+        }
+        status = write_dat_eigen_modal_mass(result, file, error);
+        if (status != CCX_OK) {
+            return status;
         }
     }
     return CCX_OK;

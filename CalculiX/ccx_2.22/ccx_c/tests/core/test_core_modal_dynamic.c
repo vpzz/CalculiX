@@ -263,6 +263,82 @@ void test_modal_dynamic_parser(void)
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
 
+    {
+        static const char *const direct_damping_step =
+            "*STEP\n*FREQUENCY,STORAGE=YES\n2\n*END STEP\n"
+            "*STEP\n*MODAL DYNAMIC\n0.1,1.\n"
+            "*MODAL DAMPING\n1,2,0.03\n3,0.05\n*END STEP\n";
+        static const char *const rayleigh_damping_step =
+            "*STEP\n*FREQUENCY,STORAGE=YES\n2\n*END STEP\n"
+            "*STEP\n*MODAL DYNAMIC\n0.1,1.\n"
+            "*MODAL DAMPING,RAYLEIGH\n,,2.,0.5\n*END STEP\n";
+
+        REQUIRE(snprintf(text, sizeof(text), "%s%s", base,
+                         direct_damping_step) < (int)sizeof(text),
+                "构造模态动力直接模态阻尼输入失败");
+        ccx_error_init(&error);
+        ccx_model_init(&model);
+        ccx_analysis_spec_init(&spec);
+        status = parse_text_case("modal_parse_direct_damping.inp", text,
+                                 &model, &spec, &error);
+        REQUIRE(status == CCX_OK, error.message);
+        CHECK(spec.modal_damping_defined == 1 &&
+                  spec.modal_damping_rayleigh == 0 &&
+                  spec.modal_damping_range_count == 2 &&
+                  spec.modal_damping_ranges[0].low_mode == 1 &&
+                  spec.modal_damping_ranges[0].high_mode == 2 &&
+                  fabs(spec.modal_damping_ranges[0].zeta - 0.03) < 1.0e-12 &&
+                  spec.modal_damping_ranges[1].low_mode == 3 &&
+                  spec.modal_damping_ranges[1].high_mode == 3 &&
+                  fabs(spec.modal_damping_ranges[1].zeta - 0.05) < 1.0e-12,
+              "模态动力步应接受 *MODAL DAMPING 直接模态阻尼区间");
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+
+        REQUIRE(snprintf(text, sizeof(text), "%s%s", base,
+                         rayleigh_damping_step) < (int)sizeof(text),
+                "构造模态动力 Rayleigh 模态阻尼输入失败");
+        ccx_error_init(&error);
+        ccx_model_init(&model);
+        ccx_analysis_spec_init(&spec);
+        status = parse_text_case("modal_parse_rayleigh_damping.inp", text,
+                                 &model, &spec, &error);
+        REQUIRE(status == CCX_OK, error.message);
+        CHECK(spec.modal_damping_defined == 1 &&
+                  spec.modal_damping_rayleigh == 1 &&
+                  fabs(spec.modal_damping_alpha - 2.0) < 1.0e-12 &&
+                  fabs(spec.modal_damping_beta - 0.5) < 1.0e-12,
+              "模态动力步应接受 *MODAL DAMPING,RAYLEIGH 的 α、β");
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
+
+    {
+        static const char *const damping_overlap_step =
+            "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n"
+            "*STEP\n*MODAL DYNAMIC\n0.1,1.\n"
+            "*MODAL DAMPING\n1,2,0.02\n2,3,0.03\n*END STEP\n";
+        static const char *const damping_duplicate_step =
+            "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n"
+            "*STEP\n*MODAL DYNAMIC\n0.1,1.\n"
+            "*MODAL DAMPING,RAYLEIGH\n,,1.,0.\n"
+            "*MODAL DAMPING\n1,0.02\n*END STEP\n";
+        static const char *const damping_missing_step =
+            "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n"
+            "*STEP\n*MODAL DYNAMIC\n0.1,1.\n"
+            "*MODAL DAMPING,RAYLEIGH\n*END STEP\n";
+
+        snprintf(text, sizeof(text), "%s%s", base, damping_overlap_step);
+        expect_parse_failure("modal_damping_overlap_step.inp", text,
+                             "重复或重叠");
+        snprintf(text, sizeof(text), "%s%s", base, damping_duplicate_step);
+        expect_parse_failure("modal_damping_duplicate_step.inp", text,
+                             "重复定义");
+        snprintf(text, sizeof(text), "%s%s", base, damping_missing_step);
+        expect_parse_failure("modal_damping_missing_step.inp", text,
+                             "一行数据");
+    }
+
     snprintf(text, sizeof(text), "%s%s", base, missing_previous);
     expect_parse_failure("modal_missing_previous.inp", text,
                          "FREQUENCY,STORAGE=YES");

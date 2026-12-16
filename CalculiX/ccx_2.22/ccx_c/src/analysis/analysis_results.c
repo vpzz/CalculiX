@@ -88,6 +88,10 @@ void ccx_eigen_result_free(CcxEigenResult *result)
     free(result->omegas);
     free(result->frequencies);
     free(result->mode_shapes);
+    free(result->participation_factors);
+    free(result->effective_modal_mass);
+    free(result->effective_modal_mass_total);
+    free(result->total_effective_mass);
     ccx_eigen_result_init(result);
 }
 

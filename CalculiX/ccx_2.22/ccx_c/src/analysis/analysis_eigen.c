@@ -71,6 +71,172 @@ static int evaluate_eigen_mode_results(const CcxModel *model,
 }
 
 /*
+ * 把一个整体自由度对某个刚体影响向量的贡献累加到基本自由方程空间。
+ * free_index：整体自由度到基本自由方程的映射，非基本自由方程为
+ * CCX_INDEX_NONE；free_count：基本自由方程数量；node：节点数组索引；
+ * dof：节点整体自由度编号 0 到 5；component：影响向量分量 0 到 5；
+ * coefficient：该自由度在该分量影响向量中的系数；influence：长度
+ * 6*free_count 的六分量影响向量数组，按分量连续存放。
+ */
+static void eigen_add_influence_term(const ccx_int *free_index,
+                                     size_t free_count, ccx_int node, int dof,
+                                     int component, double coefficient,
+                                     double *influence)
+{
+    ccx_int equation = free_index[(size_t)node * 6 + (size_t)dof];
+
+    if (equation != CCX_INDEX_NONE) {
+        influence[(size_t)component * free_count + (size_t)equation] +=
+            coefficient;
+    }
+}
+
+/*
+ * 构造六个整体刚体影响向量在基本自由方程空间的离散形式。
+ * 前三个分量为 x/y/z 平动影响向量（在相应基本自由平移方程上取 1），
+ * 后三个分量为绕 x/y/z 转动影响向量，按旧程序规则由节点参考坐标给出
+ * 刚体转动平动位移场 u = omega x r 的基本自由方程分量。
+ * model：模型；free_index：整体自由度到基本自由方程映射；
+ * free_count：基本自由方程数量；influence：输出长度 6*free_count 的数组，
+ * 调用方负责清零。
+ */
+static void eigen_build_influence_vectors(const CcxModel *model,
+                                          const ccx_int *free_index,
+                                          size_t free_count,
+                                          double *influence)
+{
+    size_t i;
+    int component;
+
+    for (i = 0; i < (size_t)model->node_count; ++i) {
+        double x = model->nodes[i].xyz[0];
+        double y = model->nodes[i].xyz[1];
+        double z = model->nodes[i].xyz[2];
+
+        for (component = 0; component < 3; ++component) {
+            eigen_add_influence_term(free_index, free_count, (ccx_int)i,
+                                     component, component, 1.0, influence);
+        }
+        eigen_add_influence_term(free_index, free_count, (ccx_int)i, 1, 3,
+                                 -z, influence);
+        eigen_add_influence_term(free_index, free_count, (ccx_int)i, 2, 3,
+                                 y, influence);
+        eigen_add_influence_term(free_index, free_count, (ccx_int)i, 2, 4,
+                                 -x, influence);
+        eigen_add_influence_term(free_index, free_count, (ccx_int)i, 0, 4,
+                                 z, influence);
+        eigen_add_influence_term(free_index, free_count, (ccx_int)i, 0, 5,
+                                 -y, influence);
+        eigen_add_influence_term(free_index, free_count, (ccx_int)i, 1, 5,
+                                 x, influence);
+    }
+}
+
+/*
+ * 由基本自由方程空间质量矩阵和六个刚体影响向量计算各阶模态的参与系数、
+ * 有效模态质量、已输出有效模态质量合计与系统总有效质量。
+ * model：模型（提供节点参考坐标）；free_index：整体自由度到基本自由方程
+ * 映射；mass_entries、mass_count：基本自由方程空间质量矩阵稀疏条目；
+ * free_count：基本自由方程数量；normalized_modes：质量归一化振型在基本
+ * 自由方程空间中的向量，按模态连续存放，长度 mode_count*free_count；
+ * mode_count：模态数量；participation_out：输出参与系数数组地址（长度
+ * 6*mode_count）；effective_out：输出有效模态质量数组地址（长度
+ * 6*mode_count）；effective_total_out：输出各分量有效模态质量合计数组
+ * 地址（长度 6）；total_out：输出各分量总有效质量数组地址（长度 6）；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，内存不足返回 CCX_ERR_MEMORY；失败时输出地址
+ * 保持为空。
+ */
+static int eigen_compute_modal_mass_tables(
+    const CcxModel *model, const ccx_int *free_index,
+    const CcxSolverEntry *mass_entries, size_t mass_count, size_t free_count,
+    const double *normalized_modes, size_t mode_count, double **participation_out,
+    double **effective_out, double **effective_total_out, double **total_out,
+    CcxError *error)
+{
+    size_t vector_size = 6 * free_count;
+    size_t mode_entry_count = 6 * mode_count;
+    double *influence = NULL;
+    double *product = NULL;
+    double *participation = NULL;
+    double *effective = NULL;
+    double *effective_total = NULL;
+    double *total = NULL;
+    size_t i;
+    size_t j;
+    size_t f;
+    int status = CCX_OK;
+
+    influence = (double *)calloc(vector_size > 0 ? vector_size : 1,
+                                 sizeof(*influence));
+    product = (double *)calloc(vector_size > 0 ? vector_size : 1,
+                               sizeof(*product));
+    participation = (double *)calloc(
+        mode_entry_count > 0 ? mode_entry_count : 1, sizeof(*participation));
+    effective = (double *)calloc(mode_entry_count > 0 ? mode_entry_count : 1,
+                                 sizeof(*effective));
+    effective_total = (double *)calloc(6, sizeof(*effective_total));
+    total = (double *)calloc(6, sizeof(*total));
+    if (influence == NULL || product == NULL || participation == NULL ||
+        effective == NULL || effective_total == NULL || total == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "分配模态参与系数与有效质量数组失败");
+        status = error->code;
+        goto cleanup;
+    }
+    eigen_build_influence_vectors(model, free_index, free_count, influence);
+    for (j = 0; j < 6; ++j) {
+        const double *x = &influence[j * free_count];
+        double *y = &product[j * free_count];
+
+        for (i = 0; i < mass_count; ++i) {
+            const CcxSolverEntry *entry = &mass_entries[i];
+
+            y[(size_t)entry->row] +=
+                entry->value * x[(size_t)entry->col];
+        }
+        for (f = 0; f < free_count; ++f) {
+            total[j] += x[f] * y[f];
+        }
+    }
+    for (i = 0; i < mode_count; ++i) {
+        const double *shape = &normalized_modes[i * free_count];
+
+        for (j = 0; j < 6; ++j) {
+            const double *y = &product[j * free_count];
+            double sum = 0.0;
+            double square;
+
+            for (f = 0; f < free_count; ++f) {
+                sum += shape[f] * y[f];
+            }
+            participation[i * 6 + j] = sum;
+            square = sum * sum;
+            effective[i * 6 + j] = square;
+            effective_total[j] += square;
+        }
+    }
+    *participation_out = participation;
+    *effective_out = effective;
+    *effective_total_out = effective_total;
+    *total_out = total;
+    participation = NULL;
+    effective = NULL;
+    effective_total = NULL;
+    total = NULL;
+    status = CCX_OK;
+
+cleanup:
+    free(total);
+    free(effective_total);
+    free(effective);
+    free(participation);
+    free(product);
+    free(influence);
+    return status;
+}
+
+/*
  * 运行模态或线性屈曲特征值分析。
  * model：已解析模型，当前步载荷保存在 model 中；spec：分析请求；
  * result：调用前已初始化、调用后拥有新数组的结果；error：错误对象。
@@ -113,6 +279,11 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
     double *final_values = NULL;
     double *final_omegas = NULL;
     double *final_frequencies = NULL;
+    double *final_participation = NULL;
+    double *final_effective_modal_mass = NULL;
+    double *final_effective_modal_mass_total = NULL;
+    double *final_total_effective_mass = NULL;
+    double *final_free_shapes = NULL;
     double *normalized_vector = NULL;
     ccx_int global_dof[CCX_MAX_ELEMENT_DOFS];
     CcxTrussGeometry truss_geometry;
@@ -709,7 +880,9 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
         if (!is_buckling) {
             normalized_vector =
                 (double *)malloc(free_count * sizeof(*normalized_vector));
-            if (normalized_vector == NULL) {
+            final_free_shapes = (double *)calloc(accepted * free_count,
+                                                 sizeof(*final_free_shapes));
+            if (normalized_vector == NULL || final_free_shapes == NULL) {
                 free(candidates);
                 ccx_error_set(error, CCX_ERR_MEMORY, 0,
                               "分配模态振型归一化数组失败");
@@ -746,12 +919,24 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
                 for (j = 0; j < (size_t)free_count; ++j) {
                     normalized_vector[j] = free_vector[j] * scale;
                 }
+                memcpy(&final_free_shapes[i * free_count], normalized_vector,
+                       free_count * sizeof(*normalized_vector));
             }
             expand_free_vector(is_buckling ? free_vector : normalized_vector,
                                free_index, expansions, global_dof_count,
                                &final_mode_shapes[i * global_dof_count]);
         }
         free(candidates);
+    }
+    if (!is_buckling) {
+        status = eigen_compute_modal_mass_tables(
+            model, free_index, entries_b, entry_count_b, free_count,
+            final_free_shapes, accepted, &final_participation,
+            &final_effective_modal_mass, &final_effective_modal_mass_total,
+            &final_total_effective_mass, error);
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
     }
     result->is_buckling = is_buckling;
     result->mode_count = (ccx_int)accepted;
@@ -760,10 +945,18 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
     result->omegas = final_omegas;
     result->frequencies = final_frequencies;
     result->mode_shapes = final_mode_shapes;
+    result->participation_factors = final_participation;
+    result->effective_modal_mass = final_effective_modal_mass;
+    result->effective_modal_mass_total = final_effective_modal_mass_total;
+    result->total_effective_mass = final_total_effective_mass;
     final_values = NULL;
     final_omegas = NULL;
     final_frequencies = NULL;
     final_mode_shapes = NULL;
+    final_participation = NULL;
+    final_effective_modal_mass = NULL;
+    final_effective_modal_mass_total = NULL;
+    final_total_effective_mass = NULL;
     status = CCX_OK;
     if (spec->has_preload) {
         result->preload_result = pre_result;
@@ -784,6 +977,11 @@ cleanup:
     free(final_omegas);
     free(final_frequencies);
     free(final_mode_shapes);
+    free(final_participation);
+    free(final_effective_modal_mass);
+    free(final_effective_modal_mass_total);
+    free(final_total_effective_mass);
+    free(final_free_shapes);
     free(normalized_vector);
     free(requested_vectors);
     free(requested_values);

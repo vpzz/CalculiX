@@ -4,6 +4,158 @@
 
 #include "output_internal.h"
 #include "element.h"
+#include <math.h>
+
+/*
+ * 按旧程序 Fortran E14.7 格式将一个实数写入缓冲区：非负数以空格开头，
+ * 尾数采用 0.ddddddd 形式，指数为带符号两位数字，总宽度 14。
+ * value：待格式化值；buffer：输出缓冲区；size：缓冲区长度。
+ */
+static void format_fortran_e14_7(double value, char *buffer, size_t size)
+{
+    char sign = ' ';
+    double scaled;
+    int exponent = 0;
+    long digits;
+
+    if (!isfinite(value)) {
+        snprintf(buffer, size, "%14.7E", value);
+        return;
+    }
+    if (value < 0.0) {
+        sign = '-';
+        scaled = -value;
+    } else {
+        scaled = value;
+    }
+    if (scaled == 0.0) {
+        snprintf(buffer, size, " 0.0000000E+00");
+        return;
+    }
+    while (scaled >= 1.0) {
+        scaled /= 10.0;
+        ++exponent;
+    }
+    while (scaled < 0.1) {
+        scaled *= 10.0;
+        --exponent;
+    }
+    digits = (long)llround(scaled * 1.0e7);
+    if (digits >= 10000000L) {
+        digits = 1000000L;
+        ++exponent;
+    }
+    if (digits < 1000000L) {
+        digits = 1000000L;
+    }
+    snprintf(buffer, size, "%c0.%07ldE%+03d", sign, digits, exponent);
+}
+
+/*
+ * 把一阶模态的六个分量按 14 字符 Fortran E14.7 字段写出行。
+ * file：输出文件；prefix：行首 7 字符字段；values：六个分量值；
+ * error：错误对象。返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+static int write_fortran_e14_7_row(FILE *file, const char *prefix,
+                                   const double *values, CcxError *error)
+{
+    char fields[6][32];
+    int j;
+
+    for (j = 0; j < 6; ++j) {
+        format_fortran_e14_7(values[j], fields[j], sizeof(fields[j]));
+    }
+    if (write_text(file, "%s  %s  %s  %s  %s  %s  %s\n", prefix, fields[0],
+                   fields[1], fields[2], fields[3], fields[4],
+                   fields[5]) == EOF) {
+        ccx_error_set(error, CCX_ERR_IO, 0, "写入模态质量表行失败");
+        return error->code;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 在特征值表之后写出 CalculiX 参考格式的参与系数表、有效模态质量表和
+ * 总有效质量表；屈曲或未计算质量表时直接返回。
+ * result：模态结果；file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+int write_dat_eigen_modal_mass(const CcxEigenResult *result, FILE *file,
+                               CcxError *error)
+{
+    static const char *const columns =
+        "MODE NO.   X-COMPONENT     Y-COMPONENT     Z-COMPONENT"
+        "     X-ROTATION      Y-ROTATION      Z-ROTATION";
+    static const char *const spaces = "       ";
+    ccx_int mode;
+    int status;
+
+    if (result->is_buckling || result->participation_factors == NULL ||
+        result->effective_modal_mass == NULL ||
+        result->effective_modal_mass_total == NULL ||
+        result->total_effective_mass == NULL) {
+        return CCX_OK;
+    }
+    if (write_text(file,
+                   "\n     P A R T I C I P A T I O N   F A C T O R S\n\n"
+                   "%s\n\n",
+                   columns) == EOF) {
+        ccx_error_set(error, CCX_ERR_IO, 0, "写入参与系数表头失败");
+        return error->code;
+    }
+    for (mode = 0; mode < result->mode_count; ++mode) {
+        char prefix[32];
+
+        snprintf(prefix, sizeof(prefix), "%7" PRId64, mode + 1);
+        status = write_fortran_e14_7_row(
+            file, prefix, &result->participation_factors[(size_t)mode * 6],
+            error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (write_text(file,
+                   "\n     E F F E C T I V E   M O D A L   M A S S\n\n"
+                   "%s\n\n",
+                   columns) == EOF) {
+        ccx_error_set(error, CCX_ERR_IO, 0, "写入有效模态质量表头失败");
+        return error->code;
+    }
+    for (mode = 0; mode < result->mode_count; ++mode) {
+        char prefix[32];
+
+        snprintf(prefix, sizeof(prefix), "%7" PRId64, mode + 1);
+        status = write_fortran_e14_7_row(
+            file, prefix, &result->effective_modal_mass[(size_t)mode * 6],
+            error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    status = write_fortran_e14_7_row(file, "TOTAL  ",
+                                     result->effective_modal_mass_total,
+                                     error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (write_text(file,
+                   "\n     T O T A L   E F F E C T I V E   M A S S\n\n"
+                   "%s\n\n",
+                   columns) == EOF) {
+        ccx_error_set(error, CCX_ERR_IO, 0, "写入总有效质量表头失败");
+        return error->code;
+    }
+    status = write_fortran_e14_7_row(file, spaces,
+                                     result->total_effective_mass, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (write_text(file, "\n") == EOF) {
+        ccx_error_set(error, CCX_ERR_IO, 0, "写入模态质量表结束空行失败");
+        return error->code;
+    }
+    return CCX_OK;
+}
 
 /*
  * 遍历节点打印的节点范围，返回指定序号对应的节点索引。

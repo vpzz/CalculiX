@@ -299,7 +299,9 @@ static void modal_project_forces(const CcxEigenResult *modes,
 /*
  * 对单阶模态在一个时间增量内做精确解析积分。
  * 当 omega=0 时按刚体模态 q''=F(t) 积分；当 zeta=0 时用无阻尼线性载荷
- * 精确解；当 0<zeta<1 时用欠阻尼线性载荷精确解，载荷在增量内按两端值线性变化。
+ * 精确解；当 0<zeta<1 时用欠阻尼线性载荷精确解；当 zeta 接近 1 时用临界
+ * 阻尼线性载荷精确解；当 zeta>1 时用过阻尼线性载荷精确解；载荷在增量内
+ * 按两端值线性变化。
  * omega：模态角频率；zeta：模态阻尼比；h：时间增量；f0、f1：增量起止时刻
  * 广义力；q、v：输入为增量起点的模态位移/速度，输出为终点的模态位移/速度；
  * a：输出终点模态加速度；error：错误对象。返回值：成功返回 CCX_OK。
@@ -314,6 +316,10 @@ static int modal_integrate_step(double omega, double zeta, double h,
     double q1;
     double v1;
 
+    if (!isfinite(zeta) || zeta < 0.0) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "模态阻尼比无效");
+        return error->code;
+    }
     if (omega <= 1.0e-12) {
         q1 = q0 + v0 * h + h * h * (2.0 * f0 + f1) / 6.0;
         v1 = v0 + h * (f0 + 0.5 * (f1 - f0));
@@ -335,12 +341,7 @@ static int modal_integrate_step(double omega, double zeta, double h,
         *a = f1 - omega2 * q1;
         return CCX_OK;
     }
-    if (zeta >= 1.0) {
-        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "模态阻尼比达到或超过 1，当前仅支持欠阻尼模态");
-        return error->code;
-    }
-    {
+    if (zeta < 1.0 - 1.0e-6) {
         double damping = zeta * omega;
         double omega_d = omega * sqrt(1.0 - zeta * zeta);
         double omega2 = omega * omega;
@@ -358,6 +359,61 @@ static int modal_integrate_step(double omega, double zeta, double h,
         rdot = decay * ((-damping * ca + omega_d * cb) * c +
                         (-damping * cb - omega_d * ca) * s);
         v1 = particular_b + rdot;
+        *q = q1;
+        *v = v1;
+        *a = f1 - 2.0 * damping * v1 - omega2 * q1;
+        return CCX_OK;
+    }
+    if (zeta > 1.0 + 1.0e-6) {
+        double damping = zeta * omega;
+        double beta = omega * sqrt((zeta - 1.0) * (zeta + 1.0));
+        double omega2 = omega * omega;
+        double r2;
+        double r1;
+        double particular_b;
+        double particular_a;
+        double d0;
+        double dv;
+        double c1;
+        double c2;
+        double e1;
+        double e2;
+
+        if (!isfinite(damping) || !isfinite(beta) || !(beta > 0.0)) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "模态过阻尼系数无效");
+            return error->code;
+        }
+        r2 = -damping - beta;
+        r1 = (r2 != 0.0) ? (omega2 / r2) : (-damping + beta);
+        particular_b = b / omega2;
+        particular_a =
+            f0 / omega2 - 2.0 * damping * b / (omega2 * omega);
+        d0 = q0 - particular_a;
+        dv = v0 - particular_b;
+        c1 = (dv - r2 * d0) / (2.0 * beta);
+        c2 = (r1 * d0 - dv) / (2.0 * beta);
+        e1 = exp(r1 * h);
+        e2 = exp(r2 * h);
+        q1 = particular_a + particular_b * h + c1 * e1 + c2 * e2;
+        v1 = particular_b + r1 * c1 * e1 + r2 * c2 * e2;
+        *q = q1;
+        *v = v1;
+        *a = f1 - 2.0 * damping * v1 - omega2 * q1;
+        return CCX_OK;
+    }
+    {
+        double damping = omega;
+        double omega2 = omega * omega;
+        double particular_b = b / omega2;
+        double particular_a =
+            f0 / omega2 - 2.0 * b / (omega2 * omega);
+        double c1 = q0 - particular_a;
+        double c2 = v0 - particular_b + damping * c1;
+        double decay = exp(-damping * h);
+
+        q1 = particular_a + particular_b * h + (c1 + c2 * h) * decay;
+        v1 = particular_b +
+             (c2 - damping * c1 - damping * c2 * h) * decay;
         *q = q1;
         *v = v1;
         *a = f1 - 2.0 * damping * v1 - omega2 * q1;
@@ -408,6 +464,86 @@ static void modal_extract_free(const CcxDynamicSystem *system,
             free_vector[system->free_index[g]] = global[g];
         }
     }
+}
+
+/*
+ * 按 *MODAL DAMPING、全局 *DAMPING Rayleigh 和模态频率确定各阶模态阻尼比。
+ * 若当前步定义了 *MODAL DAMPING，则其 RAYLEIGH 数据行覆盖全局 *DAMPING，
+ * 直接模态阻尼区间覆盖区间内模态、未覆盖模态阻尼比为零；若未定义
+ * *MODAL DAMPING，则回退使用全局 *DAMPING 的 Rayleigh 系数。零频模态的
+ * Rayleigh 阻尼比按零处理。
+ * spec：分析请求；modes：频率模态结果；omega：各阶模态角频率；
+ * zeta：输出长度 mode_count 的阻尼比数组；error：错误对象。
+ * 返回值：成功返回 CCX_OK；直接阻尼模态号越界、阻尼比负或非有限、
+ * Rayleigh 阻尼比无效或内存不足返回相应错误码。
+ */
+static int modal_build_damping(const CcxAnalysisSpec *spec,
+                               const CcxEigenResult *modes,
+                               const double *omega, double *zeta,
+                               CcxError *error)
+{
+    ccx_int mode;
+
+    if (spec->modal_damping_defined && !spec->modal_damping_rayleigh) {
+        ccx_int range_index;
+
+        for (mode = 0; mode < modes->mode_count; ++mode) {
+            zeta[mode] = 0.0;
+        }
+        for (range_index = 0;
+             range_index < spec->modal_damping_range_count; ++range_index) {
+            const CcxModalDampingRange *range =
+                &spec->modal_damping_ranges[range_index];
+            ccx_int index;
+
+            if (range->high_mode > modes->mode_count) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "*MODAL DAMPING 模态号 %" PRId64
+                              " 超过存储模态数量 %" PRId64,
+                              range->high_mode, modes->mode_count);
+                return error->code;
+            }
+            for (index = range->low_mode; index <= range->high_mode;
+                 ++index) {
+                zeta[index - 1] = range->zeta;
+            }
+        }
+        for (mode = 0; mode < modes->mode_count; ++mode) {
+            if (!isfinite(zeta[mode]) || zeta[mode] < 0.0) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "模态阻尼比无效");
+                return error->code;
+            }
+        }
+        return CCX_OK;
+    }
+    {
+        double alpha;
+        double beta;
+
+        if (spec->modal_damping_defined) {
+            alpha = spec->modal_damping_alpha;
+            beta = spec->modal_damping_beta;
+        } else {
+            alpha = spec->rayleigh_alpha;
+            beta = spec->rayleigh_beta;
+        }
+        for (mode = 0; mode < modes->mode_count; ++mode) {
+            double lambda = modes->eigenvalues[mode];
+            double damping_ratio = 0.0;
+
+            if (omega[mode] > 1.0e-12) {
+                damping_ratio = (alpha + beta * lambda) / (2.0 * omega[mode]);
+                if (!isfinite(damping_ratio) || damping_ratio < 0.0) {
+                    ccx_error_set(error, CCX_ERR_MODEL, 0,
+                                  "模态 Rayleigh 阻尼比无效");
+                    return error->code;
+                }
+            }
+            zeta[mode] = damping_ratio;
+        }
+    }
+    return CCX_OK;
 }
 
 /*
@@ -508,7 +644,8 @@ int ccx_analyze_modal_dynamic(const CcxModel *model,
     }
     if (modal_model_has_dashpot(model)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "模态动力暂不支持阻尼器单元，仅支持无阻尼或全局 Rayleigh 阻尼");
+                      "模态动力暂不支持阻尼器单元，仅支持无阻尼、全局 "
+                      "Rayleigh 阻尼或 *MODAL DAMPING");
         return error->code;
     }
     status = ccx_analysis_validate_model(model, spec, error);
@@ -607,25 +744,10 @@ int ccx_analyze_modal_dynamic(const CcxModel *model,
             goto cleanup;
         }
         omega[mode] = sqrt(lambda);
-        zeta[mode] = 0.0;
-        if (omega[mode] > 1.0e-12) {
-            double damping_ratio =
-                (spec->rayleigh_alpha + spec->rayleigh_beta * lambda) /
-                (2.0 * omega[mode]);
-            if (!isfinite(damping_ratio) || damping_ratio < 0.0) {
-                ccx_error_set(error, CCX_ERR_MODEL, 0,
-                              "模态 Rayleigh 阻尼比无效");
-                status = error->code;
-                goto cleanup;
-            }
-            if (damping_ratio >= 1.0) {
-                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                              "模态阻尼比达到或超过 1，当前仅支持欠阻尼模态");
-                status = error->code;
-                goto cleanup;
-            }
-            zeta[mode] = damping_ratio;
-        }
+    }
+    status = modal_build_damping(spec, modes, omega, zeta, error);
+    if (status != CCX_OK) {
+        goto cleanup;
     }
     status = modal_initial_coordinates(model, spec, &system, modes, u_free,
                                        v_free, q, v, error);

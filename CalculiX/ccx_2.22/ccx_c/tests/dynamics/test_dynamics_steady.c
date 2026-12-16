@@ -985,8 +985,9 @@ void test_steady_state_output(void)
                             "P A R T I C I P A T I O N   F A C T O R S") &&
               count_lines_with(dat_path,
                                "P A R T I C I P A T I O N   F A C T O R S") ==
-                  3,
-          "稳态频响 DAT 应含特征值表、STEP 2 和每个频率点的参与坐标表");
+                  4,
+          "稳态频响 DAT 应含特征值表、模态质量表、STEP 2 和每个频率点的"
+          "参与坐标表");
     DYN_CHECK(count_lines_with(dat_path, "displacements (vx,vy,vz)") == 6 &&
               count_lines_with(dat_path, "rotations (rotx,roty,rotz)") == 6 &&
               count_lines_with(dat_path, "forces (fx,fy,fz)") == 6 &&

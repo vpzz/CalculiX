@@ -357,10 +357,6 @@ void test_modal_damping_parser_errors(void)
     static const char *const freq_step =
         "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*MODAL DAMPING\n1,0.02\n"
         "*END STEP\n";
-    static const char *const modal_fred =
-        "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n"
-        "*STEP\n*MODAL DYNAMIC\n0.1,1.\n"
-        "*MODAL DAMPING\n1,0.02\n*END STEP\n";
     static const char *const unknown_option =
         "*MODAL DAMPING,STRUCTURAL\n1,0.02\n";
     static const char *const both_options =
@@ -411,7 +407,6 @@ void test_modal_damping_parser_errors(void)
         {"modal_damping_outside.inp", outside_step, "未支持", 0},
         {"modal_damping_static.inp", static_step, "未支持", 0},
         {"modal_damping_freq.inp", freq_step, "未支持", 0},
-        {"modal_damping_modal_fred.inp", modal_fred, "未支持", 0},
         {"modal_damping_unknown.inp", unknown_option, "不支持", 1},
         {"modal_damping_both.inp", both_options, "互斥", 1},
         {"modal_damping_bad_modal.inp", bad_modal, "MODAL", 1},
