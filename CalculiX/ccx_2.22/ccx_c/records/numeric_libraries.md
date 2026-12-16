@@ -641,3 +641,10 @@
 
 - 阶段69未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数（`sqrt`/`atan`/`log`/`exp`/`fabs`/`isfinite` 等）。接触弹簧能量仅进行标量压力规律解析/梯形积分乘以既有从节点代表面积，不新增矩阵求解或积分库调用；线性扩展 law 2 使用实现内解析原函数，表格 law 3 为 O(表格点数) 标量梯形累加；接触力统计为 O(选中状态数) 标量面积加权力、力矩、重心、平均法向与切向力大小的累加，输出格式化使用 `fprintf`/`%13.6E` 标量。
 - 数值数据完全存放在既有 `CcxContactNodeState`/`CcxContactStatus` 固定字段中，不新增动态分配；测试文件 `tests/core/test_core_contact_print.c` 与 `tests/contact/test_contact_energy_force.c` 仅使用 C 标准库字符串/文件/数学函数与既有断言框架，未创建线程，保持 SPOOLES/ARPACK 为唯一外部数值库。
+
+
+## 阶段70稳态频响 PSTRESS 输出的数值实现登记
+
+- 阶段70未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数（`sqrt`/`atan`/`fabs` 等）。`PSTRESS` 幅值/相位在 `src/output/output_frd_steady.c` 中复用阶段66静态 `steady_frd_magnitude_phase` 对每个节点六个应力复分量做标量 `sqrt`/`atan` 运算，相位规则与 `PDISP` 完全相同；不调用 `atan2` 或外部数学库。节点应力数值复用既有 `ccx_analysis_evaluate_linear_results`（线性弹性积分点结果与节点外推/平均，无新增线性代数求解、迭代或矩阵分解）。
+- 新增输出仅扩展 `write_frd_steady_file` 的遍历/文本写出：`has_el_file` 纳入 `el_file_phs`，每频率点将 `PSTRESS` 的 12 个分量（6 幅值 + 6 相位）按旧 FRD 列宽用 `write_text`/`%12.5E` 写出两行节点记录；未增加任何数值积分、矩阵运算或动态内存分配（仅使用栈上 6+6 标量数组）。均复用 `FILE*` 文本输出与既有错误返回/生命周期。
+- 测试与验证：新增 `tests/core/test_core_steady_phs.c` 与 `tests/dynamics/test_dynamics_steady_phs.c` 仅使用 C 标准库字符串/数学函数与既有断言框架；未新增 Python 依赖或修改官方比较脚本/容差；保持 SPOOLES/ARPACK 为唯一外部数值库，保持无 OpenMP/pthread。

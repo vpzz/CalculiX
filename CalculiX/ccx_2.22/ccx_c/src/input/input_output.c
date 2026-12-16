@@ -47,6 +47,10 @@ int parse_el_print_data(CcxParserState *state, char *fields[], int count)
                 return state->error->code;
             }
             state->spec->el_print_coord = 1;
+        } else if (ccx_names_equal(fields[i], "PHS")) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*EL PRINT 的 PHS 输出尚未实现");
+            return state->error->code;
         } else {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                           "*EL PRINT 不支持输出项 %s", fields[i]);
@@ -184,8 +188,9 @@ int parse_node_file_data(CcxParserState *state, char *fields[],
 }
 
 /*
- * 解析 *EL FILE 的一行输出分量，支持 S、E、PEEQ、节点外推标记 NOE 和动态
- * 应变能 ENER，CENT 离心力输出明确拒绝。
+ * 解析 *EL FILE 的一行输出分量，支持 S、E、PEEQ、节点外推标记 NOE、
+ * 仅用于稳态频响步的应力幅值/相位 PHS 和动态应变能 ENER，CENT 离心力
+ * 输出明确拒绝。
  * state：解析器状态；fields：数据字段；count：字段数量。
  * 返回值：成功返回 CCX_OK，出现未支持分量返回 CCX_ERR_UNSUPPORTED。
  */
@@ -213,6 +218,14 @@ int parse_el_file_data(CcxParserState *state, char *fields[], int count)
             state->spec->el_file_peeq = 1;
         } else if (ccx_names_equal(fields[i], "NOE")) {
             state->spec->el_file_noe = 1;
+        } else if (ccx_names_equal(fields[i], "PHS")) {
+            if (!state->spec->has_steady_state) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                              "*EL FILE 的 PHS 输出仅支持 "
+                              "*STEADY STATE DYNAMICS 分析步");
+                return state->error->code;
+            }
+            state->spec->el_file_phs = 1;
         } else if (ccx_names_equal(fields[i], "ENER")) {
             if (state->spec->has_steady_state) {
                 ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
@@ -453,7 +466,7 @@ int handle_node_file(CcxParserState *state, const CcxKeyword *keyword)
 
 /*
  * 处理 *EL FILE 关键字：建立单元应力/应变文件输出请求；稳态频响步支持
- * E、S 与 NOE，FREQUENCY 选项在稳态频响步仍明确拒绝。
+ * E、S、PHS 与 NOE，FREQUENCY 选项在稳态频响步仍明确拒绝。
  * state：解析器状态；keyword：关键字结构。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */

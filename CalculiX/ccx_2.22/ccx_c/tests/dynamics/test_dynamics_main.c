@@ -69,6 +69,10 @@ int main(int argc, char *argv[])
     test_steady_frd_minimal_order();
     test_steady_frd_solid_components();
     test_steady_frd_errors_and_write_failure();
+    test_steady_phs_truss_phases();
+    test_steady_phs_solid_components();
+    test_steady_phs_combinations();
+    test_steady_phs_errors_and_write_failure();
     test_steady_base_motion_sdof_displacement();
     test_steady_base_motion_sdof_acceleration();
     test_steady_base_motion_sdof_damping();

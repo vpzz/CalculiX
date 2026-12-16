@@ -287,11 +287,85 @@ failure:
 }
 
 /*
+ * 写出稳态频响 FRD 节点应力幅值/相位块 PSTRESS，每节点输出 12 个分量：
+ * MAGXX 到 MAGZX 与 PHAXX 到 PHAZX。幅值和相位由实部/虚部节点平均应力
+ * 按 FRD 分量顺序（XX、YY、ZZ、XY、YZ、ZX）换算，相位规则与 PDISP 一致。
+ * model：模型；real_result：实部线性节点结果；imag_result：虚部线性节点
+ * 结果；file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，结果缺失返回 CCX_ERR_MODEL，写入失败返回
+ * CCX_ERR_IO。
+ */
+static int steady_frd_write_pstress_block(const CcxModel *model,
+                                          const CcxStaticResult *real_result,
+                                          const CcxStaticResult *imag_result,
+                                          FILE *file, CcxError *error)
+{
+    static const int component_order[6] = {0, 1, 2, 3, 5, 4};
+    size_t i;
+    int c;
+
+    if (real_result->nodal_stress == NULL ||
+        imag_result->nodal_stress == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "稳态频响 FRD 应力幅相结果数组缺失");
+        return error->code;
+    }
+    if (write_text(file,
+                   " -4  PSTRESS    12    1\n"
+                   " -5  MAGXX       1   14    1    1\n"
+                   " -5  MAGYY       1   14    2    2\n"
+                   " -5  MAGZZ       1   14    3    3\n"
+                   " -5  MAGXY       1   14    1    2\n"
+                   " -5  MAGYZ       1   14    2    3\n"
+                   " -5  MAGZX       1   14    3    1\n"
+                   " -5  PHAXX       1   14    1    1\n"
+                   " -5  PHAYY       1   14    2    2\n"
+                   " -5  PHAZZ       1   14    3    3\n"
+                   " -5  PHAXY       1   14    1    2\n"
+                   " -5  PHAYZ       1   14    2    3\n"
+                   " -5  PHAZX       1   14    3    1\n") == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < (size_t)model->node_count; ++i) {
+        double magnitude[6];
+        double phase[6];
+
+        for (c = 0; c < 6; ++c) {
+            size_t component = (size_t)component_order[c];
+
+            steady_frd_magnitude_phase(
+                real_result->nodal_stress[i * 6 + component],
+                imag_result->nodal_stress[i * 6 + component],
+                &magnitude[c], &phase[c]);
+        }
+        if (write_text(file,
+                       " -1%10" PRId64 "%12.5E%12.5E%12.5E%12.5E%12.5E"
+                       "%12.5E\n"
+                       " -2          %12.5E%12.5E%12.5E%12.5E%12.5E"
+                       "%12.5E\n",
+                       model->nodes[i].id, magnitude[0], magnitude[1],
+                       magnitude[2], magnitude[3], magnitude[4],
+                       magnitude[5], phase[0], phase[1], phase[2],
+                       phase[3], phase[4], phase[5]) == EOF) {
+            goto failure;
+        }
+    }
+    if (write_text(file, " -3\n") == EOF) {
+        goto failure;
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入稳态频响 FRD 应力幅相块失败");
+    return error->code;
+}
+
+/*
  * 写出稳态频响完整 FRD 文件：网格、逐频率点的实部/虚部结果块
  * （DISP/DISPI、ROT/ROTI、STRESS/STRESSI、TOSTRAIN/TOSTRAII、
- * FORC/FORCI）以及位移幅值/相位块 PDISP，最后写出结束标记。
- * 每个结果块前写出 1PSTEP/100CL 头；同一频率点各块使用相同 kode，
- * kode 为存储模态数量加频率点序号加一。
+ * FORC/FORCI）、位移幅值/相位块 PDISP 及请求时的应力幅值/相位块 PSTRESS，
+ * 最后写出结束标记。每个结果块前写出 1PSTEP/100CL 头；同一频率点各块
+ * 使用相同 kode，kode 为存储模态数量加频率点序号加一。
  * model：模型；spec：分析请求；result：稳态频响结果；file：输出文件；
  * error：错误对象。
  * 返回值：成功返回 CCX_OK，线性结果计算或写入失败返回相应错误码。
@@ -307,7 +381,8 @@ int write_frd_steady_file(const CcxModel *model,
     size_t global_dof_count = (size_t)model->node_count * 6;
     int has_node_file = spec->node_file_u || spec->node_file_rot ||
                         spec->node_file_rf || spec->node_file_pu;
-    int has_el_file = spec->el_file_s || spec->el_file_e;
+    int has_el_file = spec->el_file_s || spec->el_file_e ||
+                      spec->el_file_phs;
     ccx_int block_counter = 1;
     ccx_int frequency_index;
     int status;
@@ -512,6 +587,18 @@ int write_frd_steady_file(const CcxModel *model,
             }
             status = steady_frd_write_pdisp_block(
                 model, displacement_real, displacement_imag, file, error);
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
+        }
+        if (has_results && spec->el_file_phs) {
+            status = steady_frd_step_header(model, block_counter++, kode,
+                                            time, file, error);
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
+            status = steady_frd_write_pstress_block(
+                model, &real_result, &imag_result, file, error);
             if (status != CCX_OK) {
                 goto cleanup;
             }

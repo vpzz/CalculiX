@@ -359,6 +359,7 @@ static void steady_clear_frequency_outputs(CcxAnalysisSpec *spec)
     spec->node_file_frequency = 1;
     spec->el_file_s = 0;
     spec->el_file_e = 0;
+    spec->el_file_phs = 0;
     spec->el_file_peeq = 0;
     spec->el_file_noe = 0;
     spec->el_file_ener = 0;
@@ -898,7 +899,7 @@ int ccx_analyze_steady_state(const CcxModel *model,
         spec->contact_print_cfn || spec->contact_print_cfs) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "稳态频响不支持该文件或接触输出分量，仅支持 *NODE FILE "
-                      "的 U/ROT/RF/PU 与 *EL FILE 的 E/S");
+                      "的 U/ROT/RF/PU 与 *EL FILE 的 E/S/PHS");
         return error->code;
     }
     if (spec->node_print_nt || spec->node_print_v || spec->el_print_peeq ||

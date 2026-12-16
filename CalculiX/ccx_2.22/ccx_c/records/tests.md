@@ -1,4 +1,4 @@
-# 阶段1至阶段9及阶段10至阶段69扩展测试登记与运行状态
+# 阶段1至阶段9及阶段10至阶段70扩展测试登记与运行状态
 
 当前阶段状态、未提交改动和下一次会话的接续入口见 `records/status.md`。
 
@@ -16,7 +16,7 @@ make -C CalculiX/ccx_2.22/ccx_c test
 
 - 测试程序输出的“X 项检查”是 `tests/core/`、`tests/solids/`、`tests/structures/`、`tests/eigen/`、`tests/nlgeom/`、`tests/material/`、`tests/contact/`、`tests/dynamics/` 各测试程序（阶段52前为单个 `test_<name>.c`）中 `CHECK`/`REQUIRE` 宏实际执行的断言次数，以及 `tests/beam_section/test_beam_section.c` 和 `tests/hyperelastic/test_hyperelastic.c` 自身的检查次数；不是测试算例数量，也不是官方算例数量。
 - 很多检查位于单元、节点、自由度或积分点循环内部，因此一次测试函数会累计大量检查。例如 `test_structures` 程序有多个测试函数，当前累计 11721 次断言检查。
-- 当前干净构建后自建测试的断言次数为：`test_core` 2106、`test_solids` 10593、`test_structures` 11721、`test_eigen` 1958、`test_nlgeom` 6528、`test_material` 6405、`test_contact` 595、`test_dynamics` 3563、`test_beam_section` 78、`test_hyperelastic` 2511，合计 46058 次（阶段69更新）。
+- 当前干净构建后自建测试的断言次数为：`test_core` 2175、`test_solids` 10593、`test_structures` 11721、`test_eigen` 1958、`test_nlgeom` 6528、`test_material` 6405、`test_contact` 595、`test_dynamics` 5830、`test_beam_section` 78、`test_hyperelastic` 2511，合计 48394 次（阶段70更新）。
 - 官方算例由 `tests/run_official_truss.sh`、`tests/run_official_solids.sh`、`tests/run_official_structures.sh`、`tests/run_official_eigen.sh`、`tests/run_official_nlgeom.sh`、`tests/run_official_dynamics.sh` 和 `tests/run_official_pipe.sh` 单独运行，每个比较项输出独立 `PASS`，不计入上述自建断言次数。
 - 阶段9集成检查由 `tests/check_phase9_integration.py` 运行，输出 4 组 `PASS`，不计入上述 C 断言次数，也不计入官方算例比较项。
 
@@ -947,3 +947,12 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 计数：按 10 个测试程序实际输出 `test_core` 2037→2106（+69）、`test_contact` 493→595（+102），其余 `test_solids` 10593、`test_structures` 11721、`test_eigen` 1958、`test_nlgeom` 6528、`test_material` 6405、`test_dynamics` 3563、`test_beam_section` 78、`test_hyperelastic` 2511 不变；自建断言合计 45887→46058（+171）。
 - 官方检索与验证：检索 `CalculiX/ccx_2.22/test/*.inp` 中含 `*CONTACT PRINT` 或 `CELS`/`CNUM`/`CF` 的算例：`contact5.inp` 使用 `TYPE=SURFACE TO SURFACE`、NLGEOM、C3D20、摩擦与 `*NODE PRINT,TOTALS=ONLY` 和 `CF`；`contactenergy.inp` 使用 `TYPE=SURFACE TO SURFACE` 与 `*CONTACT PRINT,TOTALS=YES`（TOTALS 选项未支持）；`contact18.inp` 在两个 `*STEP,NLGEOM` 步中第二步使用 `*DYNAMIC,EXPLICIT` 并请求 `CELS` 与 `*CONTACT FILE`（显式动力与多步未支持）；其余 `friction*`/`metalforming`/`thread` 使用未支持的 `NSET`/`set` 选项或接触输出分量；均无仅依赖本实现已支持功能的独立 `CELS`/`CNUM`/`CF` 自动算例，故未新增官方算例，保持官方算例 47 个、脚本实际 PASS 比较 103 项、`make test` 总 PASS 行 107（含阶段9集成检查 4 行）。
 - 验证：普通干净构建 `make -C CalculiX/ccx_2.22/ccx_c clean` 后完整 `make test` 无警告通过（自建 46058 项、官方 47 个算例/103 项 PASS 比较/总 PASS 行 107、阶段9集成检查 4 组全部通过）；`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"` 完整 `make test` 退出码 0 无 sanitizer 报错；恢复普通干净构建后再次完整 `make test` 通过。
+
+
+## 阶段70稳态频响 `*EL FILE,PHS` / `PSTRESS` 测试
+
+- 新增测试源文件并登记构建/入口：`tests/core/test_core_steady_phs.c`（322 行，加入 `CORE_TEST_SOURCES`，原型/调用加入 `tests/core/test_core_common.h`、`tests/core/test_core_main.c`）、`tests/dynamics/test_dynamics_steady_phs.c`（855 行，加入 `DYNAMICS_TEST_SOURCES`，原型/调用加入 `tests/dynamics/test_dynamics_common.h`、`tests/dynamics/test_dynamics_main.c`）。
+- `test_core` 新增 3 个测试函数（`test_steady_phs_parser_positive`、`test_steady_phs_parser_errors`、`test_steady_phs_reset_and_validation`）：稳态 `*EL FILE` 接受大小写不敏感的 `PHS`、与 `S`/`E`/`NOE` 组合、仅 `PHS`、与 `*NODE FILE PU`/`*NODE PRINT`/`*EL PRINT` 共存、缺省频率 1；错误边界覆盖静力/动力/频率/屈曲/模态动力步 `PHS` 拒绝、`*EL PRINT,PHS` 未实现、空块、仅 `NOE` 的完整性失败、未知分量 `BOGUS`、稳态 `FREQUENCY=`、`OUTPUT=2D`、重复 `*EL FILE`、不支持 `NSET` 选项；第二分析步复位（第一步频率存储 `S`/`E` 被清除、第二步仅保留 `PHS` 或 `S`）、静力预载步后第二分析步清空文件请求、非稳态 `el_file_phs` 模型校验拒绝与稳态模型校验放行。覆盖 `*EL FILE`/`*NODE FILE` 既有稳态解析回归保持。
+- `test_dynamics` 新增 4 个测试函数（`test_steady_phs_truss_phases`、`test_steady_phs_solid_components`、`test_steady_phs_combinations`、`test_steady_phs_errors_and_write_failure`）：两节点 T3D2 桁架在共振以下（实部正、虚部负、相位负）、共振以上（实部负、虚部负、相位 >180 度）、纯正/负虚载荷（`|re|<1e-10` 得 ±90 度）、微小载荷（幅值 <1e-10 相位 0）场景下检查 `PSTRESS` 块头/12 分量说明行逐字符/每节点两行 12 分量/节点行顺序/每频率点块数/幅值与相位同 `STRESS`/`STRESSI` 换算一致，以及桁架非轴向分量零幅值零相位；8 节点 C3D8 实体含实部+虚部不均匀复载荷与 Rayleigh 阻尼，验证每频率点 12 个块顺序 `DISP/ROT/STRESS/TOSTRAIN/FORC/DISPI/ROTI/STRESSI/TOSTRAII/FORCI/PDISP/PSTRESS`、头字段、PSTRESS 与 STRESS/STRESSI 幅相换算一致及多节点非均匀复应力；组合请求 `仅 PHS`、`S+PHS`、`NOE+PHS`、`PU+PHS` 的块顺序/数量/头字段/数值一致；非稳态静力/频率/模态动力解析拒绝、稳态 `NSET` 选项拒绝、输出目录不存在时 `CCX_ERR_IO`；既有 `PDISP`/`TOSTRAIN`/稳态 FRD 全部测试回归。
+- 计数与官方：自建断言实际合计 46058→48394 项（`test_core` 2106→2175 新增 69 项；`test_dynamics` 3563→5830 新增 2267 项；其余 `test_solids` 10593、`test_structures` 11721、`test_eigen` 1958、`test_nlgeom` 6528、`test_material` 6405、`test_contact` 595、`test_beam_section` 78、`test_hyperelastic` 2511 不变，共新增 2336 项）；官方检索 `CalculiX/ccx_2.22/test/` 仅 `multistage_radial.inp`（`**PHS`）与 `segment.inp`（`**S,PHS,ENER,NOE,MAXS`）含 `PHS` 且均为注释行并依赖循环对称等未支持功能，`beamdy20` 仅 `PU`+`E`，无独立可用官方 `PHS` 算例，未新增官方自动算例；官方算例保持 47 个、脚本实际 PASS 比较 103 项、`make test` 总 PASS 行 107（含阶段9集成检查 4 行），阶段9集成检查 4 组通过。
+- 验证：普通干净构建 `make -C CalculiX/ccx_2.22/ccx_c clean` 后完整 `make test` 无警告通过；ASan/UBSan（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer"`、`CFLAGS="-O1 -g"`）完整 `make test` 退出码 0 无 sanitizer 报错；恢复普通干净构建后再次完整 `make test` 通过。

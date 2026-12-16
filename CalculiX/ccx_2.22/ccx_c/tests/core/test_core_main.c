@@ -45,6 +45,9 @@ int main(int argc, char **argv)
     test_steady_state_parser_errors();
     test_steady_file_parser_positive();
     test_steady_file_parser_errors();
+    test_steady_phs_parser_positive();
+    test_steady_phs_parser_errors();
+    test_steady_phs_reset_and_validation();
     test_modal_damping_parser_errors();
     test_structural_damping_parser();
     test_expansion_anisotropic_parser_positive();

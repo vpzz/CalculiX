@@ -398,6 +398,7 @@ static void reset_second_step_requests(CcxParserState *state)
     spec->node_file_frequency = 1;
     spec->el_file_s = 0;
     spec->el_file_e = 0;
+    spec->el_file_phs = 0;
     spec->el_file_peeq = 0;
     spec->el_file_noe = 0;
     spec->el_file_ener = 0;

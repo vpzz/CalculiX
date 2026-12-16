@@ -343,7 +343,8 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
     if (spec->node_print_nt || spec->node_print_rf || spec->node_print_v ||
         spec->el_print_peeq || spec->el_print_cent || spec->el_print_coord ||
         spec->node_file_nt || spec->node_file_rf || spec->node_file_v ||
-        spec->node_file_pu || spec->el_file_peeq || spec->el_file_ener) {
+        spec->node_file_pu || spec->el_file_phs || spec->el_file_peeq ||
+        spec->el_file_ener) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "模态或屈曲步暂不支持该输出分量：仅支持 *NODE PRINT/FILE "
                       "的 U、ROT 与 *EL PRINT/FILE 的 S、E");

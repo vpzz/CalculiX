@@ -775,6 +775,12 @@ int ccx_analysis_validate_model(const CcxModel *model,
                       "*STEADY STATE DYNAMICS 分析步");
         return error->code;
     }
+    if (spec->el_file_phs && !spec->has_steady_state) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "*EL FILE 的 PHS 输出仅支持 "
+                      "*STEADY STATE DYNAMICS 分析步");
+        return error->code;
+    }
     if (spec->steady_base_motion_count > 0 && !spec->has_steady_state &&
         !spec->has_modal_dynamic) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,

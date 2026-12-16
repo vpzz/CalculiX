@@ -105,6 +105,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_modal_dynamic.c \
 	tests/core/test_core_steady_state.c \
 	tests/core/test_core_steady_file.c \
+	tests/core/test_core_steady_phs.c \
 	tests/core/test_core_anisotropic_expansion.c \
 	tests/core/test_core_dashpot.c \
 	tests/core/test_core_load_case.c \
@@ -221,6 +222,7 @@ DYNAMICS_TEST_SOURCES = \
 	tests/dynamics/test_dynamics_steady_complex_loads.c \
 	tests/dynamics/test_dynamics_steady_boundary.c \
 	tests/dynamics/test_dynamics_steady_frd.c \
+	tests/dynamics/test_dynamics_steady_phs.c \
 	tests/dynamics/test_dynamics_steady_base_motion.c \
 	tests/dynamics/test_dynamics_modal_base_motion.c \
 	tests/dynamics/test_dynamics_main.c
