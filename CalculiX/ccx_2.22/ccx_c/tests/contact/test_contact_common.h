@@ -133,5 +133,9 @@ void test_contact_totals_yes_dat(void);
 void test_contact_totals_only_dat(void);
 void test_contact_totals_filters_zero_and_inactive(void);
 void test_contact_file_cels_frd(void);
+void test_contact_2d_parser_and_areas(void);
+void test_contact_2d_rejections(void);
+void test_contact_2d_blocks(void);
+void test_contact_2d_sliding_gap_output(void);
 
 #endif /* TEST_CONTACT_COMMON_H */

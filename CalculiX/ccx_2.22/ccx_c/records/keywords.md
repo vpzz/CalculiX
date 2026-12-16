@@ -277,3 +277,11 @@
 
 - `*DLOAD`/`*DSLOAD` 压力（`Pn`/`P`、面或边压力）在 `*STEP,NLGEOM` 三维实体与二维平面/轴对称实体上改为随动压力：作用在当前构型变形后表面，方向为当前外法向反向（符号约定不变），大小按当前面积/当前边长（平面厚度仍按参考/节点插值厚度，轴对称按当前半径 `2*pi*r`）积分；`*DLOAD,AMPLITUDE`、无振幅时间 ramp、`P?NP` 节点驱动压力（约束指定位移及边界振幅/时间 ramp）仍按既有框架缩放，`*DSLOAD` P?NP 继续拒绝。
 - 线性静力及无 NLGEOM 的材料非线性/接触/绑定路径压力仍按参考构型死载荷；壳/梁在 `*STEP,NLGEOM` 下的压力仍保持既有参考构型语义（本阶段未改为随动，限制见 limitations.md）；`*DLOAD`/`*DSLOAD` 的 P 标签解析、面号/线边编号、P?NP 节点约束校验与动力/模态/稳态拒绝规则不变。历史关键字表原文保留，以本节为准。
+
+## 阶段100 二维/轴对称节点-面接触关键字更新
+
+- `*SURFACE,TYPE=ELEMENT`：二维实体 2 节点/3 节点线边现在可作为 `*CONTACT PAIR` 主面或从面（此前二维线边仅用于 `*DSLOAD` 压力）；二维线边节点顺序沿用单元面映射（三角形/四边形边为两端点，三节点二次边顺序为两端点后跟中点），法向由单元面 orientation 自动外翻。
+- `*SURFACE,TYPE=NODE`：二维平面/轴对称实体节点集可作为节点-面接触从面，从节点代表面积按 tributary 长度乘厚度或 `2πr`。
+- `*CONTACT PAIR`：`TYPE=NODE TO SURFACE` 在二维实体小应变路径支持非绑定接触（主面线边、从面节点/线边）；不支持 `SURFACE TO SURFACE`、二维 `*TIE`、二维 `NLGEOM`、二维接触+材料非线性/温度、二维与三维混合接触，均明确报错。
+- `*SURFACE BEHAVIOR` / `*FRICTION` / `*CLEARANCE`：既有 HARD/LINEAR/EXPONENTIAL/TABULAR、摩擦和间隙调整语义在二维接触上保持一致。
+- `*CONTACT PRINT`/`*CONTACT FILE`：CDIS/CSTR/CELS/CNUM/CF/CFN/CFS 与 CDISP/CSTRESS/CELS 在二维状态可用，面外分量为零，面积/能量按二维厚度或 `2πr` 测度；`TOTALS` 与既有非静力限制保持。历史关键字表原文保留，以本节为准。

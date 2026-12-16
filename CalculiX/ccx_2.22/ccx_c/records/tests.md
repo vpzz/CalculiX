@@ -1189,3 +1189,10 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 官方比较：`tests/run_official_solids.sh` 追加 `beamnh`；`tests/compare_solid_examples.py` 新增 `beamnh` 位移相对容差 `3.0e-3`（注释说明旧参考默认收敛容差/加密复算证据），应力沿用默认容差通过。实测位移最大绝对差 `2.958e-3`、最大相对差 `2.090e-3`；单元平均应力最大绝对差 `3.972e-3`、显著应力分量最大相对差约 `1.982e-3`；约束节点反力与旧参考内部节点力人工对照最大绝对差 `4.818e-4`（旧参考 forces 块为非残差内部节点力约定，脚本与项目现有能力不比较 forces）。官方算例 96→97 个、脚本实际 PASS 比较 203→205 项、`make test` 总 PASS 行 207→209（含阶段9集成检查 4 行）。
 - 计数：自建断言 52047→52187 项（`test_core` 3200、`test_solids` 11596→11727、`test_structures` 12002、`test_eigen` 1990、`test_nlgeom` 6564→6573、`test_material` 6586、`test_contact` 693、`test_dynamics` 6827、`test_beam_section` 78、`test_hyperelastic` 2511）。
 - 验证：普通干净构建完整 `make test`（209 PASS 行）、ASan/UBSan（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）完整 `make test` 退出码 0 无 sanitizer 报错、恢复普通干净构建再次完整 `make test` 均通过；阶段9集成检查 4 组通过；未创建提交或推送。
+
+## 阶段100 二维/轴对称实体节点-面接触测试记录
+
+- 新增 `tests/contact/test_contact_2d.c`（646 行，登记 `tests/contact/test_contact_common.h`、`test_contact_main.c` 与 `Makefile`），含 `test_contact_2d_parser_and_areas`（平面应变节点-面接触解析、CPS4 节点厚度加权面积、CPS8R 三节点线边主面/元素从面面积）、`test_contact_2d_rejections`（二维 TIE、NLGEOM+接触、塑性+接触、温度+接触、二维/三维混合、无效面标签）、`test_contact_2d_blocks`（平面应变线弹性与 HARD 接触解析压力/间隙/位移/反力、平面应力 0.5 厚度面积与反力、CAX4 轴对称 `π/2π` 面积与 `4/3`/`5/6` 压力/`3π` 总反力解析、摩擦粘着切向力平衡）、`test_contact_2d_sliding_gap_output`（摩擦滑动/粘着阈值与 z 自由度零装配、DAT/FRD 接触输出及面外零分量、初始间隙 0.01 分离与闭合解析）。
+- 计数：`test_contact` 693→758 项（+65）；自建断言合计 52187→52252 项（`test_core` 3200、`test_solids` 11727、`test_structures` 12002、`test_eigen` 1990、`test_nlgeom` 6573、`test_material` 6586、`test_contact` 758、`test_dynamics` 6827、`test_beam_section` 78、`test_hyperelastic` 2511）。
+- 官方检索：`test/ring1`–`ring4`（面-面接触、NLGEOM、温度/热膨胀、耦合温度-位移/生热）、`bolt`（CAX8R/CPS8R、NLGEOM、EXPONENTIAL、温度）、`plate`（CPS8R、NLGEOM、面-面）、`thread`（面-面、预应力截面、TIE/EQUATION）均依赖未支持或大组合，未新增官方自动比较；官方算例保持 97 个、脚本实际 PASS 比较 205 项、`make test` 总 PASS 行 209（含阶段9集成检查 4 行）。
+- 验证：普通干净构建完整 `make test`（209 PASS 行）通过；ASan/UBSan 完整 `make test` 退出码 0 无 sanitizer 报错；恢复普通干净构建再次完整 `make test` 通过；阶段9集成检查 4 组通过；既有 3D 接触/绑定全部回归。

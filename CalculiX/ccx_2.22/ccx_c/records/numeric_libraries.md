@@ -822,3 +822,9 @@
 - 阶段99未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库函数（`fabs`/`sin`/`sqrt`/`isfinite`/`memset` 等）；随动压力残差与解析载荷切线均在既有面/边高斯积分循环内逐点 O(面节点数^2) 计算，切线复用既有 `workspace->local_k` 与稀疏条目散射路径，无新增线性求解器或迭代算法；三维稠密路径使用完整非对称切线（`nl_dense_solve`），SPOOLES 路径对称化后求解；索引/计数保持 64 位整数，矩阵偏移与字节数使用 `size_t`。
 - 内存与所有权：未新增工作区动态数组或持久状态；`CcxSolidGeometry` 仍提供参考坐标与节点厚度，当前坐标在 `solid_loads.c` 内按当前位移临时展开到定长栈数组（`current[8][3]`、形状/法向导数数组）；压力切线由 `ccx_solid_pressure_load_follower` 写入调用方提供的 `local_k` 缓冲区，载荷装配与切线装配复用既有 `workspace->u_global`/`local_u`/`local_f`/`local_k`；未修改材料历史、接触或结果数组分配。
 - 测试/脚本：新增 `tests/solids/test_solids_follower_pressure.c`（316 行）与 `tests/nlgeom/test_nlgeom_follower_pressure.c`（119 行）仅使用既有测试框架/标准库；更新既有 nlgeom 压力检查使用当前节点位移计算当前投影/面积；`tests/compare_solid_examples.py` 仅为 `beamnh` 增加位移相对容差条目，仍仅用 Python 标准库 `math`/`sys`/`pathlib` 与 `math.isclose`；`tests/run_official_solids.sh` 追加 `beamnh` 只读循环项；不新增第三方依赖。
+
+## 阶段100 二维接触数值库与实现约定
+
+- 未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库（`sqrt`/`fabs`/`isfinite`/`calloc`/`free` 等）；二维接触几何在 `contact_geometry.c` 内使用 2/3 点 Gauss 积分、1D Newton 线投影（最多 24 次迭代/候选点）和 `2πr` 常数；接触律、组装和求解复用既有 3x3 局部切线、节点/主面局部自由度数组与稀疏/稠密求解路径，无新迭代算法。
+- 索引与内存：节点/单元/接触计数保持 64 位整数，字节数和数组偏移使用 `size_t`；新增 `CcxContactPairCache.dimension2/axisymmetric` 标志；二维线边积分与从节点面积计算只使用调用方缓存的 `slave_areas` 数组，不新增工作区持久数组；`contact_surface_planar_dimension` 置于新增 `src/contact/contact_geometry_dim.c`（156 行），避免单源超过约 1500 行。
+- 测试：新增 `tests/contact/test_contact_2d.c`（646 行）仅使用既有接触测试框架与标准库，无第三方依赖；未新增脚本或修改官方比较脚本。

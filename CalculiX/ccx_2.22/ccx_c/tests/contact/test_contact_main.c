@@ -42,6 +42,10 @@ int main(int argc, char *argv[])
     test_contact_totals_only_dat();
     test_contact_totals_filters_zero_and_inactive();
     test_contact_file_cels_frd();
+    test_contact_2d_parser_and_areas();
+    test_contact_2d_rejections();
+    test_contact_2d_blocks();
+    test_contact_2d_sliding_gap_output();
     if (g_ct_failures == 0) {
         printf("接触非线性测试通过：%d 项检查\n", g_ct_checks);
     } else {

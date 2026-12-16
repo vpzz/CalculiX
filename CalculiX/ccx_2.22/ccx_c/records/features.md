@@ -1110,3 +1110,11 @@
 - 官方 beamnh：`tests/run_official_solids.sh` 加入 `beamnh`（C3D20R + Neo-Hooke + NLGEOM + 顶面 P2=-2 吸力），`tests/compare_solid_examples.py` 为 `beamnh` 增加位移相对容差 `3.0e-3`（官方参考由旧程序默认非线性收敛容差生成，末增量力残差约 0.39%、位移修正约 1.27%，本实现收敛至约 1e-8 残差，位移最大绝对差 `2.958e-3`/最大相对差 `2.090e-3`、单元平均应力最大绝对差 `3.972e-3`、显著应力相对差约 `1.982e-3`；旧程序加密增量复算结果与本实现差异约 `2e-4`，证实差异来自参考收敛精度而非随动压力/Neo-Hooke 公式）。脚本既有算例逻辑与容差不变；旧参考 forces 块为旧程序内部节点力约定（总和为 0），项目 `RF` 为残差/反力约定，脚本不比较 forces，约束节点反力人工对照最大绝对差 `4.818e-4`。
 - 测试：新增 `tests/solids/test_solids_follower_pressure.c`（316 行，覆盖 26 种三维/二维/轴对称实体零位移退化、10 种代表单元一致切线中心差分与对称化、三维仿射变形当前面积法向、二维当前边长/法向、轴对称当前半径缩放）与 `tests/nlgeom/test_nlgeom_follower_pressure.c`（119 行，覆盖 Neo-Hooke 压缩随动压力当前面积/反力/区别于死载荷收敛与 P2NP 和等效 P2 大变形一致性）；更新 `tests/nlgeom/test_nlgeom_2d_loads.c`、`test_nlgeom_2d_reduced.c`、`test_nlgeom_2d_hyperelastic_cases.c`、`test_nlgeom_2d_reduced_hyperelastic_analytical.c` 中旧死载荷压力合力检查为当前顶边水平投影/当前面积随动压力检查，不削弱验证；自建断言合计 52047→52187 项。
 - 官方计数与验证：官方算例 96→97 个、脚本实际 PASS 比较 203→205 项、`make test` 总 PASS 行 207→209（含阶段9集成检查 4 行）；普通干净构建完整测试、ASan/UBSan（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）完整测试及恢复普通干净构建再测均通过；另以 1944 自由方程三维网格人工验证 SPOOLES 稀疏路径随动压力收敛。
+
+## 阶段100 二维/轴对称实体节点-面接触
+
+- 支持范围：二维平面应力/平面应变 `CPS3/CPS4/CPS4R/CPS6/CPS8/CPS8R`、`CPE3/CPE4/CPE4R/CPE6/CPE8/CPE8R` 与轴对称 `CAX3/CAX4/CAX4R/CAX6/CAX8/CAX8R` 的小应变节点-面接触非线性静力，沿用既有 HARD/LINEAR（含扩展 arctan）/EXPONENTIAL/TABULAR 压力-过盈律、库仑摩擦、`*CLEARANCE`、接触能/力与结果输出。
+- 主/从面：`*SURFACE,TYPE=ELEMENT` 支持二维实体 2 节点/3 节点线边（含 3 节点二次边）作为主面，从面支持节点面 `*SURFACE,TYPE=NODE` 与二维单元线边；主面投影在线边参考域 `r∈[-1,1]` 做最近点 Newton 搜索，面内法向 `(t_y,-t_x)` 按单元面 orientation 自动外翻；接触对检测二维/三维及平面/轴对称混合并拒绝。
+- 接触面积与自由度：平面从节点代表面积为 tributary 长度乘截面/节点厚度，轴对称为 tributary 长度乘节点半径处 `2πr`（线边主面面积测度按 `∫t dl` 或 `∫2πr dl`）；二维接触力和切线仅装配 x/y 自由度，z 分量（面外切向力、牵引、切线行列）显式置零，局部基 `tangent1` 面内、`tangent2` 沿 z，摩擦仅面内切向；接触状态/输出保留三分量结构且面外分量为零。
+- 限制与拒绝：二维 TIE 绑定、二维 `NLGEOM`+接触、二维接触+材料非线性（塑性/蠕变/超弹性/泡沫/JC）、二维接触+温度、二维/三维混合接触及非实体单元接触明确报错；官方 `ring1`–`ring4`/`bolt`/`plate`/`thread` 依赖面-面接触/NLGEOM/耦合热/未支持组合未接入，官方计数保持 97 个/205 项/209 PASS 行。
+- 测试与计数：新增 `tests/contact/test_contact_2d.c`（646 行），`test_contact` 693→758 项，自建断言合计 52187→52252 项；普通与 ASan/UBSan 干净构建完整 `make test` 均通过。

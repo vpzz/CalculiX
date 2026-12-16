@@ -63,6 +63,8 @@ typedef struct CcxContactPairCache {
     const CcxSurface *master_surface;   /* 主面，只读引用。 */
     const CcxSurfaceInteraction *interaction; /* 相互作用，只读引用。 */
     int tied;                           /* 1 表示 TIED 接触对，按绑定罚函数约束求解。 */
+    int dimension2;                     /* 1 表示二维平面/轴对称实体线边接触。 */
+    int axisymmetric;                   /* 1 表示二维接触采用轴对称 2*pi*r 测度。 */
     ccx_int slave_count;                /* 从节点数量。 */
     ccx_int *slave_nodes;               /* 从节点数组索引。 */
     double *slave_areas;                /* 每个从节点的代表面积。 */

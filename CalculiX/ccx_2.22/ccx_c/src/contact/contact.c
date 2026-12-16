@@ -79,10 +79,50 @@ int ccx_contact_workspace_build(CcxContactWorkspace *workspace,
         const CcxContactPair *pair = &model->contact_pairs[pair_index];
         ccx_int interaction_index;
         ccx_int i;
+        int status;
 
         cache->pair = pair;
         cache->slave_surface = &model->surfaces[pair->slave_surface];
         cache->master_surface = &model->surfaces[pair->master_surface];
+        {
+            int master_planar = 0;
+            int master_axisymmetric = 0;
+            int master_determined = 0;
+            int slave_planar = 0;
+            int slave_axisymmetric = 0;
+            int slave_determined = 0;
+
+            status = contact_surface_planar_dimension(
+                model, cache->master_surface, &master_planar,
+                &master_axisymmetric, &master_determined, error);
+            if (status != CCX_OK) {
+                goto failed;
+            }
+            status = contact_surface_planar_dimension(
+                model, cache->slave_surface, &slave_planar,
+                &slave_axisymmetric, &slave_determined, error);
+            if (status != CCX_OK) {
+                goto failed;
+            }
+            if (master_determined && slave_determined &&
+                master_planar != slave_planar) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "接触对从面和主面不能混合二维和三维单元");
+                goto failed;
+            }
+            if (master_planar && slave_planar &&
+                master_axisymmetric != slave_axisymmetric) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "接触对从面和主面不能混合平面和轴对称单元");
+                goto failed;
+            }
+            cache->dimension2 = master_planar || slave_planar;
+            cache->axisymmetric =
+                cache->dimension2
+                    ? (master_planar ? master_axisymmetric
+                                     : slave_axisymmetric)
+                    : 0;
+        }
         if (contact_validate_surface(model, cache->slave_surface, 0, error) !=
                 CCX_OK ||
             contact_validate_surface(model, cache->master_surface, 1, error) !=
@@ -111,6 +151,12 @@ int ccx_contact_workspace_build(CcxContactWorkspace *workspace,
         }
         cache->tied = cache->interaction->behavior_tied ? 1 : 0;
         if (cache->tied) {
+            if (cache->dimension2) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "二维实体的接触或绑定暂不支持绑定（TIE）：%s",
+                              pair->interaction);
+                goto failed;
+            }
             if (cache->interaction->friction_defined) {
                 ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                               "TIED 接触不支持 *FRICTION：%s",
@@ -308,8 +354,22 @@ int ccx_contact_workspace_build(CcxContactWorkspace *workspace,
         CcxTieCache *cache = &workspace->ties[tie_index];
         const CcxTie *tie = &model->ties[tie_index];
         int status;
+        int planar = 0;
+        int axisymmetric = 0;
+        int determined = 0;
 
         cache->tie = tie;
+        status = contact_surface_planar_dimension(
+            model, &model->surfaces[tie->master_surface], &planar,
+            &axisymmetric, &determined, error);
+        if (status != CCX_OK) {
+            goto failed;
+        }
+        if (planar) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "二维实体的接触或绑定暂不支持绑定（TIE）");
+            goto failed;
+        }
         status = contact_build_tie_cache(
             cache, model, &model->surfaces[tie->slave_surface],
             &model->surfaces[tie->master_surface], tie->position_tolerance,
@@ -478,6 +538,7 @@ static int contact_evaluate_node_law(
     double friction_coefficient,
     double friction_stiffness,
     int symmetric_tangent,
+    int dimension2,
     CcxContactNodeState *trial,
     ccx_int *local_node_count,
     ccx_int local_nodes[CCX_CONTACT_MAX_LOCAL_NODES],
@@ -545,6 +606,9 @@ static int contact_evaluate_node_law(
     for (a = 0; a < 3; ++a) {
         relative_displacement[a] =
             slave_displacement[a] - master_displacement[a];
+    }
+    if (dimension2) {
+        relative_displacement[2] = 0.0;
     }
     gap = (slave_position[0] - master_position[0]) *
               projection.normal[0] +
@@ -672,9 +736,13 @@ static int contact_evaluate_node_law(
 
         for (a = 0; a < 3; ++a) {
             for (b = 0; b < 3; ++b) {
-                projection_tangent[a][b] =
-                    (a == b ? 1.0 : 0.0) -
-                    projection.normal[a] * projection.normal[b];
+                if (dimension2 && (a == 2 || b == 2)) {
+                    projection_tangent[a][b] = 0.0;
+                } else {
+                    projection_tangent[a][b] =
+                        (a == b ? 1.0 : 0.0) -
+                        projection.normal[a] * projection.normal[b];
+                }
             }
         }
         if (friction_enabled) {
@@ -691,6 +759,9 @@ static int contact_evaluate_node_law(
                     relative_displacement[a] -
                     committed->relative_displacement[a];
                 dot_normal += delta_relative[a] * projection.normal[a];
+            }
+            if (dimension2) {
+                delta_relative[2] = 0.0;
             }
             for (a = 0; a < 3; ++a) {
                 delta_tangent[a] =
@@ -768,6 +839,10 @@ static int contact_evaluate_node_law(
             trial->traction[a] = -residual_traction[a];
             trial->relative_displacement[a] = relative_displacement[a];
         }
+        if (dimension2) {
+            trial->traction[2] = 0.0;
+            trial->relative_displacement[2] = 0.0;
+        }
         trial->local_traction[0] = 0.0;
         trial->local_traction[1] = 0.0;
         for (a = 0; a < 3; ++a) {
@@ -775,6 +850,9 @@ static int contact_evaluate_node_law(
                 trial->traction[a] * trial->tangent1[a];
             trial->local_traction[1] +=
                 trial->traction[a] * trial->tangent2[a];
+        }
+        if (dimension2) {
+            trial->local_traction[1] = 0.0;
         }
         *local_node_count = projection.master_node_count + 1;
         local_nodes[0] = slave_node;
@@ -795,7 +873,10 @@ static int contact_evaluate_node_law(
             }
             for (i = 0; i < *local_node_count; ++i) {
                 for (a = 0; a < 3; ++a) {
-                    force[i][a] = slave_area * signs[i] * residual[a];
+                    force[i][a] =
+                        (dimension2 && a == 2)
+                            ? 0.0
+                            : slave_area * signs[i] * residual[a];
                 }
             }
             for (i = 0; i < *local_node_count; ++i) {
@@ -805,8 +886,10 @@ static int contact_evaluate_node_law(
                         int c;
                         for (c = 0; c < 3; ++c) {
                             tangent[i * 3 + a][b * 3 + c] =
-                                slave_area * block_scale *
-                                tangent_relative[a][c];
+                                (dimension2 && (a == 2 || c == 2))
+                                    ? 0.0
+                                    : slave_area * block_scale *
+                                          tangent_relative[a][c];
                         }
                     }
                 }
@@ -845,7 +928,7 @@ int ccx_contact_evaluate_node(const CcxModel *model,
         model, master_surface, slave_node, u_global, committed,
         finite_sliding, slave_area, normal_stiffness, 0, 0.0, 0.0, 0.0,
         0.0, 0.0, NULL, 0, 0.0, friction_enabled, friction_coefficient,
-        friction_stiffness, symmetric_tangent, trial, local_node_count,
+        friction_stiffness, symmetric_tangent, 0, trial, local_node_count,
         local_nodes, force, tangent, error);
 }
 
@@ -964,6 +1047,7 @@ int ccx_contact_assemble(CcxContactWorkspace *workspace,
                 cache->friction_enabled, cache->friction_coefficient,
                 cache->friction_stiffness,
                 workspace->symmetric_tangent,
+                cache->dimension2,
                 &cache->trial[slave_index], &local_node_count, local_nodes,
                 force, tangent, error);
             if (status != CCX_OK) {

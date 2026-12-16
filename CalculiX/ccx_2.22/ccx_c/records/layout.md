@@ -804,3 +804,9 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 未新增生产 `.c` 或内部 `.h` 文件；新增测试源 `tests/solids/test_solids_follower_pressure.c`（316 行）与 `tests/nlgeom/test_nlgeom_follower_pressure.c`（119 行），测试 `.c` 源文件由 151 个增至 153 个、内部共享头保持 8 个，登记于 `tests/solids/test_solids_common.h`/`test_solids_main.c`、`tests/nlgeom/test_nlgeom_common.h`/`test_nlgeom_main.c` 与 `Makefile` 的 `SOLID_TEST_SOURCES`/`NLGEOM_TEST_SOURCES`。
 - 修改生产文件：`include/element.h`（新增 `ccx_solid_pressure_load_follower` 声明）、`src/elements/solid_loads.c`（1028 行，新增随动压力残差与解析载荷切线函数）、`src/analysis/nlgeom_assembly.c`（917 行，新增 `nl_pressure_and_scale` 与 `nl_scatter_local_tangent`，调整当前位移/外载荷装配顺序，按当前构型装配实体压力与载荷切线并对 SPOOLES 路径对称化）。`src/analysis/nlgeom.c`、`nlgeom_internal.h` 未改接口。
 - 修改测试/脚本：`tests/nlgeom/test_nlgeom_2d_loads.c`、`test_nlgeom_2d_reduced.c`、`test_nlgeom_2d_hyperelastic_cases.c`、`test_nlgeom_2d_reduced_hyperelastic_analytical.c`（旧死载荷压力合力断言改为当前投影/当前面积随动压力断言）、`tests/compare_solid_examples.py`（`beamnh` 新算例位移相对容差 `3.0e-3`，既有算例逻辑与容差不变）、`tests/run_official_solids.sh`（追加 `beamnh`）；`Makefile` 加入两个新测试源。所有新增/修改源文件均低于 1500 行；未修改旧 `CalculiX/ccx_2.22/src/`、旧 `test/` 或仓库其他文件。
+
+## 阶段100 二维接触源码与测试布局
+
+- 新增生产源 `src/contact/contact_geometry_dim.c`（156 行，加入 `Makefile` 的 `COMMON_SOURCES`），承载 `contact_surface_planar_dimension` 二维/三维及平面/轴对称接触面维数识别与混合拒绝；`src/contact/contact_internal.h` 增补该函数声明。
+- 修改生产文件：`include/contact.h`（`CcxContactPairCache` 新增 `dimension2`/`axisymmetric` 字段）、`src/contact/contact_geometry.c`（1434 行，新增 2/3 节点线边形函数/1D 投影/面内法向/2D 线边积分与节点面积权重）、`src/contact/contact.c`（1186 行，工作区维数/轴对称识别、二维 TIE 拒绝、二维接触律 z 分量置零与切线掩码）、`src/analysis/nlgeom.c`（1322 行，放开二维非绑定小应变接触并拒绝二维 TIE/NLGEOM/材料非线性/温度/混合维数/非实体组合）；未修改旧 `CalculiX/ccx_2.22/src/`、旧 `test/` 或仓库其他文件。
+- 新增测试源 `tests/contact/test_contact_2d.c`（646 行），登记于 `tests/contact/test_contact_common.h`、`tests/contact/test_contact_main.c` 与 `Makefile` 的 `CONTACT_TEST_SOURCES`；测试 `.c` 源文件由 153 个增至 154 个，内部共享头保持 8 个；所有新增/修改源文件低于 1500 行。

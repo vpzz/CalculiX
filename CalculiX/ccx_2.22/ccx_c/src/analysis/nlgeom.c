@@ -75,6 +75,9 @@ static int nl_validate_geometry(const CcxModel *model,
     int has_contact_constraint =
         (model->contact_pair_count > 0 || model->tie_count > 0 ||
          model_has_tied_interaction(model)) ? 1 : 0;
+    int has_tied_constraint =
+        (model->tie_count > 0 || model_has_tied_interaction(model)) ? 1 : 0;
+    int contact_dimension = 0;
     int has_johnson_cook = model_has_johnson_cook(model);
 
     status = ccx_analysis_validate_model(model, spec, error);
@@ -218,6 +221,40 @@ static int nl_validate_geometry(const CcxModel *model,
                               "CAX3/CAX4/CAX4R/CAX6/CAX8/CAX8R 单元：%" PRId64,
                               element->id);
                 return error->code;
+            } else if (has_contact_constraint) {
+                if (has_tied_constraint) {
+                    ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                                  "二维实体的接触或绑定暂不支持绑定（TIE）：%"
+                                  PRId64,
+                                  element->id);
+                    return error->code;
+                }
+                if (material_nonlinear) {
+                    ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                                  "二维实体的接触或绑定暂不支持材料非线性：%"
+                                  PRId64,
+                                  element->id);
+                    return error->code;
+                }
+                if (spec->temperature_count > 0) {
+                    ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                                  "二维实体的接触或绑定暂不支持温度载荷：%"
+                                  PRId64,
+                                  element->id);
+                    return error->code;
+                }
+            }
+        }
+        if (has_contact_constraint &&
+            info->category == CCX_CATEGORY_SOLID) {
+            if (contact_dimension == 0) {
+                contact_dimension = info->dimension;
+            } else if (contact_dimension != info->dimension) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "接触或绑定模型不能混合二维和三维实体单元：%"
+                              PRId64,
+                              element->id);
+                return error->code;
             }
         }
         if (spec->temperature_count > 0 &&
@@ -287,9 +324,11 @@ static int nl_validate_geometry(const CcxModel *model,
         if (!spec->nlgeom &&
             (model->contact_pair_count > 0 || model->tie_count > 0) &&
             (info->category != CCX_CATEGORY_SOLID ||
-             info->dimension != 3)) {
+             (info->dimension != 3 &&
+              !(info->dimension == 2 && !has_tied_constraint)))) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "未启用 NLGEOM 的接触或绑定只支持三维实体单元：%" PRId64,
+                          "未启用 NLGEOM 的接触或绑定只支持三维实体或二维实体"
+                          "非绑定接触单元：%" PRId64,
                           element->id);
             return error->code;
         }
