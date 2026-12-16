@@ -275,6 +275,7 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
     double *stiffness = NULL;
     double *mass = NULL;
     double *geometric = NULL;
+    double *temperature_total = NULL;
     double *final_mode_shapes = NULL;
     double *final_values = NULL;
     double *final_omegas = NULL;
@@ -497,6 +498,34 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
         goto cleanup;
     }
 
+    temperature_total = (double *)calloc(
+        model->node_count > 0 ? (size_t)model->node_count : 1,
+        sizeof(*temperature_total));
+    if (temperature_total == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "分配特征值温度数组失败");
+        status = error->code;
+        goto cleanup;
+    }
+    for (i = 0; i < (size_t)model->node_count; ++i) {
+        temperature_total[i] = model->nodes[i].initial_temperature;
+    }
+    if (spec->has_preload) {
+        for (i = 0; i < (size_t)spec->preload_temperature_count; ++i) {
+            ccx_int node = spec->preload_temperatures[i].node_index;
+            if (node >= 0 && (size_t)node < (size_t)model->node_count) {
+                temperature_total[node] =
+                    spec->preload_temperatures[i].value;
+            }
+        }
+    }
+    for (i = 0; i < (size_t)spec->temperature_count; ++i) {
+        ccx_int node = spec->temperatures[i].node_index;
+        if (node >= 0 && (size_t)node < (size_t)model->node_count) {
+            temperature_total[node] = spec->temperatures[i].value;
+        }
+    }
+
     diagonal_a = (double *)calloc(free_count, sizeof(*diagonal_a));
     diagonal_b = (double *)calloc(free_count, sizeof(*diagonal_b));
     stiffness = (double *)malloc(
@@ -561,7 +590,8 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
             material = &model->materials[section->material_index];
             if (info->category != CCX_CATEGORY_SOLID) {
                 status = analysis_resolve_element_material(
-                    model, element, material, NULL, &eigen_material, error);
+                    model, element, material, temperature_total,
+                    &eigen_material, error);
                 if (status != CCX_OK) {
                     goto cleanup;
                 }
@@ -586,8 +616,9 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
                                                 error);
                 }
             } else if (info->category == CCX_CATEGORY_SHELL) {
-                status = build_shell_geometry(model, element, section,
-                                              &shell_geometry, error);
+                status = build_shell_geometry_temperature(
+                    model, element, section, temperature_total,
+                    &shell_geometry, error);
                 if (status == CCX_OK) {
                     status = ccx_shell_stiffness(&shell_geometry, material,
                                                  stiffness, error);
@@ -595,6 +626,11 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
             } else {
                 status = build_solid_geometry(model, element, section,
                                               &solid_geometry, error);
+                if (status == CCX_OK) {
+                    status = analysis_set_solid_temperature(
+                        model, element, temperature_total, &solid_geometry,
+                        error);
+                }
                 if (status == CCX_OK) {
                     status = ccx_solid_stiffness(&solid_geometry, material,
                                                  stiffness, error);
@@ -1014,6 +1050,7 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
     }
 
 cleanup:
+    free(temperature_total);
     free(final_values);
     free(final_omegas);
     free(final_frequencies);

@@ -84,7 +84,7 @@ def main():
     if len(sys.argv) != 4:
         print(
             "用法：compare_stage4_examples.py beam8f|beam8b|mass2|spring4|"
-            "beamf2|beamf3 "
+            "beamf2|beamf3|beamft "
             "参考DAT 输出DAT",
             file=sys.stderr,
         )
@@ -110,6 +110,10 @@ def main():
         buckle = False
         compare_count = 10
         label = "beamf3 十阶模态"
+    elif case == "beamft":
+        buckle = False
+        compare_count = 10
+        label = "beamft 十阶模态"
     elif case == "spring4":
         buckle = False
         compare_count = 1

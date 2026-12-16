@@ -772,6 +772,8 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
     for (i = 0; i < (size_t)model->dload_count; ++i) {
         const CcxDistributedLoad *dload = &model->dloads[i];
         double pressure_value = dload->magnitude;
+        CcxMaterial dload_material;
+        const CcxMaterial *load_material = NULL;
         element = &model->elements[dload->element_index];
         info = ccx_element_type_info(element->type);
         section = NULL;
@@ -779,6 +781,18 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
         if (info->category != CCX_CATEGORY_MASS) {
             section = &model->sections[element->section_index];
             material = &model->materials[section->material_index];
+        }
+        load_material = material;
+        if (material != NULL && material->density_temperature_dependent &&
+            (dload->kind == CCX_DLOAD_CENTRIF ||
+             dload->kind == CCX_DLOAD_GRAVITY)) {
+            status = analysis_resolve_element_material(
+                model, element, material, temperature_total, &dload_material,
+                error);
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
+            load_material = &dload_material;
         }
         local_dof_count = element->node_count * info->dof_per_node;
         element_global_dofs(element, global_dof);
@@ -840,7 +854,7 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
                 if (status == CCX_OK) {
                     status = ccx_truss_centrifugal_load(
                         (const double (*)[3])coordinates, &truss_geometry,
-                        material, section->area, dload->omega_squared,
+                        load_material, section->area, dload->omega_squared,
                         dload->center, dload->axis, local_load, error);
                 }
             } else if (info->category == CCX_CATEGORY_BEAM) {
@@ -849,7 +863,8 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
                 if (status == CCX_OK) {
                     status = ccx_beam_centrifugal_load(
                         element->type, &beam_geometry, section,
-                        (const double (*)[3])coordinates, material->density,
+                        (const double (*)[3])coordinates,
+                        load_material->density,
                         dload->omega_squared, dload->center, dload->axis,
                         local_load, error);
                 }
@@ -858,7 +873,7 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
                                               &shell_geometry, error);
                 if (status == CCX_OK) {
                     status = ccx_shell_centrifugal_load(
-                        &shell_geometry, material->density,
+                        &shell_geometry, load_material->density,
                         dload->omega_squared, dload->center, dload->axis,
                         local_load, error);
                 }
@@ -867,7 +882,7 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
                                                  &membrane_geometry, error);
                 if (status == CCX_OK) {
                     status = ccx_membrane_centrifugal_load(
-                        &membrane_geometry, material->density,
+                        &membrane_geometry, load_material->density,
                         dload->omega_squared, dload->center, dload->axis,
                         local_load, error);
                 }
@@ -876,7 +891,7 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
                                               &solid_geometry, error);
                 if (status == CCX_OK) {
                     status = ccx_solid_centrifugal_load(
-                        &solid_geometry, material->density,
+                        &solid_geometry, load_material->density,
                         dload->omega_squared, dload->center, dload->axis,
                         local_load, error);
                 }
@@ -894,7 +909,8 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
             }
             if (status == CCX_OK) {
                 status = ccx_beam_gravity_load(
-                    element->type, &beam_geometry, section, material->density,
+                    element->type, &beam_geometry, section,
+                    load_material->density,
                     acceleration, local_load, error);
             }
         } else if (info->category == CCX_CATEGORY_SHELL) {
@@ -906,7 +922,7 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
             }
             if (status == CCX_OK) {
                 status = ccx_shell_gravity_load(
-                    &shell_geometry, material->density, acceleration,
+                    &shell_geometry, load_material->density, acceleration,
                     local_load, error);
             }
         } else if (info->category == CCX_CATEGORY_MEMBRANE) {
@@ -918,7 +934,7 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
             }
             if (status == CCX_OK) {
                 status = ccx_membrane_gravity_load(
-                    &membrane_geometry, material->density, acceleration,
+                    &membrane_geometry, load_material->density, acceleration,
                     local_load, error);
             }
         } else {
@@ -929,7 +945,8 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
                 acceleration[a] = dload->magnitude * dload->direction[a];
             }
             if (status == CCX_OK) {
-                status = ccx_solid_body_load(&solid_geometry, material->density,
+                status = ccx_solid_body_load(&solid_geometry,
+                                             load_material->density,
                                              acceleration, local_load, error);
             }
         }

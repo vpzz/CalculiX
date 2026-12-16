@@ -419,6 +419,12 @@ int ccx_model_set_density(CcxModel *model, ccx_int material_index, double densit
                       material->name);
         return error->code;
     }
+    if (material->density_temperature_dependent) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "材料不能混合常值和温度相关密度数据：%s",
+                      material->name);
+        return error->code;
+    }
     if (!(density > 0.0) || !isfinite(density)) {
         ccx_error_set(error, CCX_ERR_INPUT, 0, "材料密度必须为正的有限数：%s",
                       material->name);
@@ -426,6 +432,72 @@ int ccx_model_set_density(CcxModel *model, ccx_int material_index, double densit
     }
     material->density = density;
     material->density_defined = 1;
+    return CCX_OK;
+}
+
+/*
+ * 向材料追加一个温度相关质量密度数据点。
+ * model：模型；material_index：材料索引；density：该温度下的正密度；
+ * temperature：数据点温度；error：错误对象。
+ * 返回值：成功返回 CCX_OK，材料无效、常值与温度数据混用、密度非正、
+ * 温度非有限或非严格递增返回相应错误码。首个数据点同时写入材料常量
+ * 密度字段以兼容仅读取常值密度的既有路径。
+ */
+int ccx_model_add_density_point(CcxModel *model, ccx_int material_index,
+                                double density, double temperature,
+                                CcxError *error)
+{
+    CcxMaterial *material;
+    int status;
+
+    if (model == NULL || material_index < 0 ||
+        material_index >= model->material_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "密度数据点引用了不存在的材料");
+        return error->code;
+    }
+    material = &model->materials[material_index];
+    if (material->density_defined &&
+        !material->density_temperature_dependent) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "材料不能混合常值和温度相关密度数据：%s",
+                      material->name);
+        return error->code;
+    }
+    if (!(density > 0.0) || !isfinite(density)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "材料密度必须为正的有限数：%s", material->name);
+        return error->code;
+    }
+    if (!isfinite(temperature)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "密度数据温度必须为有限数：%s", material->name);
+        return error->code;
+    }
+    if (material->density_point_count > 0 &&
+        !(temperature >
+          material->density_points[material->density_point_count - 1]
+              .temperature)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "密度数据温度必须严格递增：%s", material->name);
+        return error->code;
+    }
+    status = reserve_array((void **)&material->density_points,
+                           &material->density_point_capacity,
+                           (size_t)material->density_point_count + 1,
+                           sizeof(*material->density_points),
+                           "温度相关密度数据", error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    material->density_points[material->density_point_count].temperature =
+        temperature;
+    material->density_points[material->density_point_count].density = density;
+    ++material->density_point_count;
+    if (!material->density_defined) {
+        material->density = density;
+    }
+    material->density_defined = 1;
+    material->density_temperature_dependent = 1;
     return CCX_OK;
 }
 

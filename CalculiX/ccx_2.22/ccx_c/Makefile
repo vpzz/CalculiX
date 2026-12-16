@@ -150,6 +150,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_stage97.c \
 	tests/core/test_core_stage98.c \
 	tests/core/test_core_stage101.c \
+	tests/core/test_core_stage103.c \
 	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_HEADER = tests/solids/test_solids_common.h
@@ -264,6 +265,7 @@ CONTACT_TEST_SOURCES = \
 	tests/contact/test_contact_energy_force.c \
 	tests/contact/test_contact_output_totals_cels.c \
 	tests/contact/test_contact_2d.c \
+	tests/contact/test_contact_stage103.c \
 	tests/contact/test_contact_main.c
 CONTACT_TEST_BIN = $(TEST_DIR)/test_contact
 DYNAMICS_TEST_HEADER = tests/dynamics/test_dynamics_common.h

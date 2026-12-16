@@ -886,9 +886,9 @@ void test_contact_file_cels_frd(void)
         CT_CHECK(ct71_lookup_value(ids, values, rows, id, &value) == 1 &&
                      fabs(value - state->contact_energy) < 1.0e-9,
                  "FRD CELS 行值应为对应接触状态接触弹簧能量");
-        if (i == 0) {
+        if (i == result.contact_status_count - 1) {
             CT_CHECK(ids[0] == id,
-                     "FRD CELS 节点顺序应与接触状态从节点首次出现顺序一致");
+                     "FRD CELS 节点顺序应与旧程序接触单元逆序一致");
         }
     }
     {

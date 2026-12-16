@@ -715,22 +715,55 @@ int parse_hyperfoam_data(CcxParserState *state, char *fields[], int count)
 }
 
 /*
- * 解析 *DENSITY 的一行数据并设置当前材料密度。
+ * 解析 *DENSITY 的一行数据：单字段为常值密度，两字段为密度和温度。
  * state：解析器状态；fields：数据字段；count：字段数量。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ * 同一 *DENSITY 块只能全部使用单字段或全部使用温度相关两字段；
+ * 常值仅允许一行，温度相关数据点的温度必须严格递增。
  */
 int parse_density_data(CcxParserState *state, char *fields[], int count)
 {
     double density;
+    double temperature = 0.0;
+    int temperature_row;
     int status;
 
-    if (count != 1 || !ccx_parse_double(fields[0], &density)) {
+    if (count != 1 && count != 2) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*DENSITY 需要且只能给出一个有限密度值");
+                      "*DENSITY 需要密度或密度加温度数据");
         return state->error->code;
     }
-    status = ccx_model_set_density(state->model, state->active_material,
-                                   density, state->error);
+    if (!ccx_parse_double(fields[0], &density)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*DENSITY 需要有限密度值");
+        return state->error->code;
+    }
+    temperature_row = (count == 2);
+    if (temperature_row &&
+        !ccx_parse_double(fields[1], &temperature)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*DENSITY 温度必须为有限数");
+        return state->error->code;
+    }
+    if (state->active_material < 0 ||
+        state->active_material >= state->model->material_count) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*DENSITY 前缺少 *MATERIAL");
+        return state->error->code;
+    }
+    if (temperature_row) {
+        status = ccx_model_add_density_point(
+            state->model, state->active_material, density, temperature,
+            state->error);
+    } else {
+        if (state->block_data_count > 0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*DENSITY 常值数据只能有一行");
+            return state->error->code;
+        }
+        status = ccx_model_set_density(
+            state->model, state->active_material, density, state->error);
+    }
     stamp_error_line(state);
     return status;
 }

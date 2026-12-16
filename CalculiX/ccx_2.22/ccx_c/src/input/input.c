@@ -349,6 +349,7 @@ static int finish_block(CcxParserState *state)
     case BLOCK_SURFACE:
     case BLOCK_KINEMATIC:
     case BLOCK_NODAL_THICKNESS:
+    case BLOCK_DENSITY:
         if (state->block_data_count == 0) {
             ccx_error_set(state->error, CCX_ERR_INPUT, line,
                           "关键字 %s 缺少数据行", state->last_keyword);
@@ -405,7 +406,6 @@ static int finish_block(CcxParserState *state)
     case BLOCK_TIME_POINTS:
         status = finish_time_points_block(state, line);
         break;
-    case BLOCK_DENSITY:
     case BLOCK_FREQUENCY:
     case BLOCK_BUCKLE:
     case BLOCK_DYNAMIC:

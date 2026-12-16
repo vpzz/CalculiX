@@ -42,7 +42,7 @@ for CASE in beamptied1 beamptied1noadjust beamptied2; do
 done
 
 # 阶段84/90：分布耦合官方算例（*SECTION PRINT 统计块比较）。
-for CASE in coupling6 coupling7 coupling8 coupling9 coupling10 coupling11 coupling12; do
+for CASE in coupling1 coupling2 coupling6 coupling7 coupling8 coupling9 coupling10 coupling11 coupling12; do
     OUTPUT_DIR="$PROJECT_DIR/tests/output/structures/coupling/$CASE"
     rm -rf "$OUTPUT_DIR"
     mkdir -p "$OUTPUT_DIR"

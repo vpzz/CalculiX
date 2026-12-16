@@ -362,6 +362,81 @@ int ccx_material_elastic_properties(const CcxMaterial *material,
 }
 
 /*
+ * 按给定温度求质量密度。
+ * material：材料对象；temperature：查询温度；density：输出密度；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，未定义 *DENSITY、温度无效或密度非正非有限
+ * 返回相应错误码。无温度数据时返回常值密度，有温度数据时按分段线性
+ * 插值并在区间外取端点值。
+ */
+int ccx_material_density_temperature(const CcxMaterial *material,
+                                     double temperature, double *density,
+                                     CcxError *error)
+{
+    const CcxDensityPoint *left;
+    const CcxDensityPoint *right;
+    ccx_int i;
+    double value;
+
+    if (material == NULL || density == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "密度查询输入为空");
+        return error->code;
+    }
+    if (!material->density_defined) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "材料缺少 *DENSITY 定义：%s", material->name);
+        return error->code;
+    }
+    if (!material->density_temperature_dependent) {
+        value = material->density;
+    } else {
+        if (material->density_point_count <= 0 ||
+            material->density_points == NULL) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "温度相关密度数据点缺失：%s", material->name);
+            return error->code;
+        }
+        if (!isfinite(temperature)) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "密度查询温度无效：%s", material->name);
+            return error->code;
+        }
+        if (material->density_point_count == 1 ||
+            temperature <= material->density_points[0].temperature) {
+            value = material->density_points[0].density;
+        } else if (temperature >=
+                   material->density_points[material->density_point_count - 1]
+                       .temperature) {
+            value = material->density_points[
+                          material->density_point_count - 1]
+                        .density;
+        } else {
+            value = material->density_points[0].density;
+            for (i = 0; i + 1 < material->density_point_count; ++i) {
+                left = &material->density_points[i];
+                right = &material->density_points[i + 1];
+                if (temperature <= right->temperature) {
+                    double ratio =
+                        (temperature - left->temperature) /
+                        (right->temperature - left->temperature);
+                    value =
+                        left->density +
+                        (right->density - left->density) * ratio;
+                    break;
+                }
+            }
+        }
+    }
+    if (!(value > 0.0) || !isfinite(value)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "材料密度无效：%s", material->name);
+        return error->code;
+    }
+    *density = value;
+    return CCX_OK;
+}
+
+/*
  * 返回材料常值六分量热膨胀系数向量，兼容手工初始化的各向同性材料。
  * material：材料对象；coefficients：输出六个热膨胀系数。
  * 返回值：无。ISO 使用 expansion 字段复制到三个正分量；ORTHO 使用
@@ -712,6 +787,14 @@ int ccx_material_resolve_temperature(const CcxMaterial *material,
         status = ccx_material_creep_properties(
             material, temperature, &resolved->creep_a, &resolved->creep_n,
             &resolved->creep_m, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (material->density_defined &&
+        material->density_temperature_dependent) {
+        status = ccx_material_density_temperature(
+            material, temperature, &resolved->density, error);
         if (status != CCX_OK) {
             return status;
         }

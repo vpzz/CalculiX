@@ -138,6 +138,16 @@ int ccx_elastic_thermal_strain_rotate(const double local[6],
 int ccx_material_elastic_properties(const CcxMaterial *material,
                                     double temperature, double *young,
                                     double *poisson, CcxError *error);
+/*
+ * 按给定温度求质量密度。
+ * material：材料对象；temperature：查询温度；density：输出密度；
+ * error：错误对象。返回值：成功返回 CCX_OK，未定义 *DENSITY、温度无效或
+ * 密度非正非有限返回相应错误码。无温度数据时返回常值密度，有温度数据时
+ * 按数据点分段线性插值并在区间外取端点值。
+ */
+int ccx_material_density_temperature(const CcxMaterial *material,
+                                     double temperature, double *density,
+                                     CcxError *error);
 int ccx_material_expansion_coefficient(const CcxMaterial *material,
                                        double temperature, double *expansion,
                                        CcxError *error);

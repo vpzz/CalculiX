@@ -177,6 +177,15 @@ typedef struct CcxExpansionPoint {
 } CcxExpansionPoint;
 
 /*
+ * 温度相关质量密度数据点。
+ * temperature 为数据点温度；density 为该温度下的质量密度。
+ */
+typedef struct CcxDensityPoint {
+    double temperature;               /* 数据点温度。 */
+    double density;                   /* 质量密度。 */
+} CcxDensityPoint;
+
+/*
  * 热膨胀类型。
  * ISOTROPIC 表示各向同性单系数膨胀；ORTHOTROPIC 表示三个正应变方向
  * 独立膨胀；ANISOTROPIC 表示六个 Voigt 分量的各向异性膨胀（后三个为
@@ -222,6 +231,10 @@ typedef struct CcxMaterial {
     ccx_int elastic_matrix_point_count; /* 温度相关矩阵数据点数量。 */
     size_t elastic_matrix_point_capacity; /* 温度相关矩阵数据点数组容量。 */
     double density;                   /* 质量密度，用于 GRAV 体力。 */
+    CcxDensityPoint *density_points;  /* 温度相关密度数据点数组，由模型拥有。 */
+    ccx_int density_point_count;      /* 温度相关密度数据点数量。 */
+    size_t density_point_capacity;    /* 温度相关密度数据点数组容量。 */
+    int density_temperature_dependent; /* 1 表示 *DENSITY 含温度列。 */
     double expansion;                 /* 常热膨胀系数。 */
     double expansion_zero;            /* *EXPANSION 的 ZERO 参考温度。 */
     int expansion_type;               /* 热膨胀类型，零值表示各向同性。 */
@@ -812,6 +825,9 @@ int ccx_model_validate_solid_orientations(const CcxModel *model,
                                           CcxError *error);
 int ccx_model_set_density(CcxModel *model, ccx_int material_index, double density,
                           CcxError *error);
+int ccx_model_add_density_point(CcxModel *model, ccx_int material_index,
+                                double density, double temperature,
+                                CcxError *error);
 int ccx_model_set_expansion(CcxModel *model, ccx_int material_index, double expansion,
                             double zero_temperature, CcxError *error);
 int ccx_model_add_expansion_point(CcxModel *model, ccx_int material_index,

@@ -839,3 +839,9 @@
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；仍只使用 SPOOLES、ARPACK 与 C 标准库（`fabs`/`isfinite`/`memset`/`sin`/`cos`/`sqrt` 等）；壳随动压力残差与解析切线在既有壳积分规则内逐积分点 O(节点数²) 计算，复用 `workspace->local_u`/`local_f`/`local_k` 与既有稀疏条目散射路径，无新增矩阵求解器或迭代算法；稠密自由方程 ≤800 使用完整非对称切线，SPOOLES 路径复用既有切线对称化 `(K+K^T)/2`。
 - 内存与所有权：未新增持久动态数组；`ccx_shell_pressure_load_follower` 在栈上使用定长 `current[CCX_MAX_ELEMENT_NODES][3]`、形函数/自然导数数组与 3 向量临时数组，载荷/切线写入调用方缓冲区；切线在调用方 `local_k` 中归零后装配。索引/计数保持 64 位整数，实数 double，矩阵/数组偏移与字节数使用 `size_t`。
 - 测试与接口：`src/elements/shell.c` 新增自然坐标形函数包装 `shell_shape_natural`，`src/elements/shell_internal.h` 增加声明；新增 `tests/structures/test_structures_shell_follower.c`（309 行）与 `tests/nlgeom/test_nlgeom_shell_follower.c`（289 行）仅使用既有测试框架与标准库，无第三方依赖；未修改官方比较脚本或新增脚本。
+
+## 阶段103 温度相关密度与官方批次数值登记
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；仍只使用 SPOOLES、ARPACK 与 C 标准库数学/文本函数。`*DENSITY` 温度插值为 O(数据点数) 标量线性查找/插值，密度数据点数组使用既有 `reserve_array` 动态扩容并由模型释放；特征值温度场为长度等于节点数的 `double` 临时数组（调用结束释放），实体质量按积分点复用既有形状/温度插值路径；静力/动力学载荷解析复用既有材料温度解析函数，无新增线性代数或积分算法。
+- FRD CELS 节点顺序辅助：`write_frd_contact_cels` 在原有节点去重/求和数组外新增长度不超过接触状态数的临时节点列表、输出顺序数组与已输出标志数组（`malloc`/`calloc`/`free`，成功与失败路径均释放），按接触对索引降序和同对节点号降序做去重插入排序（O(状态数²) 最坏，接触状态数很小），不改变数值累加或文件写出格式。
+- 索引与计数保持 64 位整数、实数 double、字节数 `size_t`；新增测试仅使用标准库与既有测试框架，无第三方依赖。

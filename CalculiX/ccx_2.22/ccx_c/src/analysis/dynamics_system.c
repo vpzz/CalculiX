@@ -438,6 +438,8 @@ static int dyn_build_dload_local(const CcxModel *model,
     const CcxElementTypeInfo *info = ccx_element_type_info(element->type);
     const CcxSection *section = NULL;
     const CcxMaterial *material = NULL;
+    const CcxMaterial *load_material = NULL;
+    CcxMaterial resolved_material;
     int local_count = element->node_count * info->dof_per_node;
     CcxSolidGeometry solid_geometry;
     CcxShellGeometry shell_geometry;
@@ -457,6 +459,28 @@ static int dyn_build_dload_local(const CcxModel *model,
     if (info->category != CCX_CATEGORY_MASS) {
         section = &model->sections[element->section_index];
         material = &model->materials[section->material_index];
+    }
+    load_material = material;
+    if (material != NULL && material->density_temperature_dependent &&
+        (dload->kind == CCX_DLOAD_CENTRIF ||
+         dload->kind == CCX_DLOAD_GRAVITY)) {
+        double average_temperature = 0.0;
+        int node_index;
+        int resolve_status;
+
+        for (node_index = 0; node_index < element->node_count;
+             ++node_index) {
+            average_temperature +=
+                model->nodes[element->node_index[node_index]]
+                    .initial_temperature /
+                (double)element->node_count;
+        }
+        resolve_status = ccx_material_resolve_temperature(
+            material, average_temperature, &resolved_material, error);
+        if (resolve_status != CCX_OK) {
+            return error->code;
+        }
+        load_material = &resolved_material;
     }
     memset(local_load, 0,
            (size_t)local_count * sizeof(*local_load));
@@ -498,7 +522,7 @@ static int dyn_build_dload_local(const CcxModel *model,
             if (status == CCX_OK) {
                 status = ccx_truss_centrifugal_load(
                     (const double (*)[3])coordinates, &truss_geometry,
-                    material, section->area, dload->omega_squared,
+                    load_material, section->area, dload->omega_squared,
                     dload->center, dload->axis, local_load, error);
             }
         } else if (info->category == CCX_CATEGORY_BEAM) {
@@ -507,7 +531,8 @@ static int dyn_build_dload_local(const CcxModel *model,
             if (status == CCX_OK) {
                 status = ccx_beam_centrifugal_load(
                     element->type, &beam_geometry, section,
-                    (const double (*)[3])coordinates, material->density,
+                    (const double (*)[3])coordinates,
+                    load_material->density,
                     dload->omega_squared, dload->center, dload->axis,
                     local_load, error);
             }
@@ -516,7 +541,7 @@ static int dyn_build_dload_local(const CcxModel *model,
                                               &shell_geometry, error);
             if (status == CCX_OK) {
                 status = ccx_shell_centrifugal_load(
-                    &shell_geometry, material->density,
+                    &shell_geometry, load_material->density,
                     dload->omega_squared, dload->center, dload->axis,
                     local_load, error);
             }
@@ -525,7 +550,7 @@ static int dyn_build_dload_local(const CcxModel *model,
                                               &solid_geometry, error);
             if (status == CCX_OK) {
                 status = ccx_solid_centrifugal_load(
-                    &solid_geometry, material->density,
+                    &solid_geometry, load_material->density,
                     dload->omega_squared, dload->center, dload->axis,
                     local_load, error);
             }
@@ -541,7 +566,7 @@ static int dyn_build_dload_local(const CcxModel *model,
         }
         if (status == CCX_OK) {
             status = ccx_beam_gravity_load(element->type, &beam_geometry,
-                                           section, material->density,
+                                           section, load_material->density,
                                            acceleration, local_load, error);
         }
     } else if (info->category == CCX_CATEGORY_SHELL) {
@@ -551,7 +576,8 @@ static int dyn_build_dload_local(const CcxModel *model,
             acceleration[i] = dload->magnitude * dload->direction[i];
         }
         if (status == CCX_OK) {
-            status = ccx_shell_gravity_load(&shell_geometry, material->density,
+            status = ccx_shell_gravity_load(&shell_geometry,
+                                            load_material->density,
                                             acceleration, local_load, error);
         }
     } else {
@@ -561,7 +587,8 @@ static int dyn_build_dload_local(const CcxModel *model,
             acceleration[i] = dload->magnitude * dload->direction[i];
         }
         if (status == CCX_OK) {
-            status = ccx_solid_body_load(&solid_geometry, material->density,
+            status = ccx_solid_body_load(&solid_geometry,
+                                         load_material->density,
                                          acceleration, local_load, error);
         }
     }

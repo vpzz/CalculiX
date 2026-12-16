@@ -137,5 +137,6 @@ void test_contact_2d_parser_and_areas(void);
 void test_contact_2d_rejections(void);
 void test_contact_2d_blocks(void);
 void test_contact_2d_sliding_gap_output(void);
+void test_contact_stage103_cels_frd_parity(void);
 
 #endif /* TEST_CONTACT_COMMON_H */

@@ -299,3 +299,9 @@
 - `*DLOAD`/`*DSLOAD` 壳压力：`*DLOAD` 的 `P` 与 `P?NP`（壳面映射/节点驱动压力）及 `*DSLOAD` 的壳面 `P` 在 `*STEP,NLGEOM` 下改为随动压力：作用于变形后壳中面，法向与面积由当前构型等参面切向量叉积确定，压力正号沿用既有壳压力约定（`*DSLOAD` 壳面 2 取反压力值），压力值按既有振幅/时间 ramp/P?NP 约束指定位移与边界振幅规则缩放；体积力 GRAV/CENTRIF 及其他载荷语义不变。线性静力或无 NLGEOM 路径壳压力仍为参考构型死载荷。
 - `*DSLOAD`：壳面 `S1`/`S2` 压力在 NLGEOM 下按随动压力计算（面 2 方向由既有符号翻转规则处理）；`*DSLOAD P?NP` 仍按既有规则明确拒绝；`*DLOAD P?NP` 仅保持既有静力/非线性静力/预载支持，动力/模态/稳态拒绝规则不变。
 - 组合限制：复合壳截面（`*SHELL SECTION,COMPOSITE`）和非零 `OFFSET` 壳在 NLGEOM 下仍明确报尚未支持（不静默改用死载荷）；壳截面方向、NODAL THICKNESS、温度相关材料等既有 NLGEOM 组合规则不变。历史关键字表原文保留，以本节为准。
+
+## 阶段103 `*CONTACT FILE,CELS` 复核与温度相关密度关键字更新
+
+- `*DENSITY`：数据行支持单字段 `密度` 或两字段 `密度,温度`；温度相关数据允许多行且温度严格递增，密度必须为正有限数，同一材料不能混用常值与温度数据，常值仍只允许一行；由 `ccx_model_add_density_point` 保存并按 `ccx_material_density_temperature` 分段线性插值（区间外取端点值）。`*DENSITY` 块结束允许一行或多行数据（缺少数据行明确报错）。
+- `*CONTACT FILE`：复核阶段71更新后的行为——数据行接受 `CDISP`/`CDIS`、`CSTRESS`/`CSTR`、`CELS` 任意组合，`CNUM`/`CF`/`CFN`/`CFS` 仍明确报未实现，未知分量报不支持；`FREQUENCY`（0～`INT_MAX`）、`OUTPUT=3D`、`NSET=`、仅静力步内、重复定义、缺少分量行与无 `*CONTACT PAIR` 规则保持；FRD `CELS` 标量块格式与 `CONTACT` 块顺序保持阶段71约定；节点行顺序按旧程序接触单元逆序（接触对索引降序、同对从节点号降序），同节点多状态仍合并为一个节点行。
+- 官方脚本：`tests/compare_coupling_examples.py` 将 `coupling1`/`coupling2` 纳入 SECTION PRINT 比较算例；`tests/compare_stage4_examples.py` 增加 `beamft` 十阶模态比较分支；`tests/run_official_structures.sh` 与 `tests/run_official_eigen.sh` 分别加入对应算例。历史关键字表原文保留，以本节为准。

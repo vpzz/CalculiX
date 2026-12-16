@@ -168,10 +168,21 @@ int ccx_solid_mass(const CcxSolidGeometry *geometry,
     dof_count = geometry->node_count * geometry->dof_per_node;
     memset(mass, 0, (size_t)dof_count * (size_t)dof_count * sizeof(*mass));
     for (point = 0; point < rule->point_count; ++point) {
+        double point_density = material->density;
         status = ccx_solid_shape_evaluate(geometry, &rule->points[point],
                                           &shape, error);
         if (status != CCX_OK) {
             return status;
+        }
+        if (material->density_temperature_dependent &&
+            geometry->temperature_defined) {
+            double point_temperature =
+                solid_point_temperature(geometry, &shape, point);
+            status = ccx_material_density_temperature(
+                material, point_temperature, &point_density, error);
+            if (status != CCX_OK) {
+                return status;
+            }
         }
         status = solid_integration_measure(geometry, &shape,
                                            rule->points[point].weight,
@@ -179,7 +190,7 @@ int ccx_solid_mass(const CcxSolidGeometry *geometry,
         if (status != CCX_OK) {
             return status;
         }
-        weight *= material->density;
+        weight *= point_density;
         for (i = 0; i < geometry->node_count; ++i) {
             for (j = 0; j < geometry->node_count; ++j) {
                 for (component = 0; component < geometry->dof_per_node;

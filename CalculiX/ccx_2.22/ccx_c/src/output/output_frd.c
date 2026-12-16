@@ -650,11 +650,12 @@ static int frd_contact_node_selected(const CcxModel *model,
  * model：模型；spec：分析请求；result：静力结果；file：输出文件；
  * error：错误对象。仅当 contact_file_frequency 非零且请求 contact_file_cels
  * 时写出：块头 ` -4  CELS        1    1`、分量行
- * ` -5  CELS        1    1    0    0`，随后按接触状态中从节点首次出现
- * 顺序每节点一行（` -1` + 10 宽节点号 + `%12.5E`），节点值为该节点
- * 全部接触状态接触弹簧能量之和（同一节点多条状态求和），未激活节点
- * 能量为零；非从节点不输出行。NSET 过滤沿用接触文件节点集合规则，
- * 仅保留属于集合的从节点；最后写 ` -3` 块结束标记。
+ * ` -5  CELS        1    1    0    0`，随后每节点一行（` -1` + 10 宽节点号
+ * + `%12.5E`）。节点顺序按旧程序接触单元逆序约定：接触对按索引降序，
+ * 同一接触对内从节点按节点号降序；节点值为该节点全部接触状态接触弹簧
+ * 能量之和（同一节点多条状态求和），未激活节点能量为零；非从节点不
+ * 输出行。NSET 过滤沿用接触文件节点集合规则，仅保留属于集合的从节点；
+ * 最后写 ` -3` 块结束标记。
  * 返回值：成功返回 CCX_OK，节点集合或状态无效返回 CCX_ERR_MODEL，
  * 内存不足返回 CCX_ERR_MEMORY，写入失败返回 CCX_ERR_IO。
  */
@@ -666,8 +667,12 @@ static int write_frd_contact_cels(const CcxModel *model,
     ccx_int set_index = CCX_INDEX_NONE;
     size_t status_count = (size_t)result->contact_status_count;
     ccx_int *node_ids = NULL;
+    ccx_int *pair_nodes = NULL;
     double *energies = NULL;
+    size_t *order = NULL;
+    unsigned char *emitted = NULL;
     size_t unique_count = 0;
+    size_t order_count = 0;
     size_t i;
 
     if (spec->contact_file_frequency == 0.0 || !spec->contact_file_cels) {
@@ -683,10 +688,18 @@ static int write_frd_contact_cels(const CcxModel *model,
     }
     if (status_count > 0) {
         node_ids = (ccx_int *)malloc(status_count * sizeof(*node_ids));
+        pair_nodes = (ccx_int *)malloc(status_count * sizeof(*pair_nodes));
         energies = (double *)malloc(status_count * sizeof(*energies));
-        if (node_ids == NULL || energies == NULL) {
+        order = (size_t *)malloc(status_count * sizeof(*order));
+        emitted = (unsigned char *)calloc(status_count,
+                                          sizeof(*emitted));
+        if (node_ids == NULL || pair_nodes == NULL || energies == NULL ||
+            order == NULL || emitted == NULL) {
             free(node_ids);
+            free(pair_nodes);
             free(energies);
+            free(order);
+            free(emitted);
             ccx_error_set(error, CCX_ERR_MEMORY, 0,
                           "分配 FRD 接触弹簧能量输出缓冲区失败");
             return error->code;
@@ -699,7 +712,10 @@ static int write_frd_contact_cels(const CcxModel *model,
             if (status->slave_node_index < 0 ||
                 status->slave_node_index >= model->node_count) {
                 free(node_ids);
+                free(pair_nodes);
                 free(energies);
+                free(order);
+                free(emitted);
                 ccx_error_set(error, CCX_ERR_MODEL, 0,
                               "接触状态的从节点索引越界");
                 return error->code;
@@ -721,14 +737,85 @@ static int write_frd_contact_cels(const CcxModel *model,
                 ++unique_count;
             }
         }
+        if (unique_count > 0) {
+            ccx_int pair;
+            ccx_int max_pair = -1;
+
+            for (i = 0; i < status_count; ++i) {
+                const CcxContactStatus *status =
+                    &result->contact_statuses[i];
+                ccx_int node_id =
+                    model->nodes[status->slave_node_index].id;
+                if (frd_contact_node_selected(model, set_index, node_id) &&
+                    status->pair_index > max_pair) {
+                    max_pair = status->pair_index;
+                }
+            }
+            for (pair = max_pair; pair >= 0; --pair) {
+                size_t pair_node_count = 0;
+                size_t a;
+
+                for (i = 0; i < status_count; ++i) {
+                    const CcxContactStatus *status =
+                        &result->contact_statuses[i];
+                    ccx_int node_id =
+                        model->nodes[status->slave_node_index].id;
+                    size_t k;
+
+                    if (status->pair_index != pair ||
+                        !frd_contact_node_selected(model, set_index,
+                                                   node_id)) {
+                        continue;
+                    }
+                    for (k = 0; k < pair_node_count; ++k) {
+                        if (pair_nodes[k] == node_id) {
+                            break;
+                        }
+                    }
+                    if (k == pair_node_count) {
+                        pair_nodes[pair_node_count++] = node_id;
+                    }
+                }
+                for (a = 1; a < pair_node_count; ++a) {
+                    ccx_int value = pair_nodes[a];
+                    size_t b = a;
+
+                    while (b > 0 && pair_nodes[b - 1] < value) {
+                        pair_nodes[b] = pair_nodes[b - 1];
+                        --b;
+                    }
+                    pair_nodes[b] = value;
+                }
+                for (a = 0; a < pair_node_count; ++a) {
+                    size_t k;
+
+                    for (k = 0; k < unique_count; ++k) {
+                        if (node_ids[k] == pair_nodes[a]) {
+                            break;
+                        }
+                    }
+                    if (k < unique_count && !emitted[k]) {
+                        emitted[k] = 1;
+                        order[order_count++] = k;
+                    }
+                }
+            }
+            for (i = 0; i < unique_count; ++i) {
+                if (!emitted[i]) {
+                    emitted[i] = 1;
+                    order[order_count++] = i;
+                }
+            }
+        }
     }
     if (write_text(file, " -4  CELS        1    1\n"
                          " -5  CELS        1    1    0    0\n") == EOF) {
         goto failure;
     }
-    for (i = 0; i < unique_count; ++i) {
-        if (write_text(file, " -1%10" PRId64 "%12.5E\n", node_ids[i],
-                       energies[i]) == EOF) {
+    for (i = 0; i < order_count; ++i) {
+        size_t index = order[i];
+        if (write_text(file, " -1%10" PRId64 "%12.5E\n", node_ids[index],
+                       energies[index]) == EOF) {
             goto failure;
         }
     }
@@ -736,12 +823,18 @@ static int write_frd_contact_cels(const CcxModel *model,
         goto failure;
     }
     free(node_ids);
+    free(pair_nodes);
     free(energies);
+    free(order);
+    free(emitted);
     return CCX_OK;
 
 failure:
     free(node_ids);
+    free(pair_nodes);
     free(energies);
+    free(order);
+    free(emitted);
     ccx_error_set(error, CCX_ERR_IO, 0, "写入 FRD 接触弹簧能量结果失败");
     return error->code;
 }
