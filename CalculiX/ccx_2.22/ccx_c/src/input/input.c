@@ -628,15 +628,9 @@ static int finish_block(CcxParserState *state)
         status = finish_spring_block(state, line);
         break;
     case BLOCK_COUPLING:
+        break;
     case BLOCK_DASHPOT:
-        if (state->block == BLOCK_DASHPOT) {
-            if (!state->connection_completed) {
-                ccx_error_set(state->error, CCX_ERR_INPUT, line,
-                              "关键字 %s 缺少完整的属性数据",
-                              state->last_keyword);
-                status = state->error->code;
-            }
-        }
+        status = finish_dashpot_block(state, line);
         break;
     case BLOCK_MASS:
         if (!state->mass_completed) {
@@ -684,6 +678,20 @@ static int finish_block(CcxParserState *state)
         ccx_error_set(state->error, CCX_ERR_INPUT, line,
                       "*NODE PRINT 的输出项必须包含 U、ROT、NT、V 或 RF");
         status = state->error->code;
+    }
+    if (status == CCX_OK && state->block == BLOCK_NODE_PRINT &&
+        state->spec->has_steady_state) {
+        if (state->spec->steady_node_print_count <= 0 ||
+            (!state->spec->steady_node_prints[
+                   state->spec->steady_node_print_count - 1].u &&
+             !state->spec->steady_node_prints[
+                   state->spec->steady_node_print_count - 1].rot &&
+             !state->spec->steady_node_prints[
+                   state->spec->steady_node_print_count - 1].rf)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "*NODE PRINT 的输出项必须包含 U、ROT 或 RF");
+            status = state->error->code;
+        }
     }
     if (status == CCX_OK && state->block == BLOCK_CONTACT_PRINT &&
         state->spec->contact_print_frequency != 0.0 &&
@@ -1273,6 +1281,23 @@ static int validate_final_state(CcxParserState *state)
         stamp_error_line(state);
         return state->error->code;
     }
+    if (ccx_model_validate_dashpot_tables(state->model,
+                                          state->error) != CCX_OK) {
+        stamp_error_line(state);
+        return state->error->code;
+    }
+    if (ccx_model_has_frequency_dependent_dashpot(state->model) &&
+        (!state->spec->has_steady_state ||
+         !state->spec->previous_frequency_storage ||
+         state->spec->has_dynamic || state->spec->has_modal_dynamic ||
+         state->spec->has_frequency || state->spec->has_static ||
+         state->spec->has_buckle)) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "频率相关阻尼器表仅支持位于 *FREQUENCY,STORAGE=YES 之后"
+                      "的 *STEADY STATE DYNAMICS 分析步，不支持 *DYNAMIC、"
+                      "*MODAL DYNAMIC、静力、仅频率或屈曲分析");
+        return state->error->code;
+    }
     for (i = 0; i < (size_t)state->model->material_count; ++i) {
         if (!state->model->materials[i].elastic_defined &&
             !state->model->materials[i].hyperelastic_defined) {
@@ -1540,5 +1565,6 @@ cleanup:
     fclose(file);
     free(state.pending_sections);
     spring_parser_reset(&state);
+    free(state.dashpot_points);
     return status;
 }

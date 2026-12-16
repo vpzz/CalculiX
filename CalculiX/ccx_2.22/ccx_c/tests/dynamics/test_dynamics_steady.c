@@ -1090,8 +1090,8 @@ void test_steady_state_output(void)
 }
 
 /*
- * 检查稳态频响分析错误边界：模态阻尼超过模态数、阻尼器单元、离心载荷、
- * 无阻尼共振奇异以及文件输出拒绝。
+ * 检查稳态频响分析错误边界：模态阻尼超过模态数、离心载荷、
+ * 无阻尼共振奇异以及文件输出拒绝（阻尼器支持由独立测试覆盖）。
  */
 void test_steady_state_analysis_errors(void)
 {
@@ -1100,18 +1100,6 @@ void test_steady_state_analysis_errors(void)
         "*STEP\n*STEADY STATE DYNAMICS\n10.,10.\n"
         "*CLOAD\n1,1,1.\n"
         "*MODAL DAMPING\n2,0.02\n*END STEP\n";
-    static const char *const dashpot_base =
-        "*NODE,NSET=NALL\n1,0,0,0\n"
-        "*ELEMENT,TYPE=SPRING1,ELSET=ES\n1,1\n"
-        "*ELEMENT,TYPE=MASS,ELSET=EM\n2,1\n"
-        "*ELEMENT,TYPE=DASHPOT1,ELSET=ED\n3,1\n"
-        "*SPRING,ELSET=ES\n1\n1000.\n"
-        "*MASS,ELSET=EM\n1.\n"
-        "*DASHPOT,ELSET=ED\n1\n0.5\n"
-        "*BOUNDARY\n1,2,3\n"
-        "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n"
-        "*STEP\n*STEADY STATE DYNAMICS\n10.,10.\n"
-        "*CLOAD\n1,1,1.\n*END STEP\n";
     static const char *const centrif_base =
         "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n"
         "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,2\n"
@@ -1141,7 +1129,6 @@ void test_steady_state_analysis_errors(void)
     } cases[] = {
         {"steady_err_mode_range.inp", damping_range,
          "超过存储模态数量", 1},
-        {"steady_err_dashpot.inp", dashpot_base, "阻尼器", 0},
         {"steady_err_centrif.inp", centrif_base, "离心", 0},
         {"steady_err_node_file.inp", node_file_input, "NODE FILE", 1}
     };

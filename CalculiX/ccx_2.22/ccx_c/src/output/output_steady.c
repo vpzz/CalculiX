@@ -98,6 +98,56 @@ failure:
 }
 
 /*
+ * 按单个 *NODE PRINT 块请求写出稳态频响一个复部分的节点向量块。
+ * model：模型；spec：分析请求；request：节点打印请求；displacement：
+ * 复位移分量数组（实部或虚部）；reaction：复反力分量数组；time：块标题
+ * 频率；file：输出文件；error：错误对象。按 U、ROT、RF 顺序写出请求分量。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+static int steady_write_node_print_request(
+    const CcxModel *model, const CcxAnalysisSpec *spec,
+    const CcxSteadyNodePrint *request, const double *displacement,
+    const double *reaction, double time, FILE *file, CcxError *error)
+{
+    CcxAnalysisSpec local_spec = *spec;
+    int status;
+
+    snprintf(local_spec.node_print_nset, sizeof(local_spec.node_print_nset),
+             "%s", request->nset);
+    local_spec.node_print_u = request->u;
+    local_spec.node_print_rot = request->rot;
+    local_spec.node_print_rf = request->rf;
+    local_spec.step_time = time;
+    if (request->u) {
+        status = steady_write_vector_block(
+            model, &local_spec, displacement, 0, time,
+            "displacements (vx,vy,vz)",
+            "        node            vx            vy            vz", file,
+            error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (request->rot) {
+        status = write_dat_rotation_values(model, &local_spec, displacement,
+                                           6, 3, time, file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (request->rf) {
+        status = steady_write_vector_block(
+            model, &local_spec, reaction, 0, time, "forces (fx,fy,fz)",
+            "        node            fx            fy            fz", file,
+            error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
  * 写出稳态频响一个频率点一个复部分（实部或虚部）的请求打印块。
  * model：模型；spec：分析请求；result：稳态频响结果；frequency_index：
  * 频率点索引；imaginary：0 写实部，1 写虚部；file：输出文件；
@@ -122,29 +172,31 @@ static int steady_write_response_pass(const CcxModel *model,
                                  : &result->reactions_real[base];
     CcxAnalysisSpec local_spec = *spec;
     int status;
+    ccx_int request_index;
 
     local_spec.step_time = time;
-    if (spec->node_print_u) {
-        status = steady_write_vector_block(
-            model, &local_spec, displacement, 0, time,
-            "displacements (vx,vy,vz)",
-            "        node            vx            vy            vz", file,
-            error);
-        if (status != CCX_OK) {
-            return status;
+    if (spec->steady_node_print_count > 0) {
+        for (request_index = 0;
+             request_index < spec->steady_node_print_count;
+             ++request_index) {
+            status = steady_write_node_print_request(
+                model, spec, &spec->steady_node_prints[request_index],
+                displacement, reaction, time, file, error);
+            if (status != CCX_OK) {
+                return status;
+            }
         }
-    }
-    if (spec->node_print_rot) {
-        status = write_dat_rotation_values(model, &local_spec, displacement,
-                                           6, 3, time, file, error);
-        if (status != CCX_OK) {
-            return status;
-        }
-    }
-    if (spec->node_print_rf) {
-        status = steady_write_vector_block(
-            model, &local_spec, reaction, 0, time, "forces (fx,fy,fz)",
-            "        node            fx            fy            fz", file,
+    } else {
+        CcxSteadyNodePrint fallback;
+
+        memset(&fallback, 0, sizeof(fallback));
+        snprintf(fallback.nset, sizeof(fallback.nset), "%s",
+                 spec->node_print_nset);
+        fallback.u = spec->node_print_u;
+        fallback.rot = spec->node_print_rot;
+        fallback.rf = spec->node_print_rf;
+        status = steady_write_node_print_request(
+            model, spec, &fallback, displacement, reaction, time, file,
             error);
         if (status != CCX_OK) {
             return status;
@@ -193,7 +245,8 @@ int ccx_output_write_steady_state_results(const CcxModel *model,
     int status;
     ccx_int l;
     int has_print = spec->node_print_u || spec->node_print_rot ||
-                    spec->node_print_rf || spec->el_print_s ||
+                    spec->node_print_rf || spec->steady_node_print_count > 0 ||
+                    spec->el_print_s ||
                     spec->el_print_e;
 
     status = open_output_file(output_base, ".dat", &file, error);

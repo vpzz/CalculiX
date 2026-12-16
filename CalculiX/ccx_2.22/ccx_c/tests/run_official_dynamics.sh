@@ -38,3 +38,21 @@ mkdir -p "$OUTPUT_DIR"
 python3 "$SCRIPT_DIR/compare_steady_examples.py" beamfstrucdamp \
     "$OFFICIAL_TEST_DIR/beamfstrucdamp.dat.ref" \
     "$OUTPUT_DIR/beamfstrucdamp.dat"
+OUTPUT_DIR="$PROJECT_DIR/tests/output/dynamics/dashpot2"
+rm -rf "$OUTPUT_DIR"
+mkdir -p "$OUTPUT_DIR"
+(
+    cd "$OUTPUT_DIR"
+    "$CCX_C" "$OFFICIAL_TEST_DIR/dashpot2.inp" > run.log
+)
+python3 "$SCRIPT_DIR/compare_steady_examples.py" dashpot2 \
+    "$OFFICIAL_TEST_DIR/dashpot2.dat.ref" "$OUTPUT_DIR/dashpot2.dat"
+OUTPUT_DIR="$PROJECT_DIR/tests/output/dynamics/dashpot3"
+rm -rf "$OUTPUT_DIR"
+mkdir -p "$OUTPUT_DIR"
+(
+    cd "$OUTPUT_DIR"
+    "$CCX_C" "$OFFICIAL_TEST_DIR/dashpot3.inp" > run.log
+)
+python3 "$SCRIPT_DIR/compare_steady_examples.py" dashpot3 \
+    "$OFFICIAL_TEST_DIR/dashpot3.dat.ref" "$OUTPUT_DIR/dashpot3.dat"

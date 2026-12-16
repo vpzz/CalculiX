@@ -48,6 +48,7 @@ void ccx_analysis_spec_free(CcxAnalysisSpec *spec)
     free(spec->initial_displacements);
     free(spec->initial_velocities);
     free(spec->modal_damping_ranges);
+    free(spec->steady_node_prints);
     ccx_analysis_spec_init(spec);
 }
 
@@ -115,6 +116,58 @@ int ccx_analysis_spec_add_modal_damping_range(CcxAnalysisSpec *spec,
     spec->modal_damping_ranges[spec->modal_damping_range_count].zeta = zeta;
     ++spec->modal_damping_range_count;
     return CCX_OK;
+}
+
+/*
+ * 向分析请求追加一个稳态频响 *NODE PRINT 块请求。
+ * spec：分析请求；nset：节点集合名称，空串表示全部节点；error：错误对象。
+ * 返回新的请求索引（从 0 开始），失败返回 -1 并记录错误。
+ */
+int ccx_analysis_spec_add_steady_node_print(CcxAnalysisSpec *spec,
+                                            const char *nset,
+                                            CcxError *error)
+{
+    CcxSteadyNodePrint *new_requests;
+    size_t new_capacity;
+    ccx_int index;
+
+    if (spec == NULL || nset == NULL) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "稳态频响节点打印请求参数为空");
+        return -1;
+    }
+    if (strlen(nset) >= CCX_NAME_MAX) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "稳态频响节点打印集合名称过长");
+        return -1;
+    }
+    if ((size_t)spec->steady_node_print_count ==
+        spec->steady_node_print_capacity) {
+        new_capacity = (spec->steady_node_print_capacity == 0)
+                           ? 4
+                           : spec->steady_node_print_capacity * 2;
+        if (new_capacity < spec->steady_node_print_capacity ||
+            new_capacity > SIZE_MAX / sizeof(*new_requests)) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "稳态频响节点打印请求数量过大");
+            return -1;
+        }
+        new_requests = (CcxSteadyNodePrint *)realloc(
+            spec->steady_node_prints, new_capacity * sizeof(*new_requests));
+        if (new_requests == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配稳态频响节点打印请求数组失败");
+            return -1;
+        }
+        spec->steady_node_prints = new_requests;
+        spec->steady_node_print_capacity = new_capacity;
+    }
+    index = spec->steady_node_print_count;
+    memset(&spec->steady_node_prints[index], 0,
+           sizeof(spec->steady_node_prints[index]));
+    snprintf(spec->steady_node_prints[index].nset, CCX_NAME_MAX, "%s", nset);
+    ++spec->steady_node_print_count;
+    return index;
 }
 
 /*
@@ -543,6 +596,15 @@ int ccx_analysis_validate_model(const CcxModel *model,
         return error->code;
     }
     if (ccx_model_validate_spring_curves(model, error) != CCX_OK) {
+        return error->code;
+    }
+    if (ccx_model_validate_dashpot_tables(model, error) != CCX_OK) {
+        return error->code;
+    }
+    if (ccx_model_has_frequency_dependent_dashpot(model) &&
+        !spec->has_steady_state && !spec->has_frequency) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "频率相关阻尼器表仅支持稳态频响分析，不支持当前分析类型");
         return error->code;
     }
     for (i = 0; i < (size_t)model->material_count; ++i) {

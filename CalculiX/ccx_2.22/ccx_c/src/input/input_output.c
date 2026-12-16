@@ -74,8 +74,18 @@ int parse_node_print_data(CcxParserState *state, char *fields[],
     for (i = 0; i < count; ++i) {
         if (ccx_names_equal(fields[i], "U")) {
             state->spec->node_print_u = 1;
+            if (state->spec->has_steady_state &&
+                state->spec->steady_node_print_count > 0) {
+                state->spec->steady_node_prints[
+                    state->spec->steady_node_print_count - 1].u = 1;
+            }
         } else if (ccx_names_equal(fields[i], "ROT")) {
             state->spec->node_print_rot = 1;
+            if (state->spec->has_steady_state &&
+                state->spec->steady_node_print_count > 0) {
+                state->spec->steady_node_prints[
+                    state->spec->steady_node_print_count - 1].rot = 1;
+            }
         } else if (ccx_names_equal(fields[i], "NT")) {
             if (state->spec->has_steady_state) {
                 ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
@@ -101,6 +111,11 @@ int parse_node_print_data(CcxParserState *state, char *fields[],
             state->spec->node_print_v = 1;
         } else if (ccx_names_equal(fields[i], "RF")) {
             state->spec->node_print_rf = 1;
+            if (state->spec->has_steady_state &&
+                state->spec->steady_node_print_count > 0) {
+                state->spec->steady_node_prints[
+                    state->spec->steady_node_print_count - 1].rf = 1;
+            }
         } else {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                           "*NODE PRINT 不支持输出项 %s", fields[i]);
@@ -296,7 +311,7 @@ int handle_node_print(CcxParserState *state, const CcxKeyword *keyword)
                       "*NODE PRINT 必须位于未结束的分析步内");
         return state->error->code;
     }
-    if (state->node_print_seen) {
+    if (state->node_print_seen && !state->spec->has_steady_state) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*NODE PRINT 重复定义");
         return state->error->code;
@@ -322,6 +337,11 @@ int handle_node_print(CcxParserState *state, const CcxKeyword *keyword)
                  sizeof(state->spec->node_print_nset), "%s", nset);
     } else {
         state->spec->node_print_nset[0] = '\0';
+    }
+    if (state->spec->has_steady_state &&
+        ccx_analysis_spec_add_steady_node_print(
+            state->spec, state->spec->node_print_nset, state->error) < 0) {
+        return state->error->code;
     }
     frequency = find_option(keyword, "FREQUENCY");
     if (frequency != NULL) {

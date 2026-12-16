@@ -99,6 +99,13 @@ void test_steady_state_equation_projection(void);
 void test_steady_state_output(void);
 void test_steady_state_analysis_errors(void);
 void test_steady_state_structural_damping(void);
+void test_steady_state_dashpot_sdof_constant(void);
+void test_steady_state_dashpot_table_sdof(void);
+void test_steady_state_dashpot_damping_priority(void);
+void test_steady_state_dashpot_multidof_direct(void);
+void test_steady_state_dashpot_equation_projection(void);
+void test_steady_state_dashpot_output(void);
+void test_steady_state_dashpot_errors(void);
 void test_steady_state_dynamics(void);
 int run_steady_case(const char *name, const char *text, CcxModel *model,
                     CcxAnalysisSpec *spec, CcxSteadyStateResult *result,

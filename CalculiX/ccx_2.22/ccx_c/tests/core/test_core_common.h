@@ -84,5 +84,9 @@ void test_modal_damping_parser_errors(void);
 void test_structural_damping_parser(void);
 void test_expansion_anisotropic_parser_positive(void);
 void test_expansion_anisotropic_parser_errors(void);
+void test_dashpot_parser_constant_compat(void);
+void test_dashpot_parser_table_positive(void);
+void test_dashpot_parser_table_errors(void);
+void test_dashpot_table_analysis_restrictions(void);
 
 #endif /* TEST_CORE_COMMON_H */

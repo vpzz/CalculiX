@@ -23,6 +23,7 @@ COMMON_SOURCES = \
 	src/model/model_material.c \
 	src/model/model_elastic.c \
 	src/model/model_spring.c \
+	src/model/model_dashpot.c \
 	src/model/model_section.c \
 	src/model/model_load.c \
 	src/model/model_contact.c \
@@ -69,6 +70,7 @@ COMMON_SOURCES = \
 	src/input/input_mesh.c \
 	src/input/input_material.c \
 	src/input/input_section.c \
+	src/input/input_dashpot.c \
 	src/input/input_load.c \
 	src/input/input_contact.c \
 	src/input/input_rigid.c \
@@ -99,6 +101,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_modal_dynamic.c \
 	tests/core/test_core_steady_state.c \
 	tests/core/test_core_anisotropic_expansion.c \
+	tests/core/test_core_dashpot.c \
 	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_HEADER = tests/solids/test_solids_common.h
@@ -203,6 +206,7 @@ DYNAMICS_TEST_SOURCES = \
 	tests/dynamics/test_dynamics_modal.c \
 	tests/dynamics/test_dynamics_steady.c \
 	tests/dynamics/test_dynamics_steady_structural.c \
+	tests/dynamics/test_dynamics_steady_dashpot.c \
 	tests/dynamics/test_dynamics_main.c
 DYNAMICS_TEST_BIN = $(TEST_DIR)/test_dynamics
 BEAM_SECTION_TEST_SOURCE = tests/beam_section/test_beam_section.c

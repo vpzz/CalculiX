@@ -410,6 +410,7 @@ static void reset_second_step_requests(CcxParserState *state)
     spec->node_print_frequency = 1.0;
     spec->el_print_elset[0] = '\0';
     spec->node_print_nset[0] = '\0';
+    spec->steady_node_print_count = 0;
     spec->contact_file_cdisp = 0;
     spec->contact_file_cstress = 0;
     spec->contact_file_frequency = 1.0;

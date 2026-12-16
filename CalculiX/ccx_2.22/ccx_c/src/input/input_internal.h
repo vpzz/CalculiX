@@ -169,6 +169,10 @@ typedef struct CcxParserState {
     CcxSpringCurveGroup *spring_groups;                   /* 当前温度相关曲线暂存温度组。 */
     size_t spring_group_count;                            /* 当前暂存温度组数量。 */
     size_t spring_group_capacity;                         /* 当前暂存温度组数组容量。 */
+    CcxDashpotPoint *dashpot_points;                      /* 当前频率相关阻尼器表暂存点。 */
+    size_t dashpot_point_count;                           /* 当前阻尼器表暂存点数。 */
+    size_t dashpot_point_capacity;                        /* 当前阻尼器表暂存容量。 */
+    int dashpot_mode;                                     /* 当前 *DASHPOT 数据模式：0 未定，1 常值，2 频率表。 */
     int mass_completed;                                   /* 当前 *MASS 质量是否已写入模型。 */
     int beam_dims_read;                                   /* 梁截面尺寸行是否已读。 */
     int beam_shape;                                       /* 当前梁截面形状：1 矩形，2 圆，3 管，4 箱。 */
@@ -263,7 +267,11 @@ int parse_kinematic_data(CcxParserState *state, char *fields[], int count);
 int parse_spring_data(CcxParserState *state, char *fields[], int count);
 int finish_spring_block(CcxParserState *state, size_t line);
 void spring_parser_reset(CcxParserState *state);
+const CcxElementTypeInfo *property_element_info(CcxParserState *state,
+                                                const char *elset_name);
 int parse_dashpot_data(CcxParserState *state, char *fields[], int count);
+int finish_dashpot_block(CcxParserState *state, size_t line);
+void dashpot_parser_reset(CcxParserState *state);
 int parse_mass_data(CcxParserState *state, char *fields[], int count);
 int parse_frequency_data(CcxParserState *state, char *fields[], int count);
 int parse_buckle_data(CcxParserState *state, char *fields[], int count);

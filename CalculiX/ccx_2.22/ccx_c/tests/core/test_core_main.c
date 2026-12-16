@@ -47,6 +47,10 @@ int main(int argc, char **argv)
     test_structural_damping_parser();
     test_expansion_anisotropic_parser_positive();
     test_expansion_anisotropic_parser_errors();
+    test_dashpot_parser_constant_compat();
+    test_dashpot_parser_table_positive();
+    test_dashpot_parser_table_errors();
+    test_dashpot_table_analysis_restrictions();
     if (g_failures != 0) {
         fprintf(stderr, "模块测试失败：%d/%d 项检查未通过\n", g_failures,
                 g_checks);

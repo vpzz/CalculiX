@@ -217,11 +217,325 @@ def compare_response(reference_freq, output_freq, reference, output):
     return True
 
 
-def main():
-    """解析命令行并运行 beamfstrucdamp 比较。"""
-    if len(sys.argv) != 4 or sys.argv[1] != "beamfstrucdamp":
+BLOCK_HEADER = re.compile(
+    r"^\s*(displacements \(vx,vy,vz\)|rotations \(rotx,roty,rotz\)|"
+    r"forces \(fx,fy,fz\)) for set (\S+) and time\s+(" + NUMBER + r")"
+)
+
+
+def read_participation_tables(path):
+    """读取 STEP2 每个频率点的参与坐标表与频率序列。"""
+    tables = []
+    current = None
+    in_table = False
+    for raw in path.open("r", encoding="ascii", errors="replace"):
+        header = FREQ_HEADER.search(raw)
+        if header:
+            current = (parse_number(header.group(1)), [])
+            tables.append(current)
+            in_table = True
+            continue
+        if in_table:
+            if raw.lstrip().startswith(("displacements ", "forces ",
+                                        "rotations ")) or "S T E P" in raw:
+                in_table = False
+                continue
+            match = NODE_ROW.match(raw)
+            if match and len(match.groups()) == 4:
+                current[1].append(
+                    (
+                        int(match.group(1)),
+                        parse_number(match.group(2)),
+                        parse_number(match.group(3)),
+                        parse_number(match.group(4)),
+                    )
+                )
+    return tables
+
+
+def read_result_blocks(path):
+    """读取全部节点位移/转角/反力结果块，保留类型、集合、时间和节点行。"""
+    blocks = []
+    current = None
+    for raw in path.open("r", encoding="ascii", errors="replace"):
+        header = BLOCK_HEADER.match(raw)
+        if header:
+            current = (header.group(1), header.group(2),
+                       parse_number(header.group(3)), [])
+            blocks.append(current)
+            continue
+        if current is None:
+            continue
+        stripped = raw.strip()
+        if stripped == "":
+            if current[3]:
+                current = None
+            continue
+        if stripped.startswith("node"):
+            continue
+        row = NODE_ROW.match(raw)
+        if row is None:
+            current = None
+            continue
+        current[3].append(
+            (
+                int(row.group(1)),
+                parse_number(row.group(2)),
+                parse_number(row.group(3)),
+                parse_number(row.group(4)),
+            )
+        )
+    return blocks
+
+
+def compare_case_eigenvalues(case_name, reference, output):
+    """比较通用稳态算例的特征值表，返回是否通过。"""
+    if not reference:
+        print(f"FAIL {case_name} 特征值：参考表为空", file=sys.stderr)
+        return False
+    if len(output) < len(reference):
         print(
-            "用法：compare_steady_examples.py beamfstrucdamp 参考DAT 输出DAT",
+            f"FAIL {case_name} 特征值：参考 {len(reference)} 阶，"
+            f"当前 {len(output)} 阶",
+            file=sys.stderr,
+        )
+        return False
+    max_relative = 0.0
+    for index, expected in enumerate(reference):
+        actual = output[index]
+        relative = abs(actual - expected) / abs(expected)
+        max_relative = max(max_relative, relative)
+        if not math.isclose(actual, expected, rel_tol=1.0e-4, abs_tol=1.0e-8):
+            print(
+                f"FAIL {case_name} 特征值 第 {index + 1} 阶：官方 "
+                f"{expected:.7e}，当前 {actual:.7e}",
+                file=sys.stderr,
+            )
+            return False
+    print(
+        f"PASS {case_name} 特征值：{len(reference)} 阶，"
+        f"最大相对差 {max_relative:.3e}"
+    )
+    return True
+
+
+def compare_participation(case_name, reference_tables, output_tables):
+    """比较频率点序列和参与坐标表数值，返回是否通过。"""
+    if not reference_tables:
+        print(f"FAIL {case_name} 频率点与参与坐标表：参考为空",
+              file=sys.stderr)
+        return False
+    if len(reference_tables) != len(output_tables):
+        print(
+            f"FAIL {case_name} 频率点与参与坐标表：参考 "
+            f"{len(reference_tables)} 个频率点，当前 "
+            f"{len(output_tables)} 个",
+            file=sys.stderr,
+        )
+        return False
+    max_freq_rel = 0.0
+    max_abs = 0.0
+    max_rel = 0.0
+    for index, (expected, actual) in enumerate(
+        zip(reference_tables, output_tables)
+    ):
+        expected_freq, expected_rows = expected
+        actual_freq, actual_rows = actual
+        freq_rel = abs(actual_freq - expected_freq) / abs(expected_freq)
+        max_freq_rel = max(max_freq_rel, freq_rel)
+        if not math.isclose(actual_freq, expected_freq, rel_tol=1.0e-4,
+                            abs_tol=1.0e-8):
+            print(
+                f"FAIL {case_name} 频率点 第 {index + 1} 个：官方 "
+                f"{expected_freq:.7e}，当前 {actual_freq:.7e}",
+                file=sys.stderr,
+            )
+            return False
+        if len(expected_rows) != len(actual_rows):
+            print(
+                f"FAIL {case_name} 参与坐标表 第 {index + 1} 个频率点："
+                f"官方 {len(expected_rows)} 行，当前 {len(actual_rows)} 行",
+                file=sys.stderr,
+            )
+            return False
+        for expected_row, actual_row in zip(expected_rows, actual_rows):
+            if expected_row[0] != actual_row[0]:
+                print(
+                    f"FAIL {case_name} 参与坐标表 第 {index + 1} 个频率点"
+                    f"模态号：官方 {expected_row[0]}，当前 {actual_row[0]}",
+                    file=sys.stderr,
+                )
+                return False
+            for column in range(1, 4):
+                difference = abs(actual_row[column] - expected_row[column])
+                max_abs = max(max_abs, difference)
+                if abs(expected_row[column]) > 1.0e-12:
+                    max_rel = max(
+                        max_rel,
+                        difference / abs(expected_row[column]),
+                    )
+                if not math.isclose(actual_row[column],
+                                    expected_row[column],
+                                    rel_tol=1.0e-4, abs_tol=1.0e-8):
+                    print(
+                        f"FAIL {case_name} 参与坐标表 第 {index + 1} 个"
+                        f"频率点模态 {expected_row[0]} 列 {column}：官方 "
+                        f"{expected_row[column]:.7e}，当前 "
+                        f"{actual_row[column]:.7e}",
+                        file=sys.stderr,
+                    )
+                    return False
+    print(
+        f"PASS {case_name} 频率点与参与坐标表：{len(reference_tables)} 个"
+        f"频率点，最大频率相对差 {max_freq_rel:.3e}，参与坐标最大绝对差 "
+        f"{max_abs:.3e}，显著值最大相对差 {max_rel:.3e}"
+    )
+    return True
+
+
+def compare_result_blocks(case_name, reference_blocks, output_blocks):
+    """按块类型和节点集合比较全部位移/转角/反力块，返回是否通过。"""
+    keys = []
+    for kind, set_name, _time, _rows in reference_blocks:
+        key = (kind, set_name)
+        if key not in keys:
+            keys.append(key)
+    output_keys = []
+    for kind, set_name, _time, _rows in output_blocks:
+        key = (kind, set_name)
+        if key not in output_keys:
+            output_keys.append(key)
+    for key in output_keys:
+        if key not in keys:
+            print(
+                f"FAIL {case_name} 结果块：当前多出 {key[0]} 集合 {key[1]}",
+                file=sys.stderr,
+            )
+            return False
+    for key in keys:
+        reference_group = [
+            block for block in reference_blocks
+            if (block[0], block[1]) == key
+        ]
+        output_group = [
+            block for block in output_blocks
+            if (block[0], block[1]) == key
+        ]
+        if len(reference_group) != len(output_group):
+            print(
+                f"FAIL {case_name} {key[0]} 集合 {key[1]} 块数：官方 "
+                f"{len(reference_group)}，当前 {len(output_group)}",
+                file=sys.stderr,
+            )
+            return False
+        max_abs = 0.0
+        max_rel = 0.0
+        max_time_rel = 0.0
+        for block_index, (expected_block, actual_block) in enumerate(
+            zip(reference_group, output_group)
+        ):
+            expected_time = expected_block[2]
+            actual_time = actual_block[2]
+            time_rel = abs(actual_time - expected_time) / abs(expected_time)
+            max_time_rel = max(max_time_rel, time_rel)
+            if not math.isclose(actual_time, expected_time, rel_tol=1.0e-4,
+                                abs_tol=1.0e-8):
+                print(
+                    f"FAIL {case_name} {key[0]} 集合 {key[1]} 第 "
+                    f"{block_index + 1} 块时间：官方 {expected_time:.7e}，"
+                    f"当前 {actual_time:.7e}",
+                    file=sys.stderr,
+                )
+                return False
+            expected_rows = expected_block[3]
+            actual_rows = actual_block[3]
+            if len(expected_rows) != len(actual_rows):
+                print(
+                    f"FAIL {case_name} {key[0]} 集合 {key[1]} 第 "
+                    f"{block_index + 1} 块节点数：官方 {len(expected_rows)}，"
+                    f"当前 {len(actual_rows)}",
+                    file=sys.stderr,
+                )
+                return False
+            for expected_row, actual_row in zip(expected_rows, actual_rows):
+                if expected_row[0] != actual_row[0]:
+                    print(
+                        f"FAIL {case_name} {key[0]} 集合 {key[1]} 第 "
+                        f"{block_index + 1} 块节点号：官方 {expected_row[0]}，"
+                        f"当前 {actual_row[0]}",
+                        file=sys.stderr,
+                    )
+                    return False
+                for component in range(1, 4):
+                    difference = abs(actual_row[component] -
+                                     expected_row[component])
+                    max_abs = max(max_abs, difference)
+                    if abs(expected_row[component]) > 1.0e-6:
+                        max_rel = max(
+                            max_rel,
+                            difference / abs(expected_row[component]),
+                        )
+                    if not math.isclose(actual_row[component],
+                                        expected_row[component],
+                                        rel_tol=1.0e-4, abs_tol=1.0e-8):
+                        print(
+                            f"FAIL {case_name} {key[0]} 集合 {key[1]} 第 "
+                            f"{block_index + 1} 块节点 {expected_row[0]} "
+                            f"分量 {component}：官方 "
+                            f"{expected_row[component]:.7e}，当前 "
+                            f"{actual_row[component]:.7e}",
+                            file=sys.stderr,
+                        )
+                        return False
+        print(
+            f"PASS {case_name} {key[0]} 集合 {key[1]}："
+            f"{len(reference_group)} 个块，最大绝对差 {max_abs:.3e}，"
+            f"显著分量最大相对差 {max_rel:.3e}，最大时间相对差 "
+            f"{max_time_rel:.3e}"
+        )
+    return True
+
+
+def run_generic_case(case_name, reference_path, output_path):
+    """比较通用稳态频响算例：特征值、频率点/参与坐标表和结果块。"""
+    try:
+        reference_eigen = read_eigenvalues(reference_path)
+        output_eigen = read_eigenvalues(output_path)
+        reference_tables = read_participation_tables(reference_path)
+        output_tables = read_participation_tables(output_path)
+        reference_blocks = read_result_blocks(reference_path)
+        output_blocks = read_result_blocks(output_path)
+    except OSError as error:
+        print(f"FAIL {case_name}: {error}", file=sys.stderr)
+        return 1
+    eigen_ok = compare_case_eigenvalues(
+        case_name, reference_eigen, output_eigen
+    )
+    table_ok = compare_participation(
+        case_name, reference_tables, output_tables
+    )
+    block_ok = compare_result_blocks(
+        case_name, reference_blocks, output_blocks
+    )
+    return 0 if eigen_ok and table_ok and block_ok else 1
+
+
+def main():
+    """解析命令行并运行稳态频响算例比较。"""
+    if len(sys.argv) != 4:
+        print(
+            "用法：compare_steady_examples.py "
+            "{beamfstrucdamp,dashpot2,dashpot3} 参考DAT 输出DAT",
+            file=sys.stderr,
+        )
+        return 2
+    if sys.argv[1] in ("dashpot2", "dashpot3"):
+        return run_generic_case(sys.argv[1], Path(sys.argv[2]),
+                                Path(sys.argv[3]))
+    if sys.argv[1] != "beamfstrucdamp":
+        print(
+            "用法：compare_steady_examples.py "
+            "{beamfstrucdamp,dashpot2,dashpot3} 参考DAT 输出DAT",
             file=sys.stderr,
         )
         return 2

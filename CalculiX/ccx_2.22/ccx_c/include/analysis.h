@@ -35,6 +35,18 @@ typedef struct CcxModalDampingRange {
 } CcxModalDampingRange;
 
 /*
+ * 稳态频响单个 *NODE PRINT 块的节点集合与输出分量请求。
+ * nset 为空串表示全部节点；u、rot、rf 分别表示是否写出位移、转角、反力块。
+ * 允许同一稳态分析步内出现多个 *NODE PRINT 块，按出现顺序保存。
+ */
+typedef struct CcxSteadyNodePrint {
+    char nset[CCX_NAME_MAX];          /* 节点打印集合名称，空串表示全部。 */
+    int u;                            /* 是否打印位移 U。 */
+    int rot;                          /* 是否打印转角 ROT。 */
+    int rf;                           /* 是否打印反力 RF。 */
+} CcxSteadyNodePrint;
+
+/*
  * 线性静力预载步的 DAT 打印请求快照。
  * 保存第一分析步的节点/单元/接触打印分量、频率、集合过滤与步时间，
  * 供预载后模态或屈曲结果的 .dat 输出重现预载步打印块。
@@ -94,6 +106,9 @@ typedef struct CcxAnalysisSpec {
     int node_print_rf;                          /* 是否在 DAT 打印节点反力。 */
     double node_print_frequency;                /* 节点打印频率。 */
     char node_print_nset[CCX_NAME_MAX];         /* 节点打印集合，空串表示全部。 */
+    CcxSteadyNodePrint *steady_node_prints;     /* 稳态频响多个 *NODE PRINT 块请求。 */
+    ccx_int steady_node_print_count;            /* 稳态频响节点打印块数量。 */
+    size_t steady_node_print_capacity;          /* 稳态频响节点打印块数组容量。 */
 
     CcxTemperatureEntry *temperatures;          /* 当前分析步的温度覆盖数组。 */
     ccx_int temperature_count;                  /* 温度记录数量。 */
@@ -365,6 +380,9 @@ int ccx_analysis_spec_add_modal_damping_range(CcxAnalysisSpec *spec,
                                               ccx_int low_mode,
                                               ccx_int high_mode, double zeta,
                                               CcxError *error);
+int ccx_analysis_spec_add_steady_node_print(CcxAnalysisSpec *spec,
+                                            const char *nset,
+                                            CcxError *error);
 void ccx_steady_state_result_init(CcxSteadyStateResult *result);
 void ccx_steady_state_result_free(CcxSteadyStateResult *result);
 

@@ -62,6 +62,27 @@ typedef struct CcxSpringCurve {
 } CcxSpringCurve;
 
 /*
+ * 频率相关阻尼器表数据点。
+ * coefficient 为阻尼系数；frequency 为频率（cycles/time）。
+ * 输入数据行的列顺序为“系数,频率”，表按频率严格递增保存。
+ */
+typedef struct CcxDashpotPoint {
+    double coefficient;               /* 该频率下的阻尼系数。 */
+    double frequency;                 /* 频率（cycles/time）。 */
+} CcxDashpotPoint;
+
+/*
+ * 频率相关阻尼器表。
+ * points 为按频率严格递增的数据点数组，由模型拥有；count 为点数，
+ * capacity 为数组容量。区间内按频率分段线性插值，区间外取端点常值。
+ */
+typedef struct CcxDashpotTable {
+    CcxDashpotPoint *points;          /* 频率与阻尼系数数据点数组。 */
+    size_t count;                     /* 数据点数量。 */
+    size_t capacity;                  /* 数据点数组容量。 */
+} CcxDashpotTable;
+
+/*
  * 单元记录。
  * node_index 存放从 0 开始的节点数组索引，按单元类型规定的节点顺序排列。
  */
@@ -79,6 +100,7 @@ typedef struct CcxElement {
     ccx_int spring_curve_index;                   /* 非线性弹簧曲线索引，线性为 -1。 */
     int dashpot_defined;                          /* 是否已由 *DASHPOT 定义系数。 */
     double dashpot_coefficient;                   /* 阻尼系数，静态分析不产生刚度。 */
+    ccx_int dashpot_table_index;                  /* 频率相关阻尼器表索引，常值为 -1。 */
     int dashpot_dof1;                             /* DASHPOT1/2 第一节点或方向自由度。 */
     int dashpot_dof2;                             /* DASHPOT2 第二节点自由度。 */
     int mass_defined;                             /* 是否已由 *MASS 定义点质量。 */
@@ -632,6 +654,10 @@ typedef struct CcxModel {
     CcxSpringCurve *spring_curves;    /* *SPRING,NONLINEAR 力-位移曲线数组。 */
     ccx_int spring_curve_count;       /* 非线性弹簧曲线数量。 */
     size_t spring_curve_capacity;     /* 非线性弹簧曲线数组容量。 */
+
+    CcxDashpotTable *dashpot_tables;  /* *DASHPOT 频率相关阻尼器表数组。 */
+    ccx_int dashpot_table_count;      /* 频率相关阻尼器表数量。 */
+    size_t dashpot_table_capacity;    /* 阻尼器表数组容量。 */
 } CcxModel;
 
 void ccx_model_init(CcxModel *model);
@@ -830,6 +856,20 @@ int ccx_model_spring_curve_eval_temperature(
 int ccx_model_set_dashpot(CcxModel *model, const char *elset_name,
                           int dof1, int dof2, double coefficient,
                           CcxError *error);
+int ccx_model_set_dashpot_table(CcxModel *model, const char *elset_name,
+                                int dof1, int dof2,
+                                const CcxDashpotPoint *points,
+                                size_t point_count, CcxError *error);
+int ccx_model_validate_dashpot_tables(const CcxModel *model, CcxError *error);
+int ccx_model_has_frequency_dependent_dashpot(const CcxModel *model);
+int ccx_model_dashpot_coefficient_at(const CcxModel *model,
+                                     ccx_int table_index, double frequency,
+                                     double *coefficient, CcxError *error);
+int ccx_model_element_dashpot_coefficient(const CcxModel *model,
+                                          const CcxElement *element,
+                                          double frequency,
+                                          double *coefficient,
+                                          CcxError *error);
 int ccx_model_set_mass(CcxModel *model, const char *elset_name,
                        double mass, CcxError *error);
 int ccx_model_add_constraint(CcxModel *model, ccx_int node_index, int first_dof,

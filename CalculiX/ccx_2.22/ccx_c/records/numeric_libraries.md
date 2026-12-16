@@ -597,3 +597,11 @@
 - 模型保存与温度暂存仅使用标准 `malloc/realloc/calloc/free` 深拷贝温度组及各组 `CcxSpringCurvePoint` 数组，`model.c` 释放路径逐一释放；解析器 `spring_group_append_point` 的数组扩容与容量溢出检查使用 64 位 `size_t`，未使用旧数值库或并行代码。
 - 非线性静力温度路径沿用既有工作区 `temperature_total` 与线性 ramp，连接单元局部温度按节点总温度算术平均/单节点取值（O(节点数) 标量循环），传入 `ccx_connection_nonlinear_internal` 后调用同一曲线求值函数；`nl_estimate_stiffness_scale` 复用同一局部温度计算，不引入新的线性求解或迭代方法。
 - 测试与验证：自建测试仅使用 C 标准库数学函数和既有断言框架；官方检索确认 `test/spring2.inp` 为唯一含 `*SPRING,NONLINEAR` 的官方输入且无三列温度曲线，未新增官方比较脚本或外部 Python 依赖；保持 SPOOLES/ARPACK 为唯一外部数值库，保持无 OpenMP/pthread。
+
+
+## 阶段63阻尼器频率表与稳态模态复矩阵求解的数值实现登记
+
+- 阶段63未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数。频率表查询 `ccx_model_dashpot_coefficient_at` 使用 O(N) 线性查找和 `double` 标量分段线性插值及端点常值外推，模型表深拷贝/释放仅用 `malloc/free`；解析器暂存数组扩容使用 `realloc` 与 64 位 `size_t` 溢出检查。
+- 稳态阻尼器模态投影在每个阻尼器单元上调用既有局部阻尼矩阵（带频率插值系数）并按整体展开模态振型累加 `C_modal,ij`，复杂度 O(阻尼器单元数×模态数²×单元局部自由度²)，常值阻尼器可在频率循环外预计算一次；无外部库调用。
+- 有非零 `C_modal` 时在每个频率点构造 `n×n`（n=模态数）稠密实数/虚数矩阵，用 `src/analysis/analysis_steady.c` 内置部分主元复数高斯消元求解 `A q = f`（复杂度 O(n³)，仅 `hypot/isfinite` 等标准数学函数，无 LAPACK/外部库、无线程）；所有工作数组由分析函数 `malloc/calloc/free` 并随错误清理。无阻尼器/全零模态阻尼矩阵继续使用阶段58/61的 O(模态数) 逐模态标量公式。
+- 输出多 `*NODE PRINT` 块请求由分析请求动态数组保存（`realloc/free`），频率表与常值阻尼器测试中的直接复系数求解在测试文件内本地实现（C 标准库 `malloc/hypot`），未新增 Python 依赖；官方比较脚本 `tests/compare_steady_examples.py` 仅使用 Python 标准库 `math`、`re`、`sys`、`pathlib`。

@@ -106,6 +106,10 @@ void ccx_model_free(CcxModel *model)
         free(model->spring_curves[i].groups);
     }
     free(model->spring_curves);
+    for (i = 0; i < (size_t)model->dashpot_table_count; ++i) {
+        free(model->dashpot_tables[i].points);
+    }
+    free(model->dashpot_tables);
     free(model->amplitudes);
     free(model->equations);
     free(model->rigid_bodies);
@@ -359,6 +363,7 @@ int ccx_model_add_element_typed(CcxModel *model, ccx_int id, CcxElementType type
     element->spring_curve_index = CCX_INDEX_NONE;
     element->dashpot_defined = 0;
     element->dashpot_coefficient = 0.0;
+    element->dashpot_table_index = CCX_INDEX_NONE;
     element->dashpot_dof1 = 0;
     element->dashpot_dof2 = 0;
     element->mass_defined = 0;

@@ -189,8 +189,8 @@ int parse_nodal_thickness_data(CcxParserState *state, char *fields[],
  * state：解析器状态；elset：单元集合名。
  * 返回值：找到返回类型信息指针，失败返回 NULL 并记录错误。
  */
-static const CcxElementTypeInfo *property_element_info(CcxParserState *state,
-                                                       const char *elset)
+const CcxElementTypeInfo *property_element_info(CcxParserState *state,
+                                                const char *elset)
 {
     ccx_int set_index;
     ccx_int element_index;
@@ -572,70 +572,6 @@ int finish_spring_block(CcxParserState *state, size_t line)
     if (status == CCX_OK) {
         state->connection_completed = 1;
         spring_parser_reset(state);
-    }
-    return status;
-}
-
-/*
- * 解析 *DASHPOT 的自由度行和阻尼系数行，完成后写入对应阻尼器单元。
- * state：解析器状态；fields：数据字段；count：字段数量。
- * 返回值：成功返回 CCX_OK，失败返回相应错误码。
- */
-int parse_dashpot_data(CcxParserState *state, char *fields[], int count)
-{
-    const CcxElementTypeInfo *info;
-    ccx_int dof_value;
-    double coefficient;
-    int status;
-    int needs_dofs;
-
-    info = property_element_info(state, state->property_elset);
-    if (info == NULL) {
-        stamp_error_line(state);
-        return state->error->code;
-    }
-    if (info->category != CCX_CATEGORY_DASHPOT) {
-        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*DASHPOT 只能赋予阻尼器单元");
-        return state->error->code;
-    }
-    needs_dofs = (info->type == CCX_ELEMENT_DASHPOT1 ||
-                  info->type == CCX_ELEMENT_DASHPOT2);
-    if (needs_dofs && !state->connection_has_dofs) {
-        if (count < 1 || count > 2 ||
-            !ccx_parse_int64(fields[0], &dof_value) ||
-            dof_value < 1 || dof_value > 6) {
-            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                          "*DASHPOT 自由度行无效");
-            return state->error->code;
-        }
-        state->connection_dof1 = (int)dof_value;
-        if (info->type == CCX_ELEMENT_DASHPOT2) {
-            if (count != 2 || !ccx_parse_int64(fields[1], &dof_value) ||
-                dof_value < 1 || dof_value > 6) {
-                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                              "DASHPOT2 需要两个 1 到 6 的自由度");
-                return state->error->code;
-            }
-            state->connection_dof2 = (int)dof_value;
-        } else {
-            state->connection_dof2 = 0;
-        }
-        state->connection_has_dofs = 1;
-        return CCX_OK;
-    }
-    if (count != 1 || !ccx_parse_double(fields[0], &coefficient)) {
-        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*DASHPOT 需要且只能给出一个常阻尼系数");
-        return state->error->code;
-    }
-    status = ccx_model_set_dashpot(state->model, state->property_elset,
-                                   state->connection_dof1,
-                                   state->connection_dof2, coefficient,
-                                   state->error);
-    stamp_error_line(state);
-    if (status == CCX_OK) {
-        state->connection_completed = 1;
     }
     return status;
 }
@@ -1288,42 +1224,6 @@ int handle_spring(CcxParserState *state, const CcxKeyword *keyword)
     state->connection_completed = 0;
     spring_parser_reset(state);
     begin_block(state, BLOCK_SPRING);
-    return CCX_OK;
-}
-
-/*
- * 处理 *DASHPOT 关键字：保存阻尼器单元集合并开始读取阻尼系数行。
- * state：解析器状态；keyword：关键字结构。
- * 返回值：成功返回 CCX_OK，否则返回相应错误码。
- */
-int handle_dashpot(CcxParserState *state, const CcxKeyword *keyword)
-{
-    static const char *const allowed[] = {"ELSET"};
-    const char *elset;
-    int status;
-
-    if (state->spec->has_step) {
-        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*DASHPOT 必须位于 *STEP 之前");
-        return state->error->code;
-    }
-    status = validate_options(keyword, allowed,
-                              sizeof(allowed) / sizeof(allowed[0]), state);
-    if (status != CCX_OK) {
-        return status;
-    }
-    elset = find_option(keyword, "ELSET");
-    if (elset == NULL) {
-        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*DASHPOT 缺少 ELSET 选项");
-        return state->error->code;
-    }
-    snprintf(state->property_elset, sizeof(state->property_elset), "%s", elset);
-    state->connection_has_dofs = 0;
-    state->connection_dof1 = 0;
-    state->connection_dof2 = 0;
-    state->connection_completed = 0;
-    begin_block(state, BLOCK_DASHPOT);
     return CCX_OK;
 }
 

@@ -275,15 +275,17 @@ int ccx_connection_nonlinear_internal(const CcxModel *model,
 }
 
 /*
- * 计算阻尼器单元的整体坐标局部阻尼矩阵。
- * element：阻尼器单元；coordinates：节点整体坐标数组；damping：输出
- * 6*node_count 阶扁平矩阵；error：错误对象。DASHPOTA 沿节点连线，
- * DASHPOT1 作用于单节点指定自由度，DASHPOT2 连接两节点指定自由度。
+ * 按给定阻尼系数计算阻尼器单元的整体坐标局部阻尼矩阵。
+ * element：阻尼器单元；coordinates：节点整体坐标数组；coefficient：
+ * 本次求值使用的阻尼系数；damping：输出 6*node_count 阶扁平矩阵；
+ * error：错误对象。DASHPOTA 沿节点连线，DASHPOT1 作用于单节点指定自由度，
+ * DASHPOT2 连接两节点指定自由度。
  * 返回值：成功返回 CCX_OK，输入或方向无效返回相应错误码。
  */
-int ccx_connection_damping(const CcxElement *element,
-                           const double coordinates[][3],
-                           double *damping, CcxError *error)
+int ccx_connection_damping_coefficient(const CcxElement *element,
+                                       const double coordinates[][3],
+                                       double coefficient, double *damping,
+                                       CcxError *error)
 {
     const CcxElementTypeInfo *info;
     int node_count;
@@ -312,7 +314,7 @@ int ccx_connection_damping(const CcxElement *element,
                       "阻尼器单元缺少 *DASHPOT 定义：%" PRId64, element->id);
         return error->code;
     }
-    c = element->dashpot_coefficient;
+    c = coefficient;
     if (c < 0.0 || !isfinite(c)) {
         ccx_error_set(error, CCX_ERR_INPUT, 0,
                       "阻尼器系数必须为非负有限数：%" PRId64, element->id);
@@ -368,4 +370,41 @@ int ccx_connection_damping(const CcxElement *element,
         return error->code;
     }
     return CCX_OK;
+}
+
+/*
+ * 计算常值阻尼器单元的整体坐标局部阻尼矩阵。
+ * element：阻尼器单元；coordinates：节点整体坐标数组；damping：输出
+ * 6*node_count 阶扁平矩阵；error：错误对象。使用单元保存的常值阻尼系数；
+ * 频率相关阻尼器必须由稳态频响按当前频率查询系数后调用带系数接口。
+ * 返回值：成功返回 CCX_OK，输入、方向或频率相关定义无效返回相应错误码。
+ */
+int ccx_connection_damping(const CcxElement *element,
+                           const double coordinates[][3],
+                           double *damping, CcxError *error)
+{
+    const CcxElementTypeInfo *info;
+
+    if (element == NULL || damping == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "阻尼器阻尼矩阵输入无效");
+        return error->code;
+    }
+    info = ccx_element_type_info(element->type);
+    if (info == NULL || info->category != CCX_CATEGORY_DASHPOT) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "不是阻尼器单元");
+        return error->code;
+    }
+    if (!element->dashpot_defined) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "阻尼器单元缺少 *DASHPOT 定义：%" PRId64, element->id);
+        return error->code;
+    }
+    if (element->dashpot_table_index != CCX_INDEX_NONE) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "频率相关阻尼器仅在稳态频响分析中按频率求值：%" PRId64,
+                      element->id);
+        return error->code;
+    }
+    return ccx_connection_damping_coefficient(
+        element, coordinates, element->dashpot_coefficient, damping, error);
 }

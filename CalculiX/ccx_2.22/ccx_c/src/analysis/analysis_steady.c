@@ -61,6 +61,267 @@ static int steady_model_has_dashpot(const CcxModel *model)
 }
 
 /*
+ * 求解稠密复数线性方程组 (A_re + i A_im) x = b_re + i b_im。
+ * n：方程维数；a_re、a_im：行主序 n×n 系数矩阵，调用时被选主元消元覆盖；
+ * b_re、b_im：右端向量，调用时被消元覆盖；x_re、x_im：输出解；error：
+ * 错误对象。采用部分主元高斯消元，奇异或出现非有限值明确报错。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+static int steady_complex_solve(ccx_int n, double *a_re, double *a_im,
+                                double *b_re, double *b_im, double *x_re,
+                                double *x_im, CcxError *error)
+{
+    size_t dim = (size_t)n;
+    double scale = 0.0;
+    size_t i;
+    size_t j;
+    ccx_int col;
+
+    if (n <= 0 || a_re == NULL || a_im == NULL || b_re == NULL ||
+        b_im == NULL || x_re == NULL || x_im == NULL) {
+        ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                      "稳态频响复数线性方程求解参数为空");
+        return error->code;
+    }
+    for (i = 0; i < dim * dim; ++i) {
+        double magnitude = hypot(a_re[i], a_im[i]);
+
+        if (!isfinite(magnitude)) {
+            ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                          "稳态频响模态复数矩阵非有限");
+            return error->code;
+        }
+        if (magnitude > scale) {
+            scale = magnitude;
+        }
+    }
+    if (!(scale > 0.0)) {
+        ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                      "稳态频响模态复数方程组奇异（无阻尼共振或阻尼矩阵退化）");
+        return error->code;
+    }
+    for (col = 0; col < n; ++col) {
+        ccx_int pivot = col;
+        double best = hypot(a_re[(size_t)col * dim + (size_t)col],
+                            a_im[(size_t)col * dim + (size_t)col]);
+
+        for (i = (size_t)col + 1; i < dim; ++i) {
+            double magnitude = hypot(a_re[i * dim + (size_t)col],
+                                     a_im[i * dim + (size_t)col]);
+
+            if (magnitude > best) {
+                best = magnitude;
+                pivot = (ccx_int)i;
+            }
+        }
+        if (!isfinite(best) || best <= 1.0e-14 * scale) {
+            ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                          "稳态频响模态复数方程组奇异（无阻尼共振或阻尼矩阵退化）");
+            return error->code;
+        }
+        if (pivot != col) {
+            for (j = 0; j < dim; ++j) {
+                size_t left = (size_t)col * dim + j;
+                size_t right = (size_t)pivot * dim + j;
+                double tmp_real = a_re[left];
+                double tmp_imag = a_im[left];
+
+                a_re[left] = a_re[right];
+                a_im[left] = a_im[right];
+                a_re[right] = tmp_real;
+                a_im[right] = tmp_imag;
+            }
+            {
+                double tmp_real = b_re[col];
+                double tmp_imag = b_im[col];
+
+                b_re[col] = b_re[pivot];
+                b_im[col] = b_im[pivot];
+                b_re[pivot] = tmp_real;
+                b_im[pivot] = tmp_imag;
+            }
+        }
+        {
+            size_t row_base = (size_t)col * dim;
+            double pr = a_re[row_base + (size_t)col];
+            double pi = a_im[row_base + (size_t)col];
+            double denom = pr * pr + pi * pi;
+
+            for (i = (size_t)col + 1; i < dim; ++i) {
+                size_t current = i * dim + (size_t)col;
+                double ar = a_re[current];
+                double ai = a_im[current];
+                double fr;
+                double fi;
+
+                if (ar == 0.0 && ai == 0.0) {
+                    continue;
+                }
+                fr = (ar * pr + ai * pi) / denom;
+                fi = (ai * pr - ar * pi) / denom;
+                for (j = (size_t)col; j < dim; ++j) {
+                    size_t index = i * dim + j;
+                    double cr = a_re[row_base + j];
+                    double ci = a_im[row_base + j];
+
+                    a_re[index] -= fr * cr - fi * ci;
+                    a_im[index] -= fr * ci + fi * cr;
+                }
+                {
+                    double cr = b_re[col];
+                    double ci = b_im[col];
+
+                    b_re[i] -= fr * cr - fi * ci;
+                    b_im[i] -= fr * ci + fi * cr;
+                }
+            }
+        }
+    }
+    for (col = n - 1; col >= 0; --col) {
+        double sr = b_re[col];
+        double si = b_im[col];
+        double pr;
+        double pi;
+        double denom;
+
+        for (j = (size_t)col + 1; j < dim; ++j) {
+            size_t index = (size_t)col * dim + j;
+            double ar = a_re[index];
+            double ai = a_im[index];
+
+            sr -= ar * x_re[j] - ai * x_im[j];
+            si -= ar * x_im[j] + ai * x_re[j];
+        }
+        pr = a_re[(size_t)col * dim + (size_t)col];
+        pi = a_im[(size_t)col * dim + (size_t)col];
+        denom = pr * pr + pi * pi;
+        if (!(denom > 0.0) || !isfinite(denom)) {
+            ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                          "稳态频响模态复数方程组奇异（无阻尼共振或阻尼矩阵退化）");
+            return error->code;
+        }
+        x_re[col] = (sr * pr + si * pi) / denom;
+        x_im[col] = (si * pr - sr * pi) / denom;
+        if (!isfinite(x_re[col]) || !isfinite(x_im[col])) {
+            ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                          "稳态频响模态坐标非有限");
+            return error->code;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 计算当前频率下全部阻尼器单元在模态空间的投影阻尼矩阵
+ * C_modal,ij = phi_i^T C_dashpot(f) phi_j。
+ * model：模型；modes：存储模态结果；frequency：频率（cycles/time）；
+ * c_modal：输出 mode_count×mode_count 行主序矩阵，调用前清零后累加；
+ * nonzero：输出矩阵是否包含非零元素；error：错误对象。局部单元阻尼矩阵
+ * 由自由/依赖展开后的整体模态振型在整体自由度空间投影，矩阵保持对称。
+ * 返回值：成功返回 CCX_OK，系数或模态投影无效返回相应错误码。
+ */
+static int steady_dashpot_modal_matrix(const CcxModel *model,
+                                       const CcxEigenResult *modes,
+                                       double frequency, double *c_modal,
+                                       int *nonzero, CcxError *error)
+{
+    size_t element_index;
+    size_t global_dof_count = (size_t)model->node_count * 6;
+    size_t mode_count = (size_t)modes->mode_count;
+    ccx_int global_dof[12];
+    size_t k;
+
+    *nonzero = 0;
+    for (element_index = 0; element_index < (size_t)model->element_count;
+         ++element_index) {
+        const CcxElement *element = &model->elements[element_index];
+        const CcxElementTypeInfo *info =
+            ccx_element_type_info(element->type);
+        double coordinates[CCX_MAX_ELEMENT_NODES][3];
+        double local_damping[12 * 12];
+        double coefficient;
+        int local_count;
+        int node_index;
+        size_t i;
+        size_t j;
+        int status;
+
+        if (info == NULL || info->category != CCX_CATEGORY_DASHPOT) {
+            continue;
+        }
+        local_count = element->node_count * info->dof_per_node;
+        if (local_count <= 0 || local_count > 12) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "阻尼器单元局部自由度数量无效");
+            return error->code;
+        }
+        for (node_index = 0; node_index < element->node_count;
+             ++node_index) {
+            const CcxNode *node = &model->nodes[element->node_index[node_index]];
+
+            coordinates[node_index][0] = node->xyz[0];
+            coordinates[node_index][1] = node->xyz[1];
+            coordinates[node_index][2] = node->xyz[2];
+        }
+        status = ccx_model_element_dashpot_coefficient(
+            model, element, frequency, &coefficient, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        status = ccx_connection_damping_coefficient(
+            element, (const double (*)[3])coordinates, coefficient,
+            local_damping, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        dyn_element_global_dofs(element, global_dof);
+        for (i = 0; i < mode_count; ++i) {
+            const double *phi_i =
+                &modes->mode_shapes[i * global_dof_count];
+
+            for (j = 0; j <= i; ++j) {
+                const double *phi_j =
+                    &modes->mode_shapes[j * global_dof_count];
+                double sum = 0.0;
+                int a;
+
+                for (a = 0; a < local_count; ++a) {
+                    double row_value = 0.0;
+                    int b;
+
+                    for (b = 0; b < local_count; ++b) {
+                        row_value +=
+                            local_damping[a * local_count + b] *
+                            phi_j[global_dof[b]];
+                    }
+                    sum += phi_i[global_dof[a]] * row_value;
+                }
+                if (!isfinite(sum)) {
+                    ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                                  "稳态频响阻尼器模态阻尼矩阵非有限");
+                    return error->code;
+                }
+                c_modal[i * mode_count + j] += sum;
+                if (i != j) {
+                    c_modal[j * mode_count + i] += sum;
+                }
+            }
+        }
+    }
+    for (k = 0; k < mode_count * mode_count; ++k) {
+        if (!isfinite(c_modal[k])) {
+            ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                          "稳态频响阻尼器模态阻尼矩阵非有限");
+            return error->code;
+        }
+        if (c_modal[k] != 0.0) {
+            *nonzero = 1;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
  * 清除频率求解副本中的全部输出请求，避免稳态频响输出分量影响特征值求解。
  * spec：待修改的分析请求副本。
  */
@@ -91,6 +352,7 @@ static void steady_clear_frequency_outputs(CcxAnalysisSpec *spec)
     spec->node_print_frequency = 1.0;
     spec->el_print_frequency = 1.0;
     spec->node_print_nset[0] = '\0';
+    spec->steady_node_print_count = 0;
     spec->el_print_elset[0] = '\0';
     spec->contact_file_cdisp = 0;
     spec->contact_file_cstress = 0;
@@ -507,9 +769,18 @@ int ccx_analyze_steady_state(const CcxModel *model,
     double *forces = NULL;
     double *stiffness = NULL;
     ccx_int *global_dof = NULL;
+    double *c_modal = NULL;
+    double *matrix_real = NULL;
+    double *matrix_imag = NULL;
+    double *rhs_real = NULL;
+    double *rhs_imag = NULL;
     size_t global_dof_count;
     size_t frequency_count_size;
     size_t mode_count_size;
+    size_t matrix_size = 0;
+    int has_dashpot_elements = 0;
+    int dashpot_frequency_dependent = 0;
+    int c_modal_nonzero = 0;
     ccx_int l;
     int status = CCX_OK;
     size_t i;
@@ -564,12 +835,6 @@ int ccx_analyze_steady_state(const CcxModel *model,
     if (ccx_model_has_nonzero_constraint(model)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "非零指定位移仅支持静力分析，稳态频响只支持固定零位移");
-        return error->code;
-    }
-    if (steady_model_has_dashpot(model)) {
-        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "稳态频响暂不支持阻尼器单元，仅支持 *MODAL DAMPING "
-                      "或全局 Rayleigh 阻尼");
         return error->code;
     }
     for (i = 0; i < (size_t)model->dload_count; ++i) {
@@ -722,6 +987,43 @@ int ccx_analyze_steady_state(const CcxModel *model,
         status = error->code;
         goto cleanup;
     }
+    has_dashpot_elements = steady_model_has_dashpot(model);
+    dashpot_frequency_dependent =
+        ccx_model_has_frequency_dependent_dashpot(model);
+    if (has_dashpot_elements) {
+        if (mode_count_size > SIZE_MAX / mode_count_size) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "稳态频响模态阻尼矩阵大小溢出");
+            status = error->code;
+            goto cleanup;
+        }
+        matrix_size = mode_count_size * mode_count_size;
+        if (matrix_size > SIZE_MAX / sizeof(*matrix_real)) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "稳态频响模态阻尼矩阵大小溢出");
+            status = error->code;
+            goto cleanup;
+        }
+        c_modal = (double *)calloc(matrix_size, sizeof(*c_modal));
+        matrix_real = (double *)malloc(matrix_size * sizeof(*matrix_real));
+        matrix_imag = (double *)malloc(matrix_size * sizeof(*matrix_imag));
+        rhs_real = (double *)malloc(mode_count_size * sizeof(*rhs_real));
+        rhs_imag = (double *)malloc(mode_count_size * sizeof(*rhs_imag));
+        if (c_modal == NULL || matrix_real == NULL || matrix_imag == NULL ||
+            rhs_real == NULL || rhs_imag == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配稳态频响阻尼器模态矩阵失败");
+            status = error->code;
+            goto cleanup;
+        }
+        if (!dashpot_frequency_dependent) {
+            status = steady_dashpot_modal_matrix(
+                model, modes, 0.0, c_modal, &c_modal_nonzero, error);
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
+        }
+    }
 
     for (l = 0; l < frequency_count; ++l) {
         double omega = frequencies_rad[l];
@@ -737,57 +1039,148 @@ int ccx_analyze_steady_state(const CcxModel *model,
                                  system.global_dof_count, NULL, load_global);
         steady_project_forces(modes, load_global, modes->mode_count,
                               global_dof_count, forces);
-        for (mode_index = 0; mode_index < modes->mode_count; ++mode_index) {
-            double lambda = modes->eigenvalues[mode_index];
-            double x = lambda - omega * omega;
-            double y = structural[mode_index] + fric[mode_index] * omega;
-            double denominator = x * x + y * y;
-            double q_real;
-            double q_imag;
-            const double *shape =
-                &modes->mode_shapes[(size_t)mode_index * global_dof_count];
-            size_t d;
-            double frequency_scale =
-                fabs(lambda) + fabs(omega * omega);
+        if (has_dashpot_elements && dashpot_frequency_dependent) {
+            memset(c_modal, 0, matrix_size * sizeof(*c_modal));
+            status = steady_dashpot_modal_matrix(
+                model, modes, frequency_cycles, c_modal, &c_modal_nonzero,
+                error);
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
+        }
+        if (!has_dashpot_elements || !c_modal_nonzero) {
+            for (mode_index = 0; mode_index < modes->mode_count;
+                 ++mode_index) {
+                double lambda = modes->eigenvalues[mode_index];
+                double x = lambda - omega * omega;
+                double y = structural[mode_index] + fric[mode_index] * omega;
+                double denominator = x * x + y * y;
+                double q_real;
+                double q_imag;
+                const double *shape =
+                    &modes->mode_shapes[(size_t)mode_index *
+                                        global_dof_count];
+                size_t d;
+                double frequency_scale =
+                    fabs(lambda) + fabs(omega * omega);
 
-            if (frequency_scale <= 0.0) {
-                frequency_scale = 1.0;
+                if (frequency_scale <= 0.0) {
+                    frequency_scale = 1.0;
+                }
+                if (!isfinite(x) || !isfinite(y)) {
+                    ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                                  "稳态频响分母实部或虚部非有限");
+                    status = error->code;
+                    goto cleanup;
+                }
+                if (y == 0.0 && fabs(x) <= 1.0e-12 * frequency_scale) {
+                    ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                                  "稳态频响在无阻尼共振频率处奇异");
+                    status = error->code;
+                    goto cleanup;
+                }
+                if (!isfinite(denominator) || !(denominator > 0.0)) {
+                    ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                                  "稳态频响分母为零或溢出");
+                    status = error->code;
+                    goto cleanup;
+                }
+                q_real = forces[mode_index] * x / denominator;
+                q_imag = -forces[mode_index] * y / denominator;
+                if (!isfinite(q_real) || !isfinite(q_imag)) {
+                    ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                                  "稳态频响模态坐标非有限");
+                    status = error->code;
+                    goto cleanup;
+                }
+                result->modal_factor_real[factor_base +
+                                          (size_t)mode_index] = q_real;
+                result->modal_factor_imag[factor_base +
+                                          (size_t)mode_index] = q_imag;
+                for (d = 0; d < global_dof_count; ++d) {
+                    result->displacements_real[disp_base + d] +=
+                        shape[d] * q_real;
+                    result->displacements_imag[disp_base + d] +=
+                        shape[d] * q_imag;
+                }
             }
-            if (!isfinite(x) || !isfinite(y)) {
-                ccx_error_set(error, CCX_ERR_SOLVER, 0,
-                              "稳态频响分母实部或虚部非有限");
-                status = error->code;
+        } else {
+            size_t row;
+            size_t col;
+
+            for (mode_index = 0; mode_index < modes->mode_count;
+                 ++mode_index) {
+                double lambda = modes->eigenvalues[mode_index];
+                double x = lambda - omega * omega;
+                double frequency_scale =
+                    fabs(lambda) + fabs(omega * omega);
+                int row_zero = 1;
+
+                if (frequency_scale <= 0.0) {
+                    frequency_scale = 1.0;
+                }
+                for (col = 0; col < mode_count_size; ++col) {
+                    if (c_modal[(size_t)mode_index * mode_count_size + col] !=
+                        0.0) {
+                        row_zero = 0;
+                        break;
+                    }
+                }
+                if (row_zero && structural[mode_index] == 0.0 &&
+                    fric[mode_index] == 0.0 &&
+                    fabs(x) <= 1.0e-12 * frequency_scale) {
+                    ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                                  "稳态频响在无阻尼共振频率处奇异");
+                    status = error->code;
+                    goto cleanup;
+                }
+            }
+            for (row = 0; row < mode_count_size; ++row) {
+                double lambda = modes->eigenvalues[row];
+
+                for (col = 0; col < mode_count_size; ++col) {
+                    double real_value = 0.0;
+                    double imag_value;
+
+                    if (row == col) {
+                        real_value = lambda - omega * omega;
+                    }
+                    imag_value =
+                        omega * c_modal[row * mode_count_size + col];
+                    if (row == col) {
+                        imag_value += structural[row] + fric[row] * omega;
+                    }
+                    matrix_real[row * mode_count_size + col] = real_value;
+                    matrix_imag[row * mode_count_size + col] = imag_value;
+                }
+                rhs_real[row] = forces[row];
+                rhs_imag[row] = 0.0;
+            }
+            status = steady_complex_solve(
+                modes->mode_count, matrix_real, matrix_imag, rhs_real,
+                rhs_imag,
+                &result->modal_factor_real[factor_base],
+                &result->modal_factor_imag[factor_base], error);
+            if (status != CCX_OK) {
                 goto cleanup;
             }
-            if (y == 0.0 && fabs(x) <= 1.0e-12 * frequency_scale) {
-                ccx_error_set(error, CCX_ERR_SOLVER, 0,
-                              "稳态频响在无阻尼共振频率处奇异");
-                status = error->code;
-                goto cleanup;
-            }
-            if (!isfinite(denominator) || !(denominator > 0.0)) {
-                ccx_error_set(error, CCX_ERR_SOLVER, 0,
-                              "稳态频响分母为零或溢出");
-                status = error->code;
-                goto cleanup;
-            }
-            q_real = forces[mode_index] * x / denominator;
-            q_imag = -forces[mode_index] * y / denominator;
-            if (!isfinite(q_real) || !isfinite(q_imag)) {
-                ccx_error_set(error, CCX_ERR_SOLVER, 0,
-                              "稳态频响模态坐标非有限");
-                status = error->code;
-                goto cleanup;
-            }
-            result->modal_factor_real[factor_base + (size_t)mode_index] =
-                q_real;
-            result->modal_factor_imag[factor_base + (size_t)mode_index] =
-                q_imag;
-            for (d = 0; d < global_dof_count; ++d) {
-                result->displacements_real[disp_base + d] +=
-                    shape[d] * q_real;
-                result->displacements_imag[disp_base + d] +=
-                    shape[d] * q_imag;
+            for (mode_index = 0; mode_index < modes->mode_count;
+                 ++mode_index) {
+                const double *shape =
+                    &modes->mode_shapes[(size_t)mode_index *
+                                        global_dof_count];
+                double q_real = result->modal_factor_real[
+                    factor_base + (size_t)mode_index];
+                double q_imag = result->modal_factor_imag[
+                    factor_base + (size_t)mode_index];
+                size_t d;
+
+                for (d = 0; d < global_dof_count; ++d) {
+                    result->displacements_real[disp_base + d] +=
+                        shape[d] * q_real;
+                    result->displacements_imag[disp_base + d] +=
+                        shape[d] * q_imag;
+                }
             }
         }
         status = steady_add_internal_force(
@@ -813,6 +1206,11 @@ cleanup:
     free(stiffness);
     free(forces);
     free(load_global);
+    free(rhs_imag);
+    free(rhs_real);
+    free(matrix_imag);
+    free(matrix_real);
+    free(c_modal);
     free(fric);
     free(structural);
     free(frequencies_rad);
