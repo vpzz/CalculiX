@@ -316,3 +316,8 @@
 - `*STEP,NLGEOM`：二维平面应变/平面应力/轴对称实体（`CPE3/CPE4/CPE4R/CPE6/CPE8/CPE8R`、`CPS3/CPS4/CPS4R/CPS6/CPS8/CPS8R`、`CAX3/CAX4/CAX4R/CAX6/CAX8/CAX8R`）与既有节点-面接触对、`*SURFACE BEHAVIOR`（HARD/LINEAR/EXPONENTIAL/TABULAR）、`*FRICTION`、`*CLEARANCE` 组合现允许几何非线性静力；`*CONTACT PRINT`/`*CONTACT FILE` 的 CDIS/CSTR/CELS/CNUM/CF/CFN/CFS 在 NLGEOM 下输出当前构型状态。
 - 明确拒绝组合：二维 `*TIE`（含 TIED 接触对）与 `*STEP,NLGEOM`；二维 NLGEOM 接触与 `*PLASTIC`/`*CYCLIC HARDENING`/`*CREEP`/`*HYPERELASTIC`/`*HYPERFOAM`/`*RATE DEPENDENT` Johnson-Cook、`*TEMPERATURE`/`*EXPANSION`、各向异性/正交各向异性/工程常数弹性、二维材料方向 `*ORIENTATION`、二维/三维实体混合接触、非实体单元接触；既有二维小应变接触与三维 NLGEOM 接触组合规则保持。
 - 未新增关键字或选项；二维 NLGEOM 接触仍仅作用于非线性静力（`*STATIC`/`*STEP,NLGEOM`）路径，线性静力预载后第二分析步、动力、模态、屈曲、稳态与二维接触组合限制保持。
+
+## 阶段106 二维小应变接触与材料非线性关键字组合
+
+- `*CONTACT PAIR`/`*SURFACE BEHAVIOR`/`*FRICTION`/`*CLEARANCE`：二维 CPE/CPS/CAX（含 4R/6/8/8R）小应变 `*STATIC` 非绑定节点-面接触现可与 `*PLASTIC`（各向同性/随动/混合、`*CYCLIC HARDENING`、软化曲线）、`*CREEP,LAW=NORTON`、`*PLASTIC,HARDENING=JOHNSON COOK` + `*RATE DEPENDENT,TYPE=JOHNSON COOK` 及常值/温度相关材料曲线组合；`*CONTACT PRINT`/`*CONTACT FILE` 的既有 CDIS/CSTR/CELS/CNUM/CF/CFN/CFS 与 CDISP/CSTRESS/CELS 分量继续可用。
+- 明确拒绝组合：二维 `*TIE`（含 TIED 接触对）、二维 `*STEP,NLGEOM` 与材料非线性（塑性/循环/蠕变/超弹性/泡沫/Johnson-Cook）、二维 NLGEOM 接触+材料非线性、二维接触与 `*TEMPERATURE` 载荷、二维接触与各向异性/正交/工程常数弹性或各向异性热膨胀、二维 `*ORIENTATION` 与 Johnson-Cook、二维小应变接触与 `*HYPERELASTIC`/`*HYPERFOAM`、二维/三维混合接触和非实体接触；三维 Johnson-Cook 接触保持拒绝。历史关键字表原文保留，以本节为准。

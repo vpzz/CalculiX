@@ -849,3 +849,12 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 官方算例：官方二维接触算例（`ring1`–`ring4`、`bolt`、`plate`、`thread`）依赖面-面接触、耦合温度位移、TIE/PRE-TENSION/EQUATION/多步等未支持组合，仍不可接入；保持官方算例 112 个、脚本实际 PASS 比较 230 项、`make test` 总 PASS 行 234（含阶段9集成检查 4 行），未修改官方脚本/计数。
 - 验证：普通干净构建完整 `make test`（234 PASS 行）通过；ASan/UBSan（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）完整 `make test` 退出码 0 无 sanitizer 报错；恢复普通干净构建再次完整 `make test` 通过；阶段9集成检查 4 组通过；更新 records 各文件与根目录计划第10节；未创建提交或推送。
 - 剩余限制：二维绑定/材料非线性/温度/各向异性/材料方向与接触组合拒绝；二维从节点面积为当前 lumped tributary×厚度/当前 `2*pi*r`（与轴对称离散一致但仍为节点集总测度）；二维切线为保持面积不变的有限差分一致切线并在小间隙回退材料切线；二维摩擦滑动无横向约束刚体平移模式可能奇异；三维 NLGEOM 接触面积仍为参考约定；接触输出仅最终状态及既有 `*CONTACT FILE`/逐增量限制保持。
+
+## 阶段106 二维/轴对称实体小应变接触与材料非线性组合完成状态（最近一次验证）
+
+- 阶段106已完成：放开二维平面应变/平面应力/轴对称全部已支持实体（CPE*/CPS*/CAX* 3/4/4R/6/8/8R）小应变（非 NLGEOM）节点-面接触与已支持二维材料非线性组合，覆盖 J2 各向同性/随动/混合硬化、循环硬化、软化曲线、Norton 蠕变、Johnson-Cook 率相关塑性、常值/温度相关材料曲线、平面应力面外应变求解及减缩单元沙漏；接触状态与材料历史协同提交/回滚、时间增量路径、接触/PEEQ/应力输出与既有二维/三维接触及材料非线性回归保持。
+- 入口/边界：`src/analysis/nlgeom.c` 移除二维小应变接触分支 `material_nonlinear` 拒绝并将 Johnson-Cook 接触拒绝限定为二维小应变非绑定接触以外组合；二维 NLGEOM+接触+材料非线性、二维 TIE、二维接触+温度/各向异性弹性/超弹性小应变、二维/三维混合和非实体接触仍明确拒绝；三维接触+材料非线性与二维 NLGEOM 接触既有行为保持。
+- 测试与计数：新增 `tests/contact/test_contact_2d_material.c`（340 行，4 个测试函数）并登记共享头/入口/`Makefile`，更新 `tests/contact/test_contact_2d.c` 旧塑性接触拒绝为二维 NLGEOM+塑性拒绝；`test_contact` 834→949（+115），自建断言合计 52679→52794（+115）；其余 `test_core` 3298、`test_solids` 11727、`test_structures` 12184、`test_eigen` 1990、`test_nlgeom` 6644、`test_material` 6586、`test_dynamics` 6827、`test_beam_section` 78、`test_hyperelastic` 2511 不变。
+- 官方算例：官方二维接触算例（`ring1`–`ring4`、`bolt`、`plate`、`thread`）仍依赖面-面/耦合温度/TIE/PRE-TENSION/EQUATION/多步等未支持组合，保持官方算例 112 个、脚本实际 PASS 比较 230 项、`make test` 总 PASS 行 234（含阶段9集成检查 4 行）。
+- 验证：普通干净构建完整 `make test`（234 PASS 行）通过；ASan/UBSan（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）完整 `make test` 退出码 0 无 sanitizer 报错；恢复普通干净构建再次完整 `make test` 通过；阶段9集成检查 4 组通过；更新 records 各文件与根目录计划第10节；未创建提交或推送。
+- 剩余限制：二维 TIE、二维 NLGEOM 接触+材料非线性、二维接触+温度载荷、二维各向异性弹性/热膨胀、二维 Johnson-Cook 材料方向、二维小应变接触+超弹性/泡沫、三维 Johnson-Cook 接触保持拒绝；二维接触输出仅最终状态及既有 `*CONTACT FILE` 力分量限制；轴对称从节点面积仍为 lumped tributary 测度（单边节点压力可离散非均匀，加权合力/反力解析一致）；二维接触+颈缩/大变形不支持。

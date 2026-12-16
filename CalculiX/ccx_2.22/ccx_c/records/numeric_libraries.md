@@ -856,3 +856,8 @@
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；仍只使用 SPOOLES、ARPACK 与 C 标准库（`sqrt`/`fabs`/`isfinite`/`malloc`/`free`/`memcpy` 等）。接触几何仍用 2/3 节点线边 Gauss 积分和 1D Newton 投影；二维 NLGEOM 切线在 `src/contact/contact.c` 用中心差分数值微分（每个从节点对每个局部 x/y 自由度做 ± 扰动评估，最多 `2*2*4=16` 次额外接触律评估），计算量随从节点局部节点数线性增加，不新增线性求解器或迭代算法。
 - 内存与所有权：`CcxContactWorkspace` 新增 `double *u_scratch` 位移暂存数组，按 `model->node_count*6` 在首次需要二维 NLGEOM 接触切线时惰性分配，在 `ccx_contact_workspace_free` 释放；扰动评估恢复基准位移与试验状态；`slave_areas` 在 `contact_compute_slave_areas_internal` 中复用/清零并按当前构型刷新，无额外持久数组；索引和计数使用 64 位整数、实数 double、字节数 `size_t`。
 - 测试：新增 `tests/contact/test_contact_2d_nlgeom.c`（370 行）仅使用既有接触测试框架与 C 标准库，无第三方依赖；未修改官方比较脚本或新增第三方依赖。
+
+## 阶段106 二维接触与材料非线性组合数值实现登记
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；仍只使用 SPOOLES、ARPACK 与 C 标准库（`fabs`/`fmin`/`isfinite`/`sqrt`/`pow`/`log`/`snprintf` 等）。实现仅调整 `src/analysis/nlgeom.c` 的二维接触/材料非线性入口校验与 `nlgeom_solid.c` 文档注释，沿用既有二维材料更新、接触律、装配、历史提交/回滚、稀疏/稠密求解与输出路径，未新增数值算法或持久动态数组。
+- 测试：新增 `tests/contact/test_contact_2d_material.c`（340 行）仅使用既有接触测试框架（含 `run_contact_case`、`expect_analysis_error`、`dat_contact_lookup`、`frd_contact_row`、`ccx_output_write_results`）与 C 标准库，无第三方依赖；索引/计数保持 64 位整数、实数 double、字节数 `size_t`；未修改官方比较脚本或新增第三方依赖。

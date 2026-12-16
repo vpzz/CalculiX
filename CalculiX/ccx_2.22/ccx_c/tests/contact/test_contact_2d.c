@@ -171,10 +171,10 @@ void test_contact_2d_rejections(void)
                           "二维 NLGEOM 与绑定组合应明确拒绝");
     CT_REQUIRE(build_2d_block_case(text, sizeof(text), "CPE4", plastic,
                                    sections, CT2D_CONTACT_LINEAR, CT2D_XFIX,
-                                   "", ""),
-               "构造二维塑性接触拒绝输入失败");
-    expect_analysis_error("ct2d_reject_plastic.inp", text, "材料非线性",
-                          "二维材料非线性与接触组合应明确拒绝");
+                                   ",NLGEOM", ""),
+               "构造二维 NLGEOM 塑性接触拒绝输入失败");
+    expect_analysis_error("ct2d_reject_nlgeom_plastic.inp", text, "塑性",
+                          "二维 NLGEOM 与材料非线性接触组合应明确拒绝");
     CT_REQUIRE(build_2d_block_case(text, sizeof(text), "CPE4", thermal,
                                    sections, CT2D_CONTACT_LINEAR, CT2D_XFIX,
                                    "", "*TEMPERATURE\nNALL,10.\n"),

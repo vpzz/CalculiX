@@ -84,17 +84,10 @@ static int nl_validate_geometry(const CcxModel *model,
     if (status != CCX_OK) {
         return status;
     }
-    if (has_johnson_cook) {
-        if (spec->nlgeom) {
-            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "Johnson-Cook 塑性不支持 NLGEOM 几何非线性");
-            return error->code;
-        }
-        if (has_contact_constraint) {
-            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "Johnson-Cook 塑性不支持接触或绑定组合");
-            return error->code;
-        }
+    if (has_johnson_cook && spec->nlgeom) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "Johnson-Cook 塑性不支持 NLGEOM 几何非线性");
+        return error->code;
     }
     for (i = 0; i < model->material_count; ++i) {
         if (model->materials[i].expansion_defined &&
@@ -169,6 +162,15 @@ static int nl_validate_geometry(const CcxModel *model,
                 section->material_index < model->material_count) {
                 material = &model->materials[section->material_index];
                 material_nonlinear = ccx_material_is_nonlinear(material);
+            }
+            if (has_contact_constraint &&
+                material != NULL && ccx_material_is_johnson_cook(material) &&
+                !(info->category == CCX_CATEGORY_SOLID &&
+                  info->dimension == 2 && !spec->nlgeom &&
+                  !has_tied_constraint)) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "Johnson-Cook 塑性不支持接触或绑定组合");
+                return error->code;
             }
             if (info->category == CCX_CATEGORY_SOLID &&
                 info->dimension == 2 &&
@@ -289,13 +291,11 @@ static int nl_validate_geometry(const CcxModel *model,
                                   element->id);
                     return error->code;
                 }
-                if (material_nonlinear) {
-                    ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                                  "二维实体的接触或绑定暂不支持材料非线性：%"
-                                  PRId64,
-                                  element->id);
-                    return error->code;
-                }
+                /*
+                 * 小应变二维接触可与已支持的二维材料非线性（J2、软化、
+                 * Norton 蠕变、Johnson-Cook 等）组合；绑定（TIE）与温度
+                 * 载荷组合仍明确拒绝。
+                 */
                 if (spec->temperature_count > 0) {
                     ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                                   "二维实体的接触或绑定暂不支持温度载荷：%"

@@ -837,3 +837,8 @@ make -C CalculiX/ccx_2.22/ccx_c test
 
 - 修改生产文件：`include/contact.h`（186 行，`CcxContactWorkspace` 新增 `u_scratch` 位移暂存数组）、`src/contact/contact_internal.h`（24 行，新增 `contact_update_slave_areas` 声明）、`src/contact/contact_geometry.c`（1521 行，二维线边/单元面/从节点面积函数增加 `u_global` 当前构型参数，新增参考/当前面积内部实现与 `contact_compute_slave_areas`/`contact_update_slave_areas` 包装）、`src/contact/contact.c`（1412 行，新增二维 NLGEOM 数值一致切线辅助、`contact_refresh_slave_areas` 当前面积刷新与切线调用、释放 `u_scratch`）、`src/analysis/nlgeom.c`（1401 行，放开二维 NLGEOM 非绑定接触校验、新增 2D TIE/材料非线性/材料方向/非实体接触拒绝、仅指定位移接触收敛力尺度下限）；未新增生产 `.c`/公共头文件。
 - 修改测试：`tests/contact/test_contact_2d.c`（646 行，旧二维 NLGEOM 接触拒绝改为绑定拒绝）、`tests/contact/test_contact_common.h`（146 行，新增 4 个测试声明）、`tests/contact/test_contact_main.c`（61 行，登记调用）、`Makefile`（379 行，加入新测试源）；新增 `tests/contact/test_contact_2d_nlgeom.c`（370 行，4 个测试函数）。所有新增/修改文件保持低于约 1500 行（`src/contact/contact_geometry.c` 1521 行为既有超长文件延续）；未修改旧 `CalculiX/ccx_2.22/src/`、旧 `test/` 或仓库其他文件；官方脚本/计数未改。
+
+## 阶段106 二维小应变接触与材料非线性源码/测试布局
+
+- 修改生产文件：`src/analysis/nlgeom.c`（1401 行，二维小应变接触分支移除已支持材料非线性拒绝、Johnson-Cook 接触拒绝限定为二维小应变非绑定接触以外组合、保留二维 NLGEOM/TIE/温度/各向异性等边界并补充注释）；`src/analysis/nlgeom_solid.c`（1360 行，仅更新二维材料非线性/接触组合函数说明注释）。未新增生产 `.c` 或公共/内部头文件。
+- 修改测试：`tests/contact/test_contact_2d.c`（646 行，旧二维塑性接触拒绝改为二维 NLGEOM 接触+塑性拒绝）、`tests/contact/test_contact_common.h`（150 行，新增 4 个测试声明）、`tests/contact/test_contact_main.c`（65 行，新增 4 个调用）、`Makefile`（380 行，`CONTACT_TEST_SOURCES` 加入新测试源）；新增 `tests/contact/test_contact_2d_material.c`（340 行，4 个测试函数）。所有新增/修改文件低于约 1500 行；未修改旧 `CalculiX/ccx_2.22/src/`、旧 `test/` 或仓库其他文件；官方脚本/计数未改。

@@ -142,5 +142,9 @@ void test_contact_2d_nlgeom_tilted_compression(void);
 void test_contact_2d_nlgeom_axisym_and_small_load(void);
 void test_contact_2d_nlgeom_friction_and_output(void);
 void test_contact_stage103_cels_frd_parity(void);
+void test_contact_2d_material_validation(void);
+void test_contact_2d_material_plastic_cycle_output(void);
+void test_contact_2d_material_creep_jc_softening(void);
+void test_contact_2d_material_plane_strain_axisym(void);
 
 #endif /* TEST_CONTACT_COMMON_H */

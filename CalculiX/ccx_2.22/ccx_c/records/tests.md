@@ -1237,3 +1237,12 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 更新 `tests/contact/test_contact_2d.c`：旧“二维 NLGEOM 接触拒绝”改为“二维 NLGEOM 绑定拒绝”（检查错误信息含“绑定”），其余二维拒绝/解析/端到端测试保持；既有 `test_contact_blocks_laws` 三维 NLGEOM 接触块与阶段100全部二维小应变接触回归通过，`test_nlgeom` 全部二维 NLGEOM 无接触/超弹性/材料非线性拒绝与回归保持通过。
 - 计数：`test_contact` 780→834（+54），自建断言合计 52625→52679（+54）；其余 `test_core` 3298、`test_solids` 11727、`test_structures` 12184、`test_eigen` 1990、`test_nlgeom` 6644、`test_material` 6586、`test_dynamics` 6827、`test_beam_section` 78、`test_hyperelastic` 2511 不变。官方算例保持 112 个、脚本实际 PASS 比较 230 项、`make test` 总 PASS 行 234（含阶段9集成检查 4 行）；官方二维接触算例（`ring1`–`ring4`、`bolt`、`plate`、`thread`）仍依赖面-面/耦合温度/TIE/PRE-TENSION 等未支持组合，未接入自动比较。
 - 验证：普通干净构建完整 `make test`（234 PASS 行）通过；ASan/UBSan（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）完整 `make test` 通过且无 sanitizer 报错；恢复普通干净构建再次完整 `make test` 通过；阶段9集成检查 4 组通过；未创建提交或推送。
+
+## 阶段106 二维接触与材料非线性组合测试记录
+
+- 新增 `tests/contact/test_contact_2d_material.c`（340 行，4 个测试函数：`test_contact_2d_material_validation`、`test_contact_2d_material_plastic_cycle_output`、`test_contact_2d_material_creep_jc_softening`、`test_contact_2d_material_plane_strain_axisym`），登记于 `tests/contact/test_contact_common.h`、`tests/contact/test_contact_main.c` 与 `Makefile` 的 `CONTACT_TEST_SOURCES`。
+- 覆盖内容：CPE4/CPS4/CAX4 小应变接触 × J2 塑性/Norton 蠕变/Johnson-Cook 5 增量正例及 CPE4R/CPS4R/CAX4R 减缩代表（接触激活、压力、反力、PEEQ 或蠕变历史）；二维 NLGEOM 接触+塑性/Johnson-Cook、二维 TIE、二维接触+温度载荷、二维小应变接触+超弹性拒绝；CPS4 接触+J2 自适应多增量（20 增量）加载-卸载，检查残余 PEEQ、接触失活/残余间隙、两方块残余位移/横向塑性应变与解析一致；CPS4 峰值接触压力/PEEQ/应力与 DAT/FRD 接触输出（`dat_contact_lookup`/`frd_contact_row`）及 `PE`/`STRESS`/`CONTACT` 输出块；CPS4 接触+Norton 蠕变 10 固定时间增量位移/侧向应变/恒定接触压力/反力解析；CPS4 接触+Johnson-Cook 单增量率相关解析；CPS4 接触+软化塑性 5 增量解析；CPE4 平面应变固定横向与 CAX4 轴对称自由径向 J2 解析（含轴对称 `2*pi*r` 加权接触压力、反力与 PEEQ）。
+- 更新 `tests/contact/test_contact_2d.c`：旧“二维塑性接触拒绝”用例改为“二维 NLGEOM 接触+塑性拒绝”；其余阶段100二维接触与阶段105二维 NLGEOM 接触测试保持。
+- 计数：`test_contact` 834→949（+115），自建断言合计 52679→52794（+115）；其余 `test_core` 3298、`test_solids` 11727、`test_structures` 12184、`test_eigen` 1990、`test_nlgeom` 6644、`test_material` 6586、`test_dynamics` 6827、`test_beam_section` 78、`test_hyperelastic` 2511 不变。
+- 官方算例：现有官方二维接触算例（`ring1`–`ring4`、`bolt`、`plate`、`thread`）仍依赖面-面接触、耦合温度位移、TIE/PRE-TENSION/EQUATION/多步等未支持组合，保持官方算例 112 个、脚本实际 PASS 比较 230 项、`make test` 总 PASS 行 234（含阶段9集成检查 4 行），未修改官方脚本/计数。
+- 验证：普通干净构建完整 `make test`（234 PASS 行）通过；ASan/UBSan（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）完整 `make test` 通过且无 sanitizer 报错；恢复普通干净构建再次完整 `make test` 通过；阶段9集成检查 4 组通过；未创建提交或推送。
