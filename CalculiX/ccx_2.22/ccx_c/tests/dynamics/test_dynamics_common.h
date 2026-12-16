@@ -91,5 +91,6 @@ void test_engineering_dynamics(void);
 void test_cylindrical_orientation_dynamics(void);
 void test_2d_anisotropic_dynamics(void);
 void test_spring_nonlinear_dynamics(void);
+void test_modal_dynamic(void);
 
 #endif /* TEST_DYNAMICS_COMMON_H */

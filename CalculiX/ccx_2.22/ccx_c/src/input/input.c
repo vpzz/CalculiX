@@ -394,6 +394,7 @@ static int finish_block(CcxParserState *state)
     case BLOCK_FREQUENCY:
     case BLOCK_BUCKLE:
     case BLOCK_DYNAMIC:
+    case BLOCK_MODAL_DYNAMIC:
     case BLOCK_FRICTION:
     case BLOCK_CONTACT_PAIR:
     case BLOCK_TIE:
@@ -914,6 +915,9 @@ static int process_data_line(CcxParserState *state, char *line)
     case BLOCK_DYNAMIC:
         status = parse_dynamic_data(state, fields, count);
         break;
+    case BLOCK_MODAL_DYNAMIC:
+        status = parse_modal_dynamic_data(state, fields, count);
+        break;
     case BLOCK_CLOAD:
         status = parse_cload_data(state, fields, count);
         break;
@@ -1099,6 +1103,8 @@ static int process_keyword_line(CcxParserState *state, char *line)
         status = handle_static(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*DYNAMIC")) {
         status = handle_dynamic(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*MODAL DYNAMIC")) {
+        status = handle_modal_dynamic(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*DAMPING")) {
         status = handle_damping(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*FREQUENCY")) {
@@ -1188,9 +1194,18 @@ static int validate_final_state(CcxParserState *state)
         return state->error->code;
     }
     if (!state->spec->has_static && !state->spec->has_dynamic &&
-        !state->spec->has_frequency && !state->spec->has_buckle) {
+        !state->spec->has_frequency && !state->spec->has_buckle &&
+        !state->spec->has_modal_dynamic) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "分析步缺少 *STATIC、*DYNAMIC、*FREQUENCY 或 *BUCKLE");
+                      "分析步缺少 *STATIC、*DYNAMIC、*FREQUENCY、*BUCKLE "
+                      "或 *MODAL DYNAMIC");
+        return state->error->code;
+    }
+    if (state->spec->has_modal_dynamic &&
+        !state->spec->previous_frequency_storage) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*MODAL DYNAMIC 需要前一个 *FREQUENCY,STORAGE=YES "
+                      "分析步");
         return state->error->code;
     }
     if (!state->spec->step_closed) {
@@ -1320,23 +1335,25 @@ static int validate_final_state(CcxParserState *state)
                       "*COUPLING 之后缺少 *KINEMATIC");
         return state->error->code;
     }
-    if (state->spec->rayleigh_damping_defined && !state->spec->has_dynamic) {
+    if (state->spec->rayleigh_damping_defined &&
+        !state->spec->has_dynamic && !state->spec->has_modal_dynamic) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "*DAMPING 仅支持 *DYNAMIC 结构动力学分析");
+                      "*DAMPING 仅支持 *DYNAMIC 或 *MODAL DYNAMIC 分析");
         return state->error->code;
     }
-    if (!state->spec->has_dynamic &&
+    if (!state->spec->has_dynamic && !state->spec->has_modal_dynamic &&
         (state->spec->initial_displacement_count > 0 ||
          state->spec->initial_velocity_count > 0)) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "位移/速度 *INITIAL CONDITIONS 仅支持 *DYNAMIC 分析");
+                      "位移/速度 *INITIAL CONDITIONS 仅支持 *DYNAMIC 或 "
+                      "*MODAL DYNAMIC 分析");
         return state->error->code;
     }
-    if (!state->spec->has_dynamic &&
+    if (!state->spec->has_dynamic && !state->spec->has_modal_dynamic &&
         (state->spec->node_file_v || state->spec->node_print_v ||
          state->spec->el_file_ener)) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "速度或 ENER 输出仅支持 *DYNAMIC 分析");
+                      "速度或 ENER 输出仅支持 *DYNAMIC 或 *MODAL DYNAMIC 分析");
         return state->error->code;
     }
     for (i = 0; i < (size_t)state->model->contact_pair_count; ++i) {

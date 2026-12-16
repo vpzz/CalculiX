@@ -557,3 +557,10 @@
 - 阶段56未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES 与 ARPACK（以及标准 C 库）。零自由方程非线性静力在 `nl_workspace_init` 保留工作区/单元缓存/接触工作区后，`nl_assemble_system` 仅装配内力和历史（自由方程数 0、残差 0），`nl_solve_increment` 直接收敛，不调用 `nl_dense_solve` 或 `ccx_solver_spooles_solve`；线性静力 `free_count==0` 同样跳过 SPOOLES 求解；模态/屈曲零自由方程仍在调用 ARPACK 前明确报错。
 - 预载静力结果复用既有静态分析（`ccx_analyze_static`）和 SPOOLES 求解，仅增加结果所有权移交（`CcxEigenResult.preload_result`）与 DAT 打印快照（`CcxPreloadPrintSpec`），不引入新的线性代数或迭代算法；`CcxEigenResult` 释放函数负责释放预载结果。
 - 比较脚本：`tests/compare_stage5_examples.py` 新增标准库 Python 反力表读取与比较，`tests/compare_stage4_examples.py` 新增标准库 Python 位移表读取与 `spring4` 双项比较；均未引入 NumPy/SciPy 或其他外部依赖；官方比较容差分别为反力/位移 rel `1e-5`/abs `1e-8`、特征值 rel `1e-4`/abs `1e-10`。自建测试只使用 C 标准库与既有断言框架。
+
+## 阶段57模态存储与模态动力后的数值实现登记
+
+- 阶段57未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES 与 ARPACK 及 C 标准库数学函数。频率特征模态沿用既有 ARPACK 对称广义特征求解，写出前在自由空间按质量矩阵条目做质量归一化 `phi^T M phi=1`；单自由度标量解也由调用方归一化。对 `n<=64` 且请求数量不小于自由方程数的情形，`src/solver/solver_arpack.c` 新增纯 C 稠密求解路径：稀疏条目累加为对称稠密矩阵，B 矩阵 Cholesky 分解 `B=L L^T`，计算 `C=L^{-1} A L^{-T}`，用循环 Jacobi 旋转求对称特征对并排序，最后解 `L^T x=y` 得到满足 `x^T B x=1` 的广义特征向量。该路径只用标量 sqrt/abs/加减乘除、小数组和 O(n^3) 循环，无 LAPACK/BLAS 或其他外部库，ARPACK 路径对更大规模仍保持不变。
+- 模态动力时间推进使用 `sqrt/sin/cos/exp` 标量闭式解：无阻尼与欠阻尼线性载荷精确积分、零频刚体多项式积分；载荷投影为整体向量与质量归一化振型的标量点积，反力/能量复用既有 `dyn_global_state_residual` 的单元局部矩阵运算；初始模态坐标由各单元局部一致质量矩阵乘初始整体位移/速度后投影得到。没有矩阵分解、迭代积分器、稀疏求解或新线程；模态动力在 `src/analysis/analysis_modal.c` 中通过 `dyn_store_snapshot` 复用既有快照追加与输出数据结构。
+- 振幅时间语义：`CcxAmplitude.total_time` 与 `ccx_model_amplitude_value_time` 仅在同一时间插值循环前增加总时间偏移选择；`dyn_evaluate_load_vector` 使用 `CcxDynamicLoadSet.total_time_offset`，不改变任何矩阵装配或求解算法。
+- 官方比较脚本 `tests/compare_modal_dynamic_examples.py` 仅使用 Python 标准库 `math`/`re`/`sys`/`pathlib` 解析 `.dat` 文本并数值比较；自建测试仅使用 C 标准库数学函数和既有断言框架，未引入 NumPy/SciPy 或其他依赖。

@@ -175,7 +175,22 @@ int main(int argc, char *argv[])
     if (status != CCX_OK) {
         goto failed;
     }
-    if (spec.has_static) {
+    if (spec.has_modal_dynamic) {
+        status = ccx_analyze_modal_dynamic(&model, &spec, &result,
+                                           &eigen_result, &error);
+        if (status != CCX_OK) {
+            goto failed;
+        }
+        status = ccx_output_write_modal_dynamic_results(
+            &model, &spec, &result, &eigen_result, output_base, &error);
+        if (status != CCX_OK) {
+            goto failed;
+        }
+        printf("ccx_c: 节点 %" PRId64 "，单元 %" PRId64 "，材料 %" PRId64
+               "，模态动力模态 %" PRId64 "，增量 %" PRId64 "\n",
+               model.node_count, model.element_count, model.material_count,
+               eigen_result.mode_count, result.dynamic_increment_count);
+    } else if (spec.has_static) {
         status = ccx_analyze_static(&model, &spec, &result, &error);
         if (status != CCX_OK) {
             goto failed;

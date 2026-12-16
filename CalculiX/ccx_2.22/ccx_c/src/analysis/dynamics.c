@@ -629,6 +629,9 @@ int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
     }
     has_preload = spec->has_preload;
     if (has_preload) {
+        system.loads.total_time_offset = spec->preload_print.step_time;
+    }
+    if (has_preload) {
         CcxModel preload_model = *model;
         CcxAnalysisSpec preload_spec = *spec;
 

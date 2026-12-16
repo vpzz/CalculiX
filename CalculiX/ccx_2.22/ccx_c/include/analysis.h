@@ -91,6 +91,14 @@ typedef struct CcxAnalysisSpec {
     int has_frequency;                          /* 当前步是否读取 *FREQUENCY。 */
     int has_buckle;                             /* 当前步是否读取 *BUCKLE。 */
     int has_dynamic;                            /* 当前步是否读取 *DYNAMIC。 */
+    int has_modal_dynamic;                      /* 当前步是否读取 *MODAL DYNAMIC。 */
+    int frequency_storage;                      /* 当前或前一 *FREQUENCY 步是否带 STORAGE=YES。 */
+    int previous_frequency_storage;             /* 第二分析步是否接在频率存储步之后。 */
+    int modal_dynamic_direct;                   /* *MODAL DYNAMIC 是否接受 DIRECT 固定步长标记。 */
+    double modal_dynamic_initial_increment;     /* *MODAL DYNAMIC 初始时间增量。 */
+    double modal_dynamic_time_period;           /* *MODAL DYNAMIC 分析步总时间。 */
+    double modal_dynamic_min_increment;         /* *MODAL DYNAMIC 可选最小时间增量。 */
+    double modal_dynamic_max_increment;         /* *MODAL DYNAMIC 可选最大时间增量。 */
     int nlgeom;                                 /* 当前静力步是否启用几何非线性。 */
     double static_initial_increment;            /* *STATIC 初始增量比例。 */
     double static_time_period;                  /* *STATIC 分析步总时间。 */
@@ -208,6 +216,8 @@ typedef struct CcxStaticResult {
 
     int is_dynamic;                     /* 是否来自结构动力学分析。 */
     int is_explicit;                    /* 动力学是否使用显式中心差分。 */
+    int is_modal_dynamic;               /* 是否来自模态叠加动力分析。 */
+    int dynamic_step_number;            /* 动力结果所属分析步号，0 按 1 处理。 */
     ccx_int history_count;              /* 非线性静力收敛增量历史记录数量。 */
     ccx_int *history_increments;        /* 每条增量历史的增量序号。 */
     double *history_times;              /* 每条增量历史的分析步时间。 */
@@ -295,5 +305,10 @@ void ccx_eigen_result_free(CcxEigenResult *result);
 
 int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
                       CcxEigenResult *result, CcxError *error);
+
+int ccx_analyze_modal_dynamic(const CcxModel *model,
+                              const CcxAnalysisSpec *spec,
+                              CcxStaticResult *result,
+                              CcxEigenResult *modes, CcxError *error);
 
 #endif

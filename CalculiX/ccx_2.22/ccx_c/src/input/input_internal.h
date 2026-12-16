@@ -60,6 +60,7 @@ typedef enum CcxBlock {
     BLOCK_DYNAMIC,
     BLOCK_FREQUENCY,
     BLOCK_BUCKLE,
+    BLOCK_MODAL_DYNAMIC,
     BLOCK_CLOAD,
     BLOCK_EL_PRINT,
     BLOCK_NODE_PRINT,
@@ -260,6 +261,7 @@ int parse_frequency_data(CcxParserState *state, char *fields[], int count);
 int parse_buckle_data(CcxParserState *state, char *fields[], int count);
 int parse_static_data(CcxParserState *state, char *fields[], int count);
 int parse_dynamic_data(CcxParserState *state, char *fields[], int count);
+int parse_modal_dynamic_data(CcxParserState *state, char *fields[], int count);
 int parse_initial_condition_data(CcxParserState *state, char *fields[], int count);
 int handle_node(CcxParserState *state, const CcxKeyword *keyword);
 int handle_element(CcxParserState *state, const CcxKeyword *keyword);
@@ -308,6 +310,7 @@ int handle_dynamic(CcxParserState *state, const CcxKeyword *keyword);
 int handle_damping(CcxParserState *state, const CcxKeyword *keyword);
 int handle_frequency(CcxParserState *state, const CcxKeyword *keyword);
 int handle_buckle(CcxParserState *state, const CcxKeyword *keyword);
+int handle_modal_dynamic(CcxParserState *state, const CcxKeyword *keyword);
 int handle_cload(CcxParserState *state, const CcxKeyword *keyword);
 int parse_frequency_option(const char *text, double *value, CcxParserState *state);
 int handle_el_print(CcxParserState *state, const CcxKeyword *keyword);

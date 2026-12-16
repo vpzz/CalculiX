@@ -869,6 +869,11 @@ int handle_amplitude(CcxParserState *state, const CcxKeyword *keyword)
     if (status != CCX_OK) {
         return status;
     }
+    state->model->amplitudes[amplitude_index].total_time =
+        (time_option != NULL &&
+         ccx_names_equal(time_option, "TOTAL TIME"))
+            ? 1
+            : 0;
     state->active_amplitude = amplitude_index;
     begin_block(state, BLOCK_AMPLITUDE);
     return CCX_OK;
@@ -956,7 +961,7 @@ int handle_dload(CcxParserState *state, const CcxKeyword *keyword)
 
     if (!state->spec->has_step ||
         !(state->spec->has_static || state->spec->has_buckle ||
-          state->spec->has_dynamic) ||
+          state->spec->has_dynamic || state->spec->has_modal_dynamic) ||
         state->spec->step_closed) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*DLOAD 必须位于未结束的 *STATIC、*DYNAMIC 或 "
@@ -999,7 +1004,7 @@ int handle_dsload(CcxParserState *state, const CcxKeyword *keyword)
 
     if (!state->spec->has_step ||
         !(state->spec->has_static || state->spec->has_buckle ||
-          state->spec->has_dynamic) ||
+          state->spec->has_dynamic || state->spec->has_modal_dynamic) ||
         state->spec->step_closed) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*DSLOAD 必须位于未结束的 *STATIC、*DYNAMIC 或 "
@@ -1100,7 +1105,7 @@ int handle_cload(CcxParserState *state, const CcxKeyword *keyword)
     }
     if (!state->spec->has_step ||
         !(state->spec->has_static || state->spec->has_buckle ||
-          state->spec->has_dynamic) ||
+          state->spec->has_dynamic || state->spec->has_modal_dynamic) ||
         state->spec->step_closed) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*CLOAD 必须位于未结束的 *STATIC、*DYNAMIC 或 "

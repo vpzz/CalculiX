@@ -1089,8 +1089,9 @@ void dyn_evaluate_load_vector(const CcxModel *model,
         if (loads->amplitudes[g] < 0) {
             factor = 1.0;
         } else {
-            factor = ccx_model_amplitude_value(model, loads->amplitudes[g],
-                                               time);
+            factor = ccx_model_amplitude_value_time(
+                model, loads->amplitudes[g], time,
+                loads->total_time_offset);
         }
         if (factor == 0.0) {
             continue;

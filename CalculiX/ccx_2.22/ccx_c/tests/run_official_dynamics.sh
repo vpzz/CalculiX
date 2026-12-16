@@ -19,3 +19,12 @@ for CASE in dyncube dyncubeexp; do
     python3 "$SCRIPT_DIR/compare_dynamics_examples.py" "$CASE" \
         "$OFFICIAL_TEST_DIR/$CASE.frd.ref" "$OUTPUT_DIR/$CASE.frd"
 done
+OUTPUT_DIR="$PROJECT_DIR/tests/output/dynamics/spring5"
+rm -rf "$OUTPUT_DIR"
+mkdir -p "$OUTPUT_DIR"
+(
+    cd "$OUTPUT_DIR"
+    "$CCX_C" "$OFFICIAL_TEST_DIR/spring5.inp" > run.log
+)
+python3 "$SCRIPT_DIR/compare_modal_dynamic_examples.py" spring5 \
+    "$OFFICIAL_TEST_DIR/spring5.dat.ref" "$OUTPUT_DIR/spring5.dat"

@@ -118,16 +118,32 @@ int ccx_model_add_amplitude_point(CcxModel *model, ccx_int amplitude_index,
 double ccx_model_amplitude_value(const CcxModel *model,
                                  ccx_int amplitude_index, double time)
 {
+    return ccx_model_amplitude_value_time(model, amplitude_index, time, 0.0);
+}
+
+/*
+ * 计算振幅曲线在给定分析步时间或总时间处的载荷比例因子。
+ * model：模型；amplitude_index：振幅索引；step_time：当前分析步时间；
+ * total_offset：总时间中此前分析步的累计时间。
+ * 返回值：曲线标记为 TIME=TOTAL TIME 时按 step_time+total_offset 求值，
+ * 否则按 step_time 求值；早于首点或晚于末点取端点值，无效索引返回 0。
+ */
+double ccx_model_amplitude_value_time(const CcxModel *model,
+                                      ccx_int amplitude_index,
+                                      double step_time, double total_offset)
+{
     const CcxAmplitude *amplitude;
     const CcxAmplitudePoint *left;
     const CcxAmplitudePoint *right;
     ccx_int i;
+    double time;
 
     if (model == NULL || amplitude_index < 0 ||
         amplitude_index >= model->amplitude_count) {
         return 0.0;
     }
     amplitude = &model->amplitudes[amplitude_index];
+    time = amplitude->total_time ? (step_time + total_offset) : step_time;
     if (amplitude->point_count == 0) {
         return 0.0;
     }

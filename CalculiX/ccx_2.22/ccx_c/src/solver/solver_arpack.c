@@ -53,6 +53,340 @@ static double scalar_entry(const CcxSolverEntry *entries, size_t count)
 }
 
 /*
+ * 把稀疏对称条目累加为 n*n 稠密对称矩阵并对称化。
+ * n：阶数；entries：稀疏条目；entry_count：条目数量；matrix：输出稠密矩阵。
+ */
+static void dense_accumulate_symmetric(int n, const CcxSolverEntry *entries,
+                                       size_t entry_count, double *matrix)
+{
+    size_t i;
+    int row;
+    int col;
+
+    memset(matrix, 0, (size_t)n * (size_t)n * sizeof(*matrix));
+    for (i = 0; i < entry_count; ++i) {
+        matrix[(size_t)entries[i].row * (size_t)n + (size_t)entries[i].col] +=
+            entries[i].value;
+    }
+    for (row = 0; row < n; ++row) {
+        for (col = row + 1; col < n; ++col) {
+            double average =
+                0.5 * (matrix[(size_t)row * (size_t)n + (size_t)col] +
+                       matrix[(size_t)col * (size_t)n + (size_t)row]);
+            matrix[(size_t)row * (size_t)n + (size_t)col] = average;
+            matrix[(size_t)col * (size_t)n + (size_t)row] = average;
+        }
+    }
+}
+
+/*
+ * 稠密对称正定矩阵 Cholesky 分解 B=L*L^T（下三角存储）。
+ * n：阶数；matrix：输入矩阵；lower：输出下三角因子。
+ * 返回值：成功返回 CCX_OK，非正定返回 CCX_ERR_SOLVER。
+ */
+static int dense_cholesky(int n, const double *matrix, double *lower,
+                          CcxError *error)
+{
+    int i;
+    int j;
+    int k;
+
+    memset(lower, 0, (size_t)n * (size_t)n * sizeof(*lower));
+    for (i = 0; i < n; ++i) {
+        for (j = 0; j <= i; ++j) {
+            double sum = matrix[(size_t)i * (size_t)n + (size_t)j];
+            for (k = 0; k < j; ++k) {
+                sum -= lower[(size_t)i * (size_t)n + (size_t)k] *
+                       lower[(size_t)j * (size_t)n + (size_t)k];
+            }
+            if (i == j) {
+                if (!isfinite(sum) || !(sum > 0.0)) {
+                    ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                                  "广义特征问题质量矩阵不正定");
+                    return error->code;
+                }
+                lower[(size_t)i * (size_t)n + (size_t)i] = sqrt(sum);
+            } else {
+                lower[(size_t)i * (size_t)n + (size_t)j] =
+                    sum / lower[(size_t)j * (size_t)n + (size_t)j];
+            }
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 用 Cholesky 下三角因子求解 L*x=b。
+ * n：阶数；lower：下三角因子；rhs：右端向量；solution：输出向量。
+ */
+static void dense_forward_solve(int n, const double *lower, const double *rhs,
+                                double *solution)
+{
+    int i;
+    int k;
+
+    for (i = 0; i < n; ++i) {
+        double sum = rhs[i];
+        for (k = 0; k < i; ++k) {
+            sum -= lower[(size_t)i * (size_t)n + (size_t)k] * solution[k];
+        }
+        solution[i] = sum / lower[(size_t)i * (size_t)n + (size_t)i];
+    }
+}
+
+/*
+ * 用 Cholesky 下三角因子求解 L^T*x=b。
+ * n：阶数；lower：下三角因子；rhs：右端向量；solution：输出向量。
+ */
+static void dense_backward_solve_lt(int n, const double *lower,
+                                    const double *rhs, double *solution)
+{
+    int i;
+    int k;
+
+    for (i = n - 1; i >= 0; --i) {
+        double sum = rhs[i];
+        for (k = i + 1; k < n; ++k) {
+            sum -= lower[(size_t)k * (size_t)n + (size_t)i] * solution[k];
+        }
+        solution[i] = sum / lower[(size_t)i * (size_t)n + (size_t)i];
+    }
+}
+
+/*
+ * 对小规模广义对称特征问题使用稠密 Cholesky 化与 Jacobi 旋转求全部特征对。
+ * n：方程数（不超过 64）；a_entries、a_entry_count：矩阵 A 稀疏条目；
+ * b_entries、b_entry_count：正定矩阵 B 稀疏条目；requested_count：请求数量
+ * （调用条件保证不小于 n）；eigenvalues：输出按升序排列的特征值；
+ * eigenvectors：按列输出满足 x^T*B*x=1 的特征向量；mode_count：输出模态数；
+ * error：错误对象。返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+static int dense_generalized_eigen(ccx_int n, const CcxSolverEntry *a_entries,
+                                   size_t a_entry_count,
+                                   const CcxSolverEntry *b_entries,
+                                   size_t b_entry_count, ccx_int requested_count,
+                                   double *eigenvalues, double *eigenvectors,
+                                   ccx_int *mode_count, CcxError *error)
+{
+    int size = (int)n;
+    size_t count = (size_t)size * (size_t)size;
+    double *a = NULL;
+    double *b = NULL;
+    double *lower = NULL;
+    double *m = NULL;
+    double *c = NULL;
+    double *v = NULL;
+    double *rhs = NULL;
+    double *solution = NULL;
+    double *diagonal = NULL;
+    int p;
+    int q;
+    int r;
+    int sweep;
+    int converged = 0;
+    int status = CCX_OK;
+
+    a = (double *)malloc(count * sizeof(*a));
+    b = (double *)malloc(count * sizeof(*b));
+    lower = (double *)malloc(count * sizeof(*lower));
+    m = (double *)malloc(count * sizeof(*m));
+    c = (double *)malloc(count * sizeof(*c));
+    v = (double *)malloc(count * sizeof(*v));
+    rhs = (double *)malloc((size_t)size * sizeof(*rhs));
+    solution = (double *)malloc((size_t)size * sizeof(*solution));
+    diagonal = (double *)malloc((size_t)size * sizeof(*diagonal));
+    if (a == NULL || b == NULL || lower == NULL || m == NULL || c == NULL ||
+        v == NULL || rhs == NULL || solution == NULL || diagonal == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配密集特征值求解数组失败");
+        status = error->code;
+        goto cleanup;
+    }
+    dense_accumulate_symmetric(size, a_entries, a_entry_count, a);
+    dense_accumulate_symmetric(size, b_entries, b_entry_count, b);
+    status = dense_cholesky(size, b, lower, error);
+    if (status != CCX_OK) {
+        goto cleanup;
+    }
+    for (q = 0; q < size; ++q) {
+        for (p = 0; p < size; ++p) {
+            rhs[p] = a[(size_t)p * (size_t)size + (size_t)q];
+        }
+        dense_forward_solve(size, lower, rhs, solution);
+        for (p = 0; p < size; ++p) {
+            m[(size_t)p * (size_t)size + (size_t)q] = solution[p];
+        }
+    }
+    for (p = 0; p < size; ++p) {
+        for (q = 0; q < size; ++q) {
+            rhs[q] = m[(size_t)p * (size_t)size + (size_t)q];
+        }
+        dense_forward_solve(size, lower, rhs, solution);
+        for (q = 0; q < size; ++q) {
+            c[(size_t)p * (size_t)size + (size_t)q] = solution[q];
+        }
+    }
+    for (p = 0; p < size; ++p) {
+        for (q = p + 1; q < size; ++q) {
+            double average =
+                0.5 * (c[(size_t)p * (size_t)size + (size_t)q] +
+                       c[(size_t)q * (size_t)size + (size_t)p]);
+            c[(size_t)p * (size_t)size + (size_t)q] = average;
+            c[(size_t)q * (size_t)size + (size_t)p] = average;
+        }
+    }
+    memset(v, 0, count * sizeof(*v));
+    for (p = 0; p < size; ++p) {
+        v[(size_t)p * (size_t)size + (size_t)p] = 1.0;
+    }
+    for (sweep = 0; sweep < 100; ++sweep) {
+        double max_off = 0.0;
+        double max_diag = 0.0;
+
+        for (p = 0; p < size; ++p) {
+            if (fabs(c[(size_t)p * (size_t)size + (size_t)p]) > max_diag) {
+                max_diag = fabs(c[(size_t)p * (size_t)size + (size_t)p]);
+            }
+            for (q = p + 1; q < size; ++q) {
+                double value = fabs(c[(size_t)p * (size_t)size + (size_t)q]);
+                if (value > max_off) {
+                    max_off = value;
+                }
+            }
+        }
+        if (max_off <= 1.0e-14 * (max_diag > 1.0 ? max_diag : 1.0)) {
+            converged = 1;
+            break;
+        }
+        for (p = 0; p < size - 1; ++p) {
+            for (q = p + 1; q < size; ++q) {
+                double apq = c[(size_t)p * (size_t)size + (size_t)q];
+                double theta;
+                double t;
+                double cos_value;
+                double sin_value;
+                double app;
+                double aqq;
+
+                if (fabs(apq) <= 1.0e-300) {
+                    continue;
+                }
+                theta = (c[(size_t)q * (size_t)size + (size_t)q] -
+                         c[(size_t)p * (size_t)size + (size_t)p]) /
+                        (2.0 * apq);
+                if (fabs(theta) > 1.0e100) {
+                    t = 1.0 / (2.0 * theta);
+                } else {
+                    t = ((theta >= 0.0) ? -1.0 : 1.0) /
+                        (fabs(theta) + sqrt(1.0 + theta * theta));
+                }
+                cos_value = 1.0 / sqrt(1.0 + t * t);
+                sin_value = t * cos_value;
+                app = c[(size_t)p * (size_t)size + (size_t)p];
+                aqq = c[(size_t)q * (size_t)size + (size_t)q];
+                c[(size_t)p * (size_t)size + (size_t)p] =
+                    app * cos_value * cos_value +
+                    2.0 * apq * cos_value * sin_value +
+                    aqq * sin_value * sin_value;
+                c[(size_t)q * (size_t)size + (size_t)q] =
+                    app * sin_value * sin_value -
+                    2.0 * apq * cos_value * sin_value +
+                    aqq * cos_value * cos_value;
+                c[(size_t)p * (size_t)size + (size_t)q] = 0.0;
+                c[(size_t)q * (size_t)size + (size_t)p] = 0.0;
+                for (r = 0; r < size; ++r) {
+                    double arp;
+                    double arq;
+                    double new_p;
+                    double new_q;
+                    double vrp;
+                    double vrq;
+
+                    if (r != p && r != q) {
+                        arp = c[(size_t)r * (size_t)size + (size_t)p];
+                        arq = c[(size_t)r * (size_t)size + (size_t)q];
+                        new_p = cos_value * arp + sin_value * arq;
+                        new_q = -sin_value * arp + cos_value * arq;
+                        c[(size_t)r * (size_t)size + (size_t)p] = new_p;
+                        c[(size_t)p * (size_t)size + (size_t)r] = new_p;
+                        c[(size_t)r * (size_t)size + (size_t)q] = new_q;
+                        c[(size_t)q * (size_t)size + (size_t)r] = new_q;
+                    }
+                    vrp = v[(size_t)r * (size_t)size + (size_t)p];
+                    vrq = v[(size_t)r * (size_t)size + (size_t)q];
+                    v[(size_t)r * (size_t)size + (size_t)p] =
+                        cos_value * vrp + sin_value * vrq;
+                    v[(size_t)r * (size_t)size + (size_t)q] =
+                        -sin_value * vrp + cos_value * vrq;
+                }
+            }
+        }
+    }
+    if (!converged) {
+        ccx_error_set(error, CCX_ERR_SOLVER, 0, "稠密特征值 Jacobi 迭代未收敛");
+        status = error->code;
+        goto cleanup;
+    }
+    for (p = 0; p < size; ++p) {
+        diagonal[p] = c[(size_t)p * (size_t)size + (size_t)p];
+    }
+    for (p = 0; p < size - 1; ++p) {
+        int best = p;
+        for (q = p + 1; q < size; ++q) {
+            if (diagonal[q] < diagonal[best]) {
+                best = q;
+            }
+        }
+        if (best != p) {
+            double value = diagonal[p];
+            diagonal[p] = diagonal[best];
+            diagonal[best] = value;
+            for (r = 0; r < size; ++r) {
+                double tmp = v[(size_t)r * (size_t)size + (size_t)p];
+                v[(size_t)r * (size_t)size + (size_t)p] =
+                    v[(size_t)r * (size_t)size + (size_t)best];
+                v[(size_t)r * (size_t)size + (size_t)best] = tmp;
+            }
+        }
+    }
+    for (p = 0; p < size && p < (int)requested_count; ++p) {
+        double norm = 0.0;
+
+        for (q = 0; q < size; ++q) {
+            rhs[q] = v[(size_t)q * (size_t)size + (size_t)p];
+        }
+        dense_backward_solve_lt(size, lower, rhs, solution);
+        for (q = 0; q < size; ++q) {
+            norm += solution[q] * solution[q];
+        }
+        if (!isfinite(diagonal[p]) || !isfinite(norm) || !(norm > 0.0)) {
+            ccx_error_set(error, CCX_ERR_SOLVER, 0, "密集特征向量求解出现非有限值");
+            status = error->code;
+            goto cleanup;
+        }
+        eigenvalues[p] = diagonal[p];
+        for (q = 0; q < size; ++q) {
+            eigenvectors[(size_t)p * (size_t)size + (size_t)q] = solution[q];
+        }
+    }
+    *mode_count = (ccx_int)(size < (int)requested_count
+                                ? size
+                                : (int)requested_count);
+    status = CCX_OK;
+
+cleanup:
+    free(diagonal);
+    free(solution);
+    free(rhs);
+    free(v);
+    free(c);
+    free(m);
+    free(lower);
+    free(b);
+    free(a);
+    return status;
+}
+
+/*
  * 使用 ARPACK 对称位移反迭代模式求解 A*x=lambda*B*x。
  * equation_count：方程数；a_entries、a_entry_count：系数矩阵 A；
  * b_entries、b_entry_count：对称半正定矩阵 B；
@@ -130,6 +464,11 @@ int ccx_solver_arpack_generalized(
         eigenvectors[0] = 1.0;
         *mode_count = 1;
         return CCX_OK;
+    }
+    if (equation_count <= 64 && requested_count >= equation_count) {
+        return dense_generalized_eigen(
+            equation_count, a_entries, a_entry_count, b_entries, b_entry_count,
+            requested_count, eigenvalues, eigenvectors, mode_count, error);
     }
     n = (int)equation_count;
     nev = (int)requested_count;

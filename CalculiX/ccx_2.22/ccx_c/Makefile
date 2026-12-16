@@ -57,6 +57,7 @@ COMMON_SOURCES = \
 	src/analysis/analysis_results.c \
 	src/analysis/analysis_static.c \
 	src/analysis/analysis_eigen.c \
+	src/analysis/analysis_modal.c \
 	src/analysis/nlgeom.c \
 	src/analysis/nlgeom_assembly.c \
 	src/analysis/nlgeom_kinematics.c \
@@ -92,6 +93,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_2d_anisotropic.c \
 	tests/core/test_core_spring_nonlinear.c \
 	tests/core/test_core_empty_print_zero_free.c \
+	tests/core/test_core_modal_dynamic.c \
 	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_HEADER = tests/solids/test_solids_common.h
@@ -133,6 +135,7 @@ EIGEN_TEST_SOURCES = \
 	tests/eigen/test_eigen_2d_anisotropic.c \
 	tests/eigen/test_eigen_spring_nonlinear.c \
 	tests/eigen/test_eigen_stage56.c \
+	tests/eigen/test_eigen_modal_storage.c \
 	tests/eigen/test_eigen_main.c
 EIGEN_TEST_BIN = $(TEST_DIR)/test_eigen
 NLGEOM_TEST_HEADER = tests/nlgeom/test_nlgeom_common.h
@@ -188,6 +191,7 @@ DYNAMICS_TEST_SOURCES = \
 	tests/dynamics/test_dynamics_advanced.c \
 	tests/dynamics/test_dynamics_2d_anisotropic.c \
 	tests/dynamics/test_dynamics_spring_nonlinear.c \
+	tests/dynamics/test_dynamics_modal.c \
 	tests/dynamics/test_dynamics_main.c
 DYNAMICS_TEST_BIN = $(TEST_DIR)/test_dynamics
 BEAM_SECTION_TEST_SOURCE = tests/beam_section/test_beam_section.c

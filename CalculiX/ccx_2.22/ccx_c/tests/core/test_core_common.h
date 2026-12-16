@@ -75,5 +75,6 @@ void test_2d_anisotropic_parser(void);
 void test_spring_nonlinear_parser(void);
 void test_empty_print_block_parser(void);
 void test_spring_active_mask_translations(void);
+void test_modal_dynamic_parser(void);
 
 #endif /* TEST_CORE_COMMON_H */

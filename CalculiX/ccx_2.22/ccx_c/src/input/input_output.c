@@ -61,9 +61,11 @@ int parse_node_print_data(CcxParserState *state, char *fields[],
         } else if (ccx_names_equal(fields[i], "NT")) {
             state->spec->node_print_nt = 1;
         } else if (ccx_names_equal(fields[i], "V")) {
-            if (!state->spec->has_dynamic) {
+            if (!state->spec->has_dynamic &&
+                !state->spec->has_modal_dynamic) {
                 ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                              "*NODE PRINT 的 V 输出仅支持 *DYNAMIC 分析步");
+                              "*NODE PRINT 的 V 输出仅支持 *DYNAMIC 或 "
+                              "*MODAL DYNAMIC 分析步");
                 return state->error->code;
             }
             state->spec->node_print_v = 1;
@@ -101,9 +103,11 @@ int parse_node_file_data(CcxParserState *state, char *fields[],
         } else if (ccx_names_equal(fields[i], "NT")) {
             state->spec->node_file_nt = 1;
         } else if (ccx_names_equal(fields[i], "V")) {
-            if (!state->spec->has_dynamic) {
+            if (!state->spec->has_dynamic &&
+                !state->spec->has_modal_dynamic) {
                 ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                              "*NODE FILE 的 V 输出仅支持 *DYNAMIC 分析步");
+                              "*NODE FILE 的 V 输出仅支持 *DYNAMIC 或 "
+                              "*MODAL DYNAMIC 分析步");
                 return state->error->code;
             }
             state->spec->node_file_v = 1;
@@ -143,9 +147,11 @@ int parse_el_file_data(CcxParserState *state, char *fields[], int count)
         } else if (ccx_names_equal(fields[i], "NOE")) {
             state->spec->el_file_noe = 1;
         } else if (ccx_names_equal(fields[i], "ENER")) {
-            if (!state->spec->has_dynamic) {
+            if (!state->spec->has_dynamic &&
+                !state->spec->has_modal_dynamic) {
                 ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                              "*EL FILE 的 ENER 输出仅支持 *DYNAMIC 分析步");
+                              "*EL FILE 的 ENER 输出仅支持 *DYNAMIC 或 "
+                              "*MODAL DYNAMIC 分析步");
                 return state->error->code;
             }
             state->spec->el_file_ener = 1;
@@ -177,7 +183,8 @@ int handle_el_print(CcxParserState *state, const CcxKeyword *keyword)
 
     if (!state->spec->has_step ||
         !(state->spec->has_static || state->spec->has_frequency ||
-          state->spec->has_buckle || state->spec->has_dynamic) ||
+          state->spec->has_buckle || state->spec->has_dynamic ||
+          state->spec->has_modal_dynamic) ||
         state->spec->step_closed) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*EL PRINT 必须位于未结束的分析步内");
@@ -244,7 +251,8 @@ int handle_node_print(CcxParserState *state, const CcxKeyword *keyword)
 
     if (!state->spec->has_step ||
         !(state->spec->has_static || state->spec->has_frequency ||
-          state->spec->has_buckle || state->spec->has_dynamic) ||
+          state->spec->has_buckle || state->spec->has_dynamic ||
+          state->spec->has_modal_dynamic) ||
         state->spec->step_closed) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*NODE PRINT 必须位于未结束的分析步内");
@@ -306,7 +314,8 @@ int handle_node_file(CcxParserState *state, const CcxKeyword *keyword)
 
     if (!state->spec->has_step ||
         !(state->spec->has_static || state->spec->has_frequency ||
-          state->spec->has_buckle || state->spec->has_dynamic) ||
+          state->spec->has_buckle || state->spec->has_dynamic ||
+          state->spec->has_modal_dynamic) ||
         state->spec->step_closed) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*NODE FILE 必须位于未结束的分析步内");
@@ -358,7 +367,8 @@ int handle_el_file(CcxParserState *state, const CcxKeyword *keyword)
 
     if (!state->spec->has_step ||
         !(state->spec->has_static || state->spec->has_frequency ||
-          state->spec->has_buckle || state->spec->has_dynamic) ||
+          state->spec->has_buckle || state->spec->has_dynamic ||
+          state->spec->has_modal_dynamic) ||
         state->spec->step_closed) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*EL FILE 必须位于未结束的分析步内");

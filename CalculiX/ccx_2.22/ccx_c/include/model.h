@@ -236,6 +236,7 @@ typedef struct CcxAmplitude {
     CcxAmplitudePoint *points;        /* 时间-比例数据点数组，由模型拥有。 */
     ccx_int point_count;              /* 数据点数量。 */
     size_t point_capacity;            /* 数据点数组容量。 */
+    int total_time;                   /* 1 表示数据时间为总时间，0 表示分析步时间。 */
 } CcxAmplitude;
 
 /*
@@ -810,6 +811,9 @@ int ccx_model_add_amplitude_point(CcxModel *model, ccx_int amplitude_index,
 ccx_int ccx_model_find_amplitude(const CcxModel *model, const char *name);
 double ccx_model_amplitude_value(const CcxModel *model,
                                  ccx_int amplitude_index, double time);
+double ccx_model_amplitude_value_time(const CcxModel *model,
+                                      ccx_int amplitude_index,
+                                      double step_time, double total_offset);
 
 ccx_int ccx_model_find_node(const CcxModel *model, ccx_int id);
 ccx_int ccx_model_find_element(const CcxModel *model, ccx_int id);

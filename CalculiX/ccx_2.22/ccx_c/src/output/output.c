@@ -144,6 +144,9 @@ static int write_sta_dynamic_file(const CcxStaticResult *result, FILE *file,
 {
     ccx_int snapshot;
     double previous_time = 0.0;
+    int step_number = (result->dynamic_step_number > 0)
+                          ? result->dynamic_step_number
+                          : 1;
 
     if (write_text(file, "SUMMARY OF JOB INFORMATION\n"
                          "  STEP      INC     ATT  ITRS     TOT TIME"
@@ -156,7 +159,8 @@ static int write_sta_dynamic_file(const CcxStaticResult *result, FILE *file,
         double increment_time = time - previous_time;
 
         if (write_text(file,
-                       "     1%11" PRId64 "     1     1%14.6E%14.6E%14.6E\n",
+                       "     %d%11" PRId64 "     1     1%14.6E%14.6E%14.6E\n",
+                       step_number,
                        result->dynamic_increments[snapshot], time, time,
                        increment_time) == EOF) {
             ccx_error_set(error, CCX_ERR_IO, 0, "写入动态 .sta 文件失败");
@@ -474,6 +478,82 @@ int ccx_output_write_eigen_results(const CcxModel *model,
         return status;
     }
     status = write_cvg_file(NULL, file, error);
+    if (status == CCX_OK) {
+        status = close_output_file(file, "cvg", error);
+    } else {
+        fclose(file);
+    }
+    return status;
+}
+
+/*
+ * 生成模态动力结果文件：.dat 先写出第一步特征值表（STEP 1），再按既有动力
+ * 快照格式写出第二步模态动力位移/速度/反力等块（STEP 2）；.frd 写出网格与
+ * 动力快照结果块；.sta 按快照增量记录；.cvg 写表头。
+ * model：模型；spec：分析请求；result：模态动力结果；modes：存储的频率模态；
+ * output_base：不含扩展名的输出路径；error：错误对象。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int ccx_output_write_modal_dynamic_results(const CcxModel *model,
+                                           const CcxAnalysisSpec *spec,
+                                           const CcxStaticResult *result,
+                                           const CcxEigenResult *modes,
+                                           const char *output_base,
+                                           CcxError *error)
+{
+    FILE *file = NULL;
+    int status;
+
+    status = open_output_file(output_base, ".dat", &file, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = write_dat_eigen_file(model, spec, modes, file, error);
+    if (status == CCX_OK) {
+        status = write_dat_dynamic_file(model, spec, result, file, error);
+    }
+    if (status == CCX_OK) {
+        status = close_output_file(file, "dat", error);
+    } else {
+        fclose(file);
+    }
+    if (status != CCX_OK) {
+        return status;
+    }
+
+    status = open_output_file(output_base, ".frd", &file, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = write_frd_dynamic_file(model, spec, result, file, error);
+    if (status == CCX_OK) {
+        status = close_output_file(file, "frd", error);
+    } else {
+        fclose(file);
+    }
+    if (status != CCX_OK) {
+        return status;
+    }
+
+    status = open_output_file(output_base, ".sta", &file, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = write_sta_dynamic_file(result, file, error);
+    if (status == CCX_OK) {
+        status = close_output_file(file, "sta", error);
+    } else {
+        fclose(file);
+    }
+    if (status != CCX_OK) {
+        return status;
+    }
+
+    status = open_output_file(output_base, ".cvg", &file, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = write_cvg_file(result, file, error);
     if (status == CCX_OK) {
         status = close_output_file(file, "cvg", error);
     } else {

@@ -480,7 +480,7 @@ void test_eigen_errors(void)
         "*MATERIAL,NAME=MAT\n*ELASTIC\n1000.,0.3\n*DENSITY\n1.\n"
         "*SOLID SECTION,ELSET=EALL,MATERIAL=MAT\n1.\n"
         "*BOUNDARY\n1,1,3\n2,2,3\n*STEP\n"
-        "*FREQUENCY,STORAGE=YES\n1\n*END STEP\n";
+        "*FREQUENCY,FOO=YES\n1\n*END STEP\n";
     static const char *const frequency_inc =
         "*NODE\n1,0,0,0\n2,1,0,0\n"
         "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,2\n"

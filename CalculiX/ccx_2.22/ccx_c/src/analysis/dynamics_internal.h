@@ -48,6 +48,7 @@ typedef struct CcxDynamicLoadSet {
     ccx_int *amplitudes;              /* 每组对应的振幅索引，-1 表示常值载荷。 */
     double **free_vectors;            /* 各组在自由方程空间中的载荷向量。 */
     double **global_vectors;          /* 各组在整体自由度空间中的载荷向量。 */
+    double total_time_offset;         /* 总时间振幅求值时的此前步累计时间。 */
 } CcxDynamicLoadSet;
 
 /*

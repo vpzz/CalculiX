@@ -113,6 +113,7 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
     double *final_values = NULL;
     double *final_omegas = NULL;
     double *final_frequencies = NULL;
+    double *normalized_vector = NULL;
     ccx_int global_dof[CCX_MAX_ELEMENT_DOFS];
     CcxTrussGeometry truss_geometry;
     CcxSolidGeometry solid_geometry;
@@ -151,7 +152,7 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
                       "非零指定位移仅支持静力分析，模态或屈曲只支持固定零位移");
         return error->code;
     }
-    if (model->amplitude_count > 0) {
+    if (model->amplitude_count > 0 && !spec->frequency_storage) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "模态或屈曲暂不支持 *AMPLITUDE");
         return error->code;
@@ -705,17 +706,49 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
             status = error->code;
             goto cleanup;
         }
+        if (!is_buckling) {
+            normalized_vector =
+                (double *)malloc(free_count * sizeof(*normalized_vector));
+            if (normalized_vector == NULL) {
+                free(candidates);
+                ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                              "分配模态振型归一化数组失败");
+                status = error->code;
+                goto cleanup;
+            }
+        }
         for (i = 0; i < accepted; ++i) {
             const double *free_vector =
                 &requested_vectors[(size_t)candidates[i].raw_index *
                                    free_count];
             final_values[i] = candidates[i].value;
             if (!is_buckling) {
+                double norm_sq = 0.0;
+                double scale;
+                size_t entry_index;
+
                 final_omegas[i] = sqrt(candidates[i].value);
                 final_frequencies[i] = candidates[i].frequency;
+                for (entry_index = 0; entry_index < entry_count_b;
+                     ++entry_index) {
+                    const CcxSolverEntry *entry = &entries_b[entry_index];
+                    norm_sq += entry->value * free_vector[entry->row] *
+                               free_vector[entry->col];
+                }
+                if (!isfinite(norm_sq) || !(norm_sq > 0.0)) {
+                    free(candidates);
+                    ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                                  "模态振型质量归一化失败");
+                    status = error->code;
+                    goto cleanup;
+                }
+                scale = 1.0 / sqrt(norm_sq);
+                for (j = 0; j < (size_t)free_count; ++j) {
+                    normalized_vector[j] = free_vector[j] * scale;
+                }
             }
-            expand_free_vector(free_vector, free_index, expansions,
-                               global_dof_count,
+            expand_free_vector(is_buckling ? free_vector : normalized_vector,
+                               free_index, expansions, global_dof_count,
                                &final_mode_shapes[i * global_dof_count]);
         }
         free(candidates);
@@ -751,6 +784,7 @@ cleanup:
     free(final_omegas);
     free(final_frequencies);
     free(final_mode_shapes);
+    free(normalized_vector);
     free(requested_vectors);
     free(requested_values);
     free(geometric);

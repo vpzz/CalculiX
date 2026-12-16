@@ -84,6 +84,9 @@ int write_dat_dynamic_file(const CcxModel *model,
     ccx_int final_increment = result->dynamic_increment_count;
     int node_frequency = (int)spec->node_print_frequency;
     int el_frequency = (int)spec->el_print_frequency;
+    int step_number = (result->dynamic_step_number > 0)
+                          ? result->dynamic_step_number
+                          : 1;
     int node_print = spec->node_print_u || spec->node_print_rot ||
                      spec->node_print_nt || spec->node_print_v ||
                      spec->node_print_rf;
@@ -112,9 +115,9 @@ int write_dat_dynamic_file(const CcxModel *model,
             continue;
         }
         if (write_text(file,
-                       "\n                        S T E P       1\n\n\n"
+                       "\n                        S T E P%8d\n\n\n"
                        "                                INCREMENT %" PRId64 "\n",
-                       increment) == EOF) {
+                       step_number, increment) == EOF) {
             ccx_error_set(error, CCX_ERR_IO, 0, "写入动态 .dat 步长头失败");
             return error->code;
         }
