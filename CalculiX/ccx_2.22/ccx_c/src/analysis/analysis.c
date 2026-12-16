@@ -49,6 +49,7 @@ void ccx_analysis_spec_free(CcxAnalysisSpec *spec)
     free(spec->initial_velocities);
     free(spec->modal_damping_ranges);
     free(spec->steady_node_prints);
+    free(spec->steady_boundary_overrides);
     ccx_analysis_spec_init(spec);
 }
 
@@ -168,6 +169,89 @@ int ccx_analysis_spec_add_steady_node_print(CcxAnalysisSpec *spec,
     snprintf(spec->steady_node_prints[index].nset, CCX_NAME_MAX, "%s", nset);
     ++spec->steady_node_print_count;
     return index;
+}
+
+/*
+ * 向分析请求追加一条稳态频响步内 *BOUNDARY 指定位移覆盖记录。
+ * spec：分析请求；node_index：节点的 0 基索引；dof：整体自由度 1 到 6；
+ * value：实部位移幅值；error：错误对象。同一节点同一自由度重复且数值
+ * 相同视为幂等成功，数值不同则明确报重复定义冲突；内存不足返回相应错误码。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int ccx_analysis_spec_add_steady_boundary_override(
+    CcxAnalysisSpec *spec, ccx_int node_index, int dof, double value,
+    CcxError *error)
+{
+    CcxSteadyBoundaryOverride *new_entries;
+    size_t new_capacity;
+    ccx_int i;
+
+    if (spec == NULL || node_index < 0 || dof < 1 || dof > 6 ||
+        !isfinite(value)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "稳态频响指定位移覆盖记录参数无效");
+        return error->code;
+    }
+    for (i = 0; i < spec->steady_boundary_override_count; ++i) {
+        const CcxSteadyBoundaryOverride *entry =
+            &spec->steady_boundary_overrides[i];
+
+        if (entry->node_index == node_index && entry->dof == dof) {
+            if (entry->value == value) {
+                return CCX_OK;
+            }
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "稳态频响指定位移重复定义冲突（节点索引 %" PRId64
+                          "，自由度 %d）",
+                          node_index, dof);
+            return error->code;
+        }
+    }
+    if ((size_t)spec->steady_boundary_override_count ==
+        spec->steady_boundary_override_capacity) {
+        new_capacity = (spec->steady_boundary_override_capacity == 0)
+                           ? 8
+                           : spec->steady_boundary_override_capacity * 2;
+        if (new_capacity < spec->steady_boundary_override_capacity ||
+            new_capacity > SIZE_MAX / sizeof(*new_entries)) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "稳态频响指定位移覆盖记录数量过大");
+            return error->code;
+        }
+        new_entries = (CcxSteadyBoundaryOverride *)realloc(
+            spec->steady_boundary_overrides,
+            new_capacity * sizeof(*new_entries));
+        if (new_entries == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配稳态频响指定位移覆盖数组失败");
+            return error->code;
+        }
+        spec->steady_boundary_overrides = new_entries;
+        spec->steady_boundary_override_capacity = new_capacity;
+    }
+    spec->steady_boundary_overrides[spec->steady_boundary_override_count]
+        .node_index = node_index;
+    spec->steady_boundary_overrides[spec->steady_boundary_override_count].dof =
+        dof;
+    spec->steady_boundary_overrides[spec->steady_boundary_override_count]
+        .value = value;
+    ++spec->steady_boundary_override_count;
+    return CCX_OK;
+}
+
+/*
+ * 清空分析请求拥有的稳态频响指定位移覆盖记录并释放其数组。
+ * spec：分析请求，允许为 NULL。用于新分析步开始时复位覆盖状态。
+ */
+void ccx_analysis_spec_clear_steady_boundaries(CcxAnalysisSpec *spec)
+{
+    if (spec == NULL) {
+        return;
+    }
+    free(spec->steady_boundary_overrides);
+    spec->steady_boundary_overrides = NULL;
+    spec->steady_boundary_override_count = 0;
+    spec->steady_boundary_override_capacity = 0;
 }
 
 /*

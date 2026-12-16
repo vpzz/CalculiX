@@ -23,6 +23,67 @@ static int apply_boundary(CcxParserState *state, ccx_int node_index,
 }
 
 /*
+ * 在 *STEADY STATE DYNAMICS 分析步内处理一行 *BOUNDARY 指定位移：
+ * 校验与已有全局约束不冲突（已有约束必须为零且无振幅），对尚未约束的
+ * 自由度在模型中加入零值固定约束，并在分析请求中记录实部简谐指定位移
+ * 覆盖；不修改已有全局约束的零值，因而前导频率/模态步仍使用零位移边界。
+ * state：解析器状态；node_index：节点索引；first_dof：起始自由度；
+ * last_dof：终止自由度；value：指定位移幅值。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+static int apply_steady_boundary(CcxParserState *state, ccx_int node_index,
+                                 int first_dof, int last_dof, double value)
+{
+    int dof;
+    size_t i;
+    int status;
+
+    for (dof = first_dof; dof <= last_dof; ++dof) {
+        unsigned int bit = 1U << (unsigned int)(dof - 1);
+        int covered = 0;
+
+        for (i = 0; i < (size_t)state->model->constraint_count; ++i) {
+            const CcxConstraint *constraint =
+                &state->model->constraints[i];
+
+            if (constraint->node_index != node_index ||
+                (constraint->dof_mask & bit) == 0) {
+                continue;
+            }
+            if (constraint->amplitude_index[dof - 1] != -1) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                              "稳态频响指定位移不支持振幅（*BOUNDARY,AMPLITUDE）");
+                return state->error->code;
+            }
+            if (constraint->prescribed[dof - 1] != 0.0) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                              "稳态频响不支持模型全局非零指定位移（节点 %" PRId64
+                              "，自由度 %d）",
+                              state->model->nodes[node_index].id, dof);
+                return state->error->code;
+            }
+            covered = 1;
+            break;
+        }
+        if (!covered) {
+            status = ccx_model_add_constraint(
+                state->model, node_index, dof, dof, 0.0, -1, state->error);
+            stamp_error_line(state);
+            if (status != CCX_OK) {
+                return status;
+            }
+        }
+        status = ccx_analysis_spec_add_steady_boundary_override(
+            state->spec, node_index, dof, value, state->error);
+        stamp_error_line(state);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
  * 解析一行 *BOUNDARY 数据，输入可以是节点号或节点集合名称。
  * state：解析器状态；fields：数据字段；count：字段数量。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
@@ -37,6 +98,7 @@ int parse_boundary_data(CcxParserState *state, char *fields[], int count)
     size_t i;
     int first_dof;
     int last_dof;
+    int is_steady;
     double prescribed = 0.0;
     int status;
 
@@ -74,12 +136,18 @@ int parse_boundary_data(CcxParserState *state, char *fields[], int count)
     }
     first_dof = (int)first_value;
     last_dof = (int)last_value;
+    is_steady = (state->spec->has_steady_state && state->spec->has_step &&
+                 !state->spec->step_closed) ? 1 : 0;
     if (ccx_parse_int64(fields[0], &token_id)) {
         node_index = ccx_model_find_node(state->model, token_id);
         if (node_index == CCX_INDEX_NONE) {
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                           "*BOUNDARY 引用了不存在的节点：%" PRId64, token_id);
             return state->error->code;
+        }
+        if (is_steady) {
+            return apply_steady_boundary(state, node_index, first_dof,
+                                         last_dof, prescribed);
         }
         return apply_boundary(state, node_index, first_dof, last_dof,
                               prescribed);
@@ -98,8 +166,13 @@ int parse_boundary_data(CcxParserState *state, char *fields[], int count)
     for (i = 0; i < (size_t)state->model->node_sets[set_index].count; ++i) {
         token_id = state->model->node_sets[set_index].ids[i];
         node_index = ccx_model_find_node(state->model, token_id);
-        status = apply_boundary(state, node_index, first_dof, last_dof,
-                                prescribed);
+        if (is_steady) {
+            status = apply_steady_boundary(state, node_index, first_dof,
+                                           last_dof, prescribed);
+        } else {
+            status = apply_boundary(state, node_index, first_dof, last_dof,
+                                    prescribed);
+        }
         if (status != CCX_OK) {
             return status;
         }
@@ -863,6 +936,13 @@ int handle_boundary(CcxParserState *state, const CcxKeyword *keyword)
                               sizeof(allowed) / sizeof(allowed[0]), state);
     if (status != CCX_OK) {
         return status;
+    }
+    if (state->spec->has_steady_state && state->spec->has_step &&
+        !state->spec->step_closed &&
+        find_option(keyword, "AMPLITUDE") != NULL) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "稳态频响指定位移不支持振幅（*BOUNDARY,AMPLITUDE）");
+        return state->error->code;
     }
     amplitude_name = find_option(keyword, "AMPLITUDE");
     if (amplitude_name != NULL) {

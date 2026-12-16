@@ -113,6 +113,13 @@ void test_steady_complex_load_multidof(void);
 void test_steady_complex_load_equation_projection(void);
 void test_steady_complex_load_output(void);
 void test_steady_complex_load_errors(void);
+void test_steady_prescribed_sdof_undamped(void);
+void test_steady_prescribed_sdof_loads(void);
+void test_steady_prescribed_sdof_damping(void);
+void test_steady_prescribed_multidof_direct(void);
+void test_steady_prescribed_equation_mpc(void);
+void test_steady_prescribed_truss_beam_direct(void);
+void test_steady_prescribed_output_and_errors(void);
 int run_steady_case(const char *name, const char *text, CcxModel *model,
                     CcxAnalysisSpec *spec, CcxSteadyStateResult *result,
                     CcxEigenResult *modes, CcxError *error);

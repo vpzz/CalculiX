@@ -58,6 +58,13 @@ int main(int argc, char *argv[])
     test_steady_complex_load_equation_projection();
     test_steady_complex_load_output();
     test_steady_complex_load_errors();
+    test_steady_prescribed_sdof_undamped();
+    test_steady_prescribed_sdof_loads();
+    test_steady_prescribed_sdof_damping();
+    test_steady_prescribed_multidof_direct();
+    test_steady_prescribed_equation_mpc();
+    test_steady_prescribed_truss_beam_direct();
+    test_steady_prescribed_output_and_errors();
     if (g_dyn_failures == 0) {
         printf("结构动力学测试通过：%d 项检查\n", g_dyn_checks);
     } else {

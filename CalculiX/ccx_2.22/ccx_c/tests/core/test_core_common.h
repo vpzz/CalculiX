@@ -92,5 +92,8 @@ void test_load_case_cload_parser(void);
 void test_load_case_frequency_storage_rules(void);
 void test_load_case_distributed_parser(void);
 void test_load_case_parser_errors(void);
+void test_steady_boundary_parser_positive(void);
+void test_steady_boundary_spec_api(void);
+void test_steady_boundary_parser_errors(void);
 
 #endif /* TEST_CORE_COMMON_H */

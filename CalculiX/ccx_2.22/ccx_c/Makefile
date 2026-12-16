@@ -60,6 +60,7 @@ COMMON_SOURCES = \
 	src/analysis/analysis_eigen.c \
 	src/analysis/analysis_modal.c \
 	src/analysis/analysis_steady.c \
+	src/analysis/analysis_steady_boundary.c \
 	src/analysis/nlgeom.c \
 	src/analysis/nlgeom_assembly.c \
 	src/analysis/nlgeom_kinematics.c \
@@ -103,6 +104,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_anisotropic_expansion.c \
 	tests/core/test_core_dashpot.c \
 	tests/core/test_core_load_case.c \
+	tests/core/test_core_steady_boundary.c \
 	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_HEADER = tests/solids/test_solids_common.h
@@ -209,6 +211,7 @@ DYNAMICS_TEST_SOURCES = \
 	tests/dynamics/test_dynamics_steady_structural.c \
 	tests/dynamics/test_dynamics_steady_dashpot.c \
 	tests/dynamics/test_dynamics_steady_complex_loads.c \
+	tests/dynamics/test_dynamics_steady_boundary.c \
 	tests/dynamics/test_dynamics_main.c
 DYNAMICS_TEST_BIN = $(TEST_DIR)/test_dynamics
 BEAM_SECTION_TEST_SOURCE = tests/beam_section/test_beam_section.c

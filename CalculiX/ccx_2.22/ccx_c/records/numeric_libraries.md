@@ -612,3 +612,9 @@
 - 稳态复载荷载荷组通过 `dyn_build_load_set_case` 复用既有载荷分组装配（`malloc/calloc/free` 分配振幅组与自由/整体载荷向量），实部与虚部载荷组各构造一次；无虚部载荷时不构造虚部载荷组、不分配虚部载荷/模态力数组，保持既有路径内存与数值行为。频率点循环内按既有 `dyn_evaluate_load_vector` 使用 `ccx_model_amplitude_value_time` 标量插值并按频率缩放实部与虚部载荷，再以既有 `steady_project_forces` 对模态振型做 O(模态数×整体自由度) 投影。
 - 无阻尼器标量路径每模态使用标量复数除法（两次乘加与一次除法），有阻尼器路径继续使用阶段63的 `src/analysis/analysis_steady.c` 内置部分主元复数高斯消元 `steady_complex_solve`（O(模态数³)，仅 `hypot/isfinite` 等标准数学函数），其右端扩展为 `f_re+i f_im`；未调用 LAPACK/ARPACK 求解该稠密系统，未增加 LAPACK 等外部库依赖。
 - 官方 `beamdy8`/`beamdy9` 比较脚本仅在既有 `tests/compare_steady_examples.py` 中增加 Python 标准库 `math`/`re`/`sys`/`pathlib` 逻辑（逐阶模态符号统一翻转判定与逐值 `math.isclose` 比较），测试中直接复系数方程求解由 `tests/dynamics/test_dynamics_steady_complex_loads.c` 本地 `malloc`/`hypot` 实现，未引入新 Python 第三方库或数值库。
+
+
+## 阶段65稳态频响指定位移的数值实现登记
+
+- 阶段65未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数（`isfinite` 等）。指定位移静力特解通过既有 `ccx_solver_spooles_solve` 在自由方程空间求解稀疏线性方程（矩阵条目由 `dyn_assemble_element_matrix` 装配、局部矩阵由 `dyn_element_local_matrices` 给出），不新增求解器或直接调用 LAPACK；静态特解仅在存在稳态边界覆盖时调用一次（与频率无关），无覆盖/全零覆盖不调用求解器且跳过质量/阻尼器静态投影。
+- 零阶静态边界场、质量投影 `phi_i^T M u_p` 与阻尼器静态位移投影 `phi_i^T C_dashpot(f)(u_p+u_0)` 均复用既有单元局部矩阵接口并以 `malloc/calloc/free` 管理临时数组；频率相关阻尼器表在每频率循环内按既有 `ccx_model_element_dashpot_coefficient`/`ccx_connection_damping_coefficient` 求值并重算投影。无阻尼器或常值阻尼器时静态投影预计算一次，标量/复数矩阵路径均复用既有 `steady_complex_solve` 与标量复除法。官方比较脚本仅扩展既有 Python 标准库解析/比较分支，未引入第三方库。

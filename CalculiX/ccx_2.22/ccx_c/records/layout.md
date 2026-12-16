@@ -562,3 +562,11 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 新增测试源文件与修改测试文件：新增 `tests/core/test_core_load_case.c`（494 行）、`tests/dynamics/test_dynamics_steady_complex_loads.c`（1239 行），修改 `Makefile`（加入两份测试源列表）、`tests/core/test_core_common.h`/`test_core_main.c`、`tests/dynamics/test_dynamics_common.h`/`test_dynamics_main.c`（原型/调用）。
 - 修改脚本：`tests/compare_steady_examples.py`（保持 `beamfstrucdamp`/`dashpot2`/`dashpot3` 逻辑与容差不变，新增 `beamdy8`/`beamdy9` 解析、按每阶模态符号统一翻转的参与坐标比较和位移块比较，717 行）、`tests/run_official_dynamics.sh`（追加 `beamdy8`/`beamdy9` 运行与比较，69 行）。
 - 阶段64验证：自建断言 43912 项（`test_core` 1748、`test_solids` 10593、`test_structures` 11721、`test_eigen` 1958、`test_nlgeom` 6528、`test_material` 6405、`test_contact` 493、`test_dynamics` 1877、`test_beam_section` 78、`test_hyperelastic` 2511）；官方算例 42 个、脚本实际 PASS 比较 85 项、`make test` 总 PASS 行 89；普通和 ASan/UBSan 干净构建完整测试均通过。
+
+
+## 阶段65目录和接口变化
+
+- 新增 `src/analysis/analysis_steady_boundary.c`（751 行）与 `src/analysis/analysis_steady_boundary.h`：实现稳态步指定位移覆盖校验与 `u_b` 构造、含多点约束偏移的零阶静态边界场 `u_0`、自由方程空间静力特解 `u_p`（SPOOLES 求解）、质量投影 `phi_i^T M u_p` 与阻尼器静态位移投影 `phi_i^T C_dashpot(f)(u_p+u_0)`；`src/analysis/analysis_steady.c` 保持稳态求解主流程（1457 行），新增调用修正右端、总位移与复反力处理并保持无指定位移路径不变。
+- 修改 `include/analysis.h`（新增 `CcxSteadyBoundaryOverride`、`CcxAnalysisSpec` 覆盖数组/计数/容量、`ccx_analysis_spec_add_steady_boundary_override`、`ccx_analysis_spec_clear_steady_boundaries` 声明）、`src/analysis/analysis.c`（覆盖记录追加/幂等/冲突/清空与释放）、`src/input/input_load.c`（`apply_steady_boundary` 与稳态步路由、`handle_boundary` 稳态振幅拒绝、未约束自由度补零固定、覆盖记录调用）、`src/input/input_step.c`（新 `*STEP` 清空覆盖）；`Makefile` 加入 `src/analysis/analysis_steady_boundary.c` 及测试源。
+- 新增 `tests/core/test_core_steady_boundary.c`（432 行）与 `tests/dynamics/test_dynamics_steady_boundary.c`（878 行），修改 `tests/core/test_core_common.h`/`test_core_main.c`、`tests/dynamics/test_dynamics_common.h`/`test_dynamics_main.c`；`tests/compare_steady_examples.py` 增加 `beamdy10`/`beamdy10dd` 分支（保持既有算例逻辑与容差不变），`tests/run_official_dynamics.sh` 追加两算例运行比较。
+- 阶段65验证：自建断言 44061 项（`test_core` 1826、`test_solids` 10593、`test_structures` 11721、`test_eigen` 1958、`test_nlgeom` 6528、`test_material` 6405、`test_contact` 493、`test_dynamics` 1948、`test_beam_section` 78、`test_hyperelastic` 2511）；官方算例 44 个、脚本实际 PASS 比较 91 项、`make test` 总 PASS 行 95；普通和 ASan/UBSan 干净构建完整测试均通过。

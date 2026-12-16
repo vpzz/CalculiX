@@ -55,6 +55,9 @@ int main(int argc, char **argv)
     test_load_case_frequency_storage_rules();
     test_load_case_distributed_parser();
     test_load_case_parser_errors();
+    test_steady_boundary_parser_positive();
+    test_steady_boundary_spec_api();
+    test_steady_boundary_parser_errors();
     if (g_failures != 0) {
         fprintf(stderr, "模块测试失败：%d/%d 项检查未通过\n", g_failures,
                 g_checks);

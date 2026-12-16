@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""比较 beamfstrucdamp 官方稳态结构阻尼算例的特征值与 N1 位移响应。"""
+"""比较官方稳态频响算例的特征值、参与坐标表与 N1 位移/反力块。"""
 
 import math
 import re
@@ -646,8 +646,9 @@ def compare_participation_modal_sign(case_name, reference_tables,
 
 
 def run_beamdy_case(case_name, reference_path, output_path):
-    """比较 beamdy8/beamdy9 稳态复载荷算例：特征值、频率点/参与坐标表
-    和全部 N1 位移块（实部/虚部），参与坐标表允许模态特征向量符号翻转。"""
+    """比较 beamdy8/beamdy9/beamdy10/beamdy10dd 稳态算例：特征值、
+    频率点/参与坐标表和全部 N1 位移块（实部/虚部），参与坐标表允许
+    模态特征向量符号翻转。"""
     try:
         reference_eigen = read_eigenvalues(reference_path)
         output_eigen = read_eigenvalues(output_path)
@@ -675,7 +676,8 @@ def main():
     if len(sys.argv) != 4:
         print(
             "用法：compare_steady_examples.py "
-            "{beamfstrucdamp,dashpot2,dashpot3,beamdy8,beamdy9} "
+            "{beamfstrucdamp,dashpot2,dashpot3,beamdy8,beamdy9,"
+            "beamdy10,beamdy10dd} "
             "参考DAT 输出DAT",
             file=sys.stderr,
         )
@@ -683,13 +685,14 @@ def main():
     if sys.argv[1] in ("dashpot2", "dashpot3"):
         return run_generic_case(sys.argv[1], Path(sys.argv[2]),
                                 Path(sys.argv[3]))
-    if sys.argv[1] in ("beamdy8", "beamdy9"):
+    if sys.argv[1] in ("beamdy8", "beamdy9", "beamdy10", "beamdy10dd"):
         return run_beamdy_case(sys.argv[1], Path(sys.argv[2]),
                                Path(sys.argv[3]))
     if sys.argv[1] != "beamfstrucdamp":
         print(
             "用法：compare_steady_examples.py "
-            "{beamfstrucdamp,dashpot2,dashpot3,beamdy8,beamdy9} "
+            "{beamfstrucdamp,dashpot2,dashpot3,beamdy8,beamdy9,"
+            "beamdy10,beamdy10dd} "
             "参考DAT 输出DAT",
             file=sys.stderr,
         )

@@ -47,6 +47,18 @@ typedef struct CcxSteadyNodePrint {
 } CcxSteadyNodePrint;
 
 /*
+ * 稳态频响步内 *BOUNDARY 指定的简谐非零指定位移覆盖记录。
+ * node_index 为从 0 开始的节点索引，dof 为 1 到 6 的整体自由度，
+ * value 为实部位移幅值（零相位）；该记录由分析请求拥有，不修改模型
+ * 全局约束的零值，仅用于稳态频响步及其中调用的模态叠加修正。
+ */
+typedef struct CcxSteadyBoundaryOverride {
+    ccx_int node_index;               /* 受约束节点的数组索引。 */
+    int dof;                          /* 整体自由度 1 到 6。 */
+    double value;                     /* 实部指定位移幅值。 */
+} CcxSteadyBoundaryOverride;
+
+/*
  * 线性静力预载步的 DAT 打印请求快照。
  * 保存第一分析步的节点/单元/接触打印分量、频率、集合过滤与步时间，
  * 供预载后模态或屈曲结果的 .dat 输出重现预载步打印块。
@@ -109,6 +121,9 @@ typedef struct CcxAnalysisSpec {
     CcxSteadyNodePrint *steady_node_prints;     /* 稳态频响多个 *NODE PRINT 块请求。 */
     ccx_int steady_node_print_count;            /* 稳态频响节点打印块数量。 */
     size_t steady_node_print_capacity;          /* 稳态频响节点打印块数组容量。 */
+    CcxSteadyBoundaryOverride *steady_boundary_overrides; /* 稳态步内指定位移覆盖数组。 */
+    ccx_int steady_boundary_override_count;     /* 稳态步内指定位移覆盖数量。 */
+    size_t steady_boundary_override_capacity;   /* 稳态指定位移覆盖数组容量。 */
 
     CcxTemperatureEntry *temperatures;          /* 当前分析步的温度覆盖数组。 */
     ccx_int temperature_count;                  /* 温度记录数量。 */
@@ -383,6 +398,10 @@ int ccx_analysis_spec_add_modal_damping_range(CcxAnalysisSpec *spec,
 int ccx_analysis_spec_add_steady_node_print(CcxAnalysisSpec *spec,
                                             const char *nset,
                                             CcxError *error);
+int ccx_analysis_spec_add_steady_boundary_override(
+    CcxAnalysisSpec *spec, ccx_int node_index, int dof, double value,
+    CcxError *error);
+void ccx_analysis_spec_clear_steady_boundaries(CcxAnalysisSpec *spec);
 void ccx_steady_state_result_init(CcxSteadyStateResult *result);
 void ccx_steady_state_result_free(CcxSteadyStateResult *result);
 
