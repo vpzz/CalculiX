@@ -56,6 +56,7 @@ typedef struct CcxSteadyBoundaryOverride {
     ccx_int node_index;               /* 受约束节点的数组索引。 */
     int dof;                          /* 整体自由度 1 到 6。 */
     double value;                     /* 实部指定位移幅值。 */
+    ccx_int amplitude_index;          /* 时间振幅曲线索引，-1 表示无振幅。 */
 } CcxSteadyBoundaryOverride;
 
 /*
@@ -179,6 +180,10 @@ typedef struct CcxAnalysisSpec {
     double steady_state_frequency_upper;        /* 稳态频响频率上界（cycles/time）。 */
     ccx_int steady_state_frequency_points;      /* 每个频率区间的数据点数 n。 */
     double steady_state_bias;                   /* 频率点偏向固定端点的 bias。 */
+    int steady_state_harmonic;                  /* 1 为 HARMONIC=YES（缺省），0 为 HARMONIC=NO。 */
+    ccx_int steady_state_time_points;           /* HARMONIC=NO 每周期时间采样点数 nfour。 */
+    double steady_state_tmin;                   /* HARMONIC=NO 周期时间下界。 */
+    double steady_state_tmax;                   /* HARMONIC=NO 周期时间上界。 */
     int modal_damping_defined;                  /* 当前步是否读取 *MODAL DAMPING。 */
     int modal_damping_rayleigh;                 /* 1 表示 RAYLEIGH，0 表示直接模态阻尼。 */
     double modal_damping_alpha;                 /* *MODAL DAMPING,RAYLEIGH 的质量比例系数 α。 */
@@ -424,6 +429,7 @@ typedef struct CcxSteadyStateResult {
     ccx_int frequency_count;            /* 输出频率点数量。 */
     ccx_int mode_count;                 /* 参与叠加的存储模态数量。 */
     ccx_int node_count;                 /* 节点数量。 */
+    int is_nonharmonic;                 /* 1 表示 HARMONIC=NO 时间周期响应块。 */
     double *frequencies;                /* 频率点，单位 cycles/time。 */
     double *omegas;                     /* 频率点，单位 rad/time。 */
     double *modal_factor_real;          /* 各频率点各模态实部模态坐标。 */
@@ -455,6 +461,9 @@ int ccx_analysis_spec_add_steady_node_print(CcxAnalysisSpec *spec,
 int ccx_analysis_spec_add_steady_boundary_override(
     CcxAnalysisSpec *spec, ccx_int node_index, int dof, double value,
     CcxError *error);
+int ccx_analysis_spec_add_steady_boundary_override_amplitude(
+    CcxAnalysisSpec *spec, ccx_int node_index, int dof, double value,
+    ccx_int amplitude_index, CcxError *error);
 void ccx_analysis_spec_clear_steady_boundaries(CcxAnalysisSpec *spec);
 int ccx_analysis_spec_add_steady_base_motion(CcxAnalysisSpec *spec, int dof,
                                              ccx_int amplitude_index,

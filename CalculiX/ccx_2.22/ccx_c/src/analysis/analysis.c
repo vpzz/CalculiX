@@ -15,6 +15,10 @@ void ccx_analysis_spec_init(CcxAnalysisSpec *spec)
     }
     memset(spec, 0, sizeof(*spec));
     spec->step_time = 1.0;
+    spec->steady_state_harmonic = 1;
+    spec->steady_state_time_points = 20;
+    spec->steady_state_tmin = 0.0;
+    spec->steady_state_tmax = 1.0;
     spec->static_initial_increment = 1.0;
     spec->static_time_period = 1.0;
     spec->static_min_increment = 1.0e-6;
@@ -184,12 +188,28 @@ int ccx_analysis_spec_add_steady_boundary_override(
     CcxAnalysisSpec *spec, ccx_int node_index, int dof, double value,
     CcxError *error)
 {
+    return ccx_analysis_spec_add_steady_boundary_override_amplitude(
+        spec, node_index, dof, value, -1, error);
+}
+
+/*
+ * 向分析请求追加一条稳态频响步内 *BOUNDARY 指定位移覆盖记录，并可选
+ * 关联时间振幅曲线索引。同节点同自由度重复记录要求幅值与振幅索引均
+ * 相同（幂等），否则报重复定义冲突；振幅索引 -1 表示无振幅时间曲线。
+ * spec：分析请求；node_index：节点索引；dof：整体自由度 1 到 6；
+ * value：指定位移幅值；amplitude_index：振幅曲线索引或 -1；error：错误对象。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int ccx_analysis_spec_add_steady_boundary_override_amplitude(
+    CcxAnalysisSpec *spec, ccx_int node_index, int dof, double value,
+    ccx_int amplitude_index, CcxError *error)
+{
     CcxSteadyBoundaryOverride *new_entries;
     size_t new_capacity;
     ccx_int i;
 
     if (spec == NULL || node_index < 0 || dof < 1 || dof > 6 ||
-        !isfinite(value)) {
+        !isfinite(value) || amplitude_index < -1) {
         ccx_error_set(error, CCX_ERR_INPUT, 0,
                       "稳态频响指定位移覆盖记录参数无效");
         return error->code;
@@ -199,7 +219,8 @@ int ccx_analysis_spec_add_steady_boundary_override(
             &spec->steady_boundary_overrides[i];
 
         if (entry->node_index == node_index && entry->dof == dof) {
-            if (entry->value == value) {
+            if (entry->value == value &&
+                entry->amplitude_index == amplitude_index) {
                 return CCX_OK;
             }
             ccx_error_set(error, CCX_ERR_INPUT, 0,
@@ -237,6 +258,8 @@ int ccx_analysis_spec_add_steady_boundary_override(
         dof;
     spec->steady_boundary_overrides[spec->steady_boundary_override_count]
         .value = value;
+    spec->steady_boundary_overrides[spec->steady_boundary_override_count]
+        .amplitude_index = amplitude_index;
     ++spec->steady_boundary_override_count;
     return CCX_OK;
 }

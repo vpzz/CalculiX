@@ -590,6 +590,10 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
     state->spec->has_buckle = 0;
     state->spec->has_modal_dynamic = 0;
     state->spec->has_steady_state = 0;
+    state->spec->steady_state_harmonic = 1;
+    state->spec->steady_state_time_points = 20;
+    state->spec->steady_state_tmin = 0.0;
+    state->spec->steady_state_tmax = 1.0;
     ccx_analysis_spec_clear_steady_boundaries(state->spec);
     ccx_analysis_spec_clear_steady_base_motions(state->spec);
     if (state->spec->step_count == 1) {

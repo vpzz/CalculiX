@@ -75,6 +75,12 @@ int ccx_steady_build_boundary_bases(const CcxModel *model,
                                     int dashpot_frequency_dependent,
                                     CcxSteadyBoundaryBases *bases,
                                     CcxError *error);
+int ccx_steady_build_nonharmonic_boundary_bases(
+    const CcxModel *model, const CcxAnalysisSpec *spec,
+    const CcxDynamicSystem *system, const CcxEigenResult *modes,
+    size_t global_dof_count, size_t mode_count, int has_dashpot,
+    int dashpot_frequency_dependent, CcxSteadyBoundaryBases *bases,
+    CcxError *error);
 int ccx_steady_evaluate_boundary_coefficients(
     const CcxModel *model, const CcxSteadyBoundaryBases *bases, double omega,
     double frequency_cycles, double *coefficients, CcxError *error);

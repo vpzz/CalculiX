@@ -82,6 +82,8 @@ int main(int argc, char *argv[])
     test_steady_base_motion_equation_mpc();
     test_steady_base_motion_output_and_frd();
     test_steady_base_motion_regression_and_errors();
+    test_steady_harmonic_no_periodic_boundary();
+    test_steady_harmonic_no_cload_and_errors();
     test_modal_base_motion();
     if (g_dyn_failures == 0) {
         printf("结构动力学测试通过：%d 项检查\n", g_dyn_checks);

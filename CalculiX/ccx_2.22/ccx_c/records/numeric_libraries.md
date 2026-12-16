@@ -666,3 +666,9 @@
 
 - 阶段73未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数（`isfinite`/`fabs` 等）。壳各向异性平面应力矩阵复用 `src/materials/material.c` 的 `ccx_elastic_solid_matrix` 与既有 `material_plane_stress_condense`（3x3 Cholesky 正定校验与 `D_ab-D_a2*D_2b/D_22` 缩聚标量运算，O(27) 常量计算）；横向剪切等效模量仅对 6x6 对角元做标量平均与正性检查；不新增矩阵分解、线性求解、迭代或外部积分库，无新增动态分配或数据结构变化（仅复用既有材料副本解析路径）。
 - 壳刚度/质量/几何刚度、静力/模态/屈曲/动力/结果与输出均沿用既有 64 位索引、`double` 标量和 SPOOLES/ARPACK 求解器；新增测试 `tests/structures/test_structures_shell_anisotropic.c` 仅使用 C 标准库 `stdio`/`string`/`math` 与既有断言框架，输出文件读写使用标准 `fopen`/`fgets`/`sscanf`/`strtod`，未修改官方比较脚本或引入 Python 第三方库；保持无 OpenMP/pthread，SPOOLES/ARPACK 为唯一外部数值库。
+
+
+## 阶段74非简谐周期响应的数值实现登记
+
+- 阶段74未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数（`sqrt`/`fabs`/`sin`/`cos`/`atan`/`floor`/`isfinite` 等）。时间采样 DFT 在 `src/analysis/analysis_steady_nonharmonic.c` 中以本地 O(nfour²) 实数离散傅里叶变换实现（与旧程序 SLATEC `drfftf` 相同排列/归一化：直流、m 阶余弦与负正弦对、偶数长度 Nyquist），不引入 FFTW/FFTPACK 或其他外部数值库；频率列表/阻尼/阻尼器矩阵/模态叠加/刚度内力全部复用既有 `analysis_steady.c` 与 `analysis_steady_boundary.c` 中的 `steady_build_frequency_list`、`steady_build_damping`、`steady_dashpot_modal_matrix`、`steady_complex_solve`、`steady_add_internal_force` 等接口与 SPOOLES/ARPACK 求解器。
+- 负载采样对每个时间点调用既有 `dyn_evaluate_load_vector`，逐自由度做 O(nfour²) DFT；边界振幅采样对每个边界基分组做 O(nfour²) DFT；谐波求解规模为 `基础频率数 × nfour` 次模态复响应（标量或既有阻尼器稠密复数消元），时间重构为 O(基础频率数×nfour×整体自由度数) 标量三角/乘加，内存由 `calloc/malloc/free` 管理并做尺寸溢出检查。未新增线程、OpenMP/pthread 或 Python 第三方依赖；官方比较脚本仅使用 Python 标准库 `math`/`re`/`sys`/`pathlib`。

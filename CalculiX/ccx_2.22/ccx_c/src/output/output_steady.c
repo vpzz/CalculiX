@@ -229,6 +229,106 @@ static int steady_write_response_pass(const CcxModel *model,
 }
 
 /*
+ * 写出 HARMONIC=NO 非简谐周期响应一个时间点的请求打印块。
+ * model：模型；spec：分析请求（含多个 *NODE PRINT 块请求）；displacement：
+ * 该时间点整体节点位移（每节点 6 分量）；reaction：该时间点整体反力；
+ * time：输出时间；file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+static int steady_write_nonharmonic_time_block(
+    const CcxModel *model, const CcxAnalysisSpec *spec,
+    const double *displacement, const double *reaction, double time,
+    FILE *file, CcxError *error)
+{
+    int status;
+
+    CcxSteadyNodePrint fallback;
+    const CcxSteadyNodePrint *requests = spec->steady_node_prints;
+    ccx_int request_count = spec->steady_node_print_count;
+
+    if (request_count <= 0) {
+        memset(&fallback, 0, sizeof(fallback));
+        snprintf(fallback.nset, sizeof(fallback.nset), "%s",
+                 spec->node_print_nset);
+        fallback.u = spec->node_print_u;
+        fallback.rot = spec->node_print_rot;
+        fallback.rf = spec->node_print_rf;
+        requests = &fallback;
+        request_count = 1;
+    }
+    for (int r = 0; r < request_count; ++r) {
+        const CcxSteadyNodePrint *request = &requests[r];
+        CcxAnalysisSpec local_spec = *spec;
+        size_t count = 0;
+        size_t i;
+        ccx_int node_index;
+        char time_text[32];
+        const char *set_name;
+
+        snprintf(local_spec.node_print_nset,
+                 sizeof(local_spec.node_print_nset), "%s", request->nset);
+        set_name = (request->nset[0] != '\0') ? request->nset : "ALL";
+        format_fortran_e14_7(time, time_text, sizeof(time_text));
+        status = printed_node_count(model, &local_spec, &count, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        for (int component = 0; component < 3; ++component) {
+            const char *title;
+            size_t offset;
+            const double *values;
+            int enabled;
+
+            if (component == 0) {
+                title = "displacements (vx,vy,vz)";
+                offset = 0;
+                values = displacement;
+                enabled = request->u;
+            } else if (component == 1) {
+                title = "rotations (rotx,roty,rotz)";
+                offset = 3;
+                values = displacement;
+                enabled = request->rot;
+            } else {
+                title = "forces (fx,fy,fz)";
+                offset = 0;
+                values = reaction;
+                enabled = request->rf;
+            }
+            if (!enabled) {
+                continue;
+            }
+            if (write_text(file,
+                           "\n %s for set %s and time %s\n\n",
+                           title, set_name, time_text) == EOF) {
+                ccx_error_set(error, CCX_ERR_IO, 0,
+                              "写入非简谐周期响应时间块头失败");
+                return error->code;
+            }
+            for (i = 0; i < count; ++i) {
+                const double *value;
+
+                status = printed_node_at(model, &local_spec, i, &node_index,
+                                         error);
+                if (status != CCX_OK) {
+                    return status;
+                }
+                value = &values[(size_t)node_index * 6 + offset];
+                if (write_text(file,
+                               "%10" PRId64 "%14.6E%14.6E%14.6E\n",
+                               model->nodes[node_index].id, value[0],
+                               value[1], value[2]) == EOF) {
+                    ccx_error_set(error, CCX_ERR_IO, 0,
+                                  "写入非简谐周期响应时间块节点行失败");
+                    return error->code;
+                }
+            }
+        }
+    }
+    return CCX_OK;
+}
+
+/*
  * 写出稳态频响分析的 .dat、.frd、.sta 和 .cvg 文件。
  * model：模型；spec：分析请求；result：稳态频响结果；modes：存储模态结果；
  * output_base：不含扩展名的输出路径；error：错误对象。
@@ -260,15 +360,29 @@ int ccx_output_write_steady_state_results(const CcxModel *model,
         ccx_error_set(error, CCX_ERR_IO, 0, "写入稳态频响步长头失败");
         status = error->code;
     }
-    for (l = 0; l < result->frequency_count && status == CCX_OK; ++l) {
-        status = steady_write_participation(modes, result, l, file, error);
-        if (status == CCX_OK && has_print) {
-            status = steady_write_response_pass(model, spec, result, l, 0,
-                                                file, error);
+    if (result->is_nonharmonic) {
+        for (l = 0; l < result->frequency_count && status == CCX_OK; ++l) {
+            size_t base = (size_t)l * (size_t)model->node_count * 6;
+
+            if (has_print) {
+                status = steady_write_nonharmonic_time_block(
+                    model, spec, &result->displacements_real[base],
+                    &result->reactions_real[base],
+                    result->frequencies[l], file, error);
+            }
         }
-        if (status == CCX_OK && has_print) {
-            status = steady_write_response_pass(model, spec, result, l, 1,
-                                                file, error);
+    } else {
+        for (l = 0; l < result->frequency_count && status == CCX_OK; ++l) {
+            status = steady_write_participation(modes, result, l, file,
+                                                error);
+            if (status == CCX_OK && has_print) {
+                status = steady_write_response_pass(model, spec, result, l, 0,
+                                                    file, error);
+            }
+            if (status == CCX_OK && has_print) {
+                status = steady_write_response_pass(model, spec, result, l, 1,
+                                                    file, error);
+            }
         }
     }
     if (status == CCX_OK) {

@@ -671,6 +671,115 @@ def run_beamdy_case(case_name, reference_path, output_path):
     return 0 if eigen_ok and table_ok and block_ok else 1
 
 
+def run_beamdy_nonharmonic_case(case_name, reference_path, output_path):
+    """比较 beamdy11/12/13 非简谐周期响应算例：特征值表与 STEP 2 全部
+    时间历史位移块（时间、节点号、vx/vy/vz），容差 rel 1e-4/abs 1e-8。"""
+    try:
+        reference_eigen = read_eigenvalues(reference_path)
+        output_eigen = read_eigenvalues(output_path)
+        reference_blocks = read_result_blocks(reference_path)
+        output_blocks = read_result_blocks(output_path)
+    except OSError as error:
+        print(f"FAIL {case_name}: {error}", file=sys.stderr)
+        return 1
+    eigen_ok = compare_case_eigenvalues(
+        case_name, reference_eigen, output_eigen
+    )
+    block_ok = compare_nonharmonic_blocks(
+        case_name, reference_blocks, output_blocks
+    )
+    return 0 if eigen_ok and block_ok else 1
+
+
+def compare_nonharmonic_blocks(case_name, reference_blocks, output_blocks):
+    """按块顺序比较非简谐周期响应的全部时间历史结果块，允许时间为零的
+    首块并输出绝对/相对/时间差统计。"""
+    if not reference_blocks:
+        print(f"FAIL {case_name} 时间历史位移：参考为空", file=sys.stderr)
+        return False
+    if len(reference_blocks) != len(output_blocks):
+        print(
+            f"FAIL {case_name} 时间历史位移块数：参考 "
+            f"{len(reference_blocks)}，当前 {len(output_blocks)}",
+            file=sys.stderr,
+        )
+        return False
+    max_abs = 0.0
+    max_rel = 0.0
+    max_time_rel = 0.0
+    for block_index, (expected_block, actual_block) in enumerate(
+        zip(reference_blocks, output_blocks)
+    ):
+        expected_kind, expected_set, expected_time, expected_rows = (
+            expected_block
+        )
+        actual_kind, actual_set, actual_time, actual_rows = actual_block
+        if expected_kind != actual_kind or expected_set != actual_set:
+            print(
+                f"FAIL {case_name} 时间历史位移 第 {block_index + 1} 块类型："
+                f"官方 {expected_kind}/{expected_set}，当前 "
+                f"{actual_kind}/{actual_set}",
+                file=sys.stderr,
+            )
+            return False
+        time_difference = abs(actual_time - expected_time)
+        if expected_time != 0.0:
+            max_time_rel = max(
+                max_time_rel, time_difference / abs(expected_time)
+            )
+        if not math.isclose(actual_time, expected_time, rel_tol=1.0e-4,
+                            abs_tol=1.0e-8):
+            print(
+                f"FAIL {case_name} 时间历史位移 第 {block_index + 1} 块时间："
+                f"官方 {expected_time:.7e}，当前 {actual_time:.7e}",
+                file=sys.stderr,
+            )
+            return False
+        if len(expected_rows) != len(actual_rows):
+            print(
+                f"FAIL {case_name} 时间历史位移 第 {block_index + 1} 块节点数："
+                f"官方 {len(expected_rows)}，当前 {len(actual_rows)}",
+                file=sys.stderr,
+            )
+            return False
+        for expected_row, actual_row in zip(expected_rows, actual_rows):
+            if expected_row[0] != actual_row[0]:
+                print(
+                    f"FAIL {case_name} 时间历史位移 第 {block_index + 1} 块"
+                    f"节点号：官方 {expected_row[0]}，当前 {actual_row[0]}",
+                    file=sys.stderr,
+                )
+                return False
+            for component in range(1, 4):
+                difference = abs(
+                    actual_row[component] - expected_row[component]
+                )
+                max_abs = max(max_abs, difference)
+                if abs(expected_row[component]) > 1.0e-6:
+                    max_rel = max(
+                        max_rel,
+                        difference / abs(expected_row[component]),
+                    )
+                if not math.isclose(
+                    actual_row[component], expected_row[component],
+                    rel_tol=1.0e-4, abs_tol=1.0e-8
+                ):
+                    print(
+                        f"FAIL {case_name} 时间历史位移 第 {block_index + 1} 块 "
+                        f"节点 {expected_row[0]} 分量 {component}：官方 "
+                        f"{expected_row[component]:.7e}，当前 "
+                        f"{actual_row[component]:.7e}",
+                        file=sys.stderr,
+                    )
+                    return False
+    print(
+        f"PASS {case_name} 时间历史位移：{len(reference_blocks)} 个时间块，"
+        f"最大绝对差 {max_abs:.3e}，显著分量最大相对差 {max_rel:.3e}，"
+        f"最大时间相对差 {max_time_rel:.3e}"
+    )
+    return True
+
+
 def parse_frd_result_blocks(path):
     """解析 FRD 结果块及其记录头，返回块名、头字段与节点行列表。
 
@@ -897,7 +1006,8 @@ def main():
     usage = (
         "用法：compare_steady_examples.py "
         "{beamfstrucdamp,dashpot2,dashpot3,beamdy8,beamdy9,"
-        "beamdy10,beamdy10dd,beamdy10bm,beamdy20} 参考DAT 输出DAT"
+        "beamdy10,beamdy10dd,beamdy10bm,beamdy11,beamdy12,beamdy13,"
+        "beamdy20} 参考DAT 输出DAT"
     )
     if len(sys.argv) == 6 and sys.argv[1] == "beamdy20":
         return run_beamdy20_case(
@@ -917,6 +1027,10 @@ def main():
                        "beamdy10bm"):
         return run_beamdy_case(sys.argv[1], Path(sys.argv[2]),
                                Path(sys.argv[3]))
+    if sys.argv[1] in ("beamdy11", "beamdy12", "beamdy13"):
+        return run_beamdy_nonharmonic_case(
+            sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
+        )
     if sys.argv[1] != "beamfstrucdamp":
         print(
             usage + "（beamdy20 另需 参考FRD 输出FRD）",

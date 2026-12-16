@@ -7,6 +7,7 @@
 
 #include "dynamics_internal.h"
 #include "analysis_steady_boundary.h"
+#include "analysis_steady_internal.h"
 
 /* 频率单位换算使用的圆周率。 */
 static const double steady_pi = 3.14159265358979323846;
@@ -47,7 +48,7 @@ void ccx_steady_state_result_free(CcxSteadyStateResult *result)
  * model：模型。
  * 返回值：存在 DASHPOTA/DASHPOT1/DASHPOT2 时返回 1，否则返回 0。
  */
-static int steady_model_has_dashpot(const CcxModel *model)
+int steady_model_has_dashpot(const CcxModel *model)
 {
     size_t i;
 
@@ -66,7 +67,7 @@ static int steady_model_has_dashpot(const CcxModel *model)
  * model：模型。
  * 返回值：存在集中力或分布载荷的 load_case 为 2 时返回 1，否则返回 0。
  */
-static int steady_model_has_imaginary_load(const CcxModel *model)
+int steady_model_has_imaginary_load(const CcxModel *model)
 {
     size_t i;
 
@@ -90,7 +91,7 @@ static int steady_model_has_imaginary_load(const CcxModel *model)
  * 错误对象。采用部分主元高斯消元，奇异或出现非有限值明确报错。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
-static int steady_complex_solve(ccx_int n, double *a_re, double *a_im,
+int steady_complex_solve(ccx_int n, double *a_re, double *a_im,
                                 double *b_re, double *b_im, double *x_re,
                                 double *x_im, CcxError *error)
 {
@@ -243,7 +244,7 @@ static int steady_complex_solve(ccx_int n, double *a_re, double *a_im,
  * 由自由/依赖展开后的整体模态振型在整体自由度空间投影，矩阵保持对称。
  * 返回值：成功返回 CCX_OK，系数或模态投影无效返回相应错误码。
  */
-static int steady_dashpot_modal_matrix(const CcxModel *model,
+int steady_dashpot_modal_matrix(const CcxModel *model,
                                        const CcxEigenResult *modes,
                                        double frequency, double *c_modal,
                                        int *nonzero, CcxError *error)
@@ -348,7 +349,7 @@ static int steady_dashpot_modal_matrix(const CcxModel *model,
  * 清除频率求解副本中的全部输出请求，避免稳态频响输出分量影响特征值求解。
  * spec：待修改的分析请求副本。
  */
-static void steady_clear_frequency_outputs(CcxAnalysisSpec *spec)
+void steady_clear_frequency_outputs(CcxAnalysisSpec *spec)
 {
     spec->node_file_u = 0;
     spec->node_file_rot = 0;
@@ -406,7 +407,7 @@ static void steady_clear_frequency_outputs(CcxAnalysisSpec *spec)
  * model：模型；spec：分析请求；system：输出动力系统；error：错误对象。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
-static int steady_build_system(const CcxModel *model,
+int steady_build_system(const CcxModel *model,
                                const CcxAnalysisSpec *spec,
                                CcxDynamicSystem *system, CcxError *error)
 {
@@ -459,7 +460,7 @@ static int steady_build_system(const CcxModel *model,
  * modes：模态结果；external：长度 global_dof_count 的整体外载荷；
  * mode_count：模态数；global_dof_count：整体自由度数；forces：输出广义力。
  */
-static void steady_project_forces(const CcxEigenResult *modes,
+void steady_project_forces(const CcxEigenResult *modes,
                                   const double *external, ccx_int mode_count,
                                   size_t global_dof_count, double *forces)
 {
@@ -486,7 +487,7 @@ static void steady_project_forces(const CcxEigenResult *modes,
  * count：输出频率点数量；error：错误对象。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
-static int steady_build_frequency_list(const CcxEigenResult *modes,
+int steady_build_frequency_list(const CcxEigenResult *modes,
                                        double lower, double upper,
                                        ccx_int points, double bias,
                                        double **frequencies, ccx_int *count,
@@ -503,7 +504,7 @@ static int steady_build_frequency_list(const CcxEigenResult *modes,
     double previous = 0.0;
     int have_previous = 0;
 
-    if (points < 2 || !isfinite(bias) || bias < 1.0) {
+    if (points < 2 || !isfinite(bias) || !(bias > 0.0)) {
         ccx_error_set(error, CCX_ERR_INPUT, 0,
                       "稳态频响频率点数和 bias 无效");
         return error->code;
@@ -633,7 +634,7 @@ static int steady_build_frequency_list(const CcxEigenResult *modes,
  * error：错误对象。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
-static int steady_build_damping(const CcxAnalysisSpec *spec,
+int steady_build_damping(const CcxAnalysisSpec *spec,
                                 const CcxEigenResult *modes, double *fric,
                                 double *structural, CcxError *error)
 {
@@ -729,7 +730,7 @@ static int steady_build_damping(const CcxAnalysisSpec *spec,
  * error：错误对象。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
-static int steady_add_internal_force(const CcxModel *model,
+int steady_add_internal_force(const CcxModel *model,
                                      const double *displacement,
                                      double *reaction, double *stiffness,
                                      ccx_int *global_dof, CcxError *error)
@@ -918,6 +919,10 @@ int ccx_analyze_steady_state(const CcxModel *model,
     status = ccx_analysis_validate_model(model, spec, error);
     if (status != CCX_OK) {
         return status;
+    }
+    if (spec->steady_state_harmonic == 0) {
+        return ccx_analyze_steady_state_nonharmonic(model, spec, result,
+                                                    modes, error);
     }
     status = steady_build_system(model, spec, &system, error);
     if (status != CCX_OK) {

@@ -282,6 +282,12 @@ int handle_el_print(CcxParserState *state, const CcxKeyword *keyword)
                       "*EL PRINT 重复定义");
         return state->error->code;
     }
+    if (state->spec->has_steady_state &&
+        state->spec->steady_state_harmonic == 0) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*STEADY STATE DYNAMICS,HARMONIC=NO 暂不支持 *EL PRINT");
+        return state->error->code;
+    }
     status = validate_options(keyword, allowed,
                               sizeof(allowed) / sizeof(allowed[0]), state);
     if (status != CCX_OK) {
@@ -432,6 +438,12 @@ int handle_node_file(CcxParserState *state, const CcxKeyword *keyword)
                       "*NODE FILE 重复定义");
         return state->error->code;
     }
+    if (state->spec->has_steady_state &&
+        state->spec->steady_state_harmonic == 0) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*STEADY STATE DYNAMICS,HARMONIC=NO 暂不支持 *NODE FILE");
+        return state->error->code;
+    }
     status = validate_options(keyword, allowed,
                               sizeof(allowed) / sizeof(allowed[0]), state);
     if (status != CCX_OK) {
@@ -490,6 +502,12 @@ int handle_el_file(CcxParserState *state, const CcxKeyword *keyword)
     if (state->el_file_seen) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*EL FILE 重复定义");
+        return state->error->code;
+    }
+    if (state->spec->has_steady_state &&
+        state->spec->steady_state_harmonic == 0) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*STEADY STATE DYNAMICS,HARMONIC=NO 暂不支持 *EL FILE");
         return state->error->code;
     }
     status = validate_options(keyword, allowed,

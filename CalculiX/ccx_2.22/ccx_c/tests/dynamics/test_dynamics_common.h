@@ -137,6 +137,8 @@ void test_steady_base_motion_multiple_dofs_and_override(void);
 void test_steady_base_motion_equation_mpc(void);
 void test_steady_base_motion_output_and_frd(void);
 void test_steady_base_motion_regression_and_errors(void);
+void test_steady_harmonic_no_periodic_boundary(void);
+void test_steady_harmonic_no_cload_and_errors(void);
 void test_modal_base_motion(void);
 void test_modal_base_motion_sdof_undamped(void);
 void test_modal_base_motion_sdof_damped(void);

@@ -32,7 +32,8 @@ static int apply_boundary(CcxParserState *state, ccx_int node_index,
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
 static int apply_steady_boundary(CcxParserState *state, ccx_int node_index,
-                                 int first_dof, int last_dof, double value)
+                                 int first_dof, int last_dof, double value,
+                                 ccx_int amplitude_index)
 {
     int dof;
     size_t i;
@@ -73,8 +74,10 @@ static int apply_steady_boundary(CcxParserState *state, ccx_int node_index,
                 return status;
             }
         }
-        status = ccx_analysis_spec_add_steady_boundary_override(
-            state->spec, node_index, dof, value, state->error);
+        status =
+            ccx_analysis_spec_add_steady_boundary_override_amplitude(
+                state->spec, node_index, dof, value, amplitude_index,
+                state->error);
         stamp_error_line(state);
         if (status != CCX_OK) {
             return status;
@@ -147,7 +150,8 @@ int parse_boundary_data(CcxParserState *state, char *fields[], int count)
         }
         if (is_steady) {
             return apply_steady_boundary(state, node_index, first_dof,
-                                         last_dof, prescribed);
+                                         last_dof, prescribed,
+                                         state->boundary_amplitude);
         }
         return apply_boundary(state, node_index, first_dof, last_dof,
                               prescribed);
@@ -168,7 +172,8 @@ int parse_boundary_data(CcxParserState *state, char *fields[], int count)
         node_index = ccx_model_find_node(state->model, token_id);
         if (is_steady) {
             status = apply_steady_boundary(state, node_index, first_dof,
-                                           last_dof, prescribed);
+                                           last_dof, prescribed,
+                                           state->boundary_amplitude);
         } else {
             status = apply_boundary(state, node_index, first_dof, last_dof,
                                     prescribed);
@@ -939,9 +944,11 @@ int handle_boundary(CcxParserState *state, const CcxKeyword *keyword)
     }
     if (state->spec->has_steady_state && state->spec->has_step &&
         !state->spec->step_closed &&
+        state->spec->steady_state_harmonic != 0 &&
         find_option(keyword, "AMPLITUDE") != NULL) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "稳态频响指定位移不支持振幅（*BOUNDARY,AMPLITUDE）");
+                      "稳态频响 HARMONIC=YES 指定位移不支持振幅"
+                      "（*BOUNDARY,AMPLITUDE）");
         return state->error->code;
     }
     amplitude_name = find_option(keyword, "AMPLITUDE");

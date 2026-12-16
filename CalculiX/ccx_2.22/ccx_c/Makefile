@@ -62,6 +62,7 @@ COMMON_SOURCES = \
 	src/analysis/analysis_modal_base.c \
 	src/analysis/analysis_steady.c \
 	src/analysis/analysis_steady_boundary.c \
+	src/analysis/analysis_steady_nonharmonic.c \
 	src/analysis/nlgeom.c \
 	src/analysis/nlgeom_assembly.c \
 	src/analysis/nlgeom_kinematics.c \
@@ -112,6 +113,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_dashpot.c \
 	tests/core/test_core_load_case.c \
 	tests/core/test_core_steady_boundary.c \
+	tests/core/test_core_steady_harmonic_no.c \
 	tests/core/test_core_base_motion.c \
 	tests/core/test_core_modal_base_motion.c \
 	tests/core/test_core_contact_print.c \
@@ -231,6 +233,7 @@ DYNAMICS_TEST_SOURCES = \
 	tests/dynamics/test_dynamics_steady_frd.c \
 	tests/dynamics/test_dynamics_steady_phs.c \
 	tests/dynamics/test_dynamics_steady_base_motion.c \
+	tests/dynamics/test_dynamics_steady_harmonic_no.c \
 	tests/dynamics/test_dynamics_modal_base_motion.c \
 	tests/dynamics/test_dynamics_main.c
 DYNAMICS_TEST_BIN = $(TEST_DIR)/test_dynamics

@@ -17,11 +17,77 @@ int parse_steady_state_data(CcxParserState *state, char *fields[], int count)
     double upper;
     ccx_int points = 20;
     double bias = 3.0;
+    ccx_int time_points = 20;
+    double tmin = 0.0;
+    double tmax = 1.0;
 
     if (state->block_data_count >= 1) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*STEADY STATE DYNAMICS 最多允许一行数据");
         return state->error->code;
+    }
+    if (state->spec->steady_state_harmonic == 0) {
+        if (count != 7) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*STEADY STATE DYNAMICS,HARMONIC=NO 数据行需要 "
+                          "7 个字段：fmin,fmax,ndata,bias,nfour,tmin,tmax");
+            return state->error->code;
+        }
+        if (!ccx_parse_double(fields[0], &lower) || !isfinite(lower) ||
+            lower < 0.0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*STEADY STATE DYNAMICS,HARMONIC=NO 的 fmin 必须为"
+                          "非负有限数");
+            return state->error->code;
+        }
+        if (!ccx_parse_double(fields[1], &upper) || !isfinite(upper) ||
+            upper < lower) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*STEADY STATE DYNAMICS,HARMONIC=NO 的 fmax 必须为"
+                          "不小于 fmin 的有限数");
+            return state->error->code;
+        }
+        if (!ccx_parse_int64(fields[2], &points) || points < 1) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*STEADY STATE DYNAMICS,HARMONIC=NO 的 ndata 必须"
+                          "为不小于 1 的整数");
+            return state->error->code;
+        }
+        if (!ccx_parse_double(fields[3], &bias) || !isfinite(bias) ||
+            !(bias > 0.0)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*STEADY STATE DYNAMICS,HARMONIC=NO 的 bias 必须为"
+                          "正有限数");
+            return state->error->code;
+        }
+        if (!ccx_parse_int64(fields[4], &time_points) ||
+            time_points < 1 || time_points > 100000) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*STEADY STATE DYNAMICS,HARMONIC=NO 的 nfour 必须"
+                          "为 1 到 100000 的整数");
+            return state->error->code;
+        }
+        if (!ccx_parse_double(fields[5], &tmin) || !isfinite(tmin)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*STEADY STATE DYNAMICS,HARMONIC=NO 的 tmin 必须为"
+                          "有限数");
+            return state->error->code;
+        }
+        if (!ccx_parse_double(fields[6], &tmax) || !isfinite(tmax) ||
+            !(tmax > tmin)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*STEADY STATE DYNAMICS,HARMONIC=NO 的 tmax 必须为"
+                          "大于 tmin 的有限数");
+            return state->error->code;
+        }
+        state->spec->steady_state_frequency_lower = lower;
+        state->spec->steady_state_frequency_upper = upper;
+        state->spec->steady_state_frequency_points = points;
+        state->spec->steady_state_bias = bias;
+        state->spec->steady_state_time_points = time_points;
+        state->spec->steady_state_tmin = tmin;
+        state->spec->steady_state_tmax = tmax;
+        return CCX_OK;
     }
     if (count < 2 || count > 4) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
@@ -204,6 +270,7 @@ int handle_steady_state(CcxParserState *state, const CcxKeyword *keyword)
 {
     static const char *const allowed[] = {"HARMONIC"};
     const char *harmonic;
+    int harmonic_no = 0;
     int status;
 
     if (!state->spec->has_step || state->spec->step_closed) {
@@ -253,15 +320,12 @@ int handle_steady_state(CcxParserState *state, const CcxKeyword *keyword)
             return state->error->code;
         }
         if (ccx_names_equal(harmonic, "NO")) {
-            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "*STEADY STATE DYNAMICS 暂不支持非谐波周期激励 "
-                          "HARMONIC=NO");
-            return state->error->code;
+            harmonic_no = 1;
         }
-        if (!ccx_names_equal(harmonic, "YES")) {
+        if (!harmonic_no && !ccx_names_equal(harmonic, "YES")) {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "*STEADY STATE DYNAMICS 的 HARMONIC 只支持 YES，"
-                          "其他取值未支持");
+                          "*STEADY STATE DYNAMICS 的 HARMONIC 只支持 YES "
+                          "或 NO，其他取值未支持");
             return state->error->code;
         }
     }
@@ -270,6 +334,10 @@ int handle_steady_state(CcxParserState *state, const CcxKeyword *keyword)
     state->spec->steady_state_frequency_upper = 0.0;
     state->spec->steady_state_frequency_points = 20;
     state->spec->steady_state_bias = 3.0;
+    state->spec->steady_state_harmonic = harmonic_no ? 0 : 1;
+    state->spec->steady_state_time_points = 20;
+    state->spec->steady_state_tmin = 0.0;
+    state->spec->steady_state_tmax = 1.0;
     begin_block(state, BLOCK_STEADY_STATE);
     return CCX_OK;
 }
@@ -381,6 +449,12 @@ int handle_base_motion(CcxParserState *state, const CcxKeyword *keyword)
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                       "*BASE MOTION 仅支持 *STEADY STATE DYNAMICS 或 "
                       "*MODAL DYNAMIC 分析步，当前分析步未支持");
+        return state->error->code;
+    }
+    if (state->spec->has_steady_state &&
+        state->spec->steady_state_harmonic == 0) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*STEADY STATE DYNAMICS,HARMONIC=NO 暂不支持 *BASE MOTION");
         return state->error->code;
     }
     status = validate_options(keyword, allowed,

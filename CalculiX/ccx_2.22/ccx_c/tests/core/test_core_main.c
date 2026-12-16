@@ -63,6 +63,8 @@ int main(int argc, char **argv)
     test_steady_boundary_parser_positive();
     test_steady_boundary_spec_api();
     test_steady_boundary_parser_errors();
+    test_steady_harmonic_no_parser_positive();
+    test_steady_harmonic_no_parser_errors();
     test_base_motion_parser_positive();
     test_base_motion_spec_api();
     test_base_motion_parser_errors();

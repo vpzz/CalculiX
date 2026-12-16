@@ -48,10 +48,15 @@ int ccx_steady_build_displacement_boundary(const CcxModel *model,
         if (entry->node_index < 0 ||
             entry->node_index >= model->node_count ||
             entry->dof < 1 || entry->dof > 6 ||
-            !isfinite(entry->value)) {
+            !isfinite(entry->value) || entry->amplitude_index != -1) {
             free(ub);
-            ccx_error_set(error, CCX_ERR_MODEL, 0,
-                          "稳态频响指定位移覆盖记录无效");
+            if (entry->amplitude_index != -1) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "稳态频响指定位移不支持振幅");
+            } else {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "稳态频响指定位移覆盖记录无效");
+            }
             return error->code;
         }
         for (j = 0; j < (size_t)i; ++j) {
@@ -1073,6 +1078,217 @@ int ccx_steady_build_boundary_bases(const CcxModel *model,
         ++item_index;
     }
     return CCX_OK;
+}
+
+/*
+ * 为 *STEADY STATE DYNAMICS,HARMONIC=NO 构造时间周期指定位移边界基向量：
+ * 校验全部步内 *BOUNDARY 覆盖记录（节点、自由度、数值、振幅索引、全局
+ * 零约束及重复冲突），按振幅曲线索引将覆盖记录分组，每组构造一个边界
+ * 向量 ub（同组各覆盖按其指定位移值累加到对应自由度），再复用常值边界
+ * 基构造流程得到 static_total、mass_projection 与常值阻尼器投影。
+ * 基向量 kind=2，amplitude_index 为组对应的振幅索引，-1 表示无振幅的
+ * 常值时间历史（仅直流分量）。
+ * model：模型；spec：分析请求；system：自由度映射与静力矩阵；modes：存储
+ * 模态；global_dof_count：整体自由度数；mode_count：模态数；has_dashpot：
+ * 是否含阻尼器；dashpot_frequency_dependent：阻尼器是否频率相关；bases：
+ * 输出基向量集合；error：错误对象。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int ccx_steady_build_nonharmonic_boundary_bases(
+    const CcxModel *model, const CcxAnalysisSpec *spec,
+    const CcxDynamicSystem *system, const CcxEigenResult *modes,
+    size_t global_dof_count, size_t mode_count, int has_dashpot,
+    int dashpot_frequency_dependent, CcxSteadyBoundaryBases *bases,
+    CcxError *error)
+{
+    size_t total = (size_t)spec->steady_boundary_override_count;
+    ccx_int *unique = NULL;
+    ccx_int *group_map = NULL;
+    ccx_int *group_amp = NULL;
+    size_t unique_count = 0;
+    int group_count = 0;
+    size_t i;
+    int status = CCX_OK;
+
+    ccx_steady_boundary_bases_init(bases);
+    if (total == 0) {
+        return CCX_OK;
+    }
+    if (spec->steady_boundary_overrides == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "稳态频响指定位移覆盖记录数组为空");
+        return error->code;
+    }
+    unique = (ccx_int *)malloc(total * sizeof(*unique));
+    group_map = (ccx_int *)malloc(total * sizeof(*group_map));
+    group_amp = (ccx_int *)malloc(total * sizeof(*group_amp));
+    if (unique == NULL || group_map == NULL || group_amp == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "分配非简谐周期指定位移分组数组失败");
+        free(unique);
+        free(group_map);
+        free(group_amp);
+        return error->code;
+    }
+    for (i = 0; i < total; ++i) {
+        const CcxSteadyBoundaryOverride *entry =
+            &spec->steady_boundary_overrides[i];
+        size_t j;
+
+        if (entry->node_index < 0 ||
+            entry->node_index >= model->node_count ||
+            entry->dof < 1 || entry->dof > 6 ||
+            !isfinite(entry->value)) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "稳态频响指定位移覆盖记录无效");
+            status = error->code;
+            goto cleanup;
+        }
+        if (entry->amplitude_index < -1 ||
+            entry->amplitude_index >= model->amplitude_count) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "稳态频响指定位移覆盖记录引用了无效振幅索引");
+            status = error->code;
+            goto cleanup;
+        }
+        {
+            int covered = 0;
+            size_t c;
+
+            for (c = 0; c < (size_t)model->constraint_count; ++c) {
+                const CcxConstraint *constraint = &model->constraints[c];
+                unsigned int bit =
+                    1U << (unsigned int)(entry->dof - 1);
+
+                if (constraint->node_index != entry->node_index ||
+                    (constraint->dof_mask & bit) == 0) {
+                    continue;
+                }
+                if (constraint->amplitude_index[entry->dof - 1] != -1) {
+                    ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                                  "稳态频响指定位移不支持振幅");
+                    status = error->code;
+                    goto cleanup;
+                }
+                if (constraint->prescribed[entry->dof - 1] != 0.0) {
+                    ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                                  "稳态频响不支持模型全局非零指定位移");
+                    status = error->code;
+                    goto cleanup;
+                }
+                covered = 1;
+                break;
+            }
+            if (!covered) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "稳态频响指定位移所在自由度未固定：节点 %"
+                              PRId64 " 自由度 %d",
+                              model->nodes[entry->node_index].id,
+                              entry->dof);
+                status = error->code;
+                goto cleanup;
+            }
+        }
+        for (j = 0; j < unique_count; ++j) {
+            const CcxSteadyBoundaryOverride *previous =
+                &spec->steady_boundary_overrides[unique[j]];
+
+            if (previous->node_index == entry->node_index &&
+                previous->dof == entry->dof) {
+                if (previous->value != entry->value ||
+                    previous->amplitude_index != entry->amplitude_index) {
+                    ccx_error_set(error, CCX_ERR_INPUT, 0,
+                                  "稳态频响指定位移重复定义冲突（节点索引 %"
+                                  PRId64 "，自由度 %d）",
+                                  entry->node_index, entry->dof);
+                    status = error->code;
+                    goto cleanup;
+                }
+                break;
+            }
+        }
+        if (j < unique_count) {
+            continue;
+        }
+        unique[unique_count++] = (ccx_int)i;
+    }
+    for (i = 0; i < unique_count; ++i) {
+        const CcxSteadyBoundaryOverride *entry =
+            &spec->steady_boundary_overrides[unique[i]];
+        int g;
+
+        for (g = 0; g < group_count; ++g) {
+            if (group_amp[g] == entry->amplitude_index) {
+                break;
+            }
+        }
+        if (g == group_count) {
+            group_amp[group_count] = entry->amplitude_index;
+            ++group_count;
+        }
+        group_map[i] = g;
+    }
+    bases->items = (CcxSteadyBoundaryBasis *)calloc(
+        (size_t)group_count, sizeof(*bases->items));
+    if (bases->items == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "分配非简谐周期指定位移基向量数组失败");
+        status = error->code;
+        goto cleanup;
+    }
+    bases->count = group_count;
+    for (int g = 0; g < group_count; ++g) {
+        double *ub = (double *)calloc(
+            global_dof_count > 0 ? global_dof_count : 1, sizeof(*ub));
+        CcxSteadyBoundaryBasis *item = &bases->items[g];
+
+        if (ub == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配非简谐周期指定位移向量失败");
+            status = error->code;
+            goto cleanup;
+        }
+        for (i = 0; i < unique_count; ++i) {
+            const CcxSteadyBoundaryOverride *entry;
+            size_t index;
+
+            if (group_map[i] != g) {
+                continue;
+            }
+            entry = &spec->steady_boundary_overrides[unique[i]];
+            index = (size_t)entry->node_index * 6 +
+                    (size_t)(entry->dof - 1);
+            if (index >= global_dof_count) {
+                free(ub);
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "稳态频响指定位移自由度索引越界");
+                status = error->code;
+                goto cleanup;
+            }
+            ub[index] = entry->value;
+        }
+        item->kind = 2;
+        item->dof = 0;
+        item->amplitude_index = group_amp[g];
+        item->acceleration = 0;
+        status = steady_build_one_basis(
+            model, system, modes, ub, global_dof_count, mode_count,
+            has_dashpot, dashpot_frequency_dependent, item, error);
+        free(ub);
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
+    }
+    status = CCX_OK;
+
+cleanup:
+    free(group_amp);
+    free(group_map);
+    free(unique);
+    if (status != CCX_OK) {
+        ccx_steady_boundary_bases_free(bases);
+    }
+    return status;
 }
 
 /*
