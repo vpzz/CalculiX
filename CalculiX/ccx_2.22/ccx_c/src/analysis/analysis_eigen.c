@@ -342,6 +342,7 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
     }
     if (spec->node_print_nt || spec->node_print_rf || spec->node_print_v ||
         spec->el_print_peeq || spec->el_print_cent || spec->el_print_coord ||
+        spec->el_print_ener ||
         spec->el_print_else || spec->el_print_elke ||
         spec->el_print_evol || spec->el_print_totals != 0 ||
         spec->node_file_nt || spec->node_file_rf || spec->node_file_v ||

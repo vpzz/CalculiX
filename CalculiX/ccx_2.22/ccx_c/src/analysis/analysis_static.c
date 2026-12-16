@@ -756,6 +756,7 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
     }
     for (i = 0; i < (size_t)model->dload_count; ++i) {
         const CcxDistributedLoad *dload = &model->dloads[i];
+        double pressure_value = dload->magnitude;
         element = &model->elements[dload->element_index];
         info = ccx_element_type_info(element->type);
         section = NULL;
@@ -769,12 +770,27 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
         memset(local_load, 0,
                (size_t)local_dof_count * sizeof(*local_load));
         status = CCX_OK;
+        if (dload->pressure_node_index >= 0) {
+            ccx_int pnode = dload->pressure_node_index;
+            double prescribed = 0.0;
+            ccx_int amplitude = -1;
+
+            if (pnode < 0 || pnode >= model->node_count ||
+                !ccx_model_constraint_value(model, pnode, 2, &prescribed,
+                                            &amplitude)) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "*DLOAD P?NP 引用的节点缺少第 2 自由度约束");
+                status = error->code;
+                goto cleanup;
+            }
+            pressure_value = prescribed;
+        }
         if (dload->kind == CCX_DLOAD_PRESSURE) {
             status = build_solid_geometry(model, element, section,
                                           &solid_geometry, error);
             if (status == CCX_OK) {
                 status = ccx_solid_pressure_load(&solid_geometry, dload->face,
-                                                 dload->magnitude, local_load,
+                                                 pressure_value, local_load,
                                                  error);
             }
         } else if (dload->kind == CCX_DLOAD_SHELL_PRESSURE) {
@@ -782,7 +798,7 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
                                           &shell_geometry, error);
             if (status == CCX_OK) {
                 status = ccx_shell_pressure_load(&shell_geometry,
-                                                 dload->magnitude, local_load,
+                                                 pressure_value, local_load,
                                                  error);
             }
         } else if (dload->kind == CCX_DLOAD_BEAM_PRESSURE) {
@@ -791,7 +807,7 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
             if (status == CCX_OK) {
                 status = ccx_beam_distributed_load_section(
                     element->type, &beam_geometry, section, dload->face,
-                    dload->magnitude, local_load, error);
+                    pressure_value, local_load, error);
             }
         } else if (dload->kind == CCX_DLOAD_CENTRIF) {
             double coordinates[CCX_MAX_ELEMENT_NODES][3];
@@ -1083,9 +1099,22 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
             (double *)calloc(alloc_ip * 6, sizeof(*result->element_strain));
         result->element_mechanical_strain = (double *)calloc(
             alloc_ip * 6, sizeof(*result->element_mechanical_strain));
+        result->element_energy_density = (double *)calloc(
+            alloc_ip, sizeof(*result->element_energy_density));
+        result->element_internal_energy = (double *)calloc(
+            (size_t)model->element_count > 0 ? (size_t)model->element_count
+                                             : 1,
+            sizeof(*result->element_internal_energy));
+        result->element_volume = (double *)calloc(
+            (size_t)model->element_count > 0 ? (size_t)model->element_count
+                                             : 1,
+            sizeof(*result->element_volume));
     }
     if (result->element_stress == NULL || result->element_strain == NULL ||
-        result->element_mechanical_strain == NULL) {
+        result->element_mechanical_strain == NULL ||
+        result->element_energy_density == NULL ||
+        result->element_internal_energy == NULL ||
+        result->element_volume == NULL) {
         ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配单元积分点结果数组失败");
         status = error->code;
         goto cleanup;

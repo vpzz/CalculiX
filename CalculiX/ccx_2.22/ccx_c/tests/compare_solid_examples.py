@@ -135,6 +135,24 @@ def parse_dat_blocks(path):
                 kind = "stress"
                 rows = []
                 continue
+            if "internal energy density (" in lowered:
+                if kind is not None:
+                    blocks[kind] = rows
+                kind = "energy_density"
+                rows = []
+                continue
+            if "internal energy (element" in lowered:
+                if kind is not None:
+                    blocks[kind] = rows
+                kind = "internal_energy"
+                rows = []
+                continue
+            if "volume (element" in lowered:
+                if kind is not None:
+                    blocks[kind] = rows
+                kind = "volume"
+                rows = []
+                continue
             if "centrifugal force" in lowered:
                 if kind is not None:
                     blocks[kind] = rows
@@ -169,6 +187,11 @@ def parse_dat_blocks(path):
             except ValueError:
                 continue
             if kind == "disp" and len(numbers) == 4:
+                rows.append((int(numbers[0]), numbers[1:]))
+            elif kind == "energy_density" and len(numbers) == 3:
+                rows.append((int(numbers[0]), int(numbers[1]),
+                             [numbers[2]]))
+            elif kind in ("internal_energy", "volume") and len(numbers) == 2:
                 rows.append((int(numbers[0]), numbers[1:]))
             elif kind in ("stress", "strain") and len(numbers) ==8:
                 rows.append((int(numbers[0]), int(numbers[1]), numbers[2:]))
@@ -327,6 +350,38 @@ def compare_dat(case, ref_path, out_path):
                                  stress_abs, stress_rel,
                                  f"{case} 单元 {element} {name}")
         print(f"PASS {case} .dat 单元平均{name}与官方参考一致")
+    for kind, label in (("energy_density", "积分点内能密度"),
+                        ("internal_energy", "单元内能"),
+                        ("volume", "单元体积")):
+        if kind not in ref_blocks and kind not in out_blocks:
+            continue
+        if kind not in ref_blocks or kind not in out_blocks:
+            raise RuntimeError(f".dat 缺少{label}块")
+        if kind == "energy_density":
+            ref_map = {(elem, point): values
+                       for elem, point, values in ref_blocks[kind]}
+            out_map = {(elem, point): values
+                       for elem, point, values in out_blocks[kind]}
+        else:
+            ref_map = {elem: values for elem, values in ref_blocks[kind]}
+            out_map = {elem: values for elem, values in out_blocks[kind]}
+        if set(ref_map) != set(out_map):
+            raise RuntimeError(f".dat {label}块条目集合不一致")
+        max_abs = 0.0
+        max_rel = 0.0
+        for key in sorted(ref_map):
+            compare_number_lists(ref_map[key], out_map[key], stress_abs,
+                                 stress_rel, f"{case} {label} {key}")
+            for ref_value, out_value in zip(ref_map[key], out_map[key]):
+                diff = abs(out_value - ref_value)
+                if diff > max_abs:
+                    max_abs = diff
+                if abs(ref_value) > stress_abs:
+                    rel = diff / abs(ref_value)
+                    if rel > max_rel:
+                        max_rel = rel
+        print(f"PASS {case} .dat {label}块与官方参考一致："
+              f"最大绝对差 {max_abs:.3e}，显著值最大相对差 {max_rel:.3e}")
     if "centrif" in ref_blocks or "centrif" in out_blocks:
         if "centrif" not in out_blocks:
             raise RuntimeError(".dat 缺少离心力块")

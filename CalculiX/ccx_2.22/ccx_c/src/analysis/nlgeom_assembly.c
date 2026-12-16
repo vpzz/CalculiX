@@ -334,21 +334,45 @@ int nl_assemble_external_loads(CcxNlWorkspace *workspace,
         const CcxNlElementCache *cache = &workspace->elements[dload->element_index];
         const CcxElement *element = cache->element;
         int local_dof_count = cache->local_dof_count;
+        double pressure_value = dload->magnitude;
+        int pressure_from_boundary = (dload->pressure_node_index >= 0);
+
+        if (pressure_from_boundary) {
+            ccx_int pnode = dload->pressure_node_index;
+            double prescribed;
+            ccx_int amplitude;
+            double factor;
+
+            if (pnode < 0 || pnode >= model->node_count ||
+                !ccx_model_constraint_value(model, pnode, 2, NULL, NULL)) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "*DLOAD P?NP 引用的节点缺少第 2 自由度约束");
+                return error->code;
+            }
+            prescribed = workspace->prescribed_global[pnode * 6 + 1];
+            amplitude = workspace->prescribed_amplitude[pnode * 6 + 1];
+            if (amplitude >= 0) {
+                factor = ccx_model_amplitude_value(model, amplitude, time);
+            } else {
+                factor = time / period;
+            }
+            pressure_value = prescribed * factor;
+        }
 
         memset(local_load, 0, (size_t)local_dof_count * sizeof(*local_load));
         nl_element_global_dofs(element, global_dof);
         status = CCX_OK;
         if (dload->kind == CCX_DLOAD_PRESSURE) {
             status = ccx_solid_pressure_load(&cache->solid, dload->face,
-                                             dload->magnitude, local_load,
+                                             pressure_value, local_load,
                                              error);
         } else if (dload->kind == CCX_DLOAD_SHELL_PRESSURE) {
-            status = ccx_shell_pressure_load(&cache->shell, dload->magnitude,
+            status = ccx_shell_pressure_load(&cache->shell, pressure_value,
                                              local_load, error);
         } else if (dload->kind == CCX_DLOAD_BEAM_PRESSURE) {
             status = ccx_beam_distributed_load_section(
                 element->type, &cache->beam, cache->section, dload->face,
-                dload->magnitude, local_load, error);
+                pressure_value, local_load, error);
         } else if (dload->kind == CCX_DLOAD_CENTRIF) {
             if (cache->info->category == CCX_CATEGORY_TRUSS) {
                 status = ccx_truss_centrifugal_load(
@@ -399,7 +423,9 @@ int nl_assemble_external_loads(CcxNlWorkspace *workspace,
         if (status != CCX_OK) {
             return status;
         }
-        if (dload->amplitude_index >= 0) {
+        if (pressure_from_boundary) {
+            scale = 1.0;
+        } else if (dload->amplitude_index >= 0) {
             scale = ccx_model_amplitude_value(
                 model, dload->amplitude_index, time);
         } else {

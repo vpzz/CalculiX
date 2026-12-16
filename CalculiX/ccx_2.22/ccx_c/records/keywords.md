@@ -265,3 +265,10 @@
 - `*EL FILE`：数据行新增 `ME`，仅允许位于静力分析步（动力/模态/屈曲/稳态/频率步明确报“仅支持静力分析步”）；仅请求 ME 时 FRD 只写 `MESTRAIN` 块，请求 THE 仍按阶段91 隐式写出总应变/机械应变/热应变块；`S/E/PEEQ/NOE/PHS/ENER/CENT` 规则保持；非静力/空块/OUTPUT 选项校验保持。
 - `*HYPERELASTIC`：材料数据中绝对值小于 `1e-10` 的体积系数按旧程序规则自动替换为 `D_i=(0.1/um)^i`（`um` 按模型为 `2*C10`、`2*(C10+C01)`、`mu` 或 `sum(mu)`），负值与非有限值继续由模型校验拒绝；不改变非零参数解析与已有模型校验。
 - 官方测试文件兼容：输入解析器跳过行首为 `>**` 的注释标记行（官方 `beamfsh1` 等测试文件首行）；模态无质量自由度判定仅拒绝相对最大质量小于等于 `1e-30` 的自由度。
+
+## 阶段98 静力能量输出与 P?NP 压力边界关键字更新
+
+- `*EL PRINT`：数据行新增大小写不敏感 `ENER`（仅 `*STATIC` 静力/预载分析步允许；`*DYNAMIC`、`*FREQUENCY`、`*BUCKLE`、`*MODAL DYNAMIC`、`*STEADY STATE DYNAMICS` 步明确报“仅支持静力分析步”）；`ELSE`/`EVOL` 在静力步无需 `TOTALS` 即可请求，`ELKE` 静力明确报不支持；静态 `ELSE`/`EVOL` 可与 `S/E/ME/PEEQ/CENT/COORD`、`ELSET`、`FREQUENCY` 组合，预载步写入快照且第二分析步复位；模态动力 `TOTALS=YES/ONLY` 的 `ELSE/ELKE/EVOL` 规则与静力 `TOTALS=YES/ONLY` 拒绝规则保持。DAT 块标题 `internal energy density (elem, integ.pnt.,energy)`、`internal energy (element, energy)`、`volume (element, volume)`，顺序位于 S 后。
+- `*DLOAD`：新增标签 `P1NP`..`P6NP`（大小写不敏感），数据行第三字段必须为整数节点号（非整数、未知节点、额外字段明确报错）；引用节点必须存在 `*BOUNDARY` 第 2 自由度约束（解析末/模型校验报错）；记录保存节点索引，压力值在分析装配时取该节点指定位移值（非线性静力按边界振幅/时间 ramp 求当前值，`*DLOAD,AMPLITUDE` 不缩放该压力）；实体面号沿用既有 P1..P6 面编号，梁仅支持 P1NP/P2NP，壳映射为壳压力；未知面号、不支持单元类别明确报错；动力/模态动力/稳态频响使用 P?NP 明确报仅支持静力。
+- `*DSLOAD`：仍只接受标签 `P`，`P?NP` 按既有规则明确拒绝。
+- `*BOUNDARY`：`P?NP` 引用节点的自由度 2 必须固定；仅该参考自由度可位于无单元连接的独立节点并在结果中保留指定值（活动掩码扩展），未约束节点在解析末明确报错。

@@ -98,7 +98,8 @@ int ccx_solid_stiffness(const CcxSolidGeometry *geometry,
         }
         solid_point_coordinates(geometry, &shape, point_coordinates);
         status = solid_material_matrix(
-            geometry, material, solid_point_temperature(geometry, &shape),
+            geometry, material,
+            solid_point_temperature(geometry, &shape, point),
             point_coordinates, d_matrix, error);
         if (status != CCX_OK) {
             return status;
@@ -395,7 +396,7 @@ int ccx_solid_initial_displacement_stiffness(
         if (status != CCX_OK) {
             return status;
         }
-        point_temperature = solid_point_temperature(geometry, &shape);
+        point_temperature = solid_point_temperature(geometry, &shape, point);
         solid_point_coordinates(geometry, &shape, point_coordinates);
         status = solid_material_matrix(geometry, material, point_temperature,
                                        point_coordinates, d_matrix, error);

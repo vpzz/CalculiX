@@ -263,23 +263,58 @@ int solid_material_matrix(const CcxSolidGeometry *geometry,
 }
 
 /*
- * 按形函数插值实体单元积分点的总温度。
- * geometry：实体单元几何；shape：当前积分点形状函数。
- * 返回值：几何未设置节点温度时返回 0，否则返回各节点温度的形状函数加权和。
+ * 用给定节点数值数组插值实体单元积分点温度：C3D20 完整积分且几何已设置
+ * 节点温度时使用三线性近似权重（行和归一化），其他单元按形函数加权和。
+ * geometry：实体单元几何；shape：当前积分点形状函数；point_index：积分点在
+ * 单元积分规则中的序号；values：按单元节点顺序排列的节点数值数组。
+ * 返回值：插值得到的积分点数值；输入为空返回 0。
  */
-double solid_point_temperature(const CcxSolidGeometry *geometry,
-                                      const CcxSolidShape *shape)
+double solid_point_temperature_values(const CcxSolidGeometry *geometry,
+                                      const CcxSolidShape *shape,
+                                      int point_index, const double values[])
 {
     double temperature = 0.0;
     int i;
 
+    if (geometry == NULL || shape == NULL || values == NULL) {
+        return 0.0;
+    }
+    if (geometry->type == CCX_ELEMENT_C3D20 && geometry->node_count == 20 &&
+        geometry->temperature_defined && point_index >= 0 &&
+        point_index < 27) {
+        double weight_sum = 0.0;
+
+        for (i = 0; i < 20; ++i) {
+            double weight =
+                solid_c3d20_temperature_weights[point_index][i];
+            temperature += weight * values[i];
+            weight_sum += weight;
+        }
+        if (weight_sum != 0.0) {
+            temperature /= weight_sum;
+        }
+        return temperature;
+    }
+    for (i = 0; i < geometry->node_count; ++i) {
+        temperature += shape->shape[i] * values[i];
+    }
+    return temperature;
+}
+
+/*
+ * 按形函数或 C3D20 三线性近似插值实体单元积分点的总温度。
+ * geometry：实体单元几何；shape：当前积分点形状函数；point_index：当前积分点
+ * 在单元积分规则中的序号，非 C3D20 完整积分时可忽略。
+ * 返回值：几何未设置节点温度时返回 0，否则返回积分点总温度。
+ */
+double solid_point_temperature(const CcxSolidGeometry *geometry,
+                               const CcxSolidShape *shape, int point_index)
+{
     if (!geometry->temperature_defined) {
         return 0.0;
     }
-    for (i = 0; i < geometry->node_count; ++i) {
-        temperature += shape->shape[i] * geometry->node_temperature[i];
-    }
-    return temperature;
+    return solid_point_temperature_values(geometry, shape, point_index,
+                                          geometry->node_temperature);
 }
 
 /*

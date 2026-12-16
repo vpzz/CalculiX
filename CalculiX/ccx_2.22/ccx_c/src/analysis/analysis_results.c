@@ -31,6 +31,9 @@ void ccx_static_result_free(CcxStaticResult *result)
     free(result->element_stress);
     free(result->element_strain);
     free(result->element_mechanical_strain);
+    free(result->element_energy_density);
+    free(result->element_internal_energy);
+    free(result->element_volume);
     free(result->element_plastic_strain);
     free(result->element_equivalent_plastic_strain);
     free(result->element_axial_stress);
@@ -492,6 +495,45 @@ int analysis_collect_linear_results(
                         points[b].mechanical_strain[c];
                 }
             }
+            {
+                double weights[27];
+                double volume = 0.0;
+                int weight_count = 0;
+
+                status = ccx_solid_integration_weights(
+                    &solid_geometry, weights, 27, &weight_count, &volume,
+                    error);
+                if (status != CCX_OK) {
+                    goto cleanup;
+                }
+                if (weight_count != ip) {
+                    ccx_error_set(error, CCX_ERR_MODEL, 0,
+                                  "实体能量积分点数与体积权重不一致");
+                    status = error->code;
+                    goto cleanup;
+                }
+                result->element_volume[i] = volume;
+                result->element_internal_energy[i] = 0.0;
+                for (b = 0; b < ip; ++b) {
+                    double energy = 0.5 *
+                        (points[b].stress[0] *
+                             points[b].mechanical_strain[0] +
+                         points[b].stress[1] *
+                             points[b].mechanical_strain[1] +
+                         points[b].stress[2] *
+                             points[b].mechanical_strain[2] +
+                         points[b].stress[3] *
+                             points[b].mechanical_strain[3] +
+                         points[b].stress[4] *
+                             points[b].mechanical_strain[4] +
+                         points[b].stress[5] *
+                             points[b].mechanical_strain[5]);
+                    result->element_energy_density[
+                        (size_t)result->element_ip_offset[i] + (size_t)b] =
+                        energy;
+                    result->element_internal_energy[i] += weights[b] * energy;
+                }
+            }
             status = ccx_solid_extrapolate_to_nodes(
                 &solid_geometry, point_stress_values, ip,
                 local_nodal_stress, 6, error);
@@ -728,8 +770,19 @@ int ccx_analysis_evaluate_linear_results(const CcxModel *model,
         alloc_ip * 6, sizeof(*result->element_strain));
     result->element_mechanical_strain = (double *)calloc(
         alloc_ip * 6, sizeof(*result->element_mechanical_strain));
+    result->element_energy_density = (double *)calloc(
+        alloc_ip, sizeof(*result->element_energy_density));
+    result->element_internal_energy = (double *)calloc(
+        (size_t)model->element_count > 0 ? (size_t)model->element_count : 1,
+        sizeof(*result->element_internal_energy));
+    result->element_volume = (double *)calloc(
+        (size_t)model->element_count > 0 ? (size_t)model->element_count : 1,
+        sizeof(*result->element_volume));
     if (result->element_stress == NULL || result->element_strain == NULL ||
-        result->element_mechanical_strain == NULL) {
+        result->element_mechanical_strain == NULL ||
+        result->element_energy_density == NULL ||
+        result->element_internal_energy == NULL ||
+        result->element_volume == NULL) {
         ccx_error_set(error, CCX_ERR_MEMORY, 0,
                       "分配线性单元积分点结果数组失败");
         status = error->code;

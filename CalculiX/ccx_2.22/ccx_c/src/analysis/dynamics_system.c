@@ -448,6 +448,12 @@ static int dyn_build_dload_local(const CcxModel *model,
     int status;
     int i;
 
+    if (dload->pressure_node_index >= 0) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "*DLOAD P?NP 压力边界仅支持静力分析，不支持动力或"
+                      "模态动力分析");
+        return error->code;
+    }
     if (info->category != CCX_CATEGORY_MASS) {
         section = &model->sections[element->section_index];
         material = &model->materials[section->material_index];

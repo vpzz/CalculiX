@@ -143,5 +143,6 @@ void test_plane8r_thermal_and_anisotropic(void);
 void test_plane8r_modal_dynamic_buckling(void);
 void test_solid_nodal_thickness_modules(void);
 void test_solid_nodal_thickness_static_modal(void);
+void test_stage98_solid_energy(void);
 
 #endif /* TEST_SOLIDS_COMMON_H */

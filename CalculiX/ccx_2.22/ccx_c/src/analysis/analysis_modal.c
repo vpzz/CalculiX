@@ -66,6 +66,7 @@ static void modal_clear_frequency_outputs(CcxAnalysisSpec *spec,
     spec->el_print_peeq = 0;
     spec->el_print_cent = 0;
     spec->el_print_coord = 0;
+    spec->el_print_ener = 0;
     spec->el_print_else = 0;
     spec->el_print_elke = 0;
     spec->el_print_evol = 0;

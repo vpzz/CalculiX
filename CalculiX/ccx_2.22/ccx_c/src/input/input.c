@@ -1413,6 +1413,32 @@ static int validate_final_state(CcxParserState *state)
 {
     size_t i;
 
+    for (i = 0; i < (size_t)state->model->dload_count; ++i) {
+        const CcxDistributedLoad *load = &state->model->dloads[i];
+        double prescribed = 0.0;
+        ccx_int amplitude = -1;
+
+        if (load->pressure_node_index < 0) {
+            continue;
+        }
+        if (load->pressure_node_index >= state->model->node_count ||
+            !ccx_model_constraint_value(state->model,
+                                        load->pressure_node_index, 2,
+                                        &prescribed, &amplitude)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*DLOAD P?NP 引用的节点 %" PRId64
+                          " 缺少第 2 自由度 *BOUNDARY 约束",
+                          (load->pressure_node_index >= 0 &&
+                           load->pressure_node_index <
+                               state->model->node_count)
+                              ? state->model->nodes[
+                                    load->pressure_node_index].id
+                              : (ccx_int)-1);
+            return state->error->code;
+        }
+        (void)prescribed;
+        (void)amplitude;
+    }
     if (!state->spec->has_step) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "输入缺少 *STEP");

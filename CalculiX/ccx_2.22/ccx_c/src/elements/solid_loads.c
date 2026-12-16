@@ -664,13 +664,11 @@ int ccx_solid_thermal_load(const CcxSolidGeometry *geometry,
             return status;
         }
         delta_temperature = 0.0;
-        for (i = 0; i < geometry->node_count; ++i) {
-            delta_temperature += shape.shape[i] *
-                                 nodal_temperature_change[i];
-        }
+        delta_temperature = solid_point_temperature_values(
+            geometry, &shape, point, nodal_temperature_change);
         {
             double point_temperature =
-                solid_point_temperature(geometry, &shape);
+                solid_point_temperature(geometry, &shape, point);
             if (material->expansion_temperature_dependent &&
                 !geometry->temperature_defined &&
                 delta_temperature != 0.0) {

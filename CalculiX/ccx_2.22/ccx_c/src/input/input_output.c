@@ -87,13 +87,45 @@ int parse_el_print_data(CcxParserState *state, char *fields[], int count)
                 return state->error->code;
             }
             state->spec->el_print_coord = 1;
+        } else if (ccx_names_equal(fields[i], "ENER")) {
+            if (!state->spec->has_static ||
+                state->spec->has_dynamic ||
+                state->spec->has_frequency ||
+                state->spec->has_buckle ||
+                state->spec->has_modal_dynamic ||
+                state->spec->has_steady_state) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                              "*EL PRINT 的 ENER 输出仅支持静力分析步");
+                return state->error->code;
+            }
+            state->spec->el_print_ener = 1;
         } else if (ccx_names_equal(fields[i], "ELSE") ||
                    ccx_names_equal(fields[i], "ELKE") ||
                    ccx_names_equal(fields[i], "EVOL")) {
+            int static_step =
+                state->spec->has_static && !state->spec->has_dynamic &&
+                !state->spec->has_frequency && !state->spec->has_buckle &&
+                !state->spec->has_modal_dynamic &&
+                !state->spec->has_steady_state;
+
+            if (static_step) {
+                if (ccx_names_equal(fields[i], "ELKE")) {
+                    ccx_error_set(state->error, CCX_ERR_UNSUPPORTED,
+                                  state->line,
+                                  "静力 *EL PRINT 不支持 ELKE 输出");
+                    return state->error->code;
+                }
+                if (ccx_names_equal(fields[i], "ELSE")) {
+                    state->spec->el_print_else = 1;
+                } else {
+                    state->spec->el_print_evol = 1;
+                }
+                continue;
+            }
             if (!state->spec->has_modal_dynamic) {
                 ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                               "*EL PRINT 的 %s 总量输出目前仅支持 "
-                              "*MODAL DYNAMIC 分析", fields[i]);
+                              "*STATIC 或 *MODAL DYNAMIC 分析", fields[i]);
                 return state->error->code;
             }
             if (state->spec->el_print_totals == 0) {

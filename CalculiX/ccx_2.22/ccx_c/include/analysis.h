@@ -96,6 +96,7 @@ typedef struct CcxModalDynamicStep {
     int el_print_peeq;                          /* 单元打印塑性应变请求。 */
     int el_print_cent;                          /* 单元打印离心力请求。 */
     int el_print_coord;                         /* 单元打印坐标请求。 */
+    int el_print_ener;                          /* 静态单元打印积分点能量密度请求。 */
     int el_print_else;                          /* 单元打印总内能请求。 */
     int el_print_elke;                          /* 单元打印总动能请求。 */
     int el_print_evol;                          /* 单元打印总体积请求。 */
@@ -188,6 +189,9 @@ typedef struct CcxPreloadPrintSpec {
     int el_print_peeq;                          /* 是否打印预载步等效塑性应变。 */
     int el_print_cent;                          /* 是否打印预载步离心力。 */
     int el_print_coord;                         /* 是否打印预载步积分点坐标。 */
+    int el_print_ener;                          /* 是否打印预载步能量密度。 */
+    int el_print_else;                          /* 是否打印预载步单元内能。 */
+    int el_print_evol;                          /* 是否打印预载步单元体积。 */
     double node_print_frequency;                /* 预载步节点打印频率。 */
     double el_print_frequency;                  /* 预载步单元打印频率。 */
     char node_print_nset[CCX_NAME_MAX];         /* 预载步节点打印集合。 */
@@ -253,6 +257,7 @@ typedef struct CcxAnalysisSpec {
     int el_print_peeq;                          /* 是否在 DAT 打印等效塑性应变。 */
     int el_print_cent;                          /* 是否在 DAT 打印离心力 ω² 块。 */
     int el_print_coord;                         /* 是否在 DAT 打印积分点整体坐标。 */
+    int el_print_ener;                          /* 是否在 DAT 打印积分点能量密度。 */
     int el_print_else;                          /* 是否打印总内能 ELSE 总量块。 */
     int el_print_elke;                          /* 是否打印总动能 ELKE 总量块。 */
     int el_print_evol;                          /* 是否打印总体积 EVOL 总量块。 */
@@ -433,6 +438,9 @@ typedef struct CcxStaticResult {
     double *element_stress;             /* 全部积分点应力，长度 6*总积分点数。 */
     double *element_strain;             /* 全部积分点总应变，长度 6*总积分点数。 */
     double *element_mechanical_strain;  /* 全部积分点机械应变，长度 6*总积分点数。 */
+    double *element_energy_density;     /* 全部积分点内能密度，长度总积分点数。 */
+    double *element_internal_energy;    /* 每个单元内能积分值，长度 element_count。 */
+    double *element_volume;             /* 每个单元参考体积，长度 element_count。 */
     double *element_plastic_strain;     /* 全部积分点工程塑性应变，长度 6*总积分点数。 */
     double *element_equivalent_plastic_strain; /* 每个积分点等效塑性应变，长度总积分点数。 */
     double *element_axial_stress;       /* 桁架轴向应力，长度 element_count。 */

@@ -71,7 +71,7 @@ int ccx_solid_integration_results(const CcxSolidGeometry *geometry,
         if (status != CCX_OK) {
             return status;
         }
-        point_temperature = solid_point_temperature(geometry, &shape);
+        point_temperature = solid_point_temperature(geometry, &shape, point);
         solid_point_coordinates(geometry, &shape, point_coordinates);
         status = solid_material_matrix(geometry, material, point_temperature,
                                        point_coordinates, d_matrix, error);
@@ -93,10 +93,8 @@ int ccx_solid_integration_results(const CcxSolidGeometry *geometry,
         }
         delta_temperature = 0.0;
         if (nodal_temperature_change != NULL) {
-            for (i = 0; i < geometry->node_count; ++i) {
-                delta_temperature += shape.shape[i] *
-                                     nodal_temperature_change[i];
-            }
+            delta_temperature = solid_point_temperature_values(
+                geometry, &shape, point, nodal_temperature_change);
         }
         if (material->expansion_temperature_dependent &&
             !geometry->temperature_defined && delta_temperature != 0.0) {
@@ -158,6 +156,57 @@ int ccx_solid_integration_results(const CcxSolidGeometry *geometry,
         }
     }
     *point_count = rule->point_count;
+    return CCX_OK;
+}
+
+/*
+ * 计算实体单元各积分点的参考构型体积积分权重和单元总体积。
+ * geometry：实体单元几何；weights：输出各积分点体积权重数组；
+ * point_capacity：weights 容量；point_count：输出实际积分点数；
+ * volume：输出单元总体积（二维含厚度/轴对称 2*pi*r）；error：错误对象。
+ * 返回值：成功返回 CCX_OK，形状或积分测度失败返回相应错误码。
+ */
+int ccx_solid_integration_weights(const CcxSolidGeometry *geometry,
+                                  double *weights, int point_capacity,
+                                  int *point_count, double *volume,
+                                  CcxError *error)
+{
+    const CcxQuadratureRule *rule;
+    CcxSolidShape shape;
+    double total = 0.0;
+    int point;
+    int status;
+
+    if (geometry == NULL || weights == NULL || point_count == NULL ||
+        volume == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "实体体积积分输入为空");
+        return error->code;
+    }
+    rule = ccx_solid_quadrature(geometry->type);
+    if (rule == NULL || rule->point_count > point_capacity) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "实体积分权重容量不足");
+        return error->code;
+    }
+    for (point = 0; point < rule->point_count; ++point) {
+        double volume_weight = 0.0;
+        double radius = 0.0;
+
+        status = ccx_solid_shape_evaluate(geometry, &rule->points[point],
+                                          &shape, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        status = solid_integration_measure(geometry, &shape,
+                                           rule->points[point].weight,
+                                           &volume_weight, &radius, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        weights[point] = volume_weight;
+        total += volume_weight;
+    }
+    *point_count = rule->point_count;
+    *volume = total;
     return CCX_OK;
 }
 

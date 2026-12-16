@@ -1471,6 +1471,15 @@ int ccx_analysis_validate_model(const CcxModel *model,
     }
     for (i = 0; i < (size_t)model->dload_count; ++i) {
         const CcxDistributedLoad *load = &model->dloads[i];
+        if (load->pressure_node_index >= 0) {
+            if (load->pressure_node_index >= model->node_count ||
+                !ccx_model_constraint_value(model, load->pressure_node_index,
+                                            2, NULL, NULL)) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "*DLOAD P?NP 引用的节点缺少第 2 自由度约束");
+                return error->code;
+            }
+        }
         if (load->element_index < 0 ||
             load->element_index >= model->element_count) {
             ccx_error_set(error, CCX_ERR_MODEL, 0, "分布载荷单元索引无效");
@@ -1796,6 +1805,13 @@ int ccx_analysis_build_active_mask(const CcxModel *model,
         for (t = 0; t < model->equations[i].term_count; ++t) {
             const CcxMpcTerm *term = &model->equations[i].terms[t];
             mask[term->node_index * 6 + (term->dof - 1)] = 1;
+        }
+    }
+    for (i = 0; i < (size_t)model->dload_count; ++i) {
+        const CcxDistributedLoad *load = &model->dloads[i];
+        if (load->pressure_node_index >= 0 &&
+            load->pressure_node_index < model->node_count) {
+            mask[load->pressure_node_index * 6 + 1] = 1;
         }
     }
     *active = mask;

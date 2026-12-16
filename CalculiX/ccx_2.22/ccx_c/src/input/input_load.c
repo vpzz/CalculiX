@@ -603,6 +603,77 @@ static int add_dload_for_element(CcxParserState *state, const CcxElement *elemen
 }
 
 /*
+ * 识别 *DLOAD 载荷标签 P1NP 到 P6NP（大小写不敏感）。
+ * label：载荷标签；face：识别成功时写入面号 1 到 6。
+ * 返回值：匹配返回 1，否则返回 0。
+ */
+static int parse_pressure_node_label(const char *label, int *face)
+{
+    if (label == NULL || strlen(label) != 4 ||
+        toupper((unsigned char)label[0]) != 'P' ||
+        label[1] < '1' || label[1] > '6' ||
+        toupper((unsigned char)label[2]) != 'N' ||
+        toupper((unsigned char)label[3]) != 'P') {
+        return 0;
+    }
+    *face = label[1] - '0';
+    return 1;
+}
+
+/*
+ * 把 P?NP 压力边界施加到单个单元：记录面压力并保存引用节点索引。
+ * state：解析器状态；element：目标单元；face：标签面号 1 到 6；
+ * node_index：压力取值节点索引。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码并补记输入行号。
+ */
+static int apply_pressure_node_to_element(CcxParserState *state,
+                                          const CcxElement *element, int face,
+                                          ccx_int node_index)
+{
+    const CcxElementTypeInfo *info =
+        ccx_element_type_info(element->type);
+    CcxDistributedLoad *record;
+    int status;
+
+    if (info == NULL) {
+        ccx_error_set(state->error, CCX_ERR_MODEL, state->line,
+                      "*DLOAD P?NP 目标单元类型无效");
+        return state->error->code;
+    }
+    if (info->category == CCX_CATEGORY_SHELL) {
+        status = ccx_model_add_shell_pressure_case(
+            state->model, element, 0.0, state->load_case, state->error);
+    } else if (info->category == CCX_CATEGORY_BEAM) {
+        if (face != 1 && face != 2) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "梁单元只支持 P1NP 和 P2NP 压力边界");
+            return state->error->code;
+        }
+        status = ccx_model_add_beam_pressure_case(
+            state->model, element, face, 0.0, state->load_case,
+            state->error);
+    } else if (info->category == CCX_CATEGORY_SOLID) {
+        status = ccx_model_add_pressure_case(
+            state->model, element, face, 0.0, state->load_case,
+            state->error);
+    } else {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "该单元类别不支持 *DLOAD 标签 P%dNP", face);
+        return state->error->code;
+    }
+    if (status != CCX_OK) {
+        stamp_error_line(state);
+        return status;
+    }
+    record = &state->model->dloads[state->model->dload_count - 1];
+    record->pressure_node_index = node_index;
+    record->magnitude = 0.0;
+    record->amplitude_index = state->load_amplitude;
+    record->face = face;
+    return CCX_OK;
+}
+
+/*
  * 把一个已解析的 *DLOAD 载荷记录施加到单个单元并关联当前振幅。
  * state：解析器状态；element：目标单元；centrifugal：1 表示 CENTRIF 离心载荷；
  * label：载荷标签；face：面号；magnitude：幅值；direction：GRAV 方向；
@@ -662,6 +733,9 @@ int parse_dload_data(CcxParserState *state, char *fields[], int count)
     int status;
     size_t i;
     int is_shell_pressure;
+    int is_pressure_node = 0;
+    int pressure_node_face = 0;
+    ccx_int pressure_node_index = CCX_INDEX_NONE;
     const CcxElement *element;
 
     if (count < 2) {
@@ -670,8 +744,30 @@ int parse_dload_data(CcxParserState *state, char *fields[], int count)
         return state->error->code;
     }
     label = fields[1];
+    is_pressure_node = parse_pressure_node_label(label, &pressure_node_face);
     centrifugal = ccx_names_equal(label, "CENTRIF");
-    if (centrifugal) {
+    if (is_pressure_node) {
+        ccx_int node_id;
+
+        face = pressure_node_face;
+        if (count != 3) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*DLOAD P?NP 数据行需要 单元或集合,标签,节点号");
+            return state->error->code;
+        }
+        if (!ccx_parse_int64(fields[2], &node_id)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*DLOAD P?NP 的第三字段必须为整数节点号");
+            return state->error->code;
+        }
+        pressure_node_index = ccx_model_find_node(state->model, node_id);
+        if (pressure_node_index == CCX_INDEX_NONE) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*DLOAD P?NP 引用了不存在的节点：%" PRId64,
+                          node_id);
+            return state->error->code;
+        }
+    } else if (centrifugal) {
         if (count != 9 ||
             !ccx_parse_double(fields[2], &omega_squared) ||
             !ccx_parse_double(fields[3], &center[0]) ||
@@ -697,7 +793,9 @@ int parse_dload_data(CcxParserState *state, char *fields[], int count)
     }
     gravity = ccx_names_equal(label, "GRAV");
     is_shell_pressure = ccx_names_equal(label, "P");
-    if (gravity) {
+    if (is_pressure_node) {
+        /* P?NP 的载荷值在分析装配时由节点约束取值。 */
+    } else if (gravity) {
         if (count != 6 ||
             !ccx_parse_double(fields[3], &direction[0]) ||
             !ccx_parse_double(fields[4], &direction[1]) ||
@@ -723,6 +821,10 @@ int parse_dload_data(CcxParserState *state, char *fields[], int count)
             return state->error->code;
         }
         element = &state->model->elements[element_index];
+        if (is_pressure_node) {
+            return apply_pressure_node_to_element(
+                state, element, face, pressure_node_index);
+        }
         status = apply_dload_to_element(state, element, centrifugal, label,
                                         face, magnitude, direction, gravity,
                                         omega_squared, center, axis);
@@ -743,6 +845,14 @@ int parse_dload_data(CcxParserState *state, char *fields[], int count)
         element_index = ccx_model_find_element(
             state->model, state->model->element_sets[set_index].ids[i]);
         element = &state->model->elements[element_index];
+        if (is_pressure_node) {
+            status = apply_pressure_node_to_element(
+                state, element, face, pressure_node_index);
+            if (status != CCX_OK) {
+                return status;
+            }
+            continue;
+        }
         status = apply_dload_to_element(state, element, centrifugal, label,
                                         face, magnitude, direction, gravity,
                                         omega_squared, center, axis);

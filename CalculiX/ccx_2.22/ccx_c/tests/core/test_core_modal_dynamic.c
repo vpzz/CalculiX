@@ -521,7 +521,16 @@ void test_modal_dynamic_parser(void)
         snprintf(text, sizeof(text), "%s%s", base, label_without_totals);
         expect_parse_failure("modal_label_no_totals.inp", text, "TOTALS=YES");
         snprintf(text, sizeof(text), "%s%s", base, static_label);
-        expect_parse_failure("static_el_label.inp", text, "MODAL DYNAMIC");
+        ccx_error_init(&error);
+        ccx_model_init(&model);
+        ccx_analysis_spec_init(&spec);
+        status = parse_text_case("static_el_label.inp", text, &model, &spec,
+                                 &error);
+        REQUIRE(status == CCX_OK, error.message);
+        CHECK(spec.el_print_else && spec.el_print_totals == 0,
+              "静力 *EL PRINT,ELSE 应解析为非总计逐单元输出");
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
         snprintf(text, sizeof(text), "%s%s", base, static_totals);
         expect_parse_failure("static_el_totals.inp", text, "MODAL DYNAMIC");
         snprintf(text, sizeof(text), "%s%s", base, solver_bad);

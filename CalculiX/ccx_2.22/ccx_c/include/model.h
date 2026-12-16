@@ -464,6 +464,7 @@ typedef struct CcxDistributedLoad {
     double axis[3];                   /* 归一化旋转轴方向向量。 */
     ccx_int amplitude_index;          /* 振幅曲线索引，-1 表示线性按步时间加载。 */
     int load_case;                    /* 载荷工况：0 或缺省视为实部 1，2 为稳态虚部。 */
+    ccx_int pressure_node_index;      /* P?NP 压力引用节点索引，-1 表示普通压力。 */
 } CcxDistributedLoad;
 
 /*
@@ -984,6 +985,9 @@ int ccx_model_add_constraint(CcxModel *model, ccx_int node_index, int first_dof,
                              int last_dof, double value,
                              ccx_int amplitude_index, CcxError *error);
 int ccx_model_has_nonzero_constraint(const CcxModel *model);
+int ccx_model_constraint_value(const CcxModel *model, ccx_int node_index,
+                               int dof, double *prescribed_value,
+                               ccx_int *amplitude_index);
 void ccx_model_clear_constraints(CcxModel *model);
 int ccx_model_copy_constraints(const CcxModel *model,
                                CcxConstraint **out_constraints,

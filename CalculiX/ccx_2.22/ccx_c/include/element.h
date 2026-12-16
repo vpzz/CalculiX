@@ -134,6 +134,10 @@ int ccx_solid_integration_results(const CcxSolidGeometry *geometry,
                                   const double nodal_temperature_change[],
                                   CcxSolidPointResult *points, int point_capacity,
                                   int *point_count, CcxError *error);
+int ccx_solid_integration_weights(const CcxSolidGeometry *geometry,
+                                  double *weights, int point_capacity,
+                                  int *point_count, double *volume,
+                                  CcxError *error);
 int ccx_solid_extrapolate_to_nodes(const CcxSolidGeometry *geometry,
                                    const double *point_values, int point_count,
                                    double *nodal_results, int component_count,

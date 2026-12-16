@@ -85,6 +85,14 @@ int nl_prepare_result(CcxNlWorkspace *workspace,
     result->element_mechanical_strain = (double *)calloc(
         (total_ip > 0 ? total_ip : 1) * 6,
         sizeof(*result->element_mechanical_strain));
+    result->element_energy_density = (double *)calloc(
+        total_ip > 0 ? total_ip : 1, sizeof(*result->element_energy_density));
+    result->element_internal_energy = (double *)calloc(
+        (size_t)model->element_count > 0 ? (size_t)model->element_count : 1,
+        sizeof(*result->element_internal_energy));
+    result->element_volume = (double *)calloc(
+        (size_t)model->element_count > 0 ? (size_t)model->element_count : 1,
+        sizeof(*result->element_volume));
     result->element_plastic_strain = (double *)calloc(
         (total_ip > 0 ? total_ip : 1) * 6,
         sizeof(*result->element_plastic_strain));
@@ -93,6 +101,9 @@ int nl_prepare_result(CcxNlWorkspace *workspace,
         sizeof(*result->element_equivalent_plastic_strain));
     if (result->element_stress == NULL || result->element_strain == NULL ||
         result->element_mechanical_strain == NULL ||
+        result->element_energy_density == NULL ||
+        result->element_internal_energy == NULL ||
+        result->element_volume == NULL ||
         result->element_plastic_strain == NULL ||
         result->element_equivalent_plastic_strain == NULL) {
         ccx_error_set(error, CCX_ERR_MEMORY, 0,
@@ -236,6 +247,46 @@ int nl_collect_element_results(CcxNlWorkspace *workspace,
                 point_peeq_values[b] =
                     result->element_equivalent_plastic_strain[
                         (size_t)offset + (size_t)b];
+            }
+            {
+                double weights[27];
+                double volume = 0.0;
+                int weight_count = 0;
+
+                status = ccx_solid_integration_weights(
+                    &cache->solid, weights, 27, &weight_count, &volume,
+                    error);
+                if (status != CCX_OK) {
+                    free(node_weights);
+                    return status;
+                }
+                if (weight_count != ip_count) {
+                    ccx_error_set(error, CCX_ERR_MODEL, 0,
+                                  "非线性实体能量积分点数与体积权重不一致");
+                    free(node_weights);
+                    return error->code;
+                }
+                result->element_volume[element_index] = volume;
+                result->element_internal_energy[element_index] = 0.0;
+                for (b = 0; b < ip_count; ++b) {
+                    double energy = 0.5 *
+                        (points[b].stress[0] *
+                             points[b].mechanical_strain[0] +
+                         points[b].stress[1] *
+                             points[b].mechanical_strain[1] +
+                         points[b].stress[2] *
+                             points[b].mechanical_strain[2] +
+                         points[b].stress[3] *
+                             points[b].mechanical_strain[3] +
+                         points[b].stress[4] *
+                             points[b].mechanical_strain[4] +
+                         points[b].stress[5] *
+                             points[b].mechanical_strain[5]);
+                    result->element_energy_density[
+                        (size_t)offset + (size_t)b] = energy;
+                    result->element_internal_energy[element_index] +=
+                        weights[b] * energy;
+                }
             }
             status = ccx_solid_extrapolate_to_nodes(
                 &cache->solid, point_stress_values, ip_count,

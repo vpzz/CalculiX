@@ -295,6 +295,40 @@ int ccx_model_has_nonzero_constraint(const CcxModel *model)
 }
 
 /*
+ * 查询节点指定自由度是否受位移约束并返回指定位移值与振幅索引。
+ * model：模型；node_index：节点数组索引；dof：自由度 1 到 6；
+ * prescribed_value：找到约束时写入指定位移值；amplitude_index：找到约束时写入
+ * 振幅索引（-1 表示无振幅）。
+ * 返回值：找到该自由度约束返回 1，否则返回 0。
+ */
+int ccx_model_constraint_value(const CcxModel *model, ccx_int node_index,
+                               int dof, double *prescribed_value,
+                               ccx_int *amplitude_index)
+{
+    size_t i;
+
+    if (model == NULL || node_index < 0 || node_index >= model->node_count ||
+        dof < 1 || dof > 6) {
+        return 0;
+    }
+    for (i = 0; i < (size_t)model->constraint_count; ++i) {
+        const CcxConstraint *constraint = &model->constraints[i];
+
+        if (constraint->node_index == node_index &&
+            (constraint->dof_mask & (1U << (unsigned int)(dof - 1))) != 0) {
+            if (prescribed_value != NULL) {
+                *prescribed_value = constraint->prescribed[dof - 1];
+            }
+            if (amplitude_index != NULL) {
+                *amplitude_index = constraint->amplitude_index[dof - 1];
+            }
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/*
  * 清除模型中的全部位移约束并释放约束数组，用于 *BOUNDARY,OP=NEW。
  * model：模型对象，允许为 NULL；调用后约束数量与容量均为 0。
  */
@@ -480,6 +514,7 @@ int ccx_model_add_pressure_case(CcxModel *model, const CcxElement *element,
     load->magnitude = pressure;
     load->amplitude_index = -1;
     load->load_case = load_case;
+    load->pressure_node_index = -1;
     return CCX_OK;
 }
 
@@ -566,6 +601,7 @@ int ccx_model_add_gravity_case(CcxModel *model, const CcxElement *element,
     }
     load->amplitude_index = -1;
     load->load_case = load_case;
+    load->pressure_node_index = -1;
     return CCX_OK;
 }
 
@@ -709,6 +745,7 @@ int ccx_model_add_centrifugal_case(CcxModel *model,
         }
         load->amplitude_index = -1;
         load->load_case = load_case;
+        load->pressure_node_index = -1;
         return CCX_OK;
     }
     if (element->section_index < 0 ||
@@ -749,6 +786,7 @@ int ccx_model_add_centrifugal_case(CcxModel *model,
     }
     load->amplitude_index = -1;
     load->load_case = load_case;
+    load->pressure_node_index = -1;
     return CCX_OK;
 }
 
@@ -815,6 +853,7 @@ int ccx_model_add_shell_pressure_case(CcxModel *model,
     load->magnitude = pressure;
     load->amplitude_index = -1;
     load->load_case = load_case;
+    load->pressure_node_index = -1;
     return CCX_OK;
 }
 
@@ -1002,6 +1041,7 @@ int ccx_model_add_beam_pressure_case(CcxModel *model,
     load->magnitude = magnitude;
     load->amplitude_index = -1;
     load->load_case = load_case;
+    load->pressure_node_index = -1;
     return CCX_OK;
 }
 

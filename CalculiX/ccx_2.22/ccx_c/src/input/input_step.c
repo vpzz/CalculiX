@@ -394,6 +394,9 @@ static int snapshot_preload(CcxParserState *state)
     spec->preload_print.el_print_peeq = spec->el_print_peeq;
     spec->preload_print.el_print_cent = spec->el_print_cent;
     spec->preload_print.el_print_coord = spec->el_print_coord;
+    spec->preload_print.el_print_ener = spec->el_print_ener;
+    spec->preload_print.el_print_else = spec->el_print_else;
+    spec->preload_print.el_print_evol = spec->el_print_evol;
     spec->preload_print.node_print_frequency = spec->node_print_frequency;
     spec->preload_print.el_print_frequency = spec->el_print_frequency;
     memcpy(spec->preload_print.node_print_nset, spec->node_print_nset,
@@ -546,6 +549,7 @@ static void reset_second_step_requests(CcxParserState *state)
     spec->el_print_peeq = 0;
     spec->el_print_cent = 0;
     spec->el_print_coord = 0;
+    spec->el_print_ener = 0;
     spec->el_print_else = 0;
     spec->el_print_elke = 0;
     spec->el_print_evol = 0;

@@ -1007,6 +1007,134 @@ failure:
 }
 
 /*
+ * 在 .dat 文件中写出静力积分点内部能量密度块。
+ * model：模型；spec：分析请求（提供 ELSET 过滤）；result：静力结果；
+ * time：块标题时间；file：输出文件；error：错误对象。
+ * 仅支持实体单元；非实体单元或缺少能量数组时明确报错。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int write_dat_energy_density(const CcxModel *model,
+                             const CcxAnalysisSpec *spec,
+                             const CcxStaticResult *result, double time,
+                             FILE *file, CcxError *error)
+{
+    size_t i;
+    size_t point;
+    ccx_int offset;
+    int include = 0;
+    int status;
+    const char *set_name = (spec->el_print_elset[0] != '\0')
+                               ? spec->el_print_elset
+                               : "ALL";
+
+    if (result == NULL || result->element_energy_density == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "缺少单元积分点能量密度结果，无法写出 ENER 块");
+        return error->code;
+    }
+    if (write_text(file,
+                   "\n internal energy density (elem, integ.pnt.,energy) "
+                   "for set %s and time %14.7E\n\n",
+                   set_name, time) == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        const CcxElementTypeInfo *info =
+            ccx_element_type_info(model->elements[i].type);
+
+        status = element_in_print_set(model, spec, (ccx_int)i, &include,
+                                      error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        if (!include) {
+            continue;
+        }
+        if (info == NULL || info->category != CCX_CATEGORY_SOLID) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "静力能量输出仅支持实体单元：%" PRId64,
+                          model->elements[i].id);
+            return error->code;
+        }
+        offset = result->element_ip_offset[i];
+        for (point = 0; point < (size_t)result->element_ip_count[i];
+             ++point) {
+            if (write_text(file, "%10" PRId64 " %3zu%14.6E\n",
+                           model->elements[i].id, point + 1,
+                           result->element_energy_density[
+                               (size_t)offset + point]) == EOF) {
+                goto failure;
+            }
+        }
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入 .dat 能量密度块失败");
+    return error->code;
+}
+
+/*
+ * 在 .dat 文件中写出静力逐单元内能或体积块。
+ * model：模型；spec：分析请求；result：静力结果；time：块标题时间；
+ * values：逐单元数值数组；title：块标题；file：输出文件；error：错误对象。
+ * 仅支持实体单元；非实体单元、数组缺失或写入失败明确报错。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+static int write_dat_static_element_block(const CcxModel *model,
+                                          const CcxAnalysisSpec *spec,
+                                          const CcxStaticResult *result,
+                                          double time, const double *values,
+                                          const char *title, FILE *file,
+                                          CcxError *error)
+{
+    size_t i;
+    int include = 0;
+    int status;
+    const char *set_name = (spec->el_print_elset[0] != '\0')
+                               ? spec->el_print_elset
+                               : "ALL";
+
+    if (result == NULL || values == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "缺少静力逐单元能量或体积结果数组");
+        return error->code;
+    }
+    if (write_text(file, "\n %s for set %s and time %14.7E\n\n",
+                   title, set_name, time) == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        const CcxElementTypeInfo *info =
+            ccx_element_type_info(model->elements[i].type);
+
+        status = element_in_print_set(model, spec, (ccx_int)i, &include,
+                                      error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        if (!include) {
+            continue;
+        }
+        if (info == NULL || info->category != CCX_CATEGORY_SOLID) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "静力能量/体积输出仅支持实体单元：%" PRId64,
+                          model->elements[i].id);
+            return error->code;
+        }
+        if (write_text(file, "%10" PRId64 " %13.6E\n",
+                       model->elements[i].id, values[i]) == EOF) {
+            goto failure;
+        }
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入 .dat 单元能量/体积块失败");
+    return error->code;
+}
+
+/*
  * 把接触从节点最终状态写入 .dat 文件。
  * model：模型；result：静力结果；file：输出文件；error：错误对象。
  * 每条记录包含从节点号、激活/粘着标志、间隙、压力、物理切向应力和滑移。
@@ -1161,7 +1289,8 @@ int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
     if (spec->node_print_u || spec->node_print_rot || spec->node_print_nt ||
         spec->node_print_rf || spec->el_print_s || spec->el_print_e ||
         spec->el_print_me || spec->el_print_peeq || spec->el_print_cent ||
-        spec->el_print_coord ||
+        spec->el_print_coord || spec->el_print_ener || spec->el_print_else ||
+        spec->el_print_evol ||
         contact_print || section_print) {
         if (write_text(file, "\n                        S T E P       1\n\n\n"
                              "                                INCREMENT     1\n")
@@ -1223,6 +1352,13 @@ int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
             return status;
         }
     }
+    if (spec->el_print_ener) {
+        status = write_dat_energy_density(model, spec, result,
+                                          spec->step_time, file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
     if (spec->el_print_cent) {
         status = write_dat_centrifugal(model, spec, spec->step_time, file,
                                        error);
@@ -1244,12 +1380,31 @@ int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
             return status;
         }
     }
+    if (spec->el_print_else && spec->el_print_totals == 0) {
+        status = write_dat_static_element_block(
+            model, spec, result, spec->step_time,
+            result->element_internal_energy,
+            "internal energy (element, energy)", file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (spec->el_print_evol && spec->el_print_totals == 0) {
+        status = write_dat_static_element_block(
+            model, spec, result, spec->step_time, result->element_volume,
+            "volume (element, volume)", file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
     if (section_print) {
         preceding_print = (spec->node_print_u || spec->node_print_rot ||
                            spec->node_print_nt || spec->node_print_rf ||
                            spec->el_print_s || spec->el_print_e ||
                            spec->el_print_me || spec->el_print_peeq ||
-                           spec->el_print_cent || spec->el_print_coord) ? 1 : 0;
+                           spec->el_print_cent || spec->el_print_coord ||
+                           spec->el_print_ener || spec->el_print_else ||
+                           spec->el_print_evol) ? 1 : 0;
         status = write_dat_section_prints(model, spec, result,
                                           preceding_print, file, error);
         if (status != CCX_OK) {

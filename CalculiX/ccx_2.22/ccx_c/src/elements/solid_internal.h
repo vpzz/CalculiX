@@ -28,6 +28,11 @@ extern const CcxQuadraturePoint tri1_rule_points[1];
 extern const CcxQuadraturePoint tri3_rule_points[3];
 extern const CcxQuadraturePoint wedge6_rule_points[6];
 extern const CcxQuadraturePoint wedge15_rule_points[12];
+/*
+ * C3D20 完全积分单元由 20 节点二次温度插值构造三线性近似温度时，
+ * 27 个积分点对 20 个节点温度的权重表（按积分点、节点顺序存储）。
+ */
+extern const double solid_c3d20_temperature_weights[27][20];
 extern const CcxQuadraturePoint quad4_rule_points[4];
 extern const CcxQuadraturePoint quad1_rule_points[1];
 extern const CcxQuadraturePoint hex1_rule_points[1];
@@ -63,7 +68,11 @@ int solid_material_full_matrix(const CcxSolidGeometry *geometry,
                                const double point_coordinates[3],
                                double full_matrix[36], CcxError *error);
 void solid_point_coordinates(const CcxSolidGeometry *geometry, const CcxSolidShape *shape, double point[3]);
-double solid_point_temperature(const CcxSolidGeometry *geometry, const CcxSolidShape *shape);
+double solid_point_temperature(const CcxSolidGeometry *geometry,
+                               const CcxSolidShape *shape, int point_index);
+double solid_point_temperature_values(const CcxSolidGeometry *geometry,
+                                      const CcxSolidShape *shape,
+                                      int point_index, const double values[]);
 int solid_point_thermal_strain(const CcxSolidGeometry *geometry,
                                const CcxMaterial *material,
                                double point_temperature,

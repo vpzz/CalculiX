@@ -81,6 +81,7 @@ int main(int argc, char **argv)
     test_plane8r_modal_dynamic_buckling();
     test_solid_nodal_thickness_modules();
     test_solid_nodal_thickness_static_modal();
+    test_stage98_solid_energy();
     if (g_solid_failures != 0) {
         fprintf(stderr, "实体测试失败：%d/%d 项检查未通过\n",
                 g_solid_failures, g_solid_checks);
