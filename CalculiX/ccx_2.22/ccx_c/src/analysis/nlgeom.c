@@ -207,6 +207,13 @@ static int nl_validate_geometry(const CcxModel *model,
                 return error->code;
             }
         }
+        if (has_contact_constraint &&
+            info->category != CCX_CATEGORY_SOLID) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "接触或绑定只支持三维实体或二维实体单元：%" PRId64,
+                          element->id);
+            return error->code;
+        }
         if (info->category == CCX_CATEGORY_SOLID && info->dimension == 2) {
             if (spec->nlgeom) {
                 if (!nl_solid_2d_nlgeom_supported(element->type)) {
@@ -233,10 +240,37 @@ static int nl_validate_geometry(const CcxModel *model,
                     return error->code;
                 }
                 if (has_contact_constraint) {
-                    ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                                  "二维实体的几何非线性暂不支持接触或绑定：%" PRId64,
-                                  element->id);
-                    return error->code;
+                    if (has_tied_constraint) {
+                        ccx_error_set(
+                            error, CCX_ERR_UNSUPPORTED, 0,
+                            "二维实体的几何非线性接触或绑定暂不支持"
+                            "绑定（TIE）：%"
+                            PRId64,
+                            element->id);
+                        return error->code;
+                    }
+                    if (material_nonlinear) {
+                        ccx_error_set(
+                            error, CCX_ERR_UNSUPPORTED, 0,
+                            "二维实体的几何非线性接触或绑定暂不支持"
+                            "材料非线性：%"
+                            PRId64,
+                            element->id);
+                        return error->code;
+                    }
+                    if (element->section_index >= 0 &&
+                        (size_t)element->section_index <
+                            (size_t)model->section_count &&
+                        model->sections[element->section_index]
+                                .orientation_index != CCX_INDEX_NONE) {
+                        ccx_error_set(
+                            error, CCX_ERR_UNSUPPORTED, 0,
+                            "二维实体的几何非线性接触或绑定暂不支持"
+                            "材料方向：%"
+                            PRId64,
+                            element->id);
+                        return error->code;
+                    }
                 }
             } else if (has_material_nonlinear &&
                        !nl_solid_2d_material_supported(element->type)) {
@@ -902,6 +936,20 @@ static int nl_solve_increment(CcxNlWorkspace *workspace,
             double external_norm = nl_vector_norm(
                 workspace->external_free, workspace->free_count);
             force_norm = fmax(force_norm, external_norm);
+            /*
+             * 仅施加指定位移的接触模型在自由方程上没有外载荷，收敛时
+             * 自由方程内力趋近于零；以接触罚刚度计算残差时坐标舍入误差
+             * 会形成绝对噪声底。此处用整体内力（含固定自由度反力）的
+             * 小比例作为力尺度下限，避免收敛判据严格于机器噪声。
+             */
+            if (external_norm <= 1.0e-14 &&
+                workspace->contact.pair_count > 0) {
+                double internal_global_norm = nl_vector_norm(
+                    workspace->internal_global,
+                    workspace->global_dof_count);
+                force_norm =
+                    fmax(force_norm, 1.0e-2 * internal_global_norm);
+            }
         }
         force_norm = fmax(force_norm, 1.0e-12);
         tolerance = 1.0e-8 * force_norm + 1.0e-12;

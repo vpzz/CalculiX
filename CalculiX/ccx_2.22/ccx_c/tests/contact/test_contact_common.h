@@ -137,6 +137,10 @@ void test_contact_2d_parser_and_areas(void);
 void test_contact_2d_rejections(void);
 void test_contact_2d_blocks(void);
 void test_contact_2d_sliding_gap_output(void);
+void test_contact_2d_nlgeom_validation(void);
+void test_contact_2d_nlgeom_tilted_compression(void);
+void test_contact_2d_nlgeom_axisym_and_small_load(void);
+void test_contact_2d_nlgeom_friction_and_output(void);
 void test_contact_stage103_cels_frd_parity(void);
 
 #endif /* TEST_CONTACT_COMMON_H */

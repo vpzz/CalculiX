@@ -832,3 +832,8 @@ make -C CalculiX/ccx_2.22/ccx_c test
 
 - 修改生产文件：`src/input/input_section.c`（`handle_solid_section` 三维/节点厚度材料前向引用延迟、二维实体厚度可选标志、延迟分支移除材料提前检查）、`src/input/input.c`（二维实体多余厚度数据行错误消息、`*FREQUENCY` 第 4 个逗号字段明确拒绝）。未新增生产 `.c`/公共头。
 - 修改测试/脚本：`tests/compare_solid_examples.py`（926 行，新增 `axiplane` 按算例容差、forces 块解析、`compare_forces_block`/`compare_frequency_table`/`compare_frd_direct` 与对应主分支）、`tests/run_official_solids.sh`（循环追加 12 个官方算例）、`tests/core/test_core_plane8r.c`（省略厚度改默认 1.0 正例）、新增 `tests/core/test_core_stage104.c`（86 行）、`tests/core/test_core_common.h`、`tests/core/test_core_main.c`、`Makefile`（加入新测试源）。所有新增/修改文件低于约 1500 行（`src/input/input.c`、`input_section.c` 为既有超长文件延续）；未修改旧 `CalculiX/ccx_2.22/src/`、旧 `test/` 或仓库其他文件。
+
+## 阶段105 二维 NLGEOM 接触源码与测试布局
+
+- 修改生产文件：`include/contact.h`（186 行，`CcxContactWorkspace` 新增 `u_scratch` 位移暂存数组）、`src/contact/contact_internal.h`（24 行，新增 `contact_update_slave_areas` 声明）、`src/contact/contact_geometry.c`（1521 行，二维线边/单元面/从节点面积函数增加 `u_global` 当前构型参数，新增参考/当前面积内部实现与 `contact_compute_slave_areas`/`contact_update_slave_areas` 包装）、`src/contact/contact.c`（1412 行，新增二维 NLGEOM 数值一致切线辅助、`contact_refresh_slave_areas` 当前面积刷新与切线调用、释放 `u_scratch`）、`src/analysis/nlgeom.c`（1401 行，放开二维 NLGEOM 非绑定接触校验、新增 2D TIE/材料非线性/材料方向/非实体接触拒绝、仅指定位移接触收敛力尺度下限）；未新增生产 `.c`/公共头文件。
+- 修改测试：`tests/contact/test_contact_2d.c`（646 行，旧二维 NLGEOM 接触拒绝改为绑定拒绝）、`tests/contact/test_contact_common.h`（146 行，新增 4 个测试声明）、`tests/contact/test_contact_main.c`（61 行，登记调用）、`Makefile`（379 行，加入新测试源）；新增 `tests/contact/test_contact_2d_nlgeom.c`（370 行，4 个测试函数）。所有新增/修改文件保持低于约 1500 行（`src/contact/contact_geometry.c` 1521 行为既有超长文件延续）；未修改旧 `CalculiX/ccx_2.22/src/`、旧 `test/` 或仓库其他文件；官方脚本/计数未改。

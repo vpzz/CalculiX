@@ -808,3 +808,11 @@
 - 已支持补齐：`*SOLID SECTION` 三维/节点厚度截面的材料与单元集前向引用（均延迟至输入末尾解析）；CPS/CPE 二维平面实体厚度数据行可省略并按默认厚度 `1.0` 处理（一行数据仍取给定值，多行拒绝）。
 - 新增明确拒绝：`*FREQUENCY` 数据行第 4 个逗号字段（旧程序后续显式动力选择质量缩放最小增量）明确报未实现；`*DYNAMIC` 显式零最小/最大增量的旧程序默认语义、`*NODE FILE,GLOBAL=`/`OUTPUT=2D`、梁截面 `*EL FILE,SECTION FORCES`、`C3D8I`/`T2D2`/`T3D3`、面-面/MORTAR/接触动力/二维 NLGEOM 接触、优化/灵敏度、循环对称、耦合温度/流体/声学、子模型/重启/预应力/改进网格等仍不支持，相关官方候选未接入。
 - 官方候选未接入限制：`planestress3`、`section4`、`shell2`、`shell3`、`beamtor`、`swing`、`simplebeampipe4`、`membrane1/2/3`、`disconnect`、`zerocoeff`、`largerot1`、`beamb`、`beamnlmpc`、`beamfsms`、`beampic/is`、`beamb2`、`beamf4`、`shellf2`、`shell6/7` 系列、`contact1/3/6`、`beamnlt`、`achtel2/9/29/cas` 等因参考展开/离散/剪应变约定差异、既有从节点面积近似、高阶模态差异、求解器选项/未支持组合或严格集合校验保持跳过；未修改既有容差（仅 `axiplane` 新增按算例 `stress_rel 3e-4`）与既有参考口径。`*FREQUENCY` 选择性质量缩放、`*DYNAMIC` 零增量默认语义与梁 `OUTPUT=2D` 仍未实现。
+
+## 阶段105 二维/轴对称 NLGEOM 接触限制更新
+
+- 新增支持：二维平面应变/平面应力/轴对称全部已支持实体（含 4R/8R）的 `*STEP,NLGEOM` 非绑定节点-面接触，沿用 HARD/LINEAR/EXPONENTIAL/TABULAR、Coulomb 摩擦、`*CLEARANCE`、接触能/力与 DAT/FRD 接触输出；当前构型投影/法向/间隙/面积与几何一致切线及既有增量/回退/线搜索/历史框架。
+- 仍明确拒绝：二维 `*TIE`/TIED 接触对；二维 NLGEOM 接触与塑性/循环硬化/蠕变/超弹性/泡沫/Johnson-Cook、温度载荷/热膨胀、各向异性/正交/工程常数弹性、二维材料方向、二维/三维混合接触、非实体单元接触；线性静力/预载后第二分析步、动力、模态、屈曲、稳态与二维接触组合限制保持。
+- 语义限制：二维从节点面积采用 lumped tributary 长度乘当前厚度或当前 `2*pi*r`（与轴对称单元一致节点力分布在有限网格上存在离散差异）；三维 NLGEOM 接触保持既有参考从节点面积（未随变形缩放），与二维当前测度语义不同但保持既有三维回归；二维 NLGEOM 接触数值切线保持从节点面积不变且采用有限差分步长/间隙限幅，间隙接近零或未激活时回退材料切线；二维摩擦滑动在无其他横向约束的刚体平移模式上可能切线奇异（库仑滑动切向零切线），既有全局约束/载荷组合限制保持。
+- 接触输出仅非线性静力最终状态，逐增量输出、`*CONTACT FILE` 非 CELS 力分量、TOTALS 等既有输出限制保持；二维接触与各向同性温度相关弹性/膨胀、节点厚度以外组合仍拒绝。官方二维接触算例（`ring1`–`ring4`、`bolt`、`plate`、`thread`）因面-面接触/NLGEOM 耦合温度/TIE/PRE-TENSION/EQUATION 等未支持组合未接入。
+- 计数与验证：自建断言 52625→52679 项（`test_contact` 780→834，+54，其余不变）；普通干净构建完整 `make test`、ASan/UBSan 完整 `make test`（无 sanitizer 报错）、恢复普通干净构建再次完整 `make test` 均通过；未创建提交或推送。

@@ -850,3 +850,9 @@
 
 - 未引入任何新的外部数值库、线程、OpenMP 或 pthread；仍只使用 SPOOLES、ARPACK 与 C 标准库。解析修改仅涉及既有输入状态机（延迟截面队列复用、二维厚度可选分支、`*FREQUENCY` 数据行原始逗号字段扫描），无新增数值算法或持久动态数组。
 - 测试/脚本：`tests/compare_solid_examples.py` 新增 forces 块解析、特征值表比较与 FRD 直接节点比较均仅使用 Python 标准库（`math`/`sys`/`pathlib`）；`tests/run_official_solids.sh` 仅在既有循环追加 12 个算例；新增 `tests/core/test_core_stage104.c`（86 行）仅使用既有测试框架与标准库。索引/计数保持 64 位整数、实数 double、字节数 `size_t`。
+
+## 阶段105 二维 NLGEOM 接触数值实现登记
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；仍只使用 SPOOLES、ARPACK 与 C 标准库（`sqrt`/`fabs`/`isfinite`/`malloc`/`free`/`memcpy` 等）。接触几何仍用 2/3 节点线边 Gauss 积分和 1D Newton 投影；二维 NLGEOM 切线在 `src/contact/contact.c` 用中心差分数值微分（每个从节点对每个局部 x/y 自由度做 ± 扰动评估，最多 `2*2*4=16` 次额外接触律评估），计算量随从节点局部节点数线性增加，不新增线性求解器或迭代算法。
+- 内存与所有权：`CcxContactWorkspace` 新增 `double *u_scratch` 位移暂存数组，按 `model->node_count*6` 在首次需要二维 NLGEOM 接触切线时惰性分配，在 `ccx_contact_workspace_free` 释放；扰动评估恢复基准位移与试验状态；`slave_areas` 在 `contact_compute_slave_areas_internal` 中复用/清零并按当前构型刷新，无额外持久数组；索引和计数使用 64 位整数、实数 double、字节数 `size_t`。
+- 测试：新增 `tests/contact/test_contact_2d_nlgeom.c`（370 行）仅使用既有接触测试框架与 C 标准库，无第三方依赖；未修改官方比较脚本或新增第三方依赖。

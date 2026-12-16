@@ -42,6 +42,7 @@ void ccx_contact_workspace_free(CcxContactWorkspace *workspace)
         }
         free(workspace->ties);
     }
+    free(workspace->u_scratch);
     memset(workspace, 0, sizeof(*workspace));
 }
 
@@ -933,6 +934,183 @@ int ccx_contact_evaluate_node(const CcxModel *model,
 }
 
 /*
+ * 在给定局部节点力数组中查找指定节点的三个力分量。
+ * node_count：局部节点数量；nodes：局部节点索引数组；
+ * forces：局部节点力数组；node：待查节点索引；result：输出三个分量；
+ * 未找到时输出零。函数修改 result。
+ */
+static void contact_local_force_lookup(
+    ccx_int node_count, const ccx_int *nodes,
+    double forces[CCX_CONTACT_MAX_LOCAL_NODES][3], ccx_int node,
+    double result[3])
+{
+    ccx_int i;
+    int a;
+
+    result[0] = 0.0;
+    result[1] = 0.0;
+    result[2] = 0.0;
+    for (i = 0; i < node_count; ++i) {
+        if (nodes[i] == node) {
+            for (a = 0; a < 3; ++a) {
+                result[a] = forces[i][a];
+            }
+            return;
+        }
+    }
+}
+
+/*
+ * 在位移暂存数组中对单个节点分量施加偏移并重新评估接触节点力。
+ * workspace：接触工作区；cache：当前接触对缓存；slave_index：从节点序号；
+ * node：被扰动节点索引；component：被扰动平移分量；base_value：原始位移；
+ * delta：位移偏移量；perturbed_count：输出局部节点数；perturbed_nodes、
+ * perturbed_force：输出扰动后的局部节点及节点力；error：错误对象。
+ * 函数暂时修改 workspace->u_scratch 并在返回前恢复；扰动调用会覆写该接触
+ * 对的试验状态，由调用方统一恢复基准试验状态。
+ * 返回值：成功返回 CCX_OK，接触评估失败返回相应错误码。
+ */
+static int contact_dimension2_shifted_force(
+    CcxContactWorkspace *workspace, CcxContactPairCache *cache,
+    ccx_int slave_index, ccx_int node, int component, double base_value,
+    double delta, ccx_int *perturbed_count,
+    ccx_int perturbed_nodes[CCX_CONTACT_MAX_LOCAL_NODES],
+    double perturbed_force[CCX_CONTACT_MAX_LOCAL_NODES][3],
+    CcxError *error)
+{
+    CcxContactNodeState perturbed_trial;
+    double perturbed_tangent[CCX_CONTACT_LOCAL_DOFS]
+                            [CCX_CONTACT_LOCAL_DOFS];
+    int status;
+
+    workspace->u_scratch[node * 6 + component] = base_value + delta;
+    *perturbed_count = 0;
+    status = contact_evaluate_node_law(
+        workspace->model, cache->master_surface,
+        cache->slave_nodes[slave_index], workspace->u_scratch,
+        &cache->committed[slave_index], workspace->finite_sliding,
+        cache->slave_areas[slave_index], cache->normal_stiffness,
+        cache->pressure_law, cache->exponential_beta,
+        cache->exponential_p0, cache->exponential_c0,
+        cache->linear_epsilon, cache->linear_c0, cache->tabular_points,
+        cache->tabular_count,
+        cache->slave_gap_shift != NULL
+            ? cache->slave_gap_shift[slave_index]
+            : 0.0,
+        cache->friction_enabled, cache->friction_coefficient,
+        cache->friction_stiffness, 0, cache->dimension2,
+        &perturbed_trial, perturbed_count, perturbed_nodes,
+        perturbed_force, perturbed_tangent, error);
+    workspace->u_scratch[node * 6 + component] = base_value;
+    return status;
+}
+
+/*
+ * 用中心差分计算二维 NLGEOM 接触节点在当前构型下的局部一致切线。
+ * workspace：接触工作区；cache：当前接触对缓存；slave_index：从节点序号；
+ * u_global：当前整体位移向量；local_node_count：基准局部节点数；
+ * local_nodes：基准局部节点索引，从节点在前、主面节点在后；
+ * tangent：输出局部切线矩阵；error：错误对象。
+ * 数值微分保持从节点代表面积不变，计入主面投影、权重、法向随当前构型的
+ * 变化以及接触律与摩擦的响应；基准试验状态在返回前恢复。基准状态未激活
+ * 或间隙接近零时保留调用方已计算的接触材料切线。
+ * 返回值：成功返回 CCX_OK，扰动评估失败或内存不足返回相应错误码。
+ */
+static int contact_dimension2_nlgeom_tangent(
+    CcxContactWorkspace *workspace, CcxContactPairCache *cache,
+    ccx_int slave_index, const double *u_global,
+    ccx_int local_node_count,
+    ccx_int local_nodes[CCX_CONTACT_MAX_LOCAL_NODES],
+    double tangent[CCX_CONTACT_LOCAL_DOFS][CCX_CONTACT_LOCAL_DOFS],
+    CcxError *error)
+{
+    size_t scratch_count =
+        (size_t)workspace->model->node_count * 6;
+    CcxContactNodeState saved_trial;
+    ccx_int row_node;
+    int status;
+
+    if (workspace->u_scratch == NULL) {
+        workspace->u_scratch = (double *)malloc(
+            (scratch_count > 0 ? scratch_count : 1) * sizeof(double));
+        if (workspace->u_scratch == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配接触数值切线位移暂存数组失败");
+            return error->code;
+        }
+    }
+    memcpy(workspace->u_scratch, u_global,
+           (scratch_count > 0 ? scratch_count : 1) * sizeof(double));
+    saved_trial = cache->trial[slave_index];
+    if (!saved_trial.active || saved_trial.gap >= -1.0e-11) {
+        return CCX_OK;
+    }
+    memset(tangent, 0,
+           CCX_CONTACT_LOCAL_DOFS * CCX_CONTACT_LOCAL_DOFS *
+               sizeof(**tangent));
+    for (row_node = 0; row_node < local_node_count; ++row_node) {
+        ccx_int node = local_nodes[row_node];
+        int component;
+
+        for (component = 0; component < 2; ++component) {
+            double base_value = workspace->u_scratch[node * 6 + component];
+            double step = 1.0e-8 * (1.0 + fabs(base_value));
+            double gap_scale = 0.25 * (-saved_trial.gap);
+            ccx_int plus_count = 0;
+            ccx_int minus_count = 0;
+            ccx_int plus_nodes[CCX_CONTACT_MAX_LOCAL_NODES];
+            ccx_int minus_nodes[CCX_CONTACT_MAX_LOCAL_NODES];
+            double plus_force[CCX_CONTACT_MAX_LOCAL_NODES][3];
+            double minus_force[CCX_CONTACT_MAX_LOCAL_NODES][3];
+            ccx_int check_node;
+
+            if (step > gap_scale) {
+                step = gap_scale;
+            }
+            status = contact_dimension2_shifted_force(
+                workspace, cache, slave_index, node, component,
+                base_value, step, &plus_count, plus_nodes, plus_force,
+                error);
+            if (status != CCX_OK) {
+                cache->trial[slave_index] = saved_trial;
+                return status;
+            }
+            status = contact_dimension2_shifted_force(
+                workspace, cache, slave_index, node, component,
+                base_value, -step, &minus_count, minus_nodes, minus_force,
+                error);
+            if (status != CCX_OK) {
+                cache->trial[slave_index] = saved_trial;
+                return status;
+            }
+            for (check_node = 0; check_node < local_node_count;
+                 ++check_node) {
+                double plus[3];
+                double minus[3];
+                int force_component;
+
+                contact_local_force_lookup(
+                    plus_count, plus_nodes, plus_force,
+                    local_nodes[check_node], plus);
+                contact_local_force_lookup(
+                    minus_count, minus_nodes, minus_force,
+                    local_nodes[check_node], minus);
+                for (force_component = 0; force_component < 2;
+                     ++force_component) {
+                    tangent[check_node * 3 + force_component]
+                           [row_node * 3 + component] =
+                        (plus[force_component] -
+                         minus[force_component]) /
+                        (2.0 * step);
+                }
+            }
+        }
+    }
+    cache->trial[slave_index] = saved_trial;
+    return CCX_OK;
+}
+
+/*
  * 计算并累加单个绑定锚点的罚函数贡献。
  * workspace：接触工作区；anchor：绑定锚点；u_global：整体位移向量；
  * tangent_needed：是否需要切线；force_sink、entry_sink：装配回调；
@@ -1000,10 +1178,43 @@ static int contact_assemble_tie_anchor(const CcxContactWorkspace *workspace,
 }
 
 /*
+ * 在 NLGEOM 下按当前位移构型刷新二维接触对的从节点代表面积。
+ * workspace：接触工作区；u_global：整体位移向量；error：错误对象。
+ * 仅对非绑定二维接触对在 finite_sliding（NLGEOM）路径更新面积；
+ * 三维接触保持既有参考面积约定，小应变接触不调用本函数。
+ * 返回值：成功返回 CCX_OK，二维线边或轴对称半径无效返回相应错误码。
+ */
+static int contact_refresh_slave_areas(CcxContactWorkspace *workspace,
+                                       const double *u_global,
+                                       CcxError *error)
+{
+    int pair_index;
+
+    if (!workspace->finite_sliding) {
+        return CCX_OK;
+    }
+    for (pair_index = 0; pair_index < workspace->pair_count; ++pair_index) {
+        CcxContactPairCache *cache = &workspace->pairs[pair_index];
+        int status;
+
+        if (cache->tied || !cache->dimension2 || cache->slave_count <= 0) {
+            continue;
+        }
+        status = contact_update_slave_areas(workspace->model, cache, u_global,
+                                            error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
  * 装配全部接触对与绑定在当前位移下的残差内力和切线贡献。
  * workspace：接触工作区；u_global：整体位移向量；tangent_needed：是否需要切线；
  * force_sink：内力累加回调；entry_sink：切线条目累加回调；sink_context：
- * 回调上下文；error：错误对象。函数同时更新所有接触从节点的试验状态。
+ * 回调上下文；error：错误对象。NLGEOM 下先按当前构型刷新二维从节点面积，
+ * 再更新全部接触从节点的试验状态。
  * 返回值：成功返回 CCX_OK，接触投影失败返回相应错误码。
  */
 int ccx_contact_assemble(CcxContactWorkspace *workspace,
@@ -1014,6 +1225,12 @@ int ccx_contact_assemble(CcxContactWorkspace *workspace,
 {
     int pair_index;
     int tie_index;
+    int status;
+
+    status = contact_refresh_slave_areas(workspace, u_global, error);
+    if (status != CCX_OK) {
+        return status;
+    }
 
     for (pair_index = 0; pair_index < workspace->pair_count; ++pair_index) {
         CcxContactPairCache *cache = &workspace->pairs[pair_index];
@@ -1028,7 +1245,6 @@ int ccx_contact_assemble(CcxContactWorkspace *workspace,
             double tangent[CCX_CONTACT_LOCAL_DOFS]
                           [CCX_CONTACT_LOCAL_DOFS];
             ccx_int local_node_count = 0;
-            int status;
             ccx_int i;
 
             status = contact_evaluate_node_law(
@@ -1052,6 +1268,16 @@ int ccx_contact_assemble(CcxContactWorkspace *workspace,
                 force, tangent, error);
             if (status != CCX_OK) {
                 return status;
+            }
+            if (tangent_needed && entry_sink != NULL &&
+                local_node_count > 0 && workspace->finite_sliding &&
+                cache->dimension2) {
+                status = contact_dimension2_nlgeom_tangent(
+                    workspace, cache, slave_index, u_global,
+                    local_node_count, local_nodes, tangent, error);
+                if (status != CCX_OK) {
+                    return status;
+                }
             }
             for (i = 0; i < local_node_count; ++i) {
                 int c;

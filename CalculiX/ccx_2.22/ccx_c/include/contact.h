@@ -123,6 +123,7 @@ typedef struct CcxContactWorkspace {
     int tie_count;                      /* 绑定缓存数量。 */
     CcxTieCache *ties;                  /* 绑定缓存数组。 */
     double tie_stiffness;               /* 绑定罚刚度。 */
+    double *u_scratch;                  /* NLGEOM 二维接触数值切线用位移暂存数组。 */
 } CcxContactWorkspace;
 
 /*

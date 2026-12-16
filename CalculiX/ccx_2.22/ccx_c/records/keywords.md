@@ -310,3 +310,9 @@
 
 - `*SOLID SECTION`：二维平面应力/应变实体（CPS/CPE）的厚度数据行现为可选：省略时采用默认厚度 `1.0`（与旧程序二维展开缺省一致），提供一行时取给定正厚度，多行仍明确报错（多余数据行错误消息更新为“二维实体截面最多一行厚度数据”）；轴对称可选行为与 CAX 角度数据行规则不变；三维实体无数据行规则不变。材料定义后置（`*SOLID SECTION` 位于 `*MATERIAL` 之前）的三维/节点厚度截面现在与单元集前向引用一致地在输入末尾解析，材料或集合最终不存在仍明确报错；二维带数据行截面的材料前向引用仍按既有即时解析规则报错。
 - `*FREQUENCY`：数据行为 1～3 个逗号字段（特征值数量、可选频率下界、可选频率上界），保持原有范围校验、`STORAGE` 与求解规则；逗号第 4 字段（旧程序为后续显式动力选择质量缩放最小增量 `tmin`）尚未实现，现明确报“*FREQUENCY 数据行第四字段（显式动力选择质量缩放最小增量）尚未实现”，不再因空字段压缩被静默当作第二字段解析；仅含尾随逗号的 1～3 字段行保持兼容。历史关键字表原文保留，以本节为准。
+
+## 阶段105 二维 NLGEOM 节点-面接触关键字组合
+
+- `*STEP,NLGEOM`：二维平面应变/平面应力/轴对称实体（`CPE3/CPE4/CPE4R/CPE6/CPE8/CPE8R`、`CPS3/CPS4/CPS4R/CPS6/CPS8/CPS8R`、`CAX3/CAX4/CAX4R/CAX6/CAX8/CAX8R`）与既有节点-面接触对、`*SURFACE BEHAVIOR`（HARD/LINEAR/EXPONENTIAL/TABULAR）、`*FRICTION`、`*CLEARANCE` 组合现允许几何非线性静力；`*CONTACT PRINT`/`*CONTACT FILE` 的 CDIS/CSTR/CELS/CNUM/CF/CFN/CFS 在 NLGEOM 下输出当前构型状态。
+- 明确拒绝组合：二维 `*TIE`（含 TIED 接触对）与 `*STEP,NLGEOM`；二维 NLGEOM 接触与 `*PLASTIC`/`*CYCLIC HARDENING`/`*CREEP`/`*HYPERELASTIC`/`*HYPERFOAM`/`*RATE DEPENDENT` Johnson-Cook、`*TEMPERATURE`/`*EXPANSION`、各向异性/正交各向异性/工程常数弹性、二维材料方向 `*ORIENTATION`、二维/三维实体混合接触、非实体单元接触；既有二维小应变接触与三维 NLGEOM 接触组合规则保持。
+- 未新增关键字或选项；二维 NLGEOM 接触仍仅作用于非线性静力（`*STATIC`/`*STEP,NLGEOM`）路径，线性静力预载后第二分析步、动力、模态、屈曲、稳态与二维接触组合限制保持。

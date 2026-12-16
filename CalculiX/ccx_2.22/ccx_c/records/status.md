@@ -840,3 +840,12 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 解析兼容修复：三维/节点厚度 `*SOLID SECTION` 支持材料与单元集前向引用延迟解析（仍不存在时明确报错）；CPS/CPE 二维平面实体厚度数据行省略时按默认厚度 `1.0`；`*FREQUENCY` 数据行第 4 个逗号字段（后续显式动力选择质量缩放最小增量）明确报未实现。
 - 计数与验证：官方算例 100→112 个、脚本实际 PASS 比较 208→230 项、`make test` 总 PASS 行 212→234（含阶段9集成检查 4 行）；自建断言 `test_core` 3288→3298（+10），合计 52615→52625（+10），其余测试程序计数不变。普通干净构建完整 `make test`、ASan/UBSan 完整 `make test`（退出码 0 无 sanitizer 报错）、恢复普通干净构建再次完整 `make test` 均通过；阶段9集成检查 4 组通过；更新 records 各文件与根目录计划第10节；未创建提交或推送。
 - 跳过与剩余限制：参考展开/离散/剪应变约定差异、既有从节点面积近似（`contact1/3/6`）、高阶屈曲模态差异、NLGEOM+MPC 应力差异、`*FREQUENCY` 选择性质量缩放、迭代求解器选项、`SOLVER=MATRIXSTORAGE`、壳 `OUTPUT=2D`/旋转边界、面-面/MORTAR/接触动力/二维 NLGEOM 接触、多步/循环对称/优化/热流/CFD 等候选保持跳过并记录原因；既有容差与参考口径未改（仅新增 `axiplane` 算例项）。
+
+## 阶段105 二维/轴对称实体几何非线性（NLGEOM）节点-面接触完成状态（最近一次验证）
+
+- 阶段105已完成：在阶段100二维/轴对称节点-面接触基础上放开全部二维实体（CPE*/CPS*/CAX* 3/4/4R/6/8/8R）线弹性 `*STEP,NLGEOM` 非绑定接触非线性静力，沿用 HARD/LINEAR/EXPONENTIAL/TABULAR、Coulomb 摩擦、接触能/力和既有增量/Newton/线搜索/回退/历史框架；当前构型投影/法向/切向/间隙、平面厚度或节点厚度及轴对称当前 `2*pi*r` 从节点面积、当前构型接触输出和二维有限滑动数值一致切线均已实现。
+- 入口/限制：二维绑定（TIE）、二维 NLGEOM 与材料非线性（塑性/循环/蠕变/超弹性/泡沫/JC）、温度载荷、各向异性/材料方向、二维/三维混合、非实体接触仍明确拒绝；既有二维小应变接触与三维 NLGEOM 接触（含 `contact1/3/6` 运行路径及 `contacts` 回归测试）保持既有行为（三维保持参考从节点面积）；二维 NLGEOM 无接触、二维材料非线性与既有全部测试回归通过。
+- 测试与计数：新增 `tests/contact/test_contact_2d_nlgeom.c`（370 行，4 个测试函数）并登记 `tests/contact/test_contact_common.h`、`test_contact_main.c` 与 `Makefile`；更新 `tests/contact/test_contact_2d.c` 绑定拒绝用例。`test_contact` 780→834（+54），自建断言合计 52625→52679（+54）；其余 `test_core` 3298、`test_solids` 11727、`test_structures` 12184、`test_eigen` 1990、`test_nlgeom` 6644、`test_material` 6586、`test_dynamics` 6827、`test_beam_section` 78、`test_hyperelastic` 2511 不变。
+- 官方算例：官方二维接触算例（`ring1`–`ring4`、`bolt`、`plate`、`thread`）依赖面-面接触、耦合温度位移、TIE/PRE-TENSION/EQUATION/多步等未支持组合，仍不可接入；保持官方算例 112 个、脚本实际 PASS 比较 230 项、`make test` 总 PASS 行 234（含阶段9集成检查 4 行），未修改官方脚本/计数。
+- 验证：普通干净构建完整 `make test`（234 PASS 行）通过；ASan/UBSan（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）完整 `make test` 退出码 0 无 sanitizer 报错；恢复普通干净构建再次完整 `make test` 通过；阶段9集成检查 4 组通过；更新 records 各文件与根目录计划第10节；未创建提交或推送。
+- 剩余限制：二维绑定/材料非线性/温度/各向异性/材料方向与接触组合拒绝；二维从节点面积为当前 lumped tributary×厚度/当前 `2*pi*r`（与轴对称离散一致但仍为节点集总测度）；二维切线为保持面积不变的有限差分一致切线并在小间隙回退材料切线；二维摩擦滑动无横向约束刚体平移模式可能奇异；三维 NLGEOM 接触面积仍为参考约定；接触输出仅最终状态及既有 `*CONTACT FILE`/逐增量限制保持。
