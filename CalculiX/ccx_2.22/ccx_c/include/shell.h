@@ -17,6 +17,10 @@
  * 材料局部方向；material_axes[a][j] 为材料局部轴 j 在壳局部坐标 a 方向的
  * 方向余弦（第 j 列为材料轴 j 在壳局部坐标系中的单位向量），无方向时为
  * 单位阵。
+ * material_cylindrical_defined 非零表示壳截面方向为
+ * *ORIENTATION,SYSTEM=CYLINDRICAL；此时不设置常量 material_axes，逐积分点
+ * 材料轴由积分点整体坐标按圆柱轴定义计算：material_axis_origin 为轴线上
+ * 一点（整体坐标），material_axis_direction 为归一化轴向单位向量。
  */
 typedef struct CcxShellGeometry {
     CcxElementType type;                    /* S3、S4、S4R、S6、S8 或 S8R。 */
@@ -31,6 +35,9 @@ typedef struct CcxShellGeometry {
     double node_xy[CCX_MAX_ELEMENT_NODES][2]; /* 节点局部平面坐标。 */
     int has_material_axes;                  /* 非零表示材料轴已由截面方向设置。 */
     double material_axes[3][3];             /* 材料局部轴在壳局部坐标中的方向余弦。 */
+    int material_cylindrical_defined;       /* 非零表示使用圆柱坐标系材料方向。 */
+    double material_axis_origin[3];         /* 圆柱轴线上一点（整体坐标）。 */
+    double material_axis_direction[3];      /* 归一化圆柱轴向单位向量。 */
 } CcxShellGeometry;
 
 int ccx_shell_geometry_init(CcxElementType type,
@@ -61,12 +68,18 @@ int ccx_shell_geometry_set_material_axes(CcxShellGeometry *geometry,
 int ccx_shell_geometry_set_orientation(CcxShellGeometry *geometry,
                                        const double orientation_axes[9],
                                        CcxError *error);
+int ccx_shell_geometry_set_cylindrical_orientation(
+    CcxShellGeometry *geometry, const double axis_origin[3],
+    const double axis_direction[3], CcxError *error);
 int ccx_shell_geometry_apply_section_orientation(
     const CcxModel *model, const CcxElement *element,
     const CcxSection *section, CcxShellGeometry *geometry,
     CcxError *error);
 void ccx_shell_geometry_material_rotation(const CcxShellGeometry *geometry,
                                           double rotation[9]);
+int ccx_shell_geometry_material_rotation_at(
+    const CcxShellGeometry *geometry, const double point_global[3],
+    double rotation[9], CcxError *error);
 int ccx_shell_thickness_at(const CcxShellGeometry *geometry,
                            double r, double s, double *thickness,
                            CcxError *error);

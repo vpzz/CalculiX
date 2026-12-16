@@ -254,7 +254,8 @@ int ccx_shell_centrifugal_load(const CcxShellGeometry *geometry,
  * error：错误对象。返回值：成功返回 CCX_OK，输入或材料无效返回错误码。
  * 热应变作用于面内膜分量 (εxx,εyy,γxy)，取局部热应变分量
  * [strain[0],strain[1],strain[3]]（strain[3] 为工程剪应变），等效载荷为
- * 积分点膜矩阵转置乘热应力再乘厚度；材料轴固定为壳局部坐标轴。
+ * 积分点膜矩阵转置乘热应力再乘厚度；材料方向按该积分点整体坐标求取（矩形
+ * 常量或圆柱逐点径向/环向/轴向），热应变按同一点旋转矩阵变换到壳局部坐标。
  */
 int ccx_shell_thermal_load(const CcxShellGeometry *geometry,
                            const CcxMaterial *material,
@@ -295,10 +296,6 @@ int ccx_shell_thermal_load(const CcxShellGeometry *geometry,
                       material->name);
         return error->code;
     }
-    status = shell_plane_stress_matrix(geometry, material, dm, error);
-    if (status != CCX_OK) {
-        return status;
-    }
     if (!shell_rule(geometry->type, 0, &points, &count)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "壳单元类型不支持");
         return error->code;
@@ -308,6 +305,7 @@ int ccx_shell_thermal_load(const CcxShellGeometry *geometry,
     for (p = 0; p < count; ++p) {
         double weight;
         double jacobian_check = 0.0;
+        double point_global[3];
 
         status = shell_strain_matrices(geometry, points[p].natural[0],
                                        points[p].natural[1], bm, bb, bs,
@@ -322,12 +320,19 @@ int ccx_shell_thermal_load(const CcxShellGeometry *geometry,
             return status;
         }
         (void)jacobian_check;
+        shell_shape_global_point(geometry, shape, point_global);
+        status = shell_plane_stress_matrix(
+            geometry, material, point_global, dm, error);
+        if (status != CCX_OK) {
+            return status;
+        }
         delta_temperature = 0.0;
         for (i = 0; i < geometry->node_count; ++i) {
             delta_temperature += shape[i] * nodal_temperature_change[i];
         }
-        status = shell_thermal_strain(geometry, material, delta_temperature,
-                                      thermal_strain, error);
+        status = shell_thermal_strain(
+            geometry, material, point_global, delta_temperature,
+            thermal_strain, error);
         if (status != CCX_OK) {
             return status;
         }

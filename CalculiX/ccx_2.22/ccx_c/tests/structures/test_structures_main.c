@@ -49,6 +49,7 @@ int main(int argc, char *argv[])
     test_shell_orientation_parser();
     test_shell_orientation_analytic();
     test_shell_orientation_distribution_thermal_modal();
+    test_shell_orientation_cylindrical();
     if (g_struct_failures == 0) {
         printf("结构单元测试通过：%d 项检查\n", g_struct_checks);
     } else {

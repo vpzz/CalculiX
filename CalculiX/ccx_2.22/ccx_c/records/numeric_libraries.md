@@ -686,3 +686,10 @@
 - 阶段76未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数（`sqrt`/`fabs`/`isfinite` 等）。壳材料方向旋转复用 `src/materials/material.c` 的 `ccx_elastic_matrix_rotate`（6x6/四阶张量 Voigt 展开与对称化/正定校验）与 `ccx_elastic_thermal_strain_rotate`（对称张量热应变旋转），不新增矩阵分解或求解器；壳旋转后平面应力缩聚与 3x3 Cholesky 对称正定校验为 `src/elements/shell.c` 中常量规模标量运算（约 O(6^4+3^3)），无动态分配。
 - 新增 `src/elements/shell_orientation.c` 仅做 3x3 正交矩阵构造/校验/查询与热应变包装，无外部积分或线性代数库；`CcxShellGeometry` 增加固定大小 3x3 数组与标志，无内存分配变化；各路径（`build_shell_geometry`、`dyn_build_shell_geometry`、`nlgeom_kinematics.c`）复用既有几何构造流程，复杂度与原壳单元一致。官方比较脚本/Python 依赖未修改，未新增 OpenMP/pthread 或第三方库。
 - 测试 `tests/structures/test_structures_shell_orientation.c` 仅使用 C 标准库 `stdio`/`math`/`string` 与既有断言框架，无新增外部库。
+
+
+## 阶段77壳截面圆柱材料方向数值实现登记
+
+- 阶段77未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数（`sqrt`/`fabs`/`isfinite` 等）。圆柱方向局部基构造与旋转矩阵 `Q=S*M` 为常量 3x3 标量运算（约 O(3^3)），每积分点一次；材料矩阵旋转与热应变旋转复用 `src/materials/material.c` 的 `ccx_elastic_matrix_rotate`/`ccx_elastic_thermal_strain_rotate`，壳平面应力缩聚与 Cholesky 对称正定校验复用 `src/elements/shell.c` 常量规模标量运算，无新增矩阵分解或动态分配。
+- `include/shell.h` 的 `CcxShellGeometry` 仅增加固定大小 3 分量轴数组与标志位，内存大小变化为常量、无动态内存分配；`shell_shape_global_point` 由既有形函数与 `node_xy`/`axes`/`origin` 做 O(n_node) 插值得到积分点整体坐标；`ccx_shell_stiffness`/`ccx_shell_thermal_load`/`ccx_shell_integration_results` 在每个积分点多计算一次或两次 3x3 旋转与 6x6 旋转缩聚（每单元积分点数为 1～9 固定小量），总体复杂度仍与既有壳单元积分相当，无全局状态或线程。官方比较脚本/Python 依赖未修改。
+- 测试 `tests/structures/test_structures_shell_orientation.c` 仅使用 C 标准库与既有断言框架，无新增外部库。

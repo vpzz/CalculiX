@@ -579,3 +579,12 @@
 - 保留/明确拒绝：圆柱方向 `SYSTEM=CYLINDRICAL` 与壳组合在输入、模型接口和几何构造明确报错；`*SHELL SECTION,COMPOSITE`/层合/多层壳、非平面壳、壳材料方向随变形更新仍不支持；壳各向异性弹性或 ORTHO/ANISO 膨胀与 NLGEOM/材料非线性/接触/绑定组合保持拒绝；`*ORIENTATION` 额外旋转与分布规则既有校验保持；`*SOLID SECTION` 方向行为不变。
 - 仍不支持/边界：横向剪切仍为旋转后 `D_xz,xz`/`D_yz,yz` 平均标量，不含完整 2x2 耦合或 `D_xz,yz` 项；壳结果仍只输出中面膜应力/总膜应变（无弯曲/横向剪应力/局部坐标输出）；壳膜热响应仅取面内 `αxx/αyy/αxy`（`αzz/αxz/αyz` 不参与）；温度相关各向异性材料须经既有单元平均温度解析副本求值，直接未解析调用明确报错；方向仅在单元级按分布覆盖选择，不支持随坐标/变形变化的分量方向。官方参考集无仅用已支持功能的壳截面方向独立算例（`shell4.inp` 依赖 `COMPOSITE` 层合壳），未新增官方自动算例，保持官方算例 51 个、脚本实际 PASS 比较 111 项、`make test` 总 PASS 行 115（含阶段9集成检查 4 行）。
 - 计数与验证：自建断言 49208→49238 项（`test_structures` 11851→11881，+30，其余不变）；普通干净构建完整 `make test`、ASan/UBSan 完整 `make test`（退出码 0 无 sanitizer 报错）、恢复普通干净构建再次完整 `make test` 均通过；未创建提交或推送。
+
+
+## 阶段77壳截面圆柱材料方向限制更新
+
+本节记录阶段77对壳截面引用 `*ORIENTATION,SYSTEM=CYLINDRICAL` 的扩展与限制变化；阶段76“壳圆柱方向明确拒绝”的限制按本节更新，历史原文保留。
+
+- 新增支持：`*SHELL SECTION,ORIENTATION=圆柱方向名` 接受已定义 `SYSTEM=CYLINDRICAL` 方向；轴点/轴向解析、归一化、长度 `>1e-12`、退化/非有限/额外旋转/`*DISTRIBUTION` 分布引用等校验沿用阶段53规则与模型方向查询；`*SHELL SECTION,COMPOSITE`/未知方向/非法选项保持拒绝，`*SOLID SECTION` 圆柱方向不变。`CcxShellGeometry` 新增 `material_cylindrical_defined`、`material_axis_origin` 与 `material_axis_direction` 保存圆柱轴原点/归一化轴向与系统标记，不设置常量 `material_axes`；无方向/矩形/分布保持原常量方向。逐积分点材料旋转 `ccx_shell_geometry_material_rotation_at` 按积分点整体坐标（平壳中面 `origin+ξ axes[0]+η axes[1]`）构造径向/环向/轴向整体基并按 `Q=S*M` 旋转到壳局部坐标，近轴 `<1e-10` 回退与实体阶段53一致。各向异性/正交/工程常数壳刚度、横向剪切模量、膜/弯/剪与钻转项、ORTHO/ANISO 膨胀热应变、热载荷与积分点结果逐积分点求 `Q` 并旋转/缩聚；各向同性壳结果不变；质量/重力/离心不依赖方向。
+- 保留/明确拒绝：壳 `COMPOSITE`/层合/多层壳、非平面壳仍不支持；壳材料方向随变形更新仍不支持（圆柱方向按参考构型积分点坐标固定，NLGEOM 不更新径向/环向轴）；圆柱方向带额外旋转与引用 `*DISTRIBUTION` 仍按阶段53拒绝；壳各向异性弹性或 ORTHO/ANISO 膨胀与 NLGEOM、材料非线性、接触/绑定组合保持拒绝；横向剪切仍为旋转后 `D_xz,xz`/`D_yz,yz` 平均标量、不含完整 2x2 耦合；结果仍只输出中面膜应力/总膜应变；壳膜热响应仅取面内 `αxx/αyy/αxy`；温度相关各向异性材料须经既有单元平均温度解析副本；近轴 `<1e-10` 回退方向为任意约定，径向/环向刚度不同时跨阈值方向不连续（与旧程序/阶段53一致）。官方 `test/*.inp` 含 `SYSTEM=CYLINDRICAL` 的仅 `coupling3.inp`/`cyl.inp`（耦合 `ORIENTATION` 未支持），无独立壳圆柱方向算例，未新增官方自动算例，保持官方算例 51 个、脚本实际 PASS 比较 111 项、`make test` 总 PASS 行 115（含阶段9集成检查 4 行）。
+- 计数与验证：自建断言 49238→49264 项（`test_structures` 11881→11907，+26，其余不变）；普通干净构建完整 `make test`、ASan/UBSan 完整 `make test`（退出码 0 无 sanitizer 报错）、恢复普通干净构建再次完整 `make test` 均通过；未创建提交或推送。

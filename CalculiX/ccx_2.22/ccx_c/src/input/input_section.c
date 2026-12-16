@@ -1102,7 +1102,7 @@ int handle_beam_section(CcxParserState *state, const CcxKeyword *keyword)
  * state：解析器状态；keyword：关键字结构。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  * OFFSET 必须为有限数，默认 0；非零 OFFSET 可与 NODAL THICKNESS 组合；
- * ORIENTATION 必须引用已定义的矩形常量方向或分布方向，圆柱方向明确拒绝。
+ * ORIENTATION 必须引用已定义的材料方向（矩形常量、分布或圆柱方向）。
  */
 int handle_shell_section(CcxParserState *state, const CcxKeyword *keyword)
 {
@@ -1159,12 +1159,6 @@ int handle_shell_section(CcxParserState *state, const CcxKeyword *keyword)
         if (orientation_index == CCX_INDEX_NONE) {
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                           "*SHELL SECTION 引用了不存在的材料方向：%s",
-                          orientation_option);
-            return state->error->code;
-        }
-        if (state->model->orientations[orientation_index].system != 1) {
-            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "壳单元不支持圆柱坐标系材料方向：%s",
                           orientation_option);
             return state->error->code;
         }

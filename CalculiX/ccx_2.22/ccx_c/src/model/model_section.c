@@ -1011,8 +1011,8 @@ int ccx_model_add_shell_section_nodal_offset(CcxModel *model,
  * *NODAL THICKNESS 的逐节点厚度；offset：中面相对参考面的有符号偏移比例
  * （厚度分数）；orientation_index：材料方向数组索引，CCX_INDEX_NONE 表示
  * 材料轴等于壳局部坐标轴；error：错误对象。
- * 返回值：成功返回 CCX_OK；方向索引越界、方向为圆柱坐标系或截面参数无效
- * 返回相应错误码。壳只接受矩形常量或分布方向；名义厚度始终为正，非零偏移
+ * 返回值：成功返回 CCX_OK；方向索引越界或截面参数无效返回相应错误码。
+ * 壳接受矩形常量/分布方向与圆柱坐标系方向；名义厚度始终为正，非零偏移
  * 可与节点厚度组合，积分点偏移距离为 offset 乘局部插值厚度。
  */
 int ccx_model_add_shell_section_oriented(CcxModel *model,
@@ -1045,12 +1045,6 @@ int ccx_model_add_shell_section_oriented(CcxModel *model,
             orientation_index >= model->orientation_count) {
             ccx_error_set(error, CCX_ERR_INPUT, 0,
                           "壳截面引用了不存在的材料方向");
-            return error->code;
-        }
-        if (model->orientations[orientation_index].system != 1) {
-            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "壳单元不支持圆柱坐标系材料方向：%s",
-                          model->orientations[orientation_index].name);
             return error->code;
         }
     }

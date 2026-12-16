@@ -193,6 +193,32 @@ int shell_point_basis(const CcxShellGeometry *geometry, double r, double s,
 }
 
 /*
+ * 由壳几何、形函数和局部平面坐标计算积分点中面整体坐标。
+ * geometry：壳几何；shape：长度 node_count 的形状函数；point：输出整体
+ * 坐标，按 origin + ξ*axes[0] + η*axes[1] 计算（平壳中面，局部 z=0）。
+ * 线性与二次壳均通过节点局部平面坐标 node_xy 的形函数插值得到面内点，
+ * 供圆柱材料方向按参考构型积分点坐标求径向/环向/轴向局部基。
+ */
+void shell_shape_global_point(const CcxShellGeometry *geometry,
+                              const double *shape, double point[3])
+{
+    double local_x = 0.0;
+    double local_y = 0.0;
+    int i;
+    int k;
+
+    for (i = 0; i < geometry->node_count; ++i) {
+        local_x += shape[i] * geometry->node_xy[i][0];
+        local_y += shape[i] * geometry->node_xy[i][1];
+    }
+    for (k = 0; k < 3; ++k) {
+        point[k] = geometry->origin[k] +
+                   local_x * geometry->axes[0][k] +
+                   local_y * geometry->axes[1][k];
+    }
+}
+
+/*
  * 查询壳单元在自然坐标 (r,s) 处的有效厚度。
  * geometry：壳几何；r、s：自然坐标；thickness：输出插值厚度；
  * error：错误对象。返回值：成功返回 CCX_OK，几何或厚度无效返回错误码。
@@ -490,18 +516,21 @@ void ccx_shell_local_to_global(const CcxShellGeometry *geometry,
 /*
  * 形成壳局部坐标下的平面应力 3x3 材料矩阵。
  * geometry：壳几何，含可选的截面材料方向局部基；material：线弹性材料，
- * 允许各向同性及各向异性/正交各向异性/工程常数；matrix：输出 xx、yy、xy
- * 顺序的 3x3 矩阵；error：错误对象。
+ * 允许各向同性及各向异性/正交各向异性/工程常数；point_global：积分点
+ * 整体坐标（仅圆柱方向使用，矩形/无方向可为 NULL）；matrix：输出 xx、yy、
+ * xy 顺序的 3x3 矩阵；error：错误对象。
  * 返回值：成功返回 CCX_OK，材料无效、温度未解析或缩聚失败返回相应错误码。
  * 各向同性材料保持既有平面应力结果且不受 ORIENTATION 影响；各向异性材料
  * 无材料方向时保持阶段73按材料轴即壳局部轴的平面应力缩聚结果；有方向时
- * 取完整 6x6 材料矩阵，按材料轴到壳局部轴的旋转 Q 经 ccx_elastic_matrix_rotate
- * 旋转到壳局部坐标，再按 σzz=0 缩聚得到面内 3x3 矩阵（Voigt 面内索引
- * xx/yy/xy 为 0/1/3）；面内剪切-正应力耦合保留。温度相关各向异性材料必须
- * 由调用方先按单元平均温度解析成材料副本，未解析时明确报错。
+ * 取完整 6x6 材料矩阵，按该积分点材料轴到壳局部轴的旋转 Q（矩形常量或
+ * 圆柱逐点径向/环向/轴向）经 ccx_elastic_matrix_rotate 旋转到壳局部坐标，
+ * 再按 σzz=0 缩聚得到面内 3x3 矩阵（Voigt 面内索引 xx/yy/xy 为 0/1/3）；
+ * 面内剪切-正应力耦合保留。温度相关各向异性材料必须由调用方先按单元平均
+ * 温度解析成材料副本，未解析时明确报错。
  */
 int shell_plane_stress_matrix(const CcxShellGeometry *geometry,
                               const CcxMaterial *material,
+                              const double *point_global,
                               double matrix[3][3], CcxError *error)
 {
     static const int in_plane[3] = {0, 1, 3};
@@ -523,7 +552,8 @@ int shell_plane_stress_matrix(const CcxShellGeometry *geometry,
         return error->code;
     }
     if (!ccx_material_is_anisotropic_elastic(material) ||
-        !geometry->has_material_axes) {
+        (!geometry->has_material_axes &&
+         !geometry->material_cylindrical_defined)) {
         status = ccx_elastic_solid_matrix(material, 2, 0, full, error);
         if (status != CCX_OK) {
             return status;
@@ -551,7 +581,11 @@ int shell_plane_stress_matrix(const CcxShellGeometry *geometry,
         int c;
 
         memcpy(full, material->elastic_matrix, sizeof(full));
-        ccx_shell_geometry_material_rotation(geometry, rotation);
+        status = ccx_shell_geometry_material_rotation_at(
+            geometry, point_global, rotation, error);
+        if (status != CCX_OK) {
+            return status;
+        }
         status = ccx_elastic_matrix_rotate(full, rotation, rotated, error);
         if (status != CCX_OK) {
             return status;
@@ -624,19 +658,20 @@ int shell_plane_stress_matrix(const CcxShellGeometry *geometry,
 
 /*
  * 求壳单元横向剪切与钻转稳定使用的等效剪切模量。
- * geometry：壳几何；material：已按温度解析的线弹性材料；shear：输出等效
- * 剪切模量；error：错误对象。
+ * geometry：壳几何；material：已按温度解析的线弹性材料；point_global：
+ * 积分点整体坐标（仅圆柱方向使用）；shear：输出等效剪切模量；error：错误对象。
  * 返回值：成功返回 CCX_OK，材料无效、温度未解析或剪切刚度非正/非有限
  * 返回相应错误码。
  * 各向同性材料按 G=E/(2(1+ν)) 计算，与既有壳结果完全一致且不受材料方向
  * 影响；各向异性/正交各向异性/工程常数材料从材料 6x6 刚度矩阵取横向剪切
  * 对角元 D_xz,xz（索引 4*6+4）与 D_yz,yz（索引 5*6+5）的算术平均作为等效
- * 剪切模量；截面有材料方向时先按同一旋转矩阵 Q 旋转到壳局部坐标再取对角元，
- * 无方向或各向同性极限下退化为阶段73既有公式。温度相关各向异性材料必须
- * 已由调用方解析到单元平均温度。
+ * 剪切模量；截面有材料方向（矩形常量或圆柱逐点）时先按该积分点同一旋转
+ * 矩阵 Q 旋转到壳局部坐标再取对角元，无方向或各向同性极限下退化为阶段73
+ * 既有公式。温度相关各向异性材料必须已由调用方解析到单元平均温度。
  */
 static int shell_shear_modulus(const CcxShellGeometry *geometry,
-                               const CcxMaterial *material, double *shear,
+                               const CcxMaterial *material,
+                               const double *point_global, double *shear,
                                CcxError *error)
 {
     double value;
@@ -656,12 +691,17 @@ static int shell_shear_modulus(const CcxShellGeometry *geometry,
                           material->name);
             return error->code;
         }
-        if (geometry->has_material_axes) {
+        if (geometry->has_material_axes ||
+            geometry->material_cylindrical_defined) {
             double rotation[9];
             double rotated[36];
             int status;
 
-            ccx_shell_geometry_material_rotation(geometry, rotation);
+            status = ccx_shell_geometry_material_rotation_at(
+                geometry, point_global, rotation, error);
+            if (status != CCX_OK) {
+                return status;
+            }
             status = ccx_elastic_matrix_rotate(material->elastic_matrix,
                                                rotation, rotated, error);
             if (status != CCX_OK) {
@@ -780,6 +820,8 @@ int shell_strain_matrices(const CcxShellGeometry *geometry,
  * error：错误对象。返回值：成功返回 CCX_OK，失败返回相应错误码。
  * 刚度在积分点按局部厚度 t(ξ)、偏移距离 e(ξ) 及膜/钻转矩阵的 de/dx、de/dy
  * 项直接装配，再变换到整体坐标；零偏移和常偏移分别退化为阶段21/23结果。
+ * 材料方向在各积分点按该点整体坐标求取，矩形方向为常量，圆柱方向为逐点
+ * 径向/环向/轴向，故膜/弯曲/钻转矩阵与横向剪切模量均逐积分点形成。
  */
 int ccx_shell_stiffness(const CcxShellGeometry *geometry,
                         const CcxMaterial *material, double *stiffness,
@@ -813,18 +855,10 @@ int ccx_shell_stiffness(const CcxShellGeometry *geometry,
         ccx_error_set(error, CCX_ERR_MODEL, 0, "壳单元刚度输入无效");
         return error->code;
     }
-    status = shell_plane_stress_matrix(geometry, material, dm, error);
-    if (status != CCX_OK) {
-        return status;
-    }
     for (i = 0; i < 3; ++i) {
         for (j = 0; j < 3; ++j) {
             ds[i][j] = 0.0;
         }
-    }
-    status = shell_shear_modulus(geometry, material, &shear_modulus, error);
-    if (status != CCX_OK) {
-        return status;
     }
     dof_count = geometry->node_count * 6;
     memset(local, 0, sizeof(local));
@@ -847,10 +881,22 @@ int ccx_shell_stiffness(const CcxShellGeometry *geometry,
             double jacobian_check = 0.0;
             double point_thickness;
             double point_offset;
+            double point_global[3];
             double offset_gradient[2] = {0.0, 0.0};
             status = shell_point_basis(geometry, points[p].natural[0],
                                        points[p].natural[1], shape, dshape,
                                        &jacobian_check, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            shell_shape_global_point(geometry, shape, point_global);
+            status = shell_plane_stress_matrix(
+                geometry, material, point_global, dm, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            status = shell_shear_modulus(
+                geometry, material, point_global, &shear_modulus, error);
             if (status != CCX_OK) {
                 return status;
             }
@@ -914,6 +960,7 @@ int ccx_shell_stiffness(const CcxShellGeometry *geometry,
         double dshape[CCX_MAX_ELEMENT_NODES][2];
         double jacobian_check = 0.0;
         double point_thickness;
+        double point_global[3];
         status = shell_strain_matrices(geometry, points[p].natural[0],
                                        points[p].natural[1], bm, bb, bs,
                                        &jacobian, error);
@@ -923,6 +970,12 @@ int ccx_shell_stiffness(const CcxShellGeometry *geometry,
         status = shell_point_basis(geometry, points[p].natural[0],
                                    points[p].natural[1], shape, dshape,
                                    &jacobian_check, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        shell_shape_global_point(geometry, shape, point_global);
+        status = shell_shear_modulus(
+            geometry, material, point_global, &shear_modulus, error);
         if (status != CCX_OK) {
             return status;
         }
@@ -1260,7 +1313,8 @@ static void shell_transform_result(const double axes[3][3],
  * points：输出积分点结果数组；point_capacity：数组容量；point_count：输出积分点数；
  * error：错误对象。返回值：成功返回 CCX_OK，失败返回相应错误码。
  * 膜应变由含偏移和厚度导数项的膜矩阵直接作用于参考面局部节点位移求得，
- * 因此对变厚度偏移壳仍保持中面膜应力/总膜应变定义。
+ * 因此对变厚度偏移壳仍保持中面膜应力/总膜应变定义；材料方向与热应变在
+ * 每个积分点按该点整体坐标求取。
  */
 int ccx_shell_integration_results(const CcxShellGeometry *geometry,
                                   const CcxMaterial *material,
@@ -1296,15 +1350,27 @@ int ccx_shell_integration_results(const CcxShellGeometry *geometry,
         ccx_error_set(error, CCX_ERR_MEMORY, 0, "壳积分点结果容量不足");
         return error->code;
     }
-    status = shell_plane_stress_matrix(geometry, material, dm, error);
-    if (status != CCX_OK) {
-        return status;
-    }
     for (p = 0; p < rule_count; ++p) {
+        double jacobian_check = 0.0;
+        double point_global[3];
+
         status = shell_strain_matrices(geometry,
                                        rule_points[p].natural[0],
                                        rule_points[p].natural[1],
                                        bm, bb, bs, &jacobian, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        status = shell_point_basis(geometry, rule_points[p].natural[0],
+                                   rule_points[p].natural[1], shape,
+                                   dshape, &jacobian_check, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        (void)jacobian_check;
+        shell_shape_global_point(geometry, shape, point_global);
+        status = shell_plane_stress_matrix(
+            geometry, material, point_global, dm, error);
         if (status != CCX_OK) {
             return status;
         }
@@ -1319,15 +1385,6 @@ int ccx_shell_integration_results(const CcxShellGeometry *geometry,
             thermal_strain[i] = 0.0;
         }
         if (nodal_temperature_change != NULL) {
-            double jacobian_check = 0.0;
-            status = shell_point_basis(geometry,
-                                       rule_points[p].natural[0],
-                                       rule_points[p].natural[1], shape,
-                                       dshape, &jacobian_check, error);
-            if (status != CCX_OK) {
-                return status;
-            }
-            (void)jacobian_check;
             delta_temperature = 0.0;
             for (i = 0; i < geometry->node_count; ++i) {
                 delta_temperature +=
@@ -1341,9 +1398,9 @@ int ccx_shell_integration_results(const CcxShellGeometry *geometry,
                               material->name);
                 return error->code;
             }
-            status = shell_thermal_strain(geometry, material,
-                                          delta_temperature, thermal_strain,
-                                          error);
+            status = shell_thermal_strain(
+                geometry, material, point_global, delta_temperature,
+                thermal_strain, error);
             if (status != CCX_OK) {
                 return status;
             }
