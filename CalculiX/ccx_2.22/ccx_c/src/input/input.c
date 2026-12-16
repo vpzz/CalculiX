@@ -601,7 +601,7 @@ static int finish_block(CcxParserState *state)
         } else if (state->section_data_optional) {
             if (state->block_data_count > 1) {
                 ccx_error_set(state->error, CCX_ERR_INPUT, line,
-                              "*SOLID SECTION 轴对称截面最多一行厚度数据");
+                              "*SOLID SECTION 二维实体截面最多一行厚度数据");
                 status = state->error->code;
             } else if (state->block_data_count == 0) {
                 status = ccx_model_add_section_oriented(
@@ -976,6 +976,23 @@ static int process_data_line(CcxParserState *state, char *line)
     }
     line_length = strlen(line);
     trailing_comma = (line_length > 0 && line[line_length - 1] == ',');
+    if (state->block == BLOCK_FREQUENCY) {
+        const char *cursor = line;
+        int field_index = 1;
+        while (*cursor != '\0') {
+            if (*cursor == ',') {
+                ++field_index;
+            } else if (field_index > 3 &&
+                       !isspace((unsigned char)*cursor)) {
+                ccx_error_set(
+                    state->error, CCX_ERR_UNSUPPORTED, state->line,
+                    "*FREQUENCY 数据行第四字段（显式动力选择质量缩放最小"
+                    "增量）尚未实现");
+                return state->error->code;
+            }
+            ++cursor;
+        }
+    }
     if (state->block == BLOCK_SHELL_SECTION && state->shell_composite) {
         status = parse_shell_composite_data(state, line);
         if (status == CCX_OK) {

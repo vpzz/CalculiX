@@ -151,6 +151,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_stage98.c \
 	tests/core/test_core_stage101.c \
 	tests/core/test_core_stage103.c \
+	tests/core/test_core_stage104.c \
 	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_HEADER = tests/solids/test_solids_common.h

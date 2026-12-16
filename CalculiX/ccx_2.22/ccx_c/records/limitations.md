@@ -802,3 +802,9 @@
 - `*CONTACT FILE,CELS` 复核：阶段71已支持的分量解析/预载复位/FRD 标量块保持，阶段103将 FRD CELS 节点行顺序对齐为旧程序接触单元逆序（接触对索引降序、同对从节点号降序；同节点多条状态仍合并为一行，旧程序多接触对/多接触单元同节点可能输出重复行，此处保留阶段71合并约定），`CNUM`/`CF`/`CFN`/`CFS` 仍明确报未实现；仅非线性静力最终状态、仅法向接触弹簧能、无摩擦切向/滑移能量、二维/轴对称按阶段100测度的限制保持。
 - 官方批次跳过原因：`contact1`/`contact3`/`contact6` 可完整运行并生成结果，但三维节点从面代表面积沿用既有近似约定（仅累加与主面初始投影法向相对侧相邻面，旧程序累加节点全部相邻外部实体面），导致 `contact1` 单元平均应力约 1.0%、`contact3`/`contact6` 位移约 0.13%/0.31% 超出既有接触比较容差；未改变接触面积语义与既有容差，故未接入 `run_official_nlgeom.sh`。`beamnlt` 的 NLGEOM 热膨胀静力在当前线搜索中失败（`*STEP,NLGEOM` 热膨胀 C3D20R 既有求解限制，非密度解析问题），未接入。
 - 温度相关 `*DENSITY`：已用于解析/模型保存、材料温度解析、特征值（含预载温度）实体质量、实体温度场质量、静力与动力学重力/离心载荷密度；复合壳各层 `shell_composite_area_density` 与未解析温度场的其他单元质量仍按材料首点/解析密度处理，动力/稳态路径无温度场时按初始温度解析；暂不提供密度温度数据与温度相关其他材料参数的额外组合校验。`beamft` 已接入并 PASS；官方 `coupling1`/`coupling2` 接入 SECTION PRINT 比较并 PASS。
+
+## 阶段104 官方批次与截面/频率解析限制更新
+
+- 已支持补齐：`*SOLID SECTION` 三维/节点厚度截面的材料与单元集前向引用（均延迟至输入末尾解析）；CPS/CPE 二维平面实体厚度数据行可省略并按默认厚度 `1.0` 处理（一行数据仍取给定值，多行拒绝）。
+- 新增明确拒绝：`*FREQUENCY` 数据行第 4 个逗号字段（旧程序后续显式动力选择质量缩放最小增量）明确报未实现；`*DYNAMIC` 显式零最小/最大增量的旧程序默认语义、`*NODE FILE,GLOBAL=`/`OUTPUT=2D`、梁截面 `*EL FILE,SECTION FORCES`、`C3D8I`/`T2D2`/`T3D3`、面-面/MORTAR/接触动力/二维 NLGEOM 接触、优化/灵敏度、循环对称、耦合温度/流体/声学、子模型/重启/预应力/改进网格等仍不支持，相关官方候选未接入。
+- 官方候选未接入限制：`planestress3`、`section4`、`shell2`、`shell3`、`beamtor`、`swing`、`simplebeampipe4`、`membrane1/2/3`、`disconnect`、`zerocoeff`、`largerot1`、`beamb`、`beamnlmpc`、`beamfsms`、`beampic/is`、`beamb2`、`beamf4`、`shellf2`、`shell6/7` 系列、`contact1/3/6`、`beamnlt`、`achtel2/9/29/cas` 等因参考展开/离散/剪应变约定差异、既有从节点面积近似、高阶模态差异、求解器选项/未支持组合或严格集合校验保持跳过；未修改既有容差（仅 `axiplane` 新增按算例 `stress_rel 3e-4`）与既有参考口径。`*FREQUENCY` 选择性质量缩放、`*DYNAMIC` 零增量默认语义与梁 `OUTPUT=2D` 仍未实现。

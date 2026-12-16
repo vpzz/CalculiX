@@ -890,12 +890,6 @@ int handle_solid_section(CcxParserState *state,
             }
         }
         if (set_index == CCX_INDEX_NONE || has_pending_element) {
-            if (ccx_model_find_material(state->model, material) ==
-                CCX_INDEX_NONE) {
-                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                              "截面引用了不存在的材料：%s", material);
-                return state->error->code;
-            }
             snprintf(state->section_elset, sizeof(state->section_elset),
                      "%s", elset);
             snprintf(state->section_material, sizeof(state->section_material),
@@ -954,22 +948,44 @@ int handle_solid_section(CcxParserState *state,
     if (nodal_thickness) {
         state->section_needs_data = 0;
         state->section_data_optional = 0;
+        if (ccx_model_find_material(state->model, material) ==
+            CCX_INDEX_NONE) {
+            state->section_pending = 1;
+            status = append_pending_section(state, elset, material,
+                                            offset_value, orientation_index,
+                                            1, state->error);
+            if (status != CCX_OK) {
+                stamp_error_line(state);
+                return status;
+            }
+        }
         begin_block(state, BLOCK_SOLID_SECTION);
         return CCX_OK;
     }
     state->section_needs_data = (info->dimension != 3);
     state->section_data_optional =
-        (info->category == CCX_CATEGORY_SOLID &&
-         ccx_element_type_is_axisymmetric(info->type))
+        (info->category == CCX_CATEGORY_SOLID && info->dimension == 2)
             ? 1
             : 0;
     if (!state->section_needs_data) {
-        status = ccx_model_add_section_oriented(
-            state->model, elset, material, 1.0, offset_value,
-            orientation_index, state->error);
-        stamp_error_line(state);
-        if (status != CCX_OK) {
-            return status;
+        if (ccx_model_find_material(state->model, material) ==
+            CCX_INDEX_NONE) {
+            state->section_pending = 1;
+            status = append_pending_section(state, elset, material,
+                                            offset_value, orientation_index,
+                                            0, state->error);
+            if (status != CCX_OK) {
+                stamp_error_line(state);
+                return status;
+            }
+        } else {
+            status = ccx_model_add_section_oriented(
+                state->model, elset, material, 1.0, offset_value,
+                orientation_index, state->error);
+            stamp_error_line(state);
+            if (status != CCX_OK) {
+                return status;
+            }
         }
     }
     begin_block(state, BLOCK_SOLID_SECTION);

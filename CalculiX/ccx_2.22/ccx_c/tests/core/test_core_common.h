@@ -143,5 +143,6 @@ void test_stage98_energy_boundary(void);
 void test_stage101_membrane_parser(void);
 void test_stage103_density_temperature(void);
 void test_stage103_contact_file_cels_parser(void);
+void test_stage104_section_defaults(void);
 
 #endif /* TEST_CORE_COMMON_H */

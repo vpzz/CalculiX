@@ -50,6 +50,12 @@ CASE_TOLERANCES = {
     "beamnh": {
         "disp_rel": 3.0e-3,
     },
+    # axiplane 官方参考将 CAX8/CPS8 混合模型按三维厚度层展开，本实现按二维
+    # 原始网格积分；位移无参考，单元平均应力/应变显著差异约 2.4e-4，
+    # 仅放宽应力/应变相对容差至 3e-4。
+    "axiplane": {
+        "stress_rel": 3.0e-4,
+    },
 }
 
 # 这些算例的单元平均应力参考来自三维展开梁截面分布，与一维梁应力输出
@@ -169,7 +175,7 @@ def parse_dat_blocks(path):
             if stripped.startswith("forces"):
                 if kind is not None:
                     blocks[kind] = rows
-                kind = None
+                kind = "forces"
                 rows = []
                 continue
             fields = stripped.split()
@@ -195,6 +201,8 @@ def parse_dat_blocks(path):
                 continue
             if kind == "disp" and len(numbers) == 4:
                 rows.append((int(numbers[0]), numbers[1:]))
+            elif kind == "forces" and len(numbers) == 4:
+                rows.append((int(numbers[0]), numbers[1:4]))
             elif kind == "energy_density" and len(numbers) == 3:
                 rows.append((int(numbers[0]), int(numbers[1]),
                              [numbers[2]]))
@@ -781,6 +789,95 @@ def compare_thermal_frd(case, ref_path, out_path):
           f"最大绝对差 {max_abs:.3e}，显著值最大相对差 {max_rel:.3e}")
 
 
+def compare_forces_block(case, ref_path, out_path):
+    """比较 .dat 中 forces 节点反力块。"""
+    ref_blocks = parse_dat_blocks(ref_path)
+    out_blocks = parse_dat_blocks(out_path)
+    if "forces" not in ref_blocks or "forces" not in out_blocks:
+        raise RuntimeError(".dat 缺少 forces 块")
+    ref_map = {node: values for node, values in ref_blocks["forces"]}
+    out_map = {node: values for node, values in out_blocks["forces"]}
+    if set(ref_map) != set(out_map):
+        raise RuntimeError(".dat forces 节点集合不一致")
+    max_abs = 0.0
+    max_rel = 0.0
+    for node in sorted(ref_map):
+        compare_number_lists(ref_map[node], out_map[node], 1.0e-8, 1.0e-6,
+                             f"{case} 节点 {node} 反力")
+        for ref_value, out_value in zip(ref_map[node], out_map[node]):
+            diff = abs(out_value - ref_value)
+            if diff > max_abs:
+                max_abs = diff
+            if abs(ref_value) > 1.0e-8:
+                rel = diff / abs(ref_value)
+                if rel > max_rel:
+                    max_rel = rel
+    print(f"PASS {case} .dat forces 块与官方参考一致："
+          f"最大绝对差 {max_abs:.3e}，显著值最大相对差 {max_rel:.3e}")
+
+
+def compare_frequency_table(case, ref_path, out_path):
+    """比较仅含特征值表的频率分析 .dat 输出。"""
+    ref_rows = parse_eigen_dat_table(ref_path)
+    out_rows = parse_eigen_dat_table(out_path)
+    if not ref_rows or len(ref_rows) != len(out_rows):
+        raise RuntimeError(
+            f"{case} 特征值表行数不一致：官方 {len(ref_rows)}，"
+            f"输出 {len(out_rows)}")
+    max_abs = 0.0
+    max_rel = 0.0
+    for (ref_mode, ref_values), (out_mode, out_values) in zip(
+            ref_rows, out_rows):
+        if ref_mode != out_mode:
+            raise RuntimeError(f"{case} 模态号不一致")
+        compare_number_lists(ref_values, out_values, 1.0e-8, 1.0e-4,
+                             f"{case} 模态 {ref_mode}")
+        for ref_value, out_value in zip(ref_values, out_values):
+            diff = abs(out_value - ref_value)
+            if diff > max_abs:
+                max_abs = diff
+            if abs(ref_value) > 1.0e-8:
+                rel = diff / abs(ref_value)
+                if rel > max_rel:
+                    max_rel = rel
+    print(f"PASS {case} .dat 特征值表与官方参考一致："
+          f"最大绝对差 {max_abs:.3e}，显著值最大相对差 {max_rel:.3e}")
+
+
+def compare_frd_direct(case, ref_path, out_path):
+    """按相同节点号直接比较 FRD 节点位移和应力/应变块（无厚度层聚合）。"""
+    ref_nodes, ref_results = parse_frd(ref_path)
+    out_nodes, out_results = parse_frd(out_path)
+    if not ref_nodes or set(ref_nodes) != set(out_nodes):
+        raise RuntimeError(f"{case} FRD 网格节点集合不一致")
+    for block_name, rel_tol, abs_tol in (("DISP", 1.0e-4, 1.0e-8),
+                                         ("STRESS", 1.0e-3, 1.0e-4),
+                                         ("TOSTRAIN", 1.0e-3, 1.0e-4)):
+        if block_name not in ref_results:
+            continue
+        if block_name not in out_results:
+            raise RuntimeError(f"{case} FRD 缺少 {block_name} 块")
+        ref_map = ref_results[block_name]
+        out_map = out_results[block_name]
+        if set(ref_map) != set(out_map):
+            raise RuntimeError(f"{case} FRD {block_name} 节点集合不一致")
+        max_abs = 0.0
+        max_rel = 0.0
+        for node in sorted(ref_map):
+            compare_number_lists(ref_map[node], out_map[node], abs_tol,
+                                 rel_tol, f"{case} FRD 节点 {node} {block_name}")
+            for ref_value, out_value in zip(ref_map[node], out_map[node]):
+                diff = abs(out_value - ref_value)
+                if diff > max_abs:
+                    max_abs = diff
+                if abs(ref_value) > 1.0e-4:
+                    rel = diff / abs(ref_value)
+                    if rel > max_rel:
+                        max_rel = rel
+        print(f"PASS {case} .frd {block_name} 与官方参考一致："
+              f"最大绝对差 {max_abs:.3e}，显著值最大相对差 {max_rel:.3e}")
+
+
 def main():
     """根据算例名称运行对应比较。"""
     if len(sys.argv) != 4:
@@ -795,6 +892,15 @@ def main():
             compare_beamp(case, ref_dir, out_dir)
         elif case == "beamf":
             compare_modal_frd(case, ref_dir, out_dir)
+        elif case == "beamp1rotate":
+            compare_frd_direct(case, ref_dir / f"{case}.frd.ref",
+                               out_dir / f"{case}.frd")
+        elif case == "dloadlin20f":
+            compare_frequency_table(case, ref_dir / f"{case}.dat.ref",
+                                    out_dir / f"{case}.dat")
+        elif case == "mpcforce":
+            compare_forces_block(case, ref_dir / f"{case}.dat.ref",
+                                 out_dir / f"{case}.dat")
         elif case == "planestress4":
             compare_plane_frd_displacement(
                 case, ref_dir / f"{case}.frd.ref",

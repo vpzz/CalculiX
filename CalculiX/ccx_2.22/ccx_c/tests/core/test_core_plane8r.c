@@ -103,15 +103,31 @@ void test_plane8r_type_and_parser(void)
         "*ELEMENT,TYPE=CPS8R,ELSET=EALL\n1,1,2,3,4\n"
         "*STEP\n*STATIC\n*END STEP\n",
         "单元连接不完整");
-    expect_parse_failure(
-        "plane8r_thickness.inp",
-        "*NODE\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
-        "5,0.5,0,0\n6,1,0.5,0\n7,0.5,1,0\n8,0,0.5,0\n"
-        "*ELEMENT,TYPE=CPS8R,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n"
-        "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
-        "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n"
-        "*STEP\n*STATIC\n*END STEP\n",
-        "数据行数量");
+    {
+        CcxModel model;
+        CcxAnalysisSpec spec;
+        CcxError error;
+        int status;
+
+        ccx_error_init(&error);
+        ccx_model_init(&model);
+        ccx_analysis_spec_init(&spec);
+        status = parse_text_case(
+            "plane8r_thickness_default.inp",
+            "*NODE\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
+            "5,0.5,0,0\n6,1,0.5,0\n7,0.5,1,0\n8,0,0.5,0\n"
+            "*ELEMENT,TYPE=CPS8R,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n"
+            "*MATERIAL,NAME=EL\n*ELASTIC\n1000.,0.3\n"
+            "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n"
+            "*STEP\n*STATIC\n*END STEP\n",
+            &model, &spec, &error);
+        REQUIRE(status == CCX_OK, error.message);
+        CHECK(model.section_count == 1 &&
+                  fabs(model.sections[0].area - 1.0) < 1.0e-14,
+              "二维平面实体省略厚度数据行时应采用默认厚度 1.0");
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
+    }
     expect_parse_failure(
         "plane8r_face.inp",
         "*NODE\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"

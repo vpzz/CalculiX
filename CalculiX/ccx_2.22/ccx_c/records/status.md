@@ -833,3 +833,10 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 测试与计数：新增 `tests/core/test_core_stage103.c`（173 行）与 `tests/contact/test_contact_stage103.c`（329 行）并登记共享头/入口/`Makefile`，覆盖温度相关密度解析/插值/错误边界、`*CONTACT FILE,CELS` 组合解析/未实现分量/缺少分量行、三维 CELS FRD/DAT 与 PRINT 能量一致/顺序/共存、二维平面应变 CELS、空接触状态空块；自建断言实测 `test_core` 3251→3288（+37）、`test_contact` 758→780（+22），合计 52556→52615 项（+59）；其余 `test_solids` 11727、`test_structures` 12184、`test_eigen` 1990、`test_nlgeom` 6644、`test_material` 6586、`test_dynamics` 6827、`test_beam_section` 78、`test_hyperelastic` 2511 不变。
 - 验证：普通干净构建完整 `make test`（212 PASS 行）通过；ASan/UBSan（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）完整 `make test` 退出码 0 且无 sanitizer 报错；随后恢复普通干净构建再次完整 `make test` 通过；阶段9集成检查 4 组通过；更新 records 各文件与根目录计划第10节；未创建提交或推送。
 - 剩余限制：`*CONTACT FILE` 的 `CNUM`/`CF`/`CFN`/`CFS` 仍明确报未实现；CELS 仅法向弹簧能、仅非线性静力最终状态；接触节点从面面积近似限制保持；温度相关 `*DENSITY` 在复合壳层与无温度场动力/稳态路径按首点/初始温度解析，未扩展更多材料温度组合校验；`beamnlt`/`contact1`/`contact3`/`contact6` 未接入自动比较。
+
+## 阶段104 剩余官方算例检索与批次接入完成状态（最近一次验证）
+
+- 阶段104已完成：对 605 个官方输入与既有 100 个已接入算例取差集，按支持关键字/选项/单元筛选并试跑 152 个较小候选，新增 12 个官方算例自动比较（`achteld`、`achtelg`、`achtelp`、`axiplane`、`beamp1rotate`、`beamidset`、`beamp2stage`、`beampdepmpc`、`dloadlin20f`、`mpcforce`、`oneel`、`solidshell1`），共 22 项 PASS；新增 `axiplane` 按算例 `stress_rel 3e-4`、forces 块比较、仅特征值表比较与 FRD 直接节点比较分支，既有算例逻辑/容差不变。
+- 解析兼容修复：三维/节点厚度 `*SOLID SECTION` 支持材料与单元集前向引用延迟解析（仍不存在时明确报错）；CPS/CPE 二维平面实体厚度数据行省略时按默认厚度 `1.0`；`*FREQUENCY` 数据行第 4 个逗号字段（后续显式动力选择质量缩放最小增量）明确报未实现。
+- 计数与验证：官方算例 100→112 个、脚本实际 PASS 比较 208→230 项、`make test` 总 PASS 行 212→234（含阶段9集成检查 4 行）；自建断言 `test_core` 3288→3298（+10），合计 52615→52625（+10），其余测试程序计数不变。普通干净构建完整 `make test`、ASan/UBSan 完整 `make test`（退出码 0 无 sanitizer 报错）、恢复普通干净构建再次完整 `make test` 均通过；阶段9集成检查 4 组通过；更新 records 各文件与根目录计划第10节；未创建提交或推送。
+- 跳过与剩余限制：参考展开/离散/剪应变约定差异、既有从节点面积近似（`contact1/3/6`）、高阶屈曲模态差异、NLGEOM+MPC 应力差异、`*FREQUENCY` 选择性质量缩放、迭代求解器选项、`SOLVER=MATRIXSTORAGE`、壳 `OUTPUT=2D`/旋转边界、面-面/MORTAR/接触动力/二维 NLGEOM 接触、多步/循环对称/优化/热流/CFD 等候选保持跳过并记录原因；既有容差与参考口径未改（仅新增 `axiplane` 算例项）。

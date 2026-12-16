@@ -305,3 +305,8 @@
 - `*DENSITY`：数据行支持单字段 `密度` 或两字段 `密度,温度`；温度相关数据允许多行且温度严格递增，密度必须为正有限数，同一材料不能混用常值与温度数据，常值仍只允许一行；由 `ccx_model_add_density_point` 保存并按 `ccx_material_density_temperature` 分段线性插值（区间外取端点值）。`*DENSITY` 块结束允许一行或多行数据（缺少数据行明确报错）。
 - `*CONTACT FILE`：复核阶段71更新后的行为——数据行接受 `CDISP`/`CDIS`、`CSTRESS`/`CSTR`、`CELS` 任意组合，`CNUM`/`CF`/`CFN`/`CFS` 仍明确报未实现，未知分量报不支持；`FREQUENCY`（0～`INT_MAX`）、`OUTPUT=3D`、`NSET=`、仅静力步内、重复定义、缺少分量行与无 `*CONTACT PAIR` 规则保持；FRD `CELS` 标量块格式与 `CONTACT` 块顺序保持阶段71约定；节点行顺序按旧程序接触单元逆序（接触对索引降序、同对从节点号降序），同节点多状态仍合并为一个节点行。
 - 官方脚本：`tests/compare_coupling_examples.py` 将 `coupling1`/`coupling2` 纳入 SECTION PRINT 比较算例；`tests/compare_stage4_examples.py` 增加 `beamft` 十阶模态比较分支；`tests/run_official_structures.sh` 与 `tests/run_official_eigen.sh` 分别加入对应算例。历史关键字表原文保留，以本节为准。
+
+## 阶段104 `*SOLID SECTION` 与 `*FREQUENCY` 关键字更新
+
+- `*SOLID SECTION`：二维平面应力/应变实体（CPS/CPE）的厚度数据行现为可选：省略时采用默认厚度 `1.0`（与旧程序二维展开缺省一致），提供一行时取给定正厚度，多行仍明确报错（多余数据行错误消息更新为“二维实体截面最多一行厚度数据”）；轴对称可选行为与 CAX 角度数据行规则不变；三维实体无数据行规则不变。材料定义后置（`*SOLID SECTION` 位于 `*MATERIAL` 之前）的三维/节点厚度截面现在与单元集前向引用一致地在输入末尾解析，材料或集合最终不存在仍明确报错；二维带数据行截面的材料前向引用仍按既有即时解析规则报错。
+- `*FREQUENCY`：数据行为 1～3 个逗号字段（特征值数量、可选频率下界、可选频率上界），保持原有范围校验、`STORAGE` 与求解规则；逗号第 4 字段（旧程序为后续显式动力选择质量缩放最小增量 `tmin`）尚未实现，现明确报“*FREQUENCY 数据行第四字段（显式动力选择质量缩放最小增量）尚未实现”，不再因空字段压缩被静默当作第二字段解析；仅含尾随逗号的 1～3 字段行保持兼容。历史关键字表原文保留，以本节为准。
