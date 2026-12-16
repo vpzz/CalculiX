@@ -78,6 +78,11 @@ int main(int argc, char *argv[])
     test_2d_reduced_hyperelastic_rejections();
     test_hyperfoam_solid_overall();
     test_kinematic_rotational_nonlinear();
+    test_spring_nonlinear_internal();
+    test_spring_nonlinear_springa_solve();
+    test_spring_nonlinear_fixed_direction();
+    test_spring_nonlinear_mixed();
+    test_spring_nonlinear_increments();
     if (g_nl_failures == 0) {
         printf("几何非线性测试通过：%d 项检查\n", g_nl_checks);
     } else {

@@ -41,6 +41,7 @@
 | 梁几何非线性 | `src/nlgeom.c` | `nl_beam_local_deformation`、`nl_beam_current_local_stiffness`、`nl_beam_internal`，共旋局部坐标、当前弦长弯曲刚度和数值切线 | B31/B32 小载荷线性一致、B31 大转动平衡测试 |
 | 壳几何非线性 | `src/nlgeom.c` | `nl_shell_local_deformation`、`nl_shell_internal`，按当前几何建立共旋局部坐标和数值切线 | S4 小载荷线性一致、大变形和反力平衡测试 |
 | 弹簧几何非线性 | `src/nlgeom.c` | `nl_connection_internal`，SPRINGA 按当前长度计算轴向力，SPRING1/2 保持固定方向线性刚度 | SPRINGA 大位移精确解、SPRING1 固定方向位移测试 |
+| 非线性弹簧 `*SPRING,NONLINEAR`（SPRINGA/SPRING1/SPRING2） | `src/model/model_spring.c`、`src/elements/connection.c`、`src/analysis/nlgeom_solid.c`、`src/input/input_section.c` | `ccx_model_set_spring_nonlinear`、`ccx_model_spring_curve_eval`、`ccx_model_validate_spring_curves`、`ccx_connection_nonlinear_internal`、`nl_connection_internal`；曲线按位移分段线性插值、端点常值零切线外推、压缩侧负位移和负力支持，SPRINGA 含当前构型几何切线，SPRING1/2 固定指定自由度 | 解析正反例、曲线求值、SPRINGA/1/2 解析、线/实体/桁架混用、多增量/振幅/线搜索/路径拒绝、官方 `spring2` |
 | 几何非线性载荷增量和平衡迭代 | `src/nlgeom.c` | `nl_run_load_steps`、`nl_solve_increment`、`nl_line_search`、`nl_dense_solve` | 自适应增量、Newton 残差和切线矩阵测试 |
 | 几何非线性结果 | `src/nlgeom.c`、`include/analysis.h` | `ccx_analyze_geometric_static`、`CcxStaticResult.is_nonlinear/increment_count/iteration_count/final_load_factor` | 位移、反力、积分点应力应变、结果文件和最终残差检查 |
 | 积分点材料状态与提交/回滚 | `include/material_nl.h`、`src/material_nl.c`、`src/nlgeom.c` | `CcxMaterialHistory`、`CcxMaterialPointResult`、`ccx_material_history_init`、`nl_commit_trial_history` | J2 加载/卸载/再加载材料点测试、立方体循环加载测试 |
@@ -259,7 +260,7 @@
 - 阶段5几何非线性路径中三维线弹性实体采用 St. Venant-Kirchhoff 总拉格朗日格式，积分点输出为 Cauchy 应力和工程 Green-Lagrange 应变；该格式适合有限转动和中等应变。阶段6在同一几何框架中补充了总拉格朗日 J2 塑性和 Neo-Hooke 超弹性，但未实现乘法有限应变塑性。
 - 梁、壳和桁架使用共旋或当前构型运动学：梁/壳局部本构仍为小应变线弹性，梁弯曲刚度按当前弦长计算、轴向刚度按参考长度缩放；未计入梁轴向有限应变强化、截面翘曲和壳厚度方向几何非线性。
 - 梁/壳切线由中心差分得到；自由方程数不超过 800 时用稠密非对称高斯消元保留非对称切线，超过 800 时回退到对称化切线和 SPOOLES。大自由度数下的共旋梁/壳切线不是完整非对称切线，收敛速度会受影响。
-- 弹簧/阻尼器方向和非线性弹簧在阶段5尚未实现（接触与绑定已在阶段7按受限范围加入）；材料非线性在阶段6仅补充三维实体。SPRING1/SPRING2 在几何非线性步中保持固定方向线性关系，DASHPOT 静态贡献零刚度。
+- 弹簧/阻尼器方向和非线性弹簧在阶段5尚未实现（接触与绑定已在阶段7按受限范围加入）；材料非线性在阶段6仅补充三维实体。SPRING1/SPRING2 在几何非线性步中保持固定方向线性关系，DASHPOT 静态贡献零刚度。非线性弹簧已由阶段55实现，当前范围与限制见阶段55节及 `records/limitations.md`。
 - 几何非线性结果只写出最终收敛状态，`.sta`/`.cvg` 仍写单个汇总条目，尚未输出逐增量历史；模态/屈曲输出限制和阶段3梁壳应力输出限制继续有效。
 - 单元类型 `*STATIC,DIRECT` 尚未支持；`*STATIC` 只接受一行最多四个增量控制字段。
 
@@ -279,7 +280,16 @@
 - 梁截面 `PIPE`、`BOX`、`GENERAL`、椭圆非圆截面的精确扭转常数、梁截面偏移 `OFFSET1/2`、节点厚度 `NODAL THICKNESS`、`ORIENTATION` 和 `B31R/B32R`。
 - 曲线 `B32` 梁、变截面梁和梁温度载荷。
 - 非平面壳、壳截面偏移 `OFFSET`、复合材料壳、节点厚度 `NODAL THICKNESS`、壳 `ORIENTATION`、壳温度载荷和 `S4R` 减缩积分沙漏控制；`S4R` 当前采用 2x2 积分，`S8R` 采用 2x2 积分。
-- 非线性弹簧、弹簧/阻尼器方向 `ORIENTATION`、`*DASHPOT` 频率/温度相关系数和动力学中的阻尼贡献；阻尼器在线性静力中只校验定义并贡献零刚度。
+- 非线性弹簧已由阶段55实现；弹簧/阻尼器方向 `ORIENTATION`、`*DASHPOT` 频率/温度相关系数和动力学中的弹簧/阻尼器刚度贡献仍未实现；阻尼器在线性静力中只校验定义并贡献零刚度。
+
+## 阶段55非线性弹簧 `*SPRING,NONLINEAR`（最近一次验证）
+
+| 功能 | 模块/接口 | 说明与验证 |
+| --- | --- | --- |
+| 输入解析与模型曲线 | `include/model.h` 新增 `CcxSpringCurvePoint`/`CcxSpringCurve`、`CcxElement.spring_nonlinear/spring_curve_index`、`CcxModel.spring_curves/count/capacity` 及模型曲线接口；新建 `src/model/model_spring.c`（334 行）实现 `ccx_model_set_spring_nonlinear`、`ccx_model_validate_spring_curves`、`ccx_model_has_nonlinear_spring`、`ccx_model_spring_curve_eval` 并加入 `Makefile`；`src/model/model.c` 释放曲线并在单元初始化中清零非线性标志/曲线索引；`src/input/input_internal.h`/`input_section.c`/`input.c` 扩展 `*SPRING` 解析（`NONLINEAR` 无值选项、SPRING1/2 整数自由度行、多行 `力,位移` 点对暂存、块结束时创建曲线和关联单元、解析末曲线校验） | 输入数据列顺序按旧程序 `springs.f`/`plcopy.f` 核实为 `力,位移`（第一列弹簧力、第二列相对位移/伸长）；至少 2 点，力和位移有限，位移严格递增（拒绝重复/递减），力可负可非单调，第三列温度曲线明确报未支持；SPRINGA/SPRING1/SPRING2 均支持；未知选项、`NONLINEAR=值`、缺 ELSET、不存在/空/非弹簧 ELSET、混合弹簧类型、线性刚度混用、重复定义、步内出现、缺数据/字段数错误、非有限数明确报错；线性弹簧解析/刚度行为不变；模型释放曲线、校验关联与索引 |
+| 物理与求解路径 | `src/elements/connection.c` 新增 `ccx_connection_nonlinear_internal` 并在 `ccx_connection_stiffness` 中拒绝非线性弹簧按线性刚度调用；`src/analysis/nlgeom_solid.c` 的 `nl_connection_internal` 分派非线性曲线弹簧；`src/analysis/nlgeom_kinematics.c`/`nlgeom_internal.h` 在单元缓存保存模型指针；`src/analysis/analysis.c` 校验曲线；`analysis_static.c`/`analysis_eigen.c`/`dynamics.c`/`input_step.c` 明确拒绝线性静力、模态/屈曲、隐式/显式动力和第二分析步中的非线性弹簧 | 曲线按位移分段线性插值，内部断点取右侧斜率（与旧程序 `ident` 一致），低于首点保持首点力且切线为零，大于等于末点保持末点力且切线为零（端点常值外推）；压缩侧负位移按曲线（低于首点为负力/零切线）处理；SPRINGA 使用当前长度减参考长度的伸长、当前方向轴力及一致切线 `xk n⊗n + (fk/L)(I-n⊗n)`；SPRING1 作用于单节点指定全局自由度 `u_dof`，SPRING2 按 `u1_dof1-u2_dof2` 并输出等值反向节点力；接入既有几何/材料/接触非线性静力增量 Newton、线搜索、回退、振幅转折点、`*STATIC,DIRECT`、`*STEP,INC`、MPC 与结果/反力输出，弹簧不进入实体/梁壳积分点结果数组；支持与线性弹簧、桁架、实体混用（材料非线性小应变无 NLGEOM 的既有“只支持实体单元”规则保持，组合需按既有规则启用 NLGEOM）；不支持温度相关曲线、`ORIENTATION`/方向随变形更新、弹簧质量、线性静力/模态/屈曲/动力路径 |
+| 官方 `spring2` 比较 | `tests/run_official_nlgeom.sh` 算例循环加入 `spring2`；`tests/compare_stage5_examples.py` 增加 `spring2` 标签并复用位移比较（rel `1e-5`/abs `1e-8`） | PASS；官方曲线 `0.,0.`/`10.,1.`/`100.,20.` 在载荷 11 下节点 2 x 位移为 `1.211111E+00`，本实现输出同为 `1.211111E+00`（解析值 `1+19/90=1.211111111...`，与参考 7 位舍入值最大绝对差约 `1.11e-7`、相对差约 `9.17e-8`）；官方算例 33→34 个、脚本实际 PASS 比较 64→65 项、`make test` 总 PASS 行 68→69；评估未加入 `spring7`（全自由度固定无非零自由方程且参考输出 RF，当前非线性求解器要求至少一个自由方程）和 `spring4`（两步静力+频率且空 `*NODE PRINT` 块当前解析拒绝），保持既有范围 |
+| 自建测试与计数 | 新增 `tests/core/test_core_spring_nonlinear.c`、`tests/nlgeom/test_nlgeom_spring_nonlinear.c`、`tests/structures/test_structures_spring_nonlinear.c`、`tests/eigen/test_eigen_spring_nonlinear.c`、`tests/dynamics/test_dynamics_spring_nonlinear.c` 并加入 `Makefile`；覆盖解析正反例/曲线保存与求值/插值/断点/端点/压缩侧、SPRINGA/1/2 内力和切线（含中心差分核对）、SPRINGA 官方曲线/压缩侧/末点力/超载错误、SPRING1/SPRING2 指定自由度解析、线性弹簧串联/桁架并联/实体等效/材料非线性路径、`*STATIC,DIRECT` 四增量、`*STEP,INC` 上限、振幅转折点、强硬化线搜索、路径拒绝和输出文件 | 自建断言实际合计 41326→41464 项（+138：`test_core` 902→977、`test_structures` 11693→11696、`test_eigen` 1855→1857、`test_nlgeom` 6351→6407、`test_dynamics` 962→964；`test_solids` 10168、`test_material` 6313、`test_contact` 493、`test_beam_section` 78、`test_hyperelastic` 2511 不变）；全部既有自建测试、官方算例 34 个 65 项 PASS、阶段9集成检查 4 组回归通过 |
 - `*EQUATION,REMOVE`、`*EQUATION,REMOVE ALL`、非齐次约束、`*DISTRIBUTING`、`*DISTRIBUTING COUPLING`、耦合方向 `ORIENTATION` 和耦合自由度 4 到 6（`*RIGID BODY` 的线性小变形形式已由阶段27支持，见阶段27条目；非线性组合仍不支持）。
 - 非零指定位移；`*BOUNDARY` 只接受固定零位移，支持自由度 1 到 6。
 - 梁/壳/连接单元上的温度载荷；温度载荷仍只用于实体单元。

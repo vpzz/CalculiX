@@ -22,6 +22,7 @@ COMMON_SOURCES = \
 	src/model/model.c \
 	src/model/model_material.c \
 	src/model/model_elastic.c \
+	src/model/model_spring.c \
 	src/model/model_section.c \
 	src/model/model_load.c \
 	src/model/model_contact.c \
@@ -89,6 +90,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_parsers.c \
 	tests/core/test_core_advanced_parsers.c \
 	tests/core/test_core_2d_anisotropic.c \
+	tests/core/test_core_spring_nonlinear.c \
 	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_HEADER = tests/solids/test_solids_common.h
@@ -116,6 +118,7 @@ STRUCT_TEST_SOURCES = \
 	tests/structures/test_structures_rigid_input.c \
 	tests/structures/test_structures_rigid_overall.c \
 	tests/structures/test_structures_kinematic_mass.c \
+	tests/structures/test_structures_spring_nonlinear.c \
 	tests/structures/test_structures_main.c
 STRUCT_TEST_BIN = $(TEST_DIR)/test_structures
 EIGEN_TEST_HEADER = tests/eigen/test_eigen_common.h
@@ -126,6 +129,7 @@ EIGEN_TEST_SOURCES = \
 	tests/eigen/test_eigen_geometry.c \
 	tests/eigen/test_eigen_rotational_anisotropic.c \
 	tests/eigen/test_eigen_2d_anisotropic.c \
+	tests/eigen/test_eigen_spring_nonlinear.c \
 	tests/eigen/test_eigen_main.c
 EIGEN_TEST_BIN = $(TEST_DIR)/test_eigen
 NLGEOM_TEST_HEADER = tests/nlgeom/test_nlgeom_common.h
@@ -142,6 +146,7 @@ NLGEOM_TEST_SOURCES = \
 	tests/nlgeom/test_nlgeom_2d_hyperelastic_cases.c \
 	tests/nlgeom/test_nlgeom_2d_reduced_hyperelastic.c \
 	tests/nlgeom/test_nlgeom_2d_reduced_hyperelastic_analytical.c \
+	tests/nlgeom/test_nlgeom_spring_nonlinear.c \
 	tests/nlgeom/test_nlgeom_main.c
 NLGEOM_TEST_BIN = $(TEST_DIR)/test_nlgeom
 MATERIAL_TEST_HEADER = tests/material/test_material_common.h
@@ -178,6 +183,7 @@ DYNAMICS_TEST_SOURCES = \
 	tests/dynamics/test_dynamics_geometry.c \
 	tests/dynamics/test_dynamics_advanced.c \
 	tests/dynamics/test_dynamics_2d_anisotropic.c \
+	tests/dynamics/test_dynamics_spring_nonlinear.c \
 	tests/dynamics/test_dynamics_main.c
 DYNAMICS_TEST_BIN = $(TEST_DIR)/test_dynamics
 BEAM_SECTION_TEST_SOURCE = tests/beam_section/test_beam_section.c

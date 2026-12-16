@@ -45,6 +45,7 @@ def main():
     labels = {
         "spring1": "spring1 SPRINGA 非线性位移",
         "spring6": "spring6 SPRING1 非线性位移",
+        "spring2": "spring2 SPRINGA 非线性曲线弹簧位移",
     }
     if case not in labels:
         print(f"未知算例：{case}", file=sys.stderr)

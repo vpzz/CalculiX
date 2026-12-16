@@ -157,6 +157,10 @@ typedef struct CcxParserState {
     int connection_dof1;                                  /* 当前连接单元第一方向自由度。 */
     int connection_dof2;                                  /* 当前连接单元第二方向自由度。 */
     int connection_completed;                             /* 当前连接属性是否已写入模型。 */
+    int connection_nonlinear;                             /* 当前 *SPRING 是否带 NONLINEAR。 */
+    CcxSpringCurvePoint *spring_points;                   /* 当前非线性弹簧曲线暂存点。 */
+    size_t spring_point_count;                            /* 当前非线性弹簧曲线点数。 */
+    size_t spring_point_capacity;                         /* 当前非线性弹簧曲线容量。 */
     int mass_completed;                                   /* 当前 *MASS 质量是否已写入模型。 */
     int beam_dims_read;                                   /* 梁截面尺寸行是否已读。 */
     int beam_shape;                                       /* 当前梁截面形状：1 矩形，2 圆，3 管，4 箱。 */
@@ -249,6 +253,7 @@ int parse_contact_pair_data(CcxParserState *state, char *fields[], int count);
 int parse_tie_data(CcxParserState *state, char *fields[], int count);
 int parse_kinematic_data(CcxParserState *state, char *fields[], int count);
 int parse_spring_data(CcxParserState *state, char *fields[], int count);
+int finish_spring_block(CcxParserState *state, size_t line);
 int parse_dashpot_data(CcxParserState *state, char *fields[], int count);
 int parse_mass_data(CcxParserState *state, char *fields[], int count);
 int parse_frequency_data(CcxParserState *state, char *fields[], int count);

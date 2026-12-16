@@ -41,6 +41,7 @@ int main(int argc, char *argv[])
     test_kinematic_rotational_input_and_equations();
     test_kinematic_rotational_overall();
     test_mass_static_overall();
+    test_spring_nonlinear_static_rejection();
     if (g_struct_failures == 0) {
         printf("结构单元测试通过：%d 项检查\n", g_struct_checks);
     } else {

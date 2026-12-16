@@ -340,6 +340,11 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
                           "材料非线性静力步后暂不支持继续第二个分析步");
             return state->error->code;
         }
+        if (ccx_model_has_nonlinear_spring(state->model)) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "非线性弹簧静力步后暂不支持继续第二个分析步");
+            return state->error->code;
+        }
         if (state->model->amplitude_count > 0) {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                           "使用 *AMPLITUDE 的静力步后暂不支持继续第二个分析步");

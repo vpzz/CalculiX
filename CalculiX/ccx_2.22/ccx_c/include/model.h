@@ -22,6 +22,27 @@ typedef struct CcxNode {
 } CcxNode;
 
 /*
+ * 非线性弹簧曲线数据点。
+ * force 为弹簧力，displacement 为对应相对位移或伸长；
+ * 输入数据行的列顺序为“力,位移”，曲线按位移严格递增保存。
+ */
+typedef struct CcxSpringCurvePoint {
+    double force;                     /* 弹簧力。 */
+    double displacement;              /* 相对位移或伸长。 */
+} CcxSpringCurvePoint;
+
+/*
+ * 非线性弹簧力-位移曲线。
+ * points 由曲线拥有，count 为点数，capacity 为分配容量；
+ * 区间内按位移分段线性插值，区间外保持端点力且切线为零。
+ */
+typedef struct CcxSpringCurve {
+    CcxSpringCurvePoint *points;      /* 按位移严格递增的数据点数组。 */
+    size_t count;                     /* 数据点数量。 */
+    size_t capacity;                  /* 数据点数组容量。 */
+} CcxSpringCurve;
+
+/*
  * 单元记录。
  * node_index 存放从 0 开始的节点数组索引，按单元类型规定的节点顺序排列。
  */
@@ -35,6 +56,8 @@ typedef struct CcxElement {
     double spring_stiffness;                      /* 线性弹簧刚度。 */
     int spring_dof1;                              /* SPRING1/2 第一节点或方向自由度。 */
     int spring_dof2;                              /* SPRING2 第二节点自由度。 */
+    int spring_nonlinear;                         /* 1 表示使用 *SPRING,NONLINEAR 曲线。 */
+    ccx_int spring_curve_index;                   /* 非线性弹簧曲线索引，线性为 -1。 */
     int dashpot_defined;                          /* 是否已由 *DASHPOT 定义系数。 */
     double dashpot_coefficient;                   /* 阻尼系数，静态分析不产生刚度。 */
     int dashpot_dof1;                             /* DASHPOT1/2 第一节点或方向自由度。 */
@@ -570,6 +593,10 @@ typedef struct CcxModel {
     CcxAmplitude *amplitudes;         /* *AMPLITUDE 定义的振幅曲线数组。 */
     ccx_int amplitude_count;          /* 振幅曲线数量。 */
     size_t amplitude_capacity;        /* 振幅曲线数组容量。 */
+
+    CcxSpringCurve *spring_curves;    /* *SPRING,NONLINEAR 力-位移曲线数组。 */
+    ccx_int spring_curve_count;       /* 非线性弹簧曲线数量。 */
+    size_t spring_curve_capacity;     /* 非线性弹簧曲线数组容量。 */
 } CcxModel;
 
 void ccx_model_init(CcxModel *model);
@@ -736,6 +763,15 @@ int ccx_model_validate_nodal_thickness_sections(const CcxModel *model,
                                                 CcxError *error);
 int ccx_model_set_spring(CcxModel *model, const char *elset_name,
                          int dof1, int dof2, double stiffness, CcxError *error);
+int ccx_model_set_spring_nonlinear(CcxModel *model, const char *elset_name,
+                                   int dof1, int dof2,
+                                   const CcxSpringCurvePoint *points,
+                                   size_t point_count, CcxError *error);
+int ccx_model_validate_spring_curves(const CcxModel *model, CcxError *error);
+int ccx_model_has_nonlinear_spring(const CcxModel *model);
+int ccx_model_spring_curve_eval(const CcxModel *model, ccx_int curve_index,
+                                double displacement, double *force,
+                                double *tangent, CcxError *error);
 int ccx_model_set_dashpot(CcxModel *model, const char *elset_name,
                           int dof1, int dof2, double coefficient,
                           CcxError *error);

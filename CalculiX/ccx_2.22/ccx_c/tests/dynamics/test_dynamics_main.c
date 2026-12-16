@@ -42,6 +42,7 @@ int main(int argc, char *argv[])
     test_engineering_dynamics();
     test_cylindrical_orientation_dynamics();
     test_2d_anisotropic_dynamics();
+    test_spring_nonlinear_dynamics();
     if (g_dyn_failures == 0) {
         printf("结构动力学测试通过：%d 项检查\n", g_dyn_checks);
     } else {

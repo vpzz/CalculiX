@@ -45,6 +45,7 @@
 | 壳压力、重力和中面膜应力 | `src/shell.c` | 面内积分和局部到整体张量变换 |
 | 壳一致质量和面内预应力几何刚度 | `src/shell.c` | 平动/转动惯量和横向挠度初始应力项 |
 | 弹簧/阻尼器刚度 | `src/connection.c` | 线性 SPRINGA/1/2；阻尼器静态零刚度 |
+| 非线性弹簧曲线求值与切线 | `src/model/model_spring.c`、`src/elements/connection.c` | 本地分段线性插值、端点常值零切线外推、内部断点右侧斜率、SPRINGA 当前构型几何切线及 SPRING1/2 固定方向切线；未引入外部数值库 |
 | 多点约束自由度消元 | `src/analysis.c` | 依赖自由度递归消去并合并自由方程系数 |
 | 单元面节点展开 | `src/model.c` | 实体、楔形和壳的面节点映射 |
 | 稀疏条目排序与重复项合并 | `src/solver_spooles.c` | 为 SPOOLES 输入准备无重复上三角条目 |

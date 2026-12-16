@@ -346,6 +346,7 @@ int nl_build_element_cache(const CcxModel *model, ccx_int element_index,
     double *global_stiffness = NULL;
 
     memset(cache, 0, sizeof(*cache));
+    cache->model = model;
     cache->element = element;
     cache->info = info;
     cache->node_count = element->node_count;

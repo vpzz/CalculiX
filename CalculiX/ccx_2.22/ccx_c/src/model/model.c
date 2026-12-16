@@ -96,6 +96,10 @@ void ccx_model_free(CcxModel *model)
     for (i = 0; i < (size_t)model->distribution_count; ++i) {
         free(model->distributions[i].entries);
     }
+    for (i = 0; i < (size_t)model->spring_curve_count; ++i) {
+        free(model->spring_curves[i].points);
+    }
+    free(model->spring_curves);
     free(model->amplitudes);
     free(model->equations);
     free(model->rigid_bodies);
@@ -345,6 +349,8 @@ int ccx_model_add_element_typed(CcxModel *model, ccx_int id, CcxElementType type
     element->spring_stiffness = 0.0;
     element->spring_dof1 = 0;
     element->spring_dof2 = 0;
+    element->spring_nonlinear = 0;
+    element->spring_curve_index = CCX_INDEX_NONE;
     element->dashpot_defined = 0;
     element->dashpot_coefficient = 0.0;
     element->dashpot_dof1 = 0;

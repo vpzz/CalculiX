@@ -1200,7 +1200,8 @@ int nl_truss_internal(const CcxNlElementCache *cache,
  * cache：单元缓存；u_local：长度 6*node_count 的局部位移；f_local：输出局部内力；
  * k_local：输出局部切线，传 NULL 时跳过；error：错误对象。
  * 返回值：成功返回 CCX_OK，长度无效或材料/截面缺失返回相应错误码。
- * SPRINGA 按当前长度计算轴向力，SPRING1/SPRING2 保持固定方向线性刚度。
+ * 非线性弹簧按模型力-位移曲线计算内力和切线；线性 SPRINGA 按当前长度
+ * 计算轴向力，线性 SPRING1/SPRING2 保持固定方向线性刚度。
  */
 int nl_connection_internal(const CcxNlElementCache *cache,
                                   const double *u_local, double *f_local,
@@ -1229,6 +1230,18 @@ int nl_connection_internal(const CcxNlElementCache *cache,
     }
     if (info->category == CCX_CATEGORY_DASHPOT) {
         return CCX_OK;
+    }
+    if (element->spring_nonlinear) {
+        if (cache->model == NULL) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "非线性弹簧单元缓存缺少模型指针：%" PRId64,
+                          element->id);
+            return error->code;
+        }
+        return ccx_connection_nonlinear_internal(
+            cache->model, element,
+            (const double (*)[3])cache->reference_coordinates, u_local,
+            f_local, k_local, error);
     }
     if (element->type == CCX_ELEMENT_SPRINGA) {
         k = element->spring_stiffness;

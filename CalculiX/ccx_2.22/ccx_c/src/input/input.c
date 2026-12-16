@@ -602,10 +602,12 @@ static int finish_block(CcxParserState *state)
             status = state->error->code;
         }
         break;
-    case BLOCK_COUPLING:
     case BLOCK_SPRING:
+        status = finish_spring_block(state, line);
+        break;
+    case BLOCK_COUPLING:
     case BLOCK_DASHPOT:
-        if (state->block == BLOCK_SPRING || state->block == BLOCK_DASHPOT) {
+        if (state->block == BLOCK_DASHPOT) {
             if (!state->connection_completed) {
                 ccx_error_set(state->error, CCX_ERR_INPUT, line,
                               "关键字 %s 缺少完整的属性数据",
@@ -1203,6 +1205,11 @@ static int validate_final_state(CcxParserState *state)
         stamp_error_line(state);
         return state->error->code;
     }
+    if (ccx_model_validate_spring_curves(state->model,
+                                         state->error) != CCX_OK) {
+        stamp_error_line(state);
+        return state->error->code;
+    }
     for (i = 0; i < (size_t)state->model->material_count; ++i) {
         if (!state->model->materials[i].elastic_defined &&
             !state->model->materials[i].hyperelastic_defined) {
@@ -1486,5 +1493,6 @@ int ccx_input_parse_file(const char *path, CcxModel *model, CcxAnalysisSpec *spe
 cleanup:
     fclose(file);
     free(state.pending_sections);
+    free(state.spring_points);
     return status;
 }

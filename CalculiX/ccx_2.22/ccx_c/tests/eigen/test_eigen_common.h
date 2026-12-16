@@ -84,5 +84,6 @@ void test_distribution_eigen(void);
 void test_engineering_eigen(void);
 void test_cylindrical_orientation_eigen(void);
 void test_2d_anisotropic_eigen(void);
+void test_spring_nonlinear_eigen(void);
 
 #endif /* TEST_EIGEN_COMMON_H */

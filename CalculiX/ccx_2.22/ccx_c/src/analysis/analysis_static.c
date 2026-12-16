@@ -388,6 +388,12 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
         model->contact_pair_count > 0 || model->tie_count > 0) {
         return ccx_analyze_geometric_static(model, spec, result, error);
     }
+    if (ccx_model_has_nonlinear_spring(model)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "非线性弹簧 (*SPRING,NONLINEAR) 仅支持几何、材料或接触"
+                      "非线性静力分析，不能按线性静力计算");
+        return error->code;
+    }
     if (model->amplitude_count > 0) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "*AMPLITUDE 仅支持几何/材料非线性增量静力分析");

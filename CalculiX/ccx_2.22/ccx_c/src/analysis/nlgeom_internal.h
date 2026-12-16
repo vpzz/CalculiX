@@ -27,6 +27,7 @@
  * 单元、截面、材料指针只读引用模型；参考几何、局部刚度和局部刚度矩阵由缓存拥有。
  */
 typedef struct CcxNlElementCache {
+    const CcxModel *model;                  /* 模型指针，不拥有内存。 */
     const CcxElement *element;              /* 单元指针，不拥有内存。 */
     const CcxSection *section;              /* 截面指针，不拥有内存。 */
     const CcxMaterial *base_material;       /* 模型原始材料指针，不拥有内存。 */

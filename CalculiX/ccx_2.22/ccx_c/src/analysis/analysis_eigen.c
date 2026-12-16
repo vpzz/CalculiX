@@ -135,6 +135,11 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
                       "模态或屈曲暂不支持材料非线性模型");
         return error->code;
     }
+    if (ccx_model_has_nonlinear_spring(model)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "模态或屈曲暂不支持非线性弹簧 (*SPRING,NONLINEAR)");
+        return error->code;
+    }
     if (model->contact_pair_count > 0 || model->tie_count > 0) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "模态或屈曲暂不支持接触或绑定模型");

@@ -106,5 +106,6 @@ void test_kinematic_rotational_input_and_equations(void);
 double kinematic_result_max_difference(const CcxStaticResult *a, const CcxStaticResult *b, ccx_int node_count, ccx_int element_count);
 void test_kinematic_rotational_overall(void);
 void test_mass_static_overall(void);
+void test_spring_nonlinear_static_rejection(void);
 
 #endif /* TEST_STRUCTURES_COMMON_H */

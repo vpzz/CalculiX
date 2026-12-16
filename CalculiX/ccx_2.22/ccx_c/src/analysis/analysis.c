@@ -475,6 +475,9 @@ int ccx_analysis_validate_model(const CcxModel *model,
         ccx_error_set(error, CCX_ERR_INPUT, 0, "模型中没有单元");
         return error->code;
     }
+    if (ccx_model_validate_spring_curves(model, error) != CCX_OK) {
+        return error->code;
+    }
     for (i = 0; i < (size_t)model->material_count; ++i) {
         if (!model->materials[i].elastic_defined &&
             !model->materials[i].hyperelastic_defined) {

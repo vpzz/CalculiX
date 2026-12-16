@@ -1,4 +1,4 @@
-# 阶段1至阶段9及阶段10至阶段53扩展测试登记与运行状态
+# 阶段1至阶段9及阶段10至阶段55扩展测试登记与运行状态
 
 当前阶段状态、未提交改动和下一次会话的接续入口见 `records/status.md`。
 
@@ -16,7 +16,7 @@ make -C CalculiX/ccx_2.22/ccx_c test
 
 - 测试程序输出的“X 项检查”是 `tests/core/`、`tests/solids/`、`tests/structures/`、`tests/eigen/`、`tests/nlgeom/`、`tests/material/`、`tests/contact/`、`tests/dynamics/` 各测试程序（阶段52前为单个 `test_<name>.c`）中 `CHECK`/`REQUIRE` 宏实际执行的断言次数，以及 `tests/beam_section/test_beam_section.c` 和 `tests/hyperelastic/test_hyperelastic.c` 自身的检查次数；不是测试算例数量，也不是官方算例数量。
 - 很多检查位于单元、节点、自由度或积分点循环内部，因此一次测试函数会累计大量检查。例如 `test_structures` 程序有多个测试函数，当前累计 11693 次断言检查。
-- 当前干净构建后自建测试的断言次数为：`test_core` 860、`test_solids` 6640、`test_structures` 11693、`test_eigen` 1780、`test_nlgeom` 6351、`test_material` 6218、`test_contact` 493、`test_dynamics` 840、`test_beam_section` 78、`test_hyperelastic` 2511，合计 37464 次（阶段53更新）。
+- 当前干净构建后自建测试的断言次数为：`test_core` 977、`test_solids` 10168、`test_structures` 11696、`test_eigen` 1857、`test_nlgeom` 6407、`test_material` 6313、`test_contact` 493、`test_dynamics` 964、`test_beam_section` 78、`test_hyperelastic` 2511，合计 41464 次（阶段55更新）。
 - 官方算例由 `tests/run_official_truss.sh`、`tests/run_official_solids.sh`、`tests/run_official_structures.sh`、`tests/run_official_eigen.sh`、`tests/run_official_nlgeom.sh`、`tests/run_official_dynamics.sh` 和 `tests/run_official_pipe.sh` 单独运行，每个比较项输出独立 `PASS`，不计入上述自建断言次数。
 - 阶段9集成检查由 `tests/check_phase9_integration.py` 运行，输出 4 组 `PASS`，不计入上述 C 断言次数，也不计入官方算例比较项。
 
@@ -821,3 +821,13 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 计数：按 10 个测试程序实际输出 `test_core` 860→902（+42）、`test_solids` 6640→10168（+3528）、`test_structures` 11693（不变）、`test_eigen` 1780→1855（+75）、`test_nlgeom` 6351（不变）、`test_material` 6218→6313（+95）、`test_contact` 493（不变）、`test_dynamics` 840→962（+122）、`test_beam_section` 78、`test_hyperelastic` 2511；自建断言合计 37464→41326（+3862）。
 - 官方与集成：未新增官方自动算例。官方 `test/anipla*.inp` 为 C3D20 三维正交各向异性并含 `*PLASTIC`/`*CREEP`/`*VISCO` 等未支持或非线性组合，`dam.inp` 虽为 `CPS8` 但各向异性仅出现在 `*CONDUCTIVITY`，其弹性为各向同性；未找到仅依赖当前已支持组合的二维各向异性线弹性独立算例。保持官方算例 33 个、脚本实际 PASS 比较 64 项、`make test` 总 PASS 行 68、阶段9集成检查 4 组全部通过。
 - 验证：干净构建 `make clean` 后完整 `make test` 无警告通过；`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"` 完整 `make test` 通过；恢复普通干净构建后再次完整 `make test` 通过。
+
+## 阶段55非线性弹簧 `*SPRING,NONLINEAR` 测试与官方 `spring2` 比较
+
+- 新增测试源文件：`tests/core/test_core_spring_nonlinear.c`、`tests/nlgeom/test_nlgeom_spring_nonlinear.c`、`tests/structures/test_structures_spring_nonlinear.c`、`tests/eigen/test_eigen_spring_nonlinear.c`、`tests/dynamics/test_dynamics_spring_nonlinear.c`；分别加入 `CORE_TEST_SOURCES`、`NLGEOM_TEST_SOURCES`、`STRUCT_TEST_SOURCES`、`EIGEN_TEST_SOURCES`、`DYNAMICS_TEST_SOURCES`，并在各内部共享头和 `main` 中新增声明/调用。其余测试程序源码未改变。
+- 解析与模型测试（`test_core` `test_spring_nonlinear_parser`）：SPRINGA/SPRING1/SPRING2 非线性输入正例、曲线点数/容量/列顺序（力,位移）、曲线模型校验、曲线求值（低于首点常力零切线、首点取首段斜率、首段插值、内部断点右侧斜率、官方 `spring2` 对应力 11 位移 `1+19/90`、末点/末点以上常力零切线）、允许负力/非单调力与压缩侧负位移曲线、多个 `*SPRING,NONLINEAR` 独立曲线、线性弹簧行为不变、模型校验拒绝重复位移、无效曲线索引、`ccx_connection_stiffness` 拒绝把非线性弹簧按线性刚度调用；解析错误覆盖未知选项、`NONLINEAR=YES`、缺 ELSET、不存在 ELSET、非弹簧 ELSET、单点/无点、单字段/四字段、第三列温度曲线、nan、重复位移、递减位移、SPRING1/2 缺自由度/非法自由度/多自由度、SPRINGA 自由度行、线性与非线性前后重复定义、混合弹簧类型 ELSET、步内 `*SPRING` 位置错误。
+- 非线性静力行为测试（`test_nlgeom`）：`test_spring_nonlinear_internal` 以 `nl_build_element_cache`/`nl_connection_internal` 直接检查 SPRINGA 第一/第二段轴力、纵向曲线切线、横向几何切线及中心差分核对、压缩侧零切线、末端常力及横向几何切线；`test_spring_nonlinear_springa_solve` 检查官方曲线载荷 11 位移解析 1.211111/固定端反力 -11/自由端反力 0/残差/非线性标记/弹簧不进积分点结果数组/DAT 和 FRD 输出，压缩侧负曲线载荷 -5 位移 -1/反力 5，末点满载 100 位移 20，超载 150 因零切线明确报错；`test_spring_nonlinear_fixed_direction` 检查 SPRING1 自由度 1 与自由度 2 解析位移、SPRING2 指定自由度 (1,2) 相对位移符号和非指定方向零位移；`test_spring_nonlinear_mixed` 检查非线性+线性 SPRINGA 串联解析（u2=1+19/90，u3=2.1+19/90）、非线性 SPRING1+大变形 T3D2 桁架并联平衡方程、C3D8 实体+线性/非线性弹簧第一段等效位移一致、添加高屈服 `*PLASTIC` 的材料非线性路径（`*STEP,NLGEOM`）与线弹性结果一致及残差收敛；`test_spring_nonlinear_increments` 检查 `*STATIC,DIRECT` 四固定增量时间历史/迭代/解析位移、`*STEP,INC=3` 上限报错、`*AMPLITUDE` 转折点限制增量与终值力 16.5 位移解析、强硬化曲线（斜率 1→100）在单增量下经线搜索收敛到 `1.49` 且多次迭代。
+- 路径拒斥测试：`test_structures` `test_spring_nonlinear_static_rejection` 对 SPRINGA/SPRING1/SPRING2 线性静力均报“非线性弹簧…线性静力”；`test_eigen` `test_spring_nonlinear_eigen` 对模态和屈曲报“非线性弹簧”；`test_dynamics` `test_spring_nonlinear_dynamics` 对隐式和显式动力报“非线性弹簧”；第二分析步拒绝由 `input_step.c` 规则覆盖（解析校验）。
+- 计数：按 10 个测试程序实际输出 `test_core` 902→977（+75）、`test_structures` 11693→11696（+3）、`test_eigen` 1855→1857（+2）、`test_nlgeom` 6351→6407（+56）、`test_dynamics` 962→964（+2）；`test_solids` 10168、`test_material` 6313、`test_contact` 493、`test_beam_section` 78、`test_hyperelastic` 2511 不变。自建断言合计 41326→41464（+138）。
+- 官方 `spring2`：`tests/run_official_nlgeom.sh` 算例循环改为 `spring1 spring6 spring2`，`tests/compare_stage5_examples.py` 新增 `spring2` 标签并复用位移比较容差 rel `1e-5`/abs `1e-8`。`spring2` 为 SPRINGA + `*SPRING,ELSET=EALL,NONLINEAR` 数据行 `0.,0.`、`10.,1.`、`100.,20.` + `*STEP,NLGEOM` + `*STATIC` + `*CLOAD 2,1,11.` + `*NODE PRINT,NSET=NALL U`；节点 2 x 位移输出 `1.211111E+00` 与参考 `1.211111E+00` 一致，解析精确解 `1+19/90=1.211111111...` 与参考 7 位舍入值最大绝对差约 `1.11e-7`、相对差约 `9.17e-8`。官方算例由 33 个增至 34 个，脚本实际 PASS 比较由 64 项增至 65 项（新增 spring2 1 项），`make test` 总 PASS 行 68→69（含阶段9集成检查 4 行）；阶段9集成检查 4 组全部通过。评估未加入的官方算例：`spring7` 为 SPRING2 + NLGEOM + 非零指定位移，所有节点自由度均固定导致没有自由方程，当前非线性求解器要求至少一个自由方程（且参考输出为反力块），因此不纳入；`spring4` 为静力+频率两步且包含当前解析器明确拒绝的空 `*NODE PRINT` 块，因此不纳入。既有官方 `spring1`/`spring6` 及全部 33 个原算例回归通过。
+- 验证：干净构建 `make -C CalculiX/ccx_2.22/ccx_c clean` 后完整 `make test` 无警告通过；`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"` 完整 `make test` 通过（退出码 0）；随后恢复普通干净构建并再次完整 `make test` 通过。更新 `records/features.md`、`keywords.md`、`tests.md`、`physics.md`、`limitations.md`、`numeric_libraries.md`、`layout.md`、`status.md` 和根目录 `CCX_C_REWRITE_PLAN.md` 第10节。按本阶段约定未创建提交或推送。

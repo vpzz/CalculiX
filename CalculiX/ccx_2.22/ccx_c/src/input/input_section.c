@@ -210,7 +210,8 @@ static const CcxElementTypeInfo *property_element_info(CcxParserState *state,
 }
 
 /*
- * 解析 *SPRING 的自由度行和刚度行，完成后写入对应弹簧单元。
+ * 解析 *SPRING 的自由度行、线性刚度行或非线性力-位移曲线数据行。
+ * 线性弹簧在刚度行写入模型；非线性弹簧暂存多行曲线点并在块结束时写入模型。
  * state：解析器状态；fields：数据字段；count：字段数量。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
  */
@@ -219,6 +220,8 @@ int parse_spring_data(CcxParserState *state, char *fields[], int count)
     const CcxElementTypeInfo *info;
     ccx_int dof_value;
     double stiffness;
+    double force;
+    double displacement;
     int status;
     int needs_dofs;
 
@@ -234,6 +237,86 @@ int parse_spring_data(CcxParserState *state, char *fields[], int count)
     }
     needs_dofs = (info->type == CCX_ELEMENT_SPRING1 ||
                   info->type == CCX_ELEMENT_SPRING2);
+    if (state->connection_nonlinear) {
+        if (needs_dofs && !state->connection_has_dofs) {
+            if (info->type == CCX_ELEMENT_SPRING1) {
+                if (count != 1 || !ccx_parse_int64(fields[0], &dof_value) ||
+                    dof_value < 1 || dof_value > 6) {
+                    ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                                  "SPRING1 非线性弹簧需要且只能给出一个 "
+                                  "1 到 6 的自由度");
+                    return state->error->code;
+                }
+                state->connection_dof1 = (int)dof_value;
+                state->connection_dof2 = 0;
+            } else {
+                if (count != 2 || !ccx_parse_int64(fields[0], &dof_value) ||
+                    dof_value < 1 || dof_value > 6) {
+                    ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                                  "SPRING2 非线性弹簧需要两个 1 到 6 的自由度");
+                    return state->error->code;
+                }
+                state->connection_dof1 = (int)dof_value;
+                if (!ccx_parse_int64(fields[1], &dof_value) ||
+                    dof_value < 1 || dof_value > 6) {
+                    ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                                  "SPRING2 非线性弹簧需要两个 1 到 6 的自由度");
+                    return state->error->code;
+                }
+                state->connection_dof2 = (int)dof_value;
+            }
+            state->connection_has_dofs = 1;
+            return CCX_OK;
+        }
+        if (count != 2) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          count == 3
+                              ? "非线性弹簧暂不支持温度相关曲线，数据行只能给出 "
+                                "力和位移两列"
+                              : "非线性弹簧数据行需要力和位移两个字段");
+            return state->error->code;
+        }
+        if (!ccx_parse_double(fields[0], &force) ||
+            !ccx_parse_double(fields[1], &displacement)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "非线性弹簧力和位移必须为有限数");
+            return state->error->code;
+        }
+        if (state->spring_point_count > 0 &&
+            !(displacement >
+              state->spring_points[state->spring_point_count - 1].displacement)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "非线性弹簧曲线位移必须严格递增（不允许重复或递减）");
+            return state->error->code;
+        }
+        if (state->spring_point_count == state->spring_point_capacity) {
+            size_t new_capacity = (state->spring_point_capacity == 0)
+                                      ? 8
+                                      : state->spring_point_capacity * 2;
+            CcxSpringCurvePoint *new_points;
+
+            if (new_capacity < state->spring_point_capacity ||
+                new_capacity > SIZE_MAX / sizeof(*new_points)) {
+                ccx_error_set(state->error, CCX_ERR_MEMORY, state->line,
+                              "非线性弹簧曲线点数过大");
+                return state->error->code;
+            }
+            new_points = (CcxSpringCurvePoint *)realloc(
+                state->spring_points, new_capacity * sizeof(*new_points));
+            if (new_points == NULL) {
+                ccx_error_set(state->error, CCX_ERR_MEMORY, state->line,
+                              "分配非线性弹簧曲线暂存数据失败");
+                return state->error->code;
+            }
+            state->spring_points = new_points;
+            state->spring_point_capacity = new_capacity;
+        }
+        state->spring_points[state->spring_point_count].force = force;
+        state->spring_points[state->spring_point_count].displacement =
+            displacement;
+        ++state->spring_point_count;
+        return CCX_OK;
+    }
     if (needs_dofs && !state->connection_has_dofs) {
         if (count < 1 || count > 2 ||
             !ccx_parse_int64(fields[0], &dof_value)) {
@@ -273,6 +356,56 @@ int parse_spring_data(CcxParserState *state, char *fields[], int count)
     stamp_error_line(state);
     if (status == CCX_OK) {
         state->connection_completed = 1;
+    }
+    return status;
+}
+
+/*
+ * 结束 *SPRING 数据块：线性弹簧检查是否已完成，非线性弹簧校验点数与
+ * 自由度行后把暂存曲线写入模型弹簧单元。
+ * state：解析器状态；line：关键字所在行号。
+ * 返回值：成功返回 CCX_OK，数据不完整或模型校验失败返回相应错误码。
+ */
+int finish_spring_block(CcxParserState *state, size_t line)
+{
+    const CcxElementTypeInfo *info;
+    int status;
+    int needs_dofs;
+
+    if (!state->connection_nonlinear) {
+        if (!state->connection_completed) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "关键字 %s 缺少完整的属性数据",
+                          state->last_keyword);
+            return state->error->code;
+        }
+        return CCX_OK;
+    }
+    info = property_element_info(state, state->property_elset);
+    if (info == NULL) {
+        stamp_error_line(state);
+        return state->error->code;
+    }
+    needs_dofs = (info->type == CCX_ELEMENT_SPRING1 ||
+                  info->type == CCX_ELEMENT_SPRING2);
+    if (needs_dofs && !state->connection_has_dofs) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                      "非线性弹簧 SPRING1/2 缺少整数自由度行");
+        return state->error->code;
+    }
+    if (state->spring_point_count < 2) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                      "非线性弹簧曲线至少需要 2 个数据点");
+        return state->error->code;
+    }
+    status = ccx_model_set_spring_nonlinear(
+        state->model, state->property_elset, state->connection_dof1,
+        state->connection_dof2, state->spring_points,
+        state->spring_point_count, state->error);
+    stamp_error_line(state);
+    if (status == CCX_OK) {
+        state->connection_completed = 1;
+        state->spring_point_count = 0;
     }
     return status;
 }
@@ -947,14 +1080,16 @@ int handle_nodal_thickness(CcxParserState *state,
 }
 
 /*
- * 处理 *SPRING 关键字：保存弹簧单元集合并开始读取刚度和方向数据。
+ * 处理 *SPRING 关键字：保存弹簧单元集合和 NONLINEAR 标志，
+ * 并开始读取既有的线性刚度/方向数据或非线性曲线数据。
  * state：解析器状态；keyword：关键字结构。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
 int handle_spring(CcxParserState *state, const CcxKeyword *keyword)
 {
-    static const char *const allowed[] = {"ELSET"};
+    static const char *const allowed[] = {"ELSET", "NONLINEAR"};
     const char *elset;
+    const char *nonlinear_text;
     int status;
 
     if (state->spec->has_step) {
@@ -974,10 +1109,18 @@ int handle_spring(CcxParserState *state, const CcxKeyword *keyword)
         return state->error->code;
     }
     snprintf(state->property_elset, sizeof(state->property_elset), "%s", elset);
+    nonlinear_text = find_option(keyword, "NONLINEAR");
+    if (nonlinear_text != NULL && *nonlinear_text != '\0') {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*SPRING 的 NONLINEAR 是无值选项");
+        return state->error->code;
+    }
+    state->connection_nonlinear = (nonlinear_text != NULL) ? 1 : 0;
     state->connection_has_dofs = 0;
     state->connection_dof1 = 0;
     state->connection_dof2 = 0;
     state->connection_completed = 0;
+    state->spring_point_count = 0;
     begin_block(state, BLOCK_SPRING);
     return CCX_OK;
 }
