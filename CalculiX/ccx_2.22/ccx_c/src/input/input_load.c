@@ -87,6 +87,72 @@ static int apply_steady_boundary(CcxParserState *state, ccx_int node_index,
 }
 
 /*
+ * 在 *MODAL DYNAMIC 分析步内处理一行带 AMPLITUDE 的 *BOUNDARY 指定位移：
+ * 目标自由度必须已在模型中固定为零且不带振幅（不修改全局零约束，前导
+ * 频率存储步仍使用零边界特征值），并在分析请求中记录时间周期指定位移
+ * 覆盖；同一节点同一自由度的重复记录按既有覆盖接口规则幂等或报冲突。
+ * state：解析器状态；node_index：节点索引；first_dof：起始自由度；
+ * last_dof：终止自由度；value：指定位移幅值；amplitude_index：时间振幅
+ * 曲线索引。返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+static int apply_modal_dynamic_boundary(CcxParserState *state,
+                                        ccx_int node_index, int first_dof,
+                                        int last_dof, double value,
+                                        ccx_int amplitude_index)
+{
+    int dof;
+    size_t i;
+    int status;
+
+    for (dof = first_dof; dof <= last_dof; ++dof) {
+        unsigned int bit = 1U << (unsigned int)(dof - 1);
+        int covered = 0;
+
+        for (i = 0; i < (size_t)state->model->constraint_count; ++i) {
+            const CcxConstraint *constraint =
+                &state->model->constraints[i];
+
+            if (constraint->node_index != node_index ||
+                (constraint->dof_mask & bit) == 0) {
+                continue;
+            }
+            if (constraint->amplitude_index[dof - 1] != -1) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                              "模态动力步内指定位移不支持覆盖带振幅的既有"
+                              "约束（节点 %" PRId64 "，自由度 %d）",
+                              state->model->nodes[node_index].id, dof);
+                return state->error->code;
+            }
+            if (constraint->prescribed[dof - 1] != 0.0) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                              "模态动力步内指定位移不支持模型全局非零"
+                              "指定位移（节点 %" PRId64 "，自由度 %d）",
+                              state->model->nodes[node_index].id, dof);
+                return state->error->code;
+            }
+            covered = 1;
+            break;
+        }
+        if (!covered) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "模态动力步内指定位移的目标自由度未在模型中"
+                          "固定（节点 %" PRId64 "，自由度 %d）",
+                          state->model->nodes[node_index].id, dof);
+            return state->error->code;
+        }
+        status =
+            ccx_analysis_spec_add_steady_boundary_override_amplitude(
+                state->spec, node_index, dof, value, amplitude_index,
+                state->error);
+        stamp_error_line(state);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
  * 解析一行 *BOUNDARY 数据，输入可以是节点号或节点集合名称。
  * state：解析器状态；fields：数据字段；count：字段数量。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
@@ -102,6 +168,7 @@ int parse_boundary_data(CcxParserState *state, char *fields[], int count)
     int first_dof;
     int last_dof;
     int is_steady;
+    int is_modal_dynamic;
     double prescribed = 0.0;
     int status;
 
@@ -141,6 +208,9 @@ int parse_boundary_data(CcxParserState *state, char *fields[], int count)
     last_dof = (int)last_value;
     is_steady = (state->spec->has_steady_state && state->spec->has_step &&
                  !state->spec->step_closed) ? 1 : 0;
+    is_modal_dynamic = (state->spec->has_modal_dynamic &&
+                        state->spec->has_step &&
+                        !state->spec->step_closed) ? 1 : 0;
     if (ccx_parse_int64(fields[0], &token_id)) {
         node_index = ccx_model_find_node(state->model, token_id);
         if (node_index == CCX_INDEX_NONE) {
@@ -152,6 +222,11 @@ int parse_boundary_data(CcxParserState *state, char *fields[], int count)
             return apply_steady_boundary(state, node_index, first_dof,
                                          last_dof, prescribed,
                                          state->boundary_amplitude);
+        }
+        if (is_modal_dynamic && state->boundary_amplitude != -1) {
+            return apply_modal_dynamic_boundary(
+                state, node_index, first_dof, last_dof, prescribed,
+                state->boundary_amplitude);
         }
         return apply_boundary(state, node_index, first_dof, last_dof,
                               prescribed);
@@ -174,6 +249,10 @@ int parse_boundary_data(CcxParserState *state, char *fields[], int count)
             status = apply_steady_boundary(state, node_index, first_dof,
                                            last_dof, prescribed,
                                            state->boundary_amplitude);
+        } else if (is_modal_dynamic && state->boundary_amplitude != -1) {
+            status = apply_modal_dynamic_boundary(
+                state, node_index, first_dof, last_dof, prescribed,
+                state->boundary_amplitude);
         } else {
             status = apply_boundary(state, node_index, first_dof, last_dof,
                                     prescribed);

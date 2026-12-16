@@ -203,7 +203,7 @@ def compare_eigenvalues(reference, output, case_name="spring5"):
     return True
 
 
-def compare_participation_tables(reference, output, case_name):
+def compare_participation_tables(reference, output, case_name, quiet=False):
     """比较参与系数表，允许每阶模态整体符号翻转。"""
     reference_rows = reference["participation"]
     output_rows = output["participation"]
@@ -261,15 +261,16 @@ def compare_participation_tables(reference, output, case_name):
         max_relative = max(max_relative, best_rel)
         if best_sign < 0:
             flipped.append(ref_mode)
-    print(
-        f"PASS {case_name} 参与系数：{len(reference_rows)} 阶，"
-        f"最大绝对差 {max_abs:.3e}，最大相对差 {max_relative:.3e}，"
-        f"符号翻转 {flipped}"
-    )
+    if not quiet:
+        print(
+            f"PASS {case_name} 参与系数：{len(reference_rows)} 阶，"
+            f"最大绝对差 {max_abs:.3e}，最大相对差 {max_relative:.3e}，"
+            f"符号翻转 {flipped}"
+        )
     return True
 
 
-def compare_effective_mass_tables(reference, output, case_name):
+def compare_effective_mass_tables(reference, output, case_name, quiet=False):
     """比较有效模态质量、合计行与总有效质量表。"""
     reference_rows = reference["effective_mass"]
     output_rows = output["effective_mass"]
@@ -337,9 +338,27 @@ def compare_effective_mass_tables(reference, output, case_name):
                 file=sys.stderr,
             )
             return False
+    if not quiet:
+        print(
+            f"PASS {case_name} 有效模态质量：{len(reference_rows)} 阶含 TOTAL，"
+            f"最大绝对差 {max_abs:.3e}，最大相对差 {max_relative:.3e}"
+        )
+    return True
+
+
+def compare_modal_mass_tables(reference, output, case_name):
+    """合并报告参与系数与有效模态质量表比较结果，每算例占一项 PASS。"""
+    part_ok = compare_participation_tables(
+        reference, output, case_name, quiet=True
+    )
+    mass_ok = compare_effective_mass_tables(
+        reference, output, case_name, quiet=True
+    )
+    if not (part_ok and mass_ok):
+        return False
     print(
-        f"PASS {case_name} 有效模态质量：{len(reference_rows)} 阶含 TOTAL，"
-        f"最大绝对差 {max_abs:.3e}，最大相对差 {max_relative:.3e}"
+        f"PASS {case_name} 模态质量表：参与系数与有效模态质量 "
+        f"{len(reference['participation'])} 阶含 TOTAL"
     )
     return True
 
@@ -400,11 +419,21 @@ def compare_displacements(reference, output, case_name="spring5"):
 
 def main():
     """解析命令行并运行对应模态动力官方算例比较。"""
-    cases = ("spring5", "beamdy7bm")
+    beam_cases = (
+        "beamdy7bm",
+        "beamdy7",
+        "beamdy2",
+        "beamdy3",
+        "beamdy4",
+        "beamdy5",
+        "beamdy6",
+    )
+    cases = ("spring5",) + beam_cases
     if len(sys.argv) != 4 or sys.argv[1] not in cases:
         print(
             "用法：compare_modal_dynamic_examples.py "
-            "{spring5|beamdy7bm} 参考DAT 输出DAT",
+            "{spring5|beamdy7bm|beamdy7|beamdy2|beamdy3|beamdy4|beamdy5|"
+            "beamdy6} 参考DAT 输出DAT",
             file=sys.stderr,
         )
         return 2
@@ -418,7 +447,7 @@ def main():
         output_u = read_displacements(output_path)
         reference_tables = None
         output_tables = None
-        if case_name == "beamdy7bm":
+        if case_name in beam_cases:
             reference_tables = read_modal_tables(reference_path)
             output_tables = read_modal_tables(output_path)
     except OSError as error:
@@ -427,6 +456,7 @@ def main():
     eigen_ok = compare_eigenvalues(reference_eigen, output_eigen, case_name)
     table_part_ok = True
     table_mass_ok = True
+    table_combined_ok = True
     if case_name == "beamdy7bm":
         table_part_ok = compare_participation_tables(
             reference_tables, output_tables, case_name
@@ -434,10 +464,20 @@ def main():
         table_mass_ok = compare_effective_mass_tables(
             reference_tables, output_tables, case_name
         )
+    elif case_name in beam_cases:
+        table_combined_ok = compare_modal_mass_tables(
+            reference_tables, output_tables, case_name
+        )
     displacement_ok = compare_displacements(reference_u, output_u, case_name)
     return (
         0
-        if eigen_ok and table_part_ok and table_mass_ok and displacement_ok
+        if (
+            eigen_ok
+            and table_part_ok
+            and table_mass_ok
+            and table_combined_ok
+            and displacement_ok
+        )
         else 1
     )
 

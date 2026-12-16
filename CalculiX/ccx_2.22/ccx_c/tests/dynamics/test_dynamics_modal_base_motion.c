@@ -973,3 +973,128 @@ void test_modal_base_motion(void)
     test_modal_base_motion_initial_conditions_output();
     test_modal_base_motion_errors();
 }
+
+/*
+ * 检查模态动力步内 *BOUNDARY,AMPLITUDE 指定位移覆盖的单自由度数值等价性：
+ * 与同振幅 *BASE MOTION 绝对位移/速度/加速度/反力一致，固定自由度位移
+ * 等于 value*amplitude(t)，且与同自由度 *BASE MOTION 组合时按线性叠加
+ * 加倍；同时核对无边界覆盖路径结果不变。
+ */
+void test_modal_boundary_override_sdof(void)
+{
+    static const char *const freq_step =
+        "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n";
+    static const char *const base_step =
+        "*STEP\n*MODAL DYNAMIC\n0.001,0.02\n"
+        "*BASE MOTION,DOF=1,AMPLITUDE=A1,TYPE=DISPLACEMENT\n"
+        "*NODE PRINT,NSET=NALL,FREQUENCY=5\n"
+        "U,V,RF\n*END STEP\n";
+    static const char *const boundary_step =
+        "*STEP\n*MODAL DYNAMIC\n0.001,0.02\n"
+        "*BOUNDARY,AMPLITUDE=A1\n1,1,1,1.\n"
+        "*NODE PRINT,NSET=NALL,FREQUENCY=5\n"
+        "U,V,RF\n*END STEP\n";
+    static const char *const combined_step =
+        "*STEP\n*MODAL DYNAMIC\n0.001,0.02\n"
+        "*BASE MOTION,DOF=1,AMPLITUDE=A1,TYPE=DISPLACEMENT\n"
+        "*BOUNDARY,AMPLITUDE=A1\n1,1,1,1.\n"
+        "*NODE PRINT,NSET=NALL,FREQUENCY=5\n"
+        "U,V,RF\n*END STEP\n";
+    char base_text[16384];
+    char other_text[16384];
+    size_t used;
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxStaticResult result;
+    CcxEigenResult modes;
+    CcxModel model2;
+    CcxAnalysisSpec spec2;
+    CcxStaticResult result2;
+    CcxEigenResult modes2;
+    CcxError error;
+    size_t count;
+    size_t k;
+    int status;
+
+    used = 0;
+    if (!append_format(base_text, sizeof(base_text), &used, "%s",
+                       modal_base_sdof_model) ||
+        !append_quadratic_amplitude(base_text, sizeof(base_text), &used,
+                                    "A1", 1.0, 0.001, 24) ||
+        !append_format(base_text, sizeof(base_text), &used, "%s%s", freq_step,
+                       base_step)) {
+        DYN_REQUIRE(0, "构造单自由度基础运动基准输入失败");
+    }
+    status = run_modal_base_case("modal_bdy_base.inp", base_text, &model,
+                                 &spec, &result, &modes, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+
+    used = 0;
+    if (!append_format(other_text, sizeof(other_text), &used, "%s",
+                       modal_base_sdof_model) ||
+        !append_quadratic_amplitude(other_text, sizeof(other_text), &used,
+                                    "A1", 1.0, 0.001, 24) ||
+        !append_format(other_text, sizeof(other_text), &used, "%s%s",
+                       freq_step, boundary_step)) {
+        DYN_REQUIRE(0, "构造模态动力指定位移输入失败");
+    }
+    status = run_modal_base_case("modal_bdy_override.inp", other_text,
+                                 &model2, &spec2, &result2, &modes2, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    DYN_REQUIRE(result.dynamic_output_count == 4 &&
+                    result2.dynamic_output_count == 4 &&
+                    result.dynamic_increment_count == 20 &&
+                    result2.dynamic_increment_count == 20,
+                "指定位移覆盖应与基础运动产生相同的快照和增量数量");
+    count = (size_t)result.dynamic_output_count * 12;
+    for (k = 0; k < count; ++k) {
+        DYN_CHECK(modal_base_close(result2.dynamic_displacements[k],
+                                   result.dynamic_displacements[k],
+                                   1.0e-10, 1.0e-12) &&
+                      modal_base_close(result2.dynamic_velocities[k],
+                                       result.dynamic_velocities[k],
+                                       1.0e-9, 1.0e-10) &&
+                      modal_base_close(result2.dynamic_accelerations[k],
+                                       result.dynamic_accelerations[k],
+                                       1.0e-8, 1.0e-8) &&
+                      modal_base_close(result2.dynamic_reactions[k],
+                                       result.dynamic_reactions[k],
+                                       1.0e-8, 1.0e-8),
+                  "模态动力指定位移覆盖应与同振幅基础运动绝对状态一致");
+    }
+    for (k = 0; k < (size_t)result2.dynamic_output_count; ++k) {
+        double time = result2.dynamic_times[k];
+        size_t off = k * 12;
+
+        DYN_CHECK(modal_base_close(result2.dynamic_displacements[off],
+                                   0.5 * time * time, 1.0e-10, 1.0e-8),
+                  "固定自由度位移应等于 value*amplitude(t)");
+    }
+    free_modal_base_case(&model2, &spec2, &result2, &modes2);
+
+    used = 0;
+    if (!append_format(other_text, sizeof(other_text), &used, "%s",
+                       modal_base_sdof_model) ||
+        !append_quadratic_amplitude(other_text, sizeof(other_text), &used,
+                                    "A1", 1.0, 0.001, 24) ||
+        !append_format(other_text, sizeof(other_text), &used, "%s%s",
+                       freq_step, combined_step)) {
+        DYN_REQUIRE(0, "构造模态动力指定位移与基础运动组合输入失败");
+    }
+    status = run_modal_base_case("modal_bdy_combined.inp", other_text,
+                                 &model2, &spec2, &result2, &modes2, &error);
+    DYN_REQUIRE(status == CCX_OK, error.message);
+    DYN_REQUIRE(result2.dynamic_output_count == result.dynamic_output_count,
+                "组合边界激励应保持快照数量");
+    for (k = 0; k < count; ++k) {
+        DYN_CHECK(modal_base_close(result2.dynamic_displacements[k],
+                                   2.0 * result.dynamic_displacements[k],
+                                   1.0e-10, 1.0e-10) &&
+                      modal_base_close(result2.dynamic_reactions[k],
+                                       2.0 * result.dynamic_reactions[k],
+                                       1.0e-8, 1.0e-8),
+                  "指定位移覆盖与同自由度基础运动应按线性叠加加倍");
+    }
+    free_modal_base_case(&model2, &spec2, &result2, &modes2);
+    free_modal_base_case(&model, &spec, &result, &modes);
+}

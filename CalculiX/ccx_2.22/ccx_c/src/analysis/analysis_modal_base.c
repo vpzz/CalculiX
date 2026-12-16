@@ -172,11 +172,172 @@ failure:
 }
 
 /*
- * 构造模态动力基础运动全部基向量：每个 *BASE MOTION 请求在模型全部固定
- * 约束中该方向自由度位置取 1 的单位边界向量，计算零阶静态边界场 u_0、
- * 静力特解 u_p、静态总场 u_p+u_0 以及模态质量投影 A_i（固定边界质量
- * 耦合按旧程序约定省略，多点约束依赖偏移计入质量场）。要求该方向至少
- * 存在一个固定自由度，否则明确报错。
+ * 由给定整体边界向量构造一个模态动力基础激励基向量：计算零阶静态边界
+ * 场 u_0、静力特解 u_p、静态总场 u_p+u_0 以及模态质量投影 A_i 与刚度
+ * 投影 K_i（固定边界质量耦合按旧程序约定省略，多点约束依赖偏移计入
+ * 质量场）。ub 在边界自由度上包含该基向量的位移幅值（基础运动为 1，
+ * 步内 *BOUNDARY,AMPLITUDE 为各覆盖记录的 value 之和）。
+ * model：模型；system：自由度映射与静力矩阵条目；modes：存储模态；
+ * ub：长度 global_dof_count 的整体边界向量；global_dof_count：整体自由度
+ * 数；mode_count：模态数；kind：0 基础运动、1 指定位移覆盖；dof：基础
+ * 运动方向（覆盖为 0）；amplitude_index：时间振幅曲线索引；
+ * basis：输出基向量；error：错误对象。返回值：成功返回 CCX_OK。
+ */
+static int modal_base_build_basis(const CcxModel *model,
+                                  const CcxDynamicSystem *system,
+                                  const CcxEigenResult *modes,
+                                  const double *ub, size_t global_dof_count,
+                                  size_t mode_count, int kind, int dof,
+                                  ccx_int amplitude_index,
+                                  CcxModalBaseBasis *basis, CcxError *error)
+{
+    double *u0 = NULL;
+    double *up = NULL;
+    double *mass_field = NULL;
+    size_t g;
+    size_t eq_index;
+    int status;
+
+    status = ccx_steady_build_static_field(model, ub, global_dof_count, &u0,
+                                           error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = ccx_steady_solve_static_particular(model, system, u0,
+                                                global_dof_count, &up,
+                                                error);
+    if (status != CCX_OK) {
+        free(u0);
+        return status;
+    }
+    basis->kind = kind;
+    basis->dof = dof;
+    basis->amplitude_index = amplitude_index;
+    basis->static_total = (double *)calloc(
+        global_dof_count > 0 ? global_dof_count : 1,
+        sizeof(*basis->static_total));
+    if (basis->static_total == NULL) {
+        free(up);
+        free(u0);
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "分配模态动力基础激励静态场失败");
+        return error->code;
+    }
+    for (g = 0; g < global_dof_count; ++g) {
+        basis->static_total[g] = up[g] + u0[g];
+        if (!isfinite(basis->static_total[g])) {
+            free(up);
+            free(u0);
+            ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                          "模态动力基础激励静态场非有限");
+            return error->code;
+        }
+    }
+    mass_field = (double *)malloc(
+        (global_dof_count > 0 ? global_dof_count : 1) *
+        sizeof(*mass_field));
+    if (mass_field == NULL) {
+        free(up);
+        free(u0);
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "分配模态动力基础激励质量场失败");
+        return error->code;
+    }
+    for (g = 0; g < global_dof_count; ++g) {
+        mass_field[g] = up[g];
+    }
+    for (eq_index = 0; eq_index < (size_t)model->equation_count; ++eq_index) {
+        const CcxMpcEquation *equation = &model->equations[eq_index];
+        ccx_int dependent = equation->terms[0].node_index * 6 +
+                            (ccx_int)(equation->terms[0].dof - 1);
+
+        if (dependent >= 0 && (size_t)dependent < global_dof_count) {
+            mass_field[dependent] += u0[dependent];
+        }
+    }
+    status = ccx_steady_project_mass_vector(
+        model, modes, mass_field, global_dof_count, mode_count,
+        &basis->mass_projection, error);
+    if (status == CCX_OK) {
+        status = modal_base_project_stiffness_vector(
+            model, modes, up, global_dof_count, mode_count,
+            &basis->stiffness_projection, error);
+    }
+    free(mass_field);
+    free(up);
+    free(u0);
+    return status;
+}
+
+/*
+ * 检查一个模态动力步内 *BOUNDARY,AMPLITUDE 覆盖记录是否合法：节点与
+ * 自由度范围有效、位移幅值有限、振幅索引已定义、目标自由度已在模型中
+ * 固定为零且不带振幅。
+ * model：模型；entry：覆盖记录；error：错误对象。
+ * 返回值：合法返回 CCX_OK，否则记录错误并返回相应错误码。
+ */
+static int modal_base_validate_override(const CcxModel *model,
+                                        const CcxSteadyBoundaryOverride *entry,
+                                        CcxError *error)
+{
+    size_t i;
+    unsigned int bit;
+    int covered = 0;
+
+    if (entry->node_index < 0 || entry->node_index >= model->node_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "模态动力步内指定位移覆盖节点索引无效");
+        return error->code;
+    }
+    if (entry->dof < 1 || entry->dof > 6) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "模态动力步内指定位移覆盖自由度必须位于 1 到 6");
+        return error->code;
+    }
+    if (!isfinite(entry->value)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "模态动力步内指定位移覆盖数值必须为有限数");
+        return error->code;
+    }
+    if (entry->amplitude_index < 0 ||
+        entry->amplitude_index >= model->amplitude_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "模态动力步内指定位移覆盖引用了不存在的振幅");
+        return error->code;
+    }
+    bit = 1U << (unsigned int)(entry->dof - 1);
+    for (i = 0; i < (size_t)model->constraint_count; ++i) {
+        const CcxConstraint *constraint = &model->constraints[i];
+
+        if (constraint->node_index != entry->node_index ||
+            (constraint->dof_mask & bit) == 0) {
+            continue;
+        }
+        if (constraint->amplitude_index[entry->dof - 1] != -1 ||
+            constraint->prescribed[entry->dof - 1] != 0.0) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "模态动力步内指定位移覆盖只能作用于模型中的"
+                          "零值无振幅固定自由度");
+            return error->code;
+        }
+        covered = 1;
+        break;
+    }
+    if (!covered) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "模态动力步内指定位移覆盖的目标自由度未在模型中固定");
+        return error->code;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 构造模态动力全部基础激励基向量：先为每个 *BASE MOTION 请求取模型全部
+ * 固定约束中该方向自由度位置为 1 的单位边界向量，再按振幅曲线索引对步内
+ * *BOUNDARY,AMPLITUDE 指定位移覆盖分组，把同一振幅曲线的覆盖记录在同一
+ * 边界向量中按 value 累加（线性叠加），分别复用零阶静态边界场、静力特解、
+ * 静态总场、质量投影和刚度投影构造基向量。无请求时返回空集合；目标自由
+ * 度未固定、振幅不存在或数值非法时明确报错。
  * model：模型；spec：分析请求；system：自由度映射与静力矩阵条目；
  * modes：存储模态；global_dof_count：整体自由度数；mode_count：模态数；
  * bases：输出基向量集合（调用前已初始化或为空）；error：错误对象。
@@ -189,40 +350,77 @@ int ccx_modal_build_base_bases(const CcxModel *model,
                                size_t global_dof_count, size_t mode_count,
                                CcxModalBaseBases *bases, CcxError *error)
 {
-    int count;
+    int base_count;
+    int override_count;
+    int override_amplitudes = 0;
+    int total;
     int i;
+    int slot = 0;
 
     ccx_modal_base_bases_init(bases);
-    if (spec->steady_base_motion_count <= 0) {
-        return CCX_OK;
-    }
-    if (spec->steady_base_motions == NULL || system == NULL ||
-        modes == NULL || model == NULL) {
+    if (spec->steady_base_motion_count < 0 ||
+        spec->steady_boundary_override_count < 0) {
         ccx_error_set(error, CCX_ERR_MODEL, 0,
-                      "模态动力基础运动请求数组或求解上下文为空");
+                      "模态动力基础激励请求数量无效");
         return error->code;
     }
-    count = (int)spec->steady_base_motion_count;
-    bases->items = (CcxModalBaseBasis *)calloc((size_t)count,
+    base_count = (int)spec->steady_base_motion_count;
+    override_count = (int)spec->steady_boundary_override_count;
+    if (base_count == 0 && override_count == 0) {
+        return CCX_OK;
+    }
+    if (system == NULL || modes == NULL || model == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "模态动力基础激励求解上下文为空");
+        return error->code;
+    }
+    if (base_count > 0 && spec->steady_base_motions == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "模态动力基础运动请求数组为空");
+        return error->code;
+    }
+    if (override_count > 0 && spec->steady_boundary_overrides == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "模态动力步内指定位移覆盖数组为空");
+        return error->code;
+    }
+    for (i = 0; i < override_count; ++i) {
+        const CcxSteadyBoundaryOverride *entry =
+            &spec->steady_boundary_overrides[i];
+        int j;
+        int seen = 0;
+        int status;
+
+        status = modal_base_validate_override(model, entry, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        for (j = 0; j < i; ++j) {
+            if (spec->steady_boundary_overrides[j].amplitude_index ==
+                entry->amplitude_index) {
+                seen = 1;
+                break;
+            }
+        }
+        if (!seen) {
+            ++override_amplitudes;
+        }
+    }
+    total = base_count + override_amplitudes;
+    bases->items = (CcxModalBaseBasis *)calloc((size_t)total,
                                                sizeof(*bases->items));
     if (bases->items == NULL) {
         ccx_error_set(error, CCX_ERR_MEMORY, 0,
-                      "分配模态动力基础运动基向量数组失败");
+                      "分配模态动力基础激励基向量数组失败");
         return error->code;
     }
-    bases->count = count;
-    for (i = 0; i < count; ++i) {
+    for (i = 0; i < base_count; ++i) {
         const CcxSteadyBaseMotion *entry =
             &spec->steady_base_motions[i];
-        CcxModalBaseBasis *basis = &bases->items[i];
         double *ub = NULL;
-        double *u0 = NULL;
-        double *up = NULL;
-        double *mass_field = NULL;
         size_t constraint_index;
         int matched = 0;
-        size_t g;
-        size_t eq_index;
+        size_t index;
         int status;
 
         if (entry->dof < 1 || entry->dof > 3 ||
@@ -261,14 +459,11 @@ int ccx_modal_build_base_bases(const CcxModel *model,
                 ccx_modal_base_bases_free(bases);
                 return error->code;
             }
-            {
-                size_t index = (size_t)constraint->node_index * 6 +
-                               (size_t)(entry->dof - 1);
-
-                if (index < global_dof_count && ub[index] == 0.0) {
-                    ub[index] = 1.0;
-                    ++matched;
-                }
+            index = (size_t)constraint->node_index * 6 +
+                    (size_t)(entry->dof - 1);
+            if (index < global_dof_count && ub[index] == 0.0) {
+                ub[index] = 1.0;
+                ++matched;
             }
         }
         if (matched <= 0) {
@@ -280,85 +475,84 @@ int ccx_modal_build_base_bases(const CcxModel *model,
             ccx_modal_base_bases_free(bases);
             return error->code;
         }
-        status = ccx_steady_build_static_field(model, ub, global_dof_count,
-                                               &u0, error);
-        if (status != CCX_OK) {
-            free(ub);
-            ccx_modal_base_bases_free(bases);
-            return status;
-        }
-        status = ccx_steady_solve_static_particular(model, system, u0,
-                                                    global_dof_count, &up,
-                                                    error);
+        status = modal_base_build_basis(
+            model, system, modes, ub, global_dof_count, mode_count, 0,
+            entry->dof, entry->amplitude_index, &bases->items[slot], error);
         free(ub);
         if (status != CCX_OK) {
-            free(u0);
             ccx_modal_base_bases_free(bases);
             return status;
         }
-        basis->dof = entry->dof;
-        basis->amplitude_index = entry->amplitude_index;
-        basis->static_total = (double *)calloc(
-            global_dof_count > 0 ? global_dof_count : 1,
-            sizeof(*basis->static_total));
-        if (basis->static_total == NULL) {
-            free(up);
-            free(u0);
+        ++slot;
+        bases->count = slot;
+    }
+    for (i = 0; i < override_count; ++i) {
+        const CcxSteadyBoundaryOverride *first =
+            &spec->steady_boundary_overrides[i];
+        double *ub = NULL;
+        ccx_int amplitude_index;
+        int j;
+        int status;
+
+        amplitude_index = first->amplitude_index;
+        {
+            int seen = 0;
+
+            for (j = 0; j < i; ++j) {
+                if (spec->steady_boundary_overrides[j].amplitude_index ==
+                    amplitude_index) {
+                    seen = 1;
+                    break;
+                }
+            }
+            if (seen) {
+                continue;
+            }
+        }
+        ub = (double *)calloc(global_dof_count > 0 ? global_dof_count : 1,
+                              sizeof(*ub));
+        if (ub == NULL) {
             ccx_error_set(error, CCX_ERR_MEMORY, 0,
-                          "分配模态动力基础运动静态场失败");
+                          "分配模态动力指定位移覆盖边界向量失败");
             ccx_modal_base_bases_free(bases);
             return error->code;
         }
-        for (g = 0; g < global_dof_count; ++g) {
-            basis->static_total[g] = up[g] + u0[g];
-            if (!isfinite(basis->static_total[g])) {
-                free(up);
-                free(u0);
+        for (j = i; j < override_count; ++j) {
+            const CcxSteadyBoundaryOverride *entry =
+                &spec->steady_boundary_overrides[j];
+            size_t index;
+
+            if (entry->amplitude_index != amplitude_index) {
+                continue;
+            }
+            index = (size_t)entry->node_index * 6 +
+                    (size_t)(entry->dof - 1);
+            if (index >= global_dof_count) {
+                free(ub);
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "模态动力指定位移覆盖自由度索引越界");
+                ccx_modal_base_bases_free(bases);
+                return error->code;
+            }
+            ub[index] += entry->value;
+            if (!isfinite(ub[index])) {
+                free(ub);
                 ccx_error_set(error, CCX_ERR_SOLVER, 0,
-                              "模态动力基础运动静态场非有限");
+                              "模态动力指定位移覆盖边界值非有限");
                 ccx_modal_base_bases_free(bases);
                 return error->code;
             }
         }
-        mass_field = (double *)malloc(
-            (global_dof_count > 0 ? global_dof_count : 1) *
-            sizeof(*mass_field));
-        if (mass_field == NULL) {
-            free(up);
-            free(u0);
-            ccx_error_set(error, CCX_ERR_MEMORY, 0,
-                          "分配模态动力基础运动质量场失败");
-            ccx_modal_base_bases_free(bases);
-            return error->code;
-        }
-        for (g = 0; g < global_dof_count; ++g) {
-            mass_field[g] = up[g];
-        }
-        for (eq_index = 0;
-             eq_index < (size_t)model->equation_count; ++eq_index) {
-            const CcxMpcEquation *equation = &model->equations[eq_index];
-            ccx_int dependent = equation->terms[0].node_index * 6 +
-                                (ccx_int)(equation->terms[0].dof - 1);
-
-            if (dependent >= 0 && (size_t)dependent < global_dof_count) {
-                mass_field[dependent] += u0[dependent];
-            }
-        }
-        status = ccx_steady_project_mass_vector(
-            model, modes, mass_field, global_dof_count, mode_count,
-            &basis->mass_projection, error);
-        if (status == CCX_OK) {
-            status = modal_base_project_stiffness_vector(
-                model, modes, up, global_dof_count, mode_count,
-                &basis->stiffness_projection, error);
-        }
-        free(mass_field);
-        free(up);
-        free(u0);
+        status = modal_base_build_basis(
+            model, system, modes, ub, global_dof_count, mode_count, 1, 0,
+            amplitude_index, &bases->items[slot], error);
+        free(ub);
         if (status != CCX_OK) {
             ccx_modal_base_bases_free(bases);
             return status;
         }
+        ++slot;
+        bases->count = slot;
     }
     return CCX_OK;
 }

@@ -108,6 +108,7 @@ void test_base_motion_parser_errors(void);
 void test_modal_base_motion_modal_parser_positive(void);
 void test_modal_base_motion_modal_parser_errors(void);
 void test_modal_base_motion_modal_spec_lifecycle(void);
+void test_modal_boundary_override_parser(void);
 void test_contact_print_parser_positive(void);
 void test_contact_print_parser_errors(void);
 void test_contact_print_preload_snapshot(void);

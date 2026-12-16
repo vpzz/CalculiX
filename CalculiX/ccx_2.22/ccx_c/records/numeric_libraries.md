@@ -693,3 +693,8 @@
 - 阶段77未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数（`sqrt`/`fabs`/`isfinite` 等）。圆柱方向局部基构造与旋转矩阵 `Q=S*M` 为常量 3x3 标量运算（约 O(3^3)），每积分点一次；材料矩阵旋转与热应变旋转复用 `src/materials/material.c` 的 `ccx_elastic_matrix_rotate`/`ccx_elastic_thermal_strain_rotate`，壳平面应力缩聚与 Cholesky 对称正定校验复用 `src/elements/shell.c` 常量规模标量运算，无新增矩阵分解或动态分配。
 - `include/shell.h` 的 `CcxShellGeometry` 仅增加固定大小 3 分量轴数组与标志位，内存大小变化为常量、无动态内存分配；`shell_shape_global_point` 由既有形函数与 `node_xy`/`axes`/`origin` 做 O(n_node) 插值得到积分点整体坐标；`ccx_shell_stiffness`/`ccx_shell_thermal_load`/`ccx_shell_integration_results` 在每个积分点多计算一次或两次 3x3 旋转与 6x6 旋转缩聚（每单元积分点数为 1～9 固定小量），总体复杂度仍与既有壳单元积分相当，无全局状态或线程。官方比较脚本/Python 依赖未修改。
 - 测试 `tests/structures/test_structures_shell_orientation.c` 仅使用 C 标准库与既有断言框架，无新增外部库。
+## 阶段78模态动力时间周期指定位移覆盖数值实现登记
+
+- 阶段78未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数（`sqrt`/`fabs`/`sin`/`cos`/`exp`/`isfinite` 等）。步内 `*BOUNDARY,AMPLITUDE` 覆盖基向量复用 `ccx_steady_build_static_field`、`ccx_steady_solve_static_particular`（自由方程空间 SPOOLES 稀疏刚度求解）、`ccx_steady_project_mass_vector`（单元局部一致质量矩阵投影）与 `modal_base_project_stiffness_vector`（单元局部刚度矩阵乘与模态投影），按振幅曲线索引分组构造 `ub` 线性叠加；不新增矩阵分解、迭代或外部库调用。
+- 时间幅值、中心差分导数、模态等效力、静态场叠加与快照复用既有 `ccx_model_amplitude_value_time` 标量查表/差商与 `modal_integrate_step` 解析闭式；超阻尼线性载荷特解修正仅为标量分母运算，无新增数值方法。`CcxModalBaseBasis` 新增 `kind` 字段，无额外数值数组分配（基向量仍复用 `static_total`/`mass_projection`/`stiffness_projection` 三个长度 `global_dof_count`/`mode_count` 的 `double` 数组，由 `calloc/malloc/free` 管理）；无边界覆盖时不构造基向量且路径不变。
+- 官方比较脚本 `tests/compare_modal_dynamic_examples.py` 仅使用 Python 标准库 `math`/`re`/`sys`/`pathlib`（新增算例复用特征值、参与系数/有效质量表与位移时间块解析比较）；测试仅使用 C 标准库数学函数与既有断言框架，未新增 Python 第三方库、线程或 OpenMP/pthread，SPOOLES/ARPACK 仍为唯一外部数值库。

@@ -400,7 +400,7 @@ static int modal_integrate_step(double omega, double zeta, double h,
         r1 = (r2 != 0.0) ? (omega2 / r2) : (-damping + beta);
         particular_b = b / omega2;
         particular_a =
-            f0 / omega2 - 2.0 * damping * b / (omega2 * omega);
+            f0 / omega2 - 2.0 * damping * b / (omega2 * omega2);
         d0 = q0 - particular_a;
         dv = v0 - particular_b;
         c1 = (dv - r2 * d0) / (2.0 * beta);
@@ -792,7 +792,10 @@ int ccx_analyze_modal_dynamic(const CcxModel *model,
         base_rayleigh_alpha = spec->rayleigh_alpha;
         base_rayleigh_beta = spec->rayleigh_beta;
     }
-    has_base_motion = (spec->steady_base_motion_count > 0) ? 1 : 0;
+    has_base_motion = (spec->steady_base_motion_count > 0 ||
+                       spec->steady_boundary_override_count > 0)
+                          ? 1
+                          : 0;
     if (has_base_motion) {
         status = ccx_modal_build_base_bases(model, spec, &system, modes,
                                             global_dof_count,

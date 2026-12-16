@@ -71,6 +71,7 @@ int main(int argc, char **argv)
     test_modal_base_motion_modal_parser_positive();
     test_modal_base_motion_modal_parser_errors();
     test_modal_base_motion_modal_spec_lifecycle();
+    test_modal_boundary_override_parser();
     test_contact_print_parser_positive();
     test_contact_print_parser_errors();
     test_contact_print_preload_snapshot();
