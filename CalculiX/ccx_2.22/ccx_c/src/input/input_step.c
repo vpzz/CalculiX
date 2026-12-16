@@ -503,6 +503,26 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
             reset_second_step_requests(state);
         } else if (state->spec->has_frequency &&
                    state->spec->frequency_storage) {
+            {
+                ccx_int load_index;
+                int nonzero_load = 0;
+
+                for (load_index = 0;
+                     load_index < state->model->load_count; ++load_index) {
+                    if (state->model->loads[load_index].value != 0.0) {
+                        nonzero_load = 1;
+                    }
+                }
+                if (nonzero_load || state->model->dload_count > 0) {
+                    ccx_error_set(state->error, CCX_ERR_UNSUPPORTED,
+                                  state->line,
+                                  "*FREQUENCY,STORAGE=YES 分析步不接受非零 "
+                                  "*CLOAD 或 *DLOAD");
+                    return state->error->code;
+                }
+                state->model->load_count = 0;
+                state->model->dload_count = 0;
+            }
             if (find_option(keyword, "NLGEOM") != NULL) {
                 ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                               "第二分析步暂不支持几何非线性");
@@ -511,13 +531,6 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
             if (state->spec->nlgeom) {
                 ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                               "几何非线性模型后暂不支持 *MODAL DYNAMIC");
-                return state->error->code;
-            }
-            if (state->model->load_count > 0 ||
-                state->model->dload_count > 0) {
-                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                              "*FREQUENCY,STORAGE=YES 分析步不接受 *CLOAD 或 "
-                              "*DLOAD");
                 return state->error->code;
             }
             if (ccx_model_has_material_nonlinearity(state->model)) {
@@ -553,6 +566,7 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
     state->spec->has_frequency = 0;
     state->spec->has_buckle = 0;
     state->spec->has_modal_dynamic = 0;
+    state->spec->has_steady_state = 0;
     if (state->spec->step_count == 1) {
         state->spec->previous_frequency_storage = 0;
         state->spec->frequency_storage = 0;
@@ -603,7 +617,7 @@ int handle_static(CcxParserState *state, const CcxKeyword *keyword)
         return state->error->code;
     }
     if (state->spec->has_static || state->spec->has_dynamic ||
-        state->spec->has_modal_dynamic) {
+        state->spec->has_modal_dynamic || state->spec->has_steady_state) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "同一分析步中 *STATIC 重复定义");
         return state->error->code;
@@ -660,14 +674,15 @@ int handle_dynamic(CcxParserState *state, const CcxKeyword *keyword)
     }
     if (state->spec->has_static || state->spec->has_dynamic ||
         state->spec->has_frequency || state->spec->has_buckle ||
-        state->spec->has_modal_dynamic) {
+        state->spec->has_modal_dynamic || state->spec->has_steady_state) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "同一分析步中分析类型重复定义");
         return state->error->code;
     }
     if (state->spec->previous_frequency_storage) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "*FREQUENCY,STORAGE=YES 分析步后只允许 *MODAL DYNAMIC");
+                      "*FREQUENCY,STORAGE=YES 分析步后只允许 *MODAL DYNAMIC "
+                      "或 *STEADY STATE DYNAMICS");
         return state->error->code;
     }
     explicit_text = find_option(keyword, "EXPLICIT");
@@ -803,14 +818,16 @@ int handle_frequency(CcxParserState *state, const CcxKeyword *keyword)
     }
     if (state->spec->has_static || state->spec->has_dynamic ||
         state->spec->has_frequency ||
-        state->spec->has_buckle || state->spec->has_modal_dynamic) {
+        state->spec->has_buckle || state->spec->has_modal_dynamic ||
+        state->spec->has_steady_state) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "同一分析步中分析类型重复定义");
         return state->error->code;
     }
     if (state->spec->previous_frequency_storage) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "*FREQUENCY,STORAGE=YES 分析步后只允许 *MODAL DYNAMIC");
+                      "*FREQUENCY,STORAGE=YES 分析步后只允许 *MODAL DYNAMIC "
+                      "或 *STEADY STATE DYNAMICS");
         return state->error->code;
     }
     if (state->spec->step_max_increments != 0) {
@@ -857,14 +874,16 @@ int handle_buckle(CcxParserState *state, const CcxKeyword *keyword)
     }
     if (state->spec->has_static || state->spec->has_dynamic ||
         state->spec->has_frequency ||
-        state->spec->has_buckle || state->spec->has_modal_dynamic) {
+        state->spec->has_buckle || state->spec->has_modal_dynamic ||
+        state->spec->has_steady_state) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "同一分析步中分析类型重复定义");
         return state->error->code;
     }
     if (state->spec->previous_frequency_storage) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "*FREQUENCY,STORAGE=YES 分析步后只允许 *MODAL DYNAMIC");
+                      "*FREQUENCY,STORAGE=YES 分析步后只允许 *MODAL DYNAMIC "
+                      "或 *STEADY STATE DYNAMICS");
         return state->error->code;
     }
     if (state->spec->step_max_increments != 0) {
@@ -909,7 +928,7 @@ int handle_modal_dynamic(CcxParserState *state, const CcxKeyword *keyword)
     }
     if (state->spec->has_static || state->spec->has_dynamic ||
         state->spec->has_frequency || state->spec->has_buckle ||
-        state->spec->has_modal_dynamic) {
+        state->spec->has_modal_dynamic || state->spec->has_steady_state) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "同一分析步中分析类型重复定义");
         return state->error->code;
@@ -973,7 +992,7 @@ int handle_end_step(CcxParserState *state, const CcxKeyword *keyword)
     if (!state->spec->has_step ||
         !(state->spec->has_static || state->spec->has_frequency ||
           state->spec->has_buckle || state->spec->has_dynamic ||
-          state->spec->has_modal_dynamic)) {
+          state->spec->has_modal_dynamic || state->spec->has_steady_state)) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*END STEP 前缺少 *STEP 或分析类型");
         return state->error->code;
@@ -982,6 +1001,22 @@ int handle_end_step(CcxParserState *state, const CcxKeyword *keyword)
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*END STEP 重复定义");
         return state->error->code;
+    }
+    if (state->spec->has_frequency && state->spec->frequency_storage &&
+        state->model->dload_count == 0) {
+        ccx_int load_index;
+        int all_zero = 1;
+
+        for (load_index = 0; load_index < state->model->load_count;
+             ++load_index) {
+            if (state->model->loads[load_index].value != 0.0) {
+                all_zero = 0;
+                break;
+            }
+        }
+        if (all_zero) {
+            state->model->load_count = 0;
+        }
     }
     state->spec->step_closed = 1;
     state->block = BLOCK_NONE;

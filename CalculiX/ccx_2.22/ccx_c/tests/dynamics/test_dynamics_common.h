@@ -92,5 +92,11 @@ void test_cylindrical_orientation_dynamics(void);
 void test_2d_anisotropic_dynamics(void);
 void test_spring_nonlinear_dynamics(void);
 void test_modal_dynamic(void);
+void test_steady_state_sdof_analytical(void);
+void test_steady_state_multidof_direct(void);
+void test_steady_state_equation_projection(void);
+void test_steady_state_output(void);
+void test_steady_state_analysis_errors(void);
+void test_steady_state_dynamics(void);
 
 #endif /* TEST_DYNAMICS_COMMON_H */

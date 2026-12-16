@@ -24,10 +24,28 @@ int parse_el_print_data(CcxParserState *state, char *fields[], int count)
         } else if (ccx_names_equal(fields[i], "E")) {
             state->spec->el_print_e = 1;
         } else if (ccx_names_equal(fields[i], "PEEQ")) {
+            if (state->spec->has_steady_state) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                              "*STEADY STATE DYNAMICS 暂不支持 *EL PRINT 的 "
+                              "PEEQ 输出");
+                return state->error->code;
+            }
             state->spec->el_print_peeq = 1;
         } else if (ccx_names_equal(fields[i], "CENT")) {
+            if (state->spec->has_steady_state) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                              "*STEADY STATE DYNAMICS 暂不支持 *EL PRINT 的 "
+                              "CENT 输出");
+                return state->error->code;
+            }
             state->spec->el_print_cent = 1;
         } else if (ccx_names_equal(fields[i], "COORD")) {
+            if (state->spec->has_steady_state) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                              "*STEADY STATE DYNAMICS 暂不支持 *EL PRINT 的 "
+                              "COORD 输出");
+                return state->error->code;
+            }
             state->spec->el_print_coord = 1;
         } else {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
@@ -59,8 +77,20 @@ int parse_node_print_data(CcxParserState *state, char *fields[],
         } else if (ccx_names_equal(fields[i], "ROT")) {
             state->spec->node_print_rot = 1;
         } else if (ccx_names_equal(fields[i], "NT")) {
+            if (state->spec->has_steady_state) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                              "*STEADY STATE DYNAMICS 暂不支持 *NODE PRINT 的 "
+                              "NT 输出");
+                return state->error->code;
+            }
             state->spec->node_print_nt = 1;
         } else if (ccx_names_equal(fields[i], "V")) {
+            if (state->spec->has_steady_state) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                              "*STEADY STATE DYNAMICS 暂不支持 *NODE PRINT 的 "
+                              "V 输出");
+                return state->error->code;
+            }
             if (!state->spec->has_dynamic &&
                 !state->spec->has_modal_dynamic) {
                 ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
@@ -184,7 +214,8 @@ int handle_el_print(CcxParserState *state, const CcxKeyword *keyword)
     if (!state->spec->has_step ||
         !(state->spec->has_static || state->spec->has_frequency ||
           state->spec->has_buckle || state->spec->has_dynamic ||
-          state->spec->has_modal_dynamic) ||
+          state->spec->has_modal_dynamic ||
+          state->spec->has_steady_state) ||
         state->spec->step_closed) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*EL PRINT 必须位于未结束的分析步内");
@@ -225,6 +256,12 @@ int handle_el_print(CcxParserState *state, const CcxKeyword *keyword)
     }
     frequency = find_option(keyword, "FREQUENCY");
     if (frequency != NULL) {
+        if (state->spec->has_steady_state) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*STEADY STATE DYNAMICS 暂不支持 *EL PRINT 的 "
+                          "FREQUENCY 选项");
+            return state->error->code;
+        }
         status = parse_frequency_option(frequency,
                                         &state->spec->el_print_frequency,
                                         state);
@@ -252,7 +289,8 @@ int handle_node_print(CcxParserState *state, const CcxKeyword *keyword)
     if (!state->spec->has_step ||
         !(state->spec->has_static || state->spec->has_frequency ||
           state->spec->has_buckle || state->spec->has_dynamic ||
-          state->spec->has_modal_dynamic) ||
+          state->spec->has_modal_dynamic ||
+          state->spec->has_steady_state) ||
         state->spec->step_closed) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*NODE PRINT 必须位于未结束的分析步内");
@@ -287,6 +325,12 @@ int handle_node_print(CcxParserState *state, const CcxKeyword *keyword)
     }
     frequency = find_option(keyword, "FREQUENCY");
     if (frequency != NULL) {
+        if (state->spec->has_steady_state) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*STEADY STATE DYNAMICS 暂不支持 *NODE PRINT 的 "
+                          "FREQUENCY 选项");
+            return state->error->code;
+        }
         status = parse_frequency_option(frequency,
                                         &state->spec->node_print_frequency,
                                         state);
@@ -312,6 +356,11 @@ int handle_node_file(CcxParserState *state, const CcxKeyword *keyword)
     ccx_int frequency_value;
     int status;
 
+    if (state->spec->has_steady_state && !state->spec->step_closed) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*STEADY STATE DYNAMICS 暂不支持 *NODE FILE 输出");
+        return state->error->code;
+    }
     if (!state->spec->has_step ||
         !(state->spec->has_static || state->spec->has_frequency ||
           state->spec->has_buckle || state->spec->has_dynamic ||
@@ -365,6 +414,11 @@ int handle_el_file(CcxParserState *state, const CcxKeyword *keyword)
     ccx_int frequency_value;
     int status;
 
+    if (state->spec->has_steady_state && !state->spec->step_closed) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*STEADY STATE DYNAMICS 暂不支持 *EL FILE 输出");
+        return state->error->code;
+    }
     if (!state->spec->has_step ||
         !(state->spec->has_static || state->spec->has_frequency ||
           state->spec->has_buckle || state->spec->has_dynamic ||

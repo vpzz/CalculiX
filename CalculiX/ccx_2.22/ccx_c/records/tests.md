@@ -1,4 +1,4 @@
-# 阶段1至阶段9及阶段10至阶段55扩展测试登记与运行状态
+# 阶段1至阶段9及阶段10至阶段58扩展测试登记与运行状态
 
 当前阶段状态、未提交改动和下一次会话的接续入口见 `records/status.md`。
 
@@ -16,7 +16,7 @@ make -C CalculiX/ccx_2.22/ccx_c test
 
 - 测试程序输出的“X 项检查”是 `tests/core/`、`tests/solids/`、`tests/structures/`、`tests/eigen/`、`tests/nlgeom/`、`tests/material/`、`tests/contact/`、`tests/dynamics/` 各测试程序（阶段52前为单个 `test_<name>.c`）中 `CHECK`/`REQUIRE` 宏实际执行的断言次数，以及 `tests/beam_section/test_beam_section.c` 和 `tests/hyperelastic/test_hyperelastic.c` 自身的检查次数；不是测试算例数量，也不是官方算例数量。
 - 很多检查位于单元、节点、自由度或积分点循环内部，因此一次测试函数会累计大量检查。例如 `test_structures` 程序有多个测试函数，当前累计 11693 次断言检查。
-- 当前干净构建后自建测试的断言次数为：`test_core` 977、`test_solids` 10168、`test_structures` 11696、`test_eigen` 1857、`test_nlgeom` 6407、`test_material` 6313、`test_contact` 493、`test_dynamics` 964、`test_beam_section` 78、`test_hyperelastic` 2511，合计 41464 次（阶段55更新）。
+- 当前干净构建后自建测试的断言次数为：`test_core` 1276、`test_solids` 10168、`test_structures` 11721、`test_eigen` 1915、`test_nlgeom` 6448、`test_material` 6313、`test_contact` 493、`test_dynamics` 1622、`test_beam_section` 78、`test_hyperelastic` 2511，合计 42545 次（阶段58更新）。
 - 官方算例由 `tests/run_official_truss.sh`、`tests/run_official_solids.sh`、`tests/run_official_structures.sh`、`tests/run_official_eigen.sh`、`tests/run_official_nlgeom.sh`、`tests/run_official_dynamics.sh` 和 `tests/run_official_pipe.sh` 单独运行，每个比较项输出独立 `PASS`，不计入上述自建断言次数。
 - 阶段9集成检查由 `tests/check_phase9_integration.py` 运行，输出 4 组 `PASS`，不计入上述 C 断言次数，也不计入官方算例比较项。
 
@@ -846,3 +846,11 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 计数：按 10 个测试程序实际输出 `test_core` 1008→1087（+79）、`test_eigen` 1885→1908（+23）、`test_dynamics` 964→1527（+563）；`test_solids` 10168、`test_structures` 11721、`test_nlgeom` 6448、`test_material` 6313、`test_contact` 493、`test_beam_section` 78、`test_hyperelastic` 2511 不变；自建断言合计 41589→42254（+665）。
 - 官方 `spring5`：新增 `tests/compare_modal_dynamic_examples.py`（解析 `.dat` 特征值表与 200 时刻 NODE PRINT 位移块，容差特征值 rel `1e-4`/abs `1e-10`、位移 rel `1e-4`/abs `1e-8`、时间 abs `1e-12`），`tests/run_official_dynamics.sh` 在 `dyncube`/`dyncubeexp` 后追加 `spring5`。特征值参考 `0.1602493E+12`、当前 `1.6024932E+11`，最大相对差 `1.248e-07`；位移时间历程 200 个时刻最大绝对差 `0.0`、最大相对差 `0.0`、最大时间差 `0.0`。官方算例 36→37 个、脚本实际 PASS 比较 68→70 项、`make test` 总 PASS 行 72→74（含阶段9集成检查 4 行）。参考中的参与系数/有效质量表未输出且不参与比较。
 - 回归与验证：阶段1至阶段56全部自建测试、官方算例 37 个 70 项实际 PASS 比较、阶段9集成检查 4 组全部通过；干净构建 `make -C CalculiX/ccx_2.22/ccx_c clean` 后完整 `make test` 无警告通过；`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"` 完整 `make test` 通过（退出码 0）；恢复普通干净构建后再次完整 `make test` 通过。
+
+
+## 阶段58稳态谐响应与模态阻尼测试
+
+- 新增/修改测试源：`tests/core/test_core_steady_state.c`（460 行，加入 `CORE_TEST_SOURCES`、`tests/core/test_core_common.h` 原型与 `test_core_main.c` 调用）：`test_steady_state_parser_positive`（两分析步解析、`*STEADY STATE DYNAMICS` 数据行/缺省 n/bias、`*CLOAD`、`*MODAL DAMPING,RAYLEIGH` 与 `MODAL=DIRECT` 多区间/两字段、`*AMPLITUDE` 关联、输出分量接收、S4 模型 `*DSLOAD`/`*DLOAD` 解析）、`test_steady_state_parser_errors`（缺失前步/前步非存储/前步静力预载/重复分析步/缺数据/多数据行/字段数/零负非有限频率/上下界逆序/点数非整数或<2/bias<1/HARMONIC=NO 或非法或空/SOLVER 选项/`*STEP,INC`/NLGEOM 第二分析步/步内 `*NODE`/输出 NT、V、PEEQ、CENT、COORD/`*NODE FILE`/`*EL FILE`/稳态 FREQUENCY 输出选项/频率存储步非零 CLOAD）、`test_modal_damping_parser_errors`（步外/静力/频率/模态动力步拒绝、未知/STRUCTURAL 选项、RAYLEIGH+MODAL 互斥、MODAL 非 DIRECT、RAYLEIGH 取值、RAYLEIGH 字段数/负数/nan/缺行/多行、直接阻尼缺行/字段数/零或非整数模态号/逆序/负或 nan ζ/区间重叠、重复关键字）。新增 `tests/eigen/test_eigen_modal_storage.c` 的 `test_eigen_steady_state_storage`（频率存储步零值占位 `*CLOAD` 与无载荷特征值/质量归一化振型一致；频率步拒绝 `*MODAL DAMPING`）。新增 `tests/dynamics/test_dynamics_steady.c`（1105 行，加入 `DYNAMICS_TEST_SOURCES`、共享头原型与 `test_dynamics_main.c` 调用）：`test_steady_state_sdof_analytical`（Rayleigh 复位移/模态坐标/幅值相位/非活跃零/复反力、直接模态阻尼与等价 Rayleigh 一致、全局 `*DAMPING` 回退与 `*MODAL DAMPING` 覆盖、`*DLOAD GRAV` 质量载荷等价、零阻尼极限、共振 Rayleigh 50/100 幅值减半、含特征频率扫频 5 点与无特征频率等距扫频、频率 `*AMPLITUDE` 缩放、无阻尼奇异共振错误、模态号越界错误）、`test_steady_state_multidof_direct`（双自由度弹簧质量、两单元桁架链（多个频率点）、两单元 B31 悬臂梁 12 自由度与直接复系数方程 `(K-ω²M+iω(αM+βK))u=F` 一致；梁用 `ccx_beam_geometry`/`ccx_beam_stiffness`/`ccx_beam_mass` 独立装配）、`test_steady_state_equation_projection`（`*EQUATION` 依赖节点载荷投影解析）、`test_steady_state_output`（三频率点 `.dat` STEP 1/2/参与坐标表与实部+虚部 U/ROT/RF/S/E 各 6 块及数值、FRD 9999、STA/CVG 表头）、`test_steady_state_analysis_errors`（模态号越界、阻尼器、离心载荷、`*NODE FILE` 拒绝）。
+- 计数：按 10 个测试程序实际输出 `test_core` 1087→1276（+189）、`test_eigen` 1908→1915（+7）、`test_dynamics` 1527→1622（+95）；`test_solids` 10168、`test_structures` 11721、`test_nlgeom` 6448、`test_material` 6313、`test_contact` 493、`test_beam_section` 78、`test_hyperelastic` 2511 不变；自建断言合计 42254→42545（+291）。
+- 官方 `shellf`/`shellf2` 评估：未加入自动比较。`shellf.inp` 第 80 行 `*CLOAD 15,3,3,0.` 为旧程序 `cloads.f` 接受但忽略第 4 字段的 4 字段写法，当前严格解析器报“数据行需要 节点号或集合,自由度,集中力值”；即使兼容该写法，第 3 字段载荷幅值 3 非零出现在 `*FREQUENCY,STORAGE=YES` 步，按阶段57既有规则仍拒绝，因此不修改阶段57语义。`shellf2.inp` 可完整运行并写出 STEP 1 特征值表、STEP 2 频率点（19000、20000 cycles/time，因无特征频率落在范围内仅两点）与实/虚部响应块；本实现 S8 节点厚度壳第一阶特征频率 11729.25 cycles/time，参考 19246.92 cycles/time（约 39% 偏低），19000 cycles/time 处 N15 z 实部 0.763310 与参考 19.81227 显著不同，响应块不能在合理容差内自动比较。保持官方算例 37 个、脚本实际 PASS 比较 70 项、`make test` 总 PASS 行 74（含阶段9集成检查 4 行），阶段9集成检查 4 组通过。
+- 验证：阶段1至阶段57全部自建测试、官方算例 37 个 70 项实际 PASS 比较、阶段9集成检查 4 组全部回归通过；干净构建 `make -C CalculiX/ccx_2.22/ccx_c clean` 后完整 `make test` 无警告通过；`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"` 完整 `make test` 通过；恢复普通干净构建后再次完整 `make test` 通过。

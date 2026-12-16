@@ -39,6 +39,9 @@ int main(int argc, char **argv)
     test_empty_print_block_parser();
     test_spring_active_mask_translations();
     test_modal_dynamic_parser();
+    test_steady_state_parser_positive();
+    test_steady_state_parser_errors();
+    test_modal_damping_parser_errors();
     if (g_failures != 0) {
         fprintf(stderr, "模块测试失败：%d/%d 项检查未通过\n", g_failures,
                 g_checks);

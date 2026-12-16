@@ -564,3 +564,10 @@
 - 模态动力时间推进使用 `sqrt/sin/cos/exp` 标量闭式解：无阻尼与欠阻尼线性载荷精确积分、零频刚体多项式积分；载荷投影为整体向量与质量归一化振型的标量点积，反力/能量复用既有 `dyn_global_state_residual` 的单元局部矩阵运算；初始模态坐标由各单元局部一致质量矩阵乘初始整体位移/速度后投影得到。没有矩阵分解、迭代积分器、稀疏求解或新线程；模态动力在 `src/analysis/analysis_modal.c` 中通过 `dyn_store_snapshot` 复用既有快照追加与输出数据结构。
 - 振幅时间语义：`CcxAmplitude.total_time` 与 `ccx_model_amplitude_value_time` 仅在同一时间插值循环前增加总时间偏移选择；`dyn_evaluate_load_vector` 使用 `CcxDynamicLoadSet.total_time_offset`，不改变任何矩阵装配或求解算法。
 - 官方比较脚本 `tests/compare_modal_dynamic_examples.py` 仅使用 Python 标准库 `math`/`re`/`sys`/`pathlib` 解析 `.dat` 文本并数值比较；自建测试仅使用 C 标准库数学函数和既有断言框架，未引入 NumPy/SciPy 或其他依赖。
+
+## 阶段58稳态谐响应与模态阻尼后的数值实现登记
+
+- 阶段58未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数。稳态频响先复用 `ccx_analyze_eigen` 的既有 SPOOLES/ARPACK 路径求质量归一化存储模态（不新增特征值求解方法）。
+- 频响求解为逐频率点 O(模态数) 的标量复数运算：对每阶模态直接计算 `denom=(lambda_i-omega^2)^2+(fric_i*omega)^2` 及实/虚模态坐标 `q_i=(phi_i^T F)/(lambda_i-omega^2+i fric_i omega)`，再 O(模态数×自由度数) 叠加复位移；无矩阵分解、迭代求解或新线程。频率点构造仅用 `sqrt/fabs/pow` 标量与排序（插入排序），无外部库。
+- 复反力由各单元既有线性弹性刚度矩阵（`dyn_element_local_matrices` 仅装配刚度）乘复位移并累加，再减谐波外载；未新增单元矩阵例程或数值库调用。输出复应力/应变复用既有线性弹性积分点结果路径。
+- 自建测试中的复系数直接解（测试文件内 2/12 自由度求解）和测试复指数计算仅使用 C 标准库 `malloc/free/hypot/atan2/fabs`，不依赖 NumPy/SciPy；稳态 `.dat` 输出解析在测试内本地完成，未新增 Python 依赖或官方比较脚本。

@@ -163,3 +163,66 @@ void test_modal_storage_and_normalization(void)
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
 }
+
+/*
+ * 检查稳态频响前导 *FREQUENCY,STORAGE=YES 步对零值占位 *CLOAD 的兼容性
+ * 以及 *MODAL DAMPING 不能出现在频率步中的限制；同时确认零值占位载荷不改变
+ * 质量归一化模态和特征值。
+ */
+void test_eigen_steady_state_storage(void)
+{
+    static const char *const base =
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n"
+        "*ELEMENT,TYPE=T3D2,ELSET=EALL\n1,1,2\n"
+        "*MATERIAL,NAME=MAT\n*ELASTIC\n1000.,0.3\n*DENSITY\n1.\n"
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=MAT\n1.\n"
+        "*BOUNDARY\n1,1,3\n2,2,3\n";
+    static const char *const plain_step =
+        "*STEP\n*FREQUENCY,STORAGE=YES\n1\n*END STEP\n";
+    static const char *const zero_load_step =
+        "*STEP\n*FREQUENCY,STORAGE=YES\n1\n"
+        "*CLOAD\n2,1,0.\n*END STEP\n";
+    static const char *const damping_in_freq =
+        "*STEP\n*FREQUENCY,STORAGE=YES\n1\n"
+        "*MODAL DAMPING\n1,0.02\n*END STEP\n";
+    char text[4096];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxEigenResult result;
+    CcxError error;
+    double baseline_value;
+    double baseline_shape;
+    int status;
+
+    EIGEN_REQUIRE(snprintf(text, sizeof(text), "%s%s", base, plain_step) <
+                      (int)sizeof(text),
+                  "构造基准频率存储输入失败");
+    status = run_eigen_case("eigen_steady_plain.inp", text, &model, &spec,
+                            &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    baseline_value = result.eigenvalues[0];
+    baseline_shape = result.mode_shapes[6];
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    EIGEN_REQUIRE(snprintf(text, sizeof(text), "%s%s", base, zero_load_step) <
+                      (int)sizeof(text),
+                  "构造零值占位载荷频率存储输入失败");
+    status = run_eigen_case("eigen_steady_zero_load.inp", text, &model,
+                            &spec, &result, &error);
+    EIGEN_REQUIRE(status == CCX_OK, error.message);
+    EIGEN_CHECK(fabs(result.eigenvalues[0] - baseline_value) < 1.0e-9 &&
+                    fabs(result.mode_shapes[6] - baseline_shape) < 1.0e-10,
+                "频率存储步零值占位 *CLOAD 不应改变特征值与归一化振型");
+    ccx_eigen_result_free(&result);
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
+
+    EIGEN_REQUIRE(snprintf(text, sizeof(text), "%s%s", base, damping_in_freq) <
+                      (int)sizeof(text),
+                  "构造频率步模态阻尼拒绝输入失败");
+    EIGEN_CHECK(eigen_expect_error("eigen_steady_damping_freq.inp", text,
+                                   "未支持"),
+                "频率步中 *MODAL DAMPING 应明确报错");
+}

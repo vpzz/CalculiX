@@ -14,6 +14,18 @@
 
 /* 模块内部跨文件函数声明。 */
 int write_text(FILE *stream, const char *format, ...);
+int open_output_file(const char *base, const char *suffix, FILE **file,
+                     CcxError *error);
+int close_output_file(FILE *file, const char *name, CcxError *error);
+int write_sta_file(const CcxAnalysisSpec *spec,
+                   const CcxStaticResult *result, FILE *file,
+                   CcxError *error);
+int write_cvg_file(const CcxStaticResult *result, FILE *file,
+                   CcxError *error);
+int write_dat_eigen_file(const CcxModel *model,
+                         const CcxAnalysisSpec *spec,
+                         const CcxEigenResult *result, FILE *file,
+                         CcxError *error);
 int write_frd_mesh(const CcxModel *model, FILE *file, CcxError *error);
 int write_frd_step_header(const CcxModel *model, const CcxAnalysisSpec *spec, FILE *file, CcxError *error);
 int write_frd_file(const CcxModel *model, const CcxAnalysisSpec *spec, const CcxStaticResult *result, FILE *file, CcxError *error);

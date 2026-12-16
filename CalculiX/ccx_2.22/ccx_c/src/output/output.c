@@ -10,8 +10,8 @@
  * error：错误对象。
  * 返回值：成功返回 CCX_OK，路径分配或打开失败返回 CCX_ERR_IO。
  */
-static int open_output_file(const char *base, const char *suffix, FILE **file,
-                            CcxError *error)
+int open_output_file(const char *base, const char *suffix, FILE **file,
+                     CcxError *error)
 {
     size_t length = strlen(base) + strlen(suffix) + 1;
     char *path = (char *)malloc(length);
@@ -36,7 +36,7 @@ static int open_output_file(const char *base, const char *suffix, FILE **file,
  * file：待关闭文件；name：输出文件类别；error：错误对象。
  * 返回值：成功返回 CCX_OK，写入或关闭失败返回 CCX_ERR_IO。
  */
-static int close_output_file(FILE *file, const char *name, CcxError *error)
+int close_output_file(FILE *file, const char *name, CcxError *error)
 {
     int failed = ferror(file);
 
@@ -94,9 +94,9 @@ int eigen_mode_output_due(ccx_int mode_index, double frequency)
  * spec：分析请求；result：静力结果；file：输出文件；error：错误对象。
  * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
  */
-static int write_sta_file(const CcxAnalysisSpec *spec,
-                          const CcxStaticResult *result, FILE *file,
-                          CcxError *error)
+int write_sta_file(const CcxAnalysisSpec *spec,
+                   const CcxStaticResult *result, FILE *file,
+                   CcxError *error)
 {
     double time = spec->step_time;
     ccx_int i;
@@ -176,8 +176,8 @@ static int write_sta_dynamic_file(const CcxStaticResult *result, FILE *file,
  * result：静力结果；file：输出文件；error：错误对象。
  * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
  */
-static int write_cvg_file(const CcxStaticResult *result, FILE *file,
-                          CcxError *error)
+int write_cvg_file(const CcxStaticResult *result, FILE *file,
+                   CcxError *error)
 {
     ccx_int i;
 
@@ -336,10 +336,10 @@ static void apply_preload_print_snapshot(CcxAnalysisSpec *target,
  * model：模型；spec：分析请求；result：特征值结果；file：输出文件；
  * error：错误对象。返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
  */
-static int write_dat_eigen_file(const CcxModel *model,
-                                const CcxAnalysisSpec *spec,
-                                const CcxEigenResult *result, FILE *file,
-                                CcxError *error)
+int write_dat_eigen_file(const CcxModel *model,
+                         const CcxAnalysisSpec *spec,
+                         const CcxEigenResult *result, FILE *file,
+                         CcxError *error)
 {
     ccx_int mode;
     int step_number = result->has_preload_result ? 2 : 1;

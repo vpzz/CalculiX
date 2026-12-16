@@ -24,6 +24,17 @@ typedef struct CcxInitialCondition {
 } CcxInitialCondition;
 
 /*
+ * *MODAL DAMPING 直接模态阻尼数据行。
+ * low_mode 和 high_mode 为从 1 开始的模态号闭区间，zeta 为该区间内各阶
+ * 模态的粘性阻尼比。
+ */
+typedef struct CcxModalDampingRange {
+    ccx_int low_mode;                 /* 区间起始模态号（从 1 开始）。 */
+    ccx_int high_mode;                /* 区间终止模态号（含）。 */
+    double zeta;                      /* 模态粘性阻尼比。 */
+} CcxModalDampingRange;
+
+/*
  * 线性静力预载步的 DAT 打印请求快照。
  * 保存第一分析步的节点/单元/接触打印分量、频率、集合过滤与步时间，
  * 供预载后模态或屈曲结果的 .dat 输出重现预载步打印块。
@@ -92,6 +103,18 @@ typedef struct CcxAnalysisSpec {
     int has_buckle;                             /* 当前步是否读取 *BUCKLE。 */
     int has_dynamic;                            /* 当前步是否读取 *DYNAMIC。 */
     int has_modal_dynamic;                      /* 当前步是否读取 *MODAL DYNAMIC。 */
+    int has_steady_state;                       /* 当前步是否读取 *STEADY STATE DYNAMICS。 */
+    double steady_state_frequency_lower;        /* 稳态频响频率下界（cycles/time）。 */
+    double steady_state_frequency_upper;        /* 稳态频响频率上界（cycles/time）。 */
+    ccx_int steady_state_frequency_points;      /* 每个频率区间的数据点数 n。 */
+    double steady_state_bias;                   /* 频率点偏向固定端点的 bias。 */
+    int modal_damping_defined;                  /* 当前步是否读取 *MODAL DAMPING。 */
+    int modal_damping_rayleigh;                 /* 1 表示 RAYLEIGH，0 表示直接模态阻尼。 */
+    double modal_damping_alpha;                 /* *MODAL DAMPING,RAYLEIGH 的质量比例系数 α。 */
+    double modal_damping_beta;                  /* *MODAL DAMPING,RAYLEIGH 的刚度比例系数 β。 */
+    CcxModalDampingRange *modal_damping_ranges; /* 直接模态阻尼区间数组，由分析请求拥有。 */
+    ccx_int modal_damping_range_count;          /* 直接模态阻尼区间数量。 */
+    size_t modal_damping_range_capacity;        /* 直接模态阻尼区间数组容量。 */
     int frequency_storage;                      /* 当前或前一 *FREQUENCY 步是否带 STORAGE=YES。 */
     int previous_frequency_storage;             /* 第二分析步是否接在频率存储步之后。 */
     int modal_dynamic_direct;                   /* *MODAL DYNAMIC 是否接受 DIRECT 固定步长标记。 */
@@ -300,6 +323,27 @@ typedef struct CcxEigenResult {
     int has_preload_result;             /* 是否存在预载步静力结果。 */
 } CcxEigenResult;
 
+/*
+ * 稳态谐响应结果（*STEADY STATE DYNAMICS）。
+ * frequencies 与 omegas 长度均为 frequency_count；modal_factor_real/imag
+ * 按频率点连续存放，每个频率点 mode_count 个复模态坐标；
+ * displacements_real/imag 和 reactions_real/imag 按频率点连续存放，
+ * 每个频率点包含全部节点的 6 个整体自由度（平移在前、转动在后）。
+ */
+typedef struct CcxSteadyStateResult {
+    ccx_int frequency_count;            /* 输出频率点数量。 */
+    ccx_int mode_count;                 /* 参与叠加的存储模态数量。 */
+    ccx_int node_count;                 /* 节点数量。 */
+    double *frequencies;                /* 频率点，单位 cycles/time。 */
+    double *omegas;                     /* 频率点，单位 rad/time。 */
+    double *modal_factor_real;          /* 各频率点各模态实部模态坐标。 */
+    double *modal_factor_imag;          /* 各频率点各模态虚部模态坐标。 */
+    double *displacements_real;         /* 各频率点节点复位移实部（每节点 6 分量）。 */
+    double *displacements_imag;         /* 各频率点节点复位移虚部（每节点 6 分量）。 */
+    double *reactions_real;             /* 各频率点节点复反力实部（每节点 6 分量）。 */
+    double *reactions_imag;             /* 各频率点节点复反力虚部（每节点 6 分量）。 */
+} CcxSteadyStateResult;
+
 void ccx_eigen_result_init(CcxEigenResult *result);
 void ccx_eigen_result_free(CcxEigenResult *result);
 
@@ -310,5 +354,17 @@ int ccx_analyze_modal_dynamic(const CcxModel *model,
                               const CcxAnalysisSpec *spec,
                               CcxStaticResult *result,
                               CcxEigenResult *modes, CcxError *error);
+
+int ccx_analysis_spec_add_modal_damping_range(CcxAnalysisSpec *spec,
+                                              ccx_int low_mode,
+                                              ccx_int high_mode, double zeta,
+                                              CcxError *error);
+void ccx_steady_state_result_init(CcxSteadyStateResult *result);
+void ccx_steady_state_result_free(CcxSteadyStateResult *result);
+
+int ccx_analyze_steady_state(const CcxModel *model,
+                             const CcxAnalysisSpec *spec,
+                             CcxSteadyStateResult *result,
+                             CcxEigenResult *modes, CcxError *error);
 
 #endif

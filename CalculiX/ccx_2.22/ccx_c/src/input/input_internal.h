@@ -61,6 +61,8 @@ typedef enum CcxBlock {
     BLOCK_FREQUENCY,
     BLOCK_BUCKLE,
     BLOCK_MODAL_DYNAMIC,
+    BLOCK_STEADY_STATE,
+    BLOCK_MODAL_DAMPING,
     BLOCK_CLOAD,
     BLOCK_EL_PRINT,
     BLOCK_NODE_PRINT,
@@ -262,6 +264,11 @@ int parse_buckle_data(CcxParserState *state, char *fields[], int count);
 int parse_static_data(CcxParserState *state, char *fields[], int count);
 int parse_dynamic_data(CcxParserState *state, char *fields[], int count);
 int parse_modal_dynamic_data(CcxParserState *state, char *fields[], int count);
+int parse_steady_state_data(CcxParserState *state, char *fields[], int count);
+int parse_modal_damping_data(CcxParserState *state, char *fields[], int count);
+int parse_modal_damping_rayleigh_line(CcxParserState *state, char *line);
+int handle_steady_state(CcxParserState *state, const CcxKeyword *keyword);
+int handle_modal_damping(CcxParserState *state, const CcxKeyword *keyword);
 int parse_initial_condition_data(CcxParserState *state, char *fields[], int count);
 int handle_node(CcxParserState *state, const CcxKeyword *keyword);
 int handle_element(CcxParserState *state, const CcxKeyword *keyword);

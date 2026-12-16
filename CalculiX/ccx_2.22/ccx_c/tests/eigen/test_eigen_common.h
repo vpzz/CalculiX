@@ -88,5 +88,6 @@ void test_spring_nonlinear_eigen(void);
 void test_eigen_empty_print_and_zero_free(void);
 void test_eigen_preload_print_output(void);
 void test_modal_storage_and_normalization(void);
+void test_eigen_steady_state_storage(void);
 
 #endif /* TEST_EIGEN_COMMON_H */

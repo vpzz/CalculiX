@@ -47,7 +47,74 @@ void ccx_analysis_spec_free(CcxAnalysisSpec *spec)
     free(spec->preload_temperatures);
     free(spec->initial_displacements);
     free(spec->initial_velocities);
+    free(spec->modal_damping_ranges);
     ccx_analysis_spec_init(spec);
+}
+
+/*
+ * 向分析请求追加一条 *MODAL DAMPING 直接模态阻尼区间记录。
+ * spec：分析请求；low_mode、high_mode：从 1 开始的模态号闭区间；
+ * zeta：模态粘性阻尼比；error：错误对象。模态号非法、阻尼比非法、
+ * 区间重复或重叠或内存不足时返回相应错误码。
+ * 返回值：成功返回 CCX_OK。
+ */
+int ccx_analysis_spec_add_modal_damping_range(CcxAnalysisSpec *spec,
+                                              ccx_int low_mode,
+                                              ccx_int high_mode, double zeta,
+                                              CcxError *error)
+{
+    CcxModalDampingRange *new_ranges;
+    size_t new_capacity;
+    ccx_int i;
+
+    if (spec == NULL || low_mode <= 0 || high_mode < low_mode) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "*MODAL DAMPING 模态范围必须满足 1 <= 起始 <= 终止");
+        return error->code;
+    }
+    if (!isfinite(zeta) || zeta < 0.0) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "*MODAL DAMPING 模态阻尼比必须为非负有限数");
+        return error->code;
+    }
+    for (i = 0; i < spec->modal_damping_range_count; ++i) {
+        const CcxModalDampingRange *range =
+            &spec->modal_damping_ranges[i];
+        if (!(high_mode < range->low_mode || low_mode > range->high_mode)) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "*MODAL DAMPING 模态范围重复或重叠");
+            return error->code;
+        }
+    }
+    if ((size_t)spec->modal_damping_range_count ==
+        spec->modal_damping_range_capacity) {
+        new_capacity = (spec->modal_damping_range_capacity == 0)
+                           ? 8
+                           : spec->modal_damping_range_capacity * 2;
+        if (new_capacity < spec->modal_damping_range_capacity ||
+            new_capacity > SIZE_MAX / sizeof(*new_ranges)) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "模态阻尼区间数量过多");
+            return error->code;
+        }
+        new_ranges = (CcxModalDampingRange *)realloc(
+            spec->modal_damping_ranges,
+            new_capacity * sizeof(*new_ranges));
+        if (new_ranges == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配模态阻尼区间数组失败");
+            return error->code;
+        }
+        spec->modal_damping_ranges = new_ranges;
+        spec->modal_damping_range_capacity = new_capacity;
+    }
+    spec->modal_damping_ranges[spec->modal_damping_range_count].low_mode =
+        low_mode;
+    spec->modal_damping_ranges[spec->modal_damping_range_count].high_mode =
+        high_mode;
+    spec->modal_damping_ranges[spec->modal_damping_range_count].zeta = zeta;
+    ++spec->modal_damping_range_count;
+    return CCX_OK;
 }
 
 /*

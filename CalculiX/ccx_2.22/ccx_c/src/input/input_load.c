@@ -961,11 +961,13 @@ int handle_dload(CcxParserState *state, const CcxKeyword *keyword)
 
     if (!state->spec->has_step ||
         !(state->spec->has_static || state->spec->has_buckle ||
-          state->spec->has_dynamic || state->spec->has_modal_dynamic) ||
+          state->spec->has_dynamic || state->spec->has_modal_dynamic ||
+          state->spec->has_steady_state) ||
         state->spec->step_closed) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*DLOAD 必须位于未结束的 *STATIC、*DYNAMIC 或 "
-                      "*BUCKLE 分析步内");
+                      "*BUCKLE、*MODAL DYNAMIC 或 *STEADY STATE DYNAMICS "
+                      "分析步内");
         return state->error->code;
     }
     status = validate_options(keyword, allowed,
@@ -1004,11 +1006,13 @@ int handle_dsload(CcxParserState *state, const CcxKeyword *keyword)
 
     if (!state->spec->has_step ||
         !(state->spec->has_static || state->spec->has_buckle ||
-          state->spec->has_dynamic || state->spec->has_modal_dynamic) ||
+          state->spec->has_dynamic || state->spec->has_modal_dynamic ||
+          state->spec->has_steady_state) ||
         state->spec->step_closed) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*DSLOAD 必须位于未结束的 *STATIC、*DYNAMIC 或 "
-                      "*BUCKLE 分析步内");
+                      "*BUCKLE、*MODAL DYNAMIC 或 *STEADY STATE DYNAMICS "
+                      "分析步内");
         return state->error->code;
     }
     status = validate_options(keyword, allowed,
@@ -1105,11 +1109,15 @@ int handle_cload(CcxParserState *state, const CcxKeyword *keyword)
     }
     if (!state->spec->has_step ||
         !(state->spec->has_static || state->spec->has_buckle ||
-          state->spec->has_dynamic || state->spec->has_modal_dynamic) ||
+          state->spec->has_dynamic || state->spec->has_modal_dynamic ||
+          state->spec->has_steady_state ||
+          (state->spec->has_frequency &&
+           state->spec->frequency_storage)) ||
         state->spec->step_closed) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*CLOAD 必须位于未结束的 *STATIC、*DYNAMIC 或 "
-                      "*BUCKLE 分析步内");
+                      "*BUCKLE、*MODAL DYNAMIC 或 *STEADY STATE DYNAMICS "
+                      "分析步内");
         return state->error->code;
     }
     state->load_amplitude = CCX_INDEX_NONE;

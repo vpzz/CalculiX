@@ -126,6 +126,7 @@ int main(int argc, char *argv[])
     CcxAnalysisSpec spec;
     CcxStaticResult result;
     CcxEigenResult eigen_result;
+    CcxSteadyStateResult steady_result;
     CcxError error;
     int status;
     int i;
@@ -135,6 +136,7 @@ int main(int argc, char *argv[])
     ccx_analysis_spec_init(&spec);
     ccx_static_result_init(&result);
     ccx_eigen_result_init(&eigen_result);
+    ccx_steady_state_result_init(&steady_result);
 
     for (i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
@@ -175,7 +177,23 @@ int main(int argc, char *argv[])
     if (status != CCX_OK) {
         goto failed;
     }
-    if (spec.has_modal_dynamic) {
+    if (spec.has_steady_state) {
+        status = ccx_analyze_steady_state(&model, &spec, &steady_result,
+                                          &eigen_result, &error);
+        if (status != CCX_OK) {
+            goto failed;
+        }
+        status = ccx_output_write_steady_state_results(
+            &model, &spec, &steady_result, &eigen_result, output_base,
+            &error);
+        if (status != CCX_OK) {
+            goto failed;
+        }
+        printf("ccx_c: 节点 %" PRId64 "，单元 %" PRId64 "，材料 %" PRId64
+               "，稳态频响频率点 %" PRId64 "，模态 %" PRId64 "\n",
+               model.node_count, model.element_count, model.material_count,
+               steady_result.frequency_count, eigen_result.mode_count);
+    } else if (spec.has_modal_dynamic) {
         status = ccx_analyze_modal_dynamic(&model, &spec, &result,
                                            &eigen_result, &error);
         if (status != CCX_OK) {
@@ -240,6 +258,7 @@ int main(int argc, char *argv[])
            output_base, output_base, output_base, output_base);
     free(output_base);
     free(input_path);
+    ccx_steady_state_result_free(&steady_result);
     ccx_eigen_result_free(&eigen_result);
     ccx_static_result_free(&result);
     ccx_analysis_spec_free(&spec);
@@ -263,6 +282,7 @@ failed:
     }
     free(output_base);
     free(input_path);
+    ccx_steady_state_result_free(&steady_result);
     ccx_eigen_result_free(&eigen_result);
     ccx_static_result_free(&result);
     ccx_analysis_spec_free(&spec);
