@@ -756,3 +756,9 @@
 - 阶段88未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数（`pow`/`log`/`sqrt`/`fabs`/`fmax`/`isfinite` 等）。二维 JC 直接复用三维 `ccx_material_johnson_cook_update` 与 `ccx_material_johnson_cook_recover` 常量规模 6 分量矩阵/标量运算；平面应力外层沿用既有标量 Newton + 对称区间二分的嵌套求解，JC 容差系数调整为 `1e-9`（其他材料保持 `1e-15`），切线仍按 `D_ij-D_i2 D_2j/D_22` 缩聚并对称化，`D_22` 过小时面内中心差分；无新增矩阵分解或动态规模线性代数。
 - 软化塑性：材料曲线插值/外推为 O(点数) 标量分段循环；J2 各向同性返回映射在 `[0,q_trial/(3G)]` 上最多 100 次二分（软化时做一次上界残差检查并在必要时改用 `q_trial/(3G)` 上界），解析切线分母 `3G+H` 失效时执行 12 次材料求值（6 分量中心差分，步长 `1e-7*max|strain|`）并对称化；随动/混合硬化残差每次调用现有 `material_hardening_value`（对 `*CYCLIC HARDENING` 多一次温度/分段插值），上界残差为正时做最多 64 段扫描后至多 100 次二分，失败明确报错；无新增内存分配、无全局状态、无并列线程。
 - 测试 `tests/material/test_material_stage88.c`（344 行）仅使用 C 标准库与既有断言框架；软化切线一致性采用 6 分量应力中心差分（步长 `1e-7`）验证解析/中心差分切线，二维 JC 解析用标量二分参考，无新增 Python 依赖或比较脚本修改。
+
+## 阶段89 线性扰动输入与实体二阶切线数值实现登记
+
+- 阶段89未引入新的外部数值库、线程或并行计算，仍只使用 SPOOLES、ARPACK 与 C 标准库数学函数（`fabs`/`isfinite` 等）。`ccx_solid_initial_displacement_stiffness` 在每个积分点按常量规模做 3x3 位移梯度/变形梯度累加、每局部自由度 3x3 对称 `B_F` 构造与 6x6 材料矩阵乘（`B_F^T D B_F - B_0^T D B_0`），局部矩阵规模为每单元 `dof_count×dof_count`（最大 C3D20 为 `60×60`），计算复杂度 `O(point_count × dof_count² × 6)`，使用栈上固定数组 `b_vectors/b_reference/db_vectors/db_reference`（各 `CCX_MAX_ELEMENT_DOFS×6`）不新增动态分配；与既有 `ccx_solid_geometric_stiffness` 共享积分规则、形函数与材料矩阵路径，无新增线性求解器或第三方依赖。
+- 输入状态 `CcxAnalysisSpec.perturbation` 为单个 `int`，无持久内存分配；`include/element.h` 新增公开函数声明，`src/elements/solid_stiffness.c` 实现，`src/analysis/analysis_eigen.c` 仅在 `spec->perturbation` 三维实体预载路径调用；其他元素类别沿用既有初始应力几何刚度函数。测试仅使用 C 标准库与既有断言框架，无新增 Python 依赖。
+- 官方比较脚本 `tests/compare_stage4_examples.py`（157 行）与 `tests/compare_modal_dynamic_examples.py`（709 行）仅使用 Python 标准库 `math`/`re`/`sys`/`pathlib`，新增分支沿用既有数值解析与 `math.isclose` 容差判定；`tests/run_official_eigen.sh`/`run_official_dynamics.sh` 仅追加只读官方算例循环项，未修改既有容差或旧目录文件。

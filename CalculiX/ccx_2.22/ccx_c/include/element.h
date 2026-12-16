@@ -104,6 +104,9 @@ int ccx_solid_geometric_stiffness(const CcxSolidGeometry *geometry,
                                   const double *point_stresses,
                                   int point_count, double *stiffness,
                                   CcxError *error);
+int ccx_solid_initial_displacement_stiffness(
+    const CcxSolidGeometry *geometry, const CcxMaterial *material,
+    const double *nodal_displacements, double *stiffness, CcxError *error);
 int ccx_solid_pressure_load(const CcxSolidGeometry *geometry, int face,
                             double pressure, double *load, CcxError *error);
 int ccx_solid_body_load(const CcxSolidGeometry *geometry, double density,

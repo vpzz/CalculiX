@@ -41,6 +41,7 @@ int main(int argc, char *argv[])
     test_modal_storage_and_normalization();
     test_eigen_steady_state_storage();
     test_eigen_modal_mass_tables();
+    test_perturbation_truss_analytic();
     if (g_eigen_failures == 0) {
         printf("模态与屈曲测试通过：%d 项检查\n", g_eigen_checks);
     } else {

@@ -650,6 +650,31 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
                     status = ccx_solid_geometric_stiffness(
                         &solid_geometry, &pre_result.element_stress[ip * 6],
                         point_count, geometric, error);
+                    if (status == CCX_OK && spec->perturbation &&
+                        solid_geometry.dimension == 3 &&
+                        pre_result.displacements != NULL) {
+                        double local_displacements[CCX_MAX_ELEMENT_NODES * 3];
+                        int node_position;
+                        int component_index;
+
+                        for (node_position = 0;
+                             node_position < element->node_count;
+                             ++node_position) {
+                            ccx_int node_index =
+                                element->node_index[node_position];
+                            for (component_index = 0; component_index < 3;
+                                 ++component_index) {
+                                local_displacements[
+                                    node_position * 3 + component_index] =
+                                    pre_result.displacements[
+                                        (size_t)node_index * 3 +
+                                        (size_t)component_index];
+                            }
+                        }
+                        status = ccx_solid_initial_displacement_stiffness(
+                            &solid_geometry, material, local_displacements,
+                            geometric, error);
+                    }
                 }
                 if (status != CCX_OK) {
                     goto cleanup;

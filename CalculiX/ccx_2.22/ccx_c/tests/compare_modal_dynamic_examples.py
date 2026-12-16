@@ -617,6 +617,7 @@ def main():
     """解析命令行并运行对应模态动力官方算例比较。"""
     beam_cases = (
         "beamdy1",
+        "beamdy18",
         "beamdy7bm",
         "beamdy7",
         "beamdy2",
@@ -630,7 +631,7 @@ def main():
     if len(sys.argv) != 4 or sys.argv[1] not in cases:
         print(
             "用法：compare_modal_dynamic_examples.py "
-            "{spring5|beamdy1|beamdy7bm|beamdy7|beamdy2|beamdy3|beamdy4|"
+            "{spring5|beamdy1|beamdy18|beamdy7bm|beamdy7|beamdy2|beamdy3|beamdy4|"
             "beamdy5|beamdy6|beamdy14|beamdy15|beamdy16|beamdy17} "
             "参考DAT 输出DAT",
             file=sys.stderr,

@@ -224,6 +224,7 @@ typedef struct CcxAnalysisSpec {
     ccx_int time_point_set_count;               /* 时间点集数量。 */
     size_t time_point_set_capacity;             /* 时间点集数组容量。 */
     int nlgeom;                                 /* 当前静力步是否启用几何非线性。 */
+    int perturbation;                           /* 当前步是否为 *STEP,PERTURBATION 线性扰动分析步。 */
     double static_initial_increment;            /* *STATIC 初始增量比例。 */
     double static_time_period;                  /* *STATIC 分析步总时间。 */
     double static_min_increment;                /* *STATIC 允许的最小增量。 */

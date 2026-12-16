@@ -1386,6 +1386,11 @@ static int validate_final_state(CcxParserState *state)
                       "*FREQUENCY,STORAGE=YES 分析步");
         return state->error->code;
     }
+    if (state->spec->perturbation && !state->spec->has_frequency) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*STEP,PERTURBATION 分析步只支持 *FREQUENCY");
+        return state->error->code;
+    }
     if (state->spec->node_print_timepoints[0] != '\0' &&
         (!state->spec->has_modal_dynamic ||
          state->spec->modal_dynamic_direct != 0 ||

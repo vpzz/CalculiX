@@ -278,6 +278,11 @@ int handle_steady_state(CcxParserState *state, const CcxKeyword *keyword)
                       "*STEADY STATE DYNAMICS 必须位于未结束的 *STEP 内");
         return state->error->code;
     }
+    if (state->spec->perturbation) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*STEP,PERTURBATION 分析步只支持 *FREQUENCY");
+        return state->error->code;
+    }
     if (!state->spec->previous_frequency_storage) {
         if (state->spec->has_preload) {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,

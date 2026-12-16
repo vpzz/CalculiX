@@ -476,8 +476,10 @@ static void reset_second_step_requests(CcxParserState *state)
  */
 int handle_step(CcxParserState *state, const CcxKeyword *keyword)
 {
-    static const char *const allowed[] = {"NLGEOM", "INC"};
+    static const char *const allowed[] = {"NLGEOM", "INC", "PERTURBATION"};
     const char *increment_limit;
+    const char *perturbation_text;
+    int perturbation_requested;
     ccx_int max_increments = 0;
     int status;
 
@@ -486,6 +488,13 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
     if (status != CCX_OK) {
         return status;
     }
+    perturbation_text = find_option(keyword, "PERTURBATION");
+    if (perturbation_text != NULL && *perturbation_text != '\0') {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*STEP 的 PERTURBATION 选项不接受取值");
+        return state->error->code;
+    }
+    perturbation_requested = (perturbation_text != NULL) ? 1 : 0;
     increment_limit = find_option(keyword, "INC");
     if (increment_limit != NULL &&
         (*increment_limit == '\0' ||
@@ -504,6 +513,20 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                       "当前实现只支持一个静力预载步和一个后续分析步");
         return state->error->code;
+    }
+    if (perturbation_requested) {
+        if (state->spec->step_count == 0) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*STEP,PERTURBATION 只能作为线性静力预载步后的"
+                          "第二分析步");
+            return state->error->code;
+        }
+        if (!state->spec->has_static) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*STEP,PERTURBATION 的前一分析步必须是线性静力"
+                          "预载步");
+            return state->error->code;
+        }
     }
     if (state->spec->step_count == 1) {
         if (state->spec->has_static) {
@@ -625,6 +648,7 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
         state->spec->previous_frequency_storage = 0;
         state->spec->frequency_storage = 0;
     }
+    state->spec->perturbation = perturbation_requested;
     state->spec->nlgeom = (find_option(keyword, "NLGEOM") != NULL) ? 1 : 0;
     state->spec->modal_dynamic_direct = 0;
     state->spec->modal_dynamic_initial_increment = 1.0;
@@ -672,6 +696,11 @@ int handle_static(CcxParserState *state, const CcxKeyword *keyword)
     if (!state->spec->has_step || state->spec->step_closed) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*STATIC 必须位于未结束的 *STEP 内");
+        return state->error->code;
+    }
+    if (state->spec->perturbation) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*STEP,PERTURBATION 分析步只支持 *FREQUENCY");
         return state->error->code;
     }
     if (state->spec->has_static || state->spec->has_dynamic ||
@@ -728,6 +757,11 @@ int handle_dynamic(CcxParserState *state, const CcxKeyword *keyword)
     if (!state->spec->has_step || state->spec->step_closed) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*DYNAMIC 必须位于未结束的 *STEP 内");
+        return state->error->code;
+    }
+    if (state->spec->perturbation) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*STEP,PERTURBATION 分析步只支持 *FREQUENCY");
         return state->error->code;
     }
     if (state->spec->has_static || state->spec->has_dynamic ||
@@ -901,6 +935,12 @@ int handle_frequency(CcxParserState *state, const CcxKeyword *keyword)
         return state->error->code;
     }
     storage_text = find_option(keyword, "STORAGE");
+    if (state->spec->perturbation && storage_text != NULL &&
+        ccx_names_equal(storage_text, "YES")) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*STEP,PERTURBATION 不支持 *FREQUENCY,STORAGE=YES");
+        return state->error->code;
+    }
     state->spec->frequency_storage = 0;
     if (storage_text != NULL) {
         if (ccx_names_equal(storage_text, "YES")) {
@@ -935,6 +975,11 @@ int handle_buckle(CcxParserState *state, const CcxKeyword *keyword)
     if (!state->spec->has_step || state->spec->step_closed) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*BUCKLE 必须位于未结束的 *STEP 内");
+        return state->error->code;
+    }
+    if (state->spec->perturbation) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*STEP,PERTURBATION 分析步只支持 *FREQUENCY");
         return state->error->code;
     }
     if (state->spec->has_static || state->spec->has_dynamic ||
@@ -1065,6 +1110,11 @@ int handle_modal_dynamic(CcxParserState *state, const CcxKeyword *keyword)
     if (!state->spec->has_step || state->spec->step_closed) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*MODAL DYNAMIC 必须位于未结束的 *STEP 内");
+        return state->error->code;
+    }
+    if (state->spec->perturbation) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*STEP,PERTURBATION 分析步只支持 *FREQUENCY");
         return state->error->code;
     }
     if (!state->spec->previous_frequency_storage) {

@@ -134,6 +134,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_contact_totals_cels.c \
 	tests/core/test_core_section_print.c \
 	tests/core/test_core_distributing.c \
+	tests/core/test_core_perturbation.c \
 	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_HEADER = tests/solids/test_solids_common.h
@@ -170,6 +171,7 @@ STRUCT_TEST_SOURCES = \
 	tests/structures/test_structures_shell_anisotropic.c \
 	tests/structures/test_structures_shell_orientation.c \
 	tests/structures/test_structures_shell_composite.c \
+	tests/structures/test_structures_perturbation.c \
 	tests/structures/test_structures_main.c
 STRUCT_TEST_BIN = $(TEST_DIR)/test_structures
 EIGEN_TEST_HEADER = tests/eigen/test_eigen_common.h
@@ -183,6 +185,7 @@ EIGEN_TEST_SOURCES = \
 	tests/eigen/test_eigen_spring_nonlinear.c \
 	tests/eigen/test_eigen_stage56.c \
 	tests/eigen/test_eigen_modal_storage.c \
+	tests/eigen/test_eigen_perturbation.c \
 	tests/eigen/test_eigen_main.c
 EIGEN_TEST_BIN = $(TEST_DIR)/test_eigen
 NLGEOM_TEST_HEADER = tests/nlgeom/test_nlgeom_common.h

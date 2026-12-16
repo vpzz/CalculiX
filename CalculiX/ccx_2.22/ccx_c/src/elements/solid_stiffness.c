@@ -323,3 +323,177 @@ int ccx_solid_geometric_stiffness(const CcxSolidGeometry *geometry,
     }
     return CCX_OK;
 }
+
+/*
+ * 计算三维实体单元在预载位移梯度下的二阶切线刚度（初始位移贡献）。
+ * geometry：三维实体几何；material：线弹性材料；nodal_displacements：
+ * 单元局部节点位移，按节点连续存储三个平移分量，长度 3*node_count；
+ * stiffness：输出 dof*dof 扁平切线矩阵（调用前已分配并初始化，本函数累加）；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，输入无效、非三维实体或积分失败返回相应错误码。
+ * 按总拉格朗日二阶变分计算 δ²W 中由预载变形梯度 F=I+H 与材料刚度 D
+ * 产生的部分相对于小应变材料刚度 ∫ B_0^T D B_0 dV 的增量
+ * ∫ (B_F^T D B_F - B_0^T D B_0) dV，其中 H 为预载位移梯度、B_F 为变形
+ * 梯度作用后的对称应变-位移算子；初始应力项由
+ * ccx_solid_geometric_stiffness 单独提供，本函数不重复加入应力项。
+ */
+int ccx_solid_initial_displacement_stiffness(
+    const CcxSolidGeometry *geometry, const CcxMaterial *material,
+    const double *nodal_displacements, double *stiffness, CcxError *error)
+{
+    const CcxQuadratureRule *rule;
+    CcxSolidShape shape;
+    double d_matrix[36];
+    double b_vectors[CCX_MAX_ELEMENT_DOFS][6];
+    double b_reference[CCX_MAX_ELEMENT_DOFS][6];
+    double db_vectors[CCX_MAX_ELEMENT_DOFS][6];
+    double db_reference[CCX_MAX_ELEMENT_DOFS][6];
+    double deformation[3][3];
+    double displacement_gradient[3][3];
+    double b_tensor[3][3];
+    double point_temperature;
+    double point_coordinates[3];
+    double weight;
+    double radius;
+    double value;
+    int dof_count;
+    int point;
+    int a;
+    int b;
+    int component;
+    int m;
+    int n;
+    int status;
+
+    if (geometry == NULL || material == NULL ||
+        nodal_displacements == NULL || stiffness == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "实体初始位移切线刚度输入为空");
+        return error->code;
+    }
+    if (geometry->dimension != 3 || geometry->dof_per_node != 3) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "实体初始位移切线刚度仅支持三维实体单元");
+        return error->code;
+    }
+    rule = ccx_solid_quadrature(geometry->type);
+    if (rule == NULL) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "实体单元没有积分规则");
+        return error->code;
+    }
+    dof_count = geometry->node_count * geometry->dof_per_node;
+    for (point = 0; point < rule->point_count; ++point) {
+        status = ccx_solid_shape_evaluate(geometry, &rule->points[point],
+                                          &shape, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        status = solid_integration_measure(geometry, &shape,
+                                           rule->points[point].weight,
+                                           &weight, &radius, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        point_temperature = solid_point_temperature(geometry, &shape);
+        solid_point_coordinates(geometry, &shape, point_coordinates);
+        status = solid_material_matrix(geometry, material, point_temperature,
+                                       point_coordinates, d_matrix, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        for (a = 0; a < 3; ++a) {
+            for (b = 0; b < 3; ++b) {
+                displacement_gradient[a][b] = 0.0;
+            }
+        }
+        for (a = 0; a < geometry->node_count; ++a) {
+            for (component = 0; component < 3; ++component) {
+                double displacement =
+                    nodal_displacements[(size_t)a * 3 + (size_t)component];
+
+                for (b = 0; b < 3; ++b) {
+                    displacement_gradient[component][b] +=
+                        displacement * shape.derivative_global[a][b];
+                }
+            }
+        }
+        for (a = 0; a < 3; ++a) {
+            for (b = 0; b < 3; ++b) {
+                deformation[a][b] = displacement_gradient[a][b] +
+                                    ((a == b) ? 1.0 : 0.0);
+            }
+        }
+        for (a = 0; a < geometry->node_count; ++a) {
+            for (component = 0; component < 3; ++component) {
+                double gradient[3];
+                double row[3];
+                int index = a * geometry->dof_per_node + component;
+
+                for (m = 0; m < 3; ++m) {
+                    gradient[m] = shape.derivative_global[a][m];
+                    row[m] = deformation[component][m];
+                }
+                for (m = 0; m < 3; ++m) {
+                    for (n = 0; n < 3; ++n) {
+                        b_tensor[m][n] =
+                            0.5 * (row[m] * gradient[n] +
+                                   gradient[m] * row[n]);
+                    }
+                }
+                b_vectors[index][0] = b_tensor[0][0];
+                b_vectors[index][1] = b_tensor[1][1];
+                b_vectors[index][2] = b_tensor[2][2];
+                b_vectors[index][3] = 2.0 * b_tensor[0][1];
+                b_vectors[index][4] = 2.0 * b_tensor[0][2];
+                b_vectors[index][5] = 2.0 * b_tensor[1][2];
+                for (m = 0; m < 3; ++m) {
+                    row[m] = (m == component) ? 1.0 : 0.0;
+                }
+                for (m = 0; m < 3; ++m) {
+                    for (n = 0; n < 3; ++n) {
+                        b_tensor[m][n] =
+                            0.5 * (row[m] * gradient[n] +
+                                   gradient[m] * row[n]);
+                    }
+                }
+                b_reference[index][0] = b_tensor[0][0];
+                b_reference[index][1] = b_tensor[1][1];
+                b_reference[index][2] = b_tensor[2][2];
+                b_reference[index][3] = 2.0 * b_tensor[0][1];
+                b_reference[index][4] = 2.0 * b_tensor[0][2];
+                b_reference[index][5] = 2.0 * b_tensor[1][2];
+            }
+        }
+        for (a = 0; a < dof_count; ++a) {
+            for (n = 0; n < 6; ++n) {
+                double reference_value = 0.0;
+
+                value = 0.0;
+                for (m = 0; m < 6; ++m) {
+                    value += b_vectors[a][m] * d_matrix[m * 6 + n];
+                    reference_value +=
+                        b_reference[a][m] * d_matrix[m * 6 + n];
+                }
+                db_vectors[a][n] = value;
+                db_reference[a][n] = reference_value;
+            }
+        }
+        for (a = 0; a < dof_count; ++a) {
+            for (b = 0; b < dof_count; ++b) {
+                double reference_value = 0.0;
+
+                value = 0.0;
+                for (n = 0; n < 6; ++n) {
+                    value += b_vectors[b][n] * db_vectors[a][n];
+                    reference_value +=
+                        b_reference[b][n] * db_reference[a][n];
+                }
+                stiffness[(size_t)a * (size_t)dof_count + (size_t)b] +=
+                    (value - reference_value) * weight;
+            }
+        }
+        (void)radius;
+    }
+    return CCX_OK;
+}

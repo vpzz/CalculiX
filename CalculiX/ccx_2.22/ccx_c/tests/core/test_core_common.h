@@ -125,5 +125,6 @@ void test_section_print_parser_errors(void);
 void test_section_print_lifecycle(void);
 void test_distributing_coupling_parser(void);
 void test_distributing_coupling_errors(void);
+void test_perturbation_parser(void);
 
 #endif /* TEST_CORE_COMMON_H */
