@@ -484,6 +484,9 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
             const CcxElementTypeInfo *connection_info =
                 ccx_element_type_info(model->elements[i].type);
 
+            if (model->elements[i].removed) {
+                continue;
+            }
             if (connection_info != NULL &&
                 (connection_info->category == CCX_CATEGORY_SPRING ||
                  connection_info->category == CCX_CATEGORY_DASHPOT)) {
@@ -688,6 +691,9 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
 
     for (i = 0; i < (size_t)model->element_count; ++i) {
         element = &model->elements[i];
+        if (element->removed) {
+            continue;
+        }
         info = ccx_element_type_info(element->type);
         dof_per_node = info->dof_per_node;
         local_dof_count = element->node_count * dof_per_node;
@@ -835,6 +841,9 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
         CcxMaterial dload_material;
         const CcxMaterial *load_material = NULL;
         element = &model->elements[dload->element_index];
+        if (element->removed) {
+            continue;
+        }
         info = ccx_element_type_info(element->type);
         section = NULL;
         material = NULL;
@@ -1027,6 +1036,9 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
     }
     for (i = 0; i < (size_t)model->element_count; ++i) {
         element = &model->elements[i];
+        if (element->removed) {
+            continue;
+        }
         info = ccx_element_type_info(element->type);
         any_temperature = 0;
         for (a = 0; a < element->node_count; ++a) {
@@ -1210,6 +1222,12 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
     }
     for (i = 0; i < (size_t)model->element_count; ++i) {
         element = &model->elements[i];
+        if (element->removed) {
+            ip_count = 0;
+            result->element_ip_offset[i] = (ccx_int)total_ip;
+            result->element_ip_count[i] = ip_count;
+            continue;
+        }
         info = ccx_element_type_info(element->type);
         if (info->category == CCX_CATEGORY_TRUSS) {
             ip_count = 1;
@@ -1282,15 +1300,18 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
     }
     if (model->pretension.defined) {
         ccx_int ref = model->pretension.ref_node_index;
-        ccx_int dep = model->pretension.first_copy_node_index;
+        ccx_int dep = model->pretension.first_dependent_node_index;
         int dof = model->pretension.first_normal_dof;
-        double xn = model->pretension.first_normal_component;
 
         if (ref >= 0 && ref < model->node_count && dep >= 0 &&
             dep < model->node_count && dof >= 1 && dof <= 3 &&
-            fabs(xn) > 1.0e-12) {
+            fabs(model->pretension.first_dependent_coefficient) > 1.0e-300 &&
+            isfinite(model->pretension.first_dependent_coefficient) &&
+            isfinite(model->pretension.reference_coefficient)) {
             result->internal_forces[ref * 3] +=
-                result->internal_forces[dep * 3 + (ccx_int)(dof - 1)] / xn;
+                -(model->pretension.reference_coefficient /
+                  model->pretension.first_dependent_coefficient) *
+                result->internal_forces[dep * 3 + (ccx_int)(dof - 1)];
         }
     }
     result->max_free_residual = 0.0;

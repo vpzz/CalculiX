@@ -559,6 +559,7 @@ static void reset_second_step_requests(CcxParserState *state)
     spec->el_print_elset[0] = '\0';
     spec->node_print_nset[0] = '\0';
     spec->node_print_timepoints[0] = '\0';
+    spec->node_print_request_count = 0;
     spec->steady_node_print_count = 0;
     spec->contact_file_cdisp = 0;
     spec->contact_file_cstress = 0;

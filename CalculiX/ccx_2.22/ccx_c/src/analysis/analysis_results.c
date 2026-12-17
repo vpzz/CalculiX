@@ -196,6 +196,9 @@ int analysis_collect_linear_results(
     }
     for (i = 0; i < (size_t)model->element_count; ++i) {
         element = &model->elements[i];
+        if (element->removed) {
+            continue;
+        }
         info = ccx_element_type_info(element->type);
         dof_per_node = info->dof_per_node;
         local_dof_count = element->node_count * dof_per_node;
@@ -947,6 +950,11 @@ int ccx_analysis_evaluate_linear_results(const CcxModel *model,
         const CcxElementTypeInfo *info =
             ccx_element_type_info(element->type);
         int ip_count;
+        if (element->removed) {
+            result->element_ip_offset[i] = (ccx_int)total_ip;
+            result->element_ip_count[i] = 0;
+            continue;
+        }
         if (info == NULL) {
             ccx_error_set(error, CCX_ERR_MODEL, 0, "单元类型无效");
             status = error->code;

@@ -146,5 +146,6 @@ void test_stage103_contact_file_cels_parser(void);
 void test_stage104_section_defaults(void);
 void test_stage107_file_energy(void);
 void test_pretension_section_parser(void);
+void test_pretension_beam_parser(void);
 
 #endif /* TEST_CORE_COMMON_H */

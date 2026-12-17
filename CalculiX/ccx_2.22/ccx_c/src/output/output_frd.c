@@ -112,7 +112,8 @@ int write_frd_mesh(const CcxModel *model, FILE *file, CcxError *error)
         }
     }
     for (i = 0; i < (size_t)model->element_count; ++i) {
-        if (frd_element_type(model->elements[i].type) != 0) {
+        if (!model->elements[i].removed &&
+            frd_element_type(model->elements[i].type) != 0) {
             ++written_elements;
         }
     }
@@ -123,7 +124,7 @@ int write_frd_mesh(const CcxModel *model, FILE *file, CcxError *error)
     for (i = 0; i < (size_t)model->element_count; ++i) {
         const CcxElement *element = &model->elements[i];
         int frd_type = frd_element_type(element->type);
-        if (frd_type == 0) {
+        if (frd_type == 0 || element->removed) {
             continue;
         }
         if (write_text(file, " -1%10" PRId64 "%5d%5d%5d\n",
@@ -905,6 +906,9 @@ int write_frd_file(const CcxModel *model, const CcxAnalysisSpec *spec,
             const CcxElementTypeInfo *info = ccx_element_type_info(
                 model->elements[element_index].type);
 
+            if (model->elements[element_index].removed) {
+                continue;
+            }
             if (info == NULL ||
                 !ccx_static_energy_category_supported(info->category)) {
                 ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,

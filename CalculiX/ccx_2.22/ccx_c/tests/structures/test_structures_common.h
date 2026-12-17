@@ -123,5 +123,6 @@ void test_membrane_structures(void);
 void test_shell_follower_pressure_modules(void);
 void test_stage107_structures_energy(void);
 void test_pretension_structures_analytic(void);
+void test_pretension_beam_structures_analytic(void);
 
 #endif /* TEST_STRUCTURES_COMMON_H */

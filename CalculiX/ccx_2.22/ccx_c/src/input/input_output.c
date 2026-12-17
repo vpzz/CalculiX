@@ -176,6 +176,11 @@ int parse_node_print_data(CcxParserState *state, char *fields[],
     for (i = 0; i < count; ++i) {
         if (ccx_names_equal(fields[i], "U")) {
             state->spec->node_print_u = 1;
+            if (state->spec->node_print_request_count > 0 &&
+                !state->spec->has_steady_state) {
+                state->spec->node_print_requests[
+                    state->spec->node_print_request_count - 1].u = 1;
+            }
             if (state->spec->has_steady_state &&
                 state->spec->steady_node_print_count > 0) {
                 state->spec->steady_node_prints[
@@ -183,6 +188,11 @@ int parse_node_print_data(CcxParserState *state, char *fields[],
             }
         } else if (ccx_names_equal(fields[i], "ROT")) {
             state->spec->node_print_rot = 1;
+            if (state->spec->node_print_request_count > 0 &&
+                !state->spec->has_steady_state) {
+                state->spec->node_print_requests[
+                    state->spec->node_print_request_count - 1].rot = 1;
+            }
             if (state->spec->has_steady_state &&
                 state->spec->steady_node_print_count > 0) {
                 state->spec->steady_node_prints[
@@ -196,6 +206,10 @@ int parse_node_print_data(CcxParserState *state, char *fields[],
                 return state->error->code;
             }
             state->spec->node_print_nt = 1;
+            if (state->spec->node_print_request_count > 0) {
+                state->spec->node_print_requests[
+                    state->spec->node_print_request_count - 1].nt = 1;
+            }
         } else if (ccx_names_equal(fields[i], "V")) {
             if (state->spec->has_steady_state) {
                 ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
@@ -211,8 +225,18 @@ int parse_node_print_data(CcxParserState *state, char *fields[],
                 return state->error->code;
             }
             state->spec->node_print_v = 1;
+            if (state->spec->node_print_request_count > 0 &&
+                !state->spec->has_steady_state) {
+                state->spec->node_print_requests[
+                    state->spec->node_print_request_count - 1].v = 1;
+            }
         } else if (ccx_names_equal(fields[i], "RF")) {
             state->spec->node_print_rf = 1;
+            if (state->spec->node_print_request_count > 0 &&
+                !state->spec->has_steady_state) {
+                state->spec->node_print_requests[
+                    state->spec->node_print_request_count - 1].rf = 1;
+            }
             if (state->spec->has_steady_state &&
                 state->spec->steady_node_print_count > 0) {
                 state->spec->steady_node_prints[
@@ -516,6 +540,7 @@ int handle_node_print(CcxParserState *state, const CcxKeyword *keyword)
     const char *frequency;
     const char *timepoints;
     const char *totals;
+    int multiple_static;
     int status;
 
     if (!state->spec->has_step ||
@@ -528,7 +553,9 @@ int handle_node_print(CcxParserState *state, const CcxKeyword *keyword)
                       "*NODE PRINT 必须位于未结束的分析步内");
         return state->error->code;
     }
-    if (state->node_print_seen && !state->spec->has_steady_state) {
+    multiple_static = (state->spec->has_static && !state->spec->nlgeom) ? 1 : 0;
+    if (state->node_print_seen && !state->spec->has_steady_state &&
+        !multiple_static) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*NODE PRINT 重复定义");
         return state->error->code;
@@ -538,6 +565,8 @@ int handle_node_print(CcxParserState *state, const CcxKeyword *keyword)
     if (status != CCX_OK) {
         return status;
     }
+    state->spec->node_print_frequency = 1.0;
+    state->spec->node_print_timepoints[0] = '\0';
     state->spec->node_print_totals = 0;
     totals = find_option(keyword, "TOTALS");
     if (totals != NULL) {
@@ -639,6 +668,27 @@ int handle_node_print(CcxParserState *state, const CcxKeyword *keyword)
         if (status != CCX_OK) {
             return status;
         }
+    }
+    if (multiple_static) {
+        int request_index =
+            ccx_analysis_spec_add_node_print_request(state->spec,
+                                                     state->error);
+
+        if (request_index < 0) {
+            return state->error->code;
+        }
+        snprintf(state->spec->node_print_requests[request_index].nset,
+                 sizeof(state->spec->node_print_requests[request_index].nset),
+                 "%s", state->spec->node_print_nset);
+        state->spec->node_print_requests[request_index].totals =
+            state->spec->node_print_totals;
+        state->spec->node_print_requests[request_index].frequency =
+            state->spec->node_print_frequency;
+        snprintf(
+            state->spec->node_print_requests[request_index].timepoints,
+            sizeof(state->spec->node_print_requests[request_index]
+                       .timepoints),
+            "%s", state->spec->node_print_timepoints);
     }
     state->node_print_seen = 1;
     begin_block(state, BLOCK_NODE_PRINT);

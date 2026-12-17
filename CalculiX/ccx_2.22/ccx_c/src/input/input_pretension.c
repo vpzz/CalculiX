@@ -22,6 +22,8 @@ int handle_pretension_section(CcxParserState *state,
     ccx_int node_id;
     ccx_int node_index;
     ccx_int surface_index;
+    ccx_int element_index = CCX_INDEX_NONE;
+    ccx_int element_id = 0;
     int status;
 
     if (state->spec->has_step || state->spec->step_count > 0) {
@@ -47,15 +49,37 @@ int handle_pretension_section(CcxParserState *state,
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                           "*PRE-TENSION SECTION 的 ELEMENT 与 SURFACE "
                           "互斥");
-        } else {
-            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "*PRE-TENSION SECTION,ELEMENT= 梁预紧本阶段不支持");
+            return state->error->code;
         }
+        if (!ccx_parse_int64(element_text, &element_id) || element_id <= 0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*PRE-TENSION SECTION 的 ELEMENT 必须为正整数：%s",
+                          element_text);
+            return state->error->code;
+        }
+        element_index = ccx_model_find_element(state->model, element_id);
+        if (element_index == CCX_INDEX_NONE) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*PRE-TENSION SECTION,ELEMENT= 引用了不存在的单元：%"
+                          PRId64, element_id);
+            return state->error->code;
+        }
+        if (state->model->elements[element_index].type != CCX_ELEMENT_B31 &&
+            state->model->elements[element_index].type != CCX_ELEMENT_B31R) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*PRE-TENSION SECTION,ELEMENT= 仅支持线性梁单元 "
+                          "B31/B31R：%" PRId64, element_id);
+            return state->error->code;
+        }
+    }
+    if (surface_name == NULL && element_text == NULL) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*PRE-TENSION SECTION 必须给出 SURFACE= 或 ELEMENT=");
         return state->error->code;
     }
-    if (surface_name == NULL || node_text == NULL) {
+    if (node_text == NULL) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*PRE-TENSION SECTION 必须同时给出 SURFACE= 和 NODE=");
+                      "*PRE-TENSION SECTION 必须给出 NODE=");
         return state->error->code;
     }
     if (!ccx_parse_int64(node_text, &node_id) || node_id <= 0) {
@@ -70,20 +94,25 @@ int handle_pretension_section(CcxParserState *state,
                       "预紧参考节点不存在：%" PRId64, node_id);
         return state->error->code;
     }
-    surface_index = ccx_model_find_surface(state->model, surface_name);
-    if (surface_index == CCX_INDEX_NONE) {
-        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "预紧截面引用了不存在的表面：%s", surface_name);
-        return state->error->code;
-    }
-    if (state->model->surfaces[surface_index].type !=
-            CCX_SURFACE_ELEMENT ||
-        state->model->surfaces[surface_index].face_count <= 0) {
-        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "预紧截面表面不是单元面或为空：%s", surface_name);
-        return state->error->code;
+    if (surface_name != NULL) {
+        surface_index = ccx_model_find_surface(state->model, surface_name);
+        if (surface_index == CCX_INDEX_NONE) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "预紧截面引用了不存在的表面：%s", surface_name);
+            return state->error->code;
+        }
+        if (state->model->surfaces[surface_index].type !=
+                CCX_SURFACE_ELEMENT ||
+            state->model->surfaces[surface_index].face_count <= 0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "预紧截面表面不是单元面或为空：%s", surface_name);
+            return state->error->code;
+        }
+    } else {
+        surface_index = CCX_INDEX_NONE;
     }
     state->pretension_surface_index = surface_index;
+    state->pretension_element_index = element_index;
     state->pretension_ref_node = node_index;
     state->pretension_has_normal = 0;
     state->pretension_normal[0] = 0.0;
@@ -153,15 +182,24 @@ int finish_pretension_section_block(CcxParserState *state, size_t line)
                       "*PRE-TENSION SECTION 最多只能有一行法向数据");
         return state->error->code;
     }
-    status = ccx_model_add_pretension_section(
-        state->model, state->pretension_surface_index,
-        state->pretension_ref_node,
-        state->pretension_has_normal ? state->pretension_normal : NULL,
-        state->error);
+    if (state->pretension_element_index != CCX_INDEX_NONE) {
+        status = ccx_model_add_beam_pretension_section(
+            state->model, state->pretension_element_index,
+            state->pretension_ref_node,
+            state->pretension_has_normal ? state->pretension_normal : NULL,
+            state->error);
+    } else {
+        status = ccx_model_add_pretension_section(
+            state->model, state->pretension_surface_index,
+            state->pretension_ref_node,
+            state->pretension_has_normal ? state->pretension_normal : NULL,
+            state->error);
+    }
     if (status != CCX_OK && state->error->line == 0) {
         state->error->line = line;
     }
     state->pretension_surface_index = CCX_INDEX_NONE;
+    state->pretension_element_index = CCX_INDEX_NONE;
     state->pretension_ref_node = CCX_INDEX_NONE;
     state->pretension_has_normal = 0;
     return status;
@@ -206,11 +244,25 @@ int validate_pretension_final(CcxParserState *state)
     }
     if (model->contact_pair_count > 0 || model->tie_count > 0 ||
         model->coupling_definition_count > 0 ||
-        model->distributing_coupling_count > 0 ||
+        (!model->pretension.is_beam &&
+         model->distributing_coupling_count > 0) ||
         model->rigid_body_count > 0) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                       "预紧截面不支持接触、绑定、耦合或刚性体组合");
         return state->error->code;
+    }
+    if (model->pretension.is_beam) {
+        size_t i;
+
+        for (i = 0; i < (size_t)model->dload_count; ++i) {
+            if (model->dloads[i].element_index ==
+                model->pretension.beam_element_index) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED,
+                              state->line,
+                              "梁预紧单元已从活动模型移除，不能同时施加分布载荷");
+                return state->error->code;
+            }
+        }
     }
     if (spec->section_print_count > 0) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,

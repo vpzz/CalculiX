@@ -308,6 +308,9 @@ static int kinematic_node_has_rotation(const CcxModel *model,
         const CcxElement *element = &model->elements[i];
         const CcxElementTypeInfo *info;
 
+        if (element->removed) {
+            continue;
+        }
         info = ccx_element_type_info(element->type);
         if (info == NULL ||
             (info->category != CCX_CATEGORY_BEAM &&
@@ -332,6 +335,14 @@ static int finish_block(CcxParserState *state)
 {
     int status = CCX_OK;
     size_t line = (state->block_line != 0) ? state->block_line : state->line;
+    CcxNodePrintRequest *node_print_request = NULL;
+
+    if (!state->spec->has_steady_state &&
+        state->spec->node_print_request_count > 0) {
+        node_print_request =
+            &state->spec->node_print_requests[
+                state->spec->node_print_request_count - 1];
+    }
 
     switch (state->block) {
     case BLOCK_NODE:
@@ -751,23 +762,34 @@ static int finish_block(CcxParserState *state)
         status = state->error->code;
     }
     if (status == CCX_OK && state->block == BLOCK_NODE_PRINT &&
-        state->spec->node_print_frequency != 0.0 &&
+        (node_print_request != NULL ? node_print_request->frequency
+                                    : state->spec->node_print_frequency) !=
+            0.0 &&
         !(state->block_data_count == 0 &&
           (state->spec->has_frequency || state->spec->has_buckle)) &&
-        !state->spec->node_print_u && !state->spec->node_print_rot &&
-        !state->spec->node_print_nt && !state->spec->node_print_rf &&
-        !state->spec->node_print_v) {
+        (node_print_request != NULL
+             ? (!node_print_request->u && !node_print_request->rot &&
+                !node_print_request->nt && !node_print_request->rf &&
+                !node_print_request->v)
+             : (!state->spec->node_print_u &&
+                !state->spec->node_print_rot &&
+                !state->spec->node_print_nt &&
+                !state->spec->node_print_rf &&
+                !state->spec->node_print_v))) {
         ccx_error_set(state->error, CCX_ERR_INPUT, line,
                       "*NODE PRINT 的输出项必须包含 U、ROT、NT、V 或 RF");
         status = state->error->code;
     }
     if (status == CCX_OK && state->block == BLOCK_NODE_PRINT &&
-        state->spec->node_print_totals != 0) {
+        (node_print_request != NULL ? node_print_request->totals
+                                    : state->spec->node_print_totals) != 0) {
         if (!state->spec->has_static || state->spec->nlgeom) {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, line,
                           "*NODE PRINT,TOTALS 仅支持线性静力分析步");
             status = state->error->code;
-        } else if (!state->spec->node_print_rf) {
+        } else if (!(node_print_request != NULL
+                         ? node_print_request->rf
+                         : state->spec->node_print_rf)) {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, line,
                           "*NODE PRINT,TOTALS 仅支持 RF 分量总计");
             status = state->error->code;
@@ -1553,23 +1575,50 @@ static int validate_final_state(CcxParserState *state)
     if (validate_steady_file_filters(state) != CCX_OK) {
         return state->error->code;
     }
-    if (state->spec->node_print_totals != 0) {
-        if (!state->spec->has_static || state->spec->nlgeom) {
-            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "*NODE PRINT,TOTALS 仅支持线性静力分析步");
-            return state->error->code;
-        }
-        if (!state->spec->node_print_rf) {
-            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "*NODE PRINT,TOTALS 仅支持 RF 分量总计");
-            return state->error->code;
-        }
-        if (ccx_model_has_material_nonlinearity(state->model) ||
-            state->model->contact_pair_count > 0 ||
-            state->model->tie_count > 0) {
-            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "*NODE PRINT,TOTALS 仅支持线性静力分析步");
-            return state->error->code;
+    {
+        ccx_int request_count =
+            (state->spec->has_static && !state->spec->nlgeom)
+                ? state->spec->node_print_request_count
+                : 0;
+        ccx_int request_scan = (request_count > 0) ? request_count : 1;
+        ccx_int request_index;
+
+        for (request_index = 0; request_index < request_scan;
+             ++request_index) {
+            int totals;
+            int rf;
+
+            if (request_count > 0) {
+                totals = state->spec->node_print_requests[request_index]
+                             .totals;
+                rf = state->spec->node_print_requests[request_index].rf;
+            } else {
+                totals = state->spec->node_print_totals;
+                rf = state->spec->node_print_rf;
+            }
+            if (totals == 0) {
+                continue;
+            }
+            if (!state->spec->has_static || state->spec->nlgeom) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED,
+                              state->line,
+                              "*NODE PRINT,TOTALS 仅支持线性静力分析步");
+                return state->error->code;
+            }
+            if (!rf) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED,
+                              state->line,
+                              "*NODE PRINT,TOTALS 仅支持 RF 分量总计");
+                return state->error->code;
+            }
+            if (ccx_model_has_material_nonlinearity(state->model) ||
+                state->model->contact_pair_count > 0 ||
+                state->model->tie_count > 0) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED,
+                              state->line,
+                              "*NODE PRINT,TOTALS 仅支持线性静力分析步");
+                return state->error->code;
+            }
         }
     }
     if (state->model->node_count == 0) {
@@ -1668,6 +1717,9 @@ static int validate_final_state(CcxParserState *state)
     for (i = 0; i < (size_t)state->model->element_count; ++i) {
         const CcxElementTypeInfo *info =
             ccx_element_type_info(state->model->elements[i].type);
+        if (state->model->elements[i].removed) {
+            continue;
+        }
         if (info == NULL) {
             ccx_error_set(state->error, CCX_ERR_MODEL, state->line,
                           "单元类型无效");

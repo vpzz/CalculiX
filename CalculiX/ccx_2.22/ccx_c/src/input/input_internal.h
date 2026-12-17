@@ -170,6 +170,7 @@ typedef struct CcxParserState {
     CcxBlock block;                                       /* 当前块类型。 */
     char last_keyword[CCX_NAME_MAX];                      /* 上一个成功处理的关键字。 */
     ccx_int pretension_surface_index;                     /* 当前 *PRE-TENSION SECTION 表面索引。 */
+    ccx_int pretension_element_index;                     /* 当前 *PRE-TENSION SECTION 梁单元索引。 */
     ccx_int pretension_ref_node;                          /* 当前预紧参考节点数组索引。 */
     int pretension_has_normal;                            /* 是否已读取预紧法向数据行。 */
     double pretension_normal[3];                          /* 当前预紧法向向量。 */

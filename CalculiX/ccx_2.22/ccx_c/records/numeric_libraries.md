@@ -875,3 +875,9 @@
 - 预紧依赖方程块求解：新增 `src/analysis/analysis_pretension_mpc.c`（220 行）实现 `analysis_resolve_dependency_system_general`，对模型依赖方程构造 `n x 2n` 增广矩阵（按行最大系数归一化）作带部分主元选取的 Gauss-Jordan 消元求逆，计算依赖自由度相对自由方程与固定指定值的常数偏移及展开系数；时间复杂度 O(n³)、内存 O(n²)，n 为模型 MPI 方程数（本阶段预紧截面规模下较小）；非预紧模型保持原递归消元与既有非零+MPC 拒绝规则。新增 `analysis_expansion_add` 跨文件辅助在 `analysis_internal.h` 声明，无重复符号。
 - 内存与所有权：`CcxPretensionSection` 的 `copy_original`/`copy_nodes` 数组由模型拥有并在 `ccx_model_free` 释放；新增 `CcxStaticResult.internal_forces` 在 `analysis_static.c` 分配并由 `ccx_static_result_free` 释放；温度同步复用既有节点初始温度与 `CcxAnalysisSpec.temperatures` 数组；求解新增 `constant` 数组按 `6*node_count` 分配释放；索引/计数 64 位整数、实数 double、字节数 `size_t`。
 - 测试/脚本：新增 `tests/core/test_core_pretension.c`（225 行）、`tests/structures/test_structures_pretension.c`（225 行）与 `tests/compare_pretension_examples.py`（184 行）均仅使用既有测试框架/Python 标准库；官方脚本仅新增独立 pret 循环，未修改既有比较容差。
+
+## 阶段109 梁预紧与多节点打印数值实现登记
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；仍只使用 SPOOLES、ARPACK 与 C 标准库（`sqrt`/`fabs`/`isfinite`/`malloc`/`realloc`/`free`/`memcpy`/`memset`/`snprintf` 等）。梁预紧复用阶段108 `analysis_resolve_dependency_system_general` 的整体依赖块 Gauss-Jordan 消元，无新增矩阵求解器或迭代算法；圆整/归一化与依赖分量排序为固定 3 分量 O(1) 操作。
+- 内存与所有权：`CcxPretensionSection` 新增梁预紧元数据字段（无额外动态数组），梁预紧 `copy_original`/`copy_nodes` 保持 NULL；`CcxAnalysisSpec` 新增 `node_print_requests` 动态数组与容量字段，由 `ccx_analysis_spec_add_node_print_request` 按需扩容，`ccx_analysis_spec_free` 释放，第二分析步复位计数；`CcxElement.removed` 为标量标志。索引/计数 64 位整数、实数 double、字节数 `size_t` 保持。
+- 测试/脚本：新增 `tests/core/test_core_pretension_beam.c`（207 行）、`tests/structures/test_structures_pretension_beam.c`（204 行），扩展 `tests/compare_pretension_examples.py`（284 行，Python 标准库），均无第三方依赖；官方脚本仅将 `pret3` 加入既有 pret 循环，未修改既有比较容差。

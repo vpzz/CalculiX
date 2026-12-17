@@ -698,6 +698,9 @@ int write_dat_coordinates(const CcxModel *model,
         if (!include) {
             continue;
         }
+        if (element->removed) {
+            continue;
+        }
         if (info == NULL || info->category != CCX_CATEGORY_SOLID ||
             info->dimension != 3 ||
             ccx_element_type_is_axisymmetric(info->type)) {
@@ -781,6 +784,9 @@ int write_dat_centrifugal(const CcxModel *model,
     for (i = 0; i < (size_t)model->element_count; ++i) {
         double omega_squared = 0.0;
 
+        if (model->elements[i].removed) {
+            continue;
+        }
         status = element_in_print_set(model, spec, (ccx_int)i, &include,
                                       error);
         if (status != CCX_OK) {
@@ -1049,6 +1055,9 @@ int write_dat_energy_density(const CcxModel *model,
         const CcxElementTypeInfo *info =
             ccx_element_type_info(model->elements[i].type);
 
+        if (model->elements[i].removed) {
+            continue;
+        }
         status = element_in_print_set(model, spec, (ccx_int)i, &include,
                                       error);
         if (status != CCX_OK) {
@@ -1118,6 +1127,9 @@ static int write_dat_static_element_block(const CcxModel *model,
         const CcxElementTypeInfo *info =
             ccx_element_type_info(model->elements[i].type);
 
+        if (model->elements[i].removed) {
+            continue;
+        }
         status = element_in_print_set(model, spec, (ccx_int)i, &include,
                                       error);
         if (status != CCX_OK) {
@@ -1301,7 +1313,7 @@ int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
         spec->node_print_rf || spec->el_print_s || spec->el_print_e ||
         spec->el_print_me || spec->el_print_peeq || spec->el_print_cent ||
         spec->el_print_coord || spec->el_print_ener || spec->el_print_else ||
-        spec->el_print_evol ||
+        spec->el_print_evol || spec->node_print_request_count > 0 ||
         contact_print || section_print) {
         if (write_text(file, "\n                        S T E P       1\n\n\n"
                              "                                INCREMENT     1\n")
@@ -1310,36 +1322,99 @@ int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
             return error->code;
         }
     }
-    if (spec->node_print_u) {
-        status = write_dat_displacement(model, spec, result, file, error);
-        if (status != CCX_OK) {
-            return status;
+    if (spec->node_print_request_count > 0) {
+        ccx_int request_index;
+
+        for (request_index = 0;
+             request_index < spec->node_print_request_count;
+             ++request_index) {
+            const CcxNodePrintRequest *request =
+                &spec->node_print_requests[request_index];
+            CcxAnalysisSpec local = *spec;
+
+            local.node_print_u = request->u;
+            local.node_print_rot = request->rot;
+            local.node_print_nt = request->nt;
+            local.node_print_rf = request->rf;
+            local.node_print_totals = request->totals;
+            local.node_print_v = request->v;
+            local.node_print_frequency = request->frequency;
+            memcpy(local.node_print_nset, request->nset,
+                   sizeof(local.node_print_nset));
+            memcpy(local.node_print_timepoints, request->timepoints,
+                   sizeof(local.node_print_timepoints));
+            if (local.node_print_u) {
+                status = write_dat_displacement(model, &local, result, file,
+                                                error);
+                if (status != CCX_OK) {
+                    return status;
+                }
+            }
+            if (local.node_print_rot) {
+                status = write_dat_rotation_values(
+                    model, &local, result->rotations, 3, 0, local.step_time,
+                    file, error);
+                if (status != CCX_OK) {
+                    return status;
+                }
+            }
+            if (local.node_print_rf && local.node_print_totals != 2) {
+                status = write_dat_reaction(model, &local, result, file,
+                                            error);
+                if (status != CCX_OK) {
+                    return status;
+                }
+            }
+            if (local.node_print_totals != 0) {
+                status = write_dat_reaction_total(model, &local, result, file,
+                                                  error);
+                if (status != CCX_OK) {
+                    return status;
+                }
+            }
+            if (local.node_print_nt) {
+                status = write_dat_temperature(model, &local,
+                                               local.step_time, 0, file,
+                                               error);
+                if (status != CCX_OK) {
+                    return status;
+                }
+            }
         }
-    }
-    if (spec->node_print_rot) {
-        status = write_dat_rotation_values(model, spec, result->rotations, 3, 0,
-                                           spec->step_time, file, error);
-        if (status != CCX_OK) {
-            return status;
+    } else {
+        if (spec->node_print_u) {
+            status = write_dat_displacement(model, spec, result, file, error);
+            if (status != CCX_OK) {
+                return status;
+            }
         }
-    }
-    if (spec->node_print_rf && spec->node_print_totals != 2) {
-        status = write_dat_reaction(model, spec, result, file, error);
-        if (status != CCX_OK) {
-            return status;
+        if (spec->node_print_rot) {
+            status = write_dat_rotation_values(
+                model, spec, result->rotations, 3, 0, spec->step_time, file,
+                error);
+            if (status != CCX_OK) {
+                return status;
+            }
         }
-    }
-    if (spec->node_print_totals != 0) {
-        status = write_dat_reaction_total(model, spec, result, file, error);
-        if (status != CCX_OK) {
-            return status;
+        if (spec->node_print_rf && spec->node_print_totals != 2) {
+            status = write_dat_reaction(model, spec, result, file, error);
+            if (status != CCX_OK) {
+                return status;
+            }
         }
-    }
-    if (spec->node_print_nt) {
-        status = write_dat_temperature(model, spec, spec->step_time, 0, file,
-                                       error);
-        if (status != CCX_OK) {
-            return status;
+        if (spec->node_print_totals != 0) {
+            status =
+                write_dat_reaction_total(model, spec, result, file, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+        }
+        if (spec->node_print_nt) {
+            status = write_dat_temperature(model, spec, spec->step_time, 0,
+                                           file, error);
+            if (status != CCX_OK) {
+                return status;
+            }
         }
     }
     if (spec->el_print_e) {

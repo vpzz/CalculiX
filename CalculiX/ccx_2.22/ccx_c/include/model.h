@@ -107,6 +107,7 @@ typedef struct CcxElement {
     int dashpot_dof2;                             /* DASHPOT2 第二节点自由度。 */
     int mass_defined;                             /* 是否已由 *MASS 定义点质量。 */
     double mass_value;                            /* 点质量值（已按全模型约定保存）。 */
+    int removed;                                  /* 1 表示预紧梁单元已从活动模型移除。 */
 } CcxElement;
 
 /*
@@ -659,13 +660,20 @@ typedef struct CcxDistributingCoupling {
  */
 typedef struct CcxPretensionSection {
     int defined;                      /* 是否已定义预紧截面。 */
+    int is_beam;                      /* 1 表示 *PRE-TENSION SECTION,ELEMENT= 梁预紧。 */
     ccx_int surface_index;            /* 预紧截面对应的表面索引。 */
+    ccx_int beam_element_index;       /* 梁预紧单元索引。 */
+    ccx_int beam_node1_index;         /* 梁单元第一节点索引。 */
+    ccx_int beam_node2_index;         /* 梁单元第二节点索引。 */
     ccx_int ref_node_index;           /* 预紧参考节点索引。 */
     double normal[3];                 /* 归一化预紧法向。 */
     double area;                      /* 表面总预紧测度。 */
     ccx_int first_copy_node_index;    /* 首个复制节点索引。 */
     int first_normal_dof;             /* 首复制节点法向依赖自由度 1 到 3。 */
     double first_normal_component;    /* 法向在依赖自由度上的分量。 */
+    ccx_int first_dependent_node_index; /* 首个预紧方程依赖节点索引。 */
+    double first_dependent_coefficient; /* 首个预紧方程依赖项系数。 */
+    double reference_coefficient;     /* 首个预紧方程参考节点自由度 1 系数。 */
     ccx_int *copy_original;           /* 原节点索引数组，模型拥有。 */
     ccx_int *copy_nodes;              /* 复制节点索引数组，模型拥有。 */
     ccx_int copy_count;               /* 复制节点对数量。 */
@@ -1175,6 +1183,11 @@ int ccx_model_validate_distributing_couplings(const CcxModel *model,
 int ccx_model_add_pretension_section(CcxModel *model, ccx_int surface_index,
                                      ccx_int ref_node_index,
                                      const double *normal, CcxError *error);
+int ccx_model_add_beam_pretension_section(CcxModel *model,
+                                          ccx_int element_index,
+                                          ccx_int ref_node_index,
+                                          const double *normal,
+                                          CcxError *error);
 ccx_int ccx_model_pretension_copy_node(const CcxModel *model,
                                        ccx_int original_node_index);
 int ccx_model_validate_pretension_section(const CcxModel *model,

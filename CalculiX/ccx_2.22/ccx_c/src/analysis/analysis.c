@@ -62,6 +62,7 @@ void ccx_analysis_spec_free(CcxAnalysisSpec *spec)
     free(spec->initial_velocities);
     free(spec->modal_damping_ranges);
     free(spec->steady_node_prints);
+    free(spec->node_print_requests);
     free(spec->steady_boundary_overrides);
     free(spec->steady_base_motions);
     free(spec->section_prints);
@@ -408,6 +409,50 @@ int ccx_analysis_spec_add_steady_node_print(CcxAnalysisSpec *spec,
            sizeof(spec->steady_node_prints[index]));
     snprintf(spec->steady_node_prints[index].nset, CCX_NAME_MAX, "%s", nset);
     ++spec->steady_node_print_count;
+    return index;
+}
+
+/*
+ * 向分析请求追加一个新的节点打印请求并清零各分量标志。
+ * spec：分析请求；error：错误对象。
+ * 返回值：成功返回新请求的 0 基索引，内存不足返回 -1。
+ */
+int ccx_analysis_spec_add_node_print_request(CcxAnalysisSpec *spec,
+                                             CcxError *error)
+{
+    CcxNodePrintRequest *new_requests;
+    size_t new_capacity;
+    ccx_int index;
+
+    if (spec == NULL) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "节点打印请求参数为空");
+        return -1;
+    }
+    if ((size_t)spec->node_print_request_count ==
+        spec->node_print_request_capacity) {
+        new_capacity = (spec->node_print_request_capacity == 0)
+                           ? 4
+                           : spec->node_print_request_capacity * 2;
+        if (new_capacity < spec->node_print_request_capacity ||
+            new_capacity > SIZE_MAX / sizeof(*new_requests)) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "节点打印请求数量过大");
+            return -1;
+        }
+        new_requests = (CcxNodePrintRequest *)realloc(
+            spec->node_print_requests, new_capacity * sizeof(*new_requests));
+        if (new_requests == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配节点打印请求数组失败");
+            return -1;
+        }
+        spec->node_print_requests = new_requests;
+        spec->node_print_request_capacity = new_capacity;
+    }
+    index = spec->node_print_request_count;
+    memset(&spec->node_print_requests[index], 0,
+           sizeof(spec->node_print_requests[index]));
+    ++spec->node_print_request_count;
     return index;
 }
 
@@ -1051,6 +1096,9 @@ static int mass_node_geometry_class(const CcxModel *model,
         const CcxElementTypeInfo *info;
         int contains = 0;
 
+        if (element->removed) {
+            continue;
+        }
         for (j = 0; j < element->node_count; ++j) {
             if (element->node_index[j] == node_index) {
                 contains = 1;
@@ -1125,7 +1173,8 @@ int ccx_analysis_validate_model(const CcxModel *model,
         if (ccx_model_has_material_nonlinearity(model) ||
             model->contact_pair_count > 0 || model->tie_count > 0 ||
             model->coupling_definition_count > 0 ||
-            model->distributing_coupling_count > 0 ||
+            (!model->pretension.is_beam &&
+             model->distributing_coupling_count > 0) ||
             model->rigid_body_count > 0) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                           "预紧截面不支持材料非线性、接触、绑定、耦合或"
@@ -1325,6 +1374,9 @@ int ccx_analysis_validate_model(const CcxModel *model,
     }
     for (i = 0; i < (size_t)model->element_count; ++i) {
         element = &model->elements[i];
+        if (element->removed) {
+            continue;
+        }
         info = ccx_element_type_info(element->type);
         if (info == NULL) {
             ccx_error_set(error, CCX_ERR_MODEL, 0, "单元类型无效");
@@ -1769,6 +1821,9 @@ int ccx_analysis_build_active_mask(const CcxModel *model,
     for (i = 0; i < (size_t)model->element_count; ++i) {
         const CcxElement *element = &model->elements[i];
         const CcxElementTypeInfo *info = ccx_element_type_info(element->type);
+        if (element->removed) {
+            continue;
+        }
         if (info->category == CCX_CATEGORY_SPRING ||
             info->category == CCX_CATEGORY_DASHPOT) {
             int first = (info->category == CCX_CATEGORY_SPRING)

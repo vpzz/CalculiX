@@ -134,6 +134,24 @@ typedef struct CcxSteadyNodePrint {
 } CcxSteadyNodePrint;
 
 /*
+ * 线性静力步内多个 *NODE PRINT 请求记录，保持输入顺序。
+ * nset 为节点集合名称（空串表示全部节点）；u/rot/nt/v/rf 为输出分量；
+ * totals 为反力总计模式：0 无、1 TOTALS=YES、2 TOTALS=ONLY；
+ * frequency 为打印频率；timepoints 为时间点集名称。
+ */
+typedef struct CcxNodePrintRequest {
+    char nset[CCX_NAME_MAX];
+    int u;
+    int rot;
+    int nt;
+    int v;
+    int rf;
+    int totals;
+    double frequency;
+    char timepoints[CCX_NAME_MAX];
+} CcxNodePrintRequest;
+
+/*
  * 稳态频响步内 *BOUNDARY 指定的简谐非零指定位移覆盖记录。
  * node_index 为从 0 开始的节点索引，dof 为 1 到 6 的整体自由度，
  * value 为实部位移幅值（零相位）；该记录由分析请求拥有，不修改模型
@@ -276,6 +294,9 @@ typedef struct CcxAnalysisSpec {
     int node_print_totals;                      /* 节点反力总计模式：0 无、1 YES、2 ONLY。 */
     double node_print_frequency;                /* 节点打印频率。 */
     char node_print_nset[CCX_NAME_MAX];         /* 节点打印集合，空串表示全部。 */
+    CcxNodePrintRequest *node_print_requests;   /* 线性静力多个 *NODE PRINT 请求。 */
+    ccx_int node_print_request_count;           /* 节点打印请求数量。 */
+    size_t node_print_request_capacity;         /* 节点打印请求数组容量。 */
     CcxSteadyNodePrint *steady_node_prints;     /* 稳态频响多个 *NODE PRINT 块请求。 */
     ccx_int steady_node_print_count;            /* 稳态频响节点打印块数量。 */
     size_t steady_node_print_capacity;          /* 稳态频响节点打印块数组容量。 */
@@ -611,6 +632,8 @@ void ccx_analysis_modal_step_apply(CcxAnalysisSpec *target,
 int ccx_analysis_spec_add_steady_node_print(CcxAnalysisSpec *spec,
                                             const char *nset,
                                             CcxError *error);
+int ccx_analysis_spec_add_node_print_request(CcxAnalysisSpec *spec,
+                                             CcxError *error);
 int ccx_analysis_spec_add_time_point_set(CcxAnalysisSpec *spec,
                                          const char *name, ccx_int *index,
                                          CcxError *error);

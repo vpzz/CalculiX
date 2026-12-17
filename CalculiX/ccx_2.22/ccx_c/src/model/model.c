@@ -381,6 +381,7 @@ int ccx_model_add_element_typed(CcxModel *model, ccx_int id, CcxElementType type
     element->dashpot_dof2 = 0;
     element->mass_defined = 0;
     element->mass_value = 0.0;
+    element->removed = 0;
     return CCX_OK;
 }
 

@@ -855,7 +855,11 @@ int ccx_model_add_pretension_section(CcxModel *model, ccx_int surface_index,
         }
     }
     model->pretension.defined = 1;
+    model->pretension.is_beam = 0;
     model->pretension.surface_index = surface_index;
+    model->pretension.beam_element_index = CCX_INDEX_NONE;
+    model->pretension.beam_node1_index = CCX_INDEX_NONE;
+    model->pretension.beam_node2_index = CCX_INDEX_NONE;
     model->pretension.ref_node_index = ref_node_index;
     model->pretension.normal[0] = section_normal[0];
     model->pretension.normal[1] = section_normal[1];
@@ -864,10 +868,239 @@ int ccx_model_add_pretension_section(CcxModel *model, ccx_int surface_index,
     model->pretension.first_copy_node_index = copy_nodes[0];
     model->pretension.first_normal_dof = jn;
     model->pretension.first_normal_component = section_normal[jn - 1];
+    model->pretension.first_dependent_node_index = copy_nodes[0];
+    model->pretension.first_dependent_coefficient =
+        -section_normal[jn - 1] * area;
+    model->pretension.reference_coefficient = area;
     model->pretension.copy_original = unique_orig;
     model->pretension.copy_nodes = copy_nodes;
     model->pretension.copy_count = (ccx_int)unique_count;
     model->pretension.copy_capacity = (size_t)unique_count;
+    return CCX_OK;
+}
+
+/*
+ * 判断给定节点自由度是否已是现有方程的首项依赖自由度。
+ * model：模型；node_index：节点索引；dof：自由度 1 到 6。
+ * 返回值：已是某方程依赖自由度返回 1，否则返回 0。
+ */
+static int pret_dof_is_dependent(const CcxModel *model, ccx_int node_index,
+                                 int dof)
+{
+    ccx_int i;
+
+    for (i = 0; i < model->equation_count; ++i) {
+        const CcxMpcEquation *equation = &model->equations[i];
+
+        if (equation->term_count > 0 && equation->terms != NULL &&
+            equation->terms[0].node_index == node_index &&
+            equation->terms[0].dof == dof) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/*
+ * 添加 *PRE-TENSION SECTION,ELEMENT= 梁单元预紧截面：校验线性梁单元
+ * B31/B31R，确定法向（缺省为节点 1 到节点 2 方向），将梁单元从活动
+ * 模型移除，并按旧程序梁预紧分支生成一条齐次预紧 MPC：
+ * Σ xn_i*(u2_i-u1_i)+u_ref(自由度 1)=0，系数不乘面积。
+ * 依赖自由度按法向分量绝对值降序选择，跳过已成为现有方程依赖的
+ * 分量；必要时交换节点 1、2 并翻转方程符号。
+ * model：模型；element_index：梁单元索引；ref_node_index：参考节点索引；
+ * normal：可选未归一化法向向量，NULL 表示按梁节点 1 到 2 方向确定；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，校验、约束生成或内存失败返回相应错误码。
+ */
+int ccx_model_add_beam_pretension_section(CcxModel *model,
+                                          ccx_int element_index,
+                                          ccx_int ref_node_index,
+                                          const double *normal,
+                                          CcxError *error)
+{
+    const CcxElement *element;
+    const CcxElementTypeInfo *info;
+    ccx_int node1;
+    ccx_int node2;
+    double xn[3];
+    double norm;
+    int order[3] = {0, 1, 2};
+    int chosen = -1;
+    int chosen_dof = 0;
+    int chosen_isign = 1;
+    ccx_int chosen_dep = CCX_INDEX_NONE;
+    ccx_int chosen_ind = CCX_INDEX_NONE;
+    CcxMpcTerm terms[10];
+    int term_count = 0;
+    int i;
+    int j;
+    int k;
+    int status;
+
+    if (model == NULL || error == NULL) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "梁预紧截面参数为空");
+        return error->code;
+    }
+    if (model->pretension.defined) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "同一模型只支持一个 *PRE-TENSION SECTION");
+        return error->code;
+    }
+    if (element_index < 0 || element_index >= model->element_count) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "梁预紧截面引用了不存在的单元");
+        return error->code;
+    }
+    element = &model->elements[element_index];
+    info = ccx_element_type_info(element->type);
+    if (info == NULL || info->category != CCX_CATEGORY_BEAM ||
+        (element->type != CCX_ELEMENT_B31 &&
+         element->type != CCX_ELEMENT_B31R)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "*PRE-TENSION SECTION,ELEMENT= 仅支持线性梁单元 "
+                      "B31/B31R：%" PRId64, element->id);
+        return error->code;
+    }
+    if (element->node_count != 2 ||
+        element->node_index[0] < 0 ||
+        element->node_index[0] >= model->node_count ||
+        element->node_index[1] < 0 ||
+        element->node_index[1] >= model->node_count ||
+        element->node_index[0] == element->node_index[1]) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "梁预紧单元节点定义无效：%" PRId64, element->id);
+        return error->code;
+    }
+    node1 = element->node_index[0];
+    node2 = element->node_index[1];
+    if (ref_node_index < 0 || ref_node_index >= model->node_count) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "预紧截面引用了不存在的参考节点");
+        return error->code;
+    }
+    if (ref_node_index == node1 || ref_node_index == node2) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "预紧参考节点不能与梁预紧单元节点重合");
+        return error->code;
+    }
+    if (normal != NULL) {
+        for (i = 0; i < 3; ++i) {
+            xn[i] = normal[i];
+            if (!isfinite(xn[i])) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "预紧截面法向分量必须为有限实数");
+                return error->code;
+            }
+        }
+        norm = sqrt(xn[0] * xn[0] + xn[1] * xn[1] + xn[2] * xn[2]);
+        if (!(norm > 1.0e-14) || !isfinite(norm)) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "预紧截面法向向量不能为零");
+            return error->code;
+        }
+    } else {
+        for (i = 0; i < 3; ++i) {
+            xn[i] = model->nodes[node2].xyz[i] -
+                    model->nodes[node1].xyz[i];
+        }
+        norm = sqrt(xn[0] * xn[0] + xn[1] * xn[1] + xn[2] * xn[2]);
+        if (!(norm > 1.0e-14) || !isfinite(norm)) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "梁预紧单元节点 1 到节点 2 方向退化为零向量");
+            return error->code;
+        }
+    }
+    for (i = 0; i < 3; ++i) {
+        xn[i] /= norm;
+    }
+    for (i = 0; i < 3; ++i) {
+        for (j = i + 1; j < 3; ++j) {
+            if (fabs(xn[order[j]]) > fabs(xn[order[i]])) {
+                int swap = order[i];
+
+                order[i] = order[j];
+                order[j] = swap;
+            }
+        }
+    }
+    for (i = 0; i < 3; ++i) {
+        int component = order[i];
+        int dof;
+
+        if (fabs(xn[component]) < 1.0e-10) {
+            continue;
+        }
+        dof = component + 1;
+        if (!pret_dof_is_dependent(model, node2, dof)) {
+            chosen = component;
+            chosen_dof = dof;
+            chosen_isign = 1;
+            chosen_dep = node2;
+            chosen_ind = node1;
+            break;
+        }
+        if (!pret_dof_is_dependent(model, node1, dof)) {
+            chosen = component;
+            chosen_dof = dof;
+            chosen_isign = -1;
+            chosen_dep = node1;
+            chosen_ind = node2;
+            break;
+        }
+    }
+    if (chosen < 0) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "梁预紧单元全部法向自由度均已被现有方程占用");
+        return error->code;
+    }
+    for (k = 0; k < 3; ++k) {
+        int dir = ((chosen + k) % 3) + 1;
+        double component = xn[dir - 1];
+
+        if (fabs(component) <= 1.0e-10) {
+            continue;
+        }
+        terms[term_count].node_index = chosen_dep;
+        terms[term_count].dof = dir;
+        terms[term_count].coefficient = chosen_isign * component;
+        ++term_count;
+        terms[term_count].node_index = chosen_ind;
+        terms[term_count].dof = dir;
+        terms[term_count].coefficient = -chosen_isign * component;
+        ++term_count;
+    }
+    terms[term_count].node_index = ref_node_index;
+    terms[term_count].dof = 1;
+    terms[term_count].coefficient = 1.0;
+    ++term_count;
+    status = ccx_model_add_equation(model, terms, term_count, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    model->elements[element_index].removed = 1;
+    model->pretension.defined = 1;
+    model->pretension.is_beam = 1;
+    model->pretension.surface_index = CCX_INDEX_NONE;
+    model->pretension.beam_element_index = element_index;
+    model->pretension.beam_node1_index = node1;
+    model->pretension.beam_node2_index = node2;
+    model->pretension.ref_node_index = ref_node_index;
+    model->pretension.normal[0] = xn[0];
+    model->pretension.normal[1] = xn[1];
+    model->pretension.normal[2] = xn[2];
+    model->pretension.area = 0.0;
+    model->pretension.first_copy_node_index = CCX_INDEX_NONE;
+    model->pretension.first_normal_dof = chosen_dof;
+    model->pretension.first_normal_component = xn[chosen];
+    model->pretension.first_dependent_node_index = chosen_dep;
+    model->pretension.first_dependent_coefficient =
+        chosen_isign * xn[chosen];
+    model->pretension.reference_coefficient = 1.0;
+    model->pretension.copy_original = NULL;
+    model->pretension.copy_nodes = NULL;
+    model->pretension.copy_count = 0;
+    model->pretension.copy_capacity = 0;
     return CCX_OK;
 }
 
@@ -904,6 +1137,61 @@ int ccx_model_validate_pretension_section(const CcxModel *model,
     ccx_int i;
 
     if (model == NULL || !model->pretension.defined) {
+        return CCX_OK;
+    }
+    if (model->pretension.is_beam) {
+        ccx_int elem_index = model->pretension.beam_element_index;
+        const CcxElement *element;
+
+        if (elem_index < 0 || elem_index >= model->element_count ||
+            model->pretension.beam_node1_index < 0 ||
+            model->pretension.beam_node1_index >= model->node_count ||
+            model->pretension.beam_node2_index < 0 ||
+            model->pretension.beam_node2_index >= model->node_count ||
+            model->pretension.ref_node_index < 0 ||
+            model->pretension.ref_node_index >= model->node_count ||
+            model->pretension.first_dependent_node_index < 0 ||
+            model->pretension.first_dependent_node_index >=
+                model->node_count) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "梁预紧截面记录无效");
+            return error->code;
+        }
+        element = &model->elements[elem_index];
+        if ((element->type != CCX_ELEMENT_B31 &&
+             element->type != CCX_ELEMENT_B31R) ||
+            element->node_count != 2 ||
+            element->node_index[0] != model->pretension.beam_node1_index ||
+            element->node_index[1] != model->pretension.beam_node2_index ||
+            !element->removed) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "梁预紧单元移除状态或节点记录无效");
+            return error->code;
+        }
+        if (model->pretension.ref_node_index ==
+                model->pretension.beam_node1_index ||
+            model->pretension.ref_node_index ==
+                model->pretension.beam_node2_index ||
+            model->pretension.first_dependent_node_index ==
+                model->pretension.ref_node_index ||
+            (model->pretension.first_dependent_node_index !=
+                 model->pretension.beam_node1_index &&
+             model->pretension.first_dependent_node_index !=
+                 model->pretension.beam_node2_index)) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "梁预紧参考节点或依赖节点记录无效");
+            return error->code;
+        }
+        if (fabs(model->pretension.first_normal_component) <= 1.0e-12 ||
+            model->pretension.first_normal_dof < 1 ||
+            model->pretension.first_normal_dof > 3 ||
+            fabs(model->pretension.first_dependent_coefficient) <= 1.0e-300 ||
+            !isfinite(model->pretension.first_dependent_coefficient) ||
+            fabs(model->pretension.reference_coefficient) <= 1.0e-300 ||
+            !isfinite(model->pretension.reference_coefficient)) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "梁预紧截面首方程系数无效");
+            return error->code;
+        }
         return CCX_OK;
     }
     if (model->pretension.surface_index < 0 ||
