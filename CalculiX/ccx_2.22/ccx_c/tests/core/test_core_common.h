@@ -151,5 +151,7 @@ void test_kinematic_orientation_parser(void);
 void test_stage114_visco_parser(void);
 void test_stage115_c3d8i_parser(void);
 void test_stage117_preload_perturbation_parser(void);
+void test_stage119_boundary_empty_fields(void);
+void test_stage119_pretension_combinations(void);
 
 #endif /* TEST_CORE_COMMON_H */

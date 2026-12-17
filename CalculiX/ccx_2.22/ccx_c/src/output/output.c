@@ -355,6 +355,9 @@ static void apply_preload_print_snapshot(CcxAnalysisSpec *target,
     memcpy(target->contact_print_master,
            spec->preload_print.contact_print_master,
            sizeof(target->contact_print_master));
+    memcpy(target->contact_print_nset,
+           spec->preload_print.contact_print_nset,
+           sizeof(target->contact_print_nset));
     target->temperatures = (CcxTemperatureEntry *)spec->preload_temperatures;
     target->temperature_count = spec->preload_temperature_count;
     target->step_time = spec->preload_print.step_time;

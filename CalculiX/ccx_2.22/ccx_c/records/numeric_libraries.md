@@ -936,3 +936,9 @@
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；仍只用 SPOOLES、ARPACK 与 C 标准库（`sqrt`/`fabs`/`isfinite`/`memset`/`calloc`/`free`/`snprintf` 等）。二维绑定复用既有接触投影与二维线边形函数、既有绑定罚函数装配（仅将分量循环限制为 x/y 两个平动自由度）；二维 TIED 接触对复用既有 `contact_build_tie_cache`；无新矩阵求解器或迭代算法。
 - 内存与所有权：`CcxTieCache` 新增 `dimension2`/`axisymmetric` 标量标志，锚点数组仍由绑定缓存拥有并在工作区释放；`contact_build_tie_cache` 现在检查从/主面维数与平面/轴对称一致性后填充缓存，不新增动态数组类型；索引/计数仍为 64 位整数、实数 double、字节数 `size_t`。无自由外载指定位移模型的力尺度下限扩展到仅有绑定的工作区（`tie_count>0`），不改变求解器接口。
 - 测试/脚本：新增 `tests/contact/test_contact_2d_tie.c`（252 行，仅标准库与既有测试框架），未修改 Python 比较脚本、官方运行脚本或既有容差；无第三方依赖。
+
+## 阶段119 预紧组合与边界空字段数值实现登记
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；仍只用 SPOOLES、ARPACK 与 C 标准库（`malloc`/`calloc`/`realloc`/`free`/`memset`/`memcpy`/`snprintf`/`strchr`/`isspace`/`fabs`/`isfinite` 等）。非线性预紧通用依赖块消元沿用线性预紧的整体 Gauss-Jordan 算法（行归一化、列主元、增广逆矩阵），新增固定自由度系数列表用于每次装配重构常数偏移；接触/绑定装配继续复用既有小应变非线性静力切线/残差投影，无新迭代求解器或外部依赖。
+- 内存与所有权：`NlDofExpansion` 新增 `fixed_terms/fixed_count/fixed_capacity` 由工作区统一释放；`*CONTACT PRINT` 节点集字段 `contact_print_nset` 为定长 `CCX_NAME_MAX` 字符数组，随 `CcxAnalysisSpec`/预载快照/模态步结构复制与复位，不新增动态所有权；索引/计数保持 64 位整数、实数 double、字节数 `size_t`。
+- 测试/脚本：新增 `tests/core/test_core_stage119.c`（150 行）与 `tests/contact/test_contact_stage119.c`（245 行），仅标准库与既有测试框架；未修改 Python 比较脚本、官方运行脚本或既有容差；无第三方依赖。

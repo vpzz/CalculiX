@@ -502,6 +502,9 @@ static int snapshot_preload(CcxParserState *state)
     memcpy(spec->preload_print.contact_print_master,
            spec->contact_print_master,
            sizeof(spec->preload_print.contact_print_master));
+    memcpy(spec->preload_print.contact_print_nset,
+           spec->contact_print_nset,
+           sizeof(spec->preload_print.contact_print_nset));
     spec->preload_print.step_time = spec->step_time;
     spec->has_preload = 1;
     return CCX_OK;
@@ -660,6 +663,7 @@ static void reset_second_step_requests(CcxParserState *state)
     spec->contact_print_frequency = 1.0;
     spec->contact_print_slave[0] = '\0';
     spec->contact_print_master[0] = '\0';
+    spec->contact_print_nset[0] = '\0';
     ccx_analysis_spec_clear_section_prints(spec);
     state->node_print_seen = 0;
     state->el_print_seen = 0;

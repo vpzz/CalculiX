@@ -166,6 +166,8 @@ void ccx_analysis_modal_step_snapshot(CcxModalDynamicStep *step,
            sizeof(step->contact_print_slave));
     memcpy(step->contact_print_master, spec->contact_print_master,
            sizeof(step->contact_print_master));
+    memcpy(step->contact_print_nset, spec->contact_print_nset,
+           sizeof(step->contact_print_nset));
 }
 
 /*
@@ -260,6 +262,8 @@ void ccx_analysis_modal_step_apply(CcxAnalysisSpec *target,
            sizeof(target->contact_print_slave));
     memcpy(target->contact_print_master, step->contact_print_master,
            sizeof(target->contact_print_master));
+    memcpy(target->contact_print_nset, step->contact_print_nset,
+           sizeof(target->contact_print_nset));
 }
 
 /*
@@ -1171,14 +1175,13 @@ int ccx_analysis_validate_model(const CcxModel *model,
             return error->code;
         }
         if (ccx_model_has_material_nonlinearity(model) ||
-            model->contact_pair_count > 0 || model->tie_count > 0 ||
             model->coupling_definition_count > 0 ||
             (!model->pretension.is_beam &&
              model->distributing_coupling_count > 0) ||
             model->rigid_body_count > 0) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "预紧截面不支持材料非线性、接触、绑定、耦合或"
-                          "刚性体组合");
+                          "预紧截面不支持材料非线性、耦合或刚性体组合"
+                          "（接触与绑定仅支持小应变线弹性静力组合）");
             return error->code;
         }
         if (spec->section_print_count > 0) {

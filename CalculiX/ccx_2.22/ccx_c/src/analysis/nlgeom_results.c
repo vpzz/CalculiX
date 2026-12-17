@@ -77,6 +77,11 @@ int nl_prepare_result(CcxNlWorkspace *workspace,
         const CcxElement *element = &model->elements[element_index];
         const CcxElementTypeInfo *info = ccx_element_type_info(element->type);
         int ip_count;
+        if (element->removed) {
+            result->element_ip_offset[element_index] = (ccx_int)total_ip;
+            result->element_ip_count[element_index] = 0;
+            continue;
+        }
         if (info->category == CCX_CATEGORY_TRUSS ||
             info->category == CCX_CATEGORY_BEAM) {
             ip_count = 1;
@@ -148,6 +153,22 @@ int nl_prepare_result(CcxNlWorkspace *workspace,
             result->reaction_moments[node * 3 + (component - 3)] = reaction;
         }
     }
+    if (model->pretension.defined) {
+        ccx_int ref = model->pretension.ref_node_index;
+        ccx_int dep = model->pretension.first_dependent_node_index;
+        int dof = model->pretension.first_normal_dof;
+
+        if (ref >= 0 && ref < model->node_count && dep >= 0 &&
+            dep < model->node_count && dof >= 1 && dof <= 3 &&
+            fabs(model->pretension.first_dependent_coefficient) > 1.0e-300 &&
+            isfinite(model->pretension.first_dependent_coefficient) &&
+            isfinite(model->pretension.reference_coefficient)) {
+            result->internal_forces[ref * 3] +=
+                -(model->pretension.reference_coefficient /
+                  model->pretension.first_dependent_coefficient) *
+                result->internal_forces[dep * 3 + (ccx_int)(dof - 1)];
+        }
+    }
     return CCX_OK;
 }
 
@@ -198,6 +219,9 @@ int nl_collect_element_results(CcxNlWorkspace *workspace,
         const CcxElementTypeInfo *info = cache->info;
         int local_dof_count = cache->local_dof_count;
         int offset = (int)result->element_ip_offset[element_index];
+        if (element->removed) {
+            continue;
+        }
 
         if (info->category == CCX_CATEGORY_SPRING ||
             info->category == CCX_CATEGORY_DASHPOT) {

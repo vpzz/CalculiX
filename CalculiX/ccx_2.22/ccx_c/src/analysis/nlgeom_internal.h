@@ -71,6 +71,9 @@ typedef struct NlDofExpansion {
     int count;
     int capacity;
     NlDofTerm *terms;
+    int fixed_count;
+    int fixed_capacity;
+    NlDofTerm *fixed_terms;             /* index 为固定自由度整体索引。 */
 } NlDofExpansion;
 
 /*
@@ -139,6 +142,7 @@ typedef struct CcxNlContactSink {
 
 /* 模块内部跨文件函数声明。 */
 int nl_resolve_dependent_dof(const CcxModel *model, ccx_int dof, const ccx_int *dep_equation, const ccx_int *free_index, const unsigned char *active, const unsigned char *fixed, NlDofExpansion *expansions, unsigned char *state, CcxError *error);
+int nl_resolve_pretension_dependencies(const CcxModel *model, const ccx_int *dep_equation, const ccx_int *free_index, const unsigned char *active, const unsigned char *fixed, NlDofExpansion *expansions, CcxError *error);
 void nl_element_global_dofs(const CcxElement *element, ccx_int *global_dof);
 void nl_mat3_vec(double matrix[3][3], const double vector[3], double result[3]);
 void nl_mat3_mul(double left[3][3], double right[3][3], double result[3][3]);

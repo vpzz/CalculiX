@@ -119,6 +119,7 @@ typedef struct CcxModalDynamicStep {
     double contact_print_frequency;             /* 接触打印频率。 */
     char contact_print_slave[CCX_NAME_MAX];     /* 接触打印从面过滤。 */
     char contact_print_master[CCX_NAME_MAX];    /* 接触打印主面过滤。 */
+    char contact_print_nset[CCX_NAME_MAX];      /* 接触打印节点集过滤。 */
 } CcxModalDynamicStep;
 
 /*
@@ -225,6 +226,7 @@ typedef struct CcxPreloadPrintSpec {
     double contact_print_frequency;             /* 预载步接触打印频率。 */
     char contact_print_slave[CCX_NAME_MAX];     /* 预载步接触从面过滤。 */
     char contact_print_master[CCX_NAME_MAX];    /* 预载步接触主面过滤。 */
+    char contact_print_nset[CCX_NAME_MAX];      /* 预载步接触打印节点集过滤。 */
     double step_time;                           /* 预载步保存的分析步时间。 */
 } CcxPreloadPrintSpec;
 
@@ -430,6 +432,7 @@ typedef struct CcxAnalysisSpec {
     double contact_print_frequency;             /* *CONTACT PRINT 输出频率，0 表示关闭。 */
     char contact_print_slave[CCX_NAME_MAX];     /* *CONTACT PRINT 从面过滤名，空串表示全部。 */
     char contact_print_master[CCX_NAME_MAX];    /* *CONTACT PRINT 主面过滤名，空串表示全部。 */
+    char contact_print_nset[CCX_NAME_MAX];      /* *CONTACT PRINT 节点集过滤名，空串表示全部。 */
     CcxSectionPrintRequest *section_prints;     /* *SECTION PRINT 截面统计请求数组。 */
     ccx_int section_print_count;                /* 截面统计请求数量。 */
     size_t section_print_capacity;              /* 截面统计请求数组容量。 */

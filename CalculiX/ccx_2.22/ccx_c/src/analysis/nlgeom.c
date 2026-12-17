@@ -166,6 +166,9 @@ static int nl_validate_geometry(const CcxModel *model,
         const CcxMaterial *material = NULL;
         int material_nonlinear = 0;
 
+        if (element->removed) {
+            continue;
+        }
         if (info == NULL) {
             ccx_error_set(error, CCX_ERR_MODEL, 0, "单元类型无效");
             return error->code;
@@ -497,6 +500,7 @@ static void nl_workspace_free(CcxNlWorkspace *workspace)
     if (workspace->expansions != NULL) {
         for (i = 0; i < (ccx_int)workspace->global_dof_count; ++i) {
             free(workspace->expansions[i].terms);
+            free(workspace->expansions[i].fixed_terms);
         }
         free(workspace->expansions);
     }
@@ -558,6 +562,9 @@ static int nl_estimate_stiffness_scale(CcxNlWorkspace *workspace,
         int status;
         int dof;
 
+        if (cache->info == NULL) {
+            continue;
+        }
         if (cache->integration_point_count > 0) {
             history = &workspace->history[cache->state_offset];
         }
@@ -644,7 +651,7 @@ static int nl_workspace_init(CcxNlWorkspace *workspace, const CcxModel *model,
         ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配几何非线性自由度映射失败");
         return error->code;
     }
-    if (model->equation_count > 0 &&
+    if (!model->pretension.defined && model->equation_count > 0 &&
         ccx_model_has_nonzero_constraint(model)) {
         free(dep_equation);
         free(mpc_state);
@@ -723,16 +730,27 @@ static int nl_workspace_init(CcxNlWorkspace *workspace, const CcxModel *model,
             workspace->free_index[i] = (ccx_int)workspace->free_count++;
         }
     }
-    for (i = 0; i < workspace->global_dof_count; ++i) {
-        if (dep_equation[i] != -1) {
-            status = nl_resolve_dependent_dof(
-                model, (ccx_int)i, dep_equation, workspace->free_index,
-                workspace->active, workspace->fixed, workspace->expansions,
-                mpc_state, error);
-            if (status != CCX_OK) {
-                free(dep_equation);
-                free(mpc_state);
-                return status;
+    if (model->pretension.defined) {
+        status = nl_resolve_pretension_dependencies(
+            model, dep_equation, workspace->free_index, workspace->active,
+            workspace->fixed, workspace->expansions, error);
+        if (status != CCX_OK) {
+            free(dep_equation);
+            free(mpc_state);
+            return status;
+        }
+    } else {
+        for (i = 0; i < workspace->global_dof_count; ++i) {
+            if (dep_equation[i] != -1) {
+                status = nl_resolve_dependent_dof(
+                    model, (ccx_int)i, dep_equation, workspace->free_index,
+                    workspace->active, workspace->fixed,
+                    workspace->expansions, mpc_state, error);
+                if (status != CCX_OK) {
+                    free(dep_equation);
+                    free(mpc_state);
+                    return status;
+                }
             }
         }
     }
@@ -836,6 +854,10 @@ static int nl_workspace_init(CcxNlWorkspace *workspace, const CcxModel *model,
     }
     for (i = 0; i < (size_t)model->element_count; ++i) {
         const CcxElementTypeInfo *info;
+
+        if (model->elements[i].removed) {
+            continue;
+        }
         status = nl_build_element_cache(model, (ccx_int)i,
                                         &workspace->elements[i], error);
         if (status != CCX_OK) {

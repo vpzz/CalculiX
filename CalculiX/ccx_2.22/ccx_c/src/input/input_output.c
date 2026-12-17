@@ -1008,7 +1008,8 @@ int parse_contact_print_data(CcxParserState *state, char *fields[], int count)
 
 /*
  * 处理 *CONTACT PRINT 关键字：建立接触位移/接触应力/接触能量/接触力
- * DAT 打印请求，支持 FREQUENCY、SLAVE、MASTER 和 TOTALS 选项；TOTALS
+ * DAT 打印请求，支持 FREQUENCY、SLAVE、MASTER、SET（兼容旧输入，按节点集
+ * 过滤从节点/面片节点）和 TOTALS 选项；TOTALS
  * 仅接受大小写不敏感的 YES（逐从节点块后追加总能量块）或 ONLY（抑制
  * 逐从节点块，仅输出总能量与统计块），其他取值明确报错。仅允许位于
  * 未结束的静力分析步内。
@@ -1018,9 +1019,10 @@ int parse_contact_print_data(CcxParserState *state, char *fields[], int count)
 int handle_contact_print(CcxParserState *state, const CcxKeyword *keyword)
 {
     static const char *const allowed[] = {"FREQUENCY", "SLAVE", "MASTER",
-                                          "TOTALS"};
+                                          "SET", "TOTALS"};
     const char *slave;
     const char *master;
+    const char *nset;
     const char *frequency;
     const char *totals;
     int status;
@@ -1079,6 +1081,25 @@ int handle_contact_print(CcxParserState *state, const CcxKeyword *keyword)
                  sizeof(state->spec->contact_print_master), "%s", master);
     } else {
         state->spec->contact_print_master[0] = '\0';
+    }
+    nset = find_option(keyword, "SET");
+    if (nset != NULL) {
+        if (nset[0] == '\0' ||
+            ccx_model_find_node_set(state->model, nset) == CCX_INDEX_NONE) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*CONTACT PRINT 的 SET 引用了不存在的节点集：%s",
+                          nset != NULL ? nset : "");
+            return state->error->code;
+        }
+        if (strlen(nset) >= sizeof(state->spec->contact_print_nset)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "SET 集合名称过长");
+            return state->error->code;
+        }
+        snprintf(state->spec->contact_print_nset,
+                 sizeof(state->spec->contact_print_nset), "%s", nset);
+    } else {
+        state->spec->contact_print_nset[0] = '\0';
     }
     frequency = find_option(keyword, "FREQUENCY");
     if (frequency != NULL) {

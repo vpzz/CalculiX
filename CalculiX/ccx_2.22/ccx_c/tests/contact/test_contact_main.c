@@ -66,6 +66,8 @@ int main(int argc, char *argv[])
     test_contact_2d_thermal_nlgeom();
     test_contact_stage116_area_semantics();
     test_contact_stage116_area_laws();
+    test_contact_stage119_pretension_solid();
+    test_contact_stage119_force_and_reject();
     if (g_ct_failures == 0) {
         printf("接触非线性测试通过：%d 项检查\n", g_ct_checks);
     } else {

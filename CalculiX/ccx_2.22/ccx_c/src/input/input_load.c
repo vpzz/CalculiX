@@ -177,7 +177,17 @@ int parse_boundary_data(CcxParserState *state, char *fields[], int count)
                       "*BOUNDARY 数据行需要 节点或集合,起始自由度[,终止自由度[,数值]]");
         return state->error->code;
     }
-    if (count == 4) {
+    if (fields[0] == NULL || fields[0][0] == '\0') {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*BOUNDARY 数据行的节点或集合不能为空");
+        return state->error->code;
+    }
+    if (fields[1] == NULL || fields[1][0] == '\0') {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*BOUNDARY 自由度编号无效");
+        return state->error->code;
+    }
+    if (count == 4 && fields[3] != NULL && fields[3][0] != '\0') {
         if (!ccx_parse_double(fields[3], &prescribed)) {
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                           "*BOUNDARY 指定位移数值无效");
@@ -189,13 +199,18 @@ int parse_boundary_data(CcxParserState *state, char *fields[], int count)
             return state->error->code;
         }
     }
-    if (!ccx_parse_int64(fields[1], &first_value) ||
-        (count >= 3 && !ccx_parse_int64(fields[2], &last_value))) {
+    if (!ccx_parse_int64(fields[1], &first_value)) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*BOUNDARY 自由度编号无效");
         return state->error->code;
     }
-    if (count == 2) {
+    if (count >= 3 && fields[2] != NULL && fields[2][0] != '\0') {
+        if (!ccx_parse_int64(fields[2], &last_value)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*BOUNDARY 自由度编号无效");
+            return state->error->code;
+        }
+    } else {
         last_value = first_value;
     }
     if (first_value < 1 || first_value > 6 ||

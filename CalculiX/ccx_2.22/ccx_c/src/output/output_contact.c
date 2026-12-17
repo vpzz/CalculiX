@@ -8,6 +8,35 @@
 #include <inttypes.h>
 
 /*
+ * 判断节点是否属于指定节点集。
+ * model：模型；set_name：节点集名称；node_index：节点数组索引。
+ * 返回值：节点集存在且包含该节点返回 1，否则返回 0。
+ */
+static int contact_print_node_in_set(const CcxModel *model,
+                                     const char *set_name,
+                                     ccx_int node_index)
+{
+    ccx_int set_index;
+    size_t i;
+
+    if (set_name == NULL || set_name[0] == '\0' || node_index < 0 ||
+        (size_t)node_index >= (size_t)model->node_count) {
+        return 0;
+    }
+    set_index = ccx_model_find_node_set(model, set_name);
+    if (set_index == CCX_INDEX_NONE) {
+        return 0;
+    }
+    for (i = 0; i < (size_t)model->node_sets[set_index].count; ++i) {
+        if (model->node_sets[set_index].ids[i] ==
+            model->nodes[node_index].id) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/*
  * 判断单条接触状态是否属于 *CONTACT PRINT 的 SLAVE/MASTER 面过滤范围。
  * model：模型；spec：分析请求；status：接触状态；include：输出是否包含；
  * error：错误对象。
@@ -36,6 +65,28 @@ int contact_print_selected(const CcxModel *model,
         !ccx_names_equal(model->surfaces[pair->master_surface].name,
                          spec->contact_print_master)) {
         return CCX_OK;
+    }
+    if (spec->contact_print_nset[0] != '\0') {
+        int matched = 0;
+
+        if (status->surface_to_surface) {
+            int k;
+
+            for (k = 0; k < status->slave_face_node_count; ++k) {
+                if (contact_print_node_in_set(
+                        model, spec->contact_print_nset,
+                        status->slave_face_nodes[k])) {
+                    matched = 1;
+                    break;
+                }
+            }
+        } else {
+            matched = contact_print_node_in_set(
+                model, spec->contact_print_nset, status->slave_node_index);
+        }
+        if (!matched) {
+            return CCX_OK;
+        }
     }
     *include = 1;
     return CCX_OK;

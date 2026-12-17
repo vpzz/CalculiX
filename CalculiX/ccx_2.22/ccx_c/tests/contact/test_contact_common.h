@@ -164,5 +164,7 @@ void test_contact_2d_tie_contact_combinations(void);
 void test_contact_2d_thermal_nlgeom(void);
 void test_contact_stage116_area_semantics(void);
 void test_contact_stage116_area_laws(void);
+void test_contact_stage119_pretension_solid(void);
+void test_contact_stage119_force_and_reject(void);
 
 #endif /* TEST_CONTACT_COMMON_H */

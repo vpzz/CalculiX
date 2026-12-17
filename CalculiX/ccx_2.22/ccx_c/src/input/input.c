@@ -282,6 +282,92 @@ static int split_data_fields(char *line, char *fields[], int max_fields,
 }
 
 /*
+ * 按逗号切分 *BOUNDARY 数据行并保留空字段，兼容旧程序的固定字段写法
+ * （例如 "节点,自由度,,数值" 中第三字段为空表示终止自由度等于起始自由度）。
+ * 数据行不含逗号时沿用通用空白/逗号切分规则；含逗号时按逗号分段并去除
+ * 各字段首尾空白，连续逗号之间的空字段保留为空串，末尾多余空字段忽略。
+ * line：可修改数据行；fields：输出字段指针数组；max_fields：数组容量；
+ * state：解析器状态。
+ * 返回值：字段数量，字段过多或语法错误返回 -1。
+ */
+static int split_boundary_fields(char *line, char *fields[], int max_fields,
+                                 CcxParserState *state)
+{
+    char *starts[CCX_FIELD_MAX];
+    char *ends[CCX_FIELD_MAX];
+    char *cursor = line;
+    int segment_count = 0;
+    int count;
+    int i;
+
+    if (strchr(line, ',') == NULL) {
+        return split_data_fields(line, fields, max_fields, state);
+    }
+    for (;;) {
+        char *segment_start = cursor;
+
+        while (*cursor != '\0' && *cursor != ',') {
+            ++cursor;
+        }
+        if (segment_count >= CCX_FIELD_MAX ||
+            segment_count >= max_fields) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "数据行字段过多");
+            return -1;
+        }
+        starts[segment_count] = segment_start;
+        ends[segment_count] = cursor;
+        ++segment_count;
+        if (*cursor == '\0') {
+            break;
+        }
+        *cursor++ = '\0';
+        if (*cursor == '\0') {
+            if (segment_count >= CCX_FIELD_MAX ||
+                segment_count >= max_fields) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "数据行字段过多");
+                return -1;
+            }
+            starts[segment_count] = cursor;
+            ends[segment_count] = cursor;
+            ++segment_count;
+            break;
+        }
+    }
+    count = segment_count;
+    while (count > 1) {
+        char *end = ends[count - 1];
+        char *start = starts[count - 1];
+
+        while (start < end && isspace((unsigned char)*start)) {
+            ++start;
+        }
+        while (end > start && isspace((unsigned char)*(end - 1))) {
+            --end;
+        }
+        if (start != end) {
+            break;
+        }
+        --count;
+    }
+    for (i = 0; i < count; ++i) {
+        char *start = starts[i];
+        char *end = ends[i];
+
+        while (start < end && isspace((unsigned char)*start)) {
+            ++start;
+        }
+        while (end > start && isspace((unsigned char)*(end - 1))) {
+            --end;
+        }
+        *end = '\0';
+        fields[i] = start;
+    }
+    return count;
+}
+
+/*
  * 开始一个新的关键字数据块，记录块类型和起始行。
  * state：解析器状态；block：块类型。
  */
@@ -1086,7 +1172,11 @@ static int process_data_line(CcxParserState *state, char *line)
         }
         return status;
     }
-    count = split_data_fields(line, fields, CCX_FIELD_MAX, state);
+    if (state->block == BLOCK_BOUNDARY) {
+        count = split_boundary_fields(line, fields, CCX_FIELD_MAX, state);
+    } else {
+        count = split_data_fields(line, fields, CCX_FIELD_MAX, state);
+    }
     if (count < 0) {
         return state->error->code;
     }

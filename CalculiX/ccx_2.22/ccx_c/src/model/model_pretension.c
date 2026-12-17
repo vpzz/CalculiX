@@ -334,6 +334,74 @@ static int pret_find_index(const ccx_int *nodes, int count, ccx_int target)
 }
 
 /*
+ * 在预紧截面复制节点并替换单元面连接后，按当前单元连接刷新模型中所有
+ * ELEMENT 单元面的节点索引与去重节点列表，使先于 *PRE-TENSION SECTION
+ * 定义的接触、绑定和载荷等表面引用分割后的复制节点（与旧程序在求解时
+ * 从当前单元连接读取面节点的语义一致）。TYPE=NODE 节点面保留用户节点集。
+ * model：模型；error：错误对象。
+ * 返回值：成功返回 CCX_OK，单元面映射或内存错误返回相应错误码。
+ */
+static int pret_refresh_element_surfaces(CcxModel *model, CcxError *error)
+{
+    ccx_int surface_index;
+
+    for (surface_index = 0; surface_index < model->surface_count;
+         ++surface_index) {
+        CcxSurface *surface = &model->surfaces[surface_index];
+        ccx_int face_index;
+
+        if (surface->type != CCX_SURFACE_ELEMENT) {
+            continue;
+        }
+        for (face_index = 0; face_index < surface->face_count; ++face_index) {
+            CcxSurfaceFace *face = &surface->faces[face_index];
+            const CcxElement *element;
+            ccx_int node_indices[CCX_MAX_ELEMENT_NODES];
+            int node_count = 0;
+            int status;
+            int k;
+
+            if (face->element_index < 0 ||
+                face->element_index >= model->element_count) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "表面引用了不存在的单元");
+                return error->code;
+            }
+            element = &model->elements[face->element_index];
+            status = ccx_model_element_face_nodes(
+                model, element, face->face, node_indices, &node_count,
+                error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            if (node_count != face->node_count) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "预紧刷新后表面面节点数量不一致");
+                return error->code;
+            }
+            for (k = 0; k < node_count; ++k) {
+                face->node_indices[k] = node_indices[k];
+            }
+        }
+        surface->node_count = 0;
+        for (face_index = 0; face_index < surface->face_count; ++face_index) {
+            const CcxSurfaceFace *face = &surface->faces[face_index];
+            int k;
+
+            for (k = 0; k < face->node_count; ++k) {
+                int status = ccx_model_add_surface_node(
+                    model, surface_index, face->node_indices[k], error);
+
+                if (status != CCX_OK) {
+                    return status;
+                }
+            }
+        }
+    }
+    return CCX_OK;
+}
+
+/*
  * 生成一条切线或一般空间方向多点约束方程。
  * model：模型；copy_node、orig_node：复制与原节点索引；dep_dof：依赖自由度；
  * direction：方向向量；node_count：参与项写入数组的节点数；nodes：节点索引
@@ -715,6 +783,12 @@ int ccx_model_add_pretension_section(CcxModel *model, ccx_int surface_index,
         element->node_index[ops[i].local_index] = copy;
     }
     free(ops);
+    status = pret_refresh_element_surfaces(model, error);
+    if (status != CCX_OK) {
+        free(copy_nodes);
+        free(unique_orig);
+        return status;
+    }
     /*
      * 按旧程序算法构造法向切向基与拉丁超立方自由度选择。
      */

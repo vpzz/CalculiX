@@ -242,13 +242,13 @@ int validate_pretension_final(CcxParserState *state)
                       "或泡沫材料非线性");
         return state->error->code;
     }
-    if (model->contact_pair_count > 0 || model->tie_count > 0 ||
-        model->coupling_definition_count > 0 ||
+    if (model->coupling_definition_count > 0 ||
         (!model->pretension.is_beam &&
          model->distributing_coupling_count > 0) ||
         model->rigid_body_count > 0) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "预紧截面不支持接触、绑定、耦合或刚性体组合");
+                      "预紧截面不支持耦合或刚性体组合（接触与绑定仅支持"
+                      "小应变线弹性静力组合）");
         return state->error->code;
     }
     if (model->pretension.is_beam) {

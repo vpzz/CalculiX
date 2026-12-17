@@ -122,6 +122,263 @@ int nl_resolve_dependent_dof(const CcxModel *model, ccx_int dof,
 }
 
 /*
+ * 向多点约束固定自由度系数列表加入一项，已有同一固定自由度时累加。
+ * expansion：目标展开式；fixed_dof：固定自由度的整体索引；
+ * coefficient：系数；error：错误对象。
+ * 返回值：成功返回 CCX_OK，内存不足返回 CCX_ERR_MEMORY。
+ */
+static int nl_expansion_add_fixed(NlDofExpansion *expansion,
+                                  ccx_int fixed_dof, double coefficient,
+                                  CcxError *error)
+{
+    int i;
+    NlDofTerm *new_terms;
+    int new_capacity;
+
+    if (coefficient == 0.0) {
+        return CCX_OK;
+    }
+    for (i = 0; i < expansion->fixed_count; ++i) {
+        if (expansion->fixed_terms[i].index == fixed_dof) {
+            expansion->fixed_terms[i].coefficient += coefficient;
+            return CCX_OK;
+        }
+    }
+    if (expansion->fixed_count == expansion->fixed_capacity) {
+        new_capacity = (expansion->fixed_capacity == 0)
+                           ? 4
+                           : expansion->fixed_capacity * 2;
+        new_terms = (NlDofTerm *)realloc(
+            expansion->fixed_terms,
+            (size_t)new_capacity * sizeof(*new_terms));
+        if (new_terms == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配非线性多点约束固定项失败");
+            return error->code;
+        }
+        expansion->fixed_terms = new_terms;
+        expansion->fixed_capacity = new_capacity;
+    }
+    expansion->fixed_terms[expansion->fixed_count].index = fixed_dof;
+    expansion->fixed_terms[expansion->fixed_count].coefficient = coefficient;
+    ++expansion->fixed_count;
+    return CCX_OK;
+}
+
+/*
+ * 对含预紧截面的模型用整体依赖方程块求解自由度展开：预紧切向、法向
+ * 平行与参考节点控制方程及用户 *EQUATION 可能形成相互引用的小型耦合块，
+ * 通过带主元选取的 Gauss-Jordan 消元求得依赖自由度相对基本自由方程与
+ * 固定指定值的展开系数；固定自由度系数单独保存，供每个增量按当前
+ * 指定位移（含时间 ramp 与振幅）重新组合常数偏移。
+ * model：模型；dep_equation：自由度到方程索引映射；free_index：基本自由
+ * 方程映射；active、fixed：活动与固定掩码；expansions：输出依赖自由度
+ * 展开式；error：错误对象。
+ * 返回值：成功返回 CCX_OK，矩阵奇异、内存不足或方程非法返回错误码。
+ */
+int nl_resolve_pretension_dependencies(const CcxModel *model,
+                                       const ccx_int *dep_equation,
+                                       const ccx_int *free_index,
+                                       const unsigned char *active,
+                                       const unsigned char *fixed,
+                                       NlDofExpansion *expansions,
+                                       CcxError *error)
+{
+    ccx_int equation_count = model->equation_count;
+    size_t n;
+    size_t columns;
+    double *aug = NULL;
+    double *row_scale = NULL;
+    ccx_int *dependent_dofs = NULL;
+    size_t i;
+    size_t j;
+    int status = CCX_OK;
+
+    if (equation_count <= 0) {
+        return CCX_OK;
+    }
+    n = (size_t)equation_count;
+    if (n > SIZE_MAX / (2 * n) / sizeof(*aug) ||
+        n > SIZE_MAX / sizeof(*row_scale) ||
+        n > SIZE_MAX / sizeof(*dependent_dofs)) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "非线性多点约束方程过多");
+        return error->code;
+    }
+    columns = 2 * n;
+    aug = (double *)calloc(n * columns, sizeof(*aug));
+    row_scale = (double *)calloc(n, sizeof(*row_scale));
+    dependent_dofs = (ccx_int *)calloc(n, sizeof(*dependent_dofs));
+    if (aug == NULL || row_scale == NULL || dependent_dofs == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "分配非线性多点约束消元矩阵失败");
+        status = error->code;
+        goto cleanup;
+    }
+    for (i = 0; i < n; ++i) {
+        const CcxMpcEquation *equation = &model->equations[i];
+        double scale = 0.0;
+        int term_index;
+
+        if (equation->terms == NULL || equation->term_count < 2) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "多点约束方程项数无效");
+            status = error->code;
+            goto cleanup;
+        }
+        for (term_index = 0; term_index < equation->term_count;
+             ++term_index) {
+            double coefficient =
+                fabs(equation->terms[term_index].coefficient);
+
+            if (coefficient > scale) {
+                scale = coefficient;
+            }
+        }
+        if (!(scale > 0.0) || !isfinite(scale)) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "多点约束方程系数为零或非有限");
+            status = error->code;
+            goto cleanup;
+        }
+        row_scale[i] = scale;
+        dependent_dofs[i] =
+            equation->terms[0].node_index * 6 +
+            (equation->terms[0].dof - 1);
+        if (dep_equation[dependent_dofs[i]] != (ccx_int)i) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "多点约束依赖自由度映射不一致");
+            status = error->code;
+            goto cleanup;
+        }
+        for (term_index = 0; term_index < equation->term_count;
+             ++term_index) {
+            const CcxMpcTerm *term = &equation->terms[term_index];
+            ccx_int other = term->node_index * 6 + (term->dof - 1);
+            double coefficient = term->coefficient / scale;
+
+            if (coefficient == 0.0) {
+                continue;
+            }
+            if (dep_equation[other] != -1) {
+                ccx_int column = dep_equation[other];
+
+                if (column < 0 || column >= equation_count) {
+                    ccx_error_set(error, CCX_ERR_MODEL, 0,
+                                  "多点约束依赖方程索引无效");
+                    status = error->code;
+                    goto cleanup;
+                }
+                aug[i * columns + (size_t)column] += coefficient;
+            } else if (fixed[other]) {
+                continue;
+            } else if (!active[other] ||
+                       free_index[other] == CCX_INDEX_NONE) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "多点约束引用了不活动的自由度");
+                status = error->code;
+                goto cleanup;
+            }
+        }
+        aug[i * columns + n + i] = 1.0;
+    }
+    for (j = 0; j < n; ++j) {
+        size_t pivot = j;
+        double pivot_abs = fabs(aug[j * columns + j]);
+        size_t row;
+        double inv_pivot;
+
+        for (row = j + 1; row < n; ++row) {
+            double candidate = fabs(aug[row * columns + j]);
+
+            if (candidate > pivot_abs) {
+                pivot_abs = candidate;
+                pivot = row;
+            }
+        }
+        if (!(pivot_abs > 1.0e-12) || !isfinite(pivot_abs)) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "多点约束依赖矩阵奇异或形成不可解循环耦合");
+            status = error->code;
+            goto cleanup;
+        }
+        if (pivot != j) {
+            size_t column;
+
+            for (column = 0; column < columns; ++column) {
+                double swap = aug[j * columns + column];
+                aug[j * columns + column] =
+                    aug[pivot * columns + column];
+                aug[pivot * columns + column] = swap;
+            }
+        }
+        inv_pivot = 1.0 / aug[j * columns + j];
+        for (size_t column = 0; column < columns; ++column) {
+            aug[j * columns + column] *= inv_pivot;
+        }
+        for (row = 0; row < n; ++row) {
+            double factor;
+
+            if (row == j) {
+                continue;
+            }
+            factor = aug[row * columns + j];
+            if (factor == 0.0) {
+                continue;
+            }
+            for (size_t column = 0; column < columns; ++column) {
+                aug[row * columns + column] -=
+                    factor * aug[j * columns + column];
+            }
+        }
+    }
+    for (j = 0; j < n; ++j) {
+        const CcxMpcEquation *equation = &model->equations[j];
+        int term_index;
+
+        for (term_index = 0; term_index < equation->term_count;
+             ++term_index) {
+            const CcxMpcTerm *term = &equation->terms[term_index];
+            ccx_int other = term->node_index * 6 + (term->dof - 1);
+            double coefficient = term->coefficient / row_scale[j];
+
+            if (coefficient == 0.0 || dep_equation[other] != -1) {
+                continue;
+            }
+            if (free_index[other] == CCX_INDEX_NONE && !fixed[other]) {
+                continue;
+            }
+            for (i = 0; i < n; ++i) {
+                double expansion_coefficient =
+                    -aug[i * columns + n + j] * coefficient;
+
+                if (expansion_coefficient == 0.0) {
+                    continue;
+                }
+                if (fixed[other]) {
+                    status = nl_expansion_add_fixed(
+                        &expansions[dependent_dofs[i]], other,
+                        expansion_coefficient, error);
+                } else {
+                    status = nl_expansion_add(
+                        &expansions[dependent_dofs[i]],
+                        free_index[other], expansion_coefficient, error);
+                }
+                if (status != CCX_OK) {
+                    goto cleanup;
+                }
+            }
+        }
+    }
+
+cleanup:
+    free(dependent_dofs);
+    free(row_scale);
+    free(aug);
+    return status;
+}
+
+/*
  * 取一个全局自由度在基本自由方程上的展开项。
  * free_index：基本自由方程映射；expansions：依赖展开式；dof：全局自由度；
  * single：用于直接自由度的单元素存储；terms：输出展开项指针；count：输出项数。
@@ -606,14 +863,6 @@ int nl_assemble_system(CcxNlWorkspace *workspace,
         if (workspace->free_index[i] != CCX_INDEX_NONE) {
             workspace->u_global[i] =
                 u_free[workspace->free_index[i]];
-        } else if (workspace->expansions[i].count > 0) {
-            double value = 0.0;
-            int term;
-            for (term = 0; term < workspace->expansions[i].count; ++term) {
-                value += workspace->expansions[i].terms[term].coefficient *
-                         u_free[workspace->expansions[i].terms[term].index];
-            }
-            workspace->u_global[i] = value;
         }
     }
     {
@@ -645,6 +894,31 @@ int nl_assemble_system(CcxNlWorkspace *workspace,
             }
             workspace->u_global[i] = workspace->prescribed_global[i] * factor;
         }
+        /*
+         * 多点约束依赖自由度按自由方程位移与当前固定指定位移（含时间
+         * ramp/振幅）组合，预紧参考节点指定位移通过固定自由度系数进入
+         * 常数偏移；非预紧模型固定项为空，行为与既有齐次消元一致。
+         */
+        for (i = 0; i < workspace->global_dof_count; ++i) {
+            const NlDofExpansion *expansion = &workspace->expansions[i];
+            double value = 0.0;
+            int term;
+
+            if (expansion->count == 0 &&
+                expansion->fixed_count == 0) {
+                continue;
+            }
+            for (term = 0; term < expansion->count; ++term) {
+                value += expansion->terms[term].coefficient *
+                         u_free[expansion->terms[term].index];
+            }
+            for (term = 0; term < expansion->fixed_count; ++term) {
+                value += expansion->fixed_terms[term].coefficient *
+                         workspace->u_global[
+                             expansion->fixed_terms[term].index];
+            }
+            workspace->u_global[i] = value;
+        }
     }
     status = nl_assemble_external_loads(workspace, time, error);
     if (status != CCX_OK) {
@@ -664,6 +938,9 @@ int nl_assemble_system(CcxNlWorkspace *workspace,
         int local_dof_count = cache->local_dof_count;
         const CcxMaterialHistory *history = NULL;
         CcxMaterialHistory *trial_history = NULL;
+        if (cache->info == NULL) {
+            continue;
+        }
         if (cache->integration_point_count > 0) {
             history = &workspace->history[cache->state_offset];
             trial_history = &workspace->trial_history[cache->state_offset];
