@@ -16,7 +16,7 @@ void test_boundary_op_dynamics(void)
         "*MASS,ELSET=M1\n1.\n*MASS,ELSET=M2\n1.\n"
         "*BOUNDARY\n1,1,6\n2,1,1\n2,3,3\n3,1,1\n3,3,3\n"
         "*STEP\n*STATIC\n*BOUNDARY\n3,2,2,-0.5\n*END STEP\n"
-        "*STEP\n*DYNAMIC,ALPHA=0.\n0.0005,0.05\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.0005,0.05\n"
         "*BOUNDARY,OP=NEW\n1,1,6\n2,1,1\n2,2,2\n2,3,3\n3,1,1\n3,3,3\n"
         "*NODE PRINT,NSET=NALL\nU\n"
         "*END STEP\n";

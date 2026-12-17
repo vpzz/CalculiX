@@ -210,7 +210,7 @@ static int modal_snapshot_energy_totals(const CcxModel *model,
         if (spec->el_print_else || spec->el_print_elke) {
             status = dyn_element_local_matrices(
                 model, element, spec->el_print_else ? stiffness : NULL,
-                spec->el_print_elke ? mass : NULL, NULL, error);
+                spec->el_print_elke ? mass : NULL, NULL, 0, NULL, error);
             if (status != CCX_OK) {
                 return status;
             }
@@ -601,7 +601,7 @@ static int modal_mass_times_vectors(const CcxModel *model, const double *u0,
             continue;
         }
         status = dyn_element_local_matrices(model, element, NULL, local_mass,
-                                            NULL, error);
+                                            NULL, 0, NULL, error);
         if (status != CCX_OK) {
             goto cleanup;
         }

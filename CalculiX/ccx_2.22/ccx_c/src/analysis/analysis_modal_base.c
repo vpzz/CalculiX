@@ -123,7 +123,7 @@ static int modal_base_project_stiffness_vector(
             continue;
         }
         status = dyn_element_local_matrices(model, element, local_k, NULL,
-                                            NULL, error);
+                                            NULL, 0, NULL, error);
         if (status != CCX_OK) {
             goto failure;
         }

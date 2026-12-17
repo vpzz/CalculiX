@@ -771,7 +771,7 @@ int steady_add_internal_force(const CcxModel *model,
         }
         local_count = element->node_count * info->dof_per_node;
         status = dyn_element_local_matrices(model, element, stiffness, NULL,
-                                            NULL, error);
+                                            NULL, 0, NULL, error);
         if (status != CCX_OK) {
             return status;
         }

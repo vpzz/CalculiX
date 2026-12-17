@@ -294,13 +294,19 @@ static int dyn_build_shell_geometry(const CcxModel *model,
 /*
  * 计算一个单元的局部刚度、一致质量和阻尼矩阵；不需要的矩阵可传 NULL。
  * model：模型；element：单元；stiffness、mass、damping：输出矩阵；
+ * implicit_solid_mass：非零时减缩实体质量按旧程序隐式动力完全积分口径
+ * 计算（C3D20R 27 点、C3D4 4 点），为零时沿用普通质量规则；
+ * full_solid_stiffness：非空时输出实体单元初始加速度完全积分刚度矩阵；
  * error：错误对象。矩阵按局部自由度行主序存储，函数先清零再累加。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
  */
 int dyn_element_local_matrices(const CcxModel *model,
                                       const CcxElement *element,
                                       double *stiffness, double *mass,
-                                      double *damping, CcxError *error)
+                                      double *damping,
+                                      int implicit_solid_mass,
+                                      double *full_solid_stiffness,
+                                      CcxError *error)
 {
     const CcxElementTypeInfo *info;
     const CcxSection *section;
@@ -324,6 +330,10 @@ int dyn_element_local_matrices(const CcxModel *model,
     }
     if (damping != NULL) {
         memset(damping, 0, matrix_size * sizeof(*damping));
+    }
+    if (full_solid_stiffness != NULL) {
+        memset(full_solid_stiffness, 0,
+               matrix_size * sizeof(*full_solid_stiffness));
     }
     if (info->category == CCX_CATEGORY_DCOUP) {
         return CCX_OK;
@@ -412,7 +422,16 @@ int dyn_element_local_matrices(const CcxModel *model,
                 status = ccx_solid_stiffness(&geometry, material, stiffness, error);
             }
             if (status == CCX_OK && mass != NULL) {
-                status = ccx_solid_mass(&geometry, material, mass, error);
+                if (implicit_solid_mass) {
+                    status = ccx_solid_mass_implicit(&geometry, material, mass,
+                                                     error);
+                } else {
+                    status = ccx_solid_mass(&geometry, material, mass, error);
+                }
+            }
+            if (status == CCX_OK && full_solid_stiffness != NULL) {
+                status = ccx_solid_stiffness_implicit(
+                    &geometry, material, full_solid_stiffness, error);
             }
         } else {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "动力学单元类别不支持");
@@ -1314,6 +1333,7 @@ void dyn_system_free(CcxDynamicSystem *system)
     free(system->lumped_global);
     free(system->mass_diagonal);
     free(system->damping);
+    free(system->initial_stiffness);
     free(system->mass);
     free(system->stiffness);
     if (system->expansions != NULL) {

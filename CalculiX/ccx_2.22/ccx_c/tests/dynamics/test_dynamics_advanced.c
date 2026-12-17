@@ -16,7 +16,7 @@ void test_kinematic_rotational_dynamics(void)
         "*SURFACE,TYPE=NODE,NAME=TIP\n2\n"
         "*COUPLING,REF NODE=3,SURFACE=TIP,CONSTRAINT NAME=C1\n"
         "*KINEMATIC\n4,6\n"
-        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.1\n*CLOAD\n3,4,1.\n*END STEP\n";
+        "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.1\n*CLOAD\n3,4,1.\n*END STEP\n";
     static const char *const b31_implicit_plain =
         "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n"
         "*ELEMENT,TYPE=B31,ELSET=E1\n1,1,2\n"
@@ -24,7 +24,7 @@ void test_kinematic_rotational_dynamics(void)
         "*BEAM SECTION,ELSET=E1,MATERIAL=EL,SECTION=RECT\n"
         "0.1,0.1\n0.,1.,0.\n"
         "*BOUNDARY\n1,1,6\n"
-        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.1\n*CLOAD\n2,4,1.\n*END STEP\n";
+        "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.1\n*CLOAD\n2,4,1.\n*END STEP\n";
     static const char *const s4_explicit_coupled =
         "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n5,2,0,0\n"
         "*ELEMENT,TYPE=S4,ELSET=E1\n1,1,2,3,4\n"
@@ -83,7 +83,7 @@ void test_kinematic_rotational_dynamics(void)
         "*COUPLING,REF NODE=3,SURFACE=TIP,CONSTRAINT NAME=C1\n"
         "*KINEMATIC\n1,6\n"
         "*STEP\n*STATIC\n*CLOAD\n3,1,-0.01\n*END STEP\n"
-        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.02\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.02\n"
         "*CLOAD\n3,3,0.001\n*END STEP\n";
     static const char *const b31_preload_plain =
         "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n"
@@ -93,7 +93,7 @@ void test_kinematic_rotational_dynamics(void)
         "0.1,0.1\n0.,1.,0.\n"
         "*BOUNDARY\n1,1,6\n"
         "*STEP\n*STATIC\n*CLOAD\n2,1,-0.01\n*END STEP\n"
-        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.02\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.02\n"
         "*CLOAD\n2,3,0.001\n*END STEP\n";
     CcxModel model;
     CcxAnalysisSpec spec;
@@ -281,7 +281,7 @@ void test_mass_dynamics(void)
 
     /* 隐式阶跃响应：F/k*(1-cos(omega*t))，反力 -k*u。 */
     snprintf(text, sizeof(text),
-             "%s*STEP\n*DYNAMIC,ALPHA=0.\n0.0005,0.05\n"
+             "%s*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.0005,0.05\n"
              "*CLOAD\n2,1,10.\n*NODE PRINT\nU,V,RF\n"
              "*NODE FILE\nU,V,RF\n*EL FILE\nENER\n*END STEP\n", base);
     status = run_dyn_case("mass_dyn_implicit_step.inp", text, &model, &spec,
@@ -326,7 +326,7 @@ void test_mass_dynamics(void)
     /* 静力预载后自由振动：u0*cos(omega*t)。 */
     snprintf(text, sizeof(text),
              "%s*STEP\n*STATIC\n*CLOAD\n2,1,10.\n*END STEP\n"
-             "*STEP\n*DYNAMIC,ALPHA=0.\n0.0005,0.05\n*END STEP\n", base);
+             "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.0005,0.05\n*END STEP\n", base);
     status = run_dyn_case("mass_dyn_implicit_preload.inp", text, &model,
                           &spec, &result, &error);
     DYN_REQUIRE(status == CCX_OK, error.message);
@@ -389,7 +389,7 @@ void test_mass_dynamics(void)
             "*EQUATION\n2\n2,1,1.,1,1,-1.\n"
             "*BOUNDARY\n1,2,3\n2,2,3\n";
         snprintf(text, sizeof(text),
-                 "%s*STEP\n*DYNAMIC,ALPHA=0.\n0.0005,0.05\n"
+                 "%s*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.0005,0.05\n"
                  "*CLOAD\n1,1,10.\n*END STEP\n", equation_base);
         status = run_dyn_case("mass_dyn_equation.inp", text, &model, &spec,
                               &result, &error);
@@ -446,7 +446,7 @@ void test_anisotropic_dynamics(void)
         "*DENSITY\n1.\n"
         "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n*BOUNDARY\nBOT,1,6\n";
     static const char *const implicit_step =
-        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.02\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.02\n"
         "*CLOAD\n7,1,1.\n*END STEP\n";
     static const char *const explicit_step =
         "*STEP\n*DYNAMIC,EXPLICIT\n0.0001,0.0002\n"
@@ -612,7 +612,7 @@ void test_orientation_anisotropic_dynamics(void)
         "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n"
         "*BOUNDARY\nBOT,1,6\n";
     static const char *const implicit_step =
-        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.02\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.02\n"
         "*CLOAD\n7,1,1.\n*END STEP\n";
     static const char *const explicit_step =
         "*STEP\n*DYNAMIC,EXPLICIT\n0.0001,0.0002\n"
@@ -711,7 +711,7 @@ void test_cylindrical_orientation_dynamics(void)
         "*SOLID SECTION,ELSET=EALL,MATERIAL=EL,ORIENTATION=OR\n"
         "*BOUNDARY\nBOT,1,6\n";
     static const char *const implicit_step =
-        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.02\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.02\n"
         "*CLOAD\n7,1,1.\n*END STEP\n";
     static const char *const explicit_step =
         "*STEP\n*DYNAMIC,EXPLICIT\n0.0001,0.0002\n"
@@ -810,7 +810,7 @@ void test_distribution_dynamics(void)
         "*SOLID SECTION,ELSET=EALL,MATERIAL=EL,ORIENTATION=OR\n"
         "*BOUNDARY\nBOT,1,6\n";
     static const char *const implicit_step =
-        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.02\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.02\n"
         "*CLOAD\n7,1,1.\n*END STEP\n";
     static const char *const explicit_step =
         "*STEP\n*DYNAMIC,EXPLICIT\n0.0001,0.0002\n"
@@ -918,7 +918,7 @@ void test_engineering_dynamics(void)
         "*SOLID SECTION,ELSET=EALL,MATERIAL=EL,ORIENTATION=OR\n"
         "*BOUNDARY\nBOT,1,6\n";
     static const char *const implicit_step =
-        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.02\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.02\n"
         "*CLOAD\n7,1,1.\n*END STEP\n";
     static const char *const explicit_step =
         "*STEP\n*DYNAMIC,EXPLICIT\n0.0001,0.0002\n"

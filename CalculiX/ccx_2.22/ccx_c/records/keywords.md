@@ -417,3 +417,8 @@
 
 - `*DASHPOT`：常值系数 DASHPOTA/DASHPOT1/DASHPOT2 可在 `*FREQUENCY,STORAGE=YES` 后的 `*MODAL DYNAMIC` 中使用，支持 DASHPOTA 沿节点连线、DASHPOT1 单节点自由度、DASHPOT2 两节点各自自由度；系数/自由度校验规则、缺少定义分析前校验与错误集合规则不变。频率相关两列 `系数,频率` 表在模态动力仍明确拒绝（解析末及模态校验均报错）。
 - `*MODAL DYNAMIC`：允许与常值阻尼器、全局 `*DAMPING` 及 `*MODAL DAMPING`（直接或 `RAYLEIGH`）共存；阻尼器物理模态阻尼矩阵 `C_modal` 始终叠加，`*MODAL DAMPING` 覆盖全局 Rayleigh 时阻尼器贡献保留；`DIRECT=NO`/TIMEPOINTS/多步模态动力/初始条件/预载扰动路径按既有模态路径支持；`*BASE MOTION` 或步内 `*BOUNDARY,AMPLITUDE` 与阻尼器组合明确拒绝；既有非零指定位移、接触/绑定、温度、材料非线性、NLGEOM、非零初始等拒绝保持。历史关键字表原文保留。
+
+## 阶段122 *DYNAMIC DIRECT 取值与默认增量规则
+
+- `*DYNAMIC`：接受无值 `DIRECT`、`DIRECT=YES` 表示固定步长，接受 `DIRECT=NO` 表示非固定步长（缺省也为非固定步长，与旧程序 `idrct=0` 一致）；其他 DIRECT 取值明确报错。`DIRECT=NO` 时缺省最小增量按旧程序取 `min(初始增量, 1e-10*总时间)`，缺省最大增量为总时间，初始增量超过最大增量时按旧规则截断。
+- 非 DIRECT 隐式动力收敛后按 1.5 倍增长步长并受最大增量与步末余量制约；`DIRECT`/`DIRECT=YES` 保持固定步长。`*DAMPING,ALPHA/BETA` 语义、解析位置与既有组合规则不变。

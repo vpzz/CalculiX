@@ -96,7 +96,7 @@ void test_axisym_reduced_dynamics(void)
                  "*MATERIAL,NAME=MAT\n*ELASTIC\n1000.,0.3\n*DENSITY\n2.\n"
                  "*SOLID SECTION,ELSET=EALL,MATERIAL=MAT\n"
                  "*BOUNDARY\n%s"
-                 "*STEP\n*DYNAMIC,ALPHA=0.\n%.17g,%.17g\n"
+                 "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n%.17g,%.17g\n"
                  "*CLOAD\n3,2,1.\n"
                  "*NODE PRINT,NSET=NALL\nU,V\n*END STEP\n",
                  cases[case_index].nodes, cases[case_index].type_name,
@@ -130,7 +130,7 @@ void test_nodal_thickness_dynamics(void)
         "*SHELL SECTION,ELSET=EALL,MATERIAL=M,NODAL THICKNESS\n0.5\n"
         "*NODAL THICKNESS\n1,0.1\n2,0.1\n3,0.1\n4,0.1\n"
         "*BOUNDARY\n1,1,6\n2,1,6\n"
-        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.01\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.01\n"
         "*CLOAD\n3,3,0.1\n4,3,0.1\n*END STEP\n";
     static const char *const full_uniform_section =
         "*NODE\n1,0,0,0\n2,0,1,0\n3,1,0,0\n4,1,1,0\n"
@@ -138,7 +138,7 @@ void test_nodal_thickness_dynamics(void)
         "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*DENSITY\n2.\n"
         "*SHELL SECTION,ELSET=EALL,MATERIAL=M\n0.1\n"
         "*BOUNDARY\n1,1,6\n2,1,6\n"
-        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.01\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.01\n"
         "*CLOAD\n3,3,0.1\n4,3,0.1\n*END STEP\n";
     static const char *const full_variable =
         "*NODE\n1,0,0,0\n2,0,1,0\n3,1,0,0\n4,1,1,0\n"
@@ -147,7 +147,7 @@ void test_nodal_thickness_dynamics(void)
         "*SHELL SECTION,ELSET=EALL,MATERIAL=M,NODAL THICKNESS\n0.5\n"
         "*NODAL THICKNESS\n1,0.1\n2,0.1\n3,0.2\n4,0.2\n"
         "*BOUNDARY\n1,1,6\n2,1,6\n"
-        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.01\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.01\n"
         "*CLOAD\n3,3,0.1\n4,3,0.1\n*END STEP\n";
     static const char *const sdof_prefix =
         "*NODE\n1,0,0,0\n2,0,1,0\n3,1,0,0\n4,1,1,0\n"
@@ -156,7 +156,7 @@ void test_nodal_thickness_dynamics(void)
     static const char *const sdof_boundary =
         "*BOUNDARY\n1,1,6\n2,1,6\n3,1,2\n3,4,6\n4,1,6\n";
     static const char *const sdof_step =
-        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.01\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.01\n"
         "*CLOAD\n3,3,1.\n*END STEP\n";
     CcxModel model;
     CcxAnalysisSpec spec;
@@ -304,10 +304,10 @@ void test_shell_offset_dynamics(void)
     static const char *const boundary =
         "*BOUNDARY\n1,1,6\n2,1,6\n";
     static const char *const transverse_step =
-        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.01\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.01\n"
         "*CLOAD\n3,3,0.1\n4,3,0.1\n*END STEP\n";
     static const char *const axial_step =
-        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.01\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.01\n"
         "*CLOAD\n3,1,0.1\n4,1,0.1\n*END STEP\n";
     double offsets[3] = {0.0, 0.25, -0.25};
     double transverse_w[2] = {0.0, 0.0};
@@ -397,7 +397,7 @@ void test_shell_variable_offset_dynamics(void)
     static const char *const boundary =
         "*BOUNDARY\n1,1,6\n2,1,6\n";
     static const char *const implicit_step =
-        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.01\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.01\n"
         "*CLOAD\n3,1,0.1\n4,1,0.1\n*END STEP\n";
     static const char *const explicit_step =
         "*STEP,INC=100\n*DYNAMIC,EXPLICIT\n0.0002,0.002\n"
@@ -467,7 +467,7 @@ void test_beam_offset_dynamics(void)
         "0.1,0.05\n1.,0.,0.\n"
         "*BOUNDARY\n1,1,6\n";
     static const char *const implicit_step =
-        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.01\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.01\n"
         "*CLOAD\n3,1,0.1\n*END STEP\n";
     static const char *const explicit_step =
         "*STEP,INC=100\n*DYNAMIC,EXPLICIT\n0.0002,0.002\n"
@@ -531,7 +531,7 @@ void test_beam_pipe_box_offset_dynamics(void)
         "*BEAM SECTION,ELSET=EALL,MATERIAL=M,%s"
         "*BOUNDARY\n1,1,6\n";
     static const char *const implicit_step =
-        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.01\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.01\n"
         "*CLOAD\n3,1,0.1\n3,6,%.17g\n*END STEP\n";
     static const char *const explicit_step =
         "*STEP,INC=100\n*DYNAMIC,EXPLICIT\n0.0002,0.002\n"
@@ -657,7 +657,7 @@ void test_rigid_body_dynamics(void)
              "%s"
              "*INITIAL CONDITIONS,TYPE=VELOCITY\n"
              "3,3,1.\n4,3,1.\n5,3,1.\n"
-             "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.1\n"
+             "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.1\n"
              "*NODE PRINT\nU\n*END STEP\n",
              sdof_base);
     status = run_dyn_case("rb_rigid_dyn_free.inp", text, &model, &spec,
@@ -689,7 +689,7 @@ void test_rigid_body_dynamics(void)
     snprintf(text, sizeof(text),
              "%s"
              "*STEP\n*STATIC\n*CLOAD\n5,3,20.\n*END STEP\n"
-             "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.1\n"
+             "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.1\n"
              "*NODE PRINT\nU\n*END STEP\n",
              sdof_base);
     status = run_dyn_case("rb_rigid_dyn_preload.inp", text, &model, &spec,
@@ -711,7 +711,7 @@ void test_rigid_body_dynamics(void)
              "%s"
              "*INITIAL CONDITIONS,TYPE=TEMPERATURE\n6,25.\n"
              "*STEP\n*STATIC\n*CLOAD\n6,2,40.\n*END STEP\n"
-             "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.1\n"
+             "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.1\n"
              "*NODE FILE\nU,ROT,NT\n*NODE PRINT\nU,ROT,NT\n"
              "*END STEP\n",
              two_dof_base);
@@ -835,7 +835,7 @@ void test_rigid_body_rotational_dynamics(void)
     snprintf(text, sizeof(text),
              "%s"
              "*STEP\n*STATIC\n*CLOAD\n3,1,1.\n*END STEP\n"
-             "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.1\n*END STEP\n",
+             "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.1\n*END STEP\n",
              beam_base);
     status = run_dyn_case("rb_rot_dyn_beam_axial.inp", text, &model, &spec,
                           &result, &error);
@@ -865,7 +865,7 @@ void test_rigid_body_rotational_dynamics(void)
     snprintf(text, sizeof(text),
              "%s"
              "*STEP\n*STATIC\n*CLOAD\n6,1,1.\n*END STEP\n"
-             "*STEP\n*DYNAMIC,ALPHA=0.\n0.0005,0.1\n*END STEP\n",
+             "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.0005,0.1\n*END STEP\n",
              shell_base);
     status = run_dyn_case("rb_rot_dyn_shell_rot.inp", text, &model, &spec,
                           &result, &error);

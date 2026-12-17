@@ -264,7 +264,7 @@ void test_implicit_dynamics(void)
     DYN_REQUIRE(build_sdof_text(
                     text, sizeof(text), "",
                     "*STEP\n"
-                    "*DYNAMIC,ALPHA=0.\n"
+                    "*DYNAMIC,ALPHA=0.,DIRECT\n"
                     "0.001,0.05\n"
                     "*CLOAD\n"
                     "2,1,1.\n"
@@ -334,7 +334,7 @@ void test_implicit_dynamics(void)
                     "*INITIAL CONDITIONS,TYPE=VELOCITY\n"
                     "2,1,1.\n",
                     "*STEP\n"
-                    "*DYNAMIC,ALPHA=0.\n"
+                    "*DYNAMIC,ALPHA=0.,DIRECT\n"
                     "0.001,0.05\n"
                     "*END STEP\n"),
                 "构造隐式阻尼初始速度测试输入失败");
@@ -370,7 +370,7 @@ void test_implicit_dynamics(void)
                     "*INITIAL CONDITIONS,TYPE=VELOCITY\n"
                     "2,1,1.\n",
                     "*STEP\n"
-                    "*DYNAMIC,ALPHA=0.\n"
+                    "*DYNAMIC,ALPHA=0.,DIRECT\n"
                     "0.001,0.05\n"
                     "*END STEP\n"),
                 "构造刚度比例阻尼测试输入失败");
@@ -392,7 +392,7 @@ void test_implicit_dynamics(void)
                     "*INITIAL CONDITIONS,TYPE=DISPLACEMENT\n"
                     "2,1,0.1\n",
                     "*STEP\n"
-                    "*DYNAMIC,ALPHA=0.\n"
+                    "*DYNAMIC,ALPHA=0.,DIRECT\n"
                     "0.001,0.05\n"
                     "*END STEP\n"),
                 "构造初始位移测试输入失败");
@@ -412,7 +412,7 @@ void test_implicit_dynamics(void)
                     "0.,0.\n"
                     "0.05,1.\n",
                     "*STEP\n"
-                    "*DYNAMIC,ALPHA=0.\n"
+                    "*DYNAMIC,ALPHA=0.,DIRECT\n"
                     "0.001,0.05\n"
                     "*CLOAD,AMPLITUDE=RAMP\n"
                     "2,1,1.\n"
@@ -456,7 +456,7 @@ void test_dashpot_and_preload(void)
                     "*INITIAL CONDITIONS,TYPE=VELOCITY\n"
                     "2,1,1.\n",
                     "*STEP\n"
-                    "*DYNAMIC,ALPHA=0.\n"
+                    "*DYNAMIC,ALPHA=0.,DIRECT\n"
                     "0.001,0.05\n"
                     "*END STEP\n"),
                 "构造 DASHPOT1 阻尼测试输入失败");
@@ -490,7 +490,7 @@ void test_dashpot_and_preload(void)
                     "2,1,1.\n"
                     "*END STEP\n"
                     "*STEP\n"
-                    "*DYNAMIC,ALPHA=0.\n"
+                    "*DYNAMIC,ALPHA=0.,DIRECT\n"
                     "0.001,0.05\n"
                     "*END STEP\n"),
                 "构造静力预载后动力测试输入失败");
@@ -595,7 +595,7 @@ void test_temperature_dependent_dynamics(void)
         "*BOUNDARY\n1,1,3\n2,2,3\n"
         "*INITIAL CONDITIONS,TYPE=TEMPERATURE\nNALL,100.\n"
         "*INITIAL CONDITIONS,TYPE=DISPLACEMENT\n2,1,0.1\n"
-        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.05\n*END STEP\n";
+        "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.05\n*END STEP\n";
     CcxModel model;
     CcxAnalysisSpec spec;
     CcxStaticResult result;

@@ -79,13 +79,13 @@ void test_stage120_dynamic_multiblock_output(void)
     static const char *const prefix =
         "*NSET,NSET=N1\n1\n*NSET,NSET=N2\n2\n";
     static const char *const filtered =
-        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.01\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.01\n"
         "*CLOAD\n2,1,1.\n"
         "*NODE PRINT,NSET=N1,FREQUENCY=2\nU\n"
         "*NODE PRINT,NSET=N2,FREQUENCY=1\nU,V\n"
         "*EL FILE,NSET=N2,FREQUENCY=1\nENER,S,E\n*END STEP\n";
     static const char *const plain =
-        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.01\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.01\n"
         "*CLOAD\n2,1,1.\n"
         "*NODE PRINT,NSET=N2,FREQUENCY=1\nU\n"
         "*EL FILE,FREQUENCY=1\nENER,S,E\n*END STEP\n";
@@ -225,7 +225,7 @@ void test_stage120_dynamic_elset_filter(void)
         "*SOLID SECTION,ELSET=E1,MATERIAL=M\n1.\n"
         "*SOLID SECTION,ELSET=E2,MATERIAL=M\n1.\n"
         "*BOUNDARY\n1,1,3\n2,2,3\n3,2,3\n"
-        "*STEP\n*DYNAMIC,ALPHA=0.\n0.0005,0.002\n*CLOAD\n3,1,1.\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.0005,0.002\n*CLOAD\n3,1,1.\n"
         "*EL FILE,ELSET=E1,FREQUENCY=1\nENER,S,E\n*END STEP\n";
     char base[1024];
     char frd_path[1100];

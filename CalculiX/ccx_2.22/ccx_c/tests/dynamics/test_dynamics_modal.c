@@ -769,19 +769,19 @@ void test_modal_dynamic_superposition_consistency(void)
         "*STEP\n*MODAL DYNAMIC\n0.0005,0.05\n"
         "*CLOAD\n1,1,1.\n*END STEP\n";
     static const char *const two_dof_direct_step =
-        "*STEP\n*DYNAMIC,ALPHA=0.\n0.0005,0.05\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.0005,0.05\n"
         "*CLOAD\n1,1,1.\n*END STEP\n";
     static const char *const truss_modal_step =
         "*STEP\n*MODAL DYNAMIC\n0.0005,0.05\n"
         "*CLOAD\n3,1,1.\n*END STEP\n";
     static const char *const truss_direct_step =
-        "*STEP\n*DYNAMIC,ALPHA=0.\n0.0005,0.05\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.0005,0.05\n"
         "*CLOAD\n3,1,1.\n*END STEP\n";
     static const char *const beam_modal_step =
         "*STEP\n*MODAL DYNAMIC\n0.002,0.5\n"
         "*CLOAD\n3,2,1.\n*END STEP\n";
     static const char *const beam_direct_step =
-        "*STEP\n*DYNAMIC,ALPHA=0.\n0.002,0.5\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.002,0.5\n"
         "*CLOAD\n3,2,1.\n*END STEP\n";
     char text[8192];
     CcxModel modal_model;

@@ -104,7 +104,7 @@ void test_dynamic_sdof_element_output(void)
     DYN_REQUIRE(build_sdof_text(
                     text, sizeof(text), "",
                     "*STEP\n"
-                    "*DYNAMIC,ALPHA=0.\n"
+                    "*DYNAMIC,ALPHA=0.,DIRECT\n"
                     "0.001,0.05\n"
                     "*CLOAD\n"
                     "2,1,1.\n"
@@ -252,7 +252,7 @@ void test_dynamic_element_print_filter(void)
         "*SOLID SECTION,ELSET=E1,MATERIAL=M\n1.\n"
         "*SOLID SECTION,ELSET=E2,MATERIAL=M\n1.\n"
         "*BOUNDARY\n1,1,3\n2,2,3\n3,2,3\n"
-        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.005\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.005\n"
         "*CLOAD\n3,1,1.\n"
         "*EL PRINT,ELSET=E1\nS,E\n*END STEP\n";
     char base[1024];
@@ -305,7 +305,7 @@ void test_dynamic_element_output_consistency(void)
     static const char *const solid_fixed =
         "*BOUNDARY\n1,1,3\n4,1,3\n5,1,3\n8,1,3\n";
     static const char *const solid_step =
-        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.01\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.01\n"
         "*CLOAD\n"
         "2,1,0.25\n3,1,0.25\n6,1,0.25\n7,1,0.25\n"
         "*NODE PRINT\nU,ROT\n*NODE FILE\nU,ROT\n"
@@ -318,7 +318,7 @@ void test_dynamic_element_output_consistency(void)
         "0.1,0.05\n1.,0.,0.\n";
     static const char *const beam_fixed = "*BOUNDARY\n1,1,6\n";
     static const char *const beam_step =
-        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.01\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.01\n"
         "*CLOAD\n2,1,1.\n2,3,1.\n2,5,0.5\n"
         "*NODE PRINT\nU,ROT\n*NODE FILE\nU,ROT\n"
         "*EL PRINT\nS,E\n*EL FILE\nS,E\n*END STEP\n";
@@ -330,7 +330,7 @@ void test_dynamic_element_output_consistency(void)
     static const char *const shell_fixed =
         "*BOUNDARY\n1,1,6\n4,1,6\n";
     static const char *const shell_step =
-        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.01\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.01\n"
         "*CLOAD\n2,1,1.\n3,1,1.\n2,3,0.5\n3,3,0.5\n"
         "*NODE PRINT\nU,ROT\n*NODE FILE\nU,ROT\n"
         "*EL PRINT\nS,E\n*EL FILE\nS,E\n*END STEP\n";
@@ -625,7 +625,7 @@ void test_dynamic_temperature_output(void)
                     text, sizeof(text),
                     "*NSET,NSET=HOT\n2\n"
                     "*INITIAL CONDITIONS,TYPE=TEMPERATURE\nHOT,40.\n",
-                    "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.005\n"
+                    "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.005\n"
                     "*NODE PRINT,NSET=HOT,FREQUENCY=2\nNT\n"
                     "*NODE FILE,FREQUENCY=2\nNT\n*END STEP\n"),
                 "构造隐式动力温度输出输入失败");
@@ -746,7 +746,7 @@ void test_dynamic_peeq_output(void)
         "*SOLID SECTION,ELSET=E1,MATERIAL=M\n1.\n"
         "*SOLID SECTION,ELSET=E2,MATERIAL=M\n1.\n"
         "*BOUNDARY\n1,1,3\n2,2,3\n3,2,3\n"
-        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.005\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.005\n"
         "*CLOAD\n3,1,1.\n"
         "*EL PRINT,ELSET=E1,FREQUENCY=2\nPEEQ\n"
         "*EL FILE,FREQUENCY=2\nPEEQ\n*END STEP\n";

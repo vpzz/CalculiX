@@ -24,6 +24,10 @@ static int dyn_run_implicit(const CcxModel *model,
     const double beta = 0.25 * (1.0 - alpha) * (1.0 - alpha);
     double time = 0.0;
     double increment_size = spec->dynamic_initial_increment;
+    /* 旧程序 DIRECT=NO 隐式动力在收敛后按 1.5 倍增长步长，首次收敛
+     * 只置稳定标志不增长；DIRECT=1 保持输入固定步长。 */
+    int adaptive_increment = spec->dynamic_direct ? 0 : 1;
+    int istab = 0;
     double min_time_step = 0.0;
     double max_time_step = 0.0;
     ccx_int increment = 0;
@@ -171,6 +175,21 @@ static int dyn_run_implicit(const CcxModel *model,
         }
         memcpy(f_old, f_new, (size_t)system->free_count * sizeof(*f_old));
         ++increment;
+        if (adaptive_increment) {
+            if (istab != 0) {
+                increment_size *= 1.5;
+                if (spec->dynamic_max_increment > 0.0 &&
+                    increment_size > spec->dynamic_max_increment) {
+                    increment_size = spec->dynamic_max_increment;
+                }
+                if (spec->dynamic_min_increment > 0.0 &&
+                    increment_size < spec->dynamic_min_increment) {
+                    increment_size = spec->dynamic_min_increment;
+                }
+            } else {
+                istab = 1;
+            }
+        }
         if ((stride > 0 && (increment % stride) == 0) ||
             time >= time_period - 1.0e-12 * time_period) {
             status = dyn_store_snapshot(model, system, result, u_free, v_free,
@@ -415,13 +434,17 @@ int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
     double *kv = NULL;
     double *cv = NULL;
     double *local_stiffness = NULL;
+    double *local_initial_stiffness = NULL;
     double *local_mass = NULL;
     double *local_damping = NULL;
     ccx_int *global_dof = NULL;
     CcxSolverEntry *dash_entries = NULL;
+    CcxSolverEntry *initial_matrix = NULL;
+    double *initial_solution = NULL;
     size_t dash_count = 0;
     size_t dash_capacity = 0;
     size_t k_capacity = 0;
+    size_t initial_k_capacity = 0;
     size_t m_capacity = 0;
     ccx_int global_dof_count;
     size_t global_dof_size;
@@ -510,6 +533,7 @@ int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
     system.global_dof_count = global_dof_count;
     system.rayleigh_alpha = spec->rayleigh_alpha;
     system.rayleigh_beta = spec->rayleigh_beta;
+    system.implicit_solid_mass = spec->dynamic_explicit ? 0 : 1;
     system.fixed = (unsigned char *)calloc(
         global_dof_size > 0 ? global_dof_size : 1, sizeof(*system.fixed));
     if (system.fixed == NULL) {
@@ -540,14 +564,17 @@ int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
         global_dof_size > 0 ? global_dof_size : 1, sizeof(*system.lumped_global));
     local_stiffness = (double *)malloc(
         CCX_MAX_ELEMENT_DOFS * CCX_MAX_ELEMENT_DOFS * sizeof(*local_stiffness));
+    local_initial_stiffness = (double *)malloc(
+        CCX_MAX_ELEMENT_DOFS * CCX_MAX_ELEMENT_DOFS *
+        sizeof(*local_initial_stiffness));
     local_mass = (double *)malloc(
         CCX_MAX_ELEMENT_DOFS * CCX_MAX_ELEMENT_DOFS * sizeof(*local_mass));
     local_damping = (double *)malloc(
         CCX_MAX_ELEMENT_DOFS * CCX_MAX_ELEMENT_DOFS * sizeof(*local_damping));
     global_dof = (ccx_int *)malloc(CCX_MAX_ELEMENT_DOFS * sizeof(*global_dof));
     if (system.mass_diagonal == NULL || system.lumped_global == NULL ||
-        local_stiffness == NULL || local_mass == NULL ||
-        local_damping == NULL || global_dof == NULL) {
+        local_stiffness == NULL || local_initial_stiffness == NULL ||
+        local_mass == NULL || local_damping == NULL || global_dof == NULL) {
         ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配动力学装配数组失败");
         status = error->code;
         goto cleanup;
@@ -568,8 +595,10 @@ int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
             continue;
         }
         dyn_element_global_dofs(element, global_dof);
-        status = dyn_element_local_matrices(model, element, local_stiffness,
-                                            local_mass, local_damping, error);
+        status = dyn_element_local_matrices(
+            model, element, local_stiffness, local_mass, local_damping,
+            system.implicit_solid_mass,
+            spec->dynamic_explicit ? NULL : local_initial_stiffness, error);
         if (status != CCX_OK) {
             goto cleanup;
         }
@@ -579,6 +608,20 @@ int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
             error);
         if (status != CCX_OK) {
             goto cleanup;
+        }
+        if (!spec->dynamic_explicit) {
+            const double *initial_local =
+                (info->category == CCX_CATEGORY_SOLID)
+                    ? local_initial_stiffness
+                    : local_stiffness;
+
+            status = dyn_assemble_element_matrix(
+                initial_local, local_count, global_dof, &system,
+                &system.initial_stiffness, &system.initial_stiffness_count,
+                &initial_k_capacity, NULL, error);
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
         }
         status = dyn_assemble_element_matrix(
             local_mass, local_count, global_dof, &system, &system.mass,
@@ -711,14 +754,60 @@ int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
     }
     dyn_evaluate_load_vector(model, &system.loads, 0.0, free_count,
                              global_dof_count, f0, NULL);
-    dyn_matvec(system.stiffness, system.stiffness_count, free_count, u_free, kv);
-    dyn_matvec(system.damping, system.damping_count, free_count, v_free, cv);
-    for (q = 0; q < free_count; ++q) {
-        rhs[q] = f0[q] - cv[q] - kv[q];
-    }
-    status = dyn_solve_mass_acceleration(&system, rhs, a_free, error);
-    if (status != CCX_OK) {
-        goto cleanup;
+    if (spec->dynamic_explicit) {
+        dyn_matvec(system.stiffness, system.stiffness_count, free_count,
+                   u_free, kv);
+        dyn_matvec(system.damping, system.damping_count, free_count, v_free,
+                   cv);
+        for (q = 0; q < free_count; ++q) {
+            rhs[q] = f0[q] - cv[q] - kv[q];
+        }
+        status = dyn_solve_mass_acceleration(&system, rhs, a_free, error);
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
+    } else {
+        /*
+         * 旧程序隐式动力初始加速度：在 t=0 以完全积分质量/刚度装配
+         * (M + beta*(dt/10)^2*(1+alpha)*K_full) a0 = f_ext(0) - K_full u0，
+         * 不含阻尼力项；初始增量取输入初始增量。
+         */
+        double alpha = spec->dynamic_alpha;
+        double beta = 0.25 * (1.0 - alpha) * (1.0 - alpha);
+        double initial_dt = spec->dynamic_initial_increment / 10.0;
+        double scal1 = beta * initial_dt * initial_dt * (1.0 + alpha);
+        CcxSolverInfo solver_info;
+        size_t initial_matrix_count = 0;
+
+        dyn_matvec(system.initial_stiffness, system.initial_stiffness_count,
+                   free_count, u_free, kv);
+        for (q = 0; q < free_count; ++q) {
+            rhs[q] = f0[q] - kv[q];
+        }
+        status = dyn_combine_entries(
+            system.mass, system.mass_count, 1.0, system.initial_stiffness,
+            system.initial_stiffness_count, scal1, NULL, 0, 0.0,
+            &initial_matrix, &initial_matrix_count, error);
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
+        initial_solution = (double *)calloc((size_t)free_count,
+                                            sizeof(*initial_solution));
+        if (initial_solution == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配初始加速度数组失败");
+            status = error->code;
+            goto cleanup;
+        }
+        memset(&solver_info, 0, sizeof(solver_info));
+        status = ccx_solver_spooles_solve(
+            free_count, initial_matrix, initial_matrix_count, rhs,
+            initial_solution, &solver_info, error);
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
+        memcpy(a_free, initial_solution,
+               (size_t)free_count * sizeof(*a_free));
     }
     result->free_dof_count = free_count;
     result->increment_count = 0;
@@ -803,9 +892,12 @@ cleanup:
     free(a_free);
     free(v_free);
     free(u_free);
+    free(initial_solution);
+    free(initial_matrix);
     free(global_dof);
     free(local_damping);
     free(local_mass);
+    free(local_initial_stiffness);
     free(local_stiffness);
     dyn_system_free(&system);
     return status;

@@ -48,15 +48,17 @@ void build_b_matrix(const CcxSolidGeometry *geometry,
 }
 
 /*
- * 计算实体单元整体刚度矩阵。
- * geometry：实体单元几何；material：线弹性材料；stiffness：输出 dof*dof 扁平矩阵；
- * error：错误对象。返回值：成功返回 CCX_OK，失败返回相应错误码。
+ * 按给定积分规则装配实体单元刚度矩阵（不含减缩单元沙漏项）。
+ * geometry：实体单元几何；material：线弹性材料；stiffness：输出 dof*dof
+ * 扁平矩阵；rule：积分规则；error：错误对象。
+ * 返回值：成功返回 CCX_OK，输入或积分失败返回相应错误码。
  */
-int ccx_solid_stiffness(const CcxSolidGeometry *geometry,
-                        const CcxMaterial *material, double *stiffness,
-                        CcxError *error)
+static int solid_stiffness_with_rule(const CcxSolidGeometry *geometry,
+                                     const CcxMaterial *material,
+                                     double *stiffness,
+                                     const CcxQuadratureRule *rule,
+                                     CcxError *error)
 {
-    const CcxQuadratureRule *rule;
     CcxSolidShape shape;
     double d_matrix[36];
     double b_matrix[CCX_SOLID_COMPONENTS][CCX_MAX_ELEMENT_DOFS];
@@ -79,7 +81,6 @@ int ccx_solid_stiffness(const CcxSolidGeometry *geometry,
     dof_count = geometry->node_count * geometry->dof_per_node;
     memset(stiffness, 0, (size_t)dof_count * (size_t)dof_count *
                              sizeof(*stiffness));
-    rule = ccx_solid_quadrature(geometry->type);
     if (rule == NULL) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "实体单元没有积分规则");
         return error->code;
@@ -127,19 +128,65 @@ int ccx_solid_stiffness(const CcxSolidGeometry *geometry,
             }
         }
     }
+    return CCX_OK;
+}
+
+/*
+ * 计算实体单元整体刚度矩阵。
+ * geometry：实体单元几何；material：线弹性材料；stiffness：输出 dof*dof 扁平矩阵；
+ * error：错误对象。返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_solid_stiffness(const CcxSolidGeometry *geometry,
+                        const CcxMaterial *material, double *stiffness,
+                        CcxError *error)
+{
+    int status;
+
+    if (geometry == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "实体刚度输入为空");
+        return error->code;
+    }
+    status = solid_stiffness_with_rule(geometry, material, stiffness,
+                                       ccx_solid_quadrature(geometry->type),
+                                       error);
+    if (status != CCX_OK) {
+        return status;
+    }
     return solid_hourglass_accumulate(geometry, material, stiffness, error);
 }
 
 /*
- * 计算实体单元的一致质量矩阵。
- * geometry：实体几何；material：含密度的材料；mass：输出 dof*dof 扁平矩阵；
- * error：错误对象。返回值：成功返回 CCX_OK，缺少密度或积分失败返回错误码。
+ * 按旧程序隐式动力初始加速度步骤口径计算实体单元刚度矩阵。
+ * geometry：实体单元几何；material：线弹性材料；stiffness：输出 dof*dof
+ * 扁平矩阵；error：错误对象。旧程序以 intscheme=1 在初始加速度装配质量与
+ * 刚度：C3D20R 用 3x3x3 完全积分、C3D4 用 4 点完全积分、C3D8R 与二维减缩
+ * 单元用对应完全积分，且此时不加沙漏刚度；普通路径保持减缩规则不变。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
  */
-int ccx_solid_mass(const CcxSolidGeometry *geometry,
-                   const CcxMaterial *material, double *mass,
-                   CcxError *error)
+int ccx_solid_stiffness_implicit(const CcxSolidGeometry *geometry,
+                                 const CcxMaterial *material,
+                                 double *stiffness, CcxError *error)
 {
-    const CcxQuadratureRule *rule;
+    if (geometry == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "实体刚度输入为空");
+        return error->code;
+    }
+    return solid_stiffness_with_rule(
+        geometry, material, stiffness,
+        solid_implicit_mass_quadrature(geometry->type), error);
+}
+
+/*
+ * 按给定积分规则计算实体单元的一致质量矩阵。
+ * geometry：实体几何；material：含密度的材料；mass：输出 dof*dof 扁平矩阵；
+ * rule：质量积分规则；error：错误对象。
+ * 返回值：成功返回 CCX_OK，缺少密度或积分失败返回错误码。
+ */
+static int solid_mass_with_rule(const CcxSolidGeometry *geometry,
+                                const CcxMaterial *material, double *mass,
+                                const CcxQuadratureRule *rule,
+                                CcxError *error)
+{
     CcxSolidShape shape;
     double weight;
     int dof_count;
@@ -160,7 +207,6 @@ int ccx_solid_mass(const CcxSolidGeometry *geometry,
                       material->name);
         return error->code;
     }
-    rule = solid_load_quadrature(geometry->type);
     if (rule == NULL) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "实体单元没有积分规则");
         return error->code;
@@ -209,6 +255,43 @@ int ccx_solid_mass(const CcxSolidGeometry *geometry,
         }
     }
     return CCX_OK;
+}
+
+/*
+ * 计算实体单元的一致质量矩阵。
+ * geometry：实体几何；material：含密度的材料；mass：输出 dof*dof 扁平矩阵；
+ * error：错误对象。返回值：成功返回 CCX_OK，缺少密度或积分失败返回错误码。
+ */
+int ccx_solid_mass(const CcxSolidGeometry *geometry,
+                   const CcxMaterial *material, double *mass,
+                   CcxError *error)
+{
+    if (geometry == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "实体质量矩阵输入为空");
+        return error->code;
+    }
+    return solid_mass_with_rule(geometry, material, mass,
+                                solid_load_quadrature(geometry->type),
+                                error);
+}
+
+/*
+ * 按旧程序隐式动力口径计算实体单元一致质量矩阵。
+ * geometry：实体几何；material：含密度的材料；mass：输出 dof*dof 扁平矩阵；
+ * error：错误对象。C3D20R 使用 3x3x3 完全积分、C3D4 使用 4 点完全积分，
+ * 其余单元与 ccx_solid_mass 相同。返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_solid_mass_implicit(const CcxSolidGeometry *geometry,
+                            const CcxMaterial *material, double *mass,
+                            CcxError *error)
+{
+    if (geometry == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "实体质量矩阵输入为空");
+        return error->code;
+    }
+    return solid_mass_with_rule(
+        geometry, material, mass,
+        solid_implicit_mass_quadrature(geometry->type), error);
 }
 
 /*

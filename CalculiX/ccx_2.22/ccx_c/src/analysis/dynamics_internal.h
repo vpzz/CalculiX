@@ -65,6 +65,8 @@ typedef struct CcxDynamicSystem {
     CcxDofExpansion *expansions;      /* 依赖自由度展开式数组。 */
     CcxSolverEntry *stiffness;        /* 自由方程空间刚度矩阵条目。 */
     size_t stiffness_count;           /* 刚度条目数量。 */
+    CcxSolverEntry *initial_stiffness; /* 隐式动力初始加速度完全积分刚度条目。 */
+    size_t initial_stiffness_count;   /* 初始加速度刚度条目数量。 */
     CcxSolverEntry *mass;             /* 自由方程空间一致质量矩阵条目。 */
     size_t mass_count;                /* 质量条目数量。 */
     CcxSolverEntry *damping;          /* 自由方程空间总阻尼矩阵条目。 */
@@ -73,6 +75,7 @@ typedef struct CcxDynamicSystem {
     double *lumped_global;            /* 整体自由度空间集中质量对角线。 */
     double rayleigh_alpha;            /* Rayleigh 质量比例阻尼系数。 */
     double rayleigh_beta;             /* Rayleigh 刚度比例阻尼系数。 */
+    int implicit_solid_mass;          /* 隐式动力是否按完全积分装配减缩实体质量。 */
     CcxDynamicLoadSet loads;          /* 外部载荷组。 */
 } CcxDynamicSystem;
 
@@ -81,7 +84,7 @@ int dyn_combine_entries(const CcxSolverEntry *a, size_t a_count, double factor_a
 void dyn_matvec(const CcxSolverEntry *entries, size_t count, ccx_int size, const double *x, double *y);
 void dyn_element_global_dofs(const CcxElement *element, ccx_int *global_dof);
 int dyn_build_beam_geometry(const CcxModel *model, const CcxElement *element, const CcxSection *section, CcxBeamGeometry *geometry, CcxError *error);
-int dyn_element_local_matrices(const CcxModel *model, const CcxElement *element, double *stiffness, double *mass, double *damping, CcxError *error);
+int dyn_element_local_matrices(const CcxModel *model, const CcxElement *element, double *stiffness, double *mass, double *damping, int implicit_solid_mass, double *full_solid_stiffness, CcxError *error);
 int dyn_assemble_element_matrix(const double *local, int local_count, const ccx_int *global_dof, const CcxDynamicSystem *system, CcxSolverEntry **entries, size_t *count, size_t *capacity, double *diagonal, CcxError *error);
 int dyn_build_dof_map(const CcxModel *model, const unsigned char *active, const unsigned char *fixed, ccx_int **free_index_out, CcxDofExpansion **expansions_out, ccx_int *free_count_out, CcxError *error);
 int dyn_build_load_set(const CcxModel *model, const CcxDynamicSystem *system, CcxDynamicLoadSet *loads, CcxError *error);

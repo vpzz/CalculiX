@@ -1008,3 +1008,10 @@
 - 模态方程与阻尼组合：`q'' + (diag(2*zeta_i*omega_i) + C_modal) q' + diag(omega_i^2) q = f(t)`。`zeta_i` 由既有规则得到（`*MODAL DAMPING` 直接区间或 Rayleigh、否则全局 `*DAMPING` Rayleigh）；`*MODAL DAMPING` 覆盖全局 Rayleigh 时仅替换对角模态阻尼，物理阻尼器 `C_modal` 仍叠加；无阻尼器或 `C_modal` 全零保持逐模态解析精确积分不变。与稳态频响“对角模态阻尼 + 阻尼器矩阵”组合一致；旧 `dyna.c` subspace 路径在存在阻尼器时仅使用 alpham/betam 并把直接模态阻尼比 zeta 排除在方程外，本项目明确按稳态一致语义叠加并登记该差异。
 - 时间积分：存在非零 `C_modal` 时构造增广状态 `y=[q;v;1;s]` 的一阶系统（阶数 `2N+2`），`y' = M y` 中位移行对应速度、速度行含 `-diag(omega^2)q - D v + f0*1 + b*s`、`s` 行对应 1，使增量内线性插值载荷 `f(t)=f0+(f1-f0)*t/h` 精确进入状态方程；用范数缩放到 ≤0.5 的 24 项泰勒级数加逐次平方计算 `exp(Mh)`（矩阵非有限/溢出/内存不足明确报错），然后由 `y(h)` 取终点位移/速度并按 `a=f1 - diag(omega^2)q - D v` 求加速度。该步进对任意（含非对称）阻尼矩阵、刚体零频模态、临界/过阻尼和大阻尼稳定，保持线性载荷精确性；固定步长、DIRECT=NO/TIMEPOINTS 自适应循环和多步模态动力共用同一耦合积分函数。
 - 物理量与输出：快照位移/速度/加速度由模态坐标合成，整体反力/能量仍由既有 `dyn_store_snapshot`/`dyn_global_state_residual` 计算（常值阻尼器局部阻尼矩阵及全局 Rayleigh 项进入动态残差，阻尼器对本征刚度/质量为零），DAT/FRD U/V/A/RF/ENER 块格式与既有模态动力一致；`*BASE MOTION`/步内 `*BOUNDARY,AMPLITUDE` 与阻尼器组合因基础运动等效模态力仅按对角模态阻尼构造而明确拒绝，其余载荷、振幅、初始条件、多步和预载扰动路径按既有规则复用。
+
+## 阶段122 隐式动力积分、阻尼与质量矩阵物理约定
+
+- HHT/Newmark：`alpha` 缺省 `-0.05`，`beta=(1-alpha)^2/4`，`gamma=0.5-alpha`；预测 `u_pred=u+dt*v+(0.5-beta)dt^2*a`、`v_pred=v+(1-gamma)dt*a`；有效矩阵 `M/(beta dt^2)+(1+alpha)*gamma/(beta dt)C+(1+alpha)K`，右端 `(1+alpha)f_new-alpha f_old + M/(beta dt^2)u_pred + C[(1+alpha)(gamma/(beta dt)u_pred-v_pred)+alpha v_old] + alpha K u_old`，求解后 `a_new=(u_new-u_pred)/(beta dt^2)`、`v_new=v_pred+gamma dt a_new`。
+- 隐式初始加速度：`a0=(M_full + beta*(dt_in/10)^2*(1+alpha)K_full)^-1 (f_ext(0)-K_full u0)`，不包含阻尼力；`M_full`/`K_full` 按旧程序初始装配完全积分口径（C3D20R 27 点质量与刚度，C3D4 4 点质量与刚度，C3D8R 及二维减缩单元完全积分刚度且不叠沙漏）；增量内 HHT 使用 C3D20R 8 点减缩刚度 `K`、完全积分质量 `M_full` 及 Rayleigh 阻尼 `C=alpha_M*M_full+beta_K*K`（加阻尼器单元贡献）。
+- C3D20R 质量积分校验：单位立方体完全积分一致质量总质量 `3*rho*V`、对称正对角，节点场 `u_x=x^2` 的动能二次型精确为 `1/5`，8 点减缩质量低估该场；`beamimpdy1/1nodirect/2` 与旧程序位移精确一致（DAT 三例最大绝对差 `5.6e-16`～`3.1e-13`），ENER 因旧参考外推系数截断差异约 `1e-4`～`3e-4`。
+- DIRECT=NO 步长增长：首次收敛后 `dt_k=1.5*dt_{k-1}`，上限 `max_increment` 与步末余量；`beamimpdy1nodirect` 序列为 `0.1,0.1,0.15,0.225,0.3375,0.0875` 倍总步时间，共 6 增量。

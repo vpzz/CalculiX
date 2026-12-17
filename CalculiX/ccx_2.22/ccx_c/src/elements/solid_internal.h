@@ -45,6 +45,8 @@ extern const CcxQuadraturePoint hex8_rule_points[8];
 extern const CcxQuadratureRule hex8_full_rule;
 extern const CcxQuadraturePoint hex20_rule_points[27];
 extern const CcxQuadraturePoint hex20r_rule_points[8];
+extern const CcxQuadratureRule hex20_full_rule;
+extern const CcxQuadratureRule tet4_full_rule;
 extern const double tri3_node_natural[3][3];
 extern const double quad4_node_natural[4][3];
 extern const double tri6_node_natural[6][3];
@@ -60,6 +62,7 @@ extern const double wedge15_node_natural[15][3];
 const CcxQuadratureRule *ccx_solid_quadrature(CcxElementType type);
 int solid_plane_strain_type(CcxElementType type);
 const CcxQuadratureRule *solid_load_quadrature(CcxElementType type);
+const CcxQuadratureRule *solid_implicit_mass_quadrature(CcxElementType type);
 int solid_integration_measure(const CcxSolidGeometry *geometry, const CcxSolidShape *shape, double rule_weight, double *volume_weight, double *radius, CcxError *error);
 int solid_material_matrix(const CcxSolidGeometry *geometry, const CcxMaterial *material, double temperature, const double point_coordinates[3], double d_matrix[36], CcxError *error);
 int solid_material_full_matrix(const CcxSolidGeometry *geometry,

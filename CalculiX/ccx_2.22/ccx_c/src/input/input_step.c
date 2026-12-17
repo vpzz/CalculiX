@@ -271,7 +271,9 @@ int parse_dynamic_data(CcxParserState *state, char *fields[], int count)
         maximum = initial;
     } else {
         if (minimum == 0.0) {
-            minimum = 1.0e-10 * period;
+            double default_minimum = 1.0e-10 * period;
+
+            minimum = (initial < default_minimum) ? initial : default_minimum;
         }
         if (maximum == 0.0) {
             maximum = period;
@@ -1206,6 +1208,7 @@ int handle_dynamic(CcxParserState *state, const CcxKeyword *keyword)
     const char *explicit_text;
     const char *direct_text;
     double alpha = -0.05;
+    int direct_fixed = 0;
     int status;
 
     status = validate_options(keyword, allowed,
@@ -1243,10 +1246,16 @@ int handle_dynamic(CcxParserState *state, const CcxKeyword *keyword)
                       "*DYNAMIC 的 EXPLICIT 选项不接受取值");
         return state->error->code;
     }
-    if (direct_text != NULL && *direct_text != '\0') {
-        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "*DYNAMIC 的 DIRECT 选项不接受取值");
-        return state->error->code;
+    if (direct_text != NULL) {
+        if (*direct_text == '\0' || ccx_names_equal(direct_text, "YES")) {
+            direct_fixed = 1;
+        } else if (ccx_names_equal(direct_text, "NO")) {
+            direct_fixed = 0;
+        } else {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*DYNAMIC 的 DIRECT 选项只支持无值、YES 或 NO");
+            return state->error->code;
+        }
     }
     alpha_text = find_option(keyword, "ALPHA");
     if (alpha_text != NULL) {
@@ -1270,7 +1279,7 @@ int handle_dynamic(CcxParserState *state, const CcxKeyword *keyword)
     }
     state->spec->has_dynamic = 1;
     state->spec->dynamic_explicit = (explicit_text != NULL) ? 1 : 0;
-    state->spec->dynamic_direct = (direct_text != NULL) ? 1 : 0;
+    state->spec->dynamic_direct = direct_fixed;
     state->spec->dynamic_alpha = alpha;
     state->spec->dynamic_initial_increment = 1.0;
     state->spec->dynamic_time_period = 1.0;

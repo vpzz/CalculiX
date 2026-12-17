@@ -954,3 +954,9 @@
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；仍只用 SPOOLES、ARPACK 与 C 标准库（新增使用 `malloc`/`calloc`/`free`、`memset`、`sqrt`/`fabs`/`ldexp`/`isfinite`/`fmax` 等）。新增 `src/analysis/analysis_modal_dashpot.c`（464 行）实现连接阻尼器模态投影、常/线性输入增广状态矩阵指数（缩放平方 24 项泰勒级数，含 2N+2 阶稠密矩阵乘与平方）及加速度回代，无外部数值库、无新迭代求解器或并行。
 - 内存与所有权：`ccx_modal_dashpot_matrix` 接收调用者分配的 `mode_count^2` 投影矩阵并清零累加；耦合积分每次增量临时分配 `(2N+2)^2` 状态/指数矩阵、状态向量与 `N^2` 对角阻尼矩阵，并在全部返回路径释放；`CcxModalLoopContext` 新增只读 `c_modal` 指针与 `has_c_modal` 标志，分析步工作数组由 `modal_run_step` 分配并在清理路径释放；索引/计数 64 位整数、实数 double、字节数 `size_t`，尺寸溢出与非有限矩阵/结果明确报错。
 - 测试/脚本：新增 `tests/core/test_core_stage121.c`（95 行）与 `tests/dynamics/test_dynamics_stage121.c`（406 行），仅使用标准库与既有测试框架；未修改 Python 比较脚本、官方运行脚本或既有容差；无第三方依赖。
+
+## 阶段122 隐式动力数值实现登记
+
+- 新增 `ccx_solid_mass_implicit`（C3D20R 27 点、C3D4 4 点、C3D8R/二维减缩完全积分）与 `ccx_solid_stiffness_implicit`（对应完全积分刚度，不含减缩沙漏），由 `dyn_element_local_matrices` 的 `implicit_solid_mass`/`full_solid_stiffness` 选项接入。普通 `ccx_solid_mass`/`ccx_solid_stiffness` 调用路径与结果不变。
+- `CcxDynamicSystem` 新增 `initial_stiffness` 条目数组与 `implicit_solid_mass` 标志；隐式动力初始加速度组合 `M + scal1*K_full`（`scal1=beta*(dt_in/10)^2*(1+alpha)`）后经既有 SPOOLES 对称稀疏求解器求解，仍只使用 SPOOLES（特征值路径 ARPACK 未改）；C 标准库与 double 索引/计数字段保持，未引入线程/OpenMP/pthread 或其他外部数值库。
+- `DIRECT=NO` 步长增长为标量时间步控制，无额外矩阵分解；`DIRECT`/`DIRECT=YES` 固定步长路径与显式中心差分路径保持原实现。

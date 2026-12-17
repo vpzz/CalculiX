@@ -255,6 +255,20 @@ const CcxQuadraturePoint hex20r_rule_points[] = {
     {{-ccx_inv_sqrt3, ccx_inv_sqrt3, ccx_inv_sqrt3}, 1.0}
 };
 
+/*
+ * 隐式动力计算初始质量/刚度矩阵使用的完全积分规则视图。
+ * 旧程序隐式动力对 C3D20R 采用 3x3x3 完全积分（27 点），
+ * 对 C3D4 采用 4 点完全积分；普通静力、模态与显式路径保持各自规则。
+ */
+const CcxQuadratureRule hex20_full_rule = {
+    (int)(sizeof(hex20_rule_points) / sizeof(hex20_rule_points[0])),
+    hex20_rule_points
+};
+const CcxQuadratureRule tet4_full_rule = {
+    (int)(sizeof(tet4_rule_points) / sizeof(tet4_rule_points[0])),
+    tet4_rule_points
+};
+
 /* 二维三角形、四边形和四面体、六面体的节点自然坐标表。 */
 const double tri3_node_natural[3][3] = {
     {0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}

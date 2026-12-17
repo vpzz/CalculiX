@@ -153,3 +153,17 @@ for CASE in dashpot5 dashpot6; do
         "$OFFICIAL_TEST_DIR/$CASE.dat.ref" "$OUTPUT_DIR/$CASE.dat" \
         "$OFFICIAL_TEST_DIR/$CASE.frd.ref" "$OUTPUT_DIR/$CASE.frd"
 done
+
+# 阶段122：C3D20R 隐式动力、Rayleigh alpha/beta 阻尼与自适应增量 beamimpdy。
+for CASE in beamimpdy1 beamimpdy1nodirect beamimpdy2; do
+    OUTPUT_DIR="$PROJECT_DIR/tests/output/dynamics/$CASE"
+    rm -rf "$OUTPUT_DIR"
+    mkdir -p "$OUTPUT_DIR"
+    (
+        cd "$OUTPUT_DIR"
+        "$CCX_C" "$OFFICIAL_TEST_DIR/$CASE.inp" > run.log
+    )
+    python3 "$SCRIPT_DIR/compare_stage122_dynamics.py" "$CASE" \
+        "$OFFICIAL_TEST_DIR/$CASE.dat.ref" "$OUTPUT_DIR/$CASE.dat" \
+        "$OFFICIAL_TEST_DIR/$CASE.frd.ref" "$OUTPUT_DIR/$CASE.frd"
+done

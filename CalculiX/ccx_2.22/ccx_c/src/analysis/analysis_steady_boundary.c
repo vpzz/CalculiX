@@ -411,7 +411,7 @@ int ccx_steady_solve_static_particular(const CcxModel *model,
         }
         dyn_element_global_dofs(element, global_dof);
         status = dyn_element_local_matrices(
-            model, element, local_k, NULL, NULL, error);
+            model, element, local_k, NULL, NULL, 0, NULL, error);
         if (status != CCX_OK) {
             goto cleanup;
         }
@@ -616,7 +616,7 @@ int ccx_steady_project_mass_vector(const CcxModel *model,
             continue;
         }
         status = dyn_element_local_matrices(
-            model, element, NULL, local_m, NULL, error);
+            model, element, NULL, local_m, NULL, 0, NULL, error);
         if (status != CCX_OK) {
             goto failure;
         }

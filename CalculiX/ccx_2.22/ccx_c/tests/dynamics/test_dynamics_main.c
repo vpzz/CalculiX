@@ -100,6 +100,9 @@ int main(int argc, char *argv[])
     test_stage121_modal_dashpot_sdof();
     test_stage121_modal_dashpot_coupled_damping();
     test_stage121_modal_dashpot_adaptive_and_errors();
+    test_stage122_c3d20r_implicit_mass();
+    test_stage122_c3d20r_implicit_dynamic();
+    test_stage122_adaptive_and_rayleigh();
     if (g_dyn_failures == 0) {
         printf("结构动力学测试通过：%d 项检查\n", g_dyn_checks);
     } else {

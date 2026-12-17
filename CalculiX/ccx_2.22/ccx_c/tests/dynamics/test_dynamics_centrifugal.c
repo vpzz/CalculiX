@@ -238,7 +238,7 @@ void test_dynamics_centrifugal_truss_response(void)
         "*BOUNDARY\n1,1,3\n2,2,3\n";
     static const char *const constant_step =
         "*STEP\n"
-        "*DYNAMIC,ALPHA=0.\n"
+        "*DYNAMIC,ALPHA=0.,DIRECT\n"
         "0.001,0.05\n"
         "*DLOAD\n"
         "EALL,CENTRIF,3.,0.,0.,0.,0.,0.,1.\n"
@@ -312,7 +312,7 @@ void test_dynamics_centrifugal_truss_response(void)
     /* 振幅斜坡：与同幅值、同曲线的等价节点集中力响应一致。 */
     snprintf(text, sizeof(text),
              "%s*AMPLITUDE,NAME=RAMP\n0.,0.\n0.05,1.\n"
-             "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.05\n"
+             "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.05\n"
              "*DLOAD,AMPLITUDE=RAMP\n"
              "EALL,CENTRIF,3.,0.,0.,0.,0.,0.,1.\n*END STEP\n",
              base);
@@ -330,7 +330,7 @@ void test_dynamics_centrifugal_truss_response(void)
 
     snprintf(text, sizeof(text),
              "%s*AMPLITUDE,NAME=RAMP\n0.,0.\n0.05,1.\n"
-             "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.05\n"
+             "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.05\n"
              "*CLOAD,AMPLITUDE=RAMP\n2,1,4.\n*END STEP\n",
              base);
     ccx_error_init(&error);
@@ -354,7 +354,7 @@ void test_dynamics_centrifugal_truss_response(void)
     snprintf(text, sizeof(text),
              "%s*INITIAL CONDITIONS,TYPE=DISPLACEMENT\n2,1,0.1\n"
              "*INITIAL CONDITIONS,TYPE=VELOCITY\n2,1,1.\n"
-             "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.05\n"
+             "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.05\n"
              "*DLOAD\nEALL,CENTRIF,3.,0.,0.,0.,0.,0.,1.\n"
              "*END STEP\n",
              base);
@@ -381,7 +381,7 @@ void test_dynamics_centrifugal_truss_response(void)
     snprintf(text, sizeof(text),
              "%s*DAMPING,ALPHA=2.\n"
              "*INITIAL CONDITIONS,TYPE=VELOCITY\n2,1,0.5\n"
-             "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.05\n"
+             "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.05\n"
              "*DLOAD\nEALL,CENTRIF,3.,0.,0.,0.,0.,0.,1.\n"
              "*END STEP\n",
              base);
@@ -392,7 +392,7 @@ void test_dynamics_centrifugal_truss_response(void)
     snprintf(text, sizeof(text),
              "%s*DAMPING,ALPHA=2.\n"
              "*INITIAL CONDITIONS,TYPE=VELOCITY\n2,1,0.5\n"
-             "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.05\n"
+             "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.05\n"
              "*CLOAD\n2,1,4.\n*END STEP\n",
              base);
     ccx_error_init(&error);
@@ -418,7 +418,7 @@ void test_dynamics_centrifugal_truss_response(void)
     snprintf(text, sizeof(text),
              "%s*STEP\n*STATIC\n*DLOAD\n"
              "EALL,CENTRIF,3.,0.,0.,0.,0.,0.,1.\n*END STEP\n"
-             "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.05\n*END STEP\n",
+             "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.05\n*END STEP\n",
              base);
     status = run_dyn_case("dyn_centrif_truss_preload.inp", text, &model,
                           &spec, &result, &error);
@@ -538,25 +538,25 @@ void test_dynamics_centrifugal_element_loads(void)
         "*STEP\n*STATIC\n*DLOAD\n"
         "EALL,CENTRIF,3.,0.,0.,0.,0.,0.,1.\n*END STEP\n";
     static const char *const solid_dynamic_step =
-        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.01\n*DLOAD\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.01\n*DLOAD\n"
         "EALL,CENTRIF,3.,0.,0.,0.,0.,0.,1.\n*END STEP\n";
     static const char *const cax_static_step =
         "*STEP\n*STATIC\n*DLOAD\n"
         "EALL,CENTRIF,3.,0.,0.,0.,0.,1.,0.\n*END STEP\n";
     static const char *const cax_dynamic_step =
-        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.01\n*DLOAD\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.01\n*DLOAD\n"
         "EALL,CENTRIF,3.,0.,0.,0.,0.,1.,0.\n*END STEP\n";
     static const char *const beam_static_step =
         "*STEP\n*STATIC\n*DLOAD\n"
         "EALL,CENTRIF,3.,0.,0.,0.,0.,0.,1.\n*END STEP\n";
     static const char *const beam_dynamic_step =
-        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.01\n*DLOAD\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.01\n*DLOAD\n"
         "EALL,CENTRIF,3.,0.,0.,0.,0.,0.,1.\n*END STEP\n";
     static const char *const shell_static_step =
         "*STEP\n*STATIC\n*DLOAD\n"
         "EALL,CENTRIF,3.,0.,0.,0.,0.,0.,1.\n*END STEP\n";
     static const char *const shell_dynamic_step =
-        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.01\n*DLOAD\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.01\n*DLOAD\n"
         "EALL,CENTRIF,3.,0.,0.,0.,0.,0.,1.\n*END STEP\n";
     char prefix[4096];
     double force[3];
@@ -647,7 +647,7 @@ void test_dynamics_centrifugal_output(void)
         "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n0.5\n"
         "*BOUNDARY\n1,1,3\n2,2,3\n";
     static const char *const step =
-        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.02\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.02\n"
         "*DLOAD\nEALL,CENTRIF,3.,0.,0.,0.,0.,0.,1.\n"
         "*NODE FILE\nU,V,ROT,NT,RF\n"
         "*NODE PRINT\nU,V,ROT,NT,RF\n"
@@ -656,7 +656,7 @@ void test_dynamics_centrifugal_output(void)
     static const char *const amplitude_prefix =
         "*AMPLITUDE,NAME=HALF\n0.,0.5\n1.,0.5\n";
     static const char *const amplitude_step =
-        "*STEP\n*DYNAMIC,ALPHA=0.\n0.001,0.02\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.001,0.02\n"
         "*DLOAD,AMPLITUDE=HALF\nEALL,CENTRIF,3.,0.,0.,0.,0.,0.,1.\n"
         "*NODE PRINT\nU\n*EL PRINT\nCENT\n*END STEP\n";
     char text[8192];
@@ -793,17 +793,17 @@ void test_dynamics_dsload_pressure(void)
         "*SURFACE,NAME=TOP\n1,S2\n"
         "*BOUNDARY\nX0,1,1\nY0,2,2\nZ0,3,3\n";
     static const char *const constant_step =
-        "*STEP\n*DYNAMIC,ALPHA=0.\n0.0025,0.05\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.0025,0.05\n"
         "*DSLOAD\nTOP,P,10.\n"
         "*NODE PRINT,NSET=NALL\nU,RF\n*END STEP\n";
     static const char *const dload_step =
-        "*STEP\n*DYNAMIC,ALPHA=0.\n0.0025,0.05\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.0025,0.05\n"
         "*DLOAD\n1,P2,10.\n"
         "*NODE PRINT,NSET=NALL\nU,RF\n*END STEP\n";
     static const char *const amplitude_prefix =
         "*AMPLITUDE,NAME=HALF\n0.,0.5\n1.,0.5\n";
     static const char *const amplitude_step =
-        "*STEP\n*DYNAMIC,ALPHA=0.\n0.0025,0.05\n"
+        "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.0025,0.05\n"
         "*DSLOAD,AMPLITUDE=HALF\nTOP,P,10.\n"
         "*NODE PRINT,NSET=NALL\nU,RF\n*END STEP\n";
     char text[4096];

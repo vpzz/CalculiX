@@ -162,6 +162,9 @@ void test_stage120_modal_timepoints_blocks(void);
 void test_stage121_modal_dashpot_sdof(void);
 void test_stage121_modal_dashpot_coupled_damping(void);
 void test_stage121_modal_dashpot_adaptive_and_errors(void);
+void test_stage122_c3d20r_implicit_mass(void);
+void test_stage122_c3d20r_implicit_dynamic(void);
+void test_stage122_adaptive_and_rayleigh(void);
 int run_steady_case(const char *name, const char *text, CcxModel *model,
                     CcxAnalysisSpec *spec, CcxSteadyStateResult *result,
                     CcxEigenResult *modes, CcxError *error);

@@ -165,6 +165,23 @@ const CcxQuadratureRule *solid_load_quadrature(CcxElementType type)
 }
 
 /*
+ * 返回隐式动力初始矩阵装配使用的实体积分规则。
+ * type：单元类型。旧程序隐式动力把 C3D20R 与 C3D4 的质量和初始刚度
+ * 按完全积分装配（分别 27 点与 4 点），而增量内刚度仍按减缩积分；
+ * 其他单元沿用质量/体力规则。返回值：积分规则只读视图，无效类型返回 NULL。
+ */
+const CcxQuadratureRule *solid_implicit_mass_quadrature(CcxElementType type)
+{
+    if (type == CCX_ELEMENT_C3D20R) {
+        return &hex20_full_rule;
+    }
+    if (type == CCX_ELEMENT_C3D4) {
+        return &tet4_full_rule;
+    }
+    return solid_load_quadrature(type);
+}
+
+/*
  * 计算积分点的轴对称半径和体积权重。
  * geometry：实体单元几何；shape：当前积分点形状函数；rule_weight：积分规则
  * 权重；volume_weight：输出体积（二维为面积乘厚度或 2*pi*r）权重；radius：输出

@@ -336,6 +336,7 @@ DYNAMICS_TEST_SOURCES = \
 	tests/dynamics/test_dynamics_stage117.c \
 	tests/dynamics/test_dynamics_stage120.c \
 	tests/dynamics/test_dynamics_stage121.c \
+	tests/dynamics/test_dynamics_stage122.c \
 	tests/dynamics/test_dynamics_main.c
 DYNAMICS_TEST_BIN = $(TEST_DIR)/test_dynamics
 BEAM_SECTION_TEST_SOURCE = tests/beam_section/test_beam_section.c

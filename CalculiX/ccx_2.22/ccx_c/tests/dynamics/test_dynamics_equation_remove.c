@@ -19,7 +19,7 @@ static int run_dynamic_equation_remove(const char *name,
         "*EQUATION\n2\n3,2,1.,2,2,-1.\n"
         "*BOUNDARY\n1,1,6\n2,1,1\n2,3,3\n3,1,1\n3,3,3\n"
         "*STEP\n*STATIC\n*CLOAD\n3,2,100.\n*END STEP\n"
-        "*STEP\n*DYNAMIC,ALPHA=0.\n0.0005,0.05\n%s"
+        "*STEP\n*DYNAMIC,ALPHA=0.,DIRECT\n0.0005,0.05\n%s"
         "*NODE PRINT,NSET=NALL\nU\n*END STEP\n",
         remove_block);
     if (length < 0 || (size_t)length >= sizeof(text)) {
