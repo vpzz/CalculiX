@@ -12,6 +12,7 @@ SCALE_FACTOR = 1.0e-5
 SECTION_PRINT_CASES = (
     "coupling1", "coupling2", "coupling6", "coupling7", "coupling8",
     "coupling9", "coupling10", "coupling11", "coupling12",
+    "coupling3", "cyl",
 )
 
 

@@ -89,6 +89,7 @@ int main(int argc, char **argv)
     test_section_print_lifecycle();
     test_distributing_coupling_parser();
     test_distributing_coupling_errors();
+    test_kinematic_orientation_parser();
     test_perturbation_parser();
     test_stage90_coupling_orientation_parser();
     test_stage90_distributing_coupling_parser();

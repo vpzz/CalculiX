@@ -881,3 +881,9 @@
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；仍只使用 SPOOLES、ARPACK 与 C 标准库（`sqrt`/`fabs`/`isfinite`/`malloc`/`realloc`/`free`/`memcpy`/`memset`/`snprintf` 等）。梁预紧复用阶段108 `analysis_resolve_dependency_system_general` 的整体依赖块 Gauss-Jordan 消元，无新增矩阵求解器或迭代算法；圆整/归一化与依赖分量排序为固定 3 分量 O(1) 操作。
 - 内存与所有权：`CcxPretensionSection` 新增梁预紧元数据字段（无额外动态数组），梁预紧 `copy_original`/`copy_nodes` 保持 NULL；`CcxAnalysisSpec` 新增 `node_print_requests` 动态数组与容量字段，由 `ccx_analysis_spec_add_node_print_request` 按需扩容，`ccx_analysis_spec_free` 释放，第二分析步复位计数；`CcxElement.removed` 为标量标志。索引/计数 64 位整数、实数 double、字节数 `size_t` 保持。
 - 测试/脚本：新增 `tests/core/test_core_pretension_beam.c`（207 行）、`tests/structures/test_structures_pretension_beam.c`（204 行），扩展 `tests/compare_pretension_examples.py`（284 行，Python 标准库），均无第三方依赖；官方脚本仅将 `pret3` 加入既有 pret 循环，未修改既有比较容差。
+
+## 阶段110 局部方向运动耦合数值实现登记
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；仍只使用 SPOOLES、ARPACK 与 C 标准库（`sqrt`/`fabs`/`isfinite`/`memset`/`snprintf` 等）。新实现只含方向基向量归一化/叉积、1～3 阶局部行矩阵列主元选择、2x2/3x3 行列式与伴随矩阵（`coupling_cofactor3` 与显式闭式公式），全部为固定维数 O(1) 运算，无新增矩阵求解器或迭代算法；线性静力非零指定位移复用既有依赖自由度展开、常数偏移 RHS 与位移重构，无新增数值库调用。
+- 内存与所有权：新增函数只在栈上使用固定 3x3/9 项局部数组，方程项由既有 `ccx_model_add_equation` 分配并由模型释放，不新增模型动态数组或公共结构体字段；索引/计数保持 64 位整数与 `size_t`，实数保持 double。
+- 测试/脚本：新增 `tests/core/test_core_stage110.c`（222 行）、`tests/structures/test_structures_stage110.c`（408 行），扩展 `tests/compare_coupling_examples.py`（185 行，仅 Python 标准库）并在 `tests/run_official_structures.sh` 追加 `coupling3`/`cyl`；无第三方依赖，既有比较容差未修改。

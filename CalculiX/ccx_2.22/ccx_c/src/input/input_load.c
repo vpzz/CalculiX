@@ -979,6 +979,11 @@ int parse_kinematic_data(CcxParserState *state, char *fields[],
                       "*KINEMATIC 自由度范围必须位于 1 到 6");
         return state->error->code;
     }
+    if (state->coupling_orientation_index != CCX_INDEX_NONE && last > 3) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "方向运动耦合仅支持平动自由度 1 到 3");
+        return state->error->code;
+    }
     for (d = (int)first; d <= (int)last; ++d) {
         if (state->kinematic_dofs[d - 1]) {
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
@@ -1504,12 +1509,6 @@ int handle_kinematic(CcxParserState *state, const CcxKeyword *keyword)
     if (!state->coupling_pending) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*KINEMATIC 必须紧跟在 *COUPLING 之后");
-        return state->error->code;
-    }
-    if (state->coupling_orientation_index != CCX_INDEX_NONE) {
-        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "*KINEMATIC 的 ORIENTATION 选项尚未支持；"
-                      "ORIENTATION 仅允许用于 *COUPLING,*DISTRIBUTING");
         return state->error->code;
     }
     state->coupling_pending = 0;

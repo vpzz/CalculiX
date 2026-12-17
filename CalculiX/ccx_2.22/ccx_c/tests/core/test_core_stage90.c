@@ -80,7 +80,7 @@ void test_stage90_coupling_orientation_parser(void)
              "*COUPLING,REF NODE=9,SURFACE=S1,CONSTRAINT NAME=C1,"
              "ORIENTATION=OR1\n*KINEMATIC\n4,4\n*STEP\n*STATIC\n*END STEP\n",
              stage90_base);
-    expect_parse_failure("s90_orient_kinematic.inp", text, "KINEMATIC");
+    expect_parse_failure("s90_orient_kinematic.inp", text, "平动");
     snprintf(text, sizeof(text),
              "%s*DISTRIBUTION,NAME=D1\n0.,1.,0.,-1.,0.,0.\n"
              "*ORIENTATION,NAME=OD\nD1\n"

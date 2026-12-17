@@ -848,125 +848,156 @@ static int finish_block(CcxParserState *state)
             state->block_data_count = 0;
             return status;
         }
-        surface = &state->model->surfaces[state->coupling_surface];
-        ref_node = &state->model->nodes[state->coupling_ref_node];
         has_rotation = state->kinematic_dofs[3] ||
                        state->kinematic_dofs[4] ||
                        state->kinematic_dofs[5];
-        if (has_rotation) {
+        if (state->coupling_orientation_index != CCX_INDEX_NONE) {
+            int local_dof_mask = 0;
+
+            if (has_rotation) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, line,
+                              "方向运动耦合仅支持平动自由度 1 到 3");
+                status = state->error->code;
+            }
+            for (d = 0; d < 3; ++d) {
+                if (state->kinematic_dofs[d]) {
+                    local_dof_mask |= 1 << d;
+                }
+            }
+            if (status == CCX_OK) {
+                status = ccx_model_add_kinematic_orientation_equations(
+                    state->model, state->coupling_ref_node,
+                    state->coupling_surface,
+                    state->coupling_orientation_index, local_dof_mask,
+                    state->error);
+                if (status != CCX_OK) {
+                    stamp_error_line(state);
+                }
+            }
+        } else {
+            surface = &state->model->surfaces[state->coupling_surface];
+            ref_node = &state->model->nodes[state->coupling_ref_node];
+            if (has_rotation) {
+                for (node_pos = 0;
+                     node_pos < (int)surface->node_count && status == CCX_OK;
+                     ++node_pos) {
+                    ccx_int node_index = surface->node_indices[node_pos];
+
+                    if (node_index == state->coupling_ref_node) {
+                        continue;
+                    }
+                    if (!kinematic_node_has_rotation(state->model,
+                                                     node_index)) {
+                        ccx_error_set(
+                            state->error, CCX_ERR_UNSUPPORTED, line,
+                            "耦合表面节点 %" PRId64
+                            " 不支持转动自由度（仅支持梁或壳等 6 自由度节点）",
+                            state->model->nodes[node_index].id);
+                        status = state->error->code;
+                    }
+                }
+            }
             for (node_pos = 0;
                  node_pos < (int)surface->node_count && status == CCX_OK;
                  ++node_pos) {
                 ccx_int node_index = surface->node_indices[node_pos];
-
+                const CcxNode *node;
+                double r[3];
                 if (node_index == state->coupling_ref_node) {
                     continue;
                 }
-                if (!kinematic_node_has_rotation(state->model,
-                                                 node_index)) {
-                    ccx_error_set(
-                        state->error, CCX_ERR_UNSUPPORTED, line,
-                        "耦合表面节点 %" PRId64
-                        " 不支持转动自由度（仅支持梁或壳等 6 自由度节点）",
-                        state->model->nodes[node_index].id);
-                    status = state->error->code;
+                node = &state->model->nodes[node_index];
+                for (d = 0; d < 3; ++d) {
+                    r[d] = node->xyz[d] - ref_node->xyz[d];
                 }
-            }
-        }
-        for (node_pos = 0;
-             node_pos < (int)surface->node_count && status == CCX_OK;
-             ++node_pos) {
-            ccx_int node_index = surface->node_indices[node_pos];
-            const CcxNode *node;
-            double r[3];
-            if (node_index == state->coupling_ref_node) {
-                continue;
-            }
-            node = &state->model->nodes[node_index];
-            for (d = 0; d < 3; ++d) {
-                r[d] = node->xyz[d] - ref_node->xyz[d];
-            }
-            for (d = 0; d < 3 && status == CCX_OK; ++d) {
-                CcxMpcTerm terms[5];
-                int term_count = 0;
-                if (!state->kinematic_dofs[d]) {
-                    continue;
-                }
-                terms[term_count].node_index = node_index;
-                terms[term_count].dof = d + 1;
-                terms[term_count].coefficient = 1.0;
-                ++term_count;
-                terms[term_count].node_index = state->coupling_ref_node;
-                terms[term_count].dof = d + 1;
-                terms[term_count].coefficient = -1.0;
-                ++term_count;
-                if (d == 0) {
-                    if (r[2] != 0.0) {
-                        terms[term_count].node_index = state->coupling_ref_node;
-                        terms[term_count].dof = 5;
-                        terms[term_count].coefficient = -r[2];
-                        ++term_count;
+                for (d = 0; d < 3 && status == CCX_OK; ++d) {
+                    CcxMpcTerm terms[5];
+                    int term_count = 0;
+                    if (!state->kinematic_dofs[d]) {
+                        continue;
                     }
-                    if (r[1] != 0.0) {
-                        terms[term_count].node_index = state->coupling_ref_node;
-                        terms[term_count].dof = 6;
-                        terms[term_count].coefficient = r[1];
-                        ++term_count;
+                    terms[term_count].node_index = node_index;
+                    terms[term_count].dof = d + 1;
+                    terms[term_count].coefficient = 1.0;
+                    ++term_count;
+                    terms[term_count].node_index = state->coupling_ref_node;
+                    terms[term_count].dof = d + 1;
+                    terms[term_count].coefficient = -1.0;
+                    ++term_count;
+                    if (d == 0) {
+                        if (r[2] != 0.0) {
+                            terms[term_count].node_index =
+                                state->coupling_ref_node;
+                            terms[term_count].dof = 5;
+                            terms[term_count].coefficient = -r[2];
+                            ++term_count;
+                        }
+                        if (r[1] != 0.0) {
+                            terms[term_count].node_index =
+                                state->coupling_ref_node;
+                            terms[term_count].dof = 6;
+                            terms[term_count].coefficient = r[1];
+                            ++term_count;
+                        }
+                    } else if (d == 1) {
+                        if (r[0] != 0.0) {
+                            terms[term_count].node_index =
+                                state->coupling_ref_node;
+                            terms[term_count].dof = 6;
+                            terms[term_count].coefficient = -r[0];
+                            ++term_count;
+                        }
+                        if (r[2] != 0.0) {
+                            terms[term_count].node_index =
+                                state->coupling_ref_node;
+                            terms[term_count].dof = 4;
+                            terms[term_count].coefficient = r[2];
+                            ++term_count;
+                        }
+                    } else {
+                        if (r[1] != 0.0) {
+                            terms[term_count].node_index =
+                                state->coupling_ref_node;
+                            terms[term_count].dof = 4;
+                            terms[term_count].coefficient = -r[1];
+                            ++term_count;
+                        }
+                        if (r[0] != 0.0) {
+                            terms[term_count].node_index =
+                                state->coupling_ref_node;
+                            terms[term_count].dof = 5;
+                            terms[term_count].coefficient = r[0];
+                            ++term_count;
+                        }
                     }
-                } else if (d == 1) {
-                    if (r[0] != 0.0) {
-                        terms[term_count].node_index = state->coupling_ref_node;
-                        terms[term_count].dof = 6;
-                        terms[term_count].coefficient = -r[0];
-                        ++term_count;
-                    }
-                    if (r[2] != 0.0) {
-                        terms[term_count].node_index = state->coupling_ref_node;
-                        terms[term_count].dof = 4;
-                        terms[term_count].coefficient = r[2];
-                        ++term_count;
-                    }
-                } else {
-                    if (r[1] != 0.0) {
-                        terms[term_count].node_index = state->coupling_ref_node;
-                        terms[term_count].dof = 4;
-                        terms[term_count].coefficient = -r[1];
-                        ++term_count;
-                    }
-                    if (r[0] != 0.0) {
-                        terms[term_count].node_index = state->coupling_ref_node;
-                        terms[term_count].dof = 5;
-                        terms[term_count].coefficient = r[0];
-                        ++term_count;
+                    if (term_count >= 2) {
+                        status = ccx_model_add_equation(
+                            state->model, terms, term_count, state->error);
+                        if (status != CCX_OK) {
+                            stamp_error_line(state);
+                        }
                     }
                 }
-                if (term_count >= 2) {
-                    status = ccx_model_add_equation(state->model, terms,
-                                                    term_count, state->error);
+                for (d = 3; d < 6 && status == CCX_OK; ++d) {
+                    CcxMpcTerm terms[2];
+                    int term_count = 0;
+
+                    if (!state->kinematic_dofs[d]) {
+                        continue;
+                    }
+                    terms[term_count].node_index = node_index;
+                    terms[term_count].dof = d + 1;
+                    terms[term_count].coefficient = 1.0;
+                    ++term_count;
+                    terms[term_count].node_index = state->coupling_ref_node;
+                    terms[term_count].dof = d + 1;
+                    terms[term_count].coefficient = -1.0;
+                    ++term_count;
+                    status = ccx_model_add_equation(
+                        state->model, terms, term_count, state->error);
                     if (status != CCX_OK) {
                         stamp_error_line(state);
                     }
-                }
-            }
-            for (d = 3; d < 6 && status == CCX_OK; ++d) {
-                CcxMpcTerm terms[2];
-                int term_count = 0;
-
-                if (!state->kinematic_dofs[d]) {
-                    continue;
-                }
-                terms[term_count].node_index = node_index;
-                terms[term_count].dof = d + 1;
-                terms[term_count].coefficient = 1.0;
-                ++term_count;
-                terms[term_count].node_index = state->coupling_ref_node;
-                terms[term_count].dof = d + 1;
-                terms[term_count].coefficient = -1.0;
-                ++term_count;
-                status = ccx_model_add_equation(state->model, terms,
-                                                term_count, state->error);
-                if (status != CCX_OK) {
-                    stamp_error_line(state);
                 }
             }
         }

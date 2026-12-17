@@ -207,22 +207,22 @@ static ccx_int coupling_find_node_position(const ccx_int *coupling_nodes,
 }
 
 /*
- * 计算参考节点处的方向坐标基，按旧 transformatrix 语义返回方向矩阵。
- * model：模型；orientation_index：方向索引；ref_node_index：参考节点索引；
+ * 计算任意点处的方向坐标基，按旧 transformatrix 语义返回方向矩阵。
+ * model：模型；orientation_index：方向索引；point：整体坐标点；
  * axes：输出 axes[local][g]，第 local 个局部轴在整体方向 g 的分量；
  * error：错误对象。
  * 返回值：成功返回 CCX_OK；方向索引无效、方向引用分布、数值非有限或
  * 坐标系不支持返回相应错误码。矩形方向直接返回存储的方向余弦；圆柱方向
- * 按参考节点坐标构造径向、环向、轴向局部基，节点位于轴上时按旧规则选取
+ * 按 point 坐标构造径向、环向、轴向局部基，点位于轴上时按旧规则选取
  * 与轴向垂直的任意单位向量。
  */
-static int coupling_orientation_axes_at(const CcxModel *model,
-                                        ccx_int orientation_index,
-                                        ccx_int ref_node_index,
-                                        double axes[3][3], CcxError *error)
+static int coupling_orientation_axes_for_point(const CcxModel *model,
+                                               ccx_int orientation_index,
+                                               const double point[3],
+                                               double axes[3][3],
+                                               CcxError *error)
 {
     const CcxOrientation *orientation;
-    const double *point;
     double e1[3];
     double e2[3];
     double e3[3];
@@ -234,10 +234,6 @@ static int coupling_orientation_axes_at(const CcxModel *model,
     if (orientation_index < 0 ||
         orientation_index >= model->orientation_count) {
         ccx_error_set(error, CCX_ERR_MODEL, 0, "耦合方向索引无效");
-        return error->code;
-    }
-    if (ref_node_index < 0 || ref_node_index >= model->node_count) {
-        ccx_error_set(error, CCX_ERR_MODEL, 0, "耦合参考节点索引无效");
         return error->code;
     }
     orientation = &model->orientations[orientation_index];
@@ -265,7 +261,6 @@ static int coupling_orientation_axes_at(const CcxModel *model,
                       "耦合方向坐标系类型不支持：%d", orientation->system);
         return error->code;
     }
-    point = model->nodes[ref_node_index].xyz;
     for (g = 0; g < 3; ++g) {
         e3[g] = orientation->cylindrical_axis[g];
         e1[g] = point[g] - orientation->cylindrical_origin[g];
@@ -309,6 +304,388 @@ static int coupling_orientation_axes_at(const CcxModel *model,
         axes[0][g] = e1[g];
         axes[1][g] = e2[g];
         axes[2][g] = e3[g];
+    }
+    return CCX_OK;
+}
+
+/*
+ * 计算参考节点处的方向坐标基，供分布耦合与方向载荷投影使用。
+ * model：模型；orientation_index：方向索引；ref_node_index：参考节点索引；
+ * axes：输出 axes[local][g]，第 local 个局部轴在整体方向 g 的分量；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK；参考节点索引无效或方向基计算失败返回相应
+ * 错误码。
+ */
+static int coupling_orientation_axes_at(const CcxModel *model,
+                                        ccx_int orientation_index,
+                                        ccx_int ref_node_index,
+                                        double axes[3][3], CcxError *error)
+{
+    if (ref_node_index < 0 || ref_node_index >= model->node_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "耦合参考节点索引无效");
+        return error->code;
+    }
+    return coupling_orientation_axes_for_point(
+        model, orientation_index, model->nodes[ref_node_index].xyz, axes,
+        error);
+}
+
+/*
+ * 计算 3x3 矩阵指定行列位置的代数余子式。
+ * matrix：3x3 矩阵；row、col：待删除的行列索引。
+ * 返回值：代数余子式值。
+ */
+static double coupling_cofactor3(double matrix[3][3], int row,
+                                 int col)
+{
+    int rows[2];
+    int cols[2];
+    int ri = 0;
+    int ci = 0;
+    double minor;
+    int i;
+
+    for (i = 0; i < 3; ++i) {
+        if (i != row) {
+            rows[ri++] = i;
+        }
+        if (i != col) {
+            cols[ci++] = i;
+        }
+    }
+    minor = matrix[rows[0]][cols[0]] * matrix[rows[1]][cols[1]] -
+            matrix[rows[0]][cols[1]] * matrix[rows[1]][cols[0]];
+    return ((row + col) % 2 == 0) ? minor : -minor;
+}
+
+/*
+ * 为选定的局部平动自由度集合选择非奇异依赖全局分量并计算伴随矩阵。
+ * rows：k 个局部轴在整体坐标中的分量，rows[i][g]；k：局部自由度数 1～3；
+ * pivots：输出依赖全局分量索引（0～2），按局部行顺序；det：输出子矩阵
+ * 行列式；adj：输出伴随矩阵，adj[j][i] 作用于第 i 个局部方向的行；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK；局部基退化或非有限返回 CCX_ERR_MODEL。
+ * 单自由度选择绝对值最大的全局分量；两自由度在三个列对中选择行列式
+ * 绝对值最大的列对；三自由度使用全部三个列。局部轴正交时所得依赖
+ * 方程组互不引用，避免在原节点上形成循环依赖。
+ */
+static int coupling_kinematic_pivots(double rows[3][3], int k,
+                                     int pivots[3], double *det,
+                                     double adj[3][3], CcxError *error)
+{
+    int i;
+    int j;
+    int g;
+
+    for (i = 0; i < 3; ++i) {
+        pivots[i] = 0;
+        for (j = 0; j < 3; ++j) {
+            adj[i][j] = 0.0;
+        }
+    }
+    *det = 0.0;
+    if (k == 1) {
+        int best = 0;
+        double best_value = fabs(rows[0][0]);
+
+        for (g = 1; g < 3; ++g) {
+            double value = fabs(rows[0][g]);
+            if (value > best_value) {
+                best_value = value;
+                best = g;
+            }
+        }
+        if (!(best_value > 1.0e-12) || !isfinite(best_value)) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "方向运动耦合局部基退化");
+            return error->code;
+        }
+        pivots[0] = best;
+        *det = rows[0][best];
+        adj[0][0] = 1.0;
+        return CCX_OK;
+    }
+    if (k == 2) {
+        static const int pairs[3][2] = {{0, 1}, {0, 2}, {1, 2}};
+        int best_pair = -1;
+        double best_det = 0.0;
+        double best_abs = 0.0;
+
+        for (i = 0; i < 3; ++i) {
+            int p0 = pairs[i][0];
+            int p1 = pairs[i][1];
+            double d = rows[0][p0] * rows[1][p1] -
+                       rows[0][p1] * rows[1][p0];
+            double magnitude = fabs(d);
+            if (magnitude > best_abs) {
+                best_abs = magnitude;
+                best_det = d;
+                best_pair = i;
+            }
+        }
+        if (best_pair < 0 || !(best_abs > 1.0e-12) ||
+            !isfinite(best_abs)) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "方向运动耦合局部基退化");
+            return error->code;
+        }
+        pivots[0] = pairs[best_pair][0];
+        pivots[1] = pairs[best_pair][1];
+        *det = best_det;
+        adj[0][0] = rows[1][pivots[1]];
+        adj[0][1] = -rows[0][pivots[1]];
+        adj[1][0] = -rows[1][pivots[0]];
+        adj[1][1] = rows[0][pivots[0]];
+        return CCX_OK;
+    }
+    if (k == 3) {
+        double matrix[3][3];
+        double c00;
+        double c01;
+        double c02;
+
+        for (i = 0; i < 3; ++i) {
+            pivots[i] = i;
+            for (g = 0; g < 3; ++g) {
+                matrix[i][g] = rows[i][g];
+                if (!isfinite(matrix[i][g])) {
+                    ccx_error_set(error, CCX_ERR_MODEL, 0,
+                                  "方向运动耦合局部基非有限");
+                    return error->code;
+                }
+            }
+        }
+        c00 = coupling_cofactor3(matrix, 0, 0);
+        c01 = coupling_cofactor3(matrix, 0, 1);
+        c02 = coupling_cofactor3(matrix, 0, 2);
+        *det = matrix[0][0] * c00 + matrix[0][1] * c01 +
+               matrix[0][2] * c02;
+        if (!(fabs(*det) > 1.0e-12) || !isfinite(*det)) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "方向运动耦合局部基退化");
+            return error->code;
+        }
+        for (j = 0; j < 3; ++j) {
+            for (i = 0; i < 3; ++i) {
+                adj[j][i] = coupling_cofactor3(matrix, i, j);
+            }
+        }
+        return CCX_OK;
+    }
+    ccx_error_set(error, CCX_ERR_INPUT, 0,
+                  "方向运动耦合局部自由度数量必须位于 1 到 3");
+    return error->code;
+}
+
+/*
+ * 为 *COUPLING,*KINEMATIC,ORIENTATION= 生成局部方向投影 MPC 方程。
+ * model：模型；ref_node_index：参考节点数组索引；surface_index：耦合表面
+ * 索引；orientation_index：方向索引；local_dof_mask：位 0～2 表示选中的
+ * 局部平动自由度 1～3；error：错误对象。
+ * 返回值：成功返回 CCX_OK；参数无效、方向基退化、方程添加失败返回相应
+ * 错误码。
+ * 对每个非参考表面节点按该节点坐标求局部正交基，对所选局部方向 i
+ * 建立投影约束 e_i·(u_node - u_ref - θ_ref×r)=0；多方向选择时对局部
+ * 行矩阵作列主元消去并生成等价无循环依赖方程，仍然只约束所选局部
+ * 组合而保持未选方向自由度自由。方程直接加在原节点与参考节点自由度上，
+ * 不复制节点；参考节点位于表面时与既有运动耦合同样跳过自身。
+ */
+int ccx_model_add_kinematic_orientation_equations(
+    CcxModel *model, ccx_int ref_node_index, ccx_int surface_index,
+    ccx_int orientation_index, int local_dof_mask, CcxError *error)
+{
+    const CcxSurface *surface;
+    const CcxNode *ref_node;
+    int selected[3];
+    int selected_count = 0;
+    ccx_int node_pos;
+    int local;
+    int g;
+    int i;
+    int j;
+    int status;
+
+    if (model == NULL || error == NULL) {
+        return CCX_ERR_MODEL;
+    }
+    if (ref_node_index < 0 || ref_node_index >= model->node_count ||
+        surface_index < 0 || surface_index >= model->surface_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "方向运动耦合参考节点或表面索引无效");
+        return error->code;
+    }
+    if (orientation_index < 0 ||
+        orientation_index >= model->orientation_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "耦合方向索引无效");
+        return error->code;
+    }
+    if (local_dof_mask <= 0 || (local_dof_mask & ~7) != 0) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "方向运动耦合局部平动自由度掩码无效");
+        return error->code;
+    }
+    for (local = 0; local < 3; ++local) {
+        if ((local_dof_mask & (1 << local)) != 0) {
+            selected[selected_count++] = local;
+        }
+    }
+    surface = &model->surfaces[surface_index];
+    ref_node = &model->nodes[ref_node_index];
+    for (node_pos = 0; node_pos < surface->node_count; ++node_pos) {
+        ccx_int node_index = surface->node_indices[node_pos];
+        const CcxNode *node;
+        double axes[3][3];
+        double rows[3][3];
+        double r[3];
+        double rxe[3][3];
+        int pivots[3];
+        double det;
+        double adj[3][3];
+
+        if (node_index == ref_node_index) {
+            continue;
+        }
+        node = &model->nodes[node_index];
+        status = coupling_orientation_axes_for_point(
+            model, orientation_index, node->xyz, axes, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        for (i = 0; i < selected_count; ++i) {
+            for (g = 0; g < 3; ++g) {
+                rows[i][g] = axes[selected[i]][g];
+                if (!isfinite(rows[i][g])) {
+                    ccx_error_set(error, CCX_ERR_MODEL, 0,
+                                  "方向运动耦合局部轴非有限");
+                    return error->code;
+                }
+            }
+        }
+        for (g = 0; g < 3; ++g) {
+            r[g] = node->xyz[g] - ref_node->xyz[g];
+        }
+        for (i = 0; i < selected_count; ++i) {
+            rxe[i][0] = r[1] * rows[i][2] - r[2] * rows[i][1];
+            rxe[i][1] = r[2] * rows[i][0] - r[0] * rows[i][2];
+            rxe[i][2] = r[0] * rows[i][1] - r[1] * rows[i][0];
+        }
+        status = coupling_kinematic_pivots(rows, selected_count, pivots,
+                                           &det, adj, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        for (j = 0; j < selected_count; ++j) {
+            double coefficients[9];
+            int coefficient_count = 0;
+            double max_abs = fabs(det);
+            double cutoff;
+            CcxMpcTerm terms[9];
+            int term_count = 0;
+            int is_pivot;
+
+            coefficients[coefficient_count++] = det;
+            for (g = 0; g < 3; ++g) {
+                is_pivot = 0;
+                for (i = 0; i < selected_count; ++i) {
+                    if (pivots[i] == g) {
+                        is_pivot = 1;
+                    }
+                }
+                if (is_pivot) {
+                    continue;
+                }
+                {
+                    double value = 0.0;
+                    for (i = 0; i < selected_count; ++i) {
+                        value += adj[j][i] * rows[i][g];
+                    }
+                    coefficients[coefficient_count++] = value;
+                    if (fabs(value) > max_abs) {
+                        max_abs = fabs(value);
+                    }
+                }
+            }
+            for (g = 0; g < 3; ++g) {
+                double value = 0.0;
+                for (i = 0; i < selected_count; ++i) {
+                    value -= adj[j][i] * rows[i][g];
+                }
+                coefficients[coefficient_count++] = value;
+                if (fabs(value) > max_abs) {
+                    max_abs = fabs(value);
+                }
+            }
+            for (g = 0; g < 3; ++g) {
+                double value = 0.0;
+                for (i = 0; i < selected_count; ++i) {
+                    value -= adj[j][i] * rxe[i][g];
+                }
+                coefficients[coefficient_count++] = value;
+                if (fabs(value) > max_abs) {
+                    max_abs = fabs(value);
+                }
+            }
+            if (!isfinite(max_abs)) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "方向运动耦合方程系数非有限");
+                return error->code;
+            }
+            cutoff = 1.0e-12 * (max_abs > 1.0 ? max_abs : 1.0);
+            terms[term_count].node_index = node_index;
+            terms[term_count].dof = pivots[j] + 1;
+            terms[term_count].coefficient = det;
+            ++term_count;
+            coefficient_count = 1;
+            for (g = 0; g < 3; ++g) {
+                is_pivot = 0;
+                for (i = 0; i < selected_count; ++i) {
+                    if (pivots[i] == g) {
+                        is_pivot = 1;
+                    }
+                }
+                if (is_pivot) {
+                    continue;
+                }
+                if (fabs(coefficients[coefficient_count]) > cutoff) {
+                    terms[term_count].node_index = node_index;
+                    terms[term_count].dof = g + 1;
+                    terms[term_count].coefficient =
+                        coefficients[coefficient_count];
+                    ++term_count;
+                }
+                ++coefficient_count;
+            }
+            for (g = 0; g < 3; ++g) {
+                if (fabs(coefficients[coefficient_count]) > cutoff) {
+                    terms[term_count].node_index = ref_node_index;
+                    terms[term_count].dof = g + 1;
+                    terms[term_count].coefficient =
+                        coefficients[coefficient_count];
+                    ++term_count;
+                }
+                ++coefficient_count;
+            }
+            for (g = 0; g < 3; ++g) {
+                if (fabs(coefficients[coefficient_count]) > cutoff) {
+                    terms[term_count].node_index = ref_node_index;
+                    terms[term_count].dof = 4 + g;
+                    terms[term_count].coefficient =
+                        coefficients[coefficient_count];
+                    ++term_count;
+                }
+                ++coefficient_count;
+            }
+            if (term_count < 2) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "方向运动耦合方程项数不足");
+                return error->code;
+            }
+            status = ccx_model_add_equation(model, terms, term_count,
+                                            error);
+            if (status != CCX_OK) {
+                return status;
+            }
+        }
     }
     return CCX_OK;
 }

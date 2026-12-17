@@ -1161,6 +1161,9 @@ int ccx_model_validate_solid_face_surface(const CcxModel *model,
 int ccx_model_add_coupling_definition(CcxModel *model, const char *name,
                                       ccx_int ref_node_index,
                                       int distributing, CcxError *error);
+int ccx_model_add_kinematic_orientation_equations(
+    CcxModel *model, ccx_int ref_node_index, ccx_int surface_index,
+    ccx_int orientation_index, int local_dof_mask, CcxError *error);
 ccx_int ccx_model_find_distributing_coupling(const CcxModel *model,
                                              const char *name);
 ccx_int ccx_model_find_distributing_coupling_by_ref(

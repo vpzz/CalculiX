@@ -507,9 +507,10 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
         return status;
     }
     if (!model->pretension.defined && model->equation_count > 0 &&
-        ccx_model_has_nonzero_constraint(model)) {
+        ccx_model_has_nonzero_constraint(model) &&
+        model->rigid_body_count > 0) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "非零指定位移暂不支持与多点约束或运动耦合同时使用");
+                      "非零指定位移暂不支持与刚性体同时使用");
         return error->code;
     }
     node_dof_count = (size_t)model->node_count * 3;
