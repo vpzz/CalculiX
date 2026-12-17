@@ -88,8 +88,17 @@ void test_perturbation_parser(void)
     expect_parse_failure("perturbation_buckle.inp", text,
                          "分析步只支持 *FREQUENCY");
     snprintf(text, sizeof(text), "%s%s%s", prefix, preload, storage_step);
-    expect_parse_failure("perturbation_storage.inp", text,
-                         "PERTURBATION 不支持 *FREQUENCY,STORAGE=YES");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("perturbation_storage.inp", text, &model, &spec,
+                             &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(spec.perturbation == 1 && spec.frequency_storage == 1 &&
+              spec.has_preload == 1 && spec.has_frequency == 1,
+          "*STEP,PERTURBATION 应允许 *FREQUENCY,STORAGE=YES 扰动频率存储");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
     expect_parse_failure("perturbation_previous_nonstatic.inp",
                          frequency_storage_previous, "线性静力预载步");
     snprintf(text, sizeof(text), "%s%s%s", prefix, preload, with_value);

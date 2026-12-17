@@ -1012,8 +1012,18 @@ static int modal_validate_common(const CcxModel *model,
         return error->code;
     }
     if (spec->has_preload) {
+        if (!spec->perturbation) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "模态动力暂不支持非扰动静力预载步作为初始状态");
+            return error->code;
+        }
+    }
+    if (spec->perturbation &&
+        (spec->initial_displacement_count > 0 ||
+         spec->initial_velocity_count > 0)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "模态动力暂不支持静力预载步作为初始状态");
+                      "扰动模态动力初始位移与速度取零，不支持 "
+                      "*INITIAL CONDITIONS 位移/速度记录");
         return error->code;
     }
     if (spec->nlgeom) {
@@ -1505,7 +1515,7 @@ int ccx_analyze_modal_dynamic(const CcxModel *model,
     frequency_spec.has_dynamic = 0;
     frequency_spec.has_modal_dynamic = 0;
     frequency_spec.has_previous_modal_dynamic = 0;
-    frequency_spec.has_preload = 0;
+    frequency_spec.has_preload = spec->has_preload;
     frequency_spec.nlgeom = 0;
     frequency_spec.frequency_storage = 1;
     frequency_spec.step_max_increments = 0;
@@ -1623,16 +1633,27 @@ int ccx_analyze_modal_dynamic(const CcxModel *model,
         }
         final_step_number = 3;
     } else {
-        status = modal_run_step(model, spec, modes, omega, q, v, 0.0, 2, 1,
-                                result, &step_increment, &step_min, &step_max,
-                                error);
+        if (spec->has_preload) {
+            double preload_offset = spec->preload_print.step_time;
+            int use_initial = spec->perturbation ? 0 : 1;
+
+            status = modal_run_step(model, spec, modes, omega, q, v,
+                                    preload_offset, 3, use_initial, result,
+                                    &step_increment, &step_min, &step_max,
+                                    error);
+            final_step_number = 3;
+        } else {
+            status = modal_run_step(model, spec, modes, omega, q, v, 0.0, 2,
+                                    1, result, &step_increment, &step_min,
+                                    &step_max, error);
+            final_step_number = 2;
+        }
         if (status != CCX_OK) {
             goto cleanup;
         }
         total_increment = step_increment;
         min_time_step = step_min;
         max_time_step = step_max;
-        final_step_number = 2;
     }
     if (result->dynamic_output_count <= 0) {
         ccx_error_set(error, CCX_ERR_SOLVER, 0, "模态动力分析没有生成结果快照");

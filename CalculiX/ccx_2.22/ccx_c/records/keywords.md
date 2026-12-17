@@ -387,3 +387,10 @@
 
 - `*SURFACE,TYPE=NODE` / `TYPE=ELEMENT`、`*CONTACT PAIR,TYPE=NODE TO SURFACE`、`*SURFACE BEHAVIOR`、`*CLEARANCE`：关键字与选项解析规则不变；从节点面积改按旧程序外部面/单元面权重及主面局部 Jacobian 回退计算；`LINEAR` 扩展与 `TABULAR` 的 `c0*sqrt(slave_area)` 阈值使用原始从面面积（原始面积为零时阈值 `1e-10`），`EXPONENTIAL` 阈值不依赖面积；无新增关键字/选项。
 - `*STEP,NLGEOM` 与非 NLGEOM 路径：三维小应变采用参考构型面积和冻结的参考投影，三维 NLGEOM 每次装配刷新当前构型面积；二维/轴对称及面面接触关键字路径保持，所有既有未支持选项/组合报错规则保持。历史关键字表原文保留。
+
+## 阶段117 几何非线性预载扰动频率/模态动力关键字更新
+
+- `*STEP,NLGEOM`：允许作为第一静力预载步并接续第二分析步；预载快照保存 NLGEOM 标记、`*STATIC` 时间/增量控制、`*STEP,INC` 上限与预载步时间，预载后仅允许 `*FREQUENCY`（普通或 `PERTURBATION`）或存储频率后的 `*STEP,PERTURBATION *MODAL DYNAMIC`；第二分析步再次 `NLGEOM`、预载后 `*STATIC`/`*DYNAMIC`/`*BUCKLE`/`*STEADY STATE DYNAMICS`、含材料非线性/接触/绑定/非线性弹簧/振幅的预载均明确报错。
+- `*STEP,PERTURBATION`：`*FREQUENCY` 支持 `STORAGE=YES`/`NO`（取消原 STORAGE=YES 拒绝）；第二分析步扰动仍要求前一静态预载步，第三分析步扰动模态动力要求前一已结束 `*FREQUENCY,STORAGE=YES` 且扰动标记与存储频率步一致；`*MODAL DYNAMIC` 扰动步允许且初始扰动取零，拒绝 `*INITIAL CONDITIONS` 位移/速度；扰动静态/动力/屈曲/稳态仍拒绝。
+- `*FREQUENCY`：预载后普通频率步（无 PERTURBATION）接受并保存 `frequency_perturbation=0`；`*STATIC` 数据行总时间同步写入 `step_time`，预载模态动力输出时间包含预载步时间；既有频率参数、模态数、频率窗与 `STORAGE` 规则保持。
+- `*MODAL DYNAMIC`：新增预载扰动路径，预载后非扰动 `*MODAL DYNAMIC` 明确报错；多步模态动力既有频率存储步后两个模态动力步规则保持，第三分析步现在也接受“静态预载→频率存储→模态动力”三步序列；`*INITIAL CONDITIONS` 在扰动模态动力下明确拒绝。历史关键字表原文保留。

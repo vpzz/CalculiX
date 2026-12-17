@@ -296,6 +296,7 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
     CcxShellGeometry shell_geometry;
     CcxMaterial eigen_material;
     int is_buckling;
+    int preload_nlgeom;
     int status;
     int a;
     int b;
@@ -307,6 +308,12 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
     ccx_static_result_init(&pre_result);
     ccx_static_result_init(&ref_result);
     is_buckling = spec->has_buckle;
+    preload_nlgeom = (spec->has_preload && spec->preload_nlgeom) ? 1 : 0;
+    if (is_buckling && preload_nlgeom) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "NLGEOM 静力预载仅支持频率或模态动力分析，不支持屈曲");
+        return error->code;
+    }
     if (ccx_model_has_membrane(model)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "薄膜单元仅支持静力分析（线性静力或 *STEP,NLGEOM），"
@@ -477,6 +484,30 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
         preload_model.dload_count = spec->preload_dload_count;
         ccx_analysis_apply_preload_equations(spec, &preload_model);
         ccx_analysis_apply_preload_constraints(spec, &preload_model);
+        preload_spec.nlgeom = preload_nlgeom;
+        preload_spec.perturbation = 0;
+        preload_spec.has_static = 1;
+        preload_spec.has_frequency = 0;
+        preload_spec.has_buckle = 0;
+        preload_spec.has_dynamic = 0;
+        preload_spec.has_modal_dynamic = 0;
+        preload_spec.has_steady_state = 0;
+        preload_spec.has_preload = 0;
+        preload_spec.preload_nlgeom = 0;
+        if (preload_nlgeom) {
+            preload_spec.step_time = spec->preload_print.step_time;
+            preload_spec.static_initial_increment =
+                spec->preload_static_initial_increment;
+            preload_spec.static_time_period =
+                spec->preload_static_time_period;
+            preload_spec.static_min_increment =
+                spec->preload_static_min_increment;
+            preload_spec.static_max_increment =
+                spec->preload_static_max_increment;
+            preload_spec.static_direct = spec->preload_static_direct;
+            preload_spec.step_max_increments =
+                spec->preload_step_max_increments;
+        }
         preload_spec.temperatures = spec->preload_temperatures;
         preload_spec.temperature_count = spec->preload_temperature_count;
         status = ccx_analyze_static(&preload_model, &preload_spec,
@@ -645,6 +676,15 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
         if (status != CCX_OK) {
             goto cleanup;
         }
+        if (preload_nlgeom) {
+            memset(stiffness, 0, dof_size * sizeof(*stiffness));
+            status = ccx_eigen_preload_nlgeom_tangent(
+                model, (ccx_int)i, spec, &pre_result, temperature_total,
+                stiffness, error);
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
+        }
         status = assemble_element_stiffness(
             stiffness, local_dof_count, global_dof, free_index, expansions,
             &entries_a, &entry_count_a, &entry_capacity_a, diagonal_a, error);
@@ -680,7 +720,7 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
         }
         if (info->category != CCX_CATEGORY_SPRING &&
             info->category != CCX_CATEGORY_DASHPOT) {
-            if (spec->has_preload) {
+            if (spec->has_preload && !preload_nlgeom) {
                 memset(geometric, 0, dof_size * sizeof(*geometric));
                 if (info->category == CCX_CATEGORY_TRUSS) {
                     status = ccx_truss_geometric_stiffness(

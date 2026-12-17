@@ -128,3 +128,14 @@ mkdir -p "$OUTPUT_DIR"
 )
 python3 "$SCRIPT_DIR/compare_beamfsh1_examples.py" beamfsh1 \
     "$OFFICIAL_TEST_DIR/beamfsh1.dat.ref" "$OUTPUT_DIR/beamfsh1.dat"
+
+# 阶段117：NLGEOM 静力预载后的扰动频率/模态动力 beamdynamic2。
+OUTPUT_DIR="$PROJECT_DIR/tests/output/dynamics/beamdynamic2"
+rm -rf "$OUTPUT_DIR"
+mkdir -p "$OUTPUT_DIR"
+(
+    cd "$OUTPUT_DIR"
+    "$CCX_C" "$OFFICIAL_TEST_DIR/beamdynamic2.inp" > run.log
+)
+python3 "$SCRIPT_DIR/compare_modal_dynamic_examples.py" beamdynamic2 \
+    "$OFFICIAL_TEST_DIR/beamdynamic2.dat.ref" "$OUTPUT_DIR/beamdynamic2.dat"

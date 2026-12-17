@@ -134,6 +134,7 @@ int parse_static_data(CcxParserState *state, char *fields[], int count)
     state->spec->static_time_period = period;
     state->spec->static_min_increment = minimum;
     state->spec->static_max_increment = maximum;
+    state->spec->step_time = period;
     return CCX_OK;
 }
 
@@ -396,6 +397,13 @@ static int snapshot_preload(CcxParserState *state)
     CcxModel *model = state->model;
     int status;
 
+    spec->preload_nlgeom = spec->nlgeom;
+    spec->preload_static_initial_increment = spec->static_initial_increment;
+    spec->preload_static_time_period = spec->static_time_period;
+    spec->preload_static_min_increment = spec->static_min_increment;
+    spec->preload_static_max_increment = spec->static_max_increment;
+    spec->preload_static_direct = spec->static_direct;
+    spec->preload_step_max_increments = spec->step_max_increments;
     if (model->load_count > 0) {
         spec->preload_loads = (CcxLoad *)malloc(
             (size_t)model->load_count * sizeof(*spec->preload_loads));
@@ -714,7 +722,10 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
                           "第二分析步");
             return state->error->code;
         }
-        if (!state->spec->has_static) {
+        if (!state->spec->has_static &&
+            !(state->spec->step_count == 2 &&
+              state->spec->has_frequency && state->spec->frequency_storage &&
+              state->spec->has_preload)) {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                           "*STEP,PERTURBATION 的前一分析步必须是线性静力"
                           "预载步");
@@ -722,17 +733,34 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
         }
     }
     if (state->spec->step_count == 2) {
-        if (!state->spec->previous_frequency_storage ||
-            !state->spec->has_modal_dynamic ||
-            !state->spec->step_closed) {
+        if (!state->spec->step_closed) {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "第三个分析步只能接在频率存储步后的已结束 "
-                          "*MODAL DYNAMIC 分析步之后");
+                          "第三个分析步的前一分析步必须已结束");
             return state->error->code;
         }
-        status = snapshot_modal_dynamic(state);
-        if (status != CCX_OK) {
-            return status;
+        if (state->spec->has_modal_dynamic) {
+            if (!state->spec->previous_frequency_storage) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED,
+                              state->line,
+                              "第三个分析步只能接在频率存储步后的已结束 "
+                              "*MODAL DYNAMIC 分析步之后");
+                return state->error->code;
+            }
+            status = snapshot_modal_dynamic(state);
+            if (status != CCX_OK) {
+                return status;
+            }
+        } else if (state->spec->has_frequency &&
+                   state->spec->frequency_storage) {
+            state->spec->previous_frequency_storage = 1;
+            state->spec->previous_frequency_perturbation =
+                state->spec->frequency_perturbation;
+        } else {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "第三个分析步只能接在已结束的 "
+                          "*FREQUENCY,STORAGE=YES 或 *MODAL DYNAMIC 分析步"
+                          "之后");
+            return state->error->code;
         }
         reset_second_step_requests(state);
     } else if (state->spec->step_count == 1) {
@@ -740,11 +768,6 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
             if (find_option(keyword, "NLGEOM") != NULL) {
                 ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                               "第二分析步暂不支持几何非线性");
-                return state->error->code;
-            }
-            if (state->spec->nlgeom) {
-                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                              "几何非线性静力步后暂不支持继续第二个分析步");
                 return state->error->code;
             }
             if (ccx_model_has_material_nonlinearity(state->model)) {
@@ -828,6 +851,8 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
                 return state->error->code;
             }
             state->spec->previous_frequency_storage = 1;
+            state->spec->previous_frequency_perturbation =
+                state->spec->frequency_perturbation;
             reset_second_step_requests(state);
         } else {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
@@ -857,6 +882,9 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
     if (state->spec->step_count == 1) {
         state->spec->previous_frequency_storage = 0;
         state->spec->frequency_storage = 0;
+        state->spec->frequency_perturbation = 0;
+        state->spec->previous_frequency_perturbation = 0;
+        state->spec->preload_nlgeom = 0;
     }
     state->spec->perturbation = perturbation_requested;
     state->spec->nlgeom = (find_option(keyword, "NLGEOM") != NULL) ? 1 : 0;
@@ -1288,12 +1316,6 @@ int handle_frequency(CcxParserState *state, const CcxKeyword *keyword)
      * 不使用增量上限，这里保留解析值但忽略。
      */
     storage_text = find_option(keyword, "STORAGE");
-    if (state->spec->perturbation && storage_text != NULL &&
-        ccx_names_equal(storage_text, "YES")) {
-        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "*STEP,PERTURBATION 不支持 *FREQUENCY,STORAGE=YES");
-        return state->error->code;
-    }
     state->spec->frequency_storage = 0;
     if (storage_text != NULL) {
         if (ccx_names_equal(storage_text, "YES")) {
@@ -1305,6 +1327,7 @@ int handle_frequency(CcxParserState *state, const CcxKeyword *keyword)
         }
     }
     state->spec->has_frequency = 1;
+    state->spec->frequency_perturbation = state->spec->perturbation;
     state->spec->eigen_count = 1;
     state->spec->frequency_lower = 0.0;
     state->spec->frequency_upper = 0.0;
@@ -1465,9 +1488,11 @@ int handle_modal_dynamic(CcxParserState *state, const CcxKeyword *keyword)
                       "*MODAL DYNAMIC 必须位于未结束的 *STEP 内");
         return state->error->code;
     }
-    if (state->spec->perturbation) {
+    if (state->spec->perturbation !=
+        state->spec->previous_frequency_perturbation) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "*STEP,PERTURBATION 分析步只支持 *FREQUENCY");
+                      "*MODAL DYNAMIC 的 PERTURBATION 标记必须与前一 "
+                      "*FREQUENCY,STORAGE=YES 分析步一致");
         return state->error->code;
     }
     if (!state->spec->previous_frequency_storage) {
@@ -1517,12 +1542,6 @@ int handle_modal_dynamic(CcxParserState *state, const CcxKeyword *keyword)
         (direct_no || steady_seen)) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                       "多步模态动力的第二个模态动力步仅支持固定步长");
-        return state->error->code;
-    }
-    if (state->spec->step_count >= 3 &&
-        !state->spec->has_previous_modal_dynamic) {
-        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "第二个模态动力步缺少前一模态动力步状态");
         return state->error->code;
     }
     state->spec->has_modal_dynamic = 1;

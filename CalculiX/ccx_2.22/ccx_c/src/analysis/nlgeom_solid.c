@@ -1480,15 +1480,13 @@ int nl_connection_internal(const CcxNlElementCache *cache,
             f_local[6 + i] = force[i];
         }
         if (k_local != NULL) {
+            double transverse = k * (length - length0) / length;
+
             for (i = 0; i < 3; ++i) {
                 for (j = 0; j < 3; ++j) {
-                    k3[i][j] = k * direction[i] * direction[j];
-                    if (i == j) {
-                        k3[i][j] += k * (length - length0) / length;
-                    } else {
-                        k3[i][j] -= k * (length - length0) / length *
-                                    direction[i] * direction[j];
-                    }
+                    k3[i][j] =
+                        (k - transverse) * direction[i] * direction[j] +
+                        ((i == j) ? transverse : 0.0);
                 }
             }
             for (i = 0; i < 3; ++i) {

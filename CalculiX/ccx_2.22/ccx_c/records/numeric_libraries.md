@@ -924,3 +924,9 @@
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；仍只用 SPOOLES、ARPACK 与 C 标准库（新增使用 `qsort`/`realloc`/`free`/`memset`、`sqrt`/`fabs`/`isfinite`），无新迭代求解器或矩阵分解。`src/contact/contact_area.c`（448 行）用动态面记录数组收集三维实体单元面，按排序角节点键 `qsort` 后按出现次数奇偶消去内部共享面，使用既有面形函数/Gauss 积分（`contact_face_area_geometry`）与 `contact_surface_face_shape` 计算面和局部 Jacobian；实数 double、索引/计数 64 位整数、字节数 `size_t`。
 - 面积缓存与更新：`CcxContactPairCache.slave_areas` 仍由接触工作区拥有；三维小应变在工作区构建时一次计算参考面积，三维 NLGEOM 在每次装配经 `contact_refresh_slave_areas` 重新计算（与既有二维刷新共用入口，面面接触跳过）；主面回退在 `contact_evaluate_node_law` 中按当前投影点计算并仅写入试验/提交接触状态与局部力/切线/能量，不新增全局矩阵；试验状态回滚继续使用既有状态数组。
 - 测试/脚本：新增 `tests/contact/test_contact_stage116.c`；`tests/compare_contact_examples.py` 新增 forces 块解析与比较（仅 Python 标准库），无第三方依赖，既有位移/应力容差不变；`tests/run_official_structures.sh` 加入 contact1/contact3/contact6。
+
+## 阶段117 NLGEOM 预载扰动频率/模态动力数值实现登记
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；仍只用 SPOOLES、ARPACK 与 C 标准库（`memset`/`memcpy`/`snprintf`、`sqrt`/`fabs`/`isfinite` 等）。新增 `src/analysis/analysis_eigen_preload.c`（136 行）复用既有 NLGEOM 单元缓存与 `nl_element_internal` 计算预载切线，不新增求解器或迭代算法；特征值与模态动力仍全部经既有 ARPACK/SPOOLES 和模态叠加路径。
+- 内存与所有权：新增切线辅助使用固定长度栈上 `local_u/local_f/local_k/local_change/local_total` 数组（最大 `CCX_MAX_ELEMENT_DOFS=60`），仅缓存 `local_stiffness` 按需分配并在返回前释放；`CcxAnalysisSpec` 新增 `frequency_perturbation`/`previous_frequency_perturbation`/`preload_nlgeom`/预载静态控制与 `preload_step_max_increments` 定长字段，不新增动态所有权；索引/计数保持 64 位整数、实数 double、字节数 `size_t`。
+- 测试/脚本：新增 3 个测试源（`tests/core/test_core_stage117.c`、`tests/eigen/test_eigen_stage117.c`、`tests/dynamics/test_dynamics_stage117.c`），修改的两个 Python 比较脚本仅扩展现有分支（`compare_modal_dynamic_examples.py` 增加 `beamdynamic2` 预载分支，`compare_stage4_examples.py` 增加 `spring3` 分支），使用标准库，无第三方依赖，既有比较算法与容差未改。

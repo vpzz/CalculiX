@@ -336,6 +336,8 @@ typedef struct CcxAnalysisSpec {
     size_t modal_damping_range_capacity;        /* 直接模态阻尼区间数组容量。 */
     int frequency_storage;                      /* 当前或前一 *FREQUENCY 步是否带 STORAGE=YES。 */
     int previous_frequency_storage;             /* 第二分析步是否接在频率存储步之后。 */
+    int frequency_perturbation;                 /* 当前 *FREQUENCY 步是否为 PERTURBATION。 */
+    int previous_frequency_perturbation;        /* 前一存储频率步是否为 PERTURBATION。 */
     int has_previous_modal_dynamic;             /* 是否存在已保存的前一模态动力步配置。 */
     CcxModalDynamicStep previous_modal_dynamic; /* 前一模态动力步配置快照。 */
     int modal_dynamic_direct;                   /* *MODAL DYNAMIC 是否接受 DIRECT 固定步长标记。 */
@@ -377,6 +379,13 @@ typedef struct CcxAnalysisSpec {
 
     int step_count;                             /* 已开始的 *STEP 数量。 */
     int has_preload;                            /* 第二分析步前是否保存了静力预载。 */
+    int preload_nlgeom;                         /* 预载静力步是否启用 NLGEOM 几何非线性。 */
+    double preload_static_initial_increment;    /* 预载静力步初始增量比例。 */
+    double preload_static_time_period;          /* 预载静力步总时间。 */
+    double preload_static_min_increment;        /* 预载静力步最小增量。 */
+    double preload_static_max_increment;        /* 预载静力步最大增量。 */
+    int preload_static_direct;                  /* 预载静力步是否固定增量。 */
+    ccx_int preload_step_max_increments;        /* 预载静力步 *STEP,INC 增量上限。 */
     CcxLoad *preload_loads;                     /* 预载静力步的集中力。 */
     ccx_int preload_load_count;                 /* 预载集中力数量。 */
     size_t preload_load_capacity;               /* 预载集中力容量。 */

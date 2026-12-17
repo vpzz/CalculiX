@@ -67,5 +67,11 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec, CcxSt
 void expand_free_vector(const double *free_vector, const ccx_int *free_index, const CcxDofExpansion *expansions, size_t global_dof_count, double *global_vector);
 void ccx_analysis_apply_preload_equations(const CcxAnalysisSpec *spec, CcxModel *preload_model);
 void ccx_analysis_apply_preload_constraints(const CcxAnalysisSpec *spec, CcxModel *preload_model);
+int ccx_eigen_preload_nlgeom_tangent(const CcxModel *model,
+                                     ccx_int element_index,
+                                     const CcxAnalysisSpec *spec,
+                                     const CcxStaticResult *pre_result,
+                                     const double *temperature_total,
+                                     double *stiffness, CcxError *error);
 
 #endif /* ANALYSIS_INTERNAL_H */

@@ -113,6 +113,7 @@ int main(int argc, char **argv)
     test_pretension_beam_parser();
     test_stage114_visco_parser();
     test_stage115_c3d8i_parser();
+    test_stage117_preload_perturbation_parser();
     if (g_failures != 0) {
         fprintf(stderr, "模块测试失败：%d/%d 项检查未通过\n", g_failures,
                 g_checks);

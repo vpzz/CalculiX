@@ -45,6 +45,8 @@ int main(int argc, char *argv[])
     test_equation_remove_eigen();
     test_boundary_op_eigen();
     test_stage115_c3d8i_frequency();
+    test_stage117_truss_nlgeom_tangent();
+    test_stage117_spring_nlgeom_tangent();
     if (g_eigen_failures == 0) {
         printf("模态与屈曲测试通过：%d 项检查\n", g_eigen_checks);
     } else {

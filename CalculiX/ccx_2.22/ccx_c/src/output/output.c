@@ -544,7 +544,16 @@ int ccx_output_write_modal_dynamic_results(const CcxModel *model,
     if (status != CCX_OK) {
         return status;
     }
-    status = write_dat_eigen_file(model, spec, modes, file, error);
+    if (modes->has_preload_result) {
+        CcxAnalysisSpec preload_spec = *spec;
+
+        apply_preload_print_snapshot(&preload_spec, spec);
+        status = write_dat_file(model, &preload_spec, &modes->preload_result,
+                                file, error);
+    }
+    if (status == CCX_OK) {
+        status = write_dat_eigen_file(model, spec, modes, file, error);
+    }
     if (status == CCX_OK) {
         status = write_dat_dynamic_file(model, spec, result, file, error);
     }

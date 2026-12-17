@@ -761,12 +761,20 @@ def main():
     )
     adaptive_cases = ("beamdy14", "beamdy15", "beamdy16", "beamdy17")
     multistep_cases = ("beamdy19",)
-    cases = ("spring5",) + beam_cases + adaptive_cases + multistep_cases
+    preload_cases = ("beamdynamic2",)
+    cases = (
+        ("spring5",)
+        + beam_cases
+        + adaptive_cases
+        + multistep_cases
+        + preload_cases
+    )
     if len(sys.argv) != 4 or sys.argv[1] not in cases:
         print(
             "用法：compare_modal_dynamic_examples.py "
             "{spring5|beamdy1|beamdy18|beamdy7bm|beamdy7|beamdy2|beamdy3|beamdy4|"
-            "beamdy5|beamdy6|beamdy14|beamdy15|beamdy16|beamdy17|beamdy19} "
+            "beamdy5|beamdy6|beamdy14|beamdy15|beamdy16|beamdy17|beamdy19|"
+            "beamdynamic2} "
             "参考DAT 输出DAT",
             file=sys.stderr,
         )
@@ -787,12 +795,19 @@ def main():
         output_tables = None
         reference_blocks = None
         output_blocks = None
-        if case_name in beam_cases or case_name in adaptive_cases:
+        if (
+            case_name in beam_cases
+            or case_name in adaptive_cases
+            or case_name in preload_cases
+        ):
             reference_tables = read_modal_tables(reference_path)
             output_tables = read_modal_tables(output_path)
         if case_name in multistep_cases:
             reference_tables = read_modal_tables(reference_path)
             output_tables = read_modal_tables(output_path)
+            reference_blocks = read_step_displacement_blocks(reference_path)
+            output_blocks = read_step_displacement_blocks(output_path)
+        if case_name in preload_cases:
             reference_blocks = read_step_displacement_blocks(reference_path)
             output_blocks = read_step_displacement_blocks(output_path)
         if case_name in adaptive_cases:
@@ -819,11 +834,12 @@ def main():
         case_name in beam_cases
         or case_name in adaptive_cases
         or case_name in multistep_cases
+        or case_name in preload_cases
     ):
         table_combined_ok = compare_modal_mass_tables(
             reference_tables, output_tables, case_name
         )
-    if case_name in multistep_cases:
+    if case_name in multistep_cases or case_name in preload_cases:
         displacement_ok = compare_step_displacements(
             reference_blocks, output_blocks, case_name
         )

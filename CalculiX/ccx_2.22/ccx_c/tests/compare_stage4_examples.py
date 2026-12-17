@@ -84,7 +84,7 @@ def main():
     if len(sys.argv) != 4:
         print(
             "用法：compare_stage4_examples.py beam8f|beam8b|mass2|spring4|"
-            "beamf2|beamf3|beamft|dloadlinIf "
+            "beamf2|beamf3|beamft|dloadlinIf|spring3 "
             "参考DAT 输出DAT",
             file=sys.stderr,
         )
@@ -122,6 +122,10 @@ def main():
         buckle = False
         compare_count = 10
         label = "dloadlinIf 十阶模态"
+    elif case == "spring3":
+        buckle = False
+        compare_count = 1
+        label = "spring3 特征值"
     else:
         print(f"未知算例：{case}", file=sys.stderr)
         return 2
@@ -137,16 +141,16 @@ def main():
             file=sys.stderr,
         )
         return 1
-    if case == "spring4":
+    if case in ("spring4", "spring3"):
         try:
             reference_u = read_displacements(Path(sys.argv[2]))
             output_u = read_displacements(Path(sys.argv[3]))
         except OSError as error:
-            print(f"FAIL spring4 静力预载位移: {error}", file=sys.stderr)
+            print(f"FAIL {case} 静力预载位移: {error}", file=sys.stderr)
             return 1
         if not compare_displacements(reference_u, output_u):
             return 1
-        print("PASS spring4 静力预载位移与官方参考一致")
+        print(f"PASS {case} 静力预载位移与官方参考一致")
     for index in range(compare_count):
         if not math.isclose(
             output[index], reference[index], rel_tol=1.0e-4, abs_tol=1.0e-10

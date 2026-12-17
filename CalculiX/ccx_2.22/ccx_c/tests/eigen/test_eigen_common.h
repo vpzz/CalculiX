@@ -94,5 +94,7 @@ void test_perturbation_truss_analytic(void);
 void test_equation_remove_eigen(void);
 void test_boundary_op_eigen(void);
 void test_stage115_c3d8i_frequency(void);
+void test_stage117_truss_nlgeom_tangent(void);
+void test_stage117_spring_nlgeom_tangent(void);
 
 #endif /* TEST_EIGEN_COMMON_H */
