@@ -1212,12 +1212,8 @@ int handle_creep(CcxParserState *state, const CcxKeyword *keyword)
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                           "材料不能同时定义 Johnson-Cook *PLASTIC 和 *CREEP：%s",
                           material->name);
-        } else {
-            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "当前实现不支持 *CREEP 与 *PLASTIC 同时定义：%s",
-                          material->name);
+            return state->error->code;
         }
-        return state->error->code;
     }
     if (material->creep_defined) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,

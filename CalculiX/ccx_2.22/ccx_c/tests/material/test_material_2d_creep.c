@@ -319,9 +319,10 @@ void test_2d_creep_rejections(void)
         snprintf(name, sizeof(name), "mat_2d_creep_reject_plastic_%s.inp",
                  types[i]);
         status = run_mat_case(name, text, &model, &spec, &result, &error);
-        MAT_CHECK(status != CCX_OK &&
-                      strstr(error.message, "不支持") != NULL,
-                  "二维蠕变与塑性组合应明确报错");
+        MAT_CHECK(status == CCX_OK &&
+                      model.materials[0].plastic_defined &&
+                      model.materials[0].creep_defined,
+                  "二维蠕变与塑性组合应允许求解");
         ccx_static_result_free(&result);
         ccx_analysis_spec_free(&spec);
         ccx_model_free(&model);
@@ -705,4 +706,3 @@ void test_2d_creep_material_points(void)
     memset(tangent, 0, sizeof(tangent));
     ccx_model_free(&model);
 }
-

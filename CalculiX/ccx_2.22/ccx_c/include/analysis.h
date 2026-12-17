@@ -251,6 +251,9 @@ typedef struct CcxSectionPrintRequest {
 typedef struct CcxAnalysisSpec {
     int has_step;                               /* 是否已读取 *STEP。 */
     int has_static;                             /* 是否已读取 *STATIC。 */
+    int has_visco;                              /* 是否已读取 *VISCO。 */
+    double visco_cetol;                         /* *VISCO 的 CETOL 蠕变收敛容差。 */
+    char visco_solver[CCX_NAME_MAX];            /* *VISCO 的 SOLVER 选项（已校验）。 */
     int controls_time_incrementation;           /* 是否读取 *CONTROLS,TIME INCREMENTATION。 */
     int controls_i0;                            /* 控制参数 i0（最大迭代次数），0 表示未给出。 */
     int controls_integer[8];                    /* 第一行时间增量控制整数参数。 */

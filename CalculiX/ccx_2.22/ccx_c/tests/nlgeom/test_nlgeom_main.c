@@ -96,6 +96,7 @@ int main(int argc, char *argv[])
     test_nlgeom_follower_pressure();
     test_nlgeom_membrane();
     test_nlgeom_shell_follower();
+    test_stage114_nlgeom_visco();
     if (g_nl_failures == 0) {
         printf("几何非线性测试通过：%d 项检查\n", g_nl_checks);
     } else {

@@ -906,3 +906,9 @@
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；仍只使用 SPOOLES、ARPACK 与 C 标准库（`sqrt`/`fabs`/`isfinite`/`atan`/`log`/`memcpy`/`memset`/`snprintf` 等）。新增二维热弹性机械应变仅使用 `W=F-H` 的 3x3 矩阵乘法、平面应力解析缩聚（`sqrt(1+2E_m,zz)`）与既有积分点材料温度插值，无新矩阵求解器或迭代算法；接触收敛改进仅为增量首残差标量尺度，不改变线性求解器。
 - 内存与所有权：未新增动态数组或公共结构体字段；热弹性机械应变/热应变均为积分点栈上固定 6/9 分量数组；接触面面积分片与既有接触工作区所有权不变；索引/计数保持 64 位整数、实数 double、字节数 `size_t`。
 - 测试/脚本：新增 `tests/nlgeom/test_nlgeom_2d_thermal.c`（391 行）与 `tests/contact/test_contact_2d_thermal.c`（142 行），仅使用既有测试框架与标准库；`tests/compare_contact_examples.py` 新增 `CASE_TOLERANCES` 字典覆盖仅用于 `ring1`（位移 rel `5e-4`、应力 rel `5e-3`/abs `0.2`/显著阈值 `1.0`），既有默认容差与比较算法不变；`run_official_structures.sh` 仅将 `ring1`/`ring2` 加入面面接触循环，无第三方依赖。
+
+## 阶段114 组合黏塑性数值实现登记
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；仍只使用 SPOOLES、ARPACK 与 C 标准库（`sqrt`/`pow`/`fabs`/`isfinite`/`fmax`/`fmin`/`memset`/`snprintf` 等）。新增 `src/materials/material_viscoplastic.c`（510 行）仅含弹性试探、偏量/等效应力计算、残差函数求值、140 次二分标量求根（含区间按需扩展）、径向流动更新和 6 分量中心差分切线，无新增矩阵求解器或迭代算法；`*VISCO,CETOL` 复用既有全局 Newton/线搜索/回退和增量循环，指标为标量最大值扫描。
+- 内存与所有权：未新增动态工作数组；`CcxAnalysisSpec` 新增 `has_visco`、`visco_cetol` 与定长 `visco_solver[CCX_NAME_MAX]` 字段；材料历史沿用既有 `CcxMaterialHistory` 字段（组合黏塑性镜像写入 `creep_strain`/`equivalent_creep_strain`，`plastic_strain_rate` 记录等效流动率），试验/提交历史数组仍由既有工作区分配释放；索引/计数 64 位整数、实数 double、字节数 `size_t`。
+- 测试/脚本：新增 `tests/core/test_core_stage114.c`、`tests/material/test_material_stage114.c`、`tests/nlgeom/test_nlgeom_stage114.c` 与 `tests/compare_visco_examples.py`（Python 标准库），仅使用既有测试框架和标准库，无第三方依赖；既有比较脚本与容差未修改。

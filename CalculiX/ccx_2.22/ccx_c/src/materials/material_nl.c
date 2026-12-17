@@ -435,9 +435,9 @@ static int material_curve_block_value(const CcxPlasticPoint *points,
     if (count == 1) {
         *value = points[start].yield_stress;
         *slope = 0.0;
-        if (!isfinite(*value) || !(*value > 0.0)) {
+        if (!isfinite(*value) || !(*value >= 0.0)) {
             ccx_error_set(error, CCX_ERR_MODEL, 0,
-                          "%s硬化曲线屈服应力必须为正的有限数", name);
+                          "%s硬化曲线屈服应力必须为非负的有限数", name);
             return error->code;
         }
         return CCX_OK;
@@ -452,9 +452,10 @@ static int material_curve_block_value(const CcxPlasticPoint *points,
             *value = left->yield_stress +
                      local_slope * (x - left->plastic_strain);
             *slope = local_slope;
-            if (!isfinite(*value) || !isfinite(*slope) || !(*value > 0.0)) {
+            if (!isfinite(*value) || !isfinite(*slope) ||
+                !(*value >= 0.0)) {
                 ccx_error_set(error, CCX_ERR_MODEL, 0,
-                              "%s硬化曲线插值/外推得到非正或非有限屈服应力",
+                              "%s硬化曲线插值/外推得到负或非有限屈服应力",
                               name);
                 return error->code;
             }
@@ -609,6 +610,21 @@ static int material_hardening_value(const CcxMaterial *material, int cyclic,
                                             temperature_dependent,
                                             temperature, name, x, value,
                                             slope, error);
+}
+
+/*
+ * 按材料当前解析温度查询 *PLASTIC（cyclic=0）或 *CYCLIC HARDENING
+ * （cyclic=1）的屈服应力与硬化斜率，供组合黏塑性材料更新源文件使用。
+ * material：材料对象；cyclic：非零表示查询循环硬化曲线；x：等效塑性应变；
+ * value：输出屈服应力；slope：输出硬化斜率；error：错误对象。
+ * 返回值：成功返回 CCX_OK，曲线缺失、温度未解析或数据无效返回相应错误码。
+ */
+int ccx_material_hardening_curve_value(const CcxMaterial *material,
+                                       int cyclic, double x,
+                                       double *value, double *slope,
+                                       CcxError *error)
+{
+    return material_hardening_value(material, cyclic, x, value, slope, error);
 }
 
 /*
@@ -1129,6 +1145,8 @@ static int material_norton_creep_evaluate(
     }
     new_history->equivalent_creep_strain =
         old_history->equivalent_creep_strain + delta;
+    new_history->plastic_strain_rate =
+        (time_increment > 0.0) ? delta / time_increment : 0.0;
     *crept = (delta > 0.0) ? 1 : 0;
     return CCX_OK;
 }
@@ -1257,10 +1275,27 @@ int ccx_material_solid_update(const CcxMaterial *material,
     }
     ccx_material_history_init(&zero_history);
     history = (old_history != NULL) ? old_history : &zero_history;
+    if (material->creep_defined && material->plastic_defined) {
+        if (material->plastic_hardening ==
+            CCX_PLASTIC_HARDENING_JOHNSON_COOK) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "Johnson-Cook 塑性不能与蠕变组合：%s",
+                          material->name);
+            return error->code;
+        }
+        if (material->hyperelastic_defined || material->hyperfoam_defined) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "蠕变与塑性组合不能与超弹性同时定义：%s",
+                          material->name);
+            return error->code;
+        }
+        return ccx_material_viscoplastic_update(
+            material, strain, history, 0.0, 0.0, result, error);
+    }
     if (material->creep_defined) {
-        if (material->plastic_defined || material->hyperelastic_defined) {
+        if (material->hyperelastic_defined) {
             ccx_error_set(error, CCX_ERR_MODEL, 0,
-                          "蠕变材料不能与塑性或超弹性组合：%s",
+                          "蠕变材料不能与超弹性组合：%s",
                           material->name);
             return error->code;
         }
@@ -1353,14 +1388,22 @@ int ccx_material_solid_update_step(const CcxMaterial *material,
         return ccx_material_solid_update(material, strain, old_history,
                                          result, error);
     }
+    if (material->plastic_defined) {
+        if (material->hyperelastic_defined || material->hyperfoam_defined) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "蠕变与塑性组合不能与超弹性同时定义：%s",
+                          material->name);
+            return error->code;
+        }
+        ccx_material_history_init(&zero_history);
+        history = (old_history != NULL) ? old_history : &zero_history;
+        return ccx_material_viscoplastic_update(
+            material, strain, history, time_increment, analysis_time,
+            result, error);
+    }
     if (material->hyperelastic_defined) {
         ccx_error_set(error, CCX_ERR_MODEL, 0,
                       "蠕变材料不能与超弹性组合：%s", material->name);
-        return error->code;
-    }
-    if (material->plastic_defined) {
-        ccx_error_set(error, CCX_ERR_MODEL, 0,
-                      "蠕变材料不能与塑性组合：%s", material->name);
         return error->code;
     }
     ccx_material_history_init(&zero_history);

@@ -1167,6 +1167,54 @@ static int nl_commit_trial_history(CcxNlWorkspace *workspace,
 }
 
 /*
+ * 计算当前增量组合黏塑性材料等效蠕变率变化指标（旧程序 depvisc）。
+ * workspace：求解工作区；time_increment：当前增量时间增量。
+ * 返回值：全部组合黏塑性积分点上 |新等效黏塑性应变增量 -
+ * dt*上一增量率| 的最大值；无组合材料时返回 0。
+ * 该指标用于 *VISCO,CETOL 收敛判据：超过 CETOL 时在非 DIRECT 自适应步中
+ * 折减时间增量重新求解，使粗步长蠕变增量的变化受控。
+ */
+static double nl_viscoplastic_rate_change(const CcxNlWorkspace *workspace,
+                                          double time_increment)
+{
+    double maximum = 0.0;
+    ccx_int element_index;
+
+    if (workspace == NULL || !(time_increment > 0.0) ||
+        !isfinite(time_increment)) {
+        return 0.0;
+    }
+    for (element_index = 0; element_index < workspace->element_count;
+         ++element_index) {
+        const CcxNlElementCache *cache =
+            &workspace->elements[element_index];
+        const CcxMaterial *material = cache->base_material;
+        int point;
+
+        if (material == NULL || !material->creep_defined ||
+            material->plastic_hardening ==
+                CCX_PLASTIC_HARDENING_JOHNSON_COOK ||
+            cache->integration_point_count <= 0) {
+            continue;
+        }
+        for (point = 0; point < cache->integration_point_count; ++point) {
+            size_t index = (size_t)cache->state_offset + (size_t)point;
+            double old_rate =
+                workspace->history[index].plastic_strain_rate;
+            double new_rate =
+                workspace->trial_history[index].plastic_strain_rate;
+            double change =
+                fabs(new_rate - old_rate) * time_increment;
+
+            if (change > maximum) {
+                maximum = change;
+            }
+        }
+    }
+    return maximum;
+}
+
+/*
  * 按自适应时间增量运行完整非线性静力分析，并提交每个收敛增量的材料状态。
  * workspace：已初始化工作区；residual_norm：输出最终自由方程残差范数；
  * increment_count：输出完成增量数；iteration_count：输出累计迭代次数；
@@ -1240,6 +1288,18 @@ static int nl_run_load_steps(CcxNlWorkspace *workspace, double *residual_norm,
         }
         status = nl_solve_increment(workspace, target, workspace->u_free,
                                     workspace->work_u, &used_iterations, error);
+        if (status == CCX_OK && spec->has_visco && !spec->static_direct &&
+            spec->visco_cetol > 0.0 &&
+            nl_viscoplastic_rate_change(workspace, target - time) >
+                spec->visco_cetol &&
+            delta > min_delta * (1.0 + 1.0e-9)) {
+            delta *= 0.5;
+            if (delta < min_delta) {
+                delta = min_delta;
+            }
+            ccx_error_init(error);
+            continue;
+        }
         if (status == CCX_OK) {
             status = nl_commit_trial_history(workspace, workspace->work_u,
                                              target, &committed_residual,

@@ -310,9 +310,10 @@ int ccx_model_add_creep_point(CcxModel *model, ccx_int material_index,
                       material->name);
         return error->code;
     }
-    if (material->plastic_defined) {
+    if (material->plastic_defined &&
+        material->plastic_hardening == CCX_PLASTIC_HARDENING_JOHNSON_COOK) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "当前实现不支持 *CREEP 与 *PLASTIC 同时定义：%s",
+                      "材料不能同时定义 Johnson-Cook *PLASTIC 和 *CREEP：%s",
                       material->name);
         return error->code;
     }
@@ -775,7 +776,7 @@ int ccx_model_add_plastic_point_temperature(CcxModel *model,
                       "*PLASTIC 前必须定义 *ELASTIC：%s", material->name);
         return error->code;
     }
-    if (!isfinite(yield_stress) || !(yield_stress > 0.0) ||
+    if (!isfinite(yield_stress) || yield_stress < 0.0 ||
         !isfinite(plastic_strain) || plastic_strain < 0.0) {
         ccx_error_set(error, CCX_ERR_INPUT, 0, "塑性数据必须为有限正值：%s",
                       material->name);

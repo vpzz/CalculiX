@@ -34,6 +34,7 @@ COMMON_SOURCES = \
 	src/elements/element_types.c \
 	src/materials/material.c \
 	src/materials/material_nl.c \
+	src/materials/material_viscoplastic.c \
 	src/materials/material_johnson_cook.c \
 	src/materials/material_plane_stress.c \
 	src/materials/hyperelastic.c \
@@ -161,6 +162,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_pretension.c \
 	tests/core/test_core_pretension_beam.c \
 	tests/core/test_core_stage110.c \
+	tests/core/test_core_stage114.c \
 	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_HEADER = tests/solids/test_solids_common.h
@@ -249,6 +251,7 @@ NLGEOM_TEST_SOURCES = \
 	tests/nlgeom/test_nlgeom_membrane.c \
 	tests/nlgeom/test_nlgeom_2d_thermal.c \
 	tests/nlgeom/test_nlgeom_shell_follower.c \
+	tests/nlgeom/test_nlgeom_stage114.c \
 	tests/nlgeom/test_nlgeom_main.c
 NLGEOM_TEST_BIN = $(TEST_DIR)/test_nlgeom
 MATERIAL_TEST_HEADER = tests/material/test_material_common.h
@@ -269,6 +272,7 @@ MATERIAL_TEST_SOURCES = \
 	tests/material/test_material_anisotropic_expansion.c \
 	tests/material/test_material_johnson_cook.c \
 	tests/material/test_material_stage88.c \
+	tests/material/test_material_stage114.c \
 	tests/material/test_material_main.c
 MATERIAL_TEST_BIN = $(TEST_DIR)/test_material
 CONTACT_TEST_HEADER = tests/contact/test_contact_common.h

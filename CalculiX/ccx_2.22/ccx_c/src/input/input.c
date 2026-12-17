@@ -734,6 +734,7 @@ static int finish_block(CcxParserState *state)
     case BLOCK_MATERIAL:
     case BLOCK_STEP:
     case BLOCK_STATIC:
+    case BLOCK_VISCO:
     case BLOCK_SURFACE_INTERACTION:
     case BLOCK_NONE:
         break;
@@ -1162,6 +1163,9 @@ static int process_data_line(CcxParserState *state, char *line)
     case BLOCK_STATIC:
         status = parse_static_data(state, fields, count);
         break;
+    case BLOCK_VISCO:
+        status = parse_visco_data(state, fields, count);
+        break;
     case BLOCK_DYNAMIC:
         status = parse_dynamic_data(state, fields, count);
         break;
@@ -1388,6 +1392,8 @@ static int process_keyword_line(CcxParserState *state, char *line)
         status = handle_step(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*STATIC")) {
         status = handle_static(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*VISCO")) {
+        status = handle_visco(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*DYNAMIC")) {
         status = handle_dynamic(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*MODAL DYNAMIC")) {
@@ -1745,6 +1751,17 @@ static int validate_final_state(CcxParserState *state)
                    state->model->materials[i].plastic_point_count == 0) {
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                           "材料 *PLASTIC 缺少硬化曲线数据：%s",
+                          state->model->materials[i].name);
+            return state->error->code;
+        } else if (state->model->materials[i].plastic_defined &&
+                   state->model->materials[i].plastic_point_count > 0 &&
+                   !(state->model->materials[i].plastic_points[0]
+                         .yield_stress > 0.0) &&
+                   !(state->model->materials[i].creep_defined &&
+                     state->model->materials[i].plastic_points[0]
+                             .yield_stress == 0.0)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "塑性数据必须为有限正值：%s",
                           state->model->materials[i].name);
             return state->error->code;
         }

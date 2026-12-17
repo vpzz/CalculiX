@@ -138,6 +138,81 @@ int parse_static_data(CcxParserState *state, char *fields[], int count)
 }
 
 /*
+ * 解析 *VISCO 数据行：初始增量、总时间、最小增量和最大增量。
+ * state：解析器状态；fields：数据字段；count：字段数量。
+ * 返回值：成功返回 CCX_OK，格式或范围错误返回相应错误码。
+ * 省略最小增量时按旧程序取 min(初始增量, 1e-6*总时间)，省略最大增量时
+ * 取 1e30（由求解步长逻辑截断到总时间）；初始增量不得超过总时间。
+ */
+int parse_visco_data(CcxParserState *state, char *fields[], int count)
+{
+    double initial;
+    double period = 1.0;
+    double minimum;
+    double maximum = 1.0e30;
+
+    if (state->block_data_count >= 1) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*VISCO 最多允许一行数据");
+        return state->error->code;
+    }
+    if (count < 1 || count > 4) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*VISCO 数据行需要 1 到 4 个字段");
+        return state->error->code;
+    }
+    if (!ccx_parse_double(fields[0], &initial) || !(initial > 0.0) ||
+        !isfinite(initial)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*VISCO 初始增量必须为正的有限数");
+        return state->error->code;
+    }
+    if (count >= 2 &&
+        (!ccx_parse_double(fields[1], &period) || !(period > 0.0) ||
+         !isfinite(period))) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*VISCO 分析步总时间必须为正的有限数");
+        return state->error->code;
+    }
+    if (initial > period) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*VISCO 初始增量不能大于分析步总时间");
+        return state->error->code;
+    }
+    if (count >= 3) {
+        if (!ccx_parse_double(fields[2], &minimum) || !(minimum > 0.0) ||
+            !isfinite(minimum)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*VISCO 最小增量必须为正的有限数");
+            return state->error->code;
+        }
+    } else {
+        minimum = fmin(initial, 1.0e-6 * period);
+        if (!(minimum > 0.0)) {
+            minimum = initial;
+        }
+    }
+    if (count >= 4 &&
+        (!ccx_parse_double(fields[3], &maximum) || !(maximum > 0.0) ||
+         !isfinite(maximum))) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*VISCO 最大增量必须为正的有限数");
+        return state->error->code;
+    }
+    if (maximum < minimum || initial < minimum || initial > maximum) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*VISCO 初始增量必须位于最小和最大增量之间");
+        return state->error->code;
+    }
+    state->spec->static_initial_increment = initial;
+    state->spec->static_time_period = period;
+    state->spec->static_min_increment = minimum;
+    state->spec->static_max_increment = maximum;
+    state->spec->step_time = period;
+    return CCX_OK;
+}
+
+/*
  * 解析 *DYNAMIC 数据行：初始增量、总时间、最小增量和最大增量。
  * state：解析器状态；fields：字段数组；count：字段数量。
  * 返回值：成功返回 CCX_OK，格式或范围错误返回相应错误码。
@@ -765,6 +840,9 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
     state->spec->has_step = 1;
     state->spec->step_closed = 0;
     state->spec->has_static = 0;
+    state->spec->has_visco = 0;
+    state->spec->visco_cetol = 0.0;
+    state->spec->visco_solver[0] = '\0';
     state->spec->has_dynamic = 0;
     state->spec->has_frequency = 0;
     state->spec->has_buckle = 0;
@@ -840,6 +918,11 @@ int handle_static(CcxParserState *state, const CcxKeyword *keyword)
                       "*STEP,PERTURBATION 分析步只支持 *FREQUENCY");
         return state->error->code;
     }
+    if (state->spec->has_visco) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*STATIC 与 *VISCO 不能在同一分析步同时使用");
+        return state->error->code;
+    }
     if (state->spec->has_static || state->spec->has_dynamic ||
         state->spec->has_modal_dynamic || state->spec->has_steady_state) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
@@ -869,6 +952,140 @@ int handle_static(CcxParserState *state, const CcxKeyword *keyword)
     state->spec->static_min_increment = 1.0e-6;
     state->spec->static_max_increment = 1.0;
     begin_block(state, BLOCK_STATIC);
+    return CCX_OK;
+}
+
+/*
+ * 处理 *VISCO 关键字：黏塑性（蠕变）分析步，接受 CETOL、DIRECT 和 SOLVER。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，位置、选项、重复定义或取值无效返回相应错误码。
+ * CETOL 为必填正有限数；DIRECT 无值或 =YES 为固定增量，=NO 为自适应；
+ * SOLVER 仅接受本实现支持的 SPOOLES 或迭代求解器名称。*VISCO 作为静力类
+ * 分析步记录 has_visco 与 has_static 标记并开始数据块。
+ */
+int handle_visco(CcxParserState *state, const CcxKeyword *keyword)
+{
+    const char *cetol_text = NULL;
+    const char *direct_text = NULL;
+    const char *solver_text = NULL;
+    int cetol_seen = 0;
+    int direct_seen = 0;
+    int solver_seen = 0;
+    int direct_fixed = 0;
+    double cetol = 0.0;
+    int option_index;
+
+    if (!state->spec->has_step || state->spec->step_closed) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*VISCO 必须位于未结束的 *STEP 内");
+        return state->error->code;
+    }
+    if (state->spec->perturbation) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*STEP,PERTURBATION 分析步只支持 *FREQUENCY");
+        return state->error->code;
+    }
+    if (state->spec->has_static || state->spec->has_dynamic ||
+        state->spec->has_frequency || state->spec->has_buckle ||
+        state->spec->has_modal_dynamic || state->spec->has_steady_state) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "同一分析步中分析类型重复定义");
+        return state->error->code;
+    }
+    if (state->spec->previous_frequency_storage) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*FREQUENCY,STORAGE=YES 分析步后只允许 *MODAL DYNAMIC "
+                      "或 *STEADY STATE DYNAMICS");
+        return state->error->code;
+    }
+    if (state->spec->has_preload) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "第二分析步不支持定义 *VISCO");
+        return state->error->code;
+    }
+    for (option_index = 0; option_index < keyword->option_count;
+         ++option_index) {
+        const char *name = keyword->option_name[option_index];
+        const char *value = keyword->option_value[option_index];
+
+        if (ccx_names_equal(name, "CETOL")) {
+            if (cetol_seen) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*VISCO 的 CETOL 选项重复");
+                return state->error->code;
+            }
+            cetol_seen = 1;
+            cetol_text = value;
+        } else if (ccx_names_equal(name, "DIRECT")) {
+            if (direct_seen) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*VISCO 的 DIRECT 选项重复");
+                return state->error->code;
+            }
+            direct_seen = 1;
+            direct_text = value;
+        } else if (ccx_names_equal(name, "SOLVER")) {
+            if (solver_seen) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*VISCO 的 SOLVER 选项重复");
+                return state->error->code;
+            }
+            solver_seen = 1;
+            solver_text = value;
+        } else {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*VISCO 不支持选项 %s", name);
+            return state->error->code;
+        }
+    }
+    if (!cetol_seen || cetol_text == NULL || *cetol_text == '\0' ||
+        !ccx_parse_double(cetol_text, &cetol) || !isfinite(cetol) ||
+        !(cetol > 0.0)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*VISCO 需要严格正的有限 CETOL 参数");
+        return state->error->code;
+    }
+    if (direct_seen && direct_text != NULL && *direct_text != '\0') {
+        if (ccx_names_equal(direct_text, "NO")) {
+            direct_fixed = 0;
+        } else if (ccx_names_equal(direct_text, "YES")) {
+            direct_fixed = 1;
+        } else {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*VISCO 的 DIRECT 选项只支持无值、YES 或 NO");
+            return state->error->code;
+        }
+    } else if (direct_seen) {
+        direct_fixed = 1;
+    }
+    if (solver_seen) {
+        if (solver_text == NULL || *solver_text == '\0') {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*VISCO 的 SOLVER 不能为空");
+            return state->error->code;
+        }
+        if (!ccx_names_equal(solver_text, "SPOOLES") &&
+            !ccx_names_equal(solver_text, "ITERATIVE SCALING") &&
+            !ccx_names_equal(solver_text, "ITERATIVESCALING") &&
+            !ccx_names_equal(solver_text, "ITERATIVE CHOLESKY") &&
+            !ccx_names_equal(solver_text, "ITERATIVECHOLESKY")) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*VISCO 的 SOLVER 选项不支持：%s", solver_text);
+            return state->error->code;
+        }
+        snprintf(state->spec->visco_solver,
+                 sizeof(state->spec->visco_solver), "%s", solver_text);
+    }
+    state->spec->has_visco = 1;
+    state->spec->has_static = 1;
+    state->spec->visco_cetol = cetol;
+    state->spec->static_direct = direct_fixed;
+    state->spec->static_initial_increment = 1.0;
+    state->spec->static_time_period = 1.0;
+    state->spec->static_min_increment = 1.0e-5;
+    state->spec->static_max_increment = 1.0e30;
+    state->spec->step_time = 1.0;
+    begin_block(state, BLOCK_VISCO);
     return CCX_OK;
 }
 

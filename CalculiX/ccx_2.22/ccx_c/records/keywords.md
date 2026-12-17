@@ -367,3 +367,10 @@
 - 组合边界：二维 NLGEOM 热弹性允许节点-面/面面接触；塑性/蠕变/Johnson-Cook、超弹性+非零温度、TIE、接触材料方向、各向异性弹性/热膨胀、二维小应变接触+温度、预载/第二分析步/动力/模态等既有不支持组合继续明确拒绝；`*EL PRINT,ME` 可用于二维 NLGEOM 热弹性结果输出，非线性 `*EL FILE,THE/ME` 仍拒绝。
 - `*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR`：两/三字段的节点-面接触仍按 arctan 张拉截断与 `c0` 阈值；面面接触（含二维 `SURFACE TO SURFACE`）按旧程序 f2f 线性分支取纯线性 `p=K*(-gap)`（第二字段不参与 f2f 压力），既有单字段线性行为与 HARD/EXPONENTIAL/TABULAR 规则保持。
 - 历史关键字表原文保留，以本节为准。
+
+## 阶段114 `*VISCO` 与材料组合关键字更新
+
+- `*VISCO`：新增黏塑性分析步关键字，必须位于未结束 `*STEP` 内且不得与 `*STATIC`/`*DYNAMIC`/`*FREQUENCY`/`*BUCKLE`/`*MODAL DYNAMIC`/`*STEADY STATE DYNAMICS` 同一步重复；选项 `CETOL=` 必填正有限数，`DIRECT`/`DIRECT=YES` 固定增量、`DIRECT=NO` 自适应，`SOLVER=` 仅接受 SPOOLES/ITERATIVE SCALING/ITERATIVE CHOLESKY（大小写不敏感、兼容无空格拼写），未知/重复/非法值及 `PERTURBATION` 步、第二分析步定义明确报错；数据行 1～4 字段（初始增量、总时间、最小增量、最大增量）与无数据行默认值按旧程序规则处理；`*STEP,INC`/`NLGEOM`/载荷/振幅/输出/接触边界复用既有静力非线性规则。
+- 材料关键字组合：`*PLASTIC` 与 `*CREEP` 可在同一各向同性线弹性材料共存（顺序不限）；Johnson-Cook `*PLASTIC` 与 `*CREEP`、各向异性/正交/工程常数弹性与 `*CREEP`、超弹性/超泡沫与 `*CREEP` 继续明确拒绝；`*PLASTIC` 零屈服仅允许与 `*CREEP` 共存（零屈服面蠕变），纯塑性零屈服仍在输入末校验报“塑性数据必须为有限正值”。
+- `*EL PRINT`：接受 `PE` 作为等效塑性应变输出分量（与 `PEEQ` 等价，映射 `el_print_peeq`）；`TOTALS` 与非法分量规则保持；`CEEQ`/`PE` 之外未实现分量仍明确拒绝。既有单独 `*CREEP`、`*PLASTIC` 和 `*STATIC` 规则保持。
+- 历史关键字表原文保留，以本节为准。

@@ -36,6 +36,10 @@ int ccx_material_yield_stress(const CcxMaterial *material,
                               double equivalent_plastic_strain,
                               double *yield_stress, double *hardening_slope,
                               CcxError *error);
+int ccx_material_hardening_curve_value(const CcxMaterial *material,
+                                       int cyclic, double x,
+                                       double *value, double *slope,
+                                       CcxError *error);
 int ccx_material_is_johnson_cook(const CcxMaterial *material);
 int ccx_material_solid_update(const CcxMaterial *material,
                               const double strain[6],
@@ -49,6 +53,13 @@ int ccx_material_solid_update_step(const CcxMaterial *material,
                                    double analysis_time,
                                    CcxMaterialPointResult *result,
                                    CcxError *error);
+int ccx_material_viscoplastic_update(const CcxMaterial *material,
+                                     const double strain[6],
+                                     const CcxMaterialHistory *old_history,
+                                     double time_increment,
+                                     double analysis_time,
+                                     CcxMaterialPointResult *result,
+                                     CcxError *error);
 int ccx_material_plane_stress_update(const CcxMaterial *material,
                                      const double in_plane_strain[3],
                                      const CcxMaterialHistory *old_history,

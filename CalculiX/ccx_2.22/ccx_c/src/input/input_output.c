@@ -43,6 +43,7 @@ int parse_el_print_data(CcxParserState *state, char *fields[], int count)
              ccx_names_equal(fields[i], "E") ||
              ccx_names_equal(fields[i], "ME") ||
              ccx_names_equal(fields[i], "PEEQ") ||
+             ccx_names_equal(fields[i], "PE") ||
              ccx_names_equal(fields[i], "CENT") ||
              ccx_names_equal(fields[i], "COORD"))) {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
@@ -63,7 +64,8 @@ int parse_el_print_data(CcxParserState *state, char *fields[], int count)
                 return state->error->code;
             }
             state->spec->el_print_me = 1;
-        } else if (ccx_names_equal(fields[i], "PEEQ")) {
+        } else if (ccx_names_equal(fields[i], "PEEQ") ||
+                   ccx_names_equal(fields[i], "PE")) {
             if (state->spec->has_steady_state) {
                 ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                               "*STEADY STATE DYNAMICS 暂不支持 *EL PRINT 的 "

@@ -111,6 +111,7 @@ int main(int argc, char **argv)
     test_stage107_file_energy();
     test_pretension_section_parser();
     test_pretension_beam_parser();
+    test_stage114_visco_parser();
     if (g_failures != 0) {
         fprintf(stderr, "模块测试失败：%d/%d 项检查未通过\n", g_failures,
                 g_checks);

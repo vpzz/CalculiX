@@ -163,6 +163,7 @@ void test_2d_nlgeom_plane_stress_results_output(void);
 int build_2d_axisym_cylinder_input(char *buffer, size_t size, int radial_count, double pressure);
 void test_2d_nlgeom_thick_cylinder_and_cutback(void);
 void test_2d_nlgeom_thermal_analytical(void);
+void test_stage114_nlgeom_visco(void);
 
 void test_2d_nlgeom_mpc(void);
 void test_2d_nlgeom_geometry_errors(void);

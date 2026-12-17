@@ -873,3 +873,10 @@
 - 明确拒绝/未实现：二维 NLGEOM 与塑性/蠕变/Johnson-Cook、超弹性+非零温度、TIE、接触+各向异性/材料方向、各向异性弹性/热膨胀组合仍拒绝；二维小应变接触+温度载荷仍拒绝（阶段100/105边界）；二维 NLGEOM 热弹性不扩展至预载/第二分析步/动力/模态/屈曲/稳态；`*EL FILE,THE/ME` 非线性静力仍拒绝（仅 `*EL PRINT,ME` 与结果数组可用）；温度相关材料仅按既有积分点温度插值路径支持常值/线性温度点，不支持各向异性膨胀/各向异性弹性与几何非线性组合；三维 NLGEOM 热弹性仍沿用既有 `E-ε_th` 约定，与二维旧程序 `F-H` 约定存在二阶差异（既有三维回归不变）。
 - 接触与比较语义：二维面面/节点面接触在 NLGEOM 下按当前构型积分，面面接触切线仍忽略几何导数（既有二维路径）；f2f 扩展 LINEAR 忽略第二字段张紧截断以匹配旧程序，节点-面保持 arctan 平滑；`ring1` 官方参考由旧程序 CAX8 展开 2°轴对称楔形三维单元生成，与精确轴对称运动学存在约 `1.4e-4` 位移/次要应力分量约 `0.18` 绝对差，故比较脚本仅为 `ring1` 添加容差覆盖，其余算例默认容差/逻辑未改；`ring2` 在默认容差下通过。
 - 官方跳过：`ring3`/`ring4` 依赖 `*CONDUCTIVITY`、`*COUPLED TEMPERATURE-DISPLACEMENT`、`*GAP HEAT GENERATION`、`*SPECIFIC HEAT` 未实现；`bolt` 依赖 CPS8R/CAX8R 混合平面/轴对称、节点面 EXPONENTIAL 接触、非零温度，当前在重复 `*EL PRINT` 处报错；`thread` 依赖 CAX8 面面接触、`*PRE-TENSION SECTION`、`TIE`、`*EQUATION` 与空自由度范围 `*BOUNDARY`，当前在 `*BOUNDARY 自由度编号无效` 处报错；均未接入自动比较。
+
+## 阶段114 `*VISCO` 与塑性-蠕变组合材料限制更新
+
+- 新增支持：`*VISCO` 步解析（CETOL/DIRECT/SOLVER/时间数据行/冲突校验）、三维和二维小应变实体的各向同性线弹性 J2（ISOTROPIC/KINEMATIC/COMBINED，含软化）/Norton 时间硬化蠕变组合更新、历史提交/回滚、中心差分对称切线、二维平面应力面外应变求解/减缩积分/温度相关材料、三维 `*STEP,NLGEOM` 组合、`*VISCO,CETOL` 非 DIRECT 自适应时间步折减、`*EL PRINT PE` 别名、官方 `beamcr` 接入（3 项 PASS）。
+- 明确拒绝/未实现：Johnson-Cook 与 `*CREEP`、各向异性/正交/工程常数线弹性与 `*CREEP`/`*PLASTIC`、超弹性/超泡沫与 `*CREEP`/`*PLASTIC` 仍拒绝；纯塑性零屈服仍拒绝（仅与 `*CREEP` 共存的零屈服面允许）；二维 `*STEP,NLGEOM` 与塑性/蠕变/组合材料仍按既有规则拒绝；`CEEQ` 输出未实现（`*EL PRINT`/`*EL FILE` 不识别）；接触/绑定/能量/输出组合沿用既有材料非线性组合边界，未新增接触专用组合测试。
+- 数值语义限制：组合黏塑性沿用项目既有总拉格朗日 Green 应变/PK2 应力材料框架而非旧程序乘法有限应变/Kirchhoff 更新，`beamcr` 位移/PEEQ 与旧参考约 1% 差异（`q^5` 放大应力测度差异），比较脚本仅对该新算例增加位移/PEEQ 容差；`CETOL` 仅作为增量级等效蠕变率变化折减判据，不复现旧程序迭代级 `qa[3]` 与完整收敛/步长启发式；`*VISCO` 无材料非线性时按既有线弹性静力/几何非线性弹性路径求解且 `CETOL` 无效，线性静力路径仍拒绝 `*AMPLITUDE`；组合材料在 `*STATIC` 正时间增量下也按同一组合更新执行（未区分旧程序 `*STATIC` 下仅塑性分支的 `ivisco=0` 行为）；旧 `*VISCO` 各向异性/用户蠕变及多步 `*CHANGE MATERIAL/PLASTIC` 不支持。未实现重启动、子模型、子结构。
+- 官方跳过：`beamcr2`/`beamcr4` 依赖 `*USER MATERIAL`/`*CREEP,LAW=USER` 各向异性用户蠕变；`beamcr3`/`anipla` 依赖正交/各向异性弹性黏塑性；`beampiso2` 依赖多步 `*STATIC` 后 `*VISCO` 与 `*CHANGE MATERIAL`/`*CHANGE PLASTIC`；均未接入自动比较。

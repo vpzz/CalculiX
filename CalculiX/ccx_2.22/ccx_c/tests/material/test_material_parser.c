@@ -935,8 +935,16 @@ void test_creep_parser_and_errors(void)
     MAT_REQUIRE(build_cube_case(text, sizeof(text), material, "", "",
                                 "0.05,1.,0.05,0.05", "", 10.0),
                 "构造塑性加蠕变输入失败");
-    expect_parse_error("mat_err_creep_plastic.inp", text, "不支持",
-                       "*CREEP 与 *PLASTIC 组合应明确报错");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_mat_case("mat_creep_plastic.inp", text, &model, &spec,
+                            &error);
+    MAT_CHECK(status == CCX_OK && model.materials[0].plastic_defined &&
+                  model.materials[0].creep_defined,
+              "*CREEP 与 *PLASTIC 组合应允许解析并同时保存两种定义");
+    ccx_model_free(&model);
+    ccx_analysis_spec_free(&spec);
 
     snprintf(material, sizeof(material),
              "*MATERIAL,NAME=M\n*HYPERELASTIC,NEO HOOKE\n50.,0.001\n"

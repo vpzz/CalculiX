@@ -70,6 +70,8 @@ int main(int argc, char *argv[])
     test_anisotropic_expansion_material_errors();
     test_stage88_2d_johnson_cook();
     test_stage88_softening();
+    test_stage114_viscoplastic_material();
+    test_stage114_2d_combined();
     if (g_mat_failures == 0) {
         printf("材料非线性测试通过：%d 项检查\n", g_mat_checks);
     } else {

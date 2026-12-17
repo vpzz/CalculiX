@@ -58,6 +58,7 @@ typedef enum CcxBlock {
     BLOCK_SOLID_SECTION,
     BLOCK_STEP,
     BLOCK_STATIC,
+    BLOCK_VISCO,
     BLOCK_DYNAMIC,
     BLOCK_FREQUENCY,
     BLOCK_BUCKLE,
@@ -443,6 +444,8 @@ int handle_dashpot(CcxParserState *state, const CcxKeyword *keyword);
 int handle_mass(CcxParserState *state, const CcxKeyword *keyword);
 int handle_step(CcxParserState *state, const CcxKeyword *keyword);
 int handle_static(CcxParserState *state, const CcxKeyword *keyword);
+int handle_visco(CcxParserState *state, const CcxKeyword *keyword);
+int parse_visco_data(CcxParserState *state, char *fields[], int count);
 int handle_dynamic(CcxParserState *state, const CcxKeyword *keyword);
 int handle_damping(CcxParserState *state, const CcxKeyword *keyword);
 int handle_frequency(CcxParserState *state, const CcxKeyword *keyword);
