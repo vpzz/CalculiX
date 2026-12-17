@@ -893,3 +893,10 @@
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；仍只使用 SPOOLES、ARPACK 与 C 标准库（`sqrt`/`fabs`/`isfinite`/`malloc`/`realloc`/`free`/`calloc`/`memset`/`snprintf` 等）。新增 `src/contact/contact_surface.c`（749 行）仅使用固定 7 点三角形 Gauss 常数数组、三维向量点积/叉积、形函数插值、最近投影（复用 `contact_project_surface`）、法向压力规律（复用 `contact_normal_law_values`）与 Coulomb 摩擦标量/3x3 局部切线运算，无新矩阵求解器或迭代算法；接触方程仍由既有全局 Newton/线搜索/回退与 SPOOLES/ARPACK 求解。
 - 内存与所有权：`CcxContactPairCache` 新增 `surface_to_surface`/`patches`/`patch_count`，积分片数组由 `contact_surface.c` 用 `realloc` 增长、在 `ccx_contact_workspace_free` 释放；`CcxContactStatus` 新增积分片标量与 8 节点/8 权重固定数组由既有结果结构 calloc/free 管理；`CcxContactPair` 新增 ADJUST 标量/节点集名称（定长）；索引/计数 64 位整数、实数 double、字节数 `size_t`。
 - 输出与脚本：`tests/compare_contact_examples.py`（Python 标准库）新增数值块解析与面面官方比较；测试仅使用既有 C 测试框架与标准库，无第三方依赖。
+
+## 阶段112 二维面面接触数值库与实现约定
+
+- 未新增外部数值库依赖：构建仍仅使用 SPOOLES 与 ARPACK（`-lgfortran -lpthread -lm`）；二维线边一维 Gauss 点和权重为内置常量，二维形函数/导数复用 `contact_geometry.c` 的 `contact_face_shape(line=1)` 封装 `contact_surface_line_shape`；主面投影复用现有线边 Newton 最近点迭代。
+- 二维面面接触积分片面积由 `weight_factor * dl/dr * 厚度或2*pi*r` 解析计算（平面厚度来自 `CcxSection.area` 或 `nodal_thickness` 形函数插值，轴对称半径由形函数插值当前/参考坐标）；接触律与能量复用 `contact_normal_law_values`/`contact_normal_energy_density`；非线性求解仍用既有全局 SPOOLES 稀疏/稠密路径、线搜索、增量回退与历史提交/回滚。
+- 二维面面切向采用与 3D 面面相同的材料+摩擦解析切线（对称化按既有 `symmetric_tangent`），未使用新的数值微分；既有二维节点面 NLGEOM 数值一致切线路径不变；二维线边 Gauss 规则与 `contact_2d_edge_integrate` 一致（2节点2点、3节点3点）。
+- 输出/验证脚本未引入新 Python 依赖，`compare_contact_examples.py` 逻辑与容差未变更；仅 `run_official_structures.sh` 增加 `plate` 调用。

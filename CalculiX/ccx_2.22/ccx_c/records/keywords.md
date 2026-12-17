@@ -352,3 +352,11 @@
 - `*SURFACE`/`*SURFACE INTERACTION`/`*SURFACE BEHAVIOR`/`*FRICTION`/`*CLEARANCE`：面定义、相互作用与 HARD/LINEAR/EXPONENTIAL/TABULAR/TIED 压力-过盈、库仑摩擦、CLEARANCE 既有选项规则保持；面面接触必须为三维实体 ELEMENT 单元面且节点数为 3/4/6/8；CLEARANCE 仅按已有接触对主从面匹配，重复/无匹配/与 ADJUST 冲突明确报错。
 - 输出关键字扩展：`*CONTACT PRINT`/`*CONTACT FILE` 既有 CDIS/CSTR/CELS/CNUM/CF/CFN/CFS 分量与 `SLAVE`/`MASTER`/`FREQUENCY`/`TOTALS`/`NSET`/`OUTPUT` 选项规则保持，面面接触按从面单元+面号输出（FILE 为节点外推）；`*EL PRINT,ELSET=...,TOTALS=YES/ONLY` 在静力步允许 ELSE/EVOL 逐单元+总量输出（其他分量/ELKE 继续拒绝，非静力保持原规则）；`*NODE PRINT` 在接触静力/几何非线性步允许同一步多个块与 `TOTALS=YES/ONLY RF`（无接触 NLGEOM/材料非线性/非静力限制保持）。
 - 历史关键字表原文保留，以本节为准。
+
+## 阶段112 二维面面接触关键字更新
+
+- `*CONTACT PAIR`：`TYPE=SURFACE TO SURFACE` 现支持二维实体（CPE*/CPS*/CAX*）ELEMENT 2/3 节点线边从/主面；新增 `SMALL SLIDING`（兼容 `SMALLSLIDING`）无值选项，仅允许与 `TYPE=SURFACE TO SURFACE` 组合并按旧程序规则在面面接触中忽略（转有限滑动）；与 `NODE TO SURFACE` 组合明确报错；节点从面、`TYPE=MORTAR`/`TYPE=MASSLESS`/未知类型、非法面标签、混合二维/三维、混合平面/轴对称及 ADJUST+CLEARANCE 等既有校验保持。
+- `*SURFACE`/`*SURFACE INTERACTION`/`*SURFACE BEHAVIOR`/`*FRICTION`/`*CLEARANCE`：二维实体 ELEMENT 线边 2/3 节点面可用；HARD/LINEAR/EXPONENTIAL/TABULAR、Coulomb 摩擦、CLEARANCE、ADJUST=数值/节点集/NO 规则保持，二维面面接触按 1D 线边 Gauss 片积分。
+- `*CONTACT PRINT`/`*CONTACT FILE`：面面接触 CDIS/CSTR 按从面单元号+面号+三局部分量输出，二维面面局部 tang2 与整体面外分量为零；CELS/CNUM/CF/CFN/CFS、SLAVE/MASTER/FREQUENCY/TOTALS/NSET/OUTPUT 规则保持；FRD CONTACT/CELS 二维面面按从面线边节点正权重外推。
+- `*TEMPERATURE`/`*INITIAL CONDITIONS,TYPE=TEMPERATURE`：二维 NLGEOM 线弹性面面接触允许所有节点目标温度等于初始温度（零温差、无需 `*EXPANSION`、不产生热应变）；存在非零温差时仍明确拒绝二维几何非线性温度载荷。
+- 历史关键字表原文保留，以本节为准。

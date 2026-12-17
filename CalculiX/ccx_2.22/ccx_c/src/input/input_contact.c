@@ -599,13 +599,15 @@ int handle_friction(CcxParserState *state,
 int handle_contact_pair(CcxParserState *state,
                                const CcxKeyword *keyword)
 {
-    static const char *const allowed[] = {"INTERACTION", "TYPE", "ADJUST"};
+    static const char *const allowed[] = {"INTERACTION", "TYPE", "ADJUST",
+                                          "SMALL SLIDING", "SMALLSLIDING"};
     const char *interaction;
     const char *type;
     const char *adjust;
     double adjust_value = 0.0;
     int pair_type = 1;
     int adjust_mode = 0;
+    int small_sliding = 0;
     char adjust_nset[CCX_NAME_MAX];
     int status;
 
@@ -650,6 +652,16 @@ int handle_contact_pair(CcxParserState *state,
                           "TYPE=SURFACE TO SURFACE");
             return state->error->code;
         }
+    }
+    if (find_option(keyword, "SMALL SLIDING") != NULL ||
+        find_option(keyword, "SMALLSLIDING") != NULL) {
+        small_sliding = 1;
+    }
+    if (small_sliding && pair_type != 2) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*CONTACT PAIR 的 SMALL SLIDING 仅支持 "
+                      "TYPE=SURFACE TO SURFACE（节点从面小滑动接触暂未实现）");
+        return state->error->code;
     }
     adjust_nset[0] = '\0';
     adjust = find_option(keyword, "ADJUST");

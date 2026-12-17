@@ -161,11 +161,6 @@ int ccx_contact_workspace_build(CcxContactWorkspace *workspace,
         }
         cache->surface_to_surface = (pair->type == 2) ? 1 : 0;
         if (cache->surface_to_surface) {
-            if (cache->dimension2) {
-                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                              "二维实体暂不支持 SURFACE TO SURFACE 面面接触");
-                goto failed;
-            }
             status = contact_s2s_validate_pair(model, cache, error);
             if (status != CCX_OK) {
                 goto failed;

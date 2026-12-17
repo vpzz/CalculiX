@@ -224,6 +224,21 @@ int contact_surface_face_shape(int node_count, double r, double s,
 }
 
 /*
+ * 计算二维实体接触线边在自然坐标处的形函数及导数（对外封装）。
+ * node_count：线边节点数量（2 或 3）；r：线边自然坐标，范围 [-1,1]；
+ * weights：输出形函数数组；dr：输出对 r 的导数数组。
+ * 返回值：受支持返回 1，否则返回 0。节点顺序为两端点后跟中点。
+ */
+int contact_surface_line_shape(int node_count, double r,
+                               double weights[CCX_CONTACT_MAX_FACE_NODES],
+                               double dr[CCX_CONTACT_MAX_FACE_NODES])
+{
+    double ds[CCX_CONTACT_MAX_FACE_NODES];
+
+    return contact_face_shape(node_count, 1, r, 0.0, weights, dr, ds);
+}
+
+/*
  * 把自然坐标限制到三角形或四边形参考域内。
  * node_count：面节点数量；r、s：待限制坐标地址，函数就地修改。
  */

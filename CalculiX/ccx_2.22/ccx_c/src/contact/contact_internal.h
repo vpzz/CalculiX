@@ -18,6 +18,9 @@ int contact_surface_face_shape(int node_count, double r, double s,
                                double weights[CCX_CONTACT_MAX_FACE_NODES],
                                double dr[CCX_CONTACT_MAX_FACE_NODES],
                                double ds[CCX_CONTACT_MAX_FACE_NODES]);
+int contact_surface_line_shape(int node_count, double r,
+                               double weights[CCX_CONTACT_MAX_FACE_NODES],
+                               double dr[CCX_CONTACT_MAX_FACE_NODES]);
 double contact_normal_activation_tolerance(int pressure_law,
                                            double exponential_c0,
                                            double linear_c0, double area,

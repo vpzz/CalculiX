@@ -57,6 +57,9 @@ int main(int argc, char *argv[])
     test_contact_2d_material_plane_strain_axisym();
     test_contact_s2s_parser_validation();
     test_contact_s2s_analysis();
+    test_contact_2d_s2s_parser_validation();
+    test_contact_2d_s2s_plane_laws_and_output();
+    test_contact_2d_s2s_cps8r_axisym_nlgeom();
     if (g_ct_failures == 0) {
         printf("接触非线性测试通过：%d 项检查\n", g_ct_checks);
     } else {

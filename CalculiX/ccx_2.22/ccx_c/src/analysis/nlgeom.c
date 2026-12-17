@@ -59,6 +59,34 @@ static int model_has_johnson_cook(const CcxModel *model)
 }
 
 /*
+ * 判断分析步是否实际施加了非零节点温度变化。
+ * model：模型；spec：分析请求（提供节点温度目标值）。
+ * 返回值：存在目标温度与节点初始温度不同的记录返回 1，否则返回 0。
+ * 目标温度与初始温度完全相等时温差不产生热应变，可用于兼容只带恒定
+ * 温度场的二维几何非线性输入。
+ */
+static int nl_temperature_change_present(const CcxModel *model,
+                                         const CcxAnalysisSpec *spec)
+{
+    ccx_int i;
+
+    for (i = 0; i < spec->temperature_count; ++i) {
+        const CcxTemperatureEntry *entry = &spec->temperatures[i];
+
+        if (entry->node_index < 0 ||
+            (size_t)entry->node_index >= (size_t)model->node_count) {
+            return 1;
+        }
+        if (!isfinite(entry->value) ||
+            entry->value !=
+                model->nodes[entry->node_index].initial_temperature) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/*
  * 检查模型在几何或材料非线性增量静力分析下的适用条件。
  * model：模型；spec：分析请求；error：错误对象。
  * 返回值：适用返回 CCX_OK，否则返回相应错误码。
@@ -79,6 +107,8 @@ static int nl_validate_geometry(const CcxModel *model,
         (model->tie_count > 0 || model_has_tied_interaction(model)) ? 1 : 0;
     int contact_dimension = 0;
     int has_johnson_cook = model_has_johnson_cook(model);
+    int has_temperature_change =
+        nl_temperature_change_present(model, spec);
 
     status = ccx_analysis_validate_model(model, spec, error);
     if (status != CCX_OK) {
@@ -235,7 +265,7 @@ static int nl_validate_geometry(const CcxModel *model,
                                   element->id);
                     return error->code;
                 }
-                if (spec->temperature_count > 0) {
+                if (has_temperature_change) {
                     ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                                   "二维实体的几何非线性暂不支持温度载荷：%" PRId64,
                                   element->id);
@@ -345,7 +375,10 @@ static int nl_validate_geometry(const CcxModel *model,
                               element->id);
                 return error->code;
             }
-        } else if (spec->temperature_count > 0) {
+        } else if (spec->temperature_count > 0 &&
+                   !(info->category == CCX_CATEGORY_SOLID &&
+                     info->dimension == 2 && spec->nlgeom &&
+                     !has_temperature_change)) {
             int temperature_category_supported =
                 ((info->category == CCX_CATEGORY_SOLID &&
                   (info->dimension == 3 ||

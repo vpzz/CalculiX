@@ -25,6 +25,19 @@ static const double s2s_quad_corner[4][2] = {
     {-1.0, -1.0}, {1.0, -1.0}, {1.0, 1.0}, {-1.0, 1.0}
 };
 
+/* 二维线边 Gauss 积分自然坐标：线性二节点边两点、二次三节点边三点。 */
+static const double s2s_line_gauss2[2] = {
+    -0.57735026918962576451, 0.57735026918962576451
+};
+static const double s2s_line_weight2[2] = {1.0, 1.0};
+static const double s2s_line_gauss3[3] = {
+    -0.77459666924148337704, 0.0, 0.77459666924148337704
+};
+static const double s2s_line_weight3[3] = {
+    0.55555555555555555556, 0.88888888888888888889,
+    0.55555555555555555556
+};
+
 /*
  * 计算三维向量叉积。
  * a、b：输入向量；result：输出叉积向量。
@@ -115,8 +128,17 @@ int contact_s2s_validate_pair(const CcxModel *model,
             double ds[CCX_CONTACT_MAX_FACE_NODES];
             int k;
 
-            if (face->node_count != 3 && face->node_count != 4 &&
-                face->node_count != 6 && face->node_count != 8) {
+            if (cache->dimension2) {
+                if (face->node_count != 2 && face->node_count != 3) {
+                    ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                                  "SURFACE TO SURFACE 二维接触%s包含不支持的"
+                                  " %d 节点线边：%s",
+                                  labels[side], face->node_count,
+                                  surface->name);
+                    return error->code;
+                }
+            } else if (face->node_count != 3 && face->node_count != 4 &&
+                       face->node_count != 6 && face->node_count != 8) {
                 ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                               "SURFACE TO SURFACE 接触%s包含不支持的 %d "
                               "节点面：%s",
@@ -134,14 +156,27 @@ int contact_s2s_validate_pair(const CcxModel *model,
             element = &model->elements[face->element_index];
             info = ccx_element_type_info(element->type);
             if (info == NULL || info->category != CCX_CATEGORY_SOLID ||
-                info->dimension != 3) {
+                info->dimension != (cache->dimension2 ? 2 : 3)) {
                 ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                              "SURFACE TO SURFACE 接触%s只支持三维实体单元面：%s",
+                              cache->dimension2
+                                  ? "SURFACE TO SURFACE 二维接触%s只支持"
+                                    "二维实体单元线边：%s"
+                                  : "SURFACE TO SURFACE 接触%s只支持三维"
+                                    "实体单元面：%s",
                               labels[side], surface->name);
                 return error->code;
             }
-            if (!contact_surface_face_shape(face->node_count, 0.0, 0.0,
-                                            weights, dr, ds)) {
+            if (cache->dimension2) {
+                if (!contact_surface_line_shape(face->node_count, 0.0,
+                                                weights, dr)) {
+                    ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                                  "SURFACE TO SURFACE 二维接触%s线边形函数"
+                                  "不受支持：%s",
+                                  labels[side], surface->name);
+                    return error->code;
+                }
+            } else if (!contact_surface_face_shape(face->node_count, 0.0, 0.0,
+                                                   weights, dr, ds)) {
                 ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                               "SURFACE TO SURFACE 接触%s面形状不受支持：%s",
                               labels[side], surface->name);
@@ -172,7 +207,7 @@ int contact_s2s_validate_pair(const CcxModel *model,
  */
 static int s2s_add_patch(CcxContactPairCache *cache, const CcxSurfaceFace *face,
                          ccx_int element_index, double natural_r,
-                         double natural_s, double weight_factor,
+                         double natural_s, double weight_factor, int line,
                          CcxError *error)
 {
     CcxContactPatch *new_patches;
@@ -198,8 +233,16 @@ static int s2s_add_patch(CcxContactPairCache *cache, const CcxSurfaceFace *face,
     patch->natural_r = natural_r;
     patch->natural_s = natural_s;
     patch->weight_factor = weight_factor;
-    if (!contact_surface_face_shape(face->node_count, natural_r, natural_s,
-                                    patch->slave_weights, dr, ds)) {
+    if (line) {
+        if (!contact_surface_line_shape(face->node_count, natural_r,
+                                        patch->slave_weights, dr)) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "SURFACE TO SURFACE 二维从面线边形函数不受支持");
+            return error->code;
+        }
+    } else if (!contact_surface_face_shape(face->node_count, natural_r,
+                                           natural_s, patch->slave_weights,
+                                           dr, ds)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "SURFACE TO SURFACE 从面形函数不受支持");
         return error->code;
@@ -318,11 +361,36 @@ int contact_s2s_build_patches(const CcxModel *model,
         ccx_int element_index = face->element_index;
         int point;
 
-        if (face->node_count == 3 || face->node_count == 6) {
+        if (cache->dimension2) {
+            if (face->node_count == 2) {
+                for (point = 0; point < 2; ++point) {
+                    status = s2s_add_patch(
+                        cache, face, element_index, s2s_line_gauss2[point],
+                        0.0, s2s_line_weight2[point], 1, error);
+                    if (status != CCX_OK) {
+                        return status;
+                    }
+                }
+            } else if (face->node_count == 3) {
+                for (point = 0; point < 3; ++point) {
+                    status = s2s_add_patch(
+                        cache, face, element_index, s2s_line_gauss3[point],
+                        0.0, s2s_line_weight3[point], 1, error);
+                    if (status != CCX_OK) {
+                        return status;
+                    }
+                }
+            } else {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "SURFACE TO SURFACE 二维从面线边节点数量不受"
+                              "支持");
+                return error->code;
+            }
+        } else if (face->node_count == 3 || face->node_count == 6) {
             for (point = 0; point < 7; ++point) {
                 status = s2s_add_patch(
                     cache, face, element_index, s2s_gauss[point][0],
-                    s2s_gauss[point][1], s2s_weight[point], error);
+                    s2s_gauss[point][1], s2s_weight[point], 0, error);
                 if (status != CCX_OK) {
                     return status;
                 }
@@ -344,7 +412,7 @@ int contact_s2s_build_patches(const CcxModel *model,
 
                     status = s2s_add_patch(
                         cache, face, element_index, natural_r, natural_s,
-                        2.0 * s2s_weight[point], error);
+                        2.0 * s2s_weight[point], 0, error);
                     if (status != CCX_OK) {
                         return status;
                     }
@@ -365,16 +433,21 @@ int contact_s2s_build_patches(const CcxModel *model,
 
 /*
  * 计算面面积分片在当前构型下的从面点坐标、位移、面积和形函数。
- * model：模型；patch：积分片；u_global：整体位移向量；
- * point：输出从面当前坐标；displacement：输出从面插值位移；
- * area：输出当前积分面积；error：错误对象。
- * 返回值：成功返回 CCX_OK，面退化返回相应错误码。
+ * model：模型；cache：接触对缓存；patch：积分片；u_global：整体位移向量；
+ * finite_sliding：1 表示二维接触面积按当前构型计算，0 表示按参考构型；
+ * point：输出从面当前坐标；displacement：输出从面插值位移；area：输出当前
+ * 积分面积（二维平面为线长权重乘厚度或节点插值厚度，轴对称乘 2*pi*r）；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，面或线边退化、厚度或半径无效返回相应错误码。
+ * 三维面面积按当前构型面 Jacobian 计算；二维线边点数与形函数规则与既有
+ * 二维接触线边积分一致。
  */
 static int s2s_patch_geometry(const CcxModel *model,
+                              const CcxContactPairCache *cache,
                               const CcxContactPatch *patch,
-                              const double *u_global, double point[3],
-                              double displacement[3], double *area,
-                              CcxError *error)
+                              const double *u_global, int finite_sliding,
+                              double point[3], double displacement[3],
+                              double *area, CcxError *error)
 {
     double weights[CCX_CONTACT_MAX_FACE_NODES];
     double dr[CCX_CONTACT_MAX_FACE_NODES];
@@ -386,6 +459,113 @@ static int s2s_patch_geometry(const CcxModel *model,
     int k;
     int c;
 
+    if (cache->dimension2) {
+        const CcxElement *element;
+        const CcxSection *section;
+        double measure_coordinates[CCX_CONTACT_MAX_FACE_NODES][2];
+        double dl_dr;
+        double weight;
+        double measure;
+
+        if (!contact_surface_line_shape(patch->node_count, patch->natural_r,
+                                        weights, dr)) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "SURFACE TO SURFACE 二维从面线边形函数不受支持");
+            return error->code;
+        }
+        for (c = 0; c < 3; ++c) {
+            point[c] = 0.0;
+            displacement[c] = 0.0;
+        }
+        for (k = 0; k < patch->node_count; ++k) {
+            ccx_int node = patch->slave_nodes[k];
+            const double *xyz = model->nodes[node].xyz;
+
+            for (c = 0; c < 2; ++c) {
+                double u_value = u_global[node * 6 + c];
+
+                point[c] += weights[k] * (xyz[c] + u_value);
+                displacement[c] += weights[k] * u_value;
+                measure_coordinates[k][c] =
+                    xyz[c] + (finite_sliding ? u_value : 0.0);
+            }
+        }
+        point[2] = 0.0;
+        displacement[2] = 0.0;
+        tangent_r[0] = 0.0;
+        tangent_r[1] = 0.0;
+        for (k = 0; k < patch->node_count; ++k) {
+            tangent_r[0] += dr[k] * measure_coordinates[k][0];
+            tangent_r[1] += dr[k] * measure_coordinates[k][1];
+        }
+        dl_dr = sqrt(tangent_r[0] * tangent_r[0] +
+                     tangent_r[1] * tangent_r[1]);
+        if (!(dl_dr > 1.0e-20) || !isfinite(dl_dr)) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "SURFACE TO SURFACE 二维从面线边退化");
+            return error->code;
+        }
+        if (patch->slave_element_index < 0 ||
+            (size_t)patch->slave_element_index >=
+                (size_t)model->element_count) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "SURFACE TO SURFACE 二维从面单元索引无效");
+            return error->code;
+        }
+        element = &model->elements[patch->slave_element_index];
+        if (element->section_index < 0 ||
+            (size_t)element->section_index >= (size_t)model->section_count) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "SURFACE TO SURFACE 二维从面单元缺少截面定义");
+            return error->code;
+        }
+        section = &model->sections[element->section_index];
+        if (ccx_element_type_is_axisymmetric(element->type)) {
+            double radius = 0.0;
+
+            for (k = 0; k < patch->node_count; ++k) {
+                radius += weights[k] * measure_coordinates[k][0];
+            }
+            if (!(radius > 0.0) || !isfinite(radius)) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "SURFACE TO SURFACE 轴对称从面线边半径必须为"
+                              "正的有限数");
+                return error->code;
+            }
+            measure = 2.0 * 3.14159265358979323846 * radius;
+        } else if (section->nodal_thickness) {
+            double thickness = 0.0;
+
+            for (k = 0; k < patch->node_count; ++k) {
+                thickness += weights[k] *
+                             model->nodes[patch->slave_nodes[k]]
+                                 .nodal_thickness;
+            }
+            if (!(thickness > 0.0) || !isfinite(thickness)) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "SURFACE TO SURFACE 二维从面节点插值厚度必须为"
+                              "正的有限数");
+                return error->code;
+            }
+            measure = thickness;
+        } else {
+            if (!(section->area > 0.0) || !isfinite(section->area)) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "SURFACE TO SURFACE 二维从面厚度必须为正的"
+                              "有限数");
+                return error->code;
+            }
+            measure = section->area;
+        }
+        weight = patch->weight_factor * dl_dr;
+        *area = weight * measure;
+        if (!(*area > 0.0) || !isfinite(*area)) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "SURFACE TO SURFACE 二维从面积分片面积无效");
+            return error->code;
+        }
+        return CCX_OK;
+    }
     if (!contact_surface_face_shape(patch->node_count, patch->natural_r,
                                     patch->natural_s, weights, dr, ds)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
@@ -461,14 +641,16 @@ static int s2s_evaluate_patch(CcxContactWorkspace *workspace,
     double signs[2 * CCX_CONTACT_MAX_FACE_NODES];
     int local_node_count;
     int stick = 1;
+    int dim;
     int i;
     int a;
     int b;
     int status;
 
-    status = s2s_patch_geometry(workspace->model, patch, u_global,
-                                slave_point, slave_displacement, &slave_area,
-                                error);
+    dim = cache->dimension2 ? 2 : 3;
+    status = s2s_patch_geometry(workspace->model, cache, patch, u_global,
+                                workspace->finite_sliding, slave_point,
+                                slave_displacement, &slave_area, error);
     if (status != CCX_OK) {
         return status;
     }
@@ -504,6 +686,9 @@ static int s2s_evaluate_patch(CcxContactWorkspace *workspace,
     for (a = 0; a < 3; ++a) {
         relative_displacement[a] =
             slave_displacement[a] - master_displacement[a];
+    }
+    if (cache->dimension2) {
+        relative_displacement[2] = 0.0;
     }
     gap = 0.0;
     for (a = 0; a < 3; ++a) {
@@ -634,6 +819,13 @@ static int s2s_evaluate_patch(CcxContactWorkspace *workspace,
             }
         }
     }
+    if (cache->dimension2) {
+        residual_traction[2] = 0.0;
+        for (a = 0; a < 3; ++a) {
+            tangent_relative[2][a] = 0.0;
+            tangent_relative[a][2] = 0.0;
+        }
+    }
     if (workspace->symmetric_tangent) {
         for (a = 0; a < 3; ++a) {
             for (b = a + 1; b < 3; ++b) {
@@ -663,6 +855,10 @@ static int s2s_evaluate_patch(CcxContactWorkspace *workspace,
         trial->traction[a] = -residual_traction[a];
         trial->relative_displacement[a] = relative_displacement[a];
     }
+    if (cache->dimension2) {
+        trial->traction[2] = 0.0;
+        trial->relative_displacement[2] = 0.0;
+    }
     trial->local_traction[0] = 0.0;
     trial->local_traction[1] = 0.0;
     for (a = 0; a < 3; ++a) {
@@ -670,6 +866,10 @@ static int s2s_evaluate_patch(CcxContactWorkspace *workspace,
             trial->traction[a] * trial->tangent1[a];
         trial->local_traction[1] +=
             trial->traction[a] * trial->tangent2[a];
+    }
+    if (cache->dimension2) {
+        trial->local_traction[1] = 0.0;
+        trial->local_relative[1] = 0.0;
     }
     local_node_count = 0;
     for (i = 0; i < patch->node_count; ++i) {
@@ -687,7 +887,7 @@ static int s2s_evaluate_patch(CcxContactWorkspace *workspace,
                             residual_traction[a];
     }
     for (i = 0; i < local_node_count; ++i) {
-        for (a = 0; a < 3; ++a) {
+        for (a = 0; a < dim; ++a) {
             double value = slave_area * signs[i] * residual_force[a];
 
             if (value != 0.0) {
@@ -702,8 +902,8 @@ static int s2s_evaluate_patch(CcxContactWorkspace *workspace,
             for (j = 0; j < local_node_count; ++j) {
                 double block_scale = slave_area * signs[i] * signs[j];
 
-                for (a = 0; a < 3; ++a) {
-                    for (b = 0; b < 3; ++b) {
+                for (a = 0; a < dim; ++a) {
+                    for (b = 0; b < dim; ++b) {
                         double value =
                             block_scale * tangent_relative[a][b];
 

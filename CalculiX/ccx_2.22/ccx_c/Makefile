@@ -283,6 +283,7 @@ CONTACT_TEST_SOURCES = \
 	tests/contact/test_contact_stage103.c \
 	tests/contact/test_contact_2d_material.c \
 	tests/contact/test_contact_s2s.c \
+	tests/contact/test_contact_2d_s2s.c \
 	tests/contact/test_contact_main.c
 CONTACT_TEST_BIN = $(TEST_DIR)/test_contact
 DYNAMICS_TEST_HEADER = tests/dynamics/test_dynamics_common.h

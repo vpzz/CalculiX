@@ -211,9 +211,16 @@ void test_contact_s2s_parser_validation(void)
              "*SURFACE,NAME=SMAST\n1,S3\n*SURFACE,NAME=SSLAV\n2,S1\n"
              "*CONTACT PAIR,INTERACTION=SI1,TYPE=SURFACE TO SURFACE\n"
              "SSLAV,SMAST\n%s*STEP\n*STATIC\n*END STEP\n", S2S_LINEAR);
-    expect_analysis_error("ct_s2s_2d.inp", text,
-                          "二维实体暂不支持 SURFACE TO SURFACE",
-                          "二维实体面面接触应明确拒绝");
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_error_init(&error);
+    status = parse_contact_case("ct_s2s_2d.inp", text, &model, &spec,
+                                &error);
+    CT_CHECK(status == CCX_OK && model.contact_pair_count == 1 &&
+                 model.contact_pairs[0].type == 2,
+             "二维实体面面接触应正确解析");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
 }
 
 /*
