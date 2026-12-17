@@ -331,8 +331,8 @@ void test_contact_energy_laws_workspace(void)
         CT_CHECK(workspace.pairs[0].trial[0].active == 1 &&
                      fabs(workspace.pairs[0].trial[0].contact_energy -
                           expected) < 1.0e-14 &&
-                     fabs(workspace.pairs[0].trial[0].slave_area - 0.25) <
-                         1.0e-12 &&
+                     fabs(workspace.pairs[0].trial[0].slave_area -
+                          CT_STACK_NODE_AREA) < 1.0e-12 &&
                      fabs(workspace.pairs[0].trial[0].normal[2] - 1.0) <
                          1.0e-12,
                  "线性 law 0 从节点能量应为 0.5*k*overclosure^2*area");
@@ -342,8 +342,8 @@ void test_contact_energy_laws_workspace(void)
         CT_CHECK(workspace.pairs[0].trial[0].active == 0 &&
                      workspace.pairs[0].trial[0].contact_energy == 0.0 &&
                      workspace.pairs[0].trial[0].pressure == 0.0 &&
-                     fabs(workspace.pairs[0].trial[0].slave_area - 0.25) <
-                         1.0e-12,
+                     fabs(workspace.pairs[0].trial[0].slave_area -
+                          CT_STACK_NODE_AREA) < 1.0e-12,
                  "未激活线性接触状态能量和压力应为零且保留面积/法向");
         free(force);
         free(tangent);
@@ -483,25 +483,25 @@ void test_contact_energy_laws_workspace(void)
                                     &error);
         CT_REQUIRE(status == CCX_OK, error.message);
         CT_CHECK(fabs(workspace.pairs[0].trial[0].contact_energy -
-                      0.25 * 0.225) < 1.0e-12,
+                      area * 0.225) < 1.0e-12,
                  "表格接触中点能量应为分段梯形与部分段积分之和");
         status = ct_assemble_at_gap(&workspace, 0, -0.04, force, tangent,
                                     &error);
         CT_REQUIRE(status == CCX_OK, error.message);
         CT_CHECK(fabs(workspace.pairs[0].trial[0].contact_energy -
-                      0.25 * 0.95) < 1.0e-12,
+                      area * 0.95) < 1.0e-12,
                  "表格接触上端点外推能量应累加末点常值压力段");
         status = ct_assemble_at_gap(&workspace, 0, -1.0e-5, force, tangent,
                                     &error);
         CT_REQUIRE(status == CCX_OK, error.message);
         CT_CHECK(fabs(workspace.pairs[0].trial[0].contact_energy -
-                      0.25 * 5.0e-8) < 1.0e-14,
+                      area * 5.0e-8) < 1.0e-14,
                  "表格接触第一段小过盈能量应匹配解析值");
         status = ct_assemble_at_gap(&workspace, 0, -0.01, force, tangent,
                                     &error);
         CT_REQUIRE(status == CCX_OK, error.message);
         CT_CHECK(fabs(workspace.pairs[0].trial[0].contact_energy -
-                      0.25 * 0.05) < 1.0e-12,
+                      area * 0.05) < 1.0e-12,
                  "表格接触内部断点能量应等于首段梯形面积");
         status = ct_assemble_at_gap(&workspace, 0, 0.0002, force, tangent,
                                     &error);
@@ -599,12 +599,17 @@ void test_contact_cels_cnum_linear_stats(void)
     CT_REQUIRE(status == CCX_OK, error.message);
     CT_REQUIRE(result.contact_status_count == 4,
                "线性接触应产生四条状态");
-    for (i = 0; i < result.contact_status_count; ++i) {
-        const CcxContactStatus *state = &result.contact_statuses[i];
-        CT_CHECK(fabs(state->slave_area - 0.25) < 1.0e-12 &&
-                     fabs(state->normal[2] - 1.0) < 1.0e-12 &&
-                     fabs(state->contact_energy - 1.25e-5) < 1.0e-14,
-                 "接触状态应保存从节点面积、法向和线性弹簧能量");
+    {
+        double overclosure = (10.0 / CT_STACK_TOTAL_AREA) / 1000000.0;
+        double node_energy = 0.5 * 1000000.0 * overclosure * overclosure *
+                             CT_STACK_NODE_AREA;
+        for (i = 0; i < result.contact_status_count; ++i) {
+            const CcxContactStatus *state = &result.contact_statuses[i];
+            CT_CHECK(fabs(state->slave_area - CT_STACK_NODE_AREA) < 1.0e-12 &&
+                         fabs(state->normal[2] - 1.0) < 1.0e-12 &&
+                         fabs(state->contact_energy - node_energy) < 1.0e-14,
+                     "接触状态应保存 0.75 面积、法向和线性弹簧解析能量");
+        }
     }
     snprintf(path, sizeof(path), "%s/ct_energy_linear_stats", g_ct_workdir);
     status = ccx_output_write_results(&model, &spec, &result, path, &error);
@@ -633,8 +638,11 @@ void test_contact_cels_cnum_linear_stats(void)
              "CELS 块应输出四个从节点行");
     for (i = 9; i <= 12; ++i) {
         double value = 0.0;
+        double overclosure = (10.0 / CT_STACK_TOTAL_AREA) / 1000000.0;
+        double node_energy = 0.5 * 1000000.0 * overclosure * overclosure *
+                             CT_STACK_NODE_AREA;
         CT_CHECK(ct_dat_cels(dat_path, i, &value, 1) == 1 &&
-                     fabs(value - 1.25e-5) < 1.0e-10,
+                     fabs(value - node_energy) < 1.0e-10,
                  "CELS 每行应输出从节点号和线性解析能量");
     }
     CT_CHECK(ct_dat_cnum(dat_path, &count) == 1 && count == 4,
@@ -662,16 +670,16 @@ void test_contact_cels_cnum_linear_stats(void)
                  fabs(moment_center[1]) < 1.0e-5 &&
                  fabs(moment_center[2]) < 1.0e-5,
              "对称接触绕重心力矩应为零");
-    CT_CHECK(fabs(area_stats[0] - 1.0) < 1.0e-8 &&
+    CT_CHECK(fabs(area_stats[0] - CT_STACK_TOTAL_AREA) < 1.0e-8 &&
                  fabs(area_stats[1] + 10.0) < 1.0e-5 &&
                  fabs(area_stats[2]) < 1.0e-8,
-             "CF 统计面积应为 1、法向力应为 -10（压缩为负）且切向力为零");
+             "CF 统计面积应为 3、法向力应为 -10（压缩为负）且切向力为零");
     CT_CHECK(ct_read_stats(dat_path,
                            "total normal surface force (fx,fy,fz)",
                            force, moment_origin, center, mean_normal,
                            moment_center, area_stats) == 1 &&
                  fabs(force[2] - 10.0) < 1.0e-5 &&
-                 fabs(area_stats[0] - 1.0) < 1.0e-8 &&
+                 fabs(area_stats[0] - CT_STACK_TOTAL_AREA) < 1.0e-8 &&
                  fabs(area_stats[1] + 10.0) < 1.0e-5 &&
                  fabs(area_stats[2]) < 1.0e-8,
              "CFN 法向力统计应与无摩擦 CF 法向部分一致");
@@ -681,7 +689,7 @@ void test_contact_cels_cnum_linear_stats(void)
                            moment_center, area_stats) == 1 &&
                  fabs(force[0]) < 1.0e-8 && fabs(force[1]) < 1.0e-8 &&
                  fabs(force[2]) < 1.0e-8 &&
-                 fabs(area_stats[0] - 1.0) < 1.0e-8 &&
+                 fabs(area_stats[0] - CT_STACK_TOTAL_AREA) < 1.0e-8 &&
                  fabs(area_stats[1]) < 1.0e-8 &&
                  fabs(area_stats[2]) < 1.0e-8,
              "CFS 无摩擦切向力应为零但保留面积与几何统计");
@@ -778,7 +786,7 @@ void test_contact_cels_friction_forces(void)
                  fabs(force[1]) < 1.0e-4 &&
                  fabs(force[2] - 10.0) < 1.0e-4,
              "摩擦 CF 总力应等于支反力并平衡外载");
-    CT_CHECK(fabs(area_stats[0] - 1.0) < 1.0e-8 &&
+    CT_CHECK(fabs(area_stats[0] - CT_STACK_TOTAL_AREA) < 1.0e-8 &&
                  fabs(area_stats[1] + 10.0) < 1.0e-4,
              "摩擦 CF 面积与法向力应正确");
     CT_CHECK(ct_read_stats(dat_path,
@@ -796,7 +804,7 @@ void test_contact_cels_friction_forces(void)
                  fabs(force[1]) < 1.0e-4 &&
                  fabs(force[2]) < 1.0e-4,
              "摩擦 CFS 总切向力应平衡水平外载（-x 1）");
-    CT_CHECK(fabs(area_stats[0] - 1.0) < 1.0e-8 &&
+    CT_CHECK(fabs(area_stats[0] - CT_STACK_TOTAL_AREA) < 1.0e-8 &&
                  fabs(area_stats[1]) < 1.0e-4 &&
                  fabs(area_stats[2] - 1.0) < 1.0e-4,
              "摩擦 CFS 法向力应为零且切向力大小为 1");
@@ -878,9 +886,9 @@ void test_contact_cels_force_filters(void)
              "应能解析单对过滤后的 CF 块");
     CT_CHECK(fabs(force[0]) < 1.0e-8 &&
                  fabs(force[2] - 5.0) < 1.0e-5 &&
-                 fabs(area_stats[0] - 0.5) < 1.0e-8 &&
+                 fabs(area_stats[0] - 2.0 * CT_STACK_NODE_AREA) < 1.0e-8 &&
                  fabs(area_stats[1] + 5.0) < 1.0e-5,
-             "单对过滤 CF 面积应为 0.5、总力 +5z、法向力 -5");
+             "单对过滤 CF 面积应为 1.5、总力 +5z、法向力 -5");
     CT_CHECK(fabs(moment_origin[0]) < 1.0e-5 &&
                  fabs(moment_origin[1] + 2.5) < 1.0e-5 &&
                  fabs(moment_origin[2]) < 1.0e-5 &&

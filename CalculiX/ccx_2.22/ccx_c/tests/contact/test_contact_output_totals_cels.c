@@ -396,8 +396,14 @@ void test_contact_totals_yes_dat(void)
     for (i = 0; i < result.contact_status_count; ++i) {
         total += result.contact_statuses[i].contact_energy;
     }
-    CT_CHECK(fabs(total - 5.0e-5) < 1.0e-12,
-             "线性双块接触总能量应为四个从节点能量之和 5e-5");
+    {
+        double overclosure = (10.0 / CT_STACK_TOTAL_AREA) / 1000000.0;
+        double expected_total =
+            0.5 * 1000000.0 * overclosure * overclosure *
+            CT_STACK_TOTAL_AREA;
+        CT_CHECK(fabs(total - expected_total) < 1.0e-12,
+                 "线性双块接触总能量应为 0.5*k*u^2*总面积解析值");
+    }
     snprintf(path, sizeof(path), "%s/ct71_totals_yes", g_ct_workdir);
     status = ccx_output_write_results(&model, &spec, &result, path, &error);
     CT_REQUIRE(status == CCX_OK, error.message);
@@ -449,7 +455,7 @@ void test_contact_totals_yes_dat(void)
     CT_CHECK(strcmp(header, expected_header) == 0,
              "总接触能标题格式应与旧程序一致");
     CT_CHECK(strcmp(value_line, expected_value) == 0 &&
-                 fabs(parsed_total - total) < 1.0e-12,
+                 fabs(parsed_total - total) < 1.0e-11,
              "总接触能数值行应为 7 空格加 %13.6E 格式并等于能量之和");
     CT_CHECK(ct71_header_int(dat_path,
                              "total number of contact elements for time",
@@ -536,7 +542,7 @@ void test_contact_totals_only_dat(void)
              "       %13.6E\n", total);
     CT_CHECK(strcmp(header, expected_header) == 0 &&
                  strcmp(value_line, expected_value) == 0 &&
-                 fabs(parsed_total - total) < 1.0e-12,
+                 fabs(parsed_total - total) < 1.0e-11,
              "TOTALS=ONLY 总接触能块格式与数值应正确");
     {
         int ct = ct71_find_line(dat_path,

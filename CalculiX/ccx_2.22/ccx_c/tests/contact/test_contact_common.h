@@ -67,6 +67,13 @@
     "*SURFACE INTERACTION,NAME=SI1\n" \
     "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR\n1000000.\n"
 
+/* 双立方体三维节点从面按旧程序外部面约定：每个角节点相邻三个外部
+ * 单元面（底面与两个侧面），各分配面面积的 1/4，代表面积 0.75，
+ * 四个从节点总面积 3；平面应变等效模量用于串联压缩解析。 */
+#define CT_STACK_NODE_AREA 0.75
+#define CT_STACK_TOTAL_AREA 3.0
+#define CT_STACK_EFF_MODULUS (1000.0 * 0.7 / (1.3 * 0.4))
+
 /*
  * 接触装配测试回调收集器。
  * dof_count 为整体自由度数；force 累加节点力；tangent 累加行优先切线条目。
@@ -152,5 +159,7 @@ void test_contact_2d_s2s_parser_validation(void);
 void test_contact_2d_s2s_plane_laws_and_output(void);
 void test_contact_2d_s2s_cps8r_axisym_nlgeom(void);
 void test_contact_2d_thermal_nlgeom(void);
+void test_contact_stage116_area_semantics(void);
+void test_contact_stage116_area_laws(void);
 
 #endif /* TEST_CONTACT_COMMON_H */

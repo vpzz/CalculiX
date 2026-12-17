@@ -46,6 +46,17 @@ int contact_s2s_assemble_pair(CcxContactWorkspace *workspace,
 int contact_project_surface(const CcxSurface *surface, const CcxModel *model, const double *u_global, const double point[3], CcxContactProjection *projection, CcxError *error);
 int contact_validate_surface(const CcxModel *model, const CcxSurface *surface, int is_master, CcxError *error);
 int contact_surface_planar_dimension(const CcxModel *model, const CcxSurface *surface, int *planar, int *axisymmetric, int *determined, CcxError *error);
+int contact_face_area_geometry(const CcxSurfaceFace *face,
+                               const CcxModel *model, const double *u_global,
+                               double *area, double normal[3],
+                               CcxError *error);
+int contact_compute_slave_areas_3d(const CcxModel *model,
+                                   CcxContactPairCache *cache,
+                                   const double *u_global, CcxError *error);
+int contact_master_fallback_area(const CcxModel *model,
+                                 const CcxContactProjection *projection,
+                                 const double *u_global, double *area,
+                                 CcxError *error);
 int contact_compute_slave_areas(const CcxModel *model, CcxContactPairCache *cache, CcxError *error);
 int contact_update_slave_areas(const CcxModel *model, CcxContactPairCache *cache, const double *u_global, CcxError *error);
 int contact_build_tie_cache(CcxTieCache *cache, const CcxModel *model, const CcxSurface *slave_surface, const CcxSurface *master_surface, double tolerance, int adjust_offset, CcxError *error);

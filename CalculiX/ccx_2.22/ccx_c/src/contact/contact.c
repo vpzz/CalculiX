@@ -707,7 +707,10 @@ void contact_normal_law_values(int pressure_law, double normal_stiffness,
  * symmetric_tangent：是否把局部切线对称化；trial：输出试验状态；
  * local_node_count：输出局部节点数；local_nodes：输出从节点加主面节点索引；
  * force：输出各局部节点的三个残差内力分量；tangent：输出局部切线矩阵；
- * error：错误对象。返回值：成功返回 CCX_OK，主面投影失败返回相应错误码。
+ * error：错误对象。三维接触的 slave_area 为零时按主面投影点局部
+ * Jacobian 回退（3 节点主面 dm/2，其余 dm*4），回退面积用于压力、
+ * 接触力、切线与接触能输出。返回值：成功返回 CCX_OK，主面投影失败
+ * 返回相应错误码。
  */
 static int contact_evaluate_node_law(
     const CcxModel *model,
@@ -747,6 +750,8 @@ static int contact_evaluate_node_law(
     double slave_displacement[3];
     double relative_displacement[3];
     double gap;
+    double raw_area = slave_area;
+    double effective_area = slave_area;
     int i;
     int a;
     int b;
@@ -756,8 +761,10 @@ static int contact_evaluate_node_law(
     memset(tangent, 0,
            CCX_CONTACT_LOCAL_DOFS * CCX_CONTACT_LOCAL_DOFS *
                sizeof(**tangent));
-    if (!(slave_area > 0.0) || !isfinite(slave_area)) {
-        ccx_error_set(error, CCX_ERR_MODEL, 0, "接触从节点面积必须为正");
+    if (!isfinite(slave_area) ||
+        (dimension2 && !(slave_area > 0.0))) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "接触从节点面积必须为正的有限数");
         return error->code;
     }
     for (a = 0; a < 3; ++a) {
@@ -775,14 +782,36 @@ static int contact_evaluate_node_law(
             master_position[a] = projection.point[a];
         }
     } else {
+        const double *projection_point = slave_position;
+        if (!dimension2) {
+            /*
+             * 三维小应变接触按参考构型的小滑动投影：从节点参考位置
+             * 投影到参考主面并冻结投影形函数，避免主面权值随切向位移
+             * 变化而切线缺少投影导数，保持与应力/面积一致的 Newton 切线。
+             */
+            projection_point = model->nodes[slave_node].xyz;
+        }
         if (contact_project_surface(master_surface, model, NULL,
-                                    slave_position, &projection, error) !=
+                                    projection_point, &projection, error) !=
             CCX_OK) {
             return error->code;
         }
         for (a = 0; a < 3; ++a) {
             master_position[a] = projection.point[a];
         }
+    }
+    if (!dimension2 && !(effective_area > 0.0)) {
+        int status = contact_master_fallback_area(model, &projection,
+                                                  u_global,
+                                                  &effective_area, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (!(effective_area > 0.0) || !isfinite(effective_area)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "接触从节点面积必须为正的有限数");
+        return error->code;
     }
     for (i = 0; i < projection.master_node_count; ++i) {
         ccx_int node = projection.master_nodes[i];
@@ -812,7 +841,7 @@ static int contact_evaluate_node_law(
     gap += gap_shift;
     *trial = *committed;
     trial->face_index = projection.face_index;
-    trial->slave_area = slave_area;
+    trial->slave_area = effective_area;
     trial->xi = projection.xi;
     trial->eta = projection.eta;
     trial->gap = gap;
@@ -830,9 +859,16 @@ static int contact_evaluate_node_law(
             relative_displacement[a] * trial->tangent2[a];
     }
     {
-        double activation_tolerance = contact_normal_activation_tolerance(
-            pressure_law, exponential_c0, linear_c0, slave_area,
-            contact_norm3(slave_position));
+        double activation_tolerance;
+        if (!dimension2 && !(raw_area > 0.0) &&
+            (pressure_law == 2 || pressure_law == 3)) {
+            activation_tolerance = 1.0e-10;
+        } else {
+            activation_tolerance = contact_normal_activation_tolerance(
+                pressure_law, exponential_c0, linear_c0,
+                dimension2 ? effective_area : raw_area,
+                contact_norm3(slave_position));
+        }
         if (gap > activation_tolerance) {
         trial->active = 0;
         trial->stick = 0;
@@ -963,7 +999,7 @@ static int contact_evaluate_node_law(
         trial->active = 1;
         trial->stick = stick;
         trial->pressure = pressure;
-        trial->contact_energy = slave_area * energy_density;
+        trial->contact_energy = effective_area * energy_density;
         for (a = 0; a < 3; ++a) {
             trial->traction[a] = -residual_traction[a];
             trial->relative_displacement[a] = relative_displacement[a];
@@ -1005,7 +1041,7 @@ static int contact_evaluate_node_law(
                     force[i][a] =
                         (dimension2 && a == 2)
                             ? 0.0
-                            : slave_area * signs[i] * residual[a];
+                            : effective_area * signs[i] * residual[a];
                 }
             }
             for (i = 0; i < *local_node_count; ++i) {
@@ -1017,7 +1053,7 @@ static int contact_evaluate_node_law(
                             tangent[i * 3 + a][b * 3 + c] =
                                 (dimension2 && (a == 2 || c == 2))
                                     ? 0.0
-                                    : slave_area * block_scale *
+                                    : effective_area * block_scale *
                                           tangent_relative[a][c];
                         }
                     }
@@ -1306,11 +1342,13 @@ static int contact_assemble_tie_anchor(const CcxContactWorkspace *workspace,
 }
 
 /*
- * 在 NLGEOM 下按当前位移构型刷新二维接触对的从节点代表面积。
+ * 在 NLGEOM 下按当前位移构型刷新接触对的从节点代表面积。
  * workspace：接触工作区；u_global：整体位移向量；error：错误对象。
- * 仅对非绑定二维接触对在 finite_sliding（NLGEOM）路径更新面积；
- * 三维接触保持既有参考面积约定，小应变接触不调用本函数。
- * 返回值：成功返回 CCX_OK，二维线边或轴对称半径无效返回相应错误码。
+ * 对非绑定节点-面接触对（二维/轴对称及三维）在 finite_sliding
+ * （NLGEOM）路径更新从节点面积：二维按当前线边长度与厚度/2*pi*r，
+ * 三维按旧程序从节点相邻外部面/单元从面面积；小应变接触保持参考
+ * 构型面积，面面接触积分片自行按构型计算。
+ * 返回值：成功返回 CCX_OK，几何无效返回相应错误码。
  */
 static int contact_refresh_slave_areas(CcxContactWorkspace *workspace,
                                        const double *u_global,
@@ -1325,7 +1363,8 @@ static int contact_refresh_slave_areas(CcxContactWorkspace *workspace,
         CcxContactPairCache *cache = &workspace->pairs[pair_index];
         int status;
 
-        if (cache->tied || !cache->dimension2 || cache->slave_count <= 0) {
+        if (cache->tied || cache->surface_to_surface ||
+            cache->slave_count <= 0) {
             continue;
         }
         status = contact_update_slave_areas(workspace->model, cache, u_global,

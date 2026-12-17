@@ -53,6 +53,12 @@ def parse_dat_blocks(path):
                 kind = "stress"
                 rows = []
                 continue
+            if "forces (fx,fy,fz)" in lowered:
+                if kind is not None:
+                    blocks[kind] = rows
+                kind = "forces"
+                rows = []
+                continue
             if stripped.startswith("forces") or "rotations (" in lowered or \
                     "strains (" in lowered:
                 if kind is not None:
@@ -66,7 +72,7 @@ def parse_dat_blocks(path):
             except ValueError:
                 # 当前输出位移块含 "node vx vy vz" 列标题行，跳过非数值行。
                 continue
-            if kind == "disp" and len(numbers) == 4:
+            if kind in ("disp", "forces") and len(numbers) == 4:
                 rows.append((int(numbers[0]), numbers[1:4]))
             elif kind == "stress" and len(numbers) == 8:
                 rows.append((int(numbers[0]), int(numbers[1]),
@@ -150,6 +156,24 @@ def compare_case(case, ref_path, out_path):
         max_rel = max(max_rel, rel_diff)
     print(f"PASS {case} .dat 位移与官方参考一致："
           f"最大绝对差 {max_abs:.3e}，显著分量最大相对差 {max_rel:.3e}")
+
+    if "forces" in ref_blocks:
+        if "forces" not in out_blocks:
+            raise RuntimeError(".dat 节点力块缺失")
+        ref_force = {node: values for node, values in ref_blocks["forces"]}
+        out_force = {node: values for node, values in out_blocks["forces"]}
+        if set(ref_force) != set(out_force):
+            raise RuntimeError(".dat 节点力节点集合不一致")
+        max_abs = 0.0
+        max_rel = 0.0
+        for node in sorted(ref_force):
+            abs_diff, rel_diff = compare_values(
+                ref_force[node], out_force[node], DISP_ABS_TOL, DISP_REL_TOL,
+                SIGNIFICANT_DISP, f"{case} 节点 {node} 节点力")
+            max_abs = max(max_abs, abs_diff)
+            max_rel = max(max_rel, rel_diff)
+        print(f"PASS {case} .dat 节点力与官方参考一致："
+              f"最大绝对差 {max_abs:.3e}，显著分量最大相对差 {max_rel:.3e}")
 
     if "stress" not in ref_blocks or "stress" not in out_blocks:
         raise RuntimeError(".dat 应力块缺失")

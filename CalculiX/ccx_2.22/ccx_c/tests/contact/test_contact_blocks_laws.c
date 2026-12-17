@@ -12,6 +12,9 @@ void test_contact_normal_block(void)
     CcxStaticResult result;
     CcxError error;
     double reaction_sum = 0.0;
+    double expected_pressure = 10.0 / CT_STACK_TOTAL_AREA;
+    double expected_overclosure = expected_pressure / 1000000.0;
+    double compression = 10.0 / CT_STACK_EFF_MODULUS;
     ccx_int i;
     int status;
 
@@ -35,18 +38,21 @@ void test_contact_normal_block(void)
     check_all_contact_active(&result, "全部从节点应保持激活接触");
     for (i = 0; i < result.contact_status_count; ++i) {
         const CcxContactStatus *state = &result.contact_statuses[i];
-        CT_CHECK(fabs(state->gap + 1.0e-5) < 1.0e-9 &&
-                     fabs(state->pressure - 10.0) < 1.0e-6,
-                 "接触间隙应为 -1e-5 且压力应为 10");
+        CT_CHECK(fabs(state->gap + expected_overclosure) < 1.0e-9 &&
+                     fabs(state->pressure - expected_pressure) < 1.0e-6 &&
+                     fabs(state->slave_area - CT_STACK_NODE_AREA) < 1.0e-12,
+                 "节点从面代表面积 0.75 下间隙/压力应满足 10/(3k) 和 10/3");
         CT_CHECK(vector_length(state->traction) < 1.0e-8,
                  "无摩擦接触切向应力应为零");
         CT_CHECK(state->stick == 1 && state->slip == 0.0,
                  "无摩擦接触应标记粘着且无滑移");
     }
-    CT_CHECK(fabs(result.displacements[8 * 3 + 2] + 0.007438571) < 1.0e-7,
-             "从节点竖向位移应为 -0.00743857");
-    CT_CHECK(fabs(result.displacements[12 * 3 + 2] + 0.014867142) < 1.0e-7,
-             "顶部节点竖向位移应为 -0.01486714");
+    CT_CHECK(fabs(result.displacements[8 * 3 + 2] + compression +
+                  expected_overclosure) < 1.0e-7,
+             "从节点竖向位移应为单块压缩加接触过盈");
+    CT_CHECK(fabs(result.displacements[12 * 3 + 2] + 2.0 * compression +
+                  expected_overclosure) < 1.0e-7,
+             "顶部节点竖向位移应为两块压缩加接触过盈");
     for (i = 0; i < 4; ++i) {
         reaction_sum += result.reactions[i * 3 + 2];
     }
@@ -105,9 +111,11 @@ void test_contact_hard_block(void)
     check_all_contact_active(&result, "HARD 接触从节点应全部激活");
     for (i = 0; i < result.contact_status_count; ++i) {
         const CcxContactStatus *state = &result.contact_statuses[i];
-        CT_CHECK(fabs(state->pressure - 10.0) < 1.0e-6 &&
-                     fabs(state->gap + 2.0e-4) < 1.0e-8,
-                 "HARD 接触应以 50E 罚刚度给出压力与间隙");
+        CT_CHECK(fabs(state->pressure - 10.0 / CT_STACK_TOTAL_AREA) < 1.0e-6 &&
+                     fabs(state->gap + 10.0 /
+                                      (CT_STACK_TOTAL_AREA * 50000.0)) <
+                         1.0e-8,
+                 "HARD 接触应以 50E 罚刚度给出压力 10/3 与间隙");
     }
     for (i = 0; i < 4; ++i) {
         reaction_sum += result.reactions[i * 3 + 2];
@@ -158,10 +166,11 @@ void test_contact_exponential_block(void)
     check_all_contact_active(&result, "指数接触从节点应全部激活");
     for (i = 0; i < result.contact_status_count; ++i) {
         const CcxContactStatus *state = &result.contact_statuses[i];
-        double expected_gap = -log(10.0 / 0.01) / beta;
-        CT_CHECK(fabs(state->pressure - 10.0) < 1.0e-6 &&
+        double expected_pressure = 10.0 / CT_STACK_TOTAL_AREA;
+        double expected_gap = -log(expected_pressure / 0.01) / beta;
+        CT_CHECK(fabs(state->pressure - expected_pressure) < 1.0e-6 &&
                      fabs(state->gap - expected_gap) < 1.0e-8,
-                 "指数接触压力和间隙应满足压力-过盈曲线");
+                 "指数接触压力和间隙应满足压力 10/3 与压力-过盈曲线");
         CT_CHECK(fabs(state->pressure -
                       0.01 * exp(-beta * state->gap)) < 1.0e-6,
                  "指数接触压力应等于 p0*exp(-beta*g)");
@@ -232,11 +241,11 @@ void test_contact_friction_block(void)
         CT_CHECK(state->stick == 1 && fabs(state->slip) < 1.0e-12,
                  "未超过摩擦容量时应粘着且滑移为零");
         CT_CHECK(state->pressure > 0.0 &&
-                     fabs(state->pressure * 0.01 -
-                          -state->gap * 100000.0 * 0.01) < 1.0e-7,
-                 "接触压力应满足线性压力-过盈关系");
-        pressure_sum += state->pressure * 0.25;
-        traction_sum += state->traction[0] * 0.25;
+                     fabs(state->pressure + state->gap * 100000.0) < 1.0e-6 &&
+                     fabs(state->slave_area - CT_STACK_NODE_AREA) < 1.0e-12,
+                 "接触压力应满足线性压力-过盈关系并保留节点面积 0.75");
+        pressure_sum += state->pressure * CT_STACK_NODE_AREA;
+        traction_sum += state->traction[0] * CT_STACK_NODE_AREA;
     }
     CT_CHECK(fabs(pressure_sum - 10.0) < 1.0e-5,
              "四个从节点压力合力应为 10");
@@ -390,19 +399,27 @@ void test_contact_nlgeom_block(void)
     CT_CHECK(result.contact_status_count == 4,
              "几何非线性接触应有四条状态");
     check_all_contact_active(&result, "大变形压缩下接触应保持激活");
-    for (i = 0; i < result.contact_status_count; ++i) {
-        const CcxContactStatus *state = &result.contact_statuses[i];
-        CT_CHECK(fabs(state->pressure - 100.0) < 1.0e-4 &&
-                     fabs(state->gap + 1.0e-4) < 1.0e-7,
-                 "大变形接触压力和过盈应满足线性罚关系");
+    {
+        double height = 1.0 + result.displacements[12 * 3 + 2] -
+                        result.displacements[8 * 3 + 2];
+        double expected_area = (1.0 + 2.0 * height) / 4.0;
+        double expected_pressure = 100.0 / (4.0 * expected_area);
+        double expected_gap = -expected_pressure / 1.0e6;
+        for (i = 0; i < result.contact_status_count; ++i) {
+            const CcxContactStatus *state = &result.contact_statuses[i];
+            CT_CHECK(fabs(state->slave_area - expected_area) < 1.0e-7 &&
+                         fabs(state->pressure - expected_pressure) < 1.0e-3 &&
+                         fabs(state->gap - expected_gap) < 1.0e-7,
+                     "大变形接触当前从节点面积、压力和过盈应满足线性罚关系");
+        }
     }
-    CT_CHECK(fabs(result.displacements[8 * 3 + 2] + 0.08485687) < 1.0e-5,
-             "大变形接触从节点位移应与试算基线一致");
+    CT_CHECK(fabs(result.displacements[8 * 3 + 2] + 0.08479220) < 1.0e-5,
+             "大变形接触从节点位移应与当前面积试算基线一致");
     CT_CHECK(fabs(result.displacements[12 * 3 + 2] - linear_top) >
                  0.05 * fabs(linear_top),
              "大变形接触顶部位移应明显偏离小变形线性解");
-    CT_CHECK(fabs(result.displacements[12 * 3 + 2] + 0.1696137) < 1.0e-5,
-             "大变形接触顶部节点位移应与试算基线一致");
+    CT_CHECK(fabs(result.displacements[12 * 3 + 2] + 0.1695491) < 1.0e-5,
+             "大变形接触顶部节点位移应与当前面积试算基线一致");
     CT_CHECK(result.max_free_residual < 1.0e-5,
              "大变形接触求解应满足残差要求");
     ccx_static_result_free(&result);
@@ -431,6 +448,8 @@ void test_contact_plastic_block(void)
         "*SOLID SECTION,ELSET=ETOP,MATERIAL=PLASTIC\n";
     double reaction_sum = 0.0;
     double pressure_sum = 0.0;
+    double area_sum = 0.0;
+    double expected_pressure;
     double maximum_plastic = 0.0;
     ccx_int ip;
     ccx_int i;
@@ -455,9 +474,15 @@ void test_contact_plastic_block(void)
              "组合算例应有四条接触状态");
     check_all_contact_active(&result, "组合算例接触应保持激活");
     for (i = 0; i < result.contact_status_count; ++i) {
-        CT_CHECK(fabs(result.contact_statuses[i].pressure - 500.0) < 1.0e-3,
-                 "组合算例接触压力应为 500");
-        pressure_sum += result.contact_statuses[i].pressure * 0.25;
+        area_sum += result.contact_statuses[i].slave_area;
+    }
+    expected_pressure = 500.0 / area_sum;
+    for (i = 0; i < result.contact_status_count; ++i) {
+        const CcxContactStatus *state = &result.contact_statuses[i];
+        CT_CHECK(fabs(state->pressure - expected_pressure) < 1.0e-3 &&
+                     fabs(state->pressure + state->gap * 1.0e6) < 1.0e-3,
+                 "组合算例接触压力应由当前从节点总面积和线性罚关系确定");
+        pressure_sum += state->pressure * state->slave_area;
     }
     CT_CHECK(fabs(pressure_sum - 500.0) < 1.0e-3,
              "组合算例接触压力合力应为 500");
@@ -503,6 +528,13 @@ void test_contact_clearance_block(void)
     CcxError error;
     double pressure_sum = 0.0;
     double reaction_sum = 0.0;
+    double overclosure = (0.15 - 0.1) /
+                         (1.0 + 2.0 * CT_STACK_TOTAL_AREA * 1000000.0 /
+                                    CT_STACK_EFF_MODULUS);
+    double expected_pressure = 1000000.0 * overclosure;
+    double expected_force = CT_STACK_TOTAL_AREA * expected_pressure;
+    double expected_displacement =
+        -0.15 + expected_force / CT_STACK_EFF_MODULUS;
     ccx_int i;
     int status;
 
@@ -528,19 +560,20 @@ void test_contact_clearance_block(void)
     check_all_contact_active(&result, "CLEARANCE 接触闭合后从节点应激活");
     for (i = 0; i < result.contact_status_count; ++i) {
         const CcxContactStatus *state = &result.contact_statuses[i];
-        CT_CHECK(fabs(state->pressure - 33.63121) < 1.0e-3 &&
+        CT_CHECK(fabs(state->pressure - expected_pressure) < 1.0e-3 &&
                      fabs(state->gap + state->pressure / 1.0e6) < 1.0e-9,
-                 "CLEARANCE 闭合后压力应满足线性罚关系");
-        pressure_sum += state->pressure * 0.25;
+                 "CLEARANCE 闭合后压力应满足线性罚关系和总面积解析值");
+        pressure_sum += state->pressure * CT_STACK_NODE_AREA;
     }
-    CT_CHECK(fabs(pressure_sum - 33.63121) < 1.0e-3,
+    CT_CHECK(fabs(pressure_sum - expected_force) < 1.0e-3,
              "CLEARANCE 接触压力合力应符合两立方体串联解析值");
-    CT_CHECK(fabs(result.displacements[8 * 3 + 2] + 0.1250168) < 1.0e-5,
-             "0.1 初始间隙下界面节点位移应比无间隙多闭合约 0.05");
+    CT_CHECK(fabs(result.displacements[8 * 3 + 2] - expected_displacement) <
+                 1.0e-5,
+             "0.1 初始间隙下界面节点位移应满足串联压缩解析值");
     for (i = 0; i < 4; ++i) {
         reaction_sum += result.reactions[i * 3 + 2];
     }
-    CT_CHECK(fabs(reaction_sum - 33.63121) < 1.0e-3 &&
+    CT_CHECK(fabs(reaction_sum - expected_force) < 1.0e-3 &&
                  result.max_free_residual < 1.0e-6,
              "CLEARANCE 接触底面反力应平衡且残差收敛");
     ccx_static_result_free(&result);
@@ -794,17 +827,22 @@ void test_contact_linear_fields_law(void)
                       area * expected_tangent) < 1.0e-5,
                  "LINEAR 张拉侧切线应符合解析导数");
     }
-    status = ct_assemble_at_gap(&workspace, 0, 0.004, force, tangent, &error);
-    CT_REQUIRE(status == CCX_OK, error.message);
-    CT_CHECK(workspace.pairs[0].trial[0].active == 1 &&
-                 workspace.pairs[0].trial[0].pressure < 0.0 &&
-                 workspace.pairs[0].trial[0].pressure > -tension,
-             "LINEAR 显式 c0 阈值 0.005 内正间隙仍保持张拉激活");
-    status = ct_assemble_at_gap(&workspace, 0, 0.006, force, tangent, &error);
-    CT_REQUIRE(status == CCX_OK, error.message);
-    CT_CHECK(workspace.pairs[0].trial[0].active == 0 &&
-                 workspace.pairs[0].trial[0].pressure == 0.0,
-             "LINEAR 超过 c0*sqrt(area) 阈值后应失活");
+    {
+        double threshold = 0.01 * sqrt(area);
+        status = ct_assemble_at_gap(&workspace, 0, 0.5 * threshold, force,
+                                    tangent, &error);
+        CT_REQUIRE(status == CCX_OK, error.message);
+        CT_CHECK(workspace.pairs[0].trial[0].active == 1 &&
+                     workspace.pairs[0].trial[0].pressure < 0.0 &&
+                     workspace.pairs[0].trial[0].pressure > -tension,
+                 "LINEAR 显式 c0 阈值 c0*sqrt(area) 内正间隙保持张拉激活");
+        status = ct_assemble_at_gap(&workspace, 0, 1.2 * threshold, force,
+                                    tangent, &error);
+        CT_REQUIRE(status == CCX_OK, error.message);
+        CT_CHECK(workspace.pairs[0].trial[0].active == 0 &&
+                     workspace.pairs[0].trial[0].pressure == 0.0,
+                 "LINEAR 超过 c0*sqrt(area) 阈值后应失活");
+    }
 
     free(force);
     free(tangent);
@@ -839,17 +877,21 @@ void test_contact_linear_fields_law(void)
                                    sizeof(*tangent));
         CT_REQUIRE(force != NULL && tangent != NULL,
                    "分配默认 c0 测试数组失败");
-        status = ct_assemble_at_gap(&workspace, 0, 0.0004, force, tangent,
-                                    &error);
-        CT_REQUIRE(status == CCX_OK, error.message);
-        CT_CHECK(workspace.pairs[0].trial[0].active == 1 &&
-                     workspace.pairs[0].trial[0].pressure < 0.0,
-                 "两字段 LINEAR 默认 c0=1e-3 阈值 5e-4 内应张拉激活");
-        status = ct_assemble_at_gap(&workspace, 0, 0.0006, force, tangent,
-                                    &error);
-        CT_REQUIRE(status == CCX_OK, error.message);
-        CT_CHECK(workspace.pairs[0].trial[0].active == 0,
-                 "两字段 LINEAR 默认 c0 阈值外应失活");
+        area = workspace.pairs[0].slave_areas[0];
+        {
+            double threshold = 1.0e-3 * sqrt(area);
+            status = ct_assemble_at_gap(&workspace, 0, 0.5 * threshold,
+                                        force, tangent, &error);
+            CT_REQUIRE(status == CCX_OK, error.message);
+            CT_CHECK(workspace.pairs[0].trial[0].active == 1 &&
+                         workspace.pairs[0].trial[0].pressure < 0.0,
+                     "两字段 LINEAR 默认 c0=1e-3 阈值 c0*sqrt(area) 内激活");
+            status = ct_assemble_at_gap(&workspace, 0, 1.2 * threshold,
+                                        force, tangent, &error);
+            CT_REQUIRE(status == CCX_OK, error.message);
+            CT_CHECK(workspace.pairs[0].trial[0].active == 0,
+                     "两字段 LINEAR 默认 c0 阈值外应失活");
+        }
         free(force);
         free(tangent);
         ccx_contact_workspace_free(&workspace);
@@ -881,6 +923,11 @@ void test_contact_tabular_block(void)
     double traction_sum;
     double reaction_x;
     double reaction_z;
+    double expected_pressure = 11.215432435030603;
+    double expected_force =
+        CT_STACK_TOTAL_AREA * expected_pressure;
+    double expected_displacement =
+        -0.15 + expected_force / CT_STACK_EFF_MODULUS;
     ccx_int i;
     int status;
 
@@ -906,9 +953,11 @@ void test_contact_tabular_block(void)
         check_all_contact_active(&result, "非线性 TABULAR 从节点应全部激活");
         for (i = 0; i < result.contact_status_count; ++i) {
             const CcxContactStatus *state = &result.contact_statuses[i];
-            CT_CHECK(fabs(state->pressure - 10.0) < 1.0e-5 &&
-                         fabs(state->gap + 0.005) < 1.0e-8,
-                     "TABULAR 非线性段应给出压力 10 和间隙 -0.005");
+            CT_CHECK(fabs(state->pressure - 10.0 / CT_STACK_TOTAL_AREA) <
+                         1.0e-5 &&
+                         fabs(state->gap +
+                              (10.0 / CT_STACK_TOTAL_AREA) / 2000.0) < 1.0e-8,
+                     "TABULAR 非线性段应给出压力 10/3 和间隙 -1/600");
         }
         reaction_sum = 0.0;
         for (i = 0; i < 4; ++i) {
@@ -938,13 +987,19 @@ void test_contact_tabular_block(void)
         CT_REQUIRE(status == CCX_OK, error.message);
         for (i = 0; i < result.contact_status_count; ++i) {
             const CcxContactStatus *state = &result.contact_statuses[i];
-            CT_CHECK(fabs(state->pressure - 10.0) < 1.0e-5 &&
-                         fabs(state->gap + 1.0e-5) < 1.0e-8,
-                     "线性等效 TABULAR 应重现 LINEAR 压力 10 和间隙 -1e-5");
+            CT_CHECK(fabs(state->pressure - 10.0 / CT_STACK_TOTAL_AREA) <
+                         1.0e-5 &&
+                         fabs(state->gap + 10.0 /
+                                          (CT_STACK_TOTAL_AREA * 1000000.0)) <
+                             1.0e-8,
+                     "线性等效 TABULAR 应重现 LINEAR 压力 10/3 和间隙");
         }
-        CT_CHECK(fabs(result.displacements[8 * 3 + 2] + 0.007438571) <
-                         1.0e-7 &&
-                     fabs(result.displacements[12 * 3 + 2] + 0.014867142) <
+        CT_CHECK(fabs(result.displacements[8 * 3 + 2] +
+                      (10.0 / CT_STACK_EFF_MODULUS +
+                       10.0 / (CT_STACK_TOTAL_AREA * 1000000.0))) < 1.0e-7 &&
+                     fabs(result.displacements[12 * 3 + 2] +
+                          (20.0 / CT_STACK_EFF_MODULUS +
+                           10.0 / (CT_STACK_TOTAL_AREA * 1000000.0))) <
                          1.0e-7,
                  "线性等效 TABULAR 位移应与既有 LINEAR 双立方体一致");
         ccx_static_result_free(&result);
@@ -981,8 +1036,8 @@ void test_contact_tabular_block(void)
                          fabs(state->pressure + 100000.0 * state->gap) <
                              1.0e-4,
                      "TABULAR 摩擦应保持激活粘着并满足线性表压力关系");
-            pressure_sum += state->pressure * 0.25;
-            traction_sum += state->traction[0] * 0.25;
+            pressure_sum += state->pressure * CT_STACK_NODE_AREA;
+            traction_sum += state->traction[0] * CT_STACK_NODE_AREA;
         }
         reaction_x = 0.0;
         reaction_z = 0.0;
@@ -1027,19 +1082,20 @@ void test_contact_tabular_block(void)
         for (i = 0; i < result.contact_status_count; ++i) {
             const CcxContactStatus *state = &result.contact_statuses[i];
             CT_CHECK(state->active == 1 &&
-                         fabs(state->pressure - 33.63121) < 1.0e-3 &&
+                         fabs(state->pressure - expected_pressure) < 1.0e-3 &&
                          fabs(state->gap + state->pressure / 1.0e6) <
                              1.0e-9,
                      "TABULAR CLEARANCE 闭合后应与等效线性律一致");
-            pressure_sum += state->pressure * 0.25;
+            pressure_sum += state->pressure * CT_STACK_NODE_AREA;
         }
         for (i = 0; i < 4; ++i) {
             reaction_sum += result.reactions[i * 3 + 2];
         }
-        CT_CHECK(fabs(pressure_sum - 33.63121) < 1.0e-3 &&
-                     fabs(reaction_sum - 33.63121) < 1.0e-3,
+        CT_CHECK(fabs(pressure_sum - expected_force) < 1.0e-3 &&
+                     fabs(reaction_sum - expected_force) < 1.0e-3,
                  "TABULAR CLEARANCE 压力与反力应平衡");
-        CT_CHECK(fabs(result.displacements[8 * 3 + 2] + 0.1250168) < 1.0e-5 &&
+        CT_CHECK(fabs(result.displacements[8 * 3 + 2] -
+                      expected_displacement) < 1.0e-5 &&
                      result.max_free_residual < 1.0e-6,
                  "TABULAR CLEARANCE 位移和残差应与等效线性律一致");
         ccx_static_result_free(&result);
@@ -1061,16 +1117,25 @@ void test_contact_tabular_block(void)
         status = run_contact_case("ct_tabular_nlgeom.inp", text, &model,
                                   &spec, &result, &error);
         CT_REQUIRE(status == CCX_OK, error.message);
-        for (i = 0; i < result.contact_status_count; ++i) {
-            const CcxContactStatus *state = &result.contact_statuses[i];
-            CT_CHECK(state->active == 1 &&
-                         fabs(state->pressure - 100.0) < 1.0e-4 &&
-                         fabs(state->gap + 1.0e-4) < 1.0e-7,
-                     "TABULAR NLGEOM 应重现等效线性压力与过盈");
+        {
+            double height = 1.0 + result.displacements[12 * 3 + 2] -
+                            result.displacements[8 * 3 + 2];
+            double expected_area = (1.0 + 2.0 * height) / 4.0;
+            double expected_nl_pressure = 100.0 / (4.0 * expected_area);
+            double expected_nl_gap = -expected_nl_pressure / 1.0e6;
+            for (i = 0; i < result.contact_status_count; ++i) {
+                const CcxContactStatus *state = &result.contact_statuses[i];
+                CT_CHECK(state->active == 1 &&
+                             fabs(state->slave_area - expected_area) < 1.0e-7 &&
+                             fabs(state->pressure - expected_nl_pressure) <
+                                 1.0e-3 &&
+                             fabs(state->gap - expected_nl_gap) < 1.0e-7,
+                         "TABULAR NLGEOM 应重现当前面积等效线性压力与过盈");
+            }
         }
-        CT_CHECK(fabs(result.displacements[8 * 3 + 2] + 0.08485687) <
+        CT_CHECK(fabs(result.displacements[8 * 3 + 2] + 0.08479220) <
                          1.0e-5 &&
-                     fabs(result.displacements[12 * 3 + 2] + 0.1696137) <
+                     fabs(result.displacements[12 * 3 + 2] + 0.1695491) <
                          1.0e-5 &&
                      result.max_free_residual < 1.0e-5,
                  "TABULAR NLGEOM 位移和残差应与既有接触一致");
@@ -1131,7 +1196,8 @@ void test_contact_linear_fields_block(void)
         double expected =
             stiffness * overclosure * (0.5 + atan(ratio) / pi);
         CT_CHECK(fabs(state->pressure - expected) < 1.0e-6 &&
-                     fabs(state->pressure - 10.0) < 1.0e-4,
+                     fabs(state->pressure - 10.0 / CT_STACK_TOTAL_AREA) <
+                         1.0e-4,
                  "LINEAR 字段压缩压力应满足扩展公式且合力平衡外载");
     }
     reaction_sum = 0.0;
@@ -1167,7 +1233,7 @@ void test_contact_linear_fields_block(void)
                      state->pressure < 0.0 &&
                      fabs(state->pressure - expected) < 1.0e-6,
                  "LINEAR 字段张拉状态应满足扩展公式并产生负压力");
-        pressure_sum += state->pressure * 0.25;
+        pressure_sum += state->pressure * CT_STACK_NODE_AREA;
     }
     reaction_sum = 0.0;
     for (i = 0; i < 4; ++i) {
@@ -1223,8 +1289,8 @@ void test_contact_linear_fields_block(void)
                              fabs(state->pressure - expected) < 1.0e-4,
                          "LINEAR 字段摩擦应保持激活粘着并满足扩展压力公式");
             }
-            pressure_sum += state->pressure * 0.25;
-            traction_sum += state->traction[0] * 0.25;
+            pressure_sum += state->pressure * CT_STACK_NODE_AREA;
+            traction_sum += state->traction[0] * CT_STACK_NODE_AREA;
         }
         reaction_x = 0.0;
         reaction_z = 0.0;

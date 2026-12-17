@@ -382,3 +382,8 @@
 - `*NODE PRINT,TOTALS`：`TOTALS=YES/ONLY` 在全部静力分析步可用（含 `STEP,NLGEOM` 线性弹性静力，不需接触/绑定）；非静力分析步仍拒绝，`TOTALS` 仍只允许配合 RF 分量。
 - `*NODE PRINT,RF`：模态/频率/屈曲步支持 RF 分量打印，输出每阶模态 `forces` 块与既有模态特征值/参与因子/有效模态质量表；`*NODE FILE,RF` 模态步仍拒绝；`NT/V/PEEQ/CENT/COORD/ENER` 等既有模态拒绝边界保持。
 - `*SOLID SECTION`/`*SURFACE`/`*DLOAD`/`*DSLOAD`/`*DLOAD,CENTRIF`/`*TEMPERATURE`/`*INITIAL CONDITIONS,TYPE=TEMPERATURE`/`*BOUNDARY`/`*CLOAD`/`*ORIENTATION`/`*EL PRINT`/`*EL FILE`/`*NODE FILE` 沿用既有三维实体解析和校验路径；C3D8I 的材料非线性/接触/绑定和动力类分析组合明确报错。历史关键字表原文保留。
+
+## 阶段116 三维节点-面接触面积语义关键字更新
+
+- `*SURFACE,TYPE=NODE` / `TYPE=ELEMENT`、`*CONTACT PAIR,TYPE=NODE TO SURFACE`、`*SURFACE BEHAVIOR`、`*CLEARANCE`：关键字与选项解析规则不变；从节点面积改按旧程序外部面/单元面权重及主面局部 Jacobian 回退计算；`LINEAR` 扩展与 `TABULAR` 的 `c0*sqrt(slave_area)` 阈值使用原始从面面积（原始面积为零时阈值 `1e-10`），`EXPONENTIAL` 阈值不依赖面积；无新增关键字/选项。
+- `*STEP,NLGEOM` 与非 NLGEOM 路径：三维小应变采用参考构型面积和冻结的参考投影，三维 NLGEOM 每次装配刷新当前构型面积；二维/轴对称及面面接触关键字路径保持，所有既有未支持选项/组合报错规则保持。历史关键字表原文保留。

@@ -1045,6 +1045,22 @@ static int contact_reference_face_geometry(const CcxSurfaceFace *face,
 }
 
 /*
+ * 计算单元面的面积和朝外单位法向（对外封装）。
+ * face：面记录；model：模型；u_global：整体位移向量，非 NULL 时按
+ * 当前构型计算，NULL 表示参考构型；area：输出面积；normal：输出单位
+ * 法向；error：错误对象。
+ * 返回值：几何有效返回 1，退化面或退化二维线边返回 0。
+ */
+int contact_face_area_geometry(const CcxSurfaceFace *face,
+                               const CcxModel *model, const double *u_global,
+                               double *area, double normal[3],
+                               CcxError *error)
+{
+    return contact_reference_face_geometry(face, model, u_global, area,
+                                           normal, error);
+}
+
+/*
  * 判断节点索引是否在节点数组中。
  * node_indices、count：节点索引数组与长度；node：待查节点索引。
  * 返回值：存在返回 1，否则返回 0。
@@ -1208,10 +1224,11 @@ static int contact_2d_node_area_weight(const CcxModel *model,
  * model：模型；cache：已绑定从面和主面的接触对缓存；
  * u_global：整体位移向量，非 NULL 时按参考坐标加位移的当前构型计算，
  * NULL 表示参考构型；error：错误对象。
- * 单元从面按单元面面积在面节点间均分；节点从面优先取与主面相对一侧的
- * 相邻单元面面积，找不到时按主面总面积在从节点间均分。二维平面从节点
- * 权重取截面或节点厚度，轴对称取当前构型半径的 2*pi*r 测度。
- * 函数修改 cache->slave_areas 指向的数组并返回状态。
+ * 三维接触对委托 contact_compute_slave_areas_3d 按旧程序外部面/单元面
+ * 权重规则计算并允许零面积回退；二维平面/轴对称接触对保持既有约定：
+ * 单元从面按线边长度在节点间分配，节点从面优先取与主面相对一侧的
+ * 相邻二维线边并按节点厚度或 2*pi*r 加权，找不到时按主面总面积在
+ * 从节点间均分。函数修改 cache->slave_areas 指向的数组并返回状态。
  * 返回值：成功返回 CCX_OK，几何无效返回相应错误码。
  */
 static int contact_compute_slave_areas_internal(const CcxModel *model,
@@ -1235,13 +1252,15 @@ static int contact_compute_slave_areas_internal(const CcxModel *model,
         memset(cache->slave_areas, 0,
                (size_t)cache->slave_count * sizeof(*cache->slave_areas));
     }
+    if (!cache->dimension2) {
+        return contact_compute_slave_areas_3d(model, cache, u_global, error);
+    }
     for (i = 0; i < cache->master_surface->face_count; ++i) {
         double area;
         double normal[3];
         if (!contact_reference_face_geometry(
                 &cache->master_surface->faces[i], model, u_global, &area,
-                normal,
-                error)) {
+                normal, error)) {
             ccx_error_set(error, CCX_ERR_MODEL, 0,
                           "主面 %s 存在退化单元面",
                           cache->master_surface->name);
@@ -1256,52 +1275,34 @@ static int contact_compute_slave_areas_internal(const CcxModel *model,
     if (cache->slave_surface->type == CCX_SURFACE_ELEMENT) {
         for (i = 0; i < cache->slave_surface->face_count; ++i) {
             const CcxSurfaceFace *face = &cache->slave_surface->faces[i];
+            const CcxElement *element =
+                &model->elements[face->element_index];
             double area;
-            double normal[3];
+            double length = 0.0;
+            double edge_normal[3];
             ccx_int j;
-            if (!contact_reference_face_geometry(face, model, u_global, &area,
-                                                 normal, error)) {
+            if (!contact_2d_edge_integrate(face, model, u_global, &length,
+                                           &area, edge_normal, error)) {
                 ccx_error_set(error, CCX_ERR_MODEL, 0,
-                              "从面 %s 存在退化单元面",
+                              "从面 %s 存在退化的二维线边",
                               cache->slave_surface->name);
                 return error->code;
             }
-            if (cache->dimension2) {
-                const CcxElement *element =
-                    &model->elements[face->element_index];
-                double length = 0.0;
-                double edge_normal[3];
-                if (!contact_2d_edge_integrate(face, model, u_global, &length,
-                                               &area, edge_normal, error)) {
-                    ccx_error_set(error, CCX_ERR_MODEL, 0,
-                                  "从面 %s 存在退化的二维线边",
-                                  cache->slave_surface->name);
+            (void)area;
+            for (j = 0; j < cache->slave_count; ++j) {
+                double weight;
+                if (!contact_array_contains(face->node_indices,
+                                            face->node_count,
+                                            cache->slave_nodes[j])) {
+                    continue;
+                }
+                if (contact_2d_node_area_weight(
+                        model, element, cache->slave_nodes[j], u_global,
+                        &weight, error) != CCX_OK) {
                     return error->code;
                 }
-                (void)area;
-                for (j = 0; j < cache->slave_count; ++j) {
-                    double weight;
-                    if (!contact_array_contains(face->node_indices,
-                                                face->node_count,
-                                                cache->slave_nodes[j])) {
-                        continue;
-                    }
-                    if (contact_2d_node_area_weight(
-                            model, element, cache->slave_nodes[j], u_global,
-                            &weight, error) != CCX_OK) {
-                        return error->code;
-                    }
-                    cache->slave_areas[j] +=
-                        length / (double)face->node_count * weight;
-                }
-                continue;
-            }
-            for (j = 0; j < cache->slave_count; ++j) {
-                if (contact_array_contains(face->node_indices,
-                                           face->node_count,
-                                           cache->slave_nodes[j])) {
-                    cache->slave_areas[j] += area / (double)face->node_count;
-                }
+                cache->slave_areas[j] +=
+                    length / (double)face->node_count * weight;
             }
         }
     } else {
@@ -1332,27 +1333,20 @@ static int contact_compute_slave_areas_internal(const CcxModel *model,
                 const CcxElement *element = &model->elements[element_index];
                 const CcxElementTypeInfo *info =
                     ccx_element_type_info(element->type);
-                int face_count;
                 int face;
                 if (info == NULL ||
-                    (info->category != CCX_CATEGORY_SOLID &&
-                     info->category != CCX_CATEGORY_SHELL)) {
+                    info->category != CCX_CATEGORY_SOLID ||
+                    info->dimension != 2) {
                     continue;
                 }
-                if (cache->dimension2 &&
-                    (info->category != CCX_CATEGORY_SOLID ||
-                     info->dimension != 2)) {
-                    continue;
-                }
-                face_count = (info->category == CCX_CATEGORY_SHELL)
-                                 ? 2
-                                 : info->face_count;
-                for (face = 1; face <= face_count; ++face) {
+                for (face = 1; face <= info->face_count; ++face) {
                     ccx_int face_nodes[CCX_MAX_ELEMENT_NODES];
                     int node_count;
                     CcxSurfaceFace temporary;
-                    double area;
-                    double normal[3];
+                    double area = 0.0;
+                    double edge_normal[3];
+                    double length = 0.0;
+                    double weight;
                     double dot;
                     int c;
 
@@ -1372,47 +1366,27 @@ static int contact_compute_slave_areas_internal(const CcxModel *model,
                     for (c = 0; c < node_count; ++c) {
                         temporary.node_indices[c] = face_nodes[c];
                     }
-                    temporary.orientation =
-                        info->category == CCX_CATEGORY_SOLID
-                            ? contact_solid_face_orientation(
-                                  model, (ccx_int)element_index, face_nodes,
-                                  node_count, u_global)
-                            : 1;
-                    if (cache->dimension2) {
-                        double length = 0.0;
-                        double edge_normal[3];
-                        double weight;
-                        if (!contact_2d_edge_integrate(&temporary, model,
-                                                       u_global, &length,
-                                                       &area,
-                                                       edge_normal,
-                                                       error)) {
-                            ccx_error_set(error, CCX_ERR_MODEL, 0,
-                                          "主面 %s 存在退化的二维线边",
-                                          cache->master_surface->name);
+                    temporary.orientation = contact_solid_face_orientation(
+                        model, (ccx_int)element_index, face_nodes,
+                        node_count, u_global);
+                    if (!contact_2d_edge_integrate(&temporary, model,
+                                                   u_global, &length,
+                                                   &area,
+                                                   edge_normal,
+                                                   error)) {
+                        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                                      "主面 %s 存在退化的二维线边",
+                                      cache->master_surface->name);
+                        return error->code;
+                    }
+                    dot = contact_dot3(edge_normal, projection.normal);
+                    if (dot < -0.5) {
+                        if (contact_2d_node_area_weight(
+                                model, element, slave_node, u_global,
+                                &weight, error) != CCX_OK) {
                             return error->code;
                         }
-                        dot = contact_dot3(edge_normal, projection.normal);
-                        if (dot < -0.5) {
-                            if (contact_2d_node_area_weight(
-                                    model, element, slave_node, u_global,
-                                    &weight, error) != CCX_OK) {
-                                return error->code;
-                            }
-                            assigned += length / (double)node_count *
-                                        weight;
-                        }
-                        continue;
-                    }
-                    if (!contact_reference_face_geometry(&temporary, model,
-                                                         u_global, &area,
-                                                         normal,
-                                                         error)) {
-                        continue;
-                    }
-                    dot = contact_dot3(normal, projection.normal);
-                    if (dot < -0.5) {
-                        assigned += area / (double)node_count;
+                        assigned += length / (double)node_count * weight;
                     }
                 }
             }

@@ -918,3 +918,9 @@
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；仍仅使用 SPOOLES、ARPACK 与 C 标准库（`sqrt`/`fabs`/`isfinite`/`fmax`/`fmin`/`memset`/`snprintf`/`strtol`/`atoi` 等）。C3D8I 复用既有 8 点高斯积分、`invert_3x3` 雅可比逆、实体刚度/质量/载荷/结果外推/静力/模态/屈曲/总拉格朗日非线性装配与求解器；大变形 Green 应变改用位移梯度 `H` 显式公式避免 `F^T F-I` 数值抵消，中心雅可比逆用于气泡导数变换。
 - 内存与所有权：`CcxNode` 新增 `internal` 标记，内部节点由 `ccx_model_expand_incompatible_nodes` 在输入解析末追加到模型节点数组（节点数组由模型统一 realloc/free，内部节点不加入任何集合）；`CcxNlWorkspace` 新增 `has_c3d8i`；`ccx_model_output_node_count`/`ccx_model_has_c3d8i` 为只读查询；`CcxEigenResult.mode_results` 每阶模态结果新增反力/内力数组由既有 `ccx_static_result_free` 释放，`ccx_analysis_evaluate_linear_results` 同时填充反力/内力数组；索引/计数 64 位整数、实数 double、字节数 `size_t`。
 - 测试/脚本：新增 4 个测试源 `tests/core/test_core_stage115.c`、`tests/solids/test_solids_stage115.c`、`tests/eigen/test_eigen_stage115.c`、`tests/nlgeom/test_nlgeom_stage115.c`；新增/修改 Python 比较仅使用标准库（`compare_stage4_examples.py` 增加 `dloadlinIf` 分支、`compare_solid_examples.py` 增加 `dloadlinI` forces/total force/应力比较），无第三方依赖，既有容差与比较算法未改。
+
+## 阶段116 三维接触从节点面积数值实现登记
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；仍只用 SPOOLES、ARPACK 与 C 标准库（新增使用 `qsort`/`realloc`/`free`/`memset`、`sqrt`/`fabs`/`isfinite`），无新迭代求解器或矩阵分解。`src/contact/contact_area.c`（448 行）用动态面记录数组收集三维实体单元面，按排序角节点键 `qsort` 后按出现次数奇偶消去内部共享面，使用既有面形函数/Gauss 积分（`contact_face_area_geometry`）与 `contact_surface_face_shape` 计算面和局部 Jacobian；实数 double、索引/计数 64 位整数、字节数 `size_t`。
+- 面积缓存与更新：`CcxContactPairCache.slave_areas` 仍由接触工作区拥有；三维小应变在工作区构建时一次计算参考面积，三维 NLGEOM 在每次装配经 `contact_refresh_slave_areas` 重新计算（与既有二维刷新共用入口，面面接触跳过）；主面回退在 `contact_evaluate_node_law` 中按当前投影点计算并仅写入试验/提交接触状态与局部力/切线/能量，不新增全局矩阵；试验状态回滚继续使用既有状态数组。
+- 测试/脚本：新增 `tests/contact/test_contact_stage116.c`；`tests/compare_contact_examples.py` 新增 forces 块解析与比较（仅 Python 标准库），无第三方依赖，既有位移/应力容差不变；`tests/run_official_structures.sh` 加入 contact1/contact3/contact6。

@@ -41,8 +41,8 @@ for CASE in beamptied1 beamptied1noadjust beamptied2; do
         "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
 done
 
-# 阶段111/112：实体面面接触官方算例。
-for CASE in contact4 contact5 contactenergy plate ring1 ring2; do
+# 阶段111/112/116：节点面与实体面面接触官方算例。
+for CASE in contact1 contact3 contact6 contact4 contact5 contactenergy plate ring1 ring2; do
     OUTPUT_DIR="$PROJECT_DIR/tests/output/structures/contact/$CASE"
     rm -rf "$OUTPUT_DIR"
     mkdir -p "$OUTPUT_DIR"
