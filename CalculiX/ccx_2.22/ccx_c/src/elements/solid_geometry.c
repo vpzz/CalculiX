@@ -100,6 +100,7 @@ const CcxQuadratureRule *ccx_solid_quadrature(CcxElementType type)
     case CCX_ELEMENT_C3D10:
         return &tet4_rule;
     case CCX_ELEMENT_C3D8:
+    case CCX_ELEMENT_C3D8I:
         return &hex8_rule;
     case CCX_ELEMENT_C3D8R:
         return &hex1_rule;
@@ -1243,7 +1244,8 @@ int ccx_solid_geometry_init(CcxElementType type,
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "不是支持的实体单元类型");
         return error->code;
     }
-    if (node_count != info->node_count || node_coordinates == NULL) {
+    if (node_count != ccx_element_total_node_count(type) ||
+        node_coordinates == NULL) {
         ccx_error_set(error, CCX_ERR_INPUT, 0, "实体单元节点数量与类型不符");
         return error->code;
     }
@@ -1385,13 +1387,55 @@ int ccx_solid_geometry_set_temperature(CcxSolidGeometry *geometry,
 }
 
 /*
+ * 计算 C3D8I 单元中心点角节点雅可比矩阵的逆，用于内部不协调模式
+ * 形状函数导数的坐标变换（等价旧程序 shape8hu 的 xsi0）。
+ * geometry：实体单元几何；inverse：输出 3x3 逆矩阵（行主序）；
+ * error：错误对象。返回值：成功返回 CCX_OK，中心雅可比非正或奇异返回
+ * CCX_ERR_MODEL。
+ */
+static int solid_c3d8i_center_inverse(const CcxSolidGeometry *geometry,
+                                      double inverse[9], CcxError *error)
+{
+    double shape[CCX_MAX_ELEMENT_NODES];
+    double dshape[CCX_MAX_ELEMENT_NODES][3];
+    double matrix[9];
+    double determinant;
+    int i;
+    int axis;
+
+    memset(shape, 0, sizeof(shape));
+    memset(dshape, 0, sizeof(dshape));
+    shape_function_3d(CCX_SHAPE_HEX8, 8, 0.0, 0.0, 0.0, shape, dshape);
+    memset(matrix, 0, sizeof(matrix));
+    for (i = 0; i < 8; ++i) {
+        for (axis = 0; axis < 3; ++axis) {
+            matrix[axis * 3 + 0] += dshape[i][axis] *
+                                    geometry->node_coordinates[i][0];
+            matrix[axis * 3 + 1] += dshape[i][axis] *
+                                    geometry->node_coordinates[i][1];
+            matrix[axis * 3 + 2] += dshape[i][axis] *
+                                    geometry->node_coordinates[i][2];
+        }
+    }
+    if (!invert_3x3(matrix, inverse, &determinant) || determinant <= 0.0) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "C3D8I 单元中心雅可比行列式非正");
+        return error->code;
+    }
+    return CCX_OK;
+}
+
+/*
  * 在指定自然坐标点计算形状函数、自然/整体导数及雅可比行列式。
- * geometry：实体单元几何；point：积分点；shape：输出形状信息；error：错误对象。
+ * geometry：实体单元几何；point：积分点；shape：输出形状信息；
+ * mass_shape：非零时使用 C3D8I 质量形函数（内部节点取 1-xi^2 等气泡函数），
+ * 为零时使用刚度形函数（内部节点形状函数值为零）；error：错误对象。
  * 返回值：成功返回 CCX_OK，雅可比非正或无效返回 CCX_ERR_MODEL。
  */
-int ccx_solid_shape_evaluate(const CcxSolidGeometry *geometry,
-                             const CcxQuadraturePoint *point,
-                             CcxSolidShape *shape, CcxError *error)
+static int solid_shape_evaluate_common(const CcxSolidGeometry *geometry,
+                                       const CcxQuadraturePoint *point,
+                                       CcxSolidShape *shape, int mass_shape,
+                                       CcxError *error)
 {
     double matrix[9];
     double inverse[9];
@@ -1447,10 +1491,77 @@ int ccx_solid_shape_evaluate(const CcxSolidGeometry *geometry,
                  a11 * shape->derivative_natural[i][1]) * inv_det;
         }
     } else if (geometry->dimension == 3) {
-        shape_function_3d(geometry->info->family, geometry->node_count,
+        int corner_count = geometry->node_count;
+
+        if (geometry->type == CCX_ELEMENT_C3D8I) {
+            double center_inverse[9];
+            int center_status;
+
+            corner_count = 8;
+            shape_function_3d(CCX_SHAPE_HEX8, corner_count, r, s, t,
+                              shape->shape, shape->derivative_natural);
+            if (mass_shape) {
+                shape->shape[8] = 1.0 - r * r;
+                shape->shape[9] = 1.0 - s * s;
+                shape->shape[10] = 1.0 - t * t;
+            }
+            shape->derivative_natural[8][0] = -2.0 * r;
+            shape->derivative_natural[9][1] = -2.0 * s;
+            shape->derivative_natural[10][2] = -2.0 * t;
+            center_status = solid_c3d8i_center_inverse(geometry,
+                                                       center_inverse, error);
+            if (center_status != CCX_OK) {
+                return center_status;
+            }
+            memset(matrix, 0, sizeof(matrix));
+            for (i = 0; i < 8; ++i) {
+                for (axis = 0; axis < 3; ++axis) {
+                    matrix[axis * 3 + 0] +=
+                        shape->derivative_natural[i][axis] *
+                        geometry->node_coordinates[i][0];
+                    matrix[axis * 3 + 1] +=
+                        shape->derivative_natural[i][axis] *
+                        geometry->node_coordinates[i][1];
+                    matrix[axis * 3 + 2] +=
+                        shape->derivative_natural[i][axis] *
+                        geometry->node_coordinates[i][2];
+                }
+            }
+            if (!invert_3x3(matrix, inverse, &determinant) ||
+                determinant <= 0.0) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "三维实体单元雅可比行列式非正");
+                return error->code;
+            }
+            shape->jacobian_det = determinant;
+            for (i = 0; i < 8; ++i) {
+                for (axis = 0; axis < 3; ++axis) {
+                    shape->derivative_global[i][axis] =
+                        inverse[axis * 3 + 0] *
+                            shape->derivative_natural[i][0] +
+                        inverse[axis * 3 + 1] *
+                            shape->derivative_natural[i][1] +
+                        inverse[axis * 3 + 2] *
+                            shape->derivative_natural[i][2];
+                }
+            }
+            for (i = 8; i < 11; ++i) {
+                for (axis = 0; axis < 3; ++axis) {
+                    shape->derivative_global[i][axis] =
+                        center_inverse[axis * 3 + 0] *
+                            shape->derivative_natural[i][0] +
+                        center_inverse[axis * 3 + 1] *
+                            shape->derivative_natural[i][1] +
+                        center_inverse[axis * 3 + 2] *
+                            shape->derivative_natural[i][2];
+                }
+            }
+            return CCX_OK;
+        }
+        shape_function_3d(geometry->info->family, corner_count,
                           r, s, t, shape->shape, shape->derivative_natural);
         memset(matrix, 0, sizeof(matrix));
-        for (i = 0; i < geometry->node_count; ++i) {
+        for (i = 0; i < corner_count; ++i) {
             for (axis = 0; axis < 3; ++axis) {
                 matrix[axis * 3 + 0] += shape->derivative_natural[i][axis] *
                                         geometry->node_coordinates[i][0];
@@ -1465,7 +1576,7 @@ int ccx_solid_shape_evaluate(const CcxSolidGeometry *geometry,
             return error->code;
         }
         shape->jacobian_det = determinant;
-        for (i = 0; i < geometry->node_count; ++i) {
+        for (i = 0; i < corner_count; ++i) {
             for (axis = 0; axis < 3; ++axis) {
                 shape->derivative_global[i][axis] =
                     inverse[axis * 3 + 0] *
@@ -1481,4 +1592,32 @@ int ccx_solid_shape_evaluate(const CcxSolidGeometry *geometry,
         return error->code;
     }
     return CCX_OK;
+}
+
+/*
+ * 在指定自然坐标点计算实体单元刚度/结果使用的形状函数。
+ * geometry：实体单元几何；point：积分点；shape：输出形状信息；error：错误对象。
+ * 返回值：成功返回 CCX_OK，雅可比非正或无效返回 CCX_ERR_MODEL。
+ * C3D8I 内部不协调模式节点使用旧程序 shape8hu 的零形状函数值和中心雅可比
+ * 变换后的气泡导数。
+ */
+int ccx_solid_shape_evaluate(const CcxSolidGeometry *geometry,
+                             const CcxQuadraturePoint *point,
+                             CcxSolidShape *shape, CcxError *error)
+{
+    return solid_shape_evaluate_common(geometry, point, shape, 0, error);
+}
+
+/*
+ * 在指定自然坐标点计算实体单元一致质量矩阵使用的形状函数。
+ * geometry：实体单元几何；point：积分点；shape：输出形状信息；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ * 对 C3D8I 内部不协调模式节点使用旧程序 shape8humass 的气泡形函数值
+ * 1-xi^2、1-eta^2、1-zeta^2；其他单元与 ccx_solid_shape_evaluate 相同。
+ */
+int ccx_solid_mass_shape_evaluate(const CcxSolidGeometry *geometry,
+                                  const CcxQuadraturePoint *point,
+                                  CcxSolidShape *shape, CcxError *error)
+{
+    return solid_shape_evaluate_common(geometry, point, shape, 1, error);
 }

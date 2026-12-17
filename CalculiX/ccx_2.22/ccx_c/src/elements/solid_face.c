@@ -114,6 +114,7 @@ int ccx_solid_face_element_supported(CcxElementType type)
     case CCX_ELEMENT_C3D6:
     case CCX_ELEMENT_C3D8:
     case CCX_ELEMENT_C3D8R:
+    case CCX_ELEMENT_C3D8I:
     case CCX_ELEMENT_C3D10:
     case CCX_ELEMENT_C3D15:
     case CCX_ELEMENT_C3D20:
@@ -195,6 +196,7 @@ int ccx_solid_face_rule(CcxElementType type, int node_count,
         }
         break;
     case CCX_ELEMENT_C3D8:
+    case CCX_ELEMENT_C3D8I:
         if (node_count == 4) {
             *points = quad2;
             *count = 4;

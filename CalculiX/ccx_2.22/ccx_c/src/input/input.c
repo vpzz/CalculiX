@@ -784,11 +784,9 @@ static int finish_block(CcxParserState *state)
     if (status == CCX_OK && state->block == BLOCK_NODE_PRINT &&
         (node_print_request != NULL ? node_print_request->totals
                                     : state->spec->node_print_totals) != 0) {
-        if (!state->spec->has_static ||
-            (state->spec->nlgeom && state->model->contact_pair_count <= 0 &&
-             state->model->tie_count <= 0)) {
+        if (!state->spec->has_static) {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, line,
-                          "*NODE PRINT,TOTALS 仅支持线性静力分析步或接触静力分析步");
+                          "*NODE PRINT,TOTALS 仅支持静力分析步");
             status = state->error->code;
         } else if (!(node_print_request != NULL
                          ? node_print_request->rf
@@ -1549,6 +1547,10 @@ static int validate_final_state(CcxParserState *state)
 {
     size_t i;
 
+    if (ccx_model_expand_incompatible_nodes(state->model,
+                                            state->error) != CCX_OK) {
+        return state->error->code;
+    }
     for (i = 0; i < (size_t)state->model->dload_count; ++i) {
         const CcxDistributedLoad *load = &state->model->dloads[i];
         double prescribed = 0.0;
@@ -1662,13 +1664,10 @@ static int validate_final_state(CcxParserState *state)
             if (totals == 0) {
                 continue;
             }
-            if (!state->spec->has_static ||
-                (state->spec->nlgeom &&
-                 state->model->contact_pair_count <= 0 &&
-                 state->model->tie_count <= 0)) {
+            if (!state->spec->has_static) {
                 ccx_error_set(state->error, CCX_ERR_UNSUPPORTED,
                               state->line,
-                              "*NODE PRINT,TOTALS 仅支持线性静力分析步或接触静力分析步");
+                              "*NODE PRINT,TOTALS 仅支持静力分析步");
                 return state->error->code;
             }
             if (!rf) {

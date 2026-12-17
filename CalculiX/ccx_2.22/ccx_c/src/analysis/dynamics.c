@@ -449,6 +449,13 @@ int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
                       "暂不支持动力学分析");
         return error->code;
     }
+    if (ccx_model_has_c3d8i(model)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "C3D8I 不协调模式实体单元暂不支持 *DYNAMIC 隐式或"
+                      "显式动力分析（一致质量矩阵在内部模式空间秩亏）："
+                      "C3D8I 单元需从动力模型移除或改用 C3D8/C3D8R");
+        return error->code;
+    }
     if (!spec->has_dynamic) {
         ccx_error_set(error, CCX_ERR_INPUT, 0, "当前分析步不是 *DYNAMIC");
         return error->code;

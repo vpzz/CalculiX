@@ -83,6 +83,9 @@ int solid_hourglass_accumulate(const CcxSolidGeometry *geometry, const CcxMateri
 void shape_function_2d(CcxShapeFamily family, int node_count, double r, double s, double *shape, double dshape[][3]);
 void shape_function_line(int node_count, double r, double *shape, double *dshape);
 int ccx_solid_shape_evaluate(const CcxSolidGeometry *geometry, const CcxQuadraturePoint *point, CcxSolidShape *shape, CcxError *error);
+int ccx_solid_mass_shape_evaluate(const CcxSolidGeometry *geometry,
+                                  const CcxQuadraturePoint *point,
+                                  CcxSolidShape *shape, CcxError *error);
 void build_b_matrix(const CcxSolidGeometry *geometry, const CcxSolidShape *shape, double radius, double b_matrix[CCX_SOLID_COMPONENTS] [CCX_MAX_ELEMENT_DOFS]);
 
 #endif /* SOLID_INTERNAL_H */

@@ -145,5 +145,7 @@ void test_solid_nodal_thickness_modules(void);
 void test_solid_nodal_thickness_static_modal(void);
 void test_stage98_solid_energy(void);
 void test_solid_follower_pressure(void);
+void test_stage115_c3d8i_module(void);
+void test_stage115_c3d8i_cantilever_and_output(void);
 
 #endif /* TEST_SOLIDS_COMMON_H */

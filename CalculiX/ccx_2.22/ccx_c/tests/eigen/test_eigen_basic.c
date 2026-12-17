@@ -514,9 +514,8 @@ void test_eigen_errors(void)
         "*SOLID SECTION,ELSET=EALL,MATERIAL=MAT\n1.\n"
         "*BOUNDARY\n1,1,3\n2,2,3\n*STEP\n*BUCKLE\n1\n"
         "*CLOAD\n2,1,1.\n*NODE FILE\nNT\n*END STEP\n";
-    static const char *const output_blocks[7] = {
+    static const char *const output_blocks[6] = {
         "*NODE PRINT\nNT\n",
-        "*NODE PRINT\nRF\n",
         "*EL PRINT,ELSET=EALL\nPEEQ\n",
         "*EL PRINT,ELSET=EALL\nCENT\n",
         "*EL FILE\nPEEQ\n",
@@ -566,8 +565,9 @@ void test_eigen_errors(void)
 
     status = run_eigen_case("eigen_frequency_inc.inp", frequency_inc,
                             &model, &spec, &result, &error);
-    EIGEN_CHECK(status != CCX_OK && strstr(error.message, "INC") != NULL,
-                "模态步使用 *STEP,INC 应明确拒绝");
+    EIGEN_CHECK(status == CCX_OK && spec.step_max_increments == 2 &&
+                    result.mode_count == 1,
+                "模态步 *STEP,INC 应被接受且不影响特征值求解");
     ccx_eigen_result_free(&result);
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
@@ -601,7 +601,7 @@ void test_eigen_errors(void)
             status = ccx_analyze_eigen(&model, &spec, &result, &error);
         }
         EIGEN_CHECK(status != CCX_OK && strstr(error.message, "模态") != NULL,
-                    "模态步不支持的 NT/RF/PEEQ/CENT 输出应明确拒绝");
+                    "模态步不支持的 NT/PEEQ/CENT/FILE RF 输出应明确拒绝");
         ccx_eigen_result_free(&result);
         ccx_analysis_spec_free(&spec);
         ccx_model_free(&model);

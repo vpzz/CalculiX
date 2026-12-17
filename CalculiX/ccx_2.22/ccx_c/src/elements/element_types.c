@@ -53,7 +53,12 @@ static const CcxElementTypeInfo element_type_table[] = {
     {"DCOUP3D", CCX_ELEMENT_DCOUP3D, CCX_SHAPE_TRUSS, CCX_CATEGORY_DCOUP, 3, 1, 3, 0, 0, 0},
     {"M3D3", CCX_ELEMENT_M3D3, CCX_SHAPE_TRI3, CCX_CATEGORY_MEMBRANE, 2, 3, 3, 1, 0, 0},
     {"M3D4", CCX_ELEMENT_M3D4, CCX_SHAPE_QUAD4, CCX_CATEGORY_MEMBRANE, 2, 4, 3, 4, 0, 0},
-    {"M3D8", CCX_ELEMENT_M3D8, CCX_SHAPE_QUAD8, CCX_CATEGORY_MEMBRANE, 2, 8, 3, 9, 0, 0}
+    {"M3D8", CCX_ELEMENT_M3D8, CCX_SHAPE_QUAD8, CCX_CATEGORY_MEMBRANE, 2, 8, 3, 9, 0, 0},
+    /*
+     * C3D8I 输入仍为 8 个角节点；解析完成后为每个单元生成 3 个中心
+     * 内部不协调模式节点，因此展开后的单元拓扑为 11 个节点。
+     */
+    {"C3D8I", CCX_ELEMENT_C3D8I, CCX_SHAPE_HEX8, CCX_CATEGORY_SOLID, 3, 8, 3, 8, 6, 4}
 };
 
 /*
@@ -104,4 +109,31 @@ int ccx_element_type_is_axisymmetric(CcxElementType type)
     return type == CCX_ELEMENT_CAX3 || type == CCX_ELEMENT_CAX4 ||
            type == CCX_ELEMENT_CAX6 || type == CCX_ELEMENT_CAX8 ||
            type == CCX_ELEMENT_CAX4R || type == CCX_ELEMENT_CAX8R;
+}
+
+/*
+ * 判断单元类型是否为 C3D8I 不协调模式实体单元。
+ * type：单元类型编号。
+ * 返回值：C3D8I 返回 1，其他类型返回 0。
+ */
+int ccx_element_is_c3d8i(CcxElementType type)
+{
+    return type == CCX_ELEMENT_C3D8I;
+}
+
+/*
+ * 返回单元在内部节点展开后的总节点数。
+ * type：单元类型编号。
+ * 返回值：C3D8I 返回 11（8 个角节点加 3 个内部不协调模式节点），
+ * 其他类型返回静态类型表中的输入节点数，无效类型返回 0。
+ */
+int ccx_element_total_node_count(CcxElementType type)
+{
+    const CcxElementTypeInfo *info;
+
+    if (type == CCX_ELEMENT_C3D8I) {
+        return 11;
+    }
+    info = ccx_element_type_info(type);
+    return (info != NULL) ? info->node_count : 0;
 }

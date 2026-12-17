@@ -164,6 +164,7 @@ int parse_element_data(CcxParserState *state, char *fields[], int count,
     ccx_int node_indices[CCX_MAX_ELEMENT_NODES];
     ccx_int id;
     int expected;
+    int allow_extra_nodes;
     int i;
     int status;
 
@@ -174,6 +175,12 @@ int parse_element_data(CcxParserState *state, char *fields[], int count,
         return state->error->code;
     }
     expected = info->node_count + 1;
+    /*
+     * 旧程序读取 C3D8I 连接时只取前 8 个角节点，官方 dloadlinI/dloadlinIf
+     * 数据行在 8 个角节点后还附有被忽略的节点号；为兼容这些输入，C3D8I
+     * 允许额外整数连接字段但不使用它们。
+     */
+    allow_extra_nodes = ccx_element_is_c3d8i(state->active_element_type);
     if (count == 0) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "单元数据行为空");
@@ -181,6 +188,14 @@ int parse_element_data(CcxParserState *state, char *fields[], int count,
     }
     for (i = 0; i < count; ++i) {
         if (state->element_pending_count >= expected) {
+            if (allow_extra_nodes) {
+                if (!ccx_parse_int64(fields[i], &values[0])) {
+                    ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                                  "单元数据包含无效整数：%s", fields[i]);
+                    return state->error->code;
+                }
+                continue;
+            }
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                           "%s 单元数据字段过多", info->name);
             return state->error->code;

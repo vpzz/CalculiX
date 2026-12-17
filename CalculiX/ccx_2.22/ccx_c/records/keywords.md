@@ -374,3 +374,11 @@
 - 材料关键字组合：`*PLASTIC` 与 `*CREEP` 可在同一各向同性线弹性材料共存（顺序不限）；Johnson-Cook `*PLASTIC` 与 `*CREEP`、各向异性/正交/工程常数弹性与 `*CREEP`、超弹性/超泡沫与 `*CREEP` 继续明确拒绝；`*PLASTIC` 零屈服仅允许与 `*CREEP` 共存（零屈服面蠕变），纯塑性零屈服仍在输入末校验报“塑性数据必须为有限正值”。
 - `*EL PRINT`：接受 `PE` 作为等效塑性应变输出分量（与 `PEEQ` 等价，映射 `el_print_peeq`）；`TOTALS` 与非法分量规则保持；`CEEQ`/`PE` 之外未实现分量仍明确拒绝。既有单独 `*CREEP`、`*PLASTIC` 和 `*STATIC` 规则保持。
 - 历史关键字表原文保留，以本节为准。
+
+## 阶段115 C3D8I 关键字更新
+
+- `*ELEMENT,TYPE=C3D8I`：连接行读取 8 个角节点（`nope=8`），解析完成后生成 3 个内部节点使展开节点数为 11；与旧程序一致，连接行在 8 角节点后的额外整数连接字段（官方 `dloadlinI`/`dloadlinIf` 每行附带的 2 个节点号）经整数格式校验后忽略，不参与拓扑；少于 8 个节点、重复节点、不存在节点、非法额外字段继续明确报错。
+- `*STEP,INC`：`*FREQUENCY` 步接受 `*STEP,INC`（保存增量上限但模态求解忽略）；屈曲步既有 `*STEP,INC` 拒绝规则保持。
+- `*NODE PRINT,TOTALS`：`TOTALS=YES/ONLY` 在全部静力分析步可用（含 `STEP,NLGEOM` 线性弹性静力，不需接触/绑定）；非静力分析步仍拒绝，`TOTALS` 仍只允许配合 RF 分量。
+- `*NODE PRINT,RF`：模态/频率/屈曲步支持 RF 分量打印，输出每阶模态 `forces` 块与既有模态特征值/参与因子/有效模态质量表；`*NODE FILE,RF` 模态步仍拒绝；`NT/V/PEEQ/CENT/COORD/ENER` 等既有模态拒绝边界保持。
+- `*SOLID SECTION`/`*SURFACE`/`*DLOAD`/`*DSLOAD`/`*DLOAD,CENTRIF`/`*TEMPERATURE`/`*INITIAL CONDITIONS,TYPE=TEMPERATURE`/`*BOUNDARY`/`*CLOAD`/`*ORIENTATION`/`*EL PRINT`/`*EL FILE`/`*NODE FILE` 沿用既有三维实体解析和校验路径；C3D8I 的材料非线性/接触/绑定和动力类分析组合明确报错。历史关键字表原文保留。

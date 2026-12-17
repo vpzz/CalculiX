@@ -62,7 +62,8 @@ typedef enum CcxElementType {
     CCX_ELEMENT_CPE8R,
     CCX_ELEMENT_M3D3,
     CCX_ELEMENT_M3D4,
-    CCX_ELEMENT_M3D8
+    CCX_ELEMENT_M3D8,
+    CCX_ELEMENT_C3D8I
 } CcxElementType;
 
 /*
@@ -116,5 +117,7 @@ typedef struct CcxElementTypeInfo {
 const CcxElementTypeInfo *ccx_element_type_info(CcxElementType type);
 int ccx_element_type_from_name(const char *name, CcxElementType *type);
 int ccx_element_type_is_axisymmetric(CcxElementType type);
+int ccx_element_is_c3d8i(CcxElementType type);
+int ccx_element_total_node_count(CcxElementType type);
 
 #endif

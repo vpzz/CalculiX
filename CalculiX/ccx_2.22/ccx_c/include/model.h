@@ -21,6 +21,7 @@ typedef struct CcxNode {
     int initial_temperature_defined;  /* 是否显式设置了初始温度。 */
     double nodal_thickness;           /* *NODAL THICKNESS 给出的节点壳厚度。 */
     int nodal_thickness_defined;      /* 是否显式定义了节点壳厚度。 */
+    int internal;                     /* 1 表示 C3D8I 自动生成的内部不协调模式节点。 */
 } CcxNode;
 
 /*
@@ -792,6 +793,9 @@ typedef struct CcxModel {
 
 void ccx_model_init(CcxModel *model);
 void ccx_model_free(CcxModel *model);
+int ccx_model_expand_incompatible_nodes(CcxModel *model, CcxError *error);
+ccx_int ccx_model_output_node_count(const CcxModel *model);
+int ccx_model_has_c3d8i(const CcxModel *model);
 
 int ccx_model_add_node(CcxModel *model, ccx_int id, const double xyz[3], CcxError *error);
 int ccx_model_add_element_typed(CcxModel *model, ccx_int id, CcxElementType type,

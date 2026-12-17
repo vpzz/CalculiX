@@ -163,6 +163,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_pretension_beam.c \
 	tests/core/test_core_stage110.c \
 	tests/core/test_core_stage114.c \
+	tests/core/test_core_stage115.c \
 	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_HEADER = tests/solids/test_solids_common.h
@@ -184,6 +185,7 @@ SOLID_TEST_SOURCES = \
 	tests/solids/test_solids_nodal_thickness.c \
 	tests/solids/test_solids_stage98.c \
 	tests/solids/test_solids_follower_pressure.c \
+	tests/solids/test_solids_stage115.c \
 	tests/solids/test_solids_main.c
 SOLID_TEST_BIN = $(TEST_DIR)/test_solids
 STRUCT_TEST_HEADER = tests/structures/test_structures_common.h
@@ -227,6 +229,7 @@ EIGEN_TEST_SOURCES = \
 	tests/eigen/test_eigen_perturbation.c \
 	tests/eigen/test_eigen_equation_remove.c \
 	tests/eigen/test_eigen_boundary_op.c \
+	tests/eigen/test_eigen_stage115.c \
 	tests/eigen/test_eigen_main.c
 EIGEN_TEST_BIN = $(TEST_DIR)/test_eigen
 NLGEOM_TEST_HEADER = tests/nlgeom/test_nlgeom_common.h
@@ -252,6 +255,7 @@ NLGEOM_TEST_SOURCES = \
 	tests/nlgeom/test_nlgeom_2d_thermal.c \
 	tests/nlgeom/test_nlgeom_shell_follower.c \
 	tests/nlgeom/test_nlgeom_stage114.c \
+	tests/nlgeom/test_nlgeom_stage115.c \
 	tests/nlgeom/test_nlgeom_main.c
 NLGEOM_TEST_BIN = $(TEST_DIR)/test_nlgeom
 MATERIAL_TEST_HEADER = tests/material/test_material_common.h

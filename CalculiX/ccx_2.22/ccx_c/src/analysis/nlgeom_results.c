@@ -26,11 +26,14 @@ int nl_prepare_result(CcxNlWorkspace *workspace,
         node_dof_count > 0 ? node_dof_count : 1, sizeof(*result->rotations));
     result->reactions = (double *)calloc(
         node_dof_count > 0 ? node_dof_count : 1, sizeof(*result->reactions));
-    if (model->contact_pair_count > 0 || model->tie_count > 0) {
-        result->internal_forces = (double *)calloc(
-            node_dof_count > 0 ? node_dof_count : 1,
-            sizeof(*result->internal_forces));
-    }
+    /*
+     * 旧程序 *NODE PRINT 的 RF/forces 块按节点内部力 fn 输出；几何非线性
+     * 路径始终保存 internal_global，使受直接外载的约束节点力与官方参考
+     * 一致，而不受是否含接触/绑定的影响。
+     */
+    result->internal_forces = (double *)calloc(
+        node_dof_count > 0 ? node_dof_count : 1,
+        sizeof(*result->internal_forces));
     result->reaction_moments = (double *)calloc(
         node_dof_count > 0 ? node_dof_count : 1,
         sizeof(*result->reaction_moments));
@@ -57,8 +60,7 @@ int nl_prepare_result(CcxNlWorkspace *workspace,
         (size_t)model->element_count, sizeof(*result->element_ip_count));
     if (result->displacements == NULL || result->rotations == NULL ||
         result->reactions == NULL || result->reaction_moments == NULL ||
-        ((model->contact_pair_count > 0 || model->tie_count > 0) &&
-         result->internal_forces == NULL) ||
+        result->internal_forces == NULL ||
         result->nodal_stress == NULL || result->nodal_strain == NULL ||
         result->nodal_mechanical_strain == NULL ||
         result->nodal_energy_density == NULL ||

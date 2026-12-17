@@ -83,6 +83,8 @@ int main(int argc, char **argv)
     test_solid_nodal_thickness_static_modal();
     test_stage98_solid_energy();
     test_solid_follower_pressure();
+    test_stage115_c3d8i_module();
+    test_stage115_c3d8i_cantilever_and_output();
     if (g_solid_failures != 0) {
         fprintf(stderr, "实体测试失败：%d/%d 项检查未通过\n",
                 g_solid_failures, g_solid_checks);

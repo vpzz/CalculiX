@@ -273,13 +273,23 @@ void test_stage90_node_print_totals_parser(void)
              "%s*STEP,NLGEOM\n*STATIC\n"
              "*NODE PRINT,NSET=FIX,TOTALS=YES\nRF\n*END STEP\n",
              stage90_base);
-    expect_parse_failure("s90_totals_nlgeom.inp", text, "线性静力分析步");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("s90_totals_nlgeom.inp", text, &model, &spec,
+                             &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(spec.node_print_totals == 1 && spec.node_print_rf == 1 &&
+              spec.nlgeom == 1,
+          "几何非线性静力步应允许 *NODE PRINT,TOTALS=YES RF");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
     snprintf(text, sizeof(text),
              "%s*STEP\n*DYNAMIC\n0.1,1.\n"
              "*NODE PRINT,NSET=FIX,TOTALS=YES\nRF\n*END STEP\n",
              stage90_base);
     expect_parse_failure("s90_totals_dynamic.inp", text,
-                         "线性静力分析步");
+                         "静力分析步");
     snprintf(text, sizeof(text),
              "%s*STEP\n*STATIC\n"
              "*NODE PRINT,NSET=FIX,TOTALS=YES,TOTALS=ONLY\nRF\n*END STEP\n",

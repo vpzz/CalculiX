@@ -15,6 +15,9 @@ static int eigen_mode_results_requested(const CcxAnalysisSpec *spec)
         spec->el_print_frequency >= 1.0) {
         return 1;
     }
+    if (spec->node_print_rf) {
+        return 1;
+    }
     if ((spec->el_file_s || spec->el_file_e || spec->el_file_the) &&
         spec->el_file_frequency >= 1) {
         return 1;
@@ -347,7 +350,7 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
         ccx_error_set(error, CCX_ERR_INPUT, 0, "请求的特征值数量必须为正整数");
         return error->code;
     }
-    if (spec->node_print_nt || spec->node_print_rf || spec->node_print_v ||
+    if (spec->node_print_nt || spec->node_print_v ||
         spec->el_print_peeq || spec->el_print_cent || spec->el_print_coord ||
         spec->el_print_ener ||
         spec->el_print_else || spec->el_print_elke ||
@@ -358,7 +361,8 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
         spec->el_file_peeq || spec->el_file_ener) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "模态或屈曲步暂不支持该输出分量：仅支持 *NODE PRINT/FILE "
-                      "的 U、ROT 与 *EL PRINT/FILE 的 S、E、ME");
+                      "的 U、ROT、*NODE PRINT 的 RF 与 *EL PRINT/FILE 的 "
+                      "S、E、ME");
         return error->code;
     }
     status = ccx_analysis_validate_model(model, spec, error);

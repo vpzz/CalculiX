@@ -169,8 +169,13 @@ int ccx_solid_mass(const CcxSolidGeometry *geometry,
     memset(mass, 0, (size_t)dof_count * (size_t)dof_count * sizeof(*mass));
     for (point = 0; point < rule->point_count; ++point) {
         double point_density = material->density;
-        status = ccx_solid_shape_evaluate(geometry, &rule->points[point],
-                                          &shape, error);
+        if (geometry->type == CCX_ELEMENT_C3D8I) {
+            status = ccx_solid_mass_shape_evaluate(
+                geometry, &rule->points[point], &shape, error);
+        } else {
+            status = ccx_solid_shape_evaluate(geometry, &rule->points[point],
+                                              &shape, error);
+        }
         if (status != CCX_OK) {
             return status;
         }

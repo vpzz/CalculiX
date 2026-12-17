@@ -97,6 +97,7 @@ typedef struct CcxNlWorkspace {
     double *temperature_change;             /* 各节点当前温度相对初始温度的变化。 */
     double *temperature_total;              /* 各节点当前总温度。 */
     int has_temperature;                    /* 是否读取了节点温度目标。 */
+    int has_c3d8i;                          /* 模型是否包含 C3D8I 单元。 */
     double committed_time;                  /* 上一个收敛增量结束时的分析步时间。 */
     double *external_global;                /* 参考构型全量外载荷。 */
     double *external_free;                  /* 参考构型自由方程外载荷。 */

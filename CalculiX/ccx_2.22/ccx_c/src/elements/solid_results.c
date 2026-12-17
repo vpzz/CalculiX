@@ -499,6 +499,7 @@ int ccx_solid_extrapolate_to_nodes(const CcxSolidGeometry *geometry,
     int l;
     int component;
     int status;
+    int extrapolation_nodes;
     CcxShapeFamily basis_family;
 
     if (geometry == NULL || point_values == NULL || nodal_results == NULL ||
@@ -578,7 +579,14 @@ int ccx_solid_extrapolate_to_nodes(const CcxSolidGeometry *geometry,
     memset(nodal_results, 0,
            (size_t)geometry->node_count * (size_t)component_count *
                sizeof(*nodal_results));
-    for (i = 0; i < geometry->node_count; ++i) {
+    /*
+     * C3D8I 的积分点结果只外推到 8 个角节点，3 个内部不协调模式节点
+     * 与旧程序 extrapolate 一致保持零值且不参与节点平均输出。
+     */
+    extrapolation_nodes = (geometry->type == CCX_ELEMENT_C3D8I)
+                              ? 8
+                              : geometry->node_count;
+    for (i = 0; i < extrapolation_nodes; ++i) {
         if (!node_natural_coordinates(geometry->info->family, i, natural)) {
             free(vandermonde);
             free(normal);

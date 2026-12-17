@@ -8,7 +8,7 @@ PROJECT_DIR=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
 OFFICIAL_TEST_DIR="$PROJECT_DIR/../test"
 CCX_C=${CCX_C:-"$PROJECT_DIR/ccx_c"}
 
-for CASE in beam8f beam8b mass2 spring4 beamf2 beamf3 beamft; do
+for CASE in beam8f beam8b mass2 spring4 beamf2 beamf3 beamft dloadlinIf; do
     OUTPUT_DIR="$PROJECT_DIR/tests/output/eigen/$CASE"
     rm -rf "$OUTPUT_DIR"
     mkdir -p "$OUTPUT_DIR"

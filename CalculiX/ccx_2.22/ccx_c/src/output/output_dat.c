@@ -183,11 +183,25 @@ int printed_node_at(const CcxModel *model, const CcxAnalysisSpec *spec,
         node_id = model->node_sets[set_index].ids[position];
         *node_index = ccx_model_find_node(model, node_id);
     } else {
-        if (position >= (size_t)model->node_count) {
+        size_t i;
+        size_t visible = 0;
+        ccx_int found = CCX_INDEX_NONE;
+
+        for (i = 0; i < (size_t)model->node_count; ++i) {
+            if (model->nodes[i].internal) {
+                continue;
+            }
+            if (visible == position) {
+                found = (ccx_int)i;
+                break;
+            }
+            ++visible;
+        }
+        if (found == CCX_INDEX_NONE) {
             ccx_error_set(error, CCX_ERR_MODEL, 0, "节点打印索引越界");
             return error->code;
         }
-        *node_index = (ccx_int)position;
+        *node_index = found;
     }
     if (*node_index == CCX_INDEX_NONE) {
         ccx_error_set(error, CCX_ERR_MODEL, 0, "节点打印引用了不存在的节点");
@@ -215,7 +229,7 @@ int printed_node_count(const CcxModel *model,
         }
         *count = model->node_sets[set_index].count;
     } else {
-        *count = model->node_count;
+        *count = (size_t)ccx_model_output_node_count(model);
     }
     return CCX_OK;
 }
@@ -1800,7 +1814,8 @@ int write_dat_eigen_mode(const CcxModel *model,
                                          spec->node_print_frequency);
     int element_due = eigen_mode_output_due(mode_number,
                                             spec->el_print_frequency);
-    int has_node = node_due && (spec->node_print_u || spec->node_print_rot);
+    int has_node = node_due && (spec->node_print_u || spec->node_print_rot ||
+                                spec->node_print_rf);
     int has_element = element_due && (spec->el_print_s || spec->el_print_e ||
                                       spec->el_print_me);
     size_t global_dof_count = (size_t)model->node_count * 6;
@@ -1836,6 +1851,13 @@ int write_dat_eigen_mode(const CcxModel *model,
             model, spec, mode_shape, 6, 3, "rotations (rotx,roty,rotz)",
             "        node           rotx           roty           rotz", label,
             file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (has_node && spec->node_print_rf) {
+        status = write_dat_reaction(model, spec, &result->mode_results[mode],
+                                    file, error);
         if (status != CCX_OK) {
             return status;
         }

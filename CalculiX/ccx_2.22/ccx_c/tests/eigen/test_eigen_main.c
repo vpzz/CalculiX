@@ -44,6 +44,7 @@ int main(int argc, char *argv[])
     test_perturbation_truss_analytic();
     test_equation_remove_eigen();
     test_boundary_op_eigen();
+    test_stage115_c3d8i_frequency();
     if (g_eigen_failures == 0) {
         printf("模态与屈曲测试通过：%d 项检查\n", g_eigen_checks);
     } else {

@@ -806,7 +806,7 @@ void test_input_errors(void)
         "*STEP\n*STATIC\n*MODAL DAMPING\n*END STEP\n";
     static const char *const unsupported_element =
         "*NODE\n1,0,0,0\n2,1,0,0\n"
-        "*ELEMENT,TYPE=C3D8I,ELSET=SOLID\n1,1,2\n"
+        "*ELEMENT,TYPE=C3D27,ELSET=SOLID\n1,1,2\n"
         "*STEP\n*STATIC\n*END STEP\n";
     static const char *const unsupported_option =
         "*NODE,NSET=ALL,FOO=1\n1,0,0,0\n"
@@ -824,4 +824,3 @@ void test_input_errors(void)
     expect_parse_failure("unsupported_element.inp", unsupported_element, "不支持");
     expect_parse_failure("unsupported_option.inp", unsupported_option, "不支持");
 }
-

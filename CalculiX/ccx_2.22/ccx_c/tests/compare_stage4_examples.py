@@ -84,7 +84,7 @@ def main():
     if len(sys.argv) != 4:
         print(
             "用法：compare_stage4_examples.py beam8f|beam8b|mass2|spring4|"
-            "beamf2|beamf3|beamft "
+            "beamf2|beamf3|beamft|dloadlinIf "
             "参考DAT 输出DAT",
             file=sys.stderr,
         )
@@ -118,6 +118,10 @@ def main():
         buckle = False
         compare_count = 1
         label = "spring4 特征值"
+    elif case == "dloadlinIf":
+        buckle = False
+        compare_count = 10
+        label = "dloadlinIf 十阶模态"
     else:
         print(f"未知算例：{case}", file=sys.stderr)
         return 2

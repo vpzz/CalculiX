@@ -816,6 +816,41 @@ def compare_forces_block(case, ref_path, out_path):
           f"最大绝对差 {max_abs:.3e}，显著值最大相对差 {max_rel:.3e}")
 
 
+def compare_total_force_block(case, ref_path, out_path):
+    """比较 .dat 中 total force 三行分量块。"""
+    def read_total(path):
+        lines = path.read_text(encoding="ascii", errors="replace").splitlines()
+        for index, line in enumerate(lines):
+            if line.strip().lower().startswith("total force"):
+                for candidate in lines[index + 1:index + 5]:
+                    fields = candidate.split()
+                    if len(fields) != 3:
+                        continue
+                    try:
+                        return [float(item) for item in fields]
+                    except ValueError:
+                        continue
+        raise RuntimeError(".dat 缺少 total force 数值行")
+
+    ref_values = read_total(ref_path)
+    out_values = read_total(out_path)
+    compare_number_lists(ref_values, out_values, 1.0e-8, 1.0e-5,
+                         f"{case} total force")
+    max_abs = max(abs(out_value - ref_value)
+                  for ref_value, out_value in zip(ref_values, out_values))
+    print(f"PASS {case} .dat total force 与官方参考一致："
+          f"最大绝对差 {max_abs:.3e}")
+
+
+def compare_dloadlin_i(case, ref_dir, out_dir):
+    """比较 dloadlinI 的 forces、total force 和单元平均应力块。"""
+    ref_path = ref_dir / f"{case}.dat.ref"
+    out_path = out_dir / f"{case}.dat"
+    compare_forces_block(case, ref_path, out_path)
+    compare_total_force_block(case, ref_path, out_path)
+    compare_dat(case, ref_path, out_path)
+
+
 def compare_frequency_table(case, ref_path, out_path):
     """比较仅含特征值表的频率分析 .dat 输出。"""
     ref_rows = parse_eigen_dat_table(ref_path)
@@ -898,6 +933,8 @@ def main():
         elif case == "dloadlin20f":
             compare_frequency_table(case, ref_dir / f"{case}.dat.ref",
                                     out_dir / f"{case}.dat")
+        elif case == "dloadlinI":
+            compare_dloadlin_i(case, ref_dir, out_dir)
         elif case == "mpcforce":
             compare_forces_block(case, ref_dir / f"{case}.dat.ref",
                                  out_dir / f"{case}.dat")

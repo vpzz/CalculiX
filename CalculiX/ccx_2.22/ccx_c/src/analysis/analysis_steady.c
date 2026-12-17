@@ -862,6 +862,11 @@ int ccx_analyze_steady_state(const CcxModel *model,
                       "薄膜单元仅支持静力分析，暂不支持稳态频响分析");
         return error->code;
     }
+    if (ccx_model_has_c3d8i(model)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "C3D8I 不协调模式实体单元暂不支持稳态频响分析");
+        return error->code;
+    }
     if (!spec->has_steady_state) {
         ccx_error_set(error, CCX_ERR_INPUT, 0,
                       "当前分析步不是 *STEADY STATE DYNAMICS");

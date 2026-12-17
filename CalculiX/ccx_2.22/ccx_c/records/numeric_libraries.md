@@ -912,3 +912,9 @@
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；仍只使用 SPOOLES、ARPACK 与 C 标准库（`sqrt`/`pow`/`fabs`/`isfinite`/`fmax`/`fmin`/`memset`/`snprintf` 等）。新增 `src/materials/material_viscoplastic.c`（510 行）仅含弹性试探、偏量/等效应力计算、残差函数求值、140 次二分标量求根（含区间按需扩展）、径向流动更新和 6 分量中心差分切线，无新增矩阵求解器或迭代算法；`*VISCO,CETOL` 复用既有全局 Newton/线搜索/回退和增量循环，指标为标量最大值扫描。
 - 内存与所有权：未新增动态工作数组；`CcxAnalysisSpec` 新增 `has_visco`、`visco_cetol` 与定长 `visco_solver[CCX_NAME_MAX]` 字段；材料历史沿用既有 `CcxMaterialHistory` 字段（组合黏塑性镜像写入 `creep_strain`/`equivalent_creep_strain`，`plastic_strain_rate` 记录等效流动率），试验/提交历史数组仍由既有工作区分配释放；索引/计数 64 位整数、实数 double、字节数 `size_t`。
 - 测试/脚本：新增 `tests/core/test_core_stage114.c`、`tests/material/test_material_stage114.c`、`tests/nlgeom/test_nlgeom_stage114.c` 与 `tests/compare_visco_examples.py`（Python 标准库），仅使用既有测试框架和标准库，无第三方依赖；既有比较脚本与容差未修改。
+
+## 阶段115 C3D8I 数值实现登记
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；仍仅使用 SPOOLES、ARPACK 与 C 标准库（`sqrt`/`fabs`/`isfinite`/`fmax`/`fmin`/`memset`/`snprintf`/`strtol`/`atoi` 等）。C3D8I 复用既有 8 点高斯积分、`invert_3x3` 雅可比逆、实体刚度/质量/载荷/结果外推/静力/模态/屈曲/总拉格朗日非线性装配与求解器；大变形 Green 应变改用位移梯度 `H` 显式公式避免 `F^T F-I` 数值抵消，中心雅可比逆用于气泡导数变换。
+- 内存与所有权：`CcxNode` 新增 `internal` 标记，内部节点由 `ccx_model_expand_incompatible_nodes` 在输入解析末追加到模型节点数组（节点数组由模型统一 realloc/free，内部节点不加入任何集合）；`CcxNlWorkspace` 新增 `has_c3d8i`；`ccx_model_output_node_count`/`ccx_model_has_c3d8i` 为只读查询；`CcxEigenResult.mode_results` 每阶模态结果新增反力/内力数组由既有 `ccx_static_result_free` 释放，`ccx_analysis_evaluate_linear_results` 同时填充反力/内力数组；索引/计数 64 位整数、实数 double、字节数 `size_t`。
+- 测试/脚本：新增 4 个测试源 `tests/core/test_core_stage115.c`、`tests/solids/test_solids_stage115.c`、`tests/eigen/test_eigen_stage115.c`、`tests/nlgeom/test_nlgeom_stage115.c`；新增/修改 Python 比较仅使用标准库（`compare_stage4_examples.py` 增加 `dloadlinIf` 分支、`compare_solid_examples.py` 增加 `dloadlinI` forces/total force/应力比较），无第三方依赖，既有容差与比较算法未改。

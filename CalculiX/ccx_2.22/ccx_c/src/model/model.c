@@ -299,7 +299,136 @@ int ccx_model_add_node(CcxModel *model, ccx_int id, const double xyz[3], CcxErro
     node->initial_temperature_defined = 0;
     node->nodal_thickness = 0.0;
     node->nodal_thickness_defined = 0;
+    node->internal = 0;
     return CCX_OK;
+}
+
+/*
+ * 为模型中的全部 C3D8I 单元生成 3 个内部不协调模式节点。
+ * model：模型；error：错误对象。
+ * 按旧程序语义在每个 C3D8I 单元的 8 个角节点平均坐标处追加 3 个新节点，
+ * 节点号取当前最大节点号之后连续编号，节点标记为 internal；单元拓扑扩展
+ * 为 11 节点并保存内部节点索引。函数应在输入解析结束、集合和输出请求均已
+ * 建立之后调用，内部节点不自动加入任何用户节点集合或输出集合；重复调用时
+ * 已展开的单元直接跳过。返回值：成功返回 CCX_OK，单元拓扑或坐标无效返回
+ * 相应错误码，内存不足返回 CCX_ERR_MEMORY。
+ */
+int ccx_model_expand_incompatible_nodes(CcxModel *model, CcxError *error)
+{
+    ccx_int max_id = 0;
+    size_t i;
+    int status;
+
+    if (model == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "生成内部节点时模型为空");
+        return error->code;
+    }
+    for (i = 0; i < (size_t)model->node_count; ++i) {
+        if (model->nodes[i].id > max_id) {
+            max_id = model->nodes[i].id;
+        }
+    }
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        CcxElement *element = &model->elements[i];
+        double center[3] = {0.0, 0.0, 0.0};
+        int corner;
+        int generated;
+
+        if (element->type != CCX_ELEMENT_C3D8I) {
+            continue;
+        }
+        if (element->node_count == 11) {
+            continue;
+        }
+        if (element->node_count != 8) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "C3D8I 单元节点数必须为 8：%" PRId64, element->id);
+            return error->code;
+        }
+        for (corner = 0; corner < 8; ++corner) {
+            ccx_int node_index = element->node_index[corner];
+
+            if (node_index < 0 || node_index >= model->node_count) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "C3D8I 单元引用了不存在的节点：%" PRId64,
+                              element->id);
+                return error->code;
+            }
+            center[0] += model->nodes[node_index].xyz[0];
+            center[1] += model->nodes[node_index].xyz[1];
+            center[2] += model->nodes[node_index].xyz[2];
+        }
+        center[0] /= 8.0;
+        center[1] /= 8.0;
+        center[2] /= 8.0;
+        for (generated = 0; generated < 3; ++generated) {
+            CcxNode *node;
+
+            status = reserve_array((void **)&model->nodes,
+                                   &model->node_capacity,
+                                   (size_t)model->node_count + 1,
+                                   sizeof(*model->nodes), "节点数组", error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            node = &model->nodes[model->node_count];
+            node->id = ++max_id;
+            node->xyz[0] = center[0];
+            node->xyz[1] = center[1];
+            node->xyz[2] = center[2];
+            node->initial_temperature = 0.0;
+            node->initial_temperature_defined = 0;
+            node->nodal_thickness = 0.0;
+            node->nodal_thickness_defined = 0;
+            node->internal = 1;
+            element->node_index[8 + generated] =
+                (ccx_int)model->node_count;
+            ++model->node_count;
+            element->node_count = 11;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 返回用于节点结果输出的非内部节点数量。
+ * model：模型。
+ * 返回值：节点总数减去 internal 标记节点数；空模型返回 0。
+ */
+ccx_int ccx_model_output_node_count(const CcxModel *model)
+{
+    size_t i;
+    ccx_int count = 0;
+
+    if (model == NULL) {
+        return 0;
+    }
+    for (i = 0; i < (size_t)model->node_count; ++i) {
+        if (!model->nodes[i].internal) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+/*
+ * 判断模型是否包含 C3D8I 不协调模式实体单元。
+ * model：模型。
+ * 返回值：存在至少一个 C3D8I 单元返回 1，否则返回 0。
+ */
+int ccx_model_has_c3d8i(const CcxModel *model)
+{
+    size_t i;
+
+    if (model == NULL) {
+        return 0;
+    }
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        if (model->elements[i].type == CCX_ELEMENT_C3D8I) {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 /*

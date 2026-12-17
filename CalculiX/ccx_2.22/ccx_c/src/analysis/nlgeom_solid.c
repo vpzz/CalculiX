@@ -621,6 +621,7 @@ int nl_solid_internal(const CcxNlElementCache *cache,
     CcxMaterial point_material;
     double d_matrix[36];
     double deformation[3][3];
+    double displacement_gradient[3][3];
     double right_cauchy[3][3];
     double strain[6];
     double mechanical_strain[6];
@@ -810,16 +811,47 @@ int nl_solid_internal(const CcxNlElementCache *cache,
                 }
             }
         } else {
-            for (i = 0; i < 3; ++i) {
-                for (j = 0; j < 3; ++j) {
-                    deformation[i][j] = (i == j) ? 1.0 : 0.0;
-                }
-            }
-            for (a = 0; a < cache->node_count; ++a) {
+            if (small_strain) {
                 for (i = 0; i < 3; ++i) {
                     for (j = 0; j < 3; ++j) {
-                        deformation[i][j] += u_local[a * 3 + i] *
-                                             shape.derivative_global[a][j];
+                        deformation[i][j] = (i == j) ? 1.0 : 0.0;
+                    }
+                }
+                for (a = 0; a < cache->node_count; ++a) {
+                    for (i = 0; i < 3; ++i) {
+                        for (j = 0; j < 3; ++j) {
+                            deformation[i][j] +=
+                                u_local[a * 3 + i] *
+                                shape.derivative_global[a][j];
+                        }
+                    }
+                }
+            } else {
+                /*
+                 * 由位移梯度 H 直接计算 Green-Lagrange 应变
+                 * E=0.5(H+H^T+H^T H)，避免 F=I+H 平方后减去单位矩阵在
+                 * 小应变高模量算例中损失有效数字。
+                 */
+                for (i = 0; i < 3; ++i) {
+                    for (j = 0; j < 3; ++j) {
+                        deformation[i][j] = (i == j) ? 1.0 : 0.0;
+                    }
+                }
+                for (i = 0; i < 3; ++i) {
+                    for (j = 0; j < 3; ++j) {
+                        displacement_gradient[i][j] = 0.0;
+                    }
+                }
+                for (a = 0; a < cache->node_count; ++a) {
+                    for (i = 0; i < 3; ++i) {
+                        for (j = 0; j < 3; ++j) {
+                            double term =
+                                u_local[a * 3 + i] *
+                                shape.derivative_global[a][j];
+
+                            deformation[i][j] += term;
+                            displacement_gradient[i][j] += term;
+                        }
                     }
                 }
             }
@@ -855,21 +887,51 @@ int nl_solid_internal(const CcxNlElementCache *cache,
                     b_matrix[5][col_z] = n1;
                 }
             } else {
-                for (i = 0; i < 3; ++i) {
-                    for (j = 0; j < 3; ++j) {
-                        right_cauchy[i][j] = 0.0;
-                        for (k = 0; k < 3; ++k) {
-                            right_cauchy[i][j] += deformation[k][i] *
-                                                  deformation[k][j];
-                        }
-                    }
-                }
-                strain[0] = 0.5 * (right_cauchy[0][0] - 1.0);
-                strain[1] = 0.5 * (right_cauchy[1][1] - 1.0);
-                strain[2] = 0.5 * (right_cauchy[2][2] - 1.0);
-                strain[3] = right_cauchy[0][1];
-                strain[4] = right_cauchy[0][2];
-                strain[5] = right_cauchy[1][2];
+                strain[0] = displacement_gradient[0][0] +
+                            0.5 * (displacement_gradient[0][0] *
+                                       displacement_gradient[0][0] +
+                                   displacement_gradient[1][0] *
+                                       displacement_gradient[1][0] +
+                                   displacement_gradient[2][0] *
+                                       displacement_gradient[2][0]);
+                strain[1] = displacement_gradient[1][1] +
+                            0.5 * (displacement_gradient[0][1] *
+                                       displacement_gradient[0][1] +
+                                   displacement_gradient[1][1] *
+                                       displacement_gradient[1][1] +
+                                   displacement_gradient[2][1] *
+                                       displacement_gradient[2][1]);
+                strain[2] = displacement_gradient[2][2] +
+                            0.5 * (displacement_gradient[0][2] *
+                                       displacement_gradient[0][2] +
+                                   displacement_gradient[1][2] *
+                                       displacement_gradient[1][2] +
+                                   displacement_gradient[2][2] *
+                                       displacement_gradient[2][2]);
+                strain[3] = displacement_gradient[0][1] +
+                            displacement_gradient[1][0] +
+                            displacement_gradient[0][0] *
+                                displacement_gradient[0][1] +
+                            displacement_gradient[1][0] *
+                                displacement_gradient[1][1] +
+                            displacement_gradient[2][0] *
+                                displacement_gradient[2][1];
+                strain[4] = displacement_gradient[0][2] +
+                            displacement_gradient[2][0] +
+                            displacement_gradient[0][0] *
+                                displacement_gradient[0][2] +
+                            displacement_gradient[1][0] *
+                                displacement_gradient[1][2] +
+                            displacement_gradient[2][0] *
+                                displacement_gradient[2][2];
+                strain[5] = displacement_gradient[1][2] +
+                            displacement_gradient[2][1] +
+                            displacement_gradient[0][1] *
+                                displacement_gradient[0][2] +
+                            displacement_gradient[1][1] *
+                                displacement_gradient[1][2] +
+                            displacement_gradient[2][1] *
+                                displacement_gradient[2][2];
                 for (a = 0; a < cache->node_count; ++a) {
                     for (i = 0; i < 3; ++i) {
                         int col = a * 3 + i;

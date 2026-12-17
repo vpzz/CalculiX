@@ -37,7 +37,7 @@ static int steady_frd_build_node_selection(const CcxModel *model,
 
     memset(selection, 0, sizeof(*selection));
     if (set_name == NULL || set_name[0] == '\0') {
-        selection->count = (size_t)model->node_count;
+        selection->count = (size_t)ccx_model_output_node_count(model);
         return CCX_OK;
     }
     set_index = ccx_model_find_node_set(model, set_name);
@@ -61,7 +61,11 @@ static int steady_frd_build_node_selection(const CcxModel *model,
     for (i = 0; i < (size_t)set->count; ++i) {
         ccx_int node_index = ccx_model_find_node(model, set->ids[i]);
 
-        if (node_index == CCX_INDEX_NONE) {
+        if (node_index == CCX_INDEX_NONE ||
+            model->nodes[node_index].internal) {
+            if (node_index != CCX_INDEX_NONE) {
+                continue;
+            }
             free(selection->mask);
             selection->mask = NULL;
             ccx_error_set(error, CCX_ERR_MODEL, 0,
@@ -102,7 +106,7 @@ static int steady_frd_build_element_selection(const CcxModel *model,
 
     memset(selection, 0, sizeof(*selection));
     if (set_name == NULL || set_name[0] == '\0') {
-        selection->count = (size_t)model->node_count;
+        selection->count = (size_t)ccx_model_output_node_count(model);
         return CCX_OK;
     }
     set_index = ccx_model_find_element_set(model, set_name);
@@ -145,6 +149,9 @@ static int steady_frd_build_element_selection(const CcxModel *model,
                 ccx_error_set(error, CCX_ERR_MODEL, 0,
                               "稳态频响 FRD 单元集合节点索引无效");
                 return error->code;
+            }
+            if (model->nodes[node_index].internal) {
+                continue;
             }
             if (!selection->mask[node_index]) {
                 selection->mask[node_index] = 1;
@@ -325,6 +332,9 @@ static int steady_frd_write_vector_block(const CcxModel *model,
     for (i = 0; i < (size_t)model->node_count; ++i) {
         const double *value = &values[i * stride + offset];
 
+        if (model->nodes[i].internal) {
+            continue;
+        }
         if (!steady_frd_selected(selection, i)) {
             continue;
         }
@@ -387,6 +397,9 @@ static int steady_frd_write_tensor_block(const CcxModel *model,
         const double *value = &values[i * 6];
         double shear_scale = strain ? 0.5 : 1.0;
 
+        if (model->nodes[i].internal) {
+            continue;
+        }
         if (!steady_frd_selected(selection, i)) {
             continue;
         }
@@ -467,6 +480,9 @@ static int steady_frd_write_pdisp_block(const CcxModel *model,
         double magnitude[3];
         double phase[3];
 
+        if (model->nodes[i].internal) {
+            continue;
+        }
         if (!steady_frd_selected(selection, i)) {
             continue;
         }
@@ -537,6 +553,9 @@ static int steady_frd_write_pstress_block(const CcxModel *model,
         double magnitude[6];
         double phase[6];
 
+        if (model->nodes[i].internal) {
+            continue;
+        }
         if (!steady_frd_selected(selection, i)) {
             continue;
         }

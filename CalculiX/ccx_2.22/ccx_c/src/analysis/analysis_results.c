@@ -917,6 +917,16 @@ int ccx_analysis_evaluate_linear_results(const CcxModel *model,
     result->nodal_energy_density = (double *)calloc(
         (size_t)model->node_count > 0 ? (size_t)model->node_count : 1,
         sizeof(*result->nodal_energy_density));
+    result->reactions = (double *)calloc(
+        (size_t)model->node_count * 3 > 0
+            ? (size_t)model->node_count * 3
+            : 1,
+        sizeof(*result->reactions));
+    result->internal_forces = (double *)calloc(
+        (size_t)model->node_count * 3 > 0
+            ? (size_t)model->node_count * 3
+            : 1,
+        sizeof(*result->internal_forces));
     if (temperature_change == NULL || temperature_total == NULL ||
         dummy_reaction == NULL || dummy_free == NULL || dummy_index == NULL ||
         dummy_expansions == NULL || result->element_ip_offset == NULL ||
@@ -925,7 +935,8 @@ int ccx_analysis_evaluate_linear_results(const CcxModel *model,
         result->element_axial_force == NULL ||
         result->nodal_stress == NULL || result->nodal_strain == NULL ||
         result->nodal_mechanical_strain == NULL ||
-        result->nodal_energy_density == NULL) {
+        result->nodal_energy_density == NULL ||
+        result->reactions == NULL || result->internal_forces == NULL) {
         ccx_error_set(error, CCX_ERR_MEMORY, 0,
                       "分配线性单元结果数组失败");
         status = error->code;
@@ -1004,6 +1015,19 @@ int ccx_analysis_evaluate_linear_results(const CcxModel *model,
         model, global_solution, temperature_change, temperature_total,
         dummy_reaction, dummy_free, dummy_index, dummy_expansions, result,
         error);
+    if (status == CCX_OK) {
+        size_t node;
+        size_t component;
+
+        for (node = 0; node < (size_t)model->node_count; ++node) {
+            for (component = 0; component < 3; ++component) {
+                double value =
+                    dummy_reaction[node * 6 + component];
+                result->reactions[node * 3 + component] = value;
+                result->internal_forces[node * 3 + component] = value;
+            }
+        }
+    }
 
 cleanup:
     free(dummy_expansions);

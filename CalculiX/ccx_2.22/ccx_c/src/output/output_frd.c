@@ -61,6 +61,7 @@ static int frd_element_type(CcxElementType type)
         return 3;
     case CCX_ELEMENT_C3D8:
     case CCX_ELEMENT_C3D8R:
+    case CCX_ELEMENT_C3D8I:
         return 1;
     case CCX_ELEMENT_C3D10:
         return 6;
@@ -102,10 +103,14 @@ int write_frd_mesh(const CcxModel *model, FILE *file, CcxError *error)
             goto failure;
         }
     }
-    if (write_text(file, "    2C%30zu%38d\n", (size_t)model->node_count, 1) == EOF) {
+    if (write_text(file, "    2C%30zu%38d\n",
+                   (size_t)ccx_model_output_node_count(model), 1) == EOF) {
         goto failure;
     }
     for (i = 0; i < (size_t)model->node_count; ++i) {
+        if (model->nodes[i].internal) {
+            continue;
+        }
         if (write_text(file, " -1%10" PRId64 "%12.5E%12.5E%12.5E\n",
                        model->nodes[i].id, model->nodes[i].xyz[0],
                        model->nodes[i].xyz[1], model->nodes[i].xyz[2]) == EOF) {
@@ -132,14 +137,20 @@ int write_frd_mesh(const CcxModel *model, FILE *file, CcxError *error)
                        element->id, frd_type, 0, 1) == EOF) {
             goto failure;
         }
-        for (j = 0; j < (size_t)element->node_count; j += 10) {
+        for (j = 0; j < (size_t)(element->type == CCX_ELEMENT_C3D8I
+                                     ? 8
+                                     : element->node_count);
+             j += 10) {
             size_t k;
             size_t limit = j + 10;
+            size_t node_count = (size_t)(element->type == CCX_ELEMENT_C3D8I
+                                             ? 8
+                                             : element->node_count);
             if (write_text(file, " -2") == EOF) {
                 goto failure;
             }
-            if (limit > (size_t)element->node_count) {
-                limit = (size_t)element->node_count;
+            if (limit > node_count) {
+                limit = node_count;
             }
             for (k = j; k < limit; ++k) {
                 if (write_text(file, "%10" PRId64,
@@ -175,7 +186,8 @@ int write_frd_step_header(const CcxModel *model,
                          "           1          \n") == EOF ||
         write_text(file, "  100CL  101 %11.9f%12zu                     0"
                          "    1           1\n",
-                   spec->step_time, (size_t)model->node_count) == EOF) {
+                   spec->step_time,
+                   (size_t)ccx_model_output_node_count(model)) == EOF) {
         ccx_error_set(error, CCX_ERR_IO, 0, "写入 FRD 步长头失败");
         return error->code;
     }
@@ -201,6 +213,9 @@ static int write_frd_displacement(const CcxModel *model,
         goto failure;
     }
     for (i = 0; i < (size_t)model->node_count; ++i) {
+        if (model->nodes[i].internal) {
+            continue;
+        }
         if (write_text(file, " -1%10" PRId64 "%12.5E%12.5E%12.5E\n",
                        model->nodes[i].id, result->displacements[i * 3],
                        result->displacements[i * 3 + 1],
@@ -240,6 +255,9 @@ static int write_frd_rotation_values(const CcxModel *model,
     }
     for (i = 0; i < (size_t)model->node_count; ++i) {
         const double *value = &values[i * stride + offset];
+        if (model->nodes[i].internal) {
+            continue;
+        }
         if (write_text(file, " -1%10" PRId64 "%12.5E%12.5E%12.5E\n",
                        model->nodes[i].id, value[0], value[1], value[2]) ==
             EOF) {
@@ -275,6 +293,9 @@ static int write_frd_reaction(const CcxModel *model,
         goto failure;
     }
     for (i = 0; i < (size_t)model->node_count; ++i) {
+        if (model->nodes[i].internal) {
+            continue;
+        }
         if (write_text(file, " -1%10" PRId64 "%12.5E%12.5E%12.5E\n",
                        model->nodes[i].id, result->reactions[i * 3],
                        result->reactions[i * 3 + 1],
@@ -314,6 +335,9 @@ static int write_frd_stress(const CcxModel *model, const CcxStaticResult *result
     }
     for (i = 0; i < (size_t)model->node_count; ++i) {
         stress = &result->nodal_stress[i * 6];
+        if (model->nodes[i].internal) {
+            continue;
+        }
         if (write_text(file, " -1%10" PRId64 "%12.5E%12.5E%12.5E%12.5E"
                              "%12.5E%12.5E\n",
                        model->nodes[i].id, stress[0], stress[1], stress[2],
@@ -348,6 +372,9 @@ static int write_frd_pe(const CcxModel *model, const CcxStaticResult *result,
     }
     for (i = 0; i < (size_t)model->node_count; ++i) {
         double value = 0.0;
+        if (model->nodes[i].internal) {
+            continue;
+        }
         if (result != NULL &&
             result->nodal_equivalent_plastic_strain != NULL) {
             value = result->nodal_equivalent_plastic_strain[i];
@@ -389,6 +416,9 @@ static int write_frd_static_energy(const CcxModel *model,
         goto failure;
     }
     for (i = 0; i < (size_t)model->node_count; ++i) {
+        if (model->nodes[i].internal) {
+            continue;
+        }
         if (write_text(file, " -1%10" PRId64 "%12.5E\n",
                        model->nodes[i].id,
                        result->nodal_energy_density[i]) == EOF) {
@@ -423,6 +453,9 @@ static int write_frd_ndtemperature(const CcxModel *model,
         goto failure;
     }
     for (i = 0; i < (size_t)model->node_count; ++i) {
+        if (model->nodes[i].internal) {
+            continue;
+        }
         double value = initial_only
                            ? model->nodes[i].initial_temperature
                            : output_node_total_temperature(model, spec,
@@ -464,6 +497,9 @@ static int write_frd_strain(const CcxModel *model, const CcxStaticResult *result
     }
     for (i = 0; i < (size_t)model->node_count; ++i) {
         strain = &result->nodal_strain[i * 6];
+        if (model->nodes[i].internal) {
+            continue;
+        }
         if (write_text(file, " -1%10" PRId64 "%12.5E%12.5E%12.5E%12.5E"
                              "%12.5E%12.5E\n",
                        model->nodes[i].id, strain[0], strain[1], strain[2],
@@ -510,6 +546,9 @@ static int write_frd_mechanical_strain(const CcxModel *model,
     }
     for (i = 0; i < (size_t)model->node_count; ++i) {
         strain = &result->nodal_mechanical_strain[i * 6];
+        if (model->nodes[i].internal) {
+            continue;
+        }
         if (write_text(file, " -1%10" PRId64 "%12.5E%12.5E%12.5E%12.5E"
                              "%12.5E%12.5E\n",
                        model->nodes[i].id, strain[0], strain[1], strain[2],
@@ -559,6 +598,9 @@ static int write_frd_thermal_strain(const CcxModel *model,
     }
     for (i = 0; i < (size_t)model->node_count; ++i) {
         int c;
+        if (model->nodes[i].internal) {
+            continue;
+        }
         total = &result->nodal_strain[i * 6];
         mechanical = &result->nodal_mechanical_strain[i * 6];
         for (c = 0; c < 6; ++c) {
@@ -1331,7 +1373,8 @@ static int write_frd_dynamic_step_header(const CcxModel *model,
                          "           1          \n", increment) == EOF ||
         write_text(file, "  100CL  101 %11.9f%12zu                     1"
                          "%12" PRId64 "           1\n",
-                   time, (size_t)model->node_count, increment) == EOF) {
+                   time, (size_t)ccx_model_output_node_count(model),
+                   increment) == EOF) {
         ccx_error_set(error, CCX_ERR_IO, 0, "写入动力学 FRD 步长头失败");
         return error->code;
     }
@@ -1362,6 +1405,9 @@ static int write_frd_dynamic_translation(const CcxModel *model,
         goto failure;
     }
     for (i = 0; i < (size_t)model->node_count; ++i) {
+        if (model->nodes[i].internal) {
+            continue;
+        }
         if (write_text(file, " -1%10" PRId64 "%12.5E%12.5E%12.5E\n",
                        model->nodes[i].id, values[i * 6],
                        values[i * 6 + 1], values[i * 6 + 2]) == EOF) {
@@ -1397,6 +1443,9 @@ static int write_frd_dynamic_reaction(const CcxModel *model,
         goto failure;
     }
     for (i = 0; i < (size_t)model->node_count; ++i) {
+        if (model->nodes[i].internal) {
+            continue;
+        }
         if (write_text(file, " -1%10" PRId64 "%12.5E%12.5E%12.5E\n",
                        model->nodes[i].id, reactions[i * 6],
                        reactions[i * 6 + 1], reactions[i * 6 + 2]) == EOF) {
@@ -1429,6 +1478,9 @@ static int write_frd_dynamic_energy(const CcxModel *model,
         goto failure;
     }
     for (i = 0; i < (size_t)model->node_count; ++i) {
+        if (model->nodes[i].internal) {
+            continue;
+        }
         if (write_text(file, " -1%10" PRId64 "%12.5E\n",
                        model->nodes[i].id, energies[i]) == EOF) {
             goto failure;
@@ -1669,7 +1721,8 @@ static int write_frd_eigen_step_header(const CcxModel *model,
                    "  100CL  101 %12.5E%12zu"
                    "                     2    1MODAL      1\n",
                    mode + 1, result->eigenvalues[mode], mode + 1,
-                   identifier, (size_t)model->node_count) == EOF) {
+                   identifier,
+                   (size_t)ccx_model_output_node_count(model)) == EOF) {
         ccx_error_set(error, CCX_ERR_IO, 0, "写入模态 FRD 步长头失败");
         return error->code;
     }
@@ -1699,6 +1752,9 @@ static int write_frd_eigen_displacement(const CcxModel *model,
         goto failure;
     }
     for (i = 0; i < (size_t)model->node_count; ++i) {
+        if (model->nodes[i].internal) {
+            continue;
+        }
         if (write_text(file, " -1%10" PRId64 "%12.5E%12.5E%12.5E\n",
                        model->nodes[i].id, mode_shape[i * 6],
                        mode_shape[i * 6 + 1], mode_shape[i * 6 + 2]) == EOF) {

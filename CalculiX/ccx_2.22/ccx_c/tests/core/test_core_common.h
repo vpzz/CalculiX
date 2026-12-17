@@ -149,5 +149,6 @@ void test_pretension_section_parser(void);
 void test_pretension_beam_parser(void);
 void test_kinematic_orientation_parser(void);
 void test_stage114_visco_parser(void);
+void test_stage115_c3d8i_parser(void);
 
 #endif /* TEST_CORE_COMMON_H */

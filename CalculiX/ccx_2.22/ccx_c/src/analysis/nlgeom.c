@@ -183,6 +183,22 @@ static int nl_validate_geometry(const CcxModel *model,
                           "接触/绑定静力分析：%" PRId64, element->id);
             return error->code;
         }
+        if (element->type == CCX_ELEMENT_C3D8I) {
+            if (has_material_nonlinear) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "C3D8I 不协调模式实体单元不支持材料非线性"
+                              "（塑性、蠕变、Johnson-Cook 或超弹性）：%" PRId64,
+                              element->id);
+                return error->code;
+            }
+            if (has_contact_constraint) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "C3D8I 不协调模式实体单元不支持接触或绑定组合：%"
+                              PRId64,
+                              element->id);
+                return error->code;
+            }
+        }
         if (info->category != CCX_CATEGORY_SPRING &&
             info->category != CCX_CATEGORY_DASHPOT &&
             element->section_index >= 0 &&
@@ -601,6 +617,13 @@ static int nl_workspace_init(CcxNlWorkspace *workspace, const CcxModel *model,
     workspace->model = model;
     workspace->spec = spec;
     workspace->element_count = model->element_count;
+    workspace->has_c3d8i = 0;
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        if (model->elements[i].type == CCX_ELEMENT_C3D8I) {
+            workspace->has_c3d8i = 1;
+            break;
+        }
+    }
     status = nl_validate_geometry(model, spec, error);
     if (status != CCX_OK) {
         return status;
@@ -901,10 +924,11 @@ static int nl_line_search(CcxNlWorkspace *workspace,
     double alpha = 1.0;
     double trial_norm;
     size_t i;
+    int max_attempts = workspace->has_c3d8i ? 16 : 60;
     int attempt;
     int status;
 
-    for (attempt = 0; attempt < 60; ++attempt) {
+    for (attempt = 0; attempt < max_attempts; ++attempt) {
         for (i = 0; i < workspace->free_count; ++i) {
             workspace->trial_u[i] =
                 u_free[i] + alpha * direction[i];
@@ -919,6 +943,27 @@ static int nl_line_search(CcxNlWorkspace *workspace,
             return CCX_OK;
         }
         alpha *= 0.5;
+    }
+    if (!workspace->has_c3d8i) {
+        ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                      "非线性静力线搜索未找到残差下降步");
+        return error->code;
+    }
+    /*
+     * C3D8I 内部不协调模式在薄板弯曲初始切线步上可能出现残差暂时
+     * 增大而下一迭代收敛；高刚度内部模式也使回溯到极小步长无意义，
+     * 找不到下降步时退回完整 Newton 步，由最大迭代次数和增量回退控制风险。
+     */
+    for (i = 0; i < workspace->free_count; ++i) {
+        workspace->trial_u[i] = u_free[i] + direction[i];
+    }
+    status = nl_assemble_system(workspace, workspace->trial_u, time, 0,
+                                &trial_norm, error);
+    if (status == CCX_OK) {
+        if (error->code != CCX_OK) {
+            ccx_error_init(error);
+        }
+        return CCX_OK;
     }
     ccx_error_set(error, CCX_ERR_SOLVER, 0,
                   "非线性静力线搜索未找到残差下降步");
@@ -1023,6 +1068,20 @@ static int nl_solve_increment(CcxNlWorkspace *workspace,
                 workspace->work_u, workspace->free_count);
             if (residual_norm <= 20.0 * tolerance &&
                 correction_norm <= 1.0e-8 * fmax(1.0, displacement_norm)) {
+                memcpy(out_u, workspace->work_u,
+                       workspace->free_count * sizeof(*out_u));
+                *iteration_count = iteration + 1;
+                return CCX_OK;
+            }
+            /*
+             * 内部不协调模式自由度的高刚度使残差可能在机器噪声附近
+             * 波动；若残差已降到力尺度的小比例且位移修正已到舍入量级，
+             * 视为收敛，避免线搜索/增量回退陷入残差噪声底。
+             */
+            if (workspace->has_c3d8i &&
+                residual_norm <= 1.0e-5 * force_norm + 1.0e-12 &&
+                correction_norm <= 1.0e-12 *
+                                       fmax(1.0, displacement_norm)) {
                 memcpy(out_u, workspace->work_u,
                        workspace->free_count * sizeof(*out_u));
                 *iteration_count = iteration + 1;

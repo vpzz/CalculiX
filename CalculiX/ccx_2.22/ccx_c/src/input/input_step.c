@@ -1283,11 +1283,10 @@ int handle_frequency(CcxParserState *state, const CcxKeyword *keyword)
                       "或 *STEADY STATE DYNAMICS");
         return state->error->code;
     }
-    if (state->spec->step_max_increments != 0) {
-        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "*STEP,INC 仅支持 *DYNAMIC 或 *MODAL DYNAMIC 分析步");
-        return state->error->code;
-    }
+    /*
+     * 旧程序允许在 *FREQUENCY 分析步的 *STEP 上给出 INC；模态特征值求解
+     * 不使用增量上限，这里保留解析值但忽略。
+     */
     storage_text = find_option(keyword, "STORAGE");
     if (state->spec->perturbation && storage_text != NULL &&
         ccx_names_equal(storage_text, "YES")) {
