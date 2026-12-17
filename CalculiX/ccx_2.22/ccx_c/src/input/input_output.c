@@ -38,7 +38,7 @@ int parse_el_print_data(CcxParserState *state, char *fields[], int count)
         return state->error->code;
     }
     for (i = 0; i < count; ++i) {
-        if (state->spec->el_print_totals == 1 &&
+        if (state->spec->el_print_totals != 0 &&
             (ccx_names_equal(fields[i], "S") ||
              ccx_names_equal(fields[i], "E") ||
              ccx_names_equal(fields[i], "ME") ||
@@ -510,16 +510,13 @@ int handle_el_print(CcxParserState *state, const CcxKeyword *keyword)
     } else {
         state->spec->el_print_totals = 0;
     }
-    if (state->spec->el_print_totals == 2 &&
-        !state->spec->has_modal_dynamic) {
+    if (state->spec->el_print_totals != 0 &&
+        !state->spec->has_modal_dynamic &&
+        !(state->spec->has_static && !state->spec->has_dynamic &&
+          !state->spec->has_frequency && !state->spec->has_buckle &&
+          !state->spec->has_steady_state)) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "*EL PRINT,TOTALS=ONLY 目前仅支持 *MODAL DYNAMIC 分析");
-        return state->error->code;
-    }
-    if (state->spec->el_print_totals == 1 &&
-        !state->spec->has_modal_dynamic) {
-        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "*EL PRINT,TOTALS=YES 目前仅支持 *MODAL DYNAMIC 分析");
+                      "*EL PRINT,TOTALS 目前仅支持 *STATIC 或 *MODAL DYNAMIC 分析");
         return state->error->code;
     }
     state->el_print_seen = 1;
@@ -553,7 +550,10 @@ int handle_node_print(CcxParserState *state, const CcxKeyword *keyword)
                       "*NODE PRINT 必须位于未结束的分析步内");
         return state->error->code;
     }
-    multiple_static = (state->spec->has_static && !state->spec->nlgeom) ? 1 : 0;
+    multiple_static = (state->spec->has_static &&
+                       (!state->spec->nlgeom ||
+                        state->model->contact_pair_count > 0 ||
+                        state->model->tie_count > 0)) ? 1 : 0;
     if (state->node_print_seen && !state->spec->has_steady_state &&
         !multiple_static) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,

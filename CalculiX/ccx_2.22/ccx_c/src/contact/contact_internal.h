@@ -14,6 +14,32 @@
 
 /* 模块内部跨文件函数声明。 */
 double contact_norm3(const double vector[3]);
+int contact_surface_face_shape(int node_count, double r, double s,
+                               double weights[CCX_CONTACT_MAX_FACE_NODES],
+                               double dr[CCX_CONTACT_MAX_FACE_NODES],
+                               double ds[CCX_CONTACT_MAX_FACE_NODES]);
+double contact_normal_activation_tolerance(int pressure_law,
+                                           double exponential_c0,
+                                           double linear_c0, double area,
+                                           double point_norm);
+void contact_normal_law_values(int pressure_law, double normal_stiffness,
+                               double exponential_beta,
+                               double exponential_p0, double linear_epsilon,
+                               const CcxContactTabularPoint *tabular_points,
+                               ccx_int tabular_count, double gap,
+                               double *pressure,
+                               double *tangent_stiffness,
+                               double *energy_density);
+int contact_s2s_validate_pair(const CcxModel *model,
+                              CcxContactPairCache *cache, CcxError *error);
+int contact_s2s_build_patches(const CcxModel *model,
+                              CcxContactPairCache *cache, CcxError *error);
+int contact_s2s_assemble_pair(CcxContactWorkspace *workspace,
+                              CcxContactPairCache *cache,
+                              const double *u_global, int tangent_needed,
+                              CcxContactForceSink force_sink,
+                              CcxContactEntrySink entry_sink,
+                              void *sink_context, CcxError *error);
 int contact_project_surface(const CcxSurface *surface, const CcxModel *model, const double *u_global, const double point[3], CcxContactProjection *projection, CcxError *error);
 int contact_validate_surface(const CcxModel *model, const CcxSurface *surface, int is_master, CcxError *error);
 int contact_surface_planar_dimension(const CcxModel *model, const CcxSurface *surface, int *planar, int *axisymmetric, int *determined, CcxError *error);

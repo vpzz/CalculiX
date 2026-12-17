@@ -3,6 +3,7 @@
  */
 
 #include "output_internal.h"
+#include "contact.h"
 #include "element.h"
 
 /*
@@ -580,6 +581,18 @@ failure:
     return error->code;
 }
 
+static int frd_contact_any_s2s(const CcxStaticResult *result);
+static int frd_write_contact_s2s(const CcxModel *model,
+                                 const CcxAnalysisSpec *spec,
+                                 const CcxStaticResult *result,
+                                 ccx_int set_index, FILE *file,
+                                 CcxError *error);
+static int frd_write_contact_cels_s2s(const CcxModel *model,
+                                      const CcxAnalysisSpec *spec,
+                                      const CcxStaticResult *result,
+                                      ccx_int set_index, FILE *file,
+                                      CcxError *error);
+
 /*
  * 写出 FRD 接触结果块，按从节点输出 COPEN、CSLIP1、CSLIP2、CPRESS、
  * CSHEAR1 和 CSHEAR2 六个分量。COPEN 为当前法向间隙，CSLIP1/CSLIP2 为
@@ -609,6 +622,10 @@ static int write_frd_contact(const CcxModel *model,
                           "接触文件输出的节点过滤集合不存在");
             return error->code;
         }
+    }
+    if (frd_contact_any_s2s(result)) {
+        return frd_write_contact_s2s(model, spec, result, set_index, file,
+                                     error);
     }
     if (write_text(file, " -4  CONTACT     6    1\n"
                          " -5  COPEN       1    1    0    0\n"
@@ -686,6 +703,289 @@ static int frd_contact_node_selected(const CcxModel *model,
 }
 
 /*
+ * 判断接触结果中是否包含面面接触积分片记录。
+ * result：静力结果。返回值：存在 surface_to_surface 状态返回 1，否则 0。
+ */
+static int frd_contact_any_s2s(const CcxStaticResult *result)
+{
+    ccx_int i;
+
+    for (i = 0; i < result->contact_status_count; ++i) {
+        if (result->contact_statuses[i].surface_to_surface) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/*
+ * 写出包含面面接触积分片记录的 FRD CONTACT 块。
+ * model：模型；spec：分析请求；result：静力结果；set_index：NSET 对象索引，
+ * CCX_INDEX_NONE 表示不过滤；file：输出文件；error：错误对象。
+ * 面面接触积分片值按从面形函数正权重归一化分配到从面节点并与节点面状态
+ * 合并，再按节点输出 COPEN/CSLIP1/CSLIP2/CPRESS/CSHEAR1/CSHEAR2。
+ * 返回值：成功返回 CCX_OK，写入失败或索引无效返回相应错误码。
+ */
+static int frd_write_contact_s2s(const CcxModel *model,
+                                 const CcxAnalysisSpec *spec,
+                                 const CcxStaticResult *result,
+                                 ccx_int set_index, FILE *file,
+                                 CcxError *error)
+{
+    double *acc = NULL;
+    unsigned char *used = NULL;
+    ccx_int i;
+
+    (void)spec;
+    if (model->node_count > 0) {
+        acc = (double *)calloc((size_t)model->node_count * 7,
+                               sizeof(*acc));
+        used = (unsigned char *)calloc((size_t)model->node_count,
+                                       sizeof(*used));
+        if (acc == NULL || used == NULL) {
+            free(acc);
+            free(used);
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配 FRD 面面接触节点结果缓冲区失败");
+            return error->code;
+        }
+    }
+    for (i = 0; i < result->contact_status_count; ++i) {
+        const CcxContactStatus *status = &result->contact_statuses[i];
+
+        if (!status->surface_to_surface) {
+            ccx_int ni = status->slave_node_index;
+            double *row;
+
+            if (ni < 0 || ni >= model->node_count) {
+                free(acc);
+                free(used);
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "接触状态的从节点索引越界");
+                return error->code;
+            }
+            row = &acc[(size_t)ni * 7];
+            used[ni] = 1;
+            row[0] += 1.0;
+            row[1] += status->gap;
+            row[2] += status->local_relative[0];
+            row[3] += status->local_relative[1];
+            row[4] += status->pressure;
+            row[5] += status->local_traction[0];
+            row[6] += status->local_traction[1];
+            continue;
+        }
+        {
+            double raw[8];
+            double total = 0.0;
+            int count = status->slave_face_node_count;
+            int k;
+
+            if (count <= 0 || count > CCX_CONTACT_MAX_FACE_NODES) {
+                free(acc);
+                free(used);
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "面面接触状态的从面节点数量无效");
+                return error->code;
+            }
+            for (k = 0; k < count; ++k) {
+                raw[k] = status->slave_face_weights[k] > 0.0
+                             ? status->slave_face_weights[k]
+                             : 0.0;
+                total += raw[k];
+            }
+            for (k = 0; k < count; ++k) {
+                ccx_int ni = status->slave_face_nodes[k];
+                double frac = total > 0.0 ? raw[k] / total
+                                          : 1.0 / (double)count;
+                double *row;
+
+                if (ni < 0 || ni >= model->node_count) {
+                    free(acc);
+                    free(used);
+                    ccx_error_set(error, CCX_ERR_MODEL, 0,
+                                  "面面接触状态的从面节点索引越界");
+                    return error->code;
+                }
+                if (frac == 0.0) {
+                    continue;
+                }
+                row = &acc[(size_t)ni * 7];
+                used[ni] = 1;
+                row[0] += frac;
+                row[1] += frac * status->gap;
+                row[2] += frac * status->local_relative[0];
+                row[3] += frac * status->local_relative[1];
+                row[4] += frac * status->pressure;
+                row[5] += frac * status->local_traction[0];
+                row[6] += frac * status->local_traction[1];
+            }
+        }
+    }
+    if (write_text(file, " -4  CONTACT     6    1\n"
+                         " -5  COPEN       1    1    0    0\n"
+                         " -5  CSLIP1      1    1    0    0\n"
+                         " -5  CSLIP2      1    1    0    0\n"
+                         " -5  CPRESS      1    1    0    0\n"
+                         " -5  CSHEAR1     1    1    0    0\n"
+                         " -5  CSHEAR2     1    1    0    0\n") == EOF) {
+        free(acc);
+        free(used);
+        ccx_error_set(error, CCX_ERR_IO, 0, "写入 FRD 接触结果失败");
+        return error->code;
+    }
+    for (i = 0; i < model->node_count; ++i) {
+        const double *row;
+        double scale;
+
+        if (!used[i] ||
+            !frd_contact_node_selected(model, set_index,
+                                       model->nodes[i].id)) {
+            continue;
+        }
+        row = &acc[(size_t)i * 7];
+        scale = row[0] > 0.0 ? 1.0 / row[0] : 0.0;
+        if (write_text(file, " -1%10" PRId64 "%12.5E%12.5E%12.5E%12.5E"
+                             "%12.5E%12.5E\n",
+                       model->nodes[i].id, row[1] * scale,
+                       row[2] * scale, row[3] * scale,
+                       row[4] * scale, row[5] * scale,
+                       row[6] * scale) == EOF) {
+            free(acc);
+            free(used);
+            ccx_error_set(error, CCX_ERR_IO, 0, "写入 FRD 接触结果失败");
+            return error->code;
+        }
+    }
+    free(acc);
+    free(used);
+    if (write_text(file, " -3\n") == EOF) {
+        ccx_error_set(error, CCX_ERR_IO, 0, "写入 FRD 接触结果失败");
+        return error->code;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 写出包含面面接触积分片记录的 FRD CELS 块。
+ * model：模型；spec：分析请求；result：静力结果；set_index：NSET 对象索引，
+ * CCX_INDEX_NONE 表示不过滤；file：输出文件；error：错误对象。
+ * 面面接触积分片能量按从面形函数正权重归一化分配到从面节点并累加，
+ * 节点面状态能量直接累加到从节点；最终按节点号顺序输出选中的从面节点。
+ * 返回值：成功返回 CCX_OK，写入失败或索引无效返回相应错误码。
+ */
+static int frd_write_contact_cels_s2s(const CcxModel *model,
+                                      const CcxAnalysisSpec *spec,
+                                      const CcxStaticResult *result,
+                                      ccx_int set_index, FILE *file,
+                                      CcxError *error)
+{
+    double *energy = NULL;
+    unsigned char *used = NULL;
+    ccx_int i;
+
+    (void)spec;
+    if (model->node_count > 0) {
+        energy = (double *)calloc((size_t)model->node_count,
+                                  sizeof(*energy));
+        used = (unsigned char *)calloc((size_t)model->node_count,
+                                       sizeof(*used));
+        if (energy == NULL || used == NULL) {
+            free(energy);
+            free(used);
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配 FRD 接触弹簧能量输出缓冲区失败");
+            return error->code;
+        }
+    }
+    for (i = 0; i < result->contact_status_count; ++i) {
+        const CcxContactStatus *status = &result->contact_statuses[i];
+
+        if (!status->surface_to_surface) {
+            ccx_int ni = status->slave_node_index;
+
+            if (ni < 0 || ni >= model->node_count) {
+                free(energy);
+                free(used);
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "接触状态的从节点索引越界");
+                return error->code;
+            }
+            used[ni] = 1;
+            energy[ni] += status->contact_energy;
+            continue;
+        }
+        {
+            double raw[8];
+            double total = 0.0;
+            int count = status->slave_face_node_count;
+            int k;
+
+            if (count <= 0 || count > CCX_CONTACT_MAX_FACE_NODES) {
+                free(energy);
+                free(used);
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "面面接触状态的从面节点数量无效");
+                return error->code;
+            }
+            for (k = 0; k < count; ++k) {
+                raw[k] = status->slave_face_weights[k] > 0.0
+                             ? status->slave_face_weights[k]
+                             : 0.0;
+                total += raw[k];
+            }
+            for (k = 0; k < count; ++k) {
+                ccx_int ni = status->slave_face_nodes[k];
+                double frac = total > 0.0 ? raw[k] / total
+                                          : 1.0 / (double)count;
+
+                if (ni < 0 || ni >= model->node_count) {
+                    free(energy);
+                    free(used);
+                    ccx_error_set(error, CCX_ERR_MODEL, 0,
+                                  "面面接触状态的从面节点索引越界");
+                    return error->code;
+                }
+                if (frac == 0.0) {
+                    continue;
+                }
+                used[ni] = 1;
+                energy[ni] += status->contact_energy * frac;
+            }
+        }
+    }
+    if (write_text(file, " -4  CELS        1    1\n"
+                         " -5  CELS        1    1    0    0\n") == EOF) {
+        free(energy);
+        free(used);
+        ccx_error_set(error, CCX_ERR_IO, 0, "写入 FRD 接触弹簧能量结果失败");
+        return error->code;
+    }
+    for (i = 0; i < model->node_count; ++i) {
+        if (!used[i] ||
+            !frd_contact_node_selected(model, set_index,
+                                       model->nodes[i].id)) {
+            continue;
+        }
+        if (write_text(file, " -1%10" PRId64 "%12.5E\n",
+                       model->nodes[i].id, energy[i]) == EOF) {
+            free(energy);
+            free(used);
+            ccx_error_set(error, CCX_ERR_IO, 0,
+                          "写入 FRD 接触弹簧能量结果失败");
+            return error->code;
+        }
+    }
+    free(energy);
+    free(used);
+    if (write_text(file, " -3\n") == EOF) {
+        ccx_error_set(error, CCX_ERR_IO, 0, "写入 FRD 接触弹簧能量结果失败");
+        return error->code;
+    }
+    return CCX_OK;
+}
+
+/*
  * 写出 FRD 的 CELS 接触弹簧能量标量块。
  * model：模型；spec：分析请求；result：静力结果；file：输出文件；
  * error：错误对象。仅当 contact_file_frequency 非零且请求 contact_file_cels
@@ -725,6 +1025,10 @@ static int write_frd_contact_cels(const CcxModel *model,
                           "接触文件输出的节点过滤集合不存在");
             return error->code;
         }
+    }
+    if (frd_contact_any_s2s(result)) {
+        return frd_write_contact_cels_s2s(model, spec, result, set_index,
+                                          file, error);
     }
     if (status_count > 0) {
         node_ids = (ccx_int *)malloc(status_count * sizeof(*node_ids));

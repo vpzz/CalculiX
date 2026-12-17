@@ -91,7 +91,16 @@ static void test_stage98_energy_print_parser(void)
     snprintf(text, sizeof(text), "%s*STEP\n*STATIC\n"
              "*EL PRINT,ELSET=EALL,TOTALS=YES\nELSE\n*END STEP\n",
              truss_base);
-    expect_parse_failure("stage98_totals_static.inp", text, "MODAL DYNAMIC");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("stage98_totals_static.inp", text, &model,
+                             &spec, &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(spec.el_print_totals == 1 && spec.el_print_else,
+          "静力 *EL PRINT,TOTALS=YES ELSE 应解析成功");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
 }
 
 /*

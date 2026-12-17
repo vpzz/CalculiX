@@ -783,9 +783,11 @@ static int finish_block(CcxParserState *state)
     if (status == CCX_OK && state->block == BLOCK_NODE_PRINT &&
         (node_print_request != NULL ? node_print_request->totals
                                     : state->spec->node_print_totals) != 0) {
-        if (!state->spec->has_static || state->spec->nlgeom) {
+        if (!state->spec->has_static ||
+            (state->spec->nlgeom && state->model->contact_pair_count <= 0 &&
+             state->model->tie_count <= 0)) {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, line,
-                          "*NODE PRINT,TOTALS 仅支持线性静力分析步");
+                          "*NODE PRINT,TOTALS 仅支持线性静力分析步或接触静力分析步");
             status = state->error->code;
         } else if (!(node_print_request != NULL
                          ? node_print_request->rf
@@ -831,6 +833,27 @@ static int finish_block(CcxParserState *state)
         ccx_error_set(state->error, CCX_ERR_INPUT, line,
                       "*CONTACT FILE 的输出项必须包含 CDISP、CSTRESS 或 CELS");
         status = state->error->code;
+    }
+    if (status == CCX_OK && state->block == BLOCK_EL_PRINT &&
+        state->spec->has_static && !state->spec->has_dynamic &&
+        !state->spec->has_frequency && !state->spec->has_buckle &&
+        !state->spec->has_modal_dynamic &&
+        !state->spec->has_steady_state &&
+        state->spec->el_print_totals != 0) {
+        if (!state->spec->el_print_else && !state->spec->el_print_evol) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "静力 *EL PRINT,TOTALS 需要 ELSE 或 EVOL 分量");
+            status = state->error->code;
+        } else if (state->spec->el_print_s || state->spec->el_print_e ||
+                   state->spec->el_print_me ||
+                   state->spec->el_print_peeq ||
+                   state->spec->el_print_cent ||
+                   state->spec->el_print_coord ||
+                   state->spec->el_print_ener) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, line,
+                          "静力 *EL PRINT,TOTALS 仅支持 ELSE/EVOL 分量");
+            status = state->error->code;
+        }
     }
     if (status == CCX_OK && state->block == BLOCK_KINEMATIC) {
         const CcxSurface *surface;
@@ -1608,7 +1631,10 @@ static int validate_final_state(CcxParserState *state)
     }
     {
         ccx_int request_count =
-            (state->spec->has_static && !state->spec->nlgeom)
+            (state->spec->has_static &&
+             (!state->spec->nlgeom ||
+              state->model->contact_pair_count > 0 ||
+              state->model->tie_count > 0))
                 ? state->spec->node_print_request_count
                 : 0;
         ccx_int request_scan = (request_count > 0) ? request_count : 1;
@@ -1630,10 +1656,13 @@ static int validate_final_state(CcxParserState *state)
             if (totals == 0) {
                 continue;
             }
-            if (!state->spec->has_static || state->spec->nlgeom) {
+            if (!state->spec->has_static ||
+                (state->spec->nlgeom &&
+                 state->model->contact_pair_count <= 0 &&
+                 state->model->tie_count <= 0)) {
                 ccx_error_set(state->error, CCX_ERR_UNSUPPORTED,
                               state->line,
-                              "*NODE PRINT,TOTALS 仅支持线性静力分析步");
+                              "*NODE PRINT,TOTALS 仅支持线性静力分析步或接触静力分析步");
                 return state->error->code;
             }
             if (!rf) {
@@ -1642,12 +1671,10 @@ static int validate_final_state(CcxParserState *state)
                               "*NODE PRINT,TOTALS 仅支持 RF 分量总计");
                 return state->error->code;
             }
-            if (ccx_model_has_material_nonlinearity(state->model) ||
-                state->model->contact_pair_count > 0 ||
-                state->model->tie_count > 0) {
+            if (ccx_model_has_material_nonlinearity(state->model)) {
                 ccx_error_set(state->error, CCX_ERR_UNSUPPORTED,
                               state->line,
-                              "*NODE PRINT,TOTALS 仅支持线性静力分析步");
+                              "*NODE PRINT,TOTALS 仅支持线弹性静力分析步");
                 return state->error->code;
             }
         }

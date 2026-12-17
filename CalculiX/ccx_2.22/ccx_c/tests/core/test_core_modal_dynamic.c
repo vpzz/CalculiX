@@ -508,7 +508,16 @@ void test_modal_dynamic_parser(void)
         ccx_analysis_spec_free(&spec);
         ccx_model_free(&model);
         snprintf(text, sizeof(text), "%s%s", base, totals_yes_static);
-        expect_parse_failure("static_totals_yes.inp", text, "MODAL DYNAMIC");
+        ccx_error_init(&error);
+        ccx_model_init(&model);
+        ccx_analysis_spec_init(&spec);
+        status = parse_text_case("static_totals_yes.inp", text, &model,
+                                 &spec, &error);
+        REQUIRE(status == CCX_OK, error.message);
+        CHECK(spec.el_print_totals == 1 && spec.el_print_else,
+              "静力 *EL PRINT,TOTALS=YES 应允许 ELSE 总量请求");
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
         snprintf(text, sizeof(text), "%s%s", base, totals_yes_mixed);
         expect_parse_failure("modal_totals_yes_mixed.inp", text,
                              "ELSE/ELKE/EVOL");
@@ -532,7 +541,16 @@ void test_modal_dynamic_parser(void)
         ccx_analysis_spec_free(&spec);
         ccx_model_free(&model);
         snprintf(text, sizeof(text), "%s%s", base, static_totals);
-        expect_parse_failure("static_el_totals.inp", text, "MODAL DYNAMIC");
+        ccx_error_init(&error);
+        ccx_model_init(&model);
+        ccx_analysis_spec_init(&spec);
+        status = parse_text_case("static_el_totals.inp", text, &model,
+                                 &spec, &error);
+        REQUIRE(status == CCX_OK, error.message);
+        CHECK(spec.el_print_totals == 2 && spec.el_print_else,
+              "静力 *EL PRINT,TOTALS=ONLY 应允许 ELSE 总量请求");
+        ccx_analysis_spec_free(&spec);
+        ccx_model_free(&model);
         snprintf(text, sizeof(text), "%s%s", base, solver_bad);
         expect_parse_failure("modal_solver_bad.inp", text, "不支持");
         snprintf(text, sizeof(text), "%s%s", base, solver_empty);

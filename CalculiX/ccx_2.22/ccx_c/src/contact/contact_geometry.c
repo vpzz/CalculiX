@@ -210,6 +210,20 @@ static int contact_face_shape(int node_count, int line, double r, double s,
 }
 
 /*
+ * 计算三维接触从面或主面在自然坐标处的形函数及导数（对外封装）。
+ * node_count：面节点数量（3、4、6、8）；r、s：自然坐标；
+ * weights：输出形函数数组；dr、ds：输出对 r、s 的导数数组。
+ * 返回值：该节点数量受支持返回 1，否则返回 0。
+ */
+int contact_surface_face_shape(int node_count, double r, double s,
+                               double weights[CCX_CONTACT_MAX_FACE_NODES],
+                               double dr[CCX_CONTACT_MAX_FACE_NODES],
+                               double ds[CCX_CONTACT_MAX_FACE_NODES])
+{
+    return contact_face_shape(node_count, 0, r, s, weights, dr, ds);
+}
+
+/*
  * 把自然坐标限制到三角形或四边形参考域内。
  * node_count：面节点数量；r、s：待限制坐标地址，函数就地修改。
  */

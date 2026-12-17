@@ -3,6 +3,7 @@
  */
 
 #include "output_internal.h"
+#include "contact.h"
 #include <math.h>
 #include <inttypes.h>
 
@@ -37,6 +38,74 @@ int contact_print_selected(const CcxModel *model,
         return CCX_OK;
     }
     *include = 1;
+    return CCX_OK;
+}
+
+/*
+ * 计算接触状态对应从面点（节点面为从节点，面面接触为积分点插值点）的
+ * 当前整体坐标，供接触力统计与输出使用。
+ * model：模型；result：静力结果（允许 displacements 为 NULL）；status：接触状态；
+ * point：输出当前坐标；error：错误对象。
+ * 返回值：成功返回 CCX_OK，节点或面索引无效返回 CCX_ERR_MODEL。
+ */
+int contact_status_slave_point(const CcxModel *model,
+                               const CcxStaticResult *result,
+                               const CcxContactStatus *status,
+                               double point[3], CcxError *error)
+{
+    int component;
+
+    if (!status->surface_to_surface) {
+        ccx_int node_index = status->slave_node_index;
+
+        if (node_index < 0 || (size_t)node_index >= (size_t)model->node_count) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "接触状态的从节点索引越界");
+            return error->code;
+        }
+        for (component = 0; component < 3; ++component) {
+            double value = model->nodes[node_index].xyz[component];
+
+            if (result->displacements != NULL) {
+                value += result->displacements[node_index * 3 + component];
+            }
+            point[component] = value;
+        }
+        return CCX_OK;
+    }
+    for (component = 0; component < 3; ++component) {
+        point[component] = 0.0;
+    }
+    if (status->slave_face_node_count <= 0 ||
+        status->slave_face_node_count > CCX_CONTACT_MAX_FACE_NODES) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "面面接触状态的从面节点数量无效");
+        return error->code;
+    }
+    {
+        int k;
+
+        for (k = 0; k < status->slave_face_node_count; ++k) {
+            ccx_int node_index = status->slave_face_nodes[k];
+            double weight = status->slave_face_weights[k];
+
+            if (node_index < 0 ||
+                (size_t)node_index >= (size_t)model->node_count) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "面面接触状态的从面节点索引越界");
+                return error->code;
+            }
+            for (component = 0; component < 3; ++component) {
+                double value = model->nodes[node_index].xyz[component];
+
+                if (result->displacements != NULL) {
+                    value +=
+                        result->displacements[node_index * 3 + component];
+                }
+                point[component] += weight * value;
+            }
+        }
+    }
     return CCX_OK;
 }
 
@@ -122,34 +191,97 @@ static int write_dat_contact_cels(const CcxModel *model,
                                   CcxError *error)
 {
     ccx_int i;
+    int has_node = 0;
+    int has_surface = 0;
 
     if (spec->contact_print_totals == 2) {
         return CCX_OK;
     }
-    if (write_text(file,
-                   "\n contact spring energy (slave node,energy) for all "
-                   "contact elements and time %14.7E\n\n",
-                   spec->step_time) == EOF) {
-        goto failure;
-    }
     for (i = 0; i < result->contact_status_count; ++i) {
         const CcxContactStatus *contact = &result->contact_statuses[i];
         int include = 0;
-        int status;
+        int status = contact_print_selected(model, spec, contact, &include,
+                                            error);
 
-        status = contact_print_selected(model, spec, contact, &include,
-                                        error);
         if (status != CCX_OK) {
             return status;
         }
         if (!include) {
             continue;
         }
+        if (contact->surface_to_surface) {
+            has_surface = 1;
+        } else {
+            has_node = 1;
+        }
+    }
+    if (has_node) {
         if (write_text(file,
-                       "%10" PRId64 " %13.6E\n",
-                       model->nodes[contact->slave_node_index].id,
-                       contact->contact_energy) == EOF) {
+                       "\n contact spring energy (slave node,energy) for all "
+                       "contact elements and time %14.7E\n\n",
+                       spec->step_time) == EOF) {
             goto failure;
+        }
+        for (i = 0; i < result->contact_status_count; ++i) {
+            const CcxContactStatus *contact = &result->contact_statuses[i];
+            int include = 0;
+            int status;
+
+            if (contact->surface_to_surface) {
+                continue;
+            }
+            status = contact_print_selected(model, spec, contact, &include,
+                                            error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            if (!include) {
+                continue;
+            }
+            if (write_text(file,
+                           "%10" PRId64 " %13.6E\n",
+                           model->nodes[contact->slave_node_index].id,
+                           contact->contact_energy) == EOF) {
+                goto failure;
+            }
+        }
+    }
+    if (has_surface) {
+        if (write_text(file,
+                       "\n contact spring energy (slave element+face,energy) "
+                       "for all contact elements and time %14.7E\n\n",
+                       spec->step_time) == EOF) {
+            goto failure;
+        }
+        for (i = 0; i < result->contact_status_count; ++i) {
+            const CcxContactStatus *contact = &result->contact_statuses[i];
+            int include = 0;
+            int status;
+
+            if (!contact->surface_to_surface) {
+                continue;
+            }
+            status = contact_print_selected(model, spec, contact, &include,
+                                            error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            if (!include) {
+                continue;
+            }
+            if (contact->slave_element_index < 0 ||
+                (size_t)contact->slave_element_index >=
+                    (size_t)model->element_count) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "面面接触状态引用了无效的从面单元");
+                return error->code;
+            }
+            if (write_text(file, "%10" PRId64 " %10d %13.6E\n",
+                           model->elements[contact->slave_element_index].id,
+                           contact->slave_face,
+                           contact->contact_energy) == EOF) {
+                goto failure;
+            }
         }
     }
     return CCX_OK;
@@ -221,7 +353,9 @@ static int write_dat_contact_cnum(const CcxModel *model,
             return status;
         }
         if (include) {
-            ++count;
+            if (!contact->surface_to_surface || contact->active) {
+                ++count;
+            }
         }
     }
     if (write_text(file,
@@ -281,7 +415,6 @@ static int write_dat_contact_forces(const CcxModel *model,
         int include = 0;
         int component;
         int status;
-        ccx_int node_index;
 
         status = contact_print_selected(model, spec, contact, &include,
                                         error);
@@ -291,18 +424,21 @@ static int write_dat_contact_forces(const CcxModel *model,
         if (!include) {
             continue;
         }
+        if (contact->surface_to_surface && !contact->active) {
+            continue;
+        }
         a = contact->slave_area;
         if (!isfinite(a) || a < 0.0) {
             ccx_error_set(error, CCX_ERR_MODEL, 0,
                           "接触状态从节点代表面积无效");
             return error->code;
         }
-        node_index = contact->slave_node_index;
-        for (component = 0; component < 3; ++component) {
-            coords[component] = model->nodes[node_index].xyz[component];
-            if (result->displacements != NULL) {
-                coords[component] +=
-                    result->displacements[node_index * 3 + component];
+        {
+            int point_status = contact_status_slave_point(
+                model, result, contact, coords, error);
+
+            if (point_status != CCX_OK) {
+                return point_status;
             }
         }
         for (component = 0; component < 3; ++component) {

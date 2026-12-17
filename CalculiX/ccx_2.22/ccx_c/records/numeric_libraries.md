@@ -887,3 +887,9 @@
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；仍只使用 SPOOLES、ARPACK 与 C 标准库（`sqrt`/`fabs`/`isfinite`/`memset`/`snprintf` 等）。新实现只含方向基向量归一化/叉积、1～3 阶局部行矩阵列主元选择、2x2/3x3 行列式与伴随矩阵（`coupling_cofactor3` 与显式闭式公式），全部为固定维数 O(1) 运算，无新增矩阵求解器或迭代算法；线性静力非零指定位移复用既有依赖自由度展开、常数偏移 RHS 与位移重构，无新增数值库调用。
 - 内存与所有权：新增函数只在栈上使用固定 3x3/9 项局部数组，方程项由既有 `ccx_model_add_equation` 分配并由模型释放，不新增模型动态数组或公共结构体字段；索引/计数保持 64 位整数与 `size_t`，实数保持 double。
 - 测试/脚本：新增 `tests/core/test_core_stage110.c`（222 行）、`tests/structures/test_structures_stage110.c`（408 行），扩展 `tests/compare_coupling_examples.py`（185 行，仅 Python 标准库）并在 `tests/run_official_structures.sh` 追加 `coupling3`/`cyl`；无第三方依赖，既有比较容差未修改。
+
+## 阶段111 三维实体面面接触数值实现登记
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；仍只使用 SPOOLES、ARPACK 与 C 标准库（`sqrt`/`fabs`/`isfinite`/`malloc`/`realloc`/`free`/`calloc`/`memset`/`snprintf` 等）。新增 `src/contact/contact_surface.c`（749 行）仅使用固定 7 点三角形 Gauss 常数数组、三维向量点积/叉积、形函数插值、最近投影（复用 `contact_project_surface`）、法向压力规律（复用 `contact_normal_law_values`）与 Coulomb 摩擦标量/3x3 局部切线运算，无新矩阵求解器或迭代算法；接触方程仍由既有全局 Newton/线搜索/回退与 SPOOLES/ARPACK 求解。
+- 内存与所有权：`CcxContactPairCache` 新增 `surface_to_surface`/`patches`/`patch_count`，积分片数组由 `contact_surface.c` 用 `realloc` 增长、在 `ccx_contact_workspace_free` 释放；`CcxContactStatus` 新增积分片标量与 8 节点/8 权重固定数组由既有结果结构 calloc/free 管理；`CcxContactPair` 新增 ADJUST 标量/节点集名称（定长）；索引/计数 64 位整数、实数 double、字节数 `size_t`。
+- 输出与脚本：`tests/compare_contact_examples.py`（Python 标准库）新增数值块解析与面面官方比较；测试仅使用既有 C 测试框架与标准库，无第三方依赖。

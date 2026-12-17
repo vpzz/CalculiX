@@ -41,6 +41,19 @@ for CASE in beamptied1 beamptied1noadjust beamptied2; do
         "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
 done
 
+# 阶段111：三维实体面面接触官方算例。
+for CASE in contact4 contact5 contactenergy; do
+    OUTPUT_DIR="$PROJECT_DIR/tests/output/structures/contact/$CASE"
+    rm -rf "$OUTPUT_DIR"
+    mkdir -p "$OUTPUT_DIR"
+    (
+        cd "$OUTPUT_DIR"
+        "$CCX_C" "$OFFICIAL_TEST_DIR/$CASE.inp" > run.log
+    )
+    python3 "$SCRIPT_DIR/compare_contact_examples.py" "$CASE" \
+        "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
+done
+
 # 阶段84/90/110：耦合官方算例（*SECTION PRINT 统计块比较）。
 for CASE in coupling1 coupling2 coupling6 coupling7 coupling8 coupling9 coupling10 coupling11 coupling12 coupling3 cyl; do
     OUTPUT_DIR="$PROJECT_DIR/tests/output/structures/coupling/$CASE"

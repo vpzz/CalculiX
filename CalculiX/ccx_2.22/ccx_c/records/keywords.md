@@ -345,3 +345,10 @@
 - `*ORIENTATION`：既有矩形（含额外旋转）/圆柱（轴点与轴向、近轴回退）定义直接用于方向运动耦合的逐节点局部基；方向坐标固定于输入参考构型；引用 `*DISTRIBUTION` 的方向仍不能用于耦合；圆柱额外旋转/分布引用等既有拒绝保持。
 - `*BOUNDARY`/`*SECTION PRINT`：线性静力中非零指定位移现可与普通多点约束/运动耦合同时使用（依赖自由度常数偏移与 RHS 修正沿用既有路径），支撑 `coupling3`/`cyl` 参考节点非零转动边界；刚性体模型仍拒绝非零指定位移，模态/屈曲/动力/非线性静力的非零指定位移限制保持；方向运动耦合可与 `*SECTION PRINT SOF,SOM` 组合输出线性静力截面统计。
 历史关键字表原文保留，以本节为准。
+
+## 阶段111 面面接触关键字更新
+
+- `*CONTACT PAIR`：`TYPE=` 现接受大小写与空白不敏感的 `NODE TO SURFACE` 与 `SURFACE TO SURFACE`（省略 TYPE 保持既有 NODE TO SURFACE 语义），`TYPE=MORTAR`/`TYPE=MASSLESS` 及其他值明确报不支持；新增 `ADJUST=` 选项，支持非负有限实数阈值、已在之前定义的节点集名称或 `NO`，非法值/未知节点集明确报错；`SURFACE TO SURFACE` 的从面必须为 `*SURFACE,TYPE=ELEMENT` 单元面（节点从面明确报错）；同一接触对同时使用 ADJUST 与 `*CLEARANCE` 在解析/模型设置阶段明确报错；TIED 相互作用与 ADJUST 组合明确拒绝。
+- `*SURFACE`/`*SURFACE INTERACTION`/`*SURFACE BEHAVIOR`/`*FRICTION`/`*CLEARANCE`：面定义、相互作用与 HARD/LINEAR/EXPONENTIAL/TABULAR/TIED 压力-过盈、库仑摩擦、CLEARANCE 既有选项规则保持；面面接触必须为三维实体 ELEMENT 单元面且节点数为 3/4/6/8；CLEARANCE 仅按已有接触对主从面匹配，重复/无匹配/与 ADJUST 冲突明确报错。
+- 输出关键字扩展：`*CONTACT PRINT`/`*CONTACT FILE` 既有 CDIS/CSTR/CELS/CNUM/CF/CFN/CFS 分量与 `SLAVE`/`MASTER`/`FREQUENCY`/`TOTALS`/`NSET`/`OUTPUT` 选项规则保持，面面接触按从面单元+面号输出（FILE 为节点外推）；`*EL PRINT,ELSET=...,TOTALS=YES/ONLY` 在静力步允许 ELSE/EVOL 逐单元+总量输出（其他分量/ELKE 继续拒绝，非静力保持原规则）；`*NODE PRINT` 在接触静力/几何非线性步允许同一步多个块与 `TOTALS=YES/ONLY RF`（无接触 NLGEOM/材料非线性/非静力限制保持）。
+- 历史关键字表原文保留，以本节为准。

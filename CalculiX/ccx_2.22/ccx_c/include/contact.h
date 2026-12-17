@@ -54,8 +54,30 @@ typedef struct CcxContactNodeState {
 } CcxContactNodeState;
 
 /*
+ * 面面接触单个从面积分片（接触弹簧）几何与状态。
+ * slave_nodes/slave_weights 为从面节点及该积分点处形函数值；
+ * natural_r/natural_s 为从面自然坐标；weight_factor 为相对参考自然域的
+ * 积分权重（与当前面雅可比相乘得到接触面积）；gap_shift 为 *CLEARANCE 或
+ * ADJUST 引入的初始间隙平移；committed/trial 为积分片接触状态。
+ */
+typedef struct CcxContactPatch {
+    ccx_int slave_element_index;        /* 从面所属单元数组索引。 */
+    int slave_face;                     /* 从面面编号。 */
+    int node_count;                     /* 从面节点数量。 */
+    ccx_int slave_nodes[CCX_CONTACT_MAX_FACE_NODES]; /* 从面节点数组索引。 */
+    double slave_weights[CCX_CONTACT_MAX_FACE_NODES]; /* 积分点从面形函数值。 */
+    double natural_r;                   /* 从面自然坐标 r。 */
+    double natural_s;                   /* 从面自然坐标 s。 */
+    double weight_factor;               /* 相对参考自然域的积分权重。 */
+    double gap_shift;                   /* 附加到原始间隙的初始调整量。 */
+    CcxContactNodeState committed;      /* 已提交积分片接触状态。 */
+    CcxContactNodeState trial;          /* 当前试验积分片接触状态。 */
+} CcxContactPatch;
+
+/*
  * 接触对求解缓存。
- * 拥有从节点列表、已提交与试验状态数组；面与相互作用参数只读引用模型。
+ * 拥有从节点列表、积分片数组、已提交与试验状态数组；面与相互作用参数
+ * 只读引用模型。
  */
 typedef struct CcxContactPairCache {
     const CcxContactPair *pair;         /* 模型中的接触对，只读引用。 */
@@ -65,6 +87,9 @@ typedef struct CcxContactPairCache {
     int tied;                           /* 1 表示 TIED 接触对，按绑定罚函数约束求解。 */
     int dimension2;                     /* 1 表示二维平面/轴对称实体线边接触。 */
     int axisymmetric;                   /* 1 表示二维接触采用轴对称 2*pi*r 测度。 */
+    int surface_to_surface;             /* 1 表示 TYPE=SURFACE TO SURFACE 面面接触。 */
+    ccx_int patch_count;                /* 面面接触积分片数量。 */
+    CcxContactPatch *patches;           /* 面面接触积分片数组，由缓存拥有。 */
     ccx_int slave_count;                /* 从节点数量。 */
     ccx_int *slave_nodes;               /* 从节点数组索引。 */
     double *slave_areas;                /* 每个从节点的代表面积。 */

@@ -1034,15 +1034,18 @@ int ccx_model_set_friction(CcxModel *model, ccx_int interaction_index,
 }
 
 /*
- * 向模型加入一个节点到面接触对。
+ * 按指定接触类型与 ADJUST 参数向模型加入接触对。
  * model：模型；slave_surface、master_surface：从面和主面索引；
- * interaction_name：相互作用名称；error：错误对象。
- * 返回值：成功返回 CCX_OK，面或名称无效返回相应错误码。
+ * interaction_name：相互作用名称；type：1 节点面，2 面面；
+ * adjust_mode：0 无调整，1 数值阈值，2 节点集；adjust_value：数值阈值；
+ * adjust_nset：节点集名称（模式 2 使用）；error：错误对象。
+ * 返回值：成功返回 CCX_OK，面、类型、ADJUST 或名称无效返回相应错误码。
  */
-int ccx_model_add_contact_pair(CcxModel *model, ccx_int slave_surface,
-                               ccx_int master_surface,
-                               const char *interaction_name,
-                               CcxError *error)
+int ccx_model_add_contact_pair_typed(CcxModel *model, ccx_int slave_surface,
+                                     ccx_int master_surface,
+                                     const char *interaction_name, int type,
+                                     int adjust_mode, double adjust_value,
+                                     const char *adjust_nset, CcxError *error)
 {
     CcxContactPair *pair;
     int status;
@@ -1055,6 +1058,26 @@ int ccx_model_add_contact_pair(CcxModel *model, ccx_int slave_surface,
     }
     if (slave_surface == master_surface) {
         ccx_error_set(error, CCX_ERR_INPUT, 0, "接触对从面和主面不能相同");
+        return error->code;
+    }
+    if (type != 1 && type != 2) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "接触对类型无效");
+        return error->code;
+    }
+    if (adjust_mode != 0 && adjust_mode != 1 && adjust_mode != 2) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "接触对 ADJUST 模式无效");
+        return error->code;
+    }
+    if (adjust_mode == 1 && (!isfinite(adjust_value) || adjust_value < 0.0)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "接触对 ADJUST 数值必须为非负有限数");
+        return error->code;
+    }
+    if (adjust_mode == 2 &&
+        (adjust_nset == NULL || adjust_nset[0] == '\0' ||
+         strlen(adjust_nset) >= CCX_NAME_MAX)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "接触对 ADJUST 节点集名称无效");
         return error->code;
     }
     length = strlen(interaction_name);
@@ -1073,10 +1096,32 @@ int ccx_model_add_contact_pair(CcxModel *model, ccx_int slave_surface,
     memset(pair, 0, sizeof(*pair));
     pair->slave_surface = slave_surface;
     pair->master_surface = master_surface;
-    pair->type = 1;
+    pair->type = type;
+    pair->adjust_mode = adjust_mode;
+    pair->adjust_value = adjust_value;
+    if (adjust_mode == 2 && adjust_nset != NULL) {
+        snprintf(pair->adjust_nset, sizeof(pair->adjust_nset), "%s",
+                 adjust_nset);
+    }
     snprintf(pair->interaction, sizeof(pair->interaction), "%s",
              interaction_name);
     return CCX_OK;
+}
+
+/*
+ * 向模型加入一个节点到面接触对。
+ * model：模型；slave_surface、master_surface：从面和主面索引；
+ * interaction_name：相互作用名称；error：错误对象。
+ * 返回值：成功返回 CCX_OK，面或名称无效返回相应错误码。
+ */
+int ccx_model_add_contact_pair(CcxModel *model, ccx_int slave_surface,
+                               ccx_int master_surface,
+                               const char *interaction_name,
+                               CcxError *error)
+{
+    return ccx_model_add_contact_pair_typed(
+        model, slave_surface, master_surface, interaction_name, 1, 0, 0.0,
+        NULL, error);
 }
 
 /*
@@ -1112,6 +1157,11 @@ int ccx_model_set_contact_clearance(CcxModel *model, ccx_int slave_surface,
             if (pair->clearance_defined) {
                 ccx_error_set(error, CCX_ERR_INPUT, 0,
                               "*CLEARANCE 对同一接触对重复定义");
+                return error->code;
+            }
+            if (pair->adjust_mode != 0) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "同一接触对暂不支持同时使用 ADJUST 与 *CLEARANCE");
                 return error->code;
             }
             pair->clearance = clearance;

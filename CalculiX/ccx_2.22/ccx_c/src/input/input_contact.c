@@ -259,6 +259,37 @@ int parse_friction_data(CcxParserState *state, char *fields[], int count)
 }
 
 /*
+ * 比较两个文本在忽略空白字符后是否相同（大小写不敏感）。
+ * left、right：待比较文本。两者都只含字母、空格时可作为接触类型名称的
+ * 宽松比较，返回 1 表示相同，否则返回 0。
+ */
+static int contact_token_equal(const char *left, const char *right)
+{
+    const unsigned char *a = (const unsigned char *)left;
+    const unsigned char *b = (const unsigned char *)right;
+
+    if (left == NULL || right == NULL) {
+        return 0;
+    }
+    for (;;) {
+        while (*a != '\0' && isspace(*a)) {
+            ++a;
+        }
+        while (*b != '\0' && isspace(*b)) {
+            ++b;
+        }
+        if (*a == '\0' || *b == '\0') {
+            return *a == *b;
+        }
+        if (tolower(*a) != tolower(*b)) {
+            return 0;
+        }
+        ++a;
+        ++b;
+    }
+}
+
+/*
  * 解析 *CONTACT PAIR 的从面和主面名称数据行。
  * state：解析器状态；fields：数据字段；count：字段数量。
  * 数据行为“从面,主面”。返回值：成功返回 CCX_OK，否则返回错误码。
@@ -289,9 +320,18 @@ int parse_contact_pair_data(CcxParserState *state, char *fields[],
                       "*CONTACT PAIR 主面必须为 TYPE=ELEMENT 单元面");
         return state->error->code;
     }
-    status = ccx_model_add_contact_pair(
+    if (state->contact_pair_type == 2 &&
+        state->model->surfaces[slave_surface].type !=
+            CCX_SURFACE_ELEMENT) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "SURFACE TO SURFACE 从面必须为 TYPE=ELEMENT 单元面");
+        return state->error->code;
+    }
+    status = ccx_model_add_contact_pair_typed(
         state->model, slave_surface, master_surface,
-        state->contact_interaction, state->error);
+        state->contact_interaction, state->contact_pair_type,
+        state->contact_adjust_mode, state->contact_adjust_value,
+        state->contact_adjust_nset, state->error);
     stamp_error_line(state);
     return status;
 }
@@ -559,9 +599,14 @@ int handle_friction(CcxParserState *state,
 int handle_contact_pair(CcxParserState *state,
                                const CcxKeyword *keyword)
 {
-    static const char *const allowed[] = {"INTERACTION", "TYPE"};
+    static const char *const allowed[] = {"INTERACTION", "TYPE", "ADJUST"};
     const char *interaction;
     const char *type;
+    const char *adjust;
+    double adjust_value = 0.0;
+    int pair_type = 1;
+    int adjust_mode = 0;
+    char adjust_nset[CCX_NAME_MAX];
     int status;
 
     if (state->spec->has_step) {
@@ -586,11 +631,56 @@ int handle_contact_pair(CcxParserState *state,
         return state->error->code;
     }
     type = find_option(keyword, "TYPE");
-    if (type != NULL && !ccx_names_equal(type, "NODE TO SURFACE")) {
-        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "*CONTACT PAIR 只支持 TYPE=NODE TO SURFACE");
-        return state->error->code;
+    if (type != NULL) {
+        if (contact_token_equal(type, "NODE TO SURFACE")) {
+            pair_type = 1;
+        } else if (contact_token_equal(type, "SURFACE TO SURFACE")) {
+            pair_type = 2;
+        } else if (contact_token_equal(type, "MORTAR")) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*CONTACT PAIR 暂不支持 TYPE=MORTAR");
+            return state->error->code;
+        } else if (contact_token_equal(type, "MASSLESS")) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*CONTACT PAIR 暂不支持 TYPE=MASSLESS");
+            return state->error->code;
+        } else {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*CONTACT PAIR 只支持 TYPE=NODE TO SURFACE 或 "
+                          "TYPE=SURFACE TO SURFACE");
+            return state->error->code;
+        }
     }
+    adjust_nset[0] = '\0';
+    adjust = find_option(keyword, "ADJUST");
+    if (adjust != NULL) {
+        if (ccx_names_equal(adjust, "NO")) {
+            adjust_mode = 0;
+        } else if (ccx_parse_double(adjust, &adjust_value) &&
+                   isfinite(adjust_value) && adjust_value >= 0.0) {
+            adjust_mode = 1;
+        } else if (adjust[0] != '\0' &&
+                   ccx_model_find_node_set(state->model, adjust) !=
+                       CCX_INDEX_NONE) {
+            if (strlen(adjust) >= CCX_NAME_MAX) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "接触对 ADJUST 节点集名称过长");
+                return state->error->code;
+            }
+            adjust_mode = 2;
+            snprintf(adjust_nset, sizeof(adjust_nset), "%s", adjust);
+        } else {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*CONTACT PAIR 的 ADJUST 仅支持非负实数、"
+                          "已定义节点集名称或 NO");
+            return state->error->code;
+        }
+    }
+    state->contact_pair_type = pair_type;
+    state->contact_adjust_mode = adjust_mode;
+    state->contact_adjust_value = adjust_value;
+    snprintf(state->contact_adjust_nset,
+             sizeof(state->contact_adjust_nset), "%s", adjust_nset);
     snprintf(state->contact_interaction,
              sizeof(state->contact_interaction), "%s", interaction);
     begin_block(state, BLOCK_CONTACT_PAIR);

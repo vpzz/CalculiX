@@ -430,7 +430,13 @@ typedef struct CcxAnalysisSpec {
  */
 typedef struct CcxContactStatus {
     ccx_int pair_index;                /* 接触对索引。 */
-    ccx_int slave_node_index;          /* 从节点数组索引。 */
+    ccx_int slave_node_index;          /* 从节点数组索引；面面积分片记录为 -1。 */
+    int surface_to_surface;            /* 1 表示面面接触积分片记录。 */
+    ccx_int slave_element_index;       /* 面面接触从面单元数组索引。 */
+    int slave_face;                    /* 面面接触从面面编号。 */
+    int slave_face_node_count;         /* 面面接触从面节点数量。 */
+    ccx_int slave_face_nodes[8];       /* 面面接触从面节点数组索引。 */
+    double slave_face_weights[8];      /* 面面接触积分点从面形函数值。 */
     int active;                        /* 1 表示接触激活。 */
     int stick;                         /* 1 表示粘着或无摩擦，0 表示滑动。 */
     double gap;                        /* 当前法向间隙。 */

@@ -220,8 +220,8 @@ void test_contact_parser(void)
                                     "0.1,1.,1e-6,0.1\n", "NTOP,3,-2.5\n"),
                    "构造面面接触输入失败");
         expect_parse_error(
-            "ct_err_surface_to_surface.inp", text, "NODE TO SURFACE",
-            "SURFACE TO SURFACE 接触类型应明确报错");
+            "ct_err_surface_to_surface.inp", text, "SURFACE TO SURFACE",
+            "SURFACE TO SURFACE 节点从面应明确报错");
     }
     {
         const char *bad =

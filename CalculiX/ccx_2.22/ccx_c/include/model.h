@@ -598,9 +598,12 @@ typedef struct CcxContactPair {
     ccx_int slave_surface;            /* 从面索引。 */
     ccx_int master_surface;           /* 主面索引。 */
     char interaction[CCX_NAME_MAX];   /* 引用的相互作用名称。 */
-    int type;                         /* 1 表示 NODE TO SURFACE。 */
+    int type;                         /* 1 表示 NODE TO SURFACE，2 表示 SURFACE TO SURFACE。 */
     int clearance_defined;            /* 是否由 *CLEARANCE 指定初始间隙调整。 */
     double clearance;                 /* *CLEARANCE 的 VALUE 目标初始间隙。 */
+    int adjust_mode;                  /* ADJUST 模式：0 无，1 数值阈值，2 节点集。 */
+    double adjust_value;              /* 数值 ADJUST 阈值。 */
+    char adjust_nset[CCX_NAME_MAX];   /* 节点集 ADJUST 引用的节点集名称。 */
 } CcxContactPair;
 
 /*
@@ -1231,6 +1234,11 @@ int ccx_model_add_contact_pair(CcxModel *model, ccx_int slave_surface,
                                ccx_int master_surface,
                                const char *interaction_name,
                                CcxError *error);
+int ccx_model_add_contact_pair_typed(CcxModel *model, ccx_int slave_surface,
+                                     ccx_int master_surface,
+                                     const char *interaction_name, int type,
+                                     int adjust_mode, double adjust_value,
+                                     const char *adjust_nset, CcxError *error);
 int ccx_model_set_contact_clearance(CcxModel *model, ccx_int slave_surface,
                                     ccx_int master_surface, double clearance,
                                     CcxError *error);

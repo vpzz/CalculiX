@@ -1158,6 +1158,79 @@ failure:
 }
 
 /*
+ * 写出静力 *EL PRINT,TOTALS 的选定集合单元总量块（ELSE/EVOL）。
+ * model：模型；spec：分析请求；result：静力结果；time：输出时间；
+ * values：逐单元值数组（内能或体积）；title：块标题；file：输出文件；
+ * error：错误对象。函数按 ELSET 过滤并跳过已移除单元，求和后按旧程序总量块
+ * 格式写出标题与数值行；缺少结果数组或值非有限时明确报错。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+static int write_dat_static_total_block(const CcxModel *model,
+                                        const CcxAnalysisSpec *spec,
+                                        const CcxStaticResult *result,
+                                        double time, const double *values,
+                                        const char *title, FILE *file,
+                                        CcxError *error)
+{
+    size_t i;
+    double total = 0.0;
+    const char *set_name = (spec->el_print_elset[0] != '\0')
+                               ? spec->el_print_elset
+                               : "ALL";
+
+    if (result == NULL || values == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "缺少静力逐单元能量或体积结果数组");
+        return error->code;
+    }
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        const CcxElementTypeInfo *info =
+            ccx_element_type_info(model->elements[i].type);
+        int include = 0;
+        int status;
+
+        if (model->elements[i].removed) {
+            continue;
+        }
+        status = element_in_print_set(model, spec, (ccx_int)i, &include,
+                                      error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        if (!include) {
+            continue;
+        }
+        if (info == NULL ||
+            !ccx_static_energy_category_supported(info->category)) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "静力能量/体积总量输出无法获得该单元类别的数据：%"
+                          PRId64,
+                          model->elements[i].id);
+            return error->code;
+        }
+        if (!isfinite(values[i])) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "静力能量/体积总量含非有限值");
+            return error->code;
+        }
+        total += values[i];
+    }
+    if (!isfinite(total)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "静力能量/体积总量含非有限值");
+        return error->code;
+    }
+    if (write_text(file, "\n %s for set %s and time %14.7E\n\n",
+                   title, set_name, time) == EOF ||
+        write_text(file, "       %13.6E\n", total) == EOF) {
+        ccx_error_set(error, CCX_ERR_IO, 0,
+                      "写入 .dat 静力总量块失败");
+        return error->code;
+    }
+    return CCX_OK;
+}
+
+/*
  * 把接触从节点最终状态写入 .dat 文件。
  * model：模型；result：静力结果；file：输出文件；error：错误对象。
  * 每条记录包含从节点号、激活/粘着标志、间隙、压力、物理切向应力和滑移。
@@ -1168,7 +1241,17 @@ static int write_dat_contact(const CcxModel *model,
                              CcxError *error)
 {
     ccx_int i;
+    int has_node = 0;
 
+    for (i = 0; i < result->contact_status_count; ++i) {
+        if (!result->contact_statuses[i].surface_to_surface) {
+            has_node = 1;
+            break;
+        }
+    }
+    if (!has_node) {
+        return CCX_OK;
+    }
     if (write_text(file,
                    "\n contact status (slave node, active, stick, gap, "
                    "pressure, tx, ty, tz, slip)\n"
@@ -1180,7 +1263,12 @@ static int write_dat_contact(const CcxModel *model,
     }
     for (i = 0; i < result->contact_status_count; ++i) {
         const CcxContactStatus *status = &result->contact_statuses[i];
-        ccx_int node_id = model->nodes[status->slave_node_index].id;
+        ccx_int node_id;
+
+        if (status->surface_to_surface) {
+            continue;
+        }
+        node_id = model->nodes[status->slave_node_index].id;
         if (write_text(file,
                        "%10" PRId64 " %6d %5d %12.6E %12.6E"
                        " %12.6E %12.6E %12.6E %12.6E\n",
@@ -1219,11 +1307,41 @@ static int write_dat_contact_print(const CcxModel *model,
         return CCX_OK;
     }
     if (spec->contact_print_cdis && spec->contact_print_totals != 2) {
-        if (write_text(file,
-                       "\n relative contact displacement (slave node,"
-                       "normal,tang1,tang2) for all contact elements and "
-                       "time %14.7E\n\n",
-                       spec->step_time) == EOF) {
+        int has_node = 0;
+        int has_surface = 0;
+
+        for (i = 0; i < result->contact_status_count; ++i) {
+            const CcxContactStatus *contact = &result->contact_statuses[i];
+            int include = 0;
+
+            status = contact_print_selected(model, spec, contact, &include,
+                                            error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            if (!include) {
+                continue;
+            }
+            if (contact->surface_to_surface) {
+                has_surface = 1;
+            } else {
+                has_node = 1;
+            }
+        }
+        if (has_node && write_text(
+                file,
+                "\n relative contact displacement (slave node,"
+                "normal,tang1,tang2) for all contact elements and "
+                "time %14.7E\n\n",
+                spec->step_time) == EOF) {
+            goto failure;
+        }
+        if (has_surface && write_text(
+                file,
+                "\n relative contact displacement (slave element+face,"
+                "normal,tang1,tang2) for all contact elements and "
+                "time %14.7E\n\n",
+                spec->step_time) == EOF) {
             goto failure;
         }
         for (i = 0; i < result->contact_status_count; ++i) {
@@ -1238,7 +1356,26 @@ static int write_dat_contact_print(const CcxModel *model,
             if (!include) {
                 continue;
             }
-            if (write_text(file, "%10" PRId64 " %13.6E %13.6E %13.6E\n",
+            if (contact->surface_to_surface) {
+                if (contact->slave_element_index < 0 ||
+                    (size_t)contact->slave_element_index >=
+                        (size_t)model->element_count) {
+                    ccx_error_set(error, CCX_ERR_MODEL, 0,
+                                  "面面接触状态引用了无效的从面单元");
+                    return error->code;
+                }
+                if (write_text(file,
+                               "%10" PRId64 " %10d %13.6E %13.6E %13.6E\n",
+                               model->elements[contact->slave_element_index]
+                                   .id,
+                               contact->slave_face, contact->gap,
+                               contact->local_relative[0],
+                               contact->local_relative[1]) == EOF) {
+                    goto failure;
+                }
+            } else if (write_text(
+                           file,
+                           "%10" PRId64 " %13.6E %13.6E %13.6E\n",
                            model->nodes[contact->slave_node_index].id,
                            contact->gap, contact->local_relative[0],
                            contact->local_relative[1]) == EOF) {
@@ -1247,10 +1384,39 @@ static int write_dat_contact_print(const CcxModel *model,
         }
     }
     if (spec->contact_print_cstr && spec->contact_print_totals != 2) {
-        if (write_text(file,
-                       "\n contact stress (slave node,press,tang1,tang2) "
-                       "for all contact elements and time %14.7E\n\n",
-                       spec->step_time) == EOF) {
+        int has_node = 0;
+        int has_surface = 0;
+
+        for (i = 0; i < result->contact_status_count; ++i) {
+            const CcxContactStatus *contact = &result->contact_statuses[i];
+            int include = 0;
+
+            status = contact_print_selected(model, spec, contact, &include,
+                                            error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            if (!include) {
+                continue;
+            }
+            if (contact->surface_to_surface) {
+                has_surface = 1;
+            } else {
+                has_node = 1;
+            }
+        }
+        if (has_node && write_text(
+                file,
+                "\n contact stress (slave node,press,tang1,tang2) "
+                "for all contact elements and time %14.7E\n\n",
+                spec->step_time) == EOF) {
+            goto failure;
+        }
+        if (has_surface && write_text(
+                file,
+                "\n contact stress (slave element+face,press,tang1,tang2) "
+                "for all contact elements and time %14.7E\n\n",
+                spec->step_time) == EOF) {
             goto failure;
         }
         for (i = 0; i < result->contact_status_count; ++i) {
@@ -1265,7 +1431,26 @@ static int write_dat_contact_print(const CcxModel *model,
             if (!include) {
                 continue;
             }
-            if (write_text(file, "%10" PRId64 " %13.6E %13.6E %13.6E\n",
+            if (contact->surface_to_surface) {
+                if (contact->slave_element_index < 0 ||
+                    (size_t)contact->slave_element_index >=
+                        (size_t)model->element_count) {
+                    ccx_error_set(error, CCX_ERR_MODEL, 0,
+                                  "面面接触状态引用了无效的从面单元");
+                    return error->code;
+                }
+                if (write_text(file,
+                               "%10" PRId64 " %10d %13.6E %13.6E %13.6E\n",
+                               model->elements[contact->slave_element_index]
+                                   .id,
+                               contact->slave_face, contact->pressure,
+                               contact->local_traction[0],
+                               contact->local_traction[1]) == EOF) {
+                    goto failure;
+                }
+            } else if (write_text(
+                           file,
+                           "%10" PRId64 " %13.6E %13.6E %13.6E\n",
                            model->nodes[contact->slave_node_index].id,
                            contact->pressure, contact->local_traction[0],
                            contact->local_traction[1]) == EOF) {
@@ -1466,7 +1651,7 @@ int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
             return status;
         }
     }
-    if (spec->el_print_else && spec->el_print_totals == 0) {
+    if (spec->el_print_else && spec->el_print_totals != 2) {
         status = write_dat_static_element_block(
             model, spec, result, spec->step_time,
             result->element_internal_energy,
@@ -1475,10 +1660,27 @@ int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
             return status;
         }
     }
-    if (spec->el_print_evol && spec->el_print_totals == 0) {
+    if (spec->el_print_else && spec->el_print_totals != 0) {
+        status = write_dat_static_total_block(
+            model, spec, result, spec->step_time,
+            result->element_internal_energy, "total internal energy", file,
+            error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (spec->el_print_evol && spec->el_print_totals != 2) {
         status = write_dat_static_element_block(
             model, spec, result, spec->step_time, result->element_volume,
             "volume (element, volume)", file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (spec->el_print_evol && spec->el_print_totals != 0) {
+        status = write_dat_static_total_block(
+            model, spec, result, spec->step_time, result->element_volume,
+            "total volume", file, error);
         if (status != CCX_OK) {
             return status;
         }

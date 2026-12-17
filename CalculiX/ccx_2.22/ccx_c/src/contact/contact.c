@@ -5,6 +5,34 @@
 #include "contact_internal.h"
 
 /*
+ * 判断节点号是否属于指定节点集。
+ * model：模型；set_name：节点集名称；node_index：节点数组索引。
+ * 返回值：节点集存在且包含该节点返回 1，否则返回 0。
+ */
+static int contact_node_in_set(const CcxModel *model, const char *set_name,
+                               ccx_int node_index)
+{
+    ccx_int set_index;
+    size_t i;
+
+    if (set_name == NULL || set_name[0] == '\0' || node_index < 0 ||
+        (size_t)node_index >= (size_t)model->node_count) {
+        return 0;
+    }
+    set_index = ccx_model_find_node_set(model, set_name);
+    if (set_index == CCX_INDEX_NONE) {
+        return 0;
+    }
+    for (i = 0; i < (size_t)model->node_sets[set_index].count; ++i) {
+        if (model->node_sets[set_index].ids[i] ==
+            model->nodes[node_index].id) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/*
  * 初始化空的接触求解工作区。
  * workspace：待初始化工作区。
  */
@@ -33,6 +61,7 @@ void ccx_contact_workspace_free(CcxContactWorkspace *workspace)
             free(workspace->pairs[i].slave_gap_shift);
             free(workspace->pairs[i].committed);
             free(workspace->pairs[i].trial);
+            free(workspace->pairs[i].patches);
         }
         free(workspace->pairs);
     }
@@ -130,6 +159,18 @@ int ccx_contact_workspace_build(CcxContactWorkspace *workspace,
                 CCX_OK) {
             goto failed;
         }
+        cache->surface_to_surface = (pair->type == 2) ? 1 : 0;
+        if (cache->surface_to_surface) {
+            if (cache->dimension2) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "二维实体暂不支持 SURFACE TO SURFACE 面面接触");
+                goto failed;
+            }
+            status = contact_s2s_validate_pair(model, cache, error);
+            if (status != CCX_OK) {
+                goto failed;
+            }
+        }
         interaction_index =
             ccx_model_find_interaction(model, pair->interaction);
         if (interaction_index == CCX_INDEX_NONE) {
@@ -152,6 +193,12 @@ int ccx_contact_workspace_build(CcxContactWorkspace *workspace,
         }
         cache->tied = cache->interaction->behavior_tied ? 1 : 0;
         if (cache->tied) {
+            if (pair->adjust_mode != 0) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "TIED 接触暂不支持 *CONTACT PAIR 的 ADJUST：%s",
+                              pair->interaction);
+                goto failed;
+            }
             if (cache->dimension2) {
                 ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                               "二维实体的接触或绑定暂不支持绑定（TIE）：%s",
@@ -283,6 +330,14 @@ int ccx_contact_workspace_build(CcxContactWorkspace *workspace,
         } else {
             cache->friction_stiffness = cache->normal_stiffness;
         }
+        if (cache->surface_to_surface) {
+            status = contact_s2s_build_patches(model, cache, error);
+            if (status != CCX_OK) {
+                goto failed;
+            }
+            cache->slave_count = 0;
+            continue;
+        }
         cache->slave_count = cache->slave_surface->node_count;
         cache->slave_nodes = (ccx_int *)malloc(
             (size_t)cache->slave_count * sizeof(*cache->slave_nodes));
@@ -332,6 +387,44 @@ int ccx_contact_workspace_build(CcxContactWorkspace *workspace,
                 }
                 cache->slave_gap_shift[i] =
                     pair->clearance - initial_gap;
+            }
+        } else if (pair->adjust_mode != 0) {
+            cache->slave_gap_shift = (double *)calloc(
+                (size_t)cache->slave_count,
+                sizeof(*cache->slave_gap_shift));
+            if (cache->slave_gap_shift == NULL) {
+                ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                              "分配接触间隙调整数组失败");
+                goto failed;
+            }
+            for (i = 0; i < cache->slave_count; ++i) {
+                ccx_int slave_node = cache->slave_nodes[i];
+                CcxContactProjection projection;
+                double initial_gap;
+                int component;
+                int selected = 0;
+
+                if (contact_project_surface(
+                        cache->master_surface, model, NULL,
+                        model->nodes[slave_node].xyz, &projection,
+                        error) != CCX_OK) {
+                    goto failed;
+                }
+                initial_gap = 0.0;
+                for (component = 0; component < 3; ++component) {
+                    initial_gap +=
+                        (model->nodes[slave_node].xyz[component] -
+                         projection.point[component]) *
+                        projection.normal[component];
+                }
+                if (pair->adjust_mode == 1) {
+                    selected = (initial_gap <= pair->adjust_value) ? 1 : 0;
+                } else {
+                    selected = contact_node_in_set(
+                        model, pair->adjust_nset, slave_node);
+                }
+                cache->slave_gap_shift[i] =
+                    selected ? -initial_gap : 0.0;
             }
         }
     }
@@ -501,6 +594,110 @@ static double contact_normal_energy_density(
 }
 
 /*
+ * 计算指定压力-过盈规律下接触激活判断使用的间隙容差。
+ * pressure_law：0 线性既有，1 指数，2 线性扩展，3 表格；
+ * exponential_c0：指数关系作用距离；linear_c0：线性扩展弹簧阈值系数；
+ * area：从节点面积或面面积分片面积；point_norm：从面点坐标范数。
+ * 返回值：间隙大于该容差时判定为分离。
+ */
+double contact_normal_activation_tolerance(int pressure_law,
+                                           double exponential_c0,
+                                           double linear_c0, double area,
+                                           double point_norm)
+{
+    if (pressure_law == 1) {
+        return exponential_c0;
+    }
+    if (pressure_law == 2) {
+        return linear_c0 * sqrt(area);
+    }
+    if (pressure_law == 3) {
+        return 1.0e-3 * sqrt(area);
+    }
+    return 1.0e-10 * (1.0 + point_norm);
+}
+
+/*
+ * 计算指定压力-过盈规律在给定间隙下的压力、切线刚度和单位面积能量。
+ * pressure_law：0 线性既有，1 指数，2 线性扩展，3 表格；
+ * normal_stiffness：线性法向罚刚度；exponential_beta、exponential_p0：
+ * 指数关系参数；linear_epsilon：线性扩展平滑长度；
+ * tabular_points、tabular_count：表格点与点数；gap：当前法向间隙；
+ * pressure：输出接触压力；tangent_stiffness：输出压力对过盈量的导数；
+ * energy_density：输出单位面积弹簧能量。函数只写输出参数。
+ */
+void contact_normal_law_values(int pressure_law, double normal_stiffness,
+                               double exponential_beta,
+                               double exponential_p0, double linear_epsilon,
+                               const CcxContactTabularPoint *tabular_points,
+                               ccx_int tabular_count, double gap,
+                               double *pressure,
+                               double *tangent_stiffness,
+                               double *energy_density)
+{
+    double active_gap = gap < 0.0 ? gap : 0.0;
+    double value;
+    double derivative;
+
+    if (pressure_law == 1) {
+        value = exponential_p0 * exp(-exponential_beta * gap);
+        derivative = exponential_beta * value;
+    } else if (pressure_law == 2) {
+        const double pi = 3.14159265358979323846;
+        double overclosure = -gap;
+        double ratio = overclosure / linear_epsilon;
+        double factor = 0.5 + atan(ratio) / pi;
+        value = normal_stiffness * overclosure * factor;
+        if (fabs(ratio) > 1.0e150) {
+            derivative = normal_stiffness * factor;
+        } else {
+            derivative =
+                normal_stiffness *
+                (factor + ratio / (pi * (1.0 + ratio * ratio)));
+        }
+    } else if (pressure_law == 3) {
+        double overclosure = -gap;
+        double slope;
+        double first_overclosure = tabular_points[0].overclosure;
+        double last_overclosure =
+            tabular_points[tabular_count - 1].overclosure;
+        if (overclosure < first_overclosure) {
+            value = tabular_points[0].pressure;
+            slope = 0.0;
+        } else if (overclosure > last_overclosure) {
+            value = tabular_points[tabular_count - 1].pressure;
+            slope = 0.0;
+        } else {
+            ccx_int low = 0;
+            ccx_int high = tabular_count - 1;
+            while (high - low > 1) {
+                ccx_int middle = low + (high - low) / 2;
+                if (overclosure < tabular_points[middle].overclosure) {
+                    high = middle;
+                } else {
+                    low = middle;
+                }
+            }
+            slope = (tabular_points[high].pressure -
+                     tabular_points[low].pressure) /
+                    (tabular_points[high].overclosure -
+                     tabular_points[low].overclosure);
+            value = tabular_points[low].pressure +
+                    slope * (overclosure - tabular_points[low].overclosure);
+        }
+        derivative = slope;
+    } else {
+        value = -normal_stiffness * active_gap;
+        derivative = normal_stiffness;
+    }
+    *pressure = value;
+    *tangent_stiffness = derivative;
+    *energy_density = contact_normal_energy_density(
+        pressure_law, normal_stiffness, exponential_beta, exponential_p0,
+        linear_epsilon, tabular_points, tabular_count, gap, value);
+}
+
+/*
  * 计算单个从节点在指定法向压力-过盈规律下的接触与库仑摩擦贡献。
  * model：模型；master_surface：主面；slave_node：从节点索引；
  * u_global：整体位移向量；committed：已提交接触状态；finite_sliding：
@@ -638,15 +835,9 @@ static int contact_evaluate_node_law(
             relative_displacement[a] * trial->tangent2[a];
     }
     {
-        double activation_tolerance =
-            1.0e-10 * (1.0 + contact_norm3(slave_position));
-        if (pressure_law == 1) {
-            activation_tolerance = exponential_c0;
-        } else if (pressure_law == 2) {
-            activation_tolerance = linear_c0 * sqrt(slave_area);
-        } else if (pressure_law == 3) {
-            activation_tolerance = 1.0e-3 * sqrt(slave_area);
-        }
+        double activation_tolerance = contact_normal_activation_tolerance(
+            pressure_law, exponential_c0, linear_c0, slave_area,
+            contact_norm3(slave_position));
         if (gap > activation_tolerance) {
         trial->active = 0;
         trial->stick = 0;
@@ -664,7 +855,6 @@ static int contact_evaluate_node_law(
         }
     }
     {
-        double active_gap = gap < 0.0 ? gap : 0.0;
         double pressure;
         double tangent_stiffness;
         double energy_density;
@@ -673,67 +863,10 @@ static int contact_evaluate_node_law(
         double projection_tangent[3][3] = {{0.0}};
         int stick = 1;
 
-        if (pressure_law == 1) {
-            pressure = exponential_p0 *
-                       exp(-exponential_beta * gap);
-            tangent_stiffness = exponential_beta * pressure;
-        } else if (pressure_law == 2) {
-            const double pi = 3.14159265358979323846;
-            double overclosure = -gap;
-            double ratio = overclosure / linear_epsilon;
-            double factor = 0.5 + atan(ratio) / pi;
-            double derivative;
-            pressure = normal_stiffness * overclosure * factor;
-            if (fabs(ratio) > 1.0e150) {
-                derivative = normal_stiffness * factor;
-            } else {
-                derivative =
-                    normal_stiffness *
-                    (factor + ratio / (pi * (1.0 + ratio * ratio)));
-            }
-            tangent_stiffness = derivative;
-        } else if (pressure_law == 3) {
-            double overclosure = -gap;
-            double slope;
-            double first_overclosure = tabular_points[0].overclosure;
-            double last_overclosure =
-                tabular_points[tabular_count - 1].overclosure;
-            if (overclosure < first_overclosure) {
-                pressure = tabular_points[0].pressure;
-                slope = 0.0;
-            } else if (overclosure > last_overclosure) {
-                pressure = tabular_points[tabular_count - 1].pressure;
-                slope = 0.0;
-            } else {
-                ccx_int low = 0;
-                ccx_int high = tabular_count - 1;
-                while (high - low > 1) {
-                    ccx_int middle = low + (high - low) / 2;
-                    if (overclosure < tabular_points[middle].overclosure) {
-                        high = middle;
-                    } else {
-                        low = middle;
-                    }
-                }
-                slope =
-                    (tabular_points[high].pressure -
-                     tabular_points[low].pressure) /
-                    (tabular_points[high].overclosure -
-                     tabular_points[low].overclosure);
-                pressure =
-                    tabular_points[low].pressure +
-                    slope * (overclosure -
-                             tabular_points[low].overclosure);
-            }
-            tangent_stiffness = slope;
-        } else {
-            pressure = -normal_stiffness * active_gap;
-            tangent_stiffness = normal_stiffness;
-        }
-        energy_density = contact_normal_energy_density(
+        contact_normal_law_values(
             pressure_law, normal_stiffness, exponential_beta,
-            exponential_p0, linear_epsilon, tabular_points,
-            tabular_count, gap, pressure);
+            exponential_p0, linear_epsilon, tabular_points, tabular_count,
+            gap, &pressure, &tangent_stiffness, &energy_density);
 
         for (a = 0; a < 3; ++a) {
             for (b = 0; b < 3; ++b) {
@@ -1238,6 +1371,15 @@ int ccx_contact_assemble(CcxContactWorkspace *workspace,
         if (cache->tied) {
             continue;
         }
+        if (cache->surface_to_surface) {
+            status = contact_s2s_assemble_pair(
+                workspace, cache, u_global, tangent_needed, force_sink,
+                entry_sink, sink_context, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            continue;
+        }
         for (slave_index = 0; slave_index < cache->slave_count;
              ++slave_index) {
             ccx_int local_nodes[CCX_CONTACT_MAX_LOCAL_NODES];
@@ -1331,7 +1473,20 @@ void ccx_contact_commit(CcxContactWorkspace *workspace)
 
     for (pair_index = 0; pair_index < workspace->pair_count; ++pair_index) {
         CcxContactPairCache *cache = &workspace->pairs[pair_index];
-        if (cache->tied || cache->slave_count <= 0) {
+        ccx_int patch_index;
+
+        if (cache->tied) {
+            continue;
+        }
+        if (cache->surface_to_surface) {
+            for (patch_index = 0; patch_index < cache->patch_count;
+                 ++patch_index) {
+                cache->patches[patch_index].committed =
+                    cache->patches[patch_index].trial;
+            }
+            continue;
+        }
+        if (cache->slave_count <= 0) {
             continue;
         }
         memcpy(cache->committed, cache->trial,
@@ -1354,7 +1509,9 @@ int ccx_contact_fill_result(const CcxContactWorkspace *workspace,
     int slave_index;
 
     for (pair_index = 0; pair_index < workspace->pair_count; ++pair_index) {
-        total += workspace->pairs[pair_index].slave_count;
+        total += workspace->pairs[pair_index].surface_to_surface
+                     ? workspace->pairs[pair_index].patch_count
+                     : workspace->pairs[pair_index].slave_count;
     }
     result->contact_status_count = total;
     result->contact_statuses = NULL;
@@ -1369,6 +1526,64 @@ int ccx_contact_fill_result(const CcxContactWorkspace *workspace,
     }
     for (pair_index = 0; pair_index < workspace->pair_count; ++pair_index) {
         const CcxContactPairCache *cache = &workspace->pairs[pair_index];
+        ccx_int patch_index;
+
+        if (cache->surface_to_surface) {
+            for (patch_index = 0; patch_index < cache->patch_count;
+                 ++patch_index) {
+                const CcxContactPatch *patch = &cache->patches[patch_index];
+                const CcxContactNodeState *state = &patch->committed;
+                CcxContactStatus *status =
+                    &result->contact_statuses[offset++];
+                int k;
+
+                status->pair_index = pair_index;
+                status->slave_node_index = -1;
+                status->surface_to_surface = 1;
+                status->slave_element_index = patch->slave_element_index;
+                status->slave_face = patch->slave_face;
+                status->slave_face_node_count = patch->node_count;
+                for (k = 0; k < patch->node_count &&
+                            k < CCX_CONTACT_MAX_FACE_NODES; ++k) {
+                    status->slave_face_nodes[k] = patch->slave_nodes[k];
+                    status->slave_face_weights[k] =
+                        patch->slave_weights[k];
+                }
+                status->active = state->active;
+                status->stick = state->stick;
+                status->gap = state->gap;
+                status->tangent1[0] = state->tangent1[0];
+                status->tangent1[1] = state->tangent1[1];
+                status->tangent1[2] = state->tangent1[2];
+                status->tangent2[0] = state->tangent2[0];
+                status->tangent2[1] = state->tangent2[1];
+                status->tangent2[2] = state->tangent2[2];
+                status->pressure = state->pressure;
+                status->normal[0] = state->normal[0];
+                status->normal[1] = state->normal[1];
+                status->normal[2] = state->normal[2];
+                status->traction[0] = state->traction[0];
+                status->traction[1] = state->traction[1];
+                status->traction[2] = state->traction[2];
+                status->local_traction[0] = state->local_traction[0];
+                status->local_traction[1] = state->local_traction[1];
+                status->local_relative[0] = state->local_relative[0];
+                status->local_relative[1] = state->local_relative[1];
+                status->relative_displacement[0] =
+                    state->relative_displacement[0];
+                status->relative_displacement[1] =
+                    state->relative_displacement[1];
+                status->relative_displacement[2] =
+                    state->relative_displacement[2];
+                status->slip = state->slip;
+                status->slave_area = state->slave_area;
+                status->contact_energy = state->contact_energy;
+                status->xi = state->xi;
+                status->eta = state->eta;
+                status->master_face_index = state->face_index;
+            }
+            continue;
+        }
         for (slave_index = 0; slave_index < (int)cache->slave_count;
              ++slave_index) {
             const CcxContactNodeState *state =
@@ -1377,6 +1592,10 @@ int ccx_contact_fill_result(const CcxContactWorkspace *workspace,
                 &result->contact_statuses[offset++];
             status->pair_index = pair_index;
             status->slave_node_index = cache->slave_nodes[slave_index];
+            status->surface_to_surface = 0;
+            status->slave_element_index = -1;
+            status->slave_face = 0;
+            status->slave_face_node_count = 0;
             status->active = state->active;
             status->stick = state->stick;
             status->gap = state->gap;

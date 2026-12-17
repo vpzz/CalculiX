@@ -1022,6 +1022,8 @@ int nl_solid_internal(const CcxNlElementCache *cache,
             points[point].weight = rule->points[point].weight;
             for (i = 0; i < CCX_SOLID_COMPONENTS; ++i) {
                 points[point].strain[i] = strain[i];
+                points[point].mechanical_strain[i] =
+                    strain[i] - thermal_strain[i];
             }
             if (small_strain) {
                 for (i = 0; i < CCX_SOLID_COMPONENTS; ++i) {

@@ -205,6 +205,10 @@ typedef struct CcxParserState {
     ccx_int active_interaction;                           /* 当前接触相互作用索引，无则为 -1。 */
     int surface_behavior_mode;                            /* 当前 *SURFACE BEHAVIOR：1 线性，2 HARD，3 指数，4 TIED，5 TABULAR。 */
     char contact_interaction[CCX_NAME_MAX];                /* 当前接触对引用的相互作用名。 */
+    int contact_pair_type;                                 /* 当前接触对类型：1 节点面，2 面面。 */
+    int contact_adjust_mode;                               /* 当前接触对 ADJUST 模式：0 无，1 数值，2 节点集。 */
+    double contact_adjust_value;                           /* 当前接触对 ADJUST 数值阈值。 */
+    char contact_adjust_nset[CCX_NAME_MAX];                /* 当前接触对 ADJUST 节点集名称。 */
     char tie_name[CCX_NAME_MAX];                          /* 当前绑定名称。 */
     double tie_tolerance;                                 /* 当前绑定位置容差，0 表示自动。 */
     int tie_adjust;                                       /* 当前绑定是否调整从节点到主面。 */

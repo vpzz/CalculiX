@@ -146,5 +146,7 @@ void test_contact_2d_material_validation(void);
 void test_contact_2d_material_plastic_cycle_output(void);
 void test_contact_2d_material_creep_jc_softening(void);
 void test_contact_2d_material_plane_strain_axisym(void);
+void test_contact_s2s_parser_validation(void);
+void test_contact_s2s_analysis(void);
 
 #endif /* TEST_CONTACT_COMMON_H */
