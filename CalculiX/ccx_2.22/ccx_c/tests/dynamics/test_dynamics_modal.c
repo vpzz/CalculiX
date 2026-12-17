@@ -415,7 +415,7 @@ void test_modal_dynamic_damping_and_errors(void)
         "*ELEMENT,TYPE=DASHPOT1,ELSET=ED\n3,1\n"
         "*SPRING,ELSET=ES\n1\n1000.\n"
         "*MASS,ELSET=EM\n1.\n"
-        "*DASHPOT,ELSET=ED\n1\n0.5\n"
+        "*DASHPOT,ELSET=ED\n1\n0.5,1.\n1.0,10.\n"
         "*BOUNDARY\n1,2,3\n";
     static const char *const inc_limit_step =
         "*STEP,INC=3\n*MODAL DYNAMIC\n0.01,0.1\n"
@@ -470,8 +470,9 @@ void test_modal_dynamic_damping_and_errors(void)
              load_step);
     status = run_modal_case("modal_sdof_dashpot.inp", text, &model, &spec,
                             &result, &modes, &error);
-    DYN_CHECK(status != CCX_OK && strstr(error.message, "阻尼器") != NULL,
-              "模态动力应明确拒绝阻尼器单元");
+    DYN_CHECK(status != CCX_OK &&
+                  strstr(error.message, "频率相关阻尼器表") != NULL,
+              "模态动力应明确拒绝频率相关阻尼器表");
     free_modal_case(&model, &spec, &result, &modes);
 
     snprintf(text, sizeof(text), "%s%s%s", modal_sdof_base, freq_step,

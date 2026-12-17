@@ -33,6 +33,8 @@ typedef struct CcxModalLoopContext {
     double *a;                        /* 模态加速度坐标。 */
     double *omega;                    /* 各阶模态角频率。 */
     double *zeta;                     /* 各阶模态阻尼比。 */
+    const double *c_modal;            /* 阻尼器模态投影矩阵，可为 NULL。 */
+    int has_c_modal;                  /* 是否使用非零阻尼器模态阻尼矩阵。 */
     ccx_int mode_count;               /* 模态数量。 */
     ccx_int free_count;               /* 自由方程数量。 */
     ccx_int max_increments;           /* 增量上限。 */
@@ -47,6 +49,14 @@ typedef struct CcxModalLoopContext {
 void ccx_modal_project_forces(const CcxEigenResult *modes,
                               const double *external, ccx_int mode_count,
                               size_t global_dof_count, double *forces);
+int ccx_modal_dashpot_matrix(const CcxModel *model,
+                             const CcxEigenResult *modes,
+                             double *c_modal, int *nonzero, CcxError *error);
+int ccx_modal_integrate_coupled(ccx_int mode_count, const double *omega,
+                                const double *zeta, const double *c_modal,
+                                double h, const double *f0, const double *f1,
+                                double *q, double *v, double *a,
+                                CcxError *error);
 int ccx_modal_integrate_step(double omega, double zeta, double h, double f0,
                              double f1, double *q, double *v, double *a,
                              CcxError *error);

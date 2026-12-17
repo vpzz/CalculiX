@@ -344,13 +344,22 @@ int ccx_modal_run_variable_loop(CcxModalLoopContext *loop,
                                          loop->global_dof_count, loop->f1);
             }
         }
-        for (mode = 0; mode < loop->mode_count; ++mode) {
-            status = ccx_modal_integrate_step(
-                loop->omega[mode], loop->zeta[mode], h, loop->f0[mode],
-                loop->f1[mode], &loop->q[mode], &loop->v[mode],
-                &loop->a[mode], error);
+        if (loop->has_c_modal) {
+            status = ccx_modal_integrate_coupled(
+                loop->mode_count, loop->omega, loop->zeta, loop->c_modal, h,
+                loop->f0, loop->f1, loop->q, loop->v, loop->a, error);
             if (status != CCX_OK) {
                 goto cleanup;
+            }
+        } else {
+            for (mode = 0; mode < loop->mode_count; ++mode) {
+                status = ccx_modal_integrate_step(
+                    loop->omega[mode], loop->zeta[mode], h, loop->f0[mode],
+                    loop->f1[mode], &loop->q[mode], &loop->v[mode],
+                    &loop->a[mode], error);
+                if (status != CCX_OK) {
+                    goto cleanup;
+                }
             }
         }
         ccx_modal_assemble_global(modes, loop->mode_count,

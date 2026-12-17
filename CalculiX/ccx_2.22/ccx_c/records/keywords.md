@@ -412,3 +412,8 @@
 - `*NODE PRINT`：未结束的 `*DYNAMIC`（隐式/显式）与 `*MODAL DYNAMIC` 步内允许重复出现多个块，按输入顺序保存 `NSET=`、`U/ROT/NT/V/RF` 分量、`FREQUENCY=`、`TOTALS=`（仅既有静力/接触规则允许）与 `TIMEPOINTS=`；动力 `V` 允许、稳态 `V/NT/TOTALS` 拒绝、其他分析步重复定义及空块/未知分量规则保持。`TIMEPOINTS=` 仍仅允许 `*MODAL DYNAMIC,DIRECT=NO` 步，未知/空/与 FREQUENCY 冲突报错；多块时每块可引用各自主时点集并合并为积分落点。
 - `*EL FILE`：未结束的 `*DYNAMIC`/`*MODAL DYNAMIC` 步新增支持 `NSET=节点集` 或 `ELSET=单元集`（大小写不敏感、两者互斥、集合须存在且非空、选项不得重复）；静力/频率/屈曲步仍只支持 `OUTPUT=`/`FREQUENCY=`，稳态仍只支持既有 `ELSET=`，其他选项明确报错；`S/E/ENER/PEEQ/NOE` 等既有分量规则保持，`ME/THE` 仅静力、`PHS` 仅稳态、`CENT` 拒绝不变。过滤 EL FILE 未显式给 `FREQUENCY=` 时沿用步内最近显式输出频率（缺省 1），未过滤保持默认 1。
 - 输出语义：`*NODE PRINT` 多块按块顺序、各自集合/分量/频率/时点写 DAT；`*EL FILE` 的 NSET/ELSET 过滤 FRD ENER/STRESS/TOSTRAIN/PEEQ 输出节点集合与步头节点数；*NODE FILE/EL PRINT/CONTACT PRINT/CONTACT FILE/SECTION PRINT 既有选项与拒绝规则不变。历史关键字表原文保留。
+
+## 阶段121 *MODAL DYNAMIC 阻尼器关键字更新
+
+- `*DASHPOT`：常值系数 DASHPOTA/DASHPOT1/DASHPOT2 可在 `*FREQUENCY,STORAGE=YES` 后的 `*MODAL DYNAMIC` 中使用，支持 DASHPOTA 沿节点连线、DASHPOT1 单节点自由度、DASHPOT2 两节点各自自由度；系数/自由度校验规则、缺少定义分析前校验与错误集合规则不变。频率相关两列 `系数,频率` 表在模态动力仍明确拒绝（解析末及模态校验均报错）。
+- `*MODAL DYNAMIC`：允许与常值阻尼器、全局 `*DAMPING` 及 `*MODAL DAMPING`（直接或 `RAYLEIGH`）共存；阻尼器物理模态阻尼矩阵 `C_modal` 始终叠加，`*MODAL DAMPING` 覆盖全局 Rayleigh 时阻尼器贡献保留；`DIRECT=NO`/TIMEPOINTS/多步模态动力/初始条件/预载扰动路径按既有模态路径支持；`*BASE MOTION` 或步内 `*BOUNDARY,AMPLITUDE` 与阻尼器组合明确拒绝；既有非零指定位移、接触/绑定、温度、材料非线性、NLGEOM、非零初始等拒绝保持。历史关键字表原文保留。

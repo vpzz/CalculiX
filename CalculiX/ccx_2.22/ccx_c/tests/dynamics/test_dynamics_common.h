@@ -159,6 +159,9 @@ void test_stage117_preloaded_perturbation_modal(void);
 void test_stage120_dynamic_multiblock_output(void);
 void test_stage120_dynamic_elset_filter(void);
 void test_stage120_modal_timepoints_blocks(void);
+void test_stage121_modal_dashpot_sdof(void);
+void test_stage121_modal_dashpot_coupled_damping(void);
+void test_stage121_modal_dashpot_adaptive_and_errors(void);
 int run_steady_case(const char *name, const char *text, CcxModel *model,
                     CcxAnalysisSpec *spec, CcxSteadyStateResult *result,
                     CcxEigenResult *modes, CcxError *error);

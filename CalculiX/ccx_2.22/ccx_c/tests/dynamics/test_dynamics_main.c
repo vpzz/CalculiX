@@ -97,6 +97,9 @@ int main(int argc, char *argv[])
     test_stage120_dynamic_multiblock_output();
     test_stage120_dynamic_elset_filter();
     test_stage120_modal_timepoints_blocks();
+    test_stage121_modal_dashpot_sdof();
+    test_stage121_modal_dashpot_coupled_damping();
+    test_stage121_modal_dashpot_adaptive_and_errors();
     if (g_dyn_failures == 0) {
         printf("结构动力学测试通过：%d 项检查\n", g_dyn_checks);
     } else {

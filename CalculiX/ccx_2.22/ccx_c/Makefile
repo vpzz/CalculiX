@@ -78,6 +78,7 @@ COMMON_SOURCES = \
 	src/analysis/analysis_eigen_preload.c \
 	src/analysis/analysis_modal.c \
 	src/analysis/analysis_modal_adaptive.c \
+	src/analysis/analysis_modal_dashpot.c \
 	src/analysis/analysis_modal_base.c \
 	src/analysis/analysis_steady.c \
 	src/analysis/analysis_steady_boundary.c \
@@ -170,6 +171,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_stage117.c \
 	tests/core/test_core_stage119.c \
 	tests/core/test_core_stage120.c \
+	tests/core/test_core_stage121.c \
 	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_HEADER = tests/solids/test_solids_common.h
@@ -333,6 +335,7 @@ DYNAMICS_TEST_SOURCES = \
 	tests/dynamics/test_dynamics_modal_multistep.c \
 	tests/dynamics/test_dynamics_stage117.c \
 	tests/dynamics/test_dynamics_stage120.c \
+	tests/dynamics/test_dynamics_stage121.c \
 	tests/dynamics/test_dynamics_main.c
 DYNAMICS_TEST_BIN = $(TEST_DIR)/test_dynamics
 BEAM_SECTION_TEST_SOURCE = tests/beam_section/test_beam_section.c

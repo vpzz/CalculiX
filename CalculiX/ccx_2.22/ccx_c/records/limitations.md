@@ -918,3 +918,9 @@
 - 已支持：`*DYNAMIC`（隐式/显式）与 `*MODAL DYNAMIC` 步内多 `*NODE PRINT` 块（各自 NSET/分量/FREQUENCY/TIMEPOINTS）、模态动力多 TIMEPOINTS 集合并集落点与逐块时点输出、过滤 `*EL FILE` 的 NSET/ELSET（S/E/ENER/PEEQ）、过滤 FRD 块步头节点数、结构单元节点外推能量密度 ENER、预载/第二模态步请求数组深拷贝复位；`dashpot5`/`dashpot6` 接入自动比较。
 - 明确拒绝/未实现：多 `*NODE PRINT` 块不扩展到频率/屈曲及其他非线性静力步（保持既有重复定义拒绝）；`*EL FILE` 的 NSET/ELSET 仅动力/模态动力支持，静态/稳态选项边界保持，NSET 与 ELSET 同时使用、未知/空集合、重复选项报错；动力 `*EL FILE` 的 THE/ME 仍仅静力、PHE 仅稳态、CENT 拒绝；`*EL FILE` 的 TIMEPOINTS 未实现；过滤只影响 FRD 节点结果，不改变节点平均计算和网格输出；节点块内分量顺序固定为 U/ROT/V/RF/NT 而非逐标签输入顺序（块间顺序严格按输入）；旧程序共享 jout 与项目按块频率/过滤 EL FILE 未给频率继承最近频率规则的差异已记录，未过滤 EL FILE 默认 1 保持。
 - 官方与比较：`beamimpdy1`/`beamimpdy1nodirect`/`beamimpdy2` 因既有隐式动力离散/增量、C3D20R 响应与 BETA 阻尼结果与参考差异（见 status 阶段120）未接入自动比较，未放宽既有容差；`beamimpdy2` 大数值发散属既有 BETA 阻尼隐式路径行为，不属于本阶段输出过滤；未实现重启动、子模型、子结构。
+
+## 阶段121 模态动力阻尼器限制更新
+
+- 已支持：`*MODAL DYNAMIC`（及 `DIRECT=NO`/TIMEPOINTS/多步模态动力/初始条件/预载扰动模态路径）与常值 DASHPOTA/DASHPOT1/DASHPOT2 单元组合，支持节点方向自由度、`*EQUATION`/MPC 投影、与全局 `*DAMPING`、`*MODAL DAMPING`（直接区间或 `RAYLEIGH`）组合；无阻尼器/投影为零时既有逐模态路径不变；输出 U/V/A/RF/NT/ENER/DAT/FRD 及既有稳态频响阻尼器路径保持。
+- 明确拒绝/未实现：模态动力仍拒绝频率相关阻尼器表（`*DASHPOT` 两列系数-频率表，解析末与模态校验均报错）；阻尼器与 `*BASE MOTION` 或步内 `*BOUNDARY,AMPLITUDE` 组合明确拒绝（基础运动等效力未含阻尼器耦合项）；模态动力既有接触/绑定、温度载荷、材料非线性（塑性/蠕变/超弹性/Hyperfoam）、非线性弹簧、NLGEOM、薄膜/C3D8I、非零指定初始条件等限制保持；刚性体/临界/过阻尼与大阻尼由矩阵指数稳定处理，但稠密 `2N+2` 阶矩阵指数每增量复杂度 O(N^3)，适用于模态数较少的阻尼器模态动力。
+- 与旧程序差异：旧 `dyna.c` subspace 在含阻尼器时 ODE 仅加入 Rayleigh `alpham/betam` 与 `cc` 阻尼矩阵，未包含直接模态阻尼比 `zeta`；本项目按稳态频响一致语义将直接/`*MODAL DAMPING` 对角阻尼与 `C_modal` 叠加，已记录；旧参考 `dashpot1` 由 `ddeabm/ddebdf`（`rtol=1e-5, atol=1e-3`）生成，与单模态精确解存在约 `9.8e-4` 最大残差，导致与精确积分的最大相对差 `4.1e-4`，未放宽既有比较容差或接入自动计数；未实现重启动、子模型、子结构。

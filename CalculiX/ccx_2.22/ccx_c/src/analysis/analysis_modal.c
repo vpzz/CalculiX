@@ -1059,10 +1059,17 @@ static int modal_validate_common(const CcxModel *model,
                       "非零指定位移仅支持静力分析，模态动力只支持固定零位移");
         return error->code;
     }
-    if (modal_model_has_dashpot(model)) {
+    if (ccx_model_has_frequency_dependent_dashpot(model)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "模态动力暂不支持阻尼器单元，仅支持无阻尼、全局 "
-                      "Rayleigh 阻尼或 *MODAL DAMPING");
+                      "模态动力不支持频率相关阻尼器表");
+        return error->code;
+    }
+    if (modal_model_has_dashpot(model) &&
+        (spec->steady_base_motion_count > 0 ||
+         spec->steady_boundary_override_count > 0)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "阻尼器单元暂不支持与 *BASE MOTION 或步内 "
+                      "*BOUNDARY,AMPLITUDE 组合");
         return error->code;
     }
     status = ccx_analysis_validate_model(model, spec, error);
@@ -1312,6 +1319,8 @@ static int modal_run_step(const CcxModel *model,
     double *f1 = NULL;
     double *a = NULL;
     double *zeta = NULL;
+    double *c_modal = NULL;
+    int has_c_modal = 0;
     ccx_int mode_count;
     size_t global_dof_count;
     ccx_int free_count;
@@ -1404,6 +1413,35 @@ static int modal_run_step(const CcxModel *model,
     status = modal_build_damping(spec, modes, omega, zeta, error);
     if (status != CCX_OK) {
         goto cleanup;
+    }
+    if (modal_model_has_dashpot(model)) {
+        size_t c_matrix_size;
+
+        if ((size_t)mode_count > SIZE_MAX / (size_t)mode_count) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "模态动力阻尼器模态矩阵尺寸溢出");
+            status = error->code;
+            goto cleanup;
+        }
+        c_matrix_size = (size_t)mode_count * (size_t)mode_count;
+        if (c_matrix_size > SIZE_MAX / sizeof(*c_modal)) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "模态动力阻尼器模态矩阵尺寸溢出");
+            status = error->code;
+            goto cleanup;
+        }
+        c_modal = (double *)calloc(c_matrix_size, sizeof(*c_modal));
+        if (c_modal == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配模态动力阻尼器模态矩阵失败");
+            status = error->code;
+            goto cleanup;
+        }
+        status = ccx_modal_dashpot_matrix(model, modes, c_modal,
+                                          &has_c_modal, error);
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
     }
     if (spec->modal_damping_defined) {
         if (spec->modal_damping_rayleigh) {
@@ -1512,6 +1550,8 @@ static int modal_run_step(const CcxModel *model,
         loop.a = a;
         loop.omega = omega;
         loop.zeta = zeta;
+        loop.c_modal = c_modal;
+        loop.has_c_modal = has_c_modal;
         loop.mode_count = mode_count;
         loop.free_count = free_count;
         loop.max_increments = max_increments;
@@ -1562,12 +1602,21 @@ static int modal_run_step(const CcxModel *model,
                 goto cleanup;
             }
         }
-        for (mode = 0; mode < mode_count; ++mode) {
-            status = ccx_modal_integrate_step(
-                omega[mode], zeta[mode], step, f0[mode], f1[mode],
-                &q[mode], &v[mode], &a[mode], error);
+        if (has_c_modal) {
+            status = ccx_modal_integrate_coupled(
+                mode_count, omega, zeta, c_modal, step, f0, f1, q, v, a,
+                error);
             if (status != CCX_OK) {
                 goto cleanup;
+            }
+        } else {
+            for (mode = 0; mode < mode_count; ++mode) {
+                status = ccx_modal_integrate_step(
+                    omega[mode], zeta[mode], step, f0[mode], f1[mode],
+                    &q[mode], &v[mode], &a[mode], error);
+                if (status != CCX_OK) {
+                    goto cleanup;
+                }
             }
         }
         ccx_modal_assemble_global(modes, mode_count, global_dof_count, q, v,
@@ -1636,6 +1685,7 @@ cleanup:
     if (timepoints_owned) {
         free(temp_timepoints.values);
     }
+    free(c_modal);
     free(zeta);
     free(a);
     free(f1);

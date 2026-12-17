@@ -948,3 +948,9 @@
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；仍只用 SPOOLES、ARPACK 与 C 标准库（新增使用 `qsort`、`malloc`/`calloc`/`realloc`/`free`、`fabs`/`snprintf`/`memcpy`/`memset`）。多 TIMEPOINTS 合并使用 `qsort` 升序排序去重，节点过滤使用 `calloc` 掩码；FRD 节点外推能量复用既有线性结果外推路径，未新增求解器或迭代算法。
 - 内存与所有权：`CcxAnalysisSpec`/`CcxModalDynamicStep`/`CcxPreloadPrintSpec` 新增的节点打印请求数组由分析请求拥有，预载和前一模态动力步在打开下一分析步时 `malloc+memcpy` 深拷贝，`ccx_analysis_spec_free` 释放，快照失败路径释放已分配数组；`el_file_nset` 为定长 `CCX_NAME_MAX` 字段随结构复制复位；新 `CcxFrdNodeSelection` 掩码在每次 FRD 输出构建并按返回路径释放；索引/计数保持 64 位整数、实数 double、字节数 `size_t`。多 TIMEPOINTS 合并当前单次最多接受 64 个引用集合，超出明确报错。
 - 测试/脚本：新增 `tests/core/test_core_stage120.c`（198 行）、`tests/dynamics/test_dynamics_stage120.c`（330 行）及 `tests/compare_stage120_dynamics.py`（239 行，仅 Python 标准库），无第三方依赖；既有比较脚本算法与容差未改。
+
+## 阶段121 模态动力阻尼器数值实现登记
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；仍只用 SPOOLES、ARPACK 与 C 标准库（新增使用 `malloc`/`calloc`/`free`、`memset`、`sqrt`/`fabs`/`ldexp`/`isfinite`/`fmax` 等）。新增 `src/analysis/analysis_modal_dashpot.c`（464 行）实现连接阻尼器模态投影、常/线性输入增广状态矩阵指数（缩放平方 24 项泰勒级数，含 2N+2 阶稠密矩阵乘与平方）及加速度回代，无外部数值库、无新迭代求解器或并行。
+- 内存与所有权：`ccx_modal_dashpot_matrix` 接收调用者分配的 `mode_count^2` 投影矩阵并清零累加；耦合积分每次增量临时分配 `(2N+2)^2` 状态/指数矩阵、状态向量与 `N^2` 对角阻尼矩阵，并在全部返回路径释放；`CcxModalLoopContext` 新增只读 `c_modal` 指针与 `has_c_modal` 标志，分析步工作数组由 `modal_run_step` 分配并在清理路径释放；索引/计数 64 位整数、实数 double、字节数 `size_t`，尺寸溢出与非有限矩阵/结果明确报错。
+- 测试/脚本：新增 `tests/core/test_core_stage121.c`（95 行）与 `tests/dynamics/test_dynamics_stage121.c`（406 行），仅使用标准库与既有测试框架；未修改 Python 比较脚本、官方运行脚本或既有容差；无第三方依赖。
