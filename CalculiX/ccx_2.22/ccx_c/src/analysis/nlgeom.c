@@ -282,15 +282,6 @@ static int nl_validate_geometry(const CcxModel *model,
                     return error->code;
                 }
                 if (has_contact_constraint) {
-                    if (has_tied_constraint) {
-                        ccx_error_set(
-                            error, CCX_ERR_UNSUPPORTED, 0,
-                            "二维实体的几何非线性接触或绑定暂不支持"
-                            "绑定（TIE）：%"
-                            PRId64,
-                            element->id);
-                        return error->code;
-                    }
                     if (material_nonlinear) {
                         ccx_error_set(
                             error, CCX_ERR_UNSUPPORTED, 0,
@@ -313,6 +304,14 @@ static int nl_validate_geometry(const CcxModel *model,
                             element->id);
                         return error->code;
                     }
+                    if (has_tied_constraint && has_temperature_change) {
+                        ccx_error_set(
+                            error, CCX_ERR_UNSUPPORTED, 0,
+                            "二维实体的几何非线性绑定（TIE）暂不支持温度"
+                            "载荷：%" PRId64,
+                            element->id);
+                        return error->code;
+                    }
                 }
             } else if (has_material_nonlinear &&
                        !nl_solid_2d_material_supported(element->type)) {
@@ -324,17 +323,11 @@ static int nl_validate_geometry(const CcxModel *model,
                               element->id);
                 return error->code;
             } else if (has_contact_constraint) {
-                if (has_tied_constraint) {
-                    ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                                  "二维实体的接触或绑定暂不支持绑定（TIE）：%"
-                                  PRId64,
-                                  element->id);
-                    return error->code;
-                }
                 /*
                  * 小应变二维接触可与已支持的二维材料非线性（J2、软化、
-                 * Norton 蠕变、Johnson-Cook 等）组合；绑定（TIE）与温度
-                 * 载荷组合仍明确拒绝。
+                 * Norton 蠕变等）组合；绑定（TIE）在同一小应变范围内
+                 * 支持线弹性与已支持材料非线性，但 Johnson-Cook 与绑定
+                 * 组合仍由上方规则拒绝，温度载荷组合也继续明确拒绝。
                  */
                 if (spec->temperature_count > 0) {
                     ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
@@ -428,11 +421,10 @@ static int nl_validate_geometry(const CcxModel *model,
         if (!spec->nlgeom &&
             (model->contact_pair_count > 0 || model->tie_count > 0) &&
             (info->category != CCX_CATEGORY_SOLID ||
-             (info->dimension != 3 &&
-              !(info->dimension == 2 && !has_tied_constraint)))) {
+             (info->dimension != 3 && info->dimension != 2))) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                           "未启用 NLGEOM 的接触或绑定只支持三维实体或二维实体"
-                          "非绑定接触单元：%" PRId64,
+                          "单元：%" PRId64,
                           element->id);
             return error->code;
         }
@@ -1019,7 +1011,8 @@ static int nl_solve_increment(CcxNlWorkspace *workspace,
              * 小比例作为力尺度下限，避免收敛判据严格于机器噪声。
              */
             if (external_norm <= 1.0e-14 &&
-                workspace->contact.pair_count > 0 &&
+                (workspace->contact.pair_count > 0 ||
+                 workspace->contact.tie_count > 0) &&
                 initial_residual > 0.0) {
                 /*
                  * 无自由方程外载的接触模型在平衡后接触力与弹性内力

@@ -34,7 +34,7 @@ static int build_2d_nlgeom_case(char *buffer, size_t size,
     return length >= 0 && (size_t)length < size;
 }
 
-/* 测试二维 NLGEOM 接触正例（CPE4/CPS4）与绑定、塑性、温度、非实体拒绝。 */
+/* 测试二维 NLGEOM 接触正例（CPE4/CPS4）与塑性、温度、非实体拒绝。 */
 void test_contact_2d_nlgeom_validation(void)
 {
     static const char *const elements[2] = {"CPE4", "CPS4"};
@@ -76,17 +76,8 @@ void test_contact_2d_nlgeom_validation(void)
         ccx_model_free(&model);
     }
     {
-        const char *tie =
-            "*SURFACE,NAME=SMAST\n1,S3\n*SURFACE,NAME=SSLAV,TYPE=NODE\nNSLAV\n"
-            "*TIE,NAME=T1,ADJUST=NO\nSSLAV,SMAST\n";
         const char *plastic = "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
                               "*PLASTIC\n200.,0.\n300.,0.1\n";
-        CT_REQUIRE(build_2d_nlgeom_case(
-                       text, sizeof(text), "CPE4", NL_MATERIAL, NL_SECTION,
-                       tie, NL_BOUNDARY, ",NLGEOM", ""),
-                   "构造二维 NLGEOM 绑定拒绝输入失败");
-        expect_analysis_error("ctnl_reject_tie.inp", text, "绑定",
-                              "二维 NLGEOM 绑定应明确拒绝");
         CT_REQUIRE(build_2d_nlgeom_case(
                        text, sizeof(text), "CPE4", plastic, NL_SECTION,
                        NL_CONTACT, NL_BOUNDARY, ",NLGEOM", ""),

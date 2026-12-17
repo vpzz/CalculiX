@@ -394,3 +394,9 @@
 - `*STEP,PERTURBATION`：`*FREQUENCY` 支持 `STORAGE=YES`/`NO`（取消原 STORAGE=YES 拒绝）；第二分析步扰动仍要求前一静态预载步，第三分析步扰动模态动力要求前一已结束 `*FREQUENCY,STORAGE=YES` 且扰动标记与存储频率步一致；`*MODAL DYNAMIC` 扰动步允许且初始扰动取零，拒绝 `*INITIAL CONDITIONS` 位移/速度；扰动静态/动力/屈曲/稳态仍拒绝。
 - `*FREQUENCY`：预载后普通频率步（无 PERTURBATION）接受并保存 `frequency_perturbation=0`；`*STATIC` 数据行总时间同步写入 `step_time`，预载模态动力输出时间包含预载步时间；既有频率参数、模态数、频率窗与 `STORAGE` 规则保持。
 - `*MODAL DYNAMIC`：新增预载扰动路径，预载后非扰动 `*MODAL DYNAMIC` 明确报错；多步模态动力既有频率存储步后两个模态动力步规则保持，第三分析步现在也接受“静态预载→频率存储→模态动力”三步序列；`*INITIAL CONDITIONS` 在扰动模态动力下明确拒绝。历史关键字表原文保留。
+
+## 阶段118 二维/轴对称绑定关键字更新
+
+- `*TIE`：`NAME=`、`POSITION TOLERANCE=`、`ADJUST=YES/NO` 解析与错误规则不变（未知选项、步后定义、主从面相同、主面非 ELEMENT、名称重复、非正或非有限容差、非法 ADJUST 明确报错）；支持 CPE*/CPS*/CAX* 二维/轴对称实体主面 2/3 节点线边及 TYPE=ELEMENT 线边或 TYPE=NODE 从面；主从面混合二维/三维或平面/轴对称明确报错；二维绑定仅使用 x/y 平动自由度，z 不参与装配。
+- `*CONTACT PAIR`：`PRESSURE-OVERCLOSURE=TIED` 支持二维/轴对称 `NODE TO SURFACE` 与 `SURFACE TO SURFACE` 组合；TIED 与 ADJUST、`*CLEARANCE`、`*FRICTION` 组合继续明确拒绝；二维 TIED 接触对与 `*TIE` 均不输出普通接触状态。
+- 组合与拒绝：Johnson-Cook 塑性+绑定、二维小应变绑定+温度、二维 NLGEOM 绑定+非零温度、二维 NLGEOM 绑定+材料非线性/材料方向、各向异性弹性/膨胀+绑定/接触、预紧截面+绑定/接触、壳/梁/薄膜+接触/绑定保持明确报错；三维 TIE、三维 TIED 接触对与既有二维接触/面面解析规则保持。历史关键字表原文保留。

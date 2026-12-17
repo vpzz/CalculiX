@@ -194,12 +194,6 @@ int ccx_contact_workspace_build(CcxContactWorkspace *workspace,
                               pair->interaction);
                 goto failed;
             }
-            if (cache->dimension2) {
-                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                              "二维实体的接触或绑定暂不支持绑定（TIE）：%s",
-                              pair->interaction);
-                goto failed;
-            }
             if (cache->interaction->friction_defined) {
                 ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                               "TIED 接触不支持 *FRICTION：%s",
@@ -443,22 +437,8 @@ int ccx_contact_workspace_build(CcxContactWorkspace *workspace,
         CcxTieCache *cache = &workspace->ties[tie_index];
         const CcxTie *tie = &model->ties[tie_index];
         int status;
-        int planar = 0;
-        int axisymmetric = 0;
-        int determined = 0;
 
         cache->tie = tie;
-        status = contact_surface_planar_dimension(
-            model, &model->surfaces[tie->master_surface], &planar,
-            &axisymmetric, &determined, error);
-        if (status != CCX_OK) {
-            goto failed;
-        }
-        if (planar) {
-            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "二维实体的接触或绑定暂不支持绑定（TIE）");
-            goto failed;
-        }
         status = contact_build_tie_cache(
             cache, model, &model->surfaces[tie->slave_surface],
             &model->surfaces[tie->master_surface], tie->position_tolerance,
@@ -1277,13 +1257,15 @@ static int contact_dimension2_nlgeom_tangent(
 /*
  * 计算并累加单个绑定锚点的罚函数贡献。
  * workspace：接触工作区；anchor：绑定锚点；u_global：整体位移向量；
- * tangent_needed：是否需要切线；force_sink、entry_sink：装配回调；
+ * dimension2：非零表示只装配面内 x/y 两个平动自由度；tangent_needed：
+ * 是否需要切线；force_sink、entry_sink：装配回调；
  * sink_context：回调上下文；error：错误对象。
  * 返回值：成功返回 CCX_OK。
  */
 static int contact_assemble_tie_anchor(const CcxContactWorkspace *workspace,
                                        const CcxTieAnchor *anchor,
                                        const double *u_global,
+                                       int dimension2,
                                        int tangent_needed,
                                        CcxContactForceSink force_sink,
                                        CcxContactEntrySink entry_sink,
@@ -1293,6 +1275,7 @@ static int contact_assemble_tie_anchor(const CcxContactWorkspace *workspace,
     double force[CCX_CONTACT_MAX_LOCAL_NODES][3];
     double signs[CCX_CONTACT_MAX_LOCAL_NODES];
     double difference[3];
+    int components = dimension2 ? 2 : 3;
     ccx_int node_count;
     ccx_int i;
     int a;
@@ -1303,21 +1286,21 @@ static int contact_assemble_tie_anchor(const CcxContactWorkspace *workspace,
     node_count = anchor->master_node_count + 1;
     local_nodes[0] = anchor->slave_node;
     signs[0] = 1.0;
-    for (a = 0; a < 3; ++a) {
+    for (a = 0; a < components; ++a) {
         difference[a] = u_global[anchor->slave_node * 6 + a] -
                         anchor->offset[a];
     }
     for (i = 0; i < (ccx_int)anchor->master_node_count; ++i) {
         local_nodes[i + 1] = anchor->master_nodes[i];
         signs[i + 1] = -anchor->weights[i];
-        for (a = 0; a < 3; ++a) {
+        for (a = 0; a < components; ++a) {
             difference[a] -= anchor->weights[i] *
                               u_global[anchor->master_nodes[i] * 6 + a];
         }
     }
     memset(force, 0, sizeof(force));
     for (i = 0; i < node_count; ++i) {
-        for (a = 0; a < 3; ++a) {
+        for (a = 0; a < components; ++a) {
             force[i][a] = signs[i] * workspace->tie_stiffness * difference[a];
             force_sink(sink_context, local_nodes[i] * 6 + a, force[i][a]);
         }
@@ -1326,8 +1309,8 @@ static int contact_assemble_tie_anchor(const CcxContactWorkspace *workspace,
         for (i = 0; i < node_count; ++i) {
             for (b = 0; b < node_count; ++b) {
                 double scale = workspace->tie_stiffness * signs[i] * signs[b];
-                for (a = 0; a < 3; ++a) {
-                    for (c = 0; c < 3; ++c) {
+                for (a = 0; a < components; ++a) {
+                    for (c = 0; c < components; ++c) {
                         double value = (a == c) ? scale : 0.0;
                         if (value != 0.0) {
                             entry_sink(sink_context, local_nodes[i] * 6 + a,
@@ -1490,7 +1473,8 @@ int ccx_contact_assemble(CcxContactWorkspace *workspace,
              ++anchor_index) {
             contact_assemble_tie_anchor(workspace,
                                         &cache->anchors[anchor_index],
-                                        u_global, tangent_needed, force_sink,
+                                        u_global, cache->dimension2,
+                                        tangent_needed, force_sink,
                                         entry_sink, sink_context, error);
         }
     }

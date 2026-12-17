@@ -131,6 +131,8 @@ typedef struct CcxTieCache {
     const CcxTie *tie;                  /* 模型中的绑定，只读引用。 */
     const CcxSurface *slave_surface;    /* 从面，只读引用。 */
     const CcxSurface *master_surface;   /* 主面，只读引用。 */
+    int dimension2;                     /* 非零表示二维平面/轴对称实体绑定。 */
+    int axisymmetric;                   /* 二维绑定时非零表示轴对称面。 */
     ccx_int anchor_count;               /* 成功投影的从节点数量。 */
     CcxTieAnchor *anchors;              /* 绑定锚点数组。 */
 } CcxTieCache;

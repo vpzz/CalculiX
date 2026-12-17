@@ -959,3 +959,12 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 测试与计数：新增 `tests/core/test_core_stage117.c`（129 行）、`tests/eigen/test_eigen_stage117.c`（149 行）、`tests/dynamics/test_dynamics_stage117.c`（128 行）并登记共享头/入口/`Makefile`，更新 `tests/core/test_core_perturbation.c` 扰动频率存储正例；自建断言实测 `test_core` 3505→3523（+18）、`test_eigen` 1995→2010（+15）、`test_dynamics` 6827→6853（+26），合计 53616→53675（+59）；其余 `test_solids` 11768、`test_structures` 12365、`test_nlgeom` 6778、`test_material` 6639、`test_contact` 1150、`test_beam_section` 78、`test_hyperelastic` 2511 不变。
 - 验证：普通干净构建完整 `make test`（281 PASS 行）通过；ASan/UBSan（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）完整 `make test` 退出码 0 无 sanitizer 报错；恢复普通干净构建再次完整 `make test` 通过；阶段9集成检查 4 组通过；更新 records 各文件与根目录计划第10节；未创建提交或推送。
 - 剩余限制：仅线弹性 NLGEOM 静力预载（材料非线性/接触/绑定/非线性弹簧/预紧/刚性体/振幅组合拒绝），有限变形边界沿用既有 NLGEOM 支持范围；模态动力仅支持扰动路径且初始扰动固定为零，不支持预载后非扰动模态动力、屈曲/稳态频响/第二动力学步；预载切线不含随动压力载荷刚度项；未实现重启动、子模型、子结构。
+
+## 阶段118 二维/轴对称实体 `*TIE` 绑定完成状态（最近一次验证）
+
+- 阶段118已完成：将三维实体 `*TIE` 节点投影罚函数绑定扩展到全部已支持二维平面应力/平面应变/轴对称实体 CPE*/CPS*/CAX*（含 4R/8R、节点厚度），主面为 ELEMENT 2/3 节点线边、从面支持 ELEMENT 线边与 TYPE=NODE；从节点参考构型投影、线边形函数主面权重、ADJUST=YES/位置容差/自动容差沿用既有规则；仅装配 x/y 两个平动自由度。同时放开二维 `*CONTACT PAIR` `PRESSURE-OVERCLOSURE=TIED` 组合，二维 TIED 与 `*TIE` 均不产生普通接触状态。
+- 组合与求解：二维小应变绑定支持线弹性与已支持材料非线性（J2/循环硬化/蠕变），Johnson-Cook+绑定、温度+绑定、各向异性/膨胀+绑定、预紧+绑定/接触、壳/梁/薄膜+绑定等继续明确拒绝；二维 NLGEOM 绑定支持线弹性（含零温差恒定温度场）并与二维接触组合，非零温度/材料非线性/材料方向拒绝；修正无自由外载绑定指定位移模型力尺度下限扩展到 `tie_count>0` 以修复绑定罚刚度残差噪声底线搜索失败。
+- 官方算例：检索二维/轴对称 TIE 官方算例仅 `thread`，因预紧+接触/绑定组合拒绝及 `*BOUNDARY` 空自由度字段当前第 3915 行报 `*BOUNDARY 自由度编号无效` 未接入；官方算例保持 134 个、脚本实际 PASS 比较 277 项、`make test` 总 PASS 行 281（含阶段9集成检查 4 行），三维 TIE 与既有二维接触/面面回归通过。
+- 测试与计数：新增 `tests/contact/test_contact_2d_tie.c`（252 行，3 个测试函数）并登记共享头/入口/`Makefile`，更新 `test_contact_2d.c`/`test_contact_2d_nlgeom.c` 旧绑定拒绝断言与 `test_contact_2d_material.c` Johnson-Cook 绑定拒绝用例；自建断言实测 `test_contact` 1150→1204（+54），合计 53675→53729（`test_core` 3523、`test_solids` 11768、`test_structures` 12365、`test_eigen` 2010、`test_nlgeom` 6778、`test_material` 6639、`test_dynamics` 6853、`test_beam_section` 78、`test_hyperelastic` 2511 不变）。
+- 验证：普通干净构建完整 `make test` 通过（281 PASS 行）；ASan/UBSan（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）完整 `make test` 退出码 0 无 sanitizer 报错；恢复普通干净构建再次完整 `make test` 通过；阶段9集成检查 4 组通过；更新 records 各文件与根目录计划第10节；未创建提交或推送。
+- 剩余限制：二维绑定仍为参考构型固定投影罚函数约束，不生成旧程序绑定接触单元/能量统计、不随 NLGEOM 更新投影权重；二维 TIED 接触对不支持 ADJUST/`*CLEARANCE`/`*FRICTION`；二维绑定温度、NLGEOM 材料非线性/材料方向、Johnson-Cook、预紧/壳/梁/薄膜及混合维数面保持拒绝；`thread` 未接入；未实现重启动、子模型、子结构。

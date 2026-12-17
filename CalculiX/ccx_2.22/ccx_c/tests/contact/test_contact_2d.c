@@ -140,17 +140,13 @@ void test_contact_2d_parser_and_areas(void)
 }
 
 /*
- * 测试二维接触不支持组合的明确拒绝：绑定（含 NLGEOM）、材料非线性、温度、
- * 混合二维/三维单元和无效面标签。
+ * 测试二维接触不支持组合的明确拒绝：材料非线性、温度、混合二维/三维单元
+ * 和无效面标签。
  * 无参数、无返回值；检查结果计入接触测试计数。
  */
 void test_contact_2d_rejections(void)
 {
     char text[16384];
-    const char *tie =
-        "*SURFACE,NAME=SMAST\n1,S3\n"
-        "*SURFACE,NAME=SSLAV,TYPE=NODE\nNSLAV\n"
-        "*TIE,NAME=T1,ADJUST=NO\nSSLAV,SMAST\n";
     const char *plastic =
         "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
         "*PLASTIC\n200.,0.\n300.,0.1\n";
@@ -158,17 +154,6 @@ void test_contact_2d_rejections(void)
         "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*EXPANSION\n1.e-5\n";
     const char *sections = "*SOLID SECTION,ELSET=EALL,MATERIAL=M\n1.\n";
 
-    CT_REQUIRE(build_2d_block_case(text, sizeof(text), "CPE4", CT2D_MAT,
-                                   sections, tie, CT2D_XFIX, "", ""),
-               "构造二维绑定拒绝输入失败");
-    expect_analysis_error("ct2d_reject_tie.inp", text, "绑定",
-                          "二维实体绑定应明确拒绝");
-    CT_REQUIRE(build_2d_block_case(text, sizeof(text), "CPE4", CT2D_MAT,
-                                   sections, tie, CT2D_XFIX,
-                                   ",NLGEOM", ""),
-               "构造二维 NLGEOM 绑定拒绝输入失败");
-    expect_analysis_error("ct2d_reject_nlgeom_tie.inp", text, "绑定",
-                          "二维 NLGEOM 与绑定组合应明确拒绝");
     CT_REQUIRE(build_2d_block_case(text, sizeof(text), "CPE4", plastic,
                                    sections, CT2D_CONTACT_LINEAR, CT2D_XFIX,
                                    ",NLGEOM", ""),

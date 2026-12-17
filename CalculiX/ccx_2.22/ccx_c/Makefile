@@ -297,6 +297,7 @@ CONTACT_TEST_SOURCES = \
 	tests/contact/test_contact_2d_material.c \
 	tests/contact/test_contact_s2s.c \
 	tests/contact/test_contact_2d_s2s.c \
+	tests/contact/test_contact_2d_tie.c \
 	tests/contact/test_contact_2d_thermal.c \
 	tests/contact/test_contact_stage116.c \
 	tests/contact/test_contact_main.c

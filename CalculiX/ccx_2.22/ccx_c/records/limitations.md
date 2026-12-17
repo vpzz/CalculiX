@@ -900,3 +900,9 @@
 - 适用范围：仅支持第一步 `*STEP,NLGEOM *STATIC` 线弹性静力预载（材料非线性、接触/绑定、非线性弹簧、预紧截面、刚性体、振幅及既有 NLGEOM 不支持组合明确拒绝；有限变形边界沿用既有几何非线性支持范围），后接普通 `*FREQUENCY` 或 `*STEP,PERTURBATION *FREQUENCY`（含 `STORAGE=YES`），以及 `*STEP,PERTURBATION *MODAL DYNAMIC`；预载后 `*STATIC`、`*DYNAMIC`、`*BUCKLE`、`*STEADY STATE DYNAMICS` 及非扰动预载模态动力明确拒绝。
 - 模态与动力边界：PERTURBATION 模态动力初始扰动固定为零并拒绝 `*INITIAL CONDITIONS` 位移/速度；不支持预载后非扰动模态动力，不支持多步频率/多模态动力与预载组合，不支持预载后屈曲/稳态频响；薄膜单元频率步按既有规则拒绝；C3D8I 模态动力拒绝规则保持；预载频率切线不包含随动压力载荷刚度项（静力预载可按既有 NLGEOM 压力求解）。
 - 数值与输出：NLGEOM 预载切线采用项目总拉格朗日一致切线而非旧程序二阶层项装配，`beamdynamic2` 小预载特征值最大相对差约 `1.9e-5`（默认比较容差内）；扰动模态动力 DAT 仅在存在模态动力输出请求时按快照写出 STEP 3 位移/速度，预载步 DAT 块在存在时写出；未实现重启动、子模型、子结构。
+
+## 阶段118 二维/轴对称绑定限制更新
+
+- 已支持：二维/轴对称实体 CPE*/CPS*/CAX*（含 4R/8R、节点厚度）的 `*TIE` 与二维 `*CONTACT PAIR` TIED 绑定；主面 2/3 节点线边、从面 ELEMENT 线边或 TYPE=NODE；ADJUST=YES/NO、POSITION TOLERANCE、参考构型投影与主面线边形函数权重；x/y 自由度装配、无普通接触状态；小应变线弹性/已支持材料非线性（J2/循环硬化/蠕变）、二维节点面/面面接触组合、NLGEOM 线弹性组合；三维 TIE 与既有二维接触/面面接触全回归。
+- 明确拒绝/未实现：二维小应变绑定+温度载荷、二维 NLGEOM 绑定+非零温度/材料非线性/材料方向、Johnson-Cook+绑定、各向异性弹性或膨胀+绑定、预紧截面+绑定/接触、壳/梁/薄膜+绑定及二维/三维、平面/轴对称混合面组；绑定仍为参考构型固定投影的罚函数约束（未实现旧程序 `gencontelem_f2f` 按积分点生成绑定接触单元或随 NLGEOM 更新投影权重），不生成绑定接触单元/能量统计；二维 TIED 接触对沿既有节点投影罚函数规则，不支持 ADJUST/`*CLEARANCE`/`*FRICTION`。
+- 官方与范围：`thread` 含预紧截面、S2S 接触、TIE、`*EQUATION` 与空自由度范围 `*BOUNDARY`，当前在 `*BOUNDARY 自由度编号无效`（第 3915 行）报错且预紧+绑定组合被全局拒绝，未接入自动比较；三维 TIE 官方 `beamptied1`/`beamptied1noadjust`/`beamptied2` 回归保持；未实现重启动、子模型、子结构。

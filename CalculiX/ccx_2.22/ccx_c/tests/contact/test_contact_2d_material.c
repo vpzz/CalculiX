@@ -67,7 +67,7 @@ static double s106_jc_yield(double ep)
 }
 
 /* 测试二维 CPE4/CPS4/CAX4 小应变接触与 J2、Norton 蠕变、Johnson-Cook
- * 解析/入口正例及二维 NLGEOM、绑定、温度、超弹性负例。 */
+     * 解析/入口正例及二维 NLGEOM、Johnson-Cook+绑定、温度、超弹性负例。 */
 void test_contact_2d_material_validation(void)
 {
     static const char *const elements[3] = {"CPE4", "CPS4", "CAX4"};
@@ -131,8 +131,8 @@ void test_contact_2d_material_validation(void)
     expect_analysis_error("ct2d_mat_reject_nlgeom_plastic.inp", text, "塑性或蠕变", "二维 NLGEOM 接触与塑性组合应明确拒绝");
     CT_REQUIRE(s106_build_case(text, sizeof(text), "CPE4", S106_JC, S106_CONTACT, S106_BOUNDARY_CPE, ",NLGEOM", "0.2,1.,0.2,0.2", ""), "构造二维 NLGEOM 接触 Johnson-Cook 拒绝输入失败");
     expect_analysis_error("ct2d_mat_reject_nlgeom_jc.inp", text, "Johnson-Cook", "二维 NLGEOM 接触与 Johnson-Cook 组合应明确拒绝");
-    CT_REQUIRE(s106_build_case(text, sizeof(text), "CPE4", S106_J2, S106_TIE, S106_BOUNDARY_CPE, "", "0.2,1.,0.2,0.2", ""), "构造二维材料非线性绑定拒绝输入失败");
-    expect_analysis_error("ct2d_mat_reject_tie.inp", text, "绑定", "二维材料非线性绑定应明确拒绝");
+    CT_REQUIRE(s106_build_case(text, sizeof(text), "CPE4", S106_JC, S106_TIE, S106_BOUNDARY_CPE, "", "0.2,1.,0.2,0.2", ""), "构造二维 Johnson-Cook 绑定拒绝输入失败");
+    expect_analysis_error("ct2d_mat_reject_jc_tie.inp", text, "Johnson-Cook", "二维 Johnson-Cook 绑定组合应明确拒绝");
     CT_REQUIRE(s106_build_case(text, sizeof(text), "CPE4", S106_J2, S106_CONTACT, S106_BOUNDARY_CPE, "", "0.2,1.,0.2,0.2", "*TEMPERATURE\nNALL,10.\n"), "构造二维接触材料非线性温度拒绝输入失败");
     expect_analysis_error("ct2d_mat_reject_temp.inp", text, "温度", "二维接触材料非线性温度载荷应明确拒绝");
     CT_REQUIRE(s106_build_case(text, sizeof(text), "CPE4", S106_HYPER, S106_CONTACT, S106_BOUNDARY_CPE, "", "0.2,1.,0.2,0.2", ""), "构造二维小应变接触超弹性拒绝输入失败");

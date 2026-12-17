@@ -1435,7 +1435,8 @@ int contact_update_slave_areas(const CcxModel *model,
  * cache：待填充的绑定缓存；model：模型；slave_surface：从面；
  * master_surface：主面；tolerance：允许的初始投影距离，非正时自动取主面
  * 包围盒对角线的 1e-3；adjust_offset：非零时把锚点偏移设为投影点减从节点
- * 参考坐标；error：错误对象。
+ * 参考坐标；error：错误对象。二维平面/轴对称实体使用 2/3 节点线边形函数，
+ * 三维实体保持既有 3/4/6/8 节点面形函数；二维缓存仅装配 x/y 自由度。
  * 返回值：成功返回 CCX_OK，面无效、投影超差或内存不足返回相应错误码。
  */
 int contact_build_tie_cache(CcxTieCache *cache, const CcxModel *model,
@@ -1448,15 +1449,52 @@ int contact_build_tie_cache(CcxTieCache *cache, const CcxModel *model,
     double weights[CCX_CONTACT_MAX_FACE_NODES];
     double dr[CCX_CONTACT_MAX_FACE_NODES];
     double ds[CCX_CONTACT_MAX_FACE_NODES];
+    int master_planar = 0;
+    int master_axisymmetric = 0;
+    int master_determined = 0;
+    int slave_planar = 0;
+    int slave_axisymmetric = 0;
+    int slave_determined = 0;
     ccx_int i;
     int status;
 
     cache->slave_surface = slave_surface;
     cache->master_surface = master_surface;
+    cache->dimension2 = 0;
+    cache->axisymmetric = 0;
     if (contact_validate_surface(model, slave_surface, 0, error) != CCX_OK ||
         contact_validate_surface(model, master_surface, 1, error) != CCX_OK) {
         return error->code;
     }
+    status = contact_surface_planar_dimension(
+        model, slave_surface, &slave_planar, &slave_axisymmetric,
+        &slave_determined, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = contact_surface_planar_dimension(
+        model, master_surface, &master_planar, &master_axisymmetric,
+        &master_determined, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (master_determined && slave_determined &&
+        master_planar != slave_planar) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "绑定从面和主面不能混合二维和三维单元");
+        return error->code;
+    }
+    if (master_planar && slave_planar &&
+        master_axisymmetric != slave_axisymmetric) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "绑定从面和主面不能混合平面和轴对称单元");
+        return error->code;
+    }
+    cache->dimension2 = (master_planar || slave_planar) ? 1 : 0;
+    cache->axisymmetric =
+        cache->dimension2
+            ? (master_planar ? master_axisymmetric : slave_axisymmetric)
+            : 0;
     diagonal = contact_surface_diagonal(master_surface, model);
     if (!(tolerance > 0.0)) {
         tolerance = diagonal > 0.0 ? 1.0e-3 * diagonal : 1.0e-12;
@@ -1487,7 +1525,8 @@ int contact_build_tie_cache(CcxTieCache *cache, const CcxModel *model,
                           model->nodes[slave_node].id);
             return error->code;
         }
-        if (!contact_face_shape(projection.master_node_count, 0,
+        if (!contact_face_shape(projection.master_node_count,
+                                cache->dimension2,
                                 projection.xi, projection.eta, weights, dr,
                                 ds)) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
