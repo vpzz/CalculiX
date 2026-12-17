@@ -800,22 +800,6 @@ void test_nlgeom_nonsolid_temperature_errors(void)
         "*BOUNDARY\n1,1,3\n4,1,1\n5,1,1\n8,1,1\n"
         "2,2,2\n5,2,2\n6,2,2\n2,3,3\n3,3,3\n4,3,3\n"
         "*STEP,NLGEOM\n*STATIC\n*TEMPERATURE\nNALL,100.\n*END STEP\n";
-    static const char *const plane_input =
-        "*NODE,NSET=NALL\n1,0,0\n2,1,0\n3,1,1\n4,0,1\n"
-        "*ELEMENT,TYPE=CPE4,ELSET=E\n1,1,2,3,4\n"
-        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*EXPANSION\n1.e-5\n"
-        "*SOLID SECTION,ELSET=E,MATERIAL=M\n1.\n"
-        "*BOUNDARY\n1,1,2\n4,1,1\n"
-        "*INITIAL CONDITIONS,TYPE=TEMPERATURE\nNALL,0.\n"
-        "*STEP,NLGEOM\n*STATIC\n*TEMPERATURE\nNALL,100.\n*END STEP\n";
-    static const char *const axisymmetric_input =
-        "*NODE,NSET=NALL\n1,1,0,0\n2,2,0,0\n3,2,1,0\n4,1,1,0\n"
-        "*ELEMENT,TYPE=CAX4R,ELSET=E\n1,1,2,3,4\n"
-        "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*EXPANSION\n1.e-5\n"
-        "*SOLID SECTION,ELSET=E,MATERIAL=M\n"
-        "*BOUNDARY\n1,2,2\n"
-        "*INITIAL CONDITIONS,TYPE=TEMPERATURE\nNALL,0.\n"
-        "*STEP,NLGEOM\n*STATIC\n*TEMPERATURE\nNALL,100.\n*END STEP\n";
     static const char *const tied_truss_input =
         "*NODE,NSET=NALL\n"
         "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
@@ -835,15 +819,12 @@ void test_nlgeom_nonsolid_temperature_errors(void)
         "*INITIAL CONDITIONS,TYPE=TEMPERATURE\nNALL,0.\n"
         "*BOUNDARY\n1,1,3\n"
         "*STEP,NLGEOM\n*STATIC\n*TEMPERATURE\nNALL,100.\n*END STEP\n";
-    const char *inputs[5] = {spring_input, hyperelastic_input, plane_input,
-                             axisymmetric_input, tied_truss_input};
-    const char *tokens[5] = {"连接", "超弹性", "二维实体", "二维实体",
-                             "接触"};
-    const char *messages[5] = {
+    const char *inputs[3] = {spring_input, hyperelastic_input,
+                             tied_truss_input};
+    const char *tokens[3] = {"连接", "超弹性", "接触"};
+    const char *messages[3] = {
         "连接单元非线性温度载荷应明确报错",
         "超弹性材料非线性温度载荷应明确报错",
-        "平面实体的非线性温度载荷应明确报错",
-        "轴对称实体的非线性温度载荷应明确报错",
         "接触或绑定与非实体温度组合应明确报错"};
     CcxModel model;
     CcxAnalysisSpec spec;
@@ -852,7 +833,7 @@ void test_nlgeom_nonsolid_temperature_errors(void)
     int i;
     int status;
 
-    for (i = 0; i < 5; ++i) {
+    for (i = 0; i < 3; ++i) {
         status = run_nl_case("nl_temp_error.inp", inputs[i], &model, &spec,
                              &result, &error);
         NL_CHECK(status != CCX_OK && strstr(error.message, tokens[i]) != NULL,

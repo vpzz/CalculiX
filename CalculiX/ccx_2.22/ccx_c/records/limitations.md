@@ -866,3 +866,10 @@
 - 明确拒绝/未接入：二维节点从面、MORTAR/MASSLESS、非二维实体/混合维数、平面/轴对称混合、空/退化线边、二维 TIE、二维 S2S 与各向异性/材料方向、二维 NLGEOM+材料非线性、2D NLGEOM 非零温度载荷均按既有边界拒绝；`SMALL SLIDING` 与 `NODE TO SURFACE` 组合明确拒绝；官方 `ring1`/`ring2`（CAX8 S2S+NLGEOM+非零温度）、`ring3`/`ring4`（`*COUPLED TEMPERATURE-DISPLACEMENT`）、`bolt`（CPS8R/CAX8R 混合/节点面/非零温度）、`thread`（CAX8 S2S+`*PRE-TENSION SECTION`）未接入并记录原因。
 - 语义限制：二维面面积分片使用完整从面线边 1D Gauss 积分与最近主面投影，未实现旧程序（经3D展开）主面三角裁剪/重叠多边形精细积分；切线沿用材料+摩擦切线并忽略法向/权重/面积几何导数（NLGEOM 数值切线仅既有二维节点面接触具备，面面接触复用材料+摩擦切线并由增量/线搜索/回退收敛；官方 plate 通过）；ADJUST 仍为从面节点初始间隙按线边形函数加权的间隙平移近似；TIED 二维保持拒绝；二维面面接触状态仅通过 CDIS/CSTR/CELS/CNUM/CF/CFN/CFS 输出，自定义接触状态表仍只保留节点面；FRD 为从面节点正权重归一化平均，非最小二乘外推；二维 NLGEOM 允许零温差恒定温度场仅用于无热应变场景，非零温差仍拒绝；`*CONTACT PRINT` 逐片输出中相同从面单元/面可能出现多条积分片记录。
 - 计数与验证：自建断言 53177→53243（`test_contact` 1013→1079，+66，其余不变）；官方算例 123→124 个、脚本实际 PASS 比较 252→254 项、`make test` 总 PASS 行 256→258（含阶段9集成检查 4 行）；普通干净构建完整 `make test`、ASan/UBSan 完整 `make test`（无 sanitizer 报错）、恢复普通干净构建再次完整 `make test` 均通过；未创建提交或推送。
+
+## 阶段113 二维几何非线性热弹性限制更新
+
+- 新增支持：二维/轴对称实体（CPE*/CPS*/CAX* 全部 16 种，含 4R/8R/节点厚度）`*STEP,NLGEOM` 线弹性热弹性，常值/温度相关 `*ELASTIC`/`*EXPANSION`、初始温度与 `*TEMPERATURE` ramp、旧程序 `calcmechstrain` 的 `F-H` 机械应变、平面应变/平面应力/轴对称环向热应变扣除、总 Green 应变/机械应变/Cauchy 应力输出、`*EL PRINT,ME`、二维 NLGEOM 热弹性与节点-面/面面接触组合；官方 `ring1` 与 `ring2` 接入自动比较。
+- 明确拒绝/未实现：二维 NLGEOM 与塑性/蠕变/Johnson-Cook、超弹性+非零温度、TIE、接触+各向异性/材料方向、各向异性弹性/热膨胀组合仍拒绝；二维小应变接触+温度载荷仍拒绝（阶段100/105边界）；二维 NLGEOM 热弹性不扩展至预载/第二分析步/动力/模态/屈曲/稳态；`*EL FILE,THE/ME` 非线性静力仍拒绝（仅 `*EL PRINT,ME` 与结果数组可用）；温度相关材料仅按既有积分点温度插值路径支持常值/线性温度点，不支持各向异性膨胀/各向异性弹性与几何非线性组合；三维 NLGEOM 热弹性仍沿用既有 `E-ε_th` 约定，与二维旧程序 `F-H` 约定存在二阶差异（既有三维回归不变）。
+- 接触与比较语义：二维面面/节点面接触在 NLGEOM 下按当前构型积分，面面接触切线仍忽略几何导数（既有二维路径）；f2f 扩展 LINEAR 忽略第二字段张紧截断以匹配旧程序，节点-面保持 arctan 平滑；`ring1` 官方参考由旧程序 CAX8 展开 2°轴对称楔形三维单元生成，与精确轴对称运动学存在约 `1.4e-4` 位移/次要应力分量约 `0.18` 绝对差，故比较脚本仅为 `ring1` 添加容差覆盖，其余算例默认容差/逻辑未改；`ring2` 在默认容差下通过。
+- 官方跳过：`ring3`/`ring4` 依赖 `*CONDUCTIVITY`、`*COUPLED TEMPERATURE-DISPLACEMENT`、`*GAP HEAT GENERATION`、`*SPECIFIC HEAT` 未实现；`bolt` 依赖 CPS8R/CAX8R 混合平面/轴对称、节点面 EXPONENTIAL 接触、非零温度，当前在重复 `*EL PRINT` 处报错；`thread` 依赖 CAX8 面面接触、`*PRE-TENSION SECTION`、`TIE`、`*EQUATION` 与空自由度范围 `*BOUNDARY`，当前在 `*BOUNDARY 自由度编号无效` 处报错；均未接入自动比较。

@@ -220,8 +220,6 @@ void test_2d_nlgeom_rejections(void)
         "*ELASTIC\n1000.,0.3\n*CREEP,LAW=NORTON\n1.e-5,1.,0.\n";
     static const char *const hyper_temp_material =
         "*HYPERELASTIC,NEO HOOKE\n50.,0.001\n*EXPANSION\n1.e-5\n";
-    static const char *const elastic_material =
-        "*ELASTIC\n1000.,0.3\n*EXPANSION\n1.e-5\n";
     static const char *const tie_input =
         "*NODE,NSET=NALL\n"
         "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n"
@@ -300,54 +298,30 @@ void test_2d_nlgeom_rejections(void)
                 ccx_analysis_spec_free(&spec);
                 ccx_model_free(&model);
             }
-            snprintf(text, sizeof(text),
-                     "%s*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
-                     "*EXPANSION\n1.e-5\n"
-                     "*SOLID SECTION,ELSET=E,MATERIAL=M\n%s"
-                     "*BOUNDARY\n%s"
-                     "*STEP,NLGEOM\n*STATIC\n*CLOAD\n%s"
-                     "*TEMPERATURE\nNALL,100.\n*END STEP\n",
-                     nl_2d_reduced_meshes[i], nl_2d_reduced_sections[i],
-                     nl_2d_reduced_boundaries[i],
-                     nl_2d_reduced_loads[i]);
-            snprintf(name, sizeof(name), "nl_2d_reject_red_%s_temp.inp",
-                     nl_2d_reduced_type_names[i]);
-            status = run_nl_case(name, text, &model, &spec, &result, &error);
-            NL_CHECK(status != CCX_OK &&
-                         strstr(error.message, "温度载荷") != NULL,
-                     "二维减缩单元几何非线性与温度载荷组合应明确报错");
-            ccx_static_result_free(&result);
-            ccx_analysis_spec_free(&spec);
-            ccx_model_free(&model);
         }
     }
 
     /* 二维几何非线性与塑性、蠕变、超弹性温度及接触/绑定组合应拒绝。 */
     {
-        const char *material_texts[4] = {
-            plastic_material, creep_material, hyper_temp_material,
-            elastic_material
+        const char *material_texts[3] = {
+            plastic_material, creep_material, hyper_temp_material
         };
-        const char *mesh_texts[4] = {
-            nl_2d_meshes[1], nl_2d_meshes[5], nl_2d_meshes[1],
-            nl_2d_meshes[1]
+        const char *mesh_texts[3] = {
+            nl_2d_meshes[1], nl_2d_meshes[5], nl_2d_meshes[1]
         };
-        const char *boundary_texts[4] = {
-            nl_2d_boundaries[1], nl_2d_boundaries[5],
-            nl_2d_boundaries[1], nl_2d_boundaries[1]
+        const char *boundary_texts[3] = {
+            nl_2d_boundaries[1], nl_2d_boundaries[5], nl_2d_boundaries[1]
         };
-        const char *load_texts[4] = {
-            nl_2d_loads[1], nl_2d_loads[5], nl_2d_loads[1],
-            nl_2d_loads[1]
+        const char *load_texts[3] = {
+            nl_2d_loads[1], nl_2d_loads[5], nl_2d_loads[1]
         };
-        const char *extras[4] = {
-            "", "", "*TEMPERATURE\nNALL,100.\n",
-            "*TEMPERATURE\nNALL,100.\n"
+        const char *extras[3] = {
+            "", "", "*TEMPERATURE\nNALL,100.\n"
         };
-        const char *tokens[4] = {
-            "塑性或蠕变", "塑性或蠕变", "温度载荷", "温度载荷"
+        const char *tokens[3] = {
+            "塑性或蠕变", "塑性或蠕变", "温度载荷"
         };
-        for (i = 0; i < 4; ++i) {
+        for (i = 0; i < 3; ++i) {
             snprintf(text, sizeof(text),
                      "%s*MATERIAL,NAME=M\n%s"
                      "*SOLID SECTION,ELSET=E,MATERIAL=M\n%s"
@@ -367,20 +341,18 @@ void test_2d_nlgeom_rejections(void)
         }
     }
     {
-        const char *material_texts[4] = {
-            plastic_material, creep_material, hyper_temp_material,
-            elastic_material
+        const char *material_texts[3] = {
+            plastic_material, creep_material, hyper_temp_material
         };
-        const char *extras[4] = {
-            "", "", "*TEMPERATURE\nNALL,100.\n",
-            "*TEMPERATURE\nNALL,100.\n"
+        const char *extras[3] = {
+            "", "", "*TEMPERATURE\nNALL,100.\n"
         };
-        const char *tokens[4] = {
-            "塑性或蠕变", "塑性或蠕变", "温度载荷", "温度载荷"
+        const char *tokens[3] = {
+            "塑性或蠕变", "塑性或蠕变", "温度载荷"
         };
 
-        /* 平面应力 CPS4 与塑性、蠕变、超弹性、温度组合也应拒绝。 */
-        for (i = 0; i < 4; ++i) {
+        /* 平面应力 CPS4 与塑性、蠕变、超弹性/温度组合也应拒绝。 */
+        for (i = 0; i < 3; ++i) {
             snprintf(text, sizeof(text),
                      "%s*MATERIAL,NAME=M\n%s"
                      "*SOLID SECTION,ELSET=E,MATERIAL=M\n1.\n"

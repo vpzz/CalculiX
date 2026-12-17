@@ -732,11 +732,25 @@ static int s2s_evaluate_patch(CcxContactWorkspace *workspace,
         }
         return CCX_OK;
     }
-    contact_normal_law_values(
-        cache->pressure_law, cache->normal_stiffness, cache->exponential_beta,
-        cache->exponential_p0, cache->linear_epsilon, cache->tabular_points,
-        cache->tabular_count, gap, &pressure, &tangent_stiffness,
-        &energy_density);
+    if (cache->pressure_law == 2) {
+        /*
+         * 旧程序面面接触（f2f）的 LINEAR 规律始终为纯线性 p=K*(-gap)，
+         * 第二字段张拉截断仅用于节点-面接触；这里保持面面 LEGACY 语义，
+         * 避免小过盈下 arctan 平滑因子改变接触刚度与参考结果。
+         */
+        double overclosure = -gap;
+        pressure = cache->normal_stiffness * overclosure;
+        tangent_stiffness = cache->normal_stiffness;
+        energy_density =
+            0.5 * cache->normal_stiffness * overclosure * overclosure;
+    } else {
+        contact_normal_law_values(
+            cache->pressure_law, cache->normal_stiffness,
+            cache->exponential_beta, cache->exponential_p0,
+            cache->linear_epsilon, cache->tabular_points,
+            cache->tabular_count, gap, &pressure, &tangent_stiffness,
+            &energy_density);
+    }
     for (a = 0; a < 3; ++a) {
         for (b = 0; b < 3; ++b) {
             projection_tangent[a][b] =

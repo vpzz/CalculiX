@@ -265,12 +265,6 @@ static int nl_validate_geometry(const CcxModel *model,
                                   element->id);
                     return error->code;
                 }
-                if (has_temperature_change) {
-                    ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                                  "二维实体的几何非线性暂不支持温度载荷：%" PRId64,
-                                  element->id);
-                    return error->code;
-                }
                 if (has_contact_constraint) {
                     if (has_tied_constraint) {
                         ccx_error_set(
@@ -947,6 +941,7 @@ static int nl_solve_increment(CcxNlWorkspace *workspace,
     double residual_norm;
     double force_norm;
     double tolerance;
+    double initial_residual = 0.0;
     int status;
     CcxSolverInfo solver_info;
     size_t i;
@@ -963,6 +958,9 @@ static int nl_solve_increment(CcxNlWorkspace *workspace,
         if (status != CCX_OK) {
             return status;
         }
+        if (iteration == 0) {
+            initial_residual = residual_norm;
+        }
         force_norm = nl_vector_norm(workspace->internal_free,
                                     workspace->free_count);
         {
@@ -976,12 +974,14 @@ static int nl_solve_increment(CcxNlWorkspace *workspace,
              * 小比例作为力尺度下限，避免收敛判据严格于机器噪声。
              */
             if (external_norm <= 1.0e-14 &&
-                workspace->contact.pair_count > 0) {
-                double internal_global_norm = nl_vector_norm(
-                    workspace->internal_global,
-                    workspace->global_dof_count);
-                force_norm =
-                    fmax(force_norm, 1.0e-2 * internal_global_norm);
+                workspace->contact.pair_count > 0 &&
+                initial_residual > 0.0) {
+                /*
+                 * 无自由方程外载的接触模型在平衡后接触力与弹性内力
+                 * 相互抵消，残差范数分母塌缩到舍入噪声；以增量首次
+                 * 装配残差作为力尺度下限，保持相对残差含义。
+                 */
+                force_norm = fmax(force_norm, 1.0e-2 * initial_residual);
             }
         }
         force_norm = fmax(force_norm, 1.0e-12);

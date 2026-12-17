@@ -48,6 +48,7 @@ int main(int argc, char *argv[])
     test_2d_nlgeom_results_output();
     test_2d_nlgeom_plane_stress_results_output();
     test_2d_nlgeom_thick_cylinder_and_cutback();
+    test_2d_nlgeom_thermal_analytical();
     test_2d_nlgeom_mpc();
     test_2d_reduced_nlgeom_types();
     test_2d_reduced_nlgeom_hourglass();

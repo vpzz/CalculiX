@@ -360,3 +360,10 @@
 - `*CONTACT PRINT`/`*CONTACT FILE`：面面接触 CDIS/CSTR 按从面单元号+面号+三局部分量输出，二维面面局部 tang2 与整体面外分量为零；CELS/CNUM/CF/CFN/CFS、SLAVE/MASTER/FREQUENCY/TOTALS/NSET/OUTPUT 规则保持；FRD CONTACT/CELS 二维面面按从面线边节点正权重外推。
 - `*TEMPERATURE`/`*INITIAL CONDITIONS,TYPE=TEMPERATURE`：二维 NLGEOM 线弹性面面接触允许所有节点目标温度等于初始温度（零温差、无需 `*EXPANSION`、不产生热应变）；存在非零温差时仍明确拒绝二维几何非线性温度载荷。
 - 历史关键字表原文保留，以本节为准。
+
+## 阶段113 二维几何非线性热弹性关键字更新
+
+- `*STEP,NLGEOM` + `*TEMPERATURE`/`*INITIAL CONDITIONS,TYPE=TEMPERATURE`：现支持二维平面应变/平面应力/轴对称实体（CPE*/CPS*/CAX* 全部 16 种）线弹性热弹性，温度目标按分析步时间线性 ramp；无 `*EXPANSION` 且存在非零温差明确报“需要材料定义 *EXPANSION”，零温差无需 `*EXPANSION`；温度相关 `*ELASTIC`/`*EXPANSION` 按积分点总温度解析，初始温度与 ZERO 参考温度规则沿用既有。
+- 组合边界：二维 NLGEOM 热弹性允许节点-面/面面接触；塑性/蠕变/Johnson-Cook、超弹性+非零温度、TIE、接触材料方向、各向异性弹性/热膨胀、二维小应变接触+温度、预载/第二分析步/动力/模态等既有不支持组合继续明确拒绝；`*EL PRINT,ME` 可用于二维 NLGEOM 热弹性结果输出，非线性 `*EL FILE,THE/ME` 仍拒绝。
+- `*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR`：两/三字段的节点-面接触仍按 arctan 张拉截断与 `c0` 阈值；面面接触（含二维 `SURFACE TO SURFACE`）按旧程序 f2f 线性分支取纯线性 `p=K*(-gap)`（第二字段不参与 f2f 压力），既有单字段线性行为与 HARD/EXPONENTIAL/TABULAR 规则保持。
+- 历史关键字表原文保留，以本节为准。

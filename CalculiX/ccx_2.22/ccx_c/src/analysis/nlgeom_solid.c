@@ -470,6 +470,100 @@ static int nl_solid_plane_stress_tangent(double d_matrix[36],
 }
 
 /*
+ * 计算二维几何非线性含热膨胀时的机械 Green-Lagrange 应变与平面应力总厚度伸长。
+ * material：已按积分点总温度解析的线弹性材料；
+ * deformation：输入/输出 3x3 总变形梯度（二维面内块与 Fzz/环向伸长；
+ * 平面应力时 Fzz 由本函数按 Szz=0 求解并写回总厚度伸长）；
+ * thermal_strain：六分量热应变（xx、yy、zz、xy、xz、yz，工程剪应变）；
+ * plane_stress：1 表示平面应力，由 Szz=0 确定机械厚度伸长；
+ * mechanical：输出六分量机械 Green-Lagrange 应变（工程剪应变）；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，平面应力面外伸长非正或弹性常数无效返回相应错误码。
+ * 按旧程序 calcmechstrain 约定，先从总变形梯度扣除对称热伸长矩阵 H 得到
+ * 机械变形梯度 W=F-H，再由 W^T W 计算机械 Green-Lagrange 应变；因此总应变
+ * 由 F^T F 给出，机械应变为 E(W)，热应变为二者之差。轴对称环向分量与
+ * 平面应变面外分量同样在 W 中扣除热伸长；平面应力由 Szz=0 解 Wzz 后
+ * 写回总厚度伸长 Fzz=Wzz+Hzz。
+ */
+static int nl_solid_2d_thermal_mechanical(const CcxMaterial *material,
+                                          double deformation[3][3],
+                                          const double thermal_strain[6],
+                                          int plane_stress,
+                                          double mechanical[6],
+                                          CcxError *error)
+{
+    double thermal_matrix[3][3];
+    double mechanical_deformation[3][3];
+    double cauchy_green[3][3];
+    double value;
+    int i;
+    int j;
+    int k;
+
+    memset(thermal_matrix, 0, sizeof(thermal_matrix));
+    thermal_matrix[0][0] = thermal_strain[0];
+    thermal_matrix[1][1] = thermal_strain[1];
+    thermal_matrix[2][2] = thermal_strain[2];
+    thermal_matrix[0][1] = thermal_matrix[1][0] = 0.5 * thermal_strain[3];
+    thermal_matrix[0][2] = thermal_matrix[2][0] = 0.5 * thermal_strain[4];
+    thermal_matrix[1][2] = thermal_matrix[2][1] = 0.5 * thermal_strain[5];
+    for (i = 0; i < 3; ++i) {
+        for (j = 0; j < 3; ++j) {
+            mechanical_deformation[i][j] =
+                deformation[i][j] - thermal_matrix[i][j];
+        }
+    }
+    if (plane_stress) {
+        double exx = 0.0;
+        double eyy = 0.0;
+        double ezz = 0.0;
+        double stretch = 1.0;
+        int status;
+
+        for (k = 0; k < 3; ++k) {
+            exx += mechanical_deformation[k][0] *
+                   mechanical_deformation[k][0];
+            eyy += mechanical_deformation[k][1] *
+                   mechanical_deformation[k][1];
+        }
+        exx = 0.5 * (exx - 1.0);
+        eyy = 0.5 * (eyy - 1.0);
+        status = nl_solid_plane_stress_stvk(
+            material, exx, eyy, &ezz, &stretch, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        mechanical_deformation[2][2] = stretch;
+        deformation[2][2] = stretch + thermal_matrix[2][2];
+    }
+    for (i = 0; i < 3; ++i) {
+        for (j = 0; j < 3; ++j) {
+            value = 0.0;
+            for (k = 0; k < 3; ++k) {
+                value += mechanical_deformation[k][i] *
+                         mechanical_deformation[k][j];
+            }
+            cauchy_green[i][j] = value;
+        }
+    }
+    mechanical[0] = 0.5 * (cauchy_green[0][0] - 1.0);
+    mechanical[1] = 0.5 * (cauchy_green[1][1] - 1.0);
+    mechanical[2] = 0.5 * (cauchy_green[2][2] - 1.0);
+    mechanical[3] = cauchy_green[0][1];
+    mechanical[4] = cauchy_green[0][2];
+    mechanical[5] = cauchy_green[1][2];
+    for (i = 0; i < CCX_SOLID_COMPONENTS; ++i) {
+        if (!isfinite(mechanical[i])) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "二维大变形热弹性机械应变非有限：%s",
+                          material->name);
+            return error->code;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
  * 计算三维或二维实体单元的当前位置内力和切线刚度，并更新积分点试验材料状态。
  * cache：单元缓存；u_local：单元局部自由度总位移；f_local：输出局部内力；
  * k_local：输出局部切线矩阵，传 NULL 时跳过；points：可选积分点结果数组；
@@ -812,12 +906,6 @@ int nl_solid_internal(const CcxNlElementCache *cache,
                     shape.shape[a] * nodal_total_temperature[a];
             }
         }
-        if (dimension == 2 && !small_strain && delta_temperature != 0.0) {
-            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "二维实体的几何非线性暂不支持温度载荷：%" PRId64,
-                          cache->element->id);
-            return error->code;
-        }
         status = ccx_material_resolve_temperature(
             cache->material, point_temperature, &point_material, error);
         if (status != CCX_OK) {
@@ -837,20 +925,36 @@ int nl_solid_internal(const CcxNlElementCache *cache,
                 return error->code;
             }
         }
-        if (plane_stress_large) {
+        for (i = 0; i < CCX_SOLID_COMPONENTS; ++i) {
+            mechanical_strain[i] = strain[i] - thermal_strain[i];
+        }
+        if (dimension == 2 && !small_strain && !hyperelastic) {
+            status = nl_solid_2d_thermal_mechanical(
+                &point_material, deformation, thermal_strain,
+                plane_stress, mechanical_strain, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            if (plane_stress_large) {
+                strain[2] = 0.5 *
+                            (deformation[2][2] * deformation[2][2] - 1.0);
+                determinant = nl_mat3_det(deformation);
+                if (!(determinant > 1.0e-12) ||
+                    !isfinite(determinant)) {
+                    ccx_error_set(error, CCX_ERR_MODEL, 0,
+                                  "实体单元变形梯度行列式非正：%" PRId64,
+                                  cache->element->id);
+                    return error->code;
+                }
+            }
+        } else if (plane_stress_large) {
             double out_of_plane = 0.0;
             double stretch = 1.0;
 
-            if (hyperelastic) {
-                status = nl_solid_plane_stress_hyperelastic_solve(
-                    &point_material, deformation, &stretch, error);
-                if (status == CCX_OK) {
-                    out_of_plane = 0.5 * (stretch * stretch - 1.0);
-                }
-            } else {
-                status = nl_solid_plane_stress_stvk(
-                    &point_material, strain[0], strain[1], &out_of_plane,
-                    &stretch, error);
+            status = nl_solid_plane_stress_hyperelastic_solve(
+                &point_material, deformation, &stretch, error);
+            if (status == CCX_OK) {
+                out_of_plane = 0.5 * (stretch * stretch - 1.0);
             }
             if (status != CCX_OK) {
                 return status;
@@ -864,9 +968,6 @@ int nl_solid_internal(const CcxNlElementCache *cache,
                               cache->element->id);
                 return error->code;
             }
-        }
-        for (i = 0; i < CCX_SOLID_COMPONENTS; ++i) {
-            mechanical_strain[i] = strain[i] - thermal_strain[i];
         }
         if (hyperelastic) {
             status = ccx_neo_hooke_stress_tangent(
@@ -1022,8 +1123,7 @@ int nl_solid_internal(const CcxNlElementCache *cache,
             points[point].weight = rule->points[point].weight;
             for (i = 0; i < CCX_SOLID_COMPONENTS; ++i) {
                 points[point].strain[i] = strain[i];
-                points[point].mechanical_strain[i] =
-                    strain[i] - thermal_strain[i];
+                points[point].mechanical_strain[i] = mechanical_strain[i];
             }
             if (small_strain) {
                 for (i = 0; i < CCX_SOLID_COMPONENTS; ++i) {

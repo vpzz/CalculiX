@@ -42,7 +42,7 @@ for CASE in beamptied1 beamptied1noadjust beamptied2; do
 done
 
 # 阶段111/112：实体面面接触官方算例。
-for CASE in contact4 contact5 contactenergy plate; do
+for CASE in contact4 contact5 contactenergy plate ring1 ring2; do
     OUTPUT_DIR="$PROJECT_DIR/tests/output/structures/contact/$CASE"
     rm -rf "$OUTPUT_DIR"
     mkdir -p "$OUTPUT_DIR"

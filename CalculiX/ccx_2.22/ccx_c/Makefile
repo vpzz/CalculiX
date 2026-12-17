@@ -247,6 +247,7 @@ NLGEOM_TEST_SOURCES = \
 	tests/nlgeom/test_nlgeom_plane8r.c \
 	tests/nlgeom/test_nlgeom_follower_pressure.c \
 	tests/nlgeom/test_nlgeom_membrane.c \
+	tests/nlgeom/test_nlgeom_2d_thermal.c \
 	tests/nlgeom/test_nlgeom_shell_follower.c \
 	tests/nlgeom/test_nlgeom_main.c
 NLGEOM_TEST_BIN = $(TEST_DIR)/test_nlgeom
@@ -284,6 +285,7 @@ CONTACT_TEST_SOURCES = \
 	tests/contact/test_contact_2d_material.c \
 	tests/contact/test_contact_s2s.c \
 	tests/contact/test_contact_2d_s2s.c \
+	tests/contact/test_contact_2d_thermal.c \
 	tests/contact/test_contact_main.c
 CONTACT_TEST_BIN = $(TEST_DIR)/test_contact
 DYNAMICS_TEST_HEADER = tests/dynamics/test_dynamics_common.h

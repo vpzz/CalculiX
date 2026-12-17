@@ -900,3 +900,9 @@
 - 二维面面接触积分片面积由 `weight_factor * dl/dr * 厚度或2*pi*r` 解析计算（平面厚度来自 `CcxSection.area` 或 `nodal_thickness` 形函数插值，轴对称半径由形函数插值当前/参考坐标）；接触律与能量复用 `contact_normal_law_values`/`contact_normal_energy_density`；非线性求解仍用既有全局 SPOOLES 稀疏/稠密路径、线搜索、增量回退与历史提交/回滚。
 - 二维面面切向采用与 3D 面面相同的材料+摩擦解析切线（对称化按既有 `symmetric_tangent`），未使用新的数值微分；既有二维节点面 NLGEOM 数值一致切线路径不变；二维线边 Gauss 规则与 `contact_2d_edge_integrate` 一致（2节点2点、3节点3点）。
 - 输出/验证脚本未引入新 Python 依赖，`compare_contact_examples.py` 逻辑与容差未变更；仅 `run_official_structures.sh` 增加 `plate` 调用。
+
+## 阶段113 二维几何非线性热弹性数值实现登记
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；仍只使用 SPOOLES、ARPACK 与 C 标准库（`sqrt`/`fabs`/`isfinite`/`atan`/`log`/`memcpy`/`memset`/`snprintf` 等）。新增二维热弹性机械应变仅使用 `W=F-H` 的 3x3 矩阵乘法、平面应力解析缩聚（`sqrt(1+2E_m,zz)`）与既有积分点材料温度插值，无新矩阵求解器或迭代算法；接触收敛改进仅为增量首残差标量尺度，不改变线性求解器。
+- 内存与所有权：未新增动态数组或公共结构体字段；热弹性机械应变/热应变均为积分点栈上固定 6/9 分量数组；接触面面积分片与既有接触工作区所有权不变；索引/计数保持 64 位整数、实数 double、字节数 `size_t`。
+- 测试/脚本：新增 `tests/nlgeom/test_nlgeom_2d_thermal.c`（391 行）与 `tests/contact/test_contact_2d_thermal.c`（142 行），仅使用既有测试框架与标准库；`tests/compare_contact_examples.py` 新增 `CASE_TOLERANCES` 字典覆盖仅用于 `ring1`（位移 rel `5e-4`、应力 rel `5e-3`/abs `0.2`/显著阈值 `1.0`），既有默认容差与比较算法不变；`run_official_structures.sh` 仅将 `ring1`/`ring2` 加入面面接触循环，无第三方依赖。

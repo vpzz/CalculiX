@@ -81,8 +81,6 @@ void test_contact_2d_nlgeom_validation(void)
             "*TIE,NAME=T1,ADJUST=NO\nSSLAV,SMAST\n";
         const char *plastic = "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n"
                               "*PLASTIC\n200.,0.\n300.,0.1\n";
-        const char *thermal =
-            "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*EXPANSION\n1.e-5\n";
         CT_REQUIRE(build_2d_nlgeom_case(
                        text, sizeof(text), "CPE4", NL_MATERIAL, NL_SECTION,
                        tie, NL_BOUNDARY, ",NLGEOM", ""),
@@ -95,13 +93,6 @@ void test_contact_2d_nlgeom_validation(void)
                    "构造二维 NLGEOM 塑性拒绝输入失败");
         expect_analysis_error("ctnl_reject_plastic.inp", text, "塑性",
                               "二维 NLGEOM 接触与塑性组合应明确拒绝");
-        CT_REQUIRE(build_2d_nlgeom_case(
-                       text, sizeof(text), "CPE4", thermal, NL_SECTION,
-                       NL_CONTACT, NL_BOUNDARY, ",NLGEOM",
-                       "*TEMPERATURE\nNALL,10.\n"),
-                   "构造二维 NLGEOM 温度拒绝输入失败");
-        expect_analysis_error("ctnl_reject_temp.inp", text, "温度",
-                              "二维 NLGEOM 接触与温度组合应明确拒绝");
     }
 }
 

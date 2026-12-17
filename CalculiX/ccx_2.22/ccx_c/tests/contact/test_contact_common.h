@@ -151,5 +151,6 @@ void test_contact_s2s_analysis(void);
 void test_contact_2d_s2s_parser_validation(void);
 void test_contact_2d_s2s_plane_laws_and_output(void);
 void test_contact_2d_s2s_cps8r_axisym_nlgeom(void);
+void test_contact_2d_thermal_nlgeom(void);
 
 #endif /* TEST_CONTACT_COMMON_H */
