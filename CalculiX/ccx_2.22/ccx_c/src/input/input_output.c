@@ -492,6 +492,9 @@ int handle_el_print(CcxParserState *state, const CcxKeyword *keyword)
         if (status != CCX_OK) {
             return status;
         }
+        if (state->spec->el_print_frequency > 0.0) {
+            state->output_frequency_last = state->spec->el_print_frequency;
+        }
     }
     totals = find_option(keyword, "TOTALS");
     if (totals != NULL) {
@@ -540,6 +543,8 @@ int handle_node_print(CcxParserState *state, const CcxKeyword *keyword)
     const char *timepoints;
     const char *totals;
     int multiple_static;
+    int multiple_dynamic;
+    int store_request;
     int status;
 
     if (!state->spec->has_step ||
@@ -553,11 +558,17 @@ int handle_node_print(CcxParserState *state, const CcxKeyword *keyword)
         return state->error->code;
     }
     multiple_static = (state->spec->has_static &&
+                       !state->spec->has_dynamic &&
+                       !state->spec->has_modal_dynamic &&
                        (!state->spec->nlgeom ||
                         state->model->contact_pair_count > 0 ||
                         state->model->tie_count > 0)) ? 1 : 0;
+    multiple_dynamic = (state->spec->has_dynamic ||
+                        state->spec->has_modal_dynamic) ? 1 : 0;
+    store_request = (multiple_static || multiple_dynamic) &&
+                    !state->spec->has_steady_state;
     if (state->node_print_seen && !state->spec->has_steady_state &&
-        !multiple_static) {
+        !multiple_static && !multiple_dynamic) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*NODE PRINT 重复定义");
         return state->error->code;
@@ -670,8 +681,11 @@ int handle_node_print(CcxParserState *state, const CcxKeyword *keyword)
         if (status != CCX_OK) {
             return status;
         }
+        if (state->spec->node_print_frequency > 0.0) {
+            state->output_frequency_last = state->spec->node_print_frequency;
+        }
     }
-    if (multiple_static) {
+    if (store_request) {
         int request_index =
             ccx_analysis_spec_add_node_print_request(state->spec,
                                                      state->error);
@@ -803,6 +817,9 @@ int handle_node_file(CcxParserState *state, const CcxKeyword *keyword)
             return state->error->code;
         }
         state->spec->node_file_frequency = (int)frequency_value;
+        if (frequency_value > 0) {
+            state->output_frequency_last = (double)frequency_value;
+        }
     }
     state->node_file_seen = 1;
     begin_block(state, BLOCK_NODE_FILE);
@@ -821,11 +838,15 @@ int handle_el_file(CcxParserState *state, const CcxKeyword *keyword)
     static const char *const allowed[] = {"OUTPUT", "FREQUENCY"};
     static const char *const allowed_steady[] = {"OUTPUT", "FREQUENCY",
                                                  "ELSET"};
+    static const char *const allowed_dynamic[] = {"OUTPUT", "FREQUENCY",
+                                                  "NSET", "ELSET"};
     const char *output;
     const char *frequency;
     const char *elset;
+    const char *nset;
     ccx_int frequency_value;
     int steady;
+    int dynamic_modal;
     int status;
 
     if (!state->spec->has_step ||
@@ -849,10 +870,16 @@ int handle_el_file(CcxParserState *state, const CcxKeyword *keyword)
         return state->error->code;
     }
     steady = state->spec->has_steady_state;
+    dynamic_modal = (!steady && (state->spec->has_dynamic ||
+                                 state->spec->has_modal_dynamic)) ? 1 : 0;
     if (steady) {
         status = validate_options(
             keyword, allowed_steady,
             sizeof(allowed_steady) / sizeof(allowed_steady[0]), state);
+    } else if (dynamic_modal) {
+        status = validate_options(
+            keyword, allowed_dynamic,
+            sizeof(allowed_dynamic) / sizeof(allowed_dynamic[0]), state);
     } else {
         status = validate_options(keyword, allowed,
                                   sizeof(allowed) / sizeof(allowed[0]),
@@ -866,6 +893,14 @@ int handle_el_file(CcxParserState *state, const CcxKeyword *keyword)
          option_occurrence_count(keyword, "FREQUENCY") > 1)) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*EL FILE 的 ELSET 或 FREQUENCY 选项重复定义");
+        return state->error->code;
+    }
+    if (dynamic_modal &&
+        (option_occurrence_count(keyword, "NSET") > 1 ||
+         option_occurrence_count(keyword, "ELSET") > 1 ||
+         option_occurrence_count(keyword, "FREQUENCY") > 1)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*EL FILE 的 NSET、ELSET 或 FREQUENCY 选项重复定义");
         return state->error->code;
     }
     output = find_option(keyword, "OUTPUT");
@@ -905,6 +940,72 @@ int handle_el_file(CcxParserState *state, const CcxKeyword *keyword)
         } else {
             state->spec->el_file_elset[0] = '\0';
         }
+    } else if (dynamic_modal) {
+        nset = find_option(keyword, "NSET");
+        elset = find_option(keyword, "ELSET");
+        if (nset != NULL && elset != NULL) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*EL FILE 的 NSET 与 ELSET 不能同时使用");
+            return state->error->code;
+        }
+        if (nset != NULL) {
+            ccx_int set_index;
+
+            if (*nset == '\0') {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*EL FILE 的 NSET 不能为空");
+                return state->error->code;
+            }
+            if (strlen(nset) >= sizeof(state->spec->el_file_nset)) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "NSET 名称过长");
+                return state->error->code;
+            }
+            set_index = ccx_model_find_node_set(state->model, nset);
+            if (set_index == CCX_INDEX_NONE) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*EL FILE 引用了不存在的节点集合：%s", nset);
+                return state->error->code;
+            }
+            if (state->model->node_sets[set_index].count <= 0) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*EL FILE 引用的节点集合为空：%s", nset);
+                return state->error->code;
+            }
+            snprintf(state->spec->el_file_nset,
+                     sizeof(state->spec->el_file_nset), "%s", nset);
+        } else {
+            state->spec->el_file_nset[0] = '\0';
+        }
+        if (elset != NULL) {
+            ccx_int set_index;
+
+            if (*elset == '\0') {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*EL FILE 的 ELSET 不能为空");
+                return state->error->code;
+            }
+            if (strlen(elset) >= sizeof(state->spec->el_file_elset)) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "ELSET 名称过长");
+                return state->error->code;
+            }
+            set_index = ccx_model_find_element_set(state->model, elset);
+            if (set_index == CCX_INDEX_NONE) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*EL FILE 引用了不存在的单元集合：%s", elset);
+                return state->error->code;
+            }
+            if (state->model->element_sets[set_index].count <= 0) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*EL FILE 引用的单元集合为空：%s", elset);
+                return state->error->code;
+            }
+            snprintf(state->spec->el_file_elset,
+                     sizeof(state->spec->el_file_elset), "%s", elset);
+        } else {
+            state->spec->el_file_elset[0] = '\0';
+        }
     }
     frequency = find_option(keyword, "FREQUENCY");
     if (frequency != NULL) {
@@ -915,6 +1016,15 @@ int handle_el_file(CcxParserState *state, const CcxKeyword *keyword)
             return state->error->code;
         }
         state->spec->el_file_frequency = (int)frequency_value;
+        if (frequency_value > 0) {
+            state->output_frequency_last = (double)frequency_value;
+        }
+    } else if (dynamic_modal &&
+               (state->spec->el_file_nset[0] != '\0' ||
+                state->spec->el_file_elset[0] != '\0')) {
+        /* 旧程序各输出卡共享同一 jout；过滤的新动力输出路径沿用最近频率。 */
+        state->spec->el_file_frequency =
+            (int)state->output_frequency_last;
     }
     state->el_file_seen = 1;
     begin_block(state, BLOCK_EL_FILE);

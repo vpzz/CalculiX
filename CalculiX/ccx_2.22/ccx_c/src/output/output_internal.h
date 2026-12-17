@@ -12,6 +12,15 @@
 #include <stdlib.h>
 #include <string.h>
 
+/*
+ * 动态 FRD 结果块的节点选择过滤集合。
+ * mask 为 NULL 表示输出全部外部节点；否则按模型节点数组索引保存掩码。
+ */
+typedef struct CcxFrdNodeSelection {
+    unsigned char *mask;
+    size_t count;
+} CcxFrdNodeSelection;
+
 /* 模块内部跨文件函数声明。 */
 int write_text(FILE *stream, const char *format, ...);
 int open_output_file(const char *base, const char *suffix, FILE **file,
@@ -31,6 +40,12 @@ int write_frd_step_header(const CcxModel *model, const CcxAnalysisSpec *spec, FI
 int write_frd_file(const CcxModel *model, const CcxAnalysisSpec *spec, const CcxStaticResult *result, FILE *file, CcxError *error);
 int dynamic_output_due(ccx_int increment, ccx_int final_increment, int frequency);
 int write_frd_dynamic_file(const CcxModel *model, const CcxAnalysisSpec *spec, const CcxStaticResult *result, FILE *file, CcxError *error);
+int ccx_frd_build_selection(const CcxModel *model, const char *nset_name,
+                            const char *elset_name,
+                            CcxFrdNodeSelection *selection, CcxError *error);
+void ccx_frd_selection_free(CcxFrdNodeSelection *selection);
+int ccx_frd_selection_contains(const CcxFrdNodeSelection *selection,
+                               size_t node_index);
 int write_frd_steady_file(const CcxModel *model, const CcxAnalysisSpec *spec, const CcxSteadyStateResult *result, FILE *file, CcxError *error);
 int printed_node_at(const CcxModel *model, const CcxAnalysisSpec *spec, size_t position, ccx_int *node_index, CcxError *error);
 int printed_node_count(const CcxModel *model, const CcxAnalysisSpec *spec, size_t *count, CcxError *error);

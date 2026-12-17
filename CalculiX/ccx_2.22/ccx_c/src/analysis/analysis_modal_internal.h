@@ -41,6 +41,7 @@ typedef struct CcxModalLoopContext {
     int store_energy;                 /* 是否保存节点应变能快照。 */
     double initial_step;              /* 初始时间增量。 */
     double period;                    /* 分析步总时间（稳态名义 1e10）。 */
+    const CcxTimePointSet *timepoints; /* 合并后的时间点集合，NULL 表示无。 */
 } CcxModalLoopContext;
 
 void ccx_modal_project_forces(const CcxEigenResult *modes,

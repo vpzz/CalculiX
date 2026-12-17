@@ -50,7 +50,9 @@ void ccx_analysis_spec_free(CcxAnalysisSpec *spec)
         free(spec->previous_modal_dynamic.modal_damping_ranges);
         free(spec->previous_modal_dynamic.loads);
         free(spec->previous_modal_dynamic.dloads);
+        free(spec->previous_modal_dynamic.node_print_requests);
     }
+    free(spec->preload_print.node_print_requests);
     free(spec->temperatures);
     free(spec->preload_loads);
     free(spec->preload_dloads);
@@ -123,6 +125,8 @@ void ccx_analysis_modal_step_snapshot(CcxModalDynamicStep *step,
     step->el_file_frequency = spec->el_file_frequency;
     memcpy(step->el_file_elset, spec->el_file_elset,
            sizeof(step->el_file_elset));
+    memcpy(step->el_file_nset, spec->el_file_nset,
+           sizeof(step->el_file_nset));
     step->node_print_u = spec->node_print_u;
     step->node_print_rot = spec->node_print_rot;
     step->node_print_nt = spec->node_print_nt;
@@ -219,6 +223,11 @@ void ccx_analysis_modal_step_apply(CcxAnalysisSpec *target,
     target->el_file_frequency = step->el_file_frequency;
     memcpy(target->el_file_elset, step->el_file_elset,
            sizeof(target->el_file_elset));
+    memcpy(target->el_file_nset, step->el_file_nset,
+           sizeof(target->el_file_nset));
+    target->node_print_requests = step->node_print_requests;
+    target->node_print_request_count = step->node_print_request_count;
+    target->node_print_request_capacity = step->node_print_request_capacity;
     target->node_print_u = step->node_print_u;
     target->node_print_rot = step->node_print_rot;
     target->node_print_nt = step->node_print_nt;

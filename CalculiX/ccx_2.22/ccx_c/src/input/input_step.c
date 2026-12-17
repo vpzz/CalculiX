@@ -391,6 +391,58 @@ int parse_modal_dynamic_data(CcxParserState *state, char *fields[], int count)
  * state：解析器状态。
  * 返回值：成功返回 CCX_OK，内存不足返回 CCX_ERR_MEMORY。
  */
+/*
+ * 深拷贝当前分析步的多个 *NODE PRINT 请求到目标数组，供预载或前一模态
+ * 动力步快照独立保存。error：错误对象；返回值：成功 CCX_OK，否则内存不足。
+ */
+static int copy_node_print_requests(CcxNodePrintRequest **dest,
+                                    ccx_int *dest_count,
+                                    size_t *dest_capacity,
+                                    const CcxAnalysisSpec *spec,
+                                    CcxError *error)
+{
+    ccx_int count = spec->node_print_request_count;
+
+    free(*dest);
+    *dest = NULL;
+    *dest_count = 0;
+    *dest_capacity = 0;
+    if (count <= 0) {
+        return CCX_OK;
+    }
+    *dest = (CcxNodePrintRequest *)malloc(
+        (size_t)count * sizeof(**dest));
+    if (*dest == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "分配节点打印请求快照失败");
+        return error->code;
+    }
+    memcpy(*dest, spec->node_print_requests,
+           (size_t)count * sizeof(**dest));
+    *dest_count = count;
+    *dest_capacity = (size_t)count;
+    return CCX_OK;
+}
+
+/*
+ * 判断分析请求的节点打印块中是否任一块引用 TIME POINTS 集合。
+ * spec：分析请求。返回值：存在引用返回 1，否则返回 0。
+ */
+static int node_print_requests_have_timepoints(const CcxAnalysisSpec *spec)
+{
+    ccx_int i;
+
+    if (spec->node_print_request_count > 0) {
+        for (i = 0; i < spec->node_print_request_count; ++i) {
+            if (spec->node_print_requests[i].timepoints[0] != '\0') {
+                return 1;
+            }
+        }
+        return 0;
+    }
+    return spec->node_print_timepoints[0] != '\0' ? 1 : 0;
+}
+
 static int snapshot_preload(CcxParserState *state)
 {
     CcxAnalysisSpec *spec = state->spec;
@@ -505,6 +557,14 @@ static int snapshot_preload(CcxParserState *state)
     memcpy(spec->preload_print.contact_print_nset,
            spec->contact_print_nset,
            sizeof(spec->preload_print.contact_print_nset));
+    status = copy_node_print_requests(
+        &spec->preload_print.node_print_requests,
+        &spec->preload_print.node_print_request_count,
+        &spec->preload_print.node_print_request_capacity, spec,
+        state->error);
+    if (status != CCX_OK) {
+        return status;
+    }
     spec->preload_print.step_time = spec->step_time;
     spec->has_preload = 1;
     return CCX_OK;
@@ -539,12 +599,21 @@ static int snapshot_modal_dynamic(CcxParserState *state)
                       "*BOUNDARY,AMPLITUDE");
         return state->error->code;
     }
-    if (spec->node_print_timepoints[0] != '\0') {
+    if (node_print_requests_have_timepoints(spec)) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                       "多步模态动力暂不支持 *NODE PRINT,TIMEPOINTS");
         return state->error->code;
     }
     ccx_analysis_modal_step_snapshot(step, spec);
+    {
+        int copy_status = copy_node_print_requests(
+            &step->node_print_requests, &step->node_print_request_count,
+            &step->node_print_request_capacity, spec, state->error);
+        if (copy_status != CCX_OK) {
+            memset(step, 0, sizeof(*step));
+            return copy_status;
+        }
+    }
     if (spec->modal_damping_range_count > 0) {
         ranges = (CcxModalDampingRange *)malloc(
             (size_t)spec->modal_damping_range_count * sizeof(*ranges));
@@ -565,6 +634,7 @@ static int snapshot_modal_dynamic(CcxParserState *state)
                                   sizeof(*loads));
         if (loads == NULL) {
             free(step->modal_damping_ranges);
+            free(step->node_print_requests);
             memset(step, 0, sizeof(*step));
             ccx_error_set(state->error, CCX_ERR_MEMORY, state->line,
                           "分配模态动力载荷快照失败");
@@ -581,6 +651,7 @@ static int snapshot_modal_dynamic(CcxParserState *state)
         if (dloads == NULL) {
             free(step->loads);
             free(step->modal_damping_ranges);
+            free(step->node_print_requests);
             memset(step, 0, sizeof(*step));
             ccx_error_set(state->error, CCX_ERR_MEMORY, state->line,
                           "分配模态动力分布载荷快照失败");
@@ -623,6 +694,7 @@ static void reset_second_step_requests(CcxParserState *state)
     spec->el_file_ener = 0;
     spec->el_file_frequency = 1;
     spec->el_file_elset[0] = '\0';
+    spec->el_file_nset[0] = '\0';
     spec->node_print_u = 0;
     spec->node_print_rot = 0;
     spec->node_print_nt = 0;
@@ -920,6 +992,7 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
     state->spec->static_max_increment = 1.0;
     state->spec->static_direct = 0;
     state->spec->step_time = 1.0;
+    state->output_frequency_last = 1.0;
     begin_block(state, BLOCK_STEP);
     return CCX_OK;
 }

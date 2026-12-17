@@ -319,7 +319,8 @@ failure:
  * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
  */
 static int write_frd_stress(const CcxModel *model, const CcxStaticResult *result,
-                            FILE *file, CcxError *error)
+                            const CcxFrdNodeSelection *selection, FILE *file,
+                            CcxError *error)
 {
     size_t i;
     const double *stress;
@@ -335,7 +336,8 @@ static int write_frd_stress(const CcxModel *model, const CcxStaticResult *result
     }
     for (i = 0; i < (size_t)model->node_count; ++i) {
         stress = &result->nodal_stress[i * 6];
-        if (model->nodes[i].internal) {
+        if (model->nodes[i].internal ||
+            !ccx_frd_selection_contains(selection, i)) {
             continue;
         }
         if (write_text(file, " -1%10" PRId64 "%12.5E%12.5E%12.5E%12.5E"
@@ -362,7 +364,8 @@ failure:
  * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
  */
 static int write_frd_pe(const CcxModel *model, const CcxStaticResult *result,
-                        FILE *file, CcxError *error)
+                        const CcxFrdNodeSelection *selection, FILE *file,
+                        CcxError *error)
 {
     size_t i;
 
@@ -372,7 +375,8 @@ static int write_frd_pe(const CcxModel *model, const CcxStaticResult *result,
     }
     for (i = 0; i < (size_t)model->node_count; ++i) {
         double value = 0.0;
-        if (model->nodes[i].internal) {
+        if (model->nodes[i].internal ||
+            !ccx_frd_selection_contains(selection, i)) {
             continue;
         }
         if (result != NULL &&
@@ -481,7 +485,8 @@ failure:
  * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
  */
 static int write_frd_strain(const CcxModel *model, const CcxStaticResult *result,
-                            FILE *file, CcxError *error)
+                            const CcxFrdNodeSelection *selection, FILE *file,
+                            CcxError *error)
 {
     size_t i;
     const double *strain;
@@ -497,7 +502,8 @@ static int write_frd_strain(const CcxModel *model, const CcxStaticResult *result
     }
     for (i = 0; i < (size_t)model->node_count; ++i) {
         strain = &result->nodal_strain[i * 6];
-        if (model->nodes[i].internal) {
+        if (model->nodes[i].internal ||
+            !ccx_frd_selection_contains(selection, i)) {
             continue;
         }
         if (write_text(file, " -1%10" PRId64 "%12.5E%12.5E%12.5E%12.5E"
@@ -1302,13 +1308,13 @@ int write_frd_file(const CcxModel *model, const CcxAnalysisSpec *spec,
         }
     }
     if (spec->el_file_s) {
-        status = write_frd_stress(model, result, file, error);
+        status = write_frd_stress(model, result, NULL, file, error);
         if (status != CCX_OK) {
             return status;
         }
     }
     if (spec->el_file_e || spec->el_file_the) {
-        status = write_frd_strain(model, result, file, error);
+        status = write_frd_strain(model, result, NULL, file, error);
         if (status != CCX_OK) {
             return status;
         }
@@ -1332,7 +1338,7 @@ int write_frd_file(const CcxModel *model, const CcxAnalysisSpec *spec,
         }
     }
     if (spec->el_file_peeq) {
-        status = write_frd_pe(model, result, file, error);
+        status = write_frd_pe(model, result, NULL, file, error);
         if (status != CCX_OK) {
             return status;
         }
@@ -1366,15 +1372,16 @@ int write_frd_file(const CcxModel *model, const CcxAnalysisSpec *spec,
  * error：错误对象。返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
  */
 static int write_frd_dynamic_step_header(const CcxModel *model,
+                                         size_t node_count,
                                          ccx_int increment, double time,
                                          FILE *file, CcxError *error)
 {
+    (void)model;
     if (write_text(file, "    1PSTEP                         1%12" PRId64
                          "           1          \n", increment) == EOF ||
         write_text(file, "  100CL  101 %11.9f%12zu                     1"
                          "%12" PRId64 "           1\n",
-                   time, (size_t)ccx_model_output_node_count(model),
-                   increment) == EOF) {
+                   time, node_count, increment) == EOF) {
         ccx_error_set(error, CCX_ERR_IO, 0, "写入动力学 FRD 步长头失败");
         return error->code;
     }
@@ -1468,17 +1475,19 @@ failure:
  * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
  */
 static int write_frd_dynamic_energy(const CcxModel *model,
-                                    const double *energies, FILE *file,
-                                    CcxError *error)
+                                    const double *energies,
+                                    const CcxFrdNodeSelection *selection,
+                                    FILE *file, CcxError *error)
 {
     size_t i;
 
     if (write_text(file, " -4  ENER        1    1\n"
-                         " -5  ALL         1    2    0    0    1ALL\n") == EOF) {
+                         " -5  ENER        1    1    0    0\n") == EOF) {
         goto failure;
     }
     for (i = 0; i < (size_t)model->node_count; ++i) {
-        if (model->nodes[i].internal) {
+        if (model->nodes[i].internal ||
+            !ccx_frd_selection_contains(selection, i)) {
             continue;
         }
         if (write_text(file, " -1%10" PRId64 "%12.5E\n",
@@ -1548,6 +1557,38 @@ static void frd_dynamic_snapshot_spec(const CcxAnalysisSpec *spec,
 }
 
 /*
+ * 判断模型是否包含可由线性结果显示路径外推节点能量密度的单元类型。
+ * 旧程序动态 FRD ENER 块只外推这些结构单元的能量密度，弹簧/阻尼/质量
+ * 节点保持零；仅当模型完全由连接类单元组成时退回既有节点分配应变能。
+ * model：模型。返回值：存在可外推结构单元返回 1，否则返回 0。
+ */
+static int frd_model_has_energy_density_results(const CcxModel *model)
+{
+    size_t i;
+
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        const CcxElement *element = &model->elements[i];
+        const CcxElementTypeInfo *info;
+
+        if (element->removed) {
+            continue;
+        }
+        info = ccx_element_type_info(element->type);
+        if (info == NULL) {
+            continue;
+        }
+        if (info->category == CCX_CATEGORY_SOLID ||
+            info->category == CCX_CATEGORY_SHELL ||
+            info->category == CCX_CATEGORY_MEMBRANE ||
+            info->category == CCX_CATEGORY_BEAM ||
+            info->category == CCX_CATEGORY_TRUSS) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/*
  * 写出完整动态 FRD 文件，按输出频率遍历快照和节点/单元输出项。
  * 多步模态动力按快照所属分析步选择输出请求与频率。
  * model：模型；spec：分析请求；result：动态结果；file：输出文件；
@@ -1595,8 +1636,9 @@ int write_frd_dynamic_file(const CcxModel *model,
                   effective.el_file_e || effective.el_file_peeq;
         if (node_file && dynamic_output_due(increment, final_increment,
                                             effective.node_file_frequency)) {
-            status = write_frd_dynamic_step_header(model, increment, time,
-                                                   file, error);
+            status = write_frd_dynamic_step_header(
+                model, (size_t)ccx_model_output_node_count(model),
+                increment, time, file, error);
             if (status != CCX_OK) {
                 return status;
             }
@@ -1639,46 +1681,126 @@ int write_frd_dynamic_file(const CcxModel *model,
             dynamic_output_due(increment, final_increment,
                                effective.el_file_frequency)) {
             CcxStaticResult snapshot_result;
+            CcxFrdNodeSelection selection;
+            int filtered =
+                (effective.el_file_nset[0] != '\0' ||
+                 effective.el_file_elset[0] != '\0')
+                    ? 1
+                    : 0;
+            int use_density_energy =
+                effective.el_file_ener != 0 &&
+                frd_model_has_energy_density_results(model);
+            int need_result = effective.el_file_s || effective.el_file_e ||
+                              use_density_energy;
+            int has_result = 0;
 
-            status = write_frd_dynamic_step_header(model, increment, time,
-                                                   file, error);
+            memset(&selection, 0, sizeof(selection));
+            ccx_static_result_init(&snapshot_result);
+            status = ccx_frd_build_selection(
+                model, effective.el_file_nset, effective.el_file_elset,
+                &selection, error);
             if (status != CCX_OK) {
+                ccx_frd_selection_free(&selection);
                 return status;
             }
-            if (effective.el_file_ener) {
-                const double *energies = &result->dynamic_energies[
-                    (size_t)snapshot * (size_t)model->node_count];
-                status = write_frd_dynamic_energy(model, energies, file, error);
-                if (status != CCX_OK) {
-                    return status;
-                }
-            }
-            if (effective.el_file_s || effective.el_file_e) {
-                ccx_static_result_init(&snapshot_result);
+            if (need_result) {
                 status = ccx_analysis_evaluate_linear_results(
                     model, &effective, u, &snapshot_result, error);
                 if (status != CCX_OK) {
+                    ccx_frd_selection_free(&selection);
                     ccx_static_result_free(&snapshot_result);
                     return status;
                 }
-                if (effective.el_file_s) {
-                    status = write_frd_stress(model, &snapshot_result, file,
-                                              error);
+                has_result = 1;
+            }
+            if (filtered) {
+                if (effective.el_file_ener) {
+                    const double *energies = use_density_energy
+                                                 ? snapshot_result.nodal_energy_density
+                                                 : &result->dynamic_energies[
+                                                       (size_t)snapshot *
+                                                       (size_t)model->node_count];
+                    if (energies == NULL) {
+                        ccx_frd_selection_free(&selection);
+                        if (has_result) {
+                            ccx_static_result_free(&snapshot_result);
+                        }
+                        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                                      "动力 ENER 输出缺少能量数组");
+                        return error->code;
+                    }
+                    status = write_frd_dynamic_step_header(
+                        model, selection.count, increment, time, file, error);
+                    if (status == CCX_OK) {
+                        status = write_frd_dynamic_energy(
+                            model, energies, &selection, file, error);
+                    }
+                }
+                if (status == CCX_OK && effective.el_file_s) {
+                    status = write_frd_dynamic_step_header(
+                        model, selection.count, increment, time, file, error);
+                    if (status == CCX_OK) {
+                        status = write_frd_stress(model, &snapshot_result,
+                                                  &selection, file, error);
+                    }
                 }
                 if (status == CCX_OK && effective.el_file_e) {
-                    status = write_frd_strain(model, &snapshot_result, file,
-                                              error);
+                    status = write_frd_dynamic_step_header(
+                        model, selection.count, increment, time, file, error);
+                    if (status == CCX_OK) {
+                        status = write_frd_strain(model, &snapshot_result,
+                                                  &selection, file, error);
+                    }
                 }
-                ccx_static_result_free(&snapshot_result);
-                if (status != CCX_OK) {
-                    return status;
+                if (status == CCX_OK && effective.el_file_peeq) {
+                    status = write_frd_dynamic_step_header(
+                        model, selection.count, increment, time, file, error);
+                    if (status == CCX_OK) {
+                        status = write_frd_pe(model, NULL, &selection, file,
+                                              error);
+                    }
+                }
+            } else {
+                status = write_frd_dynamic_step_header(
+                    model, (size_t)ccx_model_output_node_count(model),
+                    increment, time, file, error);
+                if (status == CCX_OK && effective.el_file_ener) {
+                    const double *energies = use_density_energy
+                                                 ? snapshot_result.nodal_energy_density
+                                                 : &result->dynamic_energies[
+                                                       (size_t)snapshot *
+                                                       (size_t)model->node_count];
+                    if (energies == NULL) {
+                        ccx_frd_selection_free(&selection);
+                        if (has_result) {
+                            ccx_static_result_free(&snapshot_result);
+                        }
+                        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                                      "动力 ENER 输出缺少能量数组");
+                        return error->code;
+                    }
+                    status = write_frd_dynamic_energy(
+                        model, energies, &selection, file, error);
+                }
+                if (status == CCX_OK && effective.el_file_s) {
+                    status = write_frd_stress(model, &snapshot_result,
+                                              &selection, file, error);
+                }
+                if (status == CCX_OK && effective.el_file_e) {
+                    status = write_frd_strain(model, &snapshot_result,
+                                              &selection, file, error);
+                }
+                if (status == CCX_OK && effective.el_file_peeq) {
+                    status = write_frd_pe(model, NULL, &selection, file,
+                                          error);
                 }
             }
-            if (effective.el_file_peeq) {
-                status = write_frd_pe(model, NULL, file, error);
-                if (status != CCX_OK) {
-                    return status;
-                }
+            if (has_result) {
+                ccx_static_result_free(&snapshot_result);
+            }
+            ccx_frd_selection_free(&selection);
+            if (status != CCX_OK) {
+                return status;
             }
         }
     }
@@ -1824,15 +1946,15 @@ int write_frd_eigen_mode(const CcxModel *model,
         }
     }
     if (has_element && spec->el_file_s) {
-        status = write_frd_stress(model, &result->mode_results[mode], file,
-                                  error);
+        status = write_frd_stress(model, &result->mode_results[mode], NULL,
+                                  file, error);
         if (status != CCX_OK) {
             return status;
         }
     }
     if (has_element && spec->el_file_e) {
-        status = write_frd_strain(model, &result->mode_results[mode], file,
-                                  error);
+        status = write_frd_strain(model, &result->mode_results[mode], NULL,
+                                  file, error);
         if (status != CCX_OK) {
             return status;
         }

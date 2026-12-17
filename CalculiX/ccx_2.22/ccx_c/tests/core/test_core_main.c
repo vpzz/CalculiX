@@ -116,6 +116,9 @@ int main(int argc, char **argv)
     test_stage117_preload_perturbation_parser();
     test_stage119_boundary_empty_fields();
     test_stage119_pretension_combinations();
+    test_stage120_dynamic_multiblock_parser();
+    test_stage120_modal_preload_snapshot();
+    test_stage120_parser_errors();
     if (g_failures != 0) {
         fprintf(stderr, "模块测试失败：%d/%d 项检查未通过\n", g_failures,
                 g_checks);

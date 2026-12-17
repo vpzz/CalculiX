@@ -156,6 +156,9 @@ void test_modal_boundary_override_sdof(void);
 void test_equation_remove_dynamics(void);
 void test_boundary_op_dynamics(void);
 void test_stage117_preloaded_perturbation_modal(void);
+void test_stage120_dynamic_multiblock_output(void);
+void test_stage120_dynamic_elset_filter(void);
+void test_stage120_modal_timepoints_blocks(void);
 int run_steady_case(const char *name, const char *text, CcxModel *model,
                     CcxAnalysisSpec *spec, CcxSteadyStateResult *result,
                     CcxEigenResult *modes, CcxError *error);

@@ -108,6 +108,7 @@ COMMON_SOURCES = \
 	src/input/input_pretension.c \
 	src/output/output.c \
 	src/output/output_frd.c \
+	src/output/output_frd_select.c \
 	src/output/output_frd_steady.c \
 	src/output/output_dat.c \
 	src/output/output_section_print.c \
@@ -168,6 +169,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_stage115.c \
 	tests/core/test_core_stage117.c \
 	tests/core/test_core_stage119.c \
+	tests/core/test_core_stage120.c \
 	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_HEADER = tests/solids/test_solids_common.h
@@ -330,6 +332,7 @@ DYNAMICS_TEST_SOURCES = \
 	tests/dynamics/test_dynamics_boundary_op.c \
 	tests/dynamics/test_dynamics_modal_multistep.c \
 	tests/dynamics/test_dynamics_stage117.c \
+	tests/dynamics/test_dynamics_stage120.c \
 	tests/dynamics/test_dynamics_main.c
 DYNAMICS_TEST_BIN = $(TEST_DIR)/test_dynamics
 BEAM_SECTION_TEST_SOURCE = tests/beam_section/test_beam_section.c

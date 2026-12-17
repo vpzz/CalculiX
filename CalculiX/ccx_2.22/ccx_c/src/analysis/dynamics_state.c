@@ -435,7 +435,24 @@ ccx_int dyn_output_stride(const CcxAnalysisSpec *spec)
             stride = (stride == 0) ? frequency : dyn_gcd(stride, frequency);
         }
     }
-    if (node_print) {
+    if (spec->node_print_request_count > 0) {
+        ccx_int i;
+
+        for (i = 0; i < spec->node_print_request_count; ++i) {
+            const CcxNodePrintRequest *request =
+                &spec->node_print_requests[i];
+
+            /* 使用 TIMEPOINTS 的块由自适应时点网格控制快照，不参与步长。 */
+            if (request->timepoints[0] != '\0') {
+                continue;
+            }
+            frequency = (ccx_int)request->frequency;
+            if (frequency > 0) {
+                stride = (stride == 0) ? frequency
+                                       : dyn_gcd(stride, frequency);
+            }
+        }
+    } else if (node_print) {
         frequency = (ccx_int)spec->node_print_frequency;
         if (frequency > 0) {
             stride = (stride == 0) ? frequency : dyn_gcd(stride, frequency);

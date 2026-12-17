@@ -1288,3 +1288,12 @@
 - `*CONTACT PRINT,SET=`：接受兼容旧输入的节点集过滤选项并校验节点集存在，新增 `contact_print_nset`（同步模态步/预载快照/各分析请求复位），输出对节点面从节点与面面从面片任一节点属于该集合的状态过滤；无 `SET=` 时输出保持原行为。
 - 官方 `thread`：端到端运行成功（2408 节点、718 单元、4765 自由方程、0.999+0.001 两增量，最终时间 1.0），每个接触对总接触力均与参考节点 CLOAD 4000 N 平衡（FL_l/FL_u 与 NUT_fl/FL_NUT 分别 ±4000 N）；但与本项目二维精确轴对称 1D Gauss 面面接触片（每 3 节点线边 3 片，CDIS/CSTR 各 51 行，面号沿用输入 1/2/3）相比，旧程序将 CAX8 展开为三维模型并生成每单元面 56～168 个接触片（CDIS/CSTR 各 1248 行、面号内部重映射为 3/4/5），且参考切向位移全零而二维精确轴对称输出切向相对位移约 `1e-4`，块行数与离散结构不可逐行对齐；故保持 `compare_contact_examples.py`、`run_official_structures.sh` 与既有容差不改，不将 `thread` 计入自动比较。检索官方预紧算例仅 `thread` 含接触/绑定组合，其余 `pret1`～`pret7` 无接触/绑定。
 - 计数与回归：新增 `tests/core/test_core_stage119.c`（150 行）与 `tests/contact/test_contact_stage119.c`（245 行）并登记共享头/入口/`Makefile`；`test_core` 3523→3549（+26）、`test_contact` 1204→1294（+90），自建断言合计 53729→53845（+116），其余测试程序计数不变；官方算例保持 134 个、脚本实际 PASS 比较 277 项、`make test` 总 PASS 行 281（含阶段9集成检查 4 行）。普通干净构建、ASan/UBSan 完整 `make test` 与恢复普通干净构建再次完整 `make test` 均通过。
+
+## 阶段120 动力/模态动力多 *NODE PRINT 块与过滤 *EL FILE
+
+- 多 *NODE PRINT：`*DYNAMIC`（隐式/显式）与 `*MODAL DYNAMIC` 未结束分析步内允许按输入顺序定义多个 `*NODE PRINT` 块，请求记录 `CcxNodePrintRequest` 保存各自 `NSET=`、`U/V/ROT/RF/NT`、`FREQUENCY=`、`TOTALS`（既有静力/接触/稳态规则保持）和 `TIMEPOINTS=`；DAT 输出按块顺序在各自频率/时点写出分量与集合，单块/未过滤动力输出语义保持；既有静力多块（阶段109）、接触静力多块（阶段111）、稳态多块（阶段63）逻辑保留，频率/屈曲及其他非线性静力的重复定义限制不变。
+- 时间与频率：动力快照保存步长汇总所有节点打印块与其他输出频率的最大公约数；模态动力 `DIRECT=NO` 将各块 TIMEPOINTS 集合合并成升序去重时间点集合并作为积分强制落点，单集合路径零拷贝；每个块仅在自身时点（或最终步）输出，非时点块按自身频率或在时点网格上输出；预载/第二模态步快照深拷贝请求数组并在新步复位。
+- *EL FILE 过滤：动力/模态动力 `*EL FILE` 支持 `NSET=节点集` 或 `ELSET=单元集`（互斥），按所选节点或所选单元全部外部节点并集过滤 ENER/S/TOSTRAIN/PEEQ FRD 输出（跳过内部节点），支持与 `FREQUENCY=` 组合；过滤块按块写步头并使用选中节点数，未过滤路径保持既有行为；未知/空集合、NSET+ELSET、选项重复及静力/稳态不支持组合明确报错。
+- 频率兼容：过滤 `*EL FILE` 未显式给 FREQUENCY 时沿用步内最近显式输出频率（模拟旧程序共享 jout），未过滤 `*EL FILE` 默认 1 保持；多个 `*NODE PRINT` 块按请求分别使用各自频率（与旧程序共享单一 jout 的差异已记录）。
+- 动力 ENER 与官方算例：FRD ENER 块头对齐旧程序格式；含实体/壳/薄膜/梁/桁架时用快照位移外推节点能量密度，仅连接类单元模型保留节点分配应变能回退；新增 `compare_stage120_dynamics.py` 接入官方 `dashpot5`（多 U/V 块+NSET ENER）与 `dashpot6`（单块+DAMPING/RAYLEIGH）共 4 项 PASS；`beamimpdy1/1nodirect/2` 因既有隐式动力离散/增量/BETA 阻尼结果与参考不符跳过并记录，不放宽既有容差。
+- 测试与计数：新增 `tests/core/test_core_stage120.c`（198 行）与 `tests/dynamics/test_dynamics_stage120.c`（330 行）；`test_core` 3549→3574（+25）、`test_dynamics` 6853→6886（+33），合计 53845→53903（+58）；官方算例 134→136 个、脚本实际 PASS 比较 277→281 项、`make test` 总 PASS 行 281→285（含阶段9集成检查 4 行）。普通干净构建、ASan/UBSan 完整 `make test` 与恢复普通干净构建再次完整 `make test` 均通过。

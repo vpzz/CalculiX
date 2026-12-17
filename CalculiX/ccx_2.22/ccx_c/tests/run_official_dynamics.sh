@@ -139,3 +139,17 @@ mkdir -p "$OUTPUT_DIR"
 )
 python3 "$SCRIPT_DIR/compare_modal_dynamic_examples.py" beamdynamic2 \
     "$OFFICIAL_TEST_DIR/beamdynamic2.dat.ref" "$OUTPUT_DIR/beamdynamic2.dat"
+
+# 阶段120：动力多 NODE PRINT 块与过滤 EL FILE 的 dashpot5/dashpot6。
+for CASE in dashpot5 dashpot6; do
+    OUTPUT_DIR="$PROJECT_DIR/tests/output/dynamics/$CASE"
+    rm -rf "$OUTPUT_DIR"
+    mkdir -p "$OUTPUT_DIR"
+    (
+        cd "$OUTPUT_DIR"
+        "$CCX_C" "$OFFICIAL_TEST_DIR/$CASE.inp" > run.log
+    )
+    python3 "$SCRIPT_DIR/compare_stage120_dynamics.py" "$CASE" \
+        "$OFFICIAL_TEST_DIR/$CASE.dat.ref" "$OUTPUT_DIR/$CASE.dat" \
+        "$OFFICIAL_TEST_DIR/$CASE.frd.ref" "$OUTPUT_DIR/$CASE.frd"
+done

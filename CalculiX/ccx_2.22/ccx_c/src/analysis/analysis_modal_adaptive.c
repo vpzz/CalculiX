@@ -230,21 +230,13 @@ int ccx_modal_run_variable_loop(CcxModalLoopContext *loop,
     }
     tmin_norm = tmin_actual / period;
     tmax_norm = tmax_actual / period;
-    if (spec->node_print_timepoints[0] != '\0') {
-        ccx_int timepoint_index = ccx_analysis_spec_find_time_point_set(
-            spec, spec->node_print_timepoints);
-
-        if (timepoint_index == CCX_INDEX_NONE) {
-            ccx_error_set(error, CCX_ERR_INPUT, 0,
-                          "模态动力引用了未知的时间点集");
-            return error->code;
-        }
+    if (loop->timepoints != NULL) {
         if (!adaptive) {
             ccx_error_set(error, CCX_ERR_INPUT, 0,
                           "时间点输出仅支持 *MODAL DYNAMIC,DIRECT=NO");
             return error->code;
         }
-        timepoints = &spec->time_point_sets[timepoint_index];
+        timepoints = loop->timepoints;
         tp_count = timepoints->count;
     }
     if (adaptive) {
@@ -412,7 +404,9 @@ int ccx_modal_run_variable_loop(CcxModalLoopContext *loop,
                    (increment % loop->stride) == 0) ||
                   converged || step_end;
         } else if (tp_count > 0) {
-            due = (itp == 1) || step_end;
+            due = (itp == 1) || step_end ||
+                  (loop->stride > 0 &&
+                   (increment % loop->stride) == 0);
         } else {
             due = (loop->stride > 0 &&
                    (increment % loop->stride) == 0) ||

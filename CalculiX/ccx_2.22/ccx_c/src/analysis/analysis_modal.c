@@ -54,6 +54,7 @@ static void modal_clear_frequency_outputs(CcxAnalysisSpec *spec,
     spec->el_file_ener = 0;
     spec->el_file_frequency = 1;
     spec->el_file_elset[0] = '\0';
+    spec->el_file_nset[0] = '\0';
     spec->node_print_u = 0;
     spec->node_print_rot = 0;
     spec->node_print_nt = 0;
@@ -75,6 +76,7 @@ static void modal_clear_frequency_outputs(CcxAnalysisSpec *spec,
     spec->el_print_frequency = 1.0;
     spec->node_print_nset[0] = '\0';
     spec->node_print_timepoints[0] = '\0';
+    spec->node_print_request_count = 0;
     spec->el_print_elset[0] = '\0';
     spec->contact_file_cdisp = 0;
     spec->contact_file_cstress = 0;
@@ -1118,6 +1120,169 @@ static int modal_annotate_snapshots(CcxStaticResult *result,
  * max_step_out：输出本步增量数及实际最小/最大时间步；error：错误对象。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
  */
+/*
+ * 判断分析请求当前模态动力步的节点打印块是否引用 TIME POINTS 集合。
+ * spec：分析请求。返回值：存在引用返回 1，否则返回 0。
+ */
+static int modal_spec_has_timepoints(const CcxAnalysisSpec *spec)
+{
+    ccx_int i;
+
+    if (spec->node_print_request_count > 0) {
+        for (i = 0; i < spec->node_print_request_count; ++i) {
+            if (spec->node_print_requests[i].timepoints[0] != '\0') {
+                return 1;
+            }
+        }
+        return 0;
+    }
+    return spec->node_print_timepoints[0] != '\0' ? 1 : 0;
+}
+
+/*
+ * 判断模态动力步骤快照的节点打印请求是否引用 TIME POINTS 集合。
+ * step：模态动力步骤快照。返回值：存在引用返回 1，否则返回 0。
+ */
+static int modal_step_has_timepoints(const CcxModalDynamicStep *step)
+{
+    ccx_int i;
+
+    if (step->node_print_timepoints[0] != '\0') {
+        return 1;
+    }
+    if (step->node_print_request_count > 0 &&
+        step->node_print_requests != NULL) {
+        for (i = 0; i < step->node_print_request_count; ++i) {
+            if (step->node_print_requests[i].timepoints[0] != '\0') {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+/*
+ * qsort 升序比较两个 double 时间值。
+ * a、b：待比较元素地址。返回值：负数、零或正数。
+ */
+static int modal_compare_double(const void *a, const void *b)
+{
+    double va = *(const double *)a;
+    double vb = *(const double *)b;
+
+    if (va < vb) {
+        return -1;
+    }
+    if (va > vb) {
+        return 1;
+    }
+    return 0;
+}
+
+/*
+ * 汇总当前分析请求所有节点打印块引用的 TIME POINTS 集合为升序去重时间点
+ * 集合。单集合直接返回原集合指针；多集合合并到调用者提供的临时集合中。
+ * spec：分析请求；out：输出时间点集合指针（可为 NULL）；temp：临时集合；
+ * owned：输出 1 表示 temp.values 由调用者释放；error：错误对象。
+ * 返回值：成功返回 CCX_OK，引用未知集合或内存不足返回相应错误码。
+ */
+static int modal_collect_timepoints(const CcxAnalysisSpec *spec,
+                                    const CcxTimePointSet **out,
+                                    CcxTimePointSet *temp, int *owned,
+                                    CcxError *error)
+{
+    ccx_int i;
+    ccx_int total = 0;
+    ccx_int set_count = 0;
+    const CcxTimePointSet *first = NULL;
+    const CcxTimePointSet *sets[64];
+    ccx_int set_indices[64];
+    double *values = NULL;
+    ccx_int unique = 0;
+
+    memset(temp, 0, sizeof(*temp));
+    *out = NULL;
+    *owned = 0;
+    if (spec->node_print_request_count > 0) {
+        for (i = 0; i < spec->node_print_request_count; ++i) {
+            const char *name = spec->node_print_requests[i].timepoints;
+            ccx_int index;
+
+            if (name[0] == '\0') {
+                continue;
+            }
+            index = ccx_analysis_spec_find_time_point_set(spec, name);
+            if (index == CCX_INDEX_NONE) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "模态动力引用了未知的时间点集");
+                return error->code;
+            }
+            if (set_count >= 64) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "模态动力时间点集合数量过多");
+                return error->code;
+            }
+            sets[set_count] = &spec->time_point_sets[index];
+            set_indices[set_count] = index;
+            total += sets[set_count]->count;
+            ++set_count;
+        }
+    } else if (spec->node_print_timepoints[0] != '\0') {
+        ccx_int index = ccx_analysis_spec_find_time_point_set(
+            spec, spec->node_print_timepoints);
+
+        if (index == CCX_INDEX_NONE) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "模态动力引用了未知的时间点集");
+            return error->code;
+        }
+        sets[set_count] = &spec->time_point_sets[index];
+        set_indices[set_count] = index;
+        total = sets[set_count]->count;
+        set_count = 1;
+    }
+    (void)set_indices;
+    if (set_count == 0) {
+        return CCX_OK;
+    }
+    first = sets[0];
+    if (set_count == 1) {
+        *out = first;
+        return CCX_OK;
+    }
+    if (total <= 0) {
+        *out = first;
+        return CCX_OK;
+    }
+    values = (double *)malloc((size_t)total * sizeof(*values));
+    if (values == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "分配模态动力合并时间点数组失败");
+        return error->code;
+    }
+    total = 0;
+    for (i = 0; i < set_count; ++i) {
+        ccx_int j;
+
+        for (j = 0; j < sets[i]->count; ++j) {
+            values[total++] = sets[i]->values[j];
+        }
+    }
+    qsort(values, (size_t)total, sizeof(*values), modal_compare_double);
+    for (i = 0; i < total; ++i) {
+        if (unique == 0 || values[i] != values[unique - 1]) {
+            values[unique++] = values[i];
+        }
+    }
+    temp->values = values;
+    temp->count = unique;
+    temp->capacity = (size_t)total;
+    snprintf(temp->name, sizeof(temp->name), "COMBINED");
+    *out = temp;
+    *owned = 1;
+    return CCX_OK;
+}
+
 static int modal_run_step(const CcxModel *model,
                           const CcxAnalysisSpec *spec,
                           const CcxEigenResult *modes,
@@ -1161,6 +1326,9 @@ static int modal_run_step(const CcxModel *model,
     ccx_int max_increments;
     ccx_int stride;
     int store_energy;
+    const CcxTimePointSet *timepoints = NULL;
+    CcxTimePointSet temp_timepoints;
+    int timepoints_owned = 0;
     int has_base_motion;
     int base_rayleigh_damping = 1;
     double base_rayleigh_alpha = 0.0;
@@ -1309,6 +1477,18 @@ static int modal_run_step(const CcxModel *model,
                          : 100000;
     stride = dyn_output_stride(spec);
     store_energy = spec->el_file_ener;
+    status = modal_collect_timepoints(spec, &timepoints, &temp_timepoints,
+                                      &timepoints_owned, error);
+    if (status != CCX_OK) {
+        goto cleanup;
+    }
+    if (timepoints != NULL && timepoints->count > 0 &&
+        (spec->modal_dynamic_direct != 0 || spec->modal_dynamic_steady)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "时间点输出仅支持 *MODAL DYNAMIC,DIRECT=NO");
+        status = error->code;
+        goto cleanup;
+    }
     if (spec->modal_dynamic_direct == 0 || spec->modal_dynamic_steady) {
         CcxModalLoopContext loop;
 
@@ -1340,6 +1520,7 @@ static int modal_run_step(const CcxModel *model,
         loop.store_energy = store_energy;
         loop.initial_step = initial_step;
         loop.period = period;
+        loop.timepoints = timepoints;
         status = ccx_modal_run_variable_loop(&loop, &increment, &min_step,
                                              &max_step, error);
         if (status != CCX_OK) {
@@ -1452,6 +1633,9 @@ static int modal_run_step(const CcxModel *model,
     status = CCX_OK;
 
 cleanup:
+    if (timepoints_owned) {
+        free(temp_timepoints.values);
+    }
     free(zeta);
     free(a);
     free(f1);
@@ -1578,7 +1762,7 @@ int ccx_analyze_modal_dynamic(const CcxModel *model,
         if (spec->modal_dynamic_direct == 0 || spec->modal_dynamic_steady ||
             spec->steady_base_motion_count > 0 ||
             spec->steady_boundary_override_count > 0 ||
-            spec->node_print_timepoints[0] != '\0') {
+            modal_spec_has_timepoints(spec)) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                           "多步模态动力的第二个模态动力步仅支持固定步长且"
                           "不支持 *BASE MOTION、步内 *BOUNDARY,AMPLITUDE 或 "
@@ -1590,7 +1774,7 @@ int ccx_analyze_modal_dynamic(const CcxModel *model,
             previous->modal_dynamic_steady ||
             previous->steady_base_motion_count > 0 ||
             previous->steady_boundary_override_count > 0 ||
-            previous->node_print_timepoints[0] != '\0') {
+            modal_step_has_timepoints(previous)) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                           "多步模态动力的第一个模态动力步仅支持固定步长且"
                           "不支持 *BASE MOTION、步内 *BOUNDARY,AMPLITUDE 或 "

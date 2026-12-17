@@ -94,6 +94,9 @@ int main(int argc, char *argv[])
     test_equation_remove_dynamics();
     test_boundary_op_dynamics();
     test_stage117_preloaded_perturbation_modal();
+    test_stage120_dynamic_multiblock_output();
+    test_stage120_dynamic_elset_filter();
+    test_stage120_modal_timepoints_blocks();
     if (g_dyn_failures == 0) {
         printf("结构动力学测试通过：%d 项检查\n", g_dyn_checks);
     } else {

@@ -3,6 +3,7 @@
  */
 
 #include "output_internal.h"
+#include <math.h>
 
 /*
  * 判断某增量是否达到指定输出频率；频率为 0 时只在最终增量输出。
@@ -361,6 +362,150 @@ static void dynamic_snapshot_spec(const CcxAnalysisSpec *spec,
 }
 
 /*
+ * 判断节点打印请求是否至少包含一个输出分量。
+ * request：节点打印请求。返回值：包含返回 1，否则返回 0。
+ */
+static int dynamic_request_has_component(const CcxNodePrintRequest *request)
+{
+    return (request->u || request->rot || request->nt || request->v ||
+            request->rf) ? 1 : 0;
+}
+
+/*
+ * 计算模态动力快照的局部分析步时间，扣除预载或多步累计时间偏移。
+ * spec：分析请求；step_number：快照分析步号；time：累计时间。
+ * 返回值：局部分析步时间。
+ */
+static double dynamic_snapshot_local_time(const CcxAnalysisSpec *spec,
+                                          int step_number, double time)
+{
+    double offset = 0.0;
+
+    if (spec->has_previous_modal_dynamic && step_number == 3) {
+        offset = spec->previous_modal_dynamic.modal_dynamic_time_period;
+    } else if (spec->has_preload && step_number == 3) {
+        offset = spec->preload_print.step_time;
+    }
+    return time - offset;
+}
+
+/*
+ * 判断节点打印请求在给定快照是否应输出。含 TIMEPOINTS 的块在时间点匹配
+ * 或最终步时输出；无 TIMEPOINTS 的块在存在时间点网格时随该网格输出，
+ * 否则按各自 FREQUENCY 与动态输出规则判定。
+ * spec：分析请求；request：节点打印请求；increment、final_increment：
+ * 当前与最终增量；local_time：局部分析步时间；period：分析步总时间；
+ * step_has_timepoints：本步是否存在时间点块；due：输出是否选中；
+ * error：错误对象。返回值：成功 CCX_OK，时间点集缺失返回错误码。
+ */
+static int dynamic_node_request_due(const CcxAnalysisSpec *spec,
+                                    const CcxNodePrintRequest *request,
+                                    ccx_int increment,
+                                    ccx_int final_increment,
+                                    double local_time, double period,
+                                    int step_has_timepoints, int *due,
+                                    CcxError *error)
+{
+    *due = 0;
+    if (!dynamic_request_has_component(request)) {
+        return CCX_OK;
+    }
+    if (request->timepoints[0] != '\0') {
+        ccx_int index = ccx_analysis_spec_find_time_point_set(
+            spec, request->timepoints);
+        const CcxTimePointSet *set;
+        ccx_int i;
+
+        if (index == CCX_INDEX_NONE) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "节点打印引用了未知的时间点集：%s",
+                          request->timepoints);
+            return error->code;
+        }
+        set = &spec->time_point_sets[index];
+        if (increment == final_increment) {
+            *due = 1;
+            return CCX_OK;
+        }
+        for (i = 0; i < set->count; ++i) {
+            double value = set->values[i];
+            double tolerance = 1.0e-10 * (fabs(value) + fabs(period)) +
+                               1.0e-18;
+
+            if (fabs(local_time - value) <= tolerance) {
+                *due = 1;
+                break;
+            }
+        }
+        return CCX_OK;
+    }
+    if (step_has_timepoints) {
+        *due = (increment == final_increment ||
+                request->frequency > 0.5)
+                   ? 1
+                   : 0;
+        return CCX_OK;
+    }
+    *due = dynamic_output_due(increment, final_increment,
+                              (int)request->frequency);
+    return CCX_OK;
+}
+
+/*
+ * 判断动态/模态动力步是否存在任何使用 TIMEPOINTS 的节点打印块。
+ * spec：分析请求；requests：节点打印请求数组；count：请求数量。
+ * 返回值：存在返回 1，否则返回 0。
+ */
+static int dynamic_step_has_timepoints(const CcxAnalysisSpec *spec,
+                                       const CcxNodePrintRequest *requests,
+                                       ccx_int count)
+{
+    ccx_int i;
+
+    for (i = 0; i < count; ++i) {
+        if (requests[i].timepoints[0] != '\0') {
+            return 1;
+        }
+    }
+    if (count == 0 && spec->node_print_timepoints[0] != '\0') {
+        return 1;
+    }
+    return 0;
+}
+
+/*
+ * 获取当前有效输出配置的节点打印请求列表；解析得到的多块请求优先，
+ * 无请求数组时把单块字段包装为一条临时请求以保持手工构造 spec 的兼容。
+ * spec：分析请求；single：单块回退存储；requests：输出请求指针；
+ * count：输出请求数量。
+ */
+static void dynamic_node_print_list(const CcxAnalysisSpec *spec,
+                                    CcxNodePrintRequest *single,
+                                    const CcxNodePrintRequest **requests,
+                                    ccx_int *count)
+{
+    if (spec->node_print_request_count > 0 &&
+        spec->node_print_requests != NULL) {
+        *requests = spec->node_print_requests;
+        *count = spec->node_print_request_count;
+        return;
+    }
+    memset(single, 0, sizeof(*single));
+    single->u = spec->node_print_u;
+    single->rot = spec->node_print_rot;
+    single->nt = spec->node_print_nt;
+    single->v = spec->node_print_v;
+    single->rf = spec->node_print_rf;
+    single->totals = spec->node_print_totals;
+    single->frequency = spec->node_print_frequency;
+    memcpy(single->nset, spec->node_print_nset, sizeof(single->nset));
+    memcpy(single->timepoints, spec->node_print_timepoints,
+           sizeof(single->timepoints));
+    *requests = single;
+    *count = 1;
+}
+
+/*
  * 写出动态分析的 DAT 文件，按节点打印频率输出位移、转角、速度、反力和节点
  * 温度块，按单元打印频率输出各时刻由快照位移计算的积分点应变、应力、离心力
  * 和零等效塑性应变块。多步模态动力按快照所属分析步选择输出请求与频率。
@@ -385,32 +530,54 @@ int write_dat_dynamic_file(const CcxModel *model,
         ccx_int final_increment =
             dynamic_step_final_increment(result, step_number);
         CcxAnalysisSpec effective;
-        int node_frequency;
         int el_frequency;
-        int node_print;
         int el_print;
-        int node_due;
+        int node_any_due = 0;
         int el_due;
+        int step_has_tps;
         int status;
+        CcxNodePrintRequest single_request;
+        const CcxNodePrintRequest *requests = NULL;
+        ccx_int request_count = 0;
+        ccx_int request_index;
+        double local_time;
+        double period;
 
         dynamic_snapshot_spec(spec, step_number, &effective);
-        node_frequency = (int)effective.node_print_frequency;
+        dynamic_node_print_list(&effective, &single_request, &requests,
+                                &request_count);
         el_frequency = (int)effective.el_print_frequency;
-        node_print = effective.node_print_u || effective.node_print_rot ||
-                     effective.node_print_nt || effective.node_print_v ||
-                     effective.node_print_rf;
         el_print = effective.el_print_e || effective.el_print_s ||
                    effective.el_print_me ||
                    effective.el_print_cent || effective.el_print_peeq ||
                    effective.el_print_else || effective.el_print_elke ||
                    effective.el_print_evol;
-        node_due = node_print &&
-                   dynamic_output_due(increment, final_increment,
-                                      node_frequency);
         el_due = el_print &&
                  dynamic_output_due(increment, final_increment,
                                     el_frequency);
-        if (!node_due && !el_due) {
+        step_has_tps = dynamic_step_has_timepoints(
+            &effective, requests, request_count);
+        local_time = dynamic_snapshot_local_time(&effective, step_number,
+                                                 time);
+        period = (effective.modal_dynamic_time_period > 0.0)
+                     ? effective.modal_dynamic_time_period
+                     : 1.0;
+        for (request_index = 0; request_index < request_count;
+             ++request_index) {
+            int due = 0;
+
+            status = dynamic_node_request_due(
+                &effective, &requests[request_index], increment,
+                final_increment, local_time, period, step_has_tps, &due,
+                error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            if (due) {
+                node_any_due = 1;
+            }
+        }
+        if (!node_any_due && !el_due) {
             continue;
         }
         if (write_text(file,
@@ -420,49 +587,75 @@ int write_dat_dynamic_file(const CcxModel *model,
             ccx_error_set(error, CCX_ERR_IO, 0, "写入动态 .dat 步长头失败");
             return error->code;
         }
-        if (node_due && effective.node_print_u) {
-            status = write_dat_dynamic_nodal_block(
-                model, &effective, u, time,
-                "displacements (vx,vy,vz)",
-                "        node            vx            vy            vz",
-                file, error);
+        for (request_index = 0; request_index < request_count;
+             ++request_index) {
+            const CcxNodePrintRequest *request = &requests[request_index];
+            CcxAnalysisSpec local = effective;
+            int due = 0;
+
+            status = dynamic_node_request_due(
+                &effective, request, increment, final_increment, local_time,
+                period, step_has_tps, &due, error);
             if (status != CCX_OK) {
                 return status;
             }
-        }
-        if (node_due && effective.node_print_rot) {
-            status = write_dat_rotation_values(model, &effective, u, 6, 3,
-                                               time,
-                                               file, error);
-            if (status != CCX_OK) {
-                return status;
+            if (!due) {
+                continue;
             }
-        }
-        if (node_due && effective.node_print_v) {
-            status = write_dat_dynamic_nodal_block(
-                model, &effective, v, time,
-                "velocities (vx,vy,vz)",
-                "        node            vx            vy            vz",
-                file, error);
-            if (status != CCX_OK) {
-                return status;
+            local.node_print_u = request->u;
+            local.node_print_rot = request->rot;
+            local.node_print_nt = request->nt;
+            local.node_print_v = request->v;
+            local.node_print_rf = request->rf;
+            local.node_print_totals = request->totals;
+            local.node_print_frequency = request->frequency;
+            memcpy(local.node_print_nset, request->nset,
+                   sizeof(local.node_print_nset));
+            memcpy(local.node_print_timepoints, request->timepoints,
+                   sizeof(local.node_print_timepoints));
+            if (local.node_print_u) {
+                status = write_dat_dynamic_nodal_block(
+                    model, &local, u, time,
+                    "displacements (vx,vy,vz)",
+                    "        node            vx            vy            vz",
+                    file, error);
+                if (status != CCX_OK) {
+                    return status;
+                }
             }
-        }
-        if (node_due && effective.node_print_rf) {
-            status = write_dat_dynamic_nodal_block(
-                model, &effective, r, time,
-                "forces (fx,fy,fz)",
-                "        node            fx            fy            fz",
-                file, error);
-            if (status != CCX_OK) {
-                return status;
+            if (local.node_print_rot) {
+                status = write_dat_rotation_values(model, &local, u, 6, 3,
+                                                   time, file, error);
+                if (status != CCX_OK) {
+                    return status;
+                }
             }
-        }
-        if (node_due && effective.node_print_nt) {
-            status = write_dat_temperature(model, &effective, time, 1, file,
-                                           error);
-            if (status != CCX_OK) {
-                return status;
+            if (local.node_print_v) {
+                status = write_dat_dynamic_nodal_block(
+                    model, &local, v, time,
+                    "velocities (vx,vy,vz)",
+                    "        node            vx            vy            vz",
+                    file, error);
+                if (status != CCX_OK) {
+                    return status;
+                }
+            }
+            if (local.node_print_rf) {
+                status = write_dat_dynamic_nodal_block(
+                    model, &local, r, time,
+                    "forces (fx,fy,fz)",
+                    "        node            fx            fy            fz",
+                    file, error);
+                if (status != CCX_OK) {
+                    return status;
+                }
+            }
+            if (local.node_print_nt) {
+                status = write_dat_temperature(model, &local, time, 1, file,
+                                               error);
+                if (status != CCX_OK) {
+                    return status;
+                }
             }
         }
         if (el_due) {

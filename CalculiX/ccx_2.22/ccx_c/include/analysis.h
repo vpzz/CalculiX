@@ -35,10 +35,28 @@ typedef struct CcxModalDampingRange {
 } CcxModalDampingRange;
 
 /*
+ * 动力或模态动力步内多个 *NODE PRINT 请求记录，保持输入顺序。
+ * nset 为节点集合名称（空串表示全部节点）；u/rot/nt/v/rf 为输出分量；
+ * totals 为反力总计模式：0 无、1 TOTALS=YES、2 TOTALS=ONLY；
+ * frequency 为打印频率；timepoints 为时间点集名称。
+ */
+typedef struct CcxNodePrintRequest {
+    char nset[CCX_NAME_MAX];
+    int u;
+    int rot;
+    int nt;
+    int v;
+    int rf;
+    int totals;
+    double frequency;
+    char timepoints[CCX_NAME_MAX];
+} CcxNodePrintRequest;
+
+/*
  * 单个 *MODAL DYNAMIC 分析步的配置快照。
  * 在多步模态动力中保存前一模态动力步的时间控制、阻尼、载荷和输出请求，
- * 避免打开下一 *STEP 时单步字段重置导致第一步配置丢失。loads、dloads 与
- * modal_damping_ranges 由分析请求拥有并在释放时释放。
+ * 避免打开下一 *STEP 时单步字段重置导致第一步配置丢失。loads、dloads、
+ * modal_damping_ranges 与 node_print_requests 由分析请求拥有并在释放时释放。
  */
 typedef struct CcxModalDynamicStep {
     int modal_dynamic_direct;                   /* 是否固定步长。 */
@@ -81,6 +99,7 @@ typedef struct CcxModalDynamicStep {
     int el_file_ener;                           /* 单元文件应变能请求。 */
     int el_file_frequency;                      /* 单元文件输出频率。 */
     char el_file_elset[CCX_NAME_MAX];           /* 单元文件集合过滤。 */
+    char el_file_nset[CCX_NAME_MAX];            /* 单元文件节点集合过滤。 */
     int node_print_u;                           /* 节点打印位移请求。 */
     int node_print_rot;                         /* 节点打印转角请求。 */
     int node_print_nt;                          /* 节点打印温度请求。 */
@@ -90,6 +109,9 @@ typedef struct CcxModalDynamicStep {
     double node_print_frequency;                /* 节点打印频率。 */
     char node_print_nset[CCX_NAME_MAX];         /* 节点打印集合。 */
     char node_print_timepoints[CCX_NAME_MAX];   /* 节点打印时间点集名称。 */
+    CcxNodePrintRequest *node_print_requests;   /* 本步多个 *NODE PRINT 请求快照。 */
+    ccx_int node_print_request_count;           /* 节点打印请求快照数量。 */
+    size_t node_print_request_capacity;         /* 节点打印请求快照容量。 */
     int el_print_s;                             /* 单元打印应力请求。 */
     int el_print_e;                             /* 单元打印应变请求。 */
     int el_print_me;                            /* 单元打印机械应变请求。 */
@@ -133,24 +155,6 @@ typedef struct CcxSteadyNodePrint {
     int rot;                          /* 是否打印转角 ROT。 */
     int rf;                           /* 是否打印反力 RF。 */
 } CcxSteadyNodePrint;
-
-/*
- * 线性静力步内多个 *NODE PRINT 请求记录，保持输入顺序。
- * nset 为节点集合名称（空串表示全部节点）；u/rot/nt/v/rf 为输出分量；
- * totals 为反力总计模式：0 无、1 TOTALS=YES、2 TOTALS=ONLY；
- * frequency 为打印频率；timepoints 为时间点集名称。
- */
-typedef struct CcxNodePrintRequest {
-    char nset[CCX_NAME_MAX];
-    int u;
-    int rot;
-    int nt;
-    int v;
-    int rf;
-    int totals;
-    double frequency;
-    char timepoints[CCX_NAME_MAX];
-} CcxNodePrintRequest;
 
 /*
  * 稳态频响步内 *BOUNDARY 指定的简谐非零指定位移覆盖记录。
@@ -227,6 +231,9 @@ typedef struct CcxPreloadPrintSpec {
     char contact_print_slave[CCX_NAME_MAX];     /* 预载步接触从面过滤。 */
     char contact_print_master[CCX_NAME_MAX];    /* 预载步接触主面过滤。 */
     char contact_print_nset[CCX_NAME_MAX];      /* 预载步接触打印节点集过滤。 */
+    CcxNodePrintRequest *node_print_requests;   /* 预载步多个 *NODE PRINT 请求深拷贝。 */
+    ccx_int node_print_request_count;           /* 预载步节点打印请求数量。 */
+    size_t node_print_request_capacity;         /* 预载步节点打印请求容量。 */
     double step_time;                           /* 预载步保存的分析步时间。 */
 } CcxPreloadPrintSpec;
 
@@ -276,7 +283,8 @@ typedef struct CcxAnalysisSpec {
     int el_file_phs;                            /* 是否输出稳态频响节点应力幅值/相位到 FRD。 */
     int el_file_peeq;                           /* 是否输出节点平均等效塑性应变到 FRD（动力按零）。 */
     int el_file_noe;                            /* *EL FILE 是否请求节点外推。 */
-    char el_file_elset[CCX_NAME_MAX];           /* 稳态频响 *EL FILE 单元过滤集合，空串表示全部。 */
+    char el_file_elset[CCX_NAME_MAX];           /* *EL FILE 单元过滤集合，空串表示全部。 */
+    char el_file_nset[CCX_NAME_MAX];            /* 动力/模态动力 *EL FILE 节点过滤集合，空串表示全部。 */
 
     int el_print_s;                             /* 是否在 DAT 打印积分点应力。 */
     int el_print_e;                             /* 是否在 DAT 打印积分点总应变。 */
@@ -299,7 +307,7 @@ typedef struct CcxAnalysisSpec {
     int node_print_totals;                      /* 节点反力总计模式：0 无、1 YES、2 ONLY。 */
     double node_print_frequency;                /* 节点打印频率。 */
     char node_print_nset[CCX_NAME_MAX];         /* 节点打印集合，空串表示全部。 */
-    CcxNodePrintRequest *node_print_requests;   /* 线性静力多个 *NODE PRINT 请求。 */
+    CcxNodePrintRequest *node_print_requests;   /* 静力/动力多个 *NODE PRINT 请求。 */
     ccx_int node_print_request_count;           /* 节点打印请求数量。 */
     size_t node_print_request_capacity;         /* 节点打印请求数组容量。 */
     CcxSteadyNodePrint *steady_node_prints;     /* 稳态频响多个 *NODE PRINT 块请求。 */

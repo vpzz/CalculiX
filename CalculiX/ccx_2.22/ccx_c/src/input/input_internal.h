@@ -197,6 +197,7 @@ typedef struct CcxParserState {
     int el_print_seen;                                    /* 是否已出现 *EL PRINT。 */
     int contact_print_seen;                               /* 是否已出现 *CONTACT PRINT。 */
     int contact_file_seen;                                /* 是否已出现 *CONTACT FILE。 */
+    double output_frequency_last;                         /* 最近显式输出 FREQUENCY，模拟旧程序共享 jout。 */
     ccx_int equation_expected;                            /* 当前方程期待的总项数，0 表示等待下一方程。 */
     ccx_int equation_collected;                           /* 当前方程已读取的项数。 */
     CcxMpcTerm equation_terms[CCX_EQUATION_TERM_MAX];     /* 当前方程项缓存。 */

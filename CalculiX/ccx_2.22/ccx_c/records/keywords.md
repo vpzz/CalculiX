@@ -406,3 +406,9 @@
 - `*BOUNDARY`：逗号分隔数据行保留空字段并按旧程序语义解析，`节点或集合,起始自由度,,数值`（第三字段空）表示终止自由度等于起始自由度并读取第四字段数值；空/空白第三字段与第四字段省略或为空时终止自由度默认起始值、数值默认 0；兼容末尾逗号与 `节点,自由度,,`；空节点/集合名、空起始自由度、非整数自由度、非有限或非法数值、超过 4 个非空字段继续明确报错；不含逗号的数据行沿用既有空白/逗号切分规则。
 - `*PRE-TENSION SECTION`：允许单个 `SURFACE=`（三维/二维实体面）或 `ELEMENT=`（B31/B31R 梁）预紧截面与既有三维/二维节点-面/面-面接触、`*TIE`、TIED 接触对、`*EQUATION`、参考节点 `*CLOAD`/`*BOUNDARY`（含非零指定位移）组合，走小应变线弹性静力（含接触时走既有小应变非线性静力/接触增量路径）；仍拒绝材料非线性、NLGEOM、第二分析步、动力/模态/屈曲/稳态/PERTURBATION、耦合、刚性体、多预紧截面、`*SECTION PRINT`、壳预紧及梁预紧单元分布载荷。
 - `*CONTACT PRINT,SET=`：新增兼容旧输入的节点集过滤选项（大小写不敏感，要求引用已定义节点集，否则报错），保存到 `contact_print_nset` 并对节点面从节点/面面从面片节点过滤输出；`SLAVE=`、`MASTER=`、`FREQUENCY=`、`TOTALS=` 与各分量别名规则保持，`SET=` 与既有选项重复校验规则沿用；预载/模态动力/稳态快照和步复位同步该字段。历史关键字表原文保留。
+
+## 阶段120 动力多 *NODE PRINT 与过滤 *EL FILE 关键字更新
+
+- `*NODE PRINT`：未结束的 `*DYNAMIC`（隐式/显式）与 `*MODAL DYNAMIC` 步内允许重复出现多个块，按输入顺序保存 `NSET=`、`U/ROT/NT/V/RF` 分量、`FREQUENCY=`、`TOTALS=`（仅既有静力/接触规则允许）与 `TIMEPOINTS=`；动力 `V` 允许、稳态 `V/NT/TOTALS` 拒绝、其他分析步重复定义及空块/未知分量规则保持。`TIMEPOINTS=` 仍仅允许 `*MODAL DYNAMIC,DIRECT=NO` 步，未知/空/与 FREQUENCY 冲突报错；多块时每块可引用各自主时点集并合并为积分落点。
+- `*EL FILE`：未结束的 `*DYNAMIC`/`*MODAL DYNAMIC` 步新增支持 `NSET=节点集` 或 `ELSET=单元集`（大小写不敏感、两者互斥、集合须存在且非空、选项不得重复）；静力/频率/屈曲步仍只支持 `OUTPUT=`/`FREQUENCY=`，稳态仍只支持既有 `ELSET=`，其他选项明确报错；`S/E/ENER/PEEQ/NOE` 等既有分量规则保持，`ME/THE` 仅静力、`PHS` 仅稳态、`CENT` 拒绝不变。过滤 EL FILE 未显式给 `FREQUENCY=` 时沿用步内最近显式输出频率（缺省 1），未过滤保持默认 1。
+- 输出语义：`*NODE PRINT` 多块按块顺序、各自集合/分量/频率/时点写 DAT；`*EL FILE` 的 NSET/ELSET 过滤 FRD ENER/STRESS/TOSTRAIN/PEEQ 输出节点集合与步头节点数；*NODE FILE/EL PRINT/CONTACT PRINT/CONTACT FILE/SECTION PRINT 既有选项与拒绝规则不变。历史关键字表原文保留。

@@ -1619,6 +1619,17 @@ static int validate_steady_file_filters(CcxParserState *state)
             return state->error->code;
         }
     }
+    if (state->spec->el_file_nset[0] != '\0') {
+        set_index = ccx_model_find_node_set(state->model,
+                                            state->spec->el_file_nset);
+        if (set_index == CCX_INDEX_NONE ||
+            state->model->node_sets[set_index].count <= 0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*EL FILE 的节点集合不存在或为空：%s",
+                          state->spec->el_file_nset);
+            return state->error->code;
+        }
+    }
     if (state->spec->node_file_frequency < 0 ||
         state->spec->el_file_frequency < 0) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
@@ -2143,6 +2154,7 @@ int ccx_input_parse_file(const char *path, CcxModel *model, CcxAnalysisSpec *spe
     state.load_amplitude = CCX_INDEX_NONE;
     state.boundary_amplitude = CCX_INDEX_NONE;
     state.section_orientation_index = CCX_INDEX_NONE;
+    state.output_frequency_last = 1.0;
 
     while (fgets(buffer, sizeof(buffer), file) != NULL) {
         int next_char;
