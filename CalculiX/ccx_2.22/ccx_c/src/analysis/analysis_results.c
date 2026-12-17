@@ -27,6 +27,7 @@ void ccx_static_result_free(CcxStaticResult *result)
     free(result->displacements);
     free(result->rotations);
     free(result->reactions);
+    free(result->internal_forces);
     free(result->reaction_moments);
     free(result->element_stress);
     free(result->element_strain);

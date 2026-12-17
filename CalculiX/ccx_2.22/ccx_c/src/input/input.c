@@ -653,6 +653,9 @@ static int finish_block(CcxParserState *state)
             status = state->error->code;
         }
         break;
+    case BLOCK_PRE_TENSION_SECTION:
+        status = finish_pretension_section_block(state, line);
+        break;
     case BLOCK_CONTROLS:
         if (state->block_data_count < 1) {
             ccx_error_set(state->error, CCX_ERR_INPUT, line,
@@ -1149,6 +1152,9 @@ static int process_data_line(CcxParserState *state, char *line)
     case BLOCK_MEMBRANE_SECTION:
         status = parse_membrane_section_data(state, fields, count);
         break;
+    case BLOCK_PRE_TENSION_SECTION:
+        status = parse_pretension_section_data(state, fields, count);
+        break;
     case BLOCK_CONTROLS:
         status = parse_controls_data(state, fields, count);
         break;
@@ -1364,6 +1370,13 @@ static int process_keyword_line(CcxParserState *state, char *line)
         status = handle_rigid_body(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*SURFACE")) {
         status = handle_surface(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*PRE-TENSION SECTION")) {
+        status = handle_pretension_section(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*PRE-TENSION")) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "未支持的关键字：*PRE-TENSION（预紧截面请使用 "
+                      "*PRE-TENSION SECTION）");
+        status = state->error->code;
     } else if (ccx_names_equal(keyword.keyword, "*SURFACE INTERACTION")) {
         status = handle_surface_interaction(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*SURFACE BEHAVIOR")) {
@@ -1846,6 +1859,9 @@ static int validate_final_state(CcxParserState *state)
             stamp_error_line(state);
             return state->error->code;
         }
+    }
+    if (validate_pretension_final(state) != CCX_OK) {
+        return state->error->code;
     }
     return CCX_OK;
 }

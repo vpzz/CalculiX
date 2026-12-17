@@ -440,6 +440,40 @@ int parse_cload_data(CcxParserState *state, char *fields[], int count)
 }
 
 /*
+ * 对单个节点施加初始温度或当前步温度，并同步到该节点的预紧复制节点。
+ * state：解析器状态；node_index：目标节点数组索引；value：温度值；
+ * initial：1 表示初始温度，0 表示当前步温度；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+static int apply_temperature_to_node(CcxParserState *state, ccx_int node_index,
+                                     double value, int initial,
+                                     CcxError *error)
+{
+    ccx_int copy;
+    int status;
+
+    if (initial) {
+        status = ccx_model_set_initial_temperature(state->model, node_index,
+                                                   value, error);
+    } else {
+        status = ccx_analysis_spec_add_temperature(state->spec, node_index,
+                                                   value, error);
+    }
+    if (status != CCX_OK) {
+        return status;
+    }
+    copy = ccx_model_pretension_copy_node(state->model, node_index);
+    if (copy == CCX_INDEX_NONE) {
+        return CCX_OK;
+    }
+    if (initial) {
+        return ccx_model_set_initial_temperature(state->model, copy, value,
+                                                 error);
+    }
+    return ccx_analysis_spec_add_temperature(state->spec, copy, value, error);
+}
+
+/*
  * 向节点或节点集合写入初始温度或当前步温度。
  * state：解析器状态；target：节点号或节点集合名称；value：温度值；
  * initial：1 表示初始温度，0 表示当前步温度；error：错误对象。
@@ -461,13 +495,8 @@ static int apply_temperature_target(CcxParserState *state, const char *target,
                           "温度载荷引用了不存在的节点：%" PRId64, id);
             return error->code;
         }
-        if (initial) {
-            status = ccx_model_set_initial_temperature(
-                state->model, node_index, value, error);
-        } else {
-            status = ccx_analysis_spec_add_temperature(
-                state->spec, node_index, value, error);
-        }
+        status = apply_temperature_to_node(state, node_index, value,
+                                           initial, error);
         stamp_error_line(state);
         return status;
     }
@@ -485,13 +514,8 @@ static int apply_temperature_target(CcxParserState *state, const char *target,
     for (i = 0; i < (size_t)state->model->node_sets[set_index].count; ++i) {
         node_index = ccx_model_find_node(
             state->model, state->model->node_sets[set_index].ids[i]);
-        if (initial) {
-            status = ccx_model_set_initial_temperature(
-                state->model, node_index, value, error);
-        } else {
-            status = ccx_analysis_spec_add_temperature(
-                state->spec, node_index, value, error);
-        }
+        status = apply_temperature_to_node(state, node_index, value,
+                                           initial, error);
         stamp_error_line(state);
         if (status != CCX_OK) {
             return status;

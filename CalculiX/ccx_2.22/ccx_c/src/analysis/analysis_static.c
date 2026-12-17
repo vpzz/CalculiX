@@ -48,7 +48,7 @@ static int append_solver_entry(CcxSolverEntry **entries, size_t *count,
  * expansion：目标展开式；index：自由方程索引；coefficient：系数；
  * error：错误对象。返回值：成功返回 CCX_OK，失败返回相应错误码。
  */
-static int expansion_add(CcxDofExpansion *expansion, ccx_int index,
+int analysis_expansion_add(CcxDofExpansion *expansion, ccx_int index,
                          double coefficient, CcxError *error)
 {
     int i;
@@ -85,6 +85,8 @@ static int expansion_add(CcxDofExpansion *expansion, ccx_int index,
  * 递归消去依赖自由度，生成其相对于基本自由方程的展开式。
  * model：模型；dof：当前全局自由度；dep_equation：自由度到方程索引映射；
  * free_index：基本自由方程映射；active、fixed：活动与固定掩码；
+ * prescribed_value：固定自由度指定值数组，可为 NULL；
+ * constant：依赖自由度常数偏移输出数组，可为 NULL；
  * expansions：全部依赖自由度展开式；state：递归状态数组；error：错误对象。
  * 返回值：成功返回 CCX_OK，循环依赖或内存不足返回相应错误码。
  */
@@ -93,6 +95,8 @@ int resolve_dependent_dof(const CcxModel *model, ccx_int dof,
                                  const ccx_int *free_index,
                                  const unsigned char *active,
                                  const unsigned char *fixed,
+                                 const double *prescribed_value,
+                                 double *constant,
                                  CcxDofExpansion *expansions,
                                  unsigned char *state, CcxError *error)
 {
@@ -123,7 +127,13 @@ int resolve_dependent_dof(const CcxModel *model, ccx_int dof,
                         (equation->terms[i].dof - 1);
         double coefficient = -equation->terms[i].coefficient /
                              dependent_coefficient;
-        if (coefficient == 0.0 || fixed[other]) {
+        if (coefficient == 0.0) {
+            continue;
+        }
+        if (fixed[other]) {
+            if (constant != NULL && prescribed_value != NULL) {
+                constant[dof] += coefficient * prescribed_value[other];
+            }
             continue;
         }
         if (!active[other]) {
@@ -132,7 +142,7 @@ int resolve_dependent_dof(const CcxModel *model, ccx_int dof,
             return error->code;
         }
         if (dep_equation[other] == -1) {
-            status = expansion_add(&expansions[dof], free_index[other],
+            status = analysis_expansion_add(&expansions[dof], free_index[other],
                                    coefficient, error);
             if (status != CCX_OK) {
                 return status;
@@ -140,12 +150,13 @@ int resolve_dependent_dof(const CcxModel *model, ccx_int dof,
         } else {
             status = resolve_dependent_dof(model, other, dep_equation,
                                            free_index, active, fixed,
+                                           prescribed_value, constant,
                                            expansions, state, error);
             if (status != CCX_OK) {
                 return status;
             }
             for (j = 0; j < expansions[other].count; ++j) {
-                status = expansion_add(&expansions[dof],
+                status = analysis_expansion_add(&expansions[dof],
                                        expansions[other].terms[j].index,
                                        coefficient *
                                            expansions[other].terms[j].coefficient,
@@ -153,6 +164,9 @@ int resolve_dependent_dof(const CcxModel *model, ccx_int dof,
                 if (status != CCX_OK) {
                     return status;
                 }
+            }
+            if (constant != NULL) {
+                constant[dof] += coefficient * constant[other];
             }
         }
     }
@@ -318,6 +332,52 @@ int assemble_element_stiffness(const double *element_stiffness,
 }
 
 /*
+ * 把单元刚度与自由度常数位移偏移（固定指定位移及依赖自由度常数项）
+ * 的乘积移到自由方程右端。
+ * element_stiffness：整体坐标局部刚度；local_dof_count：局部自由度数；
+ * global_dof：局部到整体自由度映射；free_index、expansions：自由度映射；
+ * constant：各整体自由度常数位移偏移；rhs：自由方程右端。
+ * 返回值：无。
+ */
+static void apply_constant_displacement_rhs(
+    const double *element_stiffness, int local_dof_count,
+    const ccx_int *global_dof, const ccx_int *free_index,
+    const CcxDofExpansion *expansions, const double *constant, double *rhs)
+{
+    int a;
+    int b;
+    int ia;
+    CcxDofTerm single_a;
+    const CcxDofTerm *terms_a;
+    int count_a;
+
+    for (a = 0; a < local_dof_count; ++a) {
+        dof_terms(free_index, expansions, global_dof[a], &single_a,
+                  &terms_a, &count_a);
+        if (count_a == 0) {
+            continue;
+        }
+        for (b = 0; b < local_dof_count; ++b) {
+            double column_constant = constant[global_dof[b]];
+            double value;
+
+            if (column_constant == 0.0) {
+                continue;
+            }
+            value = element_stiffness[a * local_dof_count + b] *
+                    column_constant;
+            if (value == 0.0) {
+                continue;
+            }
+            for (ia = 0; ia < count_a; ++ia) {
+                rhs[terms_a[ia].index] -=
+                    terms_a[ia].coefficient * value;
+            }
+        }
+    }
+}
+
+/*
  * 执行一个线性静力分析步，装配总刚、施加机械与温度载荷、求解并提取结果。
  * model：已解析并校验的模型；spec：分析请求；result：调用前已初始化且调用后拥有
  * 新结果数组的结果对象；error：错误对象。
@@ -348,6 +408,7 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
     double *global_solution = NULL;
     double *external = NULL;
     double *prescribed_value = NULL;
+    double *constant = NULL;
     double *free_internal = NULL;
     double *reaction_global = NULL;
     double *temperature_change = NULL;
@@ -373,7 +434,6 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
     int dof_per_node;
     int local_dof_count;
     int a;
-    int b;
     int ip_count;
     int any_temperature;
     CcxSolverInfo solver_info;
@@ -443,7 +503,8 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
     if (status != CCX_OK) {
         return status;
     }
-    if (model->equation_count > 0 && ccx_model_has_nonzero_constraint(model)) {
+    if (!model->pretension.defined && model->equation_count > 0 &&
+        ccx_model_has_nonzero_constraint(model)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "非零指定位移暂不支持与多点约束或运动耦合同时使用");
         return error->code;
@@ -458,6 +519,8 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
                                     sizeof(*fixed));
     prescribed_value = (double *)calloc(
         global_dof_count > 0 ? global_dof_count : 1, sizeof(*prescribed_value));
+    constant = (double *)calloc(
+        global_dof_count > 0 ? global_dof_count : 1, sizeof(*constant));
     free_index = (ccx_int *)malloc((global_dof_count > 0 ? global_dof_count : 1) *
                                    sizeof(*free_index));
     dep_equation = (ccx_int *)malloc((global_dof_count > 0 ? global_dof_count : 1) *
@@ -466,7 +529,8 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
         global_dof_count > 0 ? global_dof_count : 1, sizeof(*expansions));
     state = (unsigned char *)calloc(global_dof_count > 0 ? global_dof_count : 1,
                                     sizeof(*state));
-    if (fixed == NULL || prescribed_value == NULL || free_index == NULL ||
+    if (fixed == NULL || prescribed_value == NULL || constant == NULL ||
+        free_index == NULL ||
         dep_equation == NULL ||
         expansions == NULL || state == NULL) {
         ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配自由度映射数组失败");
@@ -492,6 +556,9 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
                 }
             }
         }
+    }
+    for (i = 0; i < global_dof_count; ++i) {
+        constant[i] = fixed[i] ? prescribed_value[i] : 0.0;
     }
     for (i = 0; i < global_dof_count; ++i) {
         free_index[i] = CCX_INDEX_NONE;
@@ -542,13 +609,23 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
             free_index[i] = (ccx_int)free_count++;
         }
     }
-    for (i = 0; i < global_dof_count; ++i) {
-        if (dep_equation[i] != -1) {
-            status = resolve_dependent_dof(model, (ccx_int)i, dep_equation,
-                                           free_index, active, fixed,
-                                           expansions, state, error);
-            if (status != CCX_OK) {
-                goto cleanup;
+    if (model->pretension.defined) {
+        status = analysis_resolve_dependency_system_general(
+            model, dep_equation, free_index, active, fixed,
+            prescribed_value, expansions, constant, error);
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
+    } else {
+        for (i = 0; i < global_dof_count; ++i) {
+            if (dep_equation[i] != -1) {
+                status = resolve_dependent_dof(
+                    model, (ccx_int)i, dep_equation, free_index, active,
+                    fixed, prescribed_value, constant, expansions, state,
+                    error);
+                if (status != CCX_OK) {
+                    goto cleanup;
+                }
             }
         }
     }
@@ -715,26 +792,9 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
         if (status != CCX_OK) {
             goto cleanup;
         }
-        for (a = 0; a < local_dof_count; ++a) {
-            ccx_int free_row = free_index[global_dof[a]];
-            if (free_row == CCX_INDEX_NONE) {
-                continue;
-            }
-            for (b = 0; b < local_dof_count; ++b) {
-                ccx_int column_dof = global_dof[b];
-                double fixed_value;
-                if (fixed[column_dof] == 0 ||
-                    dep_equation[column_dof] != -1) {
-                    continue;
-                }
-                fixed_value = prescribed_value[column_dof];
-                if (fixed_value == 0.0) {
-                    continue;
-                }
-                rhs[free_row] -=
-                    stiffness[a * local_dof_count + b] * fixed_value;
-            }
-        }
+        apply_constant_displacement_rhs(
+            stiffness, local_dof_count, global_dof, free_index, expansions,
+            constant, rhs);
     }
     for (i = 0; i < free_count; ++i) {
         if (fabs(diagonal[i]) > max_diagonal) {
@@ -1089,8 +1149,8 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
     for (i = 0; i < global_dof_count; ++i) {
         if (free_index[i] != CCX_INDEX_NONE) {
             global_solution[i] = free_size_solution[free_index[i]];
-        } else if (expansions[i].count > 0) {
-            double value = 0.0;
+        } else if (dep_equation[i] != -1) {
+            double value = constant[i];
             for (j = 0; j < (size_t)expansions[i].count; ++j) {
                 value += expansions[i].terms[j].coefficient *
                          free_size_solution[expansions[i].terms[j].index];
@@ -1107,6 +1167,9 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
                                          sizeof(*result->rotations));
     result->reactions = (double *)calloc(node_dof_count > 0 ? node_dof_count : 1,
                                          sizeof(*result->reactions));
+    result->internal_forces =
+        (double *)calloc(node_dof_count > 0 ? node_dof_count : 1,
+                         sizeof(*result->internal_forces));
     result->reaction_moments =
         (double *)calloc(node_dof_count > 0 ? node_dof_count : 1,
                          sizeof(*result->reaction_moments));
@@ -1132,7 +1195,8 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
         (int *)calloc((size_t)model->element_count,
                       sizeof(*result->element_ip_count));
     if (result->displacements == NULL || result->rotations == NULL ||
-        result->reactions == NULL || result->reaction_moments == NULL ||
+        result->reactions == NULL || result->internal_forces == NULL ||
+        result->reaction_moments == NULL ||
         result->nodal_stress == NULL || result->nodal_strain == NULL ||
         result->nodal_mechanical_strain == NULL ||
         result->nodal_energy_density == NULL ||
@@ -1210,8 +1274,23 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
     for (i = 0; i < (size_t)model->node_count; ++i) {
         for (j = 0; j < 3; ++j) {
             result->reactions[i * 3 + j] = reaction_global[i * 6 + j];
+            result->internal_forces[i * 3 + j] =
+                reaction_global[i * 6 + j] + external[i * 6 + j];
             result->reaction_moments[i * 3 + j] =
                 reaction_global[i * 6 + 3 + j];
+        }
+    }
+    if (model->pretension.defined) {
+        ccx_int ref = model->pretension.ref_node_index;
+        ccx_int dep = model->pretension.first_copy_node_index;
+        int dof = model->pretension.first_normal_dof;
+        double xn = model->pretension.first_normal_component;
+
+        if (ref >= 0 && ref < model->node_count && dep >= 0 &&
+            dep < model->node_count && dof >= 1 && dof <= 3 &&
+            fabs(xn) > 1.0e-12) {
+            result->internal_forces[ref * 3] +=
+                result->internal_forces[dep * 3 + (ccx_int)(dof - 1)] / xn;
         }
     }
     result->max_free_residual = 0.0;
@@ -1238,6 +1317,7 @@ cleanup:
     free(free_size_solution);
     free(rhs);
     free(rhs_mechanical);
+    free(constant);
     free(prescribed_value);
     free(diagonal);
     if (expansions != NULL) {

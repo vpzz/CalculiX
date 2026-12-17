@@ -448,6 +448,7 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
         if (dep_equation[i] != -1) {
             status = resolve_dependent_dof(model, (ccx_int)i, dep_equation,
                                            free_index, active, fixed,
+                                           NULL, NULL,
                                            expansions, state, error);
             if (status != CCX_OK) {
                 goto cleanup;

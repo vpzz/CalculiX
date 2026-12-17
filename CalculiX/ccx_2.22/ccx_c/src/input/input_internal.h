@@ -98,7 +98,8 @@ typedef enum CcxBlock {
     BLOCK_DASHPOT,
     BLOCK_MASS,
     BLOCK_MEMBRANE_SECTION,
-    BLOCK_CONTROLS
+    BLOCK_CONTROLS,
+    BLOCK_PRE_TENSION_SECTION
 } CcxBlock;
 
 /*
@@ -168,6 +169,10 @@ typedef struct CcxParserState {
     size_t block_data_count;                              /* 当前块已完成的数据行数。 */
     CcxBlock block;                                       /* 当前块类型。 */
     char last_keyword[CCX_NAME_MAX];                      /* 上一个成功处理的关键字。 */
+    ccx_int pretension_surface_index;                     /* 当前 *PRE-TENSION SECTION 表面索引。 */
+    ccx_int pretension_ref_node;                          /* 当前预紧参考节点数组索引。 */
+    int pretension_has_normal;                            /* 是否已读取预紧法向数据行。 */
+    double pretension_normal[3];                          /* 当前预紧法向向量。 */
     ccx_int active_material;                              /* 当前材料索引，无则为 -1。 */
     ccx_int active_node_set;                              /* 当前节点集合索引，无则为 -1。 */
     ccx_int active_element_set;                           /* 当前单元集合索引，无则为 -1。 */
@@ -329,6 +334,12 @@ int parse_contact_print_data(CcxParserState *state, char *fields[], int count);
 int parse_contact_file_data(CcxParserState *state, char *fields[], int count);
 int parse_section_print_data(CcxParserState *state, char *fields[], int count);
 int handle_section_print(CcxParserState *state, const CcxKeyword *keyword);
+int handle_pretension_section(CcxParserState *state,
+                              const CcxKeyword *keyword);
+int parse_pretension_section_data(CcxParserState *state, char *fields[],
+                                  int count);
+int finish_pretension_section_block(CcxParserState *state, size_t line);
+int validate_pretension_final(CcxParserState *state);
 int finish_section_print_block(CcxParserState *state, size_t line);
 int validate_section_print_final(CcxParserState *state);
 int parse_beam_section_data(CcxParserState *state, char *fields[], int count);

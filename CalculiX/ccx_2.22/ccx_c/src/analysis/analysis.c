@@ -1109,6 +1109,35 @@ int ccx_analysis_validate_model(const CcxModel *model,
         ccx_error_set(error, CCX_ERR_INPUT, 0, "模型中没有单元");
         return error->code;
     }
+    if (model->pretension.defined) {
+        if (ccx_model_validate_pretension_section(model, error) != CCX_OK) {
+            return error->code;
+        }
+        if (spec->step_count > 1 || spec->has_preload || spec->nlgeom ||
+            spec->perturbation || spec->has_dynamic || spec->has_frequency ||
+            spec->has_buckle || spec->has_modal_dynamic ||
+            spec->has_steady_state) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "预紧截面仅支持单个线性静力分析步，不支持 NLGEOM、"
+                          "第二分析步、动力、模态、屈曲或稳态频响");
+            return error->code;
+        }
+        if (ccx_model_has_material_nonlinearity(model) ||
+            model->contact_pair_count > 0 || model->tie_count > 0 ||
+            model->coupling_definition_count > 0 ||
+            model->distributing_coupling_count > 0 ||
+            model->rigid_body_count > 0) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "预紧截面不支持材料非线性、接触、绑定、耦合或"
+                          "刚性体组合");
+            return error->code;
+        }
+        if (spec->section_print_count > 0) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "预紧截面暂不支持 *SECTION PRINT 组合");
+            return error->code;
+        }
+    }
     if (ccx_model_validate_distributing_couplings(model, error) != CCX_OK) {
         return error->code;
     }

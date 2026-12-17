@@ -120,6 +120,8 @@ void ccx_model_free(CcxModel *model)
     }
     free(model->distributing_couplings);
     free(model->coupling_definitions);
+    free(model->pretension.copy_original);
+    free(model->pretension.copy_nodes);
     free(model->dashpot_tables);
     free(model->amplitudes);
     free(model->equations);

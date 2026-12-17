@@ -28,6 +28,7 @@ COMMON_SOURCES = \
 	src/model/model_composite.c \
 	src/model/model_load.c \
 	src/model/model_contact.c \
+	src/model/model_pretension.c \
 	src/model/model_rigid.c \
 	src/model/model_coupling.c \
 	src/elements/element_types.c \
@@ -69,6 +70,7 @@ COMMON_SOURCES = \
 	src/analysis/analysis_energy.c \
 	src/analysis/analysis_results.c \
 	src/analysis/analysis_static.c \
+	src/analysis/analysis_pretension_mpc.c \
 	src/analysis/analysis_eigen.c \
 	src/analysis/analysis_modal.c \
 	src/analysis/analysis_modal_adaptive.c \
@@ -99,6 +101,7 @@ COMMON_SOURCES = \
 	src/input/input_steady.c \
 	src/input/input_output.c \
 	src/input/input_section_print.c \
+	src/input/input_pretension.c \
 	src/output/output.c \
 	src/output/output_frd.c \
 	src/output/output_frd_steady.c \
@@ -154,6 +157,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_stage103.c \
 	tests/core/test_core_stage104.c \
 	tests/core/test_core_stage107.c \
+	tests/core/test_core_pretension.c \
 	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_HEADER = tests/solids/test_solids_common.h
@@ -199,6 +203,7 @@ STRUCT_TEST_SOURCES = \
 	tests/structures/test_structures_membrane.c \
 	tests/structures/test_structures_shell_follower.c \
 	tests/structures/test_structures_stage107.c \
+	tests/structures/test_structures_pretension.c \
 	tests/structures/test_structures_main.c
 STRUCT_TEST_BIN = $(TEST_DIR)/test_structures
 EIGEN_TEST_HEADER = tests/eigen/test_eigen_common.h

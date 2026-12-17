@@ -649,6 +649,30 @@ typedef struct CcxDistributingCoupling {
 } CcxDistributingCoupling;
 
 /*
+ * *PRE-TENSION SECTION 预紧截面记录。
+ * defined 表示模型已定义预紧截面；surface_index、ref_node_index 为输入表面
+ * 与预紧参考节点的数组索引；normal 为归一化预紧法向；area 为表面总测度
+ * （三维面面积、二维线边长度或轴对称 2pi*r 线积分）；first_copy_node_index、
+ * first_normal_dof、first_normal_component 保存首个复制节点的法向依赖自由度
+ * 信息，用于复现旧程序参考节点内力输出；copy_original/copy_nodes 为原节点
+ * 与复制节点索引映射数组，由模型拥有，长度 copy_count。
+ */
+typedef struct CcxPretensionSection {
+    int defined;                      /* 是否已定义预紧截面。 */
+    ccx_int surface_index;            /* 预紧截面对应的表面索引。 */
+    ccx_int ref_node_index;           /* 预紧参考节点索引。 */
+    double normal[3];                 /* 归一化预紧法向。 */
+    double area;                      /* 表面总预紧测度。 */
+    ccx_int first_copy_node_index;    /* 首个复制节点索引。 */
+    int first_normal_dof;             /* 首复制节点法向依赖自由度 1 到 3。 */
+    double first_normal_component;    /* 法向在依赖自由度上的分量。 */
+    ccx_int *copy_original;           /* 原节点索引数组，模型拥有。 */
+    ccx_int *copy_nodes;              /* 复制节点索引数组，模型拥有。 */
+    ccx_int copy_count;               /* 复制节点对数量。 */
+    size_t copy_capacity;             /* 数组容量。 */
+} CcxPretensionSection;
+
+/*
  * 编号集合，用于 NSET 和 ELSET。
  * ids 由集合拥有，count 为逻辑元素数量，capacity 为分配容量。
  */
@@ -739,6 +763,8 @@ typedef struct CcxModel {
     CcxDistributingCoupling *distributing_couplings; /* *DISTRIBUTING 分布耦合数组。 */
     ccx_int distributing_coupling_count; /* 分布耦合数量。 */
     size_t distributing_coupling_capacity; /* 分布耦合数组容量。 */
+
+    CcxPretensionSection pretension;  /* *PRE-TENSION SECTION 预紧截面记录。 */
 
     CcxAmplitude *amplitudes;         /* *AMPLITUDE 定义的振幅曲线数组。 */
     ccx_int amplitude_count;          /* 振幅曲线数量。 */
@@ -1146,6 +1172,13 @@ int ccx_model_expand_distributing_load(CcxModel *model,
                                        int load_case, CcxError *error);
 int ccx_model_validate_distributing_couplings(const CcxModel *model,
                                               CcxError *error);
+int ccx_model_add_pretension_section(CcxModel *model, ccx_int surface_index,
+                                     ccx_int ref_node_index,
+                                     const double *normal, CcxError *error);
+ccx_int ccx_model_pretension_copy_node(const CcxModel *model,
+                                       ccx_int original_node_index);
+int ccx_model_validate_pretension_section(const CcxModel *model,
+                                          CcxError *error);
 
 int ccx_model_add_interaction(CcxModel *model, const char *name,
                               ccx_int *interaction_index, CcxError *error);

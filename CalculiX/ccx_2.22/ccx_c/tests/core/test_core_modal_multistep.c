@@ -57,6 +57,9 @@ void test_modal_multistep_parser(void)
     CcxError error;
     int status;
 
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
     snprintf(text, sizeof(text), "%s%s%s%s", base, freq, first_modal,
              second_modal);
     status = parse_text_case("modal_multistep_parse.inp", text, &model, &spec,

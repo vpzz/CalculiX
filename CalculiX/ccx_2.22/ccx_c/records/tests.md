@@ -1254,3 +1254,13 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 计数：`test_core` 3298→3322（+24）、`test_structures` 12184→12262（+78），合计 52794→52896（+102）；其余 `test_solids` 11727、`test_eigen` 1990、`test_nlgeom` 6644、`test_material` 6586、`test_contact` 949、`test_dynamics` 6827、`test_beam_section` 78、`test_hyperelastic` 2511 不变；共享头/入口/`Makefile` 已登记。
 - 官方算例：检索官方输入中静力 `*EL FILE,ENER` 或壳/梁能量输出候选，`equrem4` 因 `*SURFACE` `SPOS` 面标签解析未支持不可运行，`contact18` 依赖三维 NLGEOM 接触及显式动力第二分析步，`simplebeam` 依赖静力 `*EL PRINT,TOTALS=YES`，未接入自动比较，官方算例保持 112 个、脚本实际 PASS 比较 230 项、`make test` 总 PASS 行 234（含阶段9集成检查 4 行）。
 - 验证：普通干净构建完整 `make test`（234 PASS 行）通过；ASan/UBSan（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）完整 `make test` 退出码 0 且无 sanitizer 报错；恢复普通干净构建再次完整 `make test` 通过；阶段9集成检查 4 组通过；未创建提交或推送。
+
+
+## 阶段108 预紧截面测试记录
+
+- 新增 `tests/core/test_core_pretension.c`（225 行，测试函数 `test_pretension_section_parser`）：二维 CPE4 与三维 C3D8 预紧截面解析正例，检查默认/给定法向、三维面面积与二维线边测度、复制节点数量/编号/映射、单元面连接替换且相邻单元保持原节点、每复制节点切向/法向 MPC 数量（二维 4 条、三维 12 条）、参考项系数等于总测度与切向同步系数、初始温度复制及 `*TEMPERATURE` 同步到复制节点；负例覆盖缺失 SURFACE/NODE、`ELEMENT=`、SURFACE/ELEMENT 互斥、未知表面/节点、参考节点位于表面、节点面、重复预紧截面、法向数据行字段不足/零向量、二维面外法向、步后定义、NLGEOM、塑性材料、`*PRE-TENSION` 旧关键字、壳面预紧。
+- 新增 `tests/structures/test_structures_pretension.c`（225 行，测试函数 `test_pretension_structures_analytic`）：三维双 C3D8 单轴预紧块（解析应力 1050、界面两侧位移 ±0.005、参考节点位移 0.01 与旧 `fn` 口径内力 262.5、残差 <1e-8）；倾斜法向 `(1,1,0)` 下四个复制/原节点相对位移 `0.01*n` 与切向零同步；CPE4/CPS4 二维预紧（解析应力 `E/(1-ν²)*0.005` 与 `E*0.005`）；CAX4 轴对称预紧（总测度 `π(r1²-r0²)`、解析轴向应力 1050、径向收缩 `-ν*0.005*r`）；热膨胀预紧（`*EXPANSION=1e-5`、273→473 K、预紧位移 0.01，解析耦合应力 630 与参考节点内力 157.5、复制节点初始温度 273）。
+- 官方比较：新增 `tests/compare_pretension_examples.py`（184 行，仅 Python 标准库：pret1/pret2 复用既有 DAT 位移/应力比较，pret4 复用 forces 块比较，pret5/pret6 解析 FRD 网格与单元连接并按二维局部节点到旧程序三维展开厚度层映射聚合位移/应力后比较，容差位移 rel `1e-4`/abs `1e-8`、应力 rel `2e-3`/abs `5e-3`）；`tests/run_official_solids.sh` 增加 pret1/pret2/pret4/pret5/pret6 独立循环。
+- 计数：`test_core` 3322→3366（+44）、`test_structures` 12262→12276（+14），自建断言合计 52896→52954（+58）；其余 `test_solids` 11727、`test_eigen` 1990、`test_nlgeom` 6644、`test_material` 6586、`test_contact` 949、`test_dynamics` 6827、`test_beam_section` 78、`test_hyperelastic` 2511 不变。官方算例 112→117 个、脚本实际 PASS 比较 230→238 项（pret1 1、pret2 2、pret4 1、pret5 2、pret6 2）、`make test` 总 PASS 行 234→242（含阶段9集成检查 4 行）。
+- 同时修复 `tests/core/test_core_modal_multistep.c` 中首个解析用例未显式初始化局部 `CcxModel`/`CcxAnalysisSpec`/`CcxError` 的既有测试脆弱点（结构体尺寸变化后暴露），未改变测试断言。
+- 验证：普通干净构建完整 `make test`（242 PASS 行）通过；ASan/UBSan（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）完整 `make test` 通过且无 sanitizer 报错；恢复普通干净构建再次完整 `make test` 通过；阶段9集成检查 4 组通过；未创建提交或推送。

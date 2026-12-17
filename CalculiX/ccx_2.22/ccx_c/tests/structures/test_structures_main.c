@@ -57,6 +57,7 @@ int main(int argc, char *argv[])
     test_membrane_structures();
     test_shell_follower_pressure_modules();
     test_stage107_structures_energy();
+    test_pretension_structures_analytic();
     if (g_struct_failures == 0) {
         printf("结构单元测试通过：%d 项检查\n", g_struct_checks);
     } else {

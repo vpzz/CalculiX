@@ -20,6 +20,18 @@ for CASE in planestrain planestrain2 planestress planestress2 planestress4 beam8
         "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
 done
 
+for CASE in pret1 pret2 pret4 pret5 pret6; do
+    OUTPUT_DIR="$PROJECT_DIR/tests/output/solids/$CASE"
+    rm -rf "$OUTPUT_DIR"
+    mkdir -p "$OUTPUT_DIR"
+    (
+        cd "$OUTPUT_DIR"
+        "$CCX_C" "$OFFICIAL_TEST_DIR/$CASE.inp" > run.log
+    )
+    python3 "$SCRIPT_DIR/compare_pretension_examples.py" "$CASE" \
+        "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
+done
+
 OUTPUT_DIR="$PROJECT_DIR/tests/output/solids/beamprb"
 rm -rf "$OUTPUT_DIR"
 mkdir -p "$OUTPUT_DIR"

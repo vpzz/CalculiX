@@ -326,3 +326,9 @@
 
 - `*EL FILE`：数据项 `ENER` 由仅支持动力/模态动力扩展为支持线性/非线性静力分析步（与 `S/E/ME/THE/PEEQ/NOE` 任意组合，`OUTPUT=3D`、`FREQUENCY` 既有解析规则保持）；稳态频响步 `ENER`、频率/屈曲步 `ENER` 仍明确拒绝，动力与模态动力既有 `ENER` 路径保持；非稳态 `NSET`/`ELSET` 选项仍按未知选项拒绝；同时请求 `S/E/THE/ME/PEEQ/RF` 时 FRD 块顺序与旧程序一致（RF 在 PEEQ 前、ENER 在 PEEQ 后），静力 ENER 块头为 ` -4  ENER        1    1`、` -5  ENER        1    1    0    0`，节点值为既有外推/平均规则得到的节点平均机械能量密度；第二分析步复位与预载 FRD 既有规则保持。
 - `*EL PRINT`：静力数据项 `ENER/ELSE/EVOL` 的解析、`ELSET/FREQUENCY`、预载快照、第二分析步复位与错误边界不变；实现范围由实体扩展到实体、壳、复合壳、梁、桁架、薄膜单元（`ENER` 为逐积分点机械能量密度，`ELSE` 为逐单元内能，`EVOL` 为逐单元参考体积，块标题/行格式与实体一致）；MASS/DCOUP/SPRING/DASHPOT 等无法获得积分点能量或参考体积的单元请求输出时明确报错，不静默输出零值；静力 `ELKE`/`TOTALS`、动力/稳态等既有拒绝规则保持。历史关键字表原文保留，以本节为准。
+
+
+## 阶段108 `*PRE-TENSION SECTION` 关键字更新
+
+- `*PRE-TENSION SECTION`：支持 `SURFACE=` 与 `NODE=`（均必填，名称大小写不敏感），可选下一行三个有限实数法向向量（自动归一化；缺省由表面单元面外向平均法向确定）；`ELEMENT=` 识别为梁预紧并明确报本阶段不支持，`SURFACE` 与 `ELEMENT` 同时出现报互斥；空值、未知选项、重复选项、缺失必填项、出现在任一 `*STEP` 之后、同一模型重复预紧截面、未知表面/参考节点、节点面/空面/壳面/非实体面/二维与三维面混合、参考节点同时属于表面节点、法向数据行字段数/非实数/零向量、二维法向含面外 z 分量等明确报错；`*PRE-TENSION` 旧无 SECTION 关键字明确报不支持。
+- 组合规则：仅允许单个线性静力分析步，预紧截面与 `*STEP,NLGEOM`、材料非线性（`*PLASTIC`/循环硬化/`*CREEP`/`*HYPERELASTIC`/`*HYPERFOAM`/Johnson-Cook）、接触/绑定/耦合/刚性体、`*DYNAMIC`/`*FREQUENCY`/`*BUCKLE`/`*MODAL DYNAMIC`/`*STEADY STATE DYNAMICS`、`*STEP,PERTURBATION`、第二分析步和 `*SECTION PRINT` 组合明确拒绝；允许 `*BOUNDARY`（含参考节点第 1 自由度非零指定位移）、`*CLOAD`、`*EQUATION` 与 `*TEMPERATURE`/`*INITIAL CONDITIONS,TYPE=TEMPERATURE`（温度同步到复制节点）。历史关键字表原文保留，以本节为准。

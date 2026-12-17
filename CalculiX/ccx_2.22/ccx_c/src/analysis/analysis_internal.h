@@ -57,7 +57,9 @@ void element_coordinates(const CcxModel *model, const CcxElement *element, doubl
 int ccx_analysis_validate_model(const CcxModel *model, const CcxAnalysisSpec *spec, CcxError *error);
 int analysis_validate_distributing_spec(const CcxModel *model, const CcxAnalysisSpec *spec, CcxError *error);
 int ccx_analysis_build_active_mask(const CcxModel *model, unsigned char **active, CcxError *error);
-int resolve_dependent_dof(const CcxModel *model, ccx_int dof, const ccx_int *dep_equation, const ccx_int *free_index, const unsigned char *active, const unsigned char *fixed, CcxDofExpansion *expansions, unsigned char *state, CcxError *error);
+int resolve_dependent_dof(const CcxModel *model, ccx_int dof, const ccx_int *dep_equation, const ccx_int *free_index, const unsigned char *active, const unsigned char *fixed, const double *prescribed_value, double *constant, CcxDofExpansion *expansions, unsigned char *state, CcxError *error);
+int analysis_expansion_add(CcxDofExpansion *expansion, ccx_int index, double coefficient, CcxError *error);
+int analysis_resolve_dependency_system_general(const CcxModel *model, const ccx_int *dep_equation, const ccx_int *free_index, const unsigned char *active, const unsigned char *fixed, const double *prescribed_value, CcxDofExpansion *expansions, double *constant, CcxError *error);
 void scatter_internal_vector(const ccx_int *global_dof, const double *local_internal, int local_dof_count, double *free_internal, const ccx_int *free_index, const CcxDofExpansion *expansions);
 int assemble_element_stiffness(const double *element_stiffness, int local_dof_count, const ccx_int *global_dof, const ccx_int *free_index, const CcxDofExpansion *expansions, CcxSolverEntry **entries, size_t *entry_count, size_t *entry_capacity, double *diagonal, CcxError *error);
 int analysis_collect_linear_results( const CcxModel *model, const double *global_solution, const double *temperature_change, const double *temperature_total, double *reaction_global, double *free_internal, const ccx_int *free_index, const CcxDofExpansion *expansions, CcxStaticResult *result, CcxError *error);

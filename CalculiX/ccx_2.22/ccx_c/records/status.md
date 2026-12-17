@@ -867,3 +867,13 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 测试与计数：新增 `tests/core/test_core_stage107.c`（155 行）与 `tests/structures/test_structures_stage107.c`（224 行）；`test_core` 3298→3322（+24）、`test_structures` 12184→12262（+78），合计 52794→52896（+102）；其余 `test_solids` 11727、`test_eigen` 1990、`test_nlgeom` 6644、`test_material` 6586、`test_contact` 949、`test_dynamics` 6827、`test_beam_section` 78、`test_hyperelastic` 2511 不变。
 - 验证：普通干净构建完整 `make test`（234 PASS 行）通过；ASan/UBSan（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）完整 `make test` 退出码 0 无 sanitizer 报错；恢复普通干净构建再次完整 `make test` 通过；阶段9集成检查 4 组通过；更新 records 各文件与根目录计划第10节；未创建提交或推送。
 - 剩余限制：静力能量密度沿用既有简化积分点应力/机械应变结果（壳/复合壳仅中面/厚度平均膜结果、梁仅重心轴向结果、薄膜无弯曲），纯弯梁按既有结果能量密度为零；MASS/DCOUP/SPRING/DASHPOT 与缺失结果数组继续明确报错；静力 `TOTALS`、`THE` 打印、预载 FRD 及非稳态 NSET/ELSET 规则保持既有；各向异性/材料非线性/接触/绑定未新增专门接触能到 ELSE。
+
+
+## 阶段108 `*PRE-TENSION SECTION` 实体/二维预紧截面完成状态（最近一次验证）
+
+- 阶段108已完成：实现 `*PRE-TENSION SECTION,SURFACE=...,NODE=...` 对三维实体（C3D* 全类型）与二维实体（CPE*/CPS*/CAX* 全类型）单线性静力/热弹性预紧，含可选法向数据行与缺省平均法向、复制节点/单元面连接替换、切向同步与法向平行 MPC、参考节点控制方程与总测度系数、三维面/二维线边/轴对称 `2*pi*r` 测度、初始与分析步温度同步、参考节点非零指定位移与集中载荷、既有 `*EQUATION` 共存与倾斜法向耦合依赖块消元，并新增旧 `resultsforc` 口径 `internal_forces` 供 DAT RF/TOTALS 输出。
+- 移除限制/新边界：`ELEMENT=` 梁预紧（pret3）明确拒绝；shell 预紧（pret7）在 `*SURFACE` 阶段明确拒绝（壳面 S4 无效，壳预紧不支持）；`NLGEOM`、材料非线性、接触/绑定/耦合/刚性体、动力/模态/屈曲/稳态/PERTURBATION、第二分析步、`*SECTION PRINT`、多个预紧截面及非法法向/表面/节点组合明确拒绝。
+- 官方算例：`pret1`/`pret2`/`pret4`/`pret5`/`pret6` 接入 `tests/compare_pretension_examples.py` 与 `tests/run_official_solids.sh`，共 8 项 PASS；官方算例 112→117 个、脚本实际 PASS 比较 230→238 项、`make test` 总 PASS 行 234→242（含阶段9集成检查 4 行）。
+- 测试与计数：新增 `tests/core/test_core_pretension.c`（225 行）与 `tests/structures/test_structures_pretension.c`（225 行）并登记共享头/入口/`Makefile`；`test_core` 3322→3366（+44）、`test_structures` 12262→12276（+14），自建断言合计 52896→52954（+58）；其余 `test_solids` 11727、`test_eigen` 1990、`test_nlgeom` 6644、`test_material` 6586、`test_contact` 949、`test_dynamics` 6827、`test_beam_section` 78、`test_hyperelastic` 2511 不变。
+- 验证：普通干净构建完整 `make test`（242 PASS 行）通过；ASan/UBSan（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）完整 `make test` 退出码 0 无 sanitizer 报错；恢复普通干净构建再次完整 `make test` 通过；阶段9集成检查 4 组通过；更新 records 各文件与根目录计划第10节；未创建提交或推送。
+- 剩余限制：仅单个线性静力/热弹性预紧截面与三维/二维实体单元面；不支持梁/壳预紧、接触/绑定/耦合/刚体、几何/材料非线性、动力/模态/屈曲/稳态/PERTURBATION、第二分析步、`*SECTION PRINT` 组合；FRD 含全部模型节点（未连接参考节点与旧程序 FRD 不同，pret1/2/4 以 DAT 比较、pret5/6 以厚度层映射 FRD 比较）；二维退化为项目标准二次线形函数测度；复制节点不自动进入用户集合。

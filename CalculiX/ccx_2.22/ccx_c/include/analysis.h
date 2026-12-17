@@ -438,6 +438,7 @@ typedef struct CcxStaticResult {
     double *displacements;              /* 全部节点平移位移，长度 3*node_count。 */
     double *rotations;                  /* 全部节点转角，长度 3*node_count。 */
     double *reactions;                  /* 全部节点力反力，长度 3*node_count。 */
+    double *internal_forces;            /* 旧程序 RF 口径节点内力，长度 3*node_count，可为 NULL。 */
     double *reaction_moments;           /* 全部节点力矩反力，长度 3*node_count。 */
     double *element_stress;             /* 全部积分点应力，长度 6*总积分点数。 */
     double *element_strain;             /* 全部积分点总应变，长度 6*总积分点数。 */

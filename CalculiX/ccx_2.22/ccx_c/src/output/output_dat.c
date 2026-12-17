@@ -438,6 +438,7 @@ static int write_dat_reaction(const CcxModel *model,
     size_t i;
     ccx_int node_index;
     const char *set_name;
+    const double *forces;
     int status;
 
     status = printed_node_count(model, spec, &count, error);
@@ -445,6 +446,8 @@ static int write_dat_reaction(const CcxModel *model,
         return status;
     }
     set_name = (spec->node_print_nset[0] != '\0') ? spec->node_print_nset : "ALL";
+    forces = (result->internal_forces != NULL) ? result->internal_forces
+                                               : result->reactions;
     if (write_text(file, "\n forces (fx,fy,fz) for set %s and time"
                          " %14.7E\n\n"
                          "        node            fx            fy            fz\n",
@@ -458,9 +461,9 @@ static int write_dat_reaction(const CcxModel *model,
         }
         if (write_text(file, "%12" PRId64 "%14.6E%14.6E%14.6E\n",
                        model->nodes[node_index].id,
-                       result->reactions[node_index * 3],
-                       result->reactions[node_index * 3 + 1],
-                       result->reactions[node_index * 3 + 2]) == EOF) {
+                       forces[node_index * 3],
+                       forces[node_index * 3 + 1],
+                       forces[node_index * 3 + 2]) == EOF) {
             goto failure;
         }
     }
@@ -488,6 +491,7 @@ static int write_dat_reaction_total(const CcxModel *model,
     size_t i;
     ccx_int node_index;
     const char *set_name;
+    const double *forces;
     double sum[3] = {0.0, 0.0, 0.0};
     int status;
 
@@ -498,6 +502,8 @@ static int write_dat_reaction_total(const CcxModel *model,
     set_name = (spec->node_print_nset[0] != '\0')
                    ? spec->node_print_nset
                    : "ALL";
+    forces = (result->internal_forces != NULL) ? result->internal_forces
+                                               : result->reactions;
     for (i = 0; i < count; ++i) {
         int c;
 
@@ -506,7 +512,7 @@ static int write_dat_reaction_total(const CcxModel *model,
             return status;
         }
         for (c = 0; c < 3; ++c) {
-            double value = result->reactions[node_index * 3 + (ccx_int)c];
+            double value = forces[node_index * 3 + (ccx_int)c];
 
             if (!isfinite(value)) {
                 ccx_error_set(error, CCX_ERR_MODEL, 0,

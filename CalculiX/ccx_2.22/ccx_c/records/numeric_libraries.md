@@ -867,3 +867,11 @@
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；仍只使用 SPOOLES、ARPACK 与 C 标准库（`fabs`/`isfinite`/`calloc`/`free`/`memset` 等）。新增 `src/analysis/analysis_energy.c`（101 行）与内部头 `src/analysis/static_energy.h`（20 行）只含标量能量密度计算、类别判定与壳积分点厚度权重循环（逐积分点调用既有 `ccx_shell_thickness_at`），无新增数值算法、矩阵求解器或动态库。
 - 内存与所有权：`CcxStaticResult` 新增 `nodal_energy_density`，在 `analysis_static.c`、`ccx_analysis_evaluate_linear_results`、`nl_prepare_result` 中按 `node_count` 分配并由 `ccx_static_result_free` 释放；能量/体积/节点能量均写入既有 `element_energy_density`/`element_internal_energy`/`element_volume`/新增节点数组，不新增持久工作数组，线性与非线性结果收集继续使用栈上固定积分点/节点暂存数组。索引与计数使用 64 位整数、实数 double、字节数 `size_t`。
 - 测试：新增 `tests/core/test_core_stage107.c`（155 行）与 `tests/structures/test_structures_stage107.c`（224 行）仅使用既有测试框架与 C 标准库，无第三方依赖；官方脚本与既有比较容差未修改。
+
+
+## 阶段108 预紧截面数值实现登记
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；仍只使用 SPOOLES、ARPACK 与 C 标准库（`sqrt`/`fabs`/`isfinite`/`calloc`/`malloc`/`realloc`/`free`/`memset`/`snprintf` 等）。预紧面法向/测度使用既有实体面高斯规则 `ccx_solid_face_rule`/`ccx_solid_face_shape` 与本地 2/3 节点线形函数/1D 高斯点（1/2/3 点），无新数值库算法。
+- 预紧依赖方程块求解：新增 `src/analysis/analysis_pretension_mpc.c`（220 行）实现 `analysis_resolve_dependency_system_general`，对模型依赖方程构造 `n x 2n` 增广矩阵（按行最大系数归一化）作带部分主元选取的 Gauss-Jordan 消元求逆，计算依赖自由度相对自由方程与固定指定值的常数偏移及展开系数；时间复杂度 O(n³)、内存 O(n²)，n 为模型 MPI 方程数（本阶段预紧截面规模下较小）；非预紧模型保持原递归消元与既有非零+MPC 拒绝规则。新增 `analysis_expansion_add` 跨文件辅助在 `analysis_internal.h` 声明，无重复符号。
+- 内存与所有权：`CcxPretensionSection` 的 `copy_original`/`copy_nodes` 数组由模型拥有并在 `ccx_model_free` 释放；新增 `CcxStaticResult.internal_forces` 在 `analysis_static.c` 分配并由 `ccx_static_result_free` 释放；温度同步复用既有节点初始温度与 `CcxAnalysisSpec.temperatures` 数组；求解新增 `constant` 数组按 `6*node_count` 分配释放；索引/计数 64 位整数、实数 double、字节数 `size_t`。
+- 测试/脚本：新增 `tests/core/test_core_pretension.c`（225 行）、`tests/structures/test_structures_pretension.c`（225 行）与 `tests/compare_pretension_examples.py`（184 行）均仅使用既有测试框架/Python 标准库；官方脚本仅新增独立 pret 循环，未修改既有比较容差。
