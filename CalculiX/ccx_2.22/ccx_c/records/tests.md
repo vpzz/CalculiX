@@ -1408,3 +1408,13 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 官方比较：新增 `tests/compare_anipla_examples.py`（146 行）并接入 `tests/run_official_solids.sh` 的 `anipla2/3/4` 共 9 项 PASS；各例最大差见 `status.md`；既有脚本逻辑/容差未改；`anipla`/`anipla_nl_st`/`anipla_nl_dy_exp`/`anipla_nl_dy_imp` 记录跳过。
 - 计数：自建断言实测 `test_material` 6639→6662（+23）、`test_solids` 11797→11816（+19）、`test_nlgeom` 6778→6785（+7），合计 54191→54240（+49），其余 `test_core` 3631、`test_structures` 12496、`test_eigen` 2010、`test_contact` 1294、`test_dynamics` 6957、`test_beam_section` 78、`test_hyperelastic` 2511 不变；官方算例 141→144、脚本 PASS 291→300、`make test` PASS 行 295→304（含阶段9集成检查 4 行）。
 - 验证：普通干净构建完整 `make test` 通过（304 PASS 行）；ASan/UBSan 完整 `make test` 退出码 0 无 sanitizer 报错；恢复普通干净构建再次完整 `make test` 通过；未创建提交或推送。
+
+## 阶段127 正交/各向异性弹性 + Norton 蠕变测试记录
+
+- 新增 `tests/material/test_material_stage127.c`（210 行）并登记共享头/入口/`Makefile`：正交各向异性纯剪 Norton 蠕变 n=1 解析回映与解析一致切线、m=1 两步时间硬化历史与零时间增量卸载重构、温度插值 A/n/m 与 `t^m` 驱动、各向同性塑性+蠕变过应力一致性、各向异性随动硬化+蠕变解析拒绝。
+- 新增 `tests/solids/test_solids_stage127.c`（249 行）：全约束 C3D8 均匀应变各向异性蠕变 `*VISCO,CETOL=1.,DIRECT` 两增量求解与材料点两步历史一致、时间历史/增量数、CEEQ 别名 DAT 块与 FRD S/E/PEEQ/SDV 块、90° 材料方向旋转与性质轴交换等价。
+- 新增 `tests/nlgeom/test_nlgeom_stage127.c`（87 行）：各向异性+`*CREEP` 的 `NLGEOM` 明确拒绝、二维 CPE4 各向异性+`*CREEP` 解析/入口拒绝。
+- 更新既有测试：`tests/core/test_core_parsers.c` 的 ANISOTROPIC+`*CREEP`、`tests/core/test_core_advanced_parsers.c` 的 ENGINEERING CONSTANTS+`*CREEP` 及 `tests/material/test_material_anisotropic.c` 两处模型接口断言由拒绝改为三维实体验收；其余既有拒绝（2D/壳/膨胀/超弹性/JC）保持。
+- 官方比较：`anipla` 端到端运行并接入 `tests/run_official_solids.sh` 与 `tests/compare_anipla_examples.py` DAT 分支，位移/反力/应力/PEEQ 共 4 项 PASS（最大绝对差 `9.900e-09`/`1.540e-07`/`9.245e-07`/`9.900e-09`，显著相对差 `2.908e-05`/`2.400e-07`/0/`3.094e-05`）；`anipla2/3/4` 既有 FRD 比较逻辑/容差未改；`anipla_nl_st`/`beamcr3`/`anipla_nl_dy_exp`/`anipla_nl_dy_imp` 记录跳过原因。
+- 计数：自建断言实测 `test_material` 6662→6681（+19）、`test_solids` 11816→11830（+14）、`test_nlgeom` 6785→6789（+4），合计 54240→54277（+37）；其余 `test_core` 3631、`test_structures` 12496、`test_eigen` 2010、`test_contact` 1294、`test_dynamics` 6957、`test_beam_section` 78、`test_hyperelastic` 2511 不变；官方算例 144→145、脚本 PASS 300→304、`make test` PASS 行 304→308（含阶段9集成检查 4 行）。
+- 验证：普通干净构建完整 `make test` 通过（308 PASS 行）；ASan/UBSan 完整 `make test` 退出码 0 无 sanitizer 报错；恢复普通干净构建再次完整 `make test` 通过；阶段9集成检查 4 组通过；未创建提交或推送。

@@ -139,12 +139,22 @@ static int nl_validate_geometry(const CcxModel *model,
                               model->materials[i].name);
                 return error->code;
             }
-            if (model->materials[i].creep_defined ||
-                model->materials[i].hyperelastic_defined ||
+            if (model->materials[i].creep_defined) {
+                if (model->materials[i].plastic_defined &&
+                    model->materials[i].plastic_hardening !=
+                        CCX_PLASTIC_HARDENING_ISOTROPIC) {
+                    ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                                  "各向异性/正交各向异性/工程常数线弹性与 "
+                                  "*PLASTIC 非各向同性硬化和 *CREEP 组合"
+                                  "不支持：%s", model->materials[i].name);
+                    return error->code;
+                }
+            }
+            if (model->materials[i].hyperelastic_defined ||
                 model->materials[i].hyperfoam_defined) {
                 ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                               "各向异性/正交各向异性/工程常数线弹性不支持与"
-                              "蠕变或超弹性组合：%s",
+                              "超弹性组合：%s",
                               model->materials[i].name);
                 return error->code;
             }

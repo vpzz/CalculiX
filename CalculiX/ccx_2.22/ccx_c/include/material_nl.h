@@ -50,6 +50,11 @@ int ccx_material_anisotropic_plastic_update(
     const CcxMaterial *material, const double strain[6],
     const CcxMaterialHistory *old_history, CcxMaterialPointResult *result,
     CcxError *error);
+int ccx_material_anisotropic_creep_update(
+    const CcxMaterial *material, const double strain[6],
+    const CcxMaterialHistory *old_history, double time_increment,
+    double analysis_time, CcxMaterialPointResult *result,
+    CcxError *error);
 int ccx_material_solid_update_step(const CcxMaterial *material,
                                    const double strain[6],
                                    const CcxMaterialHistory *old_history,

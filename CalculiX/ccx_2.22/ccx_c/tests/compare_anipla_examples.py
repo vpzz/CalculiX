@@ -117,8 +117,85 @@ def compare_block(case, name, ref, out, component_count,
           f"最大绝对差 {max_abs:.3e}，显著值最大相对差 {max_rel:.3e}")
 
 
+def parse_dat_final_blocks(path):
+    """解析 DAT 最终增量位移、反力、积分点应力和等效塑性应变块。"""
+    blocks = {"disp": {}, "forces": {}, "stress": {}, "peeq": {}}
+    kind = None
+    with path.open("r", encoding="ascii", errors="replace") as handle:
+        for line in handle:
+            lower = line.lower()
+            if "displacements (" in lower:
+                kind = "disp"
+                continue
+            if "forces (" in lower:
+                kind = "forces"
+                continue
+            if "stresses (" in lower:
+                kind = "stress"
+                continue
+            if "equivalent plastic strain" in lower:
+                kind = "peeq"
+                continue
+            if any(text in lower for text in (
+                    "strains (", "mechanical strains", "temperatures",
+                    "rotations (", "step", "increment")):
+                kind = None
+                continue
+            if kind is None:
+                continue
+            fields = line.split()
+            if not fields or not fields[0].isdigit():
+                continue
+            try:
+                numbers = [float(item) for item in fields]
+            except ValueError:
+                continue
+            if kind in ("disp", "forces") and len(numbers) == 4:
+                blocks[kind][int(numbers[0])] = numbers[1:4]
+            elif kind == "stress" and len(numbers) == 8:
+                blocks[kind][(int(numbers[0]), int(numbers[1]))] = \
+                    numbers[2:8]
+            elif kind == "peeq" and len(numbers) == 3:
+                blocks[kind][(int(numbers[0]), int(numbers[1]))] = \
+                    numbers[2]
+    return blocks
+
+
+def compare_dat_block(case, label, reference, output, rel_tol, abs_tol):
+    """比较 DAT 一个结果块并输出最大差值。"""
+    if not reference or not output:
+        raise RuntimeError(f"{case} DAT 缺少{label}")
+    if set(reference) != set(output):
+        raise RuntimeError(f"{case} DAT {label}条目集合不一致")
+    max_abs = 0.0
+    max_rel = 0.0
+    for key in sorted(reference):
+        ref_values = reference[key]
+        out_values = output[key]
+        if not isinstance(ref_values, (list, tuple)):
+            ref_values = [ref_values]
+            out_values = [out_values]
+        if len(ref_values) != len(out_values):
+            raise RuntimeError(f"{case} DAT {label} {key} 分量数量不一致")
+        for ref_value, out_value in zip(ref_values, out_values):
+            if not math.isclose(out_value, ref_value, rel_tol=rel_tol,
+                                abs_tol=abs_tol):
+                raise RuntimeError(
+                    f"{case} DAT {label} {key} 不一致："
+                    f"官方 {ref_value:.9e}，输出 {out_value:.9e}")
+            diff = abs(out_value - ref_value)
+            if diff > max_abs:
+                max_abs = diff
+            if abs(ref_value) > abs_tol:
+                rel = diff / abs(ref_value)
+                if rel > max_rel:
+                    max_rel = rel
+    print(f"PASS {case} DAT {label}与官方参考一致："
+          f"最大绝对差 {max_abs:.3e}，显著值最大相对差 {max_rel:.3e}")
+
+
 def main():
-    """根据算例名称比较 anipla2/3/4 的 FRD 结果。"""
+    """根据算例名称比较 anipla DAT 或 anipla2/3/4 的 FRD 结果。"""
     if len(sys.argv) != 4:
         print("用法：compare_anipla_examples.py 算例名 参考目录 输出目录",
               file=sys.stderr)
@@ -127,15 +204,28 @@ def main():
     ref_dir = Path(sys.argv[2])
     out_dir = Path(sys.argv[3])
     try:
-        ref_nodes, ref_results = parse_frd(ref_dir / f"{case}.frd.ref")
-        out_nodes, out_results = parse_frd(out_dir / f"{case}.frd")
-        if ref_nodes != out_nodes:
-            raise RuntimeError(f"{case} FRD 网格节点集合不一致")
-        for block in ("DISP", "STRESS", "SDV"):
-            if block in ref_results:
-                _, rel_tol, abs_tol = BLOCKS[block]
-                compare_block(case, block, ref_results, out_results,
-                              BLOCKS[block][0], rel_tol, abs_tol)
+        frd_ref = ref_dir / f"{case}.frd.ref"
+        if frd_ref.exists():
+            ref_nodes, ref_results = parse_frd(frd_ref)
+            out_nodes, out_results = parse_frd(out_dir / f"{case}.frd")
+            if ref_nodes != out_nodes:
+                raise RuntimeError(f"{case} FRD 网格节点集合不一致")
+            for block in ("DISP", "STRESS", "SDV"):
+                if block in ref_results:
+                    _, rel_tol, abs_tol = BLOCKS[block]
+                    compare_block(case, block, ref_results, out_results,
+                                  BLOCKS[block][0], rel_tol, abs_tol)
+        else:
+            reference = parse_dat_final_blocks(ref_dir / f"{case}.dat.ref")
+            output = parse_dat_final_blocks(out_dir / f"{case}.dat")
+            compare_dat_block(case, "位移块", reference["disp"],
+                              output["disp"], 1.0e-4, 1.0e-8)
+            compare_dat_block(case, "反力块", reference["forces"],
+                              output["forces"], 1.0e-4, 1.0e-5)
+            compare_dat_block(case, "积分点应力块", reference["stress"],
+                              output["stress"], 1.0e-4, 1.0e-5)
+            compare_dat_block(case, "等效塑性应变块", reference["peeq"],
+                              output["peeq"], 1.0e-4, 1.0e-8)
     except (OSError, RuntimeError, ValueError) as error:
         print(f"FAIL {case}: {error}", file=sys.stderr)
         return 1

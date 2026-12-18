@@ -963,7 +963,19 @@ void test_anisotropic_elastic_parser(void)
     ccx_model_free(&model);
     snprintf(text, sizeof(text), "%s%s%s*CREEP,LAW=NORTON\n1.,2.\n%s",
              mesh3d, aniso_material, aniso_constants, section_step);
-    expect_parse_failure("aniso_creep.inp", text, "CREEP");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("aniso_creep_ok.inp", text, &model, &spec,
+                             &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(model.materials[0].elastic_type == CCX_ELASTIC_ANISOTROPIC &&
+              model.materials[0].creep_defined == 1 &&
+              fabs(model.materials[0].creep_a - 1.0) < 1.0e-15 &&
+              fabs(model.materials[0].creep_n - 2.0) < 1.0e-15,
+          "三维实体各向异性线弹性应接受 *CREEP 并保存 Norton 参数");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
     snprintf(text, sizeof(text), "%s%s%s*EXPANSION\n1e-5\n%s", mesh3d,
              aniso_material, aniso_constants, section_step);
     ccx_error_init(&error);

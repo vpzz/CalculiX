@@ -24,7 +24,8 @@ static int option_occurrence_count(const CcxKeyword *keyword,
 }
 
 /*
- * 解析 *EL PRINT 的一行输出分量并登记 S、E、PEEQ 或 CENT 输出请求。
+ * 解析 *EL PRINT 的一行输出分量并登记 S、E、PEEQ/CEEQ/CE/PE 或 CENT
+ * 输出请求（蠕变等效量别名按旧程序映射到等效塑性应变块）。
  * state：解析器状态；fields：数据字段；count：字段数量。
  * 返回值：成功返回 CCX_OK，出现未支持分量返回 CCX_ERR_UNSUPPORTED。
  */
@@ -44,6 +45,8 @@ int parse_el_print_data(CcxParserState *state, char *fields[], int count)
              ccx_names_equal(fields[i], "ME") ||
              ccx_names_equal(fields[i], "PEEQ") ||
              ccx_names_equal(fields[i], "PE") ||
+             ccx_names_equal(fields[i], "CEEQ") ||
+             ccx_names_equal(fields[i], "CE") ||
              ccx_names_equal(fields[i], "CENT") ||
              ccx_names_equal(fields[i], "COORD"))) {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
@@ -65,7 +68,9 @@ int parse_el_print_data(CcxParserState *state, char *fields[], int count)
             }
             state->spec->el_print_me = 1;
         } else if (ccx_names_equal(fields[i], "PEEQ") ||
-                   ccx_names_equal(fields[i], "PE")) {
+                   ccx_names_equal(fields[i], "PE") ||
+                   ccx_names_equal(fields[i], "CEEQ") ||
+                   ccx_names_equal(fields[i], "CE")) {
             if (state->spec->has_steady_state) {
                 ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                               "*STEADY STATE DYNAMICS 暂不支持 *EL PRINT 的 "
@@ -312,7 +317,7 @@ int parse_node_file_data(CcxParserState *state, char *fields[],
 }
 
 /*
- * 解析 *EL FILE 的一行输出分量，支持 S、E、PEEQ、节点外推标记 NOE、
+ * 解析 *EL FILE 的一行输出分量，支持 S、E、PEEQ/CEEQ/CE/PE、节点外推标记 NOE、
  * 仅用于稳态频响步的应力幅值/相位 PHS 和动态应变能 ENER，CENT 离心力
  * 输出明确拒绝。
  * state：解析器状态；fields：数据字段；count：字段数量。
@@ -356,7 +361,10 @@ int parse_el_file_data(CcxParserState *state, char *fields[], int count)
                 return state->error->code;
             }
             state->spec->el_file_the = 1;
-        } else if (ccx_names_equal(fields[i], "PEEQ")) {
+        } else if (ccx_names_equal(fields[i], "PEEQ") ||
+                   ccx_names_equal(fields[i], "PE") ||
+                   ccx_names_equal(fields[i], "CEEQ") ||
+                   ccx_names_equal(fields[i], "CE")) {
             if (state->spec->has_steady_state) {
                 ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                               "*STEADY STATE DYNAMICS 暂不支持 *EL FILE 的 "

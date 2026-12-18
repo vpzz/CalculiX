@@ -981,3 +981,8 @@
 
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；仍只使用 SPOOLES、ARPACK 与 C 标准库。新增 `src/materials/material_anisotropic_plastic.c` 仅使用固定 5x5 Cholesky 分解、标量二分/倍增定界、6x6 矩阵乘加与 `sqrt/fabs/fmax/isfinite` 等标准库函数；无新通用求解器或迭代线性求解器。
 - 内存与所有权：`CcxStaticResult` 新增 `element_state_variables`（20×总积分点数）与 `nodal_state_variables`（20×节点数），仅在请求 `*EL FILE,SDV` 时由非线性结果准备阶段分配并由 `ccx_static_result_free` 释放；测试中无动态大矩阵；索引/计数 64 位整数、实数 double、字节数 `size_t`。新增测试/脚本仅用标准库与既有测试框架，未引入第三方依赖。
+
+## 阶段127 各向异性蠕变数值实现登记
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；仍只使用 SPOOLES、ARPACK 与 C 标准库。`src/materials/material_anisotropic_plastic.c` 扩展沿用固定 5x5 Cholesky 分解、标量倍增定界二分、`pow/sqrt/fabs/fmax/isfinite` 等标准库函数，无新通用求解器或迭代线性求解器。
+- 内存与所有权：蠕变历史复用 `CcxMaterialHistory` 现有字段，不新增动态数组；时间积分/结果提交路径的 `CcxNlWorkspace`、`CcxStaticResult` 分配保持不变；索引/计数保持 64 位整数、实数 double、字节数 `size_t`。新增测试与 Python 比较脚本仅用标准库与既有测试框架，未引入第三方依赖。

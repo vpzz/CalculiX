@@ -223,5 +223,6 @@ void test_nlgeom_zero_free_solid_and_material(void);
 void test_nlgeom_zero_free_contact(void);
 void test_nlgeom_anisotropic_expansion_rejections(void);
 void test_stage126_anisotropic_plastic_boundaries(void);
+void test_stage127_anisotropic_creep_boundaries(void);
 
 #endif /* TEST_NLGEOM_COMMON_H */

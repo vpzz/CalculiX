@@ -445,3 +445,10 @@
 - `*PLASTIC`：不再因各向异性弹性本身在解析/模型设置阶段拒绝，改由最终输入与非线性入口按单元类别/分析类型校验；Johnson-Cook 与各向异性仍拒绝；*CREEP 与各向异性仍拒绝。
 - `*EL FILE`：新增接受静力分量的 `SDV`（20 分量节点状态变量 FRD 块，仅材料非线性静力；线性静力/动力/模态/稳态明确报错）；`*EL PRINT,SDV` 仍拒绝。
 - 其他既有组合与错误边界保持；历史关键字表原文保留。
+
+## 阶段127 各向异性弹性 + *CREEP 与 *VISCO 关键字更新
+
+- `*ELASTIC,TYPE=ORTHO/ORTHOTROPIC/ANISOTROPIC/ANISO/ENGINEERING CONSTANTS`：允许与同一材料 `*CREEP` 组合用于三维实体小应变静力/`*VISCO`（含温度相关矩阵/蠕变曲线与既有矩形/圆柱材料方向）；若同时定义 `*PLASTIC` 仅允许各向同性硬化（ISOTROPIC），KINEMATIC/COMBINED/`*CYCLIC HARDENING`、Johnson-Cook、超弹性/超泡沫、各向异性热膨胀、接触/绑定、二维实体、壳、`NLGEOM` 组合明确拒绝；各向异性塑性（无蠕变）规则保持阶段126。
+- `*CREEP`：不再在解析/模型设置阶段拒绝各向异性弹性，改为按上述组合规则在输入末、模型校验及非线性入口核查；`LAW=NORTON`、A/n/m 正性与温度严格递增规则不变；`*CREEP` 数据行温度插值在与各向异性矩阵温度插值同一材料解析副本中进行；二维/壳/接触/绑定/`NLGEOM` 组合明确报错。
+- `*VISCO`：选项与数据行规则（CETOL、DIRECT、SOLVER、时间增量/总时间/最小最大增量）不变；可驱动三维实体各向异性弹性 + `*CREEP`（及各向同性 `*PLASTIC`+`*CREEP`）小应变黏塑性分析，`CETOL` 使用 `plastic_strain_rate` 增量级率变化判据，既有固定/自适应时间增量、历史提交/回滚、输出规则保持。
+- `*EL PRINT` / `*EL FILE`：新增接受 `CEEQ`、`CE` 作为 `PEEQ`/`PE` 的别名并按旧程序语义统一写入等效塑性应变块（`*EL PRINT,TOTALS` 与这些别名的互斥规则一致）；其余分量与错误边界保持。历史关键字表原文保留。

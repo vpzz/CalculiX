@@ -202,6 +202,7 @@ SOLID_TEST_SOURCES = \
 	tests/solids/test_solids_stage115.c \
 	tests/solids/test_solids_stage123.c \
 	tests/solids/test_solids_stage126.c \
+	tests/solids/test_solids_stage127.c \
 	tests/solids/test_solids_main.c
 SOLID_TEST_BIN = $(TEST_DIR)/test_solids
 STRUCT_TEST_HEADER = tests/structures/test_structures_common.h
@@ -276,6 +277,7 @@ NLGEOM_TEST_SOURCES = \
 	tests/nlgeom/test_nlgeom_stage114.c \
 	tests/nlgeom/test_nlgeom_stage115.c \
 	tests/nlgeom/test_nlgeom_stage126.c \
+	tests/nlgeom/test_nlgeom_stage127.c \
 	tests/nlgeom/test_nlgeom_main.c
 NLGEOM_TEST_BIN = $(TEST_DIR)/test_nlgeom
 MATERIAL_TEST_HEADER = tests/material/test_material_common.h
@@ -298,6 +300,7 @@ MATERIAL_TEST_SOURCES = \
 	tests/material/test_material_stage88.c \
 	tests/material/test_material_stage114.c \
 	tests/material/test_material_stage126.c \
+	tests/material/test_material_stage127.c \
 	tests/material/test_material_main.c
 MATERIAL_TEST_BIN = $(TEST_DIR)/test_material
 CONTACT_TEST_HEADER = tests/contact/test_contact_common.h

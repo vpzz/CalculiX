@@ -1067,6 +1067,15 @@ int handle_plastic(CcxParserState *state, const CcxKeyword *keyword)
                       material->name);
         return state->error->code;
     }
+    if (material->elastic_type != CCX_ELASTIC_ISOTROPIC &&
+        material->creep_defined &&
+        hardening_kind != CCX_PLASTIC_HARDENING_ISOTROPIC) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "各向异性/正交各向异性/工程常数线弹性与 *PLASTIC "
+                      "非各向同性硬化和 *CREEP 组合不支持：%s",
+                      material->name);
+        return state->error->code;
+    }
     status = ccx_model_set_plastic_hardening(state->model,
                                              state->active_material,
                                              hardening_kind, state->error);
@@ -1152,7 +1161,8 @@ int handle_rate_dependent(CcxParserState *state, const CcxKeyword *keyword)
  * 处理 *CREEP 关键字：支持 LAW=NORTON 的 Norton 时间硬化蠕变。
  * state：解析器状态；keyword：关键字结构。
  * 返回值：成功返回 CCX_OK，位置、选项或材料状态无效返回相应错误码。
- * 只接受各向同性线弹性材料，数据行在后续解析中读取。
+ * 接受各向同性及各向异性线弹性材料（后者与 *PLASTIC 仅允许各向同性硬化
+ * 或纯蠕变组合），数据行在后续解析中读取。
  */
 int handle_creep(CcxParserState *state, const CcxKeyword *keyword)
 {
@@ -1183,9 +1193,12 @@ int handle_creep(CcxParserState *state, const CcxKeyword *keyword)
         return state->error->code;
     }
     material = &state->model->materials[state->active_material];
-    if (material->elastic_type != CCX_ELASTIC_ISOTROPIC) {
+    if (material->elastic_type != CCX_ELASTIC_ISOTROPIC &&
+        material->plastic_defined &&
+        material->plastic_hardening != CCX_PLASTIC_HARDENING_ISOTROPIC) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "各向异性/正交各向异性/工程常数线弹性不支持 *CREEP：%s",
+                      "各向异性/正交各向异性/工程常数线弹性与 *PLASTIC "
+                      "非各向同性硬化和 *CREEP 组合不支持：%s",
                       material->name);
         return state->error->code;
     }
@@ -1618,6 +1631,25 @@ int input_validate_anisotropic_rules(const CcxModel *model,
             return error->code;
         }
         if (material->elastic_type != CCX_ELASTIC_ISOTROPIC &&
+            material->creep_defined) {
+            if (material->plastic_defined &&
+                material->plastic_hardening !=
+                    CCX_PLASTIC_HARDENING_ISOTROPIC) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, line,
+                              "各向异性/正交各向异性/工程常数线弹性与 "
+                              "*PLASTIC 非各向同性硬化和 *CREEP 组合不支持：%s",
+                              material->name);
+                return error->code;
+            }
+            if (spec->nlgeom) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, line,
+                              "各向异性/正交各向异性/工程常数线弹性与 "
+                              "*CREEP 组合仅支持小应变静力，不支持 NLGEOM：%s",
+                              material->name);
+                return error->code;
+            }
+        }
+        if (material->elastic_type != CCX_ELASTIC_ISOTROPIC &&
             material->plastic_defined) {
             if (material->plastic_hardening ==
                 CCX_PLASTIC_HARDENING_JOHNSON_COOK) {
@@ -1697,6 +1729,16 @@ int input_validate_anisotropic_rules(const CcxModel *model,
               info->dimension == 3)) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, line,
                           "各向异性/正交各向异性/工程常数线弹性与 *PLASTIC "
+                          "组合仅支持三维实体小应变静力：%" PRId64,
+                          element->id);
+            return error->code;
+        }
+        if (material->elastic_type != CCX_ELASTIC_ISOTROPIC &&
+            material->creep_defined &&
+            !(info->category == CCX_CATEGORY_SOLID &&
+              info->dimension == 3)) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, line,
+                          "各向异性/正交各向异性/工程常数线弹性与 *CREEP "
                           "组合仅支持三维实体小应变静力：%" PRId64,
                           element->id);
             return error->code;

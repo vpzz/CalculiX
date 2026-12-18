@@ -1367,6 +1367,25 @@ int ccx_analysis_validate_model(const CcxModel *model,
                           model->materials[i].name);
             return error->code;
         }
+        if (model->materials[i].elastic_type != CCX_ELASTIC_ISOTROPIC &&
+            model->materials[i].creep_defined) {
+            if (model->materials[i].plastic_defined &&
+                model->materials[i].plastic_hardening !=
+                    CCX_PLASTIC_HARDENING_ISOTROPIC) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "各向异性/正交各向异性/工程常数线弹性与 "
+                              "*PLASTIC 非各向同性硬化和 *CREEP 组合不支持：%s",
+                              model->materials[i].name);
+                return error->code;
+            }
+            if (spec->nlgeom) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "各向异性/正交各向异性/工程常数线弹性与 "
+                              "*CREEP 组合仅支持小应变静力，不支持 NLGEOM：%s",
+                              model->materials[i].name);
+                return error->code;
+            }
+        }
         if (model->materials[i].expansion_defined &&
             model->materials[i].expansion_type != CCX_EXPANSION_ISOTROPIC) {
             if (model->contact_pair_count > 0 || model->tie_count > 0) {
@@ -1482,6 +1501,16 @@ int ccx_analysis_validate_model(const CcxModel *model,
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                           "各向异性/正交各向异性/工程常数线弹性只支持实体单元和壳单元：%"
                           PRId64,
+                          element->id);
+            return error->code;
+        }
+        if (material->elastic_type != CCX_ELASTIC_ISOTROPIC &&
+            material->creep_defined &&
+            !(info->category == CCX_CATEGORY_SOLID &&
+              info->dimension == 3)) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "各向异性/正交各向异性/工程常数线弹性与 *CREEP "
+                          "组合仅支持三维实体小应变静力：%" PRId64,
                           element->id);
             return error->code;
         }

@@ -149,5 +149,6 @@ void test_stage115_c3d8i_module(void);
 void test_stage115_c3d8i_cantilever_and_output(void);
 void test_stage123_transform_cases(void);
 void test_stage126_anisotropic_plastic_solids(void);
+void test_stage127_anisotropic_creep_solids(void);
 
 #endif /* TEST_SOLIDS_COMMON_H */

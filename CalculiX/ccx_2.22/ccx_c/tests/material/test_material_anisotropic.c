@@ -213,8 +213,9 @@ void test_anisotropic_elastic_materials(void)
     ccx_error_init(&error);
     status = ccx_model_add_creep_point(&model, 0, 1.0, 2.0, 0.0, 0.0, 0,
                                        &error);
-    MAT_CHECK(status != CCX_OK && strstr(error.message, "CREEP") != NULL,
-              "各向异性线弹性不应接受 *CREEP");
+    MAT_CHECK(status == CCX_OK && model.materials[0].creep_defined == 1 &&
+                  model.materials[0].creep_point_count == 1,
+              "各向异性线弹性应接受 *CREEP 参数");
     ccx_error_init(&error);
     status = ccx_model_set_expansion(&model, 0, 1.0e-5, 0.0, &error);
     MAT_CHECK(status == CCX_OK && model.materials[0].expansion_defined == 1 &&
@@ -988,8 +989,9 @@ void test_engineering_constants_materials(void)
     ccx_error_init(&error);
     status = ccx_model_add_creep_point(&model, 0, 1.0, 2.0, 0.0, 0.0, 0,
                                        &error);
-    MAT_CHECK(status != CCX_OK && strstr(error.message, "CREEP") != NULL,
-              "工程常数线弹性不应接受 *CREEP");
+    MAT_CHECK(status == CCX_OK && model.materials[0].creep_defined == 1 &&
+                  model.materials[0].creep_point_count == 1,
+              "工程常数线弹性应接受 *CREEP 参数");
     ccx_error_init(&error);
     status = ccx_model_set_expansion(&model, 0, 1.0e-5, 0.0, &error);
     MAT_CHECK(status == CCX_OK && model.materials[0].expansion_defined == 1,

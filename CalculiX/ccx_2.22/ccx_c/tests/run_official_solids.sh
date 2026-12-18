@@ -54,7 +54,7 @@ for CASE in beamcr; do
         "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
 done
 
-for CASE in anipla2 anipla3 anipla4; do
+for CASE in anipla anipla2 anipla3 anipla4; do
     OUTPUT_DIR="$PROJECT_DIR/tests/output/solids/$CASE"
     rm -rf "$OUTPUT_DIR"
     mkdir -p "$OUTPUT_DIR"

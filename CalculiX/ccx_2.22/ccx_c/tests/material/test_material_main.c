@@ -73,6 +73,7 @@ int main(int argc, char *argv[])
     test_stage114_viscoplastic_material();
     test_stage114_2d_combined();
     test_stage126_anisotropic_plastic_material_points();
+    test_stage127_anisotropic_creep_material_points();
     if (g_mat_failures == 0) {
         printf("材料非线性测试通过：%d 项检查\n", g_mat_checks);
     } else {

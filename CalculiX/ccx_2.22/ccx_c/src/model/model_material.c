@@ -248,7 +248,8 @@ int ccx_model_add_elastic_point(CcxModel *model, ccx_int material_index,
  * model：模型；material_index：材料的 0 基索引；a：蠕变系数 A；
  * n：应力指数 n；m：时间硬化指数 m；error：错误对象。
  * 返回值：成功返回 CCX_OK，位置、重复定义、材料组合或数值无效返回相应错误码。
- * 只接受各向同性线弹性材料，不支持与 *PLASTIC 或 *HYPERELASTIC 组合；
+ * 支持各向同性及各向异性线弹性材料，后者与 *PLASTIC 仅允许各向同性硬化
+ * 或纯蠕变组合，不支持与 *HYPERELASTIC 组合；
  * A 和 n 必须为正，m 必须为非负有限数。
  */
 int ccx_model_set_creep(CcxModel *model, ccx_int material_index,
@@ -298,9 +299,12 @@ int ccx_model_add_creep_point(CcxModel *model, ccx_int material_index,
             material, "*CREEP", error) != CCX_OK) {
         return error->code;
     }
-    if (ccx_material_is_anisotropic_elastic(material)) {
+    if (ccx_material_is_anisotropic_elastic(material) &&
+        material->plastic_defined &&
+        material->plastic_hardening != CCX_PLASTIC_HARDENING_ISOTROPIC) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "各向异性/正交各向异性/工程常数线弹性不支持 *CREEP：%s",
+                      "各向异性/正交各向异性/工程常数线弹性与 *PLASTIC "
+                      "非各向同性硬化和 *CREEP 组合不支持：%s",
                       material->name);
         return error->code;
     }
@@ -881,6 +885,15 @@ int ccx_model_set_plastic_hardening(CcxModel *model, ccx_int material_index,
         hardening != CCX_PLASTIC_HARDENING_JOHNSON_COOK) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "不支持的塑性硬化类型：%d", hardening);
+        return error->code;
+    }
+    if (ccx_material_is_anisotropic_elastic(material) &&
+        material->creep_defined &&
+        hardening != CCX_PLASTIC_HARDENING_ISOTROPIC) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "各向异性/正交各向异性/工程常数线弹性与 *PLASTIC "
+                      "非各向同性硬化和 *CREEP 组合不支持：%s",
+                      material->name);
         return error->code;
     }
     if (material->cyclic_point_count > 0 &&
