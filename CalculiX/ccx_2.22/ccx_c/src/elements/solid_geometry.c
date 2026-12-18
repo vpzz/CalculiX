@@ -1638,3 +1638,92 @@ int ccx_solid_mass_shape_evaluate(const CcxSolidGeometry *geometry,
 {
     return solid_shape_evaluate_common(geometry, point, shape, 1, error);
 }
+
+/*
+ * 按参考构型对三维实体单元进行形函数积分，计算体积与质心。
+ * geometry：实体单元几何；volume：输出单元体积；centroid：输出质心坐标；
+ * error：错误对象。返回值：成功返回 CCX_OK，非三维单元、积分权重非正或
+ * 非有限返回相应错误码。
+ * 积分规则与实体体力载荷一致（减缩 C3D8R 使用完整 8 点规则；规则 C3D20R
+ * 使用 8 点规则，对直边或常规二次六面体体积与质心精确），质心按
+ * sum(权重*x(xi)) / 体积 由形函数插值坐标加权求得。
+ */
+int ccx_solid_volume_centroid(const CcxSolidGeometry *geometry,
+                              double *volume, double centroid[3],
+                              CcxError *error)
+{
+    const CcxQuadratureRule *rule;
+    CcxSolidShape shape;
+    double total = 0.0;
+    double center[3] = {0.0, 0.0, 0.0};
+    int point;
+    int node;
+    int axis;
+    int status;
+
+    if (geometry == NULL || volume == NULL || centroid == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "实体体积/质心输入为空");
+        return error->code;
+    }
+    if (geometry->dimension != 3) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "实体体积/质心仅支持三维实体单元");
+        return error->code;
+    }
+    *volume = 0.0;
+    for (axis = 0; axis < 3; ++axis) {
+        centroid[axis] = 0.0;
+    }
+    rule = solid_load_quadrature(geometry->type);
+    if (rule == NULL || rule->point_count <= 0) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "实体单元没有体积/质心积分规则");
+        return error->code;
+    }
+    for (point = 0; point < rule->point_count; ++point) {
+        double volume_weight = 0.0;
+        double coordinates[3] = {0.0, 0.0, 0.0};
+
+        status = ccx_solid_shape_evaluate(geometry, &rule->points[point],
+                                          &shape, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        status = solid_integration_measure(geometry, &shape,
+                                           rule->points[point].weight,
+                                           &volume_weight, NULL, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        if (!(volume_weight > 0.0) || !isfinite(volume_weight)) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "实体积分点体积权重必须为正的有限数");
+            return error->code;
+        }
+        for (node = 0; node < geometry->node_count; ++node) {
+            for (axis = 0; axis < 3; ++axis) {
+                coordinates[axis] +=
+                    shape.shape[node] *
+                    geometry->node_coordinates[node][axis];
+            }
+        }
+        total += volume_weight;
+        for (axis = 0; axis < 3; ++axis) {
+            center[axis] += volume_weight * coordinates[axis];
+        }
+    }
+    if (!(total > 0.0) || !isfinite(total)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "实体单元体积必须为正的有限数");
+        return error->code;
+    }
+    for (axis = 0; axis < 3; ++axis) {
+        center[axis] /= total;
+        if (!isfinite(center[axis])) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "实体单元质心坐标非有限");
+            return error->code;
+        }
+        centroid[axis] = center[axis];
+    }
+    *volume = total;
+    return CCX_OK;
+}

@@ -1021,3 +1021,8 @@
 
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；仍仅使用 SPOOLES、ARPACK 与 C 标准库。新增 `src/input/input_change_section.c`（171 行）仅做选项/集合/材料校验与请求追加，复用既有解析与模型查找接口；`src/analysis/analysis.c` 的两步求解复用既有 `ccx_analyze_static` 两次调用（第一步快照模型浅副本、第二步带材料修改的模型副本），无新求解器或迭代器；`src/output/output.c` 的两步输出复用既有 DAT/FRD 写出函数并新增 FRD 块/STA 两步辅助函数。
 - 内存与所有权：`CcxAnalysisSpec` 新增 `solid_section_changes` 动态数组由 `ccx_analysis_spec_free` 释放；`CcxPreloadPrintSpec` 仅扩展标量与定长字符串字段（多个 `*NODE PRINT` 请求仍沿用原有深拷贝）；第二静力步模型副本的 `elements`/`sections` 临时数组求解后释放，复制截面时清空 `layers` 所有权避免重复释放，原模型保持拥有全部原始内存；索引/计数保持 64 位整数、实数 double、字节数 `size_t`；新增 Python 比较脚本仅使用标准库。
+
+## 阶段135 NEWTON 引力体力数值实现登记
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；仍仅使用 SPOOLES、ARPACK 与 C 标准库（`math.h`）。新增 `src/analysis/dynamics_newton.c`（430 行）仅使用 `sqrt/isfinite/fabs`、既有实体几何形函数积分 `ccx_solid_volume_centroid`/`ccx_solid_body_load` 和既有稀疏动力学装配/求解框架；新增 `src/input/input_physical.c`（116 行）只做选项规范化与数值/位置校验，复用 `ccx_parse_double`；`src/elements/solid_geometry.c` 的体积/质心函数复用 `solid_load_quadrature` 与 `solid_integration_measure`，无新求解器、迭代器或数值库。
+- 内存与所有权：`CcxModel` 仅新增标量字段 `newton_gravity_defined`/`newton_gravity`，无需额外释放；`CcxParserState` 新增两个标量 `dload_amplitude_given`/`dload_load_case_given`；`CcxNewtonCache`/`CcxNewtonBody` 动态数组在每次载荷求值后由 `dyn_newton_cache_free` 释放，隐式动力工作数组（`u_eval`/`global_u`/`newton_ref`/`newton_cur`）随 `dyn_run_implicit` 清理，快照残差临时数组随 `dyn_store_snapshot` 清理；索引/计数保持 64 位整数、实数 double、字节数 `size_t`。

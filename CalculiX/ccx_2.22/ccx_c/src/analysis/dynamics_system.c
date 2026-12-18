@@ -451,6 +451,7 @@ int dyn_element_local_matrices(const CcxModel *model,
  */
 static int dyn_build_dload_local(const CcxModel *model,
                                  const CcxDistributedLoad *dload,
+                                 const CcxNewtonCache *newton_cache,
                                  double *local_load, CcxError *error)
 {
     const CcxElement *element = &model->elements[dload->element_index];
@@ -480,6 +481,13 @@ static int dyn_build_dload_local(const CcxModel *model,
         material = &model->materials[section->material_index];
     }
     load_material = material;
+    if (material != NULL && material->density_temperature_dependent &&
+        dload->kind == CCX_DLOAD_NEWTON) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "NEWTON 目标单元暂不支持温度相关 *DENSITY：%s",
+                      material->name);
+        return error->code;
+    }
     if (material != NULL && material->density_temperature_dependent &&
         (dload->kind == CCX_DLOAD_CENTRIF ||
          dload->kind == CCX_DLOAD_GRAVITY)) {
@@ -573,6 +581,26 @@ static int dyn_build_dload_local(const CcxModel *model,
                     dload->omega_squared, dload->center, dload->axis,
                     local_load, error);
             }
+        }
+    } else if (dload->kind == CCX_DLOAD_NEWTON) {
+        if (info == NULL || info->category != CCX_CATEGORY_SOLID ||
+            info->dimension != 3 || element->type == CCX_ELEMENT_C3D8I) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "NEWTON 载荷只支持三维实体单元");
+            return error->code;
+        }
+        if (newton_cache == NULL) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "NEWTON 动力学载荷缺少引力源缓存");
+            return error->code;
+        }
+        status = dyn_build_solid_geometry(model, element, section,
+                                          &solid_geometry, error);
+        if (status == CCX_OK) {
+            status = dyn_newton_local_load(model, newton_cache, element,
+                                           &solid_geometry,
+                                           load_material->density, local_load,
+                                           error);
         }
     } else if (info->category == CCX_CATEGORY_MASS) {
         status = ccx_mass_gravity_load(element, dload->magnitude,
@@ -1094,7 +1122,10 @@ int dyn_build_load_set_case(const CcxModel *model,
     int status = CCX_OK;
     double *local_load = NULL;
     ccx_int *global_dof = NULL;
+    CcxNewtonCache newton_cache;
+    int has_newton = 0;
 
+    memset(&newton_cache, 0, sizeof(newton_cache));
     if (load_case != 1 && load_case != 2) {
         ccx_error_set(error, CCX_ERR_INPUT, 0,
                       "动力学载荷工况必须为 1 或 2");
@@ -1113,6 +1144,18 @@ int dyn_build_load_set_case(const CcxModel *model,
         ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配动力学载荷组失败");
         status = error->code;
         goto cleanup;
+    }
+    for (i = 0; i < (size_t)model->dload_count; ++i) {
+        if (model->dloads[i].kind == CCX_DLOAD_NEWTON) {
+            has_newton = 1;
+            break;
+        }
+    }
+    if (has_newton) {
+        status = dyn_newton_cache_build(model, NULL, &newton_cache, error);
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
     }
     loads->amplitudes[0] = -1;
     for (g = 1; g < group_count; ++g) {
@@ -1185,7 +1228,9 @@ int dyn_build_load_set_case(const CcxModel *model,
         if (!dyn_load_case_matches(dload->load_case, load_case)) {
             continue;
         }
-        status = dyn_build_dload_local(model, dload, local_load, error);
+        status = dyn_build_dload_local(model, dload,
+                                       has_newton ? &newton_cache : NULL,
+                                       local_load, error);
         if (status != CCX_OK) {
             goto cleanup;
         }
@@ -1205,6 +1250,7 @@ int dyn_build_load_set_case(const CcxModel *model,
     status = CCX_OK;
 
 cleanup:
+    dyn_newton_cache_free(&newton_cache);
     free(global_dof);
     free(local_load);
     if (status != CCX_OK) {

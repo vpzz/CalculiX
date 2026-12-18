@@ -2018,6 +2018,182 @@ int ccx_analyze_static_two_step(const CcxModel *model,
     return status;
 }
 
+/*
+ * 校验 *DLOAD,NEWTON 单元间引力载荷的模型与分析组合边界。
+ * model：模型；spec：分析请求；error：错误对象。
+ * 返回值：模型无 NEWTON 载荷或组合合法返回 CCX_OK；未定义正引力常数、
+ * 非单分析步隐式线性线性动力、存在接触/绑定/预紧/刚性体/耦合/变换、
+ * 目标非三维实体或密度无效、源密度温度相关、C3D8I 或重复目标返回相应
+ * 错误码。非实体单元不参与引力源，密度缺失或非正的实体源质量按零贡献。
+ */
+int ccx_analysis_validate_newton(const CcxModel *model,
+                                 const CcxAnalysisSpec *spec,
+                                 CcxError *error)
+{
+    size_t i;
+    size_t j;
+    int has_newton = 0;
+    int has_tied_interaction = 0;
+
+    if (model == NULL || spec == NULL || error == NULL) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "NEWTON 校验参数为空");
+        return error->code;
+    }
+    for (i = 0; i < (size_t)model->dload_count; ++i) {
+        if (model->dloads[i].kind == CCX_DLOAD_NEWTON) {
+            has_newton = 1;
+            break;
+        }
+    }
+    if (!has_newton) {
+        return CCX_OK;
+    }
+    if (!model->newton_gravity_defined ||
+        !isfinite(model->newton_gravity) ||
+        !(model->newton_gravity > 0.0)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "NEWTON 载荷需要 *PHYSICAL CONSTANTS 定义正的 "
+                      "NEWTON GRAVITY");
+        return error->code;
+    }
+    if (!spec->has_dynamic || spec->nlgeom || spec->dynamic_explicit ||
+        spec->has_static || spec->has_visco || spec->has_frequency ||
+        spec->has_buckle || spec->has_modal_dynamic ||
+        spec->has_steady_state || spec->has_preload || spec->perturbation ||
+        spec->step_count != 1) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "NEWTON 载荷仅支持单分析步隐式线性 *DYNAMIC");
+        return error->code;
+    }
+    for (i = 0; i < (size_t)model->interaction_count; ++i) {
+        if (model->interactions[i].behavior_tied) {
+            has_tied_interaction = 1;
+            break;
+        }
+    }
+    if (model->contact_pair_count > 0 || model->tie_count > 0 ||
+        has_tied_interaction || model->pretension.defined ||
+        model->rigid_body_count > 0 ||
+        model->coupling_definition_count > 0 ||
+        model->distributing_coupling_count > 0 ||
+        ccx_model_has_transforms(model)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "NEWTON 载荷暂不支持与接触、绑定、预紧、刚性体、耦合或 "
+                      "*TRANSFORM 组合");
+        return error->code;
+    }
+    for (i = 0; i < (size_t)model->dload_count; ++i) {
+        const CcxDistributedLoad *dload = &model->dloads[i];
+        const CcxElement *element;
+        const CcxElementTypeInfo *info;
+        const CcxSection *section;
+        const CcxMaterial *material;
+
+        if (dload->kind != CCX_DLOAD_NEWTON) {
+            continue;
+        }
+        if (dload->element_index < 0 ||
+            dload->element_index >= model->element_count) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "NEWTON 载荷目标单元索引无效");
+            return error->code;
+        }
+        if (dload->amplitude_index >= 0 || dload->load_case != 1) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "NEWTON 载荷不支持振幅或非实部载荷工况");
+            return error->code;
+        }
+        element = &model->elements[dload->element_index];
+        info = ccx_element_type_info(element->type);
+        if (element->removed || info == NULL ||
+            info->category != CCX_CATEGORY_SOLID || info->dimension != 3 ||
+            element->type == CCX_ELEMENT_C3D8I) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "NEWTON 载荷只支持活动三维实体单元 "
+                          "C3D4/C3D6/C3D8/C3D8R/C3D10/C3D15/C3D20/C3D20R");
+            return error->code;
+        }
+        if (element->section_index < 0 ||
+            element->section_index >= model->section_count) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "NEWTON 目标单元缺少截面：%" PRId64, element->id);
+            return error->code;
+        }
+        section = &model->sections[element->section_index];
+        if (section->material_index < 0 ||
+            section->material_index >= model->material_count) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "NEWTON 目标单元截面引用了不存在的材料");
+            return error->code;
+        }
+        material = &model->materials[section->material_index];
+        if (material->density_temperature_dependent) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "NEWTON 目标单元暂不支持温度相关 *DENSITY：%s",
+                          material->name);
+            return error->code;
+        }
+        if (!material->density_defined || !(material->density > 0.0) ||
+            !isfinite(material->density)) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "NEWTON 目标单元需要材料定义正的 *DENSITY：%s",
+                          material->name);
+            return error->code;
+        }
+        for (j = 0; j < i; ++j) {
+            if (model->dloads[j].kind == CCX_DLOAD_NEWTON &&
+                model->dloads[j].element_index == dload->element_index) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "同一单元不能定义多个 NEWTON 载荷：%" PRId64,
+                              element->id);
+                return error->code;
+            }
+        }
+    }
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        const CcxElement *element = &model->elements[i];
+        const CcxElementTypeInfo *info;
+        const CcxSection *section;
+        const CcxMaterial *material;
+
+        if (element->removed) {
+            continue;
+        }
+        info = ccx_element_type_info(element->type);
+        if (info == NULL || info->category != CCX_CATEGORY_SOLID ||
+            info->dimension != 3) {
+            continue;
+        }
+        if (element->type == CCX_ELEMENT_C3D8I) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "NEWTON 载荷暂不支持 C3D8I 不协调模式实体单元");
+            return error->code;
+        }
+        if (element->section_index < 0 ||
+            element->section_index >= model->section_count) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "NEWTON 引力源实体单元缺少截面：%" PRId64,
+                          element->id);
+            return error->code;
+        }
+        section = &model->sections[element->section_index];
+        if (section->material_index < 0 ||
+            section->material_index >= model->material_count) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "NEWTON 引力源实体单元截面引用了不存在的材料");
+            return error->code;
+        }
+        material = &model->materials[section->material_index];
+        if (material->density_temperature_dependent) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "NEWTON 引力源暂不支持温度相关 *DENSITY：%s",
+                          material->name);
+            return error->code;
+        }
+    }
+    return CCX_OK;
+}
+
 int ccx_analysis_validate_model(const CcxModel *model,
                                 const CcxAnalysisSpec *spec,
                                 CcxError *error)
@@ -2039,6 +2215,9 @@ int ccx_analysis_validate_model(const CcxModel *model,
     }
     if (model->element_count == 0) {
         ccx_error_set(error, CCX_ERR_INPUT, 0, "模型中没有单元");
+        return error->code;
+    }
+    if (ccx_analysis_validate_newton(model, spec, error) != CCX_OK) {
         return error->code;
     }
     if (analysis_validate_gap_model(model, spec, error) != CCX_OK) {
@@ -2767,6 +2946,14 @@ int ccx_analysis_validate_model(const CcxModel *model,
                                   "同一单元不能定义多个 CENTRIF 载荷");
                     return error->code;
                 }
+            }
+        } else if (load->kind == CCX_DLOAD_NEWTON) {
+            if (info->category != CCX_CATEGORY_SOLID ||
+                info->dimension != 3 ||
+                element->type == CCX_ELEMENT_C3D8I) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "NEWTON 载荷只支持三维实体单元");
+                return error->code;
             }
         } else {
             ccx_error_set(error, CCX_ERR_MODEL, 0, "分布载荷类型无效");

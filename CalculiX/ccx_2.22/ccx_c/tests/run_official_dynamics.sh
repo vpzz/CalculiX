@@ -180,3 +180,15 @@ for CASE in contdamp1 contdamp2 contdamp3; do
     python3 "$SCRIPT_DIR/compare_contact_damping_examples.py" "$CASE" \
         "$OFFICIAL_TEST_DIR/$CASE.dat.ref" "$OUTPUT_DIR/$CASE.dat"
 done
+
+# 阶段135：*PHYSICAL CONSTANTS,NEWTON GRAVITY 与 *DLOAD,NEWTON（DAT U 多块与 FRD ENER）。
+OUTPUT_DIR="$PROJECT_DIR/tests/output/dynamics/cubenewt"
+rm -rf "$OUTPUT_DIR"
+mkdir -p "$OUTPUT_DIR"
+(
+    cd "$OUTPUT_DIR"
+    "$CCX_C" "$OFFICIAL_TEST_DIR/cubenewt.inp" > run.log
+)
+python3 "$SCRIPT_DIR/compare_stage120_dynamics.py" cubenewt \
+    "$OFFICIAL_TEST_DIR/cubenewt.dat.ref" "$OUTPUT_DIR/cubenewt.dat" \
+    "$OFFICIAL_TEST_DIR/cubenewt.frd.ref" "$OUTPUT_DIR/cubenewt.frd"

@@ -70,6 +70,7 @@ COMMON_SOURCES = \
 	src/analysis/dynamics_system.c \
 	src/analysis/dynamics_contact.c \
 	src/analysis/dynamics_state.c \
+	src/analysis/dynamics_newton.c \
 	src/solver/solver_spooles.c \
 	src/solver/solver_arpack.c \
 	src/analysis/analysis.c \
@@ -107,6 +108,7 @@ COMMON_SOURCES = \
 	src/input/input_dashpot.c \
 	src/input/input_gap.c \
 	src/input/input_load.c \
+	src/input/input_physical.c \
 	src/input/input_equation.c \
 	src/input/input_contact.c \
 	src/input/input_model_change.c \
@@ -192,6 +194,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_stage132.c \
 	tests/core/test_core_stage133.c \
 	tests/core/test_core_stage134.c \
+	tests/core/test_core_stage135.c \
 	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_HEADER = tests/solids/test_solids_common.h
@@ -373,6 +376,7 @@ DYNAMICS_TEST_SOURCES = \
 	tests/dynamics/test_dynamics_stage121.c \
 	tests/dynamics/test_dynamics_stage122.c \
 	tests/dynamics/test_dynamics_stage130.c \
+	tests/dynamics/test_dynamics_stage135.c \
 	tests/dynamics/test_dynamics_main.c
 DYNAMICS_TEST_BIN = $(TEST_DIR)/test_dynamics
 BEAM_SECTION_TEST_SOURCE = tests/beam_section/test_beam_section.c

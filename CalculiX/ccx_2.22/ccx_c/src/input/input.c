@@ -1536,6 +1536,9 @@ static int process_keyword_line(CcxParserState *state, char *line)
         status = handle_density(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*EXPANSION")) {
         status = handle_expansion(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*PHYSICAL CONSTANTS") ||
+               ccx_names_equal(keyword.keyword, "*PHYSICALCONSTANTS")) {
+        status = handle_physical_constants(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*INITIAL CONDITIONS")) {
         status = handle_initial_conditions(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword,
@@ -2372,6 +2375,11 @@ static int validate_final_state(CcxParserState *state)
         }
     }
     if (validate_pretension_final(state) != CCX_OK) {
+        return state->error->code;
+    }
+    if (ccx_analysis_validate_newton(state->model, state->spec,
+                                     state->error) != CCX_OK) {
+        stamp_error_line(state);
         return state->error->code;
     }
     return CCX_OK;

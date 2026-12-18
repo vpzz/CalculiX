@@ -489,7 +489,8 @@ typedef enum CcxDistributedLoadKind {
     CCX_DLOAD_GRAVITY = 2,
     CCX_DLOAD_SHELL_PRESSURE = 3,
     CCX_DLOAD_BEAM_PRESSURE = 4,
-    CCX_DLOAD_CENTRIF = 5
+    CCX_DLOAD_CENTRIF = 5,
+    CCX_DLOAD_NEWTON = 6
 } CcxDistributedLoadKind;
 
 /*
@@ -824,6 +825,9 @@ typedef struct CcxModel {
     CcxDashpotTable *dashpot_tables;  /* *DASHPOT 频率相关阻尼器表数组。 */
     ccx_int dashpot_table_count;      /* 频率相关阻尼器表数量。 */
     size_t dashpot_table_capacity;    /* 阻尼器表数组容量。 */
+
+    int newton_gravity_defined;       /* 是否定义了 *PHYSICAL CONSTANTS,NEWTON GRAVITY。 */
+    double newton_gravity;            /* 牛顿引力常数 G。 */
 } CcxModel;
 
 void ccx_model_init(CcxModel *model);
@@ -1138,6 +1142,10 @@ int ccx_model_add_gravity_case(CcxModel *model, const CcxElement *element,
 int ccx_model_add_centrifugal(CcxModel *model, const CcxElement *element,
                               double omega_squared, const double center[3],
                               const double axis[3], CcxError *error);
+int ccx_model_set_newton_gravity(CcxModel *model, double value,
+                                 CcxError *error);
+int ccx_model_add_newton(CcxModel *model, const CcxElement *element,
+                         CcxError *error);
 int ccx_model_add_centrifugal_case(CcxModel *model, const CcxElement *element,
                                    double omega_squared,
                                    const double center[3],

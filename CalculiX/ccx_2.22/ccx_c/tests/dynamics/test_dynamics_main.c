@@ -107,6 +107,9 @@ int main(int argc, char *argv[])
     test_stage130_contact_stiffness_laws();
     test_stage130_static_contact_damping_ignored();
     test_stage130_contact_damping_errors();
+    test_stage135_newton_pair_and_api();
+    test_stage135_newton_three_body_and_subset();
+    test_stage135_newton_errors();
     if (g_dyn_failures == 0) {
         printf("结构动力学测试通过：%d 项检查\n", g_dyn_checks);
     } else {

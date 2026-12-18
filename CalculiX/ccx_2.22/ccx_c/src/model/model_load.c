@@ -1111,3 +1111,98 @@ int ccx_model_set_initial_temperature(CcxModel *model, ccx_int node_index,
     model->nodes[node_index].initial_temperature_defined = 1;
     return CCX_OK;
 }
+
+/*
+ * 为指定三维实体单元添加 *DLOAD,NEWTON 单元间引力载荷记录。
+ * model：模型；element：目标单元；error：错误对象。
+ * 返回值：成功返回 CCX_OK；引力常数缺失或非正、目标非三维实体单元、
+ * C3D8I、缺少截面或材料、目标密度缺失/非正/温度相关、同一单元重复定义
+ * 返回相应错误码。记录保持 amplitude_index=-1、load_case=1，载荷语义由
+ * 分析阶段按参考构型全部活动实体单元的质量与质心计算。
+ */
+int ccx_model_add_newton(CcxModel *model, const CcxElement *element,
+                         CcxError *error)
+{
+    const CcxElementTypeInfo *info;
+    const CcxSection *section;
+    const CcxMaterial *material;
+    CcxDistributedLoad *load;
+    ccx_int element_index;
+    ccx_int j;
+    int status;
+
+    if (model == NULL || element == NULL || model->element_count == 0 ||
+        element < model->elements ||
+        element >= model->elements + model->element_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "NEWTON 载荷引用了不属于当前模型的单元");
+        return error->code;
+    }
+    if (!model->newton_gravity_defined ||
+        !isfinite(model->newton_gravity) ||
+        !(model->newton_gravity > 0.0)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "NEWTON 载荷需要在 *STEP 之前定义正的 "
+                      "*PHYSICAL CONSTANTS,NEWTON GRAVITY");
+        return error->code;
+    }
+    element_index = (ccx_int)(element - model->elements);
+    info = ccx_element_type_info(element->type);
+    if (info == NULL || info->category != CCX_CATEGORY_SOLID ||
+        info->dimension != 3 || element->type == CCX_ELEMENT_C3D8I) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "NEWTON 载荷只支持三维实体单元 "
+                      "C3D4/C3D6/C3D8/C3D8R/C3D10/C3D15/C3D20/C3D20R");
+        return error->code;
+    }
+    if (element->section_index < 0 ||
+        element->section_index >= model->section_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "NEWTON 目标单元缺少截面：%" PRId64, element->id);
+        return error->code;
+    }
+    section = &model->sections[element->section_index];
+    if (section->material_index < 0 ||
+        section->material_index >= model->material_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "NEWTON 目标单元截面引用了不存在的材料");
+        return error->code;
+    }
+    material = &model->materials[section->material_index];
+    if (material->density_temperature_dependent) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "NEWTON 目标单元暂不支持温度相关 *DENSITY：%s",
+                      material->name);
+        return error->code;
+    }
+    if (!material->density_defined || !(material->density > 0.0) ||
+        !isfinite(material->density)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "NEWTON 目标单元需要材料定义正的 *DENSITY：%s",
+                      material->name);
+        return error->code;
+    }
+    for (j = 0; j < model->dload_count; ++j) {
+        if (model->dloads[j].kind == CCX_DLOAD_NEWTON &&
+            model->dloads[j].element_index == element_index) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "同一单元不能定义多个 NEWTON 载荷：%" PRId64,
+                          element->id);
+            return error->code;
+        }
+    }
+    status = reserve_array((void **)&model->dloads, &model->dload_capacity,
+                           model->dload_count + 1, sizeof(*model->dloads),
+                           "分布载荷数组", error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    load = &model->dloads[model->dload_count++];
+    memset(load, 0, sizeof(*load));
+    load->kind = CCX_DLOAD_NEWTON;
+    load->element_index = element_index;
+    load->amplitude_index = -1;
+    load->load_case = 1;
+    load->pressure_node_index = -1;
+    return CCX_OK;
+}

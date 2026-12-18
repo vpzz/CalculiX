@@ -40,6 +40,29 @@ typedef struct CcxDofExpansion {
 } CcxDofExpansion;
 
 /*
+ * NEWTON 单元间引力源记录。
+ * element_index 为源单元数组索引；centroid 为参考构型质心；
+ * mass 为单元质量 rho*V（缺失或非正密度记为零）。
+ */
+typedef struct CcxNewtonBody {
+    ccx_int element_index;            /* 源单元数组索引。 */
+    double centroid[3];               /* 参考构型质心坐标。 */
+    double mass;                      /* 单元质量。 */
+} CcxNewtonBody;
+
+/*
+ * NEWTON 引力源缓存。
+ * bodies 为活动三维实体源记录数组；count 为记录数量；capacity 为容量；
+ * gravity 为 *PHYSICAL CONSTANTS 的引力常数 G。
+ */
+typedef struct CcxNewtonCache {
+    CcxNewtonBody *bodies;            /* 引力源记录数组。 */
+    ccx_int count;                    /* 记录数量。 */
+    size_t capacity;                  /* 数组容量。 */
+    double gravity;                   /* 牛顿引力常数。 */
+} CcxNewtonCache;
+
+/*
  * 动力学外部载荷分组。
  * 每个振幅曲线对应一个载荷向量，第 0 组为无振幅常数载荷。
  */
@@ -90,6 +113,12 @@ int dyn_assemble_entry(const CcxDynamicSystem *system, ccx_int global_row, ccx_i
 int dyn_build_dof_map(const CcxModel *model, const unsigned char *active, const unsigned char *fixed, ccx_int **free_index_out, CcxDofExpansion **expansions_out, ccx_int *free_count_out, CcxError *error);
 int dyn_build_load_set(const CcxModel *model, const CcxDynamicSystem *system, CcxDynamicLoadSet *loads, CcxError *error);
 int dyn_build_load_set_case(const CcxModel *model, const CcxDynamicSystem *system, int load_case, CcxDynamicLoadSet *loads, CcxError *error);
+int dyn_model_has_newton(const CcxModel *model);
+int dyn_newton_cache_build(const CcxModel *model, const double *displacement, CcxNewtonCache *cache, CcxError *error);
+int dyn_newton_load_vector(const CcxModel *model, const CcxDynamicSystem *system, const double *displacement, double *free_vector, double *global_vector, CcxError *error);
+void dyn_newton_cache_free(CcxNewtonCache *cache);
+int dyn_newton_acceleration(const CcxModel *model, const CcxNewtonCache *cache, ccx_int target_element_index, double acceleration[3], CcxError *error);
+int dyn_newton_local_load(const CcxModel *model, const CcxNewtonCache *cache, const CcxElement *element, const CcxSolidGeometry *geometry, double density, double *local_load, CcxError *error);
 void dyn_load_set_free(CcxDynamicLoadSet *loads);
 void dyn_evaluate_load_vector(const CcxModel *model, const CcxDynamicLoadSet *loads, double time, ccx_int free_count, ccx_int global_count, double *free_out, double *global_out);
 void dyn_expand_free_vector(const CcxDynamicSystem *system, const double *free_vector, double *global_vector);

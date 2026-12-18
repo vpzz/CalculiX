@@ -169,6 +169,9 @@ void test_stage130_contact_damping_response(void);
 void test_stage130_contact_stiffness_laws(void);
 void test_stage130_static_contact_damping_ignored(void);
 void test_stage130_contact_damping_errors(void);
+void test_stage135_newton_pair_and_api(void);
+void test_stage135_newton_three_body_and_subset(void);
+void test_stage135_newton_errors(void);
 int run_steady_case(const char *name, const char *text, CcxModel *model,
                     CcxAnalysisSpec *spec, CcxSteadyStateResult *result,
                     CcxEigenResult *modes, CcxError *error);

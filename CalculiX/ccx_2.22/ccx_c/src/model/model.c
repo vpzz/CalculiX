@@ -718,3 +718,30 @@ int ccx_model_add_element_to_set(CcxModel *model, ccx_int set_index, ccx_int ele
     return add_id_to_set(model, &model->element_sets[set_index], element_id,
                          "单元", error);
 }
+
+/*
+ * 设置 *PHYSICAL CONSTANTS 的牛顿引力常数。
+ * model：模型；value：引力常数 G；error：错误对象。
+ * 返回值：成功返回 CCX_OK；非正、非有限或重复定义返回相应错误码。
+ */
+int ccx_model_set_newton_gravity(CcxModel *model, double value,
+                                 CcxError *error)
+{
+    if (model == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "设置牛顿引力常数时模型为空");
+        return error->code;
+    }
+    if (!isfinite(value) || !(value > 0.0)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "*PHYSICAL CONSTANTS 的 NEWTON GRAVITY 必须为正的有限数");
+        return error->code;
+    }
+    if (model->newton_gravity_defined) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "*PHYSICAL CONSTANTS 的 NEWTON GRAVITY 重复定义");
+        return error->code;
+    }
+    model->newton_gravity = value;
+    model->newton_gravity_defined = 1;
+    return CCX_OK;
+}

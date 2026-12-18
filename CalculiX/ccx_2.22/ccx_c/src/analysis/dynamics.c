@@ -47,6 +47,11 @@ static int dyn_run_implicit(const CcxModel *model,
     double *c_temp = NULL;
     double *k_uold = NULL;
     double *k_eff_solution = NULL;
+    double *u_eval = NULL;
+    double *global_u = NULL;
+    double *newton_ref = NULL;
+    double *newton_cur = NULL;
+    int has_newton = 0;
     CcxSolverEntry *k_effective = NULL;
     size_t k_effective_count = 0;
     CcxSolverInfo solver_info;
@@ -83,16 +88,48 @@ static int dyn_run_implicit(const CcxModel *model,
     k_uold = (double *)calloc((size_t)system->free_count, sizeof(*k_uold));
     k_eff_solution = (double *)calloc((size_t)system->free_count,
                                       sizeof(*k_eff_solution));
+    has_newton = dyn_model_has_newton(model);
+    if (has_newton) {
+        u_eval = (double *)calloc((size_t)system->free_count,
+                                  sizeof(*u_eval));
+        global_u = (double *)calloc(
+            (size_t)(system->global_dof_count > 0
+                         ? system->global_dof_count
+                         : 1),
+            sizeof(*global_u));
+        newton_ref = (double *)calloc((size_t)system->free_count,
+                                      sizeof(*newton_ref));
+        newton_cur = (double *)calloc((size_t)system->free_count,
+                                      sizeof(*newton_cur));
+    }
     if (f_old == NULL || f_new == NULL || rhs == NULL || u_pred == NULL ||
         v_pred == NULL || u_new == NULL || a_new == NULL || v_new == NULL ||
         temp == NULL || ma_pred == NULL || c_temp == NULL || k_uold == NULL ||
-        k_eff_solution == NULL) {
+        k_eff_solution == NULL ||
+        (has_newton && (u_eval == NULL || global_u == NULL ||
+                        newton_ref == NULL || newton_cur == NULL))) {
         ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配隐式动力学工作数组失败");
         status = error->code;
         goto cleanup;
     }
     dyn_evaluate_load_vector(model, &system->loads, 0.0, system->free_count,
                              system->global_dof_count, f_old, NULL);
+    if (has_newton) {
+        status = dyn_newton_load_vector(model, system, NULL, newton_ref, NULL,
+                                        error);
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
+        dyn_expand_free_vector(system, u_free, global_u);
+        status = dyn_newton_load_vector(model, system, global_u, newton_cur,
+                                        NULL, error);
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
+        for (i = 0; i < system->free_count; ++i) {
+            f_old[i] += newton_cur[i] - newton_ref[i];
+        }
+    }
     while (time < time_period - 1.0e-12 * time_period) {
         double step = increment_size;
         double remaining = time_period - time;
@@ -124,10 +161,29 @@ static int dyn_run_implicit(const CcxModel *model,
             u_pred[i] = u_free[i] + step * v_free[i] +
                         step * step * (0.5 - beta) * a_free[i];
             v_pred[i] = v_free[i] + step * (1.0 - gamma) * a_free[i];
+            if (has_newton) {
+                /* 旧程序 newton.f 以当前（预测）构型计算质心/质量；预测位移
+                 * 取等加速度外推 u + h*v + 0.5*h^2*a。 */
+                u_eval[i] = u_free[i] + step * v_free[i] +
+                            0.5 * step * step * a_free[i];
+            }
+        }
+        if (has_newton) {
+            dyn_expand_free_vector(system, u_eval, global_u);
+            status = dyn_newton_load_vector(model, system, global_u,
+                                            newton_cur, NULL, error);
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
         }
         dyn_evaluate_load_vector(model, &system->loads, time + step,
                                  system->free_count,
                                  system->global_dof_count, f_new, NULL);
+        if (has_newton) {
+            for (i = 0; i < system->free_count; ++i) {
+                f_new[i] += newton_cur[i] - newton_ref[i];
+            }
+        }
         dyn_matvec(system->mass, system->mass_count, system->free_count,
                    u_pred, ma_pred);
         for (i = 0; i < system->free_count; ++i) {
@@ -208,6 +264,10 @@ static int dyn_run_implicit(const CcxModel *model,
 
 cleanup:
     free(k_effective);
+    free(newton_cur);
+    free(newton_ref);
+    free(global_u);
+    free(u_eval);
     free(k_eff_solution);
     free(k_uold);
     free(c_temp);
@@ -433,6 +493,9 @@ int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
     double *rhs = NULL;
     double *kv = NULL;
     double *cv = NULL;
+    double *newton_ref = NULL;
+    double *newton_cur = NULL;
+    double *global_u = NULL;
     double *local_stiffness = NULL;
     double *local_initial_stiffness = NULL;
     double *local_mass = NULL;
@@ -773,6 +836,35 @@ int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
     }
     dyn_evaluate_load_vector(model, &system.loads, 0.0, free_count,
                              global_dof_count, f0, NULL);
+    if (dyn_model_has_newton(model)) {
+        newton_ref = (double *)calloc((size_t)free_count,
+                                      sizeof(*newton_ref));
+        newton_cur = (double *)calloc((size_t)free_count,
+                                      sizeof(*newton_cur));
+        global_u = (double *)calloc(
+            (size_t)(global_dof_count > 0 ? global_dof_count : 1),
+            sizeof(*global_u));
+        if (newton_ref == NULL || newton_cur == NULL || global_u == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配 NEWTON 初始载荷数组失败");
+            status = error->code;
+            goto cleanup;
+        }
+        status = dyn_newton_load_vector(model, &system, NULL, newton_ref,
+                                        NULL, error);
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
+        dyn_expand_free_vector(&system, u_free, global_u);
+        status = dyn_newton_load_vector(model, &system, global_u, newton_cur,
+                                        NULL, error);
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
+        for (q = 0; q < free_count; ++q) {
+            f0[q] += newton_cur[q] - newton_ref[q];
+        }
+    }
     if (spec->dynamic_explicit) {
         dyn_matvec(system.stiffness, system.stiffness_count, free_count,
                    u_free, kv);
@@ -912,6 +1004,9 @@ cleanup:
     free(v_free);
     free(u_free);
     free(initial_solution);
+    free(global_u);
+    free(newton_cur);
+    free(newton_ref);
     free(initial_matrix);
     free(global_dof);
     free(local_damping);

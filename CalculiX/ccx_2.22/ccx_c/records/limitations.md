@@ -1003,3 +1003,9 @@
 - 支持范围：仅允许在第一线性静力步（单步小应变线弹性、无几何/材料/接触非线性）之后接第二 `*STATIC` 步；第二静力步仅支持基础线性静力模型（允许既有桁架/梁/壳/实体线弹性单元与方程），第一静力步集中力/分布载荷自动延续并叠加新增载荷，位移约束保留或按 `*BOUNDARY,OP=NEW` 替换；`*CHANGE SOLID SECTION` 仅支持第二线性静力步内 `ELSET=`/`MATERIAL=` 且目标为三维实体单元集合与常值线弹性材料；支持多张卡片顺序覆盖。
 - 明确拒绝/未实现：第三分析步；第二步 NLGEOM/材料非线性（含 Mohr-Coulomb/Johnson-Cook/循环硬化）/非线性弹簧/振幅/接触/绑定/`*SECTION PRINT`/变换/刚性体/耦合/分布耦合/预紧/GAPUNI/温度载荷/`SECTION FORCES`/SDV/扰动/黏塑性/动力/模态/屈曲/稳态；`*CHANGE SOLID SECTION` 的 `ORIENTATION=`、非三维实体单元（梁/壳/桁架/连接/GAP/二维/轴对称）、非线性或温度相关材料、数据行、未知/空/重复选项；`*CLOAD,OP=NEW`、`*DLOAD,OP=NEW`、`*DSLOAD,OP=NEW` 仍未实现并明确拒绝；不实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。
 - 官方跳过原因：`changesolidsection` 已接入（3 项 PASS）；`rot1`/`rot2` 因本实现 B32 一维梁与官方三维展开梁离散差异（第一步最大绝对差 `9.200e-3`/显著相对差 `7.975e-2`，第二步最大绝对差 `2.778e-3`/`4.774e-3`）未接入；`rot4` 因 S8R 壳理论与官方三维展开/节点厚度离散差异（两步位移最大绝对差 `8.692e-3`/`1.941e-2`、显著相对差约 `2.2e-1`，应力/反力显著偏差）未接入；`rot3`（NLGEOM 后接 `*STATIC`）与 `beamptrans` 保持明确拒绝；未放宽或修改既有容差。
+
+## 阶段135 NEWTON 单元间引力体力限制
+
+- 支持范围：仅 `*PHYSICAL CONSTANTS,NEWTON GRAVITY=正有限数`（单一定义、无数据行、步前）与 `*DLOAD` 的 `NEWTON` 标签；仅单分析步隐式线性 `*DYNAMIC`（DIRECT 或自适应，无 NLGEOM），目标为三维实体 `C3D4/C3D6/C3D8/C3D8R/C3D10/C3D15/C3D20/C3D20R`；源为全部活动三维实体（非实体忽略，缺/非正密度源质量零贡献）；支持既有 `*NODE PRINT U/V`、`*NODE FILE`、`*EL FILE ENER` 等动力输出与 `*DYNAMIC,DIRECT`/自适应时间步进。
+- 明确拒绝/未实现：`*PHYSICAL CONSTANTS` 的 `ABSOLUTE ZERO`、`STEFAN BOLTZMANN` 及其他未知选项；步内/步后、数据行、重复定义/选项、非数值/空/非正/非有限/缺失引力常数；`*DLOAD,NEWTON` 的幅值/方向字段、`AMPLITUDE=`/`LOAD CASE=`/`OP=NEW`、未知或空集合/单元、重复目标单元；静态/粘塑/模态/屈曲/稳态/模态动力/显式动力/预载/多步/扰动/NLGEOM 组合；接触/绑定/TIED/预紧/刚性体/耦合/分布耦合/`*TRANSFORM` 组合；非三维实体目标、`C3D8I`、缺/零/非正密度目标、温度相关 `*DENSITY`、目标/源质心重合零距离或几何/加速度非有限。未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。
+- 数值/语义说明：为匹配旧 `newton.f` 与官方 `cubenewt` 参考，隐式动力增量按预测位移更新引力源当前构型质量/质心（刚体平移时体积质量不变、质心随位移移动），但结构质量/刚度不随位移更新、不做 NLGEOM；`*C3D8I` 因既有隐式动力质量秩亏不支持；`*DLOAD,NEWTON` 采用严格“同一单元仅一个记录”规则（重叠卡片拒绝而非叠加）；`*EL FILE ENER` 仅按应变能节点外推输出。

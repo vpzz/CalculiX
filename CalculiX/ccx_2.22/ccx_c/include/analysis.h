@@ -688,6 +688,9 @@ int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
 int ccx_analysis_validate_model(const CcxModel *model,
                                 const CcxAnalysisSpec *spec,
                                 CcxError *error);
+int ccx_analysis_validate_newton(const CcxModel *model,
+                                 const CcxAnalysisSpec *spec,
+                                 CcxError *error);
 int ccx_analysis_build_active_mask(const CcxModel *model,
                                    unsigned char **active,
                                    CcxError *error);

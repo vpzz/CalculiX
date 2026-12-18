@@ -267,6 +267,8 @@ typedef struct CcxParserState {
     int time_point_generate;                              /* 当前 *TIME POINTS 是否使用 GENERATE 模式。 */
     ccx_int load_amplitude;                               /* 当前载荷块的振幅索引，无则为 -1。 */
     int load_case;                                        /* 当前载荷块的载荷工况：1 实部（缺省），2 稳态虚部。 */
+    int dload_amplitude_given;                            /* 当前 *DLOAD 是否显式给出 AMPLITUDE 选项。 */
+    int dload_load_case_given;                            /* 当前 *DLOAD 是否显式给出 LOAD CASE 选项。 */
     ccx_int boundary_amplitude;                           /* 当前 *BOUNDARY 的振幅索引，无则为 -1。 */
     int boundary_op_new;                                  /* 当前 *BOUNDARY 的 OP 模式：1 表示 NEW 清除，0 表示 MOD/缺省。 */
     int boundary_op_defined;                              /* 当前 *BOUNDARY 是否显式给出 OP 选项。 */
@@ -450,6 +452,8 @@ int input_validate_anisotropic_rules(const CcxModel *model,
 int handle_expansion(CcxParserState *state, const CcxKeyword *keyword);
 int handle_initial_conditions(CcxParserState *state, const CcxKeyword *keyword);
 int handle_temperature(CcxParserState *state, const CcxKeyword *keyword);
+int handle_physical_constants(CcxParserState *state,
+                              const CcxKeyword *keyword);
 int handle_dload(CcxParserState *state, const CcxKeyword *keyword);
 int handle_dsload(CcxParserState *state, const CcxKeyword *keyword);
 int handle_solid_section(CcxParserState *state, const CcxKeyword *keyword);

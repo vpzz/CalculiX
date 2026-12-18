@@ -288,6 +288,10 @@ int dyn_store_snapshot(const CcxModel *model,
     double *external = NULL;
     double *residual = NULL;
     double *energy = NULL;
+    double *newton_ref_free = NULL;
+    double *newton_cur_free = NULL;
+    double *newton_ref_global = NULL;
+    double *newton_cur_global = NULL;
     int status;
 
     u = (double *)calloc((size_t)system->global_dof_count, sizeof(*u));
@@ -311,6 +315,41 @@ int dyn_store_snapshot(const CcxModel *model,
     dyn_expand_free_vector(system, a_free, a);
     dyn_evaluate_load_vector(model, &system->loads, time, system->free_count,
                              system->global_dof_count, NULL, external);
+    if (dyn_model_has_newton(model)) {
+        size_t global_count = (size_t)system->global_dof_count;
+        ccx_int g;
+
+        newton_ref_free = (double *)calloc(
+            (size_t)(system->free_count > 0 ? system->free_count : 1),
+            sizeof(*newton_ref_free));
+        newton_cur_free = (double *)calloc(
+            (size_t)(system->free_count > 0 ? system->free_count : 1),
+            sizeof(*newton_cur_free));
+        newton_ref_global = (double *)calloc(
+            global_count > 0 ? global_count : 1, sizeof(*newton_ref_global));
+        newton_cur_global = (double *)calloc(
+            global_count > 0 ? global_count : 1, sizeof(*newton_cur_global));
+        if (newton_ref_free == NULL || newton_cur_free == NULL ||
+            newton_ref_global == NULL || newton_cur_global == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配 NEWTON 快照载荷数组失败");
+            status = error->code;
+            goto cleanup;
+        }
+        status = dyn_newton_load_vector(model, system, NULL, newton_ref_free,
+                                        newton_ref_global, error);
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
+        status = dyn_newton_load_vector(model, system, u, newton_cur_free,
+                                        newton_cur_global, error);
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
+        for (g = 0; g < system->global_dof_count; ++g) {
+            external[g] += newton_cur_global[g] - newton_ref_global[g];
+        }
+    }
     status = dyn_global_state_residual(model, system, u, v, a, external,
                                        residual, energy, error);
     if (status != CCX_OK) {
@@ -321,6 +360,10 @@ int dyn_store_snapshot(const CcxModel *model,
                                         system->node_count, error);
 
 cleanup:
+    free(newton_cur_global);
+    free(newton_ref_global);
+    free(newton_cur_free);
+    free(newton_ref_free);
     free(energy);
     free(residual);
     free(external);

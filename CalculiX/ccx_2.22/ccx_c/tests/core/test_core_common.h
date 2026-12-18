@@ -171,5 +171,7 @@ void test_stage133_mohr_coulomb_parser_positive(void);
 void test_stage133_mohr_coulomb_parser_errors(void);
 void test_stage134_two_static_parser_positive(void);
 void test_stage134_two_static_parser_errors(void);
+void test_stage135_newton_parser_positive(void);
+void test_stage135_newton_parser_errors(void);
 
 #endif /* TEST_CORE_COMMON_H */

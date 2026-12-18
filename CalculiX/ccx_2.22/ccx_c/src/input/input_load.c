@@ -584,7 +584,7 @@ static int parse_initial_temperature_data(CcxParserState *state,
 static int add_dload_for_element(CcxParserState *state, const CcxElement *element,
                                  const char *label, int face, double magnitude,
                                  const double direction[3], int gravity,
-                                 CcxError *error)
+                                 int newton, CcxError *error)
 {
     const CcxElementTypeInfo *info = ccx_element_type_info(element->type);
     int status;
@@ -592,6 +592,13 @@ static int add_dload_for_element(CcxParserState *state, const CcxElement *elemen
     if (info == NULL) {
         ccx_error_set(error, CCX_ERR_MODEL, 0, "分布载荷目标单元类型无效");
         return error->code;
+    }
+    if (newton) {
+        status = ccx_model_add_newton(state->model, element, error);
+        if (status != CCX_OK) {
+            stamp_error_line(state);
+        }
+        return status;
     }
     if (gravity) {
         status = ccx_model_add_gravity_case(state->model, element, magnitude,
@@ -740,8 +747,8 @@ static int apply_dload_to_element(CcxParserState *state,
                                   const CcxElement *element, int centrifugal,
                                   const char *label, int face, double magnitude,
                                   const double direction[3], int gravity,
-                                  double omega_squared, const double center[3],
-                                  const double axis[3])
+                                  int newton, double omega_squared,
+                                  const double center[3], const double axis[3])
 {
     int status;
 
@@ -755,7 +762,8 @@ static int apply_dload_to_element(CcxParserState *state,
         }
     } else {
         status = add_dload_for_element(state, element, label, face, magnitude,
-                                       direction, gravity, state->error);
+                                       direction, gravity, newton,
+                                       state->error);
         if (status != CCX_OK) {
             return status;
         }
@@ -783,6 +791,7 @@ int parse_dload_data(CcxParserState *state, char *fields[], int count)
     double center[3] = {0.0, 0.0, 0.0};
     double axis[3] = {0.0, 0.0, 0.0};
     int gravity = 0;
+    int newton;
     int centrifugal;
     int face = 0;
     int status;
@@ -801,7 +810,43 @@ int parse_dload_data(CcxParserState *state, char *fields[], int count)
     label = fields[1];
     is_pressure_node = parse_pressure_node_label(label, &pressure_node_face);
     centrifugal = ccx_names_equal(label, "CENTRIF");
-    if (is_pressure_node) {
+    newton = ccx_names_equal(label, "NEWTON");
+    if (newton) {
+        if (count != 2) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*DLOAD NEWTON 数据行需要且只能有 2 个字段："
+                          "单元或集合,NEWTON");
+            return state->error->code;
+        }
+        if (state->dload_amplitude_given ||
+            state->dload_load_case_given) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*DLOAD 的 AMPLITUDE 或 LOAD CASE 选项不支持与 "
+                          "NEWTON 载荷组合");
+            return state->error->code;
+        }
+        if (!state->model->newton_gravity_defined ||
+            !isfinite(state->model->newton_gravity) ||
+            !(state->model->newton_gravity > 0.0)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*DLOAD NEWTON 需要在 *STEP 之前定义正的 "
+                          "*PHYSICAL CONSTANTS,NEWTON GRAVITY");
+            return state->error->code;
+        }
+        if (!state->spec->has_dynamic || state->spec->dynamic_explicit ||
+            state->spec->nlgeom || state->spec->perturbation ||
+            state->spec->has_preload || state->spec->step_count != 1 ||
+            state->spec->has_static || state->spec->has_visco ||
+            state->spec->has_frequency || state->spec->has_buckle ||
+            state->spec->has_modal_dynamic ||
+            state->spec->has_steady_state) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "NEWTON 载荷仅支持单分析步隐式线性 *DYNAMIC"
+                          "（不支持 STATIC/VISCO/模态/屈曲/稳态/模态动力/"
+                          "显式/预载/多步/扰动/NLGEOM）");
+            return state->error->code;
+        }
+    } else if (is_pressure_node) {
         ccx_int node_id;
 
         face = pressure_node_face;
@@ -850,6 +895,8 @@ int parse_dload_data(CcxParserState *state, char *fields[], int count)
     is_shell_pressure = ccx_names_equal(label, "P");
     if (is_pressure_node) {
         /* P?NP 的载荷值在分析装配时由节点约束取值。 */
+    } else if (newton) {
+        /* NEWTON 数据行已在上方完成字段、选项、常数和分析步校验。 */
     } else if (gravity) {
         if (count != 6 ||
             !ccx_parse_double(fields[3], &direction[0]) ||
@@ -882,7 +929,7 @@ int parse_dload_data(CcxParserState *state, char *fields[], int count)
         }
         status = apply_dload_to_element(state, element, centrifugal, label,
                                         face, magnitude, direction, gravity,
-                                        omega_squared, center, axis);
+                                        newton, omega_squared, center, axis);
         return status;
     }
     set_index = ccx_model_find_element_set(state->model, fields[0]);
@@ -910,7 +957,7 @@ int parse_dload_data(CcxParserState *state, char *fields[], int count)
         }
         status = apply_dload_to_element(state, element, centrifugal, label,
                                         face, magnitude, direction, gravity,
-                                        omega_squared, center, axis);
+                                        newton, omega_squared, center, axis);
         if (status != CCX_OK) {
             return status;
         }
@@ -1422,6 +1469,8 @@ int handle_dload(CcxParserState *state, const CcxKeyword *keyword)
     if (status != CCX_OK) {
         return status;
     }
+    state->dload_amplitude_given = 0;
+    state->dload_load_case_given = 0;
     if (!state->spec->has_step ||
         !(state->spec->has_static || state->spec->has_buckle ||
           state->spec->has_dynamic || state->spec->has_modal_dynamic ||
@@ -1454,7 +1503,13 @@ int handle_dload(CcxParserState *state, const CcxKeyword *keyword)
             return state->error->code;
         }
         state->load_amplitude = amplitude_index;
+        state->dload_amplitude_given = 1;
     }
+    state->dload_load_case_given =
+        (find_option(keyword, "LOAD CASE") != NULL ||
+         find_option(keyword, "LOADCASE") != NULL)
+            ? 1
+            : 0;
     begin_block(state, BLOCK_DLOAD);
     return CCX_OK;
 }

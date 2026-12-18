@@ -136,6 +136,9 @@ int ccx_solid_pressure_load_follower(
 int ccx_solid_body_load(const CcxSolidGeometry *geometry, double density,
                         const double acceleration[3], double *load,
                         CcxError *error);
+int ccx_solid_volume_centroid(const CcxSolidGeometry *geometry,
+                              double *volume, double centroid[3],
+                              CcxError *error);
 int ccx_solid_centrifugal_load(const CcxSolidGeometry *geometry,
                                double density, double omega_squared,
                                const double center[3], const double axis[3],
