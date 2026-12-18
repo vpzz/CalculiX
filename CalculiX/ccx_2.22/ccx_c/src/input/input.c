@@ -791,6 +791,9 @@ static int finish_block(CcxParserState *state)
             status = state->error->code;
         }
         break;
+    case BLOCK_MPC:
+        status = finish_mpc_block(state, line);
+        break;
     case BLOCK_SHELL_SECTION:
         if (state->shell_composite) {
             if (state->shell_layer_count < 1) {
@@ -1433,6 +1436,9 @@ static int process_data_line(CcxParserState *state, char *line)
     case BLOCK_EQUATION:
         status = parse_equation_data(state, fields, count);
         break;
+    case BLOCK_MPC:
+        status = parse_mpc_data(state, fields, count);
+        break;
     case BLOCK_SURFACE:
         status = parse_surface_data(state, fields, count);
         break;
@@ -1690,6 +1696,8 @@ static int process_keyword_line(CcxParserState *state, char *line)
         status = handle_nodal_thickness(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*EQUATION")) {
         status = handle_equation(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*MPC")) {
+        status = handle_mpc(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*RIGID BODY")) {
         status = handle_rigid_body(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*SURFACE")) {
@@ -2448,6 +2456,20 @@ static int validate_final_state(CcxParserState *state)
             return state->error->code;
         }
     }
+    if (state->model->mpc_definition_count > 0) {
+        if (state->spec->has_static && state->spec->step_count == 1 &&
+            !state->spec->has_heat && !state->spec->has_dynamic &&
+            !state->spec->has_frequency && !state->spec->has_buckle &&
+            !state->spec->has_modal_dynamic &&
+            !state->spec->has_steady_state && !state->spec->perturbation) {
+            state->spec->nlgeom = 1;
+        }
+        if (ccx_analysis_validate_mpc(state->model, state->spec,
+                                      state->error) != CCX_OK) {
+            stamp_error_line(state);
+            return state->error->code;
+        }
+    }
     if (state->model->rigid_body_count > 0) {
         if (state->spec->nlgeom) {
             if (ccx_analysis_validate_rigid_nlgeom(
@@ -2597,5 +2619,6 @@ cleanup:
     }
     spring_parser_reset(&state);
     free(state.dashpot_points);
+    mpc_parser_reset(&state);
     return status;
 }

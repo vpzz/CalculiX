@@ -89,3 +89,16 @@ for CASE in inistrain inistrain2; do
     python3 "$SCRIPT_DIR/compare_initial_strain_examples.py" "$CASE" \
         "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
 done
+
+# 阶段140：*MPC 几何约束 BEAM/STRAIGHT/PLANE 官方算例。
+for CASE in beammpc beamstraight beamplane; do
+    OUTPUT_DIR="$PROJECT_DIR/tests/output/solids/$CASE"
+    rm -rf "$OUTPUT_DIR"
+    mkdir -p "$OUTPUT_DIR"
+    (
+        cd "$OUTPUT_DIR"
+        "$CCX_C" "$OFFICIAL_TEST_DIR/$CASE.inp" > run.log
+    )
+    python3 "$SCRIPT_DIR/compare_solid_examples.py" "$CASE" \
+        "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
+done

@@ -231,5 +231,7 @@ void test_stage136_nlgeom_rigid_kinematics(void);
 void test_stage136_nlgeom_rigid_solve(void);
 void test_stage136_nlgeom_rigid_small_rotation(void);
 void test_stage136_nlgeom_rigid_rejections(void);
+void test_stage140_nlgeom_beam_auto(void);
+void test_stage140_nlgeom_straight_plane(void);
 
 #endif /* TEST_NLGEOM_COMMON_H */

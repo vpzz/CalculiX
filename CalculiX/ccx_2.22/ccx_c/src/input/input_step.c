@@ -1271,7 +1271,11 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
         state->spec->static_two_step = 0;
     }
     state->spec->perturbation = perturbation_requested;
-    state->spec->nlgeom = (find_option(keyword, "NLGEOM") != NULL) ? 1 : 0;
+    state->spec->nlgeom =
+        (find_option(keyword, "NLGEOM") != NULL ||
+         state->model->mpc_definition_count > 0)
+            ? 1
+            : 0;
     state->spec->modal_dynamic_direct = 0;
     state->spec->modal_dynamic_initial_increment = 1.0;
     state->spec->modal_dynamic_time_period = 1.0;

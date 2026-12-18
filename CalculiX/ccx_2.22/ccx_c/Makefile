@@ -33,6 +33,7 @@ COMMON_SOURCES = \
 	src/model/model_contact.c \
 	src/model/model_pretension.c \
 	src/model/model_rigid.c \
+	src/model/model_mpc.c \
 	src/model/model_coupling.c \
 	src/model/model_transform.c \
 	src/elements/element_types.c \
@@ -97,6 +98,7 @@ COMMON_SOURCES = \
 	src/analysis/analysis_steady_nonharmonic.c \
 	src/analysis/nlgeom.c \
 	src/analysis/nlgeom_assembly.c \
+	src/analysis/nlgeom_mpc.c \
 	src/analysis/nlgeom_kinematics.c \
 	src/analysis/nlgeom_gap.c \
 	src/analysis/nlgeom_solid.c \
@@ -116,6 +118,7 @@ COMMON_SOURCES = \
 	src/input/input_initial_strain.c \
 	src/input/input_physical.c \
 	src/input/input_equation.c \
+	src/input/input_mpc.c \
 	src/input/input_contact.c \
 	src/input/input_model_change.c \
 	src/input/input_coupling.c \
@@ -205,6 +208,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_stage137.c \
 	tests/core/test_core_stage138.c \
 	tests/core/test_core_stage139.c \
+	tests/core/test_core_stage140.c \
 	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_HEADER = tests/solids/test_solids_common.h
@@ -312,6 +316,7 @@ NLGEOM_TEST_SOURCES = \
 	tests/nlgeom/test_nlgeom_stage127.c \
 	tests/nlgeom/test_nlgeom_stage132.c \
 	tests/nlgeom/test_nlgeom_stage136.c \
+	tests/nlgeom/test_nlgeom_stage140.c \
 	tests/nlgeom/test_nlgeom_main.c
 NLGEOM_TEST_BIN = $(TEST_DIR)/test_nlgeom
 MATERIAL_TEST_HEADER = tests/material/test_material_common.h

@@ -11,8 +11,10 @@
  * term_count：方程项数；error：错误对象。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
  */
-int ccx_model_add_equation(CcxModel *model, const CcxMpcTerm *terms,
-                           int term_count, CcxError *error)
+int model_add_equation_with_kind(CcxModel *model, const CcxMpcTerm *terms,
+                                 int term_count, int mpc_kind,
+                                 ccx_int mpc_group, ccx_int mpc_target_node,
+                                 CcxError *error)
 {
     int status;
     int i;
@@ -60,11 +62,27 @@ int ccx_model_add_equation(CcxModel *model, const CcxMpcTerm *terms,
         return error->code;
     }
     equation->term_count = term_count;
+    equation->mpc_kind = mpc_kind;
+    equation->mpc_group = mpc_group;
+    equation->mpc_target_node = mpc_target_node;
     for (i = 0; i < term_count; ++i) {
         equation->terms[i] = terms[i];
     }
     ++model->equation_count;
     return CCX_OK;
+}
+
+/*
+ * 加入一条普通线性多点约束方程并复制方程项。
+ * model：模型；terms：方程项数组；term_count：方程项数；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_model_add_equation(CcxModel *model, const CcxMpcTerm *terms,
+                           int term_count, CcxError *error)
+{
+    return model_add_equation_with_kind(model, terms, term_count,
+                                        CCX_MPC_CONSTRAINT_NONE, -1, -1,
+                                        error);
 }
 
 /*
@@ -101,6 +119,11 @@ int ccx_model_remove_equation_dof(CcxModel *model, ccx_int node_index,
             equation->terms[0].dof != dof) {
             continue;
         }
+        if (equation->mpc_kind != CCX_MPC_CONSTRAINT_NONE) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "不能通过 *EQUATION,REMOVE 移除几何 MPC 约束");
+            return error->code;
+        }
         free(equation->terms);
         equation->terms = NULL;
         equation->term_count = 0;
@@ -110,6 +133,10 @@ int ccx_model_remove_equation_dof(CcxModel *model, ccx_int node_index,
         --model->equation_count;
         model->equations[model->equation_count].terms = NULL;
         model->equations[model->equation_count].term_count = 0;
+        model->equations[model->equation_count].mpc_kind =
+            CCX_MPC_CONSTRAINT_NONE;
+        model->equations[model->equation_count].mpc_group = -1;
+        model->equations[model->equation_count].mpc_target_node = -1;
         return CCX_OK;
     }
     ccx_error_set(error, CCX_ERR_INPUT, 0,
@@ -133,6 +160,9 @@ void ccx_model_remove_all_equations(CcxModel *model)
         free(model->equations[i].terms);
         model->equations[i].terms = NULL;
         model->equations[i].term_count = 0;
+        model->equations[i].mpc_kind = CCX_MPC_CONSTRAINT_NONE;
+        model->equations[i].mpc_group = -1;
+        model->equations[i].mpc_target_node = -1;
     }
     model->equation_count = 0;
 }
@@ -184,6 +214,9 @@ int ccx_model_copy_equations(const CcxModel *model,
             return error->code;
         }
         copy[i].term_count = source->term_count;
+        copy[i].mpc_kind = source->mpc_kind;
+        copy[i].mpc_group = source->mpc_group;
+        copy[i].mpc_target_node = source->mpc_target_node;
         copy[i].terms = (CcxMpcTerm *)malloc(
             (size_t)source->term_count * sizeof(*copy[i].terms));
         if (copy[i].terms == NULL) {

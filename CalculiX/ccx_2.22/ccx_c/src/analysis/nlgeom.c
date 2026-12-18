@@ -729,7 +729,8 @@ static int nl_workspace_init(CcxNlWorkspace *workspace, const CcxModel *model,
     }
     if (!model->pretension.defined && model->equation_count > 0 &&
         ccx_model_has_nonzero_constraint(model) &&
-        !(spec->nlgeom && model->rigid_body_count > 0)) {
+        !(spec->nlgeom && (model->rigid_body_count > 0 ||
+                           model->mpc_definition_count > 0))) {
         free(dep_equation);
         free(mpc_state);
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,

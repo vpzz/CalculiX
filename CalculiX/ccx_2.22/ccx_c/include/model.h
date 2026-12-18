@@ -529,9 +529,35 @@ typedef struct CcxMpcTerm {
 /*
  * 齐次线性多点约束方程，第一项为被消去的依赖自由度。
  */
+typedef enum CcxMpcConstraintKind {
+    CCX_MPC_CONSTRAINT_NONE = 0,      /* 普通线性方程或用户 *EQUATION。 */
+    CCX_MPC_CONSTRAINT_BEAM = 1,      /* *MPC,BEAM 两个节点保持初始距离。 */
+    CCX_MPC_CONSTRAINT_STRAIGHT = 2,  /* *MPC,STRAIGHT 节点保持在直线上。 */
+    CCX_MPC_CONSTRAINT_PLANE = 3      /* *MPC,PLANE 节点保持在平面上。 */
+} CcxMpcConstraintKind;
+
+/*
+ * *MPC 几何约束定义。
+ * label 为输入标签（已规范为大写）；kind 为约束类型；node_indices 为按输入
+ * 顺序展开的去重节点数组索引；reference_length 为 BEAM 初始距离；jmax 为
+ * 0 到 2 的主导坐标方向（BEAM 依赖方向、STRAIGHT 直线方向、PLANE 法向
+ * 最大分量方向）。
+ */
+typedef struct CcxMpcDefinition {
+    char label[CCX_NAME_MAX];         /* 大写标签名称。 */
+    int kind;                         /* CcxMpcConstraintKind 取值。 */
+    ccx_int *node_indices;            /* 节点数组索引数组，由模型拥有。 */
+    ccx_int node_count;               /* 节点数量。 */
+    double reference_length;          /* BEAM 初始距离 L0。 */
+    int jmax;                         /* 主导坐标方向索引 0 到 2。 */
+} CcxMpcDefinition;
+
 typedef struct CcxMpcEquation {
     int term_count;                   /* 方程项数。 */
     CcxMpcTerm *terms;                /* 方程项数组，由模型拥有。 */
+    int mpc_kind;                     /* CcxMpcConstraintKind；0 为普通方程。 */
+    ccx_int mpc_group;                /* 对应 CcxMpcDefinition 索引，-1 表示无。 */
+    ccx_int mpc_target_node;          /* 被约束节点索引（BEAM 为节点 a）。 */
 } CcxMpcEquation;
 
 /*
@@ -801,6 +827,10 @@ typedef struct CcxModel {
     CcxMpcEquation *equations;        /* 多点约束方程数组。 */
     ccx_int equation_count;           /* 方程数量。 */
     size_t equation_capacity;         /* 方程数组容量。 */
+
+    CcxMpcDefinition *mpc_definitions; /* *MPC 几何约束定义数组。 */
+    ccx_int mpc_definition_count;     /* 几何约束定义数量。 */
+    size_t mpc_definition_capacity;   /* 几何约束定义数组容量。 */
 
     CcxRigidBody *rigid_bodies;       /* *RIGID BODY 刚性体记录数组。 */
     ccx_int rigid_body_count;         /* 刚性体记录数量。 */
@@ -1256,6 +1286,15 @@ int ccx_model_add_element_to_set(CcxModel *model, ccx_int set_index, ccx_int ele
 
 int ccx_model_add_equation(CcxModel *model, const CcxMpcTerm *terms,
                            int term_count, CcxError *error);
+int ccx_model_add_mpc_definition(CcxModel *model, int kind, const char *label,
+                                 const ccx_int *node_indices,
+                                 ccx_int node_count, double reference_length,
+                                 int jmax, ccx_int *out_index,
+                                 CcxError *error);
+int ccx_model_add_mpc_equation(CcxModel *model, const CcxMpcTerm *terms,
+                               int term_count, int mpc_kind,
+                               ccx_int mpc_group, ccx_int mpc_target_node,
+                               CcxError *error);
 int ccx_model_remove_equation_dof(CcxModel *model, ccx_int node_index,
                                   int dof, CcxError *error);
 void ccx_model_remove_all_equations(CcxModel *model);

@@ -114,6 +114,7 @@ typedef enum CcxBlock {
     BLOCK_CONTROLS,
     BLOCK_PRE_TENSION_SECTION,
     BLOCK_TRANSFORM,
+    BLOCK_MPC,
     BLOCK_GAP
 } CcxBlock;
 
@@ -322,6 +323,12 @@ typedef struct CcxParserState {
     CcxPendingDistributingCoupling *pending_distributing_couplings; /* 延迟耦合定义数组。 */
     size_t pending_distributing_coupling_count;           /* 延迟耦合定义数量。 */
     size_t pending_distributing_coupling_capacity;        /* 延迟耦合数组容量。 */
+    int mpc_has_label;                                    /* 当前 *MPC 是否已读取首行标签。 */
+    char mpc_label[CCX_NAME_MAX];                         /* 当前 *MPC 大写标签。 */
+    ccx_int *mpc_nodes;                                   /* 当前 *MPC 已展开节点索引数组。 */
+    size_t mpc_node_count;                                /* 当前 *MPC 节点数量。 */
+    size_t mpc_node_capacity;                             /* 当前 *MPC 节点数组容量。 */
+    size_t mpc_line;                                      /* 当前 *MPC 关键字所在行号。 */
 } CcxParserState;
 
 /* 模块内部跨文件函数声明。 */
@@ -494,6 +501,10 @@ int handle_beam_section(CcxParserState *state, const CcxKeyword *keyword);
 int handle_shell_section(CcxParserState *state, const CcxKeyword *keyword);
 int handle_nodal_thickness(CcxParserState *state, const CcxKeyword *keyword);
 int handle_equation(CcxParserState *state, const CcxKeyword *keyword);
+int handle_mpc(CcxParserState *state, const CcxKeyword *keyword);
+int parse_mpc_data(CcxParserState *state, char *fields[], int count);
+int finish_mpc_block(CcxParserState *state, size_t line);
+void mpc_parser_reset(CcxParserState *state);
 int handle_surface(CcxParserState *state, const CcxKeyword *keyword);
 int handle_surface_interaction(CcxParserState *state, const CcxKeyword *keyword);
 int handle_surface_behavior(CcxParserState *state, const CcxKeyword *keyword);

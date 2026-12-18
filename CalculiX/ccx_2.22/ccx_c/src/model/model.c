@@ -75,6 +75,9 @@ void ccx_model_free(CcxModel *model)
     for (i = 0; i < (size_t)model->rigid_body_count; ++i) {
         free(model->rigid_bodies[i].node_indices);
     }
+    for (i = 0; i < (size_t)model->mpc_definition_count; ++i) {
+        free(model->mpc_definitions[i].node_indices);
+    }
     for (i = 0; i < (size_t)model->surface_count; ++i) {
         free(model->surfaces[i].node_indices);
         free(model->surfaces[i].faces);
@@ -126,6 +129,7 @@ void ccx_model_free(CcxModel *model)
     free(model->dashpot_tables);
     free(model->amplitudes);
     free(model->equations);
+    free(model->mpc_definitions);
     free(model->rigid_bodies);
     free(model->interactions);
     free(model->contact_pairs);

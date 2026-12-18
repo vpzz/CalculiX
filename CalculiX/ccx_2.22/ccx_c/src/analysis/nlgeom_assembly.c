@@ -1029,6 +1029,10 @@ int nl_assemble_system(CcxNlWorkspace *workspace,
     if (status != CCX_OK) {
         return status;
     }
+    status = nl_mpc_update_dependents(workspace, error);
+    if (status != CCX_OK) {
+        return status;
+    }
     status = nl_assemble_external_loads(workspace, time, error);
     if (status != CCX_OK) {
         return status;

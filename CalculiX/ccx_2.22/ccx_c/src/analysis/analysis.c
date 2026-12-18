@@ -2722,6 +2722,193 @@ int ccx_analysis_validate_rigid_nlgeom(const CcxModel *model,
     return CCX_OK;
 }
 
+/*
+ * 校验 *MPC 几何约束（BEAM、STRAIGHT、PLANE）的适用范围与组合限制。
+ * model：模型；spec：分析请求；error：错误对象。
+ * 返回值：无几何 MPC 或合法返回 CCX_OK；分析类型、单元、材料、载荷或
+ * 其他约束组合不支持以及几何 MPC 结构无效返回相应错误码。
+ */
+int ccx_analysis_validate_mpc(const CcxModel *model,
+                              const CcxAnalysisSpec *spec,
+                              CcxError *error)
+{
+    size_t i;
+    size_t j;
+    int has_tied_interaction = 0;
+
+    if (model == NULL || spec == NULL || error == NULL) {
+        if (error != NULL) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "*MPC 几何约束校验参数为空");
+            return error->code;
+        }
+        return CCX_ERR_INPUT;
+    }
+    if (model->mpc_definition_count <= 0) {
+        return CCX_OK;
+    }
+    if (!spec->has_static || spec->has_dynamic || spec->has_frequency ||
+        spec->has_buckle || spec->has_modal_dynamic ||
+        spec->has_steady_state || spec->has_visco || spec->has_heat ||
+        spec->perturbation || spec->has_preload || spec->static_two_step ||
+        spec->step_count != 1 || spec->dynamic_explicit) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "BEAM/STRAIGHT/PLANE *MPC 仅支持单分析步静态或 NLGEOM "
+                      "静力分析，不支持动力、模态、屈曲、稳态、热、"
+                      "*STEP,PERTURBATION 扰动、预载或多分析步");
+        return error->code;
+    }
+    if (!spec->nlgeom) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "BEAM/STRAIGHT/PLANE *MPC 需要几何非线性 NLGEOM 路径");
+        return error->code;
+    }
+    if (spec->temperature_count > 0 || model->amplitude_count > 0) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "BEAM/STRAIGHT/PLANE *MPC 不支持温度载荷或 *AMPLITUDE");
+        return error->code;
+    }
+    for (i = 0; i < (size_t)model->interaction_count; ++i) {
+        if (model->interactions[i].behavior_tied) {
+            has_tied_interaction = 1;
+        }
+    }
+    if (model->rigid_body_count > 0 ||
+        model->coupling_definition_count > 0 ||
+        model->distributing_coupling_count > 0 ||
+        model->pretension.defined ||
+        ccx_model_has_transforms(model) ||
+        model->contact_pair_count > 0 || model->tie_count > 0 ||
+        has_tied_interaction) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "BEAM/STRAIGHT/PLANE *MPC 不支持与 *RIGID BODY、"
+                      "*COUPLING、*DISTRIBUTING、*PRE-TENSION SECTION、"
+                      "*TRANSFORM、接触或绑定组合");
+        return error->code;
+    }
+    for (i = 0; i < (size_t)model->equation_count; ++i) {
+        const CcxMpcEquation *equation = &model->equations[i];
+        ccx_int dep_node;
+        int dep_dof;
+
+        if (equation->mpc_kind == CCX_MPC_CONSTRAINT_NONE) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "BEAM/STRAIGHT/PLANE *MPC 不支持与用户 *EQUATION "
+                          "或其他多点约束组合");
+            return error->code;
+        }
+        if (equation->terms == NULL || equation->term_count < 2 ||
+            equation->mpc_group < 0 ||
+            equation->mpc_group >= model->mpc_definition_count) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "几何 *MPC 方程结构或约束定义索引无效");
+            return error->code;
+        }
+        dep_node = equation->terms[0].node_index;
+        dep_dof = equation->terms[0].dof;
+        if (dep_node < 0 || dep_node >= model->node_count ||
+            dep_dof < 1 || dep_dof > 3) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "几何 *MPC 依赖节点或平移自由度无效");
+            return error->code;
+        }
+        for (j = 0; j < (size_t)model->constraint_count; ++j) {
+            const CcxConstraint *constraint = &model->constraints[j];
+
+            if (constraint->node_index == dep_node &&
+                (constraint->dof_mask &
+                 (1U << (unsigned int)(dep_dof - 1))) != 0) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "几何 *MPC 依赖自由度同时被 *BOUNDARY 固定："
+                              "节点 %" PRId64 " 自由度 %d",
+                              model->nodes[dep_node].id, dep_dof);
+                return error->code;
+            }
+        }
+    }
+    for (i = 0; i < (size_t)model->mpc_definition_count; ++i) {
+        const CcxMpcDefinition *definition = &model->mpc_definitions[i];
+
+        if (definition->kind < CCX_MPC_CONSTRAINT_BEAM ||
+            definition->kind > CCX_MPC_CONSTRAINT_PLANE ||
+            definition->node_indices == NULL ||
+            definition->node_count <= 0 || definition->jmax < 0 ||
+            definition->jmax > 2) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "几何 *MPC 约束定义结构无效");
+            return error->code;
+        }
+        if (definition->kind == CCX_MPC_CONSTRAINT_BEAM &&
+            (definition->node_count != 2 ||
+             !(definition->reference_length > 0.0))) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "BEAM *MPC 约束定义无效");
+            return error->code;
+        }
+        if (definition->kind == CCX_MPC_CONSTRAINT_STRAIGHT &&
+            definition->node_count < 3) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "STRAIGHT *MPC 约束定义节点不足");
+            return error->code;
+        }
+        if (definition->kind == CCX_MPC_CONSTRAINT_PLANE &&
+            definition->node_count < 4) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "PLANE *MPC 约束定义节点不足");
+            return error->code;
+        }
+    }
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        const CcxElement *element = &model->elements[i];
+        const CcxElementTypeInfo *info;
+
+        if (element->removed) {
+            continue;
+        }
+        info = ccx_element_type_info(element->type);
+        if (info == NULL ||
+            info->category != CCX_CATEGORY_SOLID ||
+            info->dimension != 3) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "BEAM/STRAIGHT/PLANE *MPC 仅支持三维实体单元模型："
+                          "单元 %" PRId64, element->id);
+            return error->code;
+        }
+    }
+    for (i = 0; i < (size_t)model->material_count; ++i) {
+        const CcxMaterial *material = &model->materials[i];
+
+        if (!material->elastic_defined ||
+            material->elastic_type != CCX_ELASTIC_ISOTROPIC ||
+            material->elastic_temperature_dependent ||
+            material->plastic_defined || material->creep_defined ||
+            material->hyperelastic_defined ||
+            material->hyperfoam_defined ||
+            material->johnson_cook_defined ||
+            material->mohr_coulomb_defined) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "BEAM/STRAIGHT/PLANE *MPC 仅支持常值各向同性线弹性"
+                          "材料：%s", material->name);
+            return error->code;
+        }
+    }
+    for (i = 0; i < (size_t)model->load_count; ++i) {
+        if (model->loads[i].amplitude_index >= 0) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "BEAM/STRAIGHT/PLANE *MPC 不支持振幅载荷");
+            return error->code;
+        }
+    }
+    for (i = 0; i < (size_t)model->dload_count; ++i) {
+        if (model->dloads[i].amplitude_index >= 0) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "BEAM/STRAIGHT/PLANE *MPC 不支持振幅载荷");
+            return error->code;
+        }
+    }
+    return CCX_OK;
+}
+
 int ccx_analysis_validate_model(const CcxModel *model,
                                 const CcxAnalysisSpec *spec,
                                 CcxError *error)
@@ -2748,6 +2935,11 @@ int ccx_analysis_validate_model(const CcxModel *model,
     if (ccx_analysis_validate_initial_plastic_strain(model, spec, error) !=
         CCX_OK) {
         return error->code;
+    }
+    if (model->mpc_definition_count > 0) {
+        if (ccx_analysis_validate_mpc(model, spec, error) != CCX_OK) {
+            return error->code;
+        }
     }
     if (model->rigid_body_count > 0 && spec->nlgeom) {
         if (ccx_analysis_validate_rigid_nlgeom(model, spec, error) !=

@@ -142,6 +142,8 @@ int main(int argc, char **argv)
     test_stage138_heat_parser_errors();
     test_stage139_heat_parser_positive();
     test_stage139_heat_parser_errors();
+    test_stage140_mpc_parser_positive();
+    test_stage140_mpc_parser_errors();
     if (g_failures != 0) {
         fprintf(stderr, "模块测试失败：%d/%d 项检查未通过\n", g_failures,
                 g_checks);
