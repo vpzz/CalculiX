@@ -148,6 +148,9 @@ int ccx_shell_integration_results(const CcxShellGeometry *geometry,
                                   const double nodal_temperature_change[],
                                   CcxSolidPointResult *points, int point_capacity,
                                   int *point_count, CcxError *error);
+int ccx_shell_result_point_count(CcxElementType type,
+                                 const CcxSection *section, int *count,
+                                 CcxError *error);
 int ccx_shell_geometry_init_composite(
     CcxElementType type, const double coordinates[][3], int node_count,
     const CcxMaterial *const *materials, const double *thicknesses,

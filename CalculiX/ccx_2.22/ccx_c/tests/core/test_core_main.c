@@ -121,6 +121,7 @@ int main(int argc, char **argv)
     test_stage120_parser_errors();
     test_stage121_dashpot_modal_parser();
     test_stage123_transform_parser();
+    test_stage124_composite_print_parser();
     if (g_failures != 0) {
         fprintf(stderr, "模块测试失败：%d/%d 项检查未通过\n", g_failures,
                 g_checks);

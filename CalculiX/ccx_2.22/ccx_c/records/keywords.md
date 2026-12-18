@@ -428,3 +428,8 @@
 - `*TRANSFORM`：仅允许位于所有 `*STEP` 之前；选项仅 `NSET=`（必填、须为已定义且非空的节点集合）与 `TYPE=`（`C` 圆柱、`R` 矩形；缺省按旧程序为矩形；其他取值报错）；唯一数据行为六个有限数（圆柱为轴线上两点 `x1,y1,z1,x2,y2,z2`，矩形为两个方向向量），缺失/多于六个、非数值、零长度轴或方向、平行方向明确报错；重复数据行、未知选项、节点重复变换（节点已属其他定义）明确报错；不同节点集合可分别定义。
 - `*NODE PRINT`：新增 `GLOBAL=YES/NO`（大小写不敏感，缺省 `NO`），无效值或空值明确报错；该选项按每个 `*NODE PRINT` 块保存（静力/动力/模态动力多块数组 `CcxNodePrintRequest.global`、稳态块 `CcxSteadyNodePrint.global`、预载快照 `node_print_global`），与 `NSET=`、`TOTALS=`、`FREQUENCY=`、`TIMEPOINTS=` 组合规则保持；变换节点缺省/`GLOBAL=NO` 输出局部 U/RF 并附 ` L` 标记，`GLOBAL=YES` 输出整体值，`TOTALS` 与 FRD 仍按整体坐标。
 - 组合拒绝：`*TRANSFORM` 与 `*STEP,NLGEOM`、材料非线性、`*VISCO`、接触/绑定、`*PRE-TENSION SECTION`、`*RIGID BODY`、`*COUPLING`/`*KINEMATIC`、`*DISTRIBUTING`/`*DISTRIBUTING COUPLING`、非线性弹簧、C3D8I、`*DYNAMIC`、`*MODAL DYNAMIC`、`*STEADY STATE DYNAMICS` 组合明确报错；变换节点无活动平动自由度时明确报错。历史关键字表原文保留。
+
+## 阶段124 复合壳逐层 *EL PRINT GLOBAL 与结果输出关键字更新
+
+- `*EL PRINT`：新增接受 `GLOBAL=YES` 与 `GLOBAL=NO`（大小写不敏感；空值由通用选项解析报 “关键字选项必须为 名称=值 形式”，其他值报 “GLOBAL 仅支持 YES 或 NO”）；`ELSET=`、`FREQUENCY=`、`TOTALS=` 规则不变，`el_print_global` 写入 `CcxAnalysisSpec`、预载快照 `CcxPreloadPrintSpec` 与模态动力步骤快照 `CcxModalDynamicStep` 并在新 `*STEP` 复位为 0。对复合壳：缺省（0）与 `GLOBAL=NO` 输出逐层点层材料局部结果并附 20 字符层标识，`GLOBAL=YES` 输出整体结果无标识；显式 `GLOBAL=NO` 作用于非复合壳单元（含实体/非复合壳等）时明确报错。
+- `*SHELL SECTION,COMPOSITE` 逐层结果语义：第 2 字段积分点数仍只校验保存，不改变每层固定 2 个厚度 Gauss 点（旧程序壳展开语义）；层按输入顺序自底向上、层中心 `z` 相对总厚度中面；`*EL PRINT` 的 `S/E/ME` 按层主序、厚度下侧/上侧、面内规则顺序逐点编号输出，`S/E/ME` 六分量中 `σzz=σxz=σyz=0`、总应变 `εzz=εxz=εyz=0`（机械应变对应扣热应变分量）；`*EL FILE` 的 `S/E/NOE` 维持 FRD 节点平均块，由逐层结果按层厚加权平均得到。历史关键字表原文保留。

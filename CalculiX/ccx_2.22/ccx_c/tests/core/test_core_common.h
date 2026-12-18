@@ -158,5 +158,6 @@ void test_stage120_modal_preload_snapshot(void);
 void test_stage120_parser_errors(void);
 void test_stage121_dashpot_modal_parser(void);
 void test_stage123_transform_parser(void);
+void test_stage124_composite_print_parser(void);
 
 #endif /* TEST_CORE_COMMON_H */

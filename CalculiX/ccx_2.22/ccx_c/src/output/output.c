@@ -338,6 +338,7 @@ static void apply_preload_print_snapshot(CcxAnalysisSpec *target,
     target->el_print_ener = spec->preload_print.el_print_ener;
     target->el_print_else = spec->preload_print.el_print_else;
     target->el_print_evol = spec->preload_print.el_print_evol;
+    target->el_print_global = spec->preload_print.el_print_global;
     target->node_print_frequency = spec->preload_print.node_print_frequency;
     target->el_print_frequency = spec->preload_print.el_print_frequency;
     memcpy(target->node_print_nset, spec->preload_print.node_print_nset,

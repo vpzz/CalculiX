@@ -127,6 +127,7 @@ typedef struct CcxModalDynamicStep {
     int el_print_totals;                        /* 单元打印总计模式。 */
     double el_print_frequency;                  /* 单元打印频率。 */
     char el_print_elset[CCX_NAME_MAX];          /* 单元打印集合。 */
+    int el_print_global;                        /* 单元打印坐标系：0 未指定，1 YES，2 NO。 */
     int contact_file_cdisp;                     /* 接触文件位移请求。 */
     int contact_file_cstress;                   /* 接触文件应力请求。 */
     int contact_file_cels;                      /* 接触文件弹簧能量请求。 */
@@ -219,6 +220,7 @@ typedef struct CcxPreloadPrintSpec {
     int el_print_ener;                          /* 是否打印预载步能量密度。 */
     int el_print_else;                          /* 是否打印预载步单元内能。 */
     int el_print_evol;                          /* 是否打印预载步单元体积。 */
+    int el_print_global;                        /* 预载步单元打印坐标系：0 未指定，1 YES，2 NO。 */
     double node_print_frequency;                /* 预载步节点打印频率。 */
     double el_print_frequency;                  /* 预载步单元打印频率。 */
     char node_print_nset[CCX_NAME_MAX];         /* 预载步节点打印集合。 */
@@ -303,6 +305,7 @@ typedef struct CcxAnalysisSpec {
     int el_print_totals;                        /* *EL PRINT 总计模式：0 无、1 YES、2 ONLY。 */
     double el_print_frequency;                  /* 单元打印频率。 */
     char el_print_elset[CCX_NAME_MAX];          /* 单元打印集合，空串表示全部。 */
+    int el_print_global;                        /* 单元打印坐标系：0 未指定，1 YES，2 NO。 */
 
     int node_print_u;                           /* 是否在 DAT 打印节点位移。 */
     int node_print_rot;                         /* 是否在 DAT 打印节点转角。 */
@@ -498,6 +501,11 @@ typedef struct CcxStaticResult {
     double *element_stress;             /* 全部积分点应力，长度 6*总积分点数。 */
     double *element_strain;             /* 全部积分点总应变，长度 6*总积分点数。 */
     double *element_mechanical_strain;  /* 全部积分点机械应变，长度 6*总积分点数。 */
+    double *element_local_stress;       /* 复合壳层材料局部应力，长度 6*总积分点数，可为 NULL。 */
+    double *element_local_strain;       /* 复合壳层材料局部总应变，长度 6*总积分点数，可为 NULL。 */
+    double *element_local_mechanical_strain; /* 复合壳层材料局部机械应变，长度 6*总积分点数。 */
+    ccx_int *element_ip_layer;          /* 每积分点复合壳层索引，-1 表示非逐层点，可为 NULL。 */
+    double *element_ip_z;               /* 每积分点局部厚度坐标 z，可为 NULL。 */
     double *element_energy_density;     /* 全部积分点内能密度，长度总积分点数。 */
     double *element_internal_energy;    /* 每个单元内能积分值，长度 element_count。 */
     double *element_volume;             /* 每个单元参考体积，长度 element_count。 */

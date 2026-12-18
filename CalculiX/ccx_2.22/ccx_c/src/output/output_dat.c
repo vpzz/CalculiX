@@ -632,6 +632,99 @@ static int element_in_print_set(const CcxModel *model,
 }
 
 /*
+ * 选择单元某积分点的输出结果数组并生成复合壳局部输出层标识。
+ * model：模型；spec：分析请求；result：静力结果；element_index：单元数组
+ * 索引；point_index：全局积分点索引；global_values、local_values：整体与
+ * 复合壳层材料局部六分量数组；values：输出值指针；local_mode：输出是否
+ * 采用层局部坐标；label：输出层标识（局部模式下生成）；error：错误对象。
+ * 返回值：成功返回 CCX_OK；缺少局部结果、显式 GLOBAL=NO 用于非复合壳
+ * 单元或层索引无效返回相应错误码。
+ */
+static int dat_point_values(const CcxModel *model,
+                            const CcxAnalysisSpec *spec,
+                            const CcxStaticResult *result,
+                            size_t element_index, size_t point_index,
+                            const double *global_values,
+                            const double *local_values,
+                            const double **values, int *local_mode,
+                            char label[256], CcxError *error)
+{
+    const CcxElement *element;
+    const CcxSection *section;
+    ccx_int layer = -1;
+    ccx_int orientation_index;
+    const char *prefix = "";
+    int use_local = 0;
+
+    if (model == NULL || spec == NULL || result == NULL ||
+        global_values == NULL || values == NULL || local_mode == NULL ||
+        label == NULL || element_index >= (size_t)model->element_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "单元积分点输出选择参数无效");
+        return error->code;
+    }
+    element = &model->elements[element_index];
+    if (result->element_ip_layer != NULL) {
+        layer = result->element_ip_layer[point_index];
+    }
+    label[0] = '\0';
+    if (layer >= 0) {
+        if (!(element->section_index >= 0 &&
+              element->section_index < model->section_count)) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "复合壳单元截面索引无效");
+            return error->code;
+        }
+        section = &model->sections[element->section_index];
+        if (!section->composite || layer >= section->layer_count ||
+            section->layers == NULL) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "复合壳结果层索引与截面不一致");
+            return error->code;
+        }
+        use_local = (spec->el_print_global != 1);
+        if (use_local) {
+            if (local_values == NULL) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "缺少复合壳层局部结果数组，无法局部输出");
+                return error->code;
+            }
+            orientation_index =
+                section->layers[layer].orientation_index;
+            if (orientation_index == CCX_INDEX_NONE) {
+                orientation_index = section->orientation_index;
+            }
+            if (orientation_index != CCX_INDEX_NONE) {
+                if (orientation_index < 0 ||
+                    orientation_index >= model->orientation_count) {
+                    ccx_error_set(error, CCX_ERR_MODEL, 0,
+                                  "复合壳层方向索引无效");
+                    return error->code;
+                }
+                prefix = model->orientations[orientation_index].name;
+            }
+            if (prefix[0] != '\0') {
+                snprintf(label, 256, "%s_shell_%010" PRId64, prefix,
+                         element->id);
+            } else {
+                snprintf(label, 256, "_shell_%010" PRId64, element->id);
+            }
+        }
+        *values = use_local ? &local_values[point_index * 6]
+                            : &global_values[point_index * 6];
+    } else {
+        if (spec->el_print_global == 2) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "*EL PRINT,GLOBAL=NO 局部输出仅支持复合壳单元：%"
+                          PRId64, element->id);
+            return error->code;
+        }
+        *values = &global_values[point_index * 6];
+    }
+    *local_mode = use_local;
+    return CCX_OK;
+}
+
+/*
  * 按给定标题后缀写出单元积分点应力块，按单元和积分点逐行输出。
  * model：模型；spec：分析请求；result：静力结果；label：块标题后缀
  * （"and time ..." 或模态标识）；file：输出文件；error：错误对象。
@@ -667,13 +760,30 @@ static int write_dat_stress_labeled(const CcxModel *model,
         }
         offset = result->element_ip_offset[i];
         for (point = 0; point < (size_t)result->element_ip_count[i]; ++point) {
-            const double *value =
-                &result->element_stress[((size_t)offset + point) * 6];
-            if (write_text(file, "%10" PRId64 " %3zu%14.6E%14.6E%14.6E"
-                                 "%14.6E%14.6E%14.6E\n",
-                           model->elements[i].id, point + 1,
-                           value[0], value[1], value[2], value[3], value[4],
-                           value[5]) == EOF) {
+            const double *value = NULL;
+            char layer_label[256];
+            int local_mode = 0;
+
+            status = dat_point_values(
+                model, spec, result, i, (size_t)offset + point,
+                result->element_stress, result->element_local_stress,
+                &value, &local_mode, layer_label, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            if (local_mode) {
+                if (write_text(file, "%10" PRId64 " %3zu%14.6E%14.6E%14.6E"
+                                     "%14.6E%14.6E%14.6E %-20.20s\n",
+                               model->elements[i].id, point + 1, value[0],
+                               value[1], value[2], value[3], value[4],
+                               value[5], layer_label) == EOF) {
+                    goto failure;
+                }
+            } else if (write_text(file, "%10" PRId64 " %3zu%14.6E%14.6E%14.6E"
+                                        "%14.6E%14.6E%14.6E\n",
+                                  model->elements[i].id, point + 1, value[0],
+                                  value[1], value[2], value[3], value[4],
+                                  value[5]) == EOF) {
                 goto failure;
             }
         }
@@ -902,13 +1012,30 @@ static int write_dat_strain_labeled(const CcxModel *model,
         }
         offset = result->element_ip_offset[i];
         for (point = 0; point < (size_t)result->element_ip_count[i]; ++point) {
-            const double *value =
-                &result->element_strain[((size_t)offset + point) * 6];
-            if (write_text(file, "%10" PRId64 " %3zu%14.6E%14.6E%14.6E"
-                                 "%14.6E%14.6E%14.6E\n",
-                           model->elements[i].id, point + 1,
-                           value[0], value[1], value[2], value[3], value[4],
-                           value[5]) == EOF) {
+            const double *value = NULL;
+            char layer_label[256];
+            int local_mode = 0;
+
+            status = dat_point_values(
+                model, spec, result, i, (size_t)offset + point,
+                result->element_strain, result->element_local_strain,
+                &value, &local_mode, layer_label, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            if (local_mode) {
+                if (write_text(file, "%10" PRId64 " %3zu%14.6E%14.6E%14.6E"
+                                     "%14.6E%14.6E%14.6E %-20.20s\n",
+                               model->elements[i].id, point + 1, value[0],
+                               value[1], value[2], value[3], value[4],
+                               value[5], layer_label) == EOF) {
+                    goto failure;
+                }
+            } else if (write_text(file, "%10" PRId64 " %3zu%14.6E%14.6E%14.6E"
+                                        "%14.6E%14.6E%14.6E\n",
+                                  model->elements[i].id, point + 1, value[0],
+                                  value[1], value[2], value[3], value[4],
+                                  value[5]) == EOF) {
                 goto failure;
             }
         }
@@ -979,13 +1106,31 @@ static int write_dat_mechanical_strain_labeled(
         }
         offset = result->element_ip_offset[i];
         for (point = 0; point < (size_t)result->element_ip_count[i]; ++point) {
-            const double *value =
-                &result->element_mechanical_strain[((size_t)offset + point) * 6];
-            if (write_text(file, "%10" PRId64 " %3zu%14.6E%14.6E%14.6E"
-                                 "%14.6E%14.6E%14.6E\n",
-                           model->elements[i].id, point + 1,
-                           value[0], value[1], value[2], value[3], value[4],
-                           value[5]) == EOF) {
+            const double *value = NULL;
+            char layer_label[256];
+            int local_mode = 0;
+
+            status = dat_point_values(
+                model, spec, result, i, (size_t)offset + point,
+                result->element_mechanical_strain,
+                result->element_local_mechanical_strain,
+                &value, &local_mode, layer_label, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            if (local_mode) {
+                if (write_text(file, "%10" PRId64 " %3zu%14.6E%14.6E%14.6E"
+                                     "%14.6E%14.6E%14.6E %-20.20s\n",
+                               model->elements[i].id, point + 1, value[0],
+                               value[1], value[2], value[3], value[4],
+                               value[5], layer_label) == EOF) {
+                    goto failure;
+                }
+            } else if (write_text(file, "%10" PRId64 " %3zu%14.6E%14.6E%14.6E"
+                                        "%14.6E%14.6E%14.6E\n",
+                                  model->elements[i].id, point + 1, value[0],
+                                  value[1], value[2], value[3], value[4],
+                                  value[5]) == EOF) {
                 goto failure;
             }
         }

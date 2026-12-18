@@ -966,3 +966,8 @@
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；仍只用 SPOOLES、ARPACK 与 C 标准库（新增使用 `sqrt`、`fabs`、`isfinite`、`snprintf`、`malloc/realloc/free` 等）。新增 `src/model/model_transform.c`（389 行，变换定义/校验/局部基与向量旋转）、`src/input/input_transform.c`（113 行，`*TRANSFORM` 解析）、`src/analysis/analysis_transform.c`（327 行，`T^T K T` 块旋转与兼容性/活动自由度校验）；线性静力继续经既有 SPOOLES 求解，频率/屈曲经既有 ARPACK，无新求解器或迭代算法。
 - 内存与所有权：模型新增 `CcxTransform *transforms` 数组由 `ccx_model_free` 释放，节点新增 `transform_index`（缺省 -1）；输入解析缓冲区为解析器定长字段；单元矩阵旋转使用栈上 20×9/6 小数组，不新增动态矩阵；索引/计数为 64 位整数、实数 double、字节数 `size_t`。
 - 测试/脚本：新增 `tests/core/test_core_stage123.c`（156 行）与 `tests/solids/test_solids_stage123.c`（276 行），仅使用标准库与既有测试框架；修改 `tests/compare_solid_examples.py` 仅增加局部行尾 `L` 标记忽略与 `beamprot` forces 分支，无第三方依赖，既有容差未改。
+
+## 阶段124 复合壳逐层结果数值与内存登记
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；仍只使用 SPOOLES、ARPACK 与 C 标准库（`calloc/free`、`memset`、`sqrt/fabs/isfinite/snprintf` 等）。`ccx_shell_result_point_count` 与 `shell_composite_integration_results` 仅做固定规模（≤9 面内×2×100 层）小数组运算，无新求解器或矩阵分解；DAT/FRD 输出复用既有文件与格式化路径。
+- 内存与所有权：`CcxStaticResult` 新增的局部结果/层元数据数组仅在模型含复合壳截面时分配（`ccx_model_has_composite_shell_section`），按总积分点数 `alloc_ip` 分配并由 `ccx_static_result_free` 统一释放；`analysis_collect_linear_results` 在复合壳单点多于 27 时按需分配临时 `shell_point_heap`/`shell_weight_heap` 并在所有返回路径释放；索引/计数使用既有 64 位/`size_t` 约定，实数 double。新增测试仅用标准库与既有断言框架；未修改官方脚本/容差。

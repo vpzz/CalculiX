@@ -456,10 +456,23 @@ int handle_el_print(CcxParserState *state, const CcxKeyword *keyword)
         return status;
     }
     global = find_option(keyword, "GLOBAL");
-    if (global != NULL && !ccx_names_equal(global, "YES")) {
-        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "*EL PRINT 只支持 GLOBAL=YES");
-        return state->error->code;
+    if (global != NULL) {
+        if (*global == '\0') {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*EL PRINT 的 GLOBAL 不能为空");
+            return state->error->code;
+        }
+        if (ccx_names_equal(global, "YES")) {
+            state->spec->el_print_global = 1;
+        } else if (ccx_names_equal(global, "NO")) {
+            state->spec->el_print_global = 2;
+        } else {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*EL PRINT 的 GLOBAL 仅支持 YES 或 NO：%s", global);
+            return state->error->code;
+        }
+    } else {
+        state->spec->el_print_global = 0;
     }
     elset = find_option(keyword, "ELSET");
     if (elset != NULL) {

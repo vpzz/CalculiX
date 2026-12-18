@@ -56,10 +56,11 @@ double ccx_static_energy_density_value(CcxElementCategory category,
 }
 
 /*
- * 计算壳单元各面内积分点的参考体积权重（面积权重乘插值厚度）。
+ * 计算壳单元各积分点的参考体积权重（面积权重乘厚度测度）。
  * geometry：壳几何；points：壳积分点结果（weight 为面积权重，natural 为面内
- * 自然坐标）；point_count：积分点数量；weights：输出各点体积权重；volume：
- * 输出单元总体积；error：错误对象。
+ * 自然坐标；复合壳逐层点的 layer_thickness 为正时取该层厚度的一半作为
+ * 该厚度 Gauss 点的测度）；point_count：积分点数量；weights：输出各点体积
+ * 权重；volume：输出单元总体积；error：错误对象。
  * 返回值：成功返回 CCX_OK，厚度或权重无效返回相应错误码。
  */
 int ccx_static_shell_point_weights(const CcxShellGeometry *geometry,
@@ -76,7 +77,7 @@ int ccx_static_shell_point_weights(const CcxShellGeometry *geometry,
     }
     *volume = 0.0;
     for (p = 0; p < point_count; ++p) {
-        double thickness = 0.0;
+        double measure = 0.0;
         int status;
 
         if (!(points[p].weight >= 0.0) || !isfinite(points[p].weight)) {
@@ -84,13 +85,22 @@ int ccx_static_shell_point_weights(const CcxShellGeometry *geometry,
                           "壳积分点面积权重无效");
             return error->code;
         }
-        status = ccx_shell_thickness_at(geometry, points[p].natural[0],
-                                        points[p].natural[1], &thickness,
-                                        error);
-        if (status != CCX_OK) {
-            return status;
+        if (points[p].layer_thickness > 0.0) {
+            if (!isfinite(points[p].layer_thickness)) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "复合壳层厚度无效");
+                return error->code;
+            }
+            measure = 0.5 * points[p].layer_thickness;
+        } else {
+            status = ccx_shell_thickness_at(geometry, points[p].natural[0],
+                                            points[p].natural[1], &measure,
+                                            error);
+            if (status != CCX_OK) {
+                return status;
+            }
         }
-        weights[p] = points[p].weight * thickness;
+        weights[p] = points[p].weight * measure;
         *volume += weights[p];
     }
     if (!(*volume > 0.0) || !isfinite(*volume)) {

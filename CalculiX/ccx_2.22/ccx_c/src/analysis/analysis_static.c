@@ -1261,8 +1261,21 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
             ip_count = 1;
         } else if (info->category == CCX_CATEGORY_BEAM) {
             ip_count = 1;
+        } else if (info->category == CCX_CATEGORY_SHELL) {
+            if (element->section_index < 0 ||
+                element->section_index >= model->section_count) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "壳单元截面索引无效");
+                status = error->code;
+                goto cleanup;
+            }
+            section = &model->sections[element->section_index];
+            status = ccx_shell_result_point_count(element->type, section,
+                                                  &ip_count, error);
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
         } else if (info->category == CCX_CATEGORY_SOLID ||
-                   info->category == CCX_CATEGORY_SHELL ||
                    info->category == CCX_CATEGORY_MEMBRANE) {
             ip_count = info->integration_point_count;
         } else {
@@ -1281,6 +1294,19 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
             (double *)calloc(alloc_ip * 6, sizeof(*result->element_strain));
         result->element_mechanical_strain = (double *)calloc(
             alloc_ip * 6, sizeof(*result->element_mechanical_strain));
+        if (ccx_model_has_composite_shell_section(model)) {
+            result->element_local_stress = (double *)calloc(
+                alloc_ip * 6, sizeof(*result->element_local_stress));
+            result->element_local_strain = (double *)calloc(
+                alloc_ip * 6, sizeof(*result->element_local_strain));
+            result->element_local_mechanical_strain = (double *)calloc(
+                alloc_ip * 6,
+                sizeof(*result->element_local_mechanical_strain));
+            result->element_ip_layer = (ccx_int *)calloc(
+                alloc_ip, sizeof(*result->element_ip_layer));
+            result->element_ip_z = (double *)calloc(
+                alloc_ip, sizeof(*result->element_ip_z));
+        }
         result->element_energy_density = (double *)calloc(
             alloc_ip, sizeof(*result->element_energy_density));
         result->element_internal_energy = (double *)calloc(
@@ -1296,10 +1322,21 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
         result->element_mechanical_strain == NULL ||
         result->element_energy_density == NULL ||
         result->element_internal_energy == NULL ||
-        result->element_volume == NULL) {
+        result->element_volume == NULL ||
+        (ccx_model_has_composite_shell_section(model) &&
+         (result->element_local_stress == NULL ||
+          result->element_local_strain == NULL ||
+          result->element_local_mechanical_strain == NULL ||
+          result->element_ip_layer == NULL ||
+          result->element_ip_z == NULL))) {
         ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配单元积分点结果数组失败");
         status = error->code;
         goto cleanup;
+    }
+    if (result->element_ip_layer != NULL) {
+        for (i = 0; i < (total_ip > 0 ? total_ip : 1); ++i) {
+            result->element_ip_layer[i] = -1;
+        }
     }
     if (ccx_model_has_transforms(model)) {
         analysis_rotate_node_values_local_to_global(

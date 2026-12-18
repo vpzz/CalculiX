@@ -149,6 +149,7 @@ void ccx_analysis_modal_step_snapshot(CcxModalDynamicStep *step,
     step->el_print_elke = spec->el_print_elke;
     step->el_print_evol = spec->el_print_evol;
     step->el_print_totals = spec->el_print_totals;
+    step->el_print_global = spec->el_print_global;
     step->el_print_frequency = spec->el_print_frequency;
     memcpy(step->el_print_elset, spec->el_print_elset,
            sizeof(step->el_print_elset));
@@ -251,6 +252,7 @@ void ccx_analysis_modal_step_apply(CcxAnalysisSpec *target,
     target->el_print_elke = step->el_print_elke;
     target->el_print_evol = step->el_print_evol;
     target->el_print_totals = step->el_print_totals;
+    target->el_print_global = step->el_print_global;
     target->el_print_frequency = step->el_print_frequency;
     memcpy(target->el_print_elset, step->el_print_elset,
            sizeof(target->el_print_elset));

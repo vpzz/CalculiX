@@ -51,6 +51,7 @@ int main(int argc, char *argv[])
     test_shell_orientation_distribution_thermal_modal();
     test_shell_orientation_cylindrical();
     test_shell_composite();
+    test_shell_composite_layers();
     test_solid_perturbation_tangent();
     test_stage90_dcoup_static_and_totals();
     test_stage90_dcoup_overlap();

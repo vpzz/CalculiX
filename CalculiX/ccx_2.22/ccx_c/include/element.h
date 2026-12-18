@@ -75,6 +75,12 @@ typedef struct CcxSolidPointResult {
     double strain[6];                 /* 总应变分量。 */
     double mechanical_strain[6];      /* 机械应变（总应变减热应变）分量。 */
     double stress[6];                 /* 应力分量。 */
+    int layer_index;                  /* 复合壳层索引（0 基），-1 表示非逐层点。 */
+    double layer_z;                   /* 复合壳层局部厚度坐标，相对总厚度中面。 */
+    double layer_thickness;           /* 所属复合层厚度，非逐层点为 0。 */
+    double local_strain[6];           /* 层材料局部坐标总应变，仅复合壳逐层点填充。 */
+    double local_mechanical_strain[6]; /* 层材料局部坐标机械应变。 */
+    double local_stress[6];           /* 层材料局部坐标应力。 */
 } CcxSolidPointResult;
 
 const CcxQuadratureRule *ccx_solid_quadrature(CcxElementType type);

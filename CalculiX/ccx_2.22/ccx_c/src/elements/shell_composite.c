@@ -8,6 +8,42 @@
 #include "material.h"
 
 /*
+ * 返回壳单元在线性结果中使用的积分点总数。
+ * type：壳单元类型；section：壳截面，允许为 NULL（按单层处理）；count：
+ * 输出结果点数；error：错误对象。
+ * 返回值：成功返回 CCX_OK；单元类型不支持或复合壳层数无效返回相应错误码。
+ * 非复合壳返回面内规则点数；复合壳每个输入层包含两个厚度 Gauss 点
+ * （对应旧程序壳展开后的层内两点积分），结果点数为面内点数乘 2 再乘层数。
+ */
+int ccx_shell_result_point_count(CcxElementType type,
+                                 const CcxSection *section, int *count,
+                                 CcxError *error)
+{
+    const CcxQuadraturePoint *points = NULL;
+    int rule_count = 0;
+
+    if (count == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "壳结果点数输出为空");
+        return error->code;
+    }
+    if (!shell_rule(type, 0, &points, &rule_count)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "壳单元类型不支持");
+        return error->code;
+    }
+    if (section != NULL && section->composite) {
+        if (section->layer_count < 1 ||
+            section->layer_count > CCX_SHELL_MAX_LAYERS) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "复合壳层数无效");
+            return error->code;
+        }
+        *count = rule_count * 2 * (int)section->layer_count;
+    } else {
+        *count = rule_count;
+    }
+    return CCX_OK;
+}
+
+/*
  * 校验复合壳几何对象的基本有效性。
  * geometry：壳几何；error：错误对象。
  * 返回值：非复合壳、层数越界或层材料为空返回相应错误码，否则返回 CCX_OK。
@@ -1053,15 +1089,19 @@ int shell_composite_thermal_load(const CcxShellGeometry *geometry,
 }
 
 /*
- * 计算复合壳各面内积分点的厚度加权平均膜应力与总膜应变。
+ * 计算复合壳逐层逐厚度积分点的总应变、机械应变与应力结果。
  * geometry：复合壳几何；local_displacement：局部节点位移；nodal_temperature_
- * change：各节点温差，NULL 表示无温度变化；points：输出积分点结果；
+ * change：各节点温差，NULL 表示无温度变化；points：输出积分点结果数组；
  * point_capacity：容量；point_count：输出积分点数；error：错误对象。
- * 返回值：成功返回 CCX_OK，失败返回相应错误码。
- * 本实现只输出壳中面平均结果，不逐层输出：每个积分点由 Bm*u 得中面膜应变，
- * 由 Bb*u 得弯曲应变，在各层中心 z_l 处叠加为层总应变并扣除该层热应变，
- * 按层厚加权平均总应变和层应力（Σ t_l ε_l / t_total、Σ t_l σ_l / t_total），
- * 再转换到整体坐标；均质单层 z=0 时退化为既有中面膜结果。
+ * 返回值：成功返回 CCX_OK；层材料、方向或结果容量无效返回相应错误码。
+ * 结果点按旧程序壳展开语义排列：层按输入顺序自底向上，每层先取厚度方向
+ * 下侧 Gauss 点再取上侧 Gauss 点（ζ=±1/√3），每个厚度点内按面内积分点
+ * 规则顺序输出；四边形二点规则按旧程序 C3D20R 顺序调整为
+ * (-,-)、(+,-)、(-,+)、(+,+)，与下方 order 映射一致。
+ * 每点应变由 Bm*u+z*Bb*u 得层总应变，扣除该层热应变得机械应变，再由该层
+ * 平面应力矩阵求应力；同时保存壳局部、整体和层材料局部三个坐标系的六分量
+ * 结果。平面应力模型给出 szz=sxz=syz=0，旧程序三维展开产生的横向分量
+ * 差异在限制记录中说明。
  */
 int shell_composite_integration_results(
     const CcxShellGeometry *geometry, const double *local_displacement,
@@ -1074,17 +1114,29 @@ int shell_composite_integration_results(
     double bs[2][CCX_MAX_ELEMENT_DOFS];
     double shape[CCX_MAX_ELEMENT_NODES];
     double dshape[CCX_MAX_ELEMENT_NODES][2];
-    double local_strain[6];
-    double local_stress[6];
-    double jacobian;
+    double membrane[9][3];
+    double bending[9][3];
+    double point_global[9][3];
+    double delta_temperature[9];
+    double area_weight[9];
+    double local_shell_strain[6];
+    double local_shell_mechanical[6];
+    double local_shell_stress[6];
+    double rotation[9];
+    double qmat[3][3];
     int rule_count = 0;
+    int order[9];
     int layer_count;
+    int dof_count;
+    int total_points;
+    int out_index = 0;
     int status;
-    int p;
+    int k;
     int i;
     int j;
     int a;
     int b;
+    int q;
 
     if (local_displacement == NULL || points == NULL || point_count == NULL) {
         ccx_error_set(error, CCX_ERR_MODEL, 0, "复合壳积分点结果输入为空");
@@ -1098,135 +1150,168 @@ int shell_composite_integration_results(
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "壳单元类型不支持");
         return error->code;
     }
-    if (point_capacity < rule_count) {
+    layer_count = geometry->composite_layer_count;
+    total_points = rule_count * 2 * layer_count;
+    if (point_capacity < total_points) {
         ccx_error_set(error, CCX_ERR_MEMORY, 0, "壳积分点结果容量不足");
         return error->code;
     }
-    layer_count = geometry->composite_layer_count;
-    for (p = 0; p < rule_count; ++p) {
-        double point_global[3];
-        double membrane[3];
-        double bending[3];
-        double average_strain[3] = {0.0, 0.0, 0.0};
-        double average_stress[3] = {0.0, 0.0, 0.0};
-        double average_thermal[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
-        double local_mechanical[6];
-        double total_thickness = 0.0;
-        double delta_temperature = 0.0;
+    dof_count = geometry->node_count * 6;
+    for (k = 0; k < rule_count; ++k) {
+        order[k] = k;
+    }
+    if ((geometry->type == CCX_ELEMENT_S4 ||
+         geometry->type == CCX_ELEMENT_S4R ||
+         geometry->type == CCX_ELEMENT_S8R) && rule_count == 4) {
+        order[2] = 3;
+        order[3] = 2;
+    }
+    for (k = 0; k < rule_count; ++k) {
+        const CcxQuadraturePoint *rule = &rule_points[order[k]];
+        double jacobian = 0.0;
+        double delta = 0.0;
 
-        status = shell_strain_matrices(geometry, rule_points[p].natural[0],
-                                       rule_points[p].natural[1], bm, bb, bs,
+        status = shell_strain_matrices(geometry, rule->natural[0],
+                                       rule->natural[1], bm, bb, bs,
                                        &jacobian, error);
         if (status != CCX_OK) {
             return status;
         }
-        status = shell_point_basis(geometry, rule_points[p].natural[0],
-                                   rule_points[p].natural[1], shape, dshape,
+        status = shell_point_basis(geometry, rule->natural[0],
+                                   rule->natural[1], shape, dshape,
                                    &jacobian, error);
         if (status != CCX_OK) {
             return status;
         }
-        shell_shape_global_point(geometry, shape, point_global);
+        shell_shape_global_point(geometry, shape, point_global[k]);
         for (i = 0; i < 3; ++i) {
-            membrane[i] = 0.0;
-            bending[i] = 0.0;
-            for (j = 0; j < geometry->node_count * 6; ++j) {
-                membrane[i] += bm[i][j] * local_displacement[j];
-                bending[i] += bb[i][j] * local_displacement[j];
+            membrane[k][i] = 0.0;
+            bending[k][i] = 0.0;
+            for (j = 0; j < dof_count; ++j) {
+                membrane[k][i] += bm[i][j] * local_displacement[j];
+                bending[k][i] += bb[i][j] * local_displacement[j];
             }
         }
         if (nodal_temperature_change != NULL) {
             for (i = 0; i < geometry->node_count; ++i) {
-                delta_temperature +=
-                    shape[i] * nodal_temperature_change[i];
+                delta += shape[i] * nodal_temperature_change[i];
             }
         }
-        for (a = 0; a < layer_count; ++a) {
-            const CcxShellCompositeLayer *layer =
-                &geometry->composite_layers[a];
-            CcxShellGeometry view;
-            CcxMaterial resolved;
-            const CcxMaterial *material = NULL;
-            double dm[3][3];
-            double thermal_strain[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
-            double layer_strain[3];
-            double layer_mechanical[3];
-            double layer_stress[3];
-            double t = layer->thickness;
-            double z = layer->z_center;
+        delta_temperature[k] = delta;
+        area_weight[k] = rule->weight * jacobian;
+    }
+    for (a = 0; a < layer_count; ++a) {
+        const CcxShellCompositeLayer *layer =
+            &geometry->composite_layers[a];
+        CcxShellGeometry view;
+        CcxMaterial resolved;
+        const CcxMaterial *material = NULL;
 
-            status = shell_composite_layer_material(geometry, a, &resolved,
-                                                    &material, error);
-            if (status != CCX_OK) {
-                return status;
-            }
-            shell_composite_layer_view(geometry, a, &view);
-            status = shell_plane_stress_matrix(&view, material, point_global,
-                                               dm, error);
-            if (status != CCX_OK) {
-                return status;
-            }
-            if (nodal_temperature_change != NULL) {
-                status = shell_thermal_strain(&view, material, point_global,
-                                              delta_temperature,
-                                              thermal_strain, error);
+        status = shell_composite_layer_material(geometry, a, &resolved,
+                                                &material, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        shell_composite_layer_view(geometry, a, &view);
+        for (q = 0; q < 2; ++q) {
+            double zeta = (q == 0) ? -CCX_SHELL_INV_SQRT3
+                                   : CCX_SHELL_INV_SQRT3;
+            double z = layer->z_center + 0.5 * zeta * layer->thickness;
+
+            for (k = 0; k < rule_count; ++k) {
+                const CcxQuadraturePoint *rule =
+                    &rule_points[order[k]];
+                CcxSolidPointResult *out = &points[out_index++];
+                double dm[3][3];
+                double thermal_strain[6] = {0.0, 0.0, 0.0,
+                                            0.0, 0.0, 0.0};
+                double layer_strain[3];
+                double layer_mechanical[3];
+                double layer_stress[3];
+
+                status = shell_plane_stress_matrix(
+                    &view, material, point_global[k], dm, error);
                 if (status != CCX_OK) {
                     return status;
                 }
-            }
-            for (i = 0; i < 3; ++i) {
-                layer_strain[i] = membrane[i] + z * bending[i];
-                layer_mechanical[i] = layer_strain[i];
-            }
-            layer_mechanical[0] -= thermal_strain[0];
-            layer_mechanical[1] -= thermal_strain[1];
-            layer_mechanical[2] -= thermal_strain[3];
-            for (i = 0; i < 3; ++i) {
-                layer_stress[i] = 0.0;
-                for (b = 0; b < 3; ++b) {
-                    layer_stress[i] += dm[i][b] * layer_mechanical[b];
+                if (nodal_temperature_change != NULL) {
+                    status = shell_thermal_strain(
+                        &view, material, point_global[k],
+                        delta_temperature[k], thermal_strain, error);
+                    if (status != CCX_OK) {
+                        return status;
+                    }
                 }
-                average_strain[i] += layer_strain[i] * t;
-                average_stress[i] += layer_stress[i] * t;
+                for (i = 0; i < 3; ++i) {
+                    layer_strain[i] =
+                        membrane[k][i] + z * bending[k][i];
+                    layer_mechanical[i] = layer_strain[i];
+                }
+                layer_mechanical[0] -= thermal_strain[0];
+                layer_mechanical[1] -= thermal_strain[1];
+                layer_mechanical[2] -= thermal_strain[3];
+                for (i = 0; i < 3; ++i) {
+                    layer_stress[i] = 0.0;
+                    for (b = 0; b < 3; ++b) {
+                        layer_stress[i] +=
+                            dm[i][b] * layer_mechanical[b];
+                    }
+                }
+                memset(local_shell_strain, 0,
+                       sizeof(local_shell_strain));
+                memset(local_shell_mechanical, 0,
+                       sizeof(local_shell_mechanical));
+                memset(local_shell_stress, 0,
+                       sizeof(local_shell_stress));
+                local_shell_strain[0] = layer_strain[0];
+                local_shell_strain[1] = layer_strain[1];
+                local_shell_strain[3] = layer_strain[2];
+                local_shell_mechanical[0] = layer_mechanical[0];
+                local_shell_mechanical[1] = layer_mechanical[1];
+                local_shell_mechanical[2] = -thermal_strain[2];
+                local_shell_mechanical[3] = layer_mechanical[2];
+                local_shell_mechanical[4] = -thermal_strain[4];
+                local_shell_mechanical[5] = -thermal_strain[5];
+                local_shell_stress[0] = layer_stress[0];
+                local_shell_stress[1] = layer_stress[1];
+                local_shell_stress[3] = layer_stress[2];
+                status = ccx_shell_geometry_material_rotation_at(
+                    &view, point_global[k], rotation, error);
+                if (status != CCX_OK) {
+                    return status;
+                }
+                for (i = 0; i < 3; ++i) {
+                    for (j = 0; j < 3; ++j) {
+                        qmat[i][j] = rotation[i * 3 + j];
+                    }
+                }
+                memset(out, 0, sizeof(*out));
+                out->natural[0] = rule->natural[0];
+                out->natural[1] = rule->natural[1];
+                out->natural[2] = zeta;
+                out->weight = area_weight[k];
+                out->layer_index = a;
+                out->layer_z = z;
+                out->layer_thickness = layer->thickness;
+                shell_transform_result(geometry->axes, local_shell_strain,
+                                       out->strain, 1);
+                shell_transform_result(geometry->axes,
+                                       local_shell_mechanical,
+                                       out->mechanical_strain, 1);
+                shell_transform_result(geometry->axes, local_shell_stress,
+                                       out->stress, 0);
+                shell_transform_result((const double (*)[3])qmat,
+                                       local_shell_strain,
+                                       out->local_strain, 1);
+                shell_transform_result((const double (*)[3])qmat,
+                                       local_shell_mechanical,
+                                       out->local_mechanical_strain, 1);
+                shell_transform_result((const double (*)[3])qmat,
+                                       local_shell_stress,
+                                       out->local_stress, 0);
             }
-            for (i = 0; i < 6; ++i) {
-                average_thermal[i] += thermal_strain[i] * t;
-            }
-            total_thickness += t;
         }
-        if (!(total_thickness > 0.0) || !isfinite(total_thickness)) {
-            ccx_error_set(error, CCX_ERR_MODEL, 0, "复合壳总厚度无效");
-            return error->code;
-        }
-        for (i = 0; i < 3; ++i) {
-            average_strain[i] /= total_thickness;
-            average_stress[i] /= total_thickness;
-        }
-        for (i = 0; i < 6; ++i) {
-            average_thermal[i] /= total_thickness;
-        }
-        memset(local_strain, 0, sizeof(local_strain));
-        memset(local_stress, 0, sizeof(local_stress));
-        local_strain[0] = average_strain[0];
-        local_strain[1] = average_strain[1];
-        local_strain[3] = average_strain[2];
-        local_stress[0] = average_stress[0];
-        local_stress[1] = average_stress[1];
-        local_stress[3] = average_stress[2];
-        for (i = 0; i < 6; ++i) {
-            local_mechanical[i] = local_strain[i] - average_thermal[i];
-        }
-        memset(&points[p], 0, sizeof(points[p]));
-        points[p].natural[0] = rule_points[p].natural[0];
-        points[p].natural[1] = rule_points[p].natural[1];
-        points[p].weight = rule_points[p].weight * jacobian;
-        shell_transform_result(geometry->axes, local_strain,
-                               points[p].strain, 1);
-        shell_transform_result(geometry->axes, local_mechanical,
-                               points[p].mechanical_strain, 1);
-        shell_transform_result(geometry->axes, local_stress,
-                               points[p].stress, 0);
     }
-    *point_count = rule_count;
+    *point_count = out_index;
     return CCX_OK;
 }

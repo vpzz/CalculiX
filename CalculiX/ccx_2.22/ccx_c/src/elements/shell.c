@@ -388,6 +388,8 @@ int ccx_shell_geometry_init_nodal_offset(CcxElementType type,
     }
     for (i = 0; i < 3; ++i) {
         e1[i] /= norm;
+    }
+    for (i = 0; i < 3; ++i) {
         e2[i] = e3[(i + 1) % 3] * e1[(i + 2) % 3] -
                 e3[(i + 2) % 3] * e1[(i + 1) % 3];
     }
@@ -1471,6 +1473,7 @@ int ccx_shell_integration_results(const CcxShellGeometry *geometry,
         points[p].natural[0] = rule_points[p].natural[0];
         points[p].natural[1] = rule_points[p].natural[1];
         points[p].weight = rule_points[p].weight * jacobian;
+        points[p].layer_index = -1;
         shell_transform_result(geometry->axes, local_strain, points[p].strain, 1);
         shell_transform_result(geometry->axes, local_mechanical,
                                points[p].mechanical_strain, 1);

@@ -535,6 +535,7 @@ static int snapshot_preload(CcxParserState *state)
     spec->preload_print.el_print_ener = spec->el_print_ener;
     spec->preload_print.el_print_else = spec->el_print_else;
     spec->preload_print.el_print_evol = spec->el_print_evol;
+    spec->preload_print.el_print_global = spec->el_print_global;
     spec->preload_print.node_print_frequency = spec->node_print_frequency;
     spec->preload_print.el_print_frequency = spec->el_print_frequency;
     memcpy(spec->preload_print.node_print_nset, spec->node_print_nset,
@@ -716,6 +717,7 @@ static void reset_second_step_requests(CcxParserState *state)
     spec->el_print_elke = 0;
     spec->el_print_evol = 0;
     spec->el_print_totals = 0;
+    spec->el_print_global = 0;
     spec->el_print_frequency = 1.0;
     spec->node_print_frequency = 1.0;
     spec->el_print_elset[0] = '\0';

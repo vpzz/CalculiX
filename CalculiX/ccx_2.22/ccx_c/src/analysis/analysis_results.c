@@ -32,6 +32,11 @@ void ccx_static_result_free(CcxStaticResult *result)
     free(result->element_stress);
     free(result->element_strain);
     free(result->element_mechanical_strain);
+    free(result->element_local_stress);
+    free(result->element_local_strain);
+    free(result->element_local_mechanical_strain);
+    free(result->element_ip_layer);
+    free(result->element_ip_z);
     free(result->element_energy_density);
     free(result->element_internal_energy);
     free(result->element_volume);
@@ -140,6 +145,9 @@ int analysis_collect_linear_results(
     double *local_internal = NULL;
     double *global_displacement = NULL;
     CcxSolidPointResult points[27];
+    CcxSolidPointResult *shell_point_heap = NULL;
+    double *shell_weight_heap = NULL;
+    size_t max_shell_points = 27;
     double point_stress_values[27 * CCX_SOLID_COMPONENTS];
     double point_strain_values[27 * CCX_SOLID_COMPONENTS];
     double point_mechanical_values[27 * CCX_SOLID_COMPONENTS];
@@ -177,6 +185,19 @@ int analysis_collect_linear_results(
     double thermal_strain[6];
     int status = CCX_OK;
 
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        if (result->element_ip_count != NULL &&
+            result->element_ip_count[i] > 0 &&
+            (size_t)result->element_ip_count[i] > max_shell_points) {
+            max_shell_points = (size_t)result->element_ip_count[i];
+        }
+    }
+    if (max_shell_points > 27) {
+        shell_point_heap = (CcxSolidPointResult *)calloc(
+            max_shell_points, sizeof(*shell_point_heap));
+        shell_weight_heap =
+            (double *)calloc(max_shell_points, sizeof(*shell_weight_heap));
+    }
     node_weights = (double *)calloc((size_t)model->node_count,
                                     sizeof(*node_weights));
     stiffness = (double *)malloc(CCX_MAX_ELEMENT_DOFS *
@@ -190,7 +211,9 @@ int analysis_collect_linear_results(
                                            sizeof(*global_displacement));
     if (node_weights == NULL || stiffness == NULL || local_load == NULL ||
         local_displacement == NULL || local_internal == NULL ||
-        global_displacement == NULL) {
+        global_displacement == NULL ||
+        (max_shell_points > 27 &&
+         (shell_point_heap == NULL || shell_weight_heap == NULL))) {
         ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配线性单元结果工作数组失败");
         status = error->code;
         goto cleanup;
@@ -462,6 +485,10 @@ int analysis_collect_linear_results(
                                     free_internal, free_index, expansions);
         } else if (info->category == CCX_CATEGORY_SHELL) {
             double local_u[CCX_MAX_ELEMENT_DOFS];
+            CcxSolidPointResult *shell_points = points;
+            double shell_weights[27];
+            double *shell_weight_ptr = shell_weights;
+            int shell_capacity = 27;
             int shell_ip = 0;
             status = build_shell_geometry_temperature(
                 model, element, section, temperature_total, &shell_geometry,
@@ -469,11 +496,31 @@ int analysis_collect_linear_results(
             if (status != CCX_OK) {
                 goto cleanup;
             }
+            if (shell_geometry.composite) {
+                status = ccx_shell_result_point_count(
+                    element->type, section, &shell_ip, error);
+                if (status != CCX_OK) {
+                    goto cleanup;
+                }
+                if (shell_ip > 27) {
+                    if (shell_point_heap == NULL ||
+                        shell_weight_heap == NULL ||
+                        (size_t)shell_ip > max_shell_points) {
+                        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                                      "复合壳积分点结果工作空间不足");
+                        status = error->code;
+                        goto cleanup;
+                    }
+                    shell_points = shell_point_heap;
+                    shell_weight_ptr = shell_weight_heap;
+                    shell_capacity = shell_ip;
+                }
+            }
             ccx_shell_global_to_local(&shell_geometry, global_displacement,
                                       local_u);
             status = ccx_shell_integration_results(&shell_geometry, material,
                                                    local_u, nodal_temperature,
-                                                   points, 27,
+                                                   shell_points, shell_capacity,
                                                    &shell_ip, error);
             if (status != CCX_OK) {
                 goto cleanup;
@@ -491,10 +538,9 @@ int analysis_collect_linear_results(
             memset(local_nodal_mechanical, 0, sizeof(local_nodal_mechanical));
             memset(local_nodal_energy, 0, sizeof(local_nodal_energy));
             {
-                double shell_weights[27];
                 double shell_volume = 0.0;
                 status = ccx_static_shell_point_weights(
-                    &shell_geometry, points, shell_ip, shell_weights,
+                    &shell_geometry, shell_points, shell_ip, shell_weight_ptr,
                     &shell_volume, error);
                 if (status != CCX_OK) {
                     goto cleanup;
@@ -503,35 +549,80 @@ int analysis_collect_linear_results(
                 result->element_internal_energy[i] = 0.0;
                 for (b = 0; b < shell_ip; ++b) {
                     double energy = ccx_static_energy_density_value(
-                        CCX_CATEGORY_SHELL, points[b].stress,
-                        points[b].mechanical_strain);
+                        CCX_CATEGORY_SHELL, shell_points[b].stress,
+                        shell_points[b].mechanical_strain);
                     result->element_energy_density[
                         (size_t)ip + (size_t)b] = energy;
                     result->element_internal_energy[i] +=
-                        shell_weights[b] * energy;
-                    local_nodal_energy[0] += energy;
+                        shell_weight_ptr[b] * energy;
+                    if (shell_points[b].layer_index >= 0) {
+                        local_nodal_energy[0] +=
+                            shell_points[b].layer_thickness * energy;
+                    } else {
+                        local_nodal_energy[0] += energy;
+                    }
                 }
             }
+            {
+                double weight_sum = 0.0;
             for (b = 0; b < shell_ip; ++b) {
+                double weight =
+                    (shell_points[b].layer_index >= 0)
+                        ? shell_points[b].layer_thickness
+                        : 1.0;
+                if (result->element_ip_layer != NULL) {
+                    result->element_ip_layer[(size_t)ip + (size_t)b] =
+                        shell_points[b].layer_index;
+                }
+                if (result->element_ip_z != NULL) {
+                    result->element_ip_z[(size_t)ip + (size_t)b] =
+                        shell_points[b].layer_z;
+                }
                 for (c = 0; c < 6; ++c) {
                     result->element_stress[((size_t)ip + (size_t)b) * 6 +
-                                           (size_t)c] = points[b].stress[c];
+                                           (size_t)c] =
+                        shell_points[b].stress[c];
                     result->element_strain[((size_t)ip + (size_t)b) * 6 +
-                                           (size_t)c] = points[b].strain[c];
+                                           (size_t)c] =
+                        shell_points[b].strain[c];
                     result->element_mechanical_strain[
                         ((size_t)ip + (size_t)b) * 6 + (size_t)c] =
-                        points[b].mechanical_strain[c];
-                    local_nodal_stress[c] += points[b].stress[c];
-                    local_nodal_strain[c] += points[b].strain[c];
-                    local_nodal_mechanical[c] += points[b].mechanical_strain[c];
+                        shell_points[b].mechanical_strain[c];
+                    if (shell_points[b].layer_index >= 0 &&
+                        result->element_local_stress != NULL &&
+                        result->element_local_strain != NULL &&
+                        result->element_local_mechanical_strain != NULL) {
+                        result->element_local_stress[
+                            ((size_t)ip + (size_t)b) * 6 + (size_t)c] =
+                            shell_points[b].local_stress[c];
+                        result->element_local_strain[
+                            ((size_t)ip + (size_t)b) * 6 + (size_t)c] =
+                            shell_points[b].local_strain[c];
+                        result->element_local_mechanical_strain[
+                            ((size_t)ip + (size_t)b) * 6 + (size_t)c] =
+                            shell_points[b].local_mechanical_strain[c];
+                    }
+                    local_nodal_stress[c] +=
+                        weight * shell_points[b].stress[c];
+                    local_nodal_strain[c] +=
+                        weight * shell_points[b].strain[c];
+                    local_nodal_mechanical[c] +=
+                        weight * shell_points[b].mechanical_strain[c];
                 }
+                weight_sum += weight;
+            }
+            if (!(weight_sum > 0.0) || !isfinite(weight_sum)) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "壳积分点结果加权权重无效");
+                status = error->code;
+                goto cleanup;
             }
             for (c = 0; c < 6; ++c) {
-                local_nodal_stress[c] /= (double)shell_ip;
-                local_nodal_strain[c] /= (double)shell_ip;
-                local_nodal_mechanical[c] /= (double)shell_ip;
+                local_nodal_stress[c] /= weight_sum;
+                local_nodal_strain[c] /= weight_sum;
+                local_nodal_mechanical[c] /= weight_sum;
             }
-            local_nodal_energy[0] /= (double)shell_ip;
+            local_nodal_energy[0] /= weight_sum;
             for (a = 0; a < element->node_count; ++a) {
                 ccx_int node_index = element->node_index[a];
                 for (c = 0; c < 6; ++c) {
@@ -546,6 +637,7 @@ int analysis_collect_linear_results(
                 result->nodal_energy_density[node_index] +=
                     local_nodal_energy[0];
                 node_weights[node_index] += 1.0;
+            }
             }
             status = ccx_shell_stiffness(&shell_geometry, material, stiffness,
                                          error);
@@ -863,6 +955,8 @@ int analysis_collect_linear_results(
     status = CCX_OK;
 
 cleanup:
+    free(shell_weight_heap);
+    free(shell_point_heap);
     free(global_displacement);
     free(local_internal);
     free(local_displacement);
@@ -896,6 +990,7 @@ int ccx_analysis_evaluate_linear_results(const CcxModel *model,
     double *dummy_free = NULL;
     ccx_int *dummy_index = NULL;
     CcxDofExpansion *dummy_expansions = NULL;
+    const CcxSection *section;
     int status = CCX_OK;
 
     if (model == NULL || spec == NULL || global_solution == NULL ||
@@ -1005,8 +1100,21 @@ int ccx_analysis_evaluate_linear_results(const CcxModel *model,
         if (info->category == CCX_CATEGORY_TRUSS ||
             info->category == CCX_CATEGORY_BEAM) {
             ip_count = 1;
+        } else if (info->category == CCX_CATEGORY_SHELL) {
+            if (element->section_index < 0 ||
+                element->section_index >= model->section_count) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "壳单元截面索引无效");
+                status = error->code;
+                goto cleanup;
+            }
+            section = &model->sections[element->section_index];
+            status = ccx_shell_result_point_count(element->type, section,
+                                                  &ip_count, error);
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
         } else if (info->category == CCX_CATEGORY_SOLID ||
-                   info->category == CCX_CATEGORY_SHELL ||
                    info->category == CCX_CATEGORY_MEMBRANE) {
             ip_count = info->integration_point_count;
         } else {
@@ -1024,6 +1132,19 @@ int ccx_analysis_evaluate_linear_results(const CcxModel *model,
         alloc_ip * 6, sizeof(*result->element_strain));
     result->element_mechanical_strain = (double *)calloc(
         alloc_ip * 6, sizeof(*result->element_mechanical_strain));
+    if (ccx_model_has_composite_shell_section(model)) {
+        result->element_local_stress = (double *)calloc(
+            alloc_ip * 6, sizeof(*result->element_local_stress));
+        result->element_local_strain = (double *)calloc(
+            alloc_ip * 6, sizeof(*result->element_local_strain));
+        result->element_local_mechanical_strain = (double *)calloc(
+            alloc_ip * 6,
+            sizeof(*result->element_local_mechanical_strain));
+        result->element_ip_layer = (ccx_int *)calloc(
+            alloc_ip, sizeof(*result->element_ip_layer));
+        result->element_ip_z = (double *)calloc(
+            alloc_ip, sizeof(*result->element_ip_z));
+    }
     result->element_energy_density = (double *)calloc(
         alloc_ip, sizeof(*result->element_energy_density));
     result->element_internal_energy = (double *)calloc(
@@ -1036,11 +1157,22 @@ int ccx_analysis_evaluate_linear_results(const CcxModel *model,
         result->element_mechanical_strain == NULL ||
         result->element_energy_density == NULL ||
         result->element_internal_energy == NULL ||
-        result->element_volume == NULL) {
+        result->element_volume == NULL ||
+        (ccx_model_has_composite_shell_section(model) &&
+         (result->element_local_stress == NULL ||
+          result->element_local_strain == NULL ||
+          result->element_local_mechanical_strain == NULL ||
+          result->element_ip_layer == NULL ||
+          result->element_ip_z == NULL))) {
         ccx_error_set(error, CCX_ERR_MEMORY, 0,
                       "分配线性单元积分点结果数组失败");
         status = error->code;
         goto cleanup;
+    }
+    if (result->element_ip_layer != NULL) {
+        for (i = 0; i < alloc_ip; ++i) {
+            result->element_ip_layer[i] = -1;
+        }
     }
     status = analysis_collect_linear_results(
         model, global_solution, temperature_change, temperature_total,

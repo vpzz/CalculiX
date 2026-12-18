@@ -73,6 +73,7 @@ static void modal_clear_frequency_outputs(CcxAnalysisSpec *spec,
     spec->el_print_elke = 0;
     spec->el_print_evol = 0;
     spec->el_print_totals = 0;
+    spec->el_print_global = 0;
     spec->node_print_frequency = 1.0;
     spec->el_print_frequency = 1.0;
     spec->node_print_nset[0] = '\0';
