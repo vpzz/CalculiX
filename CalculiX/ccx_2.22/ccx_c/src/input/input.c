@@ -1538,6 +1538,9 @@ static int process_keyword_line(CcxParserState *state, char *line)
         status = handle_expansion(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*INITIAL CONDITIONS")) {
         status = handle_initial_conditions(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword,
+                               "*CHANGE SOLID SECTION")) {
+        status = handle_change_solid_section(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*SOLID SECTION")) {
         status = handle_solid_section(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*STEP")) {

@@ -453,6 +453,8 @@ int handle_temperature(CcxParserState *state, const CcxKeyword *keyword);
 int handle_dload(CcxParserState *state, const CcxKeyword *keyword);
 int handle_dsload(CcxParserState *state, const CcxKeyword *keyword);
 int handle_solid_section(CcxParserState *state, const CcxKeyword *keyword);
+int handle_change_solid_section(CcxParserState *state,
+                                const CcxKeyword *keyword);
 int handle_beam_section(CcxParserState *state, const CcxKeyword *keyword);
 int handle_shell_section(CcxParserState *state, const CcxKeyword *keyword);
 int handle_nodal_thickness(CcxParserState *state, const CcxKeyword *keyword);

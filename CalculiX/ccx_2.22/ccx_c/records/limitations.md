@@ -997,3 +997,9 @@
 - 支持范围：仅三维实体（`C3D4/C3D6/C3D8/C3D8R/C3D10/C3D15/C3D20/C3D20R`，含减缩 `C3D8R` 与既有沙漏项）小应变、单分析步、常值各向同性线弹性静力材料非线性路径；`*MOHR COULOMB` 仅单行 `phi,psi`，`*MOHR COULOMB HARDENING` 支持多行 `粘聚力,等效塑性应变`（首点 0、严格递增、非负），必须提供硬化曲线，不支持第三温度列/温度相关参数。
 - 明确拒绝/未实现：`*STEP,NLGEOM` 几何非线性；二维/轴对称实体、壳/梁/桁架/连接/质量等非三维实体；接触/绑定（含 TIED）、预紧、刚性体/耦合/分布耦合/`*TRANSFORM`；温度载荷、`*TEMPERATURE` ramp、温度相关 `*ELASTIC`/`*EXPANSION`；`*DYNAMIC`/显式或隐式动力、`*FREQUENCY`/模态/屈曲/`*MODAL DYNAMIC`/`*STEADY STATE DYNAMICS`/`*VISCO`；多分析步、预载/扰动；`*EL FILE,SDV`（`*EL PRINT,SDV` 亦不支持）；`C3D8I`；与 `*PLASTIC`/`*CREEP`/`*HYPERELASTIC`/`*HYPERFOAM`/`*RATE DEPENDENT`/Johnson-Cook/`*CYCLIC HARDENING` 组合。
 - 数值/历史限制：历史塑性应变张量按旧程序 `mohrcoulomb.f` 不更新、仅累积等效塑性应变 `ep`，因此材料状态具有旧程序增量路径依赖性；为匹配官方 `mohr2` 参考，对含 Mohr-Coulomb 模型的静力增量采用旧程序静态预测、首增量/回退后保持增量、1.5 倍增长、材料失败 0.25 倍回退与完整 Newton 步（不做线搜索），该专用控制不作用于其他材料；返回映射失败当前以求解器增量回退处理而非独立 `pnewdt` 输出；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。
+
+## 阶段134 两步线性静力与 `*CHANGE SOLID SECTION` 限制
+
+- 支持范围：仅允许在第一线性静力步（单步小应变线弹性、无几何/材料/接触非线性）之后接第二 `*STATIC` 步；第二静力步仅支持基础线性静力模型（允许既有桁架/梁/壳/实体线弹性单元与方程），第一静力步集中力/分布载荷自动延续并叠加新增载荷，位移约束保留或按 `*BOUNDARY,OP=NEW` 替换；`*CHANGE SOLID SECTION` 仅支持第二线性静力步内 `ELSET=`/`MATERIAL=` 且目标为三维实体单元集合与常值线弹性材料；支持多张卡片顺序覆盖。
+- 明确拒绝/未实现：第三分析步；第二步 NLGEOM/材料非线性（含 Mohr-Coulomb/Johnson-Cook/循环硬化）/非线性弹簧/振幅/接触/绑定/`*SECTION PRINT`/变换/刚性体/耦合/分布耦合/预紧/GAPUNI/温度载荷/`SECTION FORCES`/SDV/扰动/黏塑性/动力/模态/屈曲/稳态；`*CHANGE SOLID SECTION` 的 `ORIENTATION=`、非三维实体单元（梁/壳/桁架/连接/GAP/二维/轴对称）、非线性或温度相关材料、数据行、未知/空/重复选项；`*CLOAD,OP=NEW`、`*DLOAD,OP=NEW`、`*DSLOAD,OP=NEW` 仍未实现并明确拒绝；不实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。
+- 官方跳过原因：`changesolidsection` 已接入（3 项 PASS）；`rot1`/`rot2` 因本实现 B32 一维梁与官方三维展开梁离散差异（第一步最大绝对差 `9.200e-3`/显著相对差 `7.975e-2`，第二步最大绝对差 `2.778e-3`/`4.774e-3`）未接入；`rot4` 因 S8R 壳理论与官方三维展开/节点厚度离散差异（两步位移最大绝对差 `8.692e-3`/`1.941e-2`、显著相对差约 `2.2e-1`，应力/反力显著偏差）未接入；`rot3`（NLGEOM 后接 `*STATIC`）与 `beamptrans` 保持明确拒绝；未放宽或修改既有容差。

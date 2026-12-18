@@ -88,6 +88,11 @@ int main(int argc, char **argv)
     test_stage123_transform_cases();
     test_stage126_anisotropic_plastic_solids();
     test_stage127_anisotropic_creep_solids();
+    test_stage134_solid_section_change_solve();
+    test_stage134_load_persistence_and_addition();
+    test_stage134_boundary_op_new_solve();
+    test_stage134_two_step_output();
+    test_stage134_solver_change_errors();
     if (g_solid_failures != 0) {
         fprintf(stderr, "实体测试失败：%d/%d 项检查未通过\n",
                 g_solid_failures, g_solid_checks);

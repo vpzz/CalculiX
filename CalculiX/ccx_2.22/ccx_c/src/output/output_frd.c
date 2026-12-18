@@ -184,12 +184,17 @@ int write_frd_step_header(const CcxModel *model,
                                  const CcxAnalysisSpec *spec, FILE *file,
                                  CcxError *error)
 {
-    if (write_text(file, "    1PSTEP                         1           1"
-                         "           1          \n") == EOF ||
-        write_text(file, "  100CL  101 %11.9f%12zu                     0"
-                         "    1           1\n",
+    int step_number =
+        (spec->output_step_number > 0) ? spec->output_step_number : 1;
+
+    if (write_text(file, "    1PSTEP%26d           1%12d          \n",
+                   step_number, step_number) == EOF ||
+        write_text(file, "  100CL  %3d %11.9f%12zu                     0"
+                         "    %d           1\n",
+                   100 + step_number,
                    spec->step_time,
-                   (size_t)ccx_model_output_node_count(model)) == EOF) {
+                   (size_t)ccx_model_output_node_count(model),
+                   step_number) == EOF) {
         ccx_error_set(error, CCX_ERR_IO, 0, "写入 FRD 步长头失败");
         return error->code;
     }
@@ -1329,18 +1334,15 @@ failure:
 }
 
 /*
- * 写出完整 FRD 文件：网格、步长记录以及请求的位移、转角、应力、总应变、
- * 机械/热应变、等效塑性应变、反力和接触块（含 CELS 标量块）。
- * model：模型；spec：分析请求；result：静力结果；file：输出文件；
- * error：错误对象。
- * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ * 校验静态 FRD 输出请求所需结果数组。
+ * model：模型；spec：分析请求；result：静力结果；error：错误对象。
+ * 返回值：有效返回 CCX_OK，否则返回相应错误码。
  */
-int write_frd_file(const CcxModel *model, const CcxAnalysisSpec *spec,
-                          const CcxStaticResult *result, FILE *file,
-                          CcxError *error)
+static int write_frd_static_checks(const CcxModel *model,
+                                   const CcxAnalysisSpec *spec,
+                                   const CcxStaticResult *result,
+                                   CcxError *error)
 {
-    int status;
-    int contact_file;
     size_t element_index;
 
     if (spec->el_file_ener) {
@@ -1373,11 +1375,23 @@ int write_frd_file(const CcxModel *model, const CcxAnalysisSpec *spec,
                       "SECTION FORCES 输出缺少梁截面力结果数组");
         return error->code;
     }
+    return CCX_OK;
+}
 
-    status = write_frd_mesh(model, file, error);
-    if (status != CCX_OK) {
-        return status;
-    }
+/*
+ * 写出静态结果的 FRD 步长头和全部结果块（不含网格与文件结束标记）。
+ * model：模型；spec：分析请求；result：静力结果；file：输出文件；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int write_frd_static_blocks(const CcxModel *model,
+                            const CcxAnalysisSpec *spec,
+                            const CcxStaticResult *result, FILE *file,
+                            CcxError *error)
+{
+    int status;
+    int contact_file;
+
     contact_file = (spec->contact_file_frequency != 0.0 &&
                     (spec->contact_file_cdisp ||
                      spec->contact_file_cstress ||
@@ -1467,6 +1481,79 @@ int write_frd_file(const CcxModel *model, const CcxAnalysisSpec *spec,
         if (status != CCX_OK) {
             return status;
         }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 写出完整 FRD 文件：网格、步长记录以及请求的位移、转角、应力、总应变、
+ * 机械/热应变、等效塑性应变、反力和接触块（含 CELS 标量块）。
+ * model：模型；spec：分析请求；result：静力结果；file：输出文件；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int write_frd_file(const CcxModel *model, const CcxAnalysisSpec *spec,
+                          const CcxStaticResult *result, FILE *file,
+                          CcxError *error)
+{
+    int status = write_frd_static_checks(model, spec, result, error);
+
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = write_frd_mesh(model, file, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = write_frd_static_blocks(model, spec, result, file, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (write_text(file, " 9999\n") == EOF) {
+        ccx_error_set(error, CCX_ERR_IO, 0, "写入 FRD 结束标记失败");
+        return error->code;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 写出两步线性静力 FRD 文件：网格只写一次，随后分别按第一步和第二步的
+ * 文件输出请求写出各自步长头与结果块，最后写入文件结束标记。
+ * model：模型；first_spec、second_spec：两步分析请求副本（分别带步号与
+ * 时间）；first_result、second_result：两步静力结果；file：输出文件；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int write_frd_two_static_file(const CcxModel *model,
+                              const CcxAnalysisSpec *first_spec,
+                              const CcxStaticResult *first_result,
+                              const CcxAnalysisSpec *second_spec,
+                              const CcxStaticResult *second_result,
+                              FILE *file, CcxError *error)
+{
+    int status;
+
+    status = write_frd_static_checks(model, first_spec, first_result, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = write_frd_static_checks(model, second_spec, second_result, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = write_frd_mesh(model, file, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = write_frd_static_blocks(model, first_spec, first_result, file,
+                                     error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = write_frd_static_blocks(model, second_spec, second_result, file,
+                                     error);
+    if (status != CCX_OK) {
+        return status;
     }
     if (write_text(file, " 9999\n") == EOF) {
         ccx_error_set(error, CCX_ERR_IO, 0, "写入 FRD 结束标记失败");

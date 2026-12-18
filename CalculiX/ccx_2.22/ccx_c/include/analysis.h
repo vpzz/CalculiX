@@ -212,6 +212,7 @@ typedef struct CcxPreloadPrintSpec {
     int node_print_rf;                          /* 是否打印预载步节点反力。 */
     int node_print_totals;                      /* 预载步节点反力总计模式：0 无、1 YES、2 ONLY。 */
     int node_print_global;                      /* 预载步节点打印是否输出整体坐标。 */
+    int node_print_v;                           /* 预载步是否打印节点速度。 */
     int el_print_s;                             /* 是否打印预载步单元应力。 */
     int el_print_e;                             /* 是否打印预载步单元应变。 */
     int el_print_me;                            /* 是否打印预载步单元机械应变。 */
@@ -221,7 +222,29 @@ typedef struct CcxPreloadPrintSpec {
     int el_print_ener;                          /* 是否打印预载步能量密度。 */
     int el_print_else;                          /* 是否打印预载步单元内能。 */
     int el_print_evol;                          /* 是否打印预载步单元体积。 */
+    int el_print_elke;                          /* 是否打印预载步总动能。 */
     int el_print_global;                        /* 预载步单元打印坐标系：0 未指定，1 YES，2 NO。 */
+    int node_file_u;                            /* 预载步 *NODE FILE 位移请求。 */
+    int node_file_rot;                          /* 预载步 *NODE FILE 转角请求。 */
+    int node_file_nt;                           /* 预载步 *NODE FILE 温度请求。 */
+    int node_file_rf;                           /* 预载步 *NODE FILE 反力请求。 */
+    int node_file_pu;                           /* 预载步 *NODE FILE 幅值相位请求。 */
+    int node_file_v;                            /* 预载步 *NODE FILE 速度请求。 */
+    int node_file_frequency;                    /* 预载步 *NODE FILE 输出频率。 */
+    char node_file_nset[CCX_NAME_MAX];          /* 预载步 *NODE FILE 节点集合过滤。 */
+    int el_file_s;                              /* 预载步 *EL FILE 应力请求。 */
+    int el_file_section_forces;                 /* 预载步 *EL FILE 截面力请求。 */
+    int el_file_e;                              /* 预载步 *EL FILE 总应变请求。 */
+    int el_file_the;                            /* 预载步 *EL FILE 热应变请求。 */
+    int el_file_me;                             /* 预载步 *EL FILE 机械应变请求。 */
+    int el_file_phs;                            /* 预载步 *EL FILE 幅值相位请求。 */
+    int el_file_peeq;                           /* 预载步 *EL FILE 等效塑性应变请求。 */
+    int el_file_sdv;                            /* 预载步 *EL FILE 状态变量请求。 */
+    int el_file_noe;                            /* 预载步 *EL FILE 节点外推请求。 */
+    int el_file_ener;                           /* 预载步 *EL FILE 应变能请求。 */
+    int el_file_frequency;                      /* 预载步 *EL FILE 输出频率。 */
+    char el_file_elset[CCX_NAME_MAX];           /* 预载步 *EL FILE 单元集合过滤。 */
+    char el_file_nset[CCX_NAME_MAX];            /* 预载步 *EL FILE 节点集合过滤。 */
     double node_print_frequency;                /* 预载步节点打印频率。 */
     double el_print_frequency;                  /* 预载步单元打印频率。 */
     char node_print_nset[CCX_NAME_MAX];         /* 预载步节点打印集合。 */
@@ -243,6 +266,16 @@ typedef struct CcxPreloadPrintSpec {
     size_t node_print_request_capacity;         /* 预载步节点打印请求容量。 */
     double step_time;                           /* 预载步保存的分析步时间。 */
 } CcxPreloadPrintSpec;
+
+/*
+ * *CHANGE SOLID SECTION 材料修改请求记录。
+ * elset 为被修改材料分配的单元集合名称，material 为新材料名称；多个记录
+ * 按输入顺序保存并在第二线性静力分析中顺序生效，后定义覆盖前定义。
+ */
+typedef struct CcxSolidSectionChange {
+    char elset[CCX_NAME_MAX];         /* 单元集合名称。 */
+    char material[CCX_NAME_MAX];      /* 新材料名称。 */
+} CcxSolidSectionChange;
 
 /*
  * *SECTION PRINT 截面力/力矩统计输出请求。
@@ -423,6 +456,12 @@ typedef struct CcxAnalysisSpec {
     double buckle_tolerance;                    /* 屈曲特征值求解容差。 */
 
     int step_count;                             /* 已开始的 *STEP 数量。 */
+    int preload_from_static;                    /* 第一分析步是否为静力步并已保存快照。 */
+    int static_two_step;                        /* 当前输入是否为两步线性静力序列。 */
+    int output_step_number;                     /* 静力输出步号，0 表示默认第 1 步。 */
+    CcxSolidSectionChange *solid_section_changes; /* 当前步实体截面材料修改请求数组。 */
+    ccx_int solid_section_change_count;         /* 实体截面材料修改请求数量。 */
+    size_t solid_section_change_capacity;       /* 实体截面材料修改请求容量。 */
     int has_preload;                            /* 第二分析步前是否保存了静力预载。 */
     int preload_nlgeom;                         /* 预载静力步是否启用 NLGEOM 几何非线性。 */
     double preload_static_initial_increment;    /* 预载静力步初始增量比例。 */
@@ -626,6 +665,19 @@ int ccx_analysis_evaluate_linear_results(const CcxModel *model,
 int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
                        CcxStaticResult *result, CcxError *error);
 
+/*
+ * 求解两步线性静力序列：第一静力步使用预载快照载荷/约束/方程与原始材料，
+ * 第二静力步使用合并后的模型状态和按顺序应用的 *CHANGE SOLID SECTION 材料。
+ * model：解析后的模型；spec：解析后的两步分析请求；first、second：输出
+ * 两步静力结果，调用前已初始化；error：错误对象。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int ccx_analyze_static_two_step(const CcxModel *model,
+                                const CcxAnalysisSpec *spec,
+                                CcxStaticResult *first,
+                                CcxStaticResult *second,
+                                CcxError *error);
+
 int ccx_analyze_geometric_static(const CcxModel *model,
                                  const CcxAnalysisSpec *spec,
                                  CcxStaticResult *result, CcxError *error);
@@ -738,6 +790,10 @@ int ccx_analysis_spec_add_section_print(CcxAnalysisSpec *spec,
                                         ccx_int surface_index, int sof, int som,
                                         CcxError *error);
 void ccx_analysis_spec_clear_section_prints(CcxAnalysisSpec *spec);
+int ccx_analysis_spec_add_solid_section_change(CcxAnalysisSpec *spec,
+                                               const char *elset,
+                                               const char *material,
+                                               CcxError *error);
 void ccx_steady_state_result_init(CcxSteadyStateResult *result);
 void ccx_steady_state_result_free(CcxSteadyStateResult *result);
 

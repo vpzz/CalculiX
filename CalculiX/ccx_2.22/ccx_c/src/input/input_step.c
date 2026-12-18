@@ -526,6 +526,7 @@ static int snapshot_preload(CcxParserState *state)
     spec->preload_print.node_print_rf = spec->node_print_rf;
     spec->preload_print.node_print_totals = spec->node_print_totals;
     spec->preload_print.node_print_global = spec->node_print_global;
+    spec->preload_print.node_print_v = spec->node_print_v;
     spec->preload_print.el_print_s = spec->el_print_s;
     spec->preload_print.el_print_e = spec->el_print_e;
     spec->preload_print.el_print_me = spec->el_print_me;
@@ -535,7 +536,33 @@ static int snapshot_preload(CcxParserState *state)
     spec->preload_print.el_print_ener = spec->el_print_ener;
     spec->preload_print.el_print_else = spec->el_print_else;
     spec->preload_print.el_print_evol = spec->el_print_evol;
+    spec->preload_print.el_print_elke = spec->el_print_elke;
     spec->preload_print.el_print_global = spec->el_print_global;
+    spec->preload_print.node_file_u = spec->node_file_u;
+    spec->preload_print.node_file_rot = spec->node_file_rot;
+    spec->preload_print.node_file_nt = spec->node_file_nt;
+    spec->preload_print.node_file_rf = spec->node_file_rf;
+    spec->preload_print.node_file_pu = spec->node_file_pu;
+    spec->preload_print.node_file_v = spec->node_file_v;
+    spec->preload_print.node_file_frequency = spec->node_file_frequency;
+    memcpy(spec->preload_print.node_file_nset, spec->node_file_nset,
+           sizeof(spec->preload_print.node_file_nset));
+    spec->preload_print.el_file_s = spec->el_file_s;
+    spec->preload_print.el_file_section_forces =
+        spec->el_file_section_forces;
+    spec->preload_print.el_file_e = spec->el_file_e;
+    spec->preload_print.el_file_the = spec->el_file_the;
+    spec->preload_print.el_file_me = spec->el_file_me;
+    spec->preload_print.el_file_phs = spec->el_file_phs;
+    spec->preload_print.el_file_peeq = spec->el_file_peeq;
+    spec->preload_print.el_file_sdv = spec->el_file_sdv;
+    spec->preload_print.el_file_noe = spec->el_file_noe;
+    spec->preload_print.el_file_ener = spec->el_file_ener;
+    spec->preload_print.el_file_frequency = spec->el_file_frequency;
+    memcpy(spec->preload_print.el_file_elset, spec->el_file_elset,
+           sizeof(spec->preload_print.el_file_elset));
+    memcpy(spec->preload_print.el_file_nset, spec->el_file_nset,
+           sizeof(spec->preload_print.el_file_nset));
     spec->preload_print.node_print_frequency = spec->node_print_frequency;
     spec->preload_print.el_print_frequency = spec->el_print_frequency;
     memcpy(spec->preload_print.node_print_nset, spec->node_print_nset,
@@ -754,6 +781,154 @@ static void reset_second_step_requests(CcxParserState *state)
 }
 
 /*
+ * 校验第二分析步的 *STATIC 是否满足两步线性静力限制：必须接在已保存
+ * 快照的线性静力第一步之后，且模型不含材料非线性、非线性弹簧、振幅、
+ * 接触/绑定、截面统计输出、变换、刚性体、耦合、预紧、间隙、温度载荷或
+ * 特殊输出请求。
+ * state：解析器状态。
+ * 返回值：支持返回 CCX_OK，否则返回明确错误码。
+ */
+static int validate_second_static_sequence(CcxParserState *state)
+{
+    CcxAnalysisSpec *spec = state->spec;
+    CcxModel *model = state->model;
+    size_t i;
+
+    if (spec->step_count != 2 || !spec->preload_from_static) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "第二分析步不支持再次定义 *STATIC");
+        return state->error->code;
+    }
+    if (spec->preload_nlgeom || spec->nlgeom) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "第二分析步不支持几何非线性");
+        return state->error->code;
+    }
+    if (spec->perturbation || spec->has_visco || spec->has_dynamic ||
+        spec->has_frequency || spec->has_buckle ||
+        spec->has_modal_dynamic || spec->has_steady_state) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "第二分析步不支持扰动、黏塑性、动力、模态或屈曲分析");
+        return state->error->code;
+    }
+    if (ccx_model_has_material_nonlinearity(model) ||
+        ccx_model_has_nonlinear_spring(model)) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "两步线性静力不支持材料非线性或非线性弹簧");
+        return state->error->code;
+    }
+    for (i = 0; i < (size_t)model->material_count; ++i) {
+        const CcxMaterial *material = &model->materials[i];
+
+        if (!material->elastic_defined ||
+            material->elastic_temperature_dependent ||
+            material->plastic_temperature_dependent ||
+            material->creep_temperature_dependent ||
+            material->expansion_temperature_dependent ||
+            material->density_temperature_dependent ||
+            material->plastic_defined || material->creep_defined ||
+            material->hyperelastic_defined || material->hyperfoam_defined ||
+            material->mohr_coulomb_defined ||
+            material->mohr_hardening_defined ||
+            material->johnson_cook_defined ||
+            material->johnson_cook_rate_defined ||
+            material->cyclic_point_count > 0 ||
+            material->plastic_point_count > 0 ||
+            material->creep_point_count > 0 ||
+            material->mohr_point_count > 0) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "两步线性静力只支持常值线弹性材料：%s",
+                          material->name);
+            return state->error->code;
+        }
+    }
+    if (model->amplitude_count > 0 || model->contact_pair_count > 0 ||
+        model->tie_count > 0 || spec->section_print_count > 0 ||
+        ccx_model_has_transforms(model) || model->rigid_body_count > 0 ||
+        model->coupling_definition_count > 0 ||
+        model->distributing_coupling_count > 0 ||
+        model->pretension.defined) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "两步线性静力不支持振幅、接触/绑定、*SECTION PRINT、"
+                      "*TRANSFORM、*RIGID BODY、*COUPLING、分布耦合或预紧");
+        return state->error->code;
+    }
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        const CcxElement *element = &model->elements[i];
+        const CcxElementTypeInfo *info = ccx_element_type_info(element->type);
+
+        if (element->removed) {
+            continue;
+        }
+        if ((info != NULL && info->category == CCX_CATEGORY_GAP) ||
+            element->gap_defined) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "两步线性静力不支持 GAPUNI 间隙单元");
+            return state->error->code;
+        }
+    }
+    if (spec->preload_temperature_count > 0 || spec->temperature_count > 0) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "两步线性静力不支持温度载荷");
+        return state->error->code;
+    }
+    if (spec->el_file_section_forces || spec->el_file_sdv) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "两步线性静力不支持 SECTION FORCES 或 SDV 输出");
+        return state->error->code;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 把第一静力步快照中的集中力和分布载荷恢复到模型载荷数组，供第二静力步
+ * 在其上追加新载荷；快照本身保持不变。
+ * state：解析器状态。
+ * 返回值：成功返回 CCX_OK，内存不足返回 CCX_ERR_MEMORY。
+ */
+static int restore_preload_loads(CcxParserState *state)
+{
+    CcxAnalysisSpec *spec = state->spec;
+    CcxModel *model = state->model;
+
+    if (spec->preload_load_count > 0) {
+        CcxLoad *loads = (CcxLoad *)realloc(
+            model->loads,
+            (size_t)spec->preload_load_count * sizeof(*loads));
+        if (loads == NULL) {
+            ccx_error_set(state->error, CCX_ERR_MEMORY, state->line,
+                          "恢复第一静力步集中力快照失败");
+            return state->error->code;
+        }
+        model->loads = loads;
+        memcpy(model->loads, spec->preload_loads,
+               (size_t)spec->preload_load_count * sizeof(*loads));
+        model->load_count = spec->preload_load_count;
+        model->load_capacity = (size_t)spec->preload_load_count;
+    } else {
+        model->load_count = 0;
+    }
+    if (spec->preload_dload_count > 0) {
+        CcxDistributedLoad *dloads = (CcxDistributedLoad *)realloc(
+            model->dloads,
+            (size_t)spec->preload_dload_count * sizeof(*dloads));
+        if (dloads == NULL) {
+            ccx_error_set(state->error, CCX_ERR_MEMORY, state->line,
+                          "恢复第一静力步分布载荷快照失败");
+            return state->error->code;
+        }
+        model->dloads = dloads;
+        memcpy(model->dloads, spec->preload_dloads,
+               (size_t)spec->preload_dload_count * sizeof(*dloads));
+        model->dload_count = spec->preload_dload_count;
+        model->dload_capacity = (size_t)spec->preload_dload_count;
+    } else {
+        model->dload_count = 0;
+    }
+    return CCX_OK;
+}
+
+/*
  * 处理 *STEP 关键字：允许一个静力预载步后接模态、屈曲或动力步。
  * state：解析器状态；keyword：关键字结构。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
@@ -820,6 +995,11 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
         if (!state->spec->step_closed) {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                           "第三个分析步的前一分析步必须已结束");
+            return state->error->code;
+        }
+        if (state->spec->static_two_step) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "两步线性静力分析后不支持第三个分析步");
             return state->error->code;
         }
         if (state->spec->has_modal_dynamic) {
@@ -916,6 +1096,8 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
                 return status;
             }
             reset_second_step_requests(state);
+            state->spec->preload_from_static = 1;
+            state->spec->static_two_step = 0;
         } else if (state->spec->has_frequency &&
                    state->spec->frequency_storage) {
             {
@@ -1056,6 +1238,7 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
         }
     }
     ccx_analysis_spec_clear_contact_changes(state->spec);
+    state->spec->solid_section_change_count = 0;
     ++state->spec->step_count;
     state->spec->has_step = 1;
     state->spec->step_closed = 0;
@@ -1080,6 +1263,8 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
         state->spec->frequency_perturbation = 0;
         state->spec->previous_frequency_perturbation = 0;
         state->spec->preload_nlgeom = 0;
+        state->spec->preload_from_static = 0;
+        state->spec->static_two_step = 0;
     }
     state->spec->perturbation = perturbation_requested;
     state->spec->nlgeom = (find_option(keyword, "NLGEOM") != NULL) ? 1 : 0;
@@ -1159,9 +1344,20 @@ int handle_static(CcxParserState *state, const CcxKeyword *keyword)
         return state->error->code;
     }
     if (state->spec->has_preload) {
-        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "第二分析步不支持再次定义 *STATIC");
-        return state->error->code;
+        if (!state->spec->preload_from_static) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "第二分析步不支持再次定义 *STATIC");
+            return state->error->code;
+        }
+        status = validate_second_static_sequence(state);
+        if (status != CCX_OK) {
+            return status;
+        }
+        status = restore_preload_loads(state);
+        if (status != CCX_OK) {
+            return status;
+        }
+        state->spec->static_two_step = 1;
     }
     if (state->spec->has_initial_frequency && !state->spec->nlgeom) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
@@ -1814,6 +2010,12 @@ int handle_end_step(CcxParserState *state, const CcxKeyword *keyword)
     status = validate_model_change_step(state);
     if (status != CCX_OK) {
         return status;
+    }
+    if (state->spec->solid_section_change_count > 0 &&
+        !state->spec->static_two_step) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*CHANGE SOLID SECTION 仅支持位于第二线性静力分析步");
+        return state->error->code;
     }
     if (state->spec->has_frequency && state->spec->frequency_storage &&
         state->model->dload_count == 0) {

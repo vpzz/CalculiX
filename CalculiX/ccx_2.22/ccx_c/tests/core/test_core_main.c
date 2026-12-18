@@ -132,6 +132,8 @@ int main(int argc, char **argv)
     test_stage132_gap_parser_errors();
     test_stage133_mohr_coulomb_parser_positive();
     test_stage133_mohr_coulomb_parser_errors();
+    test_stage134_two_static_parser_positive();
+    test_stage134_two_static_parser_errors();
     if (g_failures != 0) {
         fprintf(stderr, "模块测试失败：%d/%d 项检查未通过\n", g_failures,
                 g_checks);

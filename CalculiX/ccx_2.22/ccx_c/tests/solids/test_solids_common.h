@@ -150,5 +150,10 @@ void test_stage115_c3d8i_cantilever_and_output(void);
 void test_stage123_transform_cases(void);
 void test_stage126_anisotropic_plastic_solids(void);
 void test_stage127_anisotropic_creep_solids(void);
+void test_stage134_solid_section_change_solve(void);
+void test_stage134_load_persistence_and_addition(void);
+void test_stage134_boundary_op_new_solve(void);
+void test_stage134_two_step_output(void);
+void test_stage134_solver_change_errors(void);
 
 #endif /* TEST_SOLIDS_COMMON_H */

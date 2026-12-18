@@ -1391,6 +1391,11 @@ int handle_temperature(CcxParserState *state,
                       "*TEMPERATURE 必须位于未结束的 *STATIC 分析步内");
         return state->error->code;
     }
+    if (state->spec->static_two_step) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "两步线性静力不支持温度载荷");
+        return state->error->code;
+    }
     status = validate_options(keyword, NULL, 0, state);
     if (status != CCX_OK) {
         return status;

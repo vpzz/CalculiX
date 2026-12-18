@@ -324,6 +324,7 @@ static void apply_preload_print_snapshot(CcxAnalysisSpec *target,
     target->node_print_rf = spec->preload_print.node_print_rf;
     target->node_print_totals = spec->preload_print.node_print_totals;
     target->node_print_global = spec->preload_print.node_print_global;
+    target->node_print_v = spec->preload_print.node_print_v;
     target->node_print_requests = spec->preload_print.node_print_requests;
     target->node_print_request_count =
         spec->preload_print.node_print_request_count;
@@ -338,7 +339,33 @@ static void apply_preload_print_snapshot(CcxAnalysisSpec *target,
     target->el_print_ener = spec->preload_print.el_print_ener;
     target->el_print_else = spec->preload_print.el_print_else;
     target->el_print_evol = spec->preload_print.el_print_evol;
+    target->el_print_elke = spec->preload_print.el_print_elke;
     target->el_print_global = spec->preload_print.el_print_global;
+    target->node_file_u = spec->preload_print.node_file_u;
+    target->node_file_rot = spec->preload_print.node_file_rot;
+    target->node_file_nt = spec->preload_print.node_file_nt;
+    target->node_file_rf = spec->preload_print.node_file_rf;
+    target->node_file_pu = spec->preload_print.node_file_pu;
+    target->node_file_v = spec->preload_print.node_file_v;
+    target->node_file_frequency = spec->preload_print.node_file_frequency;
+    memcpy(target->node_file_nset, spec->preload_print.node_file_nset,
+           sizeof(target->node_file_nset));
+    target->el_file_s = spec->preload_print.el_file_s;
+    target->el_file_section_forces =
+        spec->preload_print.el_file_section_forces;
+    target->el_file_e = spec->preload_print.el_file_e;
+    target->el_file_the = spec->preload_print.el_file_the;
+    target->el_file_me = spec->preload_print.el_file_me;
+    target->el_file_phs = spec->preload_print.el_file_phs;
+    target->el_file_peeq = spec->preload_print.el_file_peeq;
+    target->el_file_sdv = spec->preload_print.el_file_sdv;
+    target->el_file_noe = spec->preload_print.el_file_noe;
+    target->el_file_ener = spec->preload_print.el_file_ener;
+    target->el_file_frequency = spec->preload_print.el_file_frequency;
+    memcpy(target->el_file_elset, spec->preload_print.el_file_elset,
+           sizeof(target->el_file_elset));
+    memcpy(target->el_file_nset, spec->preload_print.el_file_nset,
+           sizeof(target->el_file_nset));
     target->node_print_frequency = spec->preload_print.node_print_frequency;
     target->el_print_frequency = spec->preload_print.el_print_frequency;
     memcpy(target->node_print_nset, spec->preload_print.node_print_nset,
@@ -369,6 +396,130 @@ static void apply_preload_print_snapshot(CcxAnalysisSpec *target,
     target->step_time = spec->preload_print.step_time;
     target->has_static = 1;
     target->has_dynamic = 0;
+}
+
+/*
+ * 写出两步线性静力分析的 .sta 摘要文件：第一步和第二步各写一行，累计
+ * 总时间按步周期递增，步内时间为各自步周期。
+ * first_period：第一静力步时间周期；second_period：第二静力步时间周期；
+ * file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+static int write_sta_two_static_file(double first_period,
+                                     double second_period, FILE *file,
+                                     CcxError *error)
+{
+    if (write_text(file, "SUMMARY OF JOB INFORMATION\n"
+                         "  STEP      INC     ATT  ITRS     TOT TIME"
+                         "     STEP TIME      INC TIME\n") == EOF ||
+        write_text(file,
+                   "     1          1     1     1%14.6E%14.6E%14.6E\n",
+                   first_period, first_period, first_period) == EOF ||
+        write_text(file,
+                   "     2          1     1     1%14.6E%14.6E%14.6E\n",
+                   first_period + second_period, second_period,
+                   second_period) == EOF) {
+        ccx_error_set(error, CCX_ERR_IO, 0, "写入两步静力 .sta 文件失败");
+        return error->code;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 生成两步线性静力结果文件：.dat 依次写第一步和第二步打印块，.frd 网格
+ * 只写一次后依次写两步结果块（步号 1/2，时间 1/2 为累计时间），.sta 写
+ * 两行增量摘要，.cvg 写表头。第一步输出请求使用预载打印/文件快照，第二步
+ * 使用当前分析请求；单步输出路径不受影响。
+ * model：模型；spec：两步分析请求；first、second：两步静力结果；
+ * output_base：不含扩展名的输出路径；error：错误对象。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int ccx_output_write_two_static_results(const CcxModel *model,
+                                        const CcxAnalysisSpec *spec,
+                                        const CcxStaticResult *first,
+                                        const CcxStaticResult *second,
+                                        const char *output_base,
+                                        CcxError *error)
+{
+    FILE *file = NULL;
+    CcxAnalysisSpec first_spec = *spec;
+    CcxAnalysisSpec second_spec = *spec;
+    double first_period;
+    double second_period;
+    int status;
+
+    apply_preload_print_snapshot(&first_spec, spec);
+    first_spec.output_step_number = 1;
+    first_spec.has_preload = 0;
+    first_spec.static_two_step = 0;
+    first_spec.preload_from_static = 0;
+    first_spec.step_count = 1;
+    first_period = first_spec.step_time;
+    second_period = spec->step_time;
+    second_spec.output_step_number = 2;
+    second_spec.has_preload = 0;
+    second_spec.static_two_step = 0;
+    second_spec.preload_from_static = 0;
+    second_spec.step_time = first_period + second_period;
+
+    status = open_output_file(output_base, ".dat", &file, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = write_dat_file(model, &first_spec, first, file, error);
+    if (status == CCX_OK) {
+        status = write_dat_file(model, &second_spec, second, file, error);
+    }
+    if (status == CCX_OK) {
+        status = close_output_file(file, "dat", error);
+    } else {
+        fclose(file);
+    }
+    if (status != CCX_OK) {
+        return status;
+    }
+
+    status = open_output_file(output_base, ".frd", &file, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = write_frd_two_static_file(model, &first_spec, first,
+                                       &second_spec, second, file, error);
+    if (status == CCX_OK) {
+        status = close_output_file(file, "frd", error);
+    } else {
+        fclose(file);
+    }
+    if (status != CCX_OK) {
+        return status;
+    }
+
+    status = open_output_file(output_base, ".sta", &file, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = write_sta_two_static_file(first_period, second_period, file,
+                                       error);
+    if (status == CCX_OK) {
+        status = close_output_file(file, "sta", error);
+    } else {
+        fclose(file);
+    }
+    if (status != CCX_OK) {
+        return status;
+    }
+
+    status = open_output_file(output_base, ".cvg", &file, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = write_cvg_file(NULL, file, error);
+    if (status == CCX_OK) {
+        status = close_output_file(file, "cvg", error);
+    } else {
+        fclose(file);
+    }
+    return status;
 }
 
 /*

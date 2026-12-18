@@ -38,6 +38,16 @@ int write_dat_eigen_file(const CcxModel *model,
 int write_frd_mesh(const CcxModel *model, FILE *file, CcxError *error);
 int write_frd_step_header(const CcxModel *model, const CcxAnalysisSpec *spec, FILE *file, CcxError *error);
 int write_frd_file(const CcxModel *model, const CcxAnalysisSpec *spec, const CcxStaticResult *result, FILE *file, CcxError *error);
+int write_frd_static_blocks(const CcxModel *model,
+                            const CcxAnalysisSpec *spec,
+                            const CcxStaticResult *result, FILE *file,
+                            CcxError *error);
+int write_frd_two_static_file(const CcxModel *model,
+                              const CcxAnalysisSpec *first_spec,
+                              const CcxStaticResult *first_result,
+                              const CcxAnalysisSpec *second_spec,
+                              const CcxStaticResult *second_result,
+                              FILE *file, CcxError *error);
 int dynamic_output_due(ccx_int increment, ccx_int final_increment, int frequency);
 int write_frd_dynamic_file(const CcxModel *model, const CcxAnalysisSpec *spec, const CcxStaticResult *result, FILE *file, CcxError *error);
 int ccx_frd_build_selection(const CcxModel *model, const char *nset_name,

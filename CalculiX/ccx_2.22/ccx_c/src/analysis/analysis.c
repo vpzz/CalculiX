@@ -70,6 +70,7 @@ void ccx_analysis_spec_free(CcxAnalysisSpec *spec)
     free(spec->steady_boundary_overrides);
     free(spec->steady_base_motions);
     free(spec->section_prints);
+    free(spec->solid_section_changes);
     free(spec->contact_pair_changes);
     {
         ccx_int i;
@@ -806,6 +807,58 @@ void ccx_analysis_spec_clear_section_prints(CcxAnalysisSpec *spec)
 }
 
 /*
+ * 追加一条 *CHANGE SOLID SECTION 材料修改请求并保留输入顺序。
+ * spec：分析请求；elset：已校验的单元集合名称；material：已校验的材料名称；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK；名称为空、过长或内存不足返回相应错误码。
+ */
+int ccx_analysis_spec_add_solid_section_change(CcxAnalysisSpec *spec,
+                                               const char *elset,
+                                               const char *material,
+                                               CcxError *error)
+{
+    CcxSolidSectionChange *new_entries;
+    size_t new_capacity;
+
+    if (spec == NULL || elset == NULL || material == NULL ||
+        elset[0] == '\0' || material[0] == '\0' ||
+        strlen(elset) >= CCX_NAME_MAX || strlen(material) >= CCX_NAME_MAX) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "*CHANGE SOLID SECTION 的集合或材料名称无效");
+        return error->code;
+    }
+    if ((size_t)spec->solid_section_change_count ==
+        spec->solid_section_change_capacity) {
+        new_capacity = (spec->solid_section_change_capacity == 0)
+                           ? 4
+                           : spec->solid_section_change_capacity * 2;
+        if (new_capacity < spec->solid_section_change_capacity ||
+            new_capacity > SIZE_MAX / sizeof(*new_entries)) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "实体截面材料修改请求过多");
+            return error->code;
+        }
+        new_entries = (CcxSolidSectionChange *)realloc(
+            spec->solid_section_changes,
+            new_capacity * sizeof(*spec->solid_section_changes));
+        if (new_entries == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配实体截面材料修改请求失败");
+            return error->code;
+        }
+        spec->solid_section_changes = new_entries;
+        spec->solid_section_change_capacity = new_capacity;
+    }
+    snprintf(spec->solid_section_changes[spec->solid_section_change_count].elset,
+             sizeof(spec->solid_section_changes[0].elset), "%s", elset);
+    snprintf(
+        spec->solid_section_changes[spec->solid_section_change_count].material,
+        sizeof(spec->solid_section_changes[0].material), "%s", material);
+    ++spec->solid_section_change_count;
+    return CCX_OK;
+}
+
+/*
  * 向分析请求追加一条当前步的节点温度记录。
  * spec：分析请求；node_index：节点索引；value：温度值；error：错误对象。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
@@ -1495,6 +1548,474 @@ static int analysis_validate_gap_model(const CcxModel *model,
         }
     }
     return CCX_OK;
+}
+
+/*
+ * 判断材料是否是可供两步线性静力及 *CHANGE SOLID SECTION 使用的常值线弹性
+ * 材料：必须已定义 *ELASTIC，且不含塑性、蠕变、超弹性、泡沫、Mohr-Coulomb、
+ * Johnson-Cook、循环硬化或温度相关数据。
+ * material：材料记录，允许为 NULL。
+ * 返回值：符合常值线弹性返回 1，否则返回 0。
+ */
+static int material_is_constant_linear_elastic(const CcxMaterial *material)
+{
+    if (material == NULL || !material->elastic_defined) {
+        return 0;
+    }
+    if (material->elastic_temperature_dependent ||
+        material->plastic_temperature_dependent ||
+        material->creep_temperature_dependent ||
+        material->expansion_temperature_dependent ||
+        material->density_temperature_dependent) {
+        return 0;
+    }
+    if (material->plastic_defined || material->creep_defined ||
+        material->hyperelastic_defined || material->hyperfoam_defined ||
+        material->mohr_coulomb_defined || material->mohr_hardening_defined ||
+        material->johnson_cook_defined || material->johnson_cook_rate_defined ||
+        material->cyclic_point_count > 0 ||
+        material->plastic_point_count > 0 ||
+        material->creep_point_count > 0 ||
+        material->mohr_point_count > 0) {
+        return 0;
+    }
+    return 1;
+}
+
+/*
+ * 校验一条 *CHANGE SOLID SECTION 请求引用的单元集合、三维实体单元和常值
+ * 线弹性材料。
+ * model：模型；change：修改请求；error：错误对象。
+ * 返回值：有效返回 CCX_OK，否则返回相应错误码。
+ */
+static int validate_solid_section_change_entry(
+    const CcxModel *model, const CcxSolidSectionChange *change,
+    CcxError *error)
+{
+    ccx_int set_index;
+    ccx_int material_index;
+    size_t k;
+
+    if (change == NULL || change->elset[0] == '\0' ||
+        change->material[0] == '\0') {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "*CHANGE SOLID SECTION 请求内容无效");
+        return error->code;
+    }
+    set_index = ccx_model_find_element_set(model, change->elset);
+    if (set_index == CCX_INDEX_NONE ||
+        model->element_sets[set_index].count <= 0) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "*CHANGE SOLID SECTION 引用了不存在或为空的单元集合：%s",
+                      change->elset);
+        return error->code;
+    }
+    material_index = ccx_model_find_material(model, change->material);
+    if (material_index == CCX_INDEX_NONE) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "*CHANGE SOLID SECTION 引用了不存在的材料：%s",
+                      change->material);
+        return error->code;
+    }
+    if (!material_is_constant_linear_elastic(
+            &model->materials[material_index])) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "*CHANGE SOLID SECTION 只支持常值线弹性材料：%s",
+                      change->material);
+        return error->code;
+    }
+    for (k = 0; k < (size_t)model->element_sets[set_index].count; ++k) {
+        ccx_int element_index = ccx_model_find_element(
+            model, model->element_sets[set_index].ids[k]);
+        const CcxElement *element;
+        const CcxElementTypeInfo *info;
+
+        if (element_index == CCX_INDEX_NONE) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "单元集合引用了不存在的单元");
+            return error->code;
+        }
+        element = &model->elements[element_index];
+        info = ccx_element_type_info(element->type);
+        if (element->removed || info == NULL ||
+            info->category != CCX_CATEGORY_SOLID || info->dimension != 3 ||
+            ccx_element_type_is_axisymmetric(info->type)) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "*CHANGE SOLID SECTION 只支持三维实体单元：%" PRId64,
+                          element->id);
+            return error->code;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 校验两步线性静力语义：第一分析步必须是线性静力预载快照，模型不含几何/
+ * 材料/接触非线性、温度载荷、特殊约束、间隙、预紧或耦合，并校验全部
+ * *CHANGE SOLID SECTION 请求。
+ * model：模型；spec：分析请求；error：错误对象。
+ * 返回值：支持返回 CCX_OK，否则返回明确错误码。
+ */
+static int validate_two_static_sequence(const CcxModel *model,
+                                        const CcxAnalysisSpec *spec,
+                                        CcxError *error)
+{
+    size_t i;
+
+    if (!spec->static_two_step || spec->step_count != 2 ||
+        !spec->has_static || !spec->has_preload ||
+        !spec->preload_from_static) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "两步线性静力序列状态无效");
+        return error->code;
+    }
+    if (spec->nlgeom || spec->preload_nlgeom) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "第二分析步不支持几何非线性");
+        return error->code;
+    }
+    if (spec->perturbation || spec->has_visco || spec->has_dynamic ||
+        spec->has_frequency || spec->has_buckle ||
+        spec->has_modal_dynamic || spec->has_steady_state) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "第二分析步不支持扰动、黏塑性、动力、模态或屈曲分析");
+        return error->code;
+    }
+    if (ccx_model_has_material_nonlinearity(model) ||
+        ccx_model_has_nonlinear_spring(model)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "两步线性静力不支持材料非线性或非线性弹簧");
+        return error->code;
+    }
+    for (i = 0; i < (size_t)model->material_count; ++i) {
+        if (!material_is_constant_linear_elastic(&model->materials[i])) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "两步线性静力只支持常值线弹性材料：%s",
+                          model->materials[i].name);
+            return error->code;
+        }
+    }
+    if (model->amplitude_count > 0 || model->contact_pair_count > 0 ||
+        model->tie_count > 0 || spec->section_print_count > 0 ||
+        ccx_model_has_transforms(model) || model->rigid_body_count > 0 ||
+        model->coupling_definition_count > 0 ||
+        model->distributing_coupling_count > 0 ||
+        model->pretension.defined) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "两步线性静力不支持振幅、接触/绑定、*SECTION PRINT、"
+                      "*TRANSFORM、*RIGID BODY、*COUPLING、分布耦合或预紧");
+        return error->code;
+    }
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        const CcxElement *element = &model->elements[i];
+        const CcxElementTypeInfo *info = ccx_element_type_info(element->type);
+
+        if (element->removed) {
+            continue;
+        }
+        if ((info != NULL && info->category == CCX_CATEGORY_GAP) ||
+            element->gap_defined) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "两步线性静力不支持 GAPUNI 间隙单元");
+            return error->code;
+        }
+    }
+    if (spec->preload_temperature_count > 0 || spec->temperature_count > 0) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "两步线性静力不支持温度载荷");
+        return error->code;
+    }
+    if (spec->el_file_section_forces || spec->el_file_sdv) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "两步线性静力不支持 SECTION FORCES 或 SDV 输出");
+        return error->code;
+    }
+    if (spec->preload_load_count > 0 && spec->preload_loads == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "第一静力步集中力快照为空");
+        return error->code;
+    }
+    if (spec->preload_dload_count > 0 && spec->preload_dloads == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "第一静力步分布载荷快照为空");
+        return error->code;
+    }
+    for (i = 0; i < (size_t)spec->solid_section_change_count; ++i) {
+        int status = validate_solid_section_change_entry(
+            model, &spec->solid_section_changes[i], error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 扩展修改后模型的截面副本容量。
+ * sections：截面副本数组地址；capacity：容量地址；needed：所需条目数；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，内存不足返回 CCX_ERR_MEMORY。
+ */
+static int reserve_section_copy(CcxSection **sections, size_t *capacity,
+                                size_t needed, CcxError *error)
+{
+    CcxSection *new_sections;
+    size_t new_capacity;
+
+    if (needed <= *capacity) {
+        return CCX_OK;
+    }
+    new_capacity = (*capacity == 0) ? 8 : *capacity;
+    while (new_capacity < needed) {
+        if (new_capacity > SIZE_MAX / 2) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0, "截面副本数量过多");
+            return error->code;
+        }
+        new_capacity *= 2;
+    }
+    if (new_capacity > SIZE_MAX / sizeof(*new_sections)) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0, "截面副本数量过多");
+        return error->code;
+    }
+    new_sections = (CcxSection *)realloc(
+        *sections, new_capacity * sizeof(*new_sections));
+    if (new_sections == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配截面副本失败");
+        return error->code;
+    }
+    *sections = new_sections;
+    *capacity = new_capacity;
+    return CCX_OK;
+}
+
+/*
+ * 为第二静力步构造带材料修改的模型副本：深拷贝单元数组和截面数组，
+ * 对每个被 *CHANGE SOLID SECTION 修改的单元复制其原截面并写入新材料；
+ * 多个卡片按输入顺序生效，后定义覆盖前定义，原模型保持不变。
+ * model：原模型；spec：分析请求；changed：输出模型副本；allocated_elements、
+ * allocated_sections：输出供调用方释放的单元与截面数组；error：错误对象。
+ * 返回值：成功返回 CCX_OK；请求无效或内存不足返回相应错误码。
+ */
+static int build_changed_two_step_model(const CcxModel *model,
+                                        const CcxAnalysisSpec *spec,
+                                        CcxModel *changed,
+                                        CcxElement **allocated_elements,
+                                        CcxSection **allocated_sections,
+                                        CcxError *error)
+{
+    CcxElement *elements = NULL;
+    CcxSection *sections = NULL;
+    ccx_int *clone_of = NULL;
+    size_t section_capacity = 0;
+    ccx_int section_count = 0;
+    ccx_int change_index;
+    size_t i;
+    int status;
+
+    *allocated_elements = NULL;
+    *allocated_sections = NULL;
+    if (model->element_count > 0) {
+        elements = (CcxElement *)malloc(
+            (size_t)model->element_count * sizeof(*elements));
+        if (elements == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配单元副本失败");
+            return error->code;
+        }
+        memcpy(elements, model->elements,
+               (size_t)model->element_count * sizeof(*elements));
+    }
+    if (model->section_count > 0) {
+        status = reserve_section_copy(&sections, &section_capacity,
+                                      (size_t)model->section_count, error);
+        if (status != CCX_OK) {
+            free(elements);
+            return status;
+        }
+        memcpy(sections, model->sections,
+               (size_t)model->section_count * sizeof(*sections));
+        section_count = model->section_count;
+    }
+    if (model->element_count > 0) {
+        clone_of = (ccx_int *)malloc(
+            (size_t)model->element_count * sizeof(*clone_of));
+        if (clone_of == NULL) {
+            free(elements);
+            free(sections);
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配单元截面映射失败");
+            return error->code;
+        }
+        for (i = 0; i < (size_t)model->element_count; ++i) {
+            clone_of[i] = CCX_INDEX_NONE;
+        }
+    }
+    for (change_index = 0;
+         change_index < spec->solid_section_change_count; ++change_index) {
+        const CcxSolidSectionChange *change =
+            &spec->solid_section_changes[change_index];
+        ccx_int set_index =
+            ccx_model_find_element_set(model, change->elset);
+        ccx_int material_index =
+            ccx_model_find_material(model, change->material);
+        size_t k;
+
+        if (set_index == CCX_INDEX_NONE ||
+            model->element_sets[set_index].count <= 0 ||
+            material_index == CCX_INDEX_NONE) {
+            free(elements);
+            free(sections);
+            free(clone_of);
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "*CHANGE SOLID SECTION 引用了无效集合或材料");
+            return error->code;
+        }
+        for (k = 0; k < (size_t)model->element_sets[set_index].count; ++k) {
+            ccx_int element_index = ccx_model_find_element(
+                model, model->element_sets[set_index].ids[k]);
+
+            if (element_index == CCX_INDEX_NONE) {
+                free(elements);
+                free(sections);
+                free(clone_of);
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "单元集合引用了不存在的单元");
+                return error->code;
+            }
+            if (clone_of[element_index] == CCX_INDEX_NONE) {
+                ccx_int source_index = elements[element_index].section_index;
+                CcxSection clone;
+
+                if (source_index < 0 ||
+                    source_index >= section_count) {
+                    free(elements);
+                    free(sections);
+                    free(clone_of);
+                    ccx_error_set(error, CCX_ERR_MODEL, 0,
+                                  "待修改材料单元缺少有效截面");
+                    return error->code;
+                }
+                status = reserve_section_copy(
+                    &sections, &section_capacity,
+                    (size_t)section_count + 1, error);
+                if (status != CCX_OK) {
+                    free(elements);
+                    free(sections);
+                    free(clone_of);
+                    return status;
+                }
+                clone = sections[source_index];
+                clone.material_index = material_index;
+                clone.layers = NULL;
+                clone.layer_count = 0;
+                clone.composite = 0;
+                sections[section_count] = clone;
+                clone_of[element_index] = section_count;
+                elements[element_index].section_index = section_count;
+                ++section_count;
+            } else {
+                sections[clone_of[element_index]].material_index =
+                    material_index;
+            }
+        }
+    }
+    free(clone_of);
+    memset(changed, 0, sizeof(*changed));
+    *changed = *model;
+    changed->elements = elements;
+    changed->element_count = model->element_count;
+    changed->element_capacity = (size_t)model->element_count;
+    changed->sections = sections;
+    changed->section_count = section_count;
+    changed->section_capacity = section_capacity;
+    *allocated_elements = elements;
+    *allocated_sections = sections;
+    return CCX_OK;
+}
+
+/*
+ * 求解两步线性静力序列：第一步使用预载快照的载荷、分布载荷、约束、方程和
+ * 温度，保持原模型材料；第二步使用合并后的载荷/约束模型与按顺序应用
+ * *CHANGE SOLID SECTION 后的截面材料。两套结果分别写入 first 与 second，
+ * 两步之间不共享会相互覆盖的结果数组。
+ * model：解析后的模型；spec：两步分析请求；first、second：输出结果；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int ccx_analyze_static_two_step(const CcxModel *model,
+                                const CcxAnalysisSpec *spec,
+                                CcxStaticResult *first,
+                                CcxStaticResult *second,
+                                CcxError *error)
+{
+    CcxModel first_model;
+    CcxAnalysisSpec first_spec;
+    CcxModel second_model;
+    CcxAnalysisSpec second_spec;
+    CcxElement *allocated_elements = NULL;
+    CcxSection *allocated_sections = NULL;
+    int status;
+
+    if (model == NULL || spec == NULL || first == NULL || second == NULL ||
+        error == NULL) {
+        if (error != NULL) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "两步线性静力求解参数为空");
+            return error->code;
+        }
+        return CCX_ERR_INPUT;
+    }
+    status = validate_two_static_sequence(model, spec, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    first_model = *model;
+    first_model.loads = spec->preload_loads;
+    first_model.load_count = spec->preload_load_count;
+    first_model.load_capacity =
+        (spec->preload_load_count > 0)
+            ? (size_t)spec->preload_load_count
+            : 0;
+    first_model.dloads = spec->preload_dloads;
+    first_model.dload_count = spec->preload_dload_count;
+    first_model.dload_capacity =
+        (spec->preload_dload_count > 0)
+            ? (size_t)spec->preload_dload_count
+            : 0;
+    first_model.constraints = spec->preload_constraints;
+    first_model.constraint_count = spec->preload_constraint_count;
+    first_model.constraint_capacity = spec->preload_constraint_capacity;
+    first_model.equations = spec->preload_equations;
+    first_model.equation_count = spec->preload_equation_count;
+    first_model.equation_capacity =
+        (spec->preload_equation_count > 0)
+            ? (size_t)spec->preload_equation_count
+            : 0;
+    first_spec = *spec;
+    first_spec.has_preload = 0;
+    first_spec.static_two_step = 0;
+    first_spec.preload_from_static = 0;
+    first_spec.step_count = 1;
+    first_spec.output_step_number = 1;
+    first_spec.temperatures = spec->preload_temperatures;
+    first_spec.temperature_count = spec->preload_temperature_count;
+    first_spec.temperature_capacity = spec->preload_temperature_capacity;
+    status = ccx_analyze_static(&first_model, &first_spec, first, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = build_changed_two_step_model(
+        model, spec, &second_model, &allocated_elements,
+        &allocated_sections, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    second_spec = *spec;
+    second_spec.has_preload = 0;
+    second_spec.static_two_step = 0;
+    second_spec.preload_from_static = 0;
+    second_spec.output_step_number = 2;
+    status = ccx_analyze_static(&second_model, &second_spec, second, error);
+    free(allocated_elements);
+    free(allocated_sections);
+    return status;
 }
 
 int ccx_analysis_validate_model(const CcxModel *model,

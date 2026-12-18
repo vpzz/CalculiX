@@ -125,6 +125,7 @@ int main(int argc, char *argv[])
     CcxModel model;
     CcxAnalysisSpec spec;
     CcxStaticResult result;
+    CcxStaticResult second_result;
     CcxEigenResult eigen_result;
     CcxSteadyStateResult steady_result;
     CcxError error;
@@ -135,6 +136,7 @@ int main(int argc, char *argv[])
     ccx_model_init(&model);
     ccx_analysis_spec_init(&spec);
     ccx_static_result_init(&result);
+    ccx_static_result_init(&second_result);
     ccx_eigen_result_init(&eigen_result);
     ccx_steady_state_result_init(&steady_result);
 
@@ -177,7 +179,22 @@ int main(int argc, char *argv[])
     if (status != CCX_OK) {
         goto failed;
     }
-    if (spec.has_steady_state) {
+    if (spec.static_two_step) {
+        status = ccx_analyze_static_two_step(&model, &spec, &result,
+                                             &second_result, &error);
+        if (status != CCX_OK) {
+            goto failed;
+        }
+        status = ccx_output_write_two_static_results(
+            &model, &spec, &result, &second_result, output_base, &error);
+        if (status != CCX_OK) {
+            goto failed;
+        }
+        printf("ccx_c: 节点 %" PRId64 "，单元 %" PRId64 "，材料 %" PRId64
+               "，两步线性静力自由方程 %" PRId64 "/%" PRId64 "\n",
+               model.node_count, model.element_count, model.material_count,
+               result.free_dof_count, second_result.free_dof_count);
+    } else if (spec.has_steady_state) {
         status = ccx_analyze_steady_state(&model, &spec, &steady_result,
                                           &eigen_result, &error);
         if (status != CCX_OK) {
@@ -260,6 +277,7 @@ int main(int argc, char *argv[])
     free(input_path);
     ccx_steady_state_result_free(&steady_result);
     ccx_eigen_result_free(&eigen_result);
+    ccx_static_result_free(&second_result);
     ccx_static_result_free(&result);
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
@@ -284,6 +302,7 @@ failed:
     free(input_path);
     ccx_steady_state_result_free(&steady_result);
     ccx_eigen_result_free(&eigen_result);
+    ccx_static_result_free(&second_result);
     ccx_static_result_free(&result);
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);

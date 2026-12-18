@@ -102,6 +102,7 @@ COMMON_SOURCES = \
 	src/input/input_mesh.c \
 	src/input/input_material.c \
 	src/input/input_section.c \
+	src/input/input_change_section.c \
 	src/input/input_controls.c \
 	src/input/input_dashpot.c \
 	src/input/input_gap.c \
@@ -190,6 +191,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_stage131.c \
 	tests/core/test_core_stage132.c \
 	tests/core/test_core_stage133.c \
+	tests/core/test_core_stage134.c \
 	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_HEADER = tests/solids/test_solids_common.h
@@ -215,6 +217,7 @@ SOLID_TEST_SOURCES = \
 	tests/solids/test_solids_stage123.c \
 	tests/solids/test_solids_stage126.c \
 	tests/solids/test_solids_stage127.c \
+	tests/solids/test_solids_stage134.c \
 	tests/solids/test_solids_main.c
 SOLID_TEST_BIN = $(TEST_DIR)/test_solids
 STRUCT_TEST_HEADER = tests/structures/test_structures_common.h

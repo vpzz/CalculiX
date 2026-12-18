@@ -490,3 +490,9 @@
 - `*MOHR COULOMB`：必须位于所有 `*STEP` 之前且在 `*MATERIAL` 之后（当前材料属性定义序列内），不接受任何关键字选项；数据块要求且只允许一行、恰好两个有限字段 `phi,psi`（度），要求 `0<phi<90`、`0<=psi<90`（换算分母非零、`k>1`、`m>0` 有限），缺失/多行/字段数不为 2/非数值/非有限/越界/未知选项/步内步后明确报错；材料必须已有各向同性常值 `*ELASTIC`，拒绝重复定义、与 `*PLASTIC`/`*CREEP`/`*HYPERELASTIC`/`*HYPERFOAM`/`*RATE DEPENDENT`/`*CYCLIC HARDENING`/温度相关弹性或膨胀组合。
 - `*MOHR COULOMB HARDENING`：必须位于所有 `*STEP` 之前并紧跟同一材料的 `*MOHR COULOMB`（缺前置或时间顺序错误明确报错）；数据块至少一行、每行恰好两个有限字段 `粘聚力,等效塑性应变`，不支持第三温度列；粘聚力与应变须非负、首行应变必须为 0、后续应变严格递增，缺失/多行字段/非数值/非有限/负值/首行非零/非递增/重复定义明确报错；保存为粘聚力-等效塑性应变曲线并拒绝温度相关定义。
 - 材料组合与分析范围：`*MOHR COULOMB` 不能与 `*PLASTIC`、`*CREEP`、`*HYPERELASTIC`、`*HYPERFOAM`、`*RATE DEPENDENT`、Johnson-Cook、`*CYCLIC HARDENING` 共存；输入最终校验要求 `*MOHR COULOMB HARDENING` 曲线存在，否则明确报错。Mohr-Coulomb 材料仅支持单分析步三维实体（`C3D4/C3D6/C3D8/C3D8R/C3D10/C3D15/C3D20/C3D20R`）小应变静力，明确拒绝 NLGEOM、二维/轴对称、壳/梁/桁架/连接/质量单元、接触/绑定、预紧、刚性体/耦合/变换、温度载荷及温度相关 `*ELASTIC`/`*EXPANSION`、动力/模态动力/频率/屈曲/稳态频响/`*VISCO`、多分析步/预载/扰动、`*EL FILE,SDV` 和 `C3D8I`；`*EL FILE S/PEEQ/NOE`、`*EL PRINT S/E/PEEQ`、`*NODE FILE U`/`*NODE PRINT U,RF` 既有输出可用。历史关键字表原文保留。
+
+## 阶段134 两步线性静力与 `*CHANGE SOLID SECTION` 关键字更新
+
+- `*CHANGE SOLID SECTION`：必须位于未结束的 `*STEP` 内，本阶段仅允许位于第二线性静力分析步（第一静力步/其他分析类型/步外/`*END STEP` 后明确报错）；仅支持大小写不敏感选项 `ELSET=集合名`、`MATERIAL=材料名`，两者必填且不能为空，重复/未知/`ORIENTATION=` 明确报错；不接受数据行；`ELSET` 必须已定义且非空且集合内全部为三维实体单元（拒绝梁/壳/桁架/连接/GAP/二维/轴对称），`MATERIAL` 必须已定义且为常值线弹性材料（拒绝塑性/蠕变/超弹性/泡沫/Mohr-Coulomb/Johnson-Cook/循环硬化/温度相关材料）；同一分析步多张卡片按输入顺序记录，后定义覆盖前定义；可位于分析类型关键字前后，但若所在第二分析步非静力则在 `*END STEP` 明确报错。
+- 第二 `*STATIC` 分析步：允许接在第一线性静力步（非 NLGEOM、无材料非线性、无非线性弹簧、无振幅、无接触/绑定、无 `*SECTION PRINT`、无变换/刚性体/耦合/预紧/GAP、无温度载荷）之后；第二静力步继承第一步集中力/分布载荷（新增载荷叠加）、保留位移约束与方程（`*BOUNDARY,OP=NEW` 清除并替换，`*CLOAD,OP=NEW`/`*DLOAD,OP=NEW` 仍明确拒绝）；两步线性静力后拒绝第三分析步；`*TEMPERATURE` 第二步明确拒绝；第一静力步打印/文件输出请求保存为快照用于第一步输出，第二静力步输出请求独立解析。
+- 输出步号：静力 DAT 标题按步号输出 `S T E P 1`/`S T E P 2`，FRD 步长头按步号输出 `1PSTEP` 与 `100CL` 序号，第二步时间为累计步时间（默认 1.0→2.0）；历史关键字表原文保留。

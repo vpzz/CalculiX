@@ -1016,3 +1016,8 @@
 
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；仍仅使用 SPOOLES、ARPACK 与 C 标准库（`math.h`）。新增 `src/materials/material_mohr_coulomb.c`（1062 行）仅使用循环 Jacobi 3x3 特征分解、主应力空间解析返回映射/解析一致切线及 `sqrt/sin/atan2` 等标准数学函数，无通用数值求解器依赖；求解器增量控制复用既有 NLGEOM 装配/稀疏求解框架。
 - 内存与所有权：`CcxMaterial` 新增 `mohr_points` 动态数组由 `ccx_model_free` 释放；`CcxMaterialHistory` 新增标量字段 `mohr_previous_equivalent_plastic_strain`（零初始化，增加每积分点 8 字节）；索引/计数保持 64 位整数、实数 double、字节数 `size_t`；`tests/compare_solid_examples.py` 仅复用既有标准库解析逻辑。
+
+## 阶段134 两步线性静力数值实现登记
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；仍仅使用 SPOOLES、ARPACK 与 C 标准库。新增 `src/input/input_change_section.c`（171 行）仅做选项/集合/材料校验与请求追加，复用既有解析与模型查找接口；`src/analysis/analysis.c` 的两步求解复用既有 `ccx_analyze_static` 两次调用（第一步快照模型浅副本、第二步带材料修改的模型副本），无新求解器或迭代器；`src/output/output.c` 的两步输出复用既有 DAT/FRD 写出函数并新增 FRD 块/STA 两步辅助函数。
+- 内存与所有权：`CcxAnalysisSpec` 新增 `solid_section_changes` 动态数组由 `ccx_analysis_spec_free` 释放；`CcxPreloadPrintSpec` 仅扩展标量与定长字符串字段（多个 `*NODE PRINT` 请求仍沿用原有深拷贝）；第二静力步模型副本的 `elements`/`sections` 临时数组求解后释放，复制截面时清空 `layers` 所有权避免重复释放，原模型保持拥有全部原始内存；索引/计数保持 64 位整数、实数 double、字节数 `size_t`；新增 Python 比较脚本仅使用标准库。

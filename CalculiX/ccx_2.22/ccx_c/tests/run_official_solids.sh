@@ -65,3 +65,14 @@ for CASE in anipla anipla2 anipla3 anipla4; do
     python3 "$SCRIPT_DIR/compare_anipla_examples.py" "$CASE" \
         "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
 done
+
+# 阶段134：两步线性静力与 *CHANGE SOLID SECTION 官方算例。
+OUTPUT_DIR="$PROJECT_DIR/tests/output/solids/changesolidsection"
+rm -rf "$OUTPUT_DIR"
+mkdir -p "$OUTPUT_DIR"
+(
+    cd "$OUTPUT_DIR"
+    "$CCX_C" "$OFFICIAL_TEST_DIR/changesolidsection.inp" > run.log
+)
+python3 "$SCRIPT_DIR/compare_static_multistep_examples.py" changesolidsection \
+    "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"

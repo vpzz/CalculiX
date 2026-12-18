@@ -1679,6 +1679,8 @@ int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
     int contact_print;
     int section_print;
     int preceding_print;
+    int step_number =
+        (spec->output_step_number > 0) ? spec->output_step_number : 1;
 
     section_print = (spec->section_print_count > 0) ? 1 : 0;
     contact_print = (spec->contact_print_frequency != 0.0 &&
@@ -1695,8 +1697,9 @@ int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
         spec->el_print_coord || spec->el_print_ener || spec->el_print_else ||
         spec->el_print_evol || spec->node_print_request_count > 0 ||
         contact_print || section_print) {
-        if (write_text(file, "\n                        S T E P       1\n\n\n"
-                             "                                INCREMENT     1\n")
+        if (write_text(file, "\n                        S T E P%8d\n\n\n"
+                             "                                INCREMENT     1\n",
+                       step_number)
                 == EOF) {
             ccx_error_set(error, CCX_ERR_IO, 0, "写入 .dat 步长头失败");
             return error->code;
