@@ -688,6 +688,9 @@ int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
 int ccx_analysis_validate_model(const CcxModel *model,
                                 const CcxAnalysisSpec *spec,
                                 CcxError *error);
+int ccx_analysis_validate_rigid_nlgeom(const CcxModel *model,
+                                       const CcxAnalysisSpec *spec,
+                                       CcxError *error);
 int ccx_analysis_validate_newton(const CcxModel *model,
                                  const CcxAnalysisSpec *spec,
                                  CcxError *error);

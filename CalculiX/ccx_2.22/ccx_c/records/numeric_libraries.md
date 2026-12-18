@@ -1026,3 +1026,8 @@
 
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；仍仅使用 SPOOLES、ARPACK 与 C 标准库（`math.h`）。新增 `src/analysis/dynamics_newton.c`（430 行）仅使用 `sqrt/isfinite/fabs`、既有实体几何形函数积分 `ccx_solid_volume_centroid`/`ccx_solid_body_load` 和既有稀疏动力学装配/求解框架；新增 `src/input/input_physical.c`（116 行）只做选项规范化与数值/位置校验，复用 `ccx_parse_double`；`src/elements/solid_geometry.c` 的体积/质心函数复用 `solid_load_quadrature` 与 `solid_integration_measure`，无新求解器、迭代器或数值库。
 - 内存与所有权：`CcxModel` 仅新增标量字段 `newton_gravity_defined`/`newton_gravity`，无需额外释放；`CcxParserState` 新增两个标量 `dload_amplitude_given`/`dload_load_case_given`；`CcxNewtonCache`/`CcxNewtonBody` 动态数组在每次载荷求值后由 `dyn_newton_cache_free` 释放，隐式动力工作数组（`u_eval`/`global_u`/`newton_ref`/`newton_cur`）随 `dyn_run_implicit` 清理，快照残差临时数组随 `dyn_store_snapshot` 清理；索引/计数保持 64 位整数、实数 double、字节数 `size_t`。
+
+## 阶段136 NLGEOM 有限转动刚性体数值实现登记
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；仍仅使用 SPOOLES、ARPACK 与 C 标准库（`math.h` 的 `sin/cos/sqrt/fabs/isfinite`）。`nl_rigid_rotation_derivative` 在 `nlgeom_kinematics.c` 中仅用标量三角函数与小转角泰勒展开计算 3x3 转动矩阵及 3x3x3 导数；`nl_rigid_update_dependents`、结果广义力投影和 `ccx_analysis_validate_rigid_nlgeom` 仅使用既有 NLGEOM 装配/展开/稀疏求解框架与模型遍历，无新求解器、迭代器或外部依赖；新增比较逻辑仅在 `tests/compare_solid_examples.py` 复用既有标准库解析函数。
+- 内存与所有权：`CcxNlWorkspace` 仅新增标量标志 `has_rigid_body`，不新增动态数组；从节点展开系数每次复用 `NlDofExpansion.terms` 并由既有 `nl_expansion_add` 按需扩容、由 `nl_workspace_free` 释放；其余生产代码未新增堆分配；索引/计数保持 64 位整数、实数 double、字节数 `size_t`。

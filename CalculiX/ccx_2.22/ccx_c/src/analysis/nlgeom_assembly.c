@@ -844,6 +844,98 @@ static int nl_scatter_local_tangent(CcxNlWorkspace *workspace,
 }
 
 /*
+ * 按当前 REF 平移与 ROT 节点有限转动向量更新刚性体从节点的当前位置，
+ * 并把多点约束展开系数更新为当前有限转动运动学的解析切线。
+ * workspace：已由自由方程与固定指定位移展开独立自由度的求解工作区；
+ * error：错误对象。函数修改 u_global 中从节点平移自由度、expansions 中
+ * 从节点依赖自由度的自由方程系数；固定 REF/ROT 自由度通过 u_global 中的
+ * 当前指定位移进入非线性约束，不产生自由方程切线项。
+ * 返回值：成功返回 CCX_OK，内存不足返回 CCX_ERR_MEMORY。
+ */
+static int nl_rigid_update_dependents(CcxNlWorkspace *workspace,
+                                      CcxError *error)
+{
+    const CcxModel *model = workspace->model;
+    size_t b;
+
+    if (!workspace->has_rigid_body) {
+        return CCX_OK;
+    }
+    for (b = 0; b < (size_t)model->rigid_body_count; ++b) {
+        const CcxRigidBody *body = &model->rigid_bodies[b];
+        ccx_int ref = body->ref_node_index;
+        ccx_int rot = body->rot_node_index;
+        double w[3];
+        double R[3][3];
+        double dR[3][3][3];
+        double u_ref[3];
+        ccx_int n;
+        int j;
+        int k;
+        int m;
+
+        for (j = 0; j < 3; ++j) {
+            w[j] = workspace->u_global[(size_t)rot * 6 + (size_t)j];
+            u_ref[j] = workspace->u_global[(size_t)ref * 6 + (size_t)j];
+        }
+        nl_rigid_rotation_derivative(w, R, dR);
+        for (n = 0; n < body->node_count; ++n) {
+            ccx_int node = body->node_indices[n];
+            double r[3];
+
+            for (j = 0; j < 3; ++j) {
+                r[j] = model->nodes[node].xyz[j] -
+                       model->nodes[ref].xyz[j];
+            }
+            for (j = 0; j < 3; ++j) {
+                double value = u_ref[j];
+                NlDofExpansion *expansion =
+                    &workspace->expansions[(size_t)node * 6 + (size_t)j];
+                int status;
+
+                for (m = 0; m < 3; ++m) {
+                    value += (R[j][m] - ((j == m) ? 1.0 : 0.0)) * r[m];
+                }
+                workspace->u_global[(size_t)node * 6 + (size_t)j] = value;
+                expansion->count = 0;
+                expansion->fixed_count = 0;
+                if (workspace->free_index[(size_t)ref * 6 + (size_t)j] !=
+                    CCX_INDEX_NONE) {
+                    status = nl_expansion_add(
+                        expansion,
+                        workspace->free_index[(size_t)ref * 6 + (size_t)j],
+                        1.0, error);
+                    if (status != CCX_OK) {
+                        return status;
+                    }
+                }
+                for (k = 0; k < 3; ++k) {
+                    double coefficient = 0.0;
+
+                    for (m = 0; m < 3; ++m) {
+                        coefficient += dR[j][m][k] * r[m];
+                    }
+                    if (workspace->free_index[
+                            (size_t)rot * 6 + (size_t)k] ==
+                        CCX_INDEX_NONE) {
+                        continue;
+                    }
+                    status = nl_expansion_add(
+                        expansion,
+                        workspace->free_index[
+                            (size_t)rot * 6 + (size_t)k],
+                        coefficient, error);
+                    if (status != CCX_OK) {
+                        return status;
+                    }
+                }
+            }
+        }
+    }
+    return CCX_OK;
+}
+
+/*
  * 由自由方程位移展开整体自由度向量，按给定时间装配当前位置内力与可选切线。
  * workspace：工作区；u_free：自由方程位移；time：当前分析步时间；
  * tangent_needed：是否装配切线；residual_norm：输出自由方程最大残差；
@@ -932,6 +1024,10 @@ int nl_assemble_system(CcxNlWorkspace *workspace,
             }
             workspace->u_global[i] = value;
         }
+    }
+    status = nl_rigid_update_dependents(workspace, error);
+    if (status != CCX_OK) {
+        return status;
     }
     status = nl_assemble_external_loads(workspace, time, error);
     if (status != CCX_OK) {

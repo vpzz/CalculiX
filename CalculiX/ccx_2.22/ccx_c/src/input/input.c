@@ -2357,21 +2357,24 @@ static int validate_final_state(CcxParserState *state)
     }
     if (state->model->rigid_body_count > 0) {
         if (state->spec->nlgeom) {
-            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "*RIGID BODY 线性刚性体约束不支持几何非线性（NLGEOM）");
-            return state->error->code;
-        }
-        if (ccx_model_has_material_nonlinearity(state->model) ||
-            state->model->contact_pair_count > 0 ||
-            state->model->tie_count > 0) {
-            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "*RIGID BODY 暂不支持与材料非线性或接触/绑定组合");
-            return state->error->code;
-        }
-        if (ccx_model_validate_rigid_bodies(state->model,
-                                            state->error) != CCX_OK) {
-            stamp_error_line(state);
-            return state->error->code;
+            if (ccx_analysis_validate_rigid_nlgeom(
+                    state->model, state->spec, state->error) != CCX_OK) {
+                stamp_error_line(state);
+                return state->error->code;
+            }
+        } else {
+            if (ccx_model_has_material_nonlinearity(state->model) ||
+                state->model->contact_pair_count > 0 ||
+                state->model->tie_count > 0) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                              "*RIGID BODY 暂不支持与材料非线性或接触/绑定组合");
+                return state->error->code;
+            }
+            if (ccx_model_validate_rigid_bodies(state->model,
+                                                state->error) != CCX_OK) {
+                stamp_error_line(state);
+                return state->error->code;
+            }
         }
     }
     if (validate_pretension_final(state) != CCX_OK) {

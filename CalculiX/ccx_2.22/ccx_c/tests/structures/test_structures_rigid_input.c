@@ -195,9 +195,16 @@ void test_rigid_body_input_and_equations(void)
                                     rigid_ok, "*STEP,NLGEOM\n*STATIC\n",
                                     end_step),
                    "构造 NLGEOM 组合输入失败");
-    STRUCT_CHECK(rigid_parse_expect_error("rb_nlgeom.inp", text,
-                                          CCX_ERR_UNSUPPORTED, "几何非线性"),
-                 "刚性体与 NLGEOM 组合仍应明确报错");
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_error_init(&error);
+    status = parse_structure_case("rb_nlgeom.inp", text, &model, &spec,
+                                  &error);
+    STRUCT_CHECK(status == CCX_OK && model.rigid_body_count == 1 &&
+                     spec.nlgeom == 1,
+                 "三维实体刚性体与 NLGEOM 组合应支持解析");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
     STRUCT_REQUIRE(build_rigid_cube(text, sizeof(text), "*PLASTIC\n100.,0.\n",
                                     "", rigid_ok, step_static, end_step),
                    "构造塑性组合输入失败");
@@ -1069,4 +1076,3 @@ void test_rigid_body_rotational_input(void)
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
 }
-

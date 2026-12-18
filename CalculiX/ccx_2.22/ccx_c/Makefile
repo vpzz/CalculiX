@@ -298,6 +298,7 @@ NLGEOM_TEST_SOURCES = \
 	tests/nlgeom/test_nlgeom_stage126.c \
 	tests/nlgeom/test_nlgeom_stage127.c \
 	tests/nlgeom/test_nlgeom_stage132.c \
+	tests/nlgeom/test_nlgeom_stage136.c \
 	tests/nlgeom/test_nlgeom_main.c
 NLGEOM_TEST_BIN = $(TEST_DIR)/test_nlgeom
 MATERIAL_TEST_HEADER = tests/material/test_material_common.h

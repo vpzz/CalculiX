@@ -189,6 +189,64 @@ int nl_prepare_result(CcxNlWorkspace *workspace,
             }
         }
     }
+    if (workspace->has_rigid_body && result->internal_forces != NULL) {
+        size_t b;
+
+        /*
+         * 有限转动刚性体的 REF/ROT 节点为独立广义自由度，旧程序 forces
+         * 块在其中输出从节点内力对独立自由度的共轭广义力：REF 平动为
+         * 从节点同向内力之和，ROT 自由度为从节点内力与有限转动切线
+         * ∂R/∂w r 的乘积之和。
+         */
+        for (b = 0; b < (size_t)model->rigid_body_count; ++b) {
+            const CcxRigidBody *body = &model->rigid_bodies[b];
+            ccx_int ref = body->ref_node_index;
+            ccx_int rot = body->rot_node_index;
+            double w[3];
+            double R[3][3];
+            double dR[3][3][3];
+            ccx_int n;
+            int j;
+            int k;
+            int m;
+
+            for (j = 0; j < 3; ++j) {
+                w[j] = workspace->u_global[(size_t)rot * 6 + (size_t)j];
+            }
+            nl_rigid_rotation_derivative(w, R, dR);
+            for (n = 0; n < body->node_count; ++n) {
+                ccx_int node = body->node_indices[n];
+                double r[3];
+
+                for (j = 0; j < 3; ++j) {
+                    r[j] = model->nodes[node].xyz[j] -
+                           model->nodes[ref].xyz[j];
+                }
+                for (j = 0; j < 3; ++j) {
+                    double force =
+                        workspace->internal_global[(size_t)node * 6 +
+                                                   (size_t)j];
+
+                    result->internal_forces[(size_t)ref * 3 + (size_t)j] +=
+                        force;
+                    result->reactions[(size_t)ref * 3 + (size_t)j] +=
+                        force;
+                    for (k = 0; k < 3; ++k) {
+                        double coefficient = 0.0;
+
+                        for (m = 0; m < 3; ++m) {
+                            coefficient += dR[j][m][k] * r[m];
+                        }
+                        result->internal_forces[
+                            (size_t)rot * 3 + (size_t)k] +=
+                            force * coefficient;
+                        result->reactions[(size_t)rot * 3 + (size_t)k] +=
+                            force * coefficient;
+                    }
+                }
+            }
+        }
+    }
     if (model->pretension.defined) {
         ccx_int ref = model->pretension.ref_node_index;
         ccx_int dep = model->pretension.first_dependent_node_index;

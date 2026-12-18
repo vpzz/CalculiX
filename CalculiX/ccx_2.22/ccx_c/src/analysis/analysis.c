@@ -2194,6 +2194,212 @@ int ccx_analysis_validate_newton(const CcxModel *model,
     return CCX_OK;
 }
 
+/*
+ * 判断单元类型是否属于本阶段 NLGEOM 刚性体支持的三维实体单元。
+ * type：单元类型编号。
+ * 返回值：属于 C3D4/C3D6/C3D8/C3D8R/C3D10/C3D15/C3D20/C3D20R 返回 1，
+ * 其余类型（含 C3D8I）返回 0。
+ */
+static int analysis_rigid_nlgeom_solid_type(CcxElementType type)
+{
+    switch (type) {
+    case CCX_ELEMENT_C3D4:
+    case CCX_ELEMENT_C3D6:
+    case CCX_ELEMENT_C3D8:
+    case CCX_ELEMENT_C3D8R:
+    case CCX_ELEMENT_C3D10:
+    case CCX_ELEMENT_C3D15:
+    case CCX_ELEMENT_C3D20:
+    case CCX_ELEMENT_C3D20R:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+/*
+ * 校验 *STEP,NLGEOM 下 *RIGID BODY 有限转动约束的支持范围与组合限制。
+ * model：模型；spec：分析请求；error：错误对象。仅当启用 NLGEOM 且模型含
+ * 刚性体时执行限制检查：要求单分析步线弹性静力、单个刚性体、全部三维实体
+ * 从节点、常值各向同性线弹性材料、无接触/绑定、预紧、变换、耦合、温度、
+ * 多步/预载、动力/模态/屈曲/稳态组合；并检查 REF/ROT 节点不同、从节点
+ * 连接三维实体且模型中不存在刚性体方程以外的多点约束。
+ * 返回值：合法返回 CCX_OK；任何不支持组合返回 CCX_ERR_UNSUPPORTED 并写入
+ * 明确错误信息，结构记录或引用的索引无效返回相应错误码。
+ */
+int ccx_analysis_validate_rigid_nlgeom(const CcxModel *model,
+                                       const CcxAnalysisSpec *spec,
+                                       CcxError *error)
+{
+    size_t i;
+    ccx_int expected_equations = 0;
+    int has_tied_interaction = 0;
+    int status;
+
+    if (model == NULL || spec == NULL || error == NULL) {
+        if (error != NULL) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "NLGEOM 刚性体校验参数为空");
+            return error->code;
+        }
+        return CCX_ERR_INPUT;
+    }
+    if (model->rigid_body_count <= 0 || !spec->nlgeom) {
+        return CCX_OK;
+    }
+    status = ccx_model_validate_rigid_bodies(model, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (model->rigid_body_count != 1) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "NLGEOM 刚性体暂不支持多个 *RIGID BODY 定义");
+        return error->code;
+    }
+    {
+        const CcxRigidBody *body = &model->rigid_bodies[0];
+
+        if (body->ref_node_index == body->rot_node_index) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "NLGEOM 刚性体的 REF NODE 与 ROT NODE 不能为同一节点");
+            return error->code;
+        }
+    }
+    if (!spec->has_static || spec->has_dynamic || spec->has_frequency ||
+        spec->has_buckle || spec->has_modal_dynamic ||
+        spec->has_steady_state || spec->has_visco || spec->perturbation ||
+        spec->has_preload || spec->step_count > 1 ||
+        spec->static_two_step || spec->dynamic_explicit) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "NLGEOM 刚性体仅支持单分析步线弹性静力，不支持动力、"
+                      "模态、屈曲、稳态、黏塑性、预载、扰动或多分析步");
+        return error->code;
+    }
+    if (ccx_model_has_transforms(model)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "NLGEOM 刚性体不支持与 *TRANSFORM 组合");
+        return error->code;
+    }
+    if (ccx_model_has_material_nonlinearity(model)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "NLGEOM 刚性体仅支持常值线弹性材料，不支持材料非线性");
+        return error->code;
+    }
+    for (i = 0; i < (size_t)model->material_count; ++i) {
+        if (model->materials[i].elastic_temperature_dependent) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "NLGEOM 刚性体仅支持常值线弹性材料：%s",
+                          model->materials[i].name);
+            return error->code;
+        }
+        if (model->materials[i].elastic_type != CCX_ELASTIC_ISOTROPIC) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "NLGEOM 刚性体仅支持各向同性线弹性材料：%s",
+                          model->materials[i].name);
+            return error->code;
+        }
+    }
+    for (i = 0; i < (size_t)model->interaction_count; ++i) {
+        if (model->interactions[i].behavior_tied) {
+            has_tied_interaction = 1;
+            break;
+        }
+    }
+    if (model->contact_pair_count > 0 || model->tie_count > 0 ||
+        has_tied_interaction) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "NLGEOM 刚性体不支持接触或绑定组合");
+        return error->code;
+    }
+    if (model->pretension.defined) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "NLGEOM 刚性体不支持与 *PRE-TENSION SECTION 组合");
+        return error->code;
+    }
+    if (model->coupling_definition_count > 0 ||
+        model->distributing_coupling_count > 0) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "NLGEOM 刚性体不支持与 *COUPLING 或 *DISTRIBUTING 组合");
+        return error->code;
+    }
+    if (spec->temperature_count > 0) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "NLGEOM 刚性体不支持温度载荷");
+        return error->code;
+    }
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        const CcxElement *element = &model->elements[i];
+        const CcxElementTypeInfo *info;
+
+        if (element->removed) {
+            continue;
+        }
+        info = ccx_element_type_info(element->type);
+        if (info == NULL) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "NLGEOM 刚性体模型单元类型无效：%" PRId64,
+                          element->id);
+            return error->code;
+        }
+        if (info->category != CCX_CATEGORY_SOLID ||
+            info->dimension != 3) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "NLGEOM 刚性体仅支持三维实体单元模型：单元 %" PRId64
+                          "（%s）",
+                          element->id, info->name);
+            return error->code;
+        }
+        if (!analysis_rigid_nlgeom_solid_type(element->type)) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "NLGEOM 刚性体仅支持 C3D4/C3D6/C3D8/C3D8R/C3D10/"
+                          "C3D15/C3D20/C3D20R 三维实体单元：%" PRId64,
+                          element->id);
+            return error->code;
+        }
+    }
+    {
+        const CcxRigidBody *body = &model->rigid_bodies[0];
+        ccx_int n;
+
+        expected_equations = body->node_count * 3;
+        for (n = 0; n < body->node_count; ++n) {
+            ccx_int node = body->node_indices[n];
+            int connected = 0;
+
+            for (i = 0; i < (size_t)model->element_count; ++i) {
+                const CcxElement *element = &model->elements[i];
+                int j;
+
+                if (element->removed) {
+                    continue;
+                }
+                for (j = 0; j < element->node_count; ++j) {
+                    if (element->node_index[j] == node) {
+                        connected = 1;
+                        break;
+                    }
+                }
+                if (connected) {
+                    break;
+                }
+            }
+            if (!connected) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "NLGEOM 刚性体从节点 %" PRId64
+                              " 未连接三维实体单元",
+                              model->nodes[node].id);
+                return error->code;
+            }
+        }
+    }
+    if (model->equation_count != expected_equations) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "NLGEOM 刚性体不支持与其他多点约束或耦合组合");
+        return error->code;
+    }
+    return CCX_OK;
+}
+
 int ccx_analysis_validate_model(const CcxModel *model,
                                 const CcxAnalysisSpec *spec,
                                 CcxError *error)
@@ -2216,6 +2422,12 @@ int ccx_analysis_validate_model(const CcxModel *model,
     if (model->element_count == 0) {
         ccx_error_set(error, CCX_ERR_INPUT, 0, "模型中没有单元");
         return error->code;
+    }
+    if (model->rigid_body_count > 0 && spec->nlgeom) {
+        if (ccx_analysis_validate_rigid_nlgeom(model, spec, error) !=
+            CCX_OK) {
+            return error->code;
+        }
     }
     if (ccx_analysis_validate_newton(model, spec, error) != CCX_OK) {
         return error->code;
@@ -2967,8 +3179,8 @@ int ccx_analysis_validate_model(const CcxModel *model,
             return error->code;
         }
     }
-    if (model->rigid_body_count > 0) {
-        if (spec->nlgeom || ccx_model_has_material_nonlinearity(model) ||
+    if (model->rigid_body_count > 0 && !spec->nlgeom) {
+        if (ccx_model_has_material_nonlinearity(model) ||
             model->contact_pair_count > 0 || model->tie_count > 0) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                           "*RIGID BODY 不支持几何非线性、材料非线性或接触/绑定组合");

@@ -1009,3 +1009,9 @@
 - 支持范围：仅 `*PHYSICAL CONSTANTS,NEWTON GRAVITY=正有限数`（单一定义、无数据行、步前）与 `*DLOAD` 的 `NEWTON` 标签；仅单分析步隐式线性 `*DYNAMIC`（DIRECT 或自适应，无 NLGEOM），目标为三维实体 `C3D4/C3D6/C3D8/C3D8R/C3D10/C3D15/C3D20/C3D20R`；源为全部活动三维实体（非实体忽略，缺/非正密度源质量零贡献）；支持既有 `*NODE PRINT U/V`、`*NODE FILE`、`*EL FILE ENER` 等动力输出与 `*DYNAMIC,DIRECT`/自适应时间步进。
 - 明确拒绝/未实现：`*PHYSICAL CONSTANTS` 的 `ABSOLUTE ZERO`、`STEFAN BOLTZMANN` 及其他未知选项；步内/步后、数据行、重复定义/选项、非数值/空/非正/非有限/缺失引力常数；`*DLOAD,NEWTON` 的幅值/方向字段、`AMPLITUDE=`/`LOAD CASE=`/`OP=NEW`、未知或空集合/单元、重复目标单元；静态/粘塑/模态/屈曲/稳态/模态动力/显式动力/预载/多步/扰动/NLGEOM 组合；接触/绑定/TIED/预紧/刚性体/耦合/分布耦合/`*TRANSFORM` 组合；非三维实体目标、`C3D8I`、缺/零/非正密度目标、温度相关 `*DENSITY`、目标/源质心重合零距离或几何/加速度非有限。未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。
 - 数值/语义说明：为匹配旧 `newton.f` 与官方 `cubenewt` 参考，隐式动力增量按预测位移更新引力源当前构型质量/质心（刚体平移时体积质量不变、质心随位移移动），但结构质量/刚度不随位移更新、不做 NLGEOM；`*C3D8I` 因既有隐式动力质量秩亏不支持；`*DLOAD,NEWTON` 采用严格“同一单元仅一个记录”规则（重叠卡片拒绝而非叠加）；`*EL FILE ENER` 仅按应变能节点外推输出。
+
+## 阶段136 NLGEOM 大转动刚性体限制
+
+- 支持范围：仅单分析步 `*STEP,NLGEOM` 线弹性静力、单个 `*RIGID BODY`、三维实体从节点（`C3D4/C3D6/C3D8/C3D8R/C3D10/C3D15/C3D20/C3D20R`）且模型全部单元为上述三维实体、常值各向同性线弹性材料；支持 `NSET=`/`ELSET=`、独立 REF/ROT 节点、REF/ROT 上 `*BOUNDARY`（含非零指定位移与时间 ramp/振幅）和载荷、既有 `*NODE PRINT/FILE`/`*EL PRINT/FILE` 输出；线性静力/模态/屈曲/动力/预载路径的既有线性刚性体行为保持。
+- 明确拒绝/未实现：梁/壳带转动自由度从节点、二维/轴对称/桁架/连接/质量/间隙/薄膜等非三维实体单元、`C3D8I`、材料非线性（塑性/蠕变/超弹性/Mohr-Coulomb/Johnson-Cook/温度相关弹性）、接触/绑定（含 TIED）、预紧、`*TRANSFORM`、`*COUPLING`/`*DISTRIBUTING`、温度载荷、多分析步/预载/扰动、动力/模态/屈曲/稳态/`*VISCO`/显式动力、多个刚性体、其他多点约束/方程组合、REF/ROT 同节点、从节点依赖自由度同时被 `*BOUNDARY` 固定；不支持 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。
+- 数值/比较说明：非线性刚性体切线采用当前转动向量解析导数，按约化坐标每次装配精确更新从节点位置和展开系数，未包含约束二阶导数项（与旧程序逐次更新 MPC 系数语义一致）；C3D20R 积分点顺序与旧参考 3/4、7/8 不同，既有 `compare_solid_examples.py` 按单元平均应力比较；力块因官方参考 6 位有效数字与自由 REF 节点旧收敛残差使用新算例 `rel 2e-3/abs 2e-3` 容差，未放宽既有算例容差。

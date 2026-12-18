@@ -101,6 +101,7 @@ typedef struct CcxNlWorkspace {
     double *temperature_total;              /* 各节点当前总温度。 */
     int has_temperature;                    /* 是否读取了节点温度目标。 */
     int has_c3d8i;                          /* 模型是否包含 C3D8I 单元。 */
+    int has_rigid_body;                     /* NLGEOM 下是否启用有限转动刚性体。 */
     double committed_time;                  /* 上一个收敛增量结束时的分析步时间。 */
     double *external_global;                /* 参考构型全量外载荷。 */
     double *external_free;                  /* 参考构型自由方程外载荷。 */
@@ -150,6 +151,7 @@ void nl_mat3_transpose(double matrix[3][3], double result[3][3]);
 double nl_mat3_det(double matrix[3][3]);
 void nl_rotation_exp(const double rotation_vector[3], double result[3][3]);
 void nl_rotation_log(double rotation[3][3], double rotation_vector[3]);
+void nl_rigid_rotation_derivative(const double rotation_vector[3], double result[3][3], double derivative[3][3][3]);
 int nl_rotation_between(const double from[3], const double to[3], double result[3][3], CcxError *error);
 void nl_transform_vector_to_global(double axes[3][3], int node_count, const double *local_values, double *global_values);
 void nl_transform_matrix_to_local(double axes[3][3], int node_count, int dof_count, const double *global_matrix, double *local_matrix);

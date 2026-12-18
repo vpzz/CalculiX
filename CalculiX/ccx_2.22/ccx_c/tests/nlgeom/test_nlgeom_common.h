@@ -227,5 +227,9 @@ void test_stage127_anisotropic_creep_boundaries(void);
 void test_stage132_gap_analytical(void);
 void test_stage132_gap_nlgeom_solve(void);
 void test_stage132_gap_rejections(void);
+void test_stage136_nlgeom_rigid_kinematics(void);
+void test_stage136_nlgeom_rigid_solve(void);
+void test_stage136_nlgeom_rigid_small_rotation(void);
+void test_stage136_nlgeom_rigid_rejections(void);
 
 #endif /* TEST_NLGEOM_COMMON_H */

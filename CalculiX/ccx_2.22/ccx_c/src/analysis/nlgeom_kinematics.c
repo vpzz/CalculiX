@@ -190,6 +190,97 @@ void nl_rotation_log(double rotation[3][3],
 }
 
 /*
+ * 计算刚性体有限转动 Rodrigues 矩阵及其对转动向量的解析导数。
+ * rotation_vector：整体有限转动向量 w，模长为转角；
+ * result：输出旋转矩阵 R(w)=cos|w| I+sin|w|/|w| [w]x+(1-cos|w|)/|w|^2 w⊗w；
+ * derivative：输出三阶导数数组 dR[i][j][k]=∂R_ij/∂w_k，小转角采用
+ * 泰勒展开以避免除零和有效数字损失。
+ */
+void nl_rigid_rotation_derivative(const double rotation_vector[3],
+                                  double result[3][3],
+                                  double derivative[3][3][3])
+{
+    double w0 = rotation_vector[0];
+    double w1 = rotation_vector[1];
+    double w2 = rotation_vector[2];
+    double theta_squared = w0 * w0 + w1 * w1 + w2 * w2;
+    double theta = sqrt(theta_squared);
+    double c1;
+    double c2;
+    double c3;
+    double c4;
+    double c5;
+    double c6;
+    double skew[3][3];
+    int i;
+    int j;
+    int k;
+
+    if (theta < 0.01) {
+        double t4 = theta_squared * theta_squared;
+        double t6 = t4 * theta_squared;
+
+        c1 = 1.0 - theta_squared / 2.0 + t4 / 24.0 -
+             t6 / 720.0 + t4 * t4 / 40320.0;
+        c2 = 1.0 - theta_squared / 6.0 + t4 / 120.0 -
+             t6 / 5040.0 + t4 * t4 / 362880.0;
+        c3 = 0.5 - theta_squared / 24.0 + t4 / 720.0 -
+             t6 / 40320.0 + t4 * t4 / 3628800.0;
+        c4 = -c2;
+        c5 = -1.0 / 3.0 + theta_squared / 30.0 - t4 / 840.0 +
+             t6 / 45360.0;
+        c6 = -1.0 / 12.0 + theta_squared / 180.0 - t4 / 6720.0 +
+             t6 / 453600.0;
+    } else {
+        double sine = sin(theta);
+        double cosine = cos(theta);
+
+        c1 = cosine;
+        c2 = sine / theta;
+        c3 = (1.0 - cosine) / theta_squared;
+        c4 = -c2;
+        c5 = (theta * cosine - sine) / (theta_squared * theta);
+        c6 = (theta * sine - 2.0 + 2.0 * cosine) /
+             (theta_squared * theta_squared);
+    }
+    skew[0][0] = 0.0;
+    skew[0][1] = -w2;
+    skew[0][2] = w1;
+    skew[1][0] = w2;
+    skew[1][1] = 0.0;
+    skew[1][2] = -w0;
+    skew[2][0] = -w1;
+    skew[2][1] = w0;
+    skew[2][2] = 0.0;
+    for (i = 0; i < 3; ++i) {
+        for (j = 0; j < 3; ++j) {
+            result[i][j] =
+                ((i == j) ? c1 : 0.0) + c2 * skew[i][j] +
+                c3 * rotation_vector[i] * rotation_vector[j];
+            for (k = 0; k < 3; ++k) {
+                int delta_ij = (i == j) ? 1 : 0;
+                int delta_ik = (i == k) ? 1 : 0;
+                int delta_jk = (j == k) ? 1 : 0;
+                double epsilon = 0.0;
+
+                if (i != k && k != j && i != j) {
+                    epsilon = (((k - i + 3) % 3) == 1 &&
+                               ((j - k + 3) % 3) == 1) ? 1.0 : -1.0;
+                }
+                derivative[i][j][k] =
+                    c4 * rotation_vector[k] * delta_ij +
+                    c5 * rotation_vector[k] * skew[i][j] +
+                    c2 * epsilon +
+                    c6 * rotation_vector[k] * rotation_vector[i] *
+                        rotation_vector[j] +
+                    c3 * (delta_ik * rotation_vector[j] +
+                          delta_jk * rotation_vector[i]);
+            }
+        }
+    }
+}
+
+/*
  * 计算把单位向量 from 转到 to 的最小旋转矩阵。
  * from：起始单位向量；to：目标单位向量；result：输出旋转矩阵；error：错误对象。
  * 返回值：成功返回 CCX_OK，向量无效返回 CCX_ERR_MODEL。

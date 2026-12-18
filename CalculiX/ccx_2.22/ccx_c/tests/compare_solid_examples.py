@@ -846,6 +846,44 @@ def compare_total_force_block(case, ref_path, out_path):
           f"最大绝对差 {max_abs:.3e}")
 
 
+def compare_rigid_nlgeom_dat(case, ref_dir, out_dir):
+    """比较 beamrb/beamrb2 的 DAT 位移、单元平均应力与节点力块。
+
+    位移和应力沿用 compare_dat 的默认容差（位移 rel 1e-4/abs 1e-8，
+    单元平均应力 rel 1e-4/abs 5e-3）。节点力块中自由 REF/ROT 广义自由度
+    的官方参考含旧程序收敛残差（beamrb 节点 263 约 1.2e-3、beamrb2 极小
+    分量约 2e-4），且官方参考为 6 位有效数字；本实现收敛更紧，故力块采用
+    新算例容差 rel 2e-3/abs 2e-3，仅用于这两个新接入算例，不改变既有算例
+    容差和比较逻辑。
+    """
+    ref_path = ref_dir / f"{case}.dat.ref"
+    out_path = out_dir / f"{case}.dat"
+    compare_dat(case, ref_path, out_path)
+    ref_blocks = parse_dat_blocks(ref_path)
+    out_blocks = parse_dat_blocks(out_path)
+    if "forces" not in ref_blocks or "forces" not in out_blocks:
+        raise RuntimeError(".dat 缺少 forces 块")
+    ref_map = {node: values for node, values in ref_blocks["forces"]}
+    out_map = {node: values for node, values in out_blocks["forces"]}
+    if set(ref_map) != set(out_map):
+        raise RuntimeError(".dat forces 节点集合不一致")
+    max_abs = 0.0
+    max_rel = 0.0
+    for node in sorted(ref_map):
+        compare_number_lists(ref_map[node], out_map[node], 2.0e-3, 2.0e-3,
+                             f"{case} 节点 {node} 反力")
+        for ref_value, out_value in zip(ref_map[node], out_map[node]):
+            diff = abs(out_value - ref_value)
+            if diff > max_abs:
+                max_abs = diff
+            if abs(ref_value) > 1.0e-2:
+                rel = diff / abs(ref_value)
+                if rel > max_rel:
+                    max_rel = rel
+    print(f"PASS {case} .dat forces 块与官方参考一致："
+          f"最大绝对差 {max_abs:.3e}，显著值最大相对差 {max_rel:.3e}")
+
+
 def compare_dloadlin_i(case, ref_dir, out_dir):
     """比较 dloadlinI 的 forces、total force 和单元平均应力块。"""
     ref_path = ref_dir / f"{case}.dat.ref"
@@ -1037,6 +1075,8 @@ def main():
         elif case == "gap2":
             compare_gap_frd(case, ref_dir / f"{case}.frd.ref",
                             out_dir / f"{case}.frd")
+        elif case in ("beamrb", "beamrb2"):
+            compare_rigid_nlgeom_dat(case, ref_dir, out_dir)
         elif case in ("mohr1", "mohr2"):
             compare_mohr_frd(case, ref_dir / f"{case}.frd.ref",
                              out_dir / f"{case}.frd")

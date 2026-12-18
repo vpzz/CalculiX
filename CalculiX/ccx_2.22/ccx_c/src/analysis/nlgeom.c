@@ -691,6 +691,8 @@ static int nl_workspace_init(CcxNlWorkspace *workspace, const CcxModel *model,
     workspace->spec = spec;
     workspace->element_count = model->element_count;
     workspace->has_c3d8i = 0;
+    workspace->has_rigid_body =
+        (spec->nlgeom && model->rigid_body_count > 0) ? 1 : 0;
     for (i = 0; i < (size_t)model->element_count; ++i) {
         if (model->elements[i].type == CCX_ELEMENT_C3D8I) {
             workspace->has_c3d8i = 1;
@@ -726,7 +728,8 @@ static int nl_workspace_init(CcxNlWorkspace *workspace, const CcxModel *model,
         return error->code;
     }
     if (!model->pretension.defined && model->equation_count > 0 &&
-        ccx_model_has_nonzero_constraint(model)) {
+        ccx_model_has_nonzero_constraint(model) &&
+        !(spec->nlgeom && model->rigid_body_count > 0)) {
         free(dep_equation);
         free(mpc_state);
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
@@ -1684,7 +1687,7 @@ int ccx_analyze_geometric_static(const CcxModel *model,
                       "*TRANSFORM 暂不支持几何、材料或接触非线性静力分析");
         return error->code;
     }
-    if (model->rigid_body_count > 0) {
+    if (model->rigid_body_count > 0 && !spec->nlgeom) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "*RIGID BODY 暂不支持几何/材料/接触非线性静力分析");
         return error->code;

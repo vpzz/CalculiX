@@ -501,3 +501,8 @@
 
 - `*PHYSICAL CONSTANTS`：支持无空格别名 `*PHYSICALCONSTANTS`；仅支持 `NEWTON GRAVITY=数值`（大小写不敏感，允许 `NEWTON GRAVITY` 或 `NEWTONGRAVITY`，内部空白规范化删除），数值必须为正的有限数（支持 `D` 指数）；必须位于所有 `*STEP` 之前，步内/步后明确报错；不接受数据行（后续数据行报“不接受数据行”）；缺少选项、同一卡片重复选项、重复卡片、空值/非数值/非有限/零/负值明确报错；`ABSOLUTE ZERO=`、`STEFAN BOLTZMANN=` 明确报“尚不支持”，其他未知选项明确报“不支持选项”。
 - `*DLOAD` `NEWTON`：数据行严格为 `单元或集合,NEWTON` 恰好 2 字段（多余幅值/方向字段、缺字段明确报错）；不支持 `AMPLITUDE=`、`LOAD CASE=` 选项组合（`OP=NEW` 按既有规则明确拒绝尚未支持）；必须已在 `*STEP` 前定义正的 `*PHYSICAL CONSTANTS,NEWTON GRAVITY`；仅允许位于单分析步隐式线性 `*DYNAMIC`（DIRECT 或自适应增量；拒绝 `*STATIC`/`*VISCO`/`*DYNAMIC,EXPLICIT`/`STEP,NLGEOM`/模态/屈曲/稳态/模态动力/预载/多步/扰动），并拒绝与接触/绑定/预紧/刚性体/耦合/`*TRANSFORM` 组合；目标可为单元号或已定义非空集合，展开到每个目标单元并记录 `CCX_DLOAD_NEWTON`、`amplitude_index=-1`、`load_case=1`；目标必须为三维实体 `C3D4/C3D6/C3D8/C3D8R/C3D10/C3D15/C3D20/C3D20R`（`C3D8I`、梁/壳/桁架/连接/质量/GAP/二维/轴对称明确报错），目标材料必须有正的常值 `*DENSITY`（缺失/零/非正/温度相关明确报错）；未知单元/未知集合/空集合明确报错；同一单元多张重叠 NEWTON 卡片按严格规则明确拒绝（不叠加，不同单元/互斥集合允许多卡片）。历史关键字表原文保留。
+
+## 阶段136 `*RIGID BODY` 在 `*STEP,NLGEOM` 下关键字更新
+
+- `*RIGID BODY,NSET=...` / `*RIGID BODY,ELSET=...`（`REF NODE=`、`ROT NODE=` 必填）：线性和模态/屈曲/动力/预载路径保留既有小转动线性多点约束方程与错误边界；在单分析步 `*STEP,NLGEOM` 线弹性静力中，允许三维实体从节点并解释为有限转动约束 `u_node=u_ref+(R(w)-I)(X_node-X_ref)`，ROT 节点平移自由度 1～3 为整体有限转动向量，REF 节点坐标仍为转动中心。`NSET` 和 `ELSET` 均可（`ELSET` 仅三维实体单元）；REF/ROT 可为无单元连接独立节点并支持 `*BOUNDARY`（含非零指定位移/时间 ramp/振幅）和既有 `*CLOAD`/`*DLOAD`；允许既有 `*NODE PRINT/FILE` 与 `*EL PRINT/FILE` 分量。
+- NLGEOM 支持范围与拒绝：仅单分析步线弹性静力、单个刚性体、三维实体从节点（`C3D4/C3D6/C3D8/C3D8R/C3D10/C3D15/C3D20/C3D20R`）、全部模型单元为三维实体、常值各向同性线弹性材料；`REF NODE` 与 `ROT NODE` 不得相同；梁/壳带转动从节点、二维/轴对称、非三维实体单元、`C3D8I`、材料非线性、接触/绑定（含 TIED 相互作用）、预紧、`*TRANSFORM`、`*COUPLING`/`*DISTRIBUTING`、温度载荷、多分析步/预载/扰动、动力/模态/屈曲/稳态/`*VISCO`/显式动力、多个 `*RIGID BODY`、其他多点约束/方程组合均明确报错；从节点依赖自由度被 `*BOUNDARY` 固定仍明确报错。历史关键字表原文保留。

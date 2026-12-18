@@ -103,6 +103,10 @@ int main(int argc, char *argv[])
     test_stage132_gap_analytical();
     test_stage132_gap_nlgeom_solve();
     test_stage132_gap_rejections();
+    test_stage136_nlgeom_rigid_kinematics();
+    test_stage136_nlgeom_rigid_solve();
+    test_stage136_nlgeom_rigid_small_rotation();
+    test_stage136_nlgeom_rigid_rejections();
     if (g_nl_failures == 0) {
         printf("几何非线性测试通过：%d 项检查\n", g_nl_checks);
     } else {
