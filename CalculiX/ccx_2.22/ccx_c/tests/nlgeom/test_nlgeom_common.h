@@ -224,5 +224,8 @@ void test_nlgeom_zero_free_contact(void);
 void test_nlgeom_anisotropic_expansion_rejections(void);
 void test_stage126_anisotropic_plastic_boundaries(void);
 void test_stage127_anisotropic_creep_boundaries(void);
+void test_stage132_gap_analytical(void);
+void test_stage132_gap_nlgeom_solve(void);
+void test_stage132_gap_rejections(void);
 
 #endif /* TEST_NLGEOM_COMMON_H */

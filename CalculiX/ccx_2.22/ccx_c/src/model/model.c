@@ -513,6 +513,13 @@ int ccx_model_add_element_typed(CcxModel *model, ccx_int id, CcxElementType type
     element->dashpot_dof2 = 0;
     element->mass_defined = 0;
     element->mass_value = 0.0;
+    element->gap_defined = 0;
+    element->gap_clearance = 0.0;
+    element->gap_normal[0] = 0.0;
+    element->gap_normal[1] = 0.0;
+    element->gap_normal[2] = 0.0;
+    element->gap_stiffness = 0.0;
+    element->gap_infinity_force = 0.0;
     element->removed = 0;
     return CCX_OK;
 }

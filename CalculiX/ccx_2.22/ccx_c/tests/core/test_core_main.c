@@ -128,6 +128,8 @@ int main(int argc, char **argv)
     test_stage130_contact_damping_parser_errors();
     test_stage131_model_change_parser_positive();
     test_stage131_model_change_parser_errors();
+    test_stage132_gap_parser_positive();
+    test_stage132_gap_parser_errors();
     if (g_failures != 0) {
         fprintf(stderr, "模块测试失败：%d/%d 项检查未通过\n", g_failures,
                 g_checks);

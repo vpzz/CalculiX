@@ -58,7 +58,12 @@ static const CcxElementTypeInfo element_type_table[] = {
      * C3D8I 输入仍为 8 个角节点；解析完成后为每个单元生成 3 个中心
      * 内部不协调模式节点，因此展开后的单元拓扑为 11 个节点。
      */
-    {"C3D8I", CCX_ELEMENT_C3D8I, CCX_SHAPE_HEX8, CCX_CATEGORY_SOLID, 3, 8, 3, 8, 6, 4}
+    {"C3D8I", CCX_ELEMENT_C3D8I, CCX_SHAPE_HEX8, CCX_CATEGORY_SOLID, 3, 8, 3, 8, 6, 4},
+    /*
+     * GAPUNI 为二节点单轴间隙单元，无转动、无质量、无积分点和截面；
+     * 其参数由 *GAP 卡片定义。
+     */
+    {"GAPUNI", CCX_ELEMENT_GAPUNI, CCX_SHAPE_TRUSS, CCX_CATEGORY_GAP, 1, 2, 3, 0, 0, 0}
 };
 
 /*

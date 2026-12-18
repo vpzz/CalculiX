@@ -1215,6 +1215,161 @@ static int mass_node_geometry_class(const CcxModel *model,
  * model：模型；spec：分析请求；error：错误对象。
  * 返回值：模型有效返回 CCX_OK，否则返回相应错误码。
  */
+/*
+ * 校验 GAPUNI 间隙单元及其 *STEP,NLGEOM 线弹性静力使用范围。
+ * model：模型；spec：分析请求；error：错误对象。
+ * 返回值：无 GAP 或组合合法返回 CCX_OK；分析类型不支持、与其他非线性/
+ * 接触/绑定/预紧/变换/温度/耦合组合，或 GAP 参数无效时返回相应错误码。
+ */
+static int analysis_validate_gap_model(const CcxModel *model,
+                                       const CcxAnalysisSpec *spec,
+                                       CcxError *error)
+{
+    size_t i;
+    int has_gap = 0;
+    int has_tied_interaction = 0;
+
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        const CcxElement *element = &model->elements[i];
+        const CcxElementTypeInfo *info;
+
+        if (element->removed) {
+            continue;
+        }
+        info = ccx_element_type_info(element->type);
+        if (info == NULL) {
+            continue;
+        }
+        if (info->category == CCX_CATEGORY_GAP) {
+            has_gap = 1;
+        } else if (element->gap_defined) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "*GAP 定义只能赋予 GAPUNI 单元：%" PRId64,
+                          element->id);
+            return error->code;
+        }
+    }
+    if (!has_gap) {
+        return CCX_OK;
+    }
+    if (!spec->has_static || !spec->nlgeom || spec->has_dynamic ||
+        spec->has_frequency || spec->has_buckle ||
+        spec->has_modal_dynamic || spec->has_steady_state ||
+        spec->has_visco || spec->has_preload || spec->perturbation ||
+        spec->step_count > 1) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "GAPUNI 仅支持单分析步 *STEP,NLGEOM 线弹性静力分析");
+        return error->code;
+    }
+    if (ccx_model_has_material_nonlinearity(model)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "GAPUNI 不支持与材料非线性组合");
+        return error->code;
+    }
+    for (i = 0; i < (size_t)model->interaction_count; ++i) {
+        if (model->interactions[i].behavior_tied) {
+            has_tied_interaction = 1;
+            break;
+        }
+    }
+    if (model->contact_pair_count > 0 || model->tie_count > 0 ||
+        has_tied_interaction) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "GAPUNI 不支持与接触或绑定组合");
+        return error->code;
+    }
+    if (model->pretension.defined) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "GAPUNI 不支持与 *PRE-TENSION SECTION 组合");
+        return error->code;
+    }
+    if (ccx_model_has_transforms(model)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "GAPUNI 不支持与 *TRANSFORM 组合");
+        return error->code;
+    }
+    if (spec->temperature_count > 0) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "GAPUNI 不支持与温度载荷组合");
+        return error->code;
+    }
+    if (model->rigid_body_count > 0 ||
+        model->coupling_definition_count > 0 ||
+        model->distributing_coupling_count > 0) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "GAPUNI 不支持与 *RIGID BODY、*COUPLING 或 *DISTRIBUTING "
+                      "组合");
+        return error->code;
+    }
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        const CcxElement *element = &model->elements[i];
+        const CcxElementTypeInfo *info;
+        double norm_squared;
+        int k;
+
+        if (element->removed) {
+            continue;
+        }
+        info = ccx_element_type_info(element->type);
+        if (info == NULL || info->category != CCX_CATEGORY_GAP) {
+            continue;
+        }
+        if (!element->gap_defined) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "GAPUNI 单元缺少 *GAP 定义：%" PRId64, element->id);
+            return error->code;
+        }
+        if (element->node_count != 2) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "GAPUNI 单元节点数量无效：%" PRId64, element->id);
+            return error->code;
+        }
+        if (element->section_index != CCX_INDEX_NONE ||
+            element->spring_defined || element->dashpot_defined ||
+            element->mass_defined) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "GAPUNI 单元不接受 *SOLID SECTION、*SPRING、"
+                          "*DASHPOT 或 *MASS 定义：%" PRId64, element->id);
+            return error->code;
+        }
+        if (!isfinite(element->gap_clearance)) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "GAPUNI 初始间隙无效：%" PRId64, element->id);
+            return error->code;
+        }
+        norm_squared = 0.0;
+        for (k = 0; k < 3; ++k) {
+            if (!isfinite(element->gap_normal[k])) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "GAPUNI 法向分量为非有限数：%" PRId64,
+                              element->id);
+                return error->code;
+            }
+            norm_squared += element->gap_normal[k] * element->gap_normal[k];
+        }
+        if (!(norm_squared > 0.0) || !isfinite(norm_squared)) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "GAPUNI 法向向量不能为零：%" PRId64, element->id);
+            return error->code;
+        }
+        if (!(element->gap_stiffness > 0.0) ||
+            !isfinite(element->gap_stiffness)) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "GAPUNI 弹簧常数必须为正的有限数：%" PRId64,
+                          element->id);
+            return error->code;
+        }
+        if (!(element->gap_infinity_force > 0.0) ||
+            !isfinite(element->gap_infinity_force)) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "GAPUNI 大间隙极限力必须为正的有限数：%" PRId64,
+                          element->id);
+            return error->code;
+        }
+    }
+    return CCX_OK;
+}
+
 int ccx_analysis_validate_model(const CcxModel *model,
                                 const CcxAnalysisSpec *spec,
                                 CcxError *error)
@@ -1236,6 +1391,9 @@ int ccx_analysis_validate_model(const CcxModel *model,
     }
     if (model->element_count == 0) {
         ccx_error_set(error, CCX_ERR_INPUT, 0, "模型中没有单元");
+        return error->code;
+    }
+    if (analysis_validate_gap_model(model, spec, error) != CCX_OK) {
         return error->code;
     }
     if (spec->el_file_sdv && !ccx_model_has_material_nonlinearity(model)) {
@@ -1605,6 +1763,9 @@ int ccx_analysis_validate_model(const CcxModel *model,
             }
             continue;
         }
+        if (info->category == CCX_CATEGORY_GAP) {
+            continue;
+        }
         if (element->section_index < 0 ||
             element->section_index >= model->section_count) {
             ccx_error_set(error, CCX_ERR_INPUT, 0, "单元缺少截面：%" PRId64,
@@ -1792,6 +1953,11 @@ int ccx_analysis_validate_model(const CcxModel *model,
         }
         section = NULL;
         material = NULL;
+        if (info->category == CCX_CATEGORY_GAP) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "GAPUNI 单元不支持分布载荷：%" PRId64, element->id);
+            return error->code;
+        }
         if (info->category != CCX_CATEGORY_MASS) {
             section = &model->sections[element->section_index];
             material = &model->materials[section->material_index];
@@ -2068,6 +2234,17 @@ int ccx_analysis_build_active_mask(const CcxModel *model,
             mask[base + 0] = 1;
             mask[base + 1] = 1;
             mask[base + 2] = 1;
+            continue;
+        }
+        if (info->category == CCX_CATEGORY_GAP) {
+            int node_pos;
+            int k;
+            for (node_pos = 0; node_pos < element->node_count; ++node_pos) {
+                size_t base = (size_t)element->node_index[node_pos] * 6;
+                for (k = 0; k < 3; ++k) {
+                    mask[base + (size_t)k] = 1;
+                }
+            }
             continue;
         }
         for (j = 0; j < element->node_count; ++j) {

@@ -103,7 +103,8 @@ typedef enum CcxBlock {
     BLOCK_MEMBRANE_SECTION,
     BLOCK_CONTROLS,
     BLOCK_PRE_TENSION_SECTION,
-    BLOCK_TRANSFORM
+    BLOCK_TRANSFORM,
+    BLOCK_GAP
 } CcxBlock;
 
 /*
@@ -229,6 +230,7 @@ typedef struct CcxParserState {
     int distributing_rotational_mask;                     /* *DISTRIBUTING 选择的转动自由度位掩码。 */
     char coupling_name[CCX_NAME_MAX];                     /* *COUPLING 约束名。 */
     char property_elset[CCX_NAME_MAX];                    /* 当前 SPRING、DASHPOT 或 MASS 属性的单元集合名。 */
+    char gap_elset[CCX_NAME_MAX];                         /* 当前 *GAP 引用的单元集合名。 */
     int connection_has_dofs;                              /* SPRING1/2、DASHPOT1/2 是否已读自由度行。 */
     int connection_dof1;                                  /* 当前连接单元第一方向自由度。 */
     int connection_dof2;                                  /* 当前连接单元第二方向自由度。 */
@@ -391,6 +393,8 @@ int parse_dashpot_data(CcxParserState *state, char *fields[], int count);
 int finish_dashpot_block(CcxParserState *state, size_t line);
 void dashpot_parser_reset(CcxParserState *state);
 int parse_mass_data(CcxParserState *state, char *fields[], int count);
+int parse_gap_data(CcxParserState *state, char *fields[], int count);
+int handle_gap(CcxParserState *state, const CcxKeyword *keyword);
 int parse_frequency_data(CcxParserState *state, char *fields[], int count);
 int parse_buckle_data(CcxParserState *state, char *fields[], int count);
 int parse_static_data(CcxParserState *state, char *fields[], int count);

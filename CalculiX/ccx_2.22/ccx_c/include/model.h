@@ -124,6 +124,11 @@ typedef struct CcxElement {
     int dashpot_dof2;                             /* DASHPOT2 第二节点自由度。 */
     int mass_defined;                             /* 是否已由 *MASS 定义点质量。 */
     double mass_value;                            /* 点质量值（已按全模型约定保存）。 */
+    int gap_defined;                              /* 是否已由 *GAP 定义间隙参数。 */
+    double gap_clearance;                         /* 初始间隙 clearance（可正可负）。 */
+    double gap_normal[3];                         /* 固定法向向量 nx、ny、nz（按输入使用）。 */
+    double gap_stiffness;                         /* 间隙弹簧常数 k。 */
+    double gap_infinity_force;                    /* 大间隙/张拉极限力 F_inf。 */
     int removed;                                  /* 1 表示预紧梁单元已从活动模型移除。 */
 } CcxElement;
 
@@ -1081,6 +1086,10 @@ int ccx_model_element_dashpot_coefficient(const CcxModel *model,
                                           CcxError *error);
 int ccx_model_set_mass(CcxModel *model, const char *elset_name,
                        double mass, CcxError *error);
+int ccx_model_set_gap(CcxModel *model, const char *elset_name,
+                      double clearance, const double normal[3],
+                      double stiffness, double infinity_force,
+                      CcxError *error);
 int ccx_model_add_constraint(CcxModel *model, ccx_int node_index, int first_dof,
                              int last_dof, double value,
                              ccx_int amplitude_index, CcxError *error);

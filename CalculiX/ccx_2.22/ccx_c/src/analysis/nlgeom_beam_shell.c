@@ -522,6 +522,9 @@ int nl_element_internal(const CcxNlElementCache *cache,
         return nl_connection_internal(cache, u_local, f_local, k_local,
                                       temperature, error);
     }
+    if (category == CCX_CATEGORY_GAP) {
+        return nl_gap_internal(cache, u_local, f_local, k_local, error);
+    }
     ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "几何非线性单元类别不支持");
     return error->code;
 }

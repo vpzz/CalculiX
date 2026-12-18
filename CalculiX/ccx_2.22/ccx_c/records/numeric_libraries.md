@@ -1006,3 +1006,8 @@
 
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；仍仅使用 SPOOLES、ARPACK 与 C 标准库。模型变更仅通过新增 `ccx_analysis_spec_append_contact_change`/`ccx_analysis_spec_clear_contact_changes` 动态增长/复位记录数组，并在 `ccx_eigen_assemble_contact_tangent` 中调用 `ccx_contact_workspace_set_pair_disabled` 设置既有接触工作区禁用标志，复用既有接触切线装配与稀疏条目投影；无新求解器、迭代器或外部依赖。
 - 内存与所有权：`CcxAnalysisSpec` 新增接触对变更数组（容量动态翻倍、`ccx_analysis_spec_free` 释放并清零）；接触工作区接触对/绑定缓存新增标量禁用标志与绑定缓存索引，仍由既有 `ccx_contact_workspace_free` 管理；索引/计数保持 64 位整数、实数 double、字节数 `size_t`；新增 Python 逻辑仅复用既有比较脚本标准库。
+
+## 阶段132 GAPUNI 数值实现登记
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；仍仅使用 SPOOLES、ARPACK 与 C 标准库。新增 `src/analysis/nlgeom_gap.c`（117 行）仅使用 `atan`/`fabs`/`isfinite` 与既有 NLGEOM 装配/稀疏求解框架，提供解析一致切线而非数值差分；新增 `src/model/model_gap.c`（103 行）与 `src/input/input_gap.c`（96 行）仅做参数/集合校验与字段解析，复用 `ccx_parse_double` 与既有逗号空字段切分；无新通用求解器或迭代线性求解器。
+- 内存与所有权：`CcxElement` 仅增加标量/3 分量字段，不新增动态数组；`CcxNlElementCache` 复用既有局部数组与自由度映射；索引/计数保持 64 位整数、实数 double、字节数 `size_t`；新增 Python 仅扩展既有比较脚本标准库逻辑。

@@ -514,6 +514,7 @@ static int finish_block(CcxParserState *state)
     case BLOCK_CONTACT_PAIR:
     case BLOCK_TIE:
     case BLOCK_TRANSFORM:
+    case BLOCK_GAP:
         if (state->block_data_count != 1) {
             ccx_error_set(state->error, CCX_ERR_INPUT, line,
                           "关键字 %s 需要且只能有一行数据",
@@ -1187,7 +1188,7 @@ static int process_data_line(CcxParserState *state, char *line)
         }
         return status;
     }
-    if (state->block == BLOCK_BOUNDARY ||
+    if (state->block == BLOCK_BOUNDARY || state->block == BLOCK_GAP ||
         (state->block == BLOCK_CONTROLS &&
          state->spec->controls_line_search_defined &&
          strchr(line, ',') != NULL)) {
@@ -1391,6 +1392,9 @@ static int process_data_line(CcxParserState *state, char *line)
         break;
     case BLOCK_MASS:
         status = parse_mass_data(state, fields, count);
+        break;
+    case BLOCK_GAP:
+        status = parse_gap_data(state, fields, count);
         break;
     default:
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
@@ -1609,6 +1613,8 @@ static int process_keyword_line(CcxParserState *state, char *line)
         status = handle_dashpot(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*MASS")) {
         status = handle_mass(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*GAP")) {
+        status = handle_gap(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*END STEP")) {
         status = handle_end_step(state, &keyword);
     } else {
@@ -2036,6 +2042,15 @@ static int validate_final_state(CcxParserState *state)
                 !isfinite(state->model->elements[i].mass_value)) {
                 ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                               "点质量单元质量无效：%" PRId64,
+                              state->model->elements[i].id);
+                return state->error->code;
+            }
+            continue;
+        }
+        if (info->category == CCX_CATEGORY_GAP) {
+            if (!state->model->elements[i].gap_defined) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "GAPUNI 单元缺少 *GAP 定义：%" PRId64,
                               state->model->elements[i].id);
                 return state->error->code;
             }

@@ -371,7 +371,8 @@ int nl_build_element_cache(const CcxModel *model, ccx_int element_index,
     }
     cache->length_scale = fmax(1.0, max_extent);
     if (info->category == CCX_CATEGORY_SPRING ||
-        info->category == CCX_CATEGORY_DASHPOT) {
+        info->category == CCX_CATEGORY_DASHPOT ||
+        info->category == CCX_CATEGORY_GAP) {
         return CCX_OK;
     }
     cache->section = &model->sections[element->section_index];

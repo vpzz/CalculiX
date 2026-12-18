@@ -934,6 +934,11 @@ int handle_solid_section(CcxParserState *state,
                       "MASS 点质量单元不需要也不接受 *SOLID SECTION");
         return state->error->code;
     }
+    if (info->category == CCX_CATEGORY_GAP) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "GAPUNI 间隙单元不接受 *SOLID SECTION，请使用 *GAP 定义参数");
+        return state->error->code;
+    }
     if (info->category != CCX_CATEGORY_SOLID &&
         info->category != CCX_CATEGORY_TRUSS &&
         info->category != CCX_CATEGORY_DCOUP) {

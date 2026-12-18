@@ -985,3 +985,9 @@
 
 - 支持范围：仅 `*MODEL CHANGE,TYPE=CONTACT PAIR,REMOVE/ADD`，仅位于频率/扰动频率分析步；支持同一分析步多个卡片与多个接触对、同一接触对以最后一条为准、模型变更位于分析类型关键字前后、`TYPE=CONTACT PAIR`/`TYPE=CONTACTPAIR` 别名与大小写不敏感；数据行必须为两字段“从面,主面”且接触对须在模型中已定义（从面在前、主面在后）；禁用效果覆盖节点面、面面、TIED 与 tied_patch 接触对切线及 TIED 绑定切线。
 - 明确拒绝/未实现：`TYPE=ELEMENT`、`ADD=WITH STRAIN`、`MECHSTRAINTORESIDUAL`、未知/重复/空选项、步外或 `*END STEP` 后定义、缺失/多行/字段数错误/空字段/未知面/未知接触对/主从顺序反向、含模型变更的分析步后继续下一分析步（不支持跨分析步持久模型变更）、`*STATIC`/`*DYNAMIC`/`*VISCO`/`*MODAL DYNAMIC`/`*STEADY STATE DYNAMICS`/`*BUCKLE` 等非频率步中的模型变更；普通 `*FREQUENCY` 忽略接触切线效果，模态动力/稳态中的模型变更不支持；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。
+
+## 阶段132 GAPUNI 间隙单元限制
+
+- 支持范围：仅二节点 `GAPUNI` 单轴间隙单元与单行 `*GAP` 定义，且仅用于单分析步 `*STEP,NLGEOM` 线弹性静力（可与既有实体/桁架/梁/壳/薄膜等线弹性单元组合）；`*GAP` 仅支持 `ELSET=`，字段 5 按旧程序忽略，法向按输入值使用不归一化，弹簧常数缺省 1e12、大间隙极限力缺省 1e-3。
+- 明确拒绝/未实现：非 NLGEOM 线性静力、模态/频率、屈曲、动力、模态动力、稳态频响、`*VISCO`、多分析步/预载/扰动、材料非线性、接触/绑定（含 TIED 相互作用）、预紧、`*TRANSFORM`、温度载荷、刚性体、耦合/分布耦合；`*GAP` 步内/步后、缺少/未知/空/含非 GAPUNI 集合、未知/重复/空选项、缺数据/多行/字段数 <4 或 >7、非数值/非有限、零法向、`k<=0`、`F_inf<=0`、重复定义均明确报错；GAPUNI 上使用 `*SOLID SECTION`/`*SPRING`/`*DASHPOT`/`*MASS` 或缺少 `*GAP` 明确报错；分布载荷不作用于 GAPUNI。
+- 官方跳过原因：`gap2` 已接入自动比较（2 项 PASS）；`gap.inp` 因两步 NLGEOM 及 GAPUNI 集合 `G1` 使用 `*SOLID SECTION` 明确报错，未接入；FRD 材料头未登记 GAP 假材料（仅比较节点/结果数值）；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。

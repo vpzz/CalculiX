@@ -152,19 +152,41 @@ int nl_prepare_result(CcxNlWorkspace *workspace,
                 workspace->u_global[i * 6 + 3 + (size_t)j];
         }
     }
-    for (i = 0; i < global_dof_count; ++i) {
-        size_t node = i / 6;
-        size_t component = i % 6;
-        double reaction = workspace->internal_global[i] -
-                          workspace->external_global[i];
-        if (component < 3) {
-            result->reactions[node * 3 + component] = reaction;
-            if (result->internal_forces != NULL) {
-                result->internal_forces[node * 3 + component] =
-                    workspace->internal_global[i];
+    {
+        int has_gap = 0;
+
+        for (i = 0; i < (size_t)model->element_count; ++i) {
+            const CcxElement *element = &model->elements[i];
+            const CcxElementTypeInfo *info =
+                ccx_element_type_info(element->type);
+
+            if (!element->removed && info != NULL &&
+                info->category == CCX_CATEGORY_GAP) {
+                has_gap = 1;
+                break;
             }
-        } else {
-            result->reaction_moments[node * 3 + (component - 3)] = reaction;
+        }
+        for (i = 0; i < global_dof_count; ++i) {
+            size_t node = i / 6;
+            size_t component = i % 6;
+            /*
+             * 含 GAPUNI 模型按官方 RF 内部力口径输出：加载自由节点等于
+             * 所施加外载、固定节点等于支反力，与 FRD FORC 块一致。
+             */
+            double reaction = has_gap
+                                  ? workspace->internal_global[i]
+                                  : workspace->internal_global[i] -
+                                        workspace->external_global[i];
+            if (component < 3) {
+                result->reactions[node * 3 + component] = reaction;
+                if (result->internal_forces != NULL) {
+                    result->internal_forces[node * 3 + component] =
+                        workspace->internal_global[i];
+                }
+            } else {
+                result->reaction_moments[node * 3 + (component - 3)] =
+                    reaction;
+            }
         }
     }
     if (model->pretension.defined) {
@@ -240,7 +262,8 @@ int nl_collect_element_results(CcxNlWorkspace *workspace,
         }
 
         if (info->category == CCX_CATEGORY_SPRING ||
-            info->category == CCX_CATEGORY_DASHPOT) {
+            info->category == CCX_CATEGORY_DASHPOT ||
+            info->category == CCX_CATEGORY_GAP) {
             continue;
         }
         nl_element_global_dofs(element, global_dof);

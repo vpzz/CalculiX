@@ -165,5 +165,7 @@ void test_stage130_contact_damping_parser_positive(void);
 void test_stage130_contact_damping_parser_errors(void);
 void test_stage131_model_change_parser_positive(void);
 void test_stage131_model_change_parser_errors(void);
+void test_stage132_gap_parser_positive(void);
+void test_stage132_gap_parser_errors(void);
 
 #endif /* TEST_CORE_COMMON_H */

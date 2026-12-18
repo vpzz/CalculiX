@@ -1074,3 +1074,9 @@
 - 模型变更仅作用于包含 `*MODEL CHANGE` 的分析步（本阶段仅接受频率/扰动频率步）；普通 `*FREQUENCY` 按旧程序语义忽略接触与绑定刚度，因此模型变更被解析校验但不改变特征值问题；`*STEP,PERTURBATION *FREQUENCY` 参考状态及三步 `*FREQUENCY → *STEP,NLGEOM *STATIC → *STEP,PERTURBATION *FREQUENCY` 的最终频率步按变更后的活动接触对装配线性化切线刚度。
 - 禁用接触对在接触工作区保留几何与预载状态记录顺序，但在装配阶段跳过其全部残差内力、切线刚度及关联 TIED 绑定切线；`REMOVE` 后 `ADD` 重新启用，同一接触对多次出现以最后一条为准。全部接触对禁用时特征值问题与无接触模型一致（仍按原模型质量和单元/预载切线求解）。
 - 预载三步序列中 `REMOVE` 仅在最终扰动频率步生效，前两步静力预载位移/应力结果与接触状态完全不变；`eigen_contact_restore_preload` 对禁用对仍消费 `contact_statuses` 偏移并校验 `pair_index`/从节点顺序，避免后续启用接触对的状态错位。预载 `LINEAR` 面面接触移除后特征值显著下降，`TIED` 接触对移除后与无接触参考状态一致。
+
+## 阶段132 GAPUNI 间隙单元物理与数值约定
+
+- 本构与符号：固定法向 `n`（按输入原值使用、不归一化、不随几何更新）与初始间隙 `clearance`，`overclosure=-clearance-n·(u2-u1)`，其中 `u1`、`u2` 为两节点当前总位移；`eps=pi*F_inf/k`，`N=k*overclosure*(0.5+atan(overclosure/eps)/pi)`。内力节点 1 为 `+N*n`、节点 2 为 `-N*n`，与旧程序 `fk=-k*overclosure*(0.5+atan/pi)` 后 `fnl(1)=-fk*n`、`fnl(2)=fk*n` 及项目 `residual=internal-external` 约定一致：过盈（`overclosure>0`）时两节点受推开方向的内力分布为节点 1 沿 `+n`、节点 2 沿 `-n`；大间隙（`overclosure<0` 很大）时 `N→-F_inf`，提供有限张拉极限。
+- 一致切线：`dN/doverclosure=c2=k*((0.5+atan(overclosure/eps)/pi)+overclosure/(pi*eps*(1+(overclosure/eps)^2)))`；局部 6x6 平移切线块为 `[[c2*n⊗n,-c2*n⊗n],[-c2*n⊗n,c2*n⊗n]]`，`overclosure=0` 时 `phi=0.5`、`c2=k/2`；公式仅依赖相对位移沿固定 `n` 的投影，无几何附加项。单元无质量、无材料历史、无积分点应力/应变/能量输出。
+- 非线性静力装配与结果：`GAPUNI` 在 NLGEOM 路径仅激活两节点 3 个平移自由度（不含转动）；单元缓存跳过截面/材料解析；内力/切线按 `nl_element_internal` 累加进 `internal_global` 与稀疏切线；`*CLOAD`、`*BOUNDARY` 与既有实体/桁架/梁/壳等线弹性单元可组合。含 GAPUNI 模型结果 `internal_forces` 与 `reactions` 均取 `internal_global`（官方 RF 内部力口径：加载自由节点等于外载、固定节点等于支反力，其余 NLGEOM 模型保持既有 `reactions=internal-external` 不变）；静态 FRD `FORC` 沿用 `reactions` 输出（含 GAPUNI 模型时等于 `internal_global`），使官方 `gap2` 固定底节点 `+0.25`、加载顶节点 `-0.25`、自由界面节点残差近零（本实现约 `2e-12`）与参考一致。官方 `gap2` 位移/内力与参考最大绝对差分别为 `3.000e-11`/`2.783e-06`。

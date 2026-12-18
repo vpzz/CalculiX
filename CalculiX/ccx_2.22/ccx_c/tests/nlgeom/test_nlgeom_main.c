@@ -100,6 +100,9 @@ int main(int argc, char *argv[])
     test_stage115_nlgeom_c3d8i();
     test_stage126_anisotropic_plastic_boundaries();
     test_stage127_anisotropic_creep_boundaries();
+    test_stage132_gap_analytical();
+    test_stage132_gap_nlgeom_solve();
+    test_stage132_gap_rejections();
     if (g_nl_failures == 0) {
         printf("几何非线性测试通过：%d 项检查\n", g_nl_checks);
     } else {

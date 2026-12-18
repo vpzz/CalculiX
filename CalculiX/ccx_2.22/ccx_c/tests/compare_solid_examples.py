@@ -883,6 +883,46 @@ def compare_frequency_table(case, ref_path, out_path):
           f"最大绝对差 {max_abs:.3e}，显著值最大相对差 {max_rel:.3e}")
 
 
+def compare_gap_frd(case, ref_path, out_path):
+    """比较 gap2 的 FRD 位移与节点内力块（FORC）。
+
+    位移沿用默认容差 rel 1e-4 / abs 1e-8。官方 FORC 参考在自由界面节点
+    保留约 2.8e-6 的非线性收敛残差，本实现收敛残差约 1e-12；固定与加载
+    节点力均为 0.25，故 FORC 采用 rel 1e-6 / abs 1e-5 的新算例容差，
+    既有算例容差与比较逻辑不变。
+    """
+    ref_nodes, ref_results = parse_frd(ref_path)
+    out_nodes, out_results = parse_frd(out_path)
+    if set(ref_nodes) != set(out_nodes):
+        raise RuntimeError(f"{case} FRD 网格节点集合不一致")
+    for block_name, rel_tol, abs_tol in (("DISP", 1.0e-4, 1.0e-8),
+                                         ("FORC", 1.0e-6, 1.0e-5)):
+        if block_name not in ref_results or block_name not in out_results:
+            raise RuntimeError(f"{case} FRD 缺少 {block_name} 块")
+        ref_map = ref_results[block_name]
+        out_map = out_results[block_name]
+        if set(ref_map) != set(out_map):
+            raise RuntimeError(f"{case} FRD {block_name} 节点集合不一致")
+        max_abs = 0.0
+        max_rel = 0.0
+        for node in sorted(ref_map):
+            compare_number_lists(ref_map[node], out_map[node], abs_tol,
+                                 rel_tol,
+                                 f"{case} FRD 节点 {node} {block_name}")
+            for ref_value, out_value in zip(ref_map[node], out_map[node]):
+                diff = abs(out_value - ref_value)
+                if diff > max_abs:
+                    max_abs = diff
+                rel_threshold = (1.0e-8 if block_name == "DISP"
+                                 else 1.0e-4)
+                if abs(ref_value) > rel_threshold:
+                    rel = diff / abs(ref_value)
+                    if rel > max_rel:
+                        max_rel = rel
+        print(f"PASS {case} .frd {block_name} 与官方参考一致："
+              f"最大绝对差 {max_abs:.3e}，显著值最大相对差 {max_rel:.3e}")
+
+
 def compare_frd_direct(case, ref_path, out_path):
     """按相同节点号直接比较 FRD 节点位移和应力/应变块（无厚度层聚合）。"""
     ref_nodes, ref_results = parse_frd(ref_path)
@@ -951,6 +991,9 @@ def main():
             compare_plane_frd_displacement(
                 case, ref_dir / f"{case}.frd.ref",
                 out_dir / f"{case}.frd")
+        elif case == "gap2":
+            compare_gap_frd(case, ref_dir / f"{case}.frd.ref",
+                            out_dir / f"{case}.frd")
         else:
             compare_dat(case, ref_dir / f"{case}.dat.ref",
                         out_dir / f"{case}.dat")

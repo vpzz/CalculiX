@@ -935,6 +935,12 @@ static int add_section_oriented_impl(CcxModel *model, const char *elset_name,
                           model->elements[element_index].id);
             return error->code;
         }
+        if (info->category == CCX_CATEGORY_GAP) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "GAPUNI 间隙单元不接受 *SOLID SECTION，请使用 *GAP："
+                          "%" PRId64, model->elements[element_index].id);
+            return error->code;
+        }
         if (info->category == CCX_CATEGORY_DCOUP) {
             if (orientation_index != CCX_INDEX_NONE) {
                 ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
