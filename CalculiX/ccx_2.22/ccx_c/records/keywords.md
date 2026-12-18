@@ -433,3 +433,8 @@
 
 - `*EL PRINT`：新增接受 `GLOBAL=YES` 与 `GLOBAL=NO`（大小写不敏感；空值由通用选项解析报 “关键字选项必须为 名称=值 形式”，其他值报 “GLOBAL 仅支持 YES 或 NO”）；`ELSET=`、`FREQUENCY=`、`TOTALS=` 规则不变，`el_print_global` 写入 `CcxAnalysisSpec`、预载快照 `CcxPreloadPrintSpec` 与模态动力步骤快照 `CcxModalDynamicStep` 并在新 `*STEP` 复位为 0。对复合壳：缺省（0）与 `GLOBAL=NO` 输出逐层点层材料局部结果并附 20 字符层标识，`GLOBAL=YES` 输出整体结果无标识；显式 `GLOBAL=NO` 作用于非复合壳单元（含实体/非复合壳等）时明确报错。
 - `*SHELL SECTION,COMPOSITE` 逐层结果语义：第 2 字段积分点数仍只校验保存，不改变每层固定 2 个厚度 Gauss 点（旧程序壳展开语义）；层按输入顺序自底向上、层中心 `z` 相对总厚度中面；`*EL PRINT` 的 `S/E/ME` 按层主序、厚度下侧/上侧、面内规则顺序逐点编号输出，`S/E/ME` 六分量中 `σzz=σxz=σyz=0`、总应变 `εzz=εxz=εyz=0`（机械应变对应扣热应变分量）；`*EL FILE` 的 `S/E/NOE` 维持 FRD 节点平均块，由逐层结果按层厚加权平均得到。历史关键字表原文保留。
+
+## 阶段125 S6 壳积分规则与关键字兼容更新
+
+- 本阶段未新增或变更输入关键字及选项；`*ELEMENT,TYPE=S6`、`*SHELL SECTION`（单层/`COMPOSITE`/`OFFSET`/`NODAL THICKNESS`/`ORIENTATION`）、`*EL PRINT,GLOBAL=` 与 `*EL FILE` 的解析和校验规则保持不变。
+- 单元内部积分语义：S6 横向剪切使用 3 点三角规则，钻孔稳定与一致质量矩阵使用 6 点四次精确三角规则（面内结果积分点仍为 3 点）；单层与复合 S6 共用上述规则，既有 `*SHELL SECTION,COMPOSITE` 逐层结果点数/层序/层标识输出与阶段124一致。历史关键字表原文保留。

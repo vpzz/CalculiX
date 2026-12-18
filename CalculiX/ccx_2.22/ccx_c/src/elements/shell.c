@@ -19,8 +19,8 @@ int shell_rule(CcxElementType type, int shear,
         return 1;
     case CCX_ELEMENT_S6:
         if (shear) {
-            *points = shell_tri1_points;
-            *count = 1;
+            *points = shell_tri3_points;
+            *count = 3;
         } else {
             *points = shell_tri3_points;
             *count = 3;
@@ -52,6 +52,44 @@ int shell_rule(CcxElementType type, int shear,
     default:
         return 0;
     }
+}
+
+/*
+ * 返回壳单元钻孔稳定项的积分规则。
+ * type：壳单元类型；points：输出积分点视图；count：输出积分点数量。
+ * 返回值：支持的类型返回 1，否则返回 0。
+ * S6 壳的面内三点规则只能约束 6 个 θz 自由度中的 3 个组合，无法消除二次
+ * 钻孔零能模式，故钻孔稳定改用六点四次精确规则使 6 节点形函数矩阵满秩；
+ * 其余壳类型保持与面内膜/弯规则相同的既有钻孔积分点。
+ */
+int shell_drill_rule(CcxElementType type, const CcxQuadraturePoint **points,
+                     int *count)
+{
+    if (type == CCX_ELEMENT_S6) {
+        *points = shell_tri6_points;
+        *count = 6;
+        return 1;
+    }
+    return shell_rule(type, 0, points, count);
+}
+
+/*
+ * 返回壳单元一致质量矩阵的积分规则。
+ * type：壳单元类型；points：输出积分点视图；count：输出积分点数量。
+ * 返回值：支持的类型返回 1，否则返回 0。
+ * S6 壳形函数乘积为四次多项式，面内三点规则下单元质量矩阵只有 3 个独立
+ * 节点形函数行而秩亏，故质量矩阵改用六点四次精确规则并保持满秩；其余
+ * 壳类型沿用面内规则。
+ */
+int shell_mass_rule(CcxElementType type, const CcxQuadraturePoint **points,
+                    int *count)
+{
+    if (type == CCX_ELEMENT_S6) {
+        *points = shell_tri6_points;
+        *count = 6;
+        return 1;
+    }
+    return shell_rule(type, 0, points, count);
 }
 
 /*
@@ -262,6 +300,36 @@ int ccx_shell_thickness_at(const CcxShellGeometry *geometry,
     }
     *thickness = value;
     return CCX_OK;
+}
+
+/*
+ * 形成壳单元钻孔稳定项的线性应变-位移行向量。
+ * geometry：壳几何，提供节点数；shape：当前积分点形函数；dshape：形函数
+ * 对局部平面坐标的导数；point_offset：当前积分点偏移距离 e(ξ)；offset_gradient：
+ * 偏移距离面内梯度 (de/dx, de/dy)；drill_basis：输出长度 6*node_count 的行向量。
+ * 无返回值，直接写入 drill_basis。钻孔度量为旋转分量 θz 与面内位移反对称
+ * 转动之差：d=0.5*(∂u/∂y-∂v/∂x)+θz，并含偏移后平移-转角耦合项，使其在
+ * 壳刚体转动下严格为零。
+ */
+void shell_drill_basis(const CcxShellGeometry *geometry, const double *shape,
+                       double dshape[][2], double point_offset,
+                       const double offset_gradient[2], double *drill_basis)
+{
+    int i;
+
+    memset(drill_basis, 0,
+           (size_t)geometry->node_count * 6 * sizeof(*drill_basis));
+    for (i = 0; i < geometry->node_count; ++i) {
+        drill_basis[i * 6 + 0] = 0.5 * dshape[i][1];
+        drill_basis[i * 6 + 1] = -0.5 * dshape[i][0];
+        drill_basis[i * 6 + 3] =
+            0.5 * (point_offset * dshape[i][0] +
+                   offset_gradient[0] * shape[i]);
+        drill_basis[i * 6 + 4] =
+            0.5 * (point_offset * dshape[i][1] +
+                   offset_gradient[1] * shape[i]);
+        drill_basis[i * 6 + 5] = shape[i];
+    }
 }
 
 /*
@@ -843,6 +911,7 @@ int ccx_shell_stiffness(const CcxShellGeometry *geometry,
                         CcxError *error)
 {
     const CcxQuadraturePoint *points = NULL;
+    const CcxQuadraturePoint *drill_points = NULL;
     double dm[3][3];
     double db[3][3];
     double ds[3][3];
@@ -858,6 +927,7 @@ int ccx_shell_stiffness(const CcxShellGeometry *geometry,
     int dof_count;
     int count = 0;
     int shear_count = 0;
+    int drill_count = 0;
     int status;
     int p;
     int i;
@@ -901,9 +971,7 @@ int ccx_shell_stiffness(const CcxShellGeometry *geometry,
             double dshape[CCX_MAX_ELEMENT_NODES][2];
             double jacobian_check = 0.0;
             double point_thickness;
-            double point_offset;
             double point_global[3];
-            double offset_gradient[2] = {0.0, 0.0};
             status = shell_point_basis(geometry, points[p].natural[0],
                                        points[p].natural[1], shape, dshape,
                                        &jacobian_check, error);
@@ -916,43 +984,12 @@ int ccx_shell_stiffness(const CcxShellGeometry *geometry,
             if (status != CCX_OK) {
                 return status;
             }
-            status = shell_shear_modulus(
-                geometry, material, point_global, &shear_modulus, error);
-            if (status != CCX_OK) {
-                return status;
-            }
             point_thickness = shell_shape_thickness(geometry, shape);
-            point_offset = geometry->offset * point_thickness;
-            if (geometry->variable_thickness && geometry->offset != 0.0) {
-                double thickness_x = 0.0;
-                double thickness_y = 0.0;
-
-                for (i = 0; i < geometry->node_count; ++i) {
-                    thickness_x +=
-                        dshape[i][0] * geometry->node_thickness[i];
-                    thickness_y +=
-                        dshape[i][1] * geometry->node_thickness[i];
-                }
-                offset_gradient[0] = geometry->offset * thickness_x;
-                offset_gradient[1] = geometry->offset * thickness_y;
-            }
             for (i = 0; i < 3; ++i) {
                 for (j = 0; j < 3; ++j) {
                     db[i][j] = dm[i][j] * point_thickness *
                                point_thickness * point_thickness / 12.0;
                 }
-            }
-            memset(drill_basis, 0, sizeof(drill_basis));
-            for (i = 0; i < geometry->node_count; ++i) {
-                drill_basis[i * 6 + 0] = 0.5 * dshape[i][1];
-                drill_basis[i * 6 + 1] = -0.5 * dshape[i][0];
-                drill_basis[i * 6 + 3] =
-                    0.5 * (point_offset * dshape[i][0] +
-                           offset_gradient[0] * shape[i]);
-                drill_basis[i * 6 + 4] =
-                    0.5 * (point_offset * dshape[i][1] +
-                           offset_gradient[1] * shape[i]);
-                drill_basis[i * 6 + 5] = shape[i];
             }
             for (i = 0; i < dof_count; ++i) {
                 for (j = 0; j < dof_count; ++j) {
@@ -964,8 +1001,6 @@ int ccx_shell_stiffness(const CcxShellGeometry *geometry,
                             value += bb[k][i] * db[k][l] * bb[l][j];
                         }
                     }
-                    value += 1.0e-3 * shear_modulus * point_thickness *
-                             drill_basis[i] * drill_basis[j];
                     local[i * dof_count + j] += value * weight;
                 }
             }
@@ -1008,6 +1043,58 @@ int ccx_shell_stiffness(const CcxShellGeometry *geometry,
             for (j = 0; j < dof_count; ++j) {
                 double value = bs[0][i] * ds[0][0] * bs[0][j] +
                                bs[1][i] * ds[1][1] * bs[1][j];
+                local[i * dof_count + j] += value * weight;
+            }
+        }
+    }
+    if (!shell_drill_rule(geometry->type, &drill_points, &drill_count)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "壳单元类型不支持");
+        return error->code;
+    }
+    for (p = 0; p < drill_count; ++p) {
+        double shape[CCX_MAX_ELEMENT_NODES];
+        double dshape[CCX_MAX_ELEMENT_NODES][2];
+        double offset_gradient[2] = {0.0, 0.0};
+        double point_global[3];
+        double point_thickness;
+        double point_offset;
+        double jacobian_check = 0.0;
+        double weight;
+
+        status = shell_point_basis(geometry, drill_points[p].natural[0],
+                                   drill_points[p].natural[1], shape, dshape,
+                                   &jacobian_check, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        shell_shape_global_point(geometry, shape, point_global);
+        status = shell_shear_modulus(
+            geometry, material, point_global, &shear_modulus, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        point_thickness = shell_shape_thickness(geometry, shape);
+        point_offset = geometry->offset * point_thickness;
+        if (geometry->variable_thickness && geometry->offset != 0.0) {
+            double thickness_x = 0.0;
+            double thickness_y = 0.0;
+
+            for (i = 0; i < geometry->node_count; ++i) {
+                thickness_x +=
+                    dshape[i][0] * geometry->node_thickness[i];
+                thickness_y +=
+                    dshape[i][1] * geometry->node_thickness[i];
+            }
+            offset_gradient[0] = geometry->offset * thickness_x;
+            offset_gradient[1] = geometry->offset * thickness_y;
+        }
+        shell_drill_basis(geometry, shape, dshape, point_offset,
+                          offset_gradient, drill_basis);
+        weight = drill_points[p].weight * jacobian_check;
+        for (i = 0; i < dof_count; ++i) {
+            for (j = 0; j < dof_count; ++j) {
+                double value = 1.0e-3 * shear_modulus * point_thickness *
+                               drill_basis[i] * drill_basis[j];
                 local[i * dof_count + j] += value * weight;
             }
         }
@@ -1147,7 +1234,7 @@ int ccx_shell_mass(const CcxShellGeometry *geometry,
                       material->name);
         return error->code;
     }
-    if (!shell_rule(geometry->type, 0, &points, &count)) {
+    if (!shell_mass_rule(geometry->type, &points, &count)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "壳单元类型不支持");
         return error->code;
     }

@@ -228,6 +228,7 @@ STRUCT_TEST_SOURCES = \
 	tests/structures/test_structures_pretension.c \
 	tests/structures/test_structures_pretension_beam.c \
 	tests/structures/test_structures_stage110.c \
+	tests/structures/test_structures_stage125.c \
 	tests/structures/test_structures_main.c
 STRUCT_TEST_BIN = $(TEST_DIR)/test_structures
 EIGEN_TEST_HEADER = tests/eigen/test_eigen_common.h

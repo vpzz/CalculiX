@@ -656,6 +656,7 @@ int shell_composite_stiffness(const CcxShellGeometry *geometry,
                               double *stiffness, CcxError *error)
 {
     const CcxQuadraturePoint *points = NULL;
+    const CcxQuadraturePoint *drill_points = NULL;
     double A[3][3];
     double B[3][3];
     double D[3][3];
@@ -671,6 +672,7 @@ int shell_composite_stiffness(const CcxShellGeometry *geometry,
     int dof_count;
     int count = 0;
     int shear_count = 0;
+    int drill_count = 0;
     int status;
     int p;
     int i;
@@ -715,12 +717,6 @@ int shell_composite_stiffness(const CcxShellGeometry *geometry,
             return status;
         }
         weight = points[p].weight * jacobian;
-        memset(drill_basis, 0, sizeof(drill_basis));
-        for (i = 0; i < geometry->node_count; ++i) {
-            drill_basis[i * 6 + 0] = 0.5 * dshape[i][1];
-            drill_basis[i * 6 + 1] = -0.5 * dshape[i][0];
-            drill_basis[i * 6 + 5] = shape[i];
-        }
         for (i = 0; i < dof_count; ++i) {
             for (j = 0; j < dof_count; ++j) {
                 double value = 0.0;
@@ -733,8 +729,6 @@ int shell_composite_stiffness(const CcxShellGeometry *geometry,
                         value += bb[k][i] * D[k][l] * bb[l][j];
                     }
                 }
-                value += 1.0e-3 * shear * geometry->thickness *
-                         drill_basis[i] * drill_basis[j];
                 local[i * dof_count + j] += value * weight;
             }
         }
@@ -776,6 +770,39 @@ int shell_composite_stiffness(const CcxShellGeometry *geometry,
                 double value = bs[0][i] * shear_stiffness * bs[0][j] +
                                bs[1][i] * shear_stiffness * bs[1][j];
 
+                local[i * dof_count + j] += value * weight;
+            }
+        }
+    }
+    if (!shell_drill_rule(geometry->type, &drill_points, &drill_count)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "壳单元类型不支持");
+        return error->code;
+    }
+    for (p = 0; p < drill_count; ++p) {
+        double point_global[3];
+        double offset_gradient[2] = {0.0, 0.0};
+        double jacobian_check = 0.0;
+        double weight;
+
+        status = shell_point_basis(geometry, drill_points[p].natural[0],
+                                   drill_points[p].natural[1], shape, dshape,
+                                   &jacobian_check, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        shell_shape_global_point(geometry, shape, point_global);
+        status = ccx_shell_composite_abd(geometry, point_global, A, B, D,
+                                         &shear, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        shell_drill_basis(geometry, shape, dshape, 0.0, offset_gradient,
+                          drill_basis);
+        weight = drill_points[p].weight * jacobian_check;
+        for (i = 0; i < dof_count; ++i) {
+            for (j = 0; j < dof_count; ++j) {
+                double value = 1.0e-3 * shear * geometry->thickness *
+                               drill_basis[i] * drill_basis[j];
                 local[i * dof_count + j] += value * weight;
             }
         }
@@ -842,7 +869,7 @@ int shell_composite_mass(const CcxShellGeometry *geometry, double *mass,
     }
     dof_count = geometry->node_count * 6;
     memset(local, 0, sizeof(local));
-    if (!shell_rule(geometry->type, 0, &points, &count)) {
+    if (!shell_mass_rule(geometry->type, &points, &count)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0, "壳单元类型不支持");
         return error->code;
     }

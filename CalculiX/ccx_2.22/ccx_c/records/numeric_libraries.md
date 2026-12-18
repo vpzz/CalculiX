@@ -971,3 +971,8 @@
 
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；仍只使用 SPOOLES、ARPACK 与 C 标准库（`calloc/free`、`memset`、`sqrt/fabs/isfinite/snprintf` 等）。`ccx_shell_result_point_count` 与 `shell_composite_integration_results` 仅做固定规模（≤9 面内×2×100 层）小数组运算，无新求解器或矩阵分解；DAT/FRD 输出复用既有文件与格式化路径。
 - 内存与所有权：`CcxStaticResult` 新增的局部结果/层元数据数组仅在模型含复合壳截面时分配（`ccx_model_has_composite_shell_section`），按总积分点数 `alloc_ip` 分配并由 `ccx_static_result_free` 统一释放；`analysis_collect_linear_results` 在复合壳单点多于 27 时按需分配临时 `shell_point_heap`/`shell_weight_heap` 并在所有返回路径释放；索引/计数使用既有 64 位/`size_t` 约定，实数 double。新增测试仅用标准库与既有断言框架；未修改官方脚本/容差。
+
+## 阶段125 S6 壳积分修复数值实现登记
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；仍只使用 SPOOLES、ARPACK 与 C 标准库。新增静态 6 点三角积分表 `shell_tri6_points`（6 个 double 自然坐标/权重）与钻孔基函数装配，S6 刚度和质量继续使用既有栈上小矩阵（最大 120×120 元素矩阵数组）和既有 SPOOLES/ARPACK 求解路径，无新迭代器或矩阵分解。
+- 索引/计数保持 64 位整数、实数 double、字节数 `size_t`；新增测试文件仅使用标准库与既有测试框架（含测试内局部 Jacobi 特征值统计用于秩/正定性断言），未修改 Python 比较脚本、官方运行脚本或既有容差。
