@@ -41,6 +41,41 @@ int ccx_model_set_conductivity(CcxModel *model, ccx_int material_index,
 }
 
 /*
+ * 为材料保存常值比热容。
+ * model：模型；material_index：材料的 0 基索引；value：比热容；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，材料索引无效、重复定义或数值非正非有限返回
+ * 相应错误码。
+ */
+int ccx_model_set_specific_heat(CcxModel *model, ccx_int material_index,
+                                double value, CcxError *error)
+{
+    CcxMaterial *material;
+
+    if (model == NULL || material_index < 0 ||
+        material_index >= model->material_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "比热容引用了不存在的材料");
+        return error->code;
+    }
+    material = &model->materials[material_index];
+    if (!isfinite(value) || !(value > 0.0)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "材料 *SPECIFIC HEAT 比热容必须为正的有限数：%s",
+                      material->name);
+        return error->code;
+    }
+    if (material->specific_heat_defined) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "材料 *SPECIFIC HEAT 重复定义：%s", material->name);
+        return error->code;
+    }
+    material->specific_heat = value;
+    material->specific_heat_defined = 1;
+    return CCX_OK;
+}
+
+/*
  * 保存 *PHYSICAL CONSTANTS 的 ABSOLUTE ZERO 常数。
  * model：模型；value：绝对零度偏移量，允许为负有限数；error：错误对象。
  * 返回值：成功返回 CCX_OK，非有限、重复定义或模型为空返回相应错误码。

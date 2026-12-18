@@ -99,6 +99,9 @@ int main(int argc, char **argv)
     test_stage137_unsupported_combinations();
     test_stage138_conduction_loads();
     test_stage138_c3d20r_output_and_reduced();
+    test_stage139_radiation_analytic();
+    test_stage139_radiation_errors();
+    test_stage139_plane_cax_conduction();
     if (g_solid_failures != 0) {
         fprintf(stderr, "实体测试失败：%d/%d 项检查未通过\n",
                 g_solid_failures, g_solid_checks);

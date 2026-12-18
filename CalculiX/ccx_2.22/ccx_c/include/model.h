@@ -269,6 +269,8 @@ typedef struct CcxMaterial {
     int elastic_defined;              /* 是否已定义 *ELASTIC。 */
     int conductivity_defined;         /* 是否已定义 *CONDUCTIVITY。 */
     double conductivity;              /* 各向同性常值导热系数。 */
+    int specific_heat_defined;        /* 是否已定义 *SPECIFIC HEAT。 */
+    double specific_heat;             /* 常值比热容，稳态分析仅解析保存。 */
     int density_defined;              /* 是否已定义 *DENSITY。 */
     int expansion_defined;            /* 是否已定义 *EXPANSION。 */
     int plastic_defined;              /* 是否已定义 *PLASTIC。 */
@@ -1188,6 +1190,8 @@ int ccx_model_set_newton_gravity(CcxModel *model, double value,
                                  CcxError *error);
 int ccx_model_set_conductivity(CcxModel *model, ccx_int material_index,
                                double value, CcxError *error);
+int ccx_model_set_specific_heat(CcxModel *model, ccx_int material_index,
+                                double value, CcxError *error);
 int ccx_model_set_absolute_zero(CcxModel *model, double value,
                                 CcxError *error);
 int ccx_model_set_stefan_boltzmann(CcxModel *model, double value,

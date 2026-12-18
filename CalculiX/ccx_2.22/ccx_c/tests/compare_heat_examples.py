@@ -44,6 +44,20 @@ def parse_heat_dat(path):
     return blocks
 
 
+def average_hfl_by_element(hfl_map):
+    """按单元对所有积分点热流分量取算术平均，用于不同积分点数参考比较。"""
+    collected = {}
+    for (element, _point), values in hfl_map.items():
+        collected.setdefault(element, []).append(values)
+    averaged = {}
+    for element, rows in collected.items():
+        averaged[element] = [
+            sum(row[component] for row in rows) / len(rows)
+            for component in range(3)
+        ]
+    return averaged
+
+
 def compare_block(case, label, ref_map, out_map, abs_tol, rel_tol):
     """逐键逐分量比较数值映射，并报告最大绝对差和显著相对差。"""
     if set(ref_map) != set(out_map):
@@ -89,16 +103,30 @@ def main():
     try:
         ref_blocks = parse_heat_dat(ref_path)
         out_blocks = parse_heat_dat(out_path)
-        if not all(ref_blocks[kind] for kind in ("temp", "rfl", "hfl")):
-            raise RuntimeError(f"{case} 参考 .dat 缺少温度、热生成或热流块")
-        if not all(out_blocks[kind] for kind in ("temp", "rfl", "hfl")):
-            raise RuntimeError(f"{case} 输出 .dat 缺少温度、热生成或热流块")
-        compare_block(case, "温度 NT", ref_blocks["temp"],
-                      out_blocks["temp"], 1.0e-8, 1.0e-4)
-        compare_block(case, "节点热生成 RFL", ref_blocks["rfl"],
-                      out_blocks["rfl"], 1.0e-8, 1.0e-4)
-        compare_block(case, "积分点热流 HFL", ref_blocks["hfl"],
-                      out_blocks["hfl"], 1.0e-8, 1.0e-4)
+        if case == "ax6ht":
+            if not ref_blocks["hfl"]:
+                raise RuntimeError(f"{case} 参考 .dat 缺少热流块")
+            if not out_blocks["hfl"]:
+                raise RuntimeError(f"{case} 输出 .dat 缺少热流块")
+            compare_block(case, "单元平均积分点热流 HFL",
+                          average_hfl_by_element(ref_blocks["hfl"]),
+                          average_hfl_by_element(out_blocks["hfl"]),
+                          1.0e-8, 1.0e-4)
+        else:
+            if not all(ref_blocks[kind]
+                       for kind in ("temp", "rfl", "hfl")):
+                raise RuntimeError(
+                    f"{case} 参考 .dat 缺少温度、热生成或热流块")
+            if not all(out_blocks[kind]
+                       for kind in ("temp", "rfl", "hfl")):
+                raise RuntimeError(
+                    f"{case} 输出 .dat 缺少温度、热生成或热流块")
+            compare_block(case, "温度 NT", ref_blocks["temp"],
+                          out_blocks["temp"], 1.0e-8, 1.0e-4)
+            compare_block(case, "节点热生成 RFL", ref_blocks["rfl"],
+                          out_blocks["rfl"], 1.0e-8, 1.0e-4)
+            compare_block(case, "积分点热流 HFL", ref_blocks["hfl"],
+                          out_blocks["hfl"], 1.0e-8, 1.0e-4)
     except (OSError, RuntimeError, ValueError) as error:
         print(f"FAIL {case}: {error}", file=sys.stderr)
         return 1

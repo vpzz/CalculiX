@@ -54,6 +54,18 @@ typedef struct CcxThermalFilm {
 } CcxThermalFilm;
 
 /*
+ * 稳态热传导步内展开到单个单元面的 *RADIATE 非线性辐射边界。
+ * element_index 为单元数组索引；face 为从 1 开始的单元面编号；
+ * sink_temperature 为环境温度；emissivity 为发射率（非负）。
+ */
+typedef struct CcxThermalRadiate {
+    ccx_int element_index;            /* 单元数组索引。 */
+    int face;                         /* 单元面编号。 */
+    double sink_temperature;          /* 环境温度。 */
+    double emissivity;                /* 发射率。 */
+} CcxThermalRadiate;
+
+/*
  * 动力学初始条件中的单个节点自由度记录。
  * node_index 为从 0 开始的节点索引，dof 为 1 到 6 的整体自由度，
  * value 为初始位移或初始速度值。
@@ -382,6 +394,9 @@ typedef struct CcxAnalysisSpec {
     CcxThermalFilm *thermal_films;              /* 展开后的对流边界数组。 */
     ccx_int thermal_film_count;                 /* 对流边界数量。 */
     size_t thermal_film_capacity;               /* 对流边界数组容量。 */
+    CcxThermalRadiate *thermal_radiates;        /* 展开后的辐射边界数组。 */
+    ccx_int thermal_radiate_count;              /* 辐射边界数量。 */
+    size_t thermal_radiate_capacity;            /* 辐射边界数组容量。 */
     int node_print_rfl;                         /* 是否在 DAT 打印热生成 RFL。 */
     int el_print_hfl;                           /* 是否在 DAT 打印积分点热流 HFL。 */
     int has_static;                             /* 是否已读取 *STATIC。 */
@@ -928,6 +943,10 @@ int ccx_analysis_spec_add_thermal_film(CcxAnalysisSpec *spec,
                                        ccx_int element_index, int face,
                                        double sink_temperature,
                                        double coefficient, CcxError *error);
+int ccx_analysis_spec_add_thermal_radiate(CcxAnalysisSpec *spec,
+                                          ccx_int element_index, int face,
+                                          double sink_temperature,
+                                          double emissivity, CcxError *error);
 void ccx_analysis_spec_clear_thermal(CcxAnalysisSpec *spec);
 
 int ccx_analyze_steady_state(const CcxModel *model,

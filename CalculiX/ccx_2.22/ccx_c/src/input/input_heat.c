@@ -252,9 +252,10 @@ int parse_conductivity_data(CcxParserState *state, char *fields[], int count)
                       "不接受温度相关多行数据");
         return state->error->code;
     }
-    if (count != 2) {
+    if (count < 1 || count > 2) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*CONDUCTIVITY 数据行需要 导热系数,温度 两个字段");
+                      "*CONDUCTIVITY 数据行需要一个或两个字段"
+                      "（导热系数[,温度]）");
         return state->error->code;
     }
     if (!ccx_parse_double(fields[0], &conductivity) ||
@@ -263,8 +264,9 @@ int parse_conductivity_data(CcxParserState *state, char *fields[], int count)
                       "*CONDUCTIVITY 导热系数必须为正的有限数");
         return state->error->code;
     }
-    if (!ccx_parse_double(fields[1], &temperature) ||
-        !isfinite(temperature)) {
+    if (count == 2 &&
+        (!ccx_parse_double(fields[1], &temperature) ||
+         !isfinite(temperature))) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*CONDUCTIVITY 温度列必须为有限数");
         return state->error->code;
@@ -688,7 +690,233 @@ int parse_film_data(CcxParserState *state, char *fields[], int count)
 }
 
 /*
- * 明确拒绝尚未实现的热学关键字（*RADIATE、*SPECIFIC HEAT 等）。
+ * 处理 *SPECIFIC HEAT 关键字：要求位于所有分析步之前的材料数据块内。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，位置、选项、重复定义或上下文错误返回相应错误码。
+ * 阶段139仅保存单行常值比热容供稳态热分析接受，不实现瞬态热容项。
+ */
+int handle_specific_heat(CcxParserState *state, const CcxKeyword *keyword)
+{
+    int status;
+
+    status = validate_options(keyword, NULL, 0, state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (state->spec->has_step || state->spec->step_count > 0) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*SPECIFIC HEAT 必须位于所有 *STEP 之前");
+        return state->error->code;
+    }
+    if (state->active_material == CCX_INDEX_NONE ||
+        state->active_material < 0 ||
+        state->active_material >= state->model->material_count) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*SPECIFIC HEAT 必须位于 *MATERIAL 材料数据块内");
+        return state->error->code;
+    }
+    if (state->model->materials[state->active_material].specific_heat_defined) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "材料 *SPECIFIC HEAT 重复定义：%s",
+                      state->model->materials[state->active_material].name);
+        return state->error->code;
+    }
+    begin_block(state, BLOCK_SPECIFIC_HEAT);
+    return CCX_OK;
+}
+
+/*
+ * 解析一行 *SPECIFIC HEAT 数据：比热容或比热容,温度。
+ * state：解析器状态；fields：数据字段；count：字段数量。
+ * 返回值：成功返回 CCX_OK，字段数、非数值、非有限、非正比热容或多行数据
+ * 返回相应错误码。
+ */
+int parse_specific_heat_data(CcxParserState *state, char *fields[], int count)
+{
+    double specific_heat;
+    double temperature;
+    int status;
+
+    if (state->block_data_count >= 1) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*SPECIFIC HEAT 仅支持单行常值比热容，不接受温度相关"
+                      "多行数据");
+        return state->error->code;
+    }
+    if (count < 1 || count > 2) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*SPECIFIC HEAT 数据行需要一个或两个字段"
+                      "（比热容[,温度]）");
+        return state->error->code;
+    }
+    if (!ccx_parse_double(fields[0], &specific_heat) ||
+        !isfinite(specific_heat) || !(specific_heat > 0.0)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*SPECIFIC HEAT 比热容必须为正的有限数");
+        return state->error->code;
+    }
+    if (count == 2 &&
+        (!ccx_parse_double(fields[1], &temperature) ||
+         !isfinite(temperature))) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*SPECIFIC HEAT 温度列必须为有限数");
+        return state->error->code;
+    }
+    status = ccx_model_set_specific_heat(state->model, state->active_material,
+                                         specific_heat, state->error);
+    stamp_error_line(state);
+    return status;
+}
+
+/*
+ * 处理 *RADIATE 关键字：仅允许位于未结束稳态热分析步内且拒绝所有选项。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，位置、选项或缺失物理常数返回相应错误码。
+ */
+int handle_radiate(CcxParserState *state, const CcxKeyword *keyword)
+{
+    int status;
+
+    if (!in_open_heat_step(state)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*RADIATE 只能在未结束的 *HEAT TRANSFER 分析步内使用");
+        return state->error->code;
+    }
+    if (keyword->option_count > 0) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "稳态热传导暂不支持 *RADIATE 的选项 %s（AMPLITUDE 等"
+                      "选项尚未实现）", keyword->option_name[0]);
+        return state->error->code;
+    }
+    if (!state->model->stefan_boltzmann_defined ||
+        !state->model->absolute_zero_defined) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*RADIATE 需要 *PHYSICAL CONSTANTS 同时给出 "
+                      "STEFAN BOLTZMANN 与 ABSOLUTE ZERO");
+        return state->error->code;
+    }
+    status = validate_options(keyword, NULL, 0, state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    begin_block(state, BLOCK_RADIATE);
+    return CCX_OK;
+}
+
+/*
+ * 向辐射记录数组展开一个目标单元面，校验其三维实体类型和面编号。
+ * state：解析器状态；target：单元号或单元集合名；face：面编号；
+ * sink：环境温度；emissivity：发射率；context：上下文名称。
+ * 返回值：成功返回 CCX_OK，目标未知、单元不支持或数值非法返回相应错误码。
+ */
+static int heat_add_element_face_radiate(CcxParserState *state,
+                                         const char *target, int face,
+                                         double sink, double emissivity)
+{
+    ccx_int token_id;
+    ccx_int element_index;
+    ccx_int set_index;
+    ccx_int i;
+    int status;
+
+    if (ccx_parse_int64(target, &token_id)) {
+        element_index = ccx_model_find_element(state->model, token_id);
+        if (element_index == CCX_INDEX_NONE) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*RADIATE 引用了不存在的单元：%" PRId64, token_id);
+            return state->error->code;
+        }
+        status = heat_check_element_face(state, element_index, face,
+                                         "*RADIATE");
+        if (status != CCX_OK) {
+            return status;
+        }
+        return ccx_analysis_spec_add_thermal_radiate(
+            state->spec, element_index, face, sink, emissivity,
+            state->error);
+    }
+    set_index = ccx_model_find_element_set(state->model, target);
+    if (set_index == CCX_INDEX_NONE) {
+        if (ccx_model_find_surface(state->model, target) != CCX_INDEX_NONE) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*RADIATE 暂不支持表面名目标：%s（仅支持单元号、"
+                          "单元集合与 R1..R9 面标签）", target);
+            return state->error->code;
+        }
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*RADIATE 引用了不存在的单元集合：%s", target);
+        return state->error->code;
+    }
+    if (state->model->element_sets[set_index].count <= 0) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*RADIATE 引用的单元集合为空：%s", target);
+        return state->error->code;
+    }
+    for (i = 0; i < state->model->element_sets[set_index].count; ++i) {
+        ccx_int element_id = state->model->element_sets[set_index].ids[i];
+
+        element_index = ccx_model_find_element(state->model, element_id);
+        if (element_index == CCX_INDEX_NONE) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*RADIATE 引用的单元集合含未知单元：%" PRId64,
+                          element_id);
+            return state->error->code;
+        }
+        status = heat_check_element_face(state, element_index, face,
+                                         "*RADIATE");
+        if (status != CCX_OK) {
+            return status;
+        }
+        status = ccx_analysis_spec_add_thermal_radiate(
+            state->spec, element_index, face, sink, emissivity,
+            state->error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 解析一行 *RADIATE 数据：目标,标签,环境温度,发射率。
+ * state：解析器状态；fields：数据字段；count：字段数量。
+ * 返回值：成功返回 CCX_OK，字段数、目标、面标签、非有限数值或负发射率
+ * 返回相应错误码。
+ */
+int parse_radiate_data(CcxParserState *state, char *fields[], int count)
+{
+    double sink;
+    double emissivity;
+    int face;
+
+    if (count != 4) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*RADIATE 数据行需要 目标,标签,环境温度,发射率 四个字段");
+        return state->error->code;
+    }
+    if (!ccx_parse_double(fields[2], &sink) || !isfinite(sink)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*RADIATE 环境温度必须为有限数");
+        return state->error->code;
+    }
+    if (!ccx_parse_double(fields[3], &emissivity) ||
+        !isfinite(emissivity) || emissivity < 0.0) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*RADIATE 发射率必须为非负有限数");
+        return state->error->code;
+    }
+    if (!heat_parse_face_label(fields[1], 'R', &face)) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*RADIATE 仅支持单元面标签 R1..R9：%s（表面名标签 R 与"
+                      "节点辐射尚未支持）", fields[1]);
+        return state->error->code;
+    }
+    return heat_add_element_face_radiate(state, fields[0], face, sink,
+                                         emissivity);
+}
+
+/*
+ * 明确拒绝尚未实现的热学关键字（*COUPLED TEMPERATURE-DISPLACEMENT 等）。
  * state：解析器状态；keyword：关键字结构。
  * 返回值：始终返回 CCX_ERR_UNSUPPORTED 并写入明确错误说明。
  */

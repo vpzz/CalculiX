@@ -9,254 +9,6 @@
 #include "../elements/solid_face.h"
 
 /*
- * 初始化稳态热传导结果结构并清零。
- * result：待初始化的结果结构。
- */
-void ccx_heat_result_init(CcxHeatResult *result)
-{
-    if (result != NULL) {
-        memset(result, 0, sizeof(*result));
-    }
-}
-
-/*
- * 释放稳态热传导结果拥有的动态数组并清零。
- * result：待释放的结果结构，允许为 NULL。
- */
-void ccx_heat_result_free(CcxHeatResult *result)
-{
-    if (result == NULL) {
-        return;
-    }
-    free(result->temperatures);
-    free(result->heat_generation);
-    free(result->element_fluxes);
-    free(result->element_ip_offset);
-    free(result->element_ip_count);
-    ccx_heat_result_init(result);
-}
-
-/*
- * 向动态记录数组追加一条记录，必要时扩展容量。
- * data：数组地址；capacity：容量地址；count：记录数量地址；element_size：
- * 单条记录字节数；what：错误说明类别；error：错误对象。
- * 返回值：成功返回 CCX_OK，内存不足返回 CCX_ERR_MEMORY。
- */
-static int heat_reserve_records(void **data, size_t *capacity, size_t needed,
-                                size_t element_size, const char *what,
-                                CcxError *error)
-{
-    size_t new_capacity;
-    void *new_data;
-
-    if (needed <= *capacity) {
-        return CCX_OK;
-    }
-    new_capacity = (*capacity == 0) ? 8 : *capacity * 2;
-    while (new_capacity < needed) {
-        if (new_capacity > SIZE_MAX / 2) {
-            new_capacity = needed;
-            break;
-        }
-        new_capacity *= 2;
-    }
-    if (new_capacity > SIZE_MAX / element_size) {
-        ccx_error_set(error, CCX_ERR_MEMORY, 0, "%s数量过多", what);
-        return error->code;
-    }
-    new_data = realloc(*data, new_capacity * element_size);
-    if (new_data == NULL) {
-        ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配%s失败", what);
-        return error->code;
-    }
-    *data = new_data;
-    *capacity = new_capacity;
-    return CCX_OK;
-}
-
-/*
- * 设置热分析步内节点温度边界；同一节点重复定义时覆盖先前值。
- * spec：分析请求；node_index：节点数组索引；value：指定温度；error：错误对象。
- * 返回值：成功返回 CCX_OK，参数无效或内存不足返回相应错误码。
- */
-int ccx_analysis_spec_set_thermal_boundary(CcxAnalysisSpec *spec,
-                                           ccx_int node_index, double value,
-                                           CcxError *error)
-{
-    ccx_int i;
-    int status;
-
-    if (spec == NULL || node_index < 0 || !isfinite(value)) {
-        ccx_error_set(error, CCX_ERR_MODEL, 0, "热温度边界记录无效");
-        return error->code;
-    }
-    for (i = 0; i < spec->thermal_boundary_count; ++i) {
-        if (spec->thermal_boundaries[i].node_index == node_index) {
-            spec->thermal_boundaries[i].value = value;
-            return CCX_OK;
-        }
-    }
-    status = heat_reserve_records(
-        (void **)&spec->thermal_boundaries, &spec->thermal_boundary_capacity,
-        (size_t)spec->thermal_boundary_count + 1,
-        sizeof(*spec->thermal_boundaries), "热温度边界记录", error);
-    if (status != CCX_OK) {
-        return status;
-    }
-    spec->thermal_boundaries[spec->thermal_boundary_count].node_index =
-        node_index;
-    spec->thermal_boundaries[spec->thermal_boundary_count].value = value;
-    ++spec->thermal_boundary_count;
-    return CCX_OK;
-}
-
-/*
- * 清空热温度边界记录并保留已分配容量。
- * spec：分析请求，允许为 NULL。
- */
-void ccx_analysis_spec_clear_thermal_boundaries(CcxAnalysisSpec *spec)
-{
-    if (spec != NULL) {
-        spec->thermal_boundary_count = 0;
-    }
-}
-
-/*
- * 向热分析请求追加一个单元面分布热流记录。
- * spec：分析请求；element_index：单元数组索引；face：面编号；value：热流值；
- * error：错误对象。返回值：成功返回 CCX_OK，内存不足返回相应错误码。
- */
-int ccx_analysis_spec_add_thermal_dflux(CcxAnalysisSpec *spec,
-                                        ccx_int element_index, int face,
-                                        double value, CcxError *error)
-{
-    int status;
-
-    if (spec == NULL || element_index < 0 || face < 1 || !isfinite(value)) {
-        ccx_error_set(error, CCX_ERR_MODEL, 0, "热分布热流记录无效");
-        return error->code;
-    }
-    status = heat_reserve_records(
-        (void **)&spec->thermal_dfluxes, &spec->thermal_dflux_capacity,
-        (size_t)spec->thermal_dflux_count + 1, sizeof(*spec->thermal_dfluxes),
-        "热分布热流记录", error);
-    if (status != CCX_OK) {
-        return status;
-    }
-    spec->thermal_dfluxes[spec->thermal_dflux_count].element_index =
-        element_index;
-    spec->thermal_dfluxes[spec->thermal_dflux_count].face = face;
-    spec->thermal_dfluxes[spec->thermal_dflux_count].value = value;
-    ++spec->thermal_dflux_count;
-    return CCX_OK;
-}
-
-/*
- * 向热分析请求累加一个节点的集中热流；多行相同节点叠加数值。
- * spec：分析请求；node_index：节点数组索引；value：热流值；error：错误对象。
- * 返回值：成功返回 CCX_OK，参数无效或内存不足返回相应错误码。
- */
-int ccx_analysis_spec_add_thermal_cflux(CcxAnalysisSpec *spec,
-                                        ccx_int node_index, double value,
-                                        CcxError *error)
-{
-    ccx_int i;
-    int status;
-
-    if (spec == NULL || node_index < 0 || !isfinite(value)) {
-        ccx_error_set(error, CCX_ERR_MODEL, 0, "热集中热流记录无效");
-        return error->code;
-    }
-    for (i = 0; i < spec->thermal_cflux_count; ++i) {
-        if (spec->thermal_cfluxes[i].node_index == node_index) {
-            spec->thermal_cfluxes[i].value += value;
-            if (!isfinite(spec->thermal_cfluxes[i].value)) {
-                ccx_error_set(error, CCX_ERR_INPUT, 0,
-                              "热集中热流累加结果不是有限数");
-                return error->code;
-            }
-            return CCX_OK;
-        }
-    }
-    status = heat_reserve_records(
-        (void **)&spec->thermal_cfluxes, &spec->thermal_cflux_capacity,
-        (size_t)spec->thermal_cflux_count + 1, sizeof(*spec->thermal_cfluxes),
-        "热集中热流记录", error);
-    if (status != CCX_OK) {
-        return status;
-    }
-    spec->thermal_cfluxes[spec->thermal_cflux_count].node_index = node_index;
-    spec->thermal_cfluxes[spec->thermal_cflux_count].value = value;
-    ++spec->thermal_cflux_count;
-    return CCX_OK;
-}
-
-/*
- * 向热分析请求追加一个单元面 *FILM 对流边界记录。
- * spec：分析请求；element_index：单元数组索引；face：面编号；
- * sink_temperature：环境温度；coefficient：膜系数；error：错误对象。
- * 返回值：成功返回 CCX_OK，参数无效或内存不足返回相应错误码。
- */
-int ccx_analysis_spec_add_thermal_film(CcxAnalysisSpec *spec,
-                                       ccx_int element_index, int face,
-                                       double sink_temperature,
-                                       double coefficient, CcxError *error)
-{
-    int status;
-
-    if (spec == NULL || element_index < 0 || face < 1 ||
-        !isfinite(sink_temperature) || !isfinite(coefficient) ||
-        coefficient < 0.0) {
-        ccx_error_set(error, CCX_ERR_MODEL, 0, "热对流边界记录无效");
-        return error->code;
-    }
-    status = heat_reserve_records(
-        (void **)&spec->thermal_films, &spec->thermal_film_capacity,
-        (size_t)spec->thermal_film_count + 1, sizeof(*spec->thermal_films),
-        "热对流边界记录", error);
-    if (status != CCX_OK) {
-        return status;
-    }
-    spec->thermal_films[spec->thermal_film_count].element_index =
-        element_index;
-    spec->thermal_films[spec->thermal_film_count].face = face;
-    spec->thermal_films[spec->thermal_film_count].sink_temperature =
-        sink_temperature;
-    spec->thermal_films[spec->thermal_film_count].coefficient = coefficient;
-    ++spec->thermal_film_count;
-    return CCX_OK;
-}
-
-/*
- * 释放热分析请求的动态记录数组并清零热输出标志。
- * spec：分析请求，允许为 NULL。
- */
-void ccx_analysis_spec_clear_thermal(CcxAnalysisSpec *spec)
-{
-    if (spec == NULL) {
-        return;
-    }
-    free(spec->thermal_boundaries);
-    free(spec->thermal_dfluxes);
-    free(spec->thermal_cfluxes);
-    free(spec->thermal_films);
-    spec->thermal_boundaries = NULL;
-    spec->thermal_boundary_count = 0;
-    spec->thermal_boundary_capacity = 0;
-    spec->thermal_dfluxes = NULL;
-    spec->thermal_dflux_count = 0;
-    spec->thermal_dflux_capacity = 0;
-    spec->thermal_cfluxes = NULL;
-    spec->thermal_cflux_count = 0;
-    spec->thermal_cflux_capacity = 0;
-    spec->thermal_films = NULL;
-    spec->thermal_film_count = 0;
-    spec->thermal_film_capacity = 0;
-    spec->node_print_rfl = 0;
-    spec->el_print_hfl = 0;
-}
-
-/*
  * 向稀疏矩阵条目数组追加一项，必要时扩展容量。
  * entries：条目数组地址；count：条目数量地址；capacity：容量地址；
  * row、col：方程行列索引；value：条目值；error：错误对象。
@@ -484,7 +236,7 @@ static int heat_add_film(const CcxModel *model, const CcxElement *element,
 }
 
 /*
- * 判断单元类型是否为稳态热传导支持的三维实体。
+ * 判断单元类型是否为稳态热传导支持的实体单元（三维或二维/轴对称）。
  * type：单元类型。返回值：支持返回 1，否则返回 0。
  */
 static int heat_type_supported(CcxElementType type)
@@ -498,10 +250,77 @@ static int heat_type_supported(CcxElementType type)
     case CCX_ELEMENT_C3D15:
     case CCX_ELEMENT_C3D20:
     case CCX_ELEMENT_C3D20R:
+    case CCX_ELEMENT_CPS3:
+    case CCX_ELEMENT_CPE3:
+    case CCX_ELEMENT_CPS4:
+    case CCX_ELEMENT_CPE4:
+    case CCX_ELEMENT_CPS4R:
+    case CCX_ELEMENT_CPE4R:
+    case CCX_ELEMENT_CPS6:
+    case CCX_ELEMENT_CPE6:
+    case CCX_ELEMENT_CPS8:
+    case CCX_ELEMENT_CPE8:
+    case CCX_ELEMENT_CPS8R:
+    case CCX_ELEMENT_CPE8R:
+    case CCX_ELEMENT_CAX3:
+    case CCX_ELEMENT_CAX4:
+    case CCX_ELEMENT_CAX4R:
+    case CCX_ELEMENT_CAX6:
+    case CCX_ELEMENT_CAX8:
+    case CCX_ELEMENT_CAX8R:
         return 1;
     default:
         return 0;
     }
+}
+
+/* 圆周率常数，用于轴对称体积权重 2*pi*r。 */
+static const double heat_pi = 3.14159265358979323846;
+
+/*
+ * 计算实体积分点热传导体积权重（三维体积、二维面积乘厚度或 2*pi*r）。
+ * geometry：单元几何；shape：当前积分点形状函数；rule_weight：积分规则权重；
+ * weight：输出体积权重；error：错误对象。
+ * 返回值：成功返回 CCX_OK，轴对称半径或二维厚度非正非有限返回相应错误码。
+ * 与既有二维/轴对称实体几何模块的体积测度约定一致。
+ */
+static int heat_integration_weight(const CcxSolidGeometry *geometry,
+                                   const CcxSolidShape *shape,
+                                   double rule_weight, double *weight,
+                                   CcxError *error)
+{
+    double value = rule_weight * shape->jacobian_det;
+
+    if (ccx_element_type_is_axisymmetric(geometry->type)) {
+        double radius = 0.0;
+        int i;
+
+        for (i = 0; i < geometry->node_count; ++i) {
+            radius += shape->shape[i] * geometry->node_coordinates[i][0];
+        }
+        if (!(radius > 0.0) || !isfinite(radius)) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "轴对称单元积分点半径必须为正");
+            return error->code;
+        }
+        value *= 2.0 * heat_pi * radius;
+    } else if (geometry->dimension == 2) {
+        double thickness = ccx_solid_shape_thickness(geometry, shape);
+
+        if (!(thickness > 0.0) || !isfinite(thickness)) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "二维实体积分点插值厚度必须为正的有限数");
+            return error->code;
+        }
+        value *= thickness;
+    }
+    if (!(value > 0.0) || !isfinite(value)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "热分析积分点体积权重必须为正有限数");
+        return error->code;
+    }
+    *weight = value;
+    return CCX_OK;
 }
 
 /*
@@ -526,11 +345,11 @@ int ccx_analysis_validate_heat(const CcxModel *model,
     if (spec->step_count != 1 || spec->has_static || spec->has_dynamic ||
         spec->has_frequency || spec->has_buckle ||
         spec->has_modal_dynamic || spec->has_steady_state ||
-        spec->has_visco || spec->nlgeom || spec->perturbation ||
+        spec->has_visco || spec->perturbation ||
         spec->has_preload || spec->static_two_step) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "稳态热传导仅支持单分析步，不能与静力、动力、模态、"
-                      "屈曲、稳态频响、*VISCO、NLGEOM、预载或扰动组合");
+                      "屈曲、稳态频响、*VISCO、预载或扰动组合");
         return error->code;
     }
     if (model == NULL || model->node_count <= 0 ||
@@ -605,6 +424,18 @@ int ccx_analysis_validate_heat(const CcxModel *model,
             return error->code;
         }
     }
+    if (spec->thermal_radiate_count > 0) {
+        if (!model->stefan_boltzmann_defined ||
+            !model->absolute_zero_defined ||
+            !(model->stefan_boltzmann > 0.0) ||
+            !isfinite(model->stefan_boltzmann) ||
+            !isfinite(model->absolute_zero)) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "*RADIATE 需要 *PHYSICAL CONSTANTS 给出正的 "
+                          "STEFAN BOLTZMANN 与有限的 ABSOLUTE ZERO");
+            return error->code;
+        }
+    }
     for (i = 0; i < (ccx_int)model->material_count; ++i) {
         const CcxMaterial *material = &model->materials[i];
 
@@ -618,6 +449,13 @@ int ccx_analysis_validate_heat(const CcxModel *model,
             !isfinite(material->conductivity)) {
             ccx_error_set(error, CCX_ERR_INPUT, 0,
                           "材料导热系数必须为正有限数：%s", material->name);
+            return error->code;
+        }
+        if (material->specific_heat_defined &&
+            (!(material->specific_heat > 0.0) ||
+             !isfinite(material->specific_heat))) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "材料比热容必须为正有限数：%s", material->name);
             return error->code;
         }
         if (material->plastic_defined || material->creep_defined ||
@@ -651,11 +489,14 @@ int ccx_analysis_validate_heat(const CcxModel *model,
             return error->code;
         }
         if (element->removed || info == NULL ||
-            info->category != CCX_CATEGORY_SOLID || info->dimension != 3 ||
+            info->category != CCX_CATEGORY_SOLID ||
+            (info->dimension != 3 && info->dimension != 2) ||
             !heat_type_supported(element->type)) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "稳态热传导仅支持三维实体单元 "
-                          "C3D4/C3D6/C3D8/C3D8R/C3D10/C3D15/C3D20/C3D20R："
+                          "稳态热传导仅支持三维实体 C3D4/C3D6/C3D8/C3D8R/"
+                          "C3D10/C3D15/C3D20/C3D20R 与二维/轴对称实体 "
+                          "CPE3/CPE4/CPE4R/CPE6/CPE8/CPE8R/CPS3/CPS4/CPS4R/"
+                          "CPS6/CPS8/CPS8R/CAX3/CAX4/CAX4R/CAX6/CAX8/CAX8R："
                           "%" PRId64, element->id);
             return error->code;
         }
@@ -686,10 +527,10 @@ int ccx_analysis_validate_heat(const CcxModel *model,
         }
         info = ccx_element_type_info(
             model->elements[record->element_index].type);
-        if (info == NULL || record->face < 1 ||
-            record->face > info->face_count) {
-            ccx_error_set(error, CCX_ERR_INPUT, 0,
-                          "热分布热流记录面编号无效");
+        if (info == NULL || info->dimension != 3 ||
+            record->face < 1 || record->face > info->face_count) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "热分布热流仅支持三维实体单元面或面编号无效");
             return error->code;
         }
     }
@@ -707,10 +548,31 @@ int ccx_analysis_validate_heat(const CcxModel *model,
         }
         info = ccx_element_type_info(
             model->elements[record->element_index].type);
-        if (info == NULL || record->face < 1 ||
-            record->face > info->face_count) {
+        if (info == NULL || info->dimension != 3 ||
+            record->face < 1 || record->face > info->face_count) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "热对流边界仅支持三维实体单元面或面编号无效");
+            return error->code;
+        }
+    }
+    for (i = 0; i < spec->thermal_radiate_count; ++i) {
+        const CcxThermalRadiate *record = &spec->thermal_radiates[i];
+        const CcxElementTypeInfo *info;
+
+        if (record->element_index < 0 ||
+            record->element_index >= model->element_count ||
+            !isfinite(record->sink_temperature) ||
+            !isfinite(record->emissivity) || record->emissivity < 0.0) {
             ccx_error_set(error, CCX_ERR_INPUT, 0,
-                          "热对流边界记录面编号无效");
+                          "热辐射边界记录引用无效单元或数值");
+            return error->code;
+        }
+        info = ccx_element_type_info(
+            model->elements[record->element_index].type);
+        if (info == NULL || info->dimension != 3 ||
+            record->face < 1 || record->face > info->face_count) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "热辐射边界仅支持三维实体单元面或面编号无效");
             return error->code;
         }
     }
@@ -729,7 +591,322 @@ int ccx_analysis_validate_heat(const CcxModel *model,
 }
 
 /*
- * 求解单分析步三维实体稳态线性热传导。
+ * 装配一个单元面的 *RADIATE 残差与切线刚度贡献。
+ * model：模型；element：单元；face：面编号；sink：环境温度；emissivity：
+ * 发射率；stefan、absolute_zero：斯特藩-玻尔兹曼常数与绝对零度偏移；
+ * temperature：当前全节点温度；fixed：固定掩码；free_index：自由方程映射；
+ * residual：长度 free_count 的自由方程残差累加数组；rad_max：残差贡献最大
+ * 绝对值累加尺度；entries、entry_count、entry_capacity：切线稀疏条目；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，数值非法或绝对温度非正返回相应错误码。
+ */
+static int heat_add_radiate(const CcxModel *model, const CcxElement *element,
+                            int face, double sink, double emissivity,
+                            double stefan, double absolute_zero,
+                            const double *temperature,
+                            const unsigned char *fixed,
+                            const ccx_int *free_index, double *residual,
+                            double *rad_max, CcxSolverEntry **entries,
+                            size_t *entry_count, size_t *entry_capacity,
+                            CcxError *error)
+{
+    const CcxSolidFacePoint *points = NULL;
+    int point_count = 0;
+    ccx_int face_nodes[CCX_MAX_ELEMENT_NODES];
+    int face_count = 0;
+    double shape[8];
+    double weight;
+    double sink_abs = sink - absolute_zero;
+    int status;
+    int point;
+    int i;
+    int j;
+
+    status = ccx_model_element_face_nodes(model, element, face, face_nodes,
+                                          &face_count, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = ccx_solid_face_rule(element->type, face_count, &points,
+                                 &point_count, "热辐射边界", error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (!(sink_abs > 0.0) || !isfinite(sink_abs)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "*RADIATE 环境绝对温度必须为正有限数（请检查 "
+                      "ABSOLUTE ZERO）");
+        return error->code;
+    }
+    for (point = 0; point < point_count; ++point) {
+        double temp_ip = 0.0;
+        double temp_abs;
+        double flux;
+        double tangent;
+
+        status = heat_face_point_data(model, element, face, points, point,
+                                      shape, &weight, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        for (i = 0; i < face_count; ++i) {
+            temp_ip += shape[i] * temperature[face_nodes[i]];
+        }
+        temp_abs = temp_ip - absolute_zero;
+        if (!(temp_abs > 0.0) || !isfinite(temp_abs)) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "*RADIATE 积分点绝对温度必须为正有限数（请检查 "
+                          "ABSOLUTE ZERO 与温度边界）");
+            return error->code;
+        }
+        flux = stefan * emissivity *
+               (temp_abs * temp_abs * temp_abs * temp_abs -
+                sink_abs * sink_abs * sink_abs * sink_abs);
+        tangent = 4.0 * stefan * emissivity *
+                  temp_abs * temp_abs * temp_abs;
+        for (i = 0; i < face_count; ++i) {
+            ccx_int node_i = face_nodes[i];
+            double contribution;
+
+            if (fixed[node_i]) {
+                continue;
+            }
+            contribution = shape[i] * flux * weight;
+            residual[free_index[node_i]] += contribution;
+            if (fabs(contribution) > *rad_max) {
+                *rad_max = fabs(contribution);
+            }
+            if (tangent == 0.0) {
+                continue;
+            }
+            for (j = 0; j < face_count; ++j) {
+                ccx_int node_j = face_nodes[j];
+                double value;
+
+                if (fixed[node_j]) {
+                    continue;
+                }
+                value = shape[i] * shape[j] * tangent * weight;
+                if (value == 0.0) {
+                    continue;
+                }
+                status = heat_append_entry(
+                    entries, entry_count, entry_capacity,
+                    free_index[node_i], free_index[node_j], value, error);
+                if (status != CCX_OK) {
+                    return status;
+                }
+            }
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 以 Newton 迭代求解含 *RADIATE 非线性辐射的稳态热传导方程组。
+ * model：模型；spec：分析请求；free_index：自由方程映射；fixed：固定掩码；
+ * temperature：全节点温度数组（固定节点已填入指定温度，自由节点初值参与
+ * 迭代并更新为最终解）；rhs：线性导纳/对流/载荷右端；base_entries、
+ * base_entry_count：常值线性刚度稀疏条目；free_count：自由方程数；
+ * final_residual：输出最终自由方程最大绝对残差；error：错误对象。
+ * 返回值：成功返回 CCX_OK，奇异、绝对温度非法或迭代不收敛返回相应错误码。
+ */
+static int heat_solve_radiation(const CcxModel *model,
+                                const CcxAnalysisSpec *spec,
+                                const ccx_int *free_index,
+                                const unsigned char *fixed,
+                                double *temperature, const double *rhs,
+                                const CcxSolverEntry *base_entries,
+                                size_t base_entry_count, size_t free_count,
+                                double *final_residual, CcxError *error)
+{
+    double *free_t = NULL;
+    double *residual = NULL;
+    double *delta_rhs = NULL;
+    double *delta = NULL;
+    CcxSolverEntry *work_entries = NULL;
+    size_t work_count = 0;
+    size_t work_capacity = 0;
+    double stefan = model->stefan_boltzmann;
+    double absolute_zero = model->absolute_zero;
+    double max_residual = 0.0;
+    int converged = 0;
+    int iter;
+    int status = CCX_OK;
+    size_t i;
+    ccx_int node;
+
+    free_t = (double *)calloc(free_count > 0 ? free_count : 1,
+                              sizeof(*free_t));
+    residual = (double *)calloc(free_count > 0 ? free_count : 1,
+                                sizeof(*residual));
+    delta_rhs = (double *)calloc(free_count > 0 ? free_count : 1,
+                                 sizeof(*delta_rhs));
+    delta = (double *)calloc(free_count > 0 ? free_count : 1,
+                             sizeof(*delta));
+    if (free_t == NULL || residual == NULL || delta_rhs == NULL ||
+        delta == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "分配辐射非线性求解数组失败");
+        status = error->code;
+        goto cleanup;
+    }
+    if (free_count == 0) {
+        *final_residual = 0.0;
+        status = CCX_OK;
+        goto cleanup;
+    }
+    for (node = 0; node < model->node_count; ++node) {
+        if (!fixed[node]) {
+            free_t[free_index[node]] = temperature[node];
+        }
+    }
+    for (iter = 0; iter < 50; ++iter) {
+        double rad_max = 0.0;
+        double scale;
+        double max_res = 0.0;
+        double max_delta = 0.0;
+        double max_abs_t = 0.0;
+
+        for (node = 0; node < model->node_count; ++node) {
+            if (!fixed[node]) {
+                temperature[node] = free_t[free_index[node]];
+            }
+        }
+        memset(residual, 0, (free_count > 0 ? free_count : 1) *
+                                sizeof(*residual));
+        for (i = 0; i < base_entry_count; ++i) {
+            residual[base_entries[i].row] +=
+                base_entries[i].value * free_t[base_entries[i].col];
+        }
+        scale = 1.0;
+        for (i = 0; i < free_count; ++i) {
+            double base_value = fabs(residual[i]);
+            double rhs_value = fabs(rhs[i]);
+
+            residual[i] -= rhs[i];
+            if (base_value > scale) {
+                scale = base_value;
+            }
+            if (rhs_value > scale) {
+                scale = rhs_value;
+            }
+        }
+        work_capacity = base_entry_count > 0 ? base_entry_count : 1;
+        work_entries = (CcxSolverEntry *)malloc(
+            work_capacity * sizeof(*work_entries));
+        if (work_entries == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配辐射切线稀疏条目失败");
+            status = error->code;
+            goto cleanup;
+        }
+        if (base_entry_count > 0) {
+            memcpy(work_entries, base_entries,
+                   base_entry_count * sizeof(*work_entries));
+        }
+        work_count = base_entry_count;
+        for (i = 0; i < (size_t)spec->thermal_radiate_count; ++i) {
+            const CcxThermalRadiate *record = &spec->thermal_radiates[i];
+            const CcxElement *element =
+                &model->elements[record->element_index];
+
+            status = heat_add_radiate(
+                model, element, record->face, record->sink_temperature,
+                record->emissivity, stefan, absolute_zero, temperature,
+                fixed, free_index, residual, &rad_max, &work_entries,
+                &work_count, &work_capacity, error);
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
+        }
+        if (rad_max > scale) {
+            scale = rad_max;
+        }
+        for (i = 0; i < free_count; ++i) {
+            double value = fabs(residual[i]);
+
+            if (value > max_res) {
+                max_res = value;
+            }
+        }
+        if (iter > 0 && max_res <= 1.0e-10 * scale) {
+            converged = 1;
+            max_residual = max_res;
+            break;
+        }
+        for (i = 0; i < free_count; ++i) {
+            delta_rhs[i] = -residual[i];
+        }
+        {
+            CcxSolverInfo solver_info;
+
+            memset(&solver_info, 0, sizeof(solver_info));
+            status = ccx_solver_spooles_solve(
+                (ccx_int)free_count, work_entries, work_count, delta_rhs,
+                delta, &solver_info, error);
+            if (status != CCX_OK) {
+                if (error->code == CCX_ERR_SOLVER) {
+                    char original[512];
+
+                    snprintf(original, sizeof(original), "%.380s",
+                             error->message);
+                    ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                                  "辐射热分析温度方程组奇异或无解：%s",
+                                  original);
+                }
+                status = error->code;
+                goto cleanup;
+            }
+        }
+        for (i = 0; i < free_count; ++i) {
+            double value = fabs(delta[i]);
+
+            if (value > max_delta) {
+                max_delta = value;
+            }
+            free_t[i] += delta[i];
+            if (!isfinite(free_t[i])) {
+                ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                              "辐射热分析温度解包含非有限数");
+                status = error->code;
+                goto cleanup;
+            }
+            value = fabs(free_t[i]);
+            if (value > max_abs_t) {
+                max_abs_t = value;
+            }
+        }
+        free(work_entries);
+        work_entries = NULL;
+        (void)max_delta;
+        (void)max_abs_t;
+    }
+    if (!converged) {
+        ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                      "辐射非线性热传导迭代 50 次未收敛");
+        status = error->code;
+        goto cleanup;
+    }
+    for (node = 0; node < model->node_count; ++node) {
+        if (!fixed[node]) {
+            temperature[node] = free_t[free_index[node]];
+        }
+    }
+    *final_residual = max_residual;
+    status = CCX_OK;
+
+cleanup:
+    free(free_t);
+    free(residual);
+    free(delta_rhs);
+    free(delta);
+    free(work_entries);
+    return status;
+}
+
+/*
+ * 求解单分析步实体稳态热传导（三维及二维/轴对称，含 *RADIATE 非线性）。
  * model：模型；spec：分析请求；result：调用前已初始化的结果结构；error：
  * 错误对象。
  * 返回值：成功返回 CCX_OK 并填充节点温度、节点热生成和积分点热流；失败
@@ -754,6 +931,7 @@ int ccx_analyze_heat(const CcxModel *model, const CcxAnalysisSpec *spec,
     CcxSolverEntry *entries = NULL;
     CcxSolidGeometry geometry;
     CcxSolverInfo solver_info;
+    double max_free_residual = 0.0;
     int status;
     size_t i;
 
@@ -834,7 +1012,12 @@ int ccx_analyze_heat(const CcxModel *model, const CcxAnalysisSpec *spec,
             if (status != CCX_OK) {
                 goto cleanup;
             }
-            weight = rule->points[point].weight * shape.jacobian_det;
+            status = heat_integration_weight(
+                &geometry, &shape, rule->points[point].weight, &weight,
+                error);
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
             for (node_a = 0; node_a < element->node_count; ++node_a) {
                 ccx_int global_a = element->node_index[node_a];
 
@@ -932,6 +1115,28 @@ int ccx_analyze_heat(const CcxModel *model, const CcxAnalysisSpec *spec,
                 goto cleanup;
             }
         }
+    }
+    if (spec->thermal_radiate_count > 0) {
+        for (i = 0; i < node_count; ++i) {
+            if (!fixed[i]) {
+                double initial = model->nodes[i].initial_temperature;
+
+                if (!isfinite(initial)) {
+                    ccx_error_set(error, CCX_ERR_INPUT, 0,
+                                  "辐射热分析初始温度不是有限数");
+                    status = error->code;
+                    goto cleanup;
+                }
+                temperature[i] = initial;
+            }
+        }
+        status = heat_solve_radiation(model, spec, free_index, fixed,
+                                      temperature, rhs, entries, entry_count,
+                                      free_count, &max_free_residual, error);
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
+    } else if (free_count > 0) {
         memset(&solver_info, 0, sizeof(solver_info));
         status = ccx_solver_spooles_solve(
             (ccx_int)free_count, entries, entry_count, rhs, free_solution,
@@ -1037,7 +1242,12 @@ int ccx_analyze_heat(const CcxModel *model, const CcxAnalysisSpec *spec,
                                        (size_t)point * 3 + (size_t)d] =
                     -conductivity * gradient[d];
             }
-            weight = rule->points[point].weight * shape.jacobian_det;
+            status = heat_integration_weight(
+                &geometry, &shape, rule->points[point].weight, &weight,
+                error);
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
             for (node = 0; node < element->node_count; ++node) {
                 double dot = 0.0;
 
@@ -1054,7 +1264,7 @@ int ccx_analyze_heat(const CcxModel *model, const CcxAnalysisSpec *spec,
     result->free_dof_count = (ccx_int)free_count;
     result->time = spec->step_time;
     result->max_free_residual = 0.0;
-    if (free_count > 0) {
+    if (free_count > 0 && spec->thermal_radiate_count == 0) {
         double *residual =
             (double *)calloc(free_count, sizeof(*residual));
 
@@ -1071,12 +1281,13 @@ int ccx_analyze_heat(const CcxModel *model, const CcxAnalysisSpec *spec,
         for (i = 0; i < free_count; ++i) {
             double value = fabs(residual[i] - rhs[i]);
 
-            if (value > result->max_free_residual) {
-                result->max_free_residual = value;
+            if (value > max_free_residual) {
+                max_free_residual = value;
             }
         }
         free(residual);
     }
+    result->max_free_residual = max_free_residual;
     status = CCX_OK;
 
 cleanup:

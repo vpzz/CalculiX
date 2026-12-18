@@ -161,5 +161,8 @@ void test_stage137_two_step_accumulation_and_output(void);
 void test_stage137_unsupported_combinations(void);
 void test_stage138_conduction_loads(void);
 void test_stage138_c3d20r_output_and_reduced(void);
+void test_stage139_radiation_analytic(void);
+void test_stage139_radiation_errors(void);
+void test_stage139_plane_cax_conduction(void);
 
 #endif /* TEST_SOLIDS_COMMON_H */

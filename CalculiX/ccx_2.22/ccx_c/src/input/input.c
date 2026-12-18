@@ -202,6 +202,8 @@ int in_material_context(const CcxParserState *state)
     return ccx_names_equal(state->last_keyword, "*MATERIAL") ||
            ccx_names_equal(state->last_keyword, "*ELASTIC") ||
            ccx_names_equal(state->last_keyword, "*CONDUCTIVITY") ||
+           ccx_names_equal(state->last_keyword, "*SPECIFIC HEAT") ||
+           ccx_names_equal(state->last_keyword, "*SPECIFICHEAT") ||
            ccx_names_equal(state->last_keyword, "*EXPANSION") ||
            ccx_names_equal(state->last_keyword, "*DENSITY") ||
            ccx_names_equal(state->last_keyword, "*PLASTIC") ||
@@ -854,7 +856,7 @@ static int finish_block(CcxParserState *state)
     case BLOCK_NONE:
         break;
     case BLOCK_CONDUCTIVITY:
-    case BLOCK_HEAT_TRANSFER:
+    case BLOCK_SPECIFIC_HEAT:
         if (state->block_data_count != 1) {
             ccx_error_set(state->error, CCX_ERR_INPUT, line,
                           "关键字 %s 需要且只能有一行数据",
@@ -862,9 +864,17 @@ static int finish_block(CcxParserState *state)
             status = state->error->code;
         }
         break;
+    case BLOCK_HEAT_TRANSFER:
+        if (state->block_data_count > 1) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "*HEAT TRANSFER 最多允许一行数据");
+            status = state->error->code;
+        }
+        break;
     case BLOCK_DFLUX:
     case BLOCK_CFLUX:
     case BLOCK_FILM:
+    case BLOCK_RADIATE:
         if (state->block_data_count == 0) {
             ccx_error_set(state->error, CCX_ERR_INPUT, line,
                           "关键字 %s 缺少数据行", state->last_keyword);
@@ -1260,6 +1270,9 @@ static int process_data_line(CcxParserState *state, char *line)
     case BLOCK_CONDUCTIVITY:
         status = parse_conductivity_data(state, fields, count);
         break;
+    case BLOCK_SPECIFIC_HEAT:
+        status = parse_specific_heat_data(state, fields, count);
+        break;
     case BLOCK_ORIENTATION:
         status = parse_orientation_data(state, fields, count);
         break;
@@ -1377,6 +1390,9 @@ static int process_data_line(CcxParserState *state, char *line)
         break;
     case BLOCK_FILM:
         status = parse_film_data(state, fields, count);
+        break;
+    case BLOCK_RADIATE:
+        status = parse_radiate_data(state, fields, count);
         break;
     case BLOCK_TEMPERATURE:
         status = parse_temperature_data(state, fields, count);
@@ -1505,6 +1521,8 @@ static int process_keyword_line(CcxParserState *state, char *line)
     if (!ccx_names_equal(keyword.keyword, "*MATERIAL") &&
         !ccx_names_equal(keyword.keyword, "*ELASTIC") &&
         !ccx_names_equal(keyword.keyword, "*CONDUCTIVITY") &&
+        !ccx_names_equal(keyword.keyword, "*SPECIFIC HEAT") &&
+        !ccx_names_equal(keyword.keyword, "*SPECIFICHEAT") &&
         !ccx_names_equal(keyword.keyword, "*DENSITY") &&
         !ccx_names_equal(keyword.keyword, "*EXPANSION") &&
         !ccx_names_equal(keyword.keyword, "*PLASTIC") &&
@@ -1632,10 +1650,12 @@ static int process_keyword_line(CcxParserState *state, char *line)
         status = handle_cflux(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*FILM")) {
         status = handle_film(state, &keyword);
-    } else if (ccx_names_equal(keyword.keyword, "*RADIATE") ||
-               ccx_names_equal(keyword.keyword, "*SPECIFIC HEAT") ||
-               ccx_names_equal(keyword.keyword, "*SPECIFICHEAT") ||
-               ccx_names_equal(keyword.keyword,
+    } else if (ccx_names_equal(keyword.keyword, "*RADIATE")) {
+        status = handle_radiate(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*SPECIFIC HEAT") ||
+               ccx_names_equal(keyword.keyword, "*SPECIFICHEAT")) {
+        status = handle_specific_heat(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword,
                                "*COUPLED TEMPERATURE-DISPLACEMENT") ||
                ccx_names_equal(keyword.keyword, "*THERMAL NETWORK") ||
                ccx_names_equal(keyword.keyword, "*GAP HEAT GENERATION") ||

@@ -170,8 +170,8 @@ void test_stage138_heat_parser_errors(void)
          S138_MESH "*MATERIAL,NAME=E2\n*CONDUCTIVITY,FOO=1\n50.,0.\n",
          "不支持选项"},
         {"s138_cond_fields.inp",
-         S138_MESH "*MATERIAL,NAME=E2\n*CONDUCTIVITY\n50.\n",
-         "两个字段"},
+         S138_MESH "*MATERIAL,NAME=E2\n*CONDUCTIVITY\n50.,0.,1.\n",
+         "一个或两个字段"},
         {"s138_cond_text.inp",
          S138_MESH "*MATERIAL,NAME=E2\n*CONDUCTIVITY\nabc,0.\n",
          "正的有限数"},
@@ -203,8 +203,8 @@ void test_stage138_heat_parser_errors(void)
          S138_BASE S138_STEP "*HEAT TRANSFER,STEADY STATE\n1.,1.\n"
          S138_FIX S138_END, "重复定义"},
         {"s138_heat_missing.inp",
-         S138_BASE "*STEP\n*HEAT TRANSFER,STEADY STATE\n" S138_FIX S138_END,
-         "需要且只能有一行数据"},
+         S138_BASE "*STEP\n*HEAT TRANSFER,STEADY STATE\n1.,1.,0.5,0.1\n"
+         S138_FIX S138_END, "最大增量不能小于最小增量"},
         {"s138_heat_badinc.inp",
          S138_BASE "*STEP\n*HEAT TRANSFER,STEADY STATE\n0.,1.\n"
          S138_FIX S138_END, "正的有限数"},
@@ -313,11 +313,14 @@ void test_stage138_heat_parser_errors(void)
          S138_BASE "*AMPLITUDE,NAME=A1\n0.,0.,1.,1.\n" S138_STEP
          "*FILM,AMPLITUDE=A1\n1,F1,-12.,10.\n" S138_FIX S138_END, "振幅"},
         {"s138_radiate.inp",
-         S138_BASE S138_STEP "*RADIATE\n1,R1,-12.,1.\n" S138_FIX S138_END,
-         "尚未支持"},
+         S138_BASE
+         "*PHYSICAL CONSTANTS,ABSOLUTE ZERO=-273.15,"
+         "STEFAN BOLTZMANN=5.669E-8\n"
+         S138_STEP "*RADIATE\n1,R1,-12.,-1.\n" S138_FIX S138_END,
+         "非负有限数"},
         {"s138_specific_heat.inp",
          S138_BASE S138_STEP "*SPECIFIC HEAT\n1.\n" S138_FIX S138_END,
-         "尚未支持"},
+         "必须位于所有 *STEP 之前"},
         {"s138_coupled.inp",
          S138_BASE S138_STEP "*COUPLED TEMPERATURE-DISPLACEMENT\n1.,1.\n"
          S138_FIX S138_END, "尚未支持"},
