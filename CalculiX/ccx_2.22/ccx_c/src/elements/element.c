@@ -33,6 +33,73 @@ int ccx_truss_geometry(const double node1[3], const double node2[3],
 }
 
 /*
+ * 计算二维桁架单元在 x-y 平面内的几何量。
+ * node1、node2：两端节点坐标，z 坐标必须为零；geometry：输出长度和
+ * x-y 平面单位方向（direction[2] 置零）；error：错误对象。
+ * 返回值：成功返回 CCX_OK；节点 z 坐标非零、长度为零或非有限返回
+ * CCX_ERR_INPUT。
+ */
+int ccx_truss_2d_geometry(const double node1[3], const double node2[3],
+                          CcxTrussGeometry *geometry, CcxError *error)
+{
+    double delta[2];
+    double length;
+
+    if (fabs(node1[2]) > 1.0e-9 || fabs(node2[2]) > 1.0e-9) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "T2D2 为 x-y 平面二维桁架，节点 z 坐标必须为零");
+        return error->code;
+    }
+    delta[0] = node2[0] - node1[0];
+    delta[1] = node2[1] - node1[1];
+    length = sqrt(delta[0] * delta[0] + delta[1] * delta[1]);
+    if (!(length > 0.0) || !isfinite(length)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "二维桁架单元长度无效");
+        return error->code;
+    }
+    geometry->length = length;
+    geometry->direction[0] = delta[0] / length;
+    geometry->direction[1] = delta[1] / length;
+    geometry->direction[2] = 0.0;
+    return CCX_OK;
+}
+
+/*
+ * 计算二维桁架单元 4x4 整体刚度矩阵，自由度为两端节点的 x、y 位移。
+ * geometry：x-y 平面桁架几何；material：线弹性材料；area：截面面积；
+ * stiffness：输出按行存放的 4x4 刚度矩阵；error：错误对象。
+ * 返回值：成功返回 CCX_OK；几何、材料或面积无效返回相应错误码。
+ */
+int ccx_truss_2d_stiffness(const CcxTrussGeometry *geometry,
+                           const CcxMaterial *material, double area,
+                           double stiffness[16], CcxError *error)
+{
+    double local[4];
+    double k;
+    int i;
+    int j;
+    int status;
+
+    status = ccx_truss_local_stiffness(geometry, material, area, local, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    memset(stiffness, 0, 16 * sizeof(*stiffness));
+    k = local[0];
+    for (i = 0; i < 2; ++i) {
+        for (j = 0; j < 2; ++j) {
+            double value = k * geometry->direction[i] * geometry->direction[j];
+
+            stiffness[i * 4 + j] = value;
+            stiffness[i * 4 + (2 + j)] = -value;
+            stiffness[(2 + i) * 4 + j] = -value;
+            stiffness[(2 + i) * 4 + (2 + j)] = value;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
  * 计算桁架单元 2x2 局部轴向刚度矩阵。
  * geometry：单元几何量；material：线弹性材料；area：截面面积；
  * stiffness：输出按行存放的 2x2 刚度矩阵；error：错误对象。

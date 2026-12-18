@@ -20,11 +20,13 @@ static int frd_element_type(CcxElementType type)
 {
     switch (type) {
     case CCX_ELEMENT_T3D2:
+    case CCX_ELEMENT_T2D2:
     case CCX_ELEMENT_B31:
     case CCX_ELEMENT_B31R:
         return 11;
     case CCX_ELEMENT_B32:
     case CCX_ELEMENT_B32R:
+    case CCX_ELEMENT_T3D3:
         return 12;
     case CCX_ELEMENT_CPS3:
     case CCX_ELEMENT_CPE3:
@@ -155,8 +157,16 @@ int write_frd_mesh(const CcxModel *model, FILE *file, CcxError *error)
                 limit = node_count;
             }
             for (k = j; k < limit; ++k) {
+                size_t node_position = k;
+
+                if (element->type == CCX_ELEMENT_T3D3) {
+                    static const size_t truss3_order[3] = {0, 2, 1};
+
+                    node_position = truss3_order[k];
+                }
                 if (write_text(file, "%10" PRId64,
-                               model->nodes[element->node_index[k]].id) == EOF) {
+                               model->nodes[element->node_index[
+                                   node_position]].id) == EOF) {
                     goto failure;
                 }
             }

@@ -3024,12 +3024,156 @@ int ccx_analysis_validate_mpc(const CcxModel *model,
     return CCX_OK;
 }
 
+/*
+ * 校验 T2D2 二维桁架与 T3D3 三节点二次桁架的支持范围。
+ * model：模型；spec：分析请求；error：错误对象。
+ * 返回值：模型不含 T2D2/T3D3 或全部约束满足时返回 CCX_OK；出现不支持的
+ * 分析类型、单元混合、材料模型、载荷或模型特性时返回相应错误码。
+ * T2D2 仅支持单分析步线性静力并与二维平面/轴对称实体混合；T3D3 仅支持
+ * 纯 T3D3 模型的单分析步线性静力或几何非线性静力，允许 GRAV 重力体力。
+ */
+static int analysis_validate_truss_extension_types(
+    const CcxModel *model, const CcxAnalysisSpec *spec, CcxError *error)
+{
+    size_t i;
+    int has_t2d2 = 0;
+    int has_t3d3 = 0;
+
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        const CcxElement *element = &model->elements[i];
+
+        if (element->removed) {
+            continue;
+        }
+        if (element->type == CCX_ELEMENT_T2D2) {
+            has_t2d2 = 1;
+        } else if (element->type == CCX_ELEMENT_T3D3) {
+            has_t3d3 = 1;
+        }
+    }
+    if (!has_t2d2 && !has_t3d3) {
+        return CCX_OK;
+    }
+    if (has_t2d2 && has_t3d3) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "T2D2 与 T3D3 桁架单元不能在同一模型中混合使用");
+        return error->code;
+    }
+    if (!spec->has_static || spec->has_dynamic || spec->has_frequency ||
+        spec->has_buckle || spec->has_modal_dynamic ||
+        spec->has_steady_state || spec->has_visco || spec->has_heat ||
+        spec->has_preload || spec->static_two_step ||
+        spec->step_count > 1 || spec->perturbation) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "T2D2/T3D3 桁架仅支持单分析步静力分析");
+        return error->code;
+    }
+    if (has_t2d2 && spec->nlgeom) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "T2D2 二维桁架不支持几何非线性（*STEP,NLGEOM）");
+        return error->code;
+    }
+    if (spec->temperature_count > 0 ||
+        model->initial_plastic_strain_defined ||
+        model->initial_plastic_strain_count > 0 ||
+        spec->initial_strain_increase_count > 0) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "T2D2/T3D3 桁架不支持温度载荷或初始塑性应变");
+        return error->code;
+    }
+    for (i = 0; i < (size_t)model->node_count; ++i) {
+        if (model->nodes[i].initial_temperature_defined) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "T2D2/T3D3 桁架不支持节点温度定义");
+            return error->code;
+        }
+    }
+    if (model->contact_pair_count > 0 || model->tie_count > 0 ||
+        model->pretension.defined || model->rigid_body_count > 0 ||
+        model->coupling_definition_count > 0 ||
+        model->distributing_coupling_count > 0 ||
+        model->equation_count > 0 || model->mpc_definition_count > 0 ||
+        ccx_model_has_transforms(model)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "T2D2/T3D3 桁架不支持接触/绑定、预紧、刚性体、耦合、"
+                      "多点约束或 *TRANSFORM");
+        return error->code;
+    }
+    if (ccx_model_has_material_nonlinearity(model)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "T2D2/T3D3 桁架只支持常值各向同性线弹性材料");
+        return error->code;
+    }
+    for (i = 0; i < (size_t)model->material_count; ++i) {
+        const CcxMaterial *material = &model->materials[i];
+
+        if (!material->elastic_defined ||
+            material->elastic_type != CCX_ELASTIC_ISOTROPIC ||
+            material->elastic_temperature_dependent ||
+            material->plastic_defined || material->creep_defined ||
+            material->hyperelastic_defined ||
+            material->hyperfoam_defined ||
+            material->johnson_cook_defined ||
+            material->mohr_coulomb_defined ||
+            material->expansion_defined) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "T2D2/T3D3 桁架只支持无热膨胀的常值各向同性线弹性"
+                          "材料：%s", material->name);
+            return error->code;
+        }
+    }
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        const CcxElement *element = &model->elements[i];
+        const CcxElementTypeInfo *info;
+
+        if (element->removed) {
+            continue;
+        }
+        info = ccx_element_type_info(element->type);
+        if (info == NULL) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0, "单元类型无效");
+            return error->code;
+        }
+        if (has_t2d2 &&
+            !(element->type == CCX_ELEMENT_T2D2 ||
+              (info->category == CCX_CATEGORY_SOLID &&
+               info->dimension == 2))) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "T2D2 模型只能与二维平面/轴对称实体单元混合：单元 %"
+                          PRId64, element->id);
+            return error->code;
+        }
+        if (has_t3d3 && element->type != CCX_ELEMENT_T3D3) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "T3D3 模型仅支持纯 T3D3 桁架单元，不能包含单元 %"
+                          PRId64, element->id);
+            return error->code;
+        }
+    }
+    for (i = 0; i < (size_t)model->dload_count; ++i) {
+        const CcxDistributedLoad *load = &model->dloads[i];
+
+        if (has_t2d2) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "T2D2 二维桁架不支持分布载荷（重力/离心/压力）");
+            return error->code;
+        }
+        if (load->kind != CCX_DLOAD_GRAVITY) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "T3D3 桁架只支持 GRAV 重力体力分布载荷");
+            return error->code;
+        }
+    }
+    return CCX_OK;
+}
+
 int ccx_analysis_validate_model(const CcxModel *model,
                                 const CcxAnalysisSpec *spec,
                                 CcxError *error)
 {
     size_t i;
     CcxTrussGeometry truss_geometry;
+    double truss3_coordinates[3][3];
     CcxSolidGeometry solid_geometry;
     CcxBeamGeometry beam_geometry;
     CcxShellGeometry shell_geometry;
@@ -3048,6 +3192,10 @@ int ccx_analysis_validate_model(const CcxModel *model,
         return error->code;
     }
     if (ccx_analysis_validate_initial_plastic_strain(model, spec, error) !=
+        CCX_OK) {
+        return error->code;
+    }
+    if (analysis_validate_truss_extension_types(model, spec, error) !=
         CCX_OK) {
         return error->code;
     }
@@ -3105,6 +3253,9 @@ int ccx_analysis_validate_model(const CcxModel *model,
         }
     }
     if (spec->el_file_section_forces) {
+        int has_beam = 0;
+        int has_t3d3 = 0;
+
         if (!spec->el_file_s) {
             ccx_error_set(error, CCX_ERR_INPUT, 0,
                           "*EL FILE 的 SECTION FORCES 需要同时请求 S 输出");
@@ -3113,31 +3264,52 @@ int ccx_analysis_validate_model(const CcxModel *model,
         if (!spec->has_static || spec->has_dynamic ||
             spec->has_frequency || spec->has_buckle ||
             spec->has_modal_dynamic || spec->has_steady_state ||
-            spec->has_visco || spec->nlgeom || spec->has_preload ||
+            spec->has_visco || spec->has_preload ||
             spec->step_count > 1 ||
             ccx_model_has_material_nonlinearity(model) ||
             model->contact_pair_count > 0 || model->tie_count > 0 ||
             model->pretension.defined) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "*EL FILE 的 SECTION FORCES 仅支持单分析步线性静力"
-                          "（不支持非线性、接触/绑定、预紧或预载组合）");
+                          "*EL FILE 的 SECTION FORCES 仅支持单分析步静力"
+                          "（梁线性静力或 T3D3 线性/几何非线性静力，"
+                          "不支持材料非线性、接触/绑定、预紧或预载组合）");
             return error->code;
         }
         for (i = 0; i < (size_t)model->element_count; ++i) {
-            const CcxElement *beam_element = &model->elements[i];
-            const CcxElementTypeInfo *beam_info;
+            const CcxElement *section_element = &model->elements[i];
+            const CcxElementTypeInfo *section_info;
 
-            if (beam_element->removed) {
+            if (section_element->removed) {
                 continue;
             }
-            beam_info = ccx_element_type_info(beam_element->type);
-            if (beam_info == NULL || beam_info->category != CCX_CATEGORY_BEAM) {
+            section_info = ccx_element_type_info(section_element->type);
+            if (section_info != NULL &&
+                section_info->category == CCX_CATEGORY_BEAM) {
+                has_beam = 1;
+            } else if (section_element->type == CCX_ELEMENT_T3D3) {
+                has_t3d3 = 1;
+            } else {
                 ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                              "*EL FILE 的 SECTION FORCES 仅支持梁单元，"
-                              "单元 %" PRId64 " 不是梁单元",
-                              beam_element->id);
+                              "*EL FILE 的 SECTION FORCES 仅支持梁单元或 "
+                              "T3D3 桁架单元，单元 %" PRId64 " 不受支持",
+                              section_element->id);
                 return error->code;
             }
+        }
+        if (has_beam && has_t3d3) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "*EL FILE 的 SECTION FORCES 不支持梁与 T3D3 混合模型");
+            return error->code;
+        }
+        if (has_beam && spec->nlgeom) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "梁单元 *EL FILE 的 SECTION FORCES 仅支持线性静力");
+            return error->code;
+        }
+        if (!has_beam && !has_t3d3) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "*EL FILE 的 SECTION FORCES 模型缺少梁或 T3D3 单元");
+            return error->code;
         }
     }
     if (model->pretension.defined) {
@@ -3504,9 +3676,35 @@ int ccx_analysis_validate_model(const CcxModel *model,
                 ccx_error_set(error, CCX_ERR_MODEL, 0, "桁架截面类型或面积无效");
                 return error->code;
             }
-            if (ccx_truss_geometry(model->nodes[element->node_index[0]].xyz,
-                                   model->nodes[element->node_index[1]].xyz,
-                                   &truss_geometry, error) != CCX_OK) {
+            if (element->type == CCX_ELEMENT_T2D2) {
+                if (ccx_truss_2d_geometry(
+                        model->nodes[element->node_index[0]].xyz,
+                        model->nodes[element->node_index[1]].xyz,
+                        &truss_geometry, error) != CCX_OK) {
+                    return error->code;
+                }
+            } else if (element->type == CCX_ELEMENT_T3D3) {
+                double reference_length;
+                int a;
+                int b;
+
+                for (a = 0; a < 3; ++a) {
+                    for (b = 0; b < 3; ++b) {
+                        truss3_coordinates[a][b] =
+                            model->nodes[element->node_index[a]].xyz[b];
+                    }
+                }
+                if (ccx_truss_3d_reference_length(
+                                                  (const double (*)[3])
+                                                      truss3_coordinates,
+                                                  &reference_length,
+                                                  error) != CCX_OK) {
+                    return error->code;
+                }
+            } else if (ccx_truss_geometry(
+                           model->nodes[element->node_index[0]].xyz,
+                           model->nodes[element->node_index[1]].xyz,
+                           &truss_geometry, error) != CCX_OK) {
                 return error->code;
             }
         } else if (info->category == CCX_CATEGORY_SOLID) {
@@ -3667,10 +3865,12 @@ int ccx_analysis_validate_model(const CcxModel *model,
                 info->category != CCX_CATEGORY_BEAM &&
                 info->category != CCX_CATEGORY_SHELL &&
                 info->category != CCX_CATEGORY_MASS &&
-                info->category != CCX_CATEGORY_MEMBRANE) {
+                info->category != CCX_CATEGORY_MEMBRANE &&
+                !(info->category == CCX_CATEGORY_TRUSS &&
+                  element->type == CCX_ELEMENT_T3D3)) {
                 ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                              "GRAV 体力只作用于实体、梁、壳、薄膜和 MASS "
-                              "点质量单元");
+                              "GRAV 体力只作用于实体、梁、壳、薄膜、T3D3 "
+                              "二次桁架和 MASS 点质量单元");
                 return error->code;
             }
             if (!isfinite(load->magnitude)) {
@@ -3941,6 +4141,10 @@ int ccx_analysis_build_active_mask(const CcxModel *model,
                     mask[base + 1] = 1;
                     mask[base + 2] = 1;
                 }
+            } else if (info->category == CCX_CATEGORY_TRUSS &&
+                       element->type == CCX_ELEMENT_T2D2) {
+                mask[base + 0] = 1;
+                mask[base + 1] = 1;
             } else if (info->category == CCX_CATEGORY_TRUSS ||
                        info->category == CCX_CATEGORY_MEMBRANE) {
                 mask[base + 0] = 1;

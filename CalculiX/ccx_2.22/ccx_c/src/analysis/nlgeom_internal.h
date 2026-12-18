@@ -45,6 +45,7 @@ typedef struct CcxNlElementCache {
     double reference_coordinates[CCX_MAX_ELEMENT_NODES][3]; /* 参考节点坐标。 */
     CcxSolidGeometry solid;                 /* 三维实体参考几何。 */
     CcxTrussGeometry truss;                 /* 桁架参考几何。 */
+    double stabilization_factor;            /* T3D3 初始横向切线数值稳定系数。 */
     CcxBeamGeometry beam;                   /* 梁参考几何。 */
     CcxShellGeometry shell;                 /* 壳参考几何。 */
     CcxMembraneGeometry membrane;           /* 薄膜参考几何。 */
@@ -167,6 +168,7 @@ int nl_solid_2d_nlgeom_supported(CcxElementType type);
 int nl_solid_2d_hyperelastic_supported(CcxElementType type);
 int nl_solid_internal(const CcxNlElementCache *cache, const double *u_local, double *f_local, double *k_local, CcxSolidPointResult *points, int *point_count, const CcxMaterialHistory *history, CcxMaterialHistory *trial_history, const double *nodal_temperature, const double *nodal_total_temperature, double time_increment, double step_time, CcxError *error);
 int nl_truss_internal(const CcxNlElementCache *cache, const double *u_local, double *f_local, double *k_local, const double *nodal_temperature_change, CcxError *error);
+int nl_truss3_internal(const CcxNlElementCache *cache, const double *u_local, double *f_local, double *k_local, const double *nodal_temperature_change, CcxError *error);
 int nl_connection_internal(const CcxNlElementCache *cache, const double *u_local, double *f_local, double *k_local, double temperature, CcxError *error);
 int nl_gap_internal(const CcxNlElementCache *cache, const double *u_local, double *f_local, double *k_local, CcxError *error);
 int nl_beam_local_deformation(const CcxNlElementCache *cache, const double *u_local, double *d_local, double axes_current[3][3], CcxError *error);
@@ -178,6 +180,7 @@ int nl_assemble_external_loads(CcxNlWorkspace *workspace, double time, CcxError 
 int nl_assemble_system(CcxNlWorkspace *workspace, const double *u_free, double time, int tangent_needed, double *residual_norm, CcxError *error);
 double nl_vector_norm(const double *vector, size_t count);
 int nl_dense_solve(size_t equation_count, const CcxSolverEntry *entries, size_t entry_count, const double *rhs, double *solution, CcxError *error);
+int nl_dense_solve_shifted(size_t equation_count, const CcxSolverEntry *entries, size_t entry_count, const double *rhs, double *solution, double diagonal_shift, CcxError *error);
 int nl_prepare_result(CcxNlWorkspace *workspace, CcxStaticResult *result, CcxError *error);
 int nl_collect_element_results(CcxNlWorkspace *workspace, CcxStaticResult *result, CcxError *error);
 

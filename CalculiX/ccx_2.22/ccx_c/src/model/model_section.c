@@ -863,6 +863,8 @@ static int add_section_oriented_impl(CcxModel *model, const char *elset_name,
     ccx_int element_index;
     const CcxElementTypeInfo *info;
     int dimension = 0;
+    int truss_section = 0;
+    int non_truss_section = 0;
     int status;
     size_t i;
     CcxSection *section;
@@ -918,6 +920,17 @@ static int add_section_oriented_impl(CcxModel *model, const char *elset_name,
         info = ccx_element_type_info(model->elements[element_index].type);
         if (info == NULL) {
             ccx_error_set(error, CCX_ERR_MODEL, 0, "单元类型无效");
+            return error->code;
+        }
+        if (info->category == CCX_CATEGORY_TRUSS) {
+            truss_section = 1;
+        } else {
+            non_truss_section = 1;
+        }
+        if (truss_section && non_truss_section) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "同一截面的单元集合不能混合桁架与非桁架单元：%" PRId64,
+                          model->elements[element_index].id);
             return error->code;
         }
         if (nodal_thickness &&
@@ -991,7 +1004,8 @@ static int add_section_oriented_impl(CcxModel *model, const char *elset_name,
             return error->code;
         }
     }
-    if (dimension != 3 && (!(area > 0.0) || !isfinite(area))) {
+    if ((dimension != 3 || truss_section) &&
+        (!(area > 0.0) || !isfinite(area))) {
         ccx_error_set(error, CCX_ERR_INPUT, 0, "截面面积或厚度必须为正的有限数");
         return error->code;
     }
@@ -1007,7 +1021,8 @@ static int add_section_oriented_impl(CcxModel *model, const char *elset_name,
     section->orientation_index = orientation_index;
     section->kind = CCX_SECTION_SOLID;
     section->dimension = dimension;
-    section->area = (dimension == 3 || nodal_thickness) ? 1.0 : area;
+    section->area =
+        (nodal_thickness || (dimension == 3 && !truss_section)) ? 1.0 : area;
     section->nodal_thickness = (nodal_thickness != 0) ? 1 : 0;
     section->offset = offset;
     snprintf(section->elset, sizeof(section->elset), "%s", elset_name);

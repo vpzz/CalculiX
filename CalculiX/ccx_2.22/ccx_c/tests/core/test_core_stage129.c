@@ -95,8 +95,17 @@ void test_stage129_section_forces_parser_errors(void)
                          "与 OUTPUT=3D 互斥");
     expect_parse_failure("stage129_dynamic.inp", dynamic_step,
                          "仅支持线性静力分析步");
-    expect_parse_failure("stage129_nlgeom.inp", nlgeom_step,
-                         "仅支持线性静力分析步");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("stage129_nlgeom.inp", nlgeom_step, &model,
+                             &spec, &error);
+    CHECK(status == CCX_OK,
+          "NLGEOM SECTION FORCES 应在解析阶段接受");
+    CHECK(status == CCX_OK && spec.el_file_section_forces && spec.el_file_s,
+          "NLGEOM SECTION FORCES 请求标志应保存");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
     expect_parse_failure("stage129_global.inp", bad_global,
                          "不支持选项 GLOBAL");
     status = run_static_text_case("stage129_truss.inp", truss_model, &model,

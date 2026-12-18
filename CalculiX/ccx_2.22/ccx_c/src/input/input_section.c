@@ -967,7 +967,8 @@ int handle_solid_section(CcxParserState *state,
         begin_block(state, BLOCK_SOLID_SECTION);
         return CCX_OK;
     }
-    state->section_needs_data = (info->dimension != 3);
+    state->section_needs_data = (info->dimension != 3) ||
+                                (info->category == CCX_CATEGORY_TRUSS);
     state->section_data_optional =
         (info->category == CCX_CATEGORY_SOLID && info->dimension == 2)
             ? 1

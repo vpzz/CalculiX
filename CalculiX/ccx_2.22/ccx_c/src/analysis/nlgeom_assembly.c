@@ -692,11 +692,19 @@ int nl_assemble_external_loads(CcxNlWorkspace *workspace,
                 pressure_value, local_load, error);
         } else if (dload->kind == CCX_DLOAD_CENTRIF) {
             if (cache->info->category == CCX_CATEGORY_TRUSS) {
-                status = ccx_truss_centrifugal_load(
-                    (const double (*)[3])cache->reference_coordinates,
-                    &cache->truss, cache->material, cache->section->area,
-                    dload->omega_squared, dload->center, dload->axis,
-                    local_load, error);
+                if (element->type == CCX_ELEMENT_T2D2 ||
+                    element->type == CCX_ELEMENT_T3D3) {
+                    ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                                  "T2D2/T3D3 桁架不支持离心载荷：%" PRId64,
+                                  element->id);
+                    status = error->code;
+                } else {
+                    status = ccx_truss_centrifugal_load(
+                        (const double (*)[3])cache->reference_coordinates,
+                        &cache->truss, cache->material, cache->section->area,
+                        dload->omega_squared, dload->center, dload->axis,
+                        local_load, error);
+                }
             } else if (cache->info->category == CCX_CATEGORY_BEAM) {
                 status = ccx_beam_centrifugal_load(
                     element->type, &cache->beam, cache->section,
@@ -725,7 +733,19 @@ int nl_assemble_external_loads(CcxNlWorkspace *workspace,
                 acceleration[a] =
                     dload->magnitude * dload->direction[a];
             }
-            if (cache->info->category == CCX_CATEGORY_BEAM) {
+            if (cache->info->category == CCX_CATEGORY_TRUSS) {
+                if (element->type == CCX_ELEMENT_T3D3) {
+                    status = ccx_truss_3d_body_load(
+                        (const double (*)[3])cache->reference_coordinates,
+                        cache->material->density, acceleration,
+                        cache->section->area, local_load, error);
+                } else {
+                    ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                                  "该桁架单元不支持重力体力载荷：%" PRId64,
+                                  element->id);
+                    status = error->code;
+                }
+            } else if (cache->info->category == CCX_CATEGORY_BEAM) {
                 status = ccx_beam_gravity_load(
                     element->type, &cache->beam, cache->section,
                     cache->material->density, acceleration, local_load, error);
@@ -1214,13 +1234,15 @@ double nl_vector_norm(const double *vector, size_t count)
 /*
  * 用带部分主元的高斯消元求解小规模非对称线性方程组。
  * equation_count：方程数；entries、entry_count：稀疏条目；rhs：右端向量；
- * solution：输出解向量；error：错误对象。
+ * solution：输出解向量；diagonal_shift：仅在求解时叠加到矩阵对角线的
+ * 数值正则化量（不改变物理残差）；error：错误对象。
  * 返回值：成功返回 CCX_OK，内存不足或矩阵奇异返回相应错误码。
  */
-int nl_dense_solve(size_t equation_count,
-                          const CcxSolverEntry *entries, size_t entry_count,
-                          const double *rhs, double *solution,
-                          CcxError *error)
+static int nl_dense_solve_impl(size_t equation_count,
+                               const CcxSolverEntry *entries,
+                               size_t entry_count, const double *rhs,
+                               double *solution, double diagonal_shift,
+                               CcxError *error)
 {
     double *matrix;
     double *rhs_copy;
@@ -1249,6 +1271,11 @@ int nl_dense_solve(size_t equation_count,
             (size_t)entries[entry].col < equation_count) {
             matrix[(size_t)entries[entry].row * equation_count +
                    (size_t)entries[entry].col] += entries[entry].value;
+        }
+    }
+    if (diagonal_shift != 0.0) {
+        for (i = 0; i < equation_count; ++i) {
+            matrix[i * equation_count + i] += diagonal_shift;
         }
     }
     for (i = 0; i < equation_count; ++i) {
@@ -1329,4 +1356,35 @@ cleanup:
     free(rhs_copy);
     free(work_solution);
     return status;
+}
+
+/*
+ * 用带部分主元的高斯消元求解小规模非对称线性方程组。
+ * equation_count：方程数；entries、entry_count：稀疏条目；rhs：右端向量；
+ * solution：输出解向量；error：错误对象。
+ * 返回值：成功返回 CCX_OK，内存不足或矩阵奇异返回相应错误码。
+ */
+int nl_dense_solve(size_t equation_count,
+                   const CcxSolverEntry *entries, size_t entry_count,
+                   const double *rhs, double *solution, CcxError *error)
+{
+    return nl_dense_solve_impl(equation_count, entries, entry_count, rhs,
+                               solution, 0.0, error);
+}
+
+/*
+ * 在切线矩阵对角线叠加数值正则化后求解小规模非对称线性方程组。
+ * equation_count：方程数；entries、entry_count：稀疏条目；rhs：右端向量；
+ * solution：输出解向量；diagonal_shift：对角线正则化量；error：错误对象。
+ * 返回值：成功返回 CCX_OK，内存不足或矩阵奇异返回相应错误码。
+ * 正则化仅用于奇异初始切线的数值启动；平衡残差和收敛解不包含该项。
+ */
+int nl_dense_solve_shifted(size_t equation_count,
+                           const CcxSolverEntry *entries,
+                           size_t entry_count, const double *rhs,
+                           double *solution, double diagonal_shift,
+                           CcxError *error)
+{
+    return nl_dense_solve_impl(equation_count, entries, entry_count, rhs,
+                               solution, diagonal_shift, error);
 }

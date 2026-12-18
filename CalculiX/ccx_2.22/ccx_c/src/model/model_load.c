@@ -587,13 +587,17 @@ int ccx_model_add_gravity_case(CcxModel *model, const CcxElement *element,
     }
     element_index = (ccx_int)(element - model->elements);
     info = ccx_element_type_info(element->type);
-    if (info == NULL || (info->category != CCX_CATEGORY_SOLID &&
-                         info->category != CCX_CATEGORY_BEAM &&
-                         info->category != CCX_CATEGORY_SHELL &&
-                         info->category != CCX_CATEGORY_MASS &&
-                         info->category != CCX_CATEGORY_MEMBRANE)) {
+    if (info == NULL ||
+        (info->category != CCX_CATEGORY_SOLID &&
+         info->category != CCX_CATEGORY_BEAM &&
+         info->category != CCX_CATEGORY_SHELL &&
+         info->category != CCX_CATEGORY_MASS &&
+         info->category != CCX_CATEGORY_MEMBRANE &&
+         !(info->category == CCX_CATEGORY_TRUSS &&
+           element->type == CCX_ELEMENT_T3D3))) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "GRAV 体力只作用于实体、梁、壳、薄膜和 MASS 点质量单元");
+                      "GRAV 体力只作用于实体、梁、壳、薄膜、T3D3 二次桁架和 "
+                      "MASS 点质量单元");
         return error->code;
     }
     if (!isfinite(magnitude)) {

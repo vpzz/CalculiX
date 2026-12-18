@@ -4,6 +4,8 @@
 
 #include "nlgeom_internal.h"
 
+static int nl_model_has_t3d3(const CcxModel *model);
+
 /*
  * 判断模型中是否存在绑定的接触面相互作用。
  * model：模型。
@@ -670,6 +672,87 @@ static int nl_estimate_stiffness_scale(CcxNlWorkspace *workspace,
 }
 
 /*
+ * 根据外载荷幅值与轴向刚度估计 T3D3 初始横向切线数值稳定系数。
+ * workspace：已建立单元缓存的工作区；model：模型。
+ * 返回值：无。T3D3 单元缓存的 stabilization_factor 被写入。
+ * 直杆初始构型零应力横向切线奇异，稳定项仅用于 Newton 方向启动；
+ * 系数按 δ ~ (F L^3/(EA))^(1/3) 的尺度选取，使初始试探位移与
+ * 平衡垂度同量级，避免过强/过弱正则化导致的大量迭代。
+ */
+static void nl_set_truss3_stabilization(CcxNlWorkspace *workspace,
+                                        const CcxModel *model)
+{
+    double total_force = 0.0;
+    double axial_stiffness_sum = 0.0;
+    double axial_stiffness_average = 0.0;
+    double factor_base;
+    size_t t3d3_count = 0;
+    size_t i;
+
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        const CcxElement *element = &model->elements[i];
+        const CcxNlElementCache *cache = &workspace->elements[i];
+
+        if (element->removed || element->type != CCX_ELEMENT_T3D3 ||
+            cache->section == NULL || cache->material == NULL) {
+            continue;
+        }
+        axial_stiffness_sum += cache->material->young *
+                               cache->section->area;
+        ++t3d3_count;
+    }
+    if (t3d3_count == 0) {
+        return;
+    }
+    axial_stiffness_average =
+        axial_stiffness_sum / (double)t3d3_count;
+    for (i = 0; i < (size_t)model->load_count; ++i) {
+        total_force += fabs(model->loads[i].value);
+    }
+    for (i = 0; i < (size_t)model->dload_count; ++i) {
+        const CcxDistributedLoad *load = &model->dloads[i];
+        const CcxNlElementCache *cache;
+
+        if (load->kind != CCX_DLOAD_GRAVITY ||
+            load->element_index < 0 ||
+            (size_t)load->element_index >= (size_t)model->element_count) {
+            continue;
+        }
+        cache = &workspace->elements[load->element_index];
+        if (cache->element == NULL ||
+            cache->element->type != CCX_ELEMENT_T3D3 ||
+            cache->section == NULL || cache->material == NULL) {
+            continue;
+        }
+        total_force += cache->material->density * cache->section->area *
+                       cache->truss.length * fabs(load->magnitude);
+    }
+    if (!(total_force > 0.0) || !isfinite(total_force) ||
+        !(axial_stiffness_average > 0.0) ||
+        !isfinite(axial_stiffness_average)) {
+        return;
+    }
+    factor_base = (1.0 / 2.88) *
+                  pow(total_force / axial_stiffness_average, 2.0 / 3.0);
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        CcxNlElementCache *cache = &workspace->elements[i];
+        double factor;
+
+        if (cache->element == NULL ||
+            cache->element->type != CCX_ELEMENT_T3D3) {
+            continue;
+        }
+        factor = factor_base;
+        if (!isfinite(factor) || factor < 0.0) {
+            factor = 0.0;
+        } else if (factor > 1.0e-2) {
+            factor = 1.0e-2;
+        }
+        cache->stabilization_factor = factor;
+    }
+}
+
+/*
  * 初始化几何非线性求解工作区，建立自由度映射、单元缓存和参考载荷。
  * workspace：待初始化工作区；model：模型；spec：分析请求；error：错误对象。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
@@ -950,6 +1033,7 @@ static int nl_workspace_init(CcxNlWorkspace *workspace, const CcxModel *model,
             total_state += (size_t)workspace->elements[i].integration_point_count;
         }
     }
+    nl_set_truss3_stabilization(workspace, model);
     workspace->state_count = total_state;
     workspace->history = (CcxMaterialHistory *)calloc(
         total_state > 0 ? total_state : 1, sizeof(*workspace->history));
@@ -1022,10 +1106,12 @@ static int nl_line_search(CcxNlWorkspace *workspace,
     double alpha_min = 0.0;
     double alpha_max = 1.0;
 
-    if (has_mohr) {
+    if (has_mohr || nl_model_has_t3d3(workspace->model)) {
         /*
-         * 旧程序静力路径不做线搜索：直接采用完整 Newton 修正步，
-         * 若材料返回映射失败则由增量回退处理，保持与官方增量路径一致。
+         * 旧程序静力路径不做线搜索：直接采用完整 Newton 修正步；
+         * T3D3 直杆初始横向零切线经数值稳定后也按完整 Newton 步推进，
+         * 避免浅垂度构型中线搜索在残差平台上的极小步长停滞。若装配失败
+         * 则由增量回退处理。
          */
         for (i = 0; i < workspace->free_count; ++i) {
             workspace->trial_u[i] = u_free[i] + direction[i];
@@ -1097,7 +1183,8 @@ static int nl_line_search(CcxNlWorkspace *workspace,
             alpha = alpha_min;
         }
     }
-    if (!workspace->has_c3d8i) {
+    if (!workspace->has_c3d8i &&
+        !nl_model_has_t3d3(workspace->model)) {
         ccx_error_set(error, CCX_ERR_SOLVER, 0,
                       "非线性静力线搜索未找到残差下降步");
         return error->code;
@@ -1121,6 +1208,24 @@ static int nl_line_search(CcxNlWorkspace *workspace,
     ccx_error_set(error, CCX_ERR_SOLVER, 0,
                   "非线性静力线搜索未找到残差下降步");
     return error->code;
+}
+
+/*
+ * 判断模型是否包含三节点二次桁架 T3D3 单元。
+ * model：模型。
+ * 返回值：存在 T3D3 单元返回 1，否则返回 0。
+ */
+static int nl_model_has_t3d3(const CcxModel *model)
+{
+    size_t i;
+
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        if (!model->elements[i].removed &&
+            model->elements[i].type == CCX_ELEMENT_T3D3) {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 /*
@@ -1206,6 +1311,33 @@ static int nl_solve_increment(CcxNlWorkspace *workspace,
                 workspace->free_count, workspace->entries,
                 workspace->entry_count, workspace->trial_u,
                 workspace->correction, error);
+            if (status != CCX_OK && nl_model_has_t3d3(workspace->model)) {
+                double max_entry = 0.0;
+                double shift;
+                size_t entry_index;
+
+                /*
+                 * 初始直杆构型的 T3D3 切线在横向为零能模式；用仅叠加在
+                 * 线性求解矩阵对角线上的小正则化获得启动方向，平衡残差
+                 * 仍由精确单元内力计算，收敛解不受正则化影响。
+                 */
+                for (entry_index = 0;
+                     entry_index < workspace->entry_count; ++entry_index) {
+                    double value = fabs(
+                        workspace->entries[entry_index].value);
+                    if (value > max_entry) {
+                        max_entry = value;
+                    }
+                }
+                shift = max_entry * 1.0e-13;
+                if (shift > 0.0 && isfinite(shift)) {
+                    ccx_error_init(error);
+                    status = nl_dense_solve_shifted(
+                        workspace->free_count, workspace->entries,
+                        workspace->entry_count, workspace->trial_u,
+                        workspace->correction, shift, error);
+                }
+            }
         } else {
             status = ccx_solver_spooles_solve(
                 (ccx_int)workspace->free_count, workspace->entries,

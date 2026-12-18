@@ -554,11 +554,31 @@ int nl_build_element_cache(const CcxModel *model, ccx_int element_index,
             }
         }
     } else if (info->category == CCX_CATEGORY_TRUSS) {
-        status = ccx_truss_geometry(cache->reference_coordinates[0],
-                                    cache->reference_coordinates[1],
-                                    &cache->truss, error);
-        if (status != CCX_OK) {
-            return status;
+        if (element->type == CCX_ELEMENT_T3D3) {
+            double reference_length;
+
+            status = ccx_truss_3d_reference_length(
+                (const double (*)[3])cache->reference_coordinates,
+                &reference_length, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            cache->truss.length = reference_length;
+            cache->truss.direction[0] = 0.0;
+            cache->truss.direction[1] = 0.0;
+            cache->truss.direction[2] = 0.0;
+        } else if (element->type == CCX_ELEMENT_T2D2) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "T2D2 二维桁架不支持几何非线性：%" PRId64,
+                          element->id);
+            return error->code;
+        } else {
+            status = ccx_truss_geometry(cache->reference_coordinates[0],
+                                        cache->reference_coordinates[1],
+                                        &cache->truss, error);
+            if (status != CCX_OK) {
+                return status;
+            }
         }
     } else if (info->category == CCX_CATEGORY_BEAM) {
         status = ccx_beam_geometry(

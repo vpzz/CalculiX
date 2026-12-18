@@ -1064,7 +1064,7 @@ int handle_el_file(CcxParserState *state, const CcxKeyword *keyword)
                           "*EL FILE 的 SECTION FORCES 与 OUTPUT=3D 互斥");
             return state->error->code;
         }
-        if (!state->spec->has_static || state->spec->nlgeom ||
+        if (!state->spec->has_static ||
             state->spec->has_dynamic || state->spec->has_frequency ||
             state->spec->has_buckle || state->spec->has_modal_dynamic ||
             state->spec->has_steady_state || state->spec->has_visco) {

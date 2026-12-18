@@ -13,6 +13,23 @@ typedef struct CcxTrussGeometry {
 } CcxTrussGeometry;
 
 /*
+ * 三节点二次桁架单个高斯积分点的结果。
+ * natural 为轴向自然坐标（-1 到 1）；weight 为高斯权重乘参考长度测度
+ * |dX/dxi|；strain、stress、mechanical_strain 为整体坐标六分量张量，
+ * 分量顺序为 xx、yy、zz、xy、xz、yz；direction 为参考构型切线单位向量。
+ */
+typedef struct CcxTruss3PointResult {
+    double natural;                    /* 轴向自然坐标。 */
+    double weight;                     /* 积分权重乘参考长度测度。 */
+    double strain[6];                  /* 整体坐标应变分量。 */
+    double stress[6];                  /* 整体坐标应力分量。 */
+    double mechanical_strain[6];       /* 机械应变分量。 */
+    double axial_strain;               /* 轴向应变标量。 */
+    double axial_stress;               /* 轴向应力标量。 */
+    double direction[3];               /* 参考切线单位向量。 */
+} CcxTruss3PointResult;
+
+/*
  * 实体单元数值积分点。
  * natural 为自然坐标，weight 为积分权重（二维含厚度，三维为体积权重）。
  */
@@ -200,6 +217,38 @@ int ccx_truss_centrifugal_load(const double node_coordinates[2][3],
                                const CcxMaterial *material, double area,
                                double omega_squared, const double center[3],
                                const double axis[3], double *load,
+                               CcxError *error);
+int ccx_truss_2d_geometry(const double node1[3], const double node2[3],
+                          CcxTrussGeometry *geometry, CcxError *error);
+int ccx_truss_2d_stiffness(const CcxTrussGeometry *geometry,
+                           const CcxMaterial *material, double area,
+                           double stiffness[16], CcxError *error);
+int ccx_truss_3d_reference_length(const double node_coordinates[3][3],
+                                  double *length, CcxError *error);
+int ccx_truss_3d_stiffness(const double node_coordinates[3][3],
+                           const CcxMaterial *material, double area,
+                           double stiffness[81], CcxError *error);
+int ccx_truss_3d_body_load(const double node_coordinates[3][3],
+                           double density, const double acceleration[3],
+                           double area, double load[9], CcxError *error);
+int ccx_truss_3d_linear_results(const double node_coordinates[3][3],
+                                const double displacement[9],
+                                const CcxMaterial *material, double area,
+                                CcxTruss3PointResult points[3],
+                                int *point_count, double *axial_stress,
+                                double *axial_force, double *volume,
+                                CcxError *error);
+int ccx_truss_3d_internal(const double node_coordinates[3][3],
+                          const double displacement[9],
+                          const CcxMaterial *material, double area,
+                          int compute_tangent, double force[9],
+                          double stiffness[81], CcxTruss3PointResult points[3],
+                          int *point_count, double *axial_stress,
+                          double *axial_force, double *volume,
+                          CcxError *error);
+int ccx_truss_3d_stabilization(const double node_coordinates[3][3],
+                               const CcxMaterial *material, double area,
+                               double factor, double stiffness[81],
                                CcxError *error);
 
 #endif

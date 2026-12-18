@@ -164,5 +164,10 @@ void test_stage138_c3d20r_output_and_reduced(void);
 void test_stage139_radiation_analytic(void);
 void test_stage139_radiation_errors(void);
 void test_stage139_plane_cax_conduction(void);
+void test_stage142_t2d2_analytic(void);
+void test_stage142_t2d2_errors(void);
+void test_stage142_t3d3_linear(void);
+void test_stage142_t3d3_nlgeom(void);
+void test_stage142_t3d3_errors(void);
 
 #endif /* TEST_SOLIDS_COMMON_H */

@@ -64,7 +64,9 @@ typedef enum CcxElementType {
     CCX_ELEMENT_M3D4,
     CCX_ELEMENT_M3D8,
     CCX_ELEMENT_C3D8I,
-    CCX_ELEMENT_GAPUNI
+    CCX_ELEMENT_GAPUNI,
+    CCX_ELEMENT_T2D2,
+    CCX_ELEMENT_T3D3
 } CcxElementType;
 
 /*

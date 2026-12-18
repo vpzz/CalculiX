@@ -1053,3 +1053,7 @@
 
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；仍仅使用 SPOOLES、ARPACK 与 C 标准库（`math.h` 的 `sqrt/fabs/isfinite/asin`）。未新增生产 `.c` 文件：`input_mpc.c` 增加 MEANROT 三重复/线性化解析，`input_controls.c` 增加 FIELD 解析，`analysis.c` 扩展 `ccx_analysis_validate_mpc`，`nlgeom_mpc.c` 增加 `nl_mpc_meanrot_eval`/`mpc_eval_meanrot` 解析残差/梯度与内部 Newton 消元，`analysis_static.c`/`nlgeom_results.c` 增加固定转轴广义反力；无新线性求解器或外部库，比较仅修改 Python 标准库脚本。
 - 内存与所有权：`CcxMpcDefinition` 新增标量 `axis_node_index`，MEANROT 定义复用 `node_indices` 副本（由 `ccx_model_free` 释放），新增登记 API 在失败路径释放已分配节点数组；`nl_mpc_meanrot_eval`/`mpc_eval_meanrot` 的 `c9`/`u_cloud`/`grad` 与结果反力计算用临时堆数组均按路径释放并检查分配失败；`CcxAnalysisSpec` 新增标量 `controls_field_defined` 与固定长度 `controls_field[8]`，无动态所有权；索引/计数 64 位整数、实数 double、字节数 `size_t`。
+
+## 阶段142 数值库
+
+- 本阶段未引入新的外部数值库；T2D2/T3D3 刚度、形函数、积分与结果计算均使用标准 C 数学库 `math.h` 的 `sqrt`/`pow`/`fabs` 与双精度浮点，求解仍复用既有 SPOOLES（大系统）与 ARPACK（特征值）路径；T3D3 小模型非线性仍走既有稠密高斯消元及新增仅作用于线性求解矩阵对角线的数值正则化回退，未增加线程/OpenMP/pthread 依赖。

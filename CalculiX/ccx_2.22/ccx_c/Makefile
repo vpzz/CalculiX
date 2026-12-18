@@ -53,6 +53,7 @@ COMMON_SOURCES = \
 	src/elements/solid_results.c \
 	src/elements/solid_data.c \
 	src/elements/solid_face.c \
+	src/elements/truss3.c \
 	src/elements/beam.c \
 	src/elements/beam_loads.c \
 	src/elements/beam_section.c \
@@ -102,6 +103,7 @@ COMMON_SOURCES = \
 	src/analysis/nlgeom_kinematics.c \
 	src/analysis/nlgeom_gap.c \
 	src/analysis/nlgeom_solid.c \
+	src/analysis/nlgeom_truss.c \
 	src/analysis/nlgeom_beam_shell.c \
 	src/analysis/nlgeom_membrane.c \
 	src/analysis/nlgeom_results.c \
@@ -210,6 +212,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_stage139.c \
 	tests/core/test_core_stage140.c \
 	tests/core/test_core_stage141.c \
+	tests/core/test_core_stage142.c \
 	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_HEADER = tests/solids/test_solids_common.h
@@ -239,6 +242,7 @@ SOLID_TEST_SOURCES = \
 	tests/solids/test_solids_stage137.c \
 	tests/solids/test_solids_stage138.c \
 	tests/solids/test_solids_stage139.c \
+	tests/solids/test_solids_stage142.c \
 	tests/solids/test_solids_main.c
 SOLID_TEST_BIN = $(TEST_DIR)/test_solids
 STRUCT_TEST_HEADER = tests/structures/test_structures_common.h

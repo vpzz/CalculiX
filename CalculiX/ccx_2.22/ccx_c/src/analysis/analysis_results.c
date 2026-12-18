@@ -179,6 +179,16 @@ int analysis_collect_linear_results(
     const CcxMaterial *material;
     CcxMaterial resolved_material;
     CcxTrussGeometry truss_geometry;
+    CcxTruss3PointResult truss3_points[3];
+    double truss3_coordinates[3][3];
+    double truss3_stiffness[81];
+    double truss3_average_stress[6];
+    double truss3_average_strain[6];
+    double truss3_average_mechanical[6];
+    double truss3_volume = 0.0;
+    double truss3_weight_sum = 0.0;
+    double truss3_internal_energy = 0.0;
+    int truss3_point_count = 0;
     CcxSolidGeometry solid_geometry;
     CcxBeamGeometry beam_geometry;
     CcxShellGeometry shell_geometry;
@@ -311,24 +321,30 @@ int analysis_collect_linear_results(
             material = &resolved_material;
         }
         if (info->category == CCX_CATEGORY_TRUSS) {
-            status = ccx_truss_geometry(
-                model->nodes[element->node_index[0]].xyz,
-                model->nodes[element->node_index[1]].xyz,
-                &truss_geometry, error);
-            if (status != CCX_OK) {
-                goto cleanup;
-            }
-            axial_strain = 0.0;
-            for (a = 0; a < 3; ++a) {
-                axial_strain +=
-                    (global_displacement[3 + a] - global_displacement[a]) *
-                    truss_geometry.direction[a];
-            }
-            axial_strain /= truss_geometry.length;
-            {
-                double delta_temperature =
+            if (element->type == CCX_ELEMENT_T2D2) {
+                static const int pair_i[6] = {0, 1, 2, 0, 0, 1};
+                static const int pair_j[6] = {0, 1, 2, 1, 2, 2};
+                double delta_temperature;
+                double mechanical_axial_strain;
+
+                status = ccx_truss_2d_geometry(
+                    model->nodes[element->node_index[0]].xyz,
+                    model->nodes[element->node_index[1]].xyz,
+                    &truss_geometry, error);
+                if (status != CCX_OK) {
+                    goto cleanup;
+                }
+                axial_strain = 0.0;
+                for (a = 0; a < 2; ++a) {
+                    axial_strain +=
+                        (global_displacement[2 + a] -
+                         global_displacement[a]) *
+                        truss_geometry.direction[a];
+                }
+                axial_strain /= truss_geometry.length;
+                delta_temperature =
                     0.5 * (nodal_temperature[0] + nodal_temperature[1]);
-                double mechanical_axial_strain = axial_strain;
+                mechanical_axial_strain = axial_strain;
                 if (!ccx_material_expansion_is_isotropic(material)) {
                     ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                                   "非实体单元不支持各向异性热膨胀：%s",
@@ -345,73 +361,332 @@ int analysis_collect_linear_results(
                 status = ccx_truss_stress(&truss_geometry, material,
                                           mechanical_axial_strain, stress,
                                           &axial_stress, error);
-            }
-            if (status != CCX_OK) {
-                goto cleanup;
-            }
-            axial_force = axial_stress * section->area;
-            result->element_axial_stress[i] = axial_stress;
-            result->element_axial_force[i] = axial_force;
-            ip = (int)result->element_ip_offset[i];
-            for (a = 0; a < 6; ++a) {
-                static const int pair_i[6] = {0, 1, 2, 0, 0, 1};
-                static const int pair_j[6] = {0, 1, 2, 1, 2, 2};
-                result->element_stress[(size_t)ip * 6 + (size_t)a] = stress[a];
-                result->element_strain[(size_t)ip * 6 + (size_t)a] =
-                    axial_strain * truss_geometry.direction[pair_i[a]] *
-                    truss_geometry.direction[pair_j[a]];
-                result->element_mechanical_strain[(size_t)ip * 6 + (size_t)a] =
-                    result->element_strain[(size_t)ip * 6 + (size_t)a] -
-                    thermal_strain[a];
-            }
-            {
-                double energy = ccx_static_energy_density_value(
-                    CCX_CATEGORY_TRUSS, stress,
-                    &result->element_mechanical_strain[(size_t)ip * 6]);
-                double volume = truss_geometry.length * section->area;
-                if (!(section->area > 0.0) || !(volume > 0.0) ||
-                    !isfinite(energy) || !isfinite(volume)) {
+                if (status != CCX_OK) {
+                    goto cleanup;
+                }
+                axial_force = axial_stress * section->area;
+                result->element_axial_stress[i] = axial_stress;
+                result->element_axial_force[i] = axial_force;
+                ip = (int)result->element_ip_offset[i];
+                for (a = 0; a < 6; ++a) {
+                    result->element_stress[(size_t)ip * 6 + (size_t)a] =
+                        stress[a];
+                    result->element_strain[(size_t)ip * 6 + (size_t)a] =
+                        axial_strain * truss_geometry.direction[pair_i[a]] *
+                        truss_geometry.direction[pair_j[a]];
+                    result->element_mechanical_strain[
+                        (size_t)ip * 6 + (size_t)a] =
+                        result->element_strain[(size_t)ip * 6 + (size_t)a] -
+                        thermal_strain[a];
+                }
+                {
+                    double energy = ccx_static_energy_density_value(
+                        CCX_CATEGORY_TRUSS, stress,
+                        &result->element_mechanical_strain[(size_t)ip * 6]);
+                    double volume = truss_geometry.length * section->area;
+
+                    if (!(section->area > 0.0) || !(volume > 0.0) ||
+                        !isfinite(energy) || !isfinite(volume)) {
+                        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                                      "T2D2 桁架单元能量或参考体积无效");
+                        status = error->code;
+                        goto cleanup;
+                    }
+                    result->element_energy_density[(size_t)ip] = energy;
+                    result->element_volume[i] = volume;
+                    result->element_internal_energy[i] = energy * volume;
+                    for (a = 0; a < 2; ++a) {
+                        result->nodal_energy_density[element->node_index[a]] +=
+                            energy;
+                    }
+                }
+                memset(local_internal, 0,
+                       (size_t)local_dof_count * sizeof(*local_internal));
+                for (a = 0; a < 2; ++a) {
+                    end_force[a] =
+                        axial_force * truss_geometry.direction[a];
+                }
+                for (a = 0; a < 2; ++a) {
+                    double sign = (a == 0) ? -1.0 : 1.0;
+                    ccx_int node_index = element->node_index[a];
+
+                    for (b = 0; b < 2; ++b) {
+                        local_internal[a * 2 + b] = sign * end_force[b];
+                        reaction_global[node_index * 6 + b] +=
+                            sign * end_force[b];
+                    }
+                    for (b = 0; b < 6; ++b) {
+                        result->nodal_stress[node_index * 6 + (size_t)b] +=
+                            stress[b];
+                        result->nodal_strain[node_index * 6 + (size_t)b] +=
+                            result->element_strain[(size_t)ip * 6 +
+                                                   (size_t)b];
+                        result->nodal_mechanical_strain[
+                            node_index * 6 + (size_t)b] +=
+                            result->element_mechanical_strain[
+                                (size_t)ip * 6 + (size_t)b];
+                    }
+                    node_weights[node_index] += 1.0;
+                }
+                if (transform_variables) {
+                    analysis_rotate_element_vector_to_local(
+                        model, element, dof_per_node, local_internal,
+                        local_dof_count);
+                }
+                scatter_internal_vector(global_dof, local_internal,
+                                        local_dof_count, free_internal,
+                                        free_index, expansions);
+            } else if (element->type == CCX_ELEMENT_T3D3) {
+                int node;
+                int point;
+
+                for (node = 0; node < 3; ++node) {
+                    for (a = 0; a < 3; ++a) {
+                        truss3_coordinates[node][a] =
+                            model->nodes[element->node_index[node]].xyz[a];
+                    }
+                }
+                status = ccx_truss_3d_linear_results(
+                    (const double (*)[3])truss3_coordinates,
+                    global_displacement, material,
+                    section->area, truss3_points, &truss3_point_count,
+                    &axial_stress, &axial_force, &truss3_volume, error);
+                if (status != CCX_OK) {
+                    goto cleanup;
+                }
+                if (truss3_point_count != 3 ||
+                    result->element_ip_count[i] != 3) {
                     ccx_error_set(error, CCX_ERR_MODEL, 0,
-                                  "桁架单元能量或参考体积无效");
+                                  "T3D3 桁架积分点数量与结果布局不一致");
                     status = error->code;
                     goto cleanup;
                 }
-                result->element_energy_density[(size_t)ip] = energy;
-                result->element_volume[i] = volume;
-                result->element_internal_energy[i] = energy * volume;
-                for (a = 0; a < 2; ++a) {
-                    result->nodal_energy_density[element->node_index[a]] +=
-                        energy;
+                result->element_axial_stress[i] = axial_stress;
+                result->element_axial_force[i] = axial_force;
+                ip = (int)result->element_ip_offset[i];
+                memset(truss3_average_stress, 0,
+                       sizeof(truss3_average_stress));
+                memset(truss3_average_strain, 0,
+                       sizeof(truss3_average_strain));
+                memset(truss3_average_mechanical, 0,
+                       sizeof(truss3_average_mechanical));
+                truss3_weight_sum = 0.0;
+                truss3_internal_energy = 0.0;
+                for (point = 0; point < 3; ++point) {
+                    double energy = ccx_static_energy_density_value(
+                        CCX_CATEGORY_TRUSS, truss3_points[point].stress,
+                        truss3_points[point].mechanical_strain);
+
+                    for (b = 0; b < 6; ++b) {
+                        result->element_stress[
+                            ((size_t)ip + (size_t)point) * 6 + (size_t)b] =
+                            truss3_points[point].stress[b];
+                        result->element_strain[
+                            ((size_t)ip + (size_t)point) * 6 + (size_t)b] =
+                            truss3_points[point].strain[b];
+                        result->element_mechanical_strain[
+                            ((size_t)ip + (size_t)point) * 6 + (size_t)b] =
+                            truss3_points[point].mechanical_strain[b];
+                        truss3_average_stress[b] +=
+                            truss3_points[point].weight *
+                            truss3_points[point].stress[b];
+                        truss3_average_strain[b] +=
+                            truss3_points[point].weight *
+                            truss3_points[point].strain[b];
+                        truss3_average_mechanical[b] +=
+                            truss3_points[point].weight *
+                            truss3_points[point].mechanical_strain[b];
+                    }
+                    result->element_energy_density[
+                        (size_t)ip + (size_t)point] = energy;
+                    truss3_internal_energy +=
+                        truss3_points[point].weight * section->area * energy;
+                    truss3_weight_sum += truss3_points[point].weight;
                 }
-            }
-            memset(local_internal, 0, (size_t)local_dof_count * sizeof(*local_internal));
-            for (a = 0; a < 3; ++a) {
-                end_force[a] = axial_force * truss_geometry.direction[a];
-            }
-            for (a = 0; a < 2; ++a) {
-                double sign = (a == 0) ? -1.0 : 1.0;
-                ccx_int node_index = element->node_index[a];
-                for (b = 0; b < 3; ++b) {
-                    local_internal[a * 3 + b] = sign * end_force[b];
-                    reaction_global[node_index * 6 + b] += sign * end_force[b];
+                if (!(truss3_volume > 0.0) || !(truss3_weight_sum > 0.0) ||
+                    !isfinite(truss3_internal_energy) ||
+                    !isfinite(truss3_volume)) {
+                    ccx_error_set(error, CCX_ERR_MODEL, 0,
+                                  "T3D3 桁架能量或参考体积无效");
+                    status = error->code;
+                    goto cleanup;
                 }
                 for (b = 0; b < 6; ++b) {
-                    result->nodal_stress[node_index * 6 + (size_t)b] += stress[b];
-                    result->nodal_strain[node_index * 6 + (size_t)b] +=
-                        result->element_strain[(size_t)ip * 6 + (size_t)b];
-                    result->nodal_mechanical_strain[node_index * 6 + (size_t)b] +=
-                        result->element_mechanical_strain[(size_t)ip * 6 +
-                                                          (size_t)b];
+                    truss3_average_stress[b] /= truss3_weight_sum;
+                    truss3_average_strain[b] /= truss3_weight_sum;
+                    truss3_average_mechanical[b] /= truss3_weight_sum;
                 }
-                node_weights[node_index] += 1.0;
+                result->element_volume[i] = truss3_volume;
+                result->element_internal_energy[i] =
+                    truss3_internal_energy;
+                for (a = 0; a < 3; ++a) {
+                    ccx_int node_index = element->node_index[a];
+
+                    for (b = 0; b < 6; ++b) {
+                        result->nodal_stress[node_index * 6 + (size_t)b] +=
+                            truss3_average_stress[b];
+                        result->nodal_strain[node_index * 6 + (size_t)b] +=
+                            truss3_average_strain[b];
+                        result->nodal_mechanical_strain[
+                            node_index * 6 + (size_t)b] +=
+                            truss3_average_mechanical[b];
+                    }
+                    result->nodal_energy_density[node_index] +=
+                        truss3_internal_energy / truss3_volume;
+                    node_weights[node_index] += 1.0;
+                }
+                status = ccx_truss_3d_stiffness(
+                    (const double (*)[3])truss3_coordinates, material,
+                    section->area,
+                    truss3_stiffness, error);
+                if (status != CCX_OK) {
+                    goto cleanup;
+                }
+                memset(local_internal, 0,
+                       (size_t)local_dof_count * sizeof(*local_internal));
+                for (a = 0; a < 9; ++a) {
+                    double value = 0.0;
+
+                    for (b = 0; b < 9; ++b) {
+                        value += truss3_stiffness[a * 9 + b] *
+                                 global_displacement[b];
+                    }
+                    local_internal[a] = value;
+                    reaction_global[global_dof[a]] += value;
+                }
+                if (compute_section_forces) {
+                    for (a = 0; a < 3; ++a) {
+                        ccx_int node_index = element->node_index[a];
+
+                        result->nodal_section_forces[
+                            node_index * 6 + 2] += axial_force;
+                        section_weights[node_index] += 1.0;
+                    }
+                }
+                if (transform_variables) {
+                    analysis_rotate_element_vector_to_local(
+                        model, element, dof_per_node, local_internal,
+                        local_dof_count);
+                }
+                scatter_internal_vector(global_dof, local_internal,
+                                        local_dof_count, free_internal,
+                                        free_index, expansions);
+            } else {
+                static const int pair_i[6] = {0, 1, 2, 0, 0, 1};
+                static const int pair_j[6] = {0, 1, 2, 1, 2, 2};
+                double delta_temperature;
+                double mechanical_axial_strain;
+
+                status = ccx_truss_geometry(
+                    model->nodes[element->node_index[0]].xyz,
+                    model->nodes[element->node_index[1]].xyz,
+                    &truss_geometry, error);
+                if (status != CCX_OK) {
+                    goto cleanup;
+                }
+                axial_strain = 0.0;
+                for (a = 0; a < 3; ++a) {
+                    axial_strain +=
+                        (global_displacement[3 + a] -
+                         global_displacement[a]) *
+                        truss_geometry.direction[a];
+                }
+                axial_strain /= truss_geometry.length;
+                delta_temperature =
+                    0.5 * (nodal_temperature[0] + nodal_temperature[1]);
+                mechanical_axial_strain = axial_strain;
+                if (!ccx_material_expansion_is_isotropic(material)) {
+                    ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                                  "非实体单元不支持各向异性热膨胀：%s",
+                                  material->name);
+                    status = error->code;
+                    goto cleanup;
+                }
+                status = ccx_elastic_thermal_strain(
+                    material, delta_temperature, thermal_strain, error);
+                if (status != CCX_OK) {
+                    goto cleanup;
+                }
+                mechanical_axial_strain -= thermal_strain[0];
+                status = ccx_truss_stress(&truss_geometry, material,
+                                          mechanical_axial_strain, stress,
+                                          &axial_stress, error);
+                if (status != CCX_OK) {
+                    goto cleanup;
+                }
+                axial_force = axial_stress * section->area;
+                result->element_axial_stress[i] = axial_stress;
+                result->element_axial_force[i] = axial_force;
+                ip = (int)result->element_ip_offset[i];
+                for (a = 0; a < 6; ++a) {
+                    result->element_stress[(size_t)ip * 6 + (size_t)a] =
+                        stress[a];
+                    result->element_strain[(size_t)ip * 6 + (size_t)a] =
+                        axial_strain * truss_geometry.direction[pair_i[a]] *
+                        truss_geometry.direction[pair_j[a]];
+                    result->element_mechanical_strain[
+                        (size_t)ip * 6 + (size_t)a] =
+                        result->element_strain[(size_t)ip * 6 + (size_t)a] -
+                        thermal_strain[a];
+                }
+                {
+                    double energy = ccx_static_energy_density_value(
+                        CCX_CATEGORY_TRUSS, stress,
+                        &result->element_mechanical_strain[(size_t)ip * 6]);
+                    double volume = truss_geometry.length * section->area;
+
+                    if (!(section->area > 0.0) || !(volume > 0.0) ||
+                        !isfinite(energy) || !isfinite(volume)) {
+                        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                                      "桁架单元能量或参考体积无效");
+                        status = error->code;
+                        goto cleanup;
+                    }
+                    result->element_energy_density[(size_t)ip] = energy;
+                    result->element_volume[i] = volume;
+                    result->element_internal_energy[i] = energy * volume;
+                    for (a = 0; a < 2; ++a) {
+                        result->nodal_energy_density[element->node_index[a]] +=
+                            energy;
+                    }
+                }
+                memset(local_internal, 0,
+                       (size_t)local_dof_count * sizeof(*local_internal));
+                for (a = 0; a < 3; ++a) {
+                    end_force[a] =
+                        axial_force * truss_geometry.direction[a];
+                }
+                for (a = 0; a < 2; ++a) {
+                    double sign = (a == 0) ? -1.0 : 1.0;
+                    ccx_int node_index = element->node_index[a];
+
+                    for (b = 0; b < 3; ++b) {
+                        local_internal[a * 3 + b] = sign * end_force[b];
+                        reaction_global[node_index * 6 + b] +=
+                            sign * end_force[b];
+                    }
+                    for (b = 0; b < 6; ++b) {
+                        result->nodal_stress[node_index * 6 + (size_t)b] +=
+                            stress[b];
+                        result->nodal_strain[node_index * 6 + (size_t)b] +=
+                            result->element_strain[(size_t)ip * 6 +
+                                                   (size_t)b];
+                        result->nodal_mechanical_strain[
+                            node_index * 6 + (size_t)b] +=
+                            result->element_mechanical_strain[
+                                (size_t)ip * 6 + (size_t)b];
+                    }
+                    node_weights[node_index] += 1.0;
+                }
+                if (transform_variables) {
+                    analysis_rotate_element_vector_to_local(
+                        model, element, dof_per_node, local_internal,
+                        local_dof_count);
+                }
+                scatter_internal_vector(global_dof, local_internal,
+                                        local_dof_count, free_internal,
+                                        free_index, expansions);
             }
-            if (transform_variables) {
-                analysis_rotate_element_vector_to_local(
-                    model, element, dof_per_node, local_internal,
-                    local_dof_count);
-            }
-            scatter_internal_vector(global_dof, local_internal, local_dof_count,
-                                    free_internal, free_index, expansions);
         } else if (info->category == CCX_CATEGORY_BEAM) {
             status = build_beam_geometry(model, element, section,
                                          &beam_geometry, error);
@@ -1205,8 +1480,11 @@ int ccx_analysis_evaluate_linear_results(const CcxModel *model,
             status = error->code;
             goto cleanup;
         }
-        if (info->category == CCX_CATEGORY_TRUSS ||
-            info->category == CCX_CATEGORY_BEAM) {
+        if (info->category == CCX_CATEGORY_TRUSS) {
+            ip_count = info->integration_point_count > 0
+                           ? info->integration_point_count
+                           : 1;
+        } else if (info->category == CCX_CATEGORY_BEAM) {
             ip_count = 1;
         } else if (info->category == CCX_CATEGORY_SHELL) {
             if (element->section_index < 0 ||

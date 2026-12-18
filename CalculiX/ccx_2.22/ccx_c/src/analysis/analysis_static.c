@@ -505,6 +505,7 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
     const CcxMaterial *material;
     CcxMaterial resolved_material;
     CcxTrussGeometry truss_geometry;
+    double truss3_coordinates[3][3];
     CcxSolidGeometry solid_geometry;
     CcxBeamGeometry beam_geometry;
     CcxShellGeometry shell_geometry;
@@ -819,20 +820,46 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
                 status = analysis_resolve_element_material(
                     model, element, material, temperature_total,
                     &resolved_material, error);
-                if (status == CCX_OK) {
+                if (status == CCX_OK && element->type == CCX_ELEMENT_T2D2) {
+                    status = ccx_truss_2d_geometry(
+                        model->nodes[element->node_index[0]].xyz,
+                        model->nodes[element->node_index[1]].xyz,
+                        &truss_geometry, error);
+                    if (status == CCX_OK) {
+                        status = ccx_truss_2d_stiffness(
+                            &truss_geometry, &resolved_material,
+                            section->area, stiffness, error);
+                    }
+                } else if (status == CCX_OK &&
+                           element->type == CCX_ELEMENT_T3D3) {
+                    int a;
+                    int b;
+
+                    for (a = 0; a < 3; ++a) {
+                        for (b = 0; b < 3; ++b) {
+                            truss3_coordinates[a][b] =
+                                model->nodes[element->node_index[a]].xyz[b];
+                        }
+                    }
+                    status = ccx_truss_3d_stiffness(
+                        (const double (*)[3])truss3_coordinates,
+                        &resolved_material,
+                        section->area, stiffness, error);
+                } else if (status == CCX_OK) {
                     status = ccx_truss_geometry(
                         model->nodes[element->node_index[0]].xyz,
                         model->nodes[element->node_index[1]].xyz,
                         &truss_geometry, error);
-                }
-                if (status == CCX_OK) {
-                    status = ccx_truss_stiffness(&truss_geometry,
-                                                 &resolved_material,
-                                                 section->area,
-                                                 truss_stiffness, error);
-                }
-                if (status == CCX_OK) {
-                    memcpy(stiffness, truss_stiffness, 36 * sizeof(*stiffness));
+                    if (status == CCX_OK) {
+                        status = ccx_truss_stiffness(&truss_geometry,
+                                                     &resolved_material,
+                                                     section->area,
+                                                     truss_stiffness, error);
+                    }
+                    if (status == CCX_OK) {
+                        memcpy(stiffness, truss_stiffness,
+                               36 * sizeof(*stiffness));
+                    }
                 }
             } else if (info->category == CCX_CATEGORY_BEAM) {
                 status = analysis_resolve_element_material(
@@ -1024,15 +1051,24 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
                     dload->omega_squared, dload->center, dload->axis,
                     local_load, error);
             } else if (info->category == CCX_CATEGORY_TRUSS) {
-                status = ccx_truss_geometry(
-                    model->nodes[element->node_index[0]].xyz,
-                    model->nodes[element->node_index[1]].xyz,
-                    &truss_geometry, error);
-                if (status == CCX_OK) {
-                    status = ccx_truss_centrifugal_load(
-                        (const double (*)[3])coordinates, &truss_geometry,
-                        load_material, section->area, dload->omega_squared,
-                        dload->center, dload->axis, local_load, error);
+                if (element->type == CCX_ELEMENT_T2D2 ||
+                    element->type == CCX_ELEMENT_T3D3) {
+                    ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                                  "T2D2/T3D3 桁架不支持离心载荷：%" PRId64,
+                                  element->id);
+                    status = error->code;
+                } else {
+                    status = ccx_truss_geometry(
+                        model->nodes[element->node_index[0]].xyz,
+                        model->nodes[element->node_index[1]].xyz,
+                        &truss_geometry, error);
+                    if (status == CCX_OK) {
+                        status = ccx_truss_centrifugal_load(
+                            (const double (*)[3])coordinates, &truss_geometry,
+                            load_material, section->area,
+                            dload->omega_squared, dload->center, dload->axis,
+                            local_load, error);
+                    }
                 }
             } else if (info->category == CCX_CATEGORY_BEAM) {
                 status = build_beam_geometry(model, element, section,
@@ -1077,6 +1113,32 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
             status = ccx_mass_gravity_load(
                 element, dload->magnitude, dload->direction, local_load,
                 error);
+        } else if (info->category == CCX_CATEGORY_TRUSS) {
+            if (element->type == CCX_ELEMENT_T3D3) {
+                int node;
+                int axis;
+                double acceleration[3];
+
+                for (node = 0; node < 3; ++node) {
+                    for (axis = 0; axis < 3; ++axis) {
+                        truss3_coordinates[node][axis] =
+                            model->nodes[element->node_index[node]].xyz[axis];
+                    }
+                }
+                for (axis = 0; axis < 3; ++axis) {
+                    acceleration[axis] =
+                        dload->magnitude * dload->direction[axis];
+                }
+                status = ccx_truss_3d_body_load(
+                    (const double (*)[3])truss3_coordinates,
+                    load_material->density, acceleration,
+                    section->area, local_load, error);
+            } else {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "该桁架单元不支持重力体力载荷：%" PRId64,
+                              element->id);
+                status = error->code;
+            }
         } else if (info->category == CCX_CATEGORY_BEAM) {
             double acceleration[3];
             status = build_beam_geometry(model, element, section,
@@ -1198,6 +1260,14 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
                                                 error);
             }
         } else if (info->category == CCX_CATEGORY_TRUSS) {
+            if (element->type == CCX_ELEMENT_T2D2 ||
+                element->type == CCX_ELEMENT_T3D3) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "T2D2/T3D3 桁架不支持温度载荷：%" PRId64,
+                              element->id);
+                status = error->code;
+                goto cleanup;
+            }
             status = analysis_resolve_element_material(
                 model, element, material, temperature_total,
                 &resolved_material, error);
@@ -1408,7 +1478,9 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
         }
         info = ccx_element_type_info(element->type);
         if (info->category == CCX_CATEGORY_TRUSS) {
-            ip_count = 1;
+            ip_count = info->integration_point_count > 0
+                           ? info->integration_point_count
+                           : 1;
         } else if (info->category == CCX_CATEGORY_BEAM) {
             ip_count = 1;
         } else if (info->category == CCX_CATEGORY_SHELL) {

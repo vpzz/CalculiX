@@ -60,6 +60,13 @@ int nl_prepare_result(CcxNlWorkspace *workspace,
         (size_t)model->element_count + 1, sizeof(*result->element_ip_offset));
     result->element_ip_count = (int *)calloc(
         (size_t)model->element_count, sizeof(*result->element_ip_count));
+    if (workspace->spec->el_file_section_forces) {
+        result->nodal_section_forces = (double *)calloc(
+            (size_t)model->node_count * 6 > 0
+                ? (size_t)model->node_count * 6
+                : 1,
+            sizeof(*result->nodal_section_forces));
+    }
     if (result->displacements == NULL || result->rotations == NULL ||
         result->reactions == NULL || result->reaction_moments == NULL ||
         result->internal_forces == NULL ||
@@ -70,7 +77,9 @@ int nl_prepare_result(CcxNlWorkspace *workspace,
         result->element_axial_stress == NULL ||
         result->element_axial_force == NULL ||
         result->element_ip_offset == NULL ||
-        result->element_ip_count == NULL) {
+        result->element_ip_count == NULL ||
+        (workspace->spec->el_file_section_forces &&
+         result->nodal_section_forces == NULL)) {
         ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配几何非线性结果数组失败");
         return error->code;
     }
@@ -84,8 +93,11 @@ int nl_prepare_result(CcxNlWorkspace *workspace,
             result->element_ip_count[element_index] = 0;
             continue;
         }
-        if (info->category == CCX_CATEGORY_TRUSS ||
-            info->category == CCX_CATEGORY_BEAM) {
+        if (info->category == CCX_CATEGORY_TRUSS) {
+            ip_count = info->integration_point_count > 0
+                           ? info->integration_point_count
+                           : 1;
+        } else if (info->category == CCX_CATEGORY_BEAM) {
             ip_count = 1;
         } else if (info->category == CCX_CATEGORY_SOLID ||
                    info->category == CCX_CATEGORY_SHELL ||
@@ -604,6 +616,124 @@ int nl_collect_element_results(CcxNlWorkspace *workspace,
                 node_weights[node_index] += 1.0;
             }
         } else if (info->category == CCX_CATEGORY_TRUSS) {
+            if (element->type == CCX_ELEMENT_T3D3) {
+                CcxTruss3PointResult points3[3];
+                double coordinates3[3][3];
+                double force3[9];
+                double average_stress[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+                double average_strain[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+                double average_mechanical[6] = {
+                    0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+                };
+                double axial_stress = 0.0;
+                double axial_force = 0.0;
+                double volume = 0.0;
+                double weight_sum = 0.0;
+                double internal_energy = 0.0;
+                int point_count = 0;
+                int node;
+                int point;
+
+                for (node = 0; node < 3; ++node) {
+                    for (a = 0; a < 3; ++a) {
+                        coordinates3[node][a] =
+                            cache->reference_coordinates[node][a];
+                    }
+                }
+                for (a = 0; a < 3; ++a) {
+                    if (local_temperature[a] != 0.0) {
+                        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                                      "T3D3 桁架不支持温度载荷");
+                        free(node_weights);
+                        return error->code;
+                    }
+                }
+                status = ccx_truss_3d_internal(
+                    (const double (*)[3])coordinates3, local_displacement,
+                    cache->material,
+                    cache->section->area, 0, force3, NULL, points3,
+                    &point_count, &axial_stress, &axial_force, &volume,
+                    error);
+                if (status != CCX_OK) {
+                    free(node_weights);
+                    return status;
+                }
+                if (point_count != 3 ||
+                    result->element_ip_count[element_index] != 3) {
+                    ccx_error_set(error, CCX_ERR_MODEL, 0,
+                                  "非线性 T3D3 桁架积分点数量与结果布局不一致");
+                    free(node_weights);
+                    return error->code;
+                }
+                result->element_axial_stress[element_index] = axial_stress;
+                result->element_axial_force[element_index] = axial_force;
+                for (point = 0; point < 3; ++point) {
+                    double energy = ccx_static_energy_density_value(
+                        CCX_CATEGORY_TRUSS, points3[point].stress,
+                        points3[point].mechanical_strain);
+
+                    for (c = 0; c < 6; ++c) {
+                        result->element_stress[
+                            ((size_t)offset + (size_t)point) * 6 +
+                            (size_t)c] = points3[point].stress[c];
+                        result->element_strain[
+                            ((size_t)offset + (size_t)point) * 6 +
+                            (size_t)c] = points3[point].strain[c];
+                        result->element_mechanical_strain[
+                            ((size_t)offset + (size_t)point) * 6 +
+                            (size_t)c] =
+                            points3[point].mechanical_strain[c];
+                        average_stress[c] += points3[point].weight *
+                                             points3[point].stress[c];
+                        average_strain[c] += points3[point].weight *
+                                             points3[point].strain[c];
+                        average_mechanical[c] +=
+                            points3[point].weight *
+                            points3[point].mechanical_strain[c];
+                    }
+                    result->element_energy_density[
+                        (size_t)offset + (size_t)point] = energy;
+                    internal_energy += points3[point].weight *
+                                       cache->section->area * energy;
+                    weight_sum += points3[point].weight;
+                }
+                if (!(volume > 0.0) || !(weight_sum > 0.0) ||
+                    !isfinite(internal_energy) || !isfinite(volume)) {
+                    ccx_error_set(error, CCX_ERR_MODEL, 0,
+                                  "非线性 T3D3 桁架能量或参考体积无效");
+                    free(node_weights);
+                    return error->code;
+                }
+                for (c = 0; c < 6; ++c) {
+                    average_stress[c] /= weight_sum;
+                    average_strain[c] /= weight_sum;
+                    average_mechanical[c] /= weight_sum;
+                }
+                result->element_volume[element_index] = volume;
+                result->element_internal_energy[element_index] =
+                    internal_energy;
+                for (a = 0; a < 3; ++a) {
+                    ccx_int node_index = element->node_index[a];
+
+                    for (c = 0; c < 6; ++c) {
+                        result->nodal_stress[node_index * 6 + (size_t)c] +=
+                            average_stress[c];
+                        result->nodal_strain[node_index * 6 + (size_t)c] +=
+                            average_strain[c];
+                        result->nodal_mechanical_strain[
+                            node_index * 6 + (size_t)c] +=
+                            average_mechanical[c];
+                    }
+                    result->nodal_energy_density[node_index] +=
+                        internal_energy / volume;
+                    node_weights[node_index] += 1.0;
+                    if (result->nodal_section_forces != NULL) {
+                        result->nodal_section_forces[
+                            (size_t)node_index * 6 + 2] += axial_force;
+                    }
+                }
+                continue;
+            }
             double dx[3];
             double length;
             double stretch;
@@ -990,6 +1120,12 @@ int nl_collect_element_results(CcxNlWorkspace *workspace,
                     result->nodal_state_variables[
                         (size_t)a * CCX_NL_SDV_COUNT + (size_t)c] /=
                         node_weights[a];
+                }
+            }
+            if (result->nodal_section_forces != NULL) {
+                for (c = 0; c < 6; ++c) {
+                    result->nodal_section_forces[
+                        (size_t)a * 6 + (size_t)c] /= node_weights[a];
                 }
             }
         }

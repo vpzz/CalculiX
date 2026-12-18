@@ -63,7 +63,14 @@ static const CcxElementTypeInfo element_type_table[] = {
      * GAPUNI 为二节点单轴间隙单元，无转动、无质量、无积分点和截面；
      * 其参数由 *GAP 卡片定义。
      */
-    {"GAPUNI", CCX_ELEMENT_GAPUNI, CCX_SHAPE_TRUSS, CCX_CATEGORY_GAP, 1, 2, 3, 0, 0, 0}
+    {"GAPUNI", CCX_ELEMENT_GAPUNI, CCX_SHAPE_TRUSS, CCX_CATEGORY_GAP, 1, 2, 3, 0, 0, 0},
+    /*
+     * T2D2 为 x-y 平面内二节点桁架（每节点 2 个平移自由度）；
+     * T3D3 为三维三节点二次桁架（端节点、中间节点、端节点顺序，
+     * 每节点 3 个平移自由度，三高斯点轴向积分）。
+     */
+    {"T2D2", CCX_ELEMENT_T2D2, CCX_SHAPE_TRUSS, CCX_CATEGORY_TRUSS, 2, 2, 2, 1, 0, 0},
+    {"T3D3", CCX_ELEMENT_T3D3, CCX_SHAPE_TRUSS, CCX_CATEGORY_TRUSS, 3, 3, 3, 3, 0, 0}
 };
 
 /*

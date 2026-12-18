@@ -499,6 +499,10 @@ int nl_element_internal(const CcxNlElementCache *cache,
                                  time_increment, step_time, error);
     }
     if (category == CCX_CATEGORY_TRUSS) {
+        if (cache->element->type == CCX_ELEMENT_T3D3) {
+            return nl_truss3_internal(cache, u_local, f_local, k_local,
+                                      nodal_temperature, error);
+        }
         return nl_truss_internal(cache, u_local, f_local, k_local,
                                  nodal_temperature, error);
     }
