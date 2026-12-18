@@ -311,7 +311,17 @@ void test_engineering_constants_parser(void)
     snprintf(text, sizeof(text),
              "%s%s*PLASTIC\n300.,0.\n%s", mesh3d, single_format,
              section_step);
-    expect_parse_failure("engineering_plastic.inp", text, "PLASTIC");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("engineering_plastic_ok.inp", text, &model,
+                             &spec, &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(model.materials[0].elastic_type == CCX_ELASTIC_ENGINEERING &&
+              model.materials[0].plastic_defined == 1,
+          "三维实体工程常数线弹性应接受 *PLASTIC");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
     snprintf(text, sizeof(text),
              "%s%s*CREEP,LAW=NORTON\n1.,2.\n%s", mesh3d, single_format,
              section_step);

@@ -759,12 +759,6 @@ int ccx_model_add_plastic_point_temperature(CcxModel *model,
             material, "*PLASTIC", error) != CCX_OK) {
         return error->code;
     }
-    if (ccx_material_is_anisotropic_elastic(material)) {
-        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "各向异性/正交各向异性/工程常数线弹性不支持 *PLASTIC：%s",
-                      material->name);
-        return error->code;
-    }
     if (material->hyperelastic_defined) {
         ccx_error_set(error, CCX_ERR_INPUT, 0,
                       "材料不能同时定义 *PLASTIC 和 *HYPERELASTIC：%s",
@@ -873,12 +867,6 @@ int ccx_model_set_plastic_hardening(CcxModel *model, ccx_int material_index,
     material = &model->materials[material_index];
     if (model_material_check_anisotropic_expansion(
             material, "*PLASTIC", error) != CCX_OK) {
-        return error->code;
-    }
-    if (ccx_material_is_anisotropic_elastic(material)) {
-        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "各向异性/正交各向异性/工程常数线弹性不支持 *PLASTIC：%s",
-                      material->name);
         return error->code;
     }
     if (material->hyperelastic_defined) {

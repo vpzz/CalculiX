@@ -53,3 +53,15 @@ for CASE in beamcr; do
     python3 "$SCRIPT_DIR/compare_visco_examples.py" "$CASE" \
         "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
 done
+
+for CASE in anipla2 anipla3 anipla4; do
+    OUTPUT_DIR="$PROJECT_DIR/tests/output/solids/$CASE"
+    rm -rf "$OUTPUT_DIR"
+    mkdir -p "$OUTPUT_DIR"
+    (
+        cd "$OUTPUT_DIR"
+        "$CCX_C" "$OFFICIAL_TEST_DIR/$CASE.inp" > run.log
+    )
+    python3 "$SCRIPT_DIR/compare_anipla_examples.py" "$CASE" \
+        "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
+done

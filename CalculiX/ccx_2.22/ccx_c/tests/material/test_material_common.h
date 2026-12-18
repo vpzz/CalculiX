@@ -294,5 +294,6 @@ void test_stage88_2d_johnson_cook(void);
 void test_stage88_softening(void);
 void test_stage114_viscoplastic_material(void);
 void test_stage114_2d_combined(void);
+void test_stage126_anisotropic_plastic_material_points(void);
 
 #endif /* TEST_MATERIAL_COMMON_H */

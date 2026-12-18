@@ -1174,6 +1174,11 @@ int ccx_analysis_validate_model(const CcxModel *model,
         ccx_error_set(error, CCX_ERR_INPUT, 0, "模型中没有单元");
         return error->code;
     }
+    if (spec->el_file_sdv && !ccx_model_has_material_nonlinearity(model)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "*EL FILE 的 SDV 输出仅支持材料非线性静力分析");
+        return error->code;
+    }
     if (model->pretension.defined) {
         if (ccx_model_validate_pretension_section(model, error) != CCX_OK) {
             return error->code;

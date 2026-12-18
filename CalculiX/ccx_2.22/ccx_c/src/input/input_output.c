@@ -364,6 +364,18 @@ int parse_el_file_data(CcxParserState *state, char *fields[], int count)
                 return state->error->code;
             }
             state->spec->el_file_peeq = 1;
+        } else if (ccx_names_equal(fields[i], "SDV")) {
+            if (!state->spec->has_static ||
+                state->spec->has_frequency ||
+                state->spec->has_buckle ||
+                state->spec->has_dynamic ||
+                state->spec->has_modal_dynamic ||
+                state->spec->has_steady_state) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                              "*EL FILE 的 SDV 输出不支持非静力分析步（仅支持静力分析步）");
+                return state->error->code;
+            }
+            state->spec->el_file_sdv = 1;
         } else if (ccx_names_equal(fields[i], "NOE")) {
             state->spec->el_file_noe = 1;
         } else if (ccx_names_equal(fields[i], "PHS")) {

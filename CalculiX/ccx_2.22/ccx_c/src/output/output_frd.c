@@ -399,6 +399,86 @@ failure:
 }
 
 /*
+ * 写出静力 FRD 节点状态变量 SDV 块（20 分量）。
+ * model：模型；result：静力结果（需含 nodal_state_variables 20 分量节点值）；
+ * selection：可选的节点选择掩码，传 NULL 表示全部节点；file：输出文件；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，缺少结果数组或写入失败返回相应错误码。
+ * 分量顺序与旧程序一致：SDV1 等效塑性应变，SDV2..7 塑性应变张量六分量，
+ * SDV8 各向同性硬化变量（等于等效塑性应变），SDV9..14 随动硬化应变变量
+ * （等于塑性应变张量六分量），SDV15..20 背应力张量六分量的相反数。
+ */
+static int write_frd_sdv(const CcxModel *model, const CcxStaticResult *result,
+                         const CcxFrdNodeSelection *selection, FILE *file,
+                         CcxError *error)
+{
+    size_t i;
+    int component;
+    int chunk;
+
+    if (result == NULL || result->nodal_state_variables == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "静力 SDV 输出缺少节点状态变量结果（仅支持材料非线性静力）");
+        return error->code;
+    }
+    if (write_text(file, " -4  SDV        20    1\n") == EOF) {
+        goto failure;
+    }
+    for (component = 0; component < 20; ++component) {
+        if (write_text(file, " -5  SDV%-9d1    1    0    0\n",
+                       component + 1) == EOF) {
+            goto failure;
+        }
+    }
+    for (i = 0; i < (size_t)model->node_count; ++i) {
+        const double *values;
+
+        if (model->nodes[i].internal ||
+            !ccx_frd_selection_contains(selection, i)) {
+            continue;
+        }
+        values = &result->nodal_state_variables[i * 20];
+        if (write_text(file, " -1%10" PRId64, model->nodes[i].id) == EOF) {
+            goto failure;
+        }
+        for (component = 0; component < 6; ++component) {
+            if (write_text(file, "%12.5E", values[component]) == EOF) {
+                goto failure;
+            }
+        }
+        if (write_text(file, "\n") == EOF) {
+            goto failure;
+        }
+        for (chunk = 6; chunk < 20; chunk += 6) {
+            int end = chunk + 6;
+
+            if (end > 20) {
+                end = 20;
+            }
+            if (write_text(file, " -2          ") == EOF) {
+                goto failure;
+            }
+            for (component = chunk; component < end; ++component) {
+                if (write_text(file, "%12.5E", values[component]) == EOF) {
+                    goto failure;
+                }
+            }
+            if (write_text(file, "\n") == EOF) {
+                goto failure;
+            }
+        }
+    }
+    if (write_text(file, " -3\n") == EOF) {
+        goto failure;
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入 FRD 状态变量结果失败");
+    return error->code;
+}
+
+/*
  * 写出静力 FRD 节点平均机械能量密度标量块，格式与旧程序 ENER 块一致。
  * model：模型；result：静力结果（需含 nodal_energy_density）；
  * file：输出文件；error：错误对象。
@@ -1282,7 +1362,7 @@ int write_frd_file(const CcxModel *model, const CcxAnalysisSpec *spec,
     if (spec->node_file_u || spec->node_file_rot || spec->node_file_nt ||
         spec->node_file_rf || spec->el_file_s || spec->el_file_e ||
         spec->el_file_me || spec->el_file_the || spec->el_file_peeq ||
-        spec->el_file_ener || contact_file) {
+        spec->el_file_sdv || spec->el_file_ener || contact_file) {
         status = write_frd_step_header(model, spec, file, error);
         if (status != CCX_OK) {
             return status;
@@ -1339,6 +1419,12 @@ int write_frd_file(const CcxModel *model, const CcxAnalysisSpec *spec,
     }
     if (spec->el_file_peeq) {
         status = write_frd_pe(model, result, NULL, file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (spec->el_file_sdv) {
+        status = write_frd_sdv(model, result, NULL, file, error);
         if (status != CCX_OK) {
             return status;
         }

@@ -660,19 +660,32 @@ int nl_assemble_external_loads(CcxNlWorkspace *workspace,
         nl_element_global_dofs(element, global_dof);
         status = CCX_OK;
         if (dload->kind == CCX_DLOAD_PRESSURE) {
-            for (a = 0; a < local_dof_count; ++a) {
-                local_u[a] = workspace->u_global[global_dof[a]];
+            if (workspace->spec->nlgeom) {
+                for (a = 0; a < local_dof_count; ++a) {
+                    local_u[a] =
+                        workspace->u_global[global_dof[a]];
+                }
+                status = ccx_solid_pressure_load_follower(
+                    &cache->solid, local_u, dload->face, pressure_value,
+                    local_load, NULL, 0, error);
+            } else {
+                status = ccx_solid_pressure_load(
+                    &cache->solid, dload->face, pressure_value, local_load,
+                    error);
             }
-            status = ccx_solid_pressure_load_follower(
-                &cache->solid, local_u, dload->face, pressure_value,
-                local_load, NULL, 0, error);
         } else if (dload->kind == CCX_DLOAD_SHELL_PRESSURE) {
-            for (a = 0; a < local_dof_count; ++a) {
-                local_u[a] = workspace->u_global[global_dof[a]];
+            if (workspace->spec->nlgeom) {
+                for (a = 0; a < local_dof_count; ++a) {
+                    local_u[a] =
+                        workspace->u_global[global_dof[a]];
+                }
+                status = ccx_shell_pressure_load_follower(
+                    &cache->shell, local_u, pressure_value, local_load,
+                    NULL, 0, error);
+            } else {
+                status = ccx_shell_pressure_load(
+                    &cache->shell, pressure_value, local_load, error);
             }
-            status = ccx_shell_pressure_load_follower(
-                &cache->shell, local_u, pressure_value, local_load, NULL, 0,
-                error);
         } else if (dload->kind == CCX_DLOAD_BEAM_PRESSURE) {
             status = ccx_beam_distributed_load_section(
                 element->type, &cache->beam, cache->section, dload->face,
@@ -998,6 +1011,9 @@ int nl_assemble_system(CcxNlWorkspace *workspace,
 
             if (dload->kind != CCX_DLOAD_PRESSURE &&
                 dload->kind != CCX_DLOAD_SHELL_PRESSURE) {
+                continue;
+            }
+            if (!workspace->spec->nlgeom) {
                 continue;
             }
             status = nl_pressure_and_scale(workspace, dload, time,

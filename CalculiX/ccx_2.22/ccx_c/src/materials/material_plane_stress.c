@@ -4,6 +4,8 @@
 
 #include "material_nl.h"
 
+#include "material.h"
+
 #include <math.h>
 #include <string.h>
 
@@ -231,6 +233,13 @@ int ccx_material_plane_stress_update(
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "平面应力材料更新暂不支持 *HYPERELASTIC/*HYPERFOAM：%s",
                       material->name);
+        return error->code;
+    }
+    if (ccx_material_is_anisotropic_elastic(material) &&
+        material->plastic_defined) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "二维平面应力不支持各向异性/正交各向异性/工程常数线"
+                      "弹性与 *PLASTIC 组合：%s", material->name);
         return error->code;
     }
     ccx_material_history_init(&zero_history);

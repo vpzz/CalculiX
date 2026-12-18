@@ -438,3 +438,10 @@
 
 - 本阶段未新增或变更输入关键字及选项；`*ELEMENT,TYPE=S6`、`*SHELL SECTION`（单层/`COMPOSITE`/`OFFSET`/`NODAL THICKNESS`/`ORIENTATION`）、`*EL PRINT,GLOBAL=` 与 `*EL FILE` 的解析和校验规则保持不变。
 - 单元内部积分语义：S6 横向剪切使用 3 点三角规则，钻孔稳定与一致质量矩阵使用 6 点四次精确三角规则（面内结果积分点仍为 3 点）；单层与复合 S6 共用上述规则，既有 `*SHELL SECTION,COMPOSITE` 逐层结果点数/层序/层标识输出与阶段124一致。历史关键字表原文保留。
+
+## 阶段126 各向异性弹性 + *PLASTIC 与 *EL FILE SDV 关键字更新
+
+- `*ELASTIC,TYPE=ORTHO/ORTHOTROPIC/ANISOTROPIC/ANISO/ENGINEERING CONSTANTS`：在既有三维实体线弹性基础上，允许与同一材料 `*PLASTIC`（ISOTROPIC/KINEMATIC/COMBINED、*CYCLIC HARDENING、软化、温度相关曲线）组合用于三维实体小应变静力/预载路径；要求无二维实体/壳、无接触/绑定、无 NLGEOM、无各向异性热膨胀、无蠕变/超弹性、非 Johnson-Cook；二维实体或壳等其他单元组合明确报错。
+- `*PLASTIC`：不再因各向异性弹性本身在解析/模型设置阶段拒绝，改由最终输入与非线性入口按单元类别/分析类型校验；Johnson-Cook 与各向异性仍拒绝；*CREEP 与各向异性仍拒绝。
+- `*EL FILE`：新增接受静力分量的 `SDV`（20 分量节点状态变量 FRD 块，仅材料非线性静力；线性静力/动力/模态/稳态明确报错）；`*EL PRINT,SDV` 仍拒绝。
+- 其他既有组合与错误边界保持；历史关键字表原文保留。

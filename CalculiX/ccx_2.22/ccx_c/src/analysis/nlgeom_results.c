@@ -4,6 +4,8 @@
 
 #include "nlgeom_internal.h"
 
+#define CCX_NL_SDV_COUNT 20
+
 /*
  * 为非线性静力结果分配数组并写入位移和反力。
  * workspace：工作区；result：输出结果结构；error：错误对象。
@@ -118,13 +120,25 @@ int nl_prepare_result(CcxNlWorkspace *workspace,
     result->element_equivalent_plastic_strain = (double *)calloc(
         total_ip > 0 ? total_ip : 1,
         sizeof(*result->element_equivalent_plastic_strain));
+    if (workspace->spec->el_file_sdv) {
+        result->element_state_variables = (double *)calloc(
+            (total_ip > 0 ? total_ip : 1) * CCX_NL_SDV_COUNT,
+            sizeof(*result->element_state_variables));
+        result->nodal_state_variables = (double *)calloc(
+            ((size_t)model->node_count > 0 ? (size_t)model->node_count : 1) *
+                CCX_NL_SDV_COUNT,
+            sizeof(*result->nodal_state_variables));
+    }
     if (result->element_stress == NULL || result->element_strain == NULL ||
         result->element_mechanical_strain == NULL ||
         result->element_energy_density == NULL ||
         result->element_internal_energy == NULL ||
         result->element_volume == NULL ||
         result->element_plastic_strain == NULL ||
-        result->element_equivalent_plastic_strain == NULL) {
+        result->element_equivalent_plastic_strain == NULL ||
+        (workspace->spec->el_file_sdv &&
+         (result->element_state_variables == NULL ||
+          result->nodal_state_variables == NULL))) {
         ccx_error_set(error, CCX_ERR_MEMORY, 0,
                       "分配非线性积分点结果数组失败");
         return error->code;
@@ -195,6 +209,8 @@ int nl_collect_element_results(CcxNlWorkspace *workspace,
     double local_nodal_energy[CCX_MAX_ELEMENT_NODES];
     double point_peeq_values[27];
     double local_nodal_peeq[CCX_MAX_ELEMENT_NODES];
+    double point_state_values[27 * CCX_NL_SDV_COUNT];
+    double local_nodal_state[CCX_MAX_ELEMENT_NODES * CCX_NL_SDV_COUNT];
     double local_displacement[CCX_MAX_ELEMENT_DOFS];
     double local_temperature[CCX_MAX_ELEMENT_NODES];
     double local_total_temperature[CCX_MAX_ELEMENT_NODES];
@@ -292,6 +308,36 @@ int nl_collect_element_results(CcxNlWorkspace *workspace,
                 point_peeq_values[b] =
                     result->element_equivalent_plastic_strain[
                         (size_t)offset + (size_t)b];
+                if (result->element_state_variables != NULL) {
+                    double *sdv = &result->element_state_variables[
+                        ((size_t)offset + (size_t)b) * CCX_NL_SDV_COUNT];
+
+                    for (c = 0; c < CCX_NL_SDV_COUNT; ++c) {
+                        sdv[c] = 0.0;
+                    }
+                    if (history != NULL) {
+                        sdv[0] = history[b].equivalent_plastic_strain;
+                        sdv[7] = history[b].equivalent_plastic_strain;
+                        for (c = 0; c < 3; ++c) {
+                            sdv[1 + c] = history[b].plastic_strain[c];
+                            sdv[8 + c] = history[b].plastic_strain[c];
+                        }
+                        for (c = 3; c < 6; ++c) {
+                            double half =
+                                0.5 * history[b].plastic_strain[c];
+
+                            sdv[1 + c] = half;
+                            sdv[8 + c] = half;
+                        }
+                        for (c = 0; c < 6; ++c) {
+                            sdv[14 + c] = -history[b].back_stress[c];
+                        }
+                    }
+                    for (c = 0; c < CCX_NL_SDV_COUNT; ++c) {
+                        point_state_values[b * CCX_NL_SDV_COUNT + c] =
+                            sdv[c];
+                    }
+                }
             }
             {
                 double weights[27];
@@ -347,6 +393,12 @@ int nl_collect_element_results(CcxNlWorkspace *workspace,
                     &cache->solid, point_energy_values, ip_count,
                     local_nodal_energy, 1, error);
             }
+            if (status == CCX_OK &&
+                result->element_state_variables != NULL) {
+                status = ccx_solid_extrapolate_to_nodes(
+                    &cache->solid, point_state_values, ip_count,
+                    local_nodal_state, CCX_NL_SDV_COUNT, error);
+            }
             if (status != CCX_OK) {
                 free(node_weights);
                 return status;
@@ -366,6 +418,15 @@ int nl_collect_element_results(CcxNlWorkspace *workspace,
                     local_nodal_energy[a];
                 result->nodal_equivalent_plastic_strain[node_index] +=
                     local_nodal_peeq[a];
+                if (result->nodal_state_variables != NULL) {
+                    for (c = 0; c < CCX_NL_SDV_COUNT; ++c) {
+                        result->nodal_state_variables[
+                            (size_t)node_index * CCX_NL_SDV_COUNT +
+                            (size_t)c] +=
+                            local_nodal_state[
+                                a * CCX_NL_SDV_COUNT + c];
+                    }
+                }
                 node_weights[node_index] += 1.0;
             }
         } else if (info->category == CCX_CATEGORY_TRUSS) {
@@ -750,6 +811,13 @@ int nl_collect_element_results(CcxNlWorkspace *workspace,
             }
             result->nodal_energy_density[a] /= node_weights[a];
             result->nodal_equivalent_plastic_strain[a] /= node_weights[a];
+            if (result->nodal_state_variables != NULL) {
+                for (c = 0; c < CCX_NL_SDV_COUNT; ++c) {
+                    result->nodal_state_variables[
+                        (size_t)a * CCX_NL_SDV_COUNT + (size_t)c] /=
+                        node_weights[a];
+                }
+            }
         }
     }
     free(node_weights);

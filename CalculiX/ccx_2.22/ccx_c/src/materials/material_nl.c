@@ -1275,6 +1275,26 @@ int ccx_material_solid_update(const CcxMaterial *material,
     }
     ccx_material_history_init(&zero_history);
     history = (old_history != NULL) ? old_history : &zero_history;
+    if (ccx_material_is_anisotropic_elastic(material)) {
+        if (material->hyperelastic_defined || material->hyperfoam_defined ||
+            material->creep_defined) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "各向异性/正交各向异性/工程常数线弹性不支持与蠕变或"
+                          "超弹性组合：%s", material->name);
+            return error->code;
+        }
+        if (material->plastic_defined) {
+            if (material->plastic_hardening ==
+                CCX_PLASTIC_HARDENING_JOHNSON_COOK) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "各向异性/正交各向异性/工程常数线弹性不支持 "
+                              "Johnson-Cook *PLASTIC：%s", material->name);
+                return error->code;
+            }
+            return ccx_material_anisotropic_plastic_update(
+                material, strain, history, result, error);
+        }
+    }
     if (material->creep_defined && material->plastic_defined) {
         if (material->plastic_hardening ==
             CCX_PLASTIC_HARDENING_JOHNSON_COOK) {
@@ -1362,6 +1382,22 @@ int ccx_material_solid_update_step(const CcxMaterial *material,
 
     if (material == NULL || result == NULL) {
         ccx_error_set(error, CCX_ERR_MODEL, 0, "材料更新参数为空");
+        return error->code;
+    }
+    if (ccx_material_is_anisotropic_elastic(material) &&
+        (material->creep_defined || material->hyperelastic_defined ||
+         material->hyperfoam_defined)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "各向异性/正交各向异性/工程常数线弹性不支持与蠕变或"
+                      "超弹性组合：%s", material->name);
+        return error->code;
+    }
+    if (ccx_material_is_anisotropic_elastic(material) &&
+        material->plastic_defined &&
+        material->plastic_hardening == CCX_PLASTIC_HARDENING_JOHNSON_COOK) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "各向异性/正交各向异性/工程常数线弹性不支持 "
+                      "Johnson-Cook *PLASTIC：%s", material->name);
         return error->code;
     }
     if (material->plastic_defined &&

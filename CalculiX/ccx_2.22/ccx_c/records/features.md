@@ -1337,3 +1337,11 @@
 - 积分规则：新增六点四次精确三角积分表 `shell_tri6_points`（`src/elements/shell_data.c`，Dunavant 6 点、权重和 0.5）；`shell_rule` 的 S6 横向剪切由 1 点改为与面内膜/弯相同的 3 点规则；新增 `shell_drill_rule` 为 S6 钻孔稳定选择 6 点规则（其余壳类型保持既有面内规则），新增 `shell_mass_rule` 为 S6 一致质量矩阵选择 6 点规则（其余壳类型保持既有规则）。
 - 刚度与质量装配：`src/elements/shell.c` 新增 `shell_drill_basis` 构造钻孔度量行向量，将单层壳钻孔稳定项从膜/弯循环拆为独立积分循环，S6 钻孔按 6 点规则装配；`ccx_shell_mass` 使用 `shell_mass_rule`；`src/elements/shell_composite.c` 的 `shell_composite_stiffness` 同步拆出 6 点钻孔循环、`shell_composite_mass` 使用 `shell_mass_rule`。修复后 S6 单层与复合壳刚度均为 36 自由度秩 30、仅 6 个刚体零能模式，一致质量矩阵满秩正定；面内结果积分点仍为 3 点，与阶段124复合壳逐层结果点数/层序/输出保持兼容，其余壳类型数值路径不变。
 - 验证：S6 膜双轴/膜剪/纯弯/横向剪/钻孔解析能量、刚体平移转动零能、S6 单层/复合壳静力、逐层结果/能量/体积/节点平均、自由热膨胀、单自由度模态、NLGEOM 预载扰动频率和隐式动力代表均通过；`shell4` 端到端不再奇异（242 单元、24 点/单元层标识）但因既有压力符号相反与旧三维展开横向应力分量差异（参考横向应力最大 `4.933e-02`、本实现平面应力为零）保持官方比较跳过；官方计数不变（141 个算例、291 项 PASS 比较、295 总 PASS 行）。
+
+## 阶段126 正交/各向异性弹性 + J2 塑性（三维实体小应变静力）
+
+- 本构与返回映射：新增 `src/materials/material_anisotropic_plastic.c`。试探应力 `σ_trial=D:(ε-εp_old)`；在偏应力五维正交基 `T`（`T^T J T=I`）下定义 `w0=T^T J(devσ_trial-X)`、`B=T^T J D N`（`N=sqrt(3/2) J T` 为工程塑性流动方向映射），求解标量一致性方程 `w0=[sqrt(2/3) T_eff(delta) I + delta B] v` 且 `||v||=1`，其中 `T_eff` 对 ISOTROPIC 为 `Y(ep_old+delta)`、KINEMATIC 为 `h2(0)+h2(ep_old+delta)-h2(ep_old)`、COMBINED 为 `cyclic(ep_old+delta)+h2(ep_old+delta)-h2(ep_old)`；5x5 Cholesky 求解 `v`，倍增定界+二分求 `delta`。更新 `σ=σ_trial-delta D n_eng`、`Δεp_eng=delta n_eng`、`ep+=delta`、随动/混合 `ΔX=Δh2*sqrt(2/3)*u`，偏量流动体积不可压缩；软化、循环硬化与温度相关曲线沿用既有曲线求值规则；历史含塑性应变/等效塑性应变/背应力，试验与提交由既有非线性框架管理；切线由总应变中心差分并对称化。
+- 组合与路径：放开三维实体小应变材料非线性静力（`*STATIC`/静态预载等）中 `ORTHO/ANISO/ENGINEERING CONSTANTS + *PLASTIC`；`nlgeom_solid.c` 按矩形/圆柱材料方向对温度解析后的 `D` 旋转，支持温度相关矩阵/曲线与初始温度。保留各向同性塑性、各向异性线弹性、JC/蠕变/超弹性/2D/接触回归；二维/壳各向异性+塑性、接触/绑定、NLGEOM、各向异性膨胀+塑性、各向异性+蠕变/超弹性、JC+各向异性明确拒绝。
+- 小应变非线性压力：`nlgeom_assembly.c` 在非 NLGEOM 非线性静力中按参考构型计算实体/壳压力（死载荷），NLGEOM 仍使用随动压力与切线，修正了官方 `anipla2/3/4` 因压力随横向塑性收缩而偏载的问题。
+- 输出：新增静力 `*EL FILE,SDV`（仅材料非线性静力），`CcxStaticResult` 保存 20 分量积分点与节点平均状态变量，FRD 按旧 `ortho_plas` 布局输出 `SDV1..SDV20`（PEEQ、塑性应变张量、各向同性变量、随动变量、负背应力），支持 `-1/-2` 定宽续行；`S/E/ME/PEEQ`、能量、DAT/FRD 与节点平均保持。
+- 官方比较：`anipla2/anipla3/anipla4` 端到端运行并接入新脚本 `compare_anipla_examples.py`（DISP/STRESS/SDV 各 1 项，共 9 项 PASS）；差异见 `status.md`（应力最大绝对差 6e-3/相对 5e-5、位移 3.4e-14～1.5e-11、SDV 1e-6～7e-4/相对约 5e-5，主要参考舍入）。官方算例 141→144、脚本 PASS 291→300、`make test` PASS 行 295→304。

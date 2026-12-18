@@ -49,6 +49,8 @@ void ccx_static_result_free(CcxStaticResult *result)
     free(result->nodal_mechanical_strain);
     free(result->nodal_energy_density);
     free(result->nodal_equivalent_plastic_strain);
+    free(result->element_state_variables);
+    free(result->nodal_state_variables);
     free(result->contact_statuses);
     free(result->element_ip_offset);
     free(result->element_ip_count);

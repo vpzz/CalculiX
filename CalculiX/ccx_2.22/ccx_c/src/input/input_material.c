@@ -1044,12 +1044,6 @@ int handle_plastic(CcxParserState *state, const CcxKeyword *keyword)
         return state->error->code;
     }
     material = &state->model->materials[state->active_material];
-    if (material->elastic_type != CCX_ELASTIC_ISOTROPIC) {
-        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "各向异性/正交各向异性/工程常数线弹性不支持 *PLASTIC：%s",
-                      material->name);
-        return state->error->code;
-    }
     if (material->hyperelastic_defined || material->hyperfoam_defined) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "材料不能同时定义 *PLASTIC 和 *HYPERELASTIC/*HYPERFOAM：%s",
@@ -1623,6 +1617,23 @@ int input_validate_anisotropic_rules(const CcxModel *model,
                           material->name);
             return error->code;
         }
+        if (material->elastic_type != CCX_ELASTIC_ISOTROPIC &&
+            material->plastic_defined) {
+            if (material->plastic_hardening ==
+                CCX_PLASTIC_HARDENING_JOHNSON_COOK) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, line,
+                              "各向异性/正交各向异性/工程常数线弹性不支持 "
+                              "Johnson-Cook *PLASTIC：%s", material->name);
+                return error->code;
+            }
+            if (spec->nlgeom) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, line,
+                              "各向异性/正交各向异性/工程常数线弹性与 "
+                              "*PLASTIC 组合仅支持小应变静力，不支持 NLGEOM：%s",
+                              material->name);
+                return error->code;
+            }
+        }
         if (material->expansion_defined &&
             material->expansion_type != CCX_EXPANSION_ISOTROPIC) {
             if (has_contact_or_tie) {
@@ -1677,6 +1688,16 @@ int input_validate_anisotropic_rules(const CcxModel *model,
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, line,
                           "各向异性/正交各向异性/工程常数线弹性只支持实体单元和壳单元：%"
                           PRId64,
+                          element->id);
+            return error->code;
+        }
+        if (material->elastic_type != CCX_ELASTIC_ISOTROPIC &&
+            material->plastic_defined &&
+            !(info->category == CCX_CATEGORY_SOLID &&
+              info->dimension == 3)) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, line,
+                          "各向异性/正交各向异性/工程常数线弹性与 *PLASTIC "
+                          "组合仅支持三维实体小应变静力：%" PRId64,
                           element->id);
             return error->code;
         }

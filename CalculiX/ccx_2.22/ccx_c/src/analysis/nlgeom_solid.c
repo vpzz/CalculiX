@@ -564,6 +564,58 @@ static int nl_solid_2d_thermal_mechanical(const CcxMaterial *material,
 }
 
 /*
+ * 按实体单元材料方向旋转积分点解析材料副本的各向异性弹性矩阵。
+ * cache：单元缓存（提供材料方向定义）；shape：积分点形状函数；material：
+ * 已按积分点温度解析的材料副本，函数就地修改其弹性矩阵；error：错误对象。
+ * 返回值：成功返回 CCX_OK，圆柱方向轴点计算或矩阵旋转失败返回相应错误码。
+ * 各向同性材料、无材料方向或非各向异性弹性材料保持原样不变。
+ */
+static int nl_rotate_solid_material(const CcxNlElementCache *cache,
+                                    const CcxSolidShape *shape,
+                                    CcxMaterial *material, CcxError *error)
+{
+    double axes[9];
+    double rotated[36];
+    double point[3];
+    int a;
+    int j;
+    int status;
+
+    if (!ccx_material_is_anisotropic_elastic(material)) {
+        return CCX_OK;
+    }
+    if (!cache->solid.material_rotation_defined &&
+        !cache->solid.material_cylindrical_defined) {
+        return CCX_OK;
+    }
+    if (cache->solid.material_cylindrical_defined) {
+        for (j = 0; j < 3; ++j) {
+            point[j] = 0.0;
+        }
+        for (a = 0; a < cache->node_count; ++a) {
+            for (j = 0; j < 3; ++j) {
+                point[j] += shape->shape[a] *
+                            cache->solid.node_coordinates[a][j];
+            }
+        }
+        status = ccx_solid_orientation_axes_at(&cache->solid, point, axes,
+                                               error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    } else {
+        memcpy(axes, cache->solid.material_rotation, sizeof(axes));
+    }
+    status = ccx_elastic_matrix_rotate(material->elastic_matrix, axes,
+                                       rotated, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    memcpy(material->elastic_matrix, rotated, sizeof(rotated));
+    return CCX_OK;
+}
+
+/*
  * 计算三维或二维实体单元的当前位置内力和切线刚度，并更新积分点试验材料状态。
  * cache：单元缓存；u_local：单元局部自由度总位移；f_local：输出局部内力；
  * k_local：输出局部切线矩阵，传 NULL 时跳过；points：可选积分点结果数组；
@@ -970,6 +1022,11 @@ int nl_solid_internal(const CcxNlElementCache *cache,
         }
         status = ccx_material_resolve_temperature(
             cache->material, point_temperature, &point_material, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        status = nl_rotate_solid_material(cache, &shape, &point_material,
+                                          error);
         if (status != CCX_OK) {
             return status;
         }

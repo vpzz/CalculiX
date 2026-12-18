@@ -86,6 +86,7 @@ int main(int argc, char **argv)
     test_stage115_c3d8i_module();
     test_stage115_c3d8i_cantilever_and_output();
     test_stage123_transform_cases();
+    test_stage126_anisotropic_plastic_solids();
     if (g_solid_failures != 0) {
         fprintf(stderr, "实体测试失败：%d/%d 项检查未通过\n",
                 g_solid_failures, g_solid_checks);

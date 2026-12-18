@@ -430,7 +430,15 @@ void test_output_component_parser(void)
     snprintf(text, sizeof(text), "%s*NODE FILE\nBOGUS\n*END STEP\n", base);
     expect_parse_failure("output_node_file_bogus.inp", text, "不支持");
     snprintf(text, sizeof(text), "%s*EL FILE\nSDV\n*END STEP\n", base);
-    expect_parse_failure("output_el_file_sdv.inp", text, "SDV");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("output_el_file_sdv_ok.inp", text, &model,
+                             &spec, &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(spec.el_file_sdv == 1, "静力 *EL FILE,SDV 应登记状态变量输出");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
     snprintf(text, sizeof(text), "%s*EL PRINT,ELSET=EALL\nSDV\n*END STEP\n",
              base);
     expect_parse_failure("output_el_print_sdv.inp", text, "SDV");

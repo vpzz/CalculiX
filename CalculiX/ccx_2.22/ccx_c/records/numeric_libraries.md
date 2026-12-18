@@ -976,3 +976,8 @@
 
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；仍只使用 SPOOLES、ARPACK 与 C 标准库。新增静态 6 点三角积分表 `shell_tri6_points`（6 个 double 自然坐标/权重）与钻孔基函数装配，S6 刚度和质量继续使用既有栈上小矩阵（最大 120×120 元素矩阵数组）和既有 SPOOLES/ARPACK 求解路径，无新迭代器或矩阵分解。
 - 索引/计数保持 64 位整数、实数 double、字节数 `size_t`；新增测试文件仅使用标准库与既有测试框架（含测试内局部 Jacobi 特征值统计用于秩/正定性断言），未修改 Python 比较脚本、官方运行脚本或既有容差。
+
+## 阶段126 各向异性塑性数值实现登记
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；仍只使用 SPOOLES、ARPACK 与 C 标准库。新增 `src/materials/material_anisotropic_plastic.c` 仅使用固定 5x5 Cholesky 分解、标量二分/倍增定界、6x6 矩阵乘加与 `sqrt/fabs/fmax/isfinite` 等标准库函数；无新通用求解器或迭代线性求解器。
+- 内存与所有权：`CcxStaticResult` 新增 `element_state_variables`（20×总积分点数）与 `nodal_state_variables`（20×节点数），仅在请求 `*EL FILE,SDV` 时由非线性结果准备阶段分配并由 `ccx_static_result_free` 释放；测试中无动态大矩阵；索引/计数 64 位整数、实数 double、字节数 `size_t`。新增测试/脚本仅用标准库与既有测试框架，未引入第三方依赖。

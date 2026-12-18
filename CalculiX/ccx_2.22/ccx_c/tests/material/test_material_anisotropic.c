@@ -200,13 +200,16 @@ void test_anisotropic_elastic_materials(void)
               "各向异性弹性常数重复定义应被拒绝");
     ccx_error_init(&error);
     status = ccx_model_set_plastic_hardening(&model, 0, 0, &error);
-    MAT_CHECK(status != CCX_OK && strstr(error.message, "PLASTIC") != NULL,
-              "各向异性线弹性不应接受 *PLASTIC");
+    MAT_CHECK(status == CCX_OK &&
+                  model.materials[0].plastic_hardening ==
+                      CCX_PLASTIC_HARDENING_ISOTROPIC,
+              "三维各向异性线弹性材料应接受 *PLASTIC 硬化类型设置");
     ccx_error_init(&error);
     status = ccx_model_add_plastic_point_temperature(
         &model, 0, 300.0, 0.0, 0.0, 0, &error);
-    MAT_CHECK(status != CCX_OK && strstr(error.message, "PLASTIC") != NULL,
-              "各向异性线弹性不应接受塑性数据点");
+    MAT_CHECK(status == CCX_OK &&
+                  model.materials[0].plastic_point_count == 1,
+              "三维各向异性线弹性材料应接受塑性数据点");
     ccx_error_init(&error);
     status = ccx_model_add_creep_point(&model, 0, 1.0, 2.0, 0.0, 0.0, 0,
                                        &error);
@@ -978,8 +981,10 @@ void test_engineering_constants_materials(void)
               "工程常数弹性重复定义应被拒绝");
     ccx_error_init(&error);
     status = ccx_model_set_plastic_hardening(&model, 0, 0, &error);
-    MAT_CHECK(status != CCX_OK && strstr(error.message, "PLASTIC") != NULL,
-              "工程常数线弹性不应接受 *PLASTIC");
+    MAT_CHECK(status == CCX_OK &&
+                  model.materials[0].plastic_hardening ==
+                      CCX_PLASTIC_HARDENING_ISOTROPIC,
+              "三维工程常数线弹性材料应接受 *PLASTIC 硬化类型设置");
     ccx_error_init(&error);
     status = ccx_model_add_creep_point(&model, 0, 1.0, 2.0, 0.0, 0.0, 0,
                                        &error);

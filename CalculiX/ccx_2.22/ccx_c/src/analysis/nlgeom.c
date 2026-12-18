@@ -132,11 +132,22 @@ static int nl_validate_geometry(const CcxModel *model,
     }
     for (i = 0; i < model->material_count; ++i) {
         if (model->materials[i].elastic_type != CCX_ELASTIC_ISOTROPIC) {
-            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "各向异性/正交各向异性/工程常数线弹性暂不支持几何非线性、"
-                          "材料非线性或接触/绑定静力分析：%s",
-                          model->materials[i].name);
-            return error->code;
+            if (spec->nlgeom) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "各向异性/正交各向异性/工程常数线弹性不支持 "
+                              "NLGEOM 几何非线性：%s",
+                              model->materials[i].name);
+                return error->code;
+            }
+            if (model->materials[i].creep_defined ||
+                model->materials[i].hyperelastic_defined ||
+                model->materials[i].hyperfoam_defined) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "各向异性/正交各向异性/工程常数线弹性不支持与"
+                              "蠕变或超弹性组合：%s",
+                              model->materials[i].name);
+                return error->code;
+            }
         }
     }
     for (i = 0; i < model->amplitude_count; ++i) {
@@ -211,6 +222,42 @@ static int nl_validate_geometry(const CcxModel *model,
                 section->material_index < model->material_count) {
                 material = &model->materials[section->material_index];
                 material_nonlinear = ccx_material_is_nonlinear(material);
+            }
+            if (material != NULL &&
+                material->elastic_type != CCX_ELASTIC_ISOTROPIC) {
+                if (has_contact_constraint) {
+                    ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                                  "各向异性/正交各向异性/工程常数线弹性暂不"
+                                  "支持接触或绑定：%" PRId64,
+                                  element->id);
+                    return error->code;
+                }
+                if (material->plastic_defined) {
+                    if (material->plastic_hardening ==
+                        CCX_PLASTIC_HARDENING_JOHNSON_COOK) {
+                        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                                      "各向异性/正交各向异性/工程常数线弹性不"
+                                      "支持 Johnson-Cook *PLASTIC：%" PRId64,
+                                      element->id);
+                        return error->code;
+                    }
+                    if (info->category != CCX_CATEGORY_SOLID ||
+                        info->dimension != 3) {
+                        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                                      "各向异性/正交各向异性/工程常数线弹性与 "
+                                      "*PLASTIC 组合仅支持三维实体小应变静力：%"
+                                      PRId64,
+                                      element->id);
+                        return error->code;
+                    }
+                } else if (info->category != CCX_CATEGORY_SOLID ||
+                           info->dimension != 3) {
+                    ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                                  "非线性静力中的各向异性/正交各向异性/工程"
+                                  "常数线弹性仅支持三维实体：%" PRId64,
+                                  element->id);
+                    return error->code;
+                }
             }
             if (has_contact_constraint &&
                 material != NULL && ccx_material_is_johnson_cook(material) &&

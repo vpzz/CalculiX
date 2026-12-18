@@ -836,9 +836,10 @@ static int finish_block(CcxParserState *state)
         !state->spec->el_file_s && !state->spec->el_file_e &&
         !state->spec->el_file_the && !state->spec->el_file_me &&
         !state->spec->el_file_phs && !state->spec->el_file_peeq &&
-        !state->spec->el_file_ener) {
+        !state->spec->el_file_ener && !state->spec->el_file_sdv) {
         ccx_error_set(state->error, CCX_ERR_INPUT, line,
-                      "*EL FILE 的输出项必须包含 S、E、ME、THE、PHS、PEEQ 或 ENER");
+                      "*EL FILE 的输出项必须包含 S、E、ME、THE、PHS、PEEQ、"
+                      "SDV 或 ENER");
         status = state->error->code;
     }
     if (status == CCX_OK && state->block == BLOCK_NODE_FILE &&

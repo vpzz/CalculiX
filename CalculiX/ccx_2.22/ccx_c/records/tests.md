@@ -1398,3 +1398,13 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 计数：自建断言实测 `test_structures` 12454→12496（+42），合计 54149→54191（+42）；其余 `test_core` 3631、`test_solids` 11797、`test_eigen` 2010、`test_nlgeom` 6778、`test_material` 6639、`test_contact` 1294、`test_dynamics` 6957、`test_beam_section` 78、`test_hyperelastic` 2511 不变。官方算例保持 141 个、脚本实际 PASS 比较 291 项、`make test` 总 PASS 行 295（含阶段9集成检查 4 行）。
 - 官方 `shell4`：修复后端到端运行成功（529 节点、242 单元、3083 自由方程、无奇异），输出 242×24 逐层点及 `OR1_shell_`/`OR2_shell_` 标识与参考块结构对齐；位移绝对值最大绝对差 `1.2951e-03`、最大相对差 `2.283e-03`（符号相反，既有壳压力符号约定），逐层平面内应力绝对值最大绝对差 `2.058e-02`、最大相对差 `4.263e-02`，参考旧三维展开横向应力最大 `4.933e-02`（本实现平面应力为零）；既有 `compare_shell_examples.py` 严格位移符号/横向应力比较仍不能通过，保持跳过未改脚本/容差/计数。其他官方 S6 输入仅 `furnace.inp`（依赖未支持热传递/辐射/流体功能）已核对未接入。
 - 验证：普通干净构建完整 `make test` 通过（295 PASS 行）；ASan/UBSan（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）完整 `make test` 退出码 0 无 sanitizer 报错；恢复普通干净构建再次完整 `make test` 通过；阶段9集成检查 4 组通过；未创建提交或推送。
+
+## 阶段126 正交/各向异性弹性 + J2 塑性测试记录
+
+- 新增 `tests/material/test_material_stage126.c`（280 行）并登记共享头/入口/`Makefile`：用正交各向异性正常各向同性+不同剪切模量材料检验纯剪各向同性/随动/混合硬化与软化的解析返回映射、三维单轴应力解析与塑性不可压缩、随动卸载与反向 Bauschinger、温度相关 *PLASTIC 曲线解析，以及中心差分切线一致性。
+- 新增 `tests/solids/test_solids_stage126.c`（290 行）并登记共享头/入口/`Makefile`：全约束 C3D8 均匀应变场（含法向与剪切分量）各向异性塑性静力求解、矩形材料方向 90 度旋转与性质轴交换等价、圆柱材料方向代表、DAT/FRD 的 S/E/PEEQ/SDV 输出块，以及二维实体/壳各向异性+塑性拒绝。
+- 新增 `tests/nlgeom/test_nlgeom_stage126.c`（96 行）并登记共享头/入口/`Makefile`：各向异性弹性和各向异性塑性 NLGEOM 明确拒绝、小应变材料非线性压力按参考面积死载荷（反力 100 与参考面积一致）。
+- 更新既有测试：`test_core_parsers.c`/`test_core_advanced_parsers.c` 将三维 ANISOTROPIC/ENGINEERING CONSTANTS+*PLASTIC 由拒绝改为接受；`test_core_centrifugal_output.c` 将静态 *EL FILE,SDV 由拒绝改为登记；`test_material_anisotropic.c` 将直接模型接口各向异性 *PLASTIC 由拒绝改为接受。
+- 官方比较：新增 `tests/compare_anipla_examples.py`（146 行）并接入 `tests/run_official_solids.sh` 的 `anipla2/3/4` 共 9 项 PASS；各例最大差见 `status.md`；既有脚本逻辑/容差未改；`anipla`/`anipla_nl_st`/`anipla_nl_dy_exp`/`anipla_nl_dy_imp` 记录跳过。
+- 计数：自建断言实测 `test_material` 6639→6662（+23）、`test_solids` 11797→11816（+19）、`test_nlgeom` 6778→6785（+7），合计 54191→54240（+49），其余 `test_core` 3631、`test_structures` 12496、`test_eigen` 2010、`test_contact` 1294、`test_dynamics` 6957、`test_beam_section` 78、`test_hyperelastic` 2511 不变；官方算例 141→144、脚本 PASS 291→300、`make test` PASS 行 295→304（含阶段9集成检查 4 行）。
+- 验证：普通干净构建完整 `make test` 通过（304 PASS 行）；ASan/UBSan 完整 `make test` 退出码 0 无 sanitizer 报错；恢复普通干净构建再次完整 `make test` 通过；未创建提交或推送。

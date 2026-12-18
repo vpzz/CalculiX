@@ -438,6 +438,29 @@ int nl_build_element_cache(const CcxModel *model, ccx_int element_index,
         if (status != CCX_OK) {
             return status;
         }
+        if (cache->section->orientation_index != CCX_INDEX_NONE) {
+            double axes[9];
+            double axis_origin[3];
+            double axis_direction[3];
+            int system = 1;
+
+            status = ccx_model_orientation_definition_for_element(
+                model, cache->section->orientation_index, element->id,
+                &system, axes, axis_origin, axis_direction, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            if (system == 2) {
+                status = ccx_solid_geometry_set_cylindrical_orientation(
+                    &cache->solid, axis_origin, axis_direction, error);
+            } else {
+                status = ccx_solid_geometry_set_orientation(
+                    &cache->solid, axes, error);
+            }
+            if (status != CCX_OK) {
+                return status;
+            }
+        }
     } else if (info->category == CCX_CATEGORY_TRUSS) {
         status = ccx_truss_geometry(cache->reference_coordinates[0],
                                     cache->reference_coordinates[1],

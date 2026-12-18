@@ -288,6 +288,7 @@ typedef struct CcxAnalysisSpec {
     int el_file_me;                             /* 是否输出节点平均机械应变到 FRD。 */
     int el_file_phs;                            /* 是否输出稳态频响节点应力幅值/相位到 FRD。 */
     int el_file_peeq;                           /* 是否输出节点平均等效塑性应变到 FRD（动力按零）。 */
+    int el_file_sdv;                            /* 是否输出静力节点平均 20 分量状态变量到 FRD。 */
     int el_file_noe;                            /* *EL FILE 是否请求节点外推。 */
     char el_file_elset[CCX_NAME_MAX];           /* *EL FILE 单元过滤集合，空串表示全部。 */
     char el_file_nset[CCX_NAME_MAX];            /* 动力/模态动力 *EL FILE 节点过滤集合，空串表示全部。 */
@@ -518,6 +519,8 @@ typedef struct CcxStaticResult {
     double *nodal_mechanical_strain;    /* 节点平均机械应变，长度 6*node_count。 */
     double *nodal_energy_density;       /* 节点平均机械能量密度，长度 node_count。 */
     double *nodal_equivalent_plastic_strain; /* 节点平均等效塑性应变，长度 node_count。 */
+    double *element_state_variables;    /* 全部积分点 20 分量状态变量，长度 20*总积分点数，可为 NULL。 */
+    double *nodal_state_variables;      /* 节点平均 20 分量状态变量，长度 20*node_count，可为 NULL。 */
     CcxContactStatus *contact_statuses; /* 全部接触对从节点最终状态。 */
     ccx_int *element_ip_offset;         /* 每个单元在积分点数组中的起始偏移。 */
     int *element_ip_count;              /* 每个单元的积分点数量。 */
