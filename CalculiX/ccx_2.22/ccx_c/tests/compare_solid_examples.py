@@ -83,6 +83,33 @@ MPC_CASE_TOLERANCES = {
         "stress_rel": 5.0e-3,
         "stress_abs": 5.0e-2,
     },
+    # 阶段141 MEANROT 算例：旧参考为 6 位有效数字且 beammr/beammrco 按
+    # 旧程序默认约 0.5% 力残差收敛，beammrco 的 FIELD 参数仅影响旧程序
+    # 增量/收敛路径；位移、单元平均应力和力块按实际差异设新算例容差。
+    "beammrlin": {
+        "disp_rel": 1.0e-4,
+        "disp_abs": 1.0e-8,
+        "stress_rel": 1.0e-4,
+        "stress_abs": 1.0e-3,
+        "force_rel": 1.0e-4,
+        "force_abs": 1.0e-6,
+    },
+    "beammr": {
+        "disp_rel": 1.0e-3,
+        "disp_abs": 1.0e-5,
+        "stress_rel": 5.0e-3,
+        "stress_abs": 5.0e-1,
+        "force_rel": 1.0e-3,
+        "force_abs": 1.0e-2,
+    },
+    "beammrco": {
+        "disp_rel": 1.0e-3,
+        "disp_abs": 1.0e-4,
+        "stress_rel": 5.0e-3,
+        "stress_abs": 5.0e-1,
+        "force_rel": 5.0e-3,
+        "force_abs": 3.0e-1,
+    },
 }
 
 
@@ -403,6 +430,32 @@ def compare_mpc_dat(case, ref_path, out_path):
                     max_rel = rel
     print(f"PASS {case} .dat 单元平均应力与官方参考一致："
           f"最大绝对差 {max_abs:.3e}，显著值最大相对差 {max_rel:.3e}")
+    if "force_rel" in tol:
+        if "forces" not in ref_blocks or "forces" not in out_blocks:
+            raise RuntimeError(".dat 缺少 forces 块")
+        ref_forces = {node: values for node, values in ref_blocks["forces"]}
+        out_forces = {node: values for node, values in out_blocks["forces"]}
+        if set(ref_forces) != set(out_forces):
+            raise RuntimeError(".dat forces 节点集合不一致")
+        force_rel = tol["force_rel"]
+        force_abs = tol["force_abs"]
+        max_abs = 0.0
+        max_rel = 0.0
+        for node in sorted(ref_forces):
+            compare_number_lists(ref_forces[node], out_forces[node],
+                                 force_abs, force_rel,
+                                 f"{case} 节点 {node} 反力")
+            for ref_value, out_value in zip(ref_forces[node],
+                                            out_forces[node]):
+                diff = abs(out_value - ref_value)
+                if diff > max_abs:
+                    max_abs = diff
+                if abs(ref_value) > force_abs:
+                    rel = diff / abs(ref_value)
+                    if rel > max_rel:
+                        max_rel = rel
+        print(f"PASS {case} .dat forces 块与官方参考一致："
+              f"最大绝对差 {max_abs:.3e}，显著值最大相对差 {max_rel:.3e}")
 
 
 def compare_dat(case, ref_path, out_path):

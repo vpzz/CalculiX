@@ -102,3 +102,16 @@ for CASE in beammpc beamstraight beamplane; do
     python3 "$SCRIPT_DIR/compare_solid_examples.py" "$CASE" \
         "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
 done
+
+# 阶段141：*MPC 平均转动约束 MEANROT 官方算例（线性/NLGEOM/FIELD 控制）。
+for CASE in beammrlin beammr beammrco; do
+    OUTPUT_DIR="$PROJECT_DIR/tests/output/solids/$CASE"
+    rm -rf "$OUTPUT_DIR"
+    mkdir -p "$OUTPUT_DIR"
+    (
+        cd "$OUTPUT_DIR"
+        "$CCX_C" "$OFFICIAL_TEST_DIR/$CASE.inp" > run.log
+    )
+    python3 "$SCRIPT_DIR/compare_solid_examples.py" "$CASE" \
+        "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
+done

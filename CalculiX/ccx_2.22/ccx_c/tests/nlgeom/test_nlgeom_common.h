@@ -233,5 +233,8 @@ void test_stage136_nlgeom_rigid_small_rotation(void);
 void test_stage136_nlgeom_rigid_rejections(void);
 void test_stage140_nlgeom_beam_auto(void);
 void test_stage140_nlgeom_straight_plane(void);
+void test_stage141_linear_meanrot(void);
+void test_stage141_nlgeom_meanrot(void);
+void test_stage141_nlgeom_rejections(void);
 
 #endif /* TEST_NLGEOM_COMMON_H */

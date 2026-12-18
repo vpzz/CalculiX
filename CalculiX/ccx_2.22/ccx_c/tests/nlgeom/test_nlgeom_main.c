@@ -109,6 +109,9 @@ int main(int argc, char *argv[])
     test_stage136_nlgeom_rigid_rejections();
     test_stage140_nlgeom_beam_auto();
     test_stage140_nlgeom_straight_plane();
+    test_stage141_linear_meanrot();
+    test_stage141_nlgeom_meanrot();
+    test_stage141_nlgeom_rejections();
     if (g_nl_failures == 0) {
         printf("几何非线性测试通过：%d 项检查\n", g_nl_checks);
     } else {

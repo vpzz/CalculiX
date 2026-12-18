@@ -1048,3 +1048,8 @@
 
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；仍仅使用 SPOOLES、ARPACK 与 C 标准库（`math.h` 的 `sqrt/fabs/isfinite`）。新增 `src/model/model_mpc.c`（110 行，定义/方程登记与重复依赖检查）、`src/input/input_mpc.c`（662 行，关键字/选项/位置/标签/节点与 NSET 展开/几何退化校验/初始线性化方程生成，仅做标量几何与解析公式）、`src/analysis/nlgeom_mpc.c`（558 行，当前构型依赖值精确求解与解析一阶切线展开累加）；`nlgeom_mpc.c` 复用既有 `NlDofExpansion`/`free_index`/`fixed`/`u_global` 装配框架与自由方程投影，无新线性求解器、迭代器或数值库；比较仅修改 `tests/compare_solid_examples.py` 使用标准库。
 - 内存与所有权：`CcxModel` 新增 `CcxMpcDefinition` 动态数组（每个定义拥有 `node_indices` 副本，由 `ccx_model_free` 释放）；`CcxMpcEquation` 仅新增标量字段 `mpc_kind/mpc_group/mpc_target_node`（方程项数组既有所有权不变，拷贝/移除/清空保持字段一致）；`CcxParserState` 新增 `mpc_nodes` 动态数组由 `mpc_parser_reset` 在块结束和解析清理路径释放，采用按需 `realloc` 与重复检查；`nl_mpc_update_dependents` 复用工作区 `expansions` 既有 `NlDofExpansion.terms` 扩容机制，无新增工作区堆数组；索引/计数 64 位整数、实数 double、字节数 `size_t`。
+
+## 阶段141 MEANROT 与 FIELD 控制数值实现登记
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；仍仅使用 SPOOLES、ARPACK 与 C 标准库（`math.h` 的 `sqrt/fabs/isfinite/asin`）。未新增生产 `.c` 文件：`input_mpc.c` 增加 MEANROT 三重复/线性化解析，`input_controls.c` 增加 FIELD 解析，`analysis.c` 扩展 `ccx_analysis_validate_mpc`，`nlgeom_mpc.c` 增加 `nl_mpc_meanrot_eval`/`mpc_eval_meanrot` 解析残差/梯度与内部 Newton 消元，`analysis_static.c`/`nlgeom_results.c` 增加固定转轴广义反力；无新线性求解器或外部库，比较仅修改 Python 标准库脚本。
+- 内存与所有权：`CcxMpcDefinition` 新增标量 `axis_node_index`，MEANROT 定义复用 `node_indices` 副本（由 `ccx_model_free` 释放），新增登记 API 在失败路径释放已分配节点数组；`nl_mpc_meanrot_eval`/`mpc_eval_meanrot` 的 `c9`/`u_cloud`/`grad` 与结果反力计算用临时堆数组均按路径释放并检查分配失败；`CcxAnalysisSpec` 新增标量 `controls_field_defined` 与固定长度 `controls_field[8]`，无动态所有权；索引/计数 64 位整数、实数 double、字节数 `size_t`。

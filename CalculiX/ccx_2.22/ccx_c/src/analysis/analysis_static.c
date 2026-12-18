@@ -378,6 +378,85 @@ static void apply_constant_displacement_rhs(
 }
 
 /*
+ * 为线性静力 MEANROT 约束的固定转轴节点补充广义约束反力。
+ * model：模型；result：已填充内部力与反力的结果。
+ * 函数修改 result 的 internal_forces 和 reactions 中转轴节点自由度 1。
+ */
+static void apply_meanrot_axis_force(const CcxModel *model,
+                                     CcxStaticResult *result)
+{
+    ccx_int e;
+
+    if (result == NULL || result->internal_forces == NULL ||
+        result->reactions == NULL) {
+        return;
+    }
+    for (e = 0; e < model->equation_count; ++e) {
+        const CcxMpcEquation *equation = &model->equations[e];
+        const CcxMpcDefinition *definition;
+        ccx_int axis;
+        ccx_int dep_node;
+        int dep_dof;
+        int axis_fixed = 0;
+        double c_dep;
+        double c_axis = 0.0;
+        double r_dep;
+        double correction;
+        int t;
+        size_t ci;
+
+        if (equation->mpc_kind != CCX_MPC_CONSTRAINT_MEANROT ||
+            equation->terms == NULL || equation->term_count < 2 ||
+            equation->mpc_group < 0 ||
+            equation->mpc_group >= model->mpc_definition_count) {
+            continue;
+        }
+        definition = &model->mpc_definitions[equation->mpc_group];
+        if (definition->kind != CCX_MPC_CONSTRAINT_MEANROT) {
+            continue;
+        }
+        axis = definition->axis_node_index;
+        if (axis < 0 || axis >= model->node_count) {
+            continue;
+        }
+        for (ci = 0; ci < (size_t)model->constraint_count; ++ci) {
+            const CcxConstraint *constraint = &model->constraints[ci];
+
+            if (constraint->node_index == axis &&
+                (constraint->dof_mask & 1U) != 0) {
+                axis_fixed = 1;
+                break;
+            }
+        }
+        if (!axis_fixed) {
+            continue;
+        }
+        dep_node = equation->terms[0].node_index;
+        dep_dof = equation->terms[0].dof - 1;
+        c_dep = equation->terms[0].coefficient;
+        if (dep_node < 0 || dep_node >= model->node_count ||
+            dep_dof < 0 || dep_dof > 2 || c_dep == 0.0) {
+            continue;
+        }
+        for (t = 1; t < equation->term_count; ++t) {
+            if (equation->terms[t].node_index == axis &&
+                equation->terms[t].dof == 1) {
+                c_axis = equation->terms[t].coefficient;
+                break;
+            }
+        }
+        if (c_axis == 0.0) {
+            continue;
+        }
+        r_dep = result->internal_forces[
+            (size_t)dep_node * 3 + (size_t)dep_dof];
+        correction = -(c_axis / c_dep) * r_dep;
+        result->internal_forces[(size_t)axis * 3] += correction;
+        result->reactions[(size_t)axis * 3] += correction;
+    }
+}
+
+/*
  * 执行一个线性静力分析步，装配总刚、施加机械与温度载荷、求解并提取结果。
  * model：已解析并校验的模型；spec：分析请求；result：调用前已初始化且调用后拥有
  * 新结果数组的结果对象；error：错误对象。
@@ -1443,6 +1522,9 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
             result->reaction_moments[i * 3 + j] =
                 reaction_global[i * 6 + 3 + j];
         }
+    }
+    if (model->mpc_definition_count > 0) {
+        apply_meanrot_axis_force(model, result);
     }
     if (model->pretension.defined) {
         ccx_int ref = model->pretension.ref_node_index;

@@ -153,6 +153,10 @@ void nl_rotation_exp(const double rotation_vector[3], double result[3][3]);
 void nl_rotation_log(double rotation[3][3], double rotation_vector[3]);
 void nl_rigid_rotation_derivative(const double rotation_vector[3], double result[3][3], double derivative[3][3][3]);
 int nl_mpc_update_dependents(CcxNlWorkspace *workspace, CcxError *error);
+int nl_mpc_meanrot_eval(const CcxModel *model, const ccx_int *cloud_nodes,
+                        ccx_int nkn, ccx_int axis_node,
+                        const double *u_cloud, double theta, double *grad,
+                        double *residual, CcxError *error);
 int nl_rotation_between(const double from[3], const double to[3], double result[3][3], CcxError *error);
 void nl_transform_vector_to_global(double axes[3][3], int node_count, const double *local_values, double *global_values);
 void nl_transform_matrix_to_local(double axes[3][3], int node_count, int dof_count, const double *global_matrix, double *local_matrix);

@@ -533,7 +533,8 @@ typedef enum CcxMpcConstraintKind {
     CCX_MPC_CONSTRAINT_NONE = 0,      /* 普通线性方程或用户 *EQUATION。 */
     CCX_MPC_CONSTRAINT_BEAM = 1,      /* *MPC,BEAM 两个节点保持初始距离。 */
     CCX_MPC_CONSTRAINT_STRAIGHT = 2,  /* *MPC,STRAIGHT 节点保持在直线上。 */
-    CCX_MPC_CONSTRAINT_PLANE = 3      /* *MPC,PLANE 节点保持在平面上。 */
+    CCX_MPC_CONSTRAINT_PLANE = 3,     /* *MPC,PLANE 节点保持在平面上。 */
+    CCX_MPC_CONSTRAINT_MEANROT = 4    /* *MPC,MEANROT 节点云平均转动约束。 */
 } CcxMpcConstraintKind;
 
 /*
@@ -550,6 +551,7 @@ typedef struct CcxMpcDefinition {
     ccx_int node_count;               /* 节点数量。 */
     double reference_length;          /* BEAM 初始距离 L0。 */
     int jmax;                         /* 主导坐标方向索引 0 到 2。 */
+    ccx_int axis_node_index;          /* MEANROT 转轴节点数组索引，其他类型 -1。 */
 } CcxMpcDefinition;
 
 typedef struct CcxMpcEquation {
@@ -1291,10 +1293,16 @@ int ccx_model_add_mpc_definition(CcxModel *model, int kind, const char *label,
                                  ccx_int node_count, double reference_length,
                                  int jmax, ccx_int *out_index,
                                  CcxError *error);
+int ccx_model_add_mpc_meanrot_definition(CcxModel *model, const char *label,
+                                         const ccx_int *cloud_nodes,
+                                         ccx_int cloud_count,
+                                         ccx_int axis_node_index,
+                                         ccx_int *out_index, CcxError *error);
 int ccx_model_add_mpc_equation(CcxModel *model, const CcxMpcTerm *terms,
                                int term_count, int mpc_kind,
                                ccx_int mpc_group, ccx_int mpc_target_node,
                                CcxError *error);
+int ccx_model_mpc_requires_nlgeom(const CcxModel *model);
 int ccx_model_remove_equation_dof(CcxModel *model, ccx_int node_index,
                                   int dof, CcxError *error);
 void ccx_model_remove_all_equations(CcxModel *model);

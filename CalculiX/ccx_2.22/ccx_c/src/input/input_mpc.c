@@ -1,5 +1,5 @@
 /*
- * 输入解析：*MPC 几何约束（BEAM、STRAIGHT、PLANE）源文件。
+ * 输入解析：*MPC 几何约束（BEAM、STRAIGHT、PLANE、MEANROT）源文件。
  * 解析位置、标签、节点或 NSET 展开并生成几何约束定义与初始线性化方程。
  */
 
@@ -40,12 +40,14 @@ static int mpc_append_node(CcxParserState *state, ccx_int node_index,
                       "*MPC 引用了不存在的节点");
         return error->code;
     }
-    for (i = 0; i < state->mpc_node_count; ++i) {
-        if (state->mpc_nodes[i] == node_index) {
-            ccx_error_set(error, CCX_ERR_INPUT, state->line,
-                          "*MPC 节点重复：节点 %" PRId64,
-                          state->model->nodes[node_index].id);
-            return error->code;
+    if (!ccx_names_equal(state->mpc_label, "MEANROT")) {
+        for (i = 0; i < state->mpc_node_count; ++i) {
+            if (state->mpc_nodes[i] == node_index) {
+                ccx_error_set(error, CCX_ERR_INPUT, state->line,
+                              "*MPC 节点重复：节点 %" PRId64,
+                              state->model->nodes[node_index].id);
+                return error->code;
+            }
         }
     }
     if (state->mpc_node_count == state->mpc_node_capacity) {
@@ -213,6 +215,38 @@ static int mpc_check_dependent_conflict(const CcxModel *model,
         }
     }
     return CCX_OK;
+}
+
+/*
+ * 检查自由度的节点/方向是否已被已有约束或方程占用（不写错误信息）。
+ * model：模型；node_index：节点数组索引；dof：1 到 6 自由度。
+ * 返回值：已被 *BOUNDARY 固定或已有方程依赖占用返回 1，否则返回 0。
+ */
+static int mpc_dof_in_use(const CcxModel *model, ccx_int node_index,
+                          int dof)
+{
+    ccx_int i;
+
+    for (i = 0; i < model->constraint_count; ++i) {
+        const CcxConstraint *constraint = &model->constraints[i];
+
+        if (constraint->node_index == node_index &&
+            dof >= 1 && dof <= 6 &&
+            (constraint->dof_mask &
+             (1U << (unsigned int)(dof - 1))) != 0) {
+            return 1;
+        }
+    }
+    for (i = 0; i < model->equation_count; ++i) {
+        const CcxMpcEquation *equation = &model->equations[i];
+
+        if (equation->terms != NULL && equation->term_count >= 1 &&
+            equation->terms[0].node_index == node_index &&
+            equation->terms[0].dof == dof) {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 /*
@@ -593,6 +627,225 @@ static int finish_mpc_plane(CcxParserState *state, CcxError *error)
 }
 
 /*
+ * 完成 MEANROT *MPC：节点云每个节点连续重复 3 次，最后一节点坐标定义
+ * 转轴方向；按旧程序线性化公式生成节点云平均转动约束方程并选择依赖
+ * 自由度。
+ * state：解析器状态；error：错误对象。
+ * 返回值：成功返回 CCX_OK，节点模式、重复、零轴或退化错误返回错误码。
+ */
+static int finish_mpc_meanrot(CcxParserState *state, CcxError *error)
+{
+    const CcxModel *model = state->model;
+    size_t total = state->mpc_node_count;
+    size_t nkn;
+    size_t k;
+    size_t i;
+    int j;
+    ccx_int *cloud_nodes = NULL;
+    ccx_int axis_node;
+    double aa[3];
+    double cgx[3];
+    double norm;
+    double stdev;
+    double sumsq;
+    double *coeff = NULL;
+    CcxMpcTerm *terms = NULL;
+    int term_count = 0;
+    ccx_int dep_node = -1;
+    int dep_dof = -1;
+    size_t dep_index = 0;
+    ccx_int group;
+    int status;
+
+    if (total < 4 || ((total - 1) % 3) != 0) {
+        ccx_error_set(error, CCX_ERR_INPUT, state->mpc_line,
+                      "*MPC,MEANROT 节点数量非法：需要 3*n+1 个节点字段"
+                      "（n>=1，节点云每个节点重复 3 次），当前为 %zu 个",
+                      total);
+        return error->code;
+    }
+    nkn = (total - 1) / 3;
+    cloud_nodes = (ccx_int *)malloc(nkn * sizeof(*cloud_nodes));
+    coeff = (double *)calloc(nkn * 3, sizeof(*coeff));
+    if (cloud_nodes == NULL || coeff == NULL) {
+        free(cloud_nodes);
+        free(coeff);
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "分配 MEANROT 节点云数据失败");
+        return error->code;
+    }
+    for (k = 0; k < nkn; ++k) {
+        ccx_int a = state->mpc_nodes[3 * k];
+        ccx_int b = state->mpc_nodes[3 * k + 1];
+        ccx_int c = state->mpc_nodes[3 * k + 2];
+
+        if (a != b || b != c) {
+            ccx_error_set(error, CCX_ERR_INPUT, state->mpc_line,
+                          "*MPC,MEANROT 节点云每个节点必须连续重复 3 次："
+                          "节点 %" PRId64 " 的重复模式无效",
+                          model->nodes[a].id);
+            free(cloud_nodes);
+            free(coeff);
+            return error->code;
+        }
+        cloud_nodes[k] = a;
+        for (i = 0; i < k; ++i) {
+            if (cloud_nodes[i] == a) {
+                ccx_error_set(error, CCX_ERR_INPUT, state->mpc_line,
+                              "*MPC,MEANROT 节点云存在重复节点：节点 %" PRId64,
+                              model->nodes[a].id);
+                free(cloud_nodes);
+                free(coeff);
+                return error->code;
+            }
+        }
+    }
+    axis_node = state->mpc_nodes[total - 1];
+    for (k = 0; k < nkn; ++k) {
+        if (cloud_nodes[k] == axis_node) {
+            ccx_error_set(error, CCX_ERR_INPUT, state->mpc_line,
+                          "*MPC,MEANROT 转轴节点不能同时属于节点云：节点 %"
+                          PRId64, model->nodes[axis_node].id);
+            free(cloud_nodes);
+            free(coeff);
+            return error->code;
+        }
+    }
+    for (j = 0; j < 3; ++j) {
+        aa[j] = model->nodes[axis_node].xyz[j];
+    }
+    norm = sqrt(aa[0] * aa[0] + aa[1] * aa[1] + aa[2] * aa[2]);
+    if (!(norm >= 1.0e-10)) {
+        ccx_error_set(error, CCX_ERR_INPUT, state->mpc_line,
+                      "*MPC,MEANROT 转轴向量长度为零或退化（节点 %" PRId64
+                      "）", model->nodes[axis_node].id);
+        free(cloud_nodes);
+        free(coeff);
+        return error->code;
+    }
+    for (j = 0; j < 3; ++j) {
+        aa[j] /= norm;
+        cgx[j] = 0.0;
+    }
+    for (k = 0; k < nkn; ++k) {
+        for (j = 0; j < 3; ++j) {
+            cgx[j] += model->nodes[cloud_nodes[k]].xyz[j];
+        }
+    }
+    for (j = 0; j < 3; ++j) {
+        cgx[j] /= (double)nkn;
+    }
+    sumsq = 0.0;
+    for (k = 0; k < nkn; ++k) {
+        for (j = 0; j < 3; ++j) {
+            double diff = model->nodes[cloud_nodes[k]].xyz[j] - cgx[j];
+
+            sumsq += diff * diff;
+        }
+    }
+    stdev = sqrt(sumsq / (double)nkn);
+    for (i = 0; i < nkn; ++i) {
+        double pi[3];
+        double c1dot;
+        double c1;
+
+        for (j = 0; j < 3; ++j) {
+            pi[j] = model->nodes[cloud_nodes[i]].xyz[j] - cgx[j];
+        }
+        c1dot = pi[0] * aa[0] + pi[1] * aa[1] + pi[2] * aa[2];
+        for (j = 0; j < 3; ++j) {
+            pi[j] -= c1dot * aa[j];
+        }
+        c1 = pi[0] * pi[0] + pi[1] * pi[1] + pi[2] * pi[2];
+        if (c1 < stdev * 1.0e-10) {
+            continue;
+        }
+        for (j = 0; j < 3; ++j) {
+            double c4;
+            double c9;
+            size_t other;
+
+            if (j == 0) {
+                c4 = aa[1] * pi[2] - aa[2] * pi[1];
+            } else if (j == 1) {
+                c4 = aa[2] * pi[0] - aa[0] * pi[2];
+            } else {
+                c4 = aa[0] * pi[1] - aa[1] * pi[0];
+            }
+            c9 = c4 / c1;
+            for (other = 0; other < nkn; ++other) {
+                double c10 = (other == i)
+                                 ? c9 * (1.0 - 1.0 / (double)nkn)
+                                 : -c9 / (double)nkn;
+                coeff[other * 3 + (size_t)j] += c10;
+            }
+        }
+    }
+    for (k = 0; k < nkn && dep_node < 0; ++k) {
+        for (j = 0; j < 3; ++j) {
+            double value = coeff[k * 3 + (size_t)j];
+
+            if (fabs(value) > 1.0e-5 &&
+                !mpc_dof_in_use(model, cloud_nodes[k], j + 1)) {
+                dep_node = cloud_nodes[k];
+                dep_dof = j + 1;
+                dep_index = k;
+                break;
+            }
+        }
+    }
+    if (dep_node < 0) {
+        ccx_error_set(error, CCX_ERR_INPUT, state->mpc_line,
+                      "*MPC,MEANROT 无法选择依赖自由度：约束系数全部退化或"
+                      "候选自由度均已被固定/占用");
+        free(cloud_nodes);
+        free(coeff);
+        return error->code;
+    }
+    terms = (CcxMpcTerm *)calloc(nkn * 3 + 1, sizeof(*terms));
+    if (terms == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "分配 MEANROT 方程项失败");
+        free(cloud_nodes);
+        free(coeff);
+        return error->code;
+    }
+    terms[term_count].node_index = dep_node;
+    terms[term_count].dof = dep_dof;
+    terms[term_count].coefficient = coeff[dep_index * 3 + (size_t)(dep_dof - 1)];
+    ++term_count;
+    for (k = 0; k < nkn; ++k) {
+        for (j = 0; j < 3; ++j) {
+            double value = coeff[k * 3 + (size_t)j];
+
+            if (value == 0.0 || (cloud_nodes[k] == dep_node && j + 1 == dep_dof)) {
+                continue;
+            }
+            terms[term_count].node_index = cloud_nodes[k];
+            terms[term_count].dof = j + 1;
+            terms[term_count].coefficient = value;
+            ++term_count;
+        }
+    }
+    terms[term_count].node_index = axis_node;
+    terms[term_count].dof = 1;
+    terms[term_count].coefficient = -(double)nkn;
+    ++term_count;
+    status = ccx_model_add_mpc_meanrot_definition(
+        state->model, state->mpc_label, cloud_nodes, (ccx_int)nkn,
+        axis_node, &group, error);
+    if (status == CCX_OK) {
+        status = ccx_model_add_mpc_equation(
+            state->model, terms, term_count, CCX_MPC_CONSTRAINT_MEANROT,
+            group, dep_node, error);
+    }
+    free(cloud_nodes);
+    free(coeff);
+    free(terms);
+    return status;
+}
+
+/*
  * 处理 *MPC 关键字：校验必须位于所有分析步之前、无选项并开始数据块。
  * state：解析器状态；keyword：关键字结构。
  * 返回值：成功返回 CCX_OK，位置、扰动步或选项错误返回相应错误码。
@@ -645,8 +898,9 @@ int finish_mpc_block(CcxParserState *state, size_t line)
         status = finish_mpc_straight(state, state->error);
     } else if (ccx_names_equal(state->mpc_label, "PLANE")) {
         status = finish_mpc_plane(state, state->error);
-    } else if (ccx_names_equal(state->mpc_label, "MEANROT") ||
-               ccx_names_equal(state->mpc_label, "DIST") ||
+    } else if (ccx_names_equal(state->mpc_label, "MEANROT")) {
+        status = finish_mpc_meanrot(state, state->error);
+    } else if (ccx_names_equal(state->mpc_label, "DIST") ||
                ccx_names_equal(state->mpc_label, "USER") ||
                ccx_names_equal(state->mpc_label, "CYCLIC")) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->mpc_line,

@@ -505,6 +505,8 @@ typedef struct CcxAnalysisSpec {
     size_t initial_frequency_constraint_capacity; /* 第一步频率约束快照容量。 */
     int controls_line_search_defined;           /* 是否解析了 *CONTROLS,LINE SEARCH。 */
     double controls_line_search[5];             /* 线搜索控制参数 nls/smaxls/sminls/fls/etls。 */
+    int controls_field_defined;                 /* 是否解析了 *CONTROLS,PARAMETERS=FIELD。 */
+    double controls_field[8];                   /* FIELD 控制参数 ran/can/qa0/qau/rap/ea/cae/ral。 */
     int has_previous_modal_dynamic;             /* 是否存在已保存的前一模态动力步配置。 */
     CcxModalDynamicStep previous_modal_dynamic; /* 前一模态动力步配置快照。 */
     int modal_dynamic_direct;                   /* *MODAL DYNAMIC 是否接受 DIRECT 固定步长标记。 */

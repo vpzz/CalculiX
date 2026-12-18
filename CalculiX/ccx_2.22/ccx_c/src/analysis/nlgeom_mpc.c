@@ -115,6 +115,168 @@ static void mpc_cross3(const double a[3], const double b[3], double out[3])
 }
 
 /*
+ * 计算 MEANROT 平均转角约束在当前节点云位移下的残差与解析梯度。
+ * model：模型；cloud_nodes：节点云唯一节点索引数组；nkn：节点云节点数；
+ * axis_node：转轴节点索引；u_cloud：长度 3*nkn 的节点云当前总位移；
+ * theta：转轴节点自由度 1 当前值；grad：输出长度 3*nkn+1 的梯度（节点云
+ * 各节点平移自由度后接转轴自由度）；residual：输出残差；error：错误对象。
+ * 返回值：成功返回 CCX_OK，退化、非有限或奇异返回相应错误码。
+ */
+int nl_mpc_meanrot_eval(const CcxModel *model, const ccx_int *cloud_nodes,
+                        ccx_int nkn, ccx_int axis_node,
+                        const double *u_cloud, double theta, double *grad,
+                        double *residual, CcxError *error)
+{
+    double aa[3];
+    double cgx[3] = {0.0, 0.0, 0.0};
+    double cgu[3] = {0.0, 0.0, 0.0};
+    double sum_c9[3] = {0.0, 0.0, 0.0};
+    double norm;
+    double sumsq;
+    double stdev_sq;
+    double *c9;
+    ccx_int i;
+    int j;
+
+    if (model == NULL || error == NULL || cloud_nodes == NULL ||
+        nkn <= 0 || axis_node < 0 || axis_node >= model->node_count ||
+        u_cloud == NULL || grad == NULL || residual == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "MEANROT 约束求值参数无效");
+        return error->code;
+    }
+    for (j = 0; j < 3; ++j) {
+        aa[j] = model->nodes[axis_node].xyz[j];
+    }
+    norm = sqrt(aa[0] * aa[0] + aa[1] * aa[1] + aa[2] * aa[2]);
+    if (!(norm >= 1.0e-10)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "MEANROT 转轴向量长度为零或退化");
+        return error->code;
+    }
+    for (j = 0; j < 3; ++j) {
+        aa[j] /= norm;
+    }
+    for (i = 0; i < nkn; ++i) {
+        ccx_int node = cloud_nodes[i];
+
+        if (node < 0 || node >= model->node_count) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "MEANROT 节点云引用了不存在的节点");
+            return error->code;
+        }
+        for (j = 0; j < 3; ++j) {
+            cgx[j] += model->nodes[node].xyz[j];
+            cgu[j] += u_cloud[i * 3 + (size_t)j];
+        }
+    }
+    for (j = 0; j < 3; ++j) {
+        cgx[j] /= (double)nkn;
+        cgu[j] /= (double)nkn;
+    }
+    sumsq = 0.0;
+    for (i = 0; i < nkn; ++i) {
+        ccx_int node = cloud_nodes[i];
+
+        for (j = 0; j < 3; ++j) {
+            double diff = model->nodes[node].xyz[j] - cgx[j];
+
+            sumsq += diff * diff;
+        }
+    }
+    stdev_sq = sumsq / (double)nkn;
+    c9 = (double *)calloc((size_t)nkn * 3, sizeof(*c9));
+    if (c9 == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "分配 MEANROT 梯度工作数组失败");
+        return error->code;
+    }
+    memset(grad, 0, ((size_t)nkn * 3 + 1) * sizeof(*grad));
+    *residual = 0.0;
+    for (i = 0; i < nkn; ++i) {
+        ccx_int node = cloud_nodes[i];
+        double pi[3];
+        double xi[3];
+        double c1dot;
+        double c1;
+        double c3;
+        double c2;
+        double cross_px[3];
+        double al;
+        double one_minus;
+        double root;
+
+        for (j = 0; j < 3; ++j) {
+            pi[j] = model->nodes[node].xyz[j] - cgx[j];
+            xi[j] = u_cloud[i * 3 + (size_t)j] - cgu[j] + pi[j];
+        }
+        c1dot = pi[0] * aa[0] + pi[1] * aa[1] + pi[2] * aa[2];
+        for (j = 0; j < 3; ++j) {
+            pi[j] -= c1dot * aa[j];
+        }
+        c1dot = xi[0] * aa[0] + xi[1] * aa[1] + xi[2] * aa[2];
+        for (j = 0; j < 3; ++j) {
+            xi[j] -= c1dot * aa[j];
+        }
+        c1 = pi[0] * pi[0] + pi[1] * pi[1] + pi[2] * pi[2];
+        if (c1 < stdev_sq * 1.0e-10) {
+            continue;
+        }
+        c3 = xi[0] * xi[0] + xi[1] * xi[1] + xi[2] * xi[2];
+        if (!(c3 > 1.0e-20 * (stdev_sq + 1.0e-30))) {
+            free(c9);
+            ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                          "MEANROT 节点云当前投影位置退化");
+            return error->code;
+        }
+        c2 = sqrt(c1 * c3);
+        mpc_cross3(pi, xi, cross_px);
+        al = (aa[0] * cross_px[0] + aa[1] * cross_px[1] +
+              aa[2] * cross_px[2]) / c2;
+        if (!isfinite(al) || fabs(al) > 1.0 + 1.0e-12) {
+            free(c9);
+            ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                          "MEANROT 平均转角正弦值超出范围");
+            return error->code;
+        }
+        one_minus = 1.0 - al * al;
+        if (!(one_minus > 1.0e-20)) {
+            free(c9);
+            ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                          "MEANROT 平均转角导数奇异");
+            return error->code;
+        }
+        root = sqrt(one_minus);
+        *residual += asin(al);
+        for (j = 0; j < 3; ++j) {
+            double c4;
+            double value;
+
+            if (j == 0) {
+                c4 = aa[1] * pi[2] - aa[2] * pi[1];
+            } else if (j == 1) {
+                c4 = aa[2] * pi[0] - aa[0] * pi[2];
+            } else {
+                c4 = aa[0] * pi[1] - aa[1] * pi[0];
+            }
+            value = (c4 / c2 - al * xi[j] / c3) / root;
+            c9[i * 3 + (size_t)j] = value;
+            sum_c9[j] += value;
+        }
+    }
+    *residual -= (double)nkn * theta;
+    for (i = 0; i < nkn; ++i) {
+        for (j = 0; j < 3; ++j) {
+            grad[i * 3 + (size_t)j] =
+                c9[i * 3 + (size_t)j] - sum_c9[j] / (double)nkn;
+        }
+    }
+    grad[(size_t)nkn * 3] = -(double)nkn;
+    free(c9);
+    return CCX_OK;
+}
+
+/*
  * 计算 BEAM 依赖自由度新位移及切线系数。
  * workspace：求解工作区；equation：几何 MPC 方程；update_expansion：非零时
  * 重建依赖自由度展开式；value_out：输出依赖自由度新总位移；error：错误对象。
@@ -456,6 +618,155 @@ static int mpc_eval_plane(CcxNlWorkspace *workspace,
 }
 
 /*
+ * 在当前构型下精确求解 MEANROT 依赖自由度并重建自由方程切线展开。
+ * workspace：求解工作区；equation：MEANROT 方程；update_expansion：非零时
+ * 重建依赖自由度展开；value_out：输出依赖自由度当前总位移；error：错误对象。
+ * 返回值：成功返回 CCX_OK，退化、奇异或内部迭代未收敛返回相应错误码。
+ */
+static int mpc_eval_meanrot(CcxNlWorkspace *workspace,
+                            const CcxMpcEquation *equation,
+                            int update_expansion, double *value_out,
+                            CcxError *error)
+{
+    const CcxModel *model = workspace->model;
+    const CcxMpcDefinition *definition =
+        &model->mpc_definitions[equation->mpc_group];
+    ccx_int nkn = definition->node_count;
+    const ccx_int *cloud = definition->node_indices;
+    ccx_int axis_node = definition->axis_node_index;
+    ccx_int dep_node = equation->terms[0].node_index;
+    int dep_dof = equation->terms[0].dof - 1;
+    ccx_int dep_k = -1;
+    double *u_cloud;
+    double *grad;
+    double theta;
+    double trial;
+    double residual = 0.0;
+    double dep_grad;
+    double tol;
+    int iteration;
+    ccx_int k;
+    int d;
+    int status;
+
+    if (definition->kind != CCX_MPC_CONSTRAINT_MEANROT ||
+        cloud == NULL || nkn <= 0 || dep_dof < 0 || dep_dof > 2 ||
+        axis_node < 0 || axis_node >= model->node_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "MEANROT *MPC 定义或方程无效");
+        return error->code;
+    }
+    for (k = 0; k < nkn; ++k) {
+        if (cloud[k] == dep_node) {
+            dep_k = k;
+            break;
+        }
+    }
+    if (dep_k < 0) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "MEANROT *MPC 依赖自由度不在节点云中");
+        return error->code;
+    }
+    u_cloud = (double *)malloc((size_t)nkn * 3 * sizeof(*u_cloud));
+    grad = (double *)malloc(((size_t)nkn * 3 + 1) * sizeof(*grad));
+    if (u_cloud == NULL || grad == NULL) {
+        free(u_cloud);
+        free(grad);
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "分配 MEANROT 求值数组失败");
+        return error->code;
+    }
+    for (k = 0; k < nkn; ++k) {
+        for (d = 0; d < 3; ++d) {
+            u_cloud[k * 3 + (ccx_int)d] =
+                workspace->u_global[cloud[k] * 6 + (ccx_int)d];
+        }
+    }
+    theta = workspace->u_global[axis_node * 6];
+    trial = u_cloud[dep_k * 3 + (ccx_int)dep_dof];
+    tol = 1.0e-13 * ((double)nkn * (fabs(theta) + 1.0) + 1.0);
+    for (iteration = 0; iteration < 60; ++iteration) {
+        u_cloud[dep_k * 3 + (ccx_int)dep_dof] = trial;
+        status = nl_mpc_meanrot_eval(model, cloud, nkn, axis_node,
+                                     u_cloud, theta, grad, &residual,
+                                     error);
+        if (status != CCX_OK) {
+            free(u_cloud);
+            free(grad);
+            return status;
+        }
+        dep_grad = grad[dep_k * 3 + (ccx_int)dep_dof];
+        if (!isfinite(dep_grad) || fabs(dep_grad) <= 1.0e-12) {
+            free(u_cloud);
+            free(grad);
+            ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                          "MEANROT 依赖自由度切线系数退化，无法更新");
+            return error->code;
+        }
+        if (fabs(residual) <= tol) {
+            break;
+        }
+        if (iteration == 59) {
+            free(u_cloud);
+            free(grad);
+            ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                          "MEANROT 内部平均转角约束迭代未收敛");
+            return error->code;
+        }
+        {
+            double delta = -residual / dep_grad;
+
+            if (!isfinite(delta)) {
+                free(u_cloud);
+                free(grad);
+                ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                              "MEANROT 内部迭代修正非有限");
+                return error->code;
+            }
+            trial += delta;
+        }
+    }
+    {
+        ccx_int dep_global = dep_node * 6 + (ccx_int)dep_dof;
+
+        workspace->u_global[dep_global] = trial;
+        *value_out = trial;
+        if (update_expansion) {
+            workspace->expansions[dep_global].count = 0;
+            workspace->expansions[dep_global].fixed_count = 0;
+            for (k = 0; k < nkn; ++k) {
+                for (d = 0; d < 3; ++d) {
+                    ccx_int var = cloud[k] * 6 + (ccx_int)d;
+
+                    if (var == dep_global) {
+                        continue;
+                    }
+                    status = mpc_add_sensitivity(
+                        workspace, dep_global, var,
+                        -grad[k * 3 + (ccx_int)d] / dep_grad, error);
+                    if (status != CCX_OK) {
+                        free(u_cloud);
+                        free(grad);
+                        return status;
+                    }
+                }
+            }
+            status = mpc_add_sensitivity(
+                workspace, dep_global, axis_node * 6,
+                -grad[(size_t)nkn * 3] / dep_grad, error);
+            if (status != CCX_OK) {
+                free(u_cloud);
+                free(grad);
+                return status;
+            }
+        }
+    }
+    free(u_cloud);
+    free(grad);
+    return CCX_OK;
+}
+
+/*
  * 计算一条几何 MPC 方程在当前位置的依赖值和可选切线展开。
  * workspace：求解工作区；equation：几何 MPC 方程；update_expansion：非零时
  * 重建依赖自由度展开式；value_out：输出依赖自由度新总位移；error：错误对象。
@@ -477,6 +788,10 @@ static int mpc_eval_equation(CcxNlWorkspace *workspace,
     if (equation->mpc_kind == CCX_MPC_CONSTRAINT_PLANE) {
         return mpc_eval_plane(workspace, equation, update_expansion,
                               value_out, error);
+    }
+    if (equation->mpc_kind == CCX_MPC_CONSTRAINT_MEANROT) {
+        return mpc_eval_meanrot(workspace, equation, update_expansion,
+                                value_out, error);
     }
     ccx_error_set(error, CCX_ERR_MODEL, 0,
                   "几何 *MPC 方程类型无效");

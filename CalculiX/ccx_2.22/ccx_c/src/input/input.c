@@ -1242,7 +1242,8 @@ static int process_data_line(CcxParserState *state, char *line)
     }
     if (state->block == BLOCK_BOUNDARY || state->block == BLOCK_GAP ||
         (state->block == BLOCK_CONTROLS &&
-         state->spec->controls_line_search_defined &&
+         (state->spec->controls_line_search_defined ||
+          state->spec->controls_field_defined) &&
          strchr(line, ',') != NULL)) {
         count = split_boundary_fields(line, fields, CCX_FIELD_MAX, state);
     } else {
@@ -2457,7 +2458,8 @@ static int validate_final_state(CcxParserState *state)
         }
     }
     if (state->model->mpc_definition_count > 0) {
-        if (state->spec->has_static && state->spec->step_count == 1 &&
+        if (ccx_model_mpc_requires_nlgeom(state->model) &&
+            state->spec->has_static && state->spec->step_count == 1 &&
             !state->spec->has_heat && !state->spec->has_dynamic &&
             !state->spec->has_frequency && !state->spec->has_buckle &&
             !state->spec->has_modal_dynamic &&

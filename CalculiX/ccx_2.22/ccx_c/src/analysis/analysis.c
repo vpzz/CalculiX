@@ -35,6 +35,17 @@ void ccx_analysis_spec_init(CcxAnalysisSpec *spec)
     spec->el_file_frequency = 1;
     spec->contact_file_frequency = 1.0;
     spec->contact_print_frequency = 1.0;
+    {
+        static const double field_defaults[8] = {
+            0.005, 0.01, 0.0, 0.0, 0.02, 1.0e-5, 1.0e-3, 1.0e-8
+        };
+        int field_index;
+
+        for (field_index = 0; field_index < 8; ++field_index) {
+            spec->controls_field[field_index] =
+                field_defaults[field_index];
+        }
+    }
 }
 
 /*
@@ -2723,7 +2734,8 @@ int ccx_analysis_validate_rigid_nlgeom(const CcxModel *model,
 }
 
 /*
- * 校验 *MPC 几何约束（BEAM、STRAIGHT、PLANE）的适用范围与组合限制。
+ * 校验 *MPC 几何约束（BEAM、STRAIGHT、PLANE、MEANROT）的适用范围与
+ * 组合限制。
  * model：模型；spec：分析请求；error：错误对象。
  * 返回值：无几何 MPC 或合法返回 CCX_OK；分析类型、单元、材料、载荷或
  * 其他约束组合不支持以及几何 MPC 结构无效返回相应错误码。
@@ -2735,6 +2747,8 @@ int ccx_analysis_validate_mpc(const CcxModel *model,
     size_t i;
     size_t j;
     int has_tied_interaction = 0;
+    int meanrot_count = 0;
+    int other_mpc_count = 0;
 
     if (model == NULL || spec == NULL || error == NULL) {
         if (error != NULL) {
@@ -2747,25 +2761,48 @@ int ccx_analysis_validate_mpc(const CcxModel *model,
     if (model->mpc_definition_count <= 0) {
         return CCX_OK;
     }
+    for (i = 0; i < (size_t)model->mpc_definition_count; ++i) {
+        int kind = model->mpc_definitions[i].kind;
+
+        if (kind == CCX_MPC_CONSTRAINT_MEANROT) {
+            ++meanrot_count;
+        } else if (kind >= CCX_MPC_CONSTRAINT_BEAM &&
+                   kind <= CCX_MPC_CONSTRAINT_PLANE) {
+            ++other_mpc_count;
+        }
+    }
+    if (meanrot_count > 0) {
+        if (meanrot_count != 1) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "MEANROT *MPC 目前仅支持单一定义");
+            return error->code;
+        }
+        if (other_mpc_count > 0) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "MEANROT *MPC 不支持与 BEAM/STRAIGHT/PLANE "
+                          "或其他多点约束组合");
+            return error->code;
+        }
+    }
     if (!spec->has_static || spec->has_dynamic || spec->has_frequency ||
         spec->has_buckle || spec->has_modal_dynamic ||
         spec->has_steady_state || spec->has_visco || spec->has_heat ||
         spec->perturbation || spec->has_preload || spec->static_two_step ||
         spec->step_count != 1 || spec->dynamic_explicit) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "BEAM/STRAIGHT/PLANE *MPC 仅支持单分析步静态或 NLGEOM "
+                      "几何 *MPC 仅支持单分析步静态或 NLGEOM "
                       "静力分析，不支持动力、模态、屈曲、稳态、热、"
                       "*STEP,PERTURBATION 扰动、预载或多分析步");
         return error->code;
     }
-    if (!spec->nlgeom) {
+    if (!spec->nlgeom && ccx_model_mpc_requires_nlgeom(model)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "BEAM/STRAIGHT/PLANE *MPC 需要几何非线性 NLGEOM 路径");
         return error->code;
     }
     if (spec->temperature_count > 0 || model->amplitude_count > 0) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "BEAM/STRAIGHT/PLANE *MPC 不支持温度载荷或 *AMPLITUDE");
+                      "几何 *MPC 不支持温度载荷或 *AMPLITUDE");
         return error->code;
     }
     for (i = 0; i < (size_t)model->interaction_count; ++i) {
@@ -2781,9 +2818,14 @@ int ccx_analysis_validate_mpc(const CcxModel *model,
         model->contact_pair_count > 0 || model->tie_count > 0 ||
         has_tied_interaction) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "BEAM/STRAIGHT/PLANE *MPC 不支持与 *RIGID BODY、"
+                      "几何 *MPC 不支持与 *RIGID BODY、"
                       "*COUPLING、*DISTRIBUTING、*PRE-TENSION SECTION、"
                       "*TRANSFORM、接触或绑定组合");
+        return error->code;
+    }
+    if (meanrot_count > 0 && model->equation_count != 1) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "MEANROT *MPC 需要且只能生成一个约束方程");
         return error->code;
     }
     for (i = 0; i < (size_t)model->equation_count; ++i) {
@@ -2793,8 +2835,20 @@ int ccx_analysis_validate_mpc(const CcxModel *model,
 
         if (equation->mpc_kind == CCX_MPC_CONSTRAINT_NONE) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "BEAM/STRAIGHT/PLANE *MPC 不支持与用户 *EQUATION "
+                          "几何 *MPC 不支持与用户 *EQUATION "
                           "或其他多点约束组合");
+            return error->code;
+        }
+        if (meanrot_count > 0) {
+            if (equation->mpc_kind != CCX_MPC_CONSTRAINT_MEANROT) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "MEANROT *MPC 方程类型无效");
+                return error->code;
+            }
+        } else if (equation->mpc_kind < CCX_MPC_CONSTRAINT_BEAM ||
+                   equation->mpc_kind > CCX_MPC_CONSTRAINT_PLANE) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "几何 *MPC 方程类型无效");
             return error->code;
         }
         if (equation->terms == NULL || equation->term_count < 2 ||
@@ -2807,10 +2861,30 @@ int ccx_analysis_validate_mpc(const CcxModel *model,
         dep_node = equation->terms[0].node_index;
         dep_dof = equation->terms[0].dof;
         if (dep_node < 0 || dep_node >= model->node_count ||
-            dep_dof < 1 || dep_dof > 3) {
+            dep_dof < 1 || dep_dof > 3 ||
+            !isfinite(equation->terms[0].coefficient) ||
+            equation->terms[0].coefficient == 0.0) {
             ccx_error_set(error, CCX_ERR_MODEL, 0,
-                          "几何 *MPC 依赖节点或平移自由度无效");
+                          "几何 *MPC 依赖节点、平移自由度或系数无效");
             return error->code;
+        }
+        if (meanrot_count > 0) {
+            const CcxMpcDefinition *definition =
+                &model->mpc_definitions[equation->mpc_group];
+            int in_cloud = 0;
+
+            for (j = 0; j < (size_t)definition->node_count; ++j) {
+                if (definition->node_indices != NULL &&
+                    definition->node_indices[j] == dep_node) {
+                    in_cloud = 1;
+                    break;
+                }
+            }
+            if (!in_cloud) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "MEANROT *MPC 依赖自由度必须位于节点云中");
+                return error->code;
+            }
         }
         for (j = 0; j < (size_t)model->constraint_count; ++j) {
             const CcxConstraint *constraint = &model->constraints[j];
@@ -2829,6 +2903,47 @@ int ccx_analysis_validate_mpc(const CcxModel *model,
     for (i = 0; i < (size_t)model->mpc_definition_count; ++i) {
         const CcxMpcDefinition *definition = &model->mpc_definitions[i];
 
+        if (definition->kind == CCX_MPC_CONSTRAINT_MEANROT) {
+            double ax[3];
+            double norm;
+
+            if (definition->node_indices == NULL ||
+                definition->node_count <= 0 ||
+                definition->axis_node_index < 0 ||
+                definition->axis_node_index >= model->node_count) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "MEANROT *MPC 约束定义结构无效");
+                return error->code;
+            }
+            for (j = 0; j < (size_t)definition->node_count; ++j) {
+                ccx_int node = definition->node_indices[j];
+                size_t k;
+
+                if (node < 0 || node >= model->node_count ||
+                    node == definition->axis_node_index) {
+                    ccx_error_set(error, CCX_ERR_MODEL, 0,
+                                  "MEANROT *MPC 节点云节点或转轴节点无效");
+                    return error->code;
+                }
+                for (k = 0; k < j; ++k) {
+                    if (definition->node_indices[k] == node) {
+                        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                                      "MEANROT *MPC 节点云存在重复节点");
+                        return error->code;
+                    }
+                }
+            }
+            for (j = 0; j < 3; ++j) {
+                ax[j] = model->nodes[definition->axis_node_index].xyz[j];
+            }
+            norm = sqrt(ax[0] * ax[0] + ax[1] * ax[1] + ax[2] * ax[2]);
+            if (!(norm >= 1.0e-10)) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "MEANROT *MPC 转轴向量长度为零或退化");
+                return error->code;
+            }
+            continue;
+        }
         if (definition->kind < CCX_MPC_CONSTRAINT_BEAM ||
             definition->kind > CCX_MPC_CONSTRAINT_PLANE ||
             definition->node_indices == NULL ||
@@ -2870,8 +2985,8 @@ int ccx_analysis_validate_mpc(const CcxModel *model,
             info->category != CCX_CATEGORY_SOLID ||
             info->dimension != 3) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "BEAM/STRAIGHT/PLANE *MPC 仅支持三维实体单元模型："
-                          "单元 %" PRId64, element->id);
+                          "几何 *MPC 仅支持三维实体单元模型：单元 %" PRId64,
+                          element->id);
             return error->code;
         }
     }
@@ -2887,22 +3002,22 @@ int ccx_analysis_validate_mpc(const CcxModel *model,
             material->johnson_cook_defined ||
             material->mohr_coulomb_defined) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "BEAM/STRAIGHT/PLANE *MPC 仅支持常值各向同性线弹性"
-                          "材料：%s", material->name);
+                          "几何 *MPC 仅支持常值各向同性线弹性材料：%s",
+                          material->name);
             return error->code;
         }
     }
     for (i = 0; i < (size_t)model->load_count; ++i) {
         if (model->loads[i].amplitude_index >= 0) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "BEAM/STRAIGHT/PLANE *MPC 不支持振幅载荷");
+                          "几何 *MPC 不支持振幅载荷");
             return error->code;
         }
     }
     for (i = 0; i < (size_t)model->dload_count; ++i) {
         if (model->dloads[i].amplitude_index >= 0) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "BEAM/STRAIGHT/PLANE *MPC 不支持振幅载荷");
+                          "几何 *MPC 不支持振幅载荷");
             return error->code;
         }
     }

@@ -1035,3 +1035,10 @@
 - 支持范围：仅 `*MPC` 标签 `BEAM`（2 节点距离）、`STRAIGHT`（≥3 节点共线）、`PLANE`（≥4 节点共面），位于所有 `*STEP` 之前，节点/NSET 展开；仅单分析步静态或 NLGEOM 静力、全部单元为三维实体、常值各向同性线弹性材料；支持自动 NLGEOM（无显式 `NLGEOM` 的 BEAM 等）、显式 `NLGEOM`、`*STATIC,DIRECT`、`*CLOAD`/`*DLOAD`、零/反向载荷、多 MPC/多节点 NSET、既有 DAT/FRD 输出；与既有线性静力/两步静力/NLGEOM/刚性体/初始应变/热路径回归保持。
 - 明确拒绝/未实现：`MEANROT`、`DIST`、`USER`、`CYCLIC` 及未知标签报“尚未支持/未知”（因此官方 `beammr`/`beammrco`/`beammrlin` 因 MEANROT、`dist` 因 DIST/两步 NLGEOM 跳过）；任何 `*MPC` 选项、步内/步后、空块/缺标签/数值标签、未知或空集合、重复节点/依赖自由度冲突、与 `*EQUATION`（含 REMOVE 几何 MPC 方程）、`*RIGID BODY`、`*COUPLING`/`*DISTRIBUTING`、接触/绑定、预紧、`*TRANSFORM`、温度载荷、`*AMPLITUDE`、多分析步/预载/扰动、动力/模态/屈曲/稳态/热/`*VISCO`/显式、非三维实体/`C3D8I` 之外元素、材料非线性/各向异性/温度相关弹性组合、依赖自由度被 `*BOUNDARY` 固定；BEAM 主导方向动态切换、STRAIGHT 直线方向退化、PLANE 法向分量退化明确诊断拒绝；自动 NLGEOM 不改变无 MPC 输入的线性静力路径。未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。
 - 数值/比较说明：几何 MPC 采用当前构型精确约束消元与一阶展开切线（未加入约束二阶导数项），依赖链采用固定点迭代；`beamplane` 的 `ENER` 积分点内能密度块在近零能量点对旧程序默认 0.5% 力残差收敛敏感，新比较分支按预期仅比较位移与应力（`ENER` 仍正常写出但不比较）；新增 `MPC_CASE_TOLERANCES` 容差依据旧参考收敛精度设定并记录，未修改既有算例容差/逻辑。检查会话技能/MCP 目录无与本阶段匹配的技能或 MCP 工具，未使用外部技能。
+
+## 阶段141 MEANROT 与 FIELD 控制限制
+
+- 支持范围：仅 `*MPC,MEANROT` 单一定义，节点云每节点连续重复 3 次+转轴方向节点（直接节点号/NSET 展开，节点数 `3n+1`），仅单分析步三维实体常值各向同性线弹性模型，支持线性静力与显式 `*STEP,NLGEOM` 几何非线性静力、`*CONTROLS,PARAMETERS=FIELD` 解析保存、线性/非线性 DAT 位移/反力/应力输出；`MEANROT` 不自动开启 NLGEOM；既有 BEAM/STRAIGHT/PLANE/刚性体/热/初始应变/两步静力等回归保持。
+- 明确拒绝/未实现：`MEANROT` 与 BEAM/STRAIGHT/PLANE/用户 `*EQUATION` 混合、多 `MEANROT` 定义、接触/绑定、预紧、变换、刚性体、耦合/分布耦合、材料非线性/各向异性/温度相关、温度载荷、振幅、多步/预载、扰动、动力、模态、屈曲、稳态、热、`*VISCO`、显式、非三维实体/`C3D8I`、零轴/重复节点/三重复不匹配、依赖自由度被 `*BOUNDARY` 固定或冲突；依赖自由度不实现运行时动态切换（固定于初始选择，若切线系数退化明确报错）；`DIST`/`USER`/`CYCLIC` 仍未实现，`dist` 算例仍跳过；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。
+- `*CONTROLS,PARAMETERS=FIELD`：解析/校验并保存 8 参数，为空字段保留缺省、拒绝负值/非数值/非有限/字段越界/多行/未知选项；这些收敛参数当前不参与 NLGEOM 求解，仅作为输入兼容保存，已确认 `beammrco` 与 `beammr` 结果一致且与官方参考匹配。
+- 比较/AI说明：官方 `beammr`/`beammrco` 力块/位移/应力按旧参考 6 位有效数字和旧默认 0.5% 力残差/FIELD 收敛路径设置新容差；`.dat` 应变块因剪切分量工程/张量约定相差 2 倍、C3D20R 积分点次序和旧程序非线性内能参考约定差异不比较（`ENER` 仍正常写出）；检查会话可用技能/MCP 目录无与本阶段匹配的技能或 MCP 工具，未使用外部技能。

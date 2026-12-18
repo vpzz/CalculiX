@@ -181,5 +181,8 @@ void test_stage139_heat_parser_positive(void);
 void test_stage139_heat_parser_errors(void);
 void test_stage140_mpc_parser_positive(void);
 void test_stage140_mpc_parser_errors(void);
+void test_stage141_meanrot_parser_positive(void);
+void test_stage141_controls_field_parser(void);
+void test_stage141_meanrot_parser_errors(void);
 
 #endif /* TEST_CORE_COMMON_H */

@@ -1273,7 +1273,7 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
     state->spec->perturbation = perturbation_requested;
     state->spec->nlgeom =
         (find_option(keyword, "NLGEOM") != NULL ||
-         state->model->mpc_definition_count > 0)
+         ccx_model_mpc_requires_nlgeom(state->model))
             ? 1
             : 0;
     state->spec->modal_dynamic_direct = 0;

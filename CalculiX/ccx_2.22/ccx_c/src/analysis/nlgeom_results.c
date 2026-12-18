@@ -189,6 +189,99 @@ int nl_prepare_result(CcxNlWorkspace *workspace,
             }
         }
     }
+    if (model->mpc_definition_count > 0 && result->internal_forces != NULL) {
+        ccx_int e;
+
+        for (e = 0; e < model->equation_count; ++e) {
+            const CcxMpcEquation *equation = &model->equations[e];
+            const CcxMpcDefinition *definition;
+            ccx_int nkn;
+            ccx_int axis;
+            ccx_int dep_node;
+            int dep_dof;
+            ccx_int dep_k = -1;
+            double *u_cloud;
+            double *grad;
+            double theta;
+            double residual = 0.0;
+            double a_dep;
+            double a_axis;
+            double r_dep;
+            double correction;
+            ccx_int k;
+            int d;
+            int status;
+
+            if (equation->mpc_kind != CCX_MPC_CONSTRAINT_MEANROT ||
+                equation->terms == NULL || equation->term_count < 2 ||
+                equation->mpc_group < 0 ||
+                equation->mpc_group >= model->mpc_definition_count) {
+                continue;
+            }
+            definition = &model->mpc_definitions[equation->mpc_group];
+            if (definition->kind != CCX_MPC_CONSTRAINT_MEANROT) {
+                continue;
+            }
+            nkn = definition->node_count;
+            axis = definition->axis_node_index;
+            if (axis < 0 || axis >= model->node_count ||
+                !workspace->fixed[(size_t)axis * 6] ||
+                definition->node_indices == NULL || nkn <= 0) {
+                continue;
+            }
+            dep_node = equation->terms[0].node_index;
+            dep_dof = equation->terms[0].dof - 1;
+            if (dep_node < 0 || dep_node >= model->node_count ||
+                dep_dof < 0 || dep_dof > 2) {
+                continue;
+            }
+            for (k = 0; k < nkn; ++k) {
+                if (definition->node_indices[k] == dep_node) {
+                    dep_k = k;
+                    break;
+                }
+            }
+            if (dep_k < 0) {
+                continue;
+            }
+            u_cloud = (double *)malloc((size_t)nkn * 3 * sizeof(*u_cloud));
+            grad = (double *)malloc(((size_t)nkn * 3 + 1) * sizeof(*grad));
+            if (u_cloud == NULL || grad == NULL) {
+                free(u_cloud);
+                free(grad);
+                ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                              "分配 MEANROT 反力计算数组失败");
+                return error->code;
+            }
+            for (k = 0; k < nkn; ++k) {
+                for (d = 0; d < 3; ++d) {
+                    u_cloud[k * 3 + (ccx_int)d] =
+                        workspace->u_global[
+                            definition->node_indices[k] * 6 + (ccx_int)d];
+                }
+            }
+            theta = workspace->u_global[(size_t)axis * 6];
+            status = nl_mpc_meanrot_eval(
+                model, definition->node_indices, nkn, axis, u_cloud, theta,
+                grad, &residual, error);
+            free(u_cloud);
+            if (status != CCX_OK) {
+                free(grad);
+                return status;
+            }
+            a_dep = grad[dep_k * 3 + (ccx_int)dep_dof];
+            a_axis = grad[(size_t)nkn * 3];
+            free(grad);
+            if (!isfinite(a_dep) || fabs(a_dep) <= 1.0e-300) {
+                continue;
+            }
+            r_dep = result->internal_forces[
+                (size_t)dep_node * 3 + (size_t)dep_dof];
+            correction = -(a_axis / a_dep) * r_dep;
+            result->internal_forces[(size_t)axis * 3] += correction;
+            result->reactions[(size_t)axis * 3] += correction;
+        }
+    }
     if (workspace->has_rigid_body && result->internal_forces != NULL) {
         size_t b;
 
