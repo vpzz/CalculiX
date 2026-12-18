@@ -175,5 +175,7 @@ void test_stage135_newton_parser_positive(void);
 void test_stage135_newton_parser_errors(void);
 void test_stage137_initial_strain_parser_positive(void);
 void test_stage137_initial_strain_parser_errors(void);
+void test_stage138_heat_parser_positive(void);
+void test_stage138_heat_parser_errors(void);
 
 #endif /* TEST_CORE_COMMON_H */

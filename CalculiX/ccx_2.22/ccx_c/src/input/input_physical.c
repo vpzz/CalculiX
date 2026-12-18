@@ -1,6 +1,7 @@
 /*
  * 输入解析：input_physical 源文件。
- * 处理 *PHYSICAL CONSTANTS,NEWTON GRAVITY 关键字解析。
+ * 处理 *PHYSICAL CONSTANTS 的 NEWTON GRAVITY、ABSOLUTE ZERO 与
+ * STEFAN BOLTZMANN 常数解析。
  */
 
 #include "input_internal.h"
@@ -33,17 +34,21 @@ static int normalize_physical_option(const char *source, char *destination,
 }
 
 /*
- * 处理 *PHYSICAL CONSTANTS 关键字：解析 NEWTON GRAVITY 选项并保存模型常数。
+ * 处理 *PHYSICAL CONSTANTS 关键字：解析 NEWTON GRAVITY、ABSOLUTE ZERO 和
+ * STEFAN BOLTZMANN 选项并保存模型常数。
  * state：解析器状态；keyword：关键字结构。
- * 返回值：成功返回 CCX_OK；位于 *STEP 之后、缺少/重复/未知/尚不支持选项、
- * 非数值/非正/非有限数值或重复卡片返回相应错误码。关键字不接受数据行，
- * 不建立数据块，后续数据行由解析器按不接受数据行明确拒绝。
- * 支持大小写不敏感以及选项名中空格省略的 NEWTONGRAVITY 写法。
+ * 返回值：成功返回 CCX_OK；位于 *STEP 之后、缺少选项、重复/未知选项、
+ * 非数值/非有限/非正数值或重复卡片返回相应错误码。关键字不接受数据行，不
+ * 建立数据块，后续数据行由解析器按不接受数据行明确拒绝。
+ * 支持大小写不敏感以及选项名中空格省略的写法。
  */
 int handle_physical_constants(CcxParserState *state,
                               const CcxKeyword *keyword)
 {
     int found = 0;
+    int newton_found = 0;
+    int absolute_found = 0;
+    int stefan_found = 0;
     int i;
     int status;
 
@@ -54,7 +59,8 @@ int handle_physical_constants(CcxParserState *state,
     }
     if (keyword->option_count == 0) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*PHYSICAL CONSTANTS 需要 NEWTON GRAVITY 选项");
+                      "*PHYSICAL CONSTANTS 需要 NEWTON GRAVITY、ABSOLUTE ZERO "
+                      "或 STEFAN BOLTZMANN 选项");
         return state->error->code;
     }
     for (i = 0; i < keyword->option_count; ++i) {
@@ -69,23 +75,17 @@ int handle_physical_constants(CcxParserState *state,
             return state->error->code;
         }
         if (strcmp(normalized, "NEWTONGRAVITY") == 0) {
-            if (found) {
+            if (newton_found) {
                 ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                               "*PHYSICAL CONSTANTS 的 NEWTON GRAVITY "
                               "选项重复给出");
                 return state->error->code;
             }
             if (!ccx_parse_double(keyword->option_value[i], &value) ||
-                !(value > 0.0)) {
+                !isfinite(value) || !(value > 0.0)) {
                 ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                               "*PHYSICAL CONSTANTS 的 NEWTON GRAVITY "
                               "必须为正的有限数");
-                return state->error->code;
-            }
-            if (state->model->newton_gravity_defined) {
-                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                              "*PHYSICAL CONSTANTS 的 NEWTON GRAVITY "
-                              "重复定义");
                 return state->error->code;
             }
             status = ccx_model_set_newton_gravity(state->model, value,
@@ -94,13 +94,52 @@ int handle_physical_constants(CcxParserState *state,
                 stamp_error_line(state);
                 return status;
             }
+            newton_found = 1;
             found = 1;
-        } else if (strcmp(normalized, "ABSOLUTEZERO") == 0 ||
-                   strcmp(normalized, "STEFANBOLTZMANN") == 0) {
-            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "关键字 *PHYSICAL CONSTANTS 的选项 %s 尚不支持",
-                          name);
-            return state->error->code;
+        } else if (strcmp(normalized, "ABSOLUTEZERO") == 0) {
+            if (absolute_found) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*PHYSICAL CONSTANTS 的 ABSOLUTE ZERO "
+                              "选项重复给出");
+                return state->error->code;
+            }
+            if (!ccx_parse_double(keyword->option_value[i], &value) ||
+                !isfinite(value)) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*PHYSICAL CONSTANTS 的 ABSOLUTE ZERO "
+                              "必须为有限数");
+                return state->error->code;
+            }
+            status = ccx_model_set_absolute_zero(state->model, value,
+                                                 state->error);
+            if (status != CCX_OK) {
+                stamp_error_line(state);
+                return status;
+            }
+            absolute_found = 1;
+            found = 1;
+        } else if (strcmp(normalized, "STEFANBOLTZMANN") == 0) {
+            if (stefan_found) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*PHYSICAL CONSTANTS 的 STEFAN BOLTZMANN "
+                              "选项重复给出");
+                return state->error->code;
+            }
+            if (!ccx_parse_double(keyword->option_value[i], &value) ||
+                !isfinite(value) || !(value > 0.0)) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*PHYSICAL CONSTANTS 的 STEFAN BOLTZMANN "
+                              "必须为正的有限数");
+                return state->error->code;
+            }
+            status = ccx_model_set_stefan_boltzmann(state->model, value,
+                                                    state->error);
+            if (status != CCX_OK) {
+                stamp_error_line(state);
+                return status;
+            }
+            stefan_found = 1;
+            found = 1;
         } else {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                           "关键字 *PHYSICAL CONSTANTS 不支持选项 %s", name);
@@ -109,7 +148,7 @@ int handle_physical_constants(CcxParserState *state,
     }
     if (!found) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*PHYSICAL CONSTANTS 缺少 NEWTON GRAVITY 选项");
+                      "*PHYSICAL CONSTANTS 缺少有效常数选项");
         return state->error->code;
     }
     return CCX_OK;

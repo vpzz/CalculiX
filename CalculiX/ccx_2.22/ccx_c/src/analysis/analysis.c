@@ -73,6 +73,7 @@ void ccx_analysis_spec_free(CcxAnalysisSpec *spec)
     free(spec->initial_strain_increases);
     free(spec->solid_section_changes);
     free(spec->contact_pair_changes);
+    ccx_analysis_spec_clear_thermal(spec);
     {
         ccx_int i;
 

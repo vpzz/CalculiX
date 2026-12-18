@@ -24,6 +24,21 @@ static int apply_boundary(CcxParserState *state, ccx_int node_index,
 }
 
 /*
+ * 在稳态热传导步内保存一个节点的温度边界（自由度 11）。
+ * state：解析器状态；node_index：节点数组索引；value：指定温度值。
+ * 返回值：成功返回 CCX_OK，内存不足返回相应错误码。
+ */
+static int apply_thermal_boundary(CcxParserState *state, ccx_int node_index,
+                                  double value)
+{
+    int status = ccx_analysis_spec_set_thermal_boundary(
+        state->spec, node_index, value, state->error);
+
+    stamp_error_line(state);
+    return status;
+}
+
+/*
  * 在 *STEADY STATE DYNAMICS 分析步内处理一行 *BOUNDARY 指定位移：
  * 校验与已有全局约束不冲突（已有约束必须为零且无振幅），对尚未约束的
  * 自由度在模型中加入零值固定约束，并在分析请求中记录实部简谐指定位移
@@ -168,6 +183,7 @@ int parse_boundary_data(CcxParserState *state, char *fields[], int count)
     size_t i;
     int first_dof;
     int last_dof;
+    int is_heat;
     int is_steady;
     int is_modal_dynamic;
     double prescribed = 0.0;
@@ -214,8 +230,17 @@ int parse_boundary_data(CcxParserState *state, char *fields[], int count)
     } else {
         last_value = first_value;
     }
-    if (first_value < 1 || first_value > 6 ||
-        last_value < first_value || last_value > 6) {
+    is_heat = (state->spec->has_heat && state->spec->has_step &&
+               !state->spec->step_closed) ? 1 : 0;
+    if (is_heat) {
+        if (first_value != 11 || last_value != 11) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "稳态热传导 *BOUNDARY 仅支持自由度 11（温度），"
+                          "且起止自由度必须均为 11");
+            return state->error->code;
+        }
+    } else if (first_value < 1 || first_value > 6 ||
+               last_value < first_value || last_value > 6) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*BOUNDARY 自由度范围必须位于 1 到 6");
         return state->error->code;
@@ -233,6 +258,9 @@ int parse_boundary_data(CcxParserState *state, char *fields[], int count)
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                           "*BOUNDARY 引用了不存在的节点：%" PRId64, token_id);
             return state->error->code;
+        }
+        if (is_heat) {
+            return apply_thermal_boundary(state, node_index, prescribed);
         }
         if (is_steady) {
             return apply_steady_boundary(state, node_index, first_dof,
@@ -261,7 +289,9 @@ int parse_boundary_data(CcxParserState *state, char *fields[], int count)
     for (i = 0; i < (size_t)state->model->node_sets[set_index].count; ++i) {
         token_id = state->model->node_sets[set_index].ids[i];
         node_index = ccx_model_find_node(state->model, token_id);
-        if (is_steady) {
+        if (is_heat) {
+            status = apply_thermal_boundary(state, node_index, prescribed);
+        } else if (is_steady) {
             status = apply_steady_boundary(state, node_index, first_dof,
                                            last_dof, prescribed,
                                            state->boundary_amplitude);
@@ -1265,6 +1295,7 @@ int handle_boundary(CcxParserState *state, const CcxKeyword *keyword)
     ccx_int amplitude_index = CCX_INDEX_NONE;
     int op_new = 0;
     int op_defined = 0;
+    int in_heat;
     int in_steady;
     int in_modal_dynamic;
     int status;
@@ -1283,6 +1314,8 @@ int handle_boundary(CcxParserState *state, const CcxKeyword *keyword)
     in_modal_dynamic = (state->spec->has_modal_dynamic &&
                         state->spec->has_step &&
                         !state->spec->step_closed) ? 1 : 0;
+    in_heat = (state->spec->has_heat && state->spec->has_step &&
+               !state->spec->step_closed) ? 1 : 0;
     if (op_new && in_steady) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                       "*BOUNDARY,OP=NEW 不支持用于稳态频响分析步");
@@ -1304,6 +1337,11 @@ int handle_boundary(CcxParserState *state, const CcxKeyword *keyword)
     }
     amplitude_name = find_option(keyword, "AMPLITUDE");
     if (amplitude_name != NULL) {
+        if (in_heat) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "稳态热传导不支持 *BOUNDARY,AMPLITUDE");
+            return state->error->code;
+        }
         if (state->spec->has_modal_dynamic && state->spec->step_count >= 3) {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                           "多步模态动力暂不支持步内 *BOUNDARY,AMPLITUDE");
@@ -1321,7 +1359,11 @@ int handle_boundary(CcxParserState *state, const CcxKeyword *keyword)
     state->boundary_op_new = op_new;
     state->boundary_op_defined = op_defined;
     if (op_new) {
-        ccx_model_clear_constraints(state->model);
+        if (in_heat) {
+            ccx_analysis_spec_clear_thermal_boundaries(state->spec);
+        } else {
+            ccx_model_clear_constraints(state->model);
+        }
     }
     begin_block(state, BLOCK_BOUNDARY);
     return CCX_OK;

@@ -13,6 +13,47 @@ typedef struct CcxTemperatureEntry {
 } CcxTemperatureEntry;
 
 /*
+ * 稳态热传导步内 *BOUNDARY 自由度 11 指定的节点温度。
+ * 独立保存在分析请求中，不写入模型的机械位移约束。
+ */
+typedef struct CcxThermalBoundary {
+    ccx_int node_index;               /* 节点数组索引。 */
+    double value;                     /* 指定温度值。 */
+} CcxThermalBoundary;
+
+/*
+ * 稳态热传导步内展开到单个单元面的 *DFLUX 分布热流。
+ * element_index 为单元数组索引；face 为从 1 开始的单元面编号；
+ * value 为每单位面积的热流值。
+ */
+typedef struct CcxThermalDflux {
+    ccx_int element_index;            /* 单元数组索引。 */
+    int face;                         /* 单元面编号。 */
+    double value;                     /* 分布热流值。 */
+} CcxThermalDflux;
+
+/*
+ * 稳态热传导步内按节点累加的 *CFLUX 集中热流。
+ * node_index 为节点数组索引；value 为已累加的集中热流值。
+ */
+typedef struct CcxThermalCflux {
+    ccx_int node_index;               /* 节点数组索引。 */
+    double value;                     /* 集中热流值。 */
+} CcxThermalCflux;
+
+/*
+ * 稳态热传导步内展开到单个单元面的 *FILM 对流边界。
+ * element_index 为单元数组索引；face 为从 1 开始的单元面编号；
+ * sink_temperature 为环境温度；coefficient 为膜系数。
+ */
+typedef struct CcxThermalFilm {
+    ccx_int element_index;            /* 单元数组索引。 */
+    int face;                         /* 单元面编号。 */
+    double sink_temperature;          /* 环境温度。 */
+    double coefficient;               /* 膜系数。 */
+} CcxThermalFilm;
+
+/*
  * 动力学初始条件中的单个节点自由度记录。
  * node_index 为从 0 开始的节点索引，dof 为 1 到 6 的整体自由度，
  * value 为初始位移或初始速度值。
@@ -45,6 +86,7 @@ typedef struct CcxNodePrintRequest {
     int u;
     int rot;
     int nt;
+    int rfl;
     int v;
     int rf;
     int totals;
@@ -322,6 +364,26 @@ typedef struct CcxContactPairChange {
 
 typedef struct CcxAnalysisSpec {
     int has_step;                               /* 是否已读取 *STEP。 */
+    int has_heat;                               /* 是否已读取 *HEAT TRANSFER。 */
+    int heat_steady_state;                      /* 1 表示 STEADY STATE 稳态热传导。 */
+    double heat_initial_increment;              /* 热分析初始时间增量。 */
+    double heat_time_period;                    /* 热分析步时间周期。 */
+    double heat_min_increment;                  /* 热分析最小时间增量。 */
+    double heat_max_increment;                  /* 热分析最大时间增量。 */
+    CcxThermalBoundary *thermal_boundaries;     /* 热温度边界数组。 */
+    ccx_int thermal_boundary_count;             /* 热温度边界数量。 */
+    size_t thermal_boundary_capacity;           /* 热温度边界数组容量。 */
+    CcxThermalDflux *thermal_dfluxes;           /* 展开后的分布热流数组。 */
+    ccx_int thermal_dflux_count;                /* 分布热流数量。 */
+    size_t thermal_dflux_capacity;              /* 分布热流数组容量。 */
+    CcxThermalCflux *thermal_cfluxes;           /* 累加后的集中热流数组。 */
+    ccx_int thermal_cflux_count;                /* 集中热流数量。 */
+    size_t thermal_cflux_capacity;              /* 集中热流数组容量。 */
+    CcxThermalFilm *thermal_films;              /* 展开后的对流边界数组。 */
+    ccx_int thermal_film_count;                 /* 对流边界数量。 */
+    size_t thermal_film_capacity;               /* 对流边界数组容量。 */
+    int node_print_rfl;                         /* 是否在 DAT 打印热生成 RFL。 */
+    int el_print_hfl;                           /* 是否在 DAT 打印积分点热流 HFL。 */
     int has_static;                             /* 是否已读取 *STATIC。 */
     int has_visco;                              /* 是否已读取 *VISCO。 */
     double visco_cetol;                         /* *VISCO 的 CETOL 蠕变收敛容差。 */
@@ -765,6 +827,27 @@ typedef struct CcxSteadyStateResult {
     double *reactions_imag;             /* 各频率点节点复反力虚部（每节点 6 分量）。 */
 } CcxSteadyStateResult;
 
+/*
+ * 稳态热传导结果。
+ * temperatures 为长度 node_count 的节点温度；heat_generation 为长度
+ * node_count 的节点热生成（导热内节点热流 K*T），用于 RFL 输出；
+ * element_fluxes 按积分点连续保存热流三分量 qx、qy、qz；
+ * element_ip_offset 长度为 element_count+1，element_ip_count 长度为
+ * element_count，用于定位每个单元的积分点结果。
+ */
+typedef struct CcxHeatResult {
+    double *temperatures;               /* 全部节点温度。 */
+    double *heat_generation;            /* 全部节点热生成值。 */
+    double *element_fluxes;             /* 全部积分点热流三分量。 */
+    ccx_int *element_ip_offset;         /* 每个单元的积分点起始偏移。 */
+    int *element_ip_count;              /* 每个单元的积分点数量。 */
+    ccx_int node_count;                 /* 节点数量。 */
+    ccx_int element_count;              /* 单元数量。 */
+    ccx_int free_dof_count;             /* 自由温度方程数量。 */
+    double max_free_residual;           /* 自由温度方程最大平衡残差。 */
+    double time;                        /* 结果对应分析步时间。 */
+} CcxHeatResult;
+
 void ccx_eigen_result_init(CcxEigenResult *result);
 void ccx_eigen_result_free(CcxEigenResult *result);
 
@@ -823,6 +906,29 @@ int ccx_analysis_spec_add_initial_strain_increase(
     const double values[6], CcxError *error);
 void ccx_steady_state_result_init(CcxSteadyStateResult *result);
 void ccx_steady_state_result_free(CcxSteadyStateResult *result);
+
+void ccx_heat_result_init(CcxHeatResult *result);
+void ccx_heat_result_free(CcxHeatResult *result);
+int ccx_analyze_heat(const CcxModel *model, const CcxAnalysisSpec *spec,
+                     CcxHeatResult *result, CcxError *error);
+int ccx_analysis_validate_heat(const CcxModel *model,
+                               const CcxAnalysisSpec *spec,
+                               CcxError *error);
+int ccx_analysis_spec_set_thermal_boundary(CcxAnalysisSpec *spec,
+                                           ccx_int node_index, double value,
+                                           CcxError *error);
+void ccx_analysis_spec_clear_thermal_boundaries(CcxAnalysisSpec *spec);
+int ccx_analysis_spec_add_thermal_dflux(CcxAnalysisSpec *spec,
+                                        ccx_int element_index, int face,
+                                        double value, CcxError *error);
+int ccx_analysis_spec_add_thermal_cflux(CcxAnalysisSpec *spec,
+                                        ccx_int node_index, double value,
+                                        CcxError *error);
+int ccx_analysis_spec_add_thermal_film(CcxAnalysisSpec *spec,
+                                       ccx_int element_index, int face,
+                                       double sink_temperature,
+                                       double coefficient, CcxError *error);
+void ccx_analysis_spec_clear_thermal(CcxAnalysisSpec *spec);
 
 int ccx_analyze_steady_state(const CcxModel *model,
                              const CcxAnalysisSpec *spec,

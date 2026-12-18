@@ -46,6 +46,7 @@ typedef enum CcxBlock {
     BLOCK_BOUNDARY,
     BLOCK_MATERIAL,
     BLOCK_ELASTIC,
+    BLOCK_CONDUCTIVITY,
     BLOCK_ORIENTATION,
     BLOCK_DISTRIBUTION,
     BLOCK_PLASTIC,
@@ -60,6 +61,7 @@ typedef enum CcxBlock {
     BLOCK_SOLID_SECTION,
     BLOCK_STEP,
     BLOCK_STATIC,
+    BLOCK_HEAT_TRANSFER,
     BLOCK_VISCO,
     BLOCK_DYNAMIC,
     BLOCK_FREQUENCY,
@@ -79,6 +81,9 @@ typedef enum CcxBlock {
     BLOCK_SECTION_PRINT,
     BLOCK_DLOAD,
     BLOCK_DSLOAD,
+    BLOCK_DFLUX,
+    BLOCK_CFLUX,
+    BLOCK_FILM,
     BLOCK_TEMPERATURE,
     BLOCK_INITIAL_CONDITIONS,
     BLOCK_INITIAL_STRAIN_INCREASE,
@@ -462,6 +467,18 @@ int handle_initial_strain_increase(CcxParserState *state,
 int handle_temperature(CcxParserState *state, const CcxKeyword *keyword);
 int handle_physical_constants(CcxParserState *state,
                               const CcxKeyword *keyword);
+int handle_conductivity(CcxParserState *state, const CcxKeyword *keyword);
+int parse_conductivity_data(CcxParserState *state, char *fields[], int count);
+int handle_heat_transfer(CcxParserState *state, const CcxKeyword *keyword);
+int parse_heat_transfer_data(CcxParserState *state, char *fields[], int count);
+int handle_dflux(CcxParserState *state, const CcxKeyword *keyword);
+int parse_dflux_data(CcxParserState *state, char *fields[], int count);
+int handle_cflux(CcxParserState *state, const CcxKeyword *keyword);
+int parse_cflux_data(CcxParserState *state, char *fields[], int count);
+int handle_film(CcxParserState *state, const CcxKeyword *keyword);
+int parse_film_data(CcxParserState *state, char *fields[], int count);
+int handle_unsupported_thermal_keyword(CcxParserState *state,
+                                       const CcxKeyword *keyword);
 int handle_dload(CcxParserState *state, const CcxKeyword *keyword);
 int handle_dsload(CcxParserState *state, const CcxKeyword *keyword);
 int handle_solid_section(CcxParserState *state, const CcxKeyword *keyword);

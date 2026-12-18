@@ -1252,6 +1252,9 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
     state->spec->has_buckle = 0;
     state->spec->has_modal_dynamic = 0;
     state->spec->has_steady_state = 0;
+    state->spec->has_heat = 0;
+    state->spec->heat_steady_state = 0;
+    ccx_analysis_spec_clear_thermal(state->spec);
     state->spec->steady_state_harmonic = 1;
     state->spec->steady_state_time_points = 20;
     state->spec->steady_state_tmin = 0.0;
@@ -1334,7 +1337,8 @@ int handle_static(CcxParserState *state, const CcxKeyword *keyword)
         return state->error->code;
     }
     if (state->spec->has_static || state->spec->has_dynamic ||
-        state->spec->has_modal_dynamic || state->spec->has_steady_state) {
+        state->spec->has_modal_dynamic || state->spec->has_steady_state ||
+        state->spec->has_heat) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "同一分析步中 *STATIC 重复定义");
         return state->error->code;
@@ -1413,7 +1417,8 @@ int handle_visco(CcxParserState *state, const CcxKeyword *keyword)
     }
     if (state->spec->has_static || state->spec->has_dynamic ||
         state->spec->has_frequency || state->spec->has_buckle ||
-        state->spec->has_modal_dynamic || state->spec->has_steady_state) {
+        state->spec->has_modal_dynamic || state->spec->has_steady_state ||
+        state->spec->has_heat) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "同一分析步中分析类型重复定义");
         return state->error->code;
@@ -1547,7 +1552,8 @@ int handle_dynamic(CcxParserState *state, const CcxKeyword *keyword)
     }
     if (state->spec->has_static || state->spec->has_dynamic ||
         state->spec->has_frequency || state->spec->has_buckle ||
-        state->spec->has_modal_dynamic || state->spec->has_steady_state) {
+        state->spec->has_modal_dynamic || state->spec->has_steady_state ||
+        state->spec->has_heat) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "同一分析步中分析类型重复定义");
         return state->error->code;
@@ -1705,7 +1711,7 @@ int handle_frequency(CcxParserState *state, const CcxKeyword *keyword)
     if (state->spec->has_static || state->spec->has_dynamic ||
         state->spec->has_frequency ||
         state->spec->has_buckle || state->spec->has_modal_dynamic ||
-        state->spec->has_steady_state) {
+        state->spec->has_steady_state || state->spec->has_heat) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "同一分析步中分析类型重复定义");
         return state->error->code;
@@ -1766,7 +1772,7 @@ int handle_buckle(CcxParserState *state, const CcxKeyword *keyword)
     if (state->spec->has_static || state->spec->has_dynamic ||
         state->spec->has_frequency ||
         state->spec->has_buckle || state->spec->has_modal_dynamic ||
-        state->spec->has_steady_state) {
+        state->spec->has_steady_state || state->spec->has_heat) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "同一分析步中分析类型重复定义");
         return state->error->code;
@@ -1908,7 +1914,8 @@ int handle_modal_dynamic(CcxParserState *state, const CcxKeyword *keyword)
     }
     if (state->spec->has_static || state->spec->has_dynamic ||
         state->spec->has_frequency || state->spec->has_buckle ||
-        state->spec->has_modal_dynamic || state->spec->has_steady_state) {
+        state->spec->has_modal_dynamic || state->spec->has_steady_state ||
+        state->spec->has_heat) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "同一分析步中分析类型重复定义");
         return state->error->code;
@@ -1998,7 +2005,8 @@ int handle_end_step(CcxParserState *state, const CcxKeyword *keyword)
     if (!state->spec->has_step ||
         !(state->spec->has_static || state->spec->has_frequency ||
           state->spec->has_buckle || state->spec->has_dynamic ||
-          state->spec->has_modal_dynamic || state->spec->has_steady_state)) {
+          state->spec->has_modal_dynamic || state->spec->has_steady_state ||
+          state->spec->has_heat)) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*END STEP 前缺少 *STEP 或分析类型");
         return state->error->code;

@@ -307,7 +307,7 @@ int handle_steady_state(CcxParserState *state, const CcxKeyword *keyword)
     }
     if (state->spec->has_static || state->spec->has_dynamic ||
         state->spec->has_frequency || state->spec->has_buckle ||
-        state->spec->has_modal_dynamic) {
+        state->spec->has_modal_dynamic || state->spec->has_heat) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "同一分析步中分析类型重复定义");
         return state->error->code;

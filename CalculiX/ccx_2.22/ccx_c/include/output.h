@@ -33,5 +33,9 @@ int ccx_output_write_steady_state_results(const CcxModel *model,
                                           const CcxEigenResult *modes,
                                           const char *output_base,
                                           CcxError *error);
+int ccx_output_write_heat_results(const CcxModel *model,
+                                  const CcxAnalysisSpec *spec,
+                                  const CcxHeatResult *result,
+                                  const char *output_base, CcxError *error);
 
 #endif

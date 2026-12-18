@@ -39,6 +39,21 @@ int parse_el_print_data(CcxParserState *state, char *fields[], int count)
         return state->error->code;
     }
     for (i = 0; i < count; ++i) {
+        if (state->spec->has_heat) {
+            if (ccx_names_equal(fields[i], "HFL")) {
+                state->spec->el_print_hfl = 1;
+                continue;
+            }
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "稳态热传导 *EL PRINT 仅支持 HFL 输出项，"
+                          "不支持 %s", fields[i]);
+            return state->error->code;
+        }
+        if (ccx_names_equal(fields[i], "HFL")) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*EL PRINT 的 HFL 输出仅支持稳态热传导分析步");
+            return state->error->code;
+        }
         if (state->spec->el_print_totals != 0 &&
             (ccx_names_equal(fields[i], "S") ||
              ccx_names_equal(fields[i], "E") ||
@@ -181,6 +196,33 @@ int parse_node_print_data(CcxParserState *state, char *fields[],
         return state->error->code;
     }
     for (i = 0; i < count; ++i) {
+        if (state->spec->has_heat) {
+            if (ccx_names_equal(fields[i], "NT")) {
+                state->spec->node_print_nt = 1;
+                if (state->spec->node_print_request_count > 0) {
+                    state->spec->node_print_requests[
+                        state->spec->node_print_request_count - 1].nt = 1;
+                }
+                continue;
+            }
+            if (ccx_names_equal(fields[i], "RFL")) {
+                state->spec->node_print_rfl = 1;
+                if (state->spec->node_print_request_count > 0) {
+                    state->spec->node_print_requests[
+                        state->spec->node_print_request_count - 1].rfl = 1;
+                }
+                continue;
+            }
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "稳态热传导 *NODE PRINT 仅支持 NT 或 RFL 输出项，"
+                          "不支持 %s", fields[i]);
+            return state->error->code;
+        }
+        if (ccx_names_equal(fields[i], "RFL")) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*NODE PRINT 的 RFL 输出仅支持稳态热传导分析步");
+            return state->error->code;
+        }
         if (ccx_names_equal(fields[i], "U")) {
             state->spec->node_print_u = 1;
             if (state->spec->node_print_request_count > 0 &&
@@ -453,7 +495,7 @@ int handle_el_print(CcxParserState *state, const CcxKeyword *keyword)
         !(state->spec->has_static || state->spec->has_frequency ||
           state->spec->has_buckle || state->spec->has_dynamic ||
           state->spec->has_modal_dynamic ||
-          state->spec->has_steady_state) ||
+          state->spec->has_steady_state || state->spec->has_heat) ||
         state->spec->step_closed) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*EL PRINT 必须位于未结束的分析步内");
@@ -586,7 +628,7 @@ int handle_node_print(CcxParserState *state, const CcxKeyword *keyword)
         !(state->spec->has_static || state->spec->has_frequency ||
           state->spec->has_buckle || state->spec->has_dynamic ||
           state->spec->has_modal_dynamic ||
-          state->spec->has_steady_state) ||
+          state->spec->has_steady_state || state->spec->has_heat) ||
         state->spec->step_closed) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*NODE PRINT 必须位于未结束的分析步内");
@@ -792,6 +834,12 @@ int handle_node_file(CcxParserState *state, const CcxKeyword *keyword)
     int steady;
     int status;
 
+    if (state->spec->has_heat && state->spec->has_step &&
+        !state->spec->step_closed) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "稳态热传导尚未支持 *NODE FILE 热结果输出");
+        return state->error->code;
+    }
     if (!state->spec->has_step ||
         !(state->spec->has_static || state->spec->has_frequency ||
           state->spec->has_buckle || state->spec->has_dynamic ||
@@ -925,6 +973,13 @@ int handle_el_file(CcxParserState *state, const CcxKeyword *keyword)
     int dynamic_modal;
     int section_forces_requested;
     int status;
+
+    if (state->spec->has_heat && state->spec->has_step &&
+        !state->spec->step_closed) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "稳态热传导尚未支持 *EL FILE 热结果输出");
+        return state->error->code;
+    }
 
     if (!state->spec->has_step ||
         !(state->spec->has_static || state->spec->has_frequency ||

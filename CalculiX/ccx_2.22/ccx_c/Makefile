@@ -29,6 +29,7 @@ COMMON_SOURCES = \
 	src/model/model_composite.c \
 	src/model/model_load.c \
 	src/model/model_initial_strain.c \
+	src/model/model_heat.c \
 	src/model/model_contact.c \
 	src/model/model_pretension.c \
 	src/model/model_rigid.c \
@@ -75,6 +76,7 @@ COMMON_SOURCES = \
 	src/solver/solver_spooles.c \
 	src/solver/solver_arpack.c \
 	src/analysis/analysis.c \
+	src/analysis/heat.c \
 	src/analysis/analysis_timepoints.c \
 	src/analysis/analysis_coupling.c \
 	src/analysis/analysis_energy.c \
@@ -103,6 +105,7 @@ COMMON_SOURCES = \
 	src/input/input.c \
 	src/input/input_mesh.c \
 	src/input/input_material.c \
+	src/input/input_heat.c \
 	src/input/input_section.c \
 	src/input/input_change_section.c \
 	src/input/input_controls.c \
@@ -131,7 +134,8 @@ COMMON_SOURCES = \
 	src/output/output_section_print.c \
 	src/output/output_contact.c \
 	src/output/output_dynamic.c \
-	src/output/output_steady.c
+	src/output/output_steady.c \
+	src/output/output_heat.c
 
 LIB_OBJECTS = $(patsubst src/%.c,$(OBJ_DIR)/%.o,$(COMMON_SOURCES))
 MAIN_SOURCE = src/core/main.c
@@ -198,6 +202,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_stage134.c \
 	tests/core/test_core_stage135.c \
 	tests/core/test_core_stage137.c \
+	tests/core/test_core_stage138.c \
 	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_HEADER = tests/solids/test_solids_common.h
@@ -225,6 +230,7 @@ SOLID_TEST_SOURCES = \
 	tests/solids/test_solids_stage127.c \
 	tests/solids/test_solids_stage134.c \
 	tests/solids/test_solids_stage137.c \
+	tests/solids/test_solids_stage138.c \
 	tests/solids/test_solids_main.c
 SOLID_TEST_BIN = $(TEST_DIR)/test_solids
 STRUCT_TEST_HEADER = tests/structures/test_structures_common.h
@@ -458,6 +464,7 @@ test: $(BIN) $(TEST_BIN) $(SOLID_TEST_BIN) $(STRUCT_TEST_BIN) $(EIGEN_TEST_BIN) 
 	CCX_C="$(CURDIR)/$(BIN)" sh tests/run_official_nlgeom.sh
 	CCX_C="$(CURDIR)/$(BIN)" sh tests/run_official_dynamics.sh
 	CCX_C="$(CURDIR)/$(BIN)" sh tests/run_official_pipe.sh
+	CCX_C="$(CURDIR)/$(BIN)" sh tests/run_official_heat.sh
 	python3 tests/check_phase9_integration.py "$(CURDIR)/$(BIN)" "$(CURDIR)"
 
 clean:

@@ -267,6 +267,8 @@ typedef struct CcxMaterial {
     size_t expansion_point_capacity;  /* 温度相关膨胀数据点数组容量。 */
     int expansion_temperature_dependent; /* 1 表示 *EXPANSION 含温度数据。 */
     int elastic_defined;              /* 是否已定义 *ELASTIC。 */
+    int conductivity_defined;         /* 是否已定义 *CONDUCTIVITY。 */
+    double conductivity;              /* 各向同性常值导热系数。 */
     int density_defined;              /* 是否已定义 *DENSITY。 */
     int expansion_defined;            /* 是否已定义 *EXPANSION。 */
     int plastic_defined;              /* 是否已定义 *PLASTIC。 */
@@ -842,6 +844,10 @@ typedef struct CcxModel {
 
     int newton_gravity_defined;       /* 是否定义了 *PHYSICAL CONSTANTS,NEWTON GRAVITY。 */
     double newton_gravity;            /* 牛顿引力常数 G。 */
+    int absolute_zero_defined;        /* 是否定义了 *PHYSICAL CONSTANTS,ABSOLUTE ZERO。 */
+    double absolute_zero;             /* 绝对温度零点偏移量。 */
+    int stefan_boltzmann_defined;     /* 是否定义了 *PHYSICAL CONSTANTS,STEFAN BOLTZMANN。 */
+    double stefan_boltzmann;          /* 斯特藩-玻尔兹曼常数。 */
 
     CcxInitialPlasticStrain *initial_plastic_strains; /* 初始塑性应变记录数组，模型拥有。 */
     ccx_int initial_plastic_strain_count; /* 初始塑性应变记录数量。 */
@@ -1180,6 +1186,12 @@ int ccx_model_add_centrifugal(CcxModel *model, const CcxElement *element,
                               const double axis[3], CcxError *error);
 int ccx_model_set_newton_gravity(CcxModel *model, double value,
                                  CcxError *error);
+int ccx_model_set_conductivity(CcxModel *model, ccx_int material_index,
+                               double value, CcxError *error);
+int ccx_model_set_absolute_zero(CcxModel *model, double value,
+                                CcxError *error);
+int ccx_model_set_stefan_boltzmann(CcxModel *model, double value,
+                                   CcxError *error);
 int ccx_model_add_newton(CcxModel *model, const CcxElement *element,
                          CcxError *error);
 int ccx_model_add_centrifugal_case(CcxModel *model, const CcxElement *element,

@@ -201,6 +201,7 @@ int in_material_context(const CcxParserState *state)
     }
     return ccx_names_equal(state->last_keyword, "*MATERIAL") ||
            ccx_names_equal(state->last_keyword, "*ELASTIC") ||
+           ccx_names_equal(state->last_keyword, "*CONDUCTIVITY") ||
            ccx_names_equal(state->last_keyword, "*EXPANSION") ||
            ccx_names_equal(state->last_keyword, "*DENSITY") ||
            ccx_names_equal(state->last_keyword, "*PLASTIC") ||
@@ -852,6 +853,24 @@ static int finish_block(CcxParserState *state)
     case BLOCK_SURFACE_INTERACTION:
     case BLOCK_NONE:
         break;
+    case BLOCK_CONDUCTIVITY:
+    case BLOCK_HEAT_TRANSFER:
+        if (state->block_data_count != 1) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "关键字 %s 需要且只能有一行数据",
+                          state->last_keyword);
+            status = state->error->code;
+        }
+        break;
+    case BLOCK_DFLUX:
+    case BLOCK_CFLUX:
+    case BLOCK_FILM:
+        if (state->block_data_count == 0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "关键字 %s 缺少数据行", state->last_keyword);
+            status = state->error->code;
+        }
+        break;
     }
     if (status == CCX_OK && state->block == BLOCK_ELEMENT &&
         state->element_pending_count != 0) {
@@ -892,12 +911,13 @@ static int finish_block(CcxParserState *state)
         (node_print_request != NULL
              ? (!node_print_request->u && !node_print_request->rot &&
                 !node_print_request->nt && !node_print_request->rf &&
-                !node_print_request->v)
+                !node_print_request->v && !node_print_request->rfl)
              : (!state->spec->node_print_u &&
                 !state->spec->node_print_rot &&
                 !state->spec->node_print_nt &&
                 !state->spec->node_print_rf &&
-                !state->spec->node_print_v))) {
+                !state->spec->node_print_v &&
+                !state->spec->node_print_rfl))) {
         ccx_error_set(state->error, CCX_ERR_INPUT, line,
                       "*NODE PRINT 的输出项必须包含 U、ROT、NT、V 或 RF");
         status = state->error->code;
@@ -1237,6 +1257,9 @@ static int process_data_line(CcxParserState *state, char *line)
     case BLOCK_ELASTIC:
         status = parse_elastic_data(state, fields, count);
         break;
+    case BLOCK_CONDUCTIVITY:
+        status = parse_conductivity_data(state, fields, count);
+        break;
     case BLOCK_ORIENTATION:
         status = parse_orientation_data(state, fields, count);
         break;
@@ -1295,6 +1318,9 @@ static int process_data_line(CcxParserState *state, char *line)
     case BLOCK_STATIC:
         status = parse_static_data(state, fields, count);
         break;
+    case BLOCK_HEAT_TRANSFER:
+        status = parse_heat_transfer_data(state, fields, count);
+        break;
     case BLOCK_VISCO:
         status = parse_visco_data(state, fields, count);
         break;
@@ -1342,6 +1368,15 @@ static int process_data_line(CcxParserState *state, char *line)
         break;
     case BLOCK_DSLOAD:
         status = parse_dsload_data(state, fields, count);
+        break;
+    case BLOCK_DFLUX:
+        status = parse_dflux_data(state, fields, count);
+        break;
+    case BLOCK_CFLUX:
+        status = parse_cflux_data(state, fields, count);
+        break;
+    case BLOCK_FILM:
+        status = parse_film_data(state, fields, count);
         break;
     case BLOCK_TEMPERATURE:
         status = parse_temperature_data(state, fields, count);
@@ -1469,6 +1504,7 @@ static int process_keyword_line(CcxParserState *state, char *line)
     }
     if (!ccx_names_equal(keyword.keyword, "*MATERIAL") &&
         !ccx_names_equal(keyword.keyword, "*ELASTIC") &&
+        !ccx_names_equal(keyword.keyword, "*CONDUCTIVITY") &&
         !ccx_names_equal(keyword.keyword, "*DENSITY") &&
         !ccx_names_equal(keyword.keyword, "*EXPANSION") &&
         !ccx_names_equal(keyword.keyword, "*PLASTIC") &&
@@ -1512,6 +1548,8 @@ static int process_keyword_line(CcxParserState *state, char *line)
         status = handle_material(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*ELASTIC")) {
         status = handle_elastic(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*CONDUCTIVITY")) {
+        status = handle_conductivity(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*ORIENTATION")) {
         status = handle_orientation(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*DISTRIBUTION")) {
@@ -1558,6 +1596,9 @@ static int process_keyword_line(CcxParserState *state, char *line)
         status = handle_step(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*STATIC")) {
         status = handle_static(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*HEAT TRANSFER") ||
+               ccx_names_equal(keyword.keyword, "*HEATTRANSFER")) {
+        status = handle_heat_transfer(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*VISCO")) {
         status = handle_visco(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*DYNAMIC")) {
@@ -1585,6 +1626,21 @@ static int process_keyword_line(CcxParserState *state, char *line)
         status = handle_dload(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*DSLOAD")) {
         status = handle_dsload(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*DFLUX")) {
+        status = handle_dflux(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*CFLUX")) {
+        status = handle_cflux(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*FILM")) {
+        status = handle_film(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*RADIATE") ||
+               ccx_names_equal(keyword.keyword, "*SPECIFIC HEAT") ||
+               ccx_names_equal(keyword.keyword, "*SPECIFICHEAT") ||
+               ccx_names_equal(keyword.keyword,
+                               "*COUPLED TEMPERATURE-DISPLACEMENT") ||
+               ccx_names_equal(keyword.keyword, "*THERMAL NETWORK") ||
+               ccx_names_equal(keyword.keyword, "*GAP HEAT GENERATION") ||
+               ccx_names_equal(keyword.keyword, "*GAPHEATGENERATION")) {
+        status = handle_unsupported_thermal_keyword(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*TEMPERATURE")) {
         status = handle_temperature(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*EL PRINT")) {
@@ -1827,10 +1883,12 @@ static int validate_final_state(CcxParserState *state)
     }
     if (!state->spec->has_static && !state->spec->has_dynamic &&
         !state->spec->has_frequency && !state->spec->has_buckle &&
-        !state->spec->has_modal_dynamic && !state->spec->has_steady_state) {
+        !state->spec->has_modal_dynamic && !state->spec->has_steady_state &&
+        !state->spec->has_heat) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                       "分析步缺少 *STATIC、*DYNAMIC、*FREQUENCY、*BUCKLE、"
-                      "*MODAL DYNAMIC 或 *STEADY STATE DYNAMICS");
+                      "*MODAL DYNAMIC、*STEADY STATE DYNAMICS 或 "
+                      "*HEAT TRANSFER");
         return state->error->code;
     }
     if (state->spec->has_modal_dynamic &&
@@ -1900,6 +1958,12 @@ static int validate_final_state(CcxParserState *state)
     if (!state->spec->step_closed) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "输入缺少 *END STEP");
+        return state->error->code;
+    }
+    if (state->spec->has_heat &&
+        ccx_analysis_validate_heat(state->model, state->spec,
+                                   state->error) != CCX_OK) {
+        stamp_error_line(state);
         return state->error->code;
     }
     if (validate_section_print_final(state) != CCX_OK) {
@@ -1999,7 +2063,8 @@ static int validate_final_state(CcxParserState *state)
     }
     for (i = 0; i < (size_t)state->model->material_count; ++i) {
         if (!state->model->materials[i].elastic_defined &&
-            !state->model->materials[i].hyperelastic_defined) {
+            !state->model->materials[i].hyperelastic_defined &&
+            !state->spec->has_heat) {
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                           "材料缺少 *ELASTIC、*HYPERELASTIC 或 "
                           "*HYPERFOAM：%s",

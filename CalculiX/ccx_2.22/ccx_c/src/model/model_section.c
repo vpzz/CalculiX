@@ -901,7 +901,8 @@ static int add_section_oriented_impl(CcxModel *model, const char *elset_name,
         return error->code;
     }
     if (!model->materials[material_index].elastic_defined &&
-        !model->materials[material_index].hyperelastic_defined) {
+        !model->materials[material_index].hyperelastic_defined &&
+        !model->materials[material_index].conductivity_defined) {
         ccx_error_set(error, CCX_ERR_INPUT, 0,
                       "材料缺少 *ELASTIC、*HYPERELASTIC 或 *HYPERFOAM：%s",
                       material_name);

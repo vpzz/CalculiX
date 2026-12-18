@@ -159,5 +159,7 @@ void test_stage137_free_expansion_and_zero(void);
 void test_stage137_constrained_analytic_stress(void);
 void test_stage137_two_step_accumulation_and_output(void);
 void test_stage137_unsupported_combinations(void);
+void test_stage138_conduction_loads(void);
+void test_stage138_c3d20r_output_and_reduced(void);
 
 #endif /* TEST_SOLIDS_COMMON_H */

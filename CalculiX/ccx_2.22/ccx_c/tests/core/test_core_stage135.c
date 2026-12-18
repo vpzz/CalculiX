@@ -119,11 +119,11 @@ void test_stage135_newton_parser_errors(void)
          S135_PRE "*PHYSICAL CONSTANTS,NEWTON GRAVITY=nan\n"
          S135_DYN_STEP "EALL,NEWTON\n" S135_DYN_END, "正的有限数"},
         {"stage135_phys_absolute.inp",
-         S135_PRE "*PHYSICAL CONSTANTS,ABSOLUTE ZERO=-273.15\n"
-         S135_DYN_STEP "EALL,NEWTON\n" S135_DYN_END, "尚不支持"},
+         S135_PRE "*PHYSICAL CONSTANTS,ABSOLUTE ZERO=nan\n"
+         S135_DYN_STEP "EALL,NEWTON\n" S135_DYN_END, "有限数"},
         {"stage135_phys_stefan.inp",
-         S135_PRE "*PHYSICAL CONSTANTS,STEFAN BOLTZMANN=5.67e-8\n"
-         S135_DYN_STEP "EALL,NEWTON\n" S135_DYN_END, "尚不支持"},
+         S135_PRE "*PHYSICAL CONSTANTS,STEFAN BOLTZMANN=-1.\n"
+         S135_DYN_STEP "EALL,NEWTON\n" S135_DYN_END, "正的有限数"},
         {"stage135_phys_unknown.inp",
          S135_PRE "*PHYSICAL CONSTANTS,FOO=1.\n"
          S135_DYN_STEP "EALL,NEWTON\n" S135_DYN_END, "不支持选项"},
