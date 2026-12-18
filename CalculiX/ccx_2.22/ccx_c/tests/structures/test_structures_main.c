@@ -62,6 +62,7 @@ int main(int argc, char *argv[])
     test_pretension_beam_structures_analytic();
     test_kinematic_orientation_structures();
     test_stage125_s6_shell();
+    test_stage129_section_forces_structures();
     if (g_struct_failures == 0) {
         printf("结构单元测试通过：%d 项检查\n", g_struct_checks);
     } else {

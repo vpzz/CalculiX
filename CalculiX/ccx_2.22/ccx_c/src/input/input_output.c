@@ -833,9 +833,16 @@ int handle_node_file(CcxParserState *state, const CcxKeyword *keyword)
         return state->error->code;
     }
     output = find_option(keyword, "OUTPUT");
-    if (output != NULL && !ccx_names_equal(output, "3D")) {
+    if (output != NULL && !ccx_names_equal(output, "3D") &&
+        !ccx_names_equal(output, "2D")) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "当前实现只支持 *NODE FILE,OUTPUT=3D");
+                      "*NODE FILE 的 OUTPUT 仅支持 2D 或 3D");
+        return state->error->code;
+    }
+    if (output != NULL && ccx_names_equal(output, "2D") && steady) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "当前实现稳态 *NODE FILE 仅支持 OUTPUT=3D，"
+                      "OUTPUT=2D 仅支持非稳态分析步");
         return state->error->code;
     }
     if (steady) {
@@ -897,18 +904,26 @@ int handle_node_file(CcxParserState *state, const CcxKeyword *keyword)
  */
 int handle_el_file(CcxParserState *state, const CcxKeyword *keyword)
 {
-    static const char *const allowed[] = {"OUTPUT", "FREQUENCY"};
+    static const char *const allowed[] = {"OUTPUT", "FREQUENCY",
+                                          "SECTION FORCES",
+                                          "SECTIONFORCES"};
     static const char *const allowed_steady[] = {"OUTPUT", "FREQUENCY",
-                                                 "ELSET"};
+                                                 "ELSET", "SECTION FORCES",
+                                                 "SECTIONFORCES"};
     static const char *const allowed_dynamic[] = {"OUTPUT", "FREQUENCY",
-                                                  "NSET", "ELSET"};
+                                                  "NSET", "ELSET",
+                                                  "SECTION FORCES",
+                                                  "SECTIONFORCES"};
     const char *output;
     const char *frequency;
     const char *elset;
     const char *nset;
+    const char *section_forces;
+    const char *section_forces_compact;
     ccx_int frequency_value;
     int steady;
     int dynamic_modal;
+    int section_forces_requested;
     int status;
 
     if (!state->spec->has_step ||
@@ -966,10 +981,43 @@ int handle_el_file(CcxParserState *state, const CcxKeyword *keyword)
         return state->error->code;
     }
     output = find_option(keyword, "OUTPUT");
-    if (output != NULL && !ccx_names_equal(output, "3D")) {
-        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "当前实现只支持 *EL FILE,OUTPUT=3D");
+    section_forces = find_option(keyword, "SECTION FORCES");
+    section_forces_compact = find_option(keyword, "SECTIONFORCES");
+    if (section_forces != NULL && section_forces_compact != NULL) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*EL FILE 的 SECTION FORCES 选项重复定义");
         return state->error->code;
+    }
+    section_forces_requested =
+        (section_forces != NULL || section_forces_compact != NULL) ? 1 : 0;
+    if (output != NULL && !ccx_names_equal(output, "3D") &&
+        !ccx_names_equal(output, "2D")) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*EL FILE 的 OUTPUT 仅支持 2D 或 3D");
+        return state->error->code;
+    }
+    if (output != NULL && ccx_names_equal(output, "2D") &&
+        !section_forces_requested) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "当前实现只支持 *EL FILE,OUTPUT=3D 或随 "
+                      "SECTION FORCES 使用 OUTPUT=2D");
+        return state->error->code;
+    }
+    if (section_forces_requested) {
+        if (output != NULL && ccx_names_equal(output, "3D")) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*EL FILE 的 SECTION FORCES 与 OUTPUT=3D 互斥");
+            return state->error->code;
+        }
+        if (!state->spec->has_static || state->spec->nlgeom ||
+            state->spec->has_dynamic || state->spec->has_frequency ||
+            state->spec->has_buckle || state->spec->has_modal_dynamic ||
+            state->spec->has_steady_state || state->spec->has_visco) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*EL FILE 的 SECTION FORCES 仅支持线性静力分析步");
+            return state->error->code;
+        }
+        state->spec->el_file_section_forces = 1;
     }
     if (steady) {
         elset = find_option(keyword, "ELSET");

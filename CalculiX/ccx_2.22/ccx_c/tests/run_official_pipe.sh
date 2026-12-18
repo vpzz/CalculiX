@@ -16,6 +16,7 @@ mkdir -p "$OUTPUT_DIR"
     "$CCX_C" "$OFFICIAL_TEST_DIR/simplebeampipe1.inp" > run1.log
     "$CCX_C" "$OFFICIAL_TEST_DIR/simplebeampipe2.inp" > run2.log
     "$CCX_C" "$OFFICIAL_TEST_DIR/simplebeampipe3.inp" > run3.log
+    "$CCX_C" "$OFFICIAL_TEST_DIR/simplebeampipe5.inp" > run5.log
 )
 python3 "$SCRIPT_DIR/compare_pipe_examples.py" static simplebeampipe1 \
     "$OFFICIAL_TEST_DIR/simplebeampipe1.dat.ref" \
@@ -26,3 +27,6 @@ python3 "$SCRIPT_DIR/compare_pipe_examples.py" static simplebeampipe2 \
 python3 "$SCRIPT_DIR/compare_pipe_examples.py" modal simplebeampipe3 \
     "$OFFICIAL_TEST_DIR/simplebeampipe3.dat.ref" \
     "$OUTPUT_DIR/simplebeampipe3.dat"
+python3 "$SCRIPT_DIR/compare_section_forces_examples.py" simplebeampipe5 \
+    "$OFFICIAL_TEST_DIR/simplebeampipe5.frd.ref" \
+    "$OUTPUT_DIR/simplebeampipe5.frd"

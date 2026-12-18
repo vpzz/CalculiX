@@ -689,6 +689,7 @@ static void reset_second_step_requests(CcxParserState *state)
     spec->node_file_frequency = 1;
     spec->node_file_nset[0] = '\0';
     spec->el_file_s = 0;
+    spec->el_file_section_forces = 0;
     spec->el_file_e = 0;
     spec->el_file_the = 0;
     spec->el_file_me = 0;

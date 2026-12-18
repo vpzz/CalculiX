@@ -991,3 +991,8 @@
 
 - 新增 `src/analysis/analysis_eigen_contact.c`（562 行）复用既有接触工作区、接触切线装配回调与拟线性 NL 单元缓存，在特征值装配稀疏数组上按 `free_index`/`CcxDofExpansion` 投影接触/绑定切线，绑定罚刚度尺度按零位移 `max diag(K_elem)` 估算；未引入新外部数值库、线程或 OpenMP/pthread，仍仅使用 SPOOLES、ARPACK 与 C 标准库。
 - 内存与所有权：`CcxEigenResult` 新增可选 `prior_frequency` 指针（三步序列第一步频率结果，`ccx_eigen_result_free` 递归释放）；`CcxAnalysisSpec` 新增 `initial_frequency_constraints` 约束快照（`ccx_model_copy_constraints`/`ccx_model_free_constraint_snapshot` 管理）与线搜索参数数组；接触工作区新增 `tied_patch`/`use_committed_stick_state` 标志；索引和计数 64 位、实数 double、字节数 `size_t`；Python 比较脚本仅用标准库。
+
+## 阶段129 梁截面力数值实现登记
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；仍仅使用 SPOOLES、ARPACK 与 C 标准库。`ccx_beam_section_forces` 复用既有梁刚度矩阵乘位移、梁局部轴旋转与截面偏移逆变换，无新增通用求解器；线性结果收集沿用既有 Gauss/节点平均流程。
+- 内存与所有权：`CcxStaticResult` 新增可选 `nodal_section_forces`（6×节点数，仅请求 `SECTION FORCES+S` 时由 `analysis_collect_linear_results` 分配，节点聚合使用临时 `section_weights` 并在函数末尾释放，结果由 `ccx_static_result_free` 释放）；索引/计数保持 64 位整数、实数 double、字节数 `size_t`；新增 Python 比较脚本仅用标准库。

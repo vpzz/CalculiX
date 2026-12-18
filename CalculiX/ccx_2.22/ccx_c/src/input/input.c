@@ -847,6 +847,12 @@ static int finish_block(CcxParserState *state)
                       "SDV 或 ENER");
         status = state->error->code;
     }
+    if (status == CCX_OK && state->block == BLOCK_EL_FILE &&
+        state->spec->el_file_section_forces && !state->spec->el_file_s) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                      "*EL FILE 的 SECTION FORCES 需要同时请求 S 输出");
+        status = state->error->code;
+    }
     if (status == CCX_OK && state->block == BLOCK_NODE_FILE &&
         !state->spec->node_file_u && !state->spec->node_file_rot &&
         !state->spec->node_file_nt && !state->spec->node_file_rf &&

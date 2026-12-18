@@ -45,6 +45,7 @@ void ccx_static_result_free(CcxStaticResult *result)
     free(result->element_axial_stress);
     free(result->element_axial_force);
     free(result->nodal_stress);
+    free(result->nodal_section_forces);
     free(result->nodal_strain);
     free(result->nodal_mechanical_strain);
     free(result->nodal_energy_density);
@@ -141,12 +142,14 @@ int analysis_collect_linear_results(
     const ccx_int *free_index,
     const CcxDofExpansion *expansions,
     int transform_variables,
+    int compute_section_forces,
     CcxStaticResult *result,
     CcxError *error)
 {
     size_t i;
     size_t j;
     double *node_weights = NULL;
+    double *section_weights = NULL;
     double *stiffness = NULL;
     double *local_load = NULL;
     double *local_displacement = NULL;
@@ -164,6 +167,8 @@ int analysis_collect_linear_results(
     double local_nodal_strain[CCX_MAX_ELEMENT_NODES * CCX_SOLID_COMPONENTS];
     double local_nodal_mechanical[CCX_MAX_ELEMENT_NODES * CCX_SOLID_COMPONENTS];
     double local_nodal_energy[CCX_MAX_ELEMENT_NODES];
+    double section_internal[CCX_MAX_ELEMENT_DOFS];
+    double section_values[CCX_MAX_ELEMENT_DOFS];
     double nodal_temperature[CCX_MAX_ELEMENT_NODES];
     ccx_int global_dof[CCX_MAX_ELEMENT_DOFS];
     const CcxElement *element;
@@ -208,6 +213,18 @@ int analysis_collect_linear_results(
     }
     node_weights = (double *)calloc((size_t)model->node_count,
                                     sizeof(*node_weights));
+    if (compute_section_forces) {
+        section_weights = (double *)calloc(
+            (size_t)model->node_count > 0 ? (size_t)model->node_count : 1,
+            sizeof(*section_weights));
+        if (result->nodal_section_forces == NULL) {
+            result->nodal_section_forces = (double *)calloc(
+                (size_t)model->node_count * 6 > 0
+                    ? (size_t)model->node_count * 6
+                    : 1,
+                sizeof(*result->nodal_section_forces));
+        }
+    }
     stiffness = (double *)malloc(CCX_MAX_ELEMENT_DOFS *
                                  CCX_MAX_ELEMENT_DOFS * sizeof(*stiffness));
     local_load = (double *)malloc(CCX_MAX_ELEMENT_DOFS * sizeof(*local_load));
@@ -217,7 +234,10 @@ int analysis_collect_linear_results(
                                       sizeof(*local_internal));
     global_displacement = (double *)calloc(CCX_MAX_ELEMENT_DOFS,
                                            sizeof(*global_displacement));
-    if (node_weights == NULL || stiffness == NULL || local_load == NULL ||
+    if (node_weights == NULL ||
+        (compute_section_forces &&
+         (section_weights == NULL || result->nodal_section_forces == NULL)) ||
+        stiffness == NULL || local_load == NULL ||
         local_displacement == NULL || local_internal == NULL ||
         global_displacement == NULL ||
         (max_shell_points > 27 &&
@@ -483,6 +503,45 @@ int analysis_collect_linear_results(
                         global_displacement[b];
                 }
                 reaction_global[global_dof[a]] += local_internal[a];
+            }
+            if (compute_section_forces) {
+                int has_temperature_change = 0;
+
+                memcpy(section_internal, local_internal,
+                       (size_t)local_dof_count * sizeof(*section_internal));
+                for (a = 0; a < element->node_count; ++a) {
+                    if (nodal_temperature[a] != 0.0) {
+                        has_temperature_change = 1;
+                    }
+                }
+                if (has_temperature_change) {
+                    memset(local_load, 0,
+                           (size_t)local_dof_count * sizeof(*local_load));
+                    status = ccx_beam_thermal_load(
+                        element->type, &beam_geometry, section, material,
+                        nodal_temperature, local_load, error);
+                    if (status != CCX_OK) {
+                        goto cleanup;
+                    }
+                    for (a = 0; a < local_dof_count; ++a) {
+                        section_internal[a] -= local_load[a];
+                    }
+                }
+                status = ccx_beam_section_forces(
+                    &beam_geometry, section, section_internal, section_values,
+                    error);
+                if (status != CCX_OK) {
+                    goto cleanup;
+                }
+                for (a = 0; a < element->node_count; ++a) {
+                    ccx_int node_index = element->node_index[a];
+                    for (b = 0; b < 6; ++b) {
+                        result->nodal_section_forces[
+                            node_index * 6 + (size_t)b] +=
+                            section_values[a * 6 + b];
+                    }
+                    section_weights[node_index] += 1.0;
+                }
             }
             if (transform_variables) {
                 analysis_rotate_element_vector_to_local(
@@ -958,6 +1017,11 @@ int analysis_collect_linear_results(
                 result->nodal_energy_density[i] /= node_weights[i];
             }
         }
+        if (section_weights != NULL && section_weights[i] > 0.0) {
+            for (j = 0; j < 6; ++j) {
+                result->nodal_section_forces[i * 6 + j] /= section_weights[i];
+            }
+        }
     }
 
     status = CCX_OK;
@@ -971,6 +1035,7 @@ cleanup:
     free(local_load);
     free(stiffness);
     free(node_weights);
+    free(section_weights);
     return status;
 }
 
@@ -1185,7 +1250,7 @@ int ccx_analysis_evaluate_linear_results(const CcxModel *model,
     status = analysis_collect_linear_results(
         model, global_solution, temperature_change, temperature_total,
         dummy_reaction, dummy_free, dummy_index, dummy_expansions, 0,
-        result, error);
+        spec->el_file_section_forces && spec->el_file_s, result, error);
     if (status == CCX_OK) {
         size_t node;
         size_t component;

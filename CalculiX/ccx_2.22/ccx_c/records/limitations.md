@@ -968,3 +968,9 @@
 - 支持范围：接触/绑定频率/模态线性化仅支持线弹性各向同性实体单元（三维/二维/轴对称，排除 C3D8I、非实体、混合维数与温度、屈曲、预紧、变换/耦合等既有拒绝组合）；摩擦滑动切线在对称 ARPACK 接口下对称化，不含非对称复特征值求解；TIED 面面接触仅在 `*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=TIED` 给出正法向刚度数据行时采用数据行双侧罚刚度，缺省 TIED 与 `*TIE` 仍为绑定锚点罚函数近似。
 - 频率与多步：普通非 `PERTURBATION` 频率步按旧程序语义忽略接触/绑定刚度；三步序列第一步不允许打印/文件/接触输出请求，第二步必须启用 `NLGEOM`；`*CONTROLS,LINE SEARCH` 仅按上/下界约束线搜索步长（上下界相等时固定因子），未复刻旧程序基于残差投影的因子公式；步内 `*BOUNDARY` 覆盖仅在同一节点自由度重叠时更新值。
 - 官方跳过与差异：`beamptied3` 因 `*MODEL CHANGE,TYPE=CONTACT PAIR,REMOVE` 未实现跳过；`ringfcontact1`～`ringfcontact5` 因循环对称/MODEL CHANGE/TIE CYCLIC SYMMETRY/TRANSFORM 跳过；`beamptied4` 比较最终第三步，其第一步 4 重简并第 10 阶与既有 ARPACK 返回差异（前 9 阶一致）未改求解器/容差；`beamptied5/6` 参考非对称频率表按角频率排序比较；未实现重启动、子模型、子结构。
+
+## 阶段129 梁 `SECTION FORCES` 输出限制
+
+- 支持范围：仅单分析步线性静力（非 `NLGEOM`、无材料非线性、无接触/绑定、无预紧、无预载/多步）的梁模型，全部非删除单元必须为 B31/B32/B31R/B32R；支持 RECT/CIRC/PIPE/BOX、既有 `OFFSET1/OFFSET2`、温度载荷和重力/离心等效节点力。
+- 未实现/明确拒绝：`*EL FILE,SECTION FORCES` 不输出积分点截面力（仅节点平均 FRD `STRESS` 块，DAT 梁积分点应力仍为既有单点轴向应力路径）；不实现旧程序自动追加的 `ERROR` 应力误差估计块；`GLOBAL` 选项、稳态/动力/模态/屈曲/非线性路径、非梁单元、SECTION FORCES 与 `OUTPUT=3D` 互斥及无 `S` 组合明确报错。
+- 官方跳过原因：`simplebeampipe5` 仅比较 `DISP` 与 `STRESS`，不比较缺失的 `ERROR` 块；`boxprofile2` 人工核对通过但参考 `SYY` 与解析偏差最大约 2.5%（旧三维展开 BOX 截面切向积分近似），未放宽新算例容差接入；`simplebeam` 因重复 `*EL PRINT` 与 DAT 50 点三维展开应力不可比、`section` 为 `NLGEOM`、`truss2` 为桁架、`simplebeampipe4` 仅 `*EL PRINT S` 记录跳过；未实现重启动、子模型、子结构。

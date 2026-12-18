@@ -324,6 +324,21 @@ static int write_frd_stress(const CcxModel *model, const CcxStaticResult *result
 {
     size_t i;
     const double *stress;
+    const double *stress_values;
+
+    if (result == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "写入 FRD 应力结果时结果数组为空");
+        return error->code;
+    }
+    stress_values = (result->nodal_section_forces != NULL)
+                        ? result->nodal_section_forces
+                        : result->nodal_stress;
+    if (stress_values == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "写入 FRD 应力结果时节点结果数组为空");
+        return error->code;
+    }
 
     if (write_text(file, " -4  STRESS      6    1\n"
                          " -5  SXX         1    4    1    1\n"
@@ -335,7 +350,7 @@ static int write_frd_stress(const CcxModel *model, const CcxStaticResult *result
         goto failure;
     }
     for (i = 0; i < (size_t)model->node_count; ++i) {
-        stress = &result->nodal_stress[i * 6];
+        stress = &stress_values[i * 6];
         if (model->nodes[i].internal ||
             !ccx_frd_selection_contains(selection, i)) {
             continue;
@@ -1349,6 +1364,12 @@ int write_frd_file(const CcxModel *model, const CcxAnalysisSpec *spec,
                 return error->code;
             }
         }
+    }
+    if (spec->el_file_s && spec->el_file_section_forces &&
+        (result == NULL || result->nodal_section_forces == NULL)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "SECTION FORCES 输出缺少梁截面力结果数组");
+        return error->code;
     }
 
     status = write_frd_mesh(model, file, error);

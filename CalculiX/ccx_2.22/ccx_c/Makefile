@@ -179,6 +179,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_stage121.c \
 	tests/core/test_core_stage123.c \
 	tests/core/test_core_stage124.c \
+	tests/core/test_core_stage129.c \
 	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_HEADER = tests/solids/test_solids_common.h
@@ -233,6 +234,7 @@ STRUCT_TEST_SOURCES = \
 	tests/structures/test_structures_pretension_beam.c \
 	tests/structures/test_structures_stage110.c \
 	tests/structures/test_structures_stage125.c \
+	tests/structures/test_structures_stage129.c \
 	tests/structures/test_structures_main.c
 STRUCT_TEST_BIN = $(TEST_DIR)/test_structures
 EIGEN_TEST_HEADER = tests/eigen/test_eigen_common.h

@@ -972,3 +972,80 @@ int ccx_beam_axial_results(CcxElementType type, const CcxBeamGeometry *geometry,
     }
     return CCX_OK;
 }
+
+/*
+ * 由梁单元整体节点内力计算旧程序 SECTION FORCES 语义的节点截面力。
+ * geometry：梁局部几何；section：梁截面（含重心偏移）；global_internal_forces：
+ * 长度 6*node_count 的整体节点内力（刚度乘整体位移并已扣除热载荷）；
+ * section_forces：输出长度 6*node_count 的节点截面力，内部顺序沿用旧程序
+ * 的 [F1,F2,Fax,Mt,M2,M1]；error：错误对象。
+ * 返回值：成功返回 CCX_OK；节点数、截面偏移或输入无效返回相应错误码。
+ * 首节点截面力取负的局部重心节点内力，末节点取正的局部重心节点内力，
+ * B32 中间节点取两端截面力的平均值，与旧程序 map3dto1d2d 的映射和
+ * FRD STRESS 块分量顺序一致。
+ */
+int ccx_beam_section_forces(const CcxBeamGeometry *geometry,
+                            const CcxSection *section,
+                            const double *global_internal_forces,
+                            double *section_forces, CcxError *error)
+{
+    double local_force[CCX_BEAM_MAX_DOFS];
+    double raw[6];
+    double r1 = 0.0;
+    double r2 = 0.0;
+    int node_count;
+    int node;
+    int c;
+    int status;
+
+    if (geometry == NULL || section == NULL ||
+        global_internal_forces == NULL || section_forces == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "梁截面力计算输入为空");
+        return error->code;
+    }
+    node_count = geometry->node_count;
+    if (node_count != 2 && node_count != 3) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "梁截面力仅支持二节点或三节点梁单元");
+        return error->code;
+    }
+    status = beam_centroid_offset(section, &r1, &r2, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    ccx_beam_global_to_local(geometry, global_internal_forces, local_force);
+    memset(section_forces, 0,
+           (size_t)(node_count * 6) * sizeof(*section_forces));
+    for (node = 0; node < node_count; ++node) {
+        double axial = local_force[node * 6 + 0];
+        double force1 = local_force[node * 6 + 1];
+        double force2 = local_force[node * 6 + 2];
+        double torsion = local_force[node * 6 + 3] +
+                         r2 * force1 - r1 * force2;
+        double moment1 = local_force[node * 6 + 4] - r2 * axial;
+        double moment2 = local_force[node * 6 + 5] + r1 * axial;
+
+        raw[0] = force1;
+        raw[1] = force2;
+        raw[2] = axial;
+        raw[3] = torsion;
+        raw[4] = moment2;
+        raw[5] = moment1;
+        if (node == 0) {
+            for (c = 0; c < 6; ++c) {
+                section_forces[c] = -raw[c];
+            }
+        } else if (node == node_count - 1) {
+            for (c = 0; c < 6; ++c) {
+                section_forces[node * 6 + c] = raw[c];
+            }
+        }
+    }
+    if (node_count == 3) {
+        for (c = 0; c < 6; ++c) {
+            section_forces[6 + c] =
+                0.5 * (section_forces[c] + section_forces[12 + c]);
+        }
+    }
+    return CCX_OK;
+}

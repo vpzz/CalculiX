@@ -159,5 +159,7 @@ void test_stage120_parser_errors(void);
 void test_stage121_dashpot_modal_parser(void);
 void test_stage123_transform_parser(void);
 void test_stage124_composite_print_parser(void);
+void test_stage129_section_forces_parser_positive(void);
+void test_stage129_section_forces_parser_errors(void);
 
 #endif /* TEST_CORE_COMMON_H */

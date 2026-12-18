@@ -1359,7 +1359,8 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
     status = analysis_collect_linear_results(
         model, global_solution, temperature_change, temperature_total,
         reaction_global, free_internal, free_index, expansions,
-        ccx_model_has_transforms(model) ? 1 : 0, result, error);
+        ccx_model_has_transforms(model) ? 1 : 0,
+        spec->el_file_section_forces && spec->el_file_s, result, error);
     if (status != CCX_OK) {
         goto cleanup;
     }

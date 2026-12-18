@@ -127,5 +127,6 @@ void test_pretension_structures_analytic(void);
 void test_pretension_beam_structures_analytic(void);
 void test_kinematic_orientation_structures(void);
 void test_stage125_s6_shell(void);
+void test_stage129_section_forces_structures(void);
 
 #endif /* TEST_STRUCTURES_COMMON_H */

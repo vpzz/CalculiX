@@ -461,3 +461,9 @@
 - `*BOUNDARY`：模型定义阶段同一自由度重叠重复仍报错；分析步内（`step_count>0`）同一节点自由度再次给出 `*BOUNDARY` 时按旧程序 `bounadd` 覆盖语义更新指定位移与振幅，并保留掩码其余自由度。
 - `*CONTROLS,PARAMETERS=LINE SEARCH`：新增接受（兼容 `LINESEARCH` 拼写），最多一行 5 个位置实数参数（`nls/smaxls/sminls/fls/etls`，空字段保留旧程序缺省 `1.5/0.25/1.01/1/1`）；面面接触几何非线性线搜索使用 `smaxls`/`sminls` 作为步长上下界，上下界相等时采用固定因子全步。
 - `*MODEL CHANGE` 仍未实现，`beamptied3` 等输入在第 474 行明确报未支持关键字；历史关键字表原文保留。
+
+## 阶段129 梁 `SECTION FORCES` 与 `OUTPUT=2D` 关键字更新
+
+- `*EL FILE,SECTION FORCES`：新增无值选项（兼容 `SECTIONFORCES`），仅允许线性静力分析步，与 `OUTPUT=3D` 互斥，必须配合数据行 `S`；数据行 `S`、`NOE`、`FREQUENCY=` 及既有 `*EL FILE` 分量规则保持，`NOE` 与 `S`/`E`/`ME` 组合可用；非梁单元、非静力/`NLGEOM`/`*VISCO` 和非法选项明确报错。
+- `*NODE FILE,OUTPUT=2D`：非稳态分析步接受 `OUTPUT=2D`（与既有 `OUTPUT=3D` 并存）；稳态频响步仍仅接受 `OUTPUT=3D`，保持既有错误语义。
+- `*EL FILE,OUTPUT=2D`：仅在同时请求 `SECTION FORCES` 时接受并与 `OUTPUT=3D` 互斥；其余非稳态与稳态 `*EL FILE` 的 `OUTPUT=2D` 保持既有 `OUTPUT=3D` 报错，既有 `*EL FILE` 解析/输出回归不变。

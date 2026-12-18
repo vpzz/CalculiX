@@ -91,6 +91,7 @@ typedef struct CcxModalDynamicStep {
     int node_file_frequency;                    /* 节点文件输出频率。 */
     char node_file_nset[CCX_NAME_MAX];          /* 节点文件集合过滤。 */
     int el_file_s;                              /* 单元文件应力请求。 */
+    int el_file_section_forces;                 /* 单元文件梁截面力请求。 */
     int el_file_e;                              /* 单元文件应变请求。 */
     int el_file_the;                            /* 单元文件热应变请求。 */
     int el_file_me;                             /* 单元文件机械应变请求。 */
@@ -283,6 +284,7 @@ typedef struct CcxAnalysisSpec {
     int node_file_pu;                           /* 是否输出稳态频响节点位移幅值/相位到 FRD。 */
     char node_file_nset[CCX_NAME_MAX];          /* 稳态频响 *NODE FILE 节点过滤集合，空串表示全部。 */
     int el_file_s;                              /* 是否输出节点平均应力到 FRD。 */
+    int el_file_section_forces;                 /* *EL FILE,SECTION FORCES 梁截面力输出请求。 */
     int el_file_e;                              /* 是否输出节点平均总应变到 FRD。 */
     int el_file_the;                            /* 是否输出节点平均热应变（同时隐式输出总/机械应变）到 FRD。 */
     int el_file_me;                             /* 是否输出节点平均机械应变到 FRD。 */
@@ -525,6 +527,7 @@ typedef struct CcxStaticResult {
     double *element_axial_stress;       /* 桁架轴向应力，长度 element_count。 */
     double *element_axial_force;        /* 桁架轴向力，长度 element_count。 */
     double *nodal_stress;               /* 节点平均应力，长度 6*node_count。 */
+    double *nodal_section_forces;       /* 梁截面力节点平均，长度 6*node_count，旧内部顺序 [F1,F2,Fax,Mt,M2,M1]，可为 NULL。 */
     double *nodal_strain;               /* 节点平均总应变，长度 6*node_count。 */
     double *nodal_mechanical_strain;    /* 节点平均机械应变，长度 6*node_count。 */
     double *nodal_energy_density;       /* 节点平均机械能量密度，长度 node_count。 */

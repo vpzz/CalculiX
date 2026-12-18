@@ -117,6 +117,7 @@ void ccx_analysis_modal_step_snapshot(CcxModalDynamicStep *step,
     memcpy(step->node_file_nset, spec->node_file_nset,
            sizeof(step->node_file_nset));
     step->el_file_s = spec->el_file_s;
+    step->el_file_section_forces = spec->el_file_section_forces;
     step->el_file_e = spec->el_file_e;
     step->el_file_the = spec->el_file_the;
     step->el_file_me = spec->el_file_me;
@@ -217,6 +218,7 @@ void ccx_analysis_modal_step_apply(CcxAnalysisSpec *target,
     memcpy(target->node_file_nset, step->node_file_nset,
            sizeof(target->node_file_nset));
     target->el_file_s = step->el_file_s;
+    target->el_file_section_forces = step->el_file_section_forces;
     target->el_file_e = step->el_file_e;
     target->el_file_the = step->el_file_the;
     target->el_file_me = step->el_file_me;
@@ -1180,6 +1182,42 @@ int ccx_analysis_validate_model(const CcxModel *model,
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "*EL FILE 的 SDV 输出仅支持材料非线性静力分析");
         return error->code;
+    }
+    if (spec->el_file_section_forces) {
+        if (!spec->el_file_s) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "*EL FILE 的 SECTION FORCES 需要同时请求 S 输出");
+            return error->code;
+        }
+        if (!spec->has_static || spec->has_dynamic ||
+            spec->has_frequency || spec->has_buckle ||
+            spec->has_modal_dynamic || spec->has_steady_state ||
+            spec->has_visco || spec->nlgeom || spec->has_preload ||
+            spec->step_count > 1 ||
+            ccx_model_has_material_nonlinearity(model) ||
+            model->contact_pair_count > 0 || model->tie_count > 0 ||
+            model->pretension.defined) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "*EL FILE 的 SECTION FORCES 仅支持单分析步线性静力"
+                          "（不支持非线性、接触/绑定、预紧或预载组合）");
+            return error->code;
+        }
+        for (i = 0; i < (size_t)model->element_count; ++i) {
+            const CcxElement *beam_element = &model->elements[i];
+            const CcxElementTypeInfo *beam_info;
+
+            if (beam_element->removed) {
+                continue;
+            }
+            beam_info = ccx_element_type_info(beam_element->type);
+            if (beam_info == NULL || beam_info->category != CCX_CATEGORY_BEAM) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "*EL FILE 的 SECTION FORCES 仅支持梁单元，"
+                              "单元 %" PRId64 " 不是梁单元",
+                              beam_element->id);
+                return error->code;
+            }
+        }
     }
     if (model->pretension.defined) {
         if (ccx_model_validate_pretension_section(model, error) != CCX_OK) {
