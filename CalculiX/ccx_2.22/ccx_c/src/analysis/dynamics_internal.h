@@ -86,6 +86,7 @@ void dyn_element_global_dofs(const CcxElement *element, ccx_int *global_dof);
 int dyn_build_beam_geometry(const CcxModel *model, const CcxElement *element, const CcxSection *section, CcxBeamGeometry *geometry, CcxError *error);
 int dyn_element_local_matrices(const CcxModel *model, const CcxElement *element, double *stiffness, double *mass, double *damping, int implicit_solid_mass, double *full_solid_stiffness, CcxError *error);
 int dyn_assemble_element_matrix(const double *local, int local_count, const ccx_int *global_dof, const CcxDynamicSystem *system, CcxSolverEntry **entries, size_t *count, size_t *capacity, double *diagonal, CcxError *error);
+int dyn_assemble_entry(const CcxDynamicSystem *system, ccx_int global_row, ccx_int global_col, double value, CcxSolverEntry **entries, size_t *count, size_t *capacity, CcxError *error);
 int dyn_build_dof_map(const CcxModel *model, const unsigned char *active, const unsigned char *fixed, ccx_int **free_index_out, CcxDofExpansion **expansions_out, ccx_int *free_count_out, CcxError *error);
 int dyn_build_load_set(const CcxModel *model, const CcxDynamicSystem *system, CcxDynamicLoadSet *loads, CcxError *error);
 int dyn_build_load_set_case(const CcxModel *model, const CcxDynamicSystem *system, int load_case, CcxDynamicLoadSet *loads, CcxError *error);
@@ -107,5 +108,7 @@ int ccx_dynamics_model_has_shell_offset(const CcxModel *model);
 int dyn_beam_offset_transform(const CcxBeamGeometry *geometry, const CcxSection *section, double *G, CcxError *error);
 int dyn_build_explicit_mass(const CcxModel *model, const CcxDynamicSystem *system, CcxSolverEntry **entries_out, size_t *entry_count_out, double **diagonal_out, CcxError *error);
 int dyn_solve_mass_acceleration(const CcxDynamicSystem *system, const double *rhs, double *acceleration, CcxError *error);
+int dyn_contact_validate(const CcxModel *model, const CcxAnalysisSpec *spec, CcxError *error);
+int dyn_contact_assemble(const CcxModel *model, CcxDynamicSystem *system, CcxSolverEntry **dash_entries, size_t *dash_count, size_t *dash_capacity, size_t *stiffness_capacity, size_t *initial_stiffness_capacity, CcxError *error);
 
 #endif /* DYNAMICS_INTERNAL_H */

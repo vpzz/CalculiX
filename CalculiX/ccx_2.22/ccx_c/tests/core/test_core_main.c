@@ -124,6 +124,8 @@ int main(int argc, char **argv)
     test_stage124_composite_print_parser();
     test_stage129_section_forces_parser_positive();
     test_stage129_section_forces_parser_errors();
+    test_stage130_contact_damping_parser_positive();
+    test_stage130_contact_damping_parser_errors();
     if (g_failures != 0) {
         fprintf(stderr, "模块测试失败：%d/%d 项检查未通过\n", g_failures,
                 g_checks);

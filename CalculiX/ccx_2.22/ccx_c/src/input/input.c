@@ -509,6 +509,7 @@ static int finish_block(CcxParserState *state)
     case BLOCK_MODAL_DYNAMIC:
     case BLOCK_STEADY_STATE:
     case BLOCK_FRICTION:
+    case BLOCK_CONTACT_DAMPING:
     case BLOCK_CONTACT_PAIR:
     case BLOCK_TIE:
     case BLOCK_TRANSFORM:
@@ -1360,6 +1361,9 @@ static int process_data_line(CcxParserState *state, char *line)
     case BLOCK_FRICTION:
         status = parse_friction_data(state, fields, count);
         break;
+    case BLOCK_CONTACT_DAMPING:
+        status = parse_contact_damping_data(state, fields, count);
+        break;
     case BLOCK_CONTACT_PAIR:
         status = parse_contact_pair_data(state, fields, count);
         break;
@@ -1449,7 +1453,9 @@ static int process_keyword_line(CcxParserState *state, char *line)
     }
     if (!ccx_names_equal(keyword.keyword, "*SURFACE INTERACTION") &&
         !ccx_names_equal(keyword.keyword, "*SURFACE BEHAVIOR") &&
-        !ccx_names_equal(keyword.keyword, "*FRICTION")) {
+        !ccx_names_equal(keyword.keyword, "*FRICTION") &&
+        !ccx_names_equal(keyword.keyword, "*CONTACT DAMPING") &&
+        !ccx_names_equal(keyword.keyword, "*CONTACTDAMPING")) {
         state->active_interaction = CCX_INDEX_NONE;
     }
     if (ccx_names_equal(keyword.keyword, "*NODE")) {
@@ -1574,6 +1580,9 @@ static int process_keyword_line(CcxParserState *state, char *line)
         status = handle_surface_behavior(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*FRICTION")) {
         status = handle_friction(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*CONTACT DAMPING") ||
+               ccx_names_equal(keyword.keyword, "*CONTACTDAMPING")) {
+        status = handle_contact_damping(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*CONTACT PAIR")) {
         status = handle_contact_pair(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*TIE")) {

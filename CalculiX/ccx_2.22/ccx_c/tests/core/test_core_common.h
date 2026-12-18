@@ -161,5 +161,7 @@ void test_stage123_transform_parser(void);
 void test_stage124_composite_print_parser(void);
 void test_stage129_section_forces_parser_positive(void);
 void test_stage129_section_forces_parser_errors(void);
+void test_stage130_contact_damping_parser_positive(void);
+void test_stage130_contact_damping_parser_errors(void);
 
 #endif /* TEST_CORE_COMMON_H */

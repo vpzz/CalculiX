@@ -289,6 +289,87 @@ int parse_friction_data(CcxParserState *state, char *fields[], int count)
 }
 
 /*
+ * 解析 *CONTACT DAMPING 的唯一数据行，要求恰好一个非负有限法向阻尼系数。
+ * state：解析器状态；fields：数据字段；count：字段数量。
+ * 返回值：成功返回 CCX_OK，字段数量或数值非法返回错误码；成功时把阻尼系数
+ * 与处理关键字时保存的 TANGENTFRACTION 写入当前相互作用。
+ */
+int parse_contact_damping_data(CcxParserState *state, char *fields[],
+                               int count)
+{
+    double damping;
+    int status;
+
+    if (state->active_interaction == CCX_INDEX_NONE) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*CONTACT DAMPING 前缺少 *SURFACE INTERACTION");
+        return state->error->code;
+    }
+    if (count != 1 || !ccx_parse_double(fields[0], &damping) ||
+        damping < 0.0) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*CONTACT DAMPING 需要且只能给出一个非负有限"
+                      "法向阻尼系数");
+        return state->error->code;
+    }
+    status = ccx_model_set_contact_damping(
+        state->model, state->active_interaction, damping,
+        state->contact_damping_tangent_fraction, state->error);
+    stamp_error_line(state);
+    return status;
+}
+
+/*
+ * 处理 *CONTACT DAMPING 关键字：要求位于所有 *STEP 之前且紧跟当前
+ * *SURFACE INTERACTION 作用域，仅支持 TANGENTFRACTION=非负实数选项，
+ * 拒绝同一相互作用重复定义和未知选项。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，位置、选项或重复定义非法返回相应错误码。
+ */
+int handle_contact_damping(CcxParserState *state, const CcxKeyword *keyword)
+{
+    static const char *const allowed[] = {"TANGENTFRACTION"};
+    const char *fraction_text;
+    double fraction = 0.0;
+    int status;
+
+    if (state->spec->has_step) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*CONTACT DAMPING 必须位于 *STEP 之前");
+        return state->error->code;
+    }
+    if (state->active_interaction == CCX_INDEX_NONE) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*CONTACT DAMPING 前缺少 *SURFACE INTERACTION");
+        return state->error->code;
+    }
+    if (state->model->interactions[state->active_interaction]
+            .contact_damping_defined) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "相互作用重复定义 *CONTACT DAMPING：%s",
+                      state->model->interactions[state->active_interaction]
+                          .name);
+        return state->error->code;
+    }
+    status = validate_options(keyword, allowed,
+                              sizeof(allowed) / sizeof(allowed[0]), state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    fraction_text = find_option(keyword, "TANGENTFRACTION");
+    if (fraction_text != NULL &&
+        (!ccx_parse_double(fraction_text, &fraction) ||
+         fraction < 0.0)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*CONTACT DAMPING 的 TANGENTFRACTION 必须为非负有限数");
+        return state->error->code;
+    }
+    state->contact_damping_tangent_fraction = fraction;
+    begin_block(state, BLOCK_CONTACT_DAMPING);
+    return CCX_OK;
+}
+
+/*
  * 比较两个文本在忽略空白字符后是否相同（大小写不敏感）。
  * left、right：待比较文本。两者都只含字母、空格时可作为接触类型名称的
  * 宽松比较，返回 1 表示相同，否则返回 0。

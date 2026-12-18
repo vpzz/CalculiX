@@ -757,6 +757,63 @@ static void dyn_dof_terms(const ccx_int *free_index,
 }
 
 /*
+ * 把一个整体自由度行列条目经自由度映射展开并追加到自由方程稀疏矩阵。
+ * system：动力学自由度映射；global_row、global_col：整体自由度索引；
+ * value：整体自由度空间条目值；entries、count、capacity：目标稀疏条目状态；
+ * error：错误对象。函数按依赖自由度展开系数生成全部自由方程条目，
+ * 固定或不活动自由度不生成条目。返回值：成功返回 CCX_OK，
+ * 内存不足返回 CCX_ERR_MEMORY。
+ */
+int dyn_assemble_entry(const CcxDynamicSystem *system, ccx_int global_row,
+                       ccx_int global_col, double value,
+                       CcxSolverEntry **entries, size_t *count,
+                       size_t *capacity, CcxError *error)
+{
+    CcxDofTerm single_row;
+    CcxDofTerm single_col;
+    const CcxDofTerm *row_terms;
+    const CcxDofTerm *col_terms;
+    int row_count;
+    int col_count;
+    int i;
+    int j;
+    int status;
+
+    if (value == 0.0) {
+        return CCX_OK;
+    }
+    if (global_row < 0 || global_row >= system->global_dof_count ||
+        global_col < 0 || global_col >= system->global_dof_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "动力学条目引用了不存在的整体自由度");
+        return error->code;
+    }
+    dyn_dof_terms(system->free_index, system->expansions, global_row,
+                  &single_row, &row_terms, &row_count);
+    if (row_count == 0) {
+        return CCX_OK;
+    }
+    dyn_dof_terms(system->free_index, system->expansions, global_col,
+                  &single_col, &col_terms, &col_count);
+    if (col_count == 0) {
+        return CCX_OK;
+    }
+    for (i = 0; i < row_count; ++i) {
+        for (j = 0; j < col_count; ++j) {
+            double transformed = value * row_terms[i].coefficient *
+                                 col_terms[j].coefficient;
+            status = dyn_append_entry(entries, count, capacity,
+                                      row_terms[i].index,
+                                      col_terms[j].index, transformed, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+        }
+    }
+    return CCX_OK;
+}
+
+/*
  * 把一个整体自由度空间载荷向量按自由度映射装配到自由方程空间。
  * external：整体载荷向量，允许为 NULL；free_vector：自由方程载荷向量；
  * global_dof：局部到整体自由度映射；local_load：局部载荷；

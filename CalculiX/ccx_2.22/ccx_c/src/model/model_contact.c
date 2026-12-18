@@ -1069,6 +1069,47 @@ int ccx_model_set_friction(CcxModel *model, ccx_int interaction_index,
 }
 
 /*
+ * 为相互作用保存 *CONTACT DAMPING 的法向阻尼系数与切向比例。
+ * model：模型；interaction_index：相互作用索引；damping：非负有限法向
+ * 阻尼系数；tangent_fraction：非负有限切向阻尼相对法向比例；
+ * error：错误对象。同一相互作用重复定义、索引无效或数值非法时返回错误码；
+ * 成功时置位定义标志并写入两个阻尼字段。
+ */
+int ccx_model_set_contact_damping(CcxModel *model, ccx_int interaction_index,
+                                  double damping,
+                                  double tangent_fraction, CcxError *error)
+{
+    CcxSurfaceInteraction *interaction;
+
+    if (model == NULL || interaction_index < 0 ||
+        interaction_index >= model->interaction_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "接触阻尼相互作用索引无效");
+        return error->code;
+    }
+    interaction = &model->interactions[interaction_index];
+    if (interaction->contact_damping_defined) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "相互作用重复定义 *CONTACT DAMPING：%s",
+                      interaction->name);
+        return error->code;
+    }
+    if (!isfinite(damping) || damping < 0.0) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "*CONTACT DAMPING 法向阻尼系数必须为非负有限数");
+        return error->code;
+    }
+    if (!isfinite(tangent_fraction) || tangent_fraction < 0.0) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "*CONTACT DAMPING 的 TANGENTFRACTION 必须为非负有限数");
+        return error->code;
+    }
+    interaction->contact_damping_defined = 1;
+    interaction->contact_damping = damping;
+    interaction->contact_damping_tangent_fraction = tangent_fraction;
+    return CCX_OK;
+}
+
+/*
  * 按指定接触类型与 ADJUST 参数向模型加入接触对。
  * model：模型；slave_surface、master_surface：从面和主面索引；
  * interaction_name：相互作用名称；type：1 节点面，2 面面；

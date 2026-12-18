@@ -509,10 +509,16 @@ int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
                       "当前阶段动力学不支持非线性弹簧 (*SPRING,NONLINEAR)");
         return error->code;
     }
-    if (model->contact_pair_count > 0 || model->tie_count > 0) {
+    if (model->tie_count > 0) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "当前阶段动力学不支持接触或绑定");
+                      "当前阶段动力学不支持 *TIE 绑定");
         return error->code;
+    }
+    if (model->contact_pair_count > 0) {
+        status = dyn_contact_validate(model, spec, error);
+        if (status != CCX_OK) {
+            return status;
+        }
     }
     if (spec->temperature_count > 0) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
@@ -674,6 +680,14 @@ int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
                 system.lumped_global[global_dof[local_i]] +=
                     local_mass[local_i * local_count + local_i] * scale;
             }
+        }
+    }
+    if (model->contact_pair_count > 0) {
+        status = dyn_contact_assemble(
+            model, &system, &dash_entries, &dash_count, &dash_capacity,
+            &k_capacity, &initial_k_capacity, error);
+        if (status != CCX_OK) {
+            goto cleanup;
         }
     }
     status = dyn_combine_entries(

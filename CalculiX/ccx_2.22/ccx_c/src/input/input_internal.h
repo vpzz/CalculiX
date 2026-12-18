@@ -89,6 +89,7 @@ typedef enum CcxBlock {
     BLOCK_SURFACE_INTERACTION,
     BLOCK_SURFACE_BEHAVIOR,
     BLOCK_FRICTION,
+    BLOCK_CONTACT_DAMPING,
     BLOCK_CONTACT_PAIR,
     BLOCK_TIE,
     BLOCK_COUPLING,
@@ -209,6 +210,7 @@ typedef struct CcxParserState {
     ccx_int active_surface;                               /* 当前 *SURFACE 索引，无则为 -1。 */
     ccx_int active_interaction;                           /* 当前接触相互作用索引，无则为 -1。 */
     int surface_behavior_mode;                            /* 当前 *SURFACE BEHAVIOR：1 线性，2 HARD，3 指数，4 TIED，5 TABULAR。 */
+    double contact_damping_tangent_fraction;              /* 当前 *CONTACT DAMPING 的 TANGENTFRACTION 值。 */
     char contact_interaction[CCX_NAME_MAX];                /* 当前接触对引用的相互作用名。 */
     int contact_pair_type;                                 /* 当前接触对类型：1 节点面，2 面面。 */
     int contact_adjust_mode;                               /* 当前接触对 ADJUST 模式：0 无，1 数值，2 节点集。 */
@@ -366,6 +368,8 @@ int parse_equation_data(CcxParserState *state, char *fields[], int count);
 int parse_surface_data(CcxParserState *state, char *fields[], int count);
 int parse_surface_behavior_data(CcxParserState *state, char *fields[], int count);
 int parse_friction_data(CcxParserState *state, char *fields[], int count);
+int parse_contact_damping_data(CcxParserState *state, char *fields[],
+                               int count);
 int parse_contact_pair_data(CcxParserState *state, char *fields[], int count);
 int parse_tie_data(CcxParserState *state, char *fields[], int count);
 int parse_kinematic_data(CcxParserState *state, char *fields[], int count);
@@ -439,6 +443,7 @@ int handle_surface(CcxParserState *state, const CcxKeyword *keyword);
 int handle_surface_interaction(CcxParserState *state, const CcxKeyword *keyword);
 int handle_surface_behavior(CcxParserState *state, const CcxKeyword *keyword);
 int handle_friction(CcxParserState *state, const CcxKeyword *keyword);
+int handle_contact_damping(CcxParserState *state, const CcxKeyword *keyword);
 int handle_contact_pair(CcxParserState *state, const CcxKeyword *keyword);
 int handle_clearance(CcxParserState *state, const CcxKeyword *keyword);
 int handle_tie(CcxParserState *state, const CcxKeyword *keyword);

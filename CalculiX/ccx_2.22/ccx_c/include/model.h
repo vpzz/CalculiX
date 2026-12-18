@@ -605,6 +605,9 @@ typedef struct CcxSurfaceInteraction {
     int friction_defined;             /* 是否已定义 *FRICTION。 */
     double friction_coefficient;      /* 库仑摩擦系数。 */
     double friction_stiffness;        /* 切向罚刚度，0 表示取法向刚度。 */
+    int contact_damping_defined;      /* 是否已定义 *CONTACT DAMPING。 */
+    double contact_damping;           /* 法向接触阻尼系数（旧程序 elcon(5,1)）。 */
+    double contact_damping_tangent_fraction; /* 切向阻尼相对法向比例 TANGENTFRACTION。 */
 } CcxSurfaceInteraction;
 
 /*
@@ -1274,6 +1277,9 @@ int ccx_model_set_surface_behavior_tied_stiffness(CcxModel *model,
                                                   ccx_int interaction_index,
                                                   double normal_stiffness,
                                                   CcxError *error);
+int ccx_model_set_contact_damping(CcxModel *model, ccx_int interaction_index,
+                                  double damping,
+                                  double tangent_fraction, CcxError *error);
 int ccx_model_set_friction(CcxModel *model, ccx_int interaction_index,
                            double friction_coefficient,
                            double friction_stiffness, CcxError *error);

@@ -974,3 +974,9 @@
 - 支持范围：仅单分析步线性静力（非 `NLGEOM`、无材料非线性、无接触/绑定、无预紧、无预载/多步）的梁模型，全部非删除单元必须为 B31/B32/B31R/B32R；支持 RECT/CIRC/PIPE/BOX、既有 `OFFSET1/OFFSET2`、温度载荷和重力/离心等效节点力。
 - 未实现/明确拒绝：`*EL FILE,SECTION FORCES` 不输出积分点截面力（仅节点平均 FRD `STRESS` 块，DAT 梁积分点应力仍为既有单点轴向应力路径）；不实现旧程序自动追加的 `ERROR` 应力误差估计块；`GLOBAL` 选项、稳态/动力/模态/屈曲/非线性路径、非梁单元、SECTION FORCES 与 `OUTPUT=3D` 互斥及无 `S` 组合明确报错。
 - 官方跳过原因：`simplebeampipe5` 仅比较 `DISP` 与 `STRESS`，不比较缺失的 `ERROR` 块；`boxprofile2` 人工核对通过但参考 `SYY` 与解析偏差最大约 2.5%（旧三维展开 BOX 截面切向积分近似），未放宽新算例容差接入；`simplebeam` 因重复 `*EL PRINT` 与 DAT 50 点三维展开应力不可比、`section` 为 `NLGEOM`、`truss2` 为桁架、`simplebeampipe4` 仅 `*EL PRINT S` 记录跳过；未实现重启动、子模型、子结构。
+
+## 阶段130 接触阻尼与隐式动力接触限制
+
+- 支持范围：`*CONTACT DAMPING` 严格解析（一行一个非负有限法向阻尼系数、`TANGENTFRACTION` 非负有限、缺省 0、同一相互作用仅一次、多相互作用独立）；隐式 `*DYNAMIC` 仅支持三维实体 `TYPE=NODE TO SURFACE` 非 TIED、无 `*FRICTION`、无 `*TIE`、无预载的接触对，接触按参考构型零位移线性化切线刚度与阻尼描述，压力-过盈规律覆盖 LINEAR/HARD/EXPONENTIAL/线性扩展/TABULAR；`*EQUATION` 依赖自由度经动力自由度映射展开。
+- 明确拒绝/未实现：`*DYNAMIC,EXPLICIT` 与任何接触、`*TIE`、TIED 接触对、`TYPE=SURFACE TO SURFACE`、`*FRICTION`、二维/轴对称接触、含接触的预载动力（解析器先拒绝静力接触后第二分析步，动力入口保留防御检查）；既有 NLGEOM、材料非线性、非线性弹簧、温度、非零边界、TRANSFORM、C3D8I、薄膜、模态/屈曲/稳态限制保持；接触阻尼仅用于隐式动力矩阵，静力分析定义后无阻尼效应；不把参考构型接触压力常数项加入外部载荷；本阶段不输出动力接触状态/接触能，不置位 `is_contact_nonlinear`。
+- 官方跳过原因：`contdamp1/2/3` 仅比较 DAT 位移/速度块，不比较旧参考 FRD `ENER`（旧参考 FRD 含接触辅助单元几何且本阶段未输出动力接触能）；未实现重启动、子模型、子结构。

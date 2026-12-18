@@ -167,3 +167,16 @@ for CASE in beamimpdy1 beamimpdy1nodirect beamimpdy2; do
         "$OFFICIAL_TEST_DIR/$CASE.dat.ref" "$OUTPUT_DIR/$CASE.dat" \
         "$OFFICIAL_TEST_DIR/$CASE.frd.ref" "$OUTPUT_DIR/$CASE.frd"
 done
+
+# 阶段130：隐式动力接触阻尼 contdamp1/contdamp2/contdamp3 的 DAT U/V 块。
+for CASE in contdamp1 contdamp2 contdamp3; do
+    OUTPUT_DIR="$PROJECT_DIR/tests/output/dynamics/$CASE"
+    rm -rf "$OUTPUT_DIR"
+    mkdir -p "$OUTPUT_DIR"
+    (
+        cd "$OUTPUT_DIR"
+        "$CCX_C" "$OFFICIAL_TEST_DIR/$CASE.inp" > run.log
+    )
+    python3 "$SCRIPT_DIR/compare_contact_damping_examples.py" "$CASE" \
+        "$OFFICIAL_TEST_DIR/$CASE.dat.ref" "$OUTPUT_DIR/$CASE.dat"
+done

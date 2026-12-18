@@ -66,6 +66,7 @@ COMMON_SOURCES = \
 	src/contact/contact_surface.c \
 	src/analysis/dynamics.c \
 	src/analysis/dynamics_system.c \
+	src/analysis/dynamics_contact.c \
 	src/analysis/dynamics_state.c \
 	src/solver/solver_spooles.c \
 	src/solver/solver_arpack.c \
@@ -180,6 +181,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_stage123.c \
 	tests/core/test_core_stage124.c \
 	tests/core/test_core_stage129.c \
+	tests/core/test_core_stage130.c \
 	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_HEADER = tests/solids/test_solids_common.h
@@ -356,6 +358,7 @@ DYNAMICS_TEST_SOURCES = \
 	tests/dynamics/test_dynamics_stage120.c \
 	tests/dynamics/test_dynamics_stage121.c \
 	tests/dynamics/test_dynamics_stage122.c \
+	tests/dynamics/test_dynamics_stage130.c \
 	tests/dynamics/test_dynamics_main.c
 DYNAMICS_TEST_BIN = $(TEST_DIR)/test_dynamics
 BEAM_SECTION_TEST_SOURCE = tests/beam_section/test_beam_section.c

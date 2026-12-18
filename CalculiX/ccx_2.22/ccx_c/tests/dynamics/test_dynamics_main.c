@@ -103,6 +103,10 @@ int main(int argc, char *argv[])
     test_stage122_c3d20r_implicit_mass();
     test_stage122_c3d20r_implicit_dynamic();
     test_stage122_adaptive_and_rayleigh();
+    test_stage130_contact_damping_response();
+    test_stage130_contact_stiffness_laws();
+    test_stage130_static_contact_damping_ignored();
+    test_stage130_contact_damping_errors();
     if (g_dyn_failures == 0) {
         printf("结构动力学测试通过：%d 项检查\n", g_dyn_checks);
     } else {

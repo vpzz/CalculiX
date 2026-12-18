@@ -1062,3 +1062,9 @@
 - 截面力定义：由梁单元局部（经整体刚度与整体位移变换）节点内力扣除温度等效节点载荷得到弹性节点内力；按截面重心偏移 `r=(0,r1,r2)` 的 `T^{-T}` 逆变换得到重心轴局部节点力 `[Fax,F1,F2,Mt,M1,M2]`，其中 `Mt_c=Mt+r2*F1-r1*F2`、`M1_c=M1-r2*Fax`、`M2_c=M2+r1*Fax`；首节点截面力取负、末节点取正，B32 中间节点取两端截面力算术平均，多单元共享节点按单元贡献平均（与旧 `map3dto1d2d`/外推平均语义一致）。
 - FRD 映射：旧程序 `SECTION FORCES` 复用 `STRESS` 六分量块，分量顺序为 `SXX=F1`（局部 1 方向剪力）、`SYY=F2`（局部 2 方向剪力）、`SZZ=Fax`（轴向力）、`SXY=Mt`（扭矩）、`SYZ=M1`（绕局部 1 弯矩）、`SZX=M2`（绕局部 2 弯矩）；内部存储顺序沿用 `[F1,F2,Fax,Mt,M2,M1]`，`write_frd_stress` 通过既有 `icomptensor` 等价交换输出后 4/5 分量。
 - 物理核对：`simplebeampipe5` B32R PIPE 悬臂在端部横向载荷下 `SXX≈-1`、`SZX≈z` 与参考一致，DISP 因本实现原生 Timoshenko 梁与旧三维展开体差异约 1.2%（沿用既有 pipe 算例 2% 容差）；约束热膨胀截面力等于 `-EAαΔT`，自由热膨胀为零；OFFSET 轴向载荷产生 `M2=+r1*Fax` 偏心弯矩，重力一致节点力下截面力与单元节点力平衡。
+
+## 阶段130 接触阻尼与隐式动力接触物理与数值约定
+
+- 接触刚度线性化：在零位移参考构型（小位移线性化）由既有接触评估 `contact_evaluate_node_law` 给出激活从节点的压力-过盈切线 `K_n=d p/d(-g)`（LINEAR 为 `K`，线性扩展为 arctan 规律切线，EXPONENTIAL 为 `beta*p`，TABULAR 为零过盈处表格斜率，HARD 按既有默认线性刚度），局部切线以从节点符号 +1、主面节点符号 `-weights` 按 `signs[i]*signs[j]*area*tangent_relative[a][c]` 装配；仅激活从节点贡献，分离节点为零。`K_c` 加入动力刚度与隐式初始加速度使用的完全初始刚度。参考构型初始接触压力常数项不加入外部载荷，接触按切线描述（官方 `contdamp` 的 `K=1e-10, σ∞=1e-12` 下常数项量级可忽略）。
+- 接触阻尼线性化：按旧程序 `springdamp_n2f.f` 在参考几何上取 `D_rel = area*c*(n⊗n) + (tf>0 ? area*c*tf*(I-n⊗n) : 0)`，其中 `c=elcon(5,1)=*CONTACT DAMPING` 法向阻尼系数，`tf=elcon(8,1)=TANGENTFRACTION`，`area` 为既有接触评估的有效从节点面积（含主面局部 Jacobian 回退），`n` 为投影主面单位法向；局部节点块按 `signs[i]*signs[j]*D_rel` 装配，经动力学自由度映射（含 `*EQUATION` 展开）写入 `dash_entries` 并在 `mass*alpha + stiffness*beta + dash*1` 组合前合并，因此 HHT/Newmark 有效矩阵包含接触阻尼且 Rayleigh beta 作用于总刚度。`tf=0` 仅法向阻尼，`c=0` 无阻尼，未定义 `*CONTACT DAMPING` 仅有接触刚度。
+- 激活判据与官方数值：沿用既有 `contact_normal_activation_tolerance`（LINEAR 为 `1e-10*(1+|x|)`，线性扩展为 `c0*sqrt(area)`，指数为 `c0`，表格为 `1e-3*sqrt(area)`，零原始面积时扩展/表格取 `1e-10`），`contdamp1` 零间隙与 `contdamp2/3` 过盈 `gap=-0.1` 均激活。`contdamp1` 面积 0.04、`c=2.5e-4` 得 `area*c=1e-5` 法向阻尼；`contdamp2/3` 面积 0.2、主面法向 y、`c=5e-5`、`tf=1` 得 `area*c*tf=1e-5` 切向 x 阻尼，均与 `dashpot5` 等效；DAT 位移/速度 20 块与官方参考最大绝对/相对差 0。

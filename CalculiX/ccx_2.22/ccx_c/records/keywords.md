@@ -467,3 +467,8 @@
 - `*EL FILE,SECTION FORCES`：新增无值选项（兼容 `SECTIONFORCES`），仅允许线性静力分析步，与 `OUTPUT=3D` 互斥，必须配合数据行 `S`；数据行 `S`、`NOE`、`FREQUENCY=` 及既有 `*EL FILE` 分量规则保持，`NOE` 与 `S`/`E`/`ME` 组合可用；非梁单元、非静力/`NLGEOM`/`*VISCO` 和非法选项明确报错。
 - `*NODE FILE,OUTPUT=2D`：非稳态分析步接受 `OUTPUT=2D`（与既有 `OUTPUT=3D` 并存）；稳态频响步仍仅接受 `OUTPUT=3D`，保持既有错误语义。
 - `*EL FILE,OUTPUT=2D`：仅在同时请求 `SECTION FORCES` 时接受并与 `OUTPUT=3D` 互斥；其余非稳态与稳态 `*EL FILE` 的 `OUTPUT=2D` 保持既有 `OUTPUT=3D` 报错，既有 `*EL FILE` 解析/输出回归不变。
+
+## 阶段130 `*CONTACT DAMPING` 关键字更新
+
+- `*CONTACT DAMPING`（兼容无空格别名 `*CONTACTDAMPING`）：必须位于所有 `*STEP` 之前且前有 `*SURFACE INTERACTION`，作用于当前活动相互作用；仅支持大小写不敏感选项 `TANGENTFRACTION=实数`（缺省 0，要求非负有限，空值/非数值/负值/非有限/未知选项/重复选项明确报错）；数据行严格要求恰好一行一个非负有限法向阻尼系数（缺失/多行/多字段/非数值/负数/非有限明确报错，第二行按重复定义报错）；同一相互作用重复定义报错，不同相互作用可分别定义；字段保存到 `CcxSurfaceInteraction`。关键字在静力接触分析中允许定义但不施加阻尼。
+- 隐式 `*DYNAMIC` 接触组合规则：新增支持三维实体 `TYPE=NODE TO SURFACE`、非 TIED、无 `*FRICTION`、无 `*TIE`、无预载的接触对线性化刚度与接触阻尼；`*DYNAMIC,EXPLICIT`、`*TIE`、TIED 接触对、`TYPE=SURFACE TO SURFACE`、`*FRICTION`、二维/轴对称接触与含接触预载动力明确报错；既有 `*DYNAMIC` 的 NLGEOM、材料非线性、非线性弹簧、温度、非零边界、TRANSFORM、C3D8I、薄膜、模态/屈曲/稳态等组合限制保持。历史关键字表原文保留。
