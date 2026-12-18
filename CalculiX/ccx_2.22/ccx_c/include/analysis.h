@@ -278,6 +278,18 @@ typedef struct CcxSolidSectionChange {
 } CcxSolidSectionChange;
 
 /*
+ * 第二线性静力步 *INITIAL STRAIN INCREASE 记录。
+ * element_index 为单元数组索引；integration_point 为从 0 开始的积分点序号；
+ * values 为六个初始塑性应变增量，按输入顺序累加到第二静力步模型副本，
+ * 不修改第一静力步使用的原始初始塑性应变。
+ */
+typedef struct CcxInitialStrainIncrease {
+    ccx_int element_index;            /* 单元数组索引。 */
+    int integration_point;            /* 从 0 开始的积分点序号。 */
+    double values[6];                 /* 六分量应变增量。 */
+} CcxInitialStrainIncrease;
+
+/*
  * *SECTION PRINT 截面力/力矩统计输出请求。
  * name 为 NAME 选项给出的请求名称（用于标识和重复检查，不直接写入输出标题）；
  * surface 为 SURFACE 选项的表面名称，surface_index 为解析时解析到的模型表面
@@ -459,6 +471,9 @@ typedef struct CcxAnalysisSpec {
     int preload_from_static;                    /* 第一分析步是否为静力步并已保存快照。 */
     int static_two_step;                        /* 当前输入是否为两步线性静力序列。 */
     int output_step_number;                     /* 静力输出步号，0 表示默认第 1 步。 */
+    CcxInitialStrainIncrease *initial_strain_increases; /* 第二静力步初始塑性应变增量数组。 */
+    ccx_int initial_strain_increase_count;      /* 初始塑性应变增量记录数量。 */
+    size_t initial_strain_increase_capacity;    /* 初始塑性应变增量数组容量。 */
     CcxSolidSectionChange *solid_section_changes; /* 当前步实体截面材料修改请求数组。 */
     ccx_int solid_section_change_count;         /* 实体截面材料修改请求数量。 */
     size_t solid_section_change_capacity;       /* 实体截面材料修改请求容量。 */
@@ -688,6 +703,9 @@ int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
 int ccx_analysis_validate_model(const CcxModel *model,
                                 const CcxAnalysisSpec *spec,
                                 CcxError *error);
+int ccx_analysis_validate_initial_plastic_strain(const CcxModel *model,
+                                                 const CcxAnalysisSpec *spec,
+                                                 CcxError *error);
 int ccx_analysis_validate_rigid_nlgeom(const CcxModel *model,
                                        const CcxAnalysisSpec *spec,
                                        CcxError *error);
@@ -797,9 +815,12 @@ int ccx_analysis_spec_add_section_print(CcxAnalysisSpec *spec,
                                         CcxError *error);
 void ccx_analysis_spec_clear_section_prints(CcxAnalysisSpec *spec);
 int ccx_analysis_spec_add_solid_section_change(CcxAnalysisSpec *spec,
-                                               const char *elset,
-                                               const char *material,
-                                               CcxError *error);
+                                              const char *elset,
+                                              const char *material,
+                                              CcxError *error);
+int ccx_analysis_spec_add_initial_strain_increase(
+    CcxAnalysisSpec *spec, ccx_int element_index, int integration_point,
+    const double values[6], CcxError *error);
 void ccx_steady_state_result_init(CcxSteadyStateResult *result);
 void ccx_steady_state_result_free(CcxSteadyStateResult *result);
 

@@ -155,5 +155,9 @@ void test_stage134_load_persistence_and_addition(void);
 void test_stage134_boundary_op_new_solve(void);
 void test_stage134_two_step_output(void);
 void test_stage134_solver_change_errors(void);
+void test_stage137_free_expansion_and_zero(void);
+void test_stage137_constrained_analytic_stress(void);
+void test_stage137_two_step_accumulation_and_output(void);
+void test_stage137_unsupported_combinations(void);
 
 #endif /* TEST_SOLIDS_COMMON_H */

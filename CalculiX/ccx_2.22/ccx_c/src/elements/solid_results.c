@@ -5,18 +5,23 @@
 #include "solid_internal.h"
 
 /*
- * 计算实体单元全部积分点的总应变和应力。
+ * 计算实体单元全部积分点的总应变、机械应变和应力，并可选扣除积分点
+ * 初始塑性应变。
  * geometry：实体单元几何；material：线弹性材料；nodal_displacement：节点位移；
- * nodal_temperature_change：节点温差；points：输出积分点结果数组；
- * point_capacity：输出数组容量；point_count：输出实际积分点数；error：错误对象。
+ * nodal_temperature_change：节点温差；initial_plastic_strain：按积分点顺序
+ * 排列的六分量初始塑性应变数组，允许为 NULL 表示无初始塑性应变；points：
+ * 输出积分点结果数组；point_capacity：输出数组容量；point_count：输出实际
+ * 积分点数；error：错误对象。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ * 机械应变定义为总应变减热应变再减初始塑性应变，应力由该机械应变经材料
+ * 矩阵计算；总应变与热应变本身保持不变。
  */
-int ccx_solid_integration_results(const CcxSolidGeometry *geometry,
-                                  const CcxMaterial *material,
-                                  const double nodal_displacement[],
-                                  const double nodal_temperature_change[],
-                                  CcxSolidPointResult *points, int point_capacity,
-                                  int *point_count, CcxError *error)
+int ccx_solid_integration_results_initial_strain(
+    const CcxSolidGeometry *geometry, const CcxMaterial *material,
+    const double nodal_displacement[],
+    const double nodal_temperature_change[],
+    const double *initial_plastic_strain, CcxSolidPointResult *points,
+    int point_capacity, int *point_count, CcxError *error)
 {
     const CcxQuadratureRule *rule;
     CcxSolidShape shape;
@@ -110,6 +115,10 @@ int ccx_solid_integration_results(const CcxSolidGeometry *geometry,
         }
         for (i = 0; i < CCX_SOLID_COMPONENTS; ++i) {
             mechanical_strain[i] = result->strain[i] - thermal_strain[i];
+            if (initial_plastic_strain != NULL) {
+                mechanical_strain[i] -=
+                    initial_plastic_strain[point * CCX_SOLID_COMPONENTS + i];
+            }
             result->mechanical_strain[i] = mechanical_strain[i];
         }
         for (i = 0; i < CCX_SOLID_COMPONENTS; ++i) {
@@ -157,6 +166,25 @@ int ccx_solid_integration_results(const CcxSolidGeometry *geometry,
     }
     *point_count = rule->point_count;
     return CCX_OK;
+}
+
+/*
+ * 计算实体单元全部积分点的总应变和应力（无初始塑性应变）。
+ * geometry：实体单元几何；material：线弹性材料；nodal_displacement：节点位移；
+ * nodal_temperature_change：节点温差；points：输出积分点结果数组；
+ * point_capacity：输出数组容量；point_count：输出实际积分点数；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_solid_integration_results(const CcxSolidGeometry *geometry,
+                                  const CcxMaterial *material,
+                                  const double nodal_displacement[],
+                                  const double nodal_temperature_change[],
+                                  CcxSolidPointResult *points, int point_capacity,
+                                  int *point_count, CcxError *error)
+{
+    return ccx_solid_integration_results_initial_strain(
+        geometry, material, nodal_displacement, nodal_temperature_change,
+        NULL, points, point_capacity, point_count, error);
 }
 
 /*

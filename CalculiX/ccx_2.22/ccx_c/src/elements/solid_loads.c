@@ -1026,3 +1026,84 @@ int ccx_solid_thermal_load(const CcxSolidGeometry *geometry,
     }
     return CCX_OK;
 }
+
+/*
+ * 计算积分点初始塑性应变产生的等效节点载荷 ∫ B^T C ε0 dV。
+ * geometry：实体单元几何；material：线弹性材料；point_strain：按积分点
+ * 顺序排列的六分量初始塑性应变数组（长度 6*积分点数）；load：输出节点力
+ * 数组，函数内先清零；error：错误对象。
+ * 返回值：成功返回 CCX_OK；输入无效、单元无积分规则或形状/材料矩阵求值
+ * 失败返回相应错误码。
+ */
+int ccx_solid_initial_strain_load(const CcxSolidGeometry *geometry,
+                                  const CcxMaterial *material,
+                                  const double *point_strain,
+                                  double *load, CcxError *error)
+{
+    const CcxQuadratureRule *rule;
+    CcxSolidShape shape;
+    double d_matrix[36];
+    double b_matrix[CCX_SOLID_COMPONENTS][CCX_MAX_ELEMENT_DOFS];
+    double initial_stress[CCX_SOLID_COMPONENTS];
+    double volume_weight;
+    double radius = 0.0;
+    double point_coordinates[3];
+    double point_temperature;
+    int dof_count;
+    int point;
+    int i;
+    int j;
+    int k;
+    int status;
+
+    if (geometry == NULL || material == NULL || point_strain == NULL ||
+        load == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "初始塑性应变载荷输入为空");
+        return error->code;
+    }
+    rule = ccx_solid_quadrature(geometry->type);
+    if (rule == NULL) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "实体单元没有积分规则");
+        return error->code;
+    }
+    dof_count = geometry->node_count * geometry->dof_per_node;
+    memset(load, 0, (size_t)dof_count * sizeof(*load));
+    for (point = 0; point < rule->point_count; ++point) {
+        status = ccx_solid_shape_evaluate(geometry, &rule->points[point],
+                                          &shape, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        status = solid_integration_measure(geometry, &shape,
+                                           rule->points[point].weight,
+                                           &volume_weight, &radius, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        solid_point_coordinates(geometry, &shape, point_coordinates);
+        point_temperature = solid_point_temperature(
+            geometry, &shape, point);
+        status = solid_material_matrix(geometry, material, point_temperature,
+                                       point_coordinates, d_matrix, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        for (i = 0; i < CCX_SOLID_COMPONENTS; ++i) {
+            initial_stress[i] = 0.0;
+            for (j = 0; j < CCX_SOLID_COMPONENTS; ++j) {
+                initial_stress[i] +=
+                    d_matrix[i * CCX_SOLID_COMPONENTS + j] *
+                    point_strain[point * CCX_SOLID_COMPONENTS + j];
+            }
+        }
+        build_b_matrix(geometry, &shape, radius, b_matrix);
+        for (j = 0; j < dof_count; ++j) {
+            for (k = 0; k < CCX_SOLID_COMPONENTS; ++k) {
+                load[j] +=
+                    b_matrix[k][j] * initial_stress[k] * volume_weight;
+            }
+        }
+    }
+    return CCX_OK;
+}

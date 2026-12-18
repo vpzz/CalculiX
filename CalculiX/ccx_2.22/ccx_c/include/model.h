@@ -728,6 +728,20 @@ typedef struct CcxIdSet {
 } CcxIdSet;
 
 /*
+ * 单元积分点初始塑性应变记录。
+ * element_index 为从 0 开始的单元数组索引；integration_point 为从 0 开始的
+ * 积分点序号（对应单元积分规则中的点序）；values 为六个全局应变分量
+ * xx、yy、zz、xy、xz、yz，剪应变按旧程序 prestr 的张量剪应变约定保存
+ * （换算到项目工程剪应变时乘 2）。同一单元/积分点重复定义时仅保留最后
+ * 写入的一条，未定义的积分点视为零。
+ */
+typedef struct CcxInitialPlasticStrain {
+    ccx_int element_index;            /* 单元数组索引。 */
+    int integration_point;            /* 从 0 开始的积分点序号。 */
+    double values[6];                 /* 六分量初始塑性应变。 */
+} CcxInitialPlasticStrain;
+
+/*
  * 有限元模型。
  * 模型拥有全部网格、材料、截面、约束、载荷和集合内存。
  */
@@ -828,10 +842,32 @@ typedef struct CcxModel {
 
     int newton_gravity_defined;       /* 是否定义了 *PHYSICAL CONSTANTS,NEWTON GRAVITY。 */
     double newton_gravity;            /* 牛顿引力常数 G。 */
+
+    CcxInitialPlasticStrain *initial_plastic_strains; /* 初始塑性应变记录数组，模型拥有。 */
+    ccx_int initial_plastic_strain_count; /* 初始塑性应变记录数量。 */
+    size_t initial_plastic_strain_capacity; /* 初始塑性应变记录数组容量。 */
+    int initial_plastic_strain_defined; /* 是否已定义 *INITIAL CONDITIONS,TYPE=PLASTIC STRAIN。 */
 } CcxModel;
 
 void ccx_model_init(CcxModel *model);
 void ccx_model_free(CcxModel *model);
+int ccx_model_solid_supports_initial_plastic_strain(CcxElementType type);
+int ccx_model_initial_plastic_strain_location(const CcxModel *model,
+                                              ccx_int element_index,
+                                              int point_index,
+                                              CcxError *error);
+int ccx_model_set_initial_plastic_strain(CcxModel *model,
+                                         ccx_int element_index,
+                                         int point_index,
+                                         const double values[6],
+                                         CcxError *error);
+int ccx_model_get_initial_plastic_strain(const CcxModel *model,
+                                         ccx_int element_index,
+                                         int point_index, double values[6]);
+int ccx_model_element_initial_plastic_strain(const CcxModel *model,
+                                             ccx_int element_index,
+                                             int point_count,
+                                             double *values, int *nonzero);
 int ccx_model_expand_incompatible_nodes(CcxModel *model, CcxError *error);
 ccx_int ccx_model_output_node_count(const CcxModel *model);
 int ccx_model_has_c3d8i(const CcxModel *model);

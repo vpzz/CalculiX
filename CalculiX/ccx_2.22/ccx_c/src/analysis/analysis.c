@@ -70,6 +70,7 @@ void ccx_analysis_spec_free(CcxAnalysisSpec *spec)
     free(spec->steady_boundary_overrides);
     free(spec->steady_base_motions);
     free(spec->section_prints);
+    free(spec->initial_strain_increases);
     free(spec->solid_section_changes);
     free(spec->contact_pair_changes);
     {
@@ -855,6 +856,68 @@ int ccx_analysis_spec_add_solid_section_change(CcxAnalysisSpec *spec,
         spec->solid_section_changes[spec->solid_section_change_count].material,
         sizeof(spec->solid_section_changes[0].material), "%s", material);
     ++spec->solid_section_change_count;
+    return CCX_OK;
+}
+
+/*
+ * 追加一条第二线性静力步 *INITIAL STRAIN INCREASE 记录。
+ * spec：分析请求；element_index：已校验的单元数组索引；integration_point：
+ * 从 0 开始的积分点序号；values：六个应变增量；error：错误对象。
+ * 返回值：成功返回 CCX_OK；索引无效、数值非有限或内存不足返回相应错误码。
+ */
+int ccx_analysis_spec_add_initial_strain_increase(
+    CcxAnalysisSpec *spec, ccx_int element_index, int integration_point,
+    const double values[6], CcxError *error)
+{
+    CcxInitialStrainIncrease *new_entries;
+    size_t new_capacity;
+    int i;
+
+    if (spec == NULL || values == NULL || element_index < 0 ||
+        integration_point < 0) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "*INITIAL STRAIN INCREASE 记录参数无效");
+        return error->code;
+    }
+    for (i = 0; i < 6; ++i) {
+        if (!isfinite(values[i])) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "*INITIAL STRAIN INCREASE 分量必须为有限数");
+            return error->code;
+        }
+    }
+    if ((size_t)spec->initial_strain_increase_count ==
+        spec->initial_strain_increase_capacity) {
+        new_capacity = (spec->initial_strain_increase_capacity == 0)
+                           ? 8
+                           : spec->initial_strain_increase_capacity * 2;
+        if (new_capacity < spec->initial_strain_increase_capacity ||
+            new_capacity > SIZE_MAX / sizeof(*new_entries)) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "初始塑性应变增量记录过多");
+            return error->code;
+        }
+        new_entries = (CcxInitialStrainIncrease *)realloc(
+            spec->initial_strain_increases,
+            new_capacity * sizeof(*spec->initial_strain_increases));
+        if (new_entries == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配初始塑性应变增量记录失败");
+            return error->code;
+        }
+        spec->initial_strain_increases = new_entries;
+        spec->initial_strain_increase_capacity = new_capacity;
+    }
+    {
+        size_t index = (size_t)spec->initial_strain_increase_count;
+
+        spec->initial_strain_increases[index].element_index = element_index;
+        spec->initial_strain_increases[index].integration_point =
+            integration_point;
+        memcpy(spec->initial_strain_increases[index].values, values,
+               6 * sizeof(double));
+    }
+    ++spec->initial_strain_increase_count;
     return CCX_OK;
 }
 
@@ -1650,6 +1713,154 @@ static int validate_solid_section_change_entry(
 }
 
 /*
+ * 校验初始塑性应变（*INITIAL CONDITIONS,TYPE=PLASTIC STRAIN 与
+ * *INITIAL STRAIN INCREASE）的分析、模型与组合边界。
+ * model：模型；spec：分析请求；error：错误对象。
+ * 返回值：模型未定义初始塑性应变或组合合法返回 CCX_OK，否则返回未支持
+ * 分析类型、非三维实体、非线性材料、接触/绑定、预紧、变换、刚性体、耦合、
+ * 振幅、温度载荷或非法记录位置的明确错误码。
+ */
+int ccx_analysis_validate_initial_plastic_strain(
+    const CcxModel *model, const CcxAnalysisSpec *spec, CcxError *error)
+{
+    size_t i;
+    int has_tied_interaction = 0;
+    int has_initial;
+
+    if (model == NULL || spec == NULL) {
+        return CCX_OK;
+    }
+    has_initial = model->initial_plastic_strain_defined ||
+                  model->initial_plastic_strain_count > 0 ||
+                  spec->initial_strain_increase_count > 0;
+    if (!has_initial) {
+        return CCX_OK;
+    }
+    if (!spec->has_static || spec->nlgeom || spec->has_dynamic ||
+        spec->has_frequency || spec->has_buckle ||
+        spec->has_modal_dynamic || spec->has_steady_state ||
+        spec->has_visco || spec->perturbation || spec->dynamic_explicit) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "初始塑性应变仅支持单步或两步线性静力分析，不支持"
+                      " NLGEOM、*VISCO、动力、模态、屈曲、稳态或扰动分析");
+        return error->code;
+    }
+    if (spec->has_preload && !spec->preload_from_static) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "初始塑性应变不支持静力预载组合");
+        return error->code;
+    }
+    if (spec->step_count > 2) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "初始塑性应变仅支持单分析步或两步线性静力");
+        return error->code;
+    }
+    if (spec->initial_strain_increase_count > 0 &&
+        (!spec->static_two_step || spec->step_count != 2 ||
+         !spec->preload_from_static ||
+         !model->initial_plastic_strain_defined ||
+         model->initial_plastic_strain_count <= 0)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "*INITIAL STRAIN INCREASE 仅支持位于定义了 "
+                      "*INITIAL CONDITIONS,TYPE=PLASTIC STRAIN 的第二线性静力"
+                      "分析步");
+        return error->code;
+    }
+    if (spec->temperature_count > 0 || spec->preload_temperature_count > 0) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "初始塑性应变不支持温度载荷");
+        return error->code;
+    }
+    if (ccx_model_has_material_nonlinearity(model) ||
+        ccx_model_has_nonlinear_spring(model)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "初始塑性应变不支持材料非线性或非线性弹簧");
+        return error->code;
+    }
+    for (i = 0; i < (size_t)model->interaction_count; ++i) {
+        if (model->interactions[i].behavior_tied) {
+            has_tied_interaction = 1;
+        }
+    }
+    if (model->amplitude_count > 0 || model->contact_pair_count > 0 ||
+        model->tie_count > 0 || has_tied_interaction ||
+        model->interaction_count > 0 ||
+        ccx_model_has_transforms(model) || model->rigid_body_count > 0 ||
+        model->coupling_definition_count > 0 ||
+        model->distributing_coupling_count > 0 ||
+        model->pretension.defined) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "初始塑性应变不支持接触、绑定、预紧、*TRANSFORM、"
+                      "*RIGID BODY、耦合、分布耦合或 *AMPLITUDE");
+        return error->code;
+    }
+    for (i = 0; i < (size_t)model->material_count; ++i) {
+        if (!material_is_constant_linear_elastic(&model->materials[i])) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "初始塑性应变只支持常值线弹性材料：%s",
+                          model->materials[i].name);
+            return error->code;
+        }
+    }
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        const CcxElement *element = &model->elements[i];
+        const CcxElementTypeInfo *info;
+
+        if (element->removed) {
+            continue;
+        }
+        info = ccx_element_type_info(element->type);
+        if (info == NULL || info->category != CCX_CATEGORY_SOLID ||
+            info->dimension != 3 ||
+            !ccx_model_solid_supports_initial_plastic_strain(element->type)) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "初始塑性应变只支持三维实体模型"
+                          "（C3D4/C3D6/C3D8/C3D8R/C3D10/C3D15/C3D20/C3D20R）："
+                          "单元 %" PRId64,
+                          element->id);
+            return error->code;
+        }
+    }
+    for (i = 0; i < (size_t)model->initial_plastic_strain_count; ++i) {
+        const CcxInitialPlasticStrain *entry =
+            &model->initial_plastic_strains[i];
+        int k;
+        int status = ccx_model_initial_plastic_strain_location(
+            model, entry->element_index, entry->integration_point, error);
+
+        if (status != CCX_OK) {
+            return status;
+        }
+        for (k = 0; k < 6; ++k) {
+            if (!isfinite(entry->values[k])) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "初始塑性应变分量必须为有限数");
+                return error->code;
+            }
+        }
+    }
+    for (i = 0; i < (size_t)spec->initial_strain_increase_count; ++i) {
+        const CcxInitialStrainIncrease *entry =
+            &spec->initial_strain_increases[i];
+        int k;
+        int status = ccx_model_initial_plastic_strain_location(
+            model, entry->element_index, entry->integration_point, error);
+
+        if (status != CCX_OK) {
+            return status;
+        }
+        for (k = 0; k < 6; ++k) {
+            if (!isfinite(entry->values[k])) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "*INITIAL STRAIN INCREASE 分量必须为有限数");
+                return error->code;
+            }
+        }
+    }
+    return CCX_OK;
+}
+
+/*
  * 校验两步线性静力语义：第一分析步必须是线性静力预载快照，模型不含几何/
  * 材料/接触非线性、温度载荷、特殊约束、间隙、预紧或耦合，并校验全部
  * *CHANGE SOLID SECTION 请求。
@@ -1738,6 +1949,34 @@ static int validate_two_static_sequence(const CcxModel *model,
         ccx_error_set(error, CCX_ERR_MODEL, 0, "第一静力步分布载荷快照为空");
         return error->code;
     }
+    if (spec->initial_strain_increase_count > 0) {
+        if (!model->initial_plastic_strain_defined ||
+            model->initial_plastic_strain_count <= 0) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "*INITIAL STRAIN INCREASE 需要前置 "
+                          "*INITIAL CONDITIONS,TYPE=PLASTIC STRAIN");
+            return error->code;
+        }
+        for (i = 0; i < (size_t)spec->initial_strain_increase_count; ++i) {
+            const CcxInitialStrainIncrease *entry =
+                &spec->initial_strain_increases[i];
+            int k;
+            int status = ccx_model_initial_plastic_strain_location(
+                model, entry->element_index, entry->integration_point,
+                error);
+
+            if (status != CCX_OK) {
+                return status;
+            }
+            for (k = 0; k < 6; ++k) {
+                if (!isfinite(entry->values[k])) {
+                    ccx_error_set(error, CCX_ERR_INPUT, 0,
+                                  "*INITIAL STRAIN INCREASE 分量必须为有限数");
+                    return error->code;
+                }
+            }
+        }
+    }
     for (i = 0; i < (size_t)spec->solid_section_change_count; ++i) {
         int status = validate_solid_section_change_entry(
             model, &spec->solid_section_changes[i], error);
@@ -1799,10 +2038,13 @@ static int build_changed_two_step_model(const CcxModel *model,
                                         CcxModel *changed,
                                         CcxElement **allocated_elements,
                                         CcxSection **allocated_sections,
+                                        CcxInitialPlasticStrain **allocated_strains,
                                         CcxError *error)
 {
     CcxElement *elements = NULL;
     CcxSection *sections = NULL;
+    CcxInitialPlasticStrain *strains = NULL;
+    ccx_int strain_count = 0;
     ccx_int *clone_of = NULL;
     size_t section_capacity = 0;
     ccx_int section_count = 0;
@@ -1812,6 +2054,7 @@ static int build_changed_two_step_model(const CcxModel *model,
 
     *allocated_elements = NULL;
     *allocated_sections = NULL;
+    *allocated_strains = NULL;
     if (model->element_count > 0) {
         elements = (CcxElement *)malloc(
             (size_t)model->element_count * sizeof(*elements));
@@ -1917,6 +2160,73 @@ static int build_changed_two_step_model(const CcxModel *model,
         }
     }
     free(clone_of);
+    {
+        size_t base_count =
+            (size_t)model->initial_plastic_strain_count;
+        size_t increase_count =
+            (size_t)spec->initial_strain_increase_count;
+        size_t strain_capacity = base_count + increase_count;
+        ccx_int increase_index;
+
+        if (strain_capacity > 0) {
+            if (strain_capacity >
+                SIZE_MAX / sizeof(*strains)) {
+                free(elements);
+                free(sections);
+                ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                              "初始塑性应变记录数量过多");
+                return error->code;
+            }
+            strains = (CcxInitialPlasticStrain *)malloc(
+                strain_capacity * sizeof(*strains));
+            if (strains == NULL) {
+                free(elements);
+                free(sections);
+                ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                              "分配第二静力步初始塑性应变副本失败");
+                return error->code;
+            }
+            if (base_count > 0) {
+                memcpy(strains, model->initial_plastic_strains,
+                       base_count * sizeof(*strains));
+            }
+            strain_count = (ccx_int)base_count;
+        }
+        for (increase_index = 0;
+             increase_index < spec->initial_strain_increase_count;
+             ++increase_index) {
+            const CcxInitialStrainIncrease *increase =
+                &spec->initial_strain_increases[increase_index];
+            ccx_int found = CCX_INDEX_NONE;
+            ccx_int k;
+
+            for (k = 0; k < strain_count; ++k) {
+                if (strains[k].element_index ==
+                        increase->element_index &&
+                    strains[k].integration_point ==
+                        increase->integration_point) {
+                    found = k;
+                    break;
+                }
+            }
+            if (found != CCX_INDEX_NONE) {
+                int component;
+
+                for (component = 0; component < 6; ++component) {
+                    strains[found].values[component] +=
+                        increase->values[component];
+                }
+            } else {
+                strains[strain_count].element_index =
+                    increase->element_index;
+                strains[strain_count].integration_point =
+                    increase->integration_point;
+                memcpy(strains[strain_count].values,
+                       increase->values, 6 * sizeof(double));
+                ++strain_count;
+            }
+        }
+    }
     memset(changed, 0, sizeof(*changed));
     *changed = *model;
     changed->elements = elements;
@@ -1925,8 +2235,15 @@ static int build_changed_two_step_model(const CcxModel *model,
     changed->sections = sections;
     changed->section_count = section_count;
     changed->section_capacity = section_capacity;
+    changed->initial_plastic_strains = strains;
+    changed->initial_plastic_strain_count = strain_count;
+    changed->initial_plastic_strain_capacity = (size_t)strain_count;
+    if (spec->initial_strain_increase_count > 0) {
+        changed->initial_plastic_strain_defined = 1;
+    }
     *allocated_elements = elements;
     *allocated_sections = sections;
+    *allocated_strains = strains;
     return CCX_OK;
 }
 
@@ -1951,6 +2268,7 @@ int ccx_analyze_static_two_step(const CcxModel *model,
     CcxAnalysisSpec second_spec;
     CcxElement *allocated_elements = NULL;
     CcxSection *allocated_sections = NULL;
+    CcxInitialPlasticStrain *allocated_strains = NULL;
     int status;
 
     if (model == NULL || spec == NULL || first == NULL || second == NULL ||
@@ -1994,6 +2312,7 @@ int ccx_analyze_static_two_step(const CcxModel *model,
     first_spec.preload_from_static = 0;
     first_spec.step_count = 1;
     first_spec.output_step_number = 1;
+    first_spec.initial_strain_increase_count = 0;
     first_spec.temperatures = spec->preload_temperatures;
     first_spec.temperature_count = spec->preload_temperature_count;
     first_spec.temperature_capacity = spec->preload_temperature_capacity;
@@ -2003,7 +2322,7 @@ int ccx_analyze_static_two_step(const CcxModel *model,
     }
     status = build_changed_two_step_model(
         model, spec, &second_model, &allocated_elements,
-        &allocated_sections, error);
+        &allocated_sections, &allocated_strains, error);
     if (status != CCX_OK) {
         return status;
     }
@@ -2012,9 +2331,11 @@ int ccx_analyze_static_two_step(const CcxModel *model,
     second_spec.static_two_step = 0;
     second_spec.preload_from_static = 0;
     second_spec.output_step_number = 2;
+    second_spec.initial_strain_increase_count = 0;
     status = ccx_analyze_static(&second_model, &second_spec, second, error);
     free(allocated_elements);
     free(allocated_sections);
+    free(allocated_strains);
     return status;
 }
 
@@ -2421,6 +2742,10 @@ int ccx_analysis_validate_model(const CcxModel *model,
     }
     if (model->element_count == 0) {
         ccx_error_set(error, CCX_ERR_INPUT, 0, "模型中没有单元");
+        return error->code;
+    }
+    if (ccx_analysis_validate_initial_plastic_strain(model, spec, error) !=
+        CCX_OK) {
         return error->code;
     }
     if (model->rigid_body_count > 0 && spec->nlgeom) {

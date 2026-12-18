@@ -93,6 +93,10 @@ int main(int argc, char **argv)
     test_stage134_boundary_op_new_solve();
     test_stage134_two_step_output();
     test_stage134_solver_change_errors();
+    test_stage137_free_expansion_and_zero();
+    test_stage137_constrained_analytic_stress();
+    test_stage137_two_step_accumulation_and_output();
+    test_stage137_unsupported_combinations();
     if (g_solid_failures != 0) {
         fprintf(stderr, "实体测试失败：%d/%d 项检查未通过\n",
                 g_solid_failures, g_solid_checks);

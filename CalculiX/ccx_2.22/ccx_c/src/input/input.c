@@ -446,6 +446,7 @@ static int finish_block(CcxParserState *state)
     case BLOCK_DSLOAD:
     case BLOCK_TEMPERATURE:
     case BLOCK_INITIAL_CONDITIONS:
+    case BLOCK_INITIAL_STRAIN_INCREASE:
     case BLOCK_SURFACE:
     case BLOCK_KINEMATIC:
     case BLOCK_NODAL_THICKNESS:
@@ -1348,6 +1349,9 @@ static int process_data_line(CcxParserState *state, char *line)
     case BLOCK_INITIAL_CONDITIONS:
         status = parse_initial_condition_data(state, fields, count);
         break;
+    case BLOCK_INITIAL_STRAIN_INCREASE:
+        status = parse_initial_strain_increase_data(state, fields, count);
+        break;
     case BLOCK_EXPANSION:
         status = parse_expansion_data(state, fields, count);
         break;
@@ -1541,6 +1545,10 @@ static int process_keyword_line(CcxParserState *state, char *line)
         status = handle_physical_constants(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*INITIAL CONDITIONS")) {
         status = handle_initial_conditions(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*INITIAL STRAIN INCREASE") ||
+               ccx_names_equal(keyword.keyword,
+                               "*INITIALSTRAININCREASE")) {
+        status = handle_initial_strain_increase(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword,
                                "*CHANGE SOLID SECTION")) {
         status = handle_change_solid_section(state, &keyword);

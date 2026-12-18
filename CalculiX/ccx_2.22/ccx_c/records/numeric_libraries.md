@@ -1031,3 +1031,8 @@
 
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；仍仅使用 SPOOLES、ARPACK 与 C 标准库（`math.h` 的 `sin/cos/sqrt/fabs/isfinite`）。`nl_rigid_rotation_derivative` 在 `nlgeom_kinematics.c` 中仅用标量三角函数与小转角泰勒展开计算 3x3 转动矩阵及 3x3x3 导数；`nl_rigid_update_dependents`、结果广义力投影和 `ccx_analysis_validate_rigid_nlgeom` 仅使用既有 NLGEOM 装配/展开/稀疏求解框架与模型遍历，无新求解器、迭代器或外部依赖；新增比较逻辑仅在 `tests/compare_solid_examples.py` 复用既有标准库解析函数。
 - 内存与所有权：`CcxNlWorkspace` 仅新增标量标志 `has_rigid_body`，不新增动态数组；从节点展开系数每次复用 `NlDofExpansion.terms` 并由既有 `nl_expansion_add` 按需扩容、由 `nl_workspace_free` 释放；其余生产代码未新增堆分配；索引/计数保持 64 位整数、实数 double、字节数 `size_t`。
+
+## 阶段137 初始塑性应变数值实现登记
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；仍仅使用 SPOOLES、ARPACK 与 C 标准库（`math.h` 的 `isfinite`）。新增 `src/model/model_initial_strain.c`（251 行）实现模型记录动态数组按需 realloc、覆盖/查询/稠密提取与剪应变换算；`src/input/input_initial_strain.c`（197 行）仅做选项/字段/数值/位置校验与请求追加；`src/elements/solid_loads.c` 新增特征应变等效节点载荷复用既有形函数、`solid_integration_measure`、`solid_material_matrix`、`build_b_matrix`，`src/elements/solid_results.c` 复用既有积分点结果路径增加机械应变扣除，无新求解器或迭代器；比较脚本 `tests/compare_initial_strain_examples.py`（130 行）仅使用 Python 标准库。
+- 内存与所有权：`CcxModel.initial_plastic_strains` 动态数组由 `ccx_model_free` 释放；`CcxAnalysisSpec.initial_strain_increases` 动态数组由 `ccx_analysis_spec_free` 释放；两步第二静力步模型副本深拷贝初始应变记录、按增量累加后由 `ccx_analyze_static_two_step` 释放临时数组，不共享/不重复释放原模型与第一步数据；索引/计数 64 位整数、实数 double、字节数 `size_t`，测试临时文件均在 `build/` 或工作目录由清理步骤移除。

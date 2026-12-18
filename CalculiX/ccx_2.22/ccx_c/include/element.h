@@ -147,12 +147,22 @@ int ccx_solid_thermal_load(const CcxSolidGeometry *geometry,
                            const CcxMaterial *material,
                            const double nodal_temperature_change[],
                            double *load, CcxError *error);
+int ccx_solid_initial_strain_load(const CcxSolidGeometry *geometry,
+                                  const CcxMaterial *material,
+                                  const double *point_strain,
+                                  double *load, CcxError *error);
 int ccx_solid_integration_results(const CcxSolidGeometry *geometry,
                                   const CcxMaterial *material,
                                   const double nodal_displacement[],
                                   const double nodal_temperature_change[],
                                   CcxSolidPointResult *points, int point_capacity,
                                   int *point_count, CcxError *error);
+int ccx_solid_integration_results_initial_strain(
+    const CcxSolidGeometry *geometry, const CcxMaterial *material,
+    const double nodal_displacement[],
+    const double nodal_temperature_change[],
+    const double *initial_plastic_strain, CcxSolidPointResult *points,
+    int point_capacity, int *point_count, CcxError *error);
 int ccx_solid_integration_weights(const CcxSolidGeometry *geometry,
                                   double *weights, int point_capacity,
                                   int *point_count, double *volume,

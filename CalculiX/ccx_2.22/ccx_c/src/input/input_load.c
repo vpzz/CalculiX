@@ -1155,6 +1155,9 @@ static int parse_initial_motion_data(CcxParserState *state, char *fields[],
 int parse_initial_condition_data(CcxParserState *state, char *fields[],
                                         int count)
 {
+    if (state->initial_condition_type == 3) {
+        return parse_initial_plastic_strain_data(state, fields, count);
+    }
     if (state->initial_condition_type == 1 ||
         state->initial_condition_type == 2) {
         return parse_initial_motion_data(state, fields, count);
@@ -1412,10 +1415,13 @@ int handle_initial_conditions(CcxParserState *state,
         state->initial_condition_type = 1;
     } else if (ccx_names_equal(type, "VELOCITY")) {
         state->initial_condition_type = 2;
+    } else if (input_option_matches_compact(type, "PLASTICSTRAIN")) {
+        state->initial_condition_type = 3;
     } else {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                       "*INITIAL CONDITIONS 只支持 TYPE=TEMPERATURE、"
-                      "TYPE=DISPLACEMENT 和 TYPE=VELOCITY");
+                      "TYPE=DISPLACEMENT、TYPE=VELOCITY 和 "
+                      "TYPE=PLASTIC STRAIN");
         return state->error->code;
     }
     begin_block(state, BLOCK_INITIAL_CONDITIONS);

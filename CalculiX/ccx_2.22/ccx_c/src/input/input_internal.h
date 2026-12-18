@@ -81,6 +81,7 @@ typedef enum CcxBlock {
     BLOCK_DSLOAD,
     BLOCK_TEMPERATURE,
     BLOCK_INITIAL_CONDITIONS,
+    BLOCK_INITIAL_STRAIN_INCREASE,
     BLOCK_EXPANSION,
     BLOCK_DENSITY,
     BLOCK_BEAM_SECTION,
@@ -272,7 +273,7 @@ typedef struct CcxParserState {
     ccx_int boundary_amplitude;                           /* 当前 *BOUNDARY 的振幅索引，无则为 -1。 */
     int boundary_op_new;                                  /* 当前 *BOUNDARY 的 OP 模式：1 表示 NEW 清除，0 表示 MOD/缺省。 */
     int boundary_op_defined;                              /* 当前 *BOUNDARY 是否显式给出 OP 选项。 */
-    int initial_condition_type;                           /* 0 温度，1 位移，2 速度。 */
+    int initial_condition_type;                           /* 0 温度，1 位移，2 速度，3 塑性应变。 */
     int hyperelastic_model;                               /* 当前 *HYPERELASTIC 模型编号。 */
     int hyperelastic_order;                               /* 当前 Ogden 或多项式阶数。 */
     int hyperelastic_required;                            /* 当前 *HYPERELASTIC 需要的总字段数。 */
@@ -418,6 +419,11 @@ int handle_steady_state(CcxParserState *state, const CcxKeyword *keyword);
 int handle_modal_damping(CcxParserState *state, const CcxKeyword *keyword);
 int handle_base_motion(CcxParserState *state, const CcxKeyword *keyword);
 int parse_initial_condition_data(CcxParserState *state, char *fields[], int count);
+int parse_initial_plastic_strain_data(CcxParserState *state, char *fields[],
+                                      int count);
+int parse_initial_strain_increase_data(CcxParserState *state, char *fields[],
+                                       int count);
+int input_option_matches_compact(const char *value, const char *canonical);
 int handle_node(CcxParserState *state, const CcxKeyword *keyword);
 int handle_element(CcxParserState *state, const CcxKeyword *keyword);
 int handle_nset(CcxParserState *state, const CcxKeyword *keyword);
@@ -451,6 +457,8 @@ int input_validate_anisotropic_rules(const CcxModel *model,
                                      size_t line, CcxError *error);
 int handle_expansion(CcxParserState *state, const CcxKeyword *keyword);
 int handle_initial_conditions(CcxParserState *state, const CcxKeyword *keyword);
+int handle_initial_strain_increase(CcxParserState *state,
+                                   const CcxKeyword *keyword);
 int handle_temperature(CcxParserState *state, const CcxKeyword *keyword);
 int handle_physical_constants(CcxParserState *state,
                               const CcxKeyword *keyword);

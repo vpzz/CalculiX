@@ -1239,6 +1239,7 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
     }
     ccx_analysis_spec_clear_contact_changes(state->spec);
     state->spec->solid_section_change_count = 0;
+    state->spec->initial_strain_increase_count = 0;
     ++state->spec->step_count;
     state->spec->has_step = 1;
     state->spec->step_closed = 0;
@@ -2015,6 +2016,12 @@ int handle_end_step(CcxParserState *state, const CcxKeyword *keyword)
         !state->spec->static_two_step) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                       "*CHANGE SOLID SECTION 仅支持位于第二线性静力分析步");
+        return state->error->code;
+    }
+    if (state->spec->initial_strain_increase_count > 0 &&
+        !state->spec->static_two_step) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*INITIAL STRAIN INCREASE 仅支持位于第二线性静力分析步");
         return state->error->code;
     }
     if (state->spec->has_frequency && state->spec->frequency_storage &&
