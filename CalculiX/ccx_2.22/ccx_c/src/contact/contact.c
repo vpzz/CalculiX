@@ -114,6 +114,8 @@ int ccx_contact_workspace_build(CcxContactWorkspace *workspace,
         cache->pair = pair;
         cache->slave_surface = &model->surfaces[pair->slave_surface];
         cache->master_surface = &model->surfaces[pair->master_surface];
+        cache->disabled = 0;
+        cache->tie_index = -1;
         {
             int master_planar = 0;
             int master_axisymmetric = 0;
@@ -456,6 +458,7 @@ int ccx_contact_workspace_build(CcxContactWorkspace *workspace,
         }
         cache = &workspace->ties[tie_index++];
         cache->tie = NULL;
+        workspace->pairs[pair_index].tie_index = (ccx_int)(tie_index - 1);
         status = contact_build_tie_cache(
             cache, model, pair->slave_surface, pair->master_surface, 0.0, 1,
             error);
@@ -1341,6 +1344,38 @@ static int contact_assemble_tie_anchor(const CcxContactWorkspace *workspace,
 }
 
 /*
+ * 设置接触对及其关联绑定缓存的禁用标志。
+ * workspace：接触工作区；pair_index：接触对缓存索引；disabled：非零表示
+ * 该接触对在当前分析步被 *MODEL CHANGE,REMOVE 禁用；error：错误对象。
+ * 返回值：成功返回 CCX_OK，索引或绑定缓存索引无效返回 CCX_ERR_MODEL。
+ * 禁用后接触对及其 TIED 绑定缓存仍保留以维持预载状态记录偏移，
+ * 但 ccx_contact_assemble 跳过其全部力与切线贡献。
+ */
+int ccx_contact_workspace_set_pair_disabled(CcxContactWorkspace *workspace,
+                                            ccx_int pair_index, int disabled,
+                                            CcxError *error)
+{
+    CcxContactPairCache *cache;
+
+    if (workspace == NULL || pair_index < 0 ||
+        pair_index >= (ccx_int)workspace->pair_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "接触对缓存索引无效");
+        return error->code;
+    }
+    cache = &workspace->pairs[pair_index];
+    cache->disabled = disabled ? 1 : 0;
+    if (cache->tie_index >= 0) {
+        if (cache->tie_index >= (ccx_int)workspace->tie_count) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "接触对绑定缓存索引无效");
+            return error->code;
+        }
+        workspace->ties[cache->tie_index].disabled = disabled ? 1 : 0;
+    }
+    return CCX_OK;
+}
+
+/*
  * 在 NLGEOM 下按当前位移构型刷新接触对的从节点代表面积。
  * workspace：接触工作区；u_global：整体位移向量；error：错误对象。
  * 对非绑定节点-面接触对（二维/轴对称及三维）在 finite_sliding
@@ -1362,6 +1397,9 @@ static int contact_refresh_slave_areas(CcxContactWorkspace *workspace,
         CcxContactPairCache *cache = &workspace->pairs[pair_index];
         int status;
 
+        if (cache->disabled) {
+            continue;
+        }
         if (cache->tied || cache->surface_to_surface ||
             cache->slave_count <= 0) {
             continue;
@@ -1401,6 +1439,9 @@ int ccx_contact_assemble(CcxContactWorkspace *workspace,
     for (pair_index = 0; pair_index < workspace->pair_count; ++pair_index) {
         CcxContactPairCache *cache = &workspace->pairs[pair_index];
         ccx_int slave_index;
+        if (cache->disabled) {
+            continue;
+        }
         if (cache->tied) {
             continue;
         }
@@ -1486,6 +1527,9 @@ int ccx_contact_assemble(CcxContactWorkspace *workspace,
     for (tie_index = 0; tie_index < workspace->tie_count; ++tie_index) {
         const CcxTieCache *cache = &workspace->ties[tie_index];
         ccx_int anchor_index;
+        if (cache->disabled) {
+            continue;
+        }
         for (anchor_index = 0; anchor_index < cache->anchor_count;
              ++anchor_index) {
             contact_assemble_tie_anchor(workspace,
@@ -1510,6 +1554,9 @@ void ccx_contact_commit(CcxContactWorkspace *workspace)
         CcxContactPairCache *cache = &workspace->pairs[pair_index];
         ccx_int patch_index;
 
+        if (cache->disabled) {
+            continue;
+        }
         if (cache->tied) {
             continue;
         }

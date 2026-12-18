@@ -264,6 +264,17 @@ typedef struct CcxSectionPrintRequest {
  * 分析请求和求解控制信息。
  * 包含分析步标记、输出请求、打印频率以及当前步的节点温度覆盖值。
  */
+/*
+ * 当前分析步的接触对模型变更记录。
+ * pair_index 为模型中接触对数组索引；disabled 为 1 表示 REMOVE
+ * （禁用接触对），为 0 表示 ADD（启用接触对）。同一接触对多次出现时
+ * 按数组顺序最后一条生效。
+ */
+typedef struct CcxContactPairChange {
+    ccx_int pair_index;                 /* 模型接触对数组索引。 */
+    int disabled;                       /* 1 表示 REMOVE 禁用，0 表示 ADD 启用。 */
+} CcxContactPairChange;
+
 typedef struct CcxAnalysisSpec {
     int has_step;                               /* 是否已读取 *STEP。 */
     int has_static;                             /* 是否已读取 *STATIC。 */
@@ -276,6 +287,9 @@ typedef struct CcxAnalysisSpec {
     double controls_real[8];                    /* 第二行时间增量控制实数参数。 */
     int step_closed;                            /* 是否已读取 *END STEP。 */
     double step_time;                           /* 分析步时间，阶段3固定为 1。 */
+    CcxContactPairChange *contact_pair_changes; /* 当前步接触对模型变更记录数组。 */
+    ccx_int contact_pair_change_count;          /* 当前步接触对模型变更记录数量。 */
+    size_t contact_pair_change_capacity;        /* 接触对模型变更记录数组容量。 */
 
     int node_file_u;                            /* 是否输出节点位移到 FRD。 */
     int node_file_rot;                          /* 是否输出节点转角到 FRD。 */
@@ -581,6 +595,10 @@ typedef struct CcxStaticResult {
 void ccx_analysis_spec_init(CcxAnalysisSpec *spec);
 int ccx_static_energy_category_supported(CcxElementCategory category);
 void ccx_analysis_spec_free(CcxAnalysisSpec *spec);
+void ccx_analysis_spec_clear_contact_changes(CcxAnalysisSpec *spec);
+int ccx_analysis_spec_append_contact_change(CcxAnalysisSpec *spec,
+                                            ccx_int pair_index, int disabled,
+                                            CcxError *error);
 int ccx_analysis_spec_add_temperature(CcxAnalysisSpec *spec, ccx_int node_index,
                                       double value, CcxError *error);
 int ccx_analysis_spec_add_initial_displacement(CcxAnalysisSpec *spec,

@@ -980,3 +980,8 @@
 - 支持范围：`*CONTACT DAMPING` 严格解析（一行一个非负有限法向阻尼系数、`TANGENTFRACTION` 非负有限、缺省 0、同一相互作用仅一次、多相互作用独立）；隐式 `*DYNAMIC` 仅支持三维实体 `TYPE=NODE TO SURFACE` 非 TIED、无 `*FRICTION`、无 `*TIE`、无预载的接触对，接触按参考构型零位移线性化切线刚度与阻尼描述，压力-过盈规律覆盖 LINEAR/HARD/EXPONENTIAL/线性扩展/TABULAR；`*EQUATION` 依赖自由度经动力自由度映射展开。
 - 明确拒绝/未实现：`*DYNAMIC,EXPLICIT` 与任何接触、`*TIE`、TIED 接触对、`TYPE=SURFACE TO SURFACE`、`*FRICTION`、二维/轴对称接触、含接触的预载动力（解析器先拒绝静力接触后第二分析步，动力入口保留防御检查）；既有 NLGEOM、材料非线性、非线性弹簧、温度、非零边界、TRANSFORM、C3D8I、薄膜、模态/屈曲/稳态限制保持；接触阻尼仅用于隐式动力矩阵，静力分析定义后无阻尼效应；不把参考构型接触压力常数项加入外部载荷；本阶段不输出动力接触状态/接触能，不置位 `is_contact_nonlinear`。
 - 官方跳过原因：`contdamp1/2/3` 仅比较 DAT 位移/速度块，不比较旧参考 FRD `ENER`（旧参考 FRD 含接触辅助单元几何且本阶段未输出动力接触能）；未实现重启动、子模型、子结构。
+
+## 阶段131 接触对模型变更限制
+
+- 支持范围：仅 `*MODEL CHANGE,TYPE=CONTACT PAIR,REMOVE/ADD`，仅位于频率/扰动频率分析步；支持同一分析步多个卡片与多个接触对、同一接触对以最后一条为准、模型变更位于分析类型关键字前后、`TYPE=CONTACT PAIR`/`TYPE=CONTACTPAIR` 别名与大小写不敏感；数据行必须为两字段“从面,主面”且接触对须在模型中已定义（从面在前、主面在后）；禁用效果覆盖节点面、面面、TIED 与 tied_patch 接触对切线及 TIED 绑定切线。
+- 明确拒绝/未实现：`TYPE=ELEMENT`、`ADD=WITH STRAIN`、`MECHSTRAINTORESIDUAL`、未知/重复/空选项、步外或 `*END STEP` 后定义、缺失/多行/字段数错误/空字段/未知面/未知接触对/主从顺序反向、含模型变更的分析步后继续下一分析步（不支持跨分析步持久模型变更）、`*STATIC`/`*DYNAMIC`/`*VISCO`/`*MODAL DYNAMIC`/`*STEADY STATE DYNAMICS`/`*BUCKLE` 等非频率步中的模型变更；普通 `*FREQUENCY` 忽略接触切线效果，模态动力/稳态中的模型变更不支持；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。

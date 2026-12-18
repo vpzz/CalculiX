@@ -104,6 +104,7 @@ COMMON_SOURCES = \
 	src/input/input_load.c \
 	src/input/input_equation.c \
 	src/input/input_contact.c \
+	src/input/input_model_change.c \
 	src/input/input_coupling.c \
 	src/input/input_rigid.c \
 	src/input/input_step.c \
@@ -182,6 +183,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_stage124.c \
 	tests/core/test_core_stage129.c \
 	tests/core/test_core_stage130.c \
+	tests/core/test_core_stage131.c \
 	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_HEADER = tests/solids/test_solids_common.h
@@ -327,6 +329,7 @@ CONTACT_TEST_SOURCES = \
 	tests/contact/test_contact_stage116.c \
 	tests/contact/test_contact_stage119.c \
 	tests/contact/test_contact_stage128.c \
+	tests/contact/test_contact_stage131.c \
 	tests/contact/test_contact_main.c
 CONTACT_TEST_BIN = $(TEST_DIR)/test_contact
 DYNAMICS_TEST_HEADER = tests/dynamics/test_dynamics_common.h

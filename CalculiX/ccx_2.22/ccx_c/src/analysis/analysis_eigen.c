@@ -540,6 +540,7 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
         prior_spec.frequency_lower = spec->initial_frequency_lower;
         prior_spec.frequency_upper = spec->initial_frequency_upper;
         prior_spec.has_buckle = 0;
+        ccx_analysis_spec_clear_contact_changes(&prior_spec);
         status = ccx_analyze_eigen(&prior_model, &prior_spec, prior, error);
         if (status != CCX_OK) {
             ccx_eigen_result_free(prior);
@@ -573,6 +574,7 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
         preload_spec.has_steady_state = 0;
         preload_spec.has_preload = 0;
         preload_spec.preload_nlgeom = 0;
+        ccx_analysis_spec_clear_contact_changes(&preload_spec);
         if (preload_nlgeom) {
             preload_spec.step_time = spec->preload_print.step_time;
             preload_spec.static_initial_increment =

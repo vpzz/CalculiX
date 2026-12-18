@@ -71,6 +71,9 @@ int main(int argc, char *argv[])
     test_contact_stage128_parser();
     test_contact_stage128_analytic();
     test_contact_stage128_workspace();
+    test_contact_stage131_reference_state();
+    test_contact_stage131_preload();
+    test_contact_stage131_errors();
     if (g_ct_failures == 0) {
         printf("接触非线性测试通过：%d 项检查\n", g_ct_checks);
     } else {

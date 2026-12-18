@@ -512,7 +512,22 @@ int ccx_eigen_assemble_contact_tangent(
     }
     workspace.symmetric_tangent = 1;
     workspace.use_committed_stick_state = 1;
+    for (i = 0; (ccx_int)i < spec->contact_pair_change_count; ++i) {
+        const CcxContactPairChange *change =
+            &spec->contact_pair_changes[i];
+
+        status = ccx_contact_workspace_set_pair_disabled(
+            &workspace, change->pair_index, change->disabled, error);
+        if (status != CCX_OK) {
+            ccx_contact_workspace_free(&workspace);
+            return status;
+        }
+    }
     if (spec->has_preload) {
+        /*
+         * 禁用接触对仍保留在工作区中并按其顺序消费预载接触状态记录，
+         * 仅在后续 ccx_contact_assemble 中跳过其切线与力贡献，避免状态错位。
+         */
         status = eigen_contact_restore_preload(&workspace, preload_result,
                                                error);
         if (status != CCX_OK) {

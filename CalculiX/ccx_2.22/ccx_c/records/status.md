@@ -1074,3 +1074,11 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 测试与计数：新增 `tests/core/test_core_stage130.c`（157 行）与 `tests/dynamics/test_dynamics_stage130.c`（480 行）并登记共享头/入口/`Makefile`，覆盖解析正反例、法向/切向阻尼对等效 DASHPOTA、零切向比例、分离、四种压力规律切线刚度对等效弹簧、`c=0` 无阻尼、`*EQUATION` 映射、静力无阻尼效应与全部拒绝边界；自建断言实测 `test_core` 3646→3682（+36）、`test_dynamics` 6957→7001（+44），合计 54372→54452（+80），其余 8 个测试程序计数不变；官方算例 151→154 个、脚本实际 PASS 比较 311→314 项、`make test` 总 PASS 行 315→318（含阶段9集成检查 4 行）。
 - 验证：普通干净构建完整 `make test` 通过（318 PASS 行）；ASan/UBSan（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）完整 `make test` 退出码 0 无 sanitizer 报错；恢复普通干净构建再次完整 `make test` 通过；阶段9集成检查 4 组通过；更新 records 各文件与根目录计划第10节；未创建提交或推送。
 - 剩余限制：隐式动力接触仅三维节点-面非 TIED/无摩擦/无绑定/无预载线性化参考构型路径，不支持显式动力、面面、二维/轴对称、TIED/`*TIE`、`*FRICTION` 与含接触预载；参考初始接触压力常数项不计入外载；动力接触状态/接触能不输出；未实现重启动、子模型、子结构。
+
+## 阶段131 接触对模型变更完成状态（最近一次验证）
+
+- 阶段131已完成：新增 `src/input/input_model_change.c` 与 `CcxAnalysisSpec` 当前步接触对变更数组，实现 `*MODEL CHANGE,TYPE=CONTACT PAIR,REMOVE/ADD` 解析校验（频率/扰动频率步限定、选项/数据行/表面/接触对/主从顺序/跨步错误边界、同一步多卡片最后生效、新步复位），`ccx_contact_workspace_set_pair_disabled` 在接触工作区屏蔽禁用接触对及其 TIED 绑定缓存，`ccx_eigen_assemble_contact_tangent` 按变更装配切线并保留预载接触状态偏移，三步序列副本清空模型变更使变更仅影响最终频率步；普通 `*FREQUENCY` 仍忽略接触刚度。
+- 官方比较：`tests/compare_contact_eigen_examples.py` 为 `beamptied3` 复用第三步十阶特征值列比较并接入 `tests/run_official_structures.sh`，最大绝对差 `2.700e+06`、最大相对差 `9.229e-06`，新增 1 项 PASS；既有容差/逻辑未改，`ringfcontact1`～`ringfcontact5` 继续记录跳过。
+- 测试与计数：新增 `tests/core/test_core_stage131.c`（201 行）与 `tests/contact/test_contact_stage131.c`（442 行）并登记共享头/入口/`Makefile`；自建断言实测 `test_core` 3682→3750（+68）、`test_contact` 1325→1377（+52），合计 54452→54572（+120），其余 8 个测试程序计数不变；官方算例 154→155 个、脚本实际 PASS 比较 314→315 项、`make test` 总 PASS 行 318→319（含阶段9集成检查 4 行）。
+- 验证：普通干净构建完整 `make test` 通过（319 PASS 行）；ASan/UBSan（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）完整 `make test` 退出码 0 无 sanitizer 报错；恢复普通干净构建再次完整 `make test` 通过；阶段9集成检查 4 组通过；更新 records 各文件与根目录计划第10节；未创建提交或推送。
+- 剩余限制：模型变更仅支持频率/扰动频率步中的 `TYPE=CONTACT PAIR`；不支持 `TYPE=ELEMENT`、`ADD=WITH STRAIN`、`MECHSTRAINTORESIDUAL`、跨分析步持久模型变更及静力/动力/模态动力/稳态/屈曲步中的模型变更；不支持 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。

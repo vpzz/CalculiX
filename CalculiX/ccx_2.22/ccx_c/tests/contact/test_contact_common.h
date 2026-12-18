@@ -169,5 +169,8 @@ void test_contact_stage119_force_and_reject(void);
 void test_contact_stage128_parser(void);
 void test_contact_stage128_analytic(void);
 void test_contact_stage128_workspace(void);
+void test_contact_stage131_reference_state(void);
+void test_contact_stage131_preload(void);
+void test_contact_stage131_errors(void);
 
 #endif /* TEST_CONTACT_COMMON_H */

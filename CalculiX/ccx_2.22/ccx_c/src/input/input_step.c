@@ -793,6 +793,11 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
                       "嵌套的 *STEP 无效");
         return state->error->code;
     }
+    if (state->spec->contact_pair_change_count > 0) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "含 *MODEL CHANGE 的分析步后暂不支持继续下一个分析步");
+        return state->error->code;
+    }
     if (state->spec->step_count >= 3) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                       "最多支持三个分析步（*FREQUENCY,STORAGE=YES 后"
@@ -1050,6 +1055,7 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
             return state->error->code;
         }
     }
+    ccx_analysis_spec_clear_contact_changes(state->spec);
     ++state->spec->step_count;
     state->spec->has_step = 1;
     state->spec->step_closed = 0;
@@ -1804,6 +1810,10 @@ int handle_end_step(CcxParserState *state, const CcxKeyword *keyword)
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*END STEP 重复定义");
         return state->error->code;
+    }
+    status = validate_model_change_step(state);
+    if (status != CCX_OK) {
+        return status;
     }
     if (state->spec->has_frequency && state->spec->frequency_storage &&
         state->model->dload_count == 0) {

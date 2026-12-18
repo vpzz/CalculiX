@@ -95,7 +95,7 @@ def main():
             compare_columns(
                 case, [item[1] for item in ref_table["rows"]],
                 [item[1] for item in out_table["rows"]], "特征值")
-        elif case == "beamptied4":
+        elif case in ("beamptied3", "beamptied4"):
             ref_table = find_table(ref_tables, 3)
             out_table = find_table(out_tables, 3)
             compare_columns(

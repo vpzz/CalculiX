@@ -90,6 +90,7 @@ typedef enum CcxBlock {
     BLOCK_SURFACE_BEHAVIOR,
     BLOCK_FRICTION,
     BLOCK_CONTACT_DAMPING,
+    BLOCK_MODEL_CHANGE,
     BLOCK_CONTACT_PAIR,
     BLOCK_TIE,
     BLOCK_COUPLING,
@@ -213,6 +214,7 @@ typedef struct CcxParserState {
     double contact_damping_tangent_fraction;              /* 当前 *CONTACT DAMPING 的 TANGENTFRACTION 值。 */
     char contact_interaction[CCX_NAME_MAX];                /* 当前接触对引用的相互作用名。 */
     int contact_pair_type;                                 /* 当前接触对类型：1 节点面，2 面面。 */
+    int model_change_disabled;                             /* 当前 *MODEL CHANGE 动作：1 REMOVE，0 ADD。 */
     int contact_adjust_mode;                               /* 当前接触对 ADJUST 模式：0 无，1 数值，2 节点集。 */
     double contact_adjust_value;                           /* 当前接触对 ADJUST 数值阈值。 */
     char contact_adjust_nset[CCX_NAME_MAX];                /* 当前接触对 ADJUST 节点集名称。 */
@@ -370,6 +372,9 @@ int parse_surface_behavior_data(CcxParserState *state, char *fields[], int count
 int parse_friction_data(CcxParserState *state, char *fields[], int count);
 int parse_contact_damping_data(CcxParserState *state, char *fields[],
                                int count);
+int handle_model_change(CcxParserState *state, const CcxKeyword *keyword);
+int parse_model_change_data(CcxParserState *state, char *fields[], int count);
+int validate_model_change_step(CcxParserState *state);
 int parse_contact_pair_data(CcxParserState *state, char *fields[], int count);
 int parse_tie_data(CcxParserState *state, char *fields[], int count);
 int parse_kinematic_data(CcxParserState *state, char *fields[], int count);

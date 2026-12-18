@@ -1068,3 +1068,9 @@
 - 接触刚度线性化：在零位移参考构型（小位移线性化）由既有接触评估 `contact_evaluate_node_law` 给出激活从节点的压力-过盈切线 `K_n=d p/d(-g)`（LINEAR 为 `K`，线性扩展为 arctan 规律切线，EXPONENTIAL 为 `beta*p`，TABULAR 为零过盈处表格斜率，HARD 按既有默认线性刚度），局部切线以从节点符号 +1、主面节点符号 `-weights` 按 `signs[i]*signs[j]*area*tangent_relative[a][c]` 装配；仅激活从节点贡献，分离节点为零。`K_c` 加入动力刚度与隐式初始加速度使用的完全初始刚度。参考构型初始接触压力常数项不加入外部载荷，接触按切线描述（官方 `contdamp` 的 `K=1e-10, σ∞=1e-12` 下常数项量级可忽略）。
 - 接触阻尼线性化：按旧程序 `springdamp_n2f.f` 在参考几何上取 `D_rel = area*c*(n⊗n) + (tf>0 ? area*c*tf*(I-n⊗n) : 0)`，其中 `c=elcon(5,1)=*CONTACT DAMPING` 法向阻尼系数，`tf=elcon(8,1)=TANGENTFRACTION`，`area` 为既有接触评估的有效从节点面积（含主面局部 Jacobian 回退），`n` 为投影主面单位法向；局部节点块按 `signs[i]*signs[j]*D_rel` 装配，经动力学自由度映射（含 `*EQUATION` 展开）写入 `dash_entries` 并在 `mass*alpha + stiffness*beta + dash*1` 组合前合并，因此 HHT/Newmark 有效矩阵包含接触阻尼且 Rayleigh beta 作用于总刚度。`tf=0` 仅法向阻尼，`c=0` 无阻尼，未定义 `*CONTACT DAMPING` 仅有接触刚度。
 - 激活判据与官方数值：沿用既有 `contact_normal_activation_tolerance`（LINEAR 为 `1e-10*(1+|x|)`，线性扩展为 `c0*sqrt(area)`，指数为 `c0`，表格为 `1e-3*sqrt(area)`，零原始面积时扩展/表格取 `1e-10`），`contdamp1` 零间隙与 `contdamp2/3` 过盈 `gap=-0.1` 均激活。`contdamp1` 面积 0.04、`c=2.5e-4` 得 `area*c=1e-5` 法向阻尼；`contdamp2/3` 面积 0.2、主面法向 y、`c=5e-5`、`tf=1` 得 `area*c*tf=1e-5` 切向 x 阻尼，均与 `dashpot5` 等效；DAT 位移/速度 20 块与官方参考最大绝对/相对差 0。
+
+## 阶段131 接触对模型变更的频率语义
+
+- 模型变更仅作用于包含 `*MODEL CHANGE` 的分析步（本阶段仅接受频率/扰动频率步）；普通 `*FREQUENCY` 按旧程序语义忽略接触与绑定刚度，因此模型变更被解析校验但不改变特征值问题；`*STEP,PERTURBATION *FREQUENCY` 参考状态及三步 `*FREQUENCY → *STEP,NLGEOM *STATIC → *STEP,PERTURBATION *FREQUENCY` 的最终频率步按变更后的活动接触对装配线性化切线刚度。
+- 禁用接触对在接触工作区保留几何与预载状态记录顺序，但在装配阶段跳过其全部残差内力、切线刚度及关联 TIED 绑定切线；`REMOVE` 后 `ADD` 重新启用，同一接触对多次出现以最后一条为准。全部接触对禁用时特征值问题与无接触模型一致（仍按原模型质量和单元/预载切线求解）。
+- 预载三步序列中 `REMOVE` 仅在最终扰动频率步生效，前两步静力预载位移/应力结果与接触状态完全不变；`eigen_contact_restore_preload` 对禁用对仍消费 `contact_statuses` 偏移并校验 `pair_index`/从节点顺序，避免后续启用接触对的状态错位。预载 `LINEAR` 面面接触移除后特征值显著下降，`TIED` 接触对移除后与无接触参考状态一致。

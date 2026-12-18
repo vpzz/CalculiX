@@ -1001,3 +1001,8 @@
 
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；仍只使用 SPOOLES、ARPACK 与 C 标准库。`src/analysis/dynamics_contact.c` 复用既有接触工作区 `ccx_contact_workspace_build`/`ccx_contact_assemble`/`ccx_contact_project_point` 的矩阵与状态结果，通过新增 `dyn_assemble_entry` 和既有 `dyn_dof_terms`/`dyn_append_entry` 将接触刚度与阻尼条目按 `free_index`/`expansions` 展开到自由方程稀疏条目数组，再沿用既有 `dyn_combine_entries` 与 SPOOLES 隐式时间积分；无新求解器或迭代器。
 - 内存与所有权：`CcxSurfaceInteraction` 仅新增 3 个标量字段；`dynamics_contact.c` 临时分配零位移向量并在返回前释放，接触工作区由既有释放函数管理；索引/计数保持 64 位整数、实数 double、字节数 `size_t`；新增 Python 比较脚本仅用标准库，未引入第三方依赖。
+
+## 阶段131 接触对模型变更数值实现登记
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；仍仅使用 SPOOLES、ARPACK 与 C 标准库。模型变更仅通过新增 `ccx_analysis_spec_append_contact_change`/`ccx_analysis_spec_clear_contact_changes` 动态增长/复位记录数组，并在 `ccx_eigen_assemble_contact_tangent` 中调用 `ccx_contact_workspace_set_pair_disabled` 设置既有接触工作区禁用标志，复用既有接触切线装配与稀疏条目投影；无新求解器、迭代器或外部依赖。
+- 内存与所有权：`CcxAnalysisSpec` 新增接触对变更数组（容量动态翻倍、`ccx_analysis_spec_free` 释放并清零）；接触工作区接触对/绑定缓存新增标量禁用标志与绑定缓存索引，仍由既有 `ccx_contact_workspace_free` 管理；索引/计数保持 64 位整数、实数 double、字节数 `size_t`；新增 Python 逻辑仅复用既有比较脚本标准库。

@@ -108,6 +108,8 @@ typedef struct CcxContactPairCache {
     double exponential_beta;            /* 指数关系衰减系数 ln(100)/c0。 */
     double friction_coefficient;        /* 摩擦系数。 */
     double friction_stiffness;          /* 切向罚刚度。 */
+    int disabled;                       /* 1 表示模型变更 REMOVE 后禁用，不参与装配。 */
+    ccx_int tie_index;                  /* TIED 接触对对应绑定缓存索引，无则为 -1。 */
     CcxContactNodeState *committed;     /* 已提交接触状态数组。 */
     CcxContactNodeState *trial;         /* 当前试验接触状态数组。 */
 } CcxContactPairCache;
@@ -136,6 +138,7 @@ typedef struct CcxTieCache {
     int axisymmetric;                   /* 二维绑定时非零表示轴对称面。 */
     ccx_int anchor_count;               /* 成功投影的从节点数量。 */
     CcxTieAnchor *anchors;              /* 绑定锚点数组。 */
+    int disabled;                       /* 1 表示关联接触对被 REMOVE，不参与装配。 */
 } CcxTieCache;
 
 /*
@@ -175,6 +178,9 @@ int ccx_contact_workspace_build(CcxContactWorkspace *workspace,
                                 const CcxModel *model, int finite_sliding,
                                 double tie_stiffness, CcxError *error);
 void ccx_contact_workspace_free(CcxContactWorkspace *workspace);
+int ccx_contact_workspace_set_pair_disabled(CcxContactWorkspace *workspace,
+                                            ccx_int pair_index, int disabled,
+                                            CcxError *error);
 
 int ccx_contact_project_point(const CcxSurface *surface,
                               const CcxModel *model,

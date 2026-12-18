@@ -42,7 +42,7 @@ for CASE in beamptied1 beamptied1noadjust beamptied2; do
 done
 
 # 阶段128：接触/绑定参考状态与预载扰动频率算例。
-for CASE in potied beamptied4 beamptied5 beamptied6 beamptied7; do
+for CASE in potied beamptied3 beamptied4 beamptied5 beamptied6 beamptied7; do
     OUTPUT_DIR="$PROJECT_DIR/tests/output/structures/contact/$CASE"
     rm -rf "$OUTPUT_DIR"
     mkdir -p "$OUTPUT_DIR"

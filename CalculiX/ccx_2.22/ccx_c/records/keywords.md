@@ -472,3 +472,7 @@
 
 - `*CONTACT DAMPING`（兼容无空格别名 `*CONTACTDAMPING`）：必须位于所有 `*STEP` 之前且前有 `*SURFACE INTERACTION`，作用于当前活动相互作用；仅支持大小写不敏感选项 `TANGENTFRACTION=实数`（缺省 0，要求非负有限，空值/非数值/负值/非有限/未知选项/重复选项明确报错）；数据行严格要求恰好一行一个非负有限法向阻尼系数（缺失/多行/多字段/非数值/负数/非有限明确报错，第二行按重复定义报错）；同一相互作用重复定义报错，不同相互作用可分别定义；字段保存到 `CcxSurfaceInteraction`。关键字在静力接触分析中允许定义但不施加阻尼。
 - 隐式 `*DYNAMIC` 接触组合规则：新增支持三维实体 `TYPE=NODE TO SURFACE`、非 TIED、无 `*FRICTION`、无 `*TIE`、无预载的接触对线性化刚度与接触阻尼；`*DYNAMIC,EXPLICIT`、`*TIE`、TIED 接触对、`TYPE=SURFACE TO SURFACE`、`*FRICTION`、二维/轴对称接触与含接触预载动力明确报错；既有 `*DYNAMIC` 的 NLGEOM、材料非线性、非线性弹簧、温度、非零边界、TRANSFORM、C3D8I、薄膜、模态/屈曲/稳态等组合限制保持。历史关键字表原文保留。
+
+## 阶段131 `*MODEL CHANGE` 关键字更新
+
+- `*MODEL CHANGE`：新增支持 `TYPE=CONTACT PAIR`（兼容 `TYPE=CONTACTPAIR` 无空格形式，大小写不敏感）与无值动作 `REMOVE`/`ADD`；必须位于未结束的 `*STEP` 内（可位于分析类型关键字之前或之后），步外或 `*END STEP` 后明确报错；仅支持频率/扰动频率分析步，`*STATIC`/`*DYNAMIC`/`*VISCO`/`*MODAL DYNAMIC`/`*STEADY STATE DYNAMICS`/`*BUCKLE` 等含模型变更的步明确报错；重复选项、空值、未知选项、缺少 `TYPE`、`ADD` 与 `REMOVE` 同现或都缺、`TYPE=ELEMENT`、`ADD=WITH STRAIN`、`MECHSTRAINTORESIDUAL` 明确拒绝。唯一数据行为“从面,主面”两个非空字段，按模型已定义接触对匹配（从面必须在前、主面在后），缺失/多行/字段数错误/未知面/未知接触对/主从顺序反向明确报错；同一分析步多个卡片按输入顺序记录且同一接触对以最后一条为准；含模型变更的分析步后继续下一分析步明确拒绝；普通 `*FREQUENCY` 步允许模型变更解析/运行但按既有语义忽略接触刚度。历史关键字表原文保留。

@@ -70,6 +70,7 @@ void ccx_analysis_spec_free(CcxAnalysisSpec *spec)
     free(spec->steady_boundary_overrides);
     free(spec->steady_base_motions);
     free(spec->section_prints);
+    free(spec->contact_pair_changes);
     {
         ccx_int i;
 
@@ -79,6 +80,65 @@ void ccx_analysis_spec_free(CcxAnalysisSpec *spec)
     }
     free(spec->time_point_sets);
     ccx_analysis_spec_init(spec);
+}
+
+/*
+ * 清空当前分析步的接触对模型变更记录并保留已分配数组容量。
+ * spec：分析请求，允许为 NULL；函数仅把记录数量置零。
+ */
+void ccx_analysis_spec_clear_contact_changes(CcxAnalysisSpec *spec)
+{
+    if (spec == NULL) {
+        return;
+    }
+    spec->contact_pair_change_count = 0;
+}
+
+/*
+ * 向当前分析步的接触对模型变更记录追加一条动作。
+ * spec：分析请求；pair_index：模型接触对数组索引；disabled：1 表示
+ * REMOVE 禁用，0 表示 ADD 启用；error：错误对象。
+ * 返回值：成功返回 CCX_OK，接触对索引无效或内存不足返回相应错误码。
+ */
+int ccx_analysis_spec_append_contact_change(CcxAnalysisSpec *spec,
+                                            ccx_int pair_index, int disabled,
+                                            CcxError *error)
+{
+    CcxContactPairChange *new_changes;
+    size_t new_capacity;
+
+    if (spec == NULL || pair_index < 0) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "接触对模型变更记录无效");
+        return error->code;
+    }
+    if ((size_t)spec->contact_pair_change_count ==
+        spec->contact_pair_change_capacity) {
+        new_capacity = (spec->contact_pair_change_capacity == 0)
+                           ? 8
+                           : spec->contact_pair_change_capacity * 2;
+        if (new_capacity < spec->contact_pair_change_capacity ||
+            new_capacity > SIZE_MAX / sizeof(*new_changes)) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "接触对模型变更记录过多");
+            return error->code;
+        }
+        new_changes = (CcxContactPairChange *)realloc(
+            spec->contact_pair_changes,
+            new_capacity * sizeof(*spec->contact_pair_changes));
+        if (new_changes == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配接触对模型变更记录失败");
+            return error->code;
+        }
+        spec->contact_pair_changes = new_changes;
+        spec->contact_pair_change_capacity = new_capacity;
+    }
+    spec->contact_pair_changes[spec->contact_pair_change_count].pair_index =
+        pair_index;
+    spec->contact_pair_changes[spec->contact_pair_change_count].disabled =
+        disabled ? 1 : 0;
+    ++spec->contact_pair_change_count;
+    return CCX_OK;
 }
 
 /*
@@ -1182,6 +1242,34 @@ int ccx_analysis_validate_model(const CcxModel *model,
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "*EL FILE 的 SDV 输出仅支持材料非线性静力分析");
         return error->code;
+    }
+    if (spec->contact_pair_change_count > 0) {
+        ccx_int change_index;
+
+        if (!spec->has_frequency) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "MODEL CHANGE 仅支持频率/扰动频率分析步");
+            return error->code;
+        }
+        if (spec->contact_pair_changes == NULL) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "接触对模型变更记录数组为空");
+            return error->code;
+        }
+        for (change_index = 0;
+             change_index < spec->contact_pair_change_count;
+             ++change_index) {
+            const CcxContactPairChange *change =
+                &spec->contact_pair_changes[change_index];
+
+            if (change->pair_index < 0 ||
+                change->pair_index >= model->contact_pair_count) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "接触对模型变更引用了不存在的接触对索引：%" PRId64,
+                              change->pair_index);
+                return error->code;
+            }
+        }
     }
     if (spec->el_file_section_forces) {
         if (!spec->el_file_s) {

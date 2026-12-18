@@ -510,6 +510,7 @@ static int finish_block(CcxParserState *state)
     case BLOCK_STEADY_STATE:
     case BLOCK_FRICTION:
     case BLOCK_CONTACT_DAMPING:
+    case BLOCK_MODEL_CHANGE:
     case BLOCK_CONTACT_PAIR:
     case BLOCK_TIE:
     case BLOCK_TRANSFORM:
@@ -1364,6 +1365,9 @@ static int process_data_line(CcxParserState *state, char *line)
     case BLOCK_CONTACT_DAMPING:
         status = parse_contact_damping_data(state, fields, count);
         break;
+    case BLOCK_MODEL_CHANGE:
+        status = parse_model_change_data(state, fields, count);
+        break;
     case BLOCK_CONTACT_PAIR:
         status = parse_contact_pair_data(state, fields, count);
         break;
@@ -1583,6 +1587,8 @@ static int process_keyword_line(CcxParserState *state, char *line)
     } else if (ccx_names_equal(keyword.keyword, "*CONTACT DAMPING") ||
                ccx_names_equal(keyword.keyword, "*CONTACTDAMPING")) {
         status = handle_contact_damping(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*MODEL CHANGE")) {
+        status = handle_model_change(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*CONTACT PAIR")) {
         status = handle_contact_pair(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*TIE")) {
@@ -1759,6 +1765,12 @@ static int validate_final_state(CcxParserState *state)
     if (!state->spec->has_step) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "输入缺少 *STEP");
+        return state->error->code;
+    }
+    if (state->spec->contact_pair_change_count > 0 &&
+        !state->spec->has_frequency) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "MODEL CHANGE 仅支持频率/扰动频率分析步");
         return state->error->code;
     }
     if (!state->spec->has_static && !state->spec->has_dynamic &&
