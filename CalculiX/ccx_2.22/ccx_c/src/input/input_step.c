@@ -525,6 +525,7 @@ static int snapshot_preload(CcxParserState *state)
     spec->preload_print.node_print_nt = spec->node_print_nt;
     spec->preload_print.node_print_rf = spec->node_print_rf;
     spec->preload_print.node_print_totals = spec->node_print_totals;
+    spec->preload_print.node_print_global = spec->node_print_global;
     spec->preload_print.el_print_s = spec->el_print_s;
     spec->preload_print.el_print_e = spec->el_print_e;
     spec->preload_print.el_print_me = spec->el_print_me;
@@ -702,6 +703,7 @@ static void reset_second_step_requests(CcxParserState *state)
     spec->node_print_nt = 0;
     spec->node_print_rf = 0;
     spec->node_print_totals = 0;
+    spec->node_print_global = 0;
     spec->node_print_v = 0;
     spec->el_print_s = 0;
     spec->el_print_e = 0;

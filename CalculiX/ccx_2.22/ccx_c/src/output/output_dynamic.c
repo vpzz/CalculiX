@@ -497,6 +497,7 @@ static void dynamic_node_print_list(const CcxAnalysisSpec *spec,
     single->v = spec->node_print_v;
     single->rf = spec->node_print_rf;
     single->totals = spec->node_print_totals;
+    single->global = spec->node_print_global;
     single->frequency = spec->node_print_frequency;
     memcpy(single->nset, spec->node_print_nset, sizeof(single->nset));
     memcpy(single->timepoints, spec->node_print_timepoints,
@@ -608,6 +609,7 @@ int write_dat_dynamic_file(const CcxModel *model,
             local.node_print_v = request->v;
             local.node_print_rf = request->rf;
             local.node_print_totals = request->totals;
+            local.node_print_global = request->global;
             local.node_print_frequency = request->frequency;
             memcpy(local.node_print_nset, request->nset,
                    sizeof(local.node_print_nset));

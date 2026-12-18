@@ -138,6 +138,7 @@ void ccx_model_free(CcxModel *model)
     free(model->sections);
     free(model->orientations);
     free(model->distributions);
+    free(model->transforms);
     free(model->constraints);
     free(model->loads);
     free(model->dloads);
@@ -300,6 +301,7 @@ int ccx_model_add_node(CcxModel *model, ccx_int id, const double xyz[3], CcxErro
     node->nodal_thickness = 0.0;
     node->nodal_thickness_defined = 0;
     node->internal = 0;
+    node->transform_index = -1;
     return CCX_OK;
 }
 
@@ -381,6 +383,7 @@ int ccx_model_expand_incompatible_nodes(CcxModel *model, CcxError *error)
             node->nodal_thickness = 0.0;
             node->nodal_thickness_defined = 0;
             node->internal = 1;
+            node->transform_index = -1;
             element->node_index[8 + generated] =
                 (ccx_int)model->node_count;
             ++model->node_count;

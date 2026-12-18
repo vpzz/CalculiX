@@ -9,10 +9,25 @@
 #define CCX_CENTRIF_AXIS_PARALLEL_TOL 1.0e-12
 /* 二维/轴对称实体材料方向与整体轴、圆柱轴平行判定的容差。 */
 #define CCX_SOLID_ORIENTATION_TOL 1.0e-10
+/* 节点局部坐标变换轴/方向向量最小长度容差。 */
+#define CCX_TRANSFORM_AXIS_TOL 1.0e-12
+/* 圆柱局部坐标轴上节点回退基判定的轴向分量容差。 */
+#define CCX_TRANSFORM_AXIS_COMPONENT_TOL 1.0e-10
+
+/*
+ * 节点局部坐标变换定义（*TRANSFORM）。
+ * system 为 1 表示矩形局部坐标系，2 表示圆柱局部坐标系；
+ * raw 保存输入的两个方向向量或圆柱轴线上两点（x1,y1,z1,x2,y2,z2）。
+ */
+typedef struct CcxTransform {
+    int system;                       /* 坐标系类型：1 矩形，2 圆柱。 */
+    double raw[6];                    /* 输入的两点或两个方向向量。 */
+} CcxTransform;
 
 /*
  * 有限元节点。
- * id 为用户节点号；xyz 为整体坐标；initial_temperature 为初始温度。
+ * id 为用户节点号；xyz 为整体坐标；initial_temperature 为初始温度；
+ * transform_index 为该节点引用的 *TRANSFORM 定义索引，-1 表示未变换。
  */
 typedef struct CcxNode {
     ccx_int id;                       /* 用户输入的非零节点号。 */
@@ -22,6 +37,7 @@ typedef struct CcxNode {
     double nodal_thickness;           /* *NODAL THICKNESS 给出的节点壳厚度。 */
     int nodal_thickness_defined;      /* 是否显式定义了节点壳厚度。 */
     int internal;                     /* 1 表示 C3D8I 自动生成的内部不协调模式节点。 */
+    ccx_int transform_index;          /* 节点局部坐标变换索引，未变换为 -1。 */
 } CcxNode;
 
 /*
@@ -724,6 +740,10 @@ typedef struct CcxModel {
     ccx_int distribution_count;       /* 分布方向定义数量。 */
     size_t distribution_capacity;     /* 分布方向数组容量。 */
 
+    CcxTransform *transforms;         /* *TRANSFORM 节点局部坐标变换定义数组。 */
+    ccx_int transform_count;          /* 变换定义数量。 */
+    size_t transform_capacity;        /* 变换定义数组容量。 */
+
     CcxConstraint *constraints;       /* 固定约束数组。 */
     ccx_int constraint_count;         /* 固定约束节点数量。 */
     size_t constraint_capacity;       /* 约束数组容量。 */
@@ -851,6 +871,21 @@ int ccx_model_add_distribution_override(CcxModel *model,
                                         const char *elset,
                                         const double raw[6], CcxError *error);
 int ccx_model_validate_distributions(CcxModel *model, CcxError *error);
+int ccx_model_add_transform(CcxModel *model, const char *nset_name,
+                            int system, const double raw[6],
+                            CcxError *error);
+int ccx_model_has_transforms(const CcxModel *model);
+int ccx_model_node_has_transform(const CcxModel *model, ccx_int node_index);
+void ccx_model_node_transform_matrix(const CcxModel *model,
+                                     ccx_int node_index, double matrix[9]);
+void ccx_model_node_transform_global_to_local(const CcxModel *model,
+                                              ccx_int node_index,
+                                              const double global[3],
+                                              double local[3]);
+void ccx_model_node_transform_local_to_global(const CcxModel *model,
+                                              ccx_int node_index,
+                                              const double local[3],
+                                              double global[3]);
 int ccx_model_orientation_axes_for_element(const CcxModel *model,
                                            ccx_int orientation_index,
                                            ccx_int element_id,

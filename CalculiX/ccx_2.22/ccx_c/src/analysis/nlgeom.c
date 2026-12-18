@@ -1482,6 +1482,11 @@ int ccx_analyze_geometric_static(const CcxModel *model,
     ccx_int iterations = 0;
 
     memset(&workspace, 0, sizeof(workspace));
+    if (ccx_model_has_transforms(model)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "*TRANSFORM 暂不支持几何、材料或接触非线性静力分析");
+        return error->code;
+    }
     if (model->rigid_body_count > 0) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "*RIGID BODY 暂不支持几何/材料/接触非线性静力分析");

@@ -46,6 +46,30 @@ void ccx_static_result_free(CcxStaticResult *result);
 void ccx_eigen_result_init(CcxEigenResult *result);
 void ccx_eigen_result_free(CcxEigenResult *result);
 void element_global_dofs(const CcxElement *element, ccx_int *global_dof);
+int analysis_validate_transforms(const CcxModel *model,
+                                 const CcxAnalysisSpec *spec,
+                                 int eigen_mode, CcxError *error);
+int analysis_validate_transform_active_dofs(const CcxModel *model,
+                                            const unsigned char *active,
+                                            CcxError *error);
+void analysis_rotate_element_matrix(const CcxModel *model,
+                                    const CcxElement *element,
+                                    int dof_per_node, double *matrix,
+                                    int local_dof_count);
+void analysis_rotate_element_vector_to_local(const CcxModel *model,
+                                             const CcxElement *element,
+                                             int dof_per_node, double *vector,
+                                             int local_dof_count);
+void analysis_rotate_node_values_local_to_global(const CcxModel *model,
+                                                 double *values,
+                                                 size_t node_count,
+                                                 size_t stride,
+                                                 size_t offset);
+void analysis_rotate_node_values_global_to_local(const CcxModel *model,
+                                                 double *values,
+                                                 size_t node_count,
+                                                 size_t stride,
+                                                 size_t offset);
 int build_solid_geometry(const CcxModel *model, const CcxElement *element, const CcxSection *section, CcxSolidGeometry *geometry, CcxError *error);
 int analysis_set_solid_temperature(const CcxModel *model, const CcxElement *element, const double *total_temperature, CcxSolidGeometry *geometry, CcxError *error);
 int analysis_resolve_element_material(const CcxModel *model, const CcxElement *element, const CcxMaterial *material, const double *total_temperature, CcxMaterial *resolved, CcxError *error);
@@ -62,7 +86,7 @@ int analysis_expansion_add(CcxDofExpansion *expansion, ccx_int index, double coe
 int analysis_resolve_dependency_system_general(const CcxModel *model, const ccx_int *dep_equation, const ccx_int *free_index, const unsigned char *active, const unsigned char *fixed, const double *prescribed_value, CcxDofExpansion *expansions, double *constant, CcxError *error);
 void scatter_internal_vector(const ccx_int *global_dof, const double *local_internal, int local_dof_count, double *free_internal, const ccx_int *free_index, const CcxDofExpansion *expansions);
 int assemble_element_stiffness(const double *element_stiffness, int local_dof_count, const ccx_int *global_dof, const ccx_int *free_index, const CcxDofExpansion *expansions, CcxSolverEntry **entries, size_t *entry_count, size_t *entry_capacity, double *diagonal, CcxError *error);
-int analysis_collect_linear_results( const CcxModel *model, const double *global_solution, const double *temperature_change, const double *temperature_total, double *reaction_global, double *free_internal, const ccx_int *free_index, const CcxDofExpansion *expansions, CcxStaticResult *result, CcxError *error);
+int analysis_collect_linear_results(const CcxModel *model, const double *global_solution, const double *temperature_change, const double *temperature_total, double *reaction_global, double *free_internal, const ccx_int *free_index, const CcxDofExpansion *expansions, int transform_variables, CcxStaticResult *result, CcxError *error);
 int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec, CcxStaticResult *result, CcxError *error);
 void expand_free_vector(const double *free_vector, const ccx_int *free_index, const CcxDofExpansion *expansions, size_t global_dof_count, double *global_vector);
 void ccx_analysis_apply_preload_equations(const CcxAnalysisSpec *spec, CcxModel *preload_model);

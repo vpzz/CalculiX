@@ -438,6 +438,12 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
     int any_temperature;
     CcxSolverInfo solver_info;
 
+    if (ccx_model_has_transforms(model)) {
+        status = analysis_validate_transforms(model, spec, 0, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
     if ((spec->el_file_the || spec->el_file_me) &&
         (spec->nlgeom || ccx_model_has_material_nonlinearity(model) ||
          model->contact_pair_count > 0 || model->tie_count > 0)) {
@@ -516,6 +522,10 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
     node_dof_count = (size_t)model->node_count * 3;
     global_dof_count = (size_t)model->node_count * 6;
     status = ccx_analysis_build_active_mask(model, &active, error);
+    if (status != CCX_OK) {
+        goto cleanup;
+    }
+    status = analysis_validate_transform_active_dofs(model, active, error);
     if (status != CCX_OK) {
         goto cleanup;
     }
@@ -792,6 +802,13 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
         if (status != CCX_OK) {
             goto cleanup;
         }
+        if (ccx_model_has_transforms(model) &&
+            info->category != CCX_CATEGORY_MASS &&
+            info->category != CCX_CATEGORY_DCOUP &&
+            info->category != CCX_CATEGORY_DASHPOT) {
+            analysis_rotate_element_matrix(model, element, dof_per_node,
+                                           stiffness, local_dof_count);
+        }
         status = assemble_element_stiffness(stiffness, local_dof_count,
                                             global_dof, free_index, expansions,
                                             &entries, &entry_count,
@@ -1030,6 +1047,11 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
                 }
             }
         }
+        if (ccx_model_has_transforms(model) && local_dof_count > 0) {
+            analysis_rotate_element_vector_to_local(
+                model, element, info->dof_per_node, local_load,
+                local_dof_count);
+        }
         scatter_load_vector(local_load, global_dof, local_dof_count,
                             external, rhs, free_index, expansions, error);
         scatter_load_vector(local_load, global_dof, local_dof_count, NULL,
@@ -1144,6 +1166,11 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
         }
         if (status != CCX_OK) {
             goto cleanup;
+        }
+        if (ccx_model_has_transforms(model) && local_dof_count > 0) {
+            analysis_rotate_element_vector_to_local(
+                model, element, info->dof_per_node, local_load,
+                local_dof_count);
         }
         scatter_load_vector(local_load, global_dof, local_dof_count,
                             NULL, rhs, free_index, expansions, error);
@@ -1274,8 +1301,16 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
         status = error->code;
         goto cleanup;
     }
+    if (ccx_model_has_transforms(model)) {
+        analysis_rotate_node_values_local_to_global(
+            model, external, (size_t)model->node_count, 6, 0);
+    }
     for (i = 0; i < global_dof_count; ++i) {
         reaction_global[i] = -external[i];
+    }
+    if (ccx_model_has_transforms(model)) {
+        analysis_rotate_node_values_local_to_global(
+            model, global_solution, (size_t)model->node_count, 6, 0);
     }
     for (i = 0; i < (size_t)model->node_count; ++i) {
         for (j = 0; j < 3; ++j) {
@@ -1286,7 +1321,8 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
 
     status = analysis_collect_linear_results(
         model, global_solution, temperature_change, temperature_total,
-        reaction_global, free_internal, free_index, expansions, result, error);
+        reaction_global, free_internal, free_index, expansions,
+        ccx_model_has_transforms(model) ? 1 : 0, result, error);
     if (status != CCX_OK) {
         goto cleanup;
     }

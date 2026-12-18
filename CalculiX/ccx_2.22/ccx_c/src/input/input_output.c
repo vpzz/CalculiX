@@ -537,11 +537,13 @@ int handle_el_print(CcxParserState *state, const CcxKeyword *keyword)
 int handle_node_print(CcxParserState *state, const CcxKeyword *keyword)
 {
     static const char *const allowed[] = {"NSET", "FREQUENCY",
-                                          "TIMEPOINTS", "TOTALS"};
+                                          "TIMEPOINTS", "TOTALS",
+                                          "GLOBAL"};
     const char *nset;
     const char *frequency;
     const char *timepoints;
     const char *totals;
+    const char *global;
     int multiple_static;
     int multiple_dynamic;
     int store_request;
@@ -581,6 +583,7 @@ int handle_node_print(CcxParserState *state, const CcxKeyword *keyword)
     state->spec->node_print_frequency = 1.0;
     state->spec->node_print_timepoints[0] = '\0';
     state->spec->node_print_totals = 0;
+    state->spec->node_print_global = 0;
     totals = find_option(keyword, "TOTALS");
     if (totals != NULL) {
         if (*totals == '\0') {
@@ -626,6 +629,30 @@ int handle_node_print(CcxParserState *state, const CcxKeyword *keyword)
         ccx_analysis_spec_add_steady_node_print(
             state->spec, state->spec->node_print_nset, state->error) < 0) {
         return state->error->code;
+    }
+    global = find_option(keyword, "GLOBAL");
+    if (global != NULL) {
+        if (*global == '\0') {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*NODE PRINT 的 GLOBAL 不能为空");
+            return state->error->code;
+        }
+        if (ccx_names_equal(global, "YES")) {
+            state->spec->node_print_global = 1;
+        } else if (ccx_names_equal(global, "NO")) {
+            state->spec->node_print_global = 0;
+        } else {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*NODE PRINT 的 GLOBAL 仅支持 YES 或 NO：%s",
+                          global);
+            return state->error->code;
+        }
+    }
+    if (state->spec->has_steady_state &&
+        state->spec->steady_node_print_count > 0) {
+        state->spec->steady_node_prints[
+            state->spec->steady_node_print_count - 1].global =
+            state->spec->node_print_global;
     }
     frequency = find_option(keyword, "FREQUENCY");
     timepoints = find_option(keyword, "TIMEPOINTS");
@@ -698,6 +725,8 @@ int handle_node_print(CcxParserState *state, const CcxKeyword *keyword)
                  "%s", state->spec->node_print_nset);
         state->spec->node_print_requests[request_index].totals =
             state->spec->node_print_totals;
+        state->spec->node_print_requests[request_index].global =
+            state->spec->node_print_global;
         state->spec->node_print_requests[request_index].frequency =
             state->spec->node_print_frequency;
         snprintf(

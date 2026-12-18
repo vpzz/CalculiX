@@ -263,15 +263,27 @@ static int write_dat_displacement(const CcxModel *model,
         goto failure;
     }
     for (i = 0; i < count; ++i) {
+        double values[3];
+        int local_row = 0;
+
         status = printed_node_at(model, spec, i, &node_index, error);
         if (status != CCX_OK) {
             return status;
         }
-        if (write_text(file, "%12" PRId64 "%14.6E%14.6E%14.6E\n",
-                       model->nodes[node_index].id,
-                       result->displacements[node_index * 3],
-                       result->displacements[node_index * 3 + 1],
-                       result->displacements[node_index * 3 + 2]) == EOF) {
+        if (!spec->node_print_global &&
+            ccx_model_node_has_transform(model, node_index)) {
+            ccx_model_node_transform_global_to_local(
+                model, node_index, &result->displacements[node_index * 3],
+                values);
+            local_row = 1;
+        } else {
+            values[0] = result->displacements[node_index * 3];
+            values[1] = result->displacements[node_index * 3 + 1];
+            values[2] = result->displacements[node_index * 3 + 2];
+        }
+        if (write_text(file, "%12" PRId64 "%14.6E%14.6E%14.6E%s\n",
+                       model->nodes[node_index].id, values[0], values[1],
+                       values[2], local_row ? " L" : "") == EOF) {
             goto failure;
         }
     }
@@ -307,7 +319,8 @@ static int write_dat_dof3_block(const CcxModel *model,
                                 const double *values, size_t stride,
                                 size_t offset, const char *title,
                                 const char *columns, const char *label,
-                                FILE *file, CcxError *error)
+                                int rotate_translations, FILE *file,
+                                CcxError *error)
 {
     size_t count = 0;
     size_t i;
@@ -327,15 +340,27 @@ static int write_dat_dof3_block(const CcxModel *model,
     }
     for (i = 0; i < count; ++i) {
         const double *value;
+        double rotated[3];
+        const double *displayed;
+        int local_row = 0;
 
         status = printed_node_at(model, spec, i, &node_index, error);
         if (status != CCX_OK) {
             return status;
         }
         value = &values[(size_t)node_index * stride + offset];
-        if (write_text(file, "%12" PRId64 "%14.6E%14.6E%14.6E\n",
-                       model->nodes[node_index].id, value[0], value[1],
-                       value[2]) == EOF) {
+        displayed = value;
+        if (rotate_translations && !spec->node_print_global &&
+            ccx_model_node_has_transform(model, node_index)) {
+            ccx_model_node_transform_global_to_local(model, node_index,
+                                                     value, rotated);
+            displayed = rotated;
+            local_row = 1;
+        }
+        if (write_text(file, "%12" PRId64 "%14.6E%14.6E%14.6E%s\n",
+                       model->nodes[node_index].id, displayed[0],
+                       displayed[1], displayed[2],
+                       local_row ? " L" : "") == EOF) {
             goto failure;
         }
     }
@@ -365,7 +390,7 @@ int write_dat_rotation_values(const CcxModel *model,
         model, spec, values, stride, offset,
         "rotations (rotx,roty,rotz)",
         "        node           rotx           roty           rotz", label,
-        file, error);
+        0, file, error);
 }
 
 /*
@@ -469,15 +494,26 @@ static int write_dat_reaction(const CcxModel *model,
         goto failure;
     }
     for (i = 0; i < count; ++i) {
+        double values[3];
+        int local_row = 0;
+
         status = printed_node_at(model, spec, i, &node_index, error);
         if (status != CCX_OK) {
             return status;
         }
-        if (write_text(file, "%12" PRId64 "%14.6E%14.6E%14.6E\n",
-                       model->nodes[node_index].id,
-                       forces[node_index * 3],
-                       forces[node_index * 3 + 1],
-                       forces[node_index * 3 + 2]) == EOF) {
+        if (!spec->node_print_global &&
+            ccx_model_node_has_transform(model, node_index)) {
+            ccx_model_node_transform_global_to_local(
+                model, node_index, &forces[node_index * 3], values);
+            local_row = 1;
+        } else {
+            values[0] = forces[node_index * 3];
+            values[1] = forces[node_index * 3 + 1];
+            values[2] = forces[node_index * 3 + 2];
+        }
+        if (write_text(file, "%12" PRId64 "%14.6E%14.6E%14.6E%s\n",
+                       model->nodes[node_index].id, values[0], values[1],
+                       values[2], local_row ? " L" : "") == EOF) {
             goto failure;
         }
     }
@@ -1536,6 +1572,7 @@ int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
             local.node_print_nt = request->nt;
             local.node_print_rf = request->rf;
             local.node_print_totals = request->totals;
+            local.node_print_global = request->global;
             local.node_print_v = request->v;
             local.node_print_frequency = request->frequency;
             memcpy(local.node_print_nset, request->nset,
@@ -1841,7 +1878,7 @@ int write_dat_eigen_mode(const CcxModel *model,
         status = write_dat_dof3_block(
             model, spec, mode_shape, 6, 0, "displacements (vx,vy,vz)",
             "        node            vx            vy            vz", label,
-            file, error);
+            1, file, error);
         if (status != CCX_OK) {
             return status;
         }
@@ -1850,7 +1887,7 @@ int write_dat_eigen_mode(const CcxModel *model,
         status = write_dat_dof3_block(
             model, spec, mode_shape, 6, 3, "rotations (rotx,roty,rotz)",
             "        node           rotx           roty           rotz", label,
-            file, error);
+            0, file, error);
         if (status != CCX_OK) {
             return status;
         }

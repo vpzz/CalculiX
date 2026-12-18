@@ -100,7 +100,8 @@ typedef enum CcxBlock {
     BLOCK_MASS,
     BLOCK_MEMBRANE_SECTION,
     BLOCK_CONTROLS,
-    BLOCK_PRE_TENSION_SECTION
+    BLOCK_PRE_TENSION_SECTION,
+    BLOCK_TRANSFORM
 } CcxBlock;
 
 /*
@@ -175,6 +176,8 @@ typedef struct CcxParserState {
     ccx_int pretension_ref_node;                          /* 当前预紧参考节点数组索引。 */
     int pretension_has_normal;                            /* 是否已读取预紧法向数据行。 */
     double pretension_normal[3];                          /* 当前预紧法向向量。 */
+    char transform_nset[CCX_NAME_MAX];                    /* 当前 *TRANSFORM 节点集合名称。 */
+    int transform_system;                                 /* 当前 *TRANSFORM 坐标系类型：1 矩形，2 圆柱。 */
     ccx_int active_material;                              /* 当前材料索引，无则为 -1。 */
     ccx_int active_node_set;                              /* 当前节点集合索引，无则为 -1。 */
     ccx_int active_element_set;                           /* 当前单元集合索引，无则为 -1。 */
@@ -343,6 +346,8 @@ int parse_section_print_data(CcxParserState *state, char *fields[], int count);
 int handle_section_print(CcxParserState *state, const CcxKeyword *keyword);
 int handle_pretension_section(CcxParserState *state,
                               const CcxKeyword *keyword);
+int handle_transform(CcxParserState *state, const CcxKeyword *keyword);
+int parse_transform_data(CcxParserState *state, char *fields[], int count);
 int parse_pretension_section_data(CcxParserState *state, char *fields[],
                                   int count);
 int finish_pretension_section_block(CcxParserState *state, size_t line);

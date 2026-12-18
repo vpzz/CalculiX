@@ -127,6 +127,7 @@ int analysis_collect_linear_results(
     double *free_internal,
     const ccx_int *free_index,
     const CcxDofExpansion *expansions,
+    int transform_variables,
     CcxStaticResult *result,
     CcxError *error)
 {
@@ -232,6 +233,11 @@ int analysis_collect_linear_results(
                         global_displacement[b];
                 }
                 reaction_global[global_dof[a]] += local_internal[a];
+            }
+            if (transform_variables) {
+                analysis_rotate_element_vector_to_local(
+                    model, element, dof_per_node, local_internal,
+                    local_dof_count);
             }
             scatter_internal_vector(global_dof, local_internal, local_dof_count,
                                     free_internal, free_index, expansions);
@@ -346,6 +352,11 @@ int analysis_collect_linear_results(
                 }
                 node_weights[node_index] += 1.0;
             }
+            if (transform_variables) {
+                analysis_rotate_element_vector_to_local(
+                    model, element, dof_per_node, local_internal,
+                    local_dof_count);
+            }
             scatter_internal_vector(global_dof, local_internal, local_dof_count,
                                     free_internal, free_index, expansions);
         } else if (info->category == CCX_CATEGORY_BEAM) {
@@ -441,6 +452,11 @@ int analysis_collect_linear_results(
                         global_displacement[b];
                 }
                 reaction_global[global_dof[a]] += local_internal[a];
+            }
+            if (transform_variables) {
+                analysis_rotate_element_vector_to_local(
+                    model, element, dof_per_node, local_internal,
+                    local_dof_count);
             }
             scatter_internal_vector(global_dof, local_internal, local_dof_count,
                                     free_internal, free_index, expansions);
@@ -544,6 +560,11 @@ int analysis_collect_linear_results(
                         global_displacement[b];
                 }
                 reaction_global[global_dof[a]] += local_internal[a];
+            }
+            if (transform_variables) {
+                analysis_rotate_element_vector_to_local(
+                    model, element, dof_per_node, local_internal,
+                    local_dof_count);
             }
             scatter_internal_vector(global_dof, local_internal, local_dof_count,
                                     free_internal, free_index, expansions);
@@ -663,6 +684,11 @@ int analysis_collect_linear_results(
             }
             for (a = 0; a < local_dof_count; ++a) {
                 reaction_global[global_dof[a]] += local_internal[a];
+            }
+            if (transform_variables) {
+                analysis_rotate_element_vector_to_local(
+                    model, element, dof_per_node, local_internal,
+                    local_dof_count);
             }
             scatter_internal_vector(global_dof, local_internal, local_dof_count,
                                     free_internal, free_index, expansions);
@@ -811,6 +837,11 @@ int analysis_collect_linear_results(
             }
             for (a = 0; a < local_dof_count; ++a) {
                 reaction_global[global_dof[a]] += local_internal[a];
+            }
+            if (transform_variables) {
+                analysis_rotate_element_vector_to_local(
+                    model, element, dof_per_node, local_internal,
+                    local_dof_count);
             }
             scatter_internal_vector(global_dof, local_internal, local_dof_count,
                                     free_internal, free_index, expansions);
@@ -1013,8 +1044,8 @@ int ccx_analysis_evaluate_linear_results(const CcxModel *model,
     }
     status = analysis_collect_linear_results(
         model, global_solution, temperature_change, temperature_total,
-        dummy_reaction, dummy_free, dummy_index, dummy_expansions, result,
-        error);
+        dummy_reaction, dummy_free, dummy_index, dummy_expansions, 0,
+        result, error);
     if (status == CCX_OK) {
         size_t node;
         size_t component;

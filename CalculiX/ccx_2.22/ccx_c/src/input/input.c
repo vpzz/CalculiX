@@ -511,6 +511,7 @@ static int finish_block(CcxParserState *state)
     case BLOCK_FRICTION:
     case BLOCK_CONTACT_PAIR:
     case BLOCK_TIE:
+    case BLOCK_TRANSFORM:
         if (state->block_data_count != 1) {
             ccx_error_set(state->error, CCX_ERR_INPUT, line,
                           "关键字 %s 需要且只能有一行数据",
@@ -1323,6 +1324,9 @@ static int process_data_line(CcxParserState *state, char *line)
     case BLOCK_PRE_TENSION_SECTION:
         status = parse_pretension_section_data(state, fields, count);
         break;
+    case BLOCK_TRANSFORM:
+        status = parse_transform_data(state, fields, count);
+        break;
     case BLOCK_CONTROLS:
         status = parse_controls_data(state, fields, count);
         break;
@@ -1542,6 +1546,8 @@ static int process_keyword_line(CcxParserState *state, char *line)
         status = handle_surface(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*PRE-TENSION SECTION")) {
         status = handle_pretension_section(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*TRANSFORM")) {
+        status = handle_transform(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*PRE-TENSION")) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                       "未支持的关键字：*PRE-TENSION（预紧截面请使用 "
@@ -1651,6 +1657,54 @@ static int validate_final_state(CcxParserState *state)
     if (ccx_model_expand_incompatible_nodes(state->model,
                                             state->error) != CCX_OK) {
         return state->error->code;
+    }
+    if (ccx_model_has_transforms(state->model)) {
+        if (state->spec->nlgeom || state->spec->preload_nlgeom ||
+            state->spec->has_visco) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*TRANSFORM 暂不支持几何非线性、*VISCO 或非线性静力");
+            return state->error->code;
+        }
+        if (state->spec->has_dynamic || state->spec->has_modal_dynamic ||
+            state->spec->has_steady_state) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*TRANSFORM 暂不支持动力、模态动力或稳态频响分析");
+            return state->error->code;
+        }
+        if (ccx_model_has_material_nonlinearity(state->model)) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*TRANSFORM 暂不支持材料非线性模型");
+            return state->error->code;
+        }
+        if (state->model->contact_pair_count > 0 ||
+            state->model->tie_count > 0) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*TRANSFORM 暂不支持与接触或绑定组合");
+            return state->error->code;
+        }
+        if (state->model->pretension.defined) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*TRANSFORM 暂不支持与 *PRE-TENSION SECTION 组合");
+            return state->error->code;
+        }
+        if (state->model->rigid_body_count > 0 ||
+            state->model->distributing_coupling_count > 0 ||
+            state->model->coupling_definition_count > 0) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*TRANSFORM 暂不支持与 *RIGID BODY、*COUPLING、"
+                          "*DISTRIBUTING 或 *DISTRIBUTING COUPLING 组合");
+            return state->error->code;
+        }
+        if (ccx_model_has_c3d8i(state->model)) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*TRANSFORM 暂不支持 C3D8I 不协调模式单元");
+            return state->error->code;
+        }
+        if (ccx_model_has_nonlinear_spring(state->model)) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*TRANSFORM 暂不支持非线性弹簧 (*SPRING,NONLINEAR)");
+            return state->error->code;
+        }
     }
     for (i = 0; i < (size_t)state->model->dload_count; ++i) {
         const CcxDistributedLoad *load = &state->model->dloads[i];

@@ -375,6 +375,7 @@ void steady_clear_frequency_outputs(CcxAnalysisSpec *spec)
     spec->node_print_nt = 0;
     spec->node_print_rf = 0;
     spec->node_print_totals = 0;
+    spec->node_print_global = 0;
     spec->node_print_v = 0;
     spec->el_print_s = 0;
     spec->el_print_e = 0;
@@ -854,6 +855,11 @@ int ccx_analyze_steady_state(const CcxModel *model,
     memset(&system, 0, sizeof(system));
     memset(&imaginary_loads, 0, sizeof(imaginary_loads));
     ccx_steady_boundary_bases_init(&boundary_bases);
+    if (ccx_model_has_transforms(model)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "*TRANSFORM 暂不支持 *STEADY STATE DYNAMICS 分析");
+        return error->code;
+    }
     if (model == NULL || spec == NULL || result == NULL || modes == NULL ||
         error == NULL) {
         ccx_error_set(error, CCX_ERR_INPUT, 0, "稳态频响分析参数为空");

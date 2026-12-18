@@ -422,3 +422,9 @@
 
 - `*DYNAMIC`：接受无值 `DIRECT`、`DIRECT=YES` 表示固定步长，接受 `DIRECT=NO` 表示非固定步长（缺省也为非固定步长，与旧程序 `idrct=0` 一致）；其他 DIRECT 取值明确报错。`DIRECT=NO` 时缺省最小增量按旧程序取 `min(初始增量, 1e-10*总时间)`，缺省最大增量为总时间，初始增量超过最大增量时按旧规则截断。
 - 非 DIRECT 隐式动力收敛后按 1.5 倍增长步长并受最大增量与步末余量制约；`DIRECT`/`DIRECT=YES` 保持固定步长。`*DAMPING,ALPHA/BETA` 语义、解析位置与既有组合规则不变。
+
+## 阶段123 *TRANSFORM 与 *NODE PRINT GLOBAL 关键字更新
+
+- `*TRANSFORM`：仅允许位于所有 `*STEP` 之前；选项仅 `NSET=`（必填、须为已定义且非空的节点集合）与 `TYPE=`（`C` 圆柱、`R` 矩形；缺省按旧程序为矩形；其他取值报错）；唯一数据行为六个有限数（圆柱为轴线上两点 `x1,y1,z1,x2,y2,z2`，矩形为两个方向向量），缺失/多于六个、非数值、零长度轴或方向、平行方向明确报错；重复数据行、未知选项、节点重复变换（节点已属其他定义）明确报错；不同节点集合可分别定义。
+- `*NODE PRINT`：新增 `GLOBAL=YES/NO`（大小写不敏感，缺省 `NO`），无效值或空值明确报错；该选项按每个 `*NODE PRINT` 块保存（静力/动力/模态动力多块数组 `CcxNodePrintRequest.global`、稳态块 `CcxSteadyNodePrint.global`、预载快照 `node_print_global`），与 `NSET=`、`TOTALS=`、`FREQUENCY=`、`TIMEPOINTS=` 组合规则保持；变换节点缺省/`GLOBAL=NO` 输出局部 U/RF 并附 ` L` 标记，`GLOBAL=YES` 输出整体值，`TOTALS` 与 FRD 仍按整体坐标。
+- 组合拒绝：`*TRANSFORM` 与 `*STEP,NLGEOM`、材料非线性、`*VISCO`、接触/绑定、`*PRE-TENSION SECTION`、`*RIGID BODY`、`*COUPLING`/`*KINEMATIC`、`*DISTRIBUTING`/`*DISTRIBUTING COUPLING`、非线性弹簧、C3D8I、`*DYNAMIC`、`*MODAL DYNAMIC`、`*STEADY STATE DYNAMICS` 组合明确报错；变换节点无活动平动自由度时明确报错。历史关键字表原文保留。

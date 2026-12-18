@@ -1376,3 +1376,10 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 既有固定步长解析/回归测试因 `*DYNAMIC` 缺省改为旧程序非 DIRECT 增长语义，仅在构造输入处补显式 `DIRECT`（`test_dynamics_basic/centrifugal/geometry/output/advanced/modal/equation_remove/boundary_op/stage120` 共 66 处，以及 `tests/check_phase9_integration.py` 动力输入 1 处），未修改容差、期望值或断言计数。
 - 官方比较：新增 `tests/compare_stage122_dynamics.py`（86 行）并接入 `tests/run_official_dynamics.sh` 的 `beamimpdy1`、`beamimpdy1nodirect`、`beamimpdy2` 共 6 项 PASS；DAT 沿用 `compare_dat` 严格逻辑（最大绝对差 `5.557e-16`/`3.962e-14`/`3.140e-13`，相对差为 0），FRD ENER 最大绝对差 `7.000e-08`/`9.800e-08`/`9.300e-09`、最大相对差 `6.053e-05`/`1.226e-04`/`2.765e-04`（旧参考 `a8` 外推系数截断），该新脚本仅对 ENER 使用 `rel_tol=5e-4` 并如实报告最大差。
 - 计数：自建断言实测 `test_dynamics` 6924→6957（+33），合计 53952→53985（+33）；其余 `test_core` 3585、`test_solids` 11768、`test_structures` 12365、`test_eigen` 2010、`test_nlgeom` 6778、`test_material` 6639、`test_contact` 1294、`test_beam_section` 78、`test_hyperelastic` 2511 不变。官方算例 136→139 个、脚本实际 PASS 比较 281→287 项、`make test` 总 PASS 行 285→291（含阶段9集成检查 4 行）。
+
+## 阶段123 *TRANSFORM 与 *NODE PRINT GLOBAL 测试记录
+
+- 新增 `tests/core/test_core_stage123.c`（156 行，`test_stage123_transform_parser`）并登记共享头/入口/`Makefile`：覆盖圆柱/矩形变换矩阵与轴上回退、节点变换索引、未知 TYPE、NSET 缺失/未知、步内定义、零长度轴/方向、平行方向、字段数/非数值/重复数据行、重复节点集、`GLOBAL=YES/NO` 多块解析、静力预载快照保存、无活动平动自由度节点分析失败及 NLGEOM/动力组合拒绝。
+- 新增 `tests/solids/test_solids_stage123.c`（276 行，`test_stage123_transform_cases`）并登记共享头/入口/`Makefile`：C3D8 立方体圆柱/矩形变换与等效整体载荷模型静力位移/内力一致性、平衡残差、整体/局部向量旋回、`GLOBAL=YES/NO` 输出 16 个局部标记行；静力预载+频率变换模型与等效整体模型预载位移和特征值一致；变换节点 *EQUATION 局部自由度约束满足。
+- 官方比较：`tests/run_official_solids.sh` 加入 `beamprot`/`disk2`，`tests/compare_solid_examples.py` 解析局部行尾 ` L` 标记并为 `beamprot` 追加 forces 块比较；`beamprot` 位移最大绝对差 `1.489e-17`、forces `2.195e-14`；`disk2` 位移 `1.000e-14`/显著相对差 `1.820e-07`、应力 `1.250e-09`/`5.764e-08`，共 4 项 PASS，既有容差/逻辑未改。
+- 计数与验证：自建断言 `test_core` 3585→3621（+36）、`test_solids` 11768→11797（+29），合计 53985→54050（+65），其余测试程序不变；官方算例 139→141 个、脚本实际 PASS 比较 287→291 项、`make test` 总 PASS 行 291→295（含阶段9集成检查 4 行）；普通干净构建、ASan/UBSan 与恢复普通干净构建三轮完整 `make test` 均通过。

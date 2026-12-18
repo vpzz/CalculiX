@@ -60,6 +60,7 @@ static void modal_clear_frequency_outputs(CcxAnalysisSpec *spec,
     spec->node_print_nt = 0;
     spec->node_print_rf = 0;
     spec->node_print_totals = 0;
+    spec->node_print_global = 0;
     spec->node_print_v = 0;
     spec->el_print_s = 0;
     spec->el_print_e = 0;
@@ -1739,6 +1740,11 @@ int ccx_analyze_modal_dynamic(const CcxModel *model,
     int final_step_number = 2;
     int status = CCX_OK;
 
+    if (ccx_model_has_transforms(model)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "*TRANSFORM 暂不支持 *MODAL DYNAMIC 分析");
+        return error->code;
+    }
     status = modal_validate_common(model, spec, error);
     if (status != CCX_OK) {
         return status;

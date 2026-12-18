@@ -323,6 +323,7 @@ static void apply_preload_print_snapshot(CcxAnalysisSpec *target,
     target->node_print_nt = spec->preload_print.node_print_nt;
     target->node_print_rf = spec->preload_print.node_print_rf;
     target->node_print_totals = spec->preload_print.node_print_totals;
+    target->node_print_global = spec->preload_print.node_print_global;
     target->node_print_requests = spec->preload_print.node_print_requests;
     target->node_print_request_count =
         spec->preload_print.node_print_request_count;

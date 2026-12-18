@@ -31,6 +31,7 @@ COMMON_SOURCES = \
 	src/model/model_pretension.c \
 	src/model/model_rigid.c \
 	src/model/model_coupling.c \
+	src/model/model_transform.c \
 	src/elements/element_types.c \
 	src/materials/material.c \
 	src/materials/material_nl.c \
@@ -73,6 +74,7 @@ COMMON_SOURCES = \
 	src/analysis/analysis_energy.c \
 	src/analysis/analysis_results.c \
 	src/analysis/analysis_static.c \
+	src/analysis/analysis_transform.c \
 	src/analysis/analysis_pretension_mpc.c \
 	src/analysis/analysis_eigen.c \
 	src/analysis/analysis_eigen_preload.c \
@@ -107,6 +109,7 @@ COMMON_SOURCES = \
 	src/input/input_output.c \
 	src/input/input_section_print.c \
 	src/input/input_pretension.c \
+	src/input/input_transform.c \
 	src/output/output.c \
 	src/output/output_frd.c \
 	src/output/output_frd_select.c \
@@ -172,6 +175,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_stage119.c \
 	tests/core/test_core_stage120.c \
 	tests/core/test_core_stage121.c \
+	tests/core/test_core_stage123.c \
 	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_HEADER = tests/solids/test_solids_common.h
@@ -194,6 +198,7 @@ SOLID_TEST_SOURCES = \
 	tests/solids/test_solids_stage98.c \
 	tests/solids/test_solids_follower_pressure.c \
 	tests/solids/test_solids_stage115.c \
+	tests/solids/test_solids_stage123.c \
 	tests/solids/test_solids_main.c
 SOLID_TEST_BIN = $(TEST_DIR)/test_solids
 STRUCT_TEST_HEADER = tests/structures/test_structures_common.h

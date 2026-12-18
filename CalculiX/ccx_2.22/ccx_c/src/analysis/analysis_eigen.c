@@ -115,23 +115,53 @@ static void eigen_build_influence_vectors(const CcxModel *model,
         double x = model->nodes[i].xyz[0];
         double y = model->nodes[i].xyz[1];
         double z = model->nodes[i].xyz[2];
+        double matrix[9];
+        int transformed =
+            ccx_model_node_has_transform(model, (ccx_int)i);
 
-        for (component = 0; component < 3; ++component) {
-            eigen_add_influence_term(free_index, free_count, (ccx_int)i,
-                                     component, component, 1.0, influence);
+        if (transformed) {
+            ccx_model_node_transform_matrix(model, (ccx_int)i, matrix);
+        } else {
+            matrix[0] = 1.0;
+            matrix[1] = 0.0;
+            matrix[2] = 0.0;
+            matrix[3] = 0.0;
+            matrix[4] = 1.0;
+            matrix[5] = 0.0;
+            matrix[6] = 0.0;
+            matrix[7] = 0.0;
+            matrix[8] = 1.0;
         }
-        eigen_add_influence_term(free_index, free_count, (ccx_int)i, 1, 3,
-                                 -z, influence);
-        eigen_add_influence_term(free_index, free_count, (ccx_int)i, 2, 3,
-                                 y, influence);
-        eigen_add_influence_term(free_index, free_count, (ccx_int)i, 2, 4,
-                                 -x, influence);
-        eigen_add_influence_term(free_index, free_count, (ccx_int)i, 0, 4,
-                                 z, influence);
-        eigen_add_influence_term(free_index, free_count, (ccx_int)i, 0, 5,
-                                 -y, influence);
-        eigen_add_influence_term(free_index, free_count, (ccx_int)i, 1, 5,
-                                 x, influence);
+        for (component = 0; component < 6; ++component) {
+            double global[3] = {0.0, 0.0, 0.0};
+            double local[3];
+            int axis;
+
+            if (component < 3) {
+                global[component] = 1.0;
+            } else if (component == 3) {
+                global[1] = -z;
+                global[2] = y;
+            } else if (component == 4) {
+                global[0] = z;
+                global[2] = -x;
+            } else {
+                global[0] = -y;
+                global[1] = x;
+            }
+            for (axis = 0; axis < 3; ++axis) {
+                local[axis] = matrix[0 * 3 + axis] * global[0] +
+                              matrix[1 * 3 + axis] * global[1] +
+                              matrix[2 * 3 + axis] * global[2];
+            }
+            for (axis = 0; axis < 3; ++axis) {
+                if (local[axis] != 0.0) {
+                    eigen_add_influence_term(free_index, free_count,
+                                             (ccx_int)i, axis, component,
+                                             local[axis], influence);
+                }
+            }
+        }
     }
 }
 
@@ -320,6 +350,10 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
                       "暂不支持模态或屈曲分析");
         return error->code;
     }
+    status = analysis_validate_transforms(model, spec, 1, error);
+    if (status != CCX_OK) {
+        return status;
+    }
     if (ccx_model_has_material_nonlinearity(model)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "模态或屈曲暂不支持材料非线性模型");
@@ -379,6 +413,10 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
     node_dof_count = (size_t)model->node_count * 3;
     global_dof_count = (size_t)model->node_count * 6;
     status = ccx_analysis_build_active_mask(model, &active, error);
+    if (status != CCX_OK) {
+        goto cleanup;
+    }
+    status = analysis_validate_transform_active_dofs(model, active, error);
     if (status != CCX_OK) {
         goto cleanup;
     }
@@ -685,6 +723,11 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
                 goto cleanup;
             }
         }
+        if (ccx_model_has_transforms(model)) {
+            analysis_rotate_element_matrix(model, element,
+                                           info->dof_per_node, stiffness,
+                                           local_dof_count);
+        }
         status = assemble_element_stiffness(
             stiffness, local_dof_count, global_dof, free_index, expansions,
             &entries_a, &entry_count_a, &entry_capacity_a, diagonal_a, error);
@@ -709,6 +752,11 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
             }
             if (status != CCX_OK) {
                 goto cleanup;
+            }
+            if (ccx_model_has_transforms(model)) {
+                analysis_rotate_element_matrix(model, element,
+                                               info->dof_per_node, mass,
+                                               local_dof_count);
             }
             status = assemble_element_stiffness(
                 mass, local_dof_count, global_dof, free_index, expansions,
@@ -773,6 +821,11 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
                 if (status != CCX_OK) {
                     goto cleanup;
                 }
+                if (ccx_model_has_transforms(model)) {
+                    analysis_rotate_element_matrix(
+                        model, element, info->dof_per_node, geometric,
+                        local_dof_count);
+                }
                 status = assemble_element_stiffness(
                     geometric, local_dof_count, global_dof, free_index,
                     expansions, &entries_a, &entry_count_a,
@@ -816,6 +869,11 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
                             -geometric[(size_t)a * (size_t)local_dof_count +
                                        (size_t)b];
                     }
+                }
+                if (ccx_model_has_transforms(model)) {
+                    analysis_rotate_element_matrix(
+                        model, element, info->dof_per_node, geometric,
+                        local_dof_count);
                 }
                 status = assemble_element_stiffness(
                     geometric, local_dof_count, global_dof, free_index,
@@ -1047,6 +1105,9 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
             expand_free_vector(is_buckling ? free_vector : normalized_vector,
                                free_index, expansions, global_dof_count,
                                &final_mode_shapes[i * global_dof_count]);
+            analysis_rotate_node_values_local_to_global(
+                model, &final_mode_shapes[i * global_dof_count],
+                (size_t)model->node_count, 6, 0);
         }
         free(candidates);
     }

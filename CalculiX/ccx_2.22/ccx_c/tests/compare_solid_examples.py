@@ -179,6 +179,10 @@ def parse_dat_blocks(path):
                 rows = []
                 continue
             fields = stripped.split()
+            # 变换节点局部输出行在三个数值分量后附加 " L" 标记，
+            # 比较数值时忽略该标记；既有算例行不受影响。
+            if len(fields) > 1 and fields[-1] in ("L", "G"):
+                fields = fields[:-1]
             if kind in ("stress", "strain"):
                 # 官方某些算例在局部坐标应力行尾附材料方向名称，
                 # 解析时只取前 8 个数值字段并记录方向标签。
@@ -938,6 +942,11 @@ def main():
         elif case == "mpcforce":
             compare_forces_block(case, ref_dir / f"{case}.dat.ref",
                                  out_dir / f"{case}.dat")
+        elif case == "beamprot":
+            compare_forces_block(case, ref_dir / f"{case}.dat.ref",
+                                 out_dir / f"{case}.dat")
+            compare_dat(case, ref_dir / f"{case}.dat.ref",
+                        out_dir / f"{case}.dat")
         elif case == "planestress4":
             compare_plane_frd_displacement(
                 case, ref_dir / f"{case}.frd.ref",

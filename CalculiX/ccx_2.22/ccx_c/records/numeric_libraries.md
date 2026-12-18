@@ -960,3 +960,9 @@
 - 新增 `ccx_solid_mass_implicit`（C3D20R 27 点、C3D4 4 点、C3D8R/二维减缩完全积分）与 `ccx_solid_stiffness_implicit`（对应完全积分刚度，不含减缩沙漏），由 `dyn_element_local_matrices` 的 `implicit_solid_mass`/`full_solid_stiffness` 选项接入。普通 `ccx_solid_mass`/`ccx_solid_stiffness` 调用路径与结果不变。
 - `CcxDynamicSystem` 新增 `initial_stiffness` 条目数组与 `implicit_solid_mass` 标志；隐式动力初始加速度组合 `M + scal1*K_full`（`scal1=beta*(dt_in/10)^2*(1+alpha)`）后经既有 SPOOLES 对称稀疏求解器求解，仍只使用 SPOOLES（特征值路径 ARPACK 未改）；C 标准库与 double 索引/计数字段保持，未引入线程/OpenMP/pthread 或其他外部数值库。
 - `DIRECT=NO` 步长增长为标量时间步控制，无额外矩阵分解；`DIRECT`/`DIRECT=YES` 固定步长路径与显式中心差分路径保持原实现。
+
+## 阶段123 节点局部坐标变换数值实现登记
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；仍只用 SPOOLES、ARPACK 与 C 标准库（新增使用 `sqrt`、`fabs`、`isfinite`、`snprintf`、`malloc/realloc/free` 等）。新增 `src/model/model_transform.c`（389 行，变换定义/校验/局部基与向量旋转）、`src/input/input_transform.c`（113 行，`*TRANSFORM` 解析）、`src/analysis/analysis_transform.c`（327 行，`T^T K T` 块旋转与兼容性/活动自由度校验）；线性静力继续经既有 SPOOLES 求解，频率/屈曲经既有 ARPACK，无新求解器或迭代算法。
+- 内存与所有权：模型新增 `CcxTransform *transforms` 数组由 `ccx_model_free` 释放，节点新增 `transform_index`（缺省 -1）；输入解析缓冲区为解析器定长字段；单元矩阵旋转使用栈上 20×9/6 小数组，不新增动态矩阵；索引/计数为 64 位整数、实数 double、字节数 `size_t`。
+- 测试/脚本：新增 `tests/core/test_core_stage123.c`（156 行）与 `tests/solids/test_solids_stage123.c`（276 行），仅使用标准库与既有测试框架；修改 `tests/compare_solid_examples.py` 仅增加局部行尾 `L` 标记忽略与 `beamprot` forces 分支，无第三方依赖，既有容差未改。

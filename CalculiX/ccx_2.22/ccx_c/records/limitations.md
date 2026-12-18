@@ -932,3 +932,9 @@
 - 官方对比中旧参考 FRD ENER 使用截断 `a8` 外推系数，本实现使用精确最小二乘外推权，故 `beamimpdy1nodirect`/`beamimpdy2` ENER 相对差约 `1.2e-4`/`2.8e-4` 超过既有 `1e-4` 容差；新增 `compare_stage122_dynamics.py` 仅对该三例 ENER 使用 `5e-4` 相对容差，既有 `compare_stage120_dynamics.py` 等脚本与容差保持不变。
 - 既有静力/模态/显式动力/接触/材料非线性路径的实体质量与刚度规则未改；二维/三维减缩初始完全积分刚度用于隐式初始加速度，未改变静力/模态/显式结果；动态应变输出既有工程剪应变约定保持不变。
 - 未实现重启动、子模型、子结构及非线性隐式动力。
+
+## 阶段123 节点局部坐标变换限制更新
+
+- 已支持：`*TRANSFORM,TYPE=C/R` 对任意带平动自由度单元的节点 1～3 局部变换，线性静力（含热弹性、分布载荷、*CLOAD 局部方向、局部 *BOUNDARY、局部 *EQUATION/MPC）以及线弹性频率/屈曲（含静力预载快照、STORAGE 模态）装配与结果恢复；`*NODE PRINT,GLOBAL=YES/NO` 多块解析/快照/输出及局部 ` L` 标记；多个互不重叠节点集定义。
+- 明确拒绝：变换与几何非线性（`*STEP,NLGEOM`）、材料非线性、`*VISCO`、接触/绑定、`*PRE-TENSION SECTION`、`*RIGID BODY`、`*COUPLING`/`*KINEMATIC`、`*DISTRIBUTING`/`*DISTRIBUTING COUPLING`、非线性弹簧、C3D8I、`*DYNAMIC`、`*MODAL DYNAMIC`、`*STEADY STATE DYNAMICS` 组合；变换节点无活动平动自由度、步内定义、零长度/平行/非有限变换数据、未知 TYPE、重复变换节点明确报错。
+- 约定与边界：转动自由度 4～6 不参与局部变换（仅平动 1～3；旧程序 SPC 亦只转换平动，方程/载荷转动分量按整体解释）；圆柱轴节点回退基按旧程序任意垂向规则；`*NODE PRINT` 局部默认可将 U/RF 旋转回局部，`TOTALS` 与 FRD 保持整体；变换定义与单元矩阵旋转在无新增外部数值库下实现，未实现重启动、子模型、子结构。

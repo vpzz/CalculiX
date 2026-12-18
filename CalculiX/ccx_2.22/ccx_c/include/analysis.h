@@ -48,6 +48,7 @@ typedef struct CcxNodePrintRequest {
     int v;
     int rf;
     int totals;
+    int global;
     double frequency;
     char timepoints[CCX_NAME_MAX];
 } CcxNodePrintRequest;
@@ -105,6 +106,7 @@ typedef struct CcxModalDynamicStep {
     int node_print_nt;                          /* 节点打印温度请求。 */
     int node_print_rf;                          /* 节点打印反力请求。 */
     int node_print_totals;                      /* 节点反力总计模式。 */
+    int node_print_global;                      /* 节点打印是否输出整体坐标。 */
     int node_print_v;                           /* 节点打印速度请求。 */
     double node_print_frequency;                /* 节点打印频率。 */
     char node_print_nset[CCX_NAME_MAX];         /* 节点打印集合。 */
@@ -154,6 +156,7 @@ typedef struct CcxSteadyNodePrint {
     int u;                            /* 是否打印位移 U。 */
     int rot;                          /* 是否打印转角 ROT。 */
     int rf;                           /* 是否打印反力 RF。 */
+    int global;                       /* 是否以整体坐标打印（GLOBAL=YES）。 */
 } CcxSteadyNodePrint;
 
 /*
@@ -206,6 +209,7 @@ typedef struct CcxPreloadPrintSpec {
     int node_print_nt;                          /* 是否打印预载步节点温度。 */
     int node_print_rf;                          /* 是否打印预载步节点反力。 */
     int node_print_totals;                      /* 预载步节点反力总计模式：0 无、1 YES、2 ONLY。 */
+    int node_print_global;                      /* 预载步节点打印是否输出整体坐标。 */
     int el_print_s;                             /* 是否打印预载步单元应力。 */
     int el_print_e;                             /* 是否打印预载步单元应变。 */
     int el_print_me;                            /* 是否打印预载步单元机械应变。 */
@@ -305,6 +309,7 @@ typedef struct CcxAnalysisSpec {
     int node_print_nt;                          /* 是否在 DAT 打印节点温度（静力/动力）。 */
     int node_print_rf;                          /* 是否在 DAT 打印节点反力。 */
     int node_print_totals;                      /* 节点反力总计模式：0 无、1 YES、2 ONLY。 */
+    int node_print_global;                      /* 节点打印是否输出整体坐标（缺省局部）。 */
     double node_print_frequency;                /* 节点打印频率。 */
     char node_print_nset[CCX_NAME_MAX];         /* 节点打印集合，空串表示全部。 */
     CcxNodePrintRequest *node_print_requests;   /* 静力/动力多个 *NODE PRINT 请求。 */

@@ -462,6 +462,11 @@ int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
 
     memset(&system, 0, sizeof(system));
     ccx_static_result_init(&preload_result);
+    if (ccx_model_has_transforms(model)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "*TRANSFORM 暂不支持 *DYNAMIC 动力分析");
+        return error->code;
+    }
     if (spec == NULL || model == NULL || result == NULL || error == NULL) {
         ccx_error_set(error, CCX_ERR_INPUT, 0, "动力学分析参数为空");
         return error->code;

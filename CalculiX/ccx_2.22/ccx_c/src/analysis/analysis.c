@@ -132,6 +132,7 @@ void ccx_analysis_modal_step_snapshot(CcxModalDynamicStep *step,
     step->node_print_nt = spec->node_print_nt;
     step->node_print_rf = spec->node_print_rf;
     step->node_print_totals = spec->node_print_totals;
+    step->node_print_global = spec->node_print_global;
     step->node_print_v = spec->node_print_v;
     step->node_print_frequency = spec->node_print_frequency;
     memcpy(step->node_print_nset, spec->node_print_nset,
@@ -233,6 +234,7 @@ void ccx_analysis_modal_step_apply(CcxAnalysisSpec *target,
     target->node_print_nt = step->node_print_nt;
     target->node_print_rf = step->node_print_rf;
     target->node_print_totals = step->node_print_totals;
+    target->node_print_global = step->node_print_global;
     target->node_print_v = step->node_print_v;
     target->node_print_frequency = step->node_print_frequency;
     memcpy(target->node_print_nset, step->node_print_nset,
