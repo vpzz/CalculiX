@@ -15,6 +15,7 @@ typedef struct CcxMaterialHistory {
     double creep_strain[6];           /* 工程应变形式的蠕变应变，体积不可压缩。 */
     double equivalent_creep_strain;   /* 累积等效蠕变应变。 */
     double plastic_strain_rate;       /* 最近一次增量塑性应变率 dep/dt，不输出 SDV。 */
+    double mohr_previous_equivalent_plastic_strain; /* Mohr-Coulomb 最近增量开始时的等效塑性应变，用于结果恢复。 */
 } CcxMaterialHistory;
 
 /*
@@ -50,6 +51,14 @@ int ccx_material_anisotropic_plastic_update(
     const CcxMaterial *material, const double strain[6],
     const CcxMaterialHistory *old_history, CcxMaterialPointResult *result,
     CcxError *error);
+int ccx_material_mohr_coulomb_update(
+    const CcxMaterial *material, const double strain[6],
+    const CcxMaterialHistory *old_history, CcxMaterialPointResult *result,
+    CcxError *error);
+int ccx_material_mohr_cohesion(const CcxMaterial *material,
+                               double equivalent_plastic_strain,
+                               double *cohesion, double *slope,
+                               CcxError *error);
 int ccx_material_anisotropic_creep_update(
     const CcxMaterial *material, const double strain[6],
     const CcxMaterialHistory *old_history, double time_increment,

@@ -444,6 +444,86 @@ int parse_creep_data(CcxParserState *state, char *fields[], int count)
 }
 
 /*
+ * 解析一行 *MOHR COULOMB 数据：内摩擦角 phi、剪胀角 psi（度）。
+ * state：解析器状态；fields：数据字段；count：字段数量。
+ * 返回值：成功返回 CCX_OK，数据行数量、字段数量、数值或角度范围无效返回
+ * 相应错误码。本阶段只接受恰好一行两个有限字段，不接受温度列。
+ */
+int parse_mohr_coulomb_data(CcxParserState *state, char *fields[],
+                            int count)
+{
+    double phi;
+    double psi;
+    int status;
+
+    if (state->block_data_count != 0) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*MOHR COULOMB 只接受一行数据 phi,psi");
+        return state->error->code;
+    }
+    if (count != 2) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*MOHR COULOMB 需要恰好两个字段：phi,psi");
+        return state->error->code;
+    }
+    if (!ccx_parse_double(fields[0], &phi) ||
+        !ccx_parse_double(fields[1], &psi)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*MOHR COULOMB 字段必须为有限数");
+        return state->error->code;
+    }
+    if (state->active_material < 0 ||
+        state->active_material >= state->model->material_count) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*MOHR COULOMB 前缺少 *MATERIAL");
+        return state->error->code;
+    }
+    status = ccx_model_set_mohr_coulomb(state->model,
+                                        state->active_material, phi, psi,
+                                        state->error);
+    stamp_error_line(state);
+    return status;
+}
+
+/*
+ * 解析一行 *MOHR COULOMB HARDENING 数据：粘聚力、等效塑性应变。
+ * state：解析器状态；fields：数据字段；count：字段数量。
+ * 返回值：成功返回 CCX_OK，字段数量、数值或材料状态无效返回相应错误码。
+ * 本阶段不支持第三温度列，粘聚力与应变必须为非负有限数且按输入顺序追加。
+ */
+int parse_mohr_hardening_data(CcxParserState *state, char *fields[],
+                              int count)
+{
+    double cohesion;
+    double equivalent_plastic_strain;
+    int status;
+
+    if (count != 2) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*MOHR COULOMB HARDENING 每行需要恰好两个字段："
+                      "粘聚力,等效塑性应变");
+        return state->error->code;
+    }
+    if (!ccx_parse_double(fields[0], &cohesion) ||
+        !ccx_parse_double(fields[1], &equivalent_plastic_strain)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*MOHR COULOMB HARDENING 字段必须为有限数");
+        return state->error->code;
+    }
+    if (state->active_material < 0 ||
+        state->active_material >= state->model->material_count) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*MOHR COULOMB HARDENING 前缺少 *MATERIAL");
+        return state->error->code;
+    }
+    status = ccx_model_add_mohr_hardening_point(
+        state->model, state->active_material, cohesion,
+        equivalent_plastic_strain, state->error);
+    stamp_error_line(state);
+    return status;
+}
+
+/*
  * 解析一行或多行 *HYPERELASTIC 模型数据并累计到模型参数。
  * state：解析器状态；fields：数据字段；count：字段数量。
  * 返回值：成功返回 CCX_OK，格式、温度依赖、字段数量或数值无效返回错误码。
@@ -1044,6 +1124,12 @@ int handle_plastic(CcxParserState *state, const CcxKeyword *keyword)
         return state->error->code;
     }
     material = &state->model->materials[state->active_material];
+    if (material->mohr_coulomb_defined) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "材料不能同时定义 *PLASTIC 和 *MOHR COULOMB：%s",
+                      material->name);
+        return state->error->code;
+    }
     if (material->hyperelastic_defined || material->hyperfoam_defined) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "材料不能同时定义 *PLASTIC 和 *HYPERELASTIC/*HYPERFOAM：%s",
@@ -1193,6 +1279,12 @@ int handle_creep(CcxParserState *state, const CcxKeyword *keyword)
         return state->error->code;
     }
     material = &state->model->materials[state->active_material];
+    if (material->mohr_coulomb_defined) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "材料不能同时定义 *CREEP 和 *MOHR COULOMB：%s",
+                      material->name);
+        return state->error->code;
+    }
     if (material->elastic_type != CCX_ELASTIC_ISOTROPIC &&
         material->plastic_defined &&
         material->plastic_hardening != CCX_PLASTIC_HARDENING_ISOTROPIC) {
@@ -1228,6 +1320,120 @@ int handle_creep(CcxParserState *state, const CcxKeyword *keyword)
         return state->error->code;
     }
     begin_block(state, BLOCK_CREEP);
+    return CCX_OK;
+}
+
+/*
+ * 处理 *MOHR COULOMB 关键字：定义 Mohr-Coulomb 内摩擦角与剪胀角。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，位置、选项、前置材料、重复定义、材料组合或
+ * 温度相关数据无效返回相应错误码。
+ */
+int handle_mohr_coulomb(CcxParserState *state, const CcxKeyword *keyword)
+{
+    const CcxMaterial *material;
+    int status;
+
+    if (state->spec->has_step) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*MOHR COULOMB 必须位于所有 *STEP 之前");
+        return state->error->code;
+    }
+    status = validate_options(keyword, NULL, 0, state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (!in_material_context(state)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*MOHR COULOMB 必须在 *MATERIAL 之后定义");
+        return state->error->code;
+    }
+    material = &state->model->materials[state->active_material];
+    if (material->mohr_coulomb_defined) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "材料 *MOHR COULOMB 定义重复：%s", material->name);
+        return state->error->code;
+    }
+    if (material->plastic_defined || material->creep_defined ||
+        material->hyperelastic_defined || material->hyperfoam_defined ||
+        material->johnson_cook_defined ||
+        material->johnson_cook_rate_defined ||
+        material->cyclic_point_count > 0) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "材料不能同时定义 *MOHR COULOMB 与 其他材料非线性：%s",
+                      material->name);
+        return state->error->code;
+    }
+    if (!material->elastic_defined) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*MOHR COULOMB 前必须定义 *ELASTIC：%s",
+                      material->name);
+        return state->error->code;
+    }
+    if (material->elastic_type != CCX_ELASTIC_ISOTROPIC) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*MOHR COULOMB 仅支持各向同性线弹性：%s",
+                      material->name);
+        return state->error->code;
+    }
+    if (material->elastic_temperature_dependent ||
+        material->expansion_temperature_dependent) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*MOHR COULOMB 不支持温度相关弹性或膨胀数据：%s",
+                      material->name);
+        return state->error->code;
+    }
+    begin_block(state, BLOCK_MOHR_COULOMB);
+    return CCX_OK;
+}
+
+/*
+ * 处理 *MOHR COULOMB HARDENING 关键字：定义粘聚力-等效塑性应变曲线。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，位置、选项、前置 *MOHR COULOMB、重复定义或
+ * 温度相关数据无效返回相应错误码。
+ */
+int handle_mohr_coulomb_hardening(CcxParserState *state,
+                                  const CcxKeyword *keyword)
+{
+    const CcxMaterial *material;
+    int status;
+
+    if (state->spec->has_step) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*MOHR COULOMB HARDENING 必须位于所有 *STEP 之前");
+        return state->error->code;
+    }
+    status = validate_options(keyword, NULL, 0, state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    if (!in_material_context(state)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*MOHR COULOMB HARDENING 必须位于同一材料的属性"
+                      "定义序列内");
+        return state->error->code;
+    }
+    material = &state->model->materials[state->active_material];
+    if (material->mohr_hardening_defined) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "材料 *MOHR COULOMB HARDENING 定义重复：%s",
+                      material->name);
+        return state->error->code;
+    }
+    if (!ccx_names_equal(state->last_keyword, "*MOHR COULOMB")) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*MOHR COULOMB HARDENING 必须紧跟同一材料的 "
+                      "*MOHR COULOMB");
+        return state->error->code;
+    }
+    if (!material->mohr_coulomb_defined) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*MOHR COULOMB HARDENING 前必须定义 *MOHR COULOMB：%s",
+                      material->name);
+        return state->error->code;
+    }
+    begin_block(state, BLOCK_MOHR_COULOMB_HARDENING);
     return CCX_OK;
 }
 

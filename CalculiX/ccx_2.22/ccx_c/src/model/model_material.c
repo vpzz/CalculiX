@@ -295,6 +295,12 @@ int ccx_model_add_creep_point(CcxModel *model, ccx_int material_index,
         return error->code;
     }
     material = &model->materials[material_index];
+    if (material->mohr_coulomb_defined) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "材料不能同时定义 *CREEP 和 *MOHR COULOMB：%s",
+                      material->name);
+        return error->code;
+    }
     if (model_material_check_anisotropic_expansion(
             material, "*CREEP", error) != CCX_OK) {
         return error->code;
@@ -759,6 +765,12 @@ int ccx_model_add_plastic_point_temperature(CcxModel *model,
         return error->code;
     }
     material = &model->materials[material_index];
+    if (material->mohr_coulomb_defined) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "材料不能同时定义 *PLASTIC 和 *MOHR COULOMB：%s",
+                      material->name);
+        return error->code;
+    }
     if (model_material_check_anisotropic_expansion(
             material, "*PLASTIC", error) != CCX_OK) {
         return error->code;
@@ -869,6 +881,12 @@ int ccx_model_set_plastic_hardening(CcxModel *model, ccx_int material_index,
         return error->code;
     }
     material = &model->materials[material_index];
+    if (material->mohr_coulomb_defined) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "材料不能同时定义 *PLASTIC 和 *MOHR COULOMB：%s",
+                      material->name);
+        return error->code;
+    }
     if (model_material_check_anisotropic_expansion(
             material, "*PLASTIC", error) != CCX_OK) {
         return error->code;
@@ -904,6 +922,184 @@ int ccx_model_set_plastic_hardening(CcxModel *model, ccx_int material_index,
         return error->code;
     }
     material->plastic_hardening = hardening;
+    return CCX_OK;
+}
+
+/*
+ * 保存 Mohr-Coulomb 材料的内摩擦角与剪胀角并换算参数 k、m。
+ * model：模型；material_index：材料索引；phi：内摩擦角（度）；
+ * psi：剪胀角（度）；error：错误对象。
+ * 返回值：成功返回 CCX_OK，材料状态、组合、角度范围或换算参数无效返回
+ * 相应错误码。要求材料已定义各向同性常值 *ELASTIC，未与其他非线性材料
+ * 或温度相关弹性/膨胀组合，phi 在 (0,90) 度内、psi 在 [0,90) 度内，
+ * 换算参数 k=(1+sinφ)/(1-sinφ)、m=(1+sinψ)/(1-sinψ) 为有限正数。
+ */
+int ccx_model_set_mohr_coulomb(CcxModel *model, ccx_int material_index,
+                               double phi, double psi, CcxError *error)
+{
+    CcxMaterial *material;
+    const double pi = 4.0 * atan(1.0);
+    double sin_phi;
+    double sin_psi;
+    double denominator;
+    double k;
+    double m;
+
+    if (model == NULL || material_index < 0 ||
+        material_index >= model->material_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "Mohr-Coulomb 参数引用了不存在的材料");
+        return error->code;
+    }
+    material = &model->materials[material_index];
+    if (material->mohr_coulomb_defined) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "材料 *MOHR COULOMB 定义重复：%s", material->name);
+        return error->code;
+    }
+    if (!material->elastic_defined) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "*MOHR COULOMB 前必须定义 *ELASTIC：%s",
+                      material->name);
+        return error->code;
+    }
+    if (material->elastic_type != CCX_ELASTIC_ISOTROPIC) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "*MOHR COULOMB 仅支持各向同性线弹性：%s",
+                      material->name);
+        return error->code;
+    }
+    if (material->elastic_temperature_dependent ||
+        material->expansion_temperature_dependent) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "*MOHR COULOMB 不支持温度相关弹性或膨胀数据：%s",
+                      material->name);
+        return error->code;
+    }
+    if (material->plastic_defined || material->creep_defined ||
+        material->hyperelastic_defined || material->hyperfoam_defined ||
+        material->johnson_cook_defined ||
+        material->johnson_cook_rate_defined ||
+        material->cyclic_point_count > 0) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "材料不能同时定义 *MOHR COULOMB 与 其他材料非线性：%s",
+                      material->name);
+        return error->code;
+    }
+    if (!isfinite(phi) || !(phi > 0.0 && phi < 90.0)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "Mohr-Coulomb 内摩擦角 phi 必须在 (0,90) 度内：%s",
+                      material->name);
+        return error->code;
+    }
+    if (!isfinite(psi) || !(psi >= 0.0 && psi < 90.0)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "Mohr-Coulomb 剪胀角 psi 必须在 [0,90) 度内：%s",
+                      material->name);
+        return error->code;
+    }
+    sin_phi = sin(phi * pi / 180.0);
+    sin_psi = sin(psi * pi / 180.0);
+    denominator = 1.0 - sin_phi;
+    if (!(denominator > 0.0) || !isfinite(denominator)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "Mohr-Coulomb 内摩擦角换算分母非正：%s",
+                      material->name);
+        return error->code;
+    }
+    k = (1.0 + sin_phi) / denominator;
+    denominator = 1.0 - sin_psi;
+    if (!(denominator > 0.0) || !isfinite(denominator)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "Mohr-Coulomb 剪胀角换算分母非正：%s",
+                      material->name);
+        return error->code;
+    }
+    m = (1.0 + sin_psi) / denominator;
+    if (!isfinite(k) || !(k > 1.0) || !isfinite(m) || !(m > 0.0)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "Mohr-Coulomb 换算参数 k、m 无效：%s",
+                      material->name);
+        return error->code;
+    }
+    material->mohr_coulomb_k = k;
+    material->mohr_coulomb_m = m;
+    material->mohr_coulomb_defined = 1;
+    return CCX_OK;
+}
+
+/*
+ * 向 Mohr-Coulomb 粘聚力-等效塑性应变曲线追加一个数据点。
+ * model：模型；material_index：材料索引；cohesion：粘聚力；
+ * equivalent_plastic_strain：等效塑性应变；error：错误对象。
+ * 返回值：成功返回 CCX_OK，缺少 *MOHR COULOMB、重复/非法数值或曲线顺序
+ * 无效返回相应错误码。首点等效塑性应变必须为 0，后续严格递增；
+ * 粘聚力与应变均为有限非负数。
+ */
+int ccx_model_add_mohr_hardening_point(CcxModel *model,
+                                       ccx_int material_index,
+                                       double cohesion,
+                                       double equivalent_plastic_strain,
+                                       CcxError *error)
+{
+    CcxMaterial *material;
+    CcxPlasticPoint *point;
+    int status;
+
+    if (model == NULL || material_index < 0 ||
+        material_index >= model->material_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "Mohr-Coulomb 硬化数据引用了不存在的材料");
+        return error->code;
+    }
+    material = &model->materials[material_index];
+    if (!material->mohr_coulomb_defined) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "*MOHR COULOMB HARDENING 前必须定义 *MOHR COULOMB：%s",
+                      material->name);
+        return error->code;
+    }
+    if (!isfinite(cohesion) || cohesion < 0.0) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "Mohr-Coulomb 粘聚力必须为非负有限数：%s",
+                      material->name);
+        return error->code;
+    }
+    if (!isfinite(equivalent_plastic_strain) ||
+        equivalent_plastic_strain < 0.0) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "Mohr-Coulomb 等效塑性应变必须为非负有限数：%s",
+                      material->name);
+        return error->code;
+    }
+    if (material->mohr_point_count == 0) {
+        if (fabs(equivalent_plastic_strain) > 1.0e-14) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "*MOHR COULOMB HARDENING 第一个数据点的"
+                          "等效塑性应变必须为 0：%s", material->name);
+            return error->code;
+        }
+    } else if (!(equivalent_plastic_strain >
+                 material->mohr_points[material->mohr_point_count - 1]
+                     .plastic_strain)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "*MOHR COULOMB HARDENING 等效塑性应变必须严格递增：%s",
+                      material->name);
+        return error->code;
+    }
+    status = reserve_array((void **)&material->mohr_points,
+                           &material->mohr_point_capacity,
+                           (size_t)material->mohr_point_count + 1,
+                           sizeof(*material->mohr_points),
+                           "*MOHR COULOMB HARDENING 曲线", error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    point = &material->mohr_points[material->mohr_point_count++];
+    point->yield_stress = cohesion;
+    point->plastic_strain = equivalent_plastic_strain;
+    point->temperature = 0.0;
+    material->mohr_hardening_defined = 1;
     return CCX_OK;
 }
 
@@ -1104,6 +1300,12 @@ int ccx_model_add_cyclic_point_temperature(CcxModel *model,
         return error->code;
     }
     material = &model->materials[material_index];
+    if (material->mohr_coulomb_defined) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "材料不能同时定义 *CYCLIC HARDENING 和 *MOHR COULOMB：%s",
+                      material->name);
+        return error->code;
+    }
     if (model_material_check_anisotropic_expansion(
             material, "*CYCLIC HARDENING", error) != CCX_OK) {
         return error->code;
@@ -1223,6 +1425,12 @@ int ccx_model_set_hyperelastic_neo_hooke(CcxModel *model,
         return error->code;
     }
     material = &model->materials[material_index];
+    if (material->mohr_coulomb_defined) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "材料不能同时定义 *HYPERELASTIC 和 *MOHR COULOMB：%s",
+                      material->name);
+        return error->code;
+    }
     if (model_material_check_anisotropic_expansion(
             material, "*HYPERELASTIC", error) != CCX_OK) {
         return error->code;
@@ -1275,6 +1483,12 @@ int ccx_model_set_hyperelastic_ogden(CcxModel *model, ccx_int material_index,
         return error->code;
     }
     material = &model->materials[material_index];
+    if (material->mohr_coulomb_defined) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "材料不能同时定义 *HYPERELASTIC 和 *MOHR COULOMB：%s",
+                      material->name);
+        return error->code;
+    }
     if (model_material_check_anisotropic_expansion(
             material, "*HYPERELASTIC", error) != CCX_OK) {
         return error->code;
@@ -1356,6 +1570,12 @@ int ccx_model_set_hyperelastic_polynomial(CcxModel *model,
         return error->code;
     }
     material = &model->materials[material_index];
+    if (material->mohr_coulomb_defined) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "材料不能同时定义 *HYPERELASTIC 和 *MOHR COULOMB：%s",
+                      material->name);
+        return error->code;
+    }
     if (model_material_check_anisotropic_expansion(
             material, "*HYPERELASTIC", error) != CCX_OK) {
         return error->code;
@@ -1473,6 +1693,12 @@ int ccx_model_set_hyperelastic(CcxModel *model, ccx_int material_index,
     }
     if (parameters == NULL) {
         ccx_error_set(error, CCX_ERR_INPUT, 0, "超弹性参数数组为空");
+        return error->code;
+    }
+    if (model->materials[material_index].mohr_coulomb_defined) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "材料不能同时定义 *HYPERELASTIC 和 *MOHR COULOMB：%s",
+                      model->materials[material_index].name);
         return error->code;
     }
     if (model_kind == 1) {
@@ -1593,6 +1819,12 @@ int ccx_model_set_hyperfoam(CcxModel *model, ccx_int material_index,
         return error->code;
     }
     material = &model->materials[material_index];
+    if (material->mohr_coulomb_defined) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "材料不能同时定义 *HYPERFOAM 和 *MOHR COULOMB：%s",
+                      material->name);
+        return error->code;
+    }
     if (model_material_check_anisotropic_expansion(
             material, "*HYPERFOAM", error) != CCX_OK) {
         return error->code;

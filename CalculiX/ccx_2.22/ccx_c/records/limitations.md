@@ -991,3 +991,9 @@
 - 支持范围：仅二节点 `GAPUNI` 单轴间隙单元与单行 `*GAP` 定义，且仅用于单分析步 `*STEP,NLGEOM` 线弹性静力（可与既有实体/桁架/梁/壳/薄膜等线弹性单元组合）；`*GAP` 仅支持 `ELSET=`，字段 5 按旧程序忽略，法向按输入值使用不归一化，弹簧常数缺省 1e12、大间隙极限力缺省 1e-3。
 - 明确拒绝/未实现：非 NLGEOM 线性静力、模态/频率、屈曲、动力、模态动力、稳态频响、`*VISCO`、多分析步/预载/扰动、材料非线性、接触/绑定（含 TIED 相互作用）、预紧、`*TRANSFORM`、温度载荷、刚性体、耦合/分布耦合；`*GAP` 步内/步后、缺少/未知/空/含非 GAPUNI 集合、未知/重复/空选项、缺数据/多行/字段数 <4 或 >7、非数值/非有限、零法向、`k<=0`、`F_inf<=0`、重复定义均明确报错；GAPUNI 上使用 `*SOLID SECTION`/`*SPRING`/`*DASHPOT`/`*MASS` 或缺少 `*GAP` 明确报错；分布载荷不作用于 GAPUNI。
 - 官方跳过原因：`gap2` 已接入自动比较（2 项 PASS）；`gap.inp` 因两步 NLGEOM 及 GAPUNI 集合 `G1` 使用 `*SOLID SECTION` 明确报错，未接入；FRD 材料头未登记 GAP 假材料（仅比较节点/结果数值）；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。
+
+## 阶段133 Mohr-Coulomb 材料限制
+
+- 支持范围：仅三维实体（`C3D4/C3D6/C3D8/C3D8R/C3D10/C3D15/C3D20/C3D20R`，含减缩 `C3D8R` 与既有沙漏项）小应变、单分析步、常值各向同性线弹性静力材料非线性路径；`*MOHR COULOMB` 仅单行 `phi,psi`，`*MOHR COULOMB HARDENING` 支持多行 `粘聚力,等效塑性应变`（首点 0、严格递增、非负），必须提供硬化曲线，不支持第三温度列/温度相关参数。
+- 明确拒绝/未实现：`*STEP,NLGEOM` 几何非线性；二维/轴对称实体、壳/梁/桁架/连接/质量等非三维实体；接触/绑定（含 TIED）、预紧、刚性体/耦合/分布耦合/`*TRANSFORM`；温度载荷、`*TEMPERATURE` ramp、温度相关 `*ELASTIC`/`*EXPANSION`；`*DYNAMIC`/显式或隐式动力、`*FREQUENCY`/模态/屈曲/`*MODAL DYNAMIC`/`*STEADY STATE DYNAMICS`/`*VISCO`；多分析步、预载/扰动；`*EL FILE,SDV`（`*EL PRINT,SDV` 亦不支持）；`C3D8I`；与 `*PLASTIC`/`*CREEP`/`*HYPERELASTIC`/`*HYPERFOAM`/`*RATE DEPENDENT`/Johnson-Cook/`*CYCLIC HARDENING` 组合。
+- 数值/历史限制：历史塑性应变张量按旧程序 `mohrcoulomb.f` 不更新、仅累积等效塑性应变 `ep`，因此材料状态具有旧程序增量路径依赖性；为匹配官方 `mohr2` 参考，对含 Mohr-Coulomb 模型的静力增量采用旧程序静态预测、首增量/回退后保持增量、1.5 倍增长、材料失败 0.25 倍回退与完整 Newton 步（不做线搜索），该专用控制不作用于其他材料；返回映射失败当前以求解器增量回退处理而非独立 `pnewdt` 输出；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。

@@ -87,6 +87,7 @@ void ccx_model_free(CcxModel *model)
         free(model->materials[i].expansion_points);
         free(model->materials[i].density_points);
         free(model->materials[i].creep_points);
+        free(model->materials[i].mohr_points);
     }
     for (i = 0; i < (size_t)model->amplitude_count; ++i) {
         free(model->amplitudes[i].points);

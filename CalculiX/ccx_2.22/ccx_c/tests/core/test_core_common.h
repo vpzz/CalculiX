@@ -167,5 +167,7 @@ void test_stage131_model_change_parser_positive(void);
 void test_stage131_model_change_parser_errors(void);
 void test_stage132_gap_parser_positive(void);
 void test_stage132_gap_parser_errors(void);
+void test_stage133_mohr_coulomb_parser_positive(void);
+void test_stage133_mohr_coulomb_parser_errors(void);
 
 #endif /* TEST_CORE_COMMON_H */

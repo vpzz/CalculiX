@@ -209,7 +209,10 @@ int in_material_context(const CcxParserState *state)
            ccx_names_equal(state->last_keyword, "*CYCLIC HARDENING") ||
            ccx_names_equal(state->last_keyword, "*HYPERELASTIC") ||
            ccx_names_equal(state->last_keyword, "*HYPERFOAM") ||
-           ccx_names_equal(state->last_keyword, "*CREEP");
+           ccx_names_equal(state->last_keyword, "*CREEP") ||
+           ccx_names_equal(state->last_keyword, "*MOHR COULOMB") ||
+           ccx_names_equal(state->last_keyword,
+                           "*MOHR COULOMB HARDENING");
 }
 
 /*
@@ -676,6 +679,21 @@ static int finish_block(CcxParserState *state)
     case BLOCK_CYCLIC_HARDENING:
     case BLOCK_CREEP:
     case BLOCK_AMPLITUDE:
+        if (state->block_data_count == 0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "关键字 %s 缺少数据行", state->last_keyword);
+            status = state->error->code;
+        }
+        break;
+    case BLOCK_MOHR_COULOMB:
+        if (state->block_data_count != 1) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "关键字 %s 需要且只能有一行数据",
+                          state->last_keyword);
+            status = state->error->code;
+        }
+        break;
+    case BLOCK_MOHR_COULOMB_HARDENING:
         if (state->block_data_count == 0) {
             ccx_error_set(state->error, CCX_ERR_INPUT, line,
                           "关键字 %s 缺少数据行", state->last_keyword);
@@ -1245,6 +1263,12 @@ static int process_data_line(CcxParserState *state, char *line)
     case BLOCK_CREEP:
         status = parse_creep_data(state, fields, count);
         break;
+    case BLOCK_MOHR_COULOMB:
+        status = parse_mohr_coulomb_data(state, fields, count);
+        break;
+    case BLOCK_MOHR_COULOMB_HARDENING:
+        status = parse_mohr_hardening_data(state, fields, count);
+        break;
     case BLOCK_AMPLITUDE:
         status = parse_amplitude_data(state, fields, count);
         break;
@@ -1449,7 +1473,9 @@ static int process_keyword_line(CcxParserState *state, char *line)
         !ccx_names_equal(keyword.keyword, "*CYCLIC HARDENING") &&
         !ccx_names_equal(keyword.keyword, "*HYPERELASTIC") &&
         !ccx_names_equal(keyword.keyword, "*HYPERFOAM") &&
-        !ccx_names_equal(keyword.keyword, "*CREEP")) {
+        !ccx_names_equal(keyword.keyword, "*CREEP") &&
+        !ccx_names_equal(keyword.keyword, "*MOHR COULOMB") &&
+        !ccx_names_equal(keyword.keyword, "*MOHR COULOMB HARDENING")) {
         state->active_material = CCX_INDEX_NONE;
     }
     if (!ccx_names_equal(keyword.keyword, "*AMPLITUDE")) {
@@ -1499,6 +1525,11 @@ static int process_keyword_line(CcxParserState *state, char *line)
         status = handle_hyperfoam(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*CREEP")) {
         status = handle_creep(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*MOHR COULOMB")) {
+        status = handle_mohr_coulomb(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword,
+                               "*MOHR COULOMB HARDENING")) {
+        status = handle_mohr_coulomb_hardening(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*AMPLITUDE")) {
         status = handle_amplitude(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*DENSITY")) {
@@ -1689,6 +1720,7 @@ static int validate_steady_file_filters(CcxParserState *state)
 static int validate_final_state(CcxParserState *state)
 {
     size_t i;
+    int has_mohr = 0;
 
     if (ccx_model_expand_incompatible_nodes(state->model,
                                             state->error) != CCX_OK) {
@@ -2007,6 +2039,122 @@ static int validate_final_state(CcxParserState *state)
                           "HARDENING=COMBINED 需要 *CYCLIC HARDENING 曲线：%s",
                           state->model->materials[i].name);
             return state->error->code;
+        }
+    }
+    for (i = 0; i < (size_t)state->model->material_count; ++i) {
+        const CcxMaterial *material = &state->model->materials[i];
+
+        if (material->mohr_hardening_defined &&
+            !material->mohr_coulomb_defined) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*MOHR COULOMB HARDENING 缺少前置 *MOHR COULOMB：%s",
+                          material->name);
+            return state->error->code;
+        }
+        if (!material->mohr_coulomb_defined) {
+            continue;
+        }
+        has_mohr = 1;
+        if (!material->mohr_hardening_defined ||
+            material->mohr_point_count <= 0 ||
+            material->mohr_points == NULL) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "Mohr-Coulomb 材料缺少 *MOHR COULOMB HARDENING "
+                          "曲线：%s", material->name);
+            return state->error->code;
+        }
+        if (material->elastic_temperature_dependent ||
+            material->expansion_temperature_dependent) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "Mohr-Coulomb 不支持温度相关 *ELASTIC 或 *EXPANSION：%s",
+                          material->name);
+            return state->error->code;
+        }
+    }
+    if (has_mohr) {
+        int has_tied_interaction = 0;
+
+        for (i = 0; i < (size_t)state->model->interaction_count; ++i) {
+            if (state->model->interactions[i].behavior_tied) {
+                has_tied_interaction = 1;
+                break;
+            }
+        }
+        if (!state->spec->has_static || state->spec->nlgeom ||
+            state->spec->has_dynamic || state->spec->has_frequency ||
+            state->spec->has_buckle || state->spec->has_modal_dynamic ||
+            state->spec->has_steady_state || state->spec->has_visco ||
+            state->spec->has_preload || state->spec->perturbation ||
+            state->spec->step_count > 1) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "Mohr-Coulomb 仅支持单分析步小应变静力分析，不支持 "
+                          "NLGEOM、*VISCO、动力、模态、屈曲、稳态、预载、扰动"
+                          "或多分析步");
+            return state->error->code;
+        }
+        if (state->spec->temperature_count > 0) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "Mohr-Coulomb 不支持温度载荷或温度相关材料");
+            return state->error->code;
+        }
+        if (state->spec->el_file_sdv) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "Mohr-Coulomb 不支持 *EL FILE 的 SDV 输出");
+            return state->error->code;
+        }
+        if (state->model->contact_pair_count > 0 ||
+            state->model->tie_count > 0 || has_tied_interaction) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "Mohr-Coulomb 不支持接触或绑定组合");
+            return state->error->code;
+        }
+        if (state->model->pretension.defined) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "Mohr-Coulomb 不支持与 *PRE-TENSION SECTION 组合");
+            return state->error->code;
+        }
+        if (state->model->rigid_body_count > 0 ||
+            state->model->coupling_definition_count > 0 ||
+            state->model->distributing_coupling_count > 0) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "Mohr-Coulomb 不支持与 *RIGID BODY、*COUPLING 或 "
+                          "*DISTRIBUTING 组合");
+            return state->error->code;
+        }
+        for (i = 0; i < (size_t)state->model->element_count; ++i) {
+            const CcxElement *element = &state->model->elements[i];
+            const CcxElementTypeInfo *element_info;
+            const CcxSection *element_section;
+            const CcxMaterial *material;
+
+            if (element->removed ||
+                element->section_index < 0 ||
+                (size_t)element->section_index >=
+                    (size_t)state->model->section_count) {
+                continue;
+            }
+            element_section = &state->model->sections[element->section_index];
+            if (element_section->material_index < 0 ||
+                (size_t)element_section->material_index >=
+                    (size_t)state->model->material_count) {
+                continue;
+            }
+            material =
+                &state->model->materials[element_section->material_index];
+            if (!material->mohr_coulomb_defined) {
+                continue;
+            }
+            element_info = ccx_element_type_info(element->type);
+            if (element_info == NULL ||
+                element_info->category != CCX_CATEGORY_SOLID ||
+                element_info->dimension != 3 ||
+                element->type == CCX_ELEMENT_C3D8I) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                              "Mohr-Coulomb 仅支持三维实体单元 "
+                              "C3D4/C3D6/C3D8/C3D8R/C3D10/C3D15/C3D20/"
+                              "C3D20R：%" PRId64, element->id);
+                return state->error->code;
+            }
         }
     }
     if (input_validate_anisotropic_rules(state->model, state->spec,

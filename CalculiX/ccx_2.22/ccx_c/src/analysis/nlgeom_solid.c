@@ -670,6 +670,7 @@ int nl_solid_internal(const CcxNlElementCache *cache,
     CcxSolidShape shape;
     CcxMaterialHistory zero_history;
     CcxMaterialPointResult material_result;
+    CcxMaterialHistory mohr_recovery_history;
     CcxMaterial point_material;
     double d_matrix[36];
     double deformation[3][3];
@@ -709,6 +710,13 @@ int nl_solid_internal(const CcxNlElementCache *cache,
         (dimension != 2 && dimension != 3)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "非线性实体单元只支持二维或三维实体");
+        return error->code;
+    }
+    if (cache->material->mohr_coulomb_defined &&
+        (dimension != 3 || !small_strain)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "Mohr-Coulomb 仅支持三维实体小应变材料非线性静力：%"
+                      PRId64, cache->element->id);
         return error->code;
     }
     if (dimension == 2) {
@@ -1101,6 +1109,19 @@ int nl_solid_internal(const CcxNlElementCache *cache,
         } else {
             const CcxMaterialHistory *old =
                 (history != NULL) ? &history[point] : &zero_history;
+            if (cache->material->mohr_coulomb_defined &&
+                time_increment == 0.0 && history != NULL) {
+                /*
+                 * 结果恢复：Mohr-Coulomb 旧算法在增量内以增量开始的
+                 * 等效塑性应变回映且不更新塑性应变张量；输出收敛应力
+                 * 需使用上次增量开始时的等效塑性应变，避免对已提交
+                 * 历史再次回映造成应力偏移。
+                 */
+                mohr_recovery_history = history[point];
+                mohr_recovery_history.equivalent_plastic_strain =
+                    history[point].mohr_previous_equivalent_plastic_strain;
+                old = &mohr_recovery_history;
+            }
             if (johnson_cook && time_increment == 0.0 &&
                 !(plane_stress && small_strain)) {
                 status = ccx_material_johnson_cook_recover(

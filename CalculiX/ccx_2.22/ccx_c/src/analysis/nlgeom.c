@@ -59,6 +59,23 @@ static int model_has_johnson_cook(const CcxModel *model)
 }
 
 /*
+ * 判断模型中是否存在 Mohr-Coulomb 材料。
+ * model：模型。
+ * 返回值：存在 *MOHR COULOMB 材料返回 1，否则返回 0。
+ */
+static int model_has_mohr_coulomb(const CcxModel *model)
+{
+    ccx_int i;
+
+    for (i = 0; i < model->material_count; ++i) {
+        if (model->materials[i].mohr_coulomb_defined) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/*
  * 判断分析步是否实际施加了非零节点温度变化。
  * model：模型；spec：分析请求（提供节点温度目标值）。
  * 返回值：存在目标温度与节点初始温度不同的记录返回 1，否则返回 0。
@@ -997,8 +1014,28 @@ static int nl_line_search(CcxNlWorkspace *workspace,
     int has_s2s_contact = 0;
     int line_search_controls = 0;
     int fixed_factor = 0;
+    int has_mohr = model_has_mohr_coulomb(workspace->model);
     double alpha_min = 0.0;
     double alpha_max = 1.0;
+
+    if (has_mohr) {
+        /*
+         * 旧程序静力路径不做线搜索：直接采用完整 Newton 修正步，
+         * 若材料返回映射失败则由增量回退处理，保持与官方增量路径一致。
+         */
+        for (i = 0; i < workspace->free_count; ++i) {
+            workspace->trial_u[i] = u_free[i] + direction[i];
+        }
+        status = nl_assemble_system(workspace, workspace->trial_u, time, 0,
+                                    &trial_norm, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        if (error->code != CCX_OK) {
+            ccx_error_init(error);
+        }
+        return CCX_OK;
+    }
 
     for (i = 0; i < (size_t)workspace->model->contact_pair_count; ++i) {
         if (workspace->model->contact_pairs[i].type == 2) {
@@ -1406,12 +1443,27 @@ static int nl_run_load_steps(CcxNlWorkspace *workspace, double *residual_norm,
     double target;
     double committed_residual = 0.0;
     int used_iterations = 0;
+    int has_mohr = 0;
+    int mohr_istab = 0;
+    double *previous_u = NULL;
+    double previous_delta = 0.0;
     char saved_message[512];
     int status;
 
     if (!(period > 0.0) || !isfinite(period)) {
         ccx_error_set(error, CCX_ERR_INPUT, 0, "分析步总时间必须为正");
         return error->code;
+    }
+    has_mohr = model_has_mohr_coulomb(workspace->model);
+    if (has_mohr) {
+        previous_u = (double *)calloc(
+            workspace->free_count > 0 ? workspace->free_count : 1,
+            sizeof(*previous_u));
+        if (previous_u == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配 Mohr-Coulomb 预测位移保存数组失败");
+            return error->code;
+        }
     }
     min_delta = spec->static_min_increment;
     max_delta = spec->static_max_increment;
@@ -1448,6 +1500,7 @@ static int nl_run_load_steps(CcxNlWorkspace *workspace, double *residual_norm,
             *increment_count >= spec->step_max_increments) {
             ccx_error_set(error, CCX_ERR_SOLVER, 0,
                           "非线性静力达到 *STEP,INC 增量上限");
+            free(previous_u);
             return error->code;
         }
         target = time + delta;
@@ -1458,8 +1511,28 @@ static int nl_run_load_steps(CcxNlWorkspace *workspace, double *residual_norm,
         if (!(target > time + 1.0e-14 * period)) {
             target = fmin(period, time + delta);
         }
-        status = nl_solve_increment(workspace, target, workspace->u_free,
-                                    workspace->work_u, &used_iterations, error);
+        {
+            const double *start_u = workspace->u_free;
+            double increment_time = target - time;
+
+            if (has_mohr && *increment_count > 0 &&
+                previous_delta > 0.0 &&
+                workspace->free_count > 0) {
+                double ratio = increment_time / previous_delta;
+                size_t dof;
+
+                for (dof = 0; dof < workspace->free_count; ++dof) {
+                    workspace->trial_u[dof] =
+                        workspace->u_free[dof] +
+                        ratio * (workspace->u_free[dof] -
+                                 previous_u[dof]);
+                }
+                start_u = workspace->trial_u;
+            }
+            status = nl_solve_increment(workspace, target, start_u,
+                                        workspace->work_u, &used_iterations,
+                                        error);
+        }
         if (status == CCX_OK && spec->has_visco && !spec->static_direct &&
             spec->visco_cetol > 0.0 &&
             nl_viscoplastic_rate_change(workspace, target - time) >
@@ -1478,6 +1551,11 @@ static int nl_run_load_steps(CcxNlWorkspace *workspace, double *residual_norm,
                                              error);
         }
         if (status == CCX_OK) {
+            if (has_mohr) {
+                memcpy(previous_u, workspace->u_free,
+                       workspace->free_count * sizeof(*previous_u));
+                previous_delta = target - time;
+            }
             memcpy(workspace->u_free, workspace->work_u,
                    workspace->free_count * sizeof(*workspace->u_free));
             time = target;
@@ -1489,9 +1567,22 @@ static int nl_run_load_steps(CcxNlWorkspace *workspace, double *residual_norm,
                 (used_iterations > 0) ? used_iterations : 1,
                 committed_residual, error);
             if (status != CCX_OK) {
+                free(previous_u);
                 return status;
             }
-            if (!spec->static_direct && used_iterations <= 12) {
+            if (!spec->static_direct && has_mohr) {
+                /*
+                 * 旧程序增量控制：首次收敛或回退后的增量保持
+                 * 原尺寸（istab），随后每次收敛按 1.5 倍增长。
+                 * Mohr-Coulomb 的等效塑性应变历史按增量累积，
+                 * 需保持该增量序列以与官方参考路径一致。
+                 */
+                if (mohr_istab == 1) {
+                    delta = fmin(max_delta, delta * 1.5);
+                } else {
+                    mohr_istab = 1;
+                }
+            } else if (!spec->static_direct && used_iterations <= 12) {
                 delta = fmin(max_delta, delta * 1.5);
             } else if (!spec->static_direct && used_iterations >= 20) {
                 delta = fmax(min_delta, delta * 0.75);
@@ -1501,7 +1592,12 @@ static int nl_run_load_steps(CcxNlWorkspace *workspace, double *residual_norm,
             snprintf(saved_message, sizeof(saved_message), "%s", error->message);
             if (!spec->static_direct &&
                 delta > min_delta * (1.0 + 1.0e-9) && delta > 1.0e-12) {
-                delta *= 0.5;
+                if (has_mohr) {
+                    delta *= 0.25;
+                    mohr_istab = 0;
+                } else {
+                    delta *= 0.5;
+                }
                 if (delta < min_delta) {
                     delta = min_delta;
                 }
@@ -1512,16 +1608,19 @@ static int nl_run_load_steps(CcxNlWorkspace *workspace, double *residual_norm,
                               ? "非线性静力固定增量求解未收敛：%s"
                               : "非线性静力求解在最小增量下未收敛：%s",
                           saved_message);
+            free(previous_u);
             return status;
         }
         if (*increment_count > 20000) {
             ccx_error_set(error, CCX_ERR_SOLVER, 0,
                           "非线性静力载荷增量数量超过上限");
+            free(previous_u);
             return error->code;
         }
     }
     status = nl_assemble_system(workspace, workspace->u_free, period, 0,
                                 residual_norm, error);
+    free(previous_u);
     return status;
 }
 

@@ -322,6 +322,13 @@ typedef struct CcxMaterial {
     double hyperfoam_alpha[3];        /* 泡沫超弹性参数 α_i。 */
     double hyperfoam_nu[3];           /* 泡沫超弹性参数 ν_i。 */
     double hyperfoam_beta[3];         /* 由 ν_i 导出的 β_i=ν_i/(1-2ν_i)。 */
+    int mohr_coulomb_defined;         /* 是否已定义 *MOHR COULOMB。 */
+    double mohr_coulomb_k;            /* 内摩擦角换算参数 k=(1+sinφ)/(1-sinφ)。 */
+    double mohr_coulomb_m;            /* 剪胀角换算参数 m=(1+sinψ)/(1-sinψ)。 */
+    int mohr_hardening_defined;       /* 是否已定义 *MOHR COULOMB HARDENING。 */
+    CcxPlasticPoint *mohr_points;     /* 粘聚力-等效塑性应变硬化曲线，由模型拥有。 */
+    ccx_int mohr_point_count;         /* 粘聚力硬化曲线数据点数量。 */
+    size_t mohr_point_capacity;       /* 粘聚力硬化曲线数组容量。 */
 } CcxMaterial;
 
 /*
@@ -938,6 +945,13 @@ int ccx_model_add_plastic_point_temperature(CcxModel *model,
                                             double temperature,
                                             int has_temperature,
                                             CcxError *error);
+int ccx_model_set_mohr_coulomb(CcxModel *model, ccx_int material_index,
+                               double phi, double psi, CcxError *error);
+int ccx_model_add_mohr_hardening_point(CcxModel *model,
+                                       ccx_int material_index,
+                                       double cohesion,
+                                       double equivalent_plastic_strain,
+                                       CcxError *error);
 int ccx_model_set_creep(CcxModel *model, ccx_int material_index,
                         double a, double n, double m, CcxError *error);
 int ccx_model_add_creep_point(CcxModel *model, ccx_int material_index,

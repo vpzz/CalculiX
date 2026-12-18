@@ -38,7 +38,8 @@ int ccx_material_is_nonlinear(const CcxMaterial *material)
 {
     return material != NULL &&
            (material->plastic_defined || material->hyperelastic_defined ||
-            material->hyperfoam_defined || material->creep_defined);
+            material->hyperfoam_defined || material->creep_defined ||
+            material->mohr_coulomb_defined);
 }
 
 /*
@@ -1275,6 +1276,10 @@ int ccx_material_solid_update(const CcxMaterial *material,
     }
     ccx_material_history_init(&zero_history);
     history = (old_history != NULL) ? old_history : &zero_history;
+    if (material->mohr_coulomb_defined) {
+        return ccx_material_mohr_coulomb_update(material, strain, history,
+                                                result, error);
+    }
     if (ccx_material_is_anisotropic_elastic(material)) {
         if (material->hyperelastic_defined || material->hyperfoam_defined) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
@@ -1394,6 +1399,12 @@ int ccx_material_solid_update_step(const CcxMaterial *material,
     if (material == NULL || result == NULL) {
         ccx_error_set(error, CCX_ERR_MODEL, 0, "材料更新参数为空");
         return error->code;
+    }
+    if (material->mohr_coulomb_defined) {
+        ccx_material_history_init(&zero_history);
+        history = (old_history != NULL) ? old_history : &zero_history;
+        return ccx_material_mohr_coulomb_update(material, strain, history,
+                                                result, error);
     }
     if (ccx_material_is_anisotropic_elastic(material) &&
         (material->hyperelastic_defined || material->hyperfoam_defined)) {

@@ -1216,6 +1216,133 @@ static int mass_node_geometry_class(const CcxModel *model,
  * 返回值：模型有效返回 CCX_OK，否则返回相应错误码。
  */
 /*
+ * 校验 Mohr-Coulomb 材料的硬化曲线与当前分析范围。
+ * model：模型；spec：分析请求；error：错误对象。
+ * 返回值：无 Mohr-Coulomb 材料或组合合法返回 CCX_OK；硬化曲线缺失、
+ * 温度相关材料、非单分析步小应变静力、温度载荷、SDV 输出、接触/绑定、
+ * 预紧、刚性体/耦合组合或非三维实体单元返回相应错误码。
+ */
+static int analysis_validate_mohr_coulomb(const CcxModel *model,
+                                          const CcxAnalysisSpec *spec,
+                                          CcxError *error)
+{
+    size_t i;
+    int has_mohr = 0;
+    int has_tied_interaction = 0;
+
+    for (i = 0; i < (size_t)model->material_count; ++i) {
+        const CcxMaterial *material = &model->materials[i];
+
+        if (material->mohr_hardening_defined &&
+            !material->mohr_coulomb_defined) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "*MOHR COULOMB HARDENING 缺少前置 *MOHR COULOMB：%s",
+                          material->name);
+            return error->code;
+        }
+        if (!material->mohr_coulomb_defined) {
+            continue;
+        }
+        has_mohr = 1;
+        if (!material->mohr_hardening_defined ||
+            material->mohr_point_count <= 0 ||
+            material->mohr_points == NULL) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "Mohr-Coulomb 材料缺少 *MOHR COULOMB HARDENING "
+                          "曲线：%s", material->name);
+            return error->code;
+        }
+        if (material->elastic_temperature_dependent ||
+            material->expansion_temperature_dependent) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "Mohr-Coulomb 不支持温度相关 *ELASTIC 或 "
+                          "*EXPANSION：%s", material->name);
+            return error->code;
+        }
+    }
+    if (!has_mohr) {
+        return CCX_OK;
+    }
+    for (i = 0; i < (size_t)model->interaction_count; ++i) {
+        if (model->interactions[i].behavior_tied) {
+            has_tied_interaction = 1;
+            break;
+        }
+    }
+    if (!spec->has_static || spec->has_dynamic || spec->has_frequency ||
+        spec->has_buckle || spec->has_modal_dynamic ||
+        spec->has_steady_state || spec->has_visco || spec->nlgeom ||
+        spec->has_preload || spec->perturbation || spec->step_count > 1) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "Mohr-Coulomb 仅支持单分析步小应变静力分析，不支持 "
+                      "NLGEOM、*VISCO、动力、模态、屈曲、稳态、预载、扰动"
+                      "或多分析步");
+        return error->code;
+    }
+    if (spec->temperature_count > 0) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "Mohr-Coulomb 不支持温度载荷或温度相关材料");
+        return error->code;
+    }
+    if (spec->el_file_sdv) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "Mohr-Coulomb 不支持 *EL FILE 的 SDV 输出");
+        return error->code;
+    }
+    if (model->contact_pair_count > 0 || model->tie_count > 0 ||
+        has_tied_interaction) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "Mohr-Coulomb 不支持接触或绑定组合");
+        return error->code;
+    }
+    if (model->pretension.defined) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "Mohr-Coulomb 不支持与 *PRE-TENSION SECTION 组合");
+        return error->code;
+    }
+    if (model->rigid_body_count > 0 ||
+        model->coupling_definition_count > 0 ||
+        model->distributing_coupling_count > 0) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "Mohr-Coulomb 不支持与 *RIGID BODY、*COUPLING 或 "
+                      "*DISTRIBUTING 组合");
+        return error->code;
+    }
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        const CcxElement *element = &model->elements[i];
+        const CcxElementTypeInfo *info;
+        const CcxSection *section;
+        const CcxMaterial *material;
+
+        if (element->removed || element->section_index < 0 ||
+            (size_t)element->section_index >= (size_t)model->section_count) {
+            continue;
+        }
+        section = &model->sections[element->section_index];
+        if (section->material_index < 0 ||
+            (size_t)section->material_index >=
+                (size_t)model->material_count) {
+            continue;
+        }
+        material = &model->materials[section->material_index];
+        if (!material->mohr_coulomb_defined) {
+            continue;
+        }
+        info = ccx_element_type_info(element->type);
+        if (info == NULL || info->category != CCX_CATEGORY_SOLID ||
+            info->dimension != 3 ||
+            element->type == CCX_ELEMENT_C3D8I) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "Mohr-Coulomb 仅支持三维实体单元 "
+                          "C3D4/C3D6/C3D8/C3D8R/C3D10/C3D15/C3D20/"
+                          "C3D20R：%" PRId64, element->id);
+            return error->code;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
  * 校验 GAPUNI 间隙单元及其 *STEP,NLGEOM 线弹性静力使用范围。
  * model：模型；spec：分析请求；error：错误对象。
  * 返回值：无 GAP 或组合合法返回 CCX_OK；分析类型不支持、与其他非线性/
@@ -1394,6 +1521,9 @@ int ccx_analysis_validate_model(const CcxModel *model,
         return error->code;
     }
     if (analysis_validate_gap_model(model, spec, error) != CCX_OK) {
+        return error->code;
+    }
+    if (analysis_validate_mohr_coulomb(model, spec, error) != CCX_OK) {
         return error->code;
     }
     if (spec->el_file_sdv && !ccx_model_has_material_nonlinearity(model)) {

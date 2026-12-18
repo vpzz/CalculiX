@@ -39,6 +39,7 @@ COMMON_SOURCES = \
 	src/materials/material_anisotropic_plastic.c \
 	src/materials/material_viscoplastic.c \
 	src/materials/material_johnson_cook.c \
+	src/materials/material_mohr_coulomb.c \
 	src/materials/material_plane_stress.c \
 	src/materials/hyperelastic.c \
 	src/elements/element.c \
@@ -188,6 +189,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_stage130.c \
 	tests/core/test_core_stage131.c \
 	tests/core/test_core_stage132.c \
+	tests/core/test_core_stage133.c \
 	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_HEADER = tests/solids/test_solids_common.h
@@ -313,6 +315,7 @@ MATERIAL_TEST_SOURCES = \
 	tests/material/test_material_stage114.c \
 	tests/material/test_material_stage126.c \
 	tests/material/test_material_stage127.c \
+	tests/material/test_material_stage133.c \
 	tests/material/test_material_main.c
 MATERIAL_TEST_BIN = $(TEST_DIR)/test_material
 CONTACT_TEST_HEADER = tests/contact/test_contact_common.h

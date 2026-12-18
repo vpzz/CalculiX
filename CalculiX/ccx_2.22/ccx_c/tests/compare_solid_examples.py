@@ -8,7 +8,7 @@ from pathlib import Path
 
 FRD_RESULT_COMPONENTS = {
     "DISP": 3, "FORC": 3, "STRESS": 6, "TOSTRAIN": 6,
-    "MESTRAIN": 6, "THSTRAIN": 6,
+    "MESTRAIN": 6, "THSTRAIN": 6, "PE": 1,
 }
 
 # 个别算例与官方离散存在已知差异时使用的按算例容差。
@@ -957,6 +957,49 @@ def compare_frd_direct(case, ref_path, out_path):
               f"最大绝对差 {max_abs:.3e}，显著值最大相对差 {max_rel:.3e}")
 
 
+def compare_mohr_frd(case, ref_path, out_path):
+    """比较 Mohr-Coulomb 算例 FRD 的位移、应力和等效塑性应变块。
+
+    DISP 沿用默认 rel 1e-4/abs 1e-8；STRESS 与 PE 参考仅有 6 位有效数字
+    且旧程序节点外推权重存在约 4e-5 舍入差异，因此新算例取
+    rel 1e-4、abs 1e-4（应力）与 rel 1e-4、abs 1e-8（PE）。
+    """
+    _ref_nodes, ref_results = parse_frd(ref_path)
+    _out_nodes, out_results = parse_frd(out_path)
+    tolerances = {
+        "DISP": (1.0e-4, 1.0e-8),
+        "STRESS": (1.0e-4, 1.0e-4),
+        "PE": (1.0e-4, 1.0e-8),
+    }
+    for block_name, (rel_tol, abs_tol) in tolerances.items():
+        if block_name not in ref_results:
+            raise RuntimeError(f"{case} 参考 FRD 缺少 {block_name} 块")
+        if block_name not in out_results:
+            raise RuntimeError(f"{case} 输出 FRD 缺少 {block_name} 块")
+        ref_map = ref_results[block_name]
+        out_map = out_results[block_name]
+        if not set(ref_map).issubset(set(out_map)):
+            raise RuntimeError(f"{case} FRD {block_name} 缺少参考节点")
+        # 参考 FRD 仅包含 8 个参与单元节点；输出保留输入文件中未被单元
+        # 使用的 9～20 号节点（数值为零），这里只比较参考的 8 个节点。
+        max_abs = 0.0
+        max_rel = 0.0
+        for node in sorted(ref_map):
+            compare_number_lists(ref_map[node], out_map[node], abs_tol,
+                                 rel_tol,
+                                 f"{case} FRD 节点 {node} {block_name}")
+            for ref_value, out_value in zip(ref_map[node], out_map[node]):
+                diff = abs(out_value - ref_value)
+                if diff > max_abs:
+                    max_abs = diff
+                if abs(ref_value) > 1.0e-4:
+                    rel = diff / abs(ref_value)
+                    if rel > max_rel:
+                        max_rel = rel
+        print(f"PASS {case} .frd {block_name} 与官方参考一致："
+              f"最大绝对差 {max_abs:.3e}，显著值最大相对差 {max_rel:.3e}")
+
+
 def main():
     """根据算例名称运行对应比较。"""
     if len(sys.argv) != 4:
@@ -994,6 +1037,9 @@ def main():
         elif case == "gap2":
             compare_gap_frd(case, ref_dir / f"{case}.frd.ref",
                             out_dir / f"{case}.frd")
+        elif case in ("mohr1", "mohr2"):
+            compare_mohr_frd(case, ref_dir / f"{case}.frd.ref",
+                             out_dir / f"{case}.frd")
         else:
             compare_dat(case, ref_dir / f"{case}.dat.ref",
                         out_dir / f"{case}.dat")

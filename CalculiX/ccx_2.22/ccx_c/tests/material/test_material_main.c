@@ -74,6 +74,9 @@ int main(int argc, char *argv[])
     test_stage114_2d_combined();
     test_stage126_anisotropic_plastic_material_points();
     test_stage127_anisotropic_creep_material_points();
+    test_stage133_mohr_material_point();
+    test_stage133_mohr_cube();
+    test_stage133_mohr_rejections();
     if (g_mat_failures == 0) {
         printf("材料非线性测试通过：%d 项检查\n", g_mat_checks);
     } else {
