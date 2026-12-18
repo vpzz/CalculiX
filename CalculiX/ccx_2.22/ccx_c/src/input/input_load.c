@@ -15,9 +15,10 @@ static int apply_boundary(CcxParserState *state, ccx_int node_index,
 {
     int status;
 
-    status = ccx_model_add_constraint(state->model, node_index, first_dof,
-                                      last_dof, value,
-                                      state->boundary_amplitude, state->error);
+    status = ccx_model_update_constraint(
+        state->model, node_index, first_dof, last_dof, value,
+        state->boundary_amplitude,
+        (state->spec->step_count > 0) ? 1 : 0, state->error);
     stamp_error_line(state);
     return status;
 }

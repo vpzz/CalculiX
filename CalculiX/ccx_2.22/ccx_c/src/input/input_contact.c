@@ -141,7 +141,7 @@ int parse_surface_data(CcxParserState *state, char *fields[], int count)
 /*
  * 解析 *SURFACE BEHAVIOR 的数据行：LINEAR 读取正法向刚度及可选张拉值和
  * c0 系数，EXPONENTIAL 读取正的 c0 和 p0，TABULAR 每行读取压力和过盈量，
- * HARD/TIED 不接受数据行。
+ * TIED 读取可选的正法向刚度，HARD 不接受数据行。
  * state：解析器状态；fields：数据字段；count：字段数量。
  * 返回值：成功返回 CCX_OK，否则返回错误码。
  */
@@ -157,12 +157,42 @@ int parse_surface_behavior_data(CcxParserState *state, char *fields[],
     double overclosure;
     int status;
 
-    if (state->surface_behavior_mode == 2 ||
-        state->surface_behavior_mode == 4) {
+    if (state->surface_behavior_mode == 2) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=HARD/TIED "
+                      "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=HARD "
                       "不接受数据行");
         return state->error->code;
+    }
+    if (state->surface_behavior_mode == 4) {
+        if (count < 1 || count > 3 ||
+            !ccx_parse_double(fields[0], &stiffness) ||
+            !isfinite(stiffness) || !(stiffness > 0.0)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=TIED "
+                          "需要正法向刚度及可选大间隙张拉值和 c0 系数");
+            return state->error->code;
+        }
+        if (count >= 2 &&
+            (!ccx_parse_double(fields[1], &tension) ||
+             !isfinite(tension) || !(tension > 0.0))) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=TIED "
+                          "第二字段大间隙张拉值必须为正的有限数");
+            return state->error->code;
+        }
+        if (count == 3 &&
+            (!ccx_parse_double(fields[2], &c0_value) ||
+             !isfinite(c0_value) || !(c0_value > 0.0))) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=TIED "
+                          "第三字段 c0 系数必须为正的有限数");
+            return state->error->code;
+        }
+        status = ccx_model_set_surface_behavior_tied_stiffness(
+            state->model, state->active_interaction, stiffness,
+            state->error);
+        stamp_error_line(state);
+        return status;
     }
     if (state->surface_behavior_mode == 5) {
         if (count != 2 || !ccx_parse_double(fields[0], &pressure) ||

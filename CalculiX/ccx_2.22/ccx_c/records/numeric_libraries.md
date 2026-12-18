@@ -986,3 +986,8 @@
 
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；仍只使用 SPOOLES、ARPACK 与 C 标准库。`src/materials/material_anisotropic_plastic.c` 扩展沿用固定 5x5 Cholesky 分解、标量倍增定界二分、`pow/sqrt/fabs/fmax/isfinite` 等标准库函数，无新通用求解器或迭代线性求解器。
 - 内存与所有权：蠕变历史复用 `CcxMaterialHistory` 现有字段，不新增动态数组；时间积分/结果提交路径的 `CcxNlWorkspace`、`CcxStaticResult` 分配保持不变；索引/计数保持 64 位整数、实数 double、字节数 `size_t`。新增测试与 Python 比较脚本仅用标准库与既有测试框架，未引入第三方依赖。
+
+## 阶段128 接触/绑定频率线性化数值实现登记
+
+- 新增 `src/analysis/analysis_eigen_contact.c`（562 行）复用既有接触工作区、接触切线装配回调与拟线性 NL 单元缓存，在特征值装配稀疏数组上按 `free_index`/`CcxDofExpansion` 投影接触/绑定切线，绑定罚刚度尺度按零位移 `max diag(K_elem)` 估算；未引入新外部数值库、线程或 OpenMP/pthread，仍仅使用 SPOOLES、ARPACK 与 C 标准库。
+- 内存与所有权：`CcxEigenResult` 新增可选 `prior_frequency` 指针（三步序列第一步频率结果，`ccx_eigen_result_free` 递归释放）；`CcxAnalysisSpec` 新增 `initial_frequency_constraints` 约束快照（`ccx_model_copy_constraints`/`ccx_model_free_constraint_snapshot` 管理）与线搜索参数数组；接触工作区新增 `tied_patch`/`use_committed_stick_state` 标志；索引和计数 64 位、实数 double、字节数 `size_t`；Python 比较脚本仅用标准库。

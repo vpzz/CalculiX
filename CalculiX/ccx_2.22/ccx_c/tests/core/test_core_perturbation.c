@@ -76,8 +76,19 @@ void test_perturbation_parser(void)
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
 
-    expect_parse_failure("perturbation_first.inp", first_step,
-                         "只能作为线性静力预载步后的第二分析步");
+    snprintf(text, sizeof(text), "%s%s", prefix, first_step);
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("perturbation_first.inp", text, &model, &spec,
+                             &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(spec.perturbation == 1 && spec.frequency_perturbation == 1 &&
+              spec.has_frequency == 1 && spec.step_count == 1 &&
+              spec.has_preload == 0,
+          "*STEP,PERTURBATION 首步 *FREQUENCY 应作为参考状态扰动频率步接受");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
     snprintf(text, sizeof(text), "%s%s%s", prefix, preload, wrong_static);
     expect_parse_failure("perturbation_static.inp", text,
                          "分析步只支持 *FREQUENCY");

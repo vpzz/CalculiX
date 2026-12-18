@@ -717,7 +717,7 @@ static int s2s_evaluate_patch(CcxContactWorkspace *workspace,
     activation_tolerance = contact_normal_activation_tolerance(
         cache->pressure_law, cache->exponential_c0, cache->linear_c0,
         slave_area, contact_norm3(slave_point));
-    if (gap > activation_tolerance) {
+    if (!cache->tied_patch && gap > activation_tolerance) {
         trial->active = 0;
         trial->stick = 0;
         trial->pressure = 0.0;
@@ -732,7 +732,17 @@ static int s2s_evaluate_patch(CcxContactWorkspace *workspace,
         }
         return CCX_OK;
     }
-    if (cache->pressure_law == 2) {
+    if (cache->tied_patch) {
+        /*
+         * 带数据行罚刚度的 TIED 面面接触按旧程序双侧线性弹簧处理：
+         * 法向和切向同时提供刚度，切向不产生滑移。
+         */
+        double overclosure = -gap;
+        pressure = cache->normal_stiffness * overclosure;
+        tangent_stiffness = cache->normal_stiffness;
+        energy_density =
+            0.5 * cache->normal_stiffness * overclosure * overclosure;
+    } else if (cache->pressure_law == 2) {
         /*
          * 旧程序面面接触（f2f）的 LINEAR 规律始终为纯线性 p=K*(-gap)，
          * 第二字段张拉截断仅用于节点-面接触；这里保持面面 LEGACY 语义，
@@ -758,12 +768,38 @@ static int s2s_evaluate_patch(CcxContactWorkspace *workspace,
                 projection.normal[a] * projection.normal[b];
         }
     }
-    if (cache->friction_enabled) {
+    if (cache->tied_patch) {
+        double dot_normal = 0.0;
+        double tangential_relative[3];
+
+        for (a = 0; a < 3; ++a) {
+            dot_normal +=
+                relative_displacement[a] * projection.normal[a];
+        }
+        for (a = 0; a < 3; ++a) {
+            tangential_relative[a] =
+                relative_displacement[a] -
+                dot_normal * projection.normal[a];
+            residual_traction[a] =
+                cache->friction_stiffness * tangential_relative[a];
+        }
+        for (a = 0; a < 3; ++a) {
+            for (b = 0; b < 3; ++b) {
+                tangent_relative[a][b] =
+                    tangent_stiffness * projection.normal[a] *
+                        projection.normal[b] +
+                    cache->friction_stiffness *
+                        projection_tangent[a][b];
+            }
+        }
+        stick = 1;
+    } else if (cache->friction_enabled) {
         double delta_relative[3];
         double delta_tangent[3];
         double trial_residual[3] = {0.0, 0.0, 0.0};
         double dot_normal = 0.0;
         double trial_norm;
+        int slip_branch;
         double capacity =
             cache->friction_coefficient * fabs(pressure);
         double pressure_sign = (pressure >= 0.0) ? 1.0 : -1.0;
@@ -782,23 +818,36 @@ static int s2s_evaluate_patch(CcxContactWorkspace *workspace,
                 cache->friction_stiffness * delta_tangent[a];
         }
         trial_norm = contact_norm3(trial_residual);
-        if (trial_norm > capacity && trial_norm > 1.0e-30) {
+        if (workspace->use_committed_stick_state && committed->active) {
+            slip_branch = committed->stick ? 0 : 1;
+        } else {
+            slip_branch =
+                (trial_norm > capacity && trial_norm > 1.0e-30) ? 1 : 0;
+        }
+        if (slip_branch) {
             double direction[3];
             double slip_increment =
                 (trial_norm - capacity) / cache->friction_stiffness;
+            double direction_norm =
+                (trial_norm > 1.0e-30) ? trial_norm : 0.0;
 
             stick = 0;
             for (a = 0; a < 3; ++a) {
-                direction[a] = trial_residual[a] / trial_norm;
+                direction[a] = (direction_norm > 0.0)
+                                   ? trial_residual[a] / direction_norm
+                                   : 0.0;
                 residual_traction[a] = capacity * direction[a];
             }
             trial->slip += slip_increment;
             for (a = 0; a < 3; ++a) {
                 for (b = 0; b < 3; ++b) {
                     double tangent_part =
-                        capacity * cache->friction_stiffness / trial_norm *
-                        (projection_tangent[a][b] -
-                         direction[a] * direction[b]);
+                        direction_norm > 0.0
+                            ? capacity * cache->friction_stiffness /
+                                  direction_norm *
+                                  (projection_tangent[a][b] -
+                                   direction[a] * direction[b])
+                            : 0.0;
                     double coupling =
                         -pressure_sign * cache->friction_coefficient *
                         tangent_stiffness * direction[a] *

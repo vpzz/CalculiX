@@ -962,3 +962,9 @@
 - 支持范围：各向异性/正交/工程常数弹性 + `*CREEP` 仅支持三维实体小应变静力/`*VISCO`，可含各向同性硬化 `*PLASTIC`（阶段126 各向异性塑性不含蠕变路径保持）；`*STATIC`/`*VISCO` 正时间增量均按 Norton 更新，时间增量步进复用既有非线性静力框架（`anipla` 的旧程序首增量不增长细节未复刻，最终状态仍通过比较）。
 - 明确拒绝/未实现：二维实体与壳各向异性+`*CREEP`、各向异性塑性 KINEMATIC/COMBINED+`*CREEP`、Johnson-Cook/超弹性/超泡沫/各向异性热膨胀/接触/绑定/`NLGEOM` 与各向异性+`*CREEP` 组合；未实现随时间/温度变化的各向异性蠕变张量或用户蠕变子程序；结果重构依赖零时间增量弹性历史；一致切线中心差分对称化。
 - 官方跳过：`anipla_nl_st`/`beamcr3`（NLGEOM 各向异性塑性/蠕变仍拒绝）、`anipla_nl_dy_exp`/`anipla_nl_dy_imp`（NLGEOM/动力材料非线性与显式动力语法）未接入；`anipla` DAT 仅比较最终增量块；未实现重启动、子模型、子结构。
+
+## 阶段128 接触/绑定频率线性化限制更新
+
+- 支持范围：接触/绑定频率/模态线性化仅支持线弹性各向同性实体单元（三维/二维/轴对称，排除 C3D8I、非实体、混合维数与温度、屈曲、预紧、变换/耦合等既有拒绝组合）；摩擦滑动切线在对称 ARPACK 接口下对称化，不含非对称复特征值求解；TIED 面面接触仅在 `*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=TIED` 给出正法向刚度数据行时采用数据行双侧罚刚度，缺省 TIED 与 `*TIE` 仍为绑定锚点罚函数近似。
+- 频率与多步：普通非 `PERTURBATION` 频率步按旧程序语义忽略接触/绑定刚度；三步序列第一步不允许打印/文件/接触输出请求，第二步必须启用 `NLGEOM`；`*CONTROLS,LINE SEARCH` 仅按上/下界约束线搜索步长（上下界相等时固定因子），未复刻旧程序基于残差投影的因子公式；步内 `*BOUNDARY` 覆盖仅在同一节点自由度重叠时更新值。
+- 官方跳过与差异：`beamptied3` 因 `*MODEL CHANGE,TYPE=CONTACT PAIR,REMOVE` 未实现跳过；`ringfcontact1`～`ringfcontact5` 因循环对称/MODEL CHANGE/TIE CYCLIC SYMMETRY/TRANSFORM 跳过；`beamptied4` 比较最终第三步，其第一步 4 重简并第 10 阶与既有 ARPACK 返回差异（前 9 阶一致）未改求解器/容差；`beamptied5/6` 参考非对称频率表按角频率排序比较；未实现重启动、子模型、子结构。

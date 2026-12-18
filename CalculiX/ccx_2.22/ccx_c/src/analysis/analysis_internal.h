@@ -97,5 +97,14 @@ int ccx_eigen_preload_nlgeom_tangent(const CcxModel *model,
                                      const CcxStaticResult *pre_result,
                                      const double *temperature_total,
                                      double *stiffness, CcxError *error);
+int ccx_eigen_validate_contact_frequency(const CcxModel *model,
+                                         const CcxAnalysisSpec *spec,
+                                         CcxError *error);
+int ccx_eigen_assemble_contact_tangent(
+    const CcxModel *model, const CcxAnalysisSpec *spec,
+    const CcxStaticResult *preload_result, const ccx_int *free_index,
+    const CcxDofExpansion *expansions, size_t free_count,
+    CcxSolverEntry **entries, size_t *entry_count, size_t *entry_capacity,
+    double *diagonal, CcxError *error);
 
 #endif /* ANALYSIS_INTERNAL_H */

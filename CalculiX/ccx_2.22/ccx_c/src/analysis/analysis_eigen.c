@@ -365,11 +365,12 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
         return error->code;
     }
     if (model->contact_pair_count > 0 || model->tie_count > 0) {
-        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "模态或屈曲暂不支持接触或绑定模型");
-        return error->code;
+        status = ccx_eigen_validate_contact_frequency(model, spec, error);
+        if (status != CCX_OK) {
+            return status;
+        }
     }
-    if (ccx_model_has_nonzero_constraint(model)) {
+    if (ccx_model_has_nonzero_constraint(model) && !spec->has_preload) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "非零指定位移仅支持静力分析，模态或屈曲只支持固定零位移");
         return error->code;
@@ -508,6 +509,46 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
         ccx_error_set(error, CCX_ERR_MODEL, 0, "模型没有自由自由度");
         status = error->code;
         goto cleanup;
+    }
+    if (spec->has_initial_frequency) {
+        CcxEigenResult *prior;
+        CcxAnalysisSpec prior_spec = *spec;
+        CcxModel prior_model = *model;
+
+        prior = (CcxEigenResult *)calloc(1, sizeof(*prior));
+        if (prior == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配第一步频率结果失败");
+            status = error->code;
+            goto cleanup;
+        }
+        ccx_eigen_result_init(prior);
+        prior_model.constraints = spec->initial_frequency_constraints;
+        prior_model.constraint_count =
+            spec->initial_frequency_constraint_count;
+        prior_model.constraint_capacity =
+            spec->initial_frequency_constraint_count;
+        prior_spec.has_initial_frequency = 0;
+        prior_spec.has_preload = 0;
+        prior_spec.preload_nlgeom = 0;
+        prior_spec.has_static = 0;
+        prior_spec.has_frequency = 1;
+        prior_spec.perturbation = spec->initial_frequency_perturbation;
+        prior_spec.frequency_perturbation =
+            spec->initial_frequency_perturbation;
+        prior_spec.eigen_count = spec->initial_frequency_eigen_count;
+        prior_spec.frequency_lower = spec->initial_frequency_lower;
+        prior_spec.frequency_upper = spec->initial_frequency_upper;
+        prior_spec.has_buckle = 0;
+        status = ccx_analyze_eigen(&prior_model, &prior_spec, prior, error);
+        if (status != CCX_OK) {
+            ccx_eigen_result_free(prior);
+            free(prior);
+            goto cleanup;
+        }
+        prior->step_number = 1;
+        result->prior_frequency = prior;
+        result->has_prior_frequency = 1;
     }
     requested_eigen_count = spec->eigen_count;
     if (requested_eigen_count > (ccx_int)free_count) {
@@ -897,6 +938,16 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
         status = error->code;
         goto cleanup;
     }
+    if (spec->frequency_perturbation &&
+        (model->contact_pair_count > 0 || model->tie_count > 0)) {
+        status = ccx_eigen_assemble_contact_tangent(
+            model, spec, spec->has_preload ? &pre_result : NULL,
+            free_index, expansions, free_count, &entries_a, &entry_count_a,
+            &entry_capacity_a, diagonal_a, error);
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
+    }
     if (is_buckling) {
         double max_b_diagonal = 0.0;
         double regularization;
@@ -1132,6 +1183,7 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
     result->effective_modal_mass = final_effective_modal_mass;
     result->effective_modal_mass_total = final_effective_modal_mass_total;
     result->total_effective_mass = final_total_effective_mass;
+    result->step_number = spec->has_initial_frequency ? 3 : 0;
     final_values = NULL;
     final_omegas = NULL;
     final_frequencies = NULL;

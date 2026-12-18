@@ -799,16 +799,11 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
         return state->error->code;
     }
     if (perturbation_requested) {
-        if (state->spec->step_count == 0) {
-            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "*STEP,PERTURBATION 只能作为线性静力预载步后的"
-                          "第二分析步");
-            return state->error->code;
-        }
         if (!state->spec->has_static &&
             !(state->spec->step_count == 2 &&
               state->spec->has_frequency && state->spec->frequency_storage &&
-              state->spec->has_preload)) {
+              state->spec->has_preload) &&
+            state->spec->step_count != 0) {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                           "*STEP,PERTURBATION 的前一分析步必须是线性静力"
                           "预载步");
@@ -838,7 +833,33 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
             state->spec->previous_frequency_storage = 1;
             state->spec->previous_frequency_perturbation =
                 state->spec->frequency_perturbation;
+        } else if (state->spec->has_static) {
+            if (!state->spec->has_initial_frequency) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED,
+                              state->line,
+                              "第三个分析步只能接在已结束的 "
+                              "*FREQUENCY,STORAGE=YES 或 *MODAL DYNAMIC 分析步"
+                              "之后");
+                return state->error->code;
+            }
+            if (!state->spec->nlgeom) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED,
+                              state->line,
+                              "频率步后的静力预载步必须启用 NLGEOM");
+                return state->error->code;
+            }
+            status = snapshot_preload(state);
+            if (status != CCX_OK) {
+                return status;
+            }
         } else {
+            if (state->spec->has_initial_frequency) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED,
+                              state->line,
+                              "频率-静力预载-频率三步序列的第三分析步必须"
+                              "为 *FREQUENCY");
+                return state->error->code;
+            }
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                           "第三个分析步只能接在已结束的 "
                           "*FREQUENCY,STORAGE=YES 或 *MODAL DYNAMIC 分析步"
@@ -870,9 +891,13 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
             }
             if (state->model->contact_pair_count > 0 ||
                 state->model->tie_count > 0) {
-                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                              "接触或绑定静力步后暂不支持继续第二个分析步");
-                return state->error->code;
+                if (!perturbation_requested) {
+                    ccx_error_set(state->error, CCX_ERR_UNSUPPORTED,
+                                  state->line,
+                                  "接触或绑定静力步后暂不支持继续第二个"
+                                  "分析步");
+                    return state->error->code;
+                }
             }
             if (state->spec->section_print_count > 0) {
                 ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
@@ -936,6 +961,86 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
             state->spec->previous_frequency_storage = 1;
             state->spec->previous_frequency_perturbation =
                 state->spec->frequency_perturbation;
+            reset_second_step_requests(state);
+        } else if (state->spec->has_frequency) {
+            if (!(state->model->contact_pair_count > 0 ||
+                  state->model->tie_count > 0)) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED,
+                              state->line,
+                              "只有静力分析步或 "
+                              "*FREQUENCY,STORAGE=YES 分析步后可以继续"
+                              "第二个分析步");
+                return state->error->code;
+            }
+            if (find_option(keyword, "NLGEOM") == NULL) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED,
+                              state->line,
+                              "频率步后的静力预载步必须启用 NLGEOM");
+                return state->error->code;
+            }
+            if (state->spec->node_file_u || state->spec->node_file_rot ||
+                state->spec->node_file_nt || state->spec->node_file_rf ||
+                state->spec->node_file_pu || state->spec->node_file_v ||
+                state->spec->el_file_s || state->spec->el_file_e ||
+                state->spec->el_file_the || state->spec->el_file_me ||
+                state->spec->el_file_phs || state->spec->el_file_peeq ||
+                state->spec->el_file_sdv || state->spec->el_file_noe ||
+                state->spec->el_file_ener ||
+                state->spec->node_print_u || state->spec->node_print_rot ||
+                state->spec->node_print_nt || state->spec->node_print_rf ||
+                state->spec->node_print_totals || state->spec->node_print_v ||
+                state->spec->el_print_s || state->spec->el_print_e ||
+                state->spec->el_print_me || state->spec->el_print_peeq ||
+                state->spec->el_print_cent || state->spec->el_print_coord ||
+                state->spec->el_print_ener || state->spec->el_print_else ||
+                state->spec->el_print_elke || state->spec->el_print_evol ||
+                state->spec->el_print_totals ||
+                state->spec->contact_file_cdisp ||
+                state->spec->contact_file_cstress ||
+                state->spec->contact_file_cels ||
+                state->spec->contact_print_cdis ||
+                state->spec->contact_print_cstr ||
+                state->spec->contact_print_cels ||
+                state->spec->contact_print_cnum ||
+                state->spec->contact_print_cf ||
+                state->spec->contact_print_cfn ||
+                state->spec->contact_print_cfs ||
+                state->spec->section_print_count > 0 ||
+                state->spec->node_print_request_count > 0) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED,
+                              state->line,
+                              "频率-静力预载-频率三步序列暂不支持第一步输出"
+                              "请求");
+                return state->error->code;
+            }
+            state->spec->initial_frequency_perturbation =
+                state->spec->frequency_perturbation;
+            state->spec->initial_frequency_eigen_count =
+                state->spec->eigen_count;
+            state->spec->initial_frequency_lower =
+                state->spec->frequency_lower;
+            state->spec->initial_frequency_upper =
+                state->spec->frequency_upper;
+            if (state->spec->initial_frequency_constraints != NULL) {
+                ccx_model_free_constraint_snapshot(
+                    state->spec->initial_frequency_constraints);
+                state->spec->initial_frequency_constraints = NULL;
+                state->spec->initial_frequency_constraint_count = 0;
+                state->spec->initial_frequency_constraint_capacity = 0;
+            }
+            status = ccx_model_copy_constraints(
+                state->model,
+                &state->spec->initial_frequency_constraints,
+                &state->spec->initial_frequency_constraint_count,
+                state->error);
+            if (status != CCX_OK) {
+                return status;
+            }
+            state->spec->initial_frequency_constraint_capacity =
+                (state->spec->initial_frequency_constraint_count > 0)
+                    ? (size_t)state->spec->initial_frequency_constraint_count
+                    : 0;
+            state->spec->has_initial_frequency = 1;
             reset_second_step_requests(state);
         } else {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
@@ -1049,6 +1154,11 @@ int handle_static(CcxParserState *state, const CcxKeyword *keyword)
     if (state->spec->has_preload) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                       "第二分析步不支持再次定义 *STATIC");
+        return state->error->code;
+    }
+    if (state->spec->has_initial_frequency && !state->spec->nlgeom) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "频率步后的静力预载步必须启用 NLGEOM");
         return state->error->code;
     }
     state->spec->has_static = 1;

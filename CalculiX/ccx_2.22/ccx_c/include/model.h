@@ -1081,6 +1081,10 @@ int ccx_model_set_mass(CcxModel *model, const char *elset_name,
 int ccx_model_add_constraint(CcxModel *model, ccx_int node_index, int first_dof,
                              int last_dof, double value,
                              ccx_int amplitude_index, CcxError *error);
+int ccx_model_update_constraint(CcxModel *model, ccx_int node_index,
+                                int first_dof, int last_dof, double value,
+                                ccx_int amplitude_index, int allow_update,
+                                CcxError *error);
 int ccx_model_has_nonzero_constraint(const CcxModel *model);
 int ccx_model_constraint_value(const CcxModel *model, ccx_int node_index,
                                int dof, double *prescribed_value,
@@ -1266,6 +1270,10 @@ int ccx_model_set_surface_behavior_exponential(CcxModel *model,
 int ccx_model_set_surface_behavior_tied(CcxModel *model,
                                         ccx_int interaction_index,
                                         CcxError *error);
+int ccx_model_set_surface_behavior_tied_stiffness(CcxModel *model,
+                                                  ccx_int interaction_index,
+                                                  double normal_stiffness,
+                                                  CcxError *error);
 int ccx_model_set_friction(CcxModel *model, ccx_int interaction_index,
                            double friction_coefficient,
                            double friction_stiffness, CcxError *error);

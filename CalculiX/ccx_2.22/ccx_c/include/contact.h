@@ -85,6 +85,7 @@ typedef struct CcxContactPairCache {
     const CcxSurface *master_surface;   /* 主面，只读引用。 */
     const CcxSurfaceInteraction *interaction; /* 相互作用，只读引用。 */
     int tied;                           /* 1 表示 TIED 接触对，按绑定罚函数约束求解。 */
+    int tied_patch;                     /* 1 表示带指定罚刚度的 TIED 面面接触补丁。 */
     int dimension2;                     /* 1 表示二维平面/轴对称实体线边接触。 */
     int axisymmetric;                   /* 1 表示二维接触采用轴对称 2*pi*r 测度。 */
     int surface_to_surface;             /* 1 表示 TYPE=SURFACE TO SURFACE 面面接触。 */
@@ -145,6 +146,7 @@ typedef struct CcxContactWorkspace {
     const CcxModel *model;              /* 模型，只读引用。 */
     int finite_sliding;                 /* 1 表示按当前位置更新主面几何。 */
     int symmetric_tangent;              /* 1 表示对称化接触局部切线。 */
+    int use_committed_stick_state;      /* 1 表示切线按已提交粘着/滑动状态分支。 */
     int pair_count;                     /* 接触对缓存数量。 */
     CcxContactPairCache *pairs;         /* 接触对缓存数组。 */
     int tie_count;                      /* 绑定缓存数量。 */

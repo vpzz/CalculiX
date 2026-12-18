@@ -975,7 +975,8 @@ int ccx_model_set_surface_behavior_exponential(CcxModel *model,
  * 为相互作用设置 TIED 绑定型压力-过盈行为。
  * model：模型；interaction_index：相互作用索引；error：错误对象。
  * 返回值：成功返回 CCX_OK，索引无效返回错误码。
- * TIED 不使用罚刚度数据行和摩擦，接触对在求解时按绑定罚函数约束处理。
+ * TIED 接触对在求解时按绑定罚函数约束处理；可选数据行给出的法向罚刚度
+ * 由 ccx_model_set_surface_behavior_tied_stiffness 在随后解析数据行时保存。
  */
 int ccx_model_set_surface_behavior_tied(CcxModel *model,
                                         ccx_int interaction_index,
@@ -1000,6 +1001,40 @@ int ccx_model_set_surface_behavior_tied(CcxModel *model,
     model->interactions[interaction_index].behavior_tabular = 0;
     model->interactions[interaction_index].linear_extended = 0;
     model->interactions[interaction_index].normal_stiffness = 0.0;
+    return CCX_OK;
+}
+
+/*
+ * 为 TIED 绑定型压力-过盈行为保存数据行给出的法向罚刚度。
+ * model：模型；interaction_index：相互作用索引；normal_stiffness：正的法向
+ * 罚刚度；error：错误对象。
+ * 返回值：成功返回 CCX_OK，索引无效、行为不是 TIED 或刚度非正返回错误码。
+ * 函数只更新相互作用的法向刚度字段，不改变 TIED 行为标志。
+ */
+int ccx_model_set_surface_behavior_tied_stiffness(CcxModel *model,
+                                                  ccx_int interaction_index,
+                                                  double normal_stiffness,
+                                                  CcxError *error)
+{
+    CcxSurfaceInteraction *interaction;
+
+    if (interaction_index < 0 ||
+        interaction_index >= model->interaction_count) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "相互作用索引无效");
+        return error->code;
+    }
+    interaction = &model->interactions[interaction_index];
+    if (!interaction->behavior_tied) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "TIED 法向刚度缺少 TIED 行为定义");
+        return error->code;
+    }
+    if (!isfinite(normal_stiffness) || !(normal_stiffness > 0.0)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "TIED 接触法向刚度必须为正的有限数");
+        return error->code;
+    }
+    interaction->normal_stiffness = normal_stiffness;
     return CCX_OK;
 }
 

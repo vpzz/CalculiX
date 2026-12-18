@@ -349,11 +349,14 @@ void test_contact_parser(void)
     {
         char custom[8192];
         CcxEigenResult eigen_result;
+        static const char *const props_density =
+            "*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n*DENSITY\n1.\n"
+            "*SOLID SECTION,ELSET=EALL,MATERIAL=M\n";
         snprintf(custom, sizeof(custom),
                  "%s%s%s%s%s"
                  "*STEP\n*FREQUENCY\n1\n*END STEP\n",
                  CT_STACK_PREFIX, CT_ELEMENTS, CT_BOUNDARY_STACK,
-                 CT_PROPERTIES, CT_CONTACT_NORMAL);
+                 props_density, CT_CONTACT_NORMAL);
         ccx_model_init(&model);
         ccx_analysis_spec_init(&spec);
         ccx_eigen_result_init(&eigen_result);
@@ -363,8 +366,8 @@ void test_contact_parser(void)
         CT_CHECK(status == CCX_OK, "带接触的频率输入应能解析");
         if (status == CCX_OK) {
             status = ccx_analyze_eigen(&model, &spec, &eigen_result, &error);
-            CT_CHECK(status != CCX_OK && strstr(error.message, "接触") != NULL,
-                     "模态或屈曲应拒绝接触模型");
+            CT_CHECK(status == CCX_OK && eigen_result.mode_count == 1,
+                     "非扰动频率步应按旧程序语义忽略接触刚度并求解");
         }
         ccx_eigen_result_free(&eigen_result);
         ccx_analysis_spec_free(&spec);
@@ -668,8 +671,19 @@ void test_contact_clearance_and_tied_parser(void)
                                     "", "0.1,1.,1e-6,0.1\n",
                                     "NTOP,3,-2.5\n"),
                    "构造带数据行 TIED 输入失败");
-        expect_parse_error("ct_err_tied_data.inp", text, "不接受数据行",
-                           "TIED 压力-过盈关系不应接受数据行");
+        ccx_model_init(&model);
+        ccx_analysis_spec_init(&spec);
+        ccx_error_init(&error);
+        status = parse_contact_case("ct_tied_data.inp", text, &model, &spec,
+                                    &error);
+        CT_REQUIRE(status == CCX_OK, "带数据行 TIED 应解析成功");
+        CT_CHECK(model.interaction_count == 1 &&
+                     model.interactions[0].behavior_tied == 1 &&
+                     fabs(model.interactions[0].normal_stiffness - 0.1) <
+                         1.0e-12,
+                 "TIED 数据行法向刚度应保存");
+        ccx_model_free(&model);
+        ccx_analysis_spec_free(&spec);
     }
     {
         const char *bad =
@@ -740,7 +754,7 @@ void test_contact_clearance_and_tied_parser(void)
                            "同一接触对重复 *CLEARANCE 应明确报错");
     }
     {
-        const char *bad =
+        const char *tied_friction =
             "*SURFACE,NAME=SMAST\n1,S2\n"
             "*SURFACE,NAME=SSLAV,TYPE=NODE\nNSLAV\n"
             "*CONTACT PAIR,INTERACTION=SI1,TYPE=NODE TO SURFACE\n"
@@ -748,12 +762,23 @@ void test_contact_clearance_and_tied_parser(void)
             "*SURFACE INTERACTION,NAME=SI1\n"
             "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=TIED\n"
             "*FRICTION\n0.2\n";
+        CcxStaticResult result;
         CT_REQUIRE(build_stack_case(text, sizeof(text), CT_ELEMENTS,
-                                    CT_BOUNDARY_STACK, CT_PROPERTIES, bad, "",
+                                    CT_BOUNDARY_STACK, CT_PROPERTIES,
+                                    tied_friction, "",
                                     "0.1,1.,1e-6,0.1\n", "NTOP,3,-2.5\n"),
                    "构造 TIED 加摩擦输入失败");
-        expect_analysis_error("ct_err_tied_friction.inp", text, "FRICTION",
-                              "TIED 接触与 *FRICTION 组合应明确报错");
+        ccx_model_init(&model);
+        ccx_analysis_spec_init(&spec);
+        ccx_static_result_init(&result);
+        ccx_error_init(&error);
+        status = run_contact_case("ct_tied_friction.inp", text, &model,
+                                  &spec, &result, &error);
+        CT_CHECK(status == CCX_OK && result.is_contact_nonlinear == 1,
+                 "TIED 接触对接受摩擦参数并保持绑定罚函数求解");
+        ccx_static_result_free(&result);
+        ccx_model_free(&model);
+        ccx_analysis_spec_free(&spec);
     }
     {
         char contact[1024];
@@ -971,9 +996,34 @@ void test_contact_behavior_fields_parser(void)
         const char *tied_data =
             "*SURFACE INTERACTION,NAME=SI1\n"
             "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=TIED\n1000.\n";
-        expect_behavior_error("ct_err_tied_data.inp", tied_data,
-                              "不接受数据行",
-                              "TIED 数据行应报错");
+        CcxModel local_model;
+        CcxAnalysisSpec local_spec;
+        CcxError local_error;
+
+        ccx_model_init(&local_model);
+        ccx_analysis_spec_init(&local_spec);
+        ccx_error_init(&local_error);
+        snprintf(text, sizeof(text), "%s%s%s", CT_STACK_PREFIX, CT_ELEMENTS,
+                 CT_PROPERTIES);
+        /* 在完整模型前缀后追加相互作用定义，确认 TIED 数据行法向刚度保存。 */
+        {
+            size_t length = strlen(text);
+            snprintf(text + length, sizeof(text) - length, "%s", tied_data);
+        }
+        {
+            size_t length = strlen(text);
+            snprintf(text + length, sizeof(text) - length,
+                     "*STEP\n*STATIC\n*END STEP\n");
+        }
+        status = parse_contact_case("ct_tied_data_behavior.inp", text,
+                                    &local_model, &local_spec, &local_error);
+        CT_CHECK(status == CCX_OK && local_model.interaction_count == 1 &&
+                     local_model.interactions[0].behavior_tied == 1 &&
+                     fabs(local_model.interactions[0].normal_stiffness -
+                          1000.0) < 1.0e-12,
+                 "TIED 行为数据行应保存法向刚度");
+        ccx_model_free(&local_model);
+        ccx_analysis_spec_free(&local_spec);
         const char *duplicate_behavior =
             "*SURFACE INTERACTION,NAME=SI1\n"
             "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=TIED\n"
@@ -997,4 +1047,3 @@ void test_contact_behavior_fields_parser(void)
                               "SURFACE BEHAVIOR 未知压力-过盈值应报错");
     }
 }
-

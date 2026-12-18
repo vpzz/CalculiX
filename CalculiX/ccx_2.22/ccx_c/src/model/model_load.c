@@ -182,15 +182,24 @@ double ccx_model_amplitude_value_time(const CcxModel *model,
 }
 
 /*
- * 为节点添加自由度约束并保存指定位移值和可选振幅索引，同一位号重复约束会报错。
+ * 为节点添加自由度约束并保存指定位移值和可选振幅索引；同一节点自由度在
+ * 后续分析步再次给出 *BOUNDARY 时按旧程序覆盖语义更新指定位移值和振幅。
  * model：模型；node_index：节点的 0 基索引；first_dof、last_dof：起止自由度数，
  * 范围为 1 到 6；value：指定位移值；amplitude_index：振幅曲线索引，-1 表示无振幅；
  * error：错误对象。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
  */
-int ccx_model_add_constraint(CcxModel *model, ccx_int node_index, int first_dof,
-                             int last_dof, double value,
-                             ccx_int amplitude_index, CcxError *error)
+/*
+ * 添加或按允许更新语义修改节点自由度约束。
+ * model：模型；node_index：节点索引；first_dof、last_dof：起止自由度；
+ * value：指定位移；amplitude_index：振幅索引；allow_update：1 表示同一节点
+ * 自由度的后续 *BOUNDARY 覆盖原值，0 表示重叠重复约束报错；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_model_update_constraint(CcxModel *model, ccx_int node_index,
+                                int first_dof, int last_dof, double value,
+                                ccx_int amplitude_index, int allow_update,
+                                CcxError *error)
 {
     unsigned int mask = 0;
     int dof;
@@ -220,6 +229,16 @@ int ccx_model_add_constraint(CcxModel *model, ccx_int node_index, int first_dof,
     }
     for (i = 0; i < (size_t)model->constraint_count; ++i) {
         if (model->constraints[i].node_index == node_index) {
+            if (allow_update) {
+                model->constraints[i].dof_mask |= mask;
+                for (dof = first_dof; dof <= last_dof; ++dof) {
+                    slot = dof - 1;
+                    model->constraints[i].prescribed[slot] = value;
+                    model->constraints[i].amplitude_index[slot] =
+                        amplitude_index;
+                }
+                return CCX_OK;
+            }
             if ((model->constraints[i].dof_mask & mask) != 0) {
                 if ((model->constraints[i].dof_mask & mask) == mask) {
                     int identical = 1;
@@ -268,6 +287,18 @@ int ccx_model_add_constraint(CcxModel *model, ccx_int node_index, int first_dof,
         constraint->amplitude_index[slot] = amplitude_index;
     }
     return CCX_OK;
+}
+
+/*
+ * 为节点添加自由度约束；模型定义阶段的重复约束保持明确报错。
+ */
+int ccx_model_add_constraint(CcxModel *model, ccx_int node_index, int first_dof,
+                             int last_dof, double value,
+                             ccx_int amplitude_index, CcxError *error)
+{
+    return ccx_model_update_constraint(model, node_index, first_dof,
+                                       last_dof, value, amplitude_index, 0,
+                                       error);
 }
 
 /*

@@ -194,20 +194,20 @@ int ccx_contact_workspace_build(CcxContactWorkspace *workspace,
                               pair->interaction);
                 goto failed;
             }
-            if (cache->interaction->friction_defined) {
-                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                              "TIED 接触不支持 *FRICTION：%s",
-                              pair->interaction);
-                goto failed;
-            }
             if (pair->clearance_defined) {
                 ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                               "TIED 接触暂不支持 *CLEARANCE：%s",
                               pair->interaction);
                 goto failed;
             }
-            ++tied_pair_count;
-            continue;
+            if (pair->type == 2 &&
+                cache->interaction->normal_stiffness > 0.0) {
+                cache->tied = 0;
+                cache->tied_patch = 1;
+            } else {
+                ++tied_pair_count;
+                continue;
+            }
         }
         cache->normal_stiffness = cache->interaction->normal_stiffness;
         cache->pressure_law = 0;
@@ -684,7 +684,8 @@ void contact_normal_law_values(int pressure_law, double normal_stiffness,
  * 表格过盈-压力点和点数；gap_shift：附加到原始法向间隙上的初始间隙调整量；
  * friction_enabled：
  * 是否启用摩擦；friction_coefficient：摩擦系数；friction_stiffness：切向罚刚度；
- * symmetric_tangent：是否把局部切线对称化；trial：输出试验状态；
+ * symmetric_tangent：是否把局部切线对称化；use_committed_stick_state：
+ * 是否按已提交状态的粘着/滑动标志决定切线分支；trial：输出试验状态；
  * local_node_count：输出局部节点数；local_nodes：输出从节点加主面节点索引；
  * force：输出各局部节点的三个残差内力分量；tangent：输出局部切线矩阵；
  * error：错误对象。三维接触的 slave_area 为零时按主面投影点局部
@@ -714,6 +715,7 @@ static int contact_evaluate_node_law(
     double friction_coefficient,
     double friction_stiffness,
     int symmetric_tangent,
+    int use_committed_stick_state,
     int dimension2,
     CcxContactNodeState *trial,
     ccx_int *local_node_count,
@@ -873,6 +875,7 @@ static int contact_evaluate_node_law(
         double tangent_relative[3][3] = {{0.0}};
         double projection_tangent[3][3] = {{0.0}};
         int stick = 1;
+        int slip_branch = 0;
 
         contact_normal_law_values(
             pressure_law, normal_stiffness, exponential_beta,
@@ -916,22 +919,35 @@ static int contact_evaluate_node_law(
                     friction_stiffness * delta_tangent[a];
             }
             trial_norm = contact_norm3(trial_residual);
-            if (trial_norm > capacity && trial_norm > 1.0e-30) {
+            if (use_committed_stick_state && committed->active) {
+                slip_branch = committed->stick ? 0 : 1;
+            } else {
+                slip_branch =
+                    (trial_norm > capacity && trial_norm > 1.0e-30) ? 1 : 0;
+            }
+            if (slip_branch) {
                 double direction[3];
                 double slip_increment =
                     (trial_norm - capacity) / friction_stiffness;
+                double direction_norm =
+                    (trial_norm > 1.0e-30) ? trial_norm : 0.0;
                 stick = 0;
                 for (a = 0; a < 3; ++a) {
-                    direction[a] = trial_residual[a] / trial_norm;
+                    direction[a] = (direction_norm > 0.0)
+                                       ? trial_residual[a] / direction_norm
+                                       : 0.0;
                     residual_traction[a] = capacity * direction[a];
                 }
                 trial->slip += slip_increment;
                 for (a = 0; a < 3; ++a) {
                     for (b = 0; b < 3; ++b) {
                         double tangent_part =
-                            capacity * friction_stiffness / trial_norm *
-                            (projection_tangent[a][b] -
-                             direction[a] * direction[b]);
+                            direction_norm > 0.0
+                                ? capacity * friction_stiffness /
+                                      direction_norm *
+                                      (projection_tangent[a][b] -
+                                       direction[a] * direction[b])
+                                : 0.0;
                         double coupling =
                             -pressure_sign * friction_coefficient *
                             tangent_stiffness * direction[a] *
@@ -1073,7 +1089,7 @@ int ccx_contact_evaluate_node(const CcxModel *model,
         model, master_surface, slave_node, u_global, committed,
         finite_sliding, slave_area, normal_stiffness, 0, 0.0, 0.0, 0.0,
         0.0, 0.0, NULL, 0, 0.0, friction_enabled, friction_coefficient,
-        friction_stiffness, symmetric_tangent, 0, trial, local_node_count,
+        friction_stiffness, symmetric_tangent, 0, 0, trial, local_node_count,
         local_nodes, force, tangent, error);
 }
 
@@ -1142,7 +1158,7 @@ static int contact_dimension2_shifted_force(
             ? cache->slave_gap_shift[slave_index]
             : 0.0,
         cache->friction_enabled, cache->friction_coefficient,
-        cache->friction_stiffness, 0, cache->dimension2,
+        cache->friction_stiffness, 0, 0, cache->dimension2,
         &perturbed_trial, perturbed_count, perturbed_nodes,
         perturbed_force, perturbed_tangent, error);
     workspace->u_scratch[node * 6 + component] = base_value;
@@ -1422,6 +1438,7 @@ int ccx_contact_assemble(CcxContactWorkspace *workspace,
                 cache->friction_enabled, cache->friction_coefficient,
                 cache->friction_stiffness,
                 workspace->symmetric_tangent,
+                workspace->use_committed_stick_state,
                 cache->dimension2,
                 &cache->trial[slave_index], &local_node_count, local_nodes,
                 force, tangent, error);

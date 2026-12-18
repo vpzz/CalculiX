@@ -105,6 +105,12 @@ void ccx_eigen_result_free(CcxEigenResult *result)
         free(result->mode_results);
     }
     ccx_static_result_free(&result->preload_result);
+    if (result->prior_frequency != NULL) {
+        ccx_eigen_result_free(result->prior_frequency);
+        free(result->prior_frequency);
+        result->prior_frequency = NULL;
+        result->has_prior_frequency = 0;
+    }
     free(result->eigenvalues);
     free(result->omegas);
     free(result->frequencies);

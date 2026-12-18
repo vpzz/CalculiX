@@ -79,6 +79,7 @@ COMMON_SOURCES = \
 	src/analysis/analysis_pretension_mpc.c \
 	src/analysis/analysis_eigen.c \
 	src/analysis/analysis_eigen_preload.c \
+	src/analysis/analysis_eigen_contact.c \
 	src/analysis/analysis_modal.c \
 	src/analysis/analysis_modal_adaptive.c \
 	src/analysis/analysis_modal_dashpot.c \
@@ -321,6 +322,7 @@ CONTACT_TEST_SOURCES = \
 	tests/contact/test_contact_2d_thermal.c \
 	tests/contact/test_contact_stage116.c \
 	tests/contact/test_contact_stage119.c \
+	tests/contact/test_contact_stage128.c \
 	tests/contact/test_contact_main.c
 CONTACT_TEST_BIN = $(TEST_DIR)/test_contact
 DYNAMICS_TEST_HEADER = tests/dynamics/test_dynamics_common.h

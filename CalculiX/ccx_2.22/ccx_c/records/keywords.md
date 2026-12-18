@@ -452,3 +452,12 @@
 - `*CREEP`：不再在解析/模型设置阶段拒绝各向异性弹性，改为按上述组合规则在输入末、模型校验及非线性入口核查；`LAW=NORTON`、A/n/m 正性与温度严格递增规则不变；`*CREEP` 数据行温度插值在与各向异性矩阵温度插值同一材料解析副本中进行；二维/壳/接触/绑定/`NLGEOM` 组合明确报错。
 - `*VISCO`：选项与数据行规则（CETOL、DIRECT、SOLVER、时间增量/总时间/最小最大增量）不变；可驱动三维实体各向异性弹性 + `*CREEP`（及各向同性 `*PLASTIC`+`*CREEP`）小应变黏塑性分析，`CETOL` 使用 `plastic_strain_rate` 增量级率变化判据，既有固定/自适应时间增量、历史提交/回滚、输出规则保持。
 - `*EL PRINT` / `*EL FILE`：新增接受 `CEEQ`、`CE` 作为 `PEEQ`/`PE` 的别名并按旧程序语义统一写入等效塑性应变块（`*EL PRINT,TOTALS` 与这些别名的互斥规则一致）；其余分量与错误边界保持。历史关键字表原文保留。
+
+## 阶段128 接触/绑定频率与预载/控制关键字更新
+
+- `*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=TIED`：允许缺省或一行数据行（第一字段正法向罚刚度，可选第二张量值和第三 `c0` 系数；数值均须为有限正数），保存到相互作用 `normal_stiffness` 并由面面 TIED 频率/接触切线使用；`HARD` 仍不接受数据行。
+- `*FRICTION`：TIED 接触对不再拒绝摩擦定义；面面 LINEAR/TIED 接触按摩擦系数与切向罚刚度（缺省取法向刚度）提供切向切线，频率步在预载扰动路径按已提交粘着/滑动状态选择分支；静态 TIED 锚点路径保持既有绑定罚函数语义。
+- `*STEP,PERTURBATION` / `*STEP,NLGEOM` / `*FREQUENCY`：允许首步 `*STEP,PERTURBATION *FREQUENCY`（参考状态扰动频率）；允许 `*STEP *FREQUENCY`→`*STEP,NLGEOM *STATIC`→`*STEP,PERTURBATION *FREQUENCY` 三步序列（仅接触/绑定模型，第一步不接受打印/文件输出请求，第二步须 NLGEOM）；两步 `NLGEOM 静力预载`→`*STEP,PERTURBATION *FREQUENCY` 放开接触/绑定模型，普通第二静力/模态动力等既有拒绝保持。
+- `*BOUNDARY`：模型定义阶段同一自由度重叠重复仍报错；分析步内（`step_count>0`）同一节点自由度再次给出 `*BOUNDARY` 时按旧程序 `bounadd` 覆盖语义更新指定位移与振幅，并保留掩码其余自由度。
+- `*CONTROLS,PARAMETERS=LINE SEARCH`：新增接受（兼容 `LINESEARCH` 拼写），最多一行 5 个位置实数参数（`nls/smaxls/sminls/fls/etls`，空字段保留旧程序缺省 `1.5/0.25/1.01/1/1`）；面面接触几何非线性线搜索使用 `smaxls`/`sminls` 作为步长上下界，上下界相等时采用固定因子全步。
+- `*MODEL CHANGE` 仍未实现，`beamptied3` 等输入在第 474 行明确报未支持关键字；历史关键字表原文保留。

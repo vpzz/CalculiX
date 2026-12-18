@@ -41,6 +41,19 @@ for CASE in beamptied1 beamptied1noadjust beamptied2; do
         "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
 done
 
+# 阶段128：接触/绑定参考状态与预载扰动频率算例。
+for CASE in potied beamptied4 beamptied5 beamptied6 beamptied7; do
+    OUTPUT_DIR="$PROJECT_DIR/tests/output/structures/contact/$CASE"
+    rm -rf "$OUTPUT_DIR"
+    mkdir -p "$OUTPUT_DIR"
+    (
+        cd "$OUTPUT_DIR"
+        "$CCX_C" "$OFFICIAL_TEST_DIR/$CASE.inp" > run.log
+    )
+    python3 "$SCRIPT_DIR/compare_contact_eigen_examples.py" "$CASE" \
+        "$OFFICIAL_TEST_DIR/$CASE.dat.ref" "$OUTPUT_DIR/$CASE.dat"
+done
+
 # 阶段111/112/116：节点面与实体面面接触官方算例。
 for CASE in contact1 contact3 contact6 contact4 contact5 contactenergy plate ring1 ring2; do
     OUTPUT_DIR="$PROJECT_DIR/tests/output/structures/contact/$CASE"

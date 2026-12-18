@@ -642,11 +642,16 @@ static int finish_block(CcxParserState *state)
         }
         break;
     case BLOCK_SURFACE_BEHAVIOR:
-        if (state->surface_behavior_mode == 2 ||
-            state->surface_behavior_mode == 4) {
+        if (state->surface_behavior_mode == 2) {
             if (state->block_data_count != 0) {
                 ccx_error_set(state->error, CCX_ERR_INPUT, line,
-                              "PRESSURE-OVERCLOSURE=HARD/TIED 不接受数据行");
+                              "PRESSURE-OVERCLOSURE=HARD 不接受数据行");
+                status = state->error->code;
+            }
+        } else if (state->surface_behavior_mode == 4) {
+            if (state->block_data_count > 1) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                              "PRESSURE-OVERCLOSURE=TIED 最多接受一行数据");
                 status = state->error->code;
             }
         } else if (state->surface_behavior_mode == 5) {
@@ -757,7 +762,7 @@ static int finish_block(CcxParserState *state)
     case BLOCK_CONTROLS:
         if (state->block_data_count < 1) {
             ccx_error_set(state->error, CCX_ERR_INPUT, line,
-                          "*CONTROLS 缺少时间增量控制数据行");
+                          "*CONTROLS 缺少控制数据行");
             status = state->error->code;
         }
         break;
@@ -1174,7 +1179,10 @@ static int process_data_line(CcxParserState *state, char *line)
         }
         return status;
     }
-    if (state->block == BLOCK_BOUNDARY) {
+    if (state->block == BLOCK_BOUNDARY ||
+        (state->block == BLOCK_CONTROLS &&
+         state->spec->controls_line_search_defined &&
+         strchr(line, ',') != NULL)) {
         count = split_boundary_fields(line, fields, CCX_FIELD_MAX, state);
     } else {
         count = split_data_fields(line, fields, CCX_FIELD_MAX, state);
@@ -1772,6 +1780,18 @@ static int validate_final_state(CcxParserState *state)
                       "NLGEOM 静力预载步后仅支持 *FREQUENCY 或扰动 "
                       "*MODAL DYNAMIC 分析步");
         return state->error->code;
+    }
+    if (state->spec->has_initial_frequency) {
+        if (state->spec->step_count != 3 ||
+            !state->spec->has_preload || !state->spec->has_frequency ||
+            !state->spec->preload_nlgeom || !state->spec->perturbation ||
+            !state->spec->frequency_perturbation) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "频率-静力预载-频率三步序列必须为 *STEP *FREQUENCY、"
+                          "*STEP,NLGEOM *STATIC 和 *STEP,PERTURBATION "
+                          "*FREQUENCY");
+            return state->error->code;
+        }
     }
     if (state->spec->has_preload && state->spec->has_modal_dynamic &&
         !state->spec->perturbation) {

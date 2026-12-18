@@ -60,6 +60,8 @@ void ccx_analysis_spec_free(CcxAnalysisSpec *spec)
     ccx_model_free_equation_snapshot(spec->preload_equations,
                                      spec->preload_equation_count);
     ccx_model_free_constraint_snapshot(spec->preload_constraints);
+    ccx_model_free_constraint_snapshot(
+        spec->initial_frequency_constraints);
     free(spec->initial_displacements);
     free(spec->initial_velocities);
     free(spec->modal_damping_ranges);

@@ -382,7 +382,9 @@ int write_dat_eigen_file(const CcxModel *model,
                          CcxError *error)
 {
     ccx_int mode;
-    int step_number = result->has_preload_result ? 2 : 1;
+    int step_number = (result->step_number > 0)
+                          ? result->step_number
+                          : (result->has_preload_result ? 2 : 1);
     int status;
 
     (void)model;
@@ -453,12 +455,18 @@ int ccx_output_write_eigen_results(const CcxModel *model,
     if (status != CCX_OK) {
         return status;
     }
+    if (result->has_prior_frequency && result->prior_frequency != NULL) {
+        status = write_dat_eigen_file(model, spec, result->prior_frequency,
+                                      file, error);
+    }
     if (result->has_preload_result) {
         CcxAnalysisSpec preload_spec = *spec;
 
-        apply_preload_print_snapshot(&preload_spec, spec);
-        status = write_dat_file(model, &preload_spec, &result->preload_result,
-                                file, error);
+        if (status == CCX_OK) {
+            apply_preload_print_snapshot(&preload_spec, spec);
+            status = write_dat_file(model, &preload_spec,
+                                    &result->preload_result, file, error);
+        }
     }
     if (status == CCX_OK) {
         status = write_dat_eigen_file(model, spec, result, file, error);

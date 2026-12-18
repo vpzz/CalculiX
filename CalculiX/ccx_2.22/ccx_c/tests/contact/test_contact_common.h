@@ -166,5 +166,8 @@ void test_contact_stage116_area_semantics(void);
 void test_contact_stage116_area_laws(void);
 void test_contact_stage119_pretension_solid(void);
 void test_contact_stage119_force_and_reject(void);
+void test_contact_stage128_parser(void);
+void test_contact_stage128_analytic(void);
+void test_contact_stage128_workspace(void);
 
 #endif /* TEST_CONTACT_COMMON_H */

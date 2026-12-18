@@ -357,6 +357,16 @@ typedef struct CcxAnalysisSpec {
     int previous_frequency_storage;             /* 第二分析步是否接在频率存储步之后。 */
     int frequency_perturbation;                 /* 当前 *FREQUENCY 步是否为 PERTURBATION。 */
     int previous_frequency_perturbation;        /* 前一存储频率步是否为 PERTURBATION。 */
+    int has_initial_frequency;                  /* 三步序列第一步是否为频率步。 */
+    int initial_frequency_perturbation;         /* 第一步频率步是否为 PERTURBATION。 */
+    ccx_int initial_frequency_eigen_count;      /* 第一步频率步请求的模态数。 */
+    double initial_frequency_lower;             /* 第一步频率步频率下界。 */
+    double initial_frequency_upper;             /* 第一步频率步频率上界。 */
+    CcxConstraint *initial_frequency_constraints; /* 第一步频率步的位移约束快照。 */
+    ccx_int initial_frequency_constraint_count; /* 第一步频率约束快照数量。 */
+    size_t initial_frequency_constraint_capacity; /* 第一步频率约束快照容量。 */
+    int controls_line_search_defined;           /* 是否解析了 *CONTROLS,LINE SEARCH。 */
+    double controls_line_search[5];             /* 线搜索控制参数 nls/smaxls/sminls/fls/etls。 */
     int has_previous_modal_dynamic;             /* 是否存在已保存的前一模态动力步配置。 */
     CcxModalDynamicStep previous_modal_dynamic; /* 前一模态动力步配置快照。 */
     int modal_dynamic_direct;                   /* *MODAL DYNAMIC 是否接受 DIRECT 固定步长标记。 */
@@ -627,6 +637,9 @@ typedef struct CcxEigenResult {
     CcxStaticResult *mode_results;      /* 每个模态的线性弹性单元结果，可为 NULL。 */
     CcxStaticResult preload_result;     /* 静力预载步结果，仅 has_preload_result 为 1 时有效。 */
     int has_preload_result;             /* 是否存在预载步静力结果。 */
+    int step_number;                    /* 输出分析步号，0 表示按是否有预载取默认。 */
+    struct CcxEigenResult *prior_frequency; /* 三步序列第一步频率结果，可为 NULL。 */
+    int has_prior_frequency;            /* 是否存在第一步频率结果。 */
     double *participation_factors;      /* mode_count*6 各阶模态六分量参与系数。 */
     double *effective_modal_mass;       /* mode_count*6 各阶模态六分量有效模态质量。 */
     double *effective_modal_mass_total; /* 六个分量已输出有效模态质量之和。 */

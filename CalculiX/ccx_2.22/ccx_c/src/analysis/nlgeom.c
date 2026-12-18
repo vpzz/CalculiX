@@ -883,14 +883,10 @@ static int nl_workspace_init(CcxNlWorkspace *workspace, const CcxModel *model,
             workspace->prescribed_global[global] = constraint->prescribed[a];
             workspace->prescribed_amplitude[global] =
                 constraint->amplitude_index[a];
-            if (!workspace->active[global] &&
-                constraint->prescribed[a] != 0.0) {
-                ccx_error_set(error, CCX_ERR_INPUT, 0,
-                              "非零指定位移作用在非活动的自由度：节点 %" PRId64
-                              " 第 %d 自由度",
-                              model->nodes[constraint->node_index].id, a + 1);
-                return error->code;
-            }
+            /*
+             * 未连接到任何活动单元的自由度不进入自由方程；旧程序对这类
+             * 自由度上的指定值不建立方程，这里同样保留记录但不参与装配。
+             */
         }
     }
     for (i = 0; i < (size_t)model->node_count; ++i) {
@@ -998,6 +994,41 @@ static int nl_line_search(CcxNlWorkspace *workspace,
     int max_attempts = workspace->has_c3d8i ? 16 : 60;
     int attempt;
     int status;
+    int has_s2s_contact = 0;
+    int line_search_controls = 0;
+    int fixed_factor = 0;
+    double alpha_min = 0.0;
+    double alpha_max = 1.0;
+
+    for (i = 0; i < (size_t)workspace->model->contact_pair_count; ++i) {
+        if (workspace->model->contact_pairs[i].type == 2) {
+            has_s2s_contact = 1;
+            break;
+        }
+    }
+    if (workspace->spec->controls_line_search_defined && has_s2s_contact) {
+        line_search_controls = 1;
+        alpha_min = workspace->spec->controls_line_search[1];
+        alpha_max = workspace->spec->controls_line_search[2];
+        if (!(alpha_min > 0.0) || !isfinite(alpha_min)) {
+            alpha_min = 1.0e-8;
+        }
+        if (!(alpha_max > 0.0) || !isfinite(alpha_max)) {
+            alpha_max = 1.0;
+        }
+        if (alpha_min > alpha_max) {
+            double swap = alpha_min;
+            alpha_min = alpha_max;
+            alpha_max = swap;
+        }
+        if (alpha > alpha_max) {
+            alpha = alpha_max;
+        }
+        if (alpha < alpha_min) {
+            alpha = alpha_min;
+        }
+        fixed_factor = fabs(alpha_max - alpha_min) <= 1.0e-12;
+    }
 
     for (attempt = 0; attempt < max_attempts; ++attempt) {
         for (i = 0; i < workspace->free_count; ++i) {
@@ -1007,13 +1038,23 @@ static int nl_line_search(CcxNlWorkspace *workspace,
         status = nl_assemble_system(workspace, workspace->trial_u,
                                     time, 0, &trial_norm, error);
         if (status == CCX_OK &&
-            trial_norm < residual_norm * (1.0 - 1.0e-4 * alpha)) {
+            (fixed_factor ||
+             trial_norm < residual_norm * (1.0 - 1.0e-4 * alpha))) {
             if (error->code != CCX_OK) {
                 ccx_error_init(error);
             }
             return CCX_OK;
         }
+        if (fixed_factor) {
+            break;
+        }
+        if (line_search_controls && alpha <= alpha_min * (1.0 + 1.0e-12)) {
+            break;
+        }
         alpha *= 0.5;
+        if (line_search_controls && alpha < alpha_min) {
+            alpha = alpha_min;
+        }
     }
     if (!workspace->has_c3d8i) {
         ccx_error_set(error, CCX_ERR_SOLVER, 0,
