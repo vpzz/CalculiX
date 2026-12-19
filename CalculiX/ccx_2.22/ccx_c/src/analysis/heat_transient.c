@@ -267,6 +267,21 @@ int ccx_heat_validate_transient(const CcxModel *model,
                           "热对流边界仅支持三维实体单元面或面编号无效");
             return error->code;
         }
+        if (record->forced) {
+            if (record->ambient_node_index < 0 ||
+                record->ambient_node_index >= model->node_count) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "强制对流 *FILM 环境节点索引无效");
+                return error->code;
+            }
+            if (!ccx_heat_node_has_temperature_boundary(
+                    spec, record->ambient_node_index)) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "强制对流 *FILM 环境节点必须通过 *BOUNDARY "
+                              "自由度 11 指定固定温度");
+                return error->code;
+            }
+        }
     }
     for (i = 0; i < spec->thermal_cflux_count; ++i) {
         const CcxThermalCflux *record = &spec->thermal_cfluxes[i];
@@ -465,7 +480,8 @@ static int transient_assemble_matrices(const CcxModel *model,
  */
 static int transient_assemble_loads(const CcxModel *model,
                                     const CcxAnalysisSpec *spec,
-                                    double reltime, int ramped, double *load,
+                                    double reltime, int ramped,
+                                    const double *temperature, double *load,
                                     CcxError *error)
 {
     size_t i;
@@ -499,8 +515,10 @@ static int transient_assemble_loads(const CcxModel *model,
         int face_count = 0;
         double shape[8];
         double weight;
-        double sink = ramped ? record->sink_temperature * reltime
-                             : record->sink_temperature;
+        double sink = record->forced
+                          ? temperature[record->ambient_node_index]
+                          : (ramped ? record->sink_temperature * reltime
+                                    : record->sink_temperature);
         int point;
         int a;
 
@@ -958,7 +976,7 @@ int ccx_heat_solve_transient(const CcxModel *model,
         }
         memset(load, 0, node_count * sizeof(*load));
         status = transient_assemble_loads(model, spec, reltime, ramped,
-                                          load, error);
+                                          temp_new, load, error);
         if (status != CCX_OK) {
             goto cleanup;
         }

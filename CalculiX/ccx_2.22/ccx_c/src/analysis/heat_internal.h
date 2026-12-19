@@ -25,6 +25,8 @@ int ccx_heat_integration_weight(const CcxSolidGeometry *geometry,
                                 double rule_weight, double *weight,
                                 CcxError *error);
 int ccx_heat_type_supported(CcxElementType type);
+int ccx_heat_node_has_temperature_boundary(const CcxAnalysisSpec *spec,
+                                           ccx_int node_index);
 int ccx_heat_validate_transient(const CcxModel *model,
                                 const CcxAnalysisSpec *spec,
                                 CcxError *error);

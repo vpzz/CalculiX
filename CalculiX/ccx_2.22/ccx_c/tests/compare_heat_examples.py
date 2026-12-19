@@ -176,7 +176,7 @@ def main():
     ref_path = ref_dir / f"{case}.dat.ref"
     out_path = out_dir / f"{case}.dat"
     try:
-        if case == "oneel20fi2":
+        if case in ("oneel20fi2", "oneel20fi3"):
             if not ref_path.exists() or not out_path.exists():
                 raise RuntimeError(f"{case} 缺少参考或输出 .dat 文件")
             compare_transient_case(case, ref_path, out_path)

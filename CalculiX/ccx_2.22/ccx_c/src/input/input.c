@@ -1931,6 +1931,13 @@ static int validate_final_state(CcxParserState *state)
                       "*STEP,AMPLITUDE 仅支持 *HEAT TRANSFER 分析");
         return state->error->code;
     }
+    if (state->spec->thermal_network && !state->spec->has_heat) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*STEP,THERMAL NETWORK 仅支持 *HEAT TRANSFER 热传导"
+                      "分析，不能与静力、动力、模态、屈曲、稳态频响或接触"
+                      "等非热分析组合");
+        return state->error->code;
+    }
     if (state->spec->has_modal_dynamic &&
         !state->spec->previous_frequency_storage) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,

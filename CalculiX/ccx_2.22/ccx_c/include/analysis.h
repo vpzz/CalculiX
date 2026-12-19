@@ -44,13 +44,17 @@ typedef struct CcxThermalCflux {
 /*
  * 稳态热传导步内展开到单个单元面的 *FILM 对流边界。
  * element_index 为单元数组索引；face 为从 1 开始的单元面编号；
- * sink_temperature 为环境温度；coefficient 为膜系数。
+ * sink_temperature 为环境温度（强制对流时未使用）；coefficient 为膜系数；
+ * forced 为 1 表示 F1FC..F9FC 强制对流形式，ambient_node_index 为强制
+ * 对流环境节点数组索引（非强制对流时为 -1）。
  */
 typedef struct CcxThermalFilm {
     ccx_int element_index;            /* 单元数组索引。 */
     int face;                         /* 单元面编号。 */
     double sink_temperature;          /* 环境温度。 */
     double coefficient;               /* 膜系数。 */
+    int forced;                       /* 1 表示强制对流环境节点形式。 */
+    ccx_int ambient_node_index;       /* 环境节点数组索引。 */
 } CcxThermalFilm;
 
 /*
@@ -383,6 +387,7 @@ typedef struct CcxAnalysisSpec {
     double heat_min_increment;                  /* 热分析最小时间增量。 */
     double heat_max_increment;                  /* 热分析最大时间增量。 */
     int step_amplitude;                         /* *STEP,AMPLITUDE：0 缺省，1 RAMP，2 STEP。 */
+    int thermal_network;                        /* *STEP,THERMAL NETWORK 标记。 */
     CcxThermalBoundary *thermal_boundaries;     /* 热温度边界数组。 */
     ccx_int thermal_boundary_count;             /* 热温度边界数量。 */
     size_t thermal_boundary_capacity;           /* 热温度边界数组容量。 */
@@ -957,6 +962,11 @@ int ccx_analysis_spec_add_thermal_film(CcxAnalysisSpec *spec,
                                        ccx_int element_index, int face,
                                        double sink_temperature,
                                        double coefficient, CcxError *error);
+int ccx_analysis_spec_add_thermal_film_forced(CcxAnalysisSpec *spec,
+                                              ccx_int element_index, int face,
+                                              ccx_int ambient_node_index,
+                                              double coefficient,
+                                              CcxError *error);
 int ccx_analysis_spec_add_thermal_radiate(CcxAnalysisSpec *spec,
                                           ccx_int element_index, int face,
                                           double sink_temperature,

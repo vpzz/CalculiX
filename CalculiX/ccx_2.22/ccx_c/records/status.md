@@ -1172,3 +1172,11 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 测试计数：`test_core` 4441→4494（+53）、`test_solids` 12234→12275（+41），合计 56081→56175（+94），其余 8 个测试程序计数不变；新增测试合计 443 行（core 154、solids 289）；更新 `test_core_stage138.c`/`test_core_stage139.c` 两条冲突旧断言保持检查数不变。
 - 验证：普通干净构建完整 `make test`（退出码 0、373 PASS 行）、ASan/UBSan 干净构建完整 `make test`（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`，退出码 0、无 sanitizer 报错、373 PASS 行）、恢复普通干净构建再次完整 `make test`（退出码 0、373 PASS 行）均通过；清理临时文件并确认仅允许路径改动；检查会话技能/MCP 目录无匹配技能/MCP。
 - 剩余限制：仅单分析步瞬态热实体（支持范围同稳态，拒绝 `C3D8I`/壳梁桁架膜质量），常值各向同性材料与正有限常值密度/比热；不支持用户 `*AMPLITUDE`、`*RADIATE` 瞬态、温度相关热物性、机械/热-位移耦合、接触/绑定/预紧/刚性体/耦合/变换/方程、多步/动力/模态/屈曲/稳态/热网络/腔辐射/热接触/间隙生热、`*NODE FILE`/`*EL FILE` 热输出/FRD 热结果、二维 DFLUX/FILM、`TIME RESET`/`FREQUENCY`/`DELTMX`；时间增量不回退/不做时间点插值，历史数组保存全部增量，未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。
+
+## 阶段144 状态：强制对流薄膜 `*FILM,F#FC` 与 `THERMAL NETWORK`
+
+- 状态：实现完成并通过三轮完整验证。`*STEP` 新增 `THERMAL NETWORK` 解析/校验/记录，拒绝非热分析与非法选项；`*FILM` 新增 `F1FC..F9FC` 强制对流形式（环境节点 ID、膜系数、单元/ELSET 展开、与普通 FILM 并存及完整错误边界）；稳态/瞬态强制薄膜使用环境节点当前温度（固定边界消元，RAMP 按阶段143 边界时变规则），无单元连接固定环境节点正常消元且不奇异；`oneel20fi3` 接入自动比较；全部既有热/机械回归保持。
+- 官方比较：`oneel20fi3` 接入自动比较并 PASS 1 项（28 个增量、21 节点 NT 块，最大绝对差 `7.000e-06`、显著值最大相对差 `1.443e-06`，沿用瞬态容差）；官方算例 178→179 个、脚本 PASS 比较 369→370 项、`make test` 总 PASS 行 373→374（含阶段9检查 4 行）。
+- 测试计数：`test_core` 4494→4533（+39）、`test_solids` 12275→12371（+96），合计 56175→56310（+135），其余 8 个测试程序计数不变；新增测试合计 420 行（core 174、solids 246）。
+- 验证：普通干净构建完整 `make test`（退出码 0、374 PASS 行）、ASan/UBSan 干净构建完整 `make test`（退出码 0、无 sanitizer 报错、374 PASS 行）、恢复普通干净构建再次完整 `make test`（退出码 0、374 PASS 行）均通过；清理临时文件并确认仅允许路径改动；检查会话技能/MCP 目录无匹配技能/MCP。
+- 剩余限制：强制对流环境节点仅支持固定温度边界节点 ID（不支持 NSET/自由网络节点耦合/Dx 热网络），`THERMAL NETWORK` 仅记录不改变实体热求解，单独 `*THERMAL NETWORK` 仍拒绝；其余限制沿用阶段138/139/143，未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。

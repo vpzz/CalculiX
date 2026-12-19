@@ -936,11 +936,15 @@ static int restore_preload_loads(CcxParserState *state)
 int handle_step(CcxParserState *state, const CcxKeyword *keyword)
 {
     static const char *const allowed[] = {"NLGEOM", "INC", "PERTURBATION",
-                                          "AMPLITUDE"};
+                                          "AMPLITUDE", "THERMAL NETWORK",
+                                          "THERMALNETWORK"};
     const char *increment_limit;
     const char *perturbation_text;
     const char *amplitude_text;
+    const char *thermal_network_text;
+    const char *thermal_network_alt;
     int perturbation_requested;
+    int thermal_network_requested;
     int amplitude_mode = 0;
     ccx_int max_increments = 0;
     int status;
@@ -963,6 +967,21 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
             return state->error->code;
         }
     }
+    thermal_network_text = find_option(keyword, "THERMAL NETWORK");
+    thermal_network_alt = find_option(keyword, "THERMALNETWORK");
+    if (thermal_network_text != NULL && thermal_network_alt != NULL) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*STEP 的 THERMAL NETWORK 选项重复给出");
+        return state->error->code;
+    }
+    if ((thermal_network_text != NULL && *thermal_network_text != '\0') ||
+        (thermal_network_alt != NULL && *thermal_network_alt != '\0')) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*STEP 的 THERMAL NETWORK 选项不接受取值");
+        return state->error->code;
+    }
+    thermal_network_requested =
+        (thermal_network_text != NULL || thermal_network_alt != NULL) ? 1 : 0;
     perturbation_text = find_option(keyword, "PERTURBATION");
     if (perturbation_text != NULL && *perturbation_text != '\0') {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
@@ -1271,6 +1290,7 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
     state->spec->has_heat = 0;
     state->spec->heat_steady_state = 0;
     state->spec->step_amplitude = amplitude_mode;
+    state->spec->thermal_network = thermal_network_requested;
     ccx_analysis_spec_clear_thermal(state->spec);
     state->spec->steady_state_harmonic = 1;
     state->spec->steady_state_time_points = 20;

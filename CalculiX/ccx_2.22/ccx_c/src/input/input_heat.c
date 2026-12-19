@@ -109,15 +109,45 @@ static int heat_parse_face_label(const char *label, char prefix, int *face)
 }
 
 /*
+ * 解析强制对流面标签 F1FC..F9FC 的数字部分。
+ * label：标签文本；face：输出面编号。
+ * 返回值：合法返回 1，否则返回 0。
+ */
+static int heat_parse_forced_face_label(const char *label, int *face)
+{
+    char uppercase[8];
+    size_t i;
+
+    if (label == NULL) {
+        return 0;
+    }
+    for (i = 0; i + 1 < sizeof(uppercase) && label[i] != '\0'; ++i) {
+        uppercase[i] = (char)toupper((unsigned char)label[i]);
+    }
+    uppercase[i] = '\0';
+    if (uppercase[0] != 'F' || uppercase[1] < '1' ||
+        uppercase[1] > '9' || uppercase[2] != 'F' ||
+        uppercase[3] != 'C' || uppercase[4] != '\0') {
+        return 0;
+    }
+    *face = uppercase[1] - '0';
+    return 1;
+}
+
+/*
  * 向热载荷目标展开前的单元列表逐单元调用面载荷添加回调逻辑。
  * state：解析器状态；target：单元号或单元集合名；face：面编号；value：
  * 热流值，或 sink/coefficient（由 film 标志决定）；film：0 添加 DFLUX，
- * 1 添加 FILM；sink：环境温度；coefficient：膜系数；context：上下文。
+ * 1 添加 FILM；forced：1 表示添加 F#FC 强制对流薄膜；ambient_node_index：
+ * 强制对流环境节点数组索引；sink：环境温度；coefficient：膜系数；
+ * context：上下文。
  * 返回值：成功返回 CCX_OK，目标未知或单元无效返回相应错误码。
  */
 static int heat_add_element_face_target(CcxParserState *state,
                                         const char *target, int face,
-                                        double value, int film, double sink,
+                                        double value, int film, int forced,
+                                        ccx_int ambient_node_index,
+                                        double sink,
                                         double coefficient, const char *context)
 {
     ccx_int token_id;
@@ -137,6 +167,11 @@ static int heat_add_element_face_target(CcxParserState *state,
         status = heat_check_element_face(state, element_index, face, context);
         if (status != CCX_OK) {
             return status;
+        }
+        if (film && forced) {
+            return ccx_analysis_spec_add_thermal_film_forced(
+                state->spec, element_index, face, ambient_node_index,
+                coefficient, state->error);
         }
         if (film) {
             return ccx_analysis_spec_add_thermal_film(
@@ -172,7 +207,11 @@ static int heat_add_element_face_target(CcxParserState *state,
         if (status != CCX_OK) {
             return status;
         }
-        if (film) {
+        if (film && forced) {
+            status = ccx_analysis_spec_add_thermal_film_forced(
+                state->spec, element_index, face, ambient_node_index,
+                coefficient, state->error);
+        } else if (film) {
             status = ccx_analysis_spec_add_thermal_film(
                 state->spec, element_index, face, sink, coefficient,
                 state->error);
@@ -519,8 +558,8 @@ int parse_dflux_data(CcxParserState *state, char *fields[], int count)
                       fields[1]);
         return state->error->code;
     }
-    return heat_add_element_face_target(state, fields[0], face, value, 0, 0.0,
-                                        0.0, "*DFLUX");
+    return heat_add_element_face_target(state, fields[0], face, value, 0, 0,
+                                        CCX_INDEX_NONE, 0.0, 0.0, "*DFLUX");
 }
 
 /*
@@ -648,9 +687,10 @@ int handle_film(CcxParserState *state, const CcxKeyword *keyword)
 }
 
 /*
- * 解析一行 *FILM 数据：目标,标签,环境温度,膜系数。
+ * 解析一行 *FILM 数据：普通形式 目标,标签,环境温度,膜系数，
+ * 或强制对流形式 目标,F#FC,环境节点号,膜系数。
  * state：解析器状态；fields：数据字段；count：字段数量。
- * 返回值：成功返回 CCX_OK，目标、面标签或数值非法返回相应错误码。
+ * 返回值：成功返回 CCX_OK，目标、面标签、环境节点或数值非法返回相应错误码。
  */
 int parse_film_data(CcxParserState *state, char *fields[], int count)
 {
@@ -660,12 +700,8 @@ int parse_film_data(CcxParserState *state, char *fields[], int count)
 
     if (count != 4) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*FILM 数据行需要 目标,标签,环境温度,膜系数 四个字段");
-        return state->error->code;
-    }
-    if (!ccx_parse_double(fields[2], &sink) || !isfinite(sink)) {
-        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*FILM 环境温度必须为有限数");
+                      "*FILM 数据行需要 目标,标签,环境温度/环境节点,膜系数 "
+                      "四个字段");
         return state->error->code;
     }
     if (!ccx_parse_double(fields[3], &coefficient) ||
@@ -674,14 +710,41 @@ int parse_film_data(CcxParserState *state, char *fields[], int count)
                       "*FILM 膜系数必须为非负有限数");
         return state->error->code;
     }
-    if (!heat_parse_face_label(fields[1], 'F', &face)) {
-        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "*FILM 仅支持单元面标签 F1..F9：%s（节点膜对流与表面名"
-                      "形式尚未支持）", fields[1]);
+    if (heat_parse_forced_face_label(fields[1], &face)) {
+        ccx_int node_id;
+        ccx_int node_index;
+
+        if (!ccx_parse_int64(fields[2], &node_id)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*FILM 强制对流第三字段必须为整数环境节点号：%s",
+                          fields[2]);
+            return state->error->code;
+        }
+        node_index = ccx_model_find_node(state->model, node_id);
+        if (node_index == CCX_INDEX_NONE) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*FILM 强制对流引用了不存在的环境节点：%" PRId64,
+                          node_id);
+            return state->error->code;
+        }
+        return heat_add_element_face_target(
+            state, fields[0], face, 0.0, 1, 1, node_index, 0.0, coefficient,
+            "*FILM");
+    }
+    if (!ccx_parse_double(fields[2], &sink) || !isfinite(sink)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*FILM 环境温度必须为有限数");
         return state->error->code;
     }
-    return heat_add_element_face_target(state, fields[0], face, 0.0, 1, sink,
-                                        coefficient, "*FILM");
+    if (!heat_parse_face_label(fields[1], 'F', &face)) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*FILM 仅支持单元面标签 F1..F9 或强制对流 F1FC..F9FC："
+                      "%s（节点膜对流与表面名形式尚未支持）", fields[1]);
+        return state->error->code;
+    }
+    return heat_add_element_face_target(state, fields[0], face, 0.0, 1, 0,
+                                        CCX_INDEX_NONE, sink, coefficient,
+                                        "*FILM");
 }
 
 /*

@@ -188,5 +188,8 @@ void test_stage142_truss_parser_positive(void);
 void test_stage142_truss_parser_errors(void);
 void test_stage143_transient_parser_positive(void);
 void test_stage143_transient_parser_errors(void);
+void test_stage144_parser_positive(void);
+void test_stage144_network_errors(void);
+void test_stage144_film_errors(void);
 
 #endif /* TEST_CORE_COMMON_H */

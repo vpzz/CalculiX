@@ -553,6 +553,21 @@ int ccx_analysis_validate_heat(const CcxModel *model,
                           "热对流边界仅支持三维实体单元面或面编号无效");
             return error->code;
         }
+        if (record->forced) {
+            if (record->ambient_node_index < 0 ||
+                record->ambient_node_index >= model->node_count) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "强制对流 *FILM 环境节点索引无效");
+                return error->code;
+            }
+            if (!ccx_heat_node_has_temperature_boundary(
+                    spec, record->ambient_node_index)) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "强制对流 *FILM 环境节点必须通过 *BOUNDARY "
+                              "自由度 11 指定固定温度");
+                return error->code;
+            }
+        }
     }
     for (i = 0; i < spec->thermal_radiate_count; ++i) {
         const CcxThermalRadiate *record = &spec->thermal_radiates[i];
@@ -1078,9 +1093,11 @@ int ccx_analyze_heat(const CcxModel *model, const CcxAnalysisSpec *spec,
         const CcxThermalFilm *record = &spec->thermal_films[i];
         const CcxElement *element =
             &model->elements[record->element_index];
+        double sink =
+            record->forced ? temperature[record->ambient_node_index]
+                           : record->sink_temperature;
 
-        status = heat_add_film(model, element, record->face,
-                               record->sink_temperature,
+        status = heat_add_film(model, element, record->face, sink,
                                record->coefficient, fixed, temperature,
                                free_index, load, rhs, &entries, &entry_count,
                                &entry_capacity, diagonal, error);

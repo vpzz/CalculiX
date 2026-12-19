@@ -174,5 +174,9 @@ void test_stage143_transient_film_and_ramp(void);
 void test_stage143_transient_cax(void);
 void test_stage143_transient_output(void);
 void test_stage143_transient_errors(void);
+void test_stage144_steady_forced_film(void);
+void test_stage144_transient_forced_step(void);
+void test_stage144_transient_forced_ramp(void);
+void test_stage144_errors(void);
 
 #endif /* TEST_SOLIDS_COMMON_H */

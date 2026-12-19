@@ -1057,3 +1057,9 @@
 - 载荷/边界仅支持 `*STEP,AMPLITUDE=RAMP` 或 `=STEP`（不支持用户 `*AMPLITUDE`、关键字级 `AMPLITUDE`、`*RADIATE` 瞬态、`*TEMPERATURE`、`TIME RESET`、`FREQUENCY`、`MODAL DYNAMIC`、`DELTMX`）；二维 `*DFLUX`/`*FILM` 仍拒绝；`*INITIAL CONDITIONS,TYPE=TEMPERATURE` 至少需一条定义，未显式节点缺省 0。
 - 输出仅 `*NODE PRINT` 的 `NT`/`RFL` 与 `*EL PRINT` 的 `HFL`，`FREQUENCY` 按增量号整除输出；`*NODE FILE`/`*EL FILE` 热输出与 FRD 热结果未实现；历史数组保存全部增量的温度/热生成/积分点热流，内存随增量数线性增长，无 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。
 - 时间增量按旧默认线性增长规则与 `*CONTROLS` 阈值/因子实现，不实现非线性迭代、回退、`DELTMX` 限制或时间点强制落点；瞬态仅以 0 到 1 的步内 `reltime` 处理 RAMP（单步内旧值按初始温度/零载荷），多步延续未实现。
+
+## 阶段144 强制对流薄膜与热网络选项限制
+
+- 强制对流 `*FILM,F#FC` 的环境节点仅支持已定义节点 ID 且必须由 `*BOUNDARY` 自由度 11 固定温度；不支持环境节点为 NSET/表面名、自由环境节点与系统耦合、零热容未固定环境节点自动消元或报错以外的热网络节点处理；缺少固定温度边界在解析/校验阶段明确报错。
+- `*STEP,THERMAL NETWORK` 仅作为热分析步选项解析与记录（允许稳态/瞬态热步及 AMPLITUDE 组合，拒绝非热分析组合与带值/重复/未知选项）；单独 `*THERMAL NETWORK` 关键字、Dx 热网络单元、流量网络、用户 `film.f` 相关雷诺数膜系数计算均未实现；不因该选项改变现行求解流程。
+- 强制对流目标沿用既有三维实体单元与 ELSET 面映射（二维/轴对称目标明确拒绝），表面名/节点膜对流、`*FILM,AMPLITUDE`/`FILMAMPLITUDE`/TIMEDELAY 等选项继续拒绝；其余瞬态/稳态热限制沿用阶段138/139/143；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。

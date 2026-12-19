@@ -124,6 +124,27 @@ void ccx_analysis_spec_clear_thermal_boundaries(CcxAnalysisSpec *spec)
 }
 
 /*
+ * 判断节点是否在热分析步内具有 *BOUNDARY 自由度 11 固定温度边界。
+ * spec：分析请求；node_index：节点数组索引。
+ * 返回值：存在该节点温度边界返回 1，否则返回 0。
+ */
+int ccx_heat_node_has_temperature_boundary(const CcxAnalysisSpec *spec,
+                                           ccx_int node_index)
+{
+    ccx_int i;
+
+    if (spec == NULL || node_index < 0) {
+        return 0;
+    }
+    for (i = 0; i < spec->thermal_boundary_count; ++i) {
+        if (spec->thermal_boundaries[i].node_index == node_index) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/*
  * 向热分析请求追加一个单元面分布热流记录。
  * spec：分析请求；element_index：单元数组索引；face：面编号；value：热流值；
  * error：错误对象。返回值：成功返回 CCX_OK，内存不足返回相应错误码。
@@ -225,6 +246,48 @@ int ccx_analysis_spec_add_thermal_film(CcxAnalysisSpec *spec,
     spec->thermal_films[spec->thermal_film_count].sink_temperature =
         sink_temperature;
     spec->thermal_films[spec->thermal_film_count].coefficient = coefficient;
+    spec->thermal_films[spec->thermal_film_count].forced = 0;
+    spec->thermal_films[spec->thermal_film_count].ambient_node_index =
+        CCX_INDEX_NONE;
+    ++spec->thermal_film_count;
+    return CCX_OK;
+}
+
+/*
+ * 向热分析请求追加一个单元面强制对流 *FILM,F#FC 记录。
+ * spec：分析请求；element_index：单元数组索引；face：面编号；
+ * ambient_node_index：环境节点数组索引；coefficient：膜系数；error：错误对象。
+ * 返回值：成功返回 CCX_OK，参数无效或内存不足返回相应错误码。
+ */
+int ccx_analysis_spec_add_thermal_film_forced(CcxAnalysisSpec *spec,
+                                              ccx_int element_index, int face,
+                                              ccx_int ambient_node_index,
+                                              double coefficient,
+                                              CcxError *error)
+{
+    int status;
+
+    if (spec == NULL || element_index < 0 || face < 1 ||
+        ambient_node_index < 0 || !isfinite(coefficient) ||
+        coefficient < 0.0) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "强制对流边界记录无效");
+        return error->code;
+    }
+    status = heat_reserve_records(
+        (void **)&spec->thermal_films, &spec->thermal_film_capacity,
+        (size_t)spec->thermal_film_count + 1, sizeof(*spec->thermal_films),
+        "热对流边界记录", error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    spec->thermal_films[spec->thermal_film_count].element_index =
+        element_index;
+    spec->thermal_films[spec->thermal_film_count].face = face;
+    spec->thermal_films[spec->thermal_film_count].sink_temperature = 0.0;
+    spec->thermal_films[spec->thermal_film_count].coefficient = coefficient;
+    spec->thermal_films[spec->thermal_film_count].forced = 1;
+    spec->thermal_films[spec->thermal_film_count].ambient_node_index =
+        ambient_node_index;
     ++spec->thermal_film_count;
     return CCX_OK;
 }

@@ -112,6 +112,10 @@ int main(int argc, char **argv)
     test_stage143_transient_cax();
     test_stage143_transient_output();
     test_stage143_transient_errors();
+    test_stage144_steady_forced_film();
+    test_stage144_transient_forced_step();
+    test_stage144_transient_forced_ramp();
+    test_stage144_errors();
     if (g_solid_failures != 0) {
         fprintf(stderr, "实体测试失败：%d/%d 项检查未通过\n",
                 g_solid_failures, g_solid_checks);

@@ -1062,3 +1062,8 @@
 
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；仍仅使用既有 SPOOLES 稀疏对称求解器与 C 标准库 `math.h`（`sqrt/fabs/isfinite`）。新增生产源 `src/analysis/heat_transient.c`（1144 行）与内部头 `src/analysis/heat_internal.h`（35 行），比较脚本扩展仅使用 Python 标准库。
 - 内存与所有权：`CcxHeatResult` 新增 `transient/increment_count` 与 `increment_times/increment_temperatures/increment_heat_generation/increment_element_fluxes`，由 `ccx_heat_result_free` 统一释放并清零；`CcxAnalysisSpec` 新增标量 `step_amplitude` 无动态所有权；瞬态求解临时稀疏条目、时间表、节点向量、对角检查数组、方程向量与历史数组在成功/错误路径统一释放，分配失败检查 `SIZE_MAX` 溢出；索引/计数 64 位整数、实数 double、字节数 `size_t`。
+
+## 阶段144 数值库与内存
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；仍仅使用既有 SPOOLES 稀疏对称求解器与 C 标准库 `math.h`（`sqrt/fabs/isfinite`）；无新增生产 `.c` 文件（仅修改既有热/输入源文件），比较脚本修改仅使用 Python 标准库。
+- 内存与所有权：`CcxThermalFilm` 新增标量 `forced` 与 `ambient_node_index`，`CcxAnalysisSpec` 新增标量 `thermal_network`，无新增动态所有权；强制薄膜记录与普通记录复用既有 `thermal_films` 数组容量管理/释放路径；瞬态载荷组装仅新增只读节点温度指针参数，不引入临时堆分配；索引/计数 64 位整数、实数 double、字节数 `size_t`。
