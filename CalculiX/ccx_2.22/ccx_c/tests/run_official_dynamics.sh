@@ -192,3 +192,27 @@ mkdir -p "$OUTPUT_DIR"
 python3 "$SCRIPT_DIR/compare_stage120_dynamics.py" cubenewt \
     "$OFFICIAL_TEST_DIR/cubenewt.dat.ref" "$OUTPUT_DIR/cubenewt.dat" \
     "$OFFICIAL_TEST_DIR/cubenewt.frd.ref" "$OUTPUT_DIR/cubenewt.frd"
+
+# 阶段152：官方 cube2（重力双立方体隐式动力 DAT/FRD ENER）、
+# dashpot1（模态动力阻尼器）与 zerovel（*DYNAMIC 最小/最大增量默认 0
+# 与 *NODE FILE,GLOBAL=YES,OUTPUT=2D）。
+for CASE in cube2 zerovel; do
+    OUTPUT_DIR="$PROJECT_DIR/tests/output/dynamics/$CASE"
+    rm -rf "$OUTPUT_DIR"
+    mkdir -p "$OUTPUT_DIR"
+    (
+        cd "$OUTPUT_DIR"
+        "$CCX_C" "$OFFICIAL_TEST_DIR/$CASE.inp" > run.log
+    )
+    python3 "$SCRIPT_DIR/compare_stage152_examples.py" "$CASE" \
+        "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
+done
+OUTPUT_DIR="$PROJECT_DIR/tests/output/dynamics/dashpot1"
+rm -rf "$OUTPUT_DIR"
+mkdir -p "$OUTPUT_DIR"
+(
+    cd "$OUTPUT_DIR"
+    "$CCX_C" "$OFFICIAL_TEST_DIR/dashpot1.inp" > run.log
+)
+python3 "$SCRIPT_DIR/compare_modal_dynamic_examples.py" dashpot1 \
+    "$OFFICIAL_TEST_DIR/dashpot1.dat.ref" "$OUTPUT_DIR/dashpot1.dat"

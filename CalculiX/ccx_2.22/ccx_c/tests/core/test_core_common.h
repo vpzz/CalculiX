@@ -211,5 +211,7 @@ void test_stage150_contact_change_parser_errors(void);
 void test_stage151_contact_pair_change_snapshots(void);
 void test_stage151_contact_temperature_parser_positive(void);
 void test_stage151_parser_errors(void);
+void test_stage152_output_compat_positive(void);
+void test_stage152_output_compat_errors(void);
 
 #endif /* TEST_CORE_COMMON_H */

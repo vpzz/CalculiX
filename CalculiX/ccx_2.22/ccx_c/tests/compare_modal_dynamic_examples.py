@@ -620,6 +620,74 @@ def compare_adaptive_displacements(reference, output, case_name):
     return True
 
 
+def compare_displacement_history(reference, output, case_name,
+                                 rel_tol, abs_tol):
+    """比较带增量编号的位移时间块：增量、时间、节点和三分量数值。"""
+    if not reference:
+        print(f"FAIL {case_name} 位移时间历程：参考为空", file=sys.stderr)
+        return False
+    if len(reference) != len(output):
+        print(
+            f"FAIL {case_name} 位移时间历程：参考 {len(reference)} 个时刻，"
+            f"当前 {len(output)} 个",
+            file=sys.stderr,
+        )
+        return False
+    max_time_relative = 0.0
+    max_abs = 0.0
+    max_rel = 0.0
+    for expected, actual in zip(reference, output):
+        time_error = abs(actual[1] - expected[1])
+        if expected[1] != 0.0:
+            max_time_relative = max(
+                max_time_relative, time_error / abs(expected[1])
+            )
+        if expected[0] != actual[0] or expected[2] != actual[2]:
+            print(
+                f"FAIL {case_name} 位移时间历程：增量或节点不一致 "
+                f"（官方 {expected[0]}/{expected[2]}，"
+                f"当前 {actual[0]}/{actual[2]}）",
+                file=sys.stderr,
+            )
+            return False
+        if not math.isclose(
+            actual[1], expected[1], rel_tol=1.0e-6, abs_tol=1.0e-10
+        ):
+            print(
+                f"FAIL {case_name} 位移时间历程：时间不一致 "
+                f"（官方 {expected[1]:.7e}，当前 {actual[1]:.7e}）",
+                file=sys.stderr,
+            )
+            return False
+        for component in range(3, 6):
+            difference = abs(actual[component] - expected[component])
+            max_abs = max(max_abs, difference)
+            if abs(expected[component]) > 1.0e-8:
+                max_rel = max(
+                    max_rel, difference / abs(expected[component])
+                )
+            if not math.isclose(
+                actual[component],
+                expected[component],
+                rel_tol=rel_tol,
+                abs_tol=abs_tol,
+            ):
+                print(
+                    f"FAIL {case_name} 位移时间历程 增量 {expected[0]} 节点 "
+                    f"{expected[2]} 时刻 {expected[1]:.7e} 分量 "
+                    f"{component - 2}：官方 {expected[component]:.7e}，"
+                    f"当前 {actual[component]:.7e}",
+                    file=sys.stderr,
+                )
+                return False
+    print(
+        f"PASS {case_name} 位移时间历程：{len(reference)} 个时刻，"
+        f"最大绝对差 {max_abs:.3e}，显著分量最大相对差 {max_rel:.3e}，"
+        f"最大时间相对差 {max_time_relative:.3e}"
+    )
+    return True
+
+
 def compare_step_displacements(reference, output, case_name):
     """比较多步模态动力各时间块的步号、增量、时间与节点位移。"""
     if not reference:
@@ -762,19 +830,21 @@ def main():
     adaptive_cases = ("beamdy14", "beamdy15", "beamdy16", "beamdy17")
     multistep_cases = ("beamdy19",)
     preload_cases = ("beamdynamic2",)
+    dashpot_cases = ("dashpot1",)
     cases = (
         ("spring5",)
         + beam_cases
         + adaptive_cases
         + multistep_cases
         + preload_cases
+        + dashpot_cases
     )
     if len(sys.argv) != 4 or sys.argv[1] not in cases:
         print(
             "用法：compare_modal_dynamic_examples.py "
             "{spring5|beamdy1|beamdy18|beamdy7bm|beamdy7|beamdy2|beamdy3|beamdy4|"
             "beamdy5|beamdy6|beamdy14|beamdy15|beamdy16|beamdy17|beamdy19|"
-            "beamdynamic2} "
+            "beamdynamic2|dashpot1} "
             "参考DAT 输出DAT",
             file=sys.stderr,
         )
@@ -799,9 +869,13 @@ def main():
             case_name in beam_cases
             or case_name in adaptive_cases
             or case_name in preload_cases
+            or case_name in dashpot_cases
         ):
             reference_tables = read_modal_tables(reference_path)
             output_tables = read_modal_tables(output_path)
+        if case_name in dashpot_cases:
+            reference_history = read_displacement_history(reference_path)
+            output_history = read_displacement_history(output_path)
         if case_name in multistep_cases:
             reference_tables = read_modal_tables(reference_path)
             output_tables = read_modal_tables(output_path)
@@ -835,6 +909,7 @@ def main():
         or case_name in adaptive_cases
         or case_name in multistep_cases
         or case_name in preload_cases
+        or case_name in dashpot_cases
     ):
         table_combined_ok = compare_modal_mass_tables(
             reference_tables, output_tables, case_name
@@ -846,6 +921,14 @@ def main():
     elif case_name in adaptive_cases:
         displacement_ok = compare_adaptive_displacements(
             reference_history, output_history, case_name
+        )
+    elif case_name in dashpot_cases:
+        # dashpot1 旧参考由旧 ODE 求解器容差（rtol=1e-5/atol=1e-3）生成，
+        # 本实现精确积分单模态阻尼方程，实际最大相对差约 4.12e-4，
+        # 故仅为该新算例设置 rel 5e-4/abs 1e-6 容差。
+        displacement_ok = compare_displacement_history(
+            reference_history, output_history, case_name,
+            5.0e-4, 1.0e-6
         )
     else:
         displacement_ok = compare_displacements(

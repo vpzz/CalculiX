@@ -443,7 +443,6 @@ static int finish_block(CcxParserState *state)
     case BLOCK_ELSET:
     case BLOCK_BOUNDARY:
     case BLOCK_CLOAD:
-    case BLOCK_EL_FILE:
     case BLOCK_DLOAD:
     case BLOCK_DSLOAD:
     case BLOCK_TEMPERATURE:
@@ -458,6 +457,10 @@ static int finish_block(CcxParserState *state)
                           "关键字 %s 缺少数据行", state->last_keyword);
             status = state->error->code;
         }
+        break;
+    case BLOCK_EL_FILE:
+        /* 旧程序允许空 *EL FILE 块（不请求任何单元文件分量，也不报错），
+         * 本实现按无分量请求处理；分量标志保持为 0。 */
         break;
     case BLOCK_NODE_FILE:
         if (state->block_data_count == 0 &&
@@ -938,6 +941,7 @@ static int finish_block(CcxParserState *state)
         status = state->error->code;
     }
     if (status == CCX_OK && state->block == BLOCK_EL_FILE &&
+        state->block_data_count > 0 &&
         !state->spec->el_file_s && !state->spec->el_file_e &&
         !state->spec->el_file_the && !state->spec->el_file_me &&
         !state->spec->el_file_phs && !state->spec->el_file_peeq &&

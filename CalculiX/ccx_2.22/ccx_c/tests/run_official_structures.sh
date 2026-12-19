@@ -114,3 +114,14 @@ mkdir -p "$OUTPUT_DIR"
 )
 python3 "$SCRIPT_DIR/compare_solid_examples.py" beamf \
     "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
+
+# 阶段152：boxprofile2（B32R BOX 截面静态，空 DAT 与 FRD STRESS）。
+OUTPUT_DIR="$PROJECT_DIR/tests/output/structures/boxprofile2"
+rm -rf "$OUTPUT_DIR"
+mkdir -p "$OUTPUT_DIR"
+(
+    cd "$OUTPUT_DIR"
+    "$CCX_C" "$OFFICIAL_TEST_DIR/boxprofile2.inp" > run.log
+)
+python3 "$SCRIPT_DIR/compare_stage152_examples.py" boxprofile2 \
+    "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"

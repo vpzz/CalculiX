@@ -611,3 +611,10 @@
 - `*INITIAL CONDITIONS,TYPE=TEMPERATURE` / `*TEMPERATURE` / `*EXPANSION`：多步 NLGEOM 三维实体常值各向同性线弹性接触模型接受步前初始温度、步内节点/集合温度目标（可部分定义并在后续步保持未重定义节点温度）与常值各向同性热膨胀（零热膨胀与非零常值均接受，`ZERO` 参考温度沿用）；温度相关热膨胀/弹性、塑性/蠕变/超弹性等材料非线性、非三维实体/二维/壳梁、C3D8I 等组合仍明确拒绝；`*TEMPERATURE` 步内位置、数据行 2 字段与节点/集合存在性校验沿用既有规则。
 - `*NODE FILE`：静态多步 NLGEOM 接触步中允许显式空数据块（重置本步节点文件请求并按步显式标记抑制继承，匹配 `contact2` 第二分析步空 `*NODE FILE`），非静态/模态空块仍按原规则报错；`*NODE PRINT,FREQUENCY=n` 在多步 NLGEOM 逐增量 DAT 输出中按频率筛选（末增量必输出），`contact2` 第 2 步仅输出最终时间块。
 - 输出/比较：多步 NLGEOM DAT 逐增量标题/时间/节点集输出与 FRD 步块保持既有格式；新增比较分支按 STEP/time 匹配 DAT 位移块并比较节点集（大小写不敏感）、节点行数值与空块，本次接触对位移容差为 contact13/contact14 `disp_rel 2e-3/abs 1e-3`、contact2 `disp_rel 2e-3/abs 2e-3`，既有算例容差与逻辑未改。
+
+
+## 阶段152 官方算例接入相关关键字更新
+
+- `*EL FILE`：允许空数据块（关键字后无分量行，直接跟随下一关键字或 `*END STEP`），按旧程序 `noelfiles.f` 语义视为无单元文件分量请求并接受，不产生 STRESS/STRAIN/ENER 等单元结果块，分量标志保持 0；空块后第二分析步开始仍复位全部请求；仅 `NOE` 等非空但无结果分量块仍报“`*EL FILE` 的输出项必须包含 S、E、ME、THE、PHS、PEEQ、SDV 或 ENER”；未知分量/选项、重复 `*EL FILE`、`*EL FILE,GLOBAL=YES`（不支持选项）保持报错。
+- `*DYNAMIC`：数据行第三字段（最小增量）和第四字段（最大增量）允许为 `0` 表示默认值，行为与省略该字段一致：自动步长最小增量取 `min(初始增量,1e-10*总时间)`、最大增量取总时间；`*DYNAMIC,DIRECT` 最小/最大增量取初始增量；`*DYNAMIC,EXPLICIT` 最小增量零值取 `1e-10`；负值仍明确报错“必须为非负数（0 表示使用默认值）”，初始增量/总时间仍要求为正；最小增量大于最大增量、初始增量越界等既有校验保持。
+- `*NODE FILE`：新增 `GLOBAL=YES/NO` 选项解析（大小写不敏感）：`GLOBAL=YES` 为整体坐标（默认语义）接受；`GLOBAL=NO` 局部坐标输出暂未实现并明确报错“`*NODE FILE 的 GLOBAL=NO 局部坐标输出暂未实现`”；空值与 `YES/NO` 以外取值明确报错；`GLOBAL` 在非稳态与稳态 `*NODE FILE` 均接受；`OUTPUT=2D` 非稳态既有接受语义、`OUTPUT=2D` 稳态拒绝、`FREQUENCY`、重复 `*NODE FILE` 与空块报错保持。

@@ -246,15 +246,15 @@ int parse_dynamic_data(CcxParserState *state, char *fields[], int count)
         return state->error->code;
     }
     if (count >= 3 &&
-        (!ccx_parse_double(fields[2], &minimum) || !(minimum > 0.0))) {
+        (!ccx_parse_double(fields[2], &minimum) || minimum < 0.0)) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*DYNAMIC 最小增量必须为正数");
+                      "*DYNAMIC 最小增量必须为非负数（0 表示使用默认值）");
         return state->error->code;
     }
     if (count >= 4 &&
-        (!ccx_parse_double(fields[3], &maximum) || !(maximum > 0.0))) {
+        (!ccx_parse_double(fields[3], &maximum) || maximum < 0.0)) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*DYNAMIC 最大增量必须为正数");
+                      "*DYNAMIC 最大增量必须为非负数（0 表示使用默认值）");
         return state->error->code;
     }
     if (minimum > 0.0 && maximum > 0.0 && minimum > maximum) {

@@ -178,6 +178,10 @@ void test_steady_phs_parser_errors(void)
         "*STEP\n*STEADY STATE DYNAMICS\n10.,20.\n"
         "*EL FILE,NSET=NALL\nPHS\n*END STEP\n";
     char text[4096];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxError error;
+    int status;
     int i;
     struct {
         const char *name;
@@ -190,7 +194,6 @@ void test_steady_phs_parser_errors(void)
         {"steady_phs_buckle.inp", buckle_phs, "PHS"},
         {"steady_phs_modal_dynamic.inp", modal_dynamic_phs, "PHS"},
         {"steady_phs_el_print.inp", el_print_phs, "PHS"},
-        {"steady_phs_el_empty.inp", el_empty, "数据行"},
         {"steady_phs_el_noe_only.inp", el_noe_only, "输出项"},
         {"steady_phs_el_unknown.inp", el_unknown, "BOGUS"},
         {"steady_phs_el_frequency.inp", el_steady_freq, "FREQUENCY"},
@@ -205,6 +208,20 @@ void test_steady_phs_parser_errors(void)
                 "构造稳态 PHS 解析错误输入失败");
         expect_parse_failure(cases[i].name, text, cases[i].needle);
     }
+    REQUIRE(snprintf(text, sizeof(text), "%s%s", steady_phs_base,
+                     el_empty) < (int)sizeof(text),
+            "构造稳态空 EL FILE 输入失败");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("steady_phs_el_empty.inp", text, &model,
+                             &spec, &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(!spec.el_file_phs && !spec.el_file_s && !spec.el_file_e &&
+              !spec.el_file_ener,
+          "稳态空 *EL FILE 应作为无分量文件请求接受");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
 }
 
 /*

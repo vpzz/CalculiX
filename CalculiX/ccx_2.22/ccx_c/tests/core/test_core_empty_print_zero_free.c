@@ -5,7 +5,7 @@
  * 以及静态/动力步空打印块、空文件块的既有错误边界。
  * 覆盖：模态/屈曲空块无条件接受并把打印频率置零；NSET/ELSET 选项保留；
  * 模态/屈曲显式 FREQUENCY 仍被空块关闭；静态/动力空块缺少分量行报错；
- * 静态 FREQUENCY=0 空块仍关闭输出；模态空 *NODE FILE 与 *EL FILE 仍报错。
+ * 静态 FREQUENCY=0 空块仍关闭输出；模态空 *NODE FILE 仍报错，空 *EL FILE 按无分量请求接受。
  */
 void test_empty_print_block_parser(void)
 {
@@ -127,8 +127,17 @@ void test_empty_print_block_parser(void)
     expect_parse_failure("stage56_modal_empty_node_file.inp", text,
                          "缺少数据行");
     snprintf(text, sizeof(text), "%s%s", base, modal_empty_el_file);
-    expect_parse_failure("stage56_modal_empty_el_file.inp", text,
-                         "缺少数据行");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("stage56_modal_empty_el_file.inp", text,
+                             &model, &spec, &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(!spec.el_file_s && !spec.el_file_e && !spec.el_file_me &&
+              !spec.el_file_the && spec.el_file_frequency == 1,
+          "模态空 *EL FILE 应作为无分量文件请求接受");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
 }
 
 /*

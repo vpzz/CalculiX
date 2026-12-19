@@ -1229,3 +1229,13 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 测试计数：`test_core` 4767→4803（+36）、`test_nlgeom` 7129→7159（+30），合计 56678→56744（+66），其余 8 个测试程序计数不变；新增测试合计 526 行（core 207、nlgeom 319）。
 - 验证：普通干净构建完整 `make test` 退出码 0、430 PASS 行；ASan/UBSan 干净构建完整 `make test`（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）退出码 0、无 sanitizer 报错、430 PASS 行；恢复普通干净构建再次完整 `make test` 退出码 0、430 PASS 行；清理临时文件并检查仅允许路径改动；检查会话技能/MCP 目录无匹配技能/MCP，未调用技能；未创建提交或推送。
 - 剩余限制：仅两步至五步 NLGEOM 静力、常值各向同性线弹性三维实体（排除 C3D8I）、既有接触/绑定支持范围、常值各向同性热膨胀；拒绝温度相关物性/材料非线性/二维/壳梁/刚体/耦合/预紧/变换/GAP/初始塑性应变/初始应力/振幅/混合分析/超过五步；接触对变更不得与元素/截面/初始应变/接触行为变更同一步或同序列混用；S2S 与旧程序存在既有离散差异，contact2 第 2 步增量路径与参考不同（按最终时间块比较）；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。
+
+
+## 阶段152 状态：官方算例批量校验接入与兼容缺口修复
+
+- 状态：实现完成并通过三轮完整验证。新增接入官方算例 `cube2`、`boxprofile2`、`zerovel`、`dashpot1`；新增 `tests/compare_stage152_examples.py` 并扩展模态动力比较脚本支持 dashpot1；修复空 `*EL FILE` 接受语义（旧 `noelfiles.f` 无分量请求）、`*DYNAMIC` 最小/最大增量 0 默认语义（旧 `dynamics.f`）与 `*NODE FILE,GLOBAL=YES,OUTPUT=2D` 接受（`GLOBAL=NO` 明确未实现）；新增/更新核心解析测试并同步冲突旧断言，既有阶段1-151 全部回归通过。
+- 官方比较：`cube2` DAT 位移最大绝对差 `5.000e-07`/显著相对差 `1.019e-06`、应力 `5.305e-10`/`0`、FRD ENER `3.100e-24`/`0`；`boxprofile2` 空 DAT PASS、FRD STRESS 最大绝对差 `1.180e+01`/显著相对差 `2.515e-02`（旧 BOX 截面展开切向积分差异）；`zerovel` 空 DAT PASS、FRD DISP `1.587e-16`/`0`、VELO `1.800e-15`/`0`；`dashpot1` 特征值最大相对差 `1.248e-07`、模态质量表通过、位移 40 时刻最大绝对差 `1.241e-04`/显著相对差 `4.121e-04`（新容差 rel `5e-4`/abs `1e-6`，旧 ODE 求解器容差所致）；共新增 10 项 PASS，官方自动比较算例 190→194 个、脚本实际 PASS 比较 426→436 项、`make test` 总 PASS 行 430→440（含阶段9检查 4 行）；既有容差/逻辑未改。
+- 跳过候选已记录具体差异：`cubes`（DISP/STRESS 一致但 CONTACT CPRESS 相对差 `15.02%`、ERROR 块未实现）、`boxprofile`（三维展开网格与特征值差最大 24.26%）、`disconnect`/`zerocoeff`（展开节点集合不同）、`section4`/`beamtor`/`swing`/`simplebeampipe4`（B32 展开应力点数量/旋转载荷/大转动差异）、`planestress3`、`membrane1/2/3`、`shell2/3/6`、`rot1/2/4`、`simplebeam`/`load1`（重复 `*EL PRINT` 未实现）、`friction3`（`*NSET,FREQUENCY` 未实现），详见 `features.md` 与 `limitations.md` 阶段152节。
+- 测试计数：`test_core` 4803→4833（+30），其余 9 个测试程序计数不变（solids 12408、structures 12545、eigen 2010、nlgeom 7159、material 6768、contact 1377、dynamics 7085、beam_section 78、hyperelastic 2511），合计 56744→56774（+30）；新增测试 124 行（30 项检查），修改测试仅替换冲突空 EL FILE 断言且每处检查数不变。
+- 验证：普通干净构建完整 `make test` 退出码 0、440 PASS 行；ASan/UBSan 干净构建完整 `make test`（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）退出码 0、无 sanitizer 报错、440 PASS 行；恢复普通干净构建再次完整 `make test` 退出码 0、440 PASS 行；清理临时文件并确认仅允许路径改动；检查会话技能/MCP 目录无匹配技能/MCP，未调用技能；未创建提交或推送。
+- 剩余限制：空 `*EL FILE` 不扩展到重复块清除语义，空 `*NODE FILE` 规则不变；`*NODE FILE,GLOBAL=NO` 局部坐标输出与 `*EL FILE,GLOBAL` 不支持；`*DYNAMIC` 不支持负增量，零值默认语义按旧程序；跳过候选差异见 `limitations.md` 阶段152节；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。

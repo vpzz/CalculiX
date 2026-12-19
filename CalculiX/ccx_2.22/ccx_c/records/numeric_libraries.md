@@ -1098,3 +1098,9 @@
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；仍仅使用既有 SPOOLES/ARPACK 与 C 标准库（`math.h`/`stdlib.h`/`string.h`）；比较脚本仅使用 Python 标准库。
 - 内存与所有权：`CcxAnalysisSpec` 新增接触对模型变更快照数组 `preload_contact_pair_changes`/`second_contact_pair_changes` 与 `CcxNlgeomStepSnapshot.contact_pair_changes`/count，均由 `ccx_analysis_spec_free` 释放；工作区新增 `temperature_start` 数组由 `nl_workspace_free` 释放，多步求解新增 `pair_disabled`/`pair_ramp`/`temperature_state` 临时数组在成功/错误路径释放；接触缓存新增 `slave_ramp_start_gap` 由 `ccx_contact_workspace_free` 释放，`CcxContactPatch.ramp_start_gap` 随积分片数组管理；`CcxPreloadPrintSpec`/`CcxAnalysisSpec` 新增 `node_file_explicit` 标量；所有索引/计数 64 位整数、实数 double、字节数 `size_t`，`realloc` 扩容检查 `SIZE_MAX` 溢出。
 - 比较脚本扩展保持仅标准库，单文件仍低于既有规模限制。
+
+
+## 阶段152 数值库与内存
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；仍仅使用既有 SPOOLES/ARPACK 与 C 标准库（`math.h`/`stdlib.h`/`string.h`）；新增 `tests/compare_stage152_examples.py`（378 行）与扩展 `tests/compare_modal_dynamic_examples.py` 均仅使用 Python 标准库。
+- 内存与所有权：本阶段仅修改解析状态判断与标量默认值处理（空 `*EL FILE` 跳过分量检查、`*DYNAMIC` 零最小/最大增量默认值、`*NODE FILE,GLOBAL` 选项校验），未新增动态分配或修改既有所有权/释放路径；索引/计数仍为 64 位整数、实数 double、字节数 `size_t`。

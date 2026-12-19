@@ -208,6 +208,10 @@ void test_steady_file_parser_errors(void)
         "*STEP\n*STEADY STATE DYNAMICS\n10.,20.\n"
         "*EL FILE,OUTPUT=2D\nE\n*END STEP\n";
     char text[4096];
+    CcxModel model;
+    CcxAnalysisSpec spec;
+    CcxError error;
+    int status;
     int i;
     struct {
         const char *name;
@@ -231,7 +235,6 @@ void test_steady_file_parser_errors(void)
         {"steady_file_peeq.inp", steady_pee, "PEEQ"},
         {"steady_file_ener.inp", steady_ener, "ENER"},
         {"steady_file_cent.inp", steady_cent, "CENT"},
-        {"steady_file_el_empty.inp", steady_el_empty, "数据行"},
         {"steady_file_sdv.inp", steady_sdv, "SDV"},
         {"steady_file_el_bad_frequency.inp", steady_el_bad_frequency,
          "FREQUENCY"},
@@ -247,4 +250,18 @@ void test_steady_file_parser_errors(void)
                 "构造稳态文件输出解析错误输入失败");
         expect_parse_failure(cases[i].name, text, cases[i].needle);
     }
+    REQUIRE(snprintf(text, sizeof(text), "%s%s", steady_file_base,
+                     steady_el_empty) < (int)sizeof(text),
+            "构造稳态空 EL FILE 输入失败");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("steady_file_el_empty.inp", text, &model,
+                             &spec, &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(!spec.el_file_s && !spec.el_file_e && !spec.el_file_phs &&
+              !spec.el_file_ener,
+          "稳态空 *EL FILE 应作为无分量文件请求接受");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
 }

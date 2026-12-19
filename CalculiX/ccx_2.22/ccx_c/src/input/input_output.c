@@ -824,12 +824,13 @@ int handle_node_print(CcxParserState *state, const CcxKeyword *keyword)
  */
 int handle_node_file(CcxParserState *state, const CcxKeyword *keyword)
 {
-    static const char *const allowed[] = {"OUTPUT", "FREQUENCY"};
+    static const char *const allowed[] = {"OUTPUT", "FREQUENCY", "GLOBAL"};
     static const char *const allowed_steady[] = {"OUTPUT", "FREQUENCY",
-                                                 "NSET"};
+                                                 "NSET", "GLOBAL"};
     const char *output;
     const char *frequency;
     const char *nset;
+    const char *global;
     ccx_int frequency_value;
     int steady;
     int status;
@@ -879,6 +880,26 @@ int handle_node_file(CcxParserState *state, const CcxKeyword *keyword)
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*NODE FILE 的 NSET 或 FREQUENCY 选项重复定义");
         return state->error->code;
+    }
+    global = find_option(keyword, "GLOBAL");
+    if (global != NULL) {
+        if (*global == '\0') {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*NODE FILE 的 GLOBAL 不能为空");
+            return state->error->code;
+        }
+        if (!ccx_names_equal(global, "YES") &&
+            !ccx_names_equal(global, "NO")) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*NODE FILE 的 GLOBAL 仅支持 YES 或 NO：%s",
+                          global);
+            return state->error->code;
+        }
+        if (ccx_names_equal(global, "NO")) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*NODE FILE 的 GLOBAL=NO 局部坐标输出暂未实现");
+            return state->error->code;
+        }
     }
     output = find_option(keyword, "OUTPUT");
     if (output != NULL && !ccx_names_equal(output, "3D") &&

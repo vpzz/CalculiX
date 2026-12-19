@@ -135,7 +135,16 @@ static void test_stage97_el_file_me_parser(void)
     expect_parse_failure("stage97_file_me_frequency.inp", text, "静力");
     snprintf(text, sizeof(text), "%s*STEP\n*STATIC\n"
              "*EL FILE\n*END STEP\n", base);
-    expect_parse_failure("stage97_file_empty.inp", text, "数据行");
+    ccx_error_init(&error);
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    status = parse_text_case("stage97_file_empty.inp", text, &model, &spec,
+                             &error);
+    REQUIRE(status == CCX_OK, error.message);
+    CHECK(!spec.el_file_s && !spec.el_file_me && !spec.el_file_e,
+          "空 *EL FILE 应作为无分量文件请求接受");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
 }
 
 /*

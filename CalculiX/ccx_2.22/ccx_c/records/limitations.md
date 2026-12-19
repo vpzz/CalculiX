@@ -1105,3 +1105,11 @@
 - `*MODEL CHANGE,TYPE=CONTACT PAIR` 仅支持二维/三维实体接触对（主从面顺序固定），不支持与 `TYPE=ELEMENT`/`*CHANGE SURFACE BEHAVIOR`/`*CHANGE FRICTION` 同一步或同序列混用（明确报错），同一步同接触对重复/冲突明确报错；`ADD` 激活间隙按步时间线性释放仅实现步内等效间隙偏移，不改变参考构型/材料历史；接触状态对禁用对按空状态捕获，重新 ADD 不恢复移除前粘着/摩擦历史；`*CLEARANCE` 保持既有目标间隙平移，不支持随时间变化的 clearance。
 - 多步温度/热膨胀仅实现各步 `*TEMPERATURE` 目标快照/延续与步内线性 ramp，不支持温度相关热物性、振幅温度载荷、热传导/瞬态热或热-力耦合步；未重定义节点温度在后续步保持总温度；温度载荷/热应变对接触压力影响依赖既有面面/节点面接触离散（S2S 积分片三角形分解与旧程序 3x3 Gauss 存在既有差异，已在官方比较容差与差异中记录）。
 - 输出：`*NODE FILE` 显式空块只在静态多步 NLGEOM 接触步允许以匹配旧程序请求重置；`*NODE PRINT,FREQUENCY=n` 仅在多步 NLGEOM 逐增量 DAT 输出中按末增量必输出筛选；contact2 第 2 步收敛增量数（5）与旧参考（6）不同，按最终时间块比较并记录 NOTE；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。
+
+
+## 阶段152 剩余限制
+
+- 空 `*EL FILE` 仅表示无单元文件分量请求，不实现“在步内重复出现空 `*EL FILE` 以清除此前非空请求”的语义（重复 `*EL FILE` 仍按既有规则报错）；空 `*NODE FILE` 仍按既有规则报缺少数据行（仅静态多步 NLGEOM 接触步特例保持阶段151语义）。
+- `*DYNAMIC` 零最小/最大增量默认值语义按旧程序数值规则实现，但不支持负增量、显式自适应步长细节与 `*CONTROLS` 时间增量参数映射的新扩展；`zerovel` 输出仅覆盖既有 DISP/VELO 路径，不实现参考按结果块分写 `1PSTEP` 的编号形式（本实现单步头下连续写 DISP/VELO，块类型/顺序/时间/节点/数值与参考一致）。
+- `*NODE FILE` 仅支持 `GLOBAL=YES`（整体坐标），`GLOBAL=NO` 局部坐标输出明确报未实现；`*EL FILE` 的 `GLOBAL` 选项仍明确报不支持选项；不扩展稳态/模态/模态动力节点文件局部坐标变换。
+- 跳过候选的真实剩余差异：`cubes` 面面接触 CPRESS 最大相对差 `1.502e-01`（`100.327` 对 `115.399`）且参考含未实现 ERROR 块；`boxprofile` 参考 FRD 为 68 节点三维展开梁与本实现 11 节点 B32，特征值相对差最大 24.26%；`disconnect`/`zerocoeff` 参考展开梁/桁架节点集合不同；`section4`/`beamtor`/`swing`/`simplebeampipe4` 存在 B32 展开梁应力积分点数量（540/54/540/160 行对 20/2/20/10 行）与旋转集中载荷/大转动结果差异（位移最大绝对差 `4.614e-01`/`3.109e-07`/`4.355e-04`，simplebeampipe4 应力最大差 `1.444e+03`）；`planestress3` 平面应力离散差最大 `1.240e-03`/相对 `5.173e-02`；`membrane1/2/3`、`shell3` 网格展开差异，`shell2`/`shell6` 壳展开/弯曲刚度差异；`rot1`/`rot2`/`rot4` 展开离散差异（位移最大绝对差 `9.200e-03`/`9.200e-03`/`1.464e-02`）；`simplebeam`/`load1` 重复 `*EL PRINT` 合并语义未实现且 simplebeam 参考 DAT 含 50 行三维展开应力；`friction3` 的 `*NSET,FREQUENCY` 选项未实现。未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。
