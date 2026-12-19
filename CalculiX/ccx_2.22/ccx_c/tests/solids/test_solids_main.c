@@ -124,6 +124,9 @@ int main(int argc, char **argv)
     test_stage153_transient_contact();
     test_stage153_c3d8i_equivalence();
     test_stage153_contact_errors();
+    test_stage155_coupled_no_contact();
+    test_stage155_coupled_contact();
+    test_stage155_coupled_errors();
     if (g_solid_failures != 0) {
         fprintf(stderr, "实体测试失败：%d/%d 项检查未通过\n",
                 g_solid_failures, g_solid_checks);

@@ -57,6 +57,7 @@ void ccx_contact_workspace_free(CcxContactWorkspace *workspace)
     if (workspace->pairs != NULL) {
         for (i = 0; i < workspace->pair_count; ++i) {
             free(workspace->pairs[i].slave_nodes);
+            free(workspace->pairs[i].frozen_active);
             free(workspace->pairs[i].slave_areas);
             free(workspace->pairs[i].slave_gap_shift);
             free(workspace->pairs[i].slave_ramp_start_gap);
@@ -723,6 +724,7 @@ static int contact_evaluate_node_law(
     int symmetric_tangent,
     int use_committed_stick_state,
     int dimension2,
+    int force_active,
     CcxContactNodeState *trial,
     ccx_int *local_node_count,
     ccx_int local_nodes[CCX_CONTACT_MAX_LOCAL_NODES],
@@ -857,7 +859,7 @@ static int contact_evaluate_node_law(
                 dimension2 ? effective_area : raw_area,
                 contact_norm3(slave_position));
         }
-        if (gap > activation_tolerance) {
+        if (!force_active && gap > activation_tolerance) {
         trial->active = 0;
         trial->stick = 0;
         trial->pressure = 0.0;
@@ -1095,7 +1097,8 @@ int ccx_contact_evaluate_node(const CcxModel *model,
         model, master_surface, slave_node, u_global, committed,
         finite_sliding, slave_area, normal_stiffness, 0, 0.0, 0.0, 0.0,
         0.0, 0.0, NULL, 0, 0.0, friction_enabled, friction_coefficient,
-        friction_stiffness, symmetric_tangent, 0, 0, trial, local_node_count,
+        friction_stiffness, symmetric_tangent, 0, 0, 0, trial,
+        local_node_count,
         local_nodes, force, tangent, error);
 }
 
@@ -1164,7 +1167,7 @@ static int contact_dimension2_shifted_force(
             ? cache->slave_gap_shift[slave_index]
             : 0.0,
         cache->friction_enabled, cache->friction_coefficient,
-        cache->friction_stiffness, 0, 0, cache->dimension2,
+        cache->friction_stiffness, 0, 0, cache->dimension2, 0,
         &perturbed_trial, perturbed_count, perturbed_nodes,
         perturbed_force, perturbed_tangent, error);
     workspace->u_scratch[node * 6 + component] = base_value;
@@ -1532,6 +1535,9 @@ static int contact_refresh_slave_areas(CcxContactWorkspace *workspace,
             cache->slave_count <= 0) {
             continue;
         }
+        if (cache->frozen_active != NULL) {
+            continue;
+        }
         status = contact_update_slave_areas(workspace->model, cache, u_global,
                                             error);
         if (status != CCX_OK) {
@@ -1607,26 +1613,45 @@ int ccx_contact_assemble(CcxContactWorkspace *workspace,
                              (1.0 - fraction);
             }
 
-            status = contact_evaluate_node_law(
-                workspace->model, cache->master_surface,
-                cache->slave_nodes[slave_index], u_global,
-                &cache->committed[slave_index],
-                workspace->finite_sliding, cache->slave_areas[slave_index],
-                cache->normal_stiffness,
-                cache->pressure_law, cache->exponential_beta,
-                cache->exponential_p0, cache->exponential_c0,
-                cache->linear_epsilon, cache->linear_c0,
-                cache->tabular_points, cache->tabular_count,
-                gap_shift,
-                cache->friction_enabled, cache->friction_coefficient,
-                cache->friction_stiffness,
-                workspace->symmetric_tangent,
-                workspace->use_committed_stick_state,
-                cache->dimension2,
-                &cache->trial[slave_index], &local_node_count, local_nodes,
-                force, tangent, error);
-            if (status != CCX_OK) {
-                return status;
+            {
+                int frozen = (cache->frozen_active != NULL)
+                                 ? (int)cache->frozen_active[slave_index]
+                                 : -1;
+
+                status = contact_evaluate_node_law(
+                    workspace->model, cache->master_surface,
+                    cache->slave_nodes[slave_index], u_global,
+                    &cache->committed[slave_index],
+                    workspace->finite_sliding,
+                    cache->slave_areas[slave_index],
+                    cache->normal_stiffness,
+                    cache->pressure_law, cache->exponential_beta,
+                    cache->exponential_p0, cache->exponential_c0,
+                    cache->linear_epsilon, cache->linear_c0,
+                    cache->tabular_points, cache->tabular_count,
+                    gap_shift,
+                    cache->friction_enabled, cache->friction_coefficient,
+                    cache->friction_stiffness,
+                    workspace->symmetric_tangent,
+                    workspace->use_committed_stick_state,
+                    cache->dimension2, frozen == 1,
+                    &cache->trial[slave_index], &local_node_count,
+                    local_nodes, force, tangent, error);
+                if (status != CCX_OK) {
+                    return status;
+                }
+                if (frozen == 0) {
+                    cache->trial[slave_index].active = 0;
+                    cache->trial[slave_index].stick = 0;
+                    cache->trial[slave_index].pressure = 0.0;
+                    cache->trial[slave_index].contact_energy = 0.0;
+                    cache->trial[slave_index].traction[0] = 0.0;
+                    cache->trial[slave_index].traction[1] = 0.0;
+                    cache->trial[slave_index].traction[2] = 0.0;
+                    cache->trial[slave_index].local_traction[0] = 0.0;
+                    cache->trial[slave_index].local_traction[1] = 0.0;
+                    local_node_count = 0;
+                }
             }
             if (tangent_needed && entry_sink != NULL &&
                 local_node_count > 0 && workspace->finite_sliding &&

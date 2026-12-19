@@ -1115,3 +1115,8 @@
 
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；仍仅使用既有 SPOOLES/ARPACK 与 C 标准库（`math.h`/`stdlib.h`/`string.h`/`ctype.h`/`limits.h`）；新增 `tests/compare_stage154_examples.py`（220 行）仅使用 Python 标准库。
 - 内存与所有权：未新增动态容器；`CcxAnalysisSpec` 新增两个标量字段 `static_solver[CCX_NAME_MAX]` 与 `amplitude_time_offset`，随既有分析请求初始化/复制/清零生命周期管理，不引入释放路径；振幅及载荷快照继续沿用既有 `CcxLoad`/`CcxDistributedLoad` 结构中的 `amplitude_index`；多步接触打印输出辅助仅使用栈上临时数组，不分配堆内存；索引/计数保持 64 位整数、实数 double、字节数 `size_t`。
+
+## 阶段155 数值库与内存
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；耦合求解复用既有 SPOOLES 对称求解器、接触几何/投影/面积/状态模块与 C 标准库（`math.h`/`stdlib.h`/`string.h`/`ctype.h`/`inttypes.h`），比较脚本仅使用 Python 标准库；新增 `src/analysis/coupled.c`（1355 行）、`src/analysis/coupled_thermal.c`（576 行）、`src/analysis/coupled_internal.h`（48 行）、`src/output/output_coupled.c`（375 行），全部低于 1500 行。
+- 内存与所有权：`CcxCoupledResult` 新增增量历史、接触历史/状态与最终数组由 `ccx_coupled_result_init/free` 管理；热自由度映射 `fixed/fixed_value/free_index` 由 `coupled_build_thermal_map/coupled_free_thermal_map` 释放；每增量接触活动冻结数组 `frozen_active` 由 `CcxContactPairCache` 生命周期/`coupled_clear_contact_freeze` 释放；机械 HHT 迭代的组合矩阵 `combined` 每次重新分配前释放旧数组并在 `cleanup` 释放最终数组（ASan 验证无泄漏）；一致质量/热阻条目数组由装配函数清理；索引/计数 64 位整数、实数 double、字节数 `size_t`。

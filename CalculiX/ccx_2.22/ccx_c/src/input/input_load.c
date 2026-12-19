@@ -199,6 +199,7 @@ int parse_boundary_data(CcxParserState *state, char *fields[], int count)
     int first_dof;
     int last_dof;
     int is_heat;
+    int is_coupled;
     int is_steady;
     int is_modal_dynamic;
     double prescribed = 0.0;
@@ -247,11 +248,22 @@ int parse_boundary_data(CcxParserState *state, char *fields[], int count)
     }
     is_heat = (state->spec->has_heat && state->spec->has_step &&
                !state->spec->step_closed) ? 1 : 0;
+    is_coupled = (state->spec->has_coupled && state->spec->has_step &&
+                  !state->spec->step_closed) ? 1 : 0;
     if (is_heat) {
         if (first_value != 11 || last_value != 11) {
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                           "稳态热传导 *BOUNDARY 仅支持自由度 11（温度），"
                           "且起止自由度必须均为 11");
+            return state->error->code;
+        }
+    } else if (is_coupled) {
+        if (!((first_value == 11 && last_value == 11) ||
+              (first_value >= 1 && first_value <= 6 &&
+               last_value >= first_value && last_value <= 6))) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "耦合温度-位移 *BOUNDARY 仅支持机械自由度 1 到 6 "
+                          "或温度自由度 11（起止均为 11）");
             return state->error->code;
         }
     } else if (first_value < 1 || first_value > 6 ||
@@ -289,6 +301,9 @@ int parse_boundary_data(CcxParserState *state, char *fields[], int count)
         if (is_heat) {
             return apply_thermal_boundary(state, node_index, prescribed);
         }
+        if (is_coupled && first_value == 11) {
+            return apply_thermal_boundary(state, node_index, prescribed);
+        }
         if (is_steady) {
             return apply_steady_boundary(state, node_index, first_dof,
                                          last_dof, prescribed,
@@ -317,6 +332,8 @@ int parse_boundary_data(CcxParserState *state, char *fields[], int count)
         token_id = state->model->node_sets[set_index].ids[i];
         node_index = ccx_model_find_node(state->model, token_id);
         if (is_heat) {
+            status = apply_thermal_boundary(state, node_index, prescribed);
+        } else if (is_coupled && first_value == 11) {
             status = apply_thermal_boundary(state, node_index, prescribed);
         } else if (is_steady) {
             status = apply_steady_boundary(state, node_index, first_dof,
@@ -1383,6 +1400,7 @@ int handle_boundary(CcxParserState *state, const CcxKeyword *keyword)
     int op_defined = 0;
     int fixed = 0;
     int in_heat;
+    int in_coupled;
     int in_steady;
     int in_modal_dynamic;
     int status;
@@ -1403,6 +1421,8 @@ int handle_boundary(CcxParserState *state, const CcxKeyword *keyword)
                         !state->spec->step_closed) ? 1 : 0;
     in_heat = (state->spec->has_heat && state->spec->has_step &&
                !state->spec->step_closed) ? 1 : 0;
+    in_coupled = (state->spec->has_coupled && state->spec->has_step &&
+                  !state->spec->step_closed) ? 1 : 0;
     fixed_text = find_option(keyword, "FIXED");
     if (fixed_text != NULL) {
         if (*fixed_text != '\0') {
@@ -1410,7 +1430,7 @@ int handle_boundary(CcxParserState *state, const CcxKeyword *keyword)
                           "*BOUNDARY 的 FIXED 选项不接受取值");
             return state->error->code;
         }
-        if (in_heat || in_steady || in_modal_dynamic ||
+        if (in_heat || in_coupled || in_steady || in_modal_dynamic ||
             !state->spec->has_step || state->spec->step_closed ||
             !state->spec->nlgeom ||
             state->spec->step_count < 2 ||
@@ -1457,6 +1477,11 @@ int handle_boundary(CcxParserState *state, const CcxKeyword *keyword)
                           "稳态热传导不支持 *BOUNDARY,AMPLITUDE");
             return state->error->code;
         }
+        if (in_coupled) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "耦合温度-位移暂不支持 *BOUNDARY,AMPLITUDE");
+            return state->error->code;
+        }
         if (state->spec->has_modal_dynamic && state->spec->step_count >= 3) {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                           "多步模态动力暂不支持步内 *BOUNDARY,AMPLITUDE");
@@ -1477,6 +1502,9 @@ int handle_boundary(CcxParserState *state, const CcxKeyword *keyword)
     if (op_new) {
         if (in_heat) {
             ccx_analysis_spec_clear_thermal_boundaries(state->spec);
+        } else if (in_coupled) {
+            ccx_analysis_spec_clear_thermal_boundaries(state->spec);
+            ccx_model_clear_constraints(state->model);
         } else {
             ccx_model_clear_constraints(state->model);
         }

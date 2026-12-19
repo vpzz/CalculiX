@@ -115,6 +115,7 @@ typedef struct CcxContactPairCache {
     ccx_int tie_index;                  /* TIED 接触对对应绑定缓存索引，无则为 -1。 */
     CcxContactNodeState *committed;     /* 已提交接触状态数组。 */
     CcxContactNodeState *trial;         /* 当前试验接触状态数组。 */
+    signed char *frozen_active;         /* 冻结接触活动集：-1 未冻结，0 无单元，1 强制保留单元。 */
 } CcxContactPairCache;
 
 /*

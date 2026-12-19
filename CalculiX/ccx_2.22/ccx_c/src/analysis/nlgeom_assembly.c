@@ -1038,7 +1038,11 @@ int nl_assemble_system(CcxNlWorkspace *workspace,
 
         workspace->contact.contact_ramp_fraction = ramp;
         for (i = 0; i < (size_t)model->node_count; ++i) {
-            if (workspace->has_temperature) {
+            if (workspace->temperature_direct) {
+                workspace->temperature_change[i] =
+                    workspace->temperature_total[i] -
+                    model->nodes[i].initial_temperature;
+            } else if (workspace->has_temperature) {
                 double start = workspace->temperature_start[i];
 
                 workspace->temperature_total[i] =
@@ -1068,6 +1072,8 @@ int nl_assemble_system(CcxNlWorkspace *workspace,
                 factor = ccx_model_amplitude_value_time(
                     model, amplitude, time,
                     workspace->spec->amplitude_time_offset);
+            } else if (workspace->prescribed_step) {
+                factor = 1.0;
             } else {
                 factor = ramp;
             }

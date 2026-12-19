@@ -52,5 +52,10 @@ int ccx_output_write_heat_results(const CcxModel *model,
                                   const CcxAnalysisSpec *spec,
                                   const CcxHeatResult *result,
                                   const char *output_base, CcxError *error);
+int ccx_output_write_coupled_results(const CcxModel *model,
+                                     const CcxAnalysisSpec *spec,
+                                     const CcxCoupledResult *result,
+                                     const char *output_base,
+                                     CcxError *error);
 
 #endif

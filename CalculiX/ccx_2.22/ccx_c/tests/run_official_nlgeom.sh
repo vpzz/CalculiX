@@ -61,3 +61,17 @@ for CASE in friction2 friction3; do
     python3 "$SCRIPT_DIR/compare_stage154_examples.py" "$CASE" \
         "$OFFICIAL_TEST_DIR/$CASE.dat.ref" "$OUTPUT_DIR/$CASE.dat"
 done
+
+# 阶段155：瞬态耦合温度-位移 *COUPLED TEMPERATURE-DISPLACEMENT、
+# 接触间隙导热与机械接触（contact8/contact9）官方算例。
+for CASE in contact8 contact9; do
+    OUTPUT_DIR="$PROJECT_DIR/tests/output/nlgeom/$CASE"
+    rm -rf "$OUTPUT_DIR"
+    mkdir -p "$OUTPUT_DIR"
+    (
+        cd "$OUTPUT_DIR"
+        "$CCX_C" "$OFFICIAL_TEST_DIR/$CASE.inp" > run.log
+    )
+    python3 "$SCRIPT_DIR/compare_coupled_examples.py" "$CASE" \
+        "$OFFICIAL_TEST_DIR/$CASE.dat.ref" "$OUTPUT_DIR/$CASE.dat"
+done

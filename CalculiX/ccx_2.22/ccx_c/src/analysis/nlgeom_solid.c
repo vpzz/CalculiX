@@ -1132,6 +1132,33 @@ int nl_solid_internal(const CcxNlElementCache *cache,
                     shape.shape[a] * nodal_total_temperature[a];
             }
         }
+        if (cache->legacy_thermal_stretch && dimension == 3 &&
+            cache->element->type == CCX_ELEMENT_C3D8) {
+            double average_delta = 0.0;
+            double average_total = point_temperature;
+
+            for (a = 0; a < cache->node_count; ++a) {
+                if (nodal_temperature != NULL) {
+                    average_delta += nodal_temperature[a];
+                }
+                if (nodal_total_temperature != NULL) {
+                    if (a == 0) {
+                        average_total = 0.0;
+                    }
+                    average_total += nodal_total_temperature[a];
+                }
+            }
+            if (nodal_temperature != NULL) {
+                delta_temperature =
+                    average_delta / (double)cache->node_count;
+            }
+            if (nodal_total_temperature != NULL) {
+                point_temperature =
+                    average_total / (double)cache->node_count;
+            } else {
+                point_temperature = delta_temperature;
+            }
+        }
         status = ccx_material_resolve_temperature(
             cache->material, point_temperature, &point_material, error);
         if (status != CCX_OK) {
@@ -1156,8 +1183,51 @@ int nl_solid_internal(const CcxNlElementCache *cache,
                 return error->code;
             }
         }
-        for (i = 0; i < CCX_SOLID_COMPONENTS; ++i) {
-            mechanical_strain[i] = strain[i] - thermal_strain[i];
+        if (cache->legacy_thermal_stretch && !small_strain &&
+            dimension == 3 && !hyperelastic && nodal_temperature != NULL) {
+            double thermal_matrix[3][3];
+            double mechanical_deformation[3][3];
+            double cauchy_green[3][3];
+
+            memset(thermal_matrix, 0, sizeof(thermal_matrix));
+            thermal_matrix[0][0] = thermal_strain[0];
+            thermal_matrix[1][1] = thermal_strain[1];
+            thermal_matrix[2][2] = thermal_strain[2];
+            thermal_matrix[0][1] = thermal_matrix[1][0] =
+                0.5 * thermal_strain[3];
+            thermal_matrix[0][2] = thermal_matrix[2][0] =
+                0.5 * thermal_strain[4];
+            thermal_matrix[1][2] = thermal_matrix[2][1] =
+                0.5 * thermal_strain[5];
+            for (i = 0; i < 3; ++i) {
+                for (j = 0; j < 3; ++j) {
+                    mechanical_deformation[i][j] =
+                        deformation[i][j] - thermal_matrix[i][j];
+                }
+            }
+            for (i = 0; i < 3; ++i) {
+                for (j = 0; j < 3; ++j) {
+                    value = 0.0;
+                    for (k = 0; k < 3; ++k) {
+                        value += mechanical_deformation[k][i] *
+                                 mechanical_deformation[k][j];
+                    }
+                    cauchy_green[i][j] = value;
+                }
+            }
+            mechanical_strain[0] =
+                0.5 * (cauchy_green[0][0] - 1.0);
+            mechanical_strain[1] =
+                0.5 * (cauchy_green[1][1] - 1.0);
+            mechanical_strain[2] =
+                0.5 * (cauchy_green[2][2] - 1.0);
+            mechanical_strain[3] = cauchy_green[0][1];
+            mechanical_strain[4] = cauchy_green[0][2];
+            mechanical_strain[5] = cauchy_green[1][2];
+        } else {
+            for (i = 0; i < CCX_SOLID_COMPONENTS; ++i) {
+                mechanical_strain[i] = strain[i] - thermal_strain[i];
+            }
         }
         if (cache->initial_strain != NULL) {
             for (i = 0; i < CCX_SOLID_COMPONENTS; ++i) {

@@ -1129,3 +1129,12 @@
 - 多步接触打印：仅节点-面 `CDISP/CSTRESS` 采用旧切向基/应力符号/节点升序输出；项目既有 `contact status` 状态表仍按原顺序和内部约定完整写出（官方 `.dat.ref` 不含该表，比较脚本只按步/时间/节点比较参考中的 CDISP/CSTRESS 块）；面面接触多步 DAT 保持既有 `slave element+face` 输出路径；`*CONTACT PRINT` 的 `TIMEPOINTS` 仍未实现，`*CONTACT FILE` 的多步切向基/符号兼容未扩展。
 - `friction2`/`friction3` 的增量号与参考不同（friction2 6/7/10/10 对参考 7/7/7/7；friction3 6/7/10 对参考 7/7/7），由旧迭代缩放求解器与直接 SPOOLES 的收敛路径差异导致，按步末时间块比较并在脚本输出 NOTE；小切向分量（压力约 100 时 tang1 约 1e-3 对 8.5e-4，绝对差 3.6e-4）来自滑移迭代路径，按应力绝对容差 1e-3 比较；未修改参考或用例原有容差。
 - 未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。
+
+## 阶段155 剩余限制
+
+- 仅支持单分析步瞬态 `*COUPLED TEMPERATURE-DISPLACEMENT`；`STEADY STATE` 仅解析保存标志，求解阶段明确报尚未支持；不支持多步、预载、扰动、两步/三步/多步静力、线性/非线性静力、动力、模态、屈曲、稳态频响、纯热传导、*VISCO、显式等组合。
+- 模型仅支持三维实体 C3D4/C3D6/C3D8/C3D8R/C3D10/C3D15/C3D20/C3D20R（排除 C3D8I、二维/轴对称、壳梁、桁架、膜、弹簧、质量、连接单元）；材料仅常值各向同性线弹性、常值各向同性热膨胀、正有限常值 `*CONDUCTIVITY`/`*SPECIFIC HEAT`/`*DENSITY`，拒绝塑性/蠕变/超弹性/泡沫/Mohr-Coulomb/Johnson-Cook/循环塑性/温度相关物性或密度；必须有 `*INITIAL CONDITIONS,TYPE=TEMPERATURE` 初温和至少一个自由度 11 温度边界，机械边界仅自由度 1～6 且无振幅。
+- 热-机旧热应变约定按 C3D8 单元平均温度验证；其他允许的三维实体类型沿用 `F-Theta` 机械应变但温度取积分点插值/既有形状函数，尚未与旧程序逐类型官方比较；不做用户子程序热膨胀/传导/比热。
+- 载荷/约束限制：不支持 `*AMPLITUDE`（含机械边界振幅）、`*TEMPERATURE`、机械 `*CLOAD/*DLOAD`、热 `*DFLUX/*CFLUX/*FILM/*RADIATE`、初始应力/初始塑性应变、多步/预载/扰动、绑定/预紧/刚性体/耦合/分布耦合/变换/MPC/方程；接触仅 NODE TO SURFACE、LINEAR 压力-过盈，拒绝 TIED/指数/TABULAR/HARD、*FRICTION、*CONTACT DAMPING、*CLEARANCE、ADJUST、面面/二维接触、三维实体之外的表面。
+- 输出仅 `*CONTACT PRINT` 的 CDIS/CSTRESS 多增量 DAT 接触块（以及 STA/CVG、FRD 几何占位）；拒绝节点/单元打印、节点/单元/接触文件输出、其他接触打印项；不输出温度/位移至 FRD/DAT（仅内部历史与 STA/CVG/FRD 几何）；`*CONTACT PRINT,TIMEPOINTS` 未实现。
+- 增量历史保存全部增量（不做时间点插值）、无切回时间步重算以外的重启；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`；本阶段只保证 `contact8`/`contact9` 官方参考路径，接触9末增量近零间隙的 `4.22e-05` 差异按收敛停止点真实原因记录并使用 abs 1e-4 容差，不宣称严格逐位复现旧程序所有非线性接触路径。

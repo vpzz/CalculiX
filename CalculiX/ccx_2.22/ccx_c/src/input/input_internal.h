@@ -63,6 +63,7 @@ typedef enum CcxBlock {
     BLOCK_STEP,
     BLOCK_STATIC,
     BLOCK_HEAT_TRANSFER,
+    BLOCK_COUPLED_TEMPERATURE_DISPLACEMENT,
     BLOCK_VISCO,
     BLOCK_DYNAMIC,
     BLOCK_FREQUENCY,
@@ -494,6 +495,10 @@ int handle_specific_heat(CcxParserState *state, const CcxKeyword *keyword);
 int parse_specific_heat_data(CcxParserState *state, char *fields[], int count);
 int handle_heat_transfer(CcxParserState *state, const CcxKeyword *keyword);
 int parse_heat_transfer_data(CcxParserState *state, char *fields[], int count);
+int handle_coupled_temperature_displacement(CcxParserState *state,
+                                            const CcxKeyword *keyword);
+int parse_coupled_temperature_displacement_data(CcxParserState *state,
+                                                char *fields[], int count);
 int handle_dflux(CcxParserState *state, const CcxKeyword *keyword);
 int parse_dflux_data(CcxParserState *state, char *fields[], int count);
 int handle_cflux(CcxParserState *state, const CcxKeyword *keyword);

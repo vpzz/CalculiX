@@ -1332,7 +1332,8 @@ int handle_contact_print(CcxParserState *state, const CcxKeyword *keyword)
                       "*CONTACT PRINT 的 TIMEPOINTS 输出本阶段尚未实现");
         return state->error->code;
     }
-    if (!state->spec->has_step || !state->spec->has_static ||
+    if (!state->spec->has_step ||
+        !(state->spec->has_static || state->spec->has_coupled) ||
         state->spec->step_closed) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                       "*CONTACT PRINT 必须位于未结束的静力分析步内");

@@ -132,6 +132,7 @@ int main(int argc, char *argv[])
     CcxEigenResult eigen_result;
     CcxSteadyStateResult steady_result;
     CcxHeatResult heat_result;
+    CcxCoupledResult coupled_result;
     CcxError error;
     int status;
     int i;
@@ -147,6 +148,7 @@ int main(int argc, char *argv[])
     ccx_eigen_result_init(&eigen_result);
     ccx_steady_state_result_init(&steady_result);
     ccx_heat_result_init(&heat_result);
+    ccx_coupled_result_init(&coupled_result);
 
     for (i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
@@ -187,7 +189,21 @@ int main(int argc, char *argv[])
     if (status != CCX_OK) {
         goto failed;
     }
-    if (spec.has_heat) {
+    if (spec.has_coupled) {
+        status = ccx_analyze_coupled(&model, &spec, &coupled_result, &error);
+        if (status != CCX_OK) {
+            goto failed;
+        }
+        status = ccx_output_write_coupled_results(
+            &model, &spec, &coupled_result, output_base, &error);
+        if (status != CCX_OK) {
+            goto failed;
+        }
+        printf("ccx_c: 节点 %" PRId64 "，单元 %" PRId64 "，材料 %" PRId64
+               "，耦合温度-位移增量 %" PRId64 "\n",
+               model.node_count, model.element_count, model.material_count,
+               coupled_result.increment_count);
+    } else if (spec.has_heat) {
         status = ccx_analyze_heat(&model, &spec, &heat_result, &error);
         if (status != CCX_OK) {
             goto failed;
@@ -364,6 +380,7 @@ int main(int argc, char *argv[])
     free(input_path);
     ccx_steady_state_result_free(&steady_result);
     ccx_heat_result_free(&heat_result);
+    ccx_coupled_result_free(&coupled_result);
     ccx_eigen_result_free(&eigen_result);
     ccx_static_result_free(&third_result);
     ccx_static_result_free(&fourth_result);
@@ -393,6 +410,7 @@ failed:
     free(input_path);
     ccx_steady_state_result_free(&steady_result);
     ccx_heat_result_free(&heat_result);
+    ccx_coupled_result_free(&coupled_result);
     ccx_eigen_result_free(&eigen_result);
     ccx_static_result_free(&third_result);
     ccx_static_result_free(&fourth_result);

@@ -181,6 +181,8 @@ int main(int argc, char **argv)
     test_stage154_nset_frequency_parser();
     test_stage154_static_solver_parser();
     test_stage154_multistep_amplitude_contact_parser();
+    test_stage155_coupled_parser();
+    test_stage155_coupled_errors();
     if (g_failures != 0) {
         fprintf(stderr, "模块测试失败：%d/%d 项检查未通过\n", g_failures,
                 g_checks);

@@ -482,6 +482,16 @@ typedef struct CcxNlgeomStepSnapshot {
 typedef struct CcxAnalysisSpec {
     int has_step;                               /* 是否已读取 *STEP。 */
     int has_heat;                               /* 是否已读取 *HEAT TRANSFER。 */
+    int has_coupled;                            /* 是否已读取 *COUPLED TEMPERATURE-DISPLACEMENT。 */
+    int coupled_steady_state;                   /* 1 表示耦合步 STEADY STATE 选项。 */
+    int coupled_direct;                         /* 1 表示耦合步 DIRECT 固定增量。 */
+    double coupled_initial_increment;           /* 耦合步初始时间增量。 */
+    double coupled_time_period;                 /* 耦合步总时间。 */
+    double coupled_min_increment;               /* 耦合步最小时间增量。 */
+    double coupled_max_increment;               /* 耦合步最大时间增量。 */
+    double coupled_deltmx;                      /* 耦合步 DELTMX 温度增量上限，缺省 1e30。 */
+    double coupled_alpha;                       /* 耦合步隐式动力 HHT-α 参数，缺省 -0.05。 */
+    char coupled_solver[CCX_NAME_MAX];          /* 耦合步 SOLVER 选项规范化名称。 */
     int heat_steady_state;                      /* 1 表示 STEADY STATE 稳态热传导。 */
     double heat_initial_increment;              /* 热分析初始时间增量。 */
     double heat_time_period;                    /* 热分析步时间周期。 */
@@ -1092,6 +1102,35 @@ typedef struct CcxHeatResult {
     double *increment_element_fluxes;   /* 各增量积分点热流三分量，增量优先。 */
 } CcxHeatResult;
 
+/*
+ * 耦合瞬态温度-位移结果。
+ * 历史数组按增量优先连续存放：increment_temperatures 每增量 node_count 个
+ * 节点温度，increment_displacements 每增量 3*node_count 个节点平移位移；
+ * contact_offsets 长度 increment_count+1，contact_history 保存每增量全部
+ * 从节点接触状态记录（记录数量与最终 contact_statuses 相同）。
+ */
+typedef struct CcxCoupledResult {
+    ccx_int node_count;                 /* 节点数量。 */
+    ccx_int element_count;              /* 单元数量。 */
+    ccx_int free_dof_count;             /* 自由方程数量。 */
+    ccx_int increment_count;            /* 完成的时间增量数量。 */
+    double *increment_times;            /* 各增量结束时间，长度 increment_count。 */
+    ccx_int *increment_iterations;      /* 各增量迭代次数，长度 increment_count。 */
+    double *increment_residuals;        /* 各增量力相对残差，长度 increment_count。 */
+    double *increment_flux_residuals;   /* 各增量热流相对残差，长度 increment_count。 */
+    double *increment_temperatures;     /* 各增量节点温度，增量优先。 */
+    double *increment_displacements;    /* 各增量节点位移，增量优先。 */
+    double *increment_velocities;       /* 各增量节点速度，增量优先，可为 NULL。 */
+    double *temperatures;               /* 最终节点温度，长度 node_count。 */
+    double *displacements;              /* 最终节点位移，长度 3*node_count。 */
+    double *velocities;                 /* 最终节点速度，长度 3*node_count。 */
+    ccx_int contact_record_count;       /* 每增量接触状态记录数量。 */
+    ccx_int *contact_offsets;           /* 历史接触状态偏移，长度 increment_count+1。 */
+    CcxContactStatus *contact_history;  /* 各增量全部接触状态，增量优先。 */
+    CcxContactStatus *contact_statuses; /* 最终全部接触状态，长度 contact_record_count。 */
+    double max_free_residual;           /* 最终增量最大平衡残差。 */
+} CcxCoupledResult;
+
 void ccx_eigen_result_init(CcxEigenResult *result);
 void ccx_eigen_result_free(CcxEigenResult *result);
 
@@ -1155,6 +1194,13 @@ void ccx_heat_result_init(CcxHeatResult *result);
 void ccx_heat_result_free(CcxHeatResult *result);
 int ccx_analyze_heat(const CcxModel *model, const CcxAnalysisSpec *spec,
                      CcxHeatResult *result, CcxError *error);
+void ccx_coupled_result_init(CcxCoupledResult *result);
+void ccx_coupled_result_free(CcxCoupledResult *result);
+int ccx_analysis_validate_coupled(const CcxModel *model,
+                                  const CcxAnalysisSpec *spec,
+                                  CcxError *error);
+int ccx_analyze_coupled(const CcxModel *model, const CcxAnalysisSpec *spec,
+                        CcxCoupledResult *result, CcxError *error);
 int ccx_analysis_validate_heat(const CcxModel *model,
                                const CcxAnalysisSpec *spec,
                                CcxError *error);

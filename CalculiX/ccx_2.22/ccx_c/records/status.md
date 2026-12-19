@@ -1256,3 +1256,11 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 测试计数：`test_core` 4874→4909（+35）、`test_nlgeom` 7159→7189（+30），合计 56960→57025（+65），其余 8 个测试程序计数不变；新增测试合计 684 行（core 228、nlgeom 456）。
 - 验证：普通干净构建完整 `make test` 退出码 0、455 PASS 行；ASan/UBSan 干净构建完整 `make test`（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）退出码 0、无 sanitizer 报错、455 PASS 行；恢复普通干净构建再次完整 `make test` 退出码 0、455 PASS 行；清理临时文件并检查仅允许路径改动；检查会话技能/MCP 目录无匹配技能/MCP，未调用技能；未创建提交或推送。
 - 剩余限制：`*AMPLITUDE` 仅放开于存在接触对且无绑定的两步至五步 NLGEOM 静力，支持既有步前表定义与 STEP TIME/TOTAL TIME，不支持温度/场变量/用户振幅与 TIMEDELAY/SHIFTX/SHIFTY；`*STATIC,SOLVER` 仅接受 SPOOLES/ITERATIVE SCALING/ITERATIVE CHOLESKY 并统一走直接 SPOOLES 路径；`*NSET,FREQUENCY` 按旧程序忽略语义不改变节点集成员；多步节点-面接触打印采用旧切向基/符号/节点序，项目 `contact status` 表保留；增量号与参考不同（直接/迭代收敛路径差异）及小切向分量差异已记录；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。
+
+## 阶段155 状态：瞬态耦合温度-位移、接触间隙导热与官方 contact8/contact9
+
+- 状态：实现完成并通过三轮完整验证。支持单分析步瞬态 `*COUPLED TEMPERATURE-DISPLACEMENT`（DIRECT/STEADY STATE 解析/SOLVER/DELTMX/ALPHA、时间增量自适应）、HHT-α 隐式动力与 backward Euler 热方程块耦合、旧程序 F-Theta 热应变与 C3D8 单元平均温度、线性/带间隙导热接触的旧时序活动集与迭代冻结、多增量温度/位移/速度/接触历史及 DAT/STA/CVG/FRD 几何输出；官方 contact8/contact9 接入比较 57 个增量全部通过（contact8 最大绝对差 `2.600e-07`、contact9 `4.220e-05`，节点集合/时间/块数完全一致）；`STEADY STATE` 求解明确报尚未支持。
+- 官方比较：contact8/contact9 各 1 项 PASS，共 2 项；官方自动比较算例 197→199 个、脚本实际 PASS 比较 451→453 项、`make test` 总 PASS 行 455→457（含阶段9集成检查 4 行）；容差 contact8 abs 1e-5/rel 1e-5、contact9 abs 1e-4/rel 1e-5，原因见 features/tests（旧程序收敛停止点与末增量近零间隙差异），既有容差/逻辑未改。
+- 测试计数：`test_core` 4909→4941（+32）、`test_solids` 12553→12582（+29），合计 57025→57086（+61），其余 8 个测试程序计数不变；新增测试合计 418 行（core 163、solids 255），比较脚本 145 行。
+- 验证：普通干净构建完整 `make test` 退出码 0、457 PASS 行；ASan/UBSan 干净构建完整 `make test`（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）退出码 0、无 sanitizer 报错、457 PASS 行；恢复普通干净构建再次完整 `make test` 退出码 0、457 PASS 行；清理临时文件并检查仅允许路径改动；检查会话技能/MCP 目录无匹配技能/MCP，未调用技能；未创建提交或推送。
+- 剩余限制：仅单分析步瞬态三维实体常值各向同性线弹性+常值热膨胀+常值导热/比热/密度；`STEADY STATE` 求解未实现；仅 NODE TO SURFACE/LINEAR 无摩擦接触，无载荷/振幅/多步/二维/壳梁/C3D8I/材料非线性/温度相关物性/绑定/预紧/刚性体/耦合/变换/MPC/方程；输出仅 CDIS/CSTRESS DAT 接触块及 STA/CVG/FRD 几何；其他实体类型热应变未逐类型官方验证；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。

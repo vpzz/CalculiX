@@ -930,6 +930,18 @@ static int finish_block(CcxParserState *state)
             status = state->error->code;
         }
         break;
+    case BLOCK_COUPLED_TEMPERATURE_DISPLACEMENT:
+        if (state->block_data_count > 1) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "*COUPLED TEMPERATURE-DISPLACEMENT 最多允许一行数据");
+            status = state->error->code;
+        } else if (state->block_data_count == 0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "*COUPLED TEMPERATURE-DISPLACEMENT 缺少数据行"
+                          "（初始增量,总时间[,最小增量,最大增量]）");
+            status = state->error->code;
+        }
+        break;
     case BLOCK_DFLUX:
     case BLOCK_CFLUX:
     case BLOCK_FILM:
@@ -1399,6 +1411,10 @@ static int process_data_line(CcxParserState *state, char *line)
     case BLOCK_HEAT_TRANSFER:
         status = parse_heat_transfer_data(state, fields, count);
         break;
+    case BLOCK_COUPLED_TEMPERATURE_DISPLACEMENT:
+        status = parse_coupled_temperature_displacement_data(state, fields,
+                                                            count);
+        break;
     case BLOCK_VISCO:
         status = parse_visco_data(state, fields, count);
         break;
@@ -1750,8 +1766,9 @@ static int process_keyword_line(CcxParserState *state, char *line)
                ccx_names_equal(keyword.keyword, "*SPECIFICHEAT")) {
         status = handle_specific_heat(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword,
-                               "*COUPLED TEMPERATURE-DISPLACEMENT") ||
-               ccx_names_equal(keyword.keyword, "*THERMAL NETWORK") ||
+                               "*COUPLED TEMPERATURE-DISPLACEMENT")) {
+        status = handle_coupled_temperature_displacement(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*THERMAL NETWORK") ||
                ccx_names_equal(keyword.keyword, "*GAP HEAT GENERATION") ||
                ccx_names_equal(keyword.keyword, "*GAPHEATGENERATION")) {
         status = handle_unsupported_thermal_keyword(state, &keyword);
@@ -2349,16 +2366,18 @@ static int validate_final_state(CcxParserState *state)
     if (!state->spec->has_static && !state->spec->has_dynamic &&
         !state->spec->has_frequency && !state->spec->has_buckle &&
         !state->spec->has_modal_dynamic && !state->spec->has_steady_state &&
-        !state->spec->has_heat) {
+        !state->spec->has_heat && !state->spec->has_coupled) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                       "分析步缺少 *STATIC、*DYNAMIC、*FREQUENCY、*BUCKLE、"
-                      "*MODAL DYNAMIC、*STEADY STATE DYNAMICS 或 "
-                      "*HEAT TRANSFER");
+                      "*MODAL DYNAMIC、*STEADY STATE DYNAMICS、*HEAT TRANSFER "
+                      "或 *COUPLED TEMPERATURE-DISPLACEMENT");
         return state->error->code;
     }
-    if (state->spec->step_amplitude != 0 && !state->spec->has_heat) {
+    if (state->spec->step_amplitude != 0 && !state->spec->has_heat &&
+        !state->spec->has_coupled) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "*STEP,AMPLITUDE 仅支持 *HEAT TRANSFER 分析");
+                      "*STEP,AMPLITUDE 仅支持 *HEAT TRANSFER 或 "
+                      "*COUPLED TEMPERATURE-DISPLACEMENT 分析");
         return state->error->code;
     }
     if (state->spec->thermal_network && !state->spec->has_heat) {
@@ -2462,6 +2481,12 @@ static int validate_final_state(CcxParserState *state)
     if (state->spec->has_heat &&
         ccx_analysis_validate_heat(state->model, state->spec,
                                    state->error) != CCX_OK) {
+        stamp_error_line(state);
+        return state->error->code;
+    }
+    if (state->spec->has_coupled &&
+        ccx_analysis_validate_coupled(state->model, state->spec,
+                                      state->error) != CCX_OK) {
         stamp_error_line(state);
         return state->error->code;
     }

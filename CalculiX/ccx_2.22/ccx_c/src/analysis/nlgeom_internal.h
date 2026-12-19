@@ -55,6 +55,7 @@ typedef struct CcxNlElementCache {
     ccx_int state_offset;                   /* 该单元在积分点历史数组中的起始偏移。 */
     const double *initial_strain;           /* 应力-free 激活保存的初始应变，6*积分点数。 */
     int small_strain;                       /* 是否采用小应变材料非线性运动学。 */
+    int legacy_thermal_stretch;             /* 1 表示三维大变形热弹性按旧程序 F-Theta 计算机械应变。 */
 } CcxNlElementCache;
 
 /*
@@ -119,6 +120,8 @@ typedef struct CcxNlWorkspace {
     double *temperature_change;             /* 各节点当前温度相对初始温度的变化。 */
     double *temperature_total;              /* 各节点当前总温度。 */
     int has_temperature;                    /* 是否读取了节点温度目标。 */
+    int temperature_direct;                 /* 1 表示直接使用 temperature_total 而不再按时间 ramp。 */
+    int prescribed_step;                    /* 1 表示无振幅指定位移按阶跃施加而非时间 ramp。 */
     int has_c3d8i;                          /* 模型是否包含 C3D8I 单元。 */
     int has_rigid_body;                     /* NLGEOM 下是否启用有限转动刚性体。 */
     double committed_time;                  /* 上一个收敛增量结束时的分析步时间。 */

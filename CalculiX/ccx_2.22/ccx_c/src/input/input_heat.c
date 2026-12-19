@@ -337,7 +337,7 @@ int handle_heat_transfer(CcxParserState *state, const CcxKeyword *keyword)
     if (state->spec->has_static || state->spec->has_dynamic ||
         state->spec->has_frequency || state->spec->has_buckle ||
         state->spec->has_modal_dynamic || state->spec->has_steady_state ||
-        state->spec->has_visco) {
+        state->spec->has_visco || state->spec->has_coupled) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*HEAT TRANSFER 不能与同一分析步的其他分析类型同时使用");
         return state->error->code;
@@ -457,6 +457,275 @@ int parse_heat_transfer_data(CcxParserState *state, char *fields[], int count)
     state->spec->heat_time_period = period;
     state->spec->heat_min_increment = minimum;
     state->spec->heat_max_increment = maximum;
+    state->spec->step_time = period;
+    return CCX_OK;
+}
+
+/*
+ * 处理 *COUPLED TEMPERATURE-DISPLACEMENT 关键字：支持单步瞬态线性热弹性
+ * 耦合分析及 DIRECT、STEADY STATE、SOLVER、DELTMX、ALPHA 选项解析。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK；位置、重复定义、分析与选项冲突或选项取值
+ * 非法返回相应错误码。
+ */
+int handle_coupled_temperature_displacement(CcxParserState *state,
+                                            const CcxKeyword *keyword)
+{
+    static const char *const allowed[] = {"DIRECT", "STEADY STATE",
+                                          "STEADYSTATE", "SOLVER", "DELTMX",
+                                          "ALPHA"};
+    const char *value;
+    char compact[64];
+    size_t compact_length;
+    const char *cursor;
+    int direct = 0;
+    int steady = 0;
+    int deltmx_seen = 0;
+    int alpha_seen = 0;
+    int solver_seen = 0;
+    double deltmx = 1.0e30;
+    double alpha = -0.05;
+    int status;
+    int i;
+
+    if (!state->spec->has_step || state->spec->step_closed) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*COUPLED TEMPERATURE-DISPLACEMENT 必须位于未结束的 "
+                      "*STEP 内");
+        return state->error->code;
+    }
+    if (state->spec->has_coupled) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "同一分析步中 *COUPLED TEMPERATURE-DISPLACEMENT "
+                      "重复定义");
+        return state->error->code;
+    }
+    if (state->spec->has_heat || state->spec->has_static ||
+        state->spec->has_dynamic || state->spec->has_frequency ||
+        state->spec->has_buckle || state->spec->has_modal_dynamic ||
+        state->spec->has_steady_state || state->spec->has_visco) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "同一分析步中 *COUPLED TEMPERATURE-DISPLACEMENT 与"
+                      "其他分析类型同时使用尚未支持");
+        return state->error->code;
+    }
+    status = validate_options(keyword, allowed,
+                              sizeof(allowed) / sizeof(allowed[0]), state);
+    if (status != CCX_OK) {
+        return status;
+    }
+    for (i = 0; i < keyword->option_count; ++i) {
+        const char *name = keyword->option_name[i];
+
+        value = keyword->option_value[i];
+        if (ccx_names_equal(name, "DIRECT")) {
+            if (*value == '\0' || ccx_names_equal(value, "YES")) {
+                direct = 1;
+            } else if (ccx_names_equal(value, "NO")) {
+                direct = 0;
+            } else {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*COUPLED TEMPERATURE-DISPLACEMENT 的 DIRECT "
+                              "只支持无值、YES 或 NO");
+                return state->error->code;
+            }
+        } else if (ccx_names_equal(name, "STEADY STATE") ||
+                   ccx_names_equal(name, "STEADYSTATE")) {
+            if (*value != '\0') {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*COUPLED TEMPERATURE-DISPLACEMENT 的 "
+                              "STEADY STATE 选项不接受取值");
+                return state->error->code;
+            }
+            steady = 1;
+        } else if (ccx_names_equal(name, "SOLVER")) {
+            if (*value == '\0') {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*COUPLED TEMPERATURE-DISPLACEMENT 的 SOLVER "
+                              "不能为空");
+                return state->error->code;
+            }
+            if (solver_seen) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*COUPLED TEMPERATURE-DISPLACEMENT 的 SOLVER "
+                              "重复给出");
+                return state->error->code;
+            }
+            solver_seen = 1;
+            compact_length = 0;
+            for (cursor = value; *cursor != '\0'; ++cursor) {
+                unsigned char ch = (unsigned char)*cursor;
+
+                if (isspace(ch)) {
+                    continue;
+                }
+                if (compact_length + 1 >= sizeof(compact)) {
+                    ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                                  "*COUPLED TEMPERATURE-DISPLACEMENT 的 "
+                                  "SOLVER 名称过长");
+                    return state->error->code;
+                }
+                compact[compact_length++] =
+                    (char)toupper((unsigned char)ch);
+            }
+            compact[compact_length] = '\0';
+            if (ccx_names_equal(compact, "SPOOLES")) {
+                snprintf(state->spec->coupled_solver,
+                         sizeof(state->spec->coupled_solver), "%s",
+                         "SPOOLES");
+            } else if (ccx_names_equal(compact, "ITERATIVESCALING")) {
+                snprintf(state->spec->coupled_solver,
+                         sizeof(state->spec->coupled_solver), "%s",
+                         "ITERATIVE SCALING");
+            } else if (ccx_names_equal(compact, "ITERATIVECHOLESKY")) {
+                snprintf(state->spec->coupled_solver,
+                         sizeof(state->spec->coupled_solver), "%s",
+                         "ITERATIVE CHOLESKY");
+            } else {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                              "*COUPLED TEMPERATURE-DISPLACEMENT 的 SOLVER "
+                              "选项不支持：%s", value);
+                return state->error->code;
+            }
+        } else if (ccx_names_equal(name, "DELTMX")) {
+            if (deltmx_seen) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*COUPLED TEMPERATURE-DISPLACEMENT 的 DELTMX "
+                              "重复给出");
+                return state->error->code;
+            }
+            deltmx_seen = 1;
+            if (!ccx_parse_double(value, &deltmx) || !isfinite(deltmx) ||
+                !(deltmx > 0.0)) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*COUPLED TEMPERATURE-DISPLACEMENT 的 DELTMX "
+                              "必须为正的有限数");
+                return state->error->code;
+            }
+        } else if (ccx_names_equal(name, "ALPHA")) {
+            if (alpha_seen) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*COUPLED TEMPERATURE-DISPLACEMENT 的 ALPHA "
+                              "重复给出");
+                return state->error->code;
+            }
+            alpha_seen = 1;
+            if (!ccx_parse_double(value, &alpha) || !isfinite(alpha)) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*COUPLED TEMPERATURE-DISPLACEMENT 的 ALPHA "
+                              "必须为有限数");
+                return state->error->code;
+            }
+            if (alpha < -1.0 / 3.0) {
+                alpha = -1.0 / 3.0;
+            } else if (alpha > 0.0) {
+                alpha = 0.0;
+            }
+        }
+    }
+    state->spec->has_coupled = 1;
+    state->spec->coupled_steady_state = steady ? 1 : 0;
+    state->spec->coupled_direct = direct ? 1 : 0;
+    state->spec->coupled_initial_increment = 1.0;
+    state->spec->coupled_time_period = 1.0;
+    state->spec->coupled_min_increment = 1.0e-6;
+    state->spec->coupled_max_increment = 1.0e30;
+    state->spec->coupled_deltmx = deltmx;
+    state->spec->coupled_alpha = alpha;
+    if (state->spec->coupled_solver[0] == '\0') {
+        snprintf(state->spec->coupled_solver,
+                 sizeof(state->spec->coupled_solver), "%s", "SPOOLES");
+    }
+    state->spec->step_time = 1.0;
+    begin_block(state, BLOCK_COUPLED_TEMPERATURE_DISPLACEMENT);
+    return CCX_OK;
+}
+
+/*
+ * 解析 *COUPLED TEMPERATURE-DISPLACEMENT 数据行：初始增量、总时间及可选
+ * 最小/最大增量；缺省最小增量按旧程序取 min(tinc,1e-6*tper)，最大增量
+ * 缺省 1e30；DIRECT 固定增量时保留给定增量，不作自适应默认替换。
+ * state：解析器状态；fields：数据字段；count：字段数量。
+ * 返回值：成功返回 CCX_OK；字段数量或时间参数非法返回相应错误码。
+ */
+int parse_coupled_temperature_displacement_data(CcxParserState *state,
+                                                char *fields[], int count)
+{
+    double initial;
+    double period;
+    double minimum;
+    double maximum;
+
+    if (state->block_data_count >= 1) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*COUPLED TEMPERATURE-DISPLACEMENT 最多允许一行数据");
+        return state->error->code;
+    }
+    if (count < 2 || count > 4) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*COUPLED TEMPERATURE-DISPLACEMENT 数据行需要 2 到 4 "
+                      "个字段（初始增量,总时间[,最小增量,最大增量]）");
+        return state->error->code;
+    }
+    if (!ccx_parse_double(fields[0], &initial) || !isfinite(initial) ||
+        !(initial > 0.0)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*COUPLED TEMPERATURE-DISPLACEMENT 初始增量必须为正的"
+                      "有限数");
+        return state->error->code;
+    }
+    if (!ccx_parse_double(fields[1], &period) || !isfinite(period) ||
+        !(period > 0.0)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*COUPLED TEMPERATURE-DISPLACEMENT 分析步总时间必须为"
+                      "正的有限数");
+        return state->error->code;
+    }
+    if (initial > period) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*COUPLED TEMPERATURE-DISPLACEMENT 初始增量不能大于"
+                      "分析步总时间");
+        return state->error->code;
+    }
+    minimum = initial < 1.0e-6 * period ? initial : 1.0e-6 * period;
+    maximum = 1.0e30;
+    if (count >= 3 && fields[2][0] != '\0') {
+        if (!ccx_parse_double(fields[2], &minimum) || !isfinite(minimum) ||
+            minimum < 0.0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*COUPLED TEMPERATURE-DISPLACEMENT 最小增量必须为"
+                          "非负有限数");
+            return state->error->code;
+        }
+        if (minimum == 0.0) {
+            minimum = initial < 1.0e-6 * period ? initial : 1.0e-6 * period;
+        }
+    }
+    if (count >= 4 && fields[3][0] != '\0') {
+        if (!ccx_parse_double(fields[3], &maximum) || !isfinite(maximum) ||
+            maximum < 0.0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*COUPLED TEMPERATURE-DISPLACEMENT 最大增量必须为"
+                          "非负有限数");
+            return state->error->code;
+        }
+        if (maximum == 0.0) {
+            maximum = 1.0e30;
+        }
+    }
+    if (maximum < minimum) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*COUPLED TEMPERATURE-DISPLACEMENT 最大增量不能小于"
+                      "最小增量");
+        return state->error->code;
+    }
+    if (!state->spec->coupled_direct && initial > maximum) {
+        initial = maximum;
+    }
+    state->spec->coupled_initial_increment = initial;
+    state->spec->coupled_time_period = period;
+    state->spec->coupled_min_increment = minimum;
+    state->spec->coupled_max_increment = maximum;
     state->spec->step_time = period;
     return CCX_OK;
 }

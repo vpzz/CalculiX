@@ -633,3 +633,11 @@
 - `*STATIC,SOLVER=名称`：`handle_static` 允许 `DIRECT` 与 `SOLVER`；`SOLVER` 去空白与大小写后仅接受 `SPOOLES`、`ITERATIVESCALING`/`ITERATIVE SCALING`、`ITERATIVECHOLESKY`/`ITERATIVE CHOLESKY`，保存规范化名称；空值（关键字选项语法）、重复选项、未知/不支持名称明确报错；`DIRECT=非空值` 既有报错保持。
 - `*CONTACT PRINT,NSET=名称`：新增 `NSET` 为允许选项，与既有 `SET` 同为节点集过滤，二者同时给出报“不能同时给出”，空/不存在节点集报错；`FREQUENCY`、`SLAVE`、`MASTER`、`TOTALS` 既有语义保持。
 - 多步 NLGEOM 接触 `*AMPLITUDE`/载荷：`*CLOAD`/`*DLOAD,AMPLITUDE=` 在两步至五步 NLGEOM 接触静力中接受（`*DLOAD` 仍仅实体面压力 `P1..P6`，多步 `LOAD CASE` 仍拒绝）；`*AMPLITUDE` 定义仍仅步前，支持常量/线性/多段表与 `TIME=STEP TIME`（默认）/`TIME=TOTAL TIME`；空振幅曲线解析报“缺少数据行”；无线接触多步静力仍拒绝 `*AMPLITUDE`。
+
+## 阶段155 `*COUPLED TEMPERATURE-DISPLACEMENT` 与耦合步边界/输出
+
+- `*COUPLED TEMPERATURE-DISPLACEMENT[,DIRECT][,STEADY STATE|STEADYSTATE][,SOLVER=名称][,DELTMX=值][,ALPHA=值]`：仅位于未结束 `*STEP`，同一分析步重复或与静力/动力/频率/屈曲/模态动力/稳态频响/热传导/`*VISCO` 同用明确报错；`SOLVER` 去空白大小写后接受 `SPOOLES`、`ITERATIVE SCALING`、`ITERATIVE CHOLESKY`（其他值/空值/重复报错）；`DELTMX` 必须正有限（默认 1e30）；`ALPHA` 必须有限并限制到 [-1/3,0]（默认 -0.05）；`DIRECT` 接受无值/YES/NO。
+- 数据行恰好 2～4 字段（初始增量,总时间[,最小增量,最大增量]）：缺行、少/多字段、非正初始/总时间、初始大于总时间、负/非有限最小最大、最大小于最小明确报错；最小增量缺省/0 按旧程序 `min(tinc,1e-6*tper)`，最大缺省/0 为 `1e30`；非 DIRECT 时初始增量大于最大增量截断到最大，DIRECT 保持给定初始增量；步时间记录为总时间。
+- 耦合步 `*BOUNDARY` 支持自由度为机械 1～6（平动/转动约束按既有自由度掩码）或 11（温度边界），`OP=NEW` 同时清除机械与热边界；带 `AMPLITUDE` 的机械边界拒绝；`*INITIAL CONDITIONS,TYPE=TEMPERATURE` 初温必需（缺失报“尚未支持”，保持阶段138/153兼容）；无温度边界报“缺少温度边界”。
+- 耦合步允许 `*CONTACT PRINT`（CDIS/CSTRESS 打印请求），保留旧错误文案“*CONTACT PRINT 必须位于未结束的静力分析步内”；`*STEP,AMPLITUDE=RAMP`、机械 `*CLOAD/*DLOAD`、机械/热载荷、*TEMPERATURE、初始应力/初始塑性应变、其他打印/文件请求、绑定/预紧/刚性体/耦合/变换/MPC/方程均明确拒绝。
+- `STEADY STATE`/`STEADYSTATE` 选项在解析阶段保存标志并允许完成解析（正例可检查 `coupled_steady_state`），求解入口 `ccx_analyze_coupled` 明确报“耦合温度-位移 STEADY STATE 稳态分析尚未支持”。

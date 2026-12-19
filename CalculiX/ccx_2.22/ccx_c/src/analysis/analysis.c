@@ -23,6 +23,12 @@ void ccx_analysis_spec_init(CcxAnalysisSpec *spec)
     spec->static_time_period = 1.0;
     spec->static_min_increment = 1.0e-6;
     spec->static_max_increment = 1.0;
+    spec->coupled_alpha = -0.05;
+    spec->coupled_initial_increment = 1.0;
+    spec->coupled_time_period = 1.0;
+    spec->coupled_min_increment = 1.0e-6;
+    spec->coupled_max_increment = 1.0e30;
+    spec->coupled_deltmx = 1.0e30;
     spec->dynamic_alpha = -0.05;
     spec->dynamic_initial_increment = 1.0;
     spec->dynamic_time_period = 1.0;
