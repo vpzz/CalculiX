@@ -112,6 +112,9 @@ int main(int argc, char *argv[])
     test_stage141_linear_meanrot();
     test_stage141_nlgeom_meanrot();
     test_stage141_nlgeom_rejections();
+    test_stage145_two_step_solid_continuation();
+    test_stage145_two_step_load_change();
+    test_stage145_dist_unilateral_constraint();
     if (g_nl_failures == 0) {
         printf("几何非线性测试通过：%d 项检查\n", g_nl_checks);
     } else {

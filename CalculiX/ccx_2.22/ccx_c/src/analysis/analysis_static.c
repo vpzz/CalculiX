@@ -520,6 +520,16 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
     int any_temperature;
     CcxSolverInfo solver_info;
 
+    if (spec->static_two_step_nlgeom) {
+        CcxStaticResult first_result;
+        int two_step_status;
+
+        ccx_static_result_init(&first_result);
+        two_step_status = ccx_analyze_geometric_static_two_step(
+            model, spec, &first_result, result, error);
+        ccx_static_result_free(&first_result);
+        return two_step_status;
+    }
     if (model->initial_plastic_strain_defined ||
         model->initial_plastic_strain_count > 0 ||
         spec->initial_strain_increase_count > 0) {

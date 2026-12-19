@@ -195,6 +195,21 @@ int main(int argc, char *argv[])
                "，稳态热传导自由方程 %" PRId64 "\n",
                model.node_count, model.element_count, model.material_count,
                heat_result.free_dof_count);
+    } else if (spec.static_two_step_nlgeom) {
+        status = ccx_analyze_geometric_static_two_step(
+            &model, &spec, &result, &second_result, &error);
+        if (status != CCX_OK) {
+            goto failed;
+        }
+        status = ccx_output_write_geometric_two_step_results(
+            &model, &spec, &result, &second_result, output_base, &error);
+        if (status != CCX_OK) {
+            goto failed;
+        }
+        printf("ccx_c: 节点 %" PRId64 "，单元 %" PRId64 "，材料 %" PRId64
+               "，两步几何非线性静力增量 %" PRId64 "/%" PRId64 "\n",
+               model.node_count, model.element_count, model.material_count,
+               result.increment_count, second_result.increment_count);
     } else if (spec.static_two_step) {
         status = ccx_analyze_static_two_step(&model, &spec, &result,
                                              &second_result, &error);

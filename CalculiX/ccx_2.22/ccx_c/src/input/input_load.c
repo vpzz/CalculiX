@@ -406,6 +406,7 @@ static int apply_cload_node(CcxParserState *state, ccx_int node_index,
                             int dof, double value)
 {
     ccx_int coupling_index;
+    ccx_int load_index;
     int status;
 
     coupling_index = ccx_model_find_distributing_coupling_by_ref(
@@ -416,6 +417,19 @@ static int apply_cload_node(CcxParserState *state, ccx_int node_index,
             state->load_amplitude, state->load_case, state->error);
         stamp_error_line(state);
         return status;
+    }
+    if (state->spec->nlgeom) {
+        for (load_index = 0; load_index < state->model->load_count;
+             ++load_index) {
+            CcxLoad *load = &state->model->loads[load_index];
+
+            if (load->node_index == node_index && load->dof == dof &&
+                load->load_case == state->load_case) {
+                load->value = value;
+                load->amplitude_index = state->load_amplitude;
+                return CCX_OK;
+            }
+        }
     }
     status = ccx_model_add_load_case(state->model, node_index, dof, value,
                                      state->load_case, state->error);
@@ -1491,6 +1505,11 @@ int handle_temperature(CcxParserState *state,
                       "两步线性静力不支持温度载荷");
         return state->error->code;
     }
+    if (state->spec->static_two_step_nlgeom) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "两步几何非线性静力不支持温度载荷");
+        return state->error->code;
+    }
     status = validate_options(keyword, NULL, 0, state);
     if (status != CCX_OK) {
         return status;
@@ -1528,6 +1547,11 @@ int handle_dload(CcxParserState *state, const CcxKeyword *keyword)
                       "*DLOAD 必须位于未结束的 *STATIC、*DYNAMIC 或 "
                       "*BUCKLE、*MODAL DYNAMIC 或 *STEADY STATE DYNAMICS "
                       "分析步内");
+        return state->error->code;
+    }
+    if (state->spec->static_two_step_nlgeom) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "两步几何非线性静力暂不支持分布载荷");
         return state->error->code;
     }
     status = validate_options(keyword, allowed,

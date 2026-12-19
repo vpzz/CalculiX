@@ -1959,7 +1959,8 @@ static int validate_final_state(CcxParserState *state)
         return state->error->code;
     }
     if (state->spec->has_preload && state->spec->preload_nlgeom &&
-        !(state->spec->has_frequency || state->spec->has_modal_dynamic)) {
+        !(state->spec->has_frequency || state->spec->has_modal_dynamic ||
+          state->spec->static_two_step_nlgeom)) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                       "NLGEOM 静力预载步后仅支持 *FREQUENCY 或扰动 "
                       "*MODAL DYNAMIC 分析步");

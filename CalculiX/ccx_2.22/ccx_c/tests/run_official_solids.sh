@@ -115,3 +115,14 @@ for CASE in beammrlin beammr beammrco; do
     python3 "$SCRIPT_DIR/compare_solid_examples.py" "$CASE" \
         "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
 done
+
+# 阶段145：两步几何非线性静力延续与 *MPC,DIST 官方算例。
+OUTPUT_DIR="$PROJECT_DIR/tests/output/solids/dist"
+rm -rf "$OUTPUT_DIR"
+mkdir -p "$OUTPUT_DIR"
+(
+    cd "$OUTPUT_DIR"
+    "$CCX_C" "$OFFICIAL_TEST_DIR/dist.inp" > run.log
+)
+python3 "$SCRIPT_DIR/compare_solid_examples.py" dist \
+    "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"

@@ -560,7 +560,7 @@ static int nl_validate_geometry(const CcxModel *model,
  * 释放几何非线性求解工作区拥有的全部数组并清零。
  * workspace：待释放工作区。
  */
-static void nl_workspace_free(CcxNlWorkspace *workspace)
+void nl_workspace_free(CcxNlWorkspace *workspace)
 {
     ccx_int i;
 
@@ -757,8 +757,8 @@ static void nl_set_truss3_stabilization(CcxNlWorkspace *workspace,
  * workspace：待初始化工作区；model：模型；spec：分析请求；error：错误对象。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
  */
-static int nl_workspace_init(CcxNlWorkspace *workspace, const CcxModel *model,
-                             const CcxAnalysisSpec *spec, CcxError *error)
+int nl_workspace_init(CcxNlWorkspace *workspace, const CcxModel *model,
+                      const CcxAnalysisSpec *spec, CcxError *error)
 {
     size_t i;
     int a;
@@ -1234,10 +1234,10 @@ static int nl_model_has_t3d3(const CcxModel *model)
  * out_u：成功时输出收敛位移；iteration_count：输出本次迭代次数；error：错误对象。
  * 返回值：成功返回 CCX_OK，不收敛或矩阵奇异返回相应错误码。
  */
-static int nl_solve_increment(CcxNlWorkspace *workspace,
-                              double target_time, const double *start_u,
-                              double *out_u, int *iteration_count,
-                              CcxError *error)
+int nl_solve_increment(CcxNlWorkspace *workspace,
+                       double target_time, const double *start_u,
+                       double *out_u, int *iteration_count,
+                       CcxError *error)
 {
     int max_iterations = 30;
     int iteration;
@@ -1433,9 +1433,9 @@ static double nl_next_amplitude_breakpoint(const CcxNlWorkspace *workspace,
  * iterations：本次增量迭代次数；residual：自由方程残差范数；error：错误对象。
  * 返回值：成功返回 CCX_OK，内存不足返回 CCX_ERR_MEMORY。
  */
-static int nl_record_history(CcxNlWorkspace *workspace, ccx_int increment,
-                             double time, ccx_int iterations,
-                             double residual, CcxError *error)
+int nl_record_history(CcxNlWorkspace *workspace, ccx_int increment,
+                      double time, ccx_int iterations,
+                      double residual, CcxError *error)
 {
     ccx_int new_capacity;
 
@@ -1485,10 +1485,10 @@ static int nl_record_history(CcxNlWorkspace *workspace, ccx_int increment,
  * 返回值：成功返回 CCX_OK，材料更新或装配失败返回相应错误码。
  * 只有完整装配成功后才复制历史数组，失败时保留增量前的已提交状态。
  */
-static int nl_commit_trial_history(CcxNlWorkspace *workspace,
-                                   const double *u_free, double time,
-                                   double *committed_residual,
-                                   CcxError *error)
+int nl_commit_trial_history(CcxNlWorkspace *workspace,
+                            const double *u_free, double time,
+                            double *committed_residual,
+                            CcxError *error)
 {
     double residual_norm = 0.0;
     int status;
@@ -1839,6 +1839,10 @@ int ccx_analyze_geometric_static(const CcxModel *model,
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "梁截面非零 OFFSET1/OFFSET2 暂不支持几何、材料或接触非线性组合");
         return error->code;
+    }
+    if (nl_model_has_dist_mpc(model) && spec->step_count == 1 &&
+        !spec->preload_from_static) {
+        return nl_analyze_dist_single_step(model, spec, result, error);
     }
     status = nl_workspace_init(&workspace, model, spec, error);
     if (status != CCX_OK) {

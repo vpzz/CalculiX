@@ -236,5 +236,8 @@ void test_stage140_nlgeom_straight_plane(void);
 void test_stage141_linear_meanrot(void);
 void test_stage141_nlgeom_meanrot(void);
 void test_stage141_nlgeom_rejections(void);
+void test_stage145_two_step_solid_continuation(void);
+void test_stage145_two_step_load_change(void);
+void test_stage145_dist_unilateral_constraint(void);
 
 #endif /* TEST_NLGEOM_COMMON_H */

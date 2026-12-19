@@ -138,7 +138,7 @@ void test_stage140_mpc_parser_errors(void)
         {"s140_unknown_label.inp", S140_MPC_ERR("*MPC\nFOO,1,5\n"), "未知"},
         {"s140_meanrot.inp", S140_MPC_ERR("*MPC\nMEANROT,1,5\n"),
          "节点数量"},
-        {"s140_dist.inp", S140_MPC_ERR("*MPC\nDIST,1,5\n"), "尚未支持"},
+        {"s140_dist.inp", S140_MPC_ERR("*MPC\nDIST,1,5\n"), "7 个节点"},
         {"s140_user.inp", S140_MPC_ERR("*MPC\nUSER,1,5\n"), "尚未支持"},
         {"s140_cyclic.inp", S140_MPC_ERR("*MPC\nCYCLIC,1,5\n"), "尚未支持"},
         {"s140_option.inp", S140_MPC_ERR("*MPC,FOO\nBEAM,1,5\n"), "选项"},

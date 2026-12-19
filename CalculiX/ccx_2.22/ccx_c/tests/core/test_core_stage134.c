@@ -201,8 +201,8 @@ void test_stage134_two_static_parser_errors(void)
          S134_PREFIX S134_STEP1 "*STEP\n*VISCO,CETOL=1e-4\n*END STEP\n",
          "*VISCO"},
         {"stage134_nlgeom_first_step.inp",
-         S134_PREFIX "*STEP,NLGEOM\n*STATIC\n*END STEP\n"
-         S134_STEP2_STATIC "*END STEP\n", "几何非线性"},
+         S134_PREFIX S134_STEP1 "*STEP,NLGEOM\n*STATIC\n*END STEP\n",
+         "几何非线性"},
         {"stage134_third_static_step.inp",
          S134_PREFIX S134_STEP1 S134_STEP2_STATIC "*END STEP\n"
          "*STEP\n*STATIC\n*END STEP\n", "不支持第三个分析步"}

@@ -73,6 +73,16 @@ void ccx_static_result_free(CcxStaticResult *result)
     free(result->dynamic_element_internal_energy);
     free(result->dynamic_element_kinetic_energy);
     free(result->dynamic_element_volume);
+    if (result->nl_snapshots != NULL) {
+        ccx_int snapshot_index;
+
+        for (snapshot_index = 0; snapshot_index < result->nl_snapshot_count;
+             ++snapshot_index) {
+            ccx_static_result_free(&result->nl_snapshots[snapshot_index]);
+        }
+        free(result->nl_snapshots);
+    }
+    free(result->nl_snapshot_times);
     ccx_static_result_init(result);
 }
 

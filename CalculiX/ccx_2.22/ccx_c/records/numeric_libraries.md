@@ -1067,3 +1067,7 @@
 
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；仍仅使用既有 SPOOLES 稀疏对称求解器与 C 标准库 `math.h`（`sqrt/fabs/isfinite`）；无新增生产 `.c` 文件（仅修改既有热/输入源文件），比较脚本修改仅使用 Python 标准库。
 - 内存与所有权：`CcxThermalFilm` 新增标量 `forced` 与 `ambient_node_index`，`CcxAnalysisSpec` 新增标量 `thermal_network`，无新增动态所有权；强制薄膜记录与普通记录复用既有 `thermal_films` 数组容量管理/释放路径；瞬态载荷组装仅新增只读节点温度指针参数，不引入临时堆分配；索引/计数 64 位整数、实数 double、字节数 `size_t`。
+
+## 阶段145 数值库说明
+
+- 本阶段未新增外部数值库：两步几何非线性静力与 `*MPC,DIST` 全部复用现有 SPOOLES 稀疏/稠密线性求解与既有 ARPACK 接口（未新增调用），DIST 激活/自由工作区切换、Newton 迭代与结果快照均为新 C11 代码，仅依赖标准数学库 `libm`；未引入线程/OpenMP 或其它数值库。

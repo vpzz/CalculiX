@@ -2749,6 +2749,8 @@ int ccx_analysis_validate_mpc(const CcxModel *model,
     int has_tied_interaction = 0;
     int meanrot_count = 0;
     int other_mpc_count = 0;
+    int dist_count = 0;
+    int two_step_nlgeom_ok;
 
     if (model == NULL || spec == NULL || error == NULL) {
         if (error != NULL) {
@@ -2769,6 +2771,21 @@ int ccx_analysis_validate_mpc(const CcxModel *model,
         } else if (kind >= CCX_MPC_CONSTRAINT_BEAM &&
                    kind <= CCX_MPC_CONSTRAINT_PLANE) {
             ++other_mpc_count;
+        } else if (kind == CCX_MPC_CONSTRAINT_DIST) {
+            ++dist_count;
+        }
+    }
+    if (dist_count > 0) {
+        if (dist_count != 1) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "DIST *MPC 仅支持单一定义");
+            return error->code;
+        }
+        if (meanrot_count > 0 || other_mpc_count > 0) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "DIST *MPC 不支持与 BEAM/STRAIGHT/PLANE/MEANROT "
+                          "或其他 *MPC 组合");
+            return error->code;
         }
     }
     if (meanrot_count > 0) {
@@ -2784,11 +2801,16 @@ int ccx_analysis_validate_mpc(const CcxModel *model,
             return error->code;
         }
     }
+    two_step_nlgeom_ok = (dist_count > 0 && spec->static_two_step_nlgeom &&
+                          spec->step_count == 2 && spec->has_preload &&
+                          spec->preload_from_static && spec->nlgeom) ? 1 : 0;
     if (!spec->has_static || spec->has_dynamic || spec->has_frequency ||
         spec->has_buckle || spec->has_modal_dynamic ||
         spec->has_steady_state || spec->has_visco || spec->has_heat ||
-        spec->perturbation || spec->has_preload || spec->static_two_step ||
-        spec->step_count != 1 || spec->dynamic_explicit) {
+        spec->perturbation || spec->static_two_step ||
+        spec->dynamic_explicit || spec->step_count > 2 ||
+        ((spec->has_preload || spec->step_count != 1) &&
+         !two_step_nlgeom_ok)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "几何 *MPC 仅支持单分析步静态或 NLGEOM "
                       "静力分析，不支持动力、模态、屈曲、稳态、热、"
@@ -2823,9 +2845,10 @@ int ccx_analysis_validate_mpc(const CcxModel *model,
                       "*TRANSFORM、接触或绑定组合");
         return error->code;
     }
-    if (meanrot_count > 0 && model->equation_count != 1) {
+    if ((meanrot_count > 0 || dist_count > 0) &&
+        model->equation_count != 1) {
         ccx_error_set(error, CCX_ERR_MODEL, 0,
-                      "MEANROT *MPC 需要且只能生成一个约束方程");
+                      "MEANROT/DIST *MPC 需要且只能生成一个约束方程");
         return error->code;
     }
     for (i = 0; i < (size_t)model->equation_count; ++i) {
@@ -2843,6 +2866,12 @@ int ccx_analysis_validate_mpc(const CcxModel *model,
             if (equation->mpc_kind != CCX_MPC_CONSTRAINT_MEANROT) {
                 ccx_error_set(error, CCX_ERR_MODEL, 0,
                               "MEANROT *MPC 方程类型无效");
+                return error->code;
+            }
+        } else if (dist_count > 0) {
+            if (equation->mpc_kind != CCX_MPC_CONSTRAINT_DIST) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "DIST *MPC 方程类型无效");
                 return error->code;
             }
         } else if (equation->mpc_kind < CCX_MPC_CONSTRAINT_BEAM ||
@@ -2940,6 +2969,36 @@ int ccx_analysis_validate_mpc(const CcxModel *model,
             if (!(norm >= 1.0e-10)) {
                 ccx_error_set(error, CCX_ERR_MODEL, 0,
                               "MEANROT *MPC 转轴向量长度为零或退化");
+                return error->code;
+            }
+            continue;
+        }
+        if (definition->kind == CCX_MPC_CONSTRAINT_DIST) {
+            ccx_int node_a;
+            ccx_int node_b;
+            ccx_int node_c;
+
+            if (definition->node_indices == NULL ||
+                definition->node_count != 3 ||
+                definition->axis_node_index < 0 ||
+                definition->axis_node_index >= model->node_count ||
+                definition->jmax < 0 || definition->jmax > 2 ||
+                !(definition->reference_length > 0.0) ||
+                !isfinite(definition->reference_length)) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "DIST *MPC 约束定义结构无效");
+                return error->code;
+            }
+            node_a = definition->node_indices[0];
+            node_b = definition->node_indices[1];
+            node_c = definition->node_indices[2];
+            if (node_a < 0 || node_a >= model->node_count ||
+                node_b < 0 || node_b >= model->node_count ||
+                node_c < 0 || node_c >= model->node_count ||
+                node_a == node_b || node_c == node_a || node_c == node_b ||
+                node_c != definition->axis_node_index) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "DIST *MPC 节点或虚拟节点 C 无效");
                 return error->code;
             }
             continue;

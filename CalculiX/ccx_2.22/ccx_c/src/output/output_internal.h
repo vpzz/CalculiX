@@ -48,6 +48,13 @@ int write_frd_two_static_file(const CcxModel *model,
                               const CcxAnalysisSpec *second_spec,
                               const CcxStaticResult *second_result,
                               FILE *file, CcxError *error);
+int write_frd_nlgeom_two_step_file(const CcxModel *model,
+                                   const CcxAnalysisSpec *first_spec,
+                                   const CcxStaticResult *first_result,
+                                   const CcxAnalysisSpec *second_spec,
+                                   const CcxStaticResult *second_result,
+                                   double first_period, FILE *file,
+                                   CcxError *error);
 int dynamic_output_due(ccx_int increment, ccx_int final_increment, int frequency);
 int write_frd_dynamic_file(const CcxModel *model, const CcxAnalysisSpec *spec, const CcxStaticResult *result, FILE *file, CcxError *error);
 int ccx_frd_build_selection(const CcxModel *model, const char *nset_name,
@@ -87,6 +94,11 @@ int write_dat_contact_extended(const CcxModel *model,
                                const CcxStaticResult *result, FILE *file,
                                CcxError *error);
 int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec, const CcxStaticResult *result, FILE *file, CcxError *error);
+int write_dat_nlgeom_increments(const CcxModel *model,
+                                const CcxAnalysisSpec *spec,
+                                const CcxStaticResult *result, FILE *file,
+                                double time_offset, int step_number,
+                                CcxError *error);
 int write_dat_dynamic_file(const CcxModel *model, const CcxAnalysisSpec *spec, const CcxStaticResult *result, FILE *file, CcxError *error);
 int eigen_mode_output_due(ccx_int mode_index, double frequency);
 int write_dat_eigen_mode(const CcxModel *model, const CcxAnalysisSpec *spec, const CcxEigenResult *result, ccx_int mode, FILE *file, CcxError *error);

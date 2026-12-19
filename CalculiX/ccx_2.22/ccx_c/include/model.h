@@ -534,7 +534,8 @@ typedef enum CcxMpcConstraintKind {
     CCX_MPC_CONSTRAINT_BEAM = 1,      /* *MPC,BEAM 两个节点保持初始距离。 */
     CCX_MPC_CONSTRAINT_STRAIGHT = 2,  /* *MPC,STRAIGHT 节点保持在直线上。 */
     CCX_MPC_CONSTRAINT_PLANE = 3,     /* *MPC,PLANE 节点保持在平面上。 */
-    CCX_MPC_CONSTRAINT_MEANROT = 4    /* *MPC,MEANROT 节点云平均转动约束。 */
+    CCX_MPC_CONSTRAINT_MEANROT = 4,   /* *MPC,MEANROT 节点云平均转动约束。 */
+    CCX_MPC_CONSTRAINT_DIST = 5       /* *MPC,DIST 两节点距离上限单边约束。 */
 } CcxMpcConstraintKind;
 
 /*

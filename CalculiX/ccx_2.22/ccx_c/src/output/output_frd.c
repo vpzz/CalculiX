@@ -1573,6 +1573,74 @@ int write_frd_two_static_file(const CcxModel *model,
 }
 
 /*
+ * 写出两步几何非线性静力 FRD 文件：网格只写一次，随后按每一步的各收敛
+ * 增量快照写出带累计时间的步长头与结果块。
+ * model：模型；first_spec、second_spec：两步分析请求副本；first_result、
+ * second_result：两步结果；first_period：第一分析步时间周期；file：输出
+ * 文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int write_frd_nlgeom_two_step_file(const CcxModel *model,
+                                   const CcxAnalysisSpec *first_spec,
+                                   const CcxStaticResult *first_result,
+                                   const CcxAnalysisSpec *second_spec,
+                                   const CcxStaticResult *second_result,
+                                   double first_period, FILE *file,
+                                   CcxError *error)
+{
+    const CcxStaticResult *results[2] = {first_result, second_result};
+    const CcxAnalysisSpec *specs[2] = {first_spec, second_spec};
+    int step_index;
+    int status;
+
+    status = write_frd_mesh(model, file, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    for (step_index = 0; step_index < 2; ++step_index) {
+        const CcxStaticResult *result = results[step_index];
+        double offset = (step_index == 0) ? 0.0 : first_period;
+        ccx_int count = result->nl_snapshot_count;
+        ccx_int k;
+
+        if (count <= 0 || result->nl_snapshots == NULL ||
+            result->nl_snapshot_times == NULL) {
+            CcxAnalysisSpec local = *specs[step_index];
+
+            local.step_time = offset + local.step_time;
+            status = write_frd_static_checks(model, &local, result, error);
+            if (status == CCX_OK) {
+                status = write_frd_static_blocks(model, &local, result, file,
+                                                 error);
+            }
+            if (status != CCX_OK) {
+                return status;
+            }
+            continue;
+        }
+        for (k = 0; k < count; ++k) {
+            CcxAnalysisSpec local = *specs[step_index];
+
+            local.step_time = offset + result->nl_snapshot_times[k];
+            status = write_frd_static_checks(
+                model, &local, &result->nl_snapshots[k], error);
+            if (status == CCX_OK) {
+                status = write_frd_static_blocks(
+                    model, &local, &result->nl_snapshots[k], file, error);
+            }
+            if (status != CCX_OK) {
+                return status;
+            }
+        }
+    }
+    if (write_text(file, " 9999\n") == EOF) {
+        ccx_error_set(error, CCX_ERR_IO, 0, "写入 FRD 结束标记失败");
+        return error->code;
+    }
+    return CCX_OK;
+}
+
+/*
  * 写出动力学时间快照对应的 FRD 步长记录头。
  * model：模型；increment：增量序号；time：分析步时间；file：输出文件；
  * error：错误对象。返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。

@@ -17,6 +17,12 @@ int ccx_output_write_two_static_results(const CcxModel *model,
                                         const CcxStaticResult *second,
                                         const char *output_base,
                                         CcxError *error);
+int ccx_output_write_geometric_two_step_results(const CcxModel *model,
+                                                const CcxAnalysisSpec *spec,
+                                                const CcxStaticResult *first,
+                                                const CcxStaticResult *second,
+                                                const char *output_base,
+                                                CcxError *error);
 int ccx_output_write_eigen_results(const CcxModel *model,
                                    const CcxAnalysisSpec *spec,
                                    const CcxEigenResult *result,

@@ -40,7 +40,8 @@ static int mpc_append_node(CcxParserState *state, ccx_int node_index,
                       "*MPC 引用了不存在的节点");
         return error->code;
     }
-    if (!ccx_names_equal(state->mpc_label, "MEANROT")) {
+    if (!ccx_names_equal(state->mpc_label, "MEANROT") &&
+        !ccx_names_equal(state->mpc_label, "DIST")) {
         for (i = 0; i < state->mpc_node_count; ++i) {
             if (state->mpc_nodes[i] == node_index) {
                 ccx_error_set(error, CCX_ERR_INPUT, state->line,
@@ -846,6 +847,128 @@ static int finish_mpc_meanrot(CcxParserState *state, CcxError *error)
 }
 
 /*
+ * 完成 DIST *MPC：校验前三个字段为重复节点 A、随后三个为重复节点 B、
+ * 最后为虚拟节点 C，按节点 C 的第一坐标绝对值确定距离上限 d，并以
+ * 节点 A 沿初始距离主导方向的分量作为依赖自由度生成初始线性化方程。
+ * state：解析器状态；error：错误对象。
+ * 返回值：成功返回 CCX_OK；节点重复模式、虚拟节点、距离上限或已有 MPC
+ * 组合错误返回相应错误码。
+ */
+static int finish_mpc_dist(CcxParserState *state, CcxError *error)
+{
+    const CcxModel *model = state->model;
+    ccx_int node_a;
+    ccx_int node_b;
+    ccx_int node_c;
+    const double *xa;
+    const double *xb;
+    double delta[3];
+    double length;
+    double scale;
+    double limit;
+    int jmax = 0;
+    int j;
+    ccx_int definition_index;
+    ccx_int group;
+    CcxMpcTerm terms[6];
+    int term_index = 0;
+    int status;
+
+    if (state->mpc_node_count != 7) {
+        ccx_error_set(error, CCX_ERR_INPUT, state->mpc_line,
+                      "*MPC,DIST 需要 7 个节点字段"
+                      "（A,A,A,B,B,B,C），当前为 %zu 个",
+                      state->mpc_node_count);
+        return error->code;
+    }
+    if (state->mpc_nodes[0] != state->mpc_nodes[1] ||
+        state->mpc_nodes[0] != state->mpc_nodes[2] ||
+        state->mpc_nodes[3] != state->mpc_nodes[4] ||
+        state->mpc_nodes[3] != state->mpc_nodes[5]) {
+        ccx_error_set(error, CCX_ERR_INPUT, state->mpc_line,
+                      "*MPC,DIST 节点重复模式非法：需要 A,A,A,B,B,B,C");
+        return error->code;
+    }
+    node_a = state->mpc_nodes[0];
+    node_b = state->mpc_nodes[3];
+    node_c = state->mpc_nodes[6];
+    if (node_a == node_b) {
+        ccx_error_set(error, CCX_ERR_INPUT, state->mpc_line,
+                      "*MPC,DIST 节点 A 与节点 B 不能相同");
+        return error->code;
+    }
+    if (node_c == node_a || node_c == node_b) {
+        ccx_error_set(error, CCX_ERR_INPUT, state->mpc_line,
+                      "*MPC,DIST 虚拟节点 C 不能与 A 或 B 相同");
+        return error->code;
+    }
+    xa = model->nodes[node_a].xyz;
+    xb = model->nodes[node_b].xyz;
+    for (j = 0; j < 3; ++j) {
+        delta[j] = xa[j] - xb[j];
+    }
+    length = mpc_norm3(delta);
+    scale = fmax(1.0, fmax(mpc_norm3(xa), mpc_norm3(xb)));
+    if (!(length > 1.0e-12 * scale)) {
+        ccx_error_set(error, CCX_ERR_INPUT, state->mpc_line,
+                      "*MPC,DIST 两节点初始距离为零或退化");
+        return error->code;
+    }
+    limit = fabs(model->nodes[node_c].xyz[0]);
+    if (!(limit > 0.0) || !isfinite(limit)) {
+        ccx_error_set(error, CCX_ERR_INPUT, state->mpc_line,
+                      "*MPC,DIST 虚拟节点 C 的第一坐标必须为非零距离上限");
+        return error->code;
+    }
+    for (j = 1; j < 3; ++j) {
+        if (fabs(delta[j]) > fabs(delta[jmax])) {
+            jmax = j;
+        }
+    }
+    if (!(fabs(delta[jmax]) > 1.0e-12 * scale)) {
+        ccx_error_set(error, CCX_ERR_INPUT, state->mpc_line,
+                      "*MPC,DIST 初始距离主导分量退化");
+        return error->code;
+    }
+    if (model->mpc_definition_count > 0) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, state->mpc_line,
+                      "*MPC,DIST 仅支持单一定义且不能与其他 *MPC 组合");
+        return error->code;
+    }
+    terms[term_index].node_index = node_a;
+    terms[term_index].dof = jmax + 1;
+    terms[term_index].coefficient = 2.0 * delta[jmax];
+    ++term_index;
+    for (j = 0; j < 3; ++j) {
+        if (j == jmax) {
+            continue;
+        }
+        terms[term_index].node_index = node_a;
+        terms[term_index].dof = j + 1;
+        terms[term_index].coefficient = 2.0 * delta[j];
+        ++term_index;
+    }
+    for (j = 0; j < 3; ++j) {
+        terms[term_index].node_index = node_b;
+        terms[term_index].dof = j + 1;
+        terms[term_index].coefficient = -2.0 * delta[j];
+        ++term_index;
+    }
+    status = ccx_model_add_mpc_definition(
+        state->model, CCX_MPC_CONSTRAINT_DIST, state->mpc_label,
+        (const ccx_int[]){node_a, node_b, node_c}, 3, limit, jmax,
+        &group, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    definition_index = group;
+    state->model->mpc_definitions[definition_index].axis_node_index = node_c;
+    return ccx_model_add_mpc_equation(
+        state->model, terms, term_index, CCX_MPC_CONSTRAINT_DIST, group,
+        node_a, error);
+}
+
+/*
  * 处理 *MPC 关键字：校验必须位于所有分析步之前、无选项并开始数据块。
  * state：解析器状态；keyword：关键字结构。
  * 返回值：成功返回 CCX_OK，位置、扰动步或选项错误返回相应错误码。
@@ -883,6 +1006,7 @@ int handle_mpc(CcxParserState *state, const CcxKeyword *keyword)
 int finish_mpc_block(CcxParserState *state, size_t line)
 {
     int status;
+    ccx_int definition_index;
 
     if (state->block_data_count == 0 || !state->mpc_has_label ||
         state->mpc_label[0] == '\0') {
@@ -892,6 +1016,20 @@ int finish_mpc_block(CcxParserState *state, size_t line)
         mpc_parser_reset(state);
         return state->error->code;
     }
+    if (!ccx_names_equal(state->mpc_label, "DIST")) {
+        for (definition_index = 0;
+             definition_index < state->model->mpc_definition_count;
+             ++definition_index) {
+            if (state->model->mpc_definitions[definition_index].kind ==
+                CCX_MPC_CONSTRAINT_DIST) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED,
+                              state->mpc_line,
+                              "DIST *MPC 不支持与其他 *MPC 组合");
+                mpc_parser_reset(state);
+                return state->error->code;
+            }
+        }
+    }
     if (ccx_names_equal(state->mpc_label, "BEAM")) {
         status = finish_mpc_beam(state, state->error);
     } else if (ccx_names_equal(state->mpc_label, "STRAIGHT")) {
@@ -900,8 +1038,9 @@ int finish_mpc_block(CcxParserState *state, size_t line)
         status = finish_mpc_plane(state, state->error);
     } else if (ccx_names_equal(state->mpc_label, "MEANROT")) {
         status = finish_mpc_meanrot(state, state->error);
-    } else if (ccx_names_equal(state->mpc_label, "DIST") ||
-               ccx_names_equal(state->mpc_label, "USER") ||
+    } else if (ccx_names_equal(state->mpc_label, "DIST")) {
+        status = finish_mpc_dist(state, state->error);
+    } else if (ccx_names_equal(state->mpc_label, "USER") ||
                ccx_names_equal(state->mpc_label, "CYCLIC")) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->mpc_line,
                       "*MPC 标签 %s 尚未支持", state->mpc_label);

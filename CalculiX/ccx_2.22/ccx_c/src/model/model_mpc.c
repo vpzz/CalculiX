@@ -25,7 +25,8 @@ int ccx_model_add_mpc_definition(CcxModel *model, int kind, const char *label,
         label[0] == '\0' || strlen(label) >= CCX_NAME_MAX ||
         node_indices == NULL || node_count <= 0 || jmax < 0 || jmax > 2 ||
         kind < CCX_MPC_CONSTRAINT_BEAM ||
-        kind > CCX_MPC_CONSTRAINT_PLANE) {
+        (kind > CCX_MPC_CONSTRAINT_PLANE &&
+         kind != CCX_MPC_CONSTRAINT_DIST)) {
         ccx_error_set(error, CCX_ERR_INPUT, 0, "*MPC 几何约束定义参数无效");
         return error->code;
     }
@@ -147,8 +148,9 @@ int ccx_model_mpc_requires_nlgeom(const CcxModel *model)
     for (i = 0; i < model->mpc_definition_count; ++i) {
         int kind = model->mpc_definitions[i].kind;
 
-        if (kind >= CCX_MPC_CONSTRAINT_BEAM &&
-            kind <= CCX_MPC_CONSTRAINT_PLANE) {
+        if ((kind >= CCX_MPC_CONSTRAINT_BEAM &&
+             kind <= CCX_MPC_CONSTRAINT_PLANE) ||
+            kind == CCX_MPC_CONSTRAINT_DIST) {
             return 1;
         }
     }
@@ -171,7 +173,7 @@ int ccx_model_add_mpc_equation(CcxModel *model, const CcxMpcTerm *terms,
 
     if (model == NULL || error == NULL || terms == NULL ||
         term_count < 2 || mpc_kind < CCX_MPC_CONSTRAINT_BEAM ||
-        mpc_kind > CCX_MPC_CONSTRAINT_MEANROT || mpc_group < 0 ||
+        mpc_kind > CCX_MPC_CONSTRAINT_DIST || mpc_group < 0 ||
         mpc_group >= model->mpc_definition_count) {
         ccx_error_set(error, CCX_ERR_INPUT, 0, "*MPC 几何约束方程参数无效");
         return error->code;

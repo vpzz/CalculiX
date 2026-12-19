@@ -191,5 +191,9 @@ void test_stage143_transient_parser_errors(void);
 void test_stage144_parser_positive(void);
 void test_stage144_network_errors(void);
 void test_stage144_film_errors(void);
+void test_stage145_two_step_nlgeom_parser_positive(void);
+void test_stage145_dist_parser_positive(void);
+void test_stage145_dist_parser_errors(void);
+void test_stage145_two_step_nlgeom_parser_errors(void);
 
 #endif /* TEST_CORE_COMMON_H */

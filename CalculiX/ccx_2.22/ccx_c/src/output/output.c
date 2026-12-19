@@ -523,6 +523,220 @@ int ccx_output_write_two_static_results(const CcxModel *model,
 }
 
 /*
+ * 写出两步几何非线性静力分析的 .sta 摘要文件：逐步逐收敛增量输出总时间、
+ * 步内时间和增量时间。
+ * first_period：第一分析步时间周期；first、second：两步结果；file：输出
+ * 文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+static int write_sta_geometric_two_step_file(
+    double first_period, const CcxStaticResult *first,
+    const CcxStaticResult *second, FILE *file, CcxError *error)
+{
+    const CcxStaticResult *results[2] = {first, second};
+    int step_index;
+
+    if (write_text(file, "SUMMARY OF JOB INFORMATION\n"
+                         "  STEP      INC     ATT  ITRS     TOT TIME"
+                         "     STEP TIME      INC TIME\n") == EOF) {
+        ccx_error_set(error, CCX_ERR_IO, 0,
+                      "写入两步几何非线性 .sta 表头失败");
+        return error->code;
+    }
+    for (step_index = 0; step_index < 2; ++step_index) {
+        const CcxStaticResult *result = results[step_index];
+        double offset = (step_index == 0) ? 0.0 : first_period;
+        double previous_time = 0.0;
+        ccx_int k;
+
+        if (result->history_count <= 0 ||
+            result->history_times == NULL) {
+            continue;
+        }
+        for (k = 0; k < result->history_count; ++k) {
+            double local_time = result->history_times[k];
+            double increment_time = local_time - previous_time;
+
+            if (write_text(
+                    file,
+                    "     %d%11" PRId64 "     1%11" PRId64
+                    "%14.6E%14.6E%14.6E\n",
+                    step_index + 1,
+                    (result->history_increments != NULL)
+                        ? result->history_increments[k]
+                        : (k + 1),
+                    (result->history_iterations != NULL)
+                        ? result->history_iterations[k]
+                        : 1,
+                    offset + local_time, local_time,
+                    increment_time) == EOF) {
+                ccx_error_set(error, CCX_ERR_IO, 0,
+                              "写入两步几何非线性 .sta 记录失败");
+                return error->code;
+            }
+            previous_time = local_time;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 写出两步几何非线性静力分析的 .cvg 收敛摘要文件。
+ * first、second：两步结果；file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+static int write_cvg_geometric_two_step_file(
+    const CcxStaticResult *first, const CcxStaticResult *second,
+    FILE *file, CcxError *error)
+{
+    const CcxStaticResult *results[2] = {first, second};
+    int step_index;
+
+    if (write_text(file, "SUMMARY OF C0NVERGENCE INFORMATION\n"
+                         "  STEP   INC  ATT   ITER     CONT.   RESID."
+                         "        CORR.      RESID.      CORR.\n"
+                         "                              EL.    FORCE"
+                         "         DISP       FLUX        TEMP.\n"
+                         "                              (#)     (%%)"
+                         "           (%%)        (%%)        (%%)"
+                         "         (%%) \n") == EOF) {
+        ccx_error_set(error, CCX_ERR_IO, 0,
+                      "写入两步几何非线性 .cvg 表头失败");
+        return error->code;
+    }
+    for (step_index = 0; step_index < 2; ++step_index) {
+        const CcxStaticResult *result = results[step_index];
+        ccx_int k;
+
+        if (result->history_count <= 0) {
+            continue;
+        }
+        for (k = 0; k < result->history_count; ++k) {
+            if (write_text(
+                    file,
+                    "     %d%6" PRId64 "%6d%8" PRId64
+                    "%14.6E%14.6E%14.6E%14.6E%14.6E\n",
+                    step_index + 1,
+                    (result->history_increments != NULL)
+                        ? result->history_increments[k]
+                        : (k + 1),
+                    1,
+                    (result->history_iterations != NULL)
+                        ? result->history_iterations[k]
+                        : 1,
+                    0.0,
+                    100.0 *
+                        ((result->history_residuals != NULL)
+                             ? result->history_residuals[k]
+                             : 0.0),
+                    0.0, 0.0, 0.0) == EOF) {
+                ccx_error_set(error, CCX_ERR_IO, 0,
+                              "写入两步几何非线性 .cvg 记录失败");
+                return error->code;
+            }
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 生成两步几何非线性静力结果文件：.dat 逐步写出各收敛增量结果块及
+ * 累计时间标题，.frd 逐步逐增量写出结果块，.sta 与 .cvg 逐增量记录。
+ * model：模型；spec：两步分析请求；first、second：两步静力结果；
+ * output_base：不含扩展名的输出路径；error：错误对象。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int ccx_output_write_geometric_two_step_results(
+    const CcxModel *model, const CcxAnalysisSpec *spec,
+    const CcxStaticResult *first, const CcxStaticResult *second,
+    const char *output_base, CcxError *error)
+{
+    FILE *file = NULL;
+    CcxAnalysisSpec first_spec = *spec;
+    CcxAnalysisSpec second_spec = *spec;
+    double first_period = spec->preload_static_time_period;
+    double second_period = spec->static_time_period;
+    int status;
+
+    apply_preload_print_snapshot(&first_spec, spec);
+    first_spec.output_step_number = 1;
+    first_spec.has_preload = 0;
+    first_spec.static_two_step = 0;
+    first_spec.static_two_step_nlgeom = 0;
+    first_spec.preload_from_static = 0;
+    first_spec.step_count = 1;
+    first_spec.step_time = first_period;
+    second_spec.output_step_number = 2;
+    second_spec.has_preload = 0;
+    second_spec.static_two_step = 0;
+    second_spec.static_two_step_nlgeom = 0;
+    second_spec.preload_from_static = 0;
+    second_spec.step_time = second_period;
+
+    status = open_output_file(output_base, ".dat", &file, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = write_dat_nlgeom_increments(model, &first_spec, first, file,
+                                         0.0, 1, error);
+    if (status == CCX_OK) {
+        status = write_dat_nlgeom_increments(
+            model, &second_spec, second, file, first_period, 2, error);
+    }
+    if (status == CCX_OK) {
+        status = close_output_file(file, "dat", error);
+    } else {
+        fclose(file);
+    }
+    if (status != CCX_OK) {
+        return status;
+    }
+
+    status = open_output_file(output_base, ".frd", &file, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = write_frd_nlgeom_two_step_file(
+        model, &first_spec, first, &second_spec, second, first_period, file,
+        error);
+    if (status == CCX_OK) {
+        status = close_output_file(file, "frd", error);
+    } else {
+        fclose(file);
+    }
+    if (status != CCX_OK) {
+        return status;
+    }
+
+    status = open_output_file(output_base, ".sta", &file, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = write_sta_geometric_two_step_file(first_period, first, second,
+                                               file, error);
+    if (status == CCX_OK) {
+        status = close_output_file(file, "sta", error);
+    } else {
+        fclose(file);
+    }
+    if (status != CCX_OK) {
+        return status;
+    }
+
+    status = open_output_file(output_base, ".cvg", &file, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = write_cvg_geometric_two_step_file(first, second, file, error);
+    if (status == CCX_OK) {
+        status = close_output_file(file, "cvg", error);
+    } else {
+        fclose(file);
+    }
+    return status;
+}
+
+/*
  * 写出模态特征值或屈曲因子表到 .dat 文件。
  * model：模型；spec：分析请求；result：特征值结果；file：输出文件；
  * error：错误对象。返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。

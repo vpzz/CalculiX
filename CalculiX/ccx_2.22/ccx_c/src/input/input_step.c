@@ -881,6 +881,154 @@ static int validate_second_static_sequence(CcxParserState *state)
 }
 
 /*
+ * 校验第二分析步的 *STATIC 是否满足两步几何非线性静力限制：第一步必须
+ * 是已保存快照的 NLGEOM 静力步，第二分析步仅允许同一线性弹性三维实体
+ * 模型（可有单一定义 *MPC,DIST），不支持接触/绑定、预紧、变换、刚性体、
+ * 耦合、材料非线性、温度、振幅、分布载荷、模型变更或其他几何 MPC。
+ * state：解析器状态。
+ * 返回值：支持返回 CCX_OK，否则返回明确错误码。
+ */
+static int validate_second_nlgeom_static_sequence(CcxParserState *state)
+{
+    CcxAnalysisSpec *spec = state->spec;
+    CcxModel *model = state->model;
+    size_t i;
+    int dist_count = 0;
+
+    if (spec->step_count != 2 || !spec->preload_from_static ||
+        !spec->has_preload || !spec->preload_nlgeom) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "第二几何非线性静力分析步状态无效");
+        return state->error->code;
+    }
+    if (!spec->nlgeom) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "第二分析步应沿用第一步的几何非线性状态");
+        return state->error->code;
+    }
+    if (spec->perturbation || spec->has_visco || spec->has_dynamic ||
+        spec->has_frequency || spec->has_buckle ||
+        spec->has_modal_dynamic || spec->has_steady_state || spec->has_heat) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "两步几何非线性静力不支持扰动、黏塑性、动力、模态、"
+                      "屈曲、稳态或热分析");
+        return state->error->code;
+    }
+    if (ccx_model_has_material_nonlinearity(model) ||
+        ccx_model_has_nonlinear_spring(model)) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "两步几何非线性静力不支持材料非线性或非线性弹簧");
+        return state->error->code;
+    }
+    for (i = 0; i < (size_t)model->material_count; ++i) {
+        const CcxMaterial *material = &model->materials[i];
+
+        if (!material->elastic_defined ||
+            material->elastic_type != CCX_ELASTIC_ISOTROPIC ||
+            material->elastic_temperature_dependent ||
+            material->plastic_temperature_dependent ||
+            material->creep_temperature_dependent ||
+            material->expansion_temperature_dependent ||
+            material->density_temperature_dependent ||
+            material->plastic_defined || material->creep_defined ||
+            material->hyperelastic_defined || material->hyperfoam_defined ||
+            material->mohr_coulomb_defined ||
+            material->mohr_hardening_defined ||
+            material->johnson_cook_defined ||
+            material->johnson_cook_rate_defined ||
+            material->cyclic_point_count > 0 ||
+            material->plastic_point_count > 0 ||
+            material->creep_point_count > 0 ||
+            material->mohr_point_count > 0) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "两步几何非线性静力只支持常值各向同性线弹性"
+                          "材料：%s", material->name);
+            return state->error->code;
+        }
+    }
+    if (model->amplitude_count > 0 || model->contact_pair_count > 0 ||
+        model->tie_count > 0 || model->interaction_count > 0 ||
+        spec->section_print_count > 0 || ccx_model_has_transforms(model) ||
+        model->rigid_body_count > 0 ||
+        model->coupling_definition_count > 0 ||
+        model->distributing_coupling_count > 0 ||
+        model->pretension.defined) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "两步几何非线性静力不支持振幅、接触/绑定、"
+                      "*SECTION PRINT、*TRANSFORM、*RIGID BODY、*COUPLING、"
+                      "分布耦合或预紧");
+        return state->error->code;
+    }
+    if (spec->solid_section_change_count > 0 ||
+        spec->initial_strain_increase_count > 0 ||
+        model->initial_plastic_strain_defined ||
+        model->initial_plastic_strain_count > 0) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "两步几何非线性静力不支持模型变更或初始塑性应变");
+        return state->error->code;
+    }
+    if (spec->preload_temperature_count > 0 ||
+        spec->temperature_count > 0) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "两步几何非线性静力不支持温度载荷");
+        return state->error->code;
+    }
+    if (model->dload_count > 0 || spec->preload_dload_count > 0) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "两步几何非线性静力暂不支持分布载荷");
+        return state->error->code;
+    }
+    if (spec->el_file_section_forces || spec->el_file_sdv ||
+        spec->el_file_the || spec->el_file_me) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "两步几何非线性静力不支持 SECTION FORCES、SDV、"
+                      "ME 或 THE 文件输出");
+        return state->error->code;
+    }
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        const CcxElement *element = &model->elements[i];
+        const CcxElementTypeInfo *info;
+
+        if (element->removed) {
+            continue;
+        }
+        info = ccx_element_type_info(element->type);
+        if (info == NULL || info->category != CCX_CATEGORY_SOLID ||
+            info->dimension != 3 ||
+            info->type == CCX_ELEMENT_C3D8I) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "第二分析步不支持几何非线性：两步几何非线性静力"
+                          "只支持三维线弹性实体单元：单元 %" PRId64,
+                          element->id);
+            return state->error->code;
+        }
+    }
+    for (i = 0; i < (size_t)model->mpc_definition_count; ++i) {
+        if (model->mpc_definitions[i].kind == CCX_MPC_CONSTRAINT_DIST) {
+            ++dist_count;
+        } else {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "第二分析步不支持几何非线性：两步几何非线性静力"
+                          "不支持 BEAM/STRAIGHT/PLANE/MEANROT 等其他 *MPC");
+            return state->error->code;
+        }
+    }
+    if (dist_count > 1) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "两步几何非线性静力仅支持单一定义 DIST *MPC");
+        return state->error->code;
+    }
+    if ((ccx_int)dist_count != model->equation_count ||
+        (dist_count > 0 && model->mpc_definition_count != 1)) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "两步几何非线性静力不支持用户 *EQUATION 或其他耦合"
+                      "方程与 *MPC,DIST 混合");
+        return state->error->code;
+    }
+    return CCX_OK;
+}
+
+/*
  * 把第一静力步快照中的集中力和分布载荷恢复到模型载荷数组，供第二静力步
  * 在其上追加新载荷；快照本身保持不变。
  * state：解析器状态。
@@ -1037,6 +1185,11 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
                           "两步线性静力分析后不支持第三个分析步");
             return state->error->code;
         }
+        if (state->spec->static_two_step_nlgeom) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "两步几何非线性静力分析后不支持第三个分析步");
+            return state->error->code;
+        }
         if (state->spec->has_modal_dynamic) {
             if (!state->spec->previous_frequency_storage) {
                 ccx_error_set(state->error, CCX_ERR_UNSUPPORTED,
@@ -1091,9 +1244,28 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
     } else if (state->spec->step_count == 1) {
         if (state->spec->has_static) {
             if (find_option(keyword, "NLGEOM") != NULL) {
-                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                              "第二分析步暂不支持几何非线性");
-                return state->error->code;
+                if (!state->spec->nlgeom) {
+                    ccx_error_set(state->error, CCX_ERR_UNSUPPORTED,
+                                  state->line,
+                                  "第二分析步暂不支持几何非线性");
+                    return state->error->code;
+                }
+            }
+            if (state->spec->nlgeom) {
+                size_t mpc_index;
+
+                for (mpc_index = 0;
+                     mpc_index < (size_t)state->model->mpc_definition_count;
+                     ++mpc_index) {
+                    if (state->model->mpc_definitions[mpc_index].kind !=
+                        CCX_MPC_CONSTRAINT_DIST) {
+                        ccx_error_set(
+                            state->error, CCX_ERR_UNSUPPORTED, state->line,
+                            "第二分析步不支持几何非线性：不支持 "
+                            "BEAM/STRAIGHT/PLANE/MEANROT 等其他 *MPC");
+                        return state->error->code;
+                    }
+                }
             }
             if (ccx_model_has_material_nonlinearity(state->model)) {
                 ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
@@ -1133,6 +1305,7 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
             reset_second_step_requests(state);
             state->spec->preload_from_static = 1;
             state->spec->static_two_step = 0;
+            state->spec->static_two_step_nlgeom = 0;
         } else if (state->spec->has_frequency &&
                    state->spec->frequency_storage) {
             {
@@ -1306,6 +1479,7 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
         state->spec->preload_nlgeom = 0;
         state->spec->preload_from_static = 0;
         state->spec->static_two_step = 0;
+        state->spec->static_two_step_nlgeom = 0;
     }
     state->spec->perturbation = perturbation_requested;
     state->spec->nlgeom =
@@ -1313,6 +1487,9 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
          ccx_model_mpc_requires_nlgeom(state->model))
             ? 1
             : 0;
+    if (state->spec->step_count == 2 && state->spec->preload_nlgeom) {
+        state->spec->nlgeom = 1;
+    }
     state->spec->modal_dynamic_direct = 0;
     state->spec->modal_dynamic_initial_increment = 1.0;
     state->spec->modal_dynamic_time_period = 1.0;
@@ -1395,15 +1572,29 @@ int handle_static(CcxParserState *state, const CcxKeyword *keyword)
                           "第二分析步不支持再次定义 *STATIC");
             return state->error->code;
         }
-        status = validate_second_static_sequence(state);
-        if (status != CCX_OK) {
-            return status;
+        if (state->spec->preload_nlgeom) {
+            status = validate_second_nlgeom_static_sequence(state);
+            if (status != CCX_OK) {
+                return status;
+            }
+            status = restore_preload_loads(state);
+            if (status != CCX_OK) {
+                return status;
+            }
+            state->spec->static_two_step = 0;
+            state->spec->static_two_step_nlgeom = 1;
+        } else {
+            status = validate_second_static_sequence(state);
+            if (status != CCX_OK) {
+                return status;
+            }
+            status = restore_preload_loads(state);
+            if (status != CCX_OK) {
+                return status;
+            }
+            state->spec->static_two_step = 1;
+            state->spec->static_two_step_nlgeom = 0;
         }
-        status = restore_preload_loads(state);
-        if (status != CCX_OK) {
-            return status;
-        }
-        state->spec->static_two_step = 1;
     }
     if (state->spec->has_initial_frequency && !state->spec->nlgeom) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,

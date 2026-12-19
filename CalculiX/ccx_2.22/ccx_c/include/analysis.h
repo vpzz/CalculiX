@@ -555,6 +555,7 @@ typedef struct CcxAnalysisSpec {
     int step_count;                             /* 已开始的 *STEP 数量。 */
     int preload_from_static;                    /* 第一分析步是否为静力步并已保存快照。 */
     int static_two_step;                        /* 当前输入是否为两步线性静力序列。 */
+    int static_two_step_nlgeom;                 /* 当前输入是否为两步几何非线性静力序列。 */
     int output_step_number;                     /* 静力输出步号，0 表示默认第 1 步。 */
     CcxInitialStrainIncrease *initial_strain_increases; /* 第二静力步初始塑性应变增量数组。 */
     ccx_int initial_strain_increase_count;      /* 初始塑性应变增量记录数量。 */
@@ -729,6 +730,9 @@ typedef struct CcxStaticResult {
     double dynamic_critical_time_step;  /* 显式计算稳定临界时间步，0 表示无刚度限制。 */
     double dynamic_min_time_step;       /* 实际使用的最小时间增量。 */
     double dynamic_max_time_step;       /* 实际使用的最大时间增量。 */
+    ccx_int nl_snapshot_count;          /* 几何非线性两步分析各收敛增量快照数量。 */
+    struct CcxStaticResult *nl_snapshots; /* 每步内各收敛增量的完整结果快照数组。 */
+    double *nl_snapshot_times;          /* 各快照的步内局部分析步时间，长度快照数。 */
 } CcxStaticResult;
 
 void ccx_analysis_spec_init(CcxAnalysisSpec *spec);
@@ -777,6 +781,18 @@ int ccx_analyze_static_two_step(const CcxModel *model,
                                 CcxStaticResult *first,
                                 CcxStaticResult *second,
                                 CcxError *error);
+
+/*
+ * 求解两步几何非线性静力序列：仅支持线性弹性三维实体模型，第二分析步
+ * 从第一分析步末位移状态继续，并在两个分析步之间独立使用载荷、边界与
+ * 输出请求快照。first、second 分别输出两步结果，调用前已初始化。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int ccx_analyze_geometric_static_two_step(const CcxModel *model,
+                                          const CcxAnalysisSpec *spec,
+                                          CcxStaticResult *first,
+                                          CcxStaticResult *second,
+                                          CcxError *error);
 
 int ccx_analyze_geometric_static(const CcxModel *model,
                                  const CcxAnalysisSpec *spec,

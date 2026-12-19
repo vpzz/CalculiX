@@ -2,6 +2,7 @@
 """比较阶段2实体算例的位移、积分点平均应力以及平面算例 FRD 位移。"""
 
 import math
+import re
 import sys
 from pathlib import Path
 
@@ -109,6 +110,17 @@ MPC_CASE_TOLERANCES = {
         "stress_abs": 5.0e-1,
         "force_rel": 5.0e-3,
         "force_abs": 3.0e-1,
+    },
+}
+
+# 阶段145 dist 官方算例容差：官方参考按旧程序默认约 0.5% 力残差收敛，
+# 约束激活分支横向位移在早期增量最大相对差异约 1.2e-2、绝对差约
+# 3.3e-4；本实现收敛到约 1e-8 相对残差。按参考收敛精度设置新算例
+# 容差，不改动既有算例容差。
+DIST_CASE_TOLERANCES = {
+    "dist": {
+        "disp_rel": 2.0e-2,
+        "disp_abs": 1.0e-6,
     },
 }
 
@@ -554,6 +566,119 @@ def compare_dat(case, ref_path, out_path):
                 1.0e-8, 1.0e-6, f"{case} 单元 {element} 离心力 ω²"
             )
         print(f"PASS {case} .dat 离心力 ω² 块与官方参考一致")
+
+
+def parse_dist_dat_blocks(path):
+    """按顺序解析两步 dist .dat 的 STEP/INCREMENT/时间/NODE PRINT 位移块。"""
+    blocks = []
+    step = None
+    current = None
+    rows = {}
+    expected_nodes = None
+    for line in path.read_text(encoding="ascii", errors="replace").splitlines():
+        stripped = line.strip()
+        match = re.search(r"S T E P\s+(\d+)", line)
+        if match:
+            step = int(match.group(1))
+            continue
+        match = re.search(r"INCREMENT\s+(\d+)", line)
+        if match:
+            current = {
+                "step": step,
+                "increment": int(match.group(1)),
+                "time": None,
+                "rows": {},
+            }
+            blocks.append(current)
+            rows = {}
+            expected_nodes = set()
+            continue
+        match = re.search(
+            r"displacements .* for set (\S+) and time\s+([0-9.Ee+-]+)", line)
+        if match:
+            if current is None:
+                raise RuntimeError("dist .dat 位移块缺少 INCREMENT 头")
+            current["time"] = float(match.group(2))
+            expected_nodes = None
+            current["rows"] = {}
+            rows = current["rows"]
+            continue
+        if current is not None and rows is not None:
+            fields = stripped.split()
+            if len(fields) == 4:
+                try:
+                    values = [float(fields[0]), float(fields[1]),
+                              float(fields[2]), float(fields[3])]
+                except ValueError:
+                    continue
+                rows[int(values[0])] = values[1:]
+    return blocks
+
+
+def compare_dist_dat(case, ref_path, out_path):
+    """比较两步 dist 算例每一步各增量的 N1 位移块与累计时间。"""
+    ref_blocks = parse_dist_dat_blocks(ref_path)
+    out_blocks = parse_dist_dat_blocks(out_path)
+    tol = DIST_CASE_TOLERANCES[case]
+    disp_rel = tol["disp_rel"]
+    disp_abs = tol["disp_abs"]
+    if len(ref_blocks) != len(out_blocks):
+        raise RuntimeError(
+            f"dist .dat 增量块数量不一致：官方 {len(ref_blocks)}，"
+            f"输出 {len(out_blocks)}")
+    for step_number in (1, 2):
+        ref_step = [block for block in ref_blocks
+                    if block["step"] == step_number]
+        out_step = [block for block in out_blocks
+                    if block["step"] == step_number]
+        if len(ref_step) != 10 or len(out_step) != 10:
+            raise RuntimeError(
+                f"dist 第 {step_number} 步增量数量不一致："
+                f"官方 {len(ref_step)}，输出 {len(out_step)}")
+        max_abs = 0.0
+        max_rel = 0.0
+        for ref_block, out_block in zip(ref_step, out_step):
+            if ref_block["increment"] != out_block["increment"]:
+                raise RuntimeError(
+                    f"dist 第 {step_number} 步增量号不一致："
+                    f"{ref_block['increment']} 与 {out_block['increment']}")
+            if ref_block["time"] is None or out_block["time"] is None:
+                raise RuntimeError(
+                    f"dist 第 {step_number} 步增量时间标题缺失")
+            if not math.isclose(out_block["time"], ref_block["time"],
+                                rel_tol=1.0e-6, abs_tol=1.0e-8):
+                raise RuntimeError(
+                    f"dist 第 {step_number} 步第 "
+                    f"{ref_block['increment']} 增量时间不一致："
+                    f"官方 {ref_block['time']:.9e}，"
+                    f"输出 {out_block['time']:.9e}")
+            if set(ref_block["rows"]) != {129, 10} or \
+                    set(out_block["rows"]) != {129, 10}:
+                raise RuntimeError(
+                    f"dist 第 {step_number} 步第 "
+                    f"{ref_block['increment']} 增量 N1 节点集合不一致")
+            for node in (129, 10):
+                ref_values = ref_block["rows"][node]
+                out_values = out_block["rows"][node]
+                for ref_value, out_value in zip(ref_values, out_values):
+                    diff = abs(out_value - ref_value)
+                    if diff > max_abs:
+                        max_abs = diff
+                    if not math.isclose(out_value, ref_value,
+                                        rel_tol=disp_rel,
+                                        abs_tol=disp_abs):
+                        raise RuntimeError(
+                            f"dist 第 {step_number} 步第 "
+                            f"{ref_block['increment']} 增量节点 {node} 位移"
+                            f"不一致：官方 {ref_value:.9e}，"
+                            f"输出 {out_value:.9e}")
+                    if abs(ref_value) > disp_abs:
+                        rel = diff / abs(ref_value)
+                        if rel > max_rel:
+                            max_rel = rel
+        print(f"PASS {case} .dat 第 {step_number} 步 10 个增量 N1 位移"
+              f"与官方参考一致：最大绝对差 {max_abs:.3e}，"
+              f"显著值最大相对差 {max_rel:.3e}")
 
 
 def aggregate_plane_nodes(ref_nodes, ref_values, original_node, xy):
@@ -1189,6 +1314,9 @@ def main():
         if case in MPC_CASE_TOLERANCES:
             compare_mpc_dat(case, ref_dir / f"{case}.dat.ref",
                             out_dir / f"{case}.dat")
+        elif case in DIST_CASE_TOLERANCES:
+            compare_dist_dat(case, ref_dir / f"{case}.dat.ref",
+                             out_dir / f"{case}.dat")
         elif case == "beamp":
             compare_beamp(case, ref_dir, out_dir)
         elif case == "beamf":

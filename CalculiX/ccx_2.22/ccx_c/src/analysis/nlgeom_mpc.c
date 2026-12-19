@@ -618,6 +618,110 @@ static int mpc_eval_plane(CcxNlWorkspace *workspace,
 }
 
 /*
+ * 计算 DIST 单边距离上限约束激活状态下的依赖自由度新位移及切线展开。
+ * 约束保持两节点 A、B 当前距离 L 等于上限 d（w = |xA-xB|^2 - d^2 = 0），
+ * 以初始距离主导分量方向 j 的节点 A 位移为依赖自由度，按当前构型求
+ * 精确分支值并重建对自由方程的切线敏感系数。
+ * workspace：求解工作区；equation：DIST 方程；update_expansion：非零时重建
+ * 依赖自由度展开式；value_out：输出依赖自由度新总位移；error：错误对象。
+ * 返回值：成功返回 CCX_OK，距离上限不可达、主导分量退化或定义无效返回
+ * 相应错误码。
+ */
+static int mpc_eval_dist(CcxNlWorkspace *workspace,
+                         const CcxMpcEquation *equation,
+                         int update_expansion, double *value_out,
+                         CcxError *error)
+{
+    const CcxModel *model = workspace->model;
+    const CcxMpcDefinition *group =
+        &model->mpc_definitions[equation->mpc_group];
+    ccx_int node_a = group->node_indices[0];
+    ccx_int node_b = group->node_indices[1];
+    int j = group->jmax;
+    int dirs[2];
+    int count = 0;
+    double dx[3];
+    double d = group->reference_length;
+    double scale;
+    double r2;
+    double sqrt_r;
+    double sign;
+    double dep_delta;
+    double dep_value;
+    double xb_j;
+    ccx_int dep_dof;
+    int dir;
+    int k;
+    int status;
+
+    if (group->kind != CCX_MPC_CONSTRAINT_DIST ||
+        group->node_indices == NULL || j < 0 || j > 2 ||
+        !(d > 0.0) || !isfinite(d)) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "DIST *MPC 定义或方程无效");
+        return error->code;
+    }
+    for (dir = 0; dir < 3; ++dir) {
+        dx[dir] = mpc_current_coordinate(workspace, node_a, dir) -
+                  mpc_current_coordinate(workspace, node_b, dir);
+        if (dir != j) {
+            dirs[count++] = dir;
+        }
+    }
+    scale = fmax(1.0, d);
+    r2 = d * d - dx[dirs[0]] * dx[dirs[0]] -
+         dx[dirs[1]] * dx[dirs[1]];
+    if (r2 < -1.0e-12 * scale * scale) {
+        ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                      "DIST *MPC 当前横向距离超过距离上限，约束不可满足");
+        return error->code;
+    }
+    if (r2 < 0.0) {
+        r2 = 0.0;
+    }
+    sqrt_r = sqrt(r2);
+    if (!(sqrt_r > 1.0e-12 * scale)) {
+        ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                      "DIST *MPC 距离约束主导分量退化");
+        return error->code;
+    }
+    sign = (model->nodes[node_a].xyz[j] -
+            model->nodes[node_b].xyz[j] >= 0.0)
+               ? 1.0
+               : -1.0;
+    dep_delta = sign * sqrt_r;
+    xb_j = mpc_current_coordinate(workspace, node_b, j);
+    dep_value = xb_j + dep_delta - model->nodes[node_a].xyz[j];
+    dep_dof = node_a * 6 + j;
+    *value_out = dep_value;
+    if (!update_expansion) {
+        return CCX_OK;
+    }
+    workspace->expansions[dep_dof].count = 0;
+    workspace->expansions[dep_dof].fixed_count = 0;
+    status = mpc_add_sensitivity(workspace, dep_dof, node_b * 6 + j, 1.0,
+                                 error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    for (k = 0; k < 2; ++k) {
+        double derivative = -dx[dirs[k]] / dep_delta;
+
+        status = mpc_add_sensitivity(
+            workspace, dep_dof, node_a * 6 + dirs[k], derivative, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        status = mpc_add_sensitivity(
+            workspace, dep_dof, node_b * 6 + dirs[k], -derivative, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
  * 在当前构型下精确求解 MEANROT 依赖自由度并重建自由方程切线展开。
  * workspace：求解工作区；equation：MEANROT 方程；update_expansion：非零时
  * 重建依赖自由度展开；value_out：输出依赖自由度当前总位移；error：错误对象。
@@ -792,6 +896,10 @@ static int mpc_eval_equation(CcxNlWorkspace *workspace,
     if (equation->mpc_kind == CCX_MPC_CONSTRAINT_MEANROT) {
         return mpc_eval_meanrot(workspace, equation, update_expansion,
                                 value_out, error);
+    }
+    if (equation->mpc_kind == CCX_MPC_CONSTRAINT_DIST) {
+        return mpc_eval_dist(workspace, equation, update_expansion,
+                             value_out, error);
     }
     ccx_error_set(error, CCX_ERR_MODEL, 0,
                   "几何 *MPC 方程类型无效");

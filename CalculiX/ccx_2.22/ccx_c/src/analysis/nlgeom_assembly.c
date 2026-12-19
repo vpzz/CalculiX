@@ -629,13 +629,26 @@ int nl_assemble_external_loads(CcxNlWorkspace *workspace,
                           "集中载荷作用在非活动的自由度上");
             return error->code;
         }
-        if (model->loads[i].amplitude_index >= 0) {
-            scale = ccx_model_amplitude_value(
-                model, model->loads[i].amplitude_index, time);
+        if (workspace->load_baseline != NULL) {
+            double baseline = workspace->load_baseline[i];
+            double target = model->loads[i].value;
+            if (model->loads[i].amplitude_index >= 0) {
+                scale = ccx_model_amplitude_value(
+                    model, model->loads[i].amplitude_index, time);
+            } else {
+                scale = time / period;
+            }
+            workspace->external_global[g] +=
+                baseline + (target - baseline) * scale;
         } else {
-            scale = time / period;
+            if (model->loads[i].amplitude_index >= 0) {
+                scale = ccx_model_amplitude_value(
+                    model, model->loads[i].amplitude_index, time);
+            } else {
+                scale = time / period;
+            }
+            workspace->external_global[g] += scale * model->loads[i].value;
         }
-        workspace->external_global[g] += scale * model->loads[i].value;
     }
     for (i = 0; i < model->dload_count; ++i) {
         const CcxDistributedLoad *dload = &model->dloads[i];
@@ -1009,7 +1022,9 @@ int nl_assemble_system(CcxNlWorkspace *workspace,
         for (i = 0; i < workspace->global_dof_count; ++i) {
             ccx_int amplitude = workspace->prescribed_amplitude[i];
             double factor;
-            if (workspace->prescribed_global[i] == 0.0) {
+            if (workspace->prescribed_global[i] == 0.0 &&
+                (workspace->prescribed_start == NULL ||
+                 workspace->prescribed_start[i] == 0.0)) {
                 continue;
             }
             if (amplitude >= 0) {
@@ -1017,7 +1032,16 @@ int nl_assemble_system(CcxNlWorkspace *workspace,
             } else {
                 factor = ramp;
             }
-            workspace->u_global[i] = workspace->prescribed_global[i] * factor;
+            if (workspace->prescribed_start != NULL) {
+                workspace->u_global[i] =
+                    workspace->prescribed_start[i] +
+                    (workspace->prescribed_global[i] -
+                     workspace->prescribed_start[i]) *
+                        factor;
+            } else {
+                workspace->u_global[i] =
+                    workspace->prescribed_global[i] * factor;
+            }
         }
         /*
          * 多点约束依赖自由度按自由方程位移与当前固定指定位移（含时间

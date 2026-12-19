@@ -1063,3 +1063,9 @@
 - 强制对流 `*FILM,F#FC` 的环境节点仅支持已定义节点 ID 且必须由 `*BOUNDARY` 自由度 11 固定温度；不支持环境节点为 NSET/表面名、自由环境节点与系统耦合、零热容未固定环境节点自动消元或报错以外的热网络节点处理；缺少固定温度边界在解析/校验阶段明确报错。
 - `*STEP,THERMAL NETWORK` 仅作为热分析步选项解析与记录（允许稳态/瞬态热步及 AMPLITUDE 组合，拒绝非热分析组合与带值/重复/未知选项）；单独 `*THERMAL NETWORK` 关键字、Dx 热网络单元、流量网络、用户 `film.f` 相关雷诺数膜系数计算均未实现；不因该选项改变现行求解流程。
 - 强制对流目标沿用既有三维实体单元与 ELSET 面映射（二维/轴对称目标明确拒绝），表面名/节点膜对流、`*FILM,AMPLITUDE`/`FILMAMPLITUDE`/TIMEDELAY 等选项继续拒绝；其余瞬态/稳态热限制沿用阶段138/139/143；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。
+
+## 阶段145 剩余限制
+
+- 两步 NLGEOM 仅支持两步、常值各向同性线弹性三维实体（C3D4/C3D6/C3D8/C3D8R/C3D10/C3D15/C3D20/C3D20R），第二分析步仅 `*STATIC`（可 DIRECT）；拒绝 C3D8I、梁/壳/桁架/薄膜/二维/轴对称、接触/绑定、预紧、`*TRANSFORM`、`*RIGID BODY`、耦合/分布耦合、材料非线性或非线性弹簧、温度载荷、振幅、分布载荷、模型变更（`*CHANGE SOLID SECTION`）、初始塑性应变/`*INITIAL STRAIN INCREASE`、`*SECTION PRINT`、用户 `*EQUATION`、多个 MPC 或 DIST 与其他 MPC 混合、超过两步、动力/模态/屈曲/稳态/热/黏塑性/扰动、`SECTION FORCES`/`SDV`/`ME`/`THE` 文件输出；第一分析步必须启用几何非线性（显式 NLGEOM 或 DIST 自动 NLGEOM）。
+- `*MPC,DIST` 仅支持单一定义、官方节点重复模式 `A,A,A,B,B,B,C`、节点 C 第一坐标绝对值 d>0，仅三维线弹性实体；依赖方向固定为初始距离主导方向，不实现旧程序运行时在 A 三个方向间切换依赖方向（退化明确报错）；每增量最多一次激活/释放切换，距离/横向超限/退化明确报错；虚拟节点 C 不参与结构活动自由度与默认输出（仅按输出集合显式列出时输出其坐标/零位移），无单元连接不作为活动自由度；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。
+- 输出：两步 NLGEOM 每增量快照保存完整结果（位移、反力、应力/应变等）并支持 NODE PRINT/EL PRINT/NODE FILE/EL FILE 的 U/ROT/UT/RF/S/E/ME/ENER 等，但 `*EL FILE` 的 THE/ME/SECTION FORCES/SDV 明确拒绝；惯性/接触/材料历史不在本阶段两步范围；单步 DIST 的 NLGEOM 输出沿用单步路径。

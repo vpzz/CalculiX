@@ -106,6 +106,8 @@ typedef struct CcxNlWorkspace {
     double committed_time;                  /* 上一个收敛增量结束时的分析步时间。 */
     double *external_global;                /* 参考构型全量外载荷。 */
     double *external_free;                  /* 参考构型自由方程外载荷。 */
+    const double *load_baseline;            /* 第二分析步集中载荷起始值，长度 load_count，可为 NULL。 */
+    const double *prescribed_start;         /* 第二分析步固定自由度指定位移起始值，长度 global_dof_count，可为 NULL。 */
     double *internal_global;                /* 当前构型整体内力。 */
     double *internal_free;                  /* 当前构型自由方程内力。 */
     double *residual;                       /* 自由方程平衡残差。 */
@@ -144,6 +146,22 @@ typedef struct CcxNlContactSink {
 
 /* 模块内部跨文件函数声明。 */
 int nl_resolve_dependent_dof(const CcxModel *model, ccx_int dof, const ccx_int *dep_equation, const ccx_int *free_index, const unsigned char *active, const unsigned char *fixed, NlDofExpansion *expansions, unsigned char *state, CcxError *error);
+int nl_workspace_init(CcxNlWorkspace *workspace, const CcxModel *model,
+                      const CcxAnalysisSpec *spec, CcxError *error);
+void nl_workspace_free(CcxNlWorkspace *workspace);
+int nl_solve_increment(CcxNlWorkspace *workspace, double target_time,
+                       const double *start_u, double *out_u,
+                       int *iteration_count, CcxError *error);
+int nl_commit_trial_history(CcxNlWorkspace *workspace,
+                            const double *u_free, double time,
+                            double *committed_residual, CcxError *error);
+int nl_record_history(CcxNlWorkspace *workspace, ccx_int increment,
+                      double time, ccx_int iterations, double residual,
+                      CcxError *error);
+int nl_model_has_dist_mpc(const CcxModel *model);
+int nl_analyze_dist_single_step(const CcxModel *model,
+                                const CcxAnalysisSpec *spec,
+                                CcxStaticResult *result, CcxError *error);
 int nl_resolve_pretension_dependencies(const CcxModel *model, const ccx_int *dep_equation, const ccx_int *free_index, const unsigned char *active, const unsigned char *fixed, NlDofExpansion *expansions, CcxError *error);
 void nl_element_global_dofs(const CcxElement *element, ccx_int *global_dof);
 void nl_mat3_vec(double matrix[3][3], const double vector[3], double result[3]);

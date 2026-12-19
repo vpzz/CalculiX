@@ -1546,3 +1546,12 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 自建断言计数：`test_core` 4494→4533（+39）、`test_solids` 12275→12371（+96），合计 56175→56310（+135）；其余 8 个测试程序计数不变（structures 12545、eigen 2010、nlgeom 7032、material 6768、contact 1377、dynamics 7085、beam_section 78、hyperelastic 2511）；新增测试合计 420 行（core 174、solids 246）。
 - 官方比较：`oneel20fi3` 加入 `tests/run_official_heat.sh`，`tests/compare_heat_examples.py` 瞬态多增量 NT 分支扩展识别 `oneel20fi2`/`oneel20fi3`（不改既有比较逻辑/容差）：比较 28 个增量的增量编号、时间与 21 节点温度，最大绝对差 `7.000e-06`、显著值最大相对差 `1.443e-06`，温度容差沿用 `rel 1e-5/abs 5e-5`、时间 `rel 1e-6/abs 1e-9`，PASS 1 项；官方算例 178→179 个、脚本实际 PASS 比较 369→370 项、`make test` 总 PASS 行 373→374（含阶段9检查 4 行）；无新增跳过项，既有稳态/瞬态算例结果保持。
 - 验证：普通干净构建完整 `make test` 退出码 0、374 PASS 行；ASan/UBSan 干净构建完整 `make test`（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）退出码 0、无 sanitizer 报错、374 PASS 行；恢复普通干净构建再次完整 `make test` 退出码 0、374 PASS 行；检查会话技能/MCP 目录无匹配技能/MCP，未调用技能。
+
+## 阶段145 两步 NLGEOM 与 `*MPC,DIST` 测试记录
+
+- 新增 `tests/core/test_core_stage145.c`（230 行，4 个测试函数，44 项检查）并登记共享头/入口/`Makefile`：正例覆盖两步 NLGEOM（第二 *STEP 继承 NLGEOM、两步 *STATIC,DIRECT 独立快照、重复 `*CLOAD` 覆盖与跨步载荷覆盖、约束快照、输出请求独立）和 DIST 解析（重复节点模式、A/B/C 节点与 d、主导方向、生成线性化方程、自动 NLGEOM、两步 DIST 序列）；错误覆盖 DIST 重复模式/字段数/零 d/未知节点/重复定义/与 BEAM 或 MEANROT 混合/二维实体拒绝，以及两步 NLGEOM 第三分析步、线性第一步后 NLGEOM、温度、分布载荷、振幅、材料非线性、壳单元、BEAM MPC 等。
+- 新增 `tests/nlgeom/test_nlgeom_stage145.c`（335 行，3 个测试函数，25 项检查）并登记共享头/入口/`Makefile`：两步 NLGEOM 连续卸载回零、第一节结果与独立单步一致、第二分析步载荷由第一步末值继续并最终与独立单步平衡一致、逐增量快照/历史/累计时间 DAT 输出；DIST 单边约束 `L<d` 自由与无 MPC 位移一致、`L>d` 激活保持 `L=d`、两步卸载释放回初始状态、横向距离超限不可满足报错；阶段140/141 MPC、刚性体、两步线性静力、初始应变等既有测试回归通过。
+- 更新既有测试冲突断言（检查数不变）：`test_core_stage134.c` 的 `stage134_nlgeom_first_step.inp` 用例改为线性第一步后 NLGEOM 仍拒绝；`test_core_stage140.c` 的 `s140_dist.inp` 期望从“尚未支持”更新为 `DIST` 缺少 7 个节点字段。
+- 官方比较：`dist` 接入 `tests/run_official_solids.sh`，`tests/compare_solid_examples.py` 新增 `compare_dist_dat` 比较 STEP1/STEP2 各 10 个增量 N1（129、10）位移块与时间标题，新容差 `disp_rel 2.0e-2/abs 1.0e-6`（最大绝对差 3.298e-04/1.261e-04，显著相对差 1.192e-02/4.605e-03），PASS 2 项；官方算例 179→180 个、脚本实际 PASS 比较 370→372 项、`make test` 总 PASS 行 374→376（含阶段9检查 4 行）；无新增跳过项。
+- 自建断言计数：`test_core` 4533→4577（+44）、`test_nlgeom` 7032→7057（+25），合计 56310→56379（+69）；其余 8 个测试程序计数不变（solids 12371、structures 12545、eigen 2010、material 6768、contact 1377、dynamics 7085、beam_section 78、hyperelastic 2511）。
+- 验证：普通干净构建完整 `make test` 退出码 0、376 PASS 行；ASan/UBSan 干净构建完整 `make test` 退出码 0、无 sanitizer 报错、376 PASS 行；恢复普通干净构建再次完整 `make test` 退出码 0、376 PASS 行；检查会话技能/MCP 目录无匹配技能/MCP，未调用技能。

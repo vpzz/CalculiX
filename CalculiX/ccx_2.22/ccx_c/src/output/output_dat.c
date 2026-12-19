@@ -1671,16 +1671,25 @@ failure:
  * error：错误对象。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
-int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
-                          const CcxStaticResult *result, FILE *file,
-                          CcxError *error)
+static int write_dat_file_core(const CcxModel *model,
+                               const CcxAnalysisSpec *spec,
+                               const CcxStaticResult *result, FILE *file,
+                               CcxError *error, int legacy_header,
+                               int write_step_header,
+                               int write_increment_header,
+                               int step_number_override,
+                               ccx_int increment_number)
 {
     int status;
     int contact_print;
     int section_print;
     int preceding_print;
     int step_number =
-        (spec->output_step_number > 0) ? spec->output_step_number : 1;
+        (step_number_override > 0)
+            ? step_number_override
+            : ((spec->output_step_number > 0) ? spec->output_step_number
+                                              : 1);
+    int has_print;
 
     section_print = (spec->section_print_count > 0) ? 1 : 0;
     contact_print = (spec->contact_print_frequency != 0.0 &&
@@ -1691,18 +1700,50 @@ int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
                       spec->contact_print_cf ||
                       spec->contact_print_cfn ||
                       spec->contact_print_cfs)) ? 1 : 0;
-    if (spec->node_print_u || spec->node_print_rot || spec->node_print_nt ||
-        spec->node_print_rf || spec->el_print_s || spec->el_print_e ||
-        spec->el_print_me || spec->el_print_peeq || spec->el_print_cent ||
-        spec->el_print_coord || spec->el_print_ener || spec->el_print_else ||
-        spec->el_print_evol || spec->node_print_request_count > 0 ||
-        contact_print || section_print) {
-        if (write_text(file, "\n                        S T E P%8d\n\n\n"
-                             "                                INCREMENT     1\n",
-                       step_number)
-                == EOF) {
-            ccx_error_set(error, CCX_ERR_IO, 0, "写入 .dat 步长头失败");
-            return error->code;
+    has_print =
+        (spec->node_print_u || spec->node_print_rot || spec->node_print_nt ||
+         spec->node_print_rf || spec->el_print_s || spec->el_print_e ||
+         spec->el_print_me || spec->el_print_peeq || spec->el_print_cent ||
+         spec->el_print_coord || spec->el_print_ener ||
+         spec->el_print_else || spec->el_print_evol ||
+         spec->node_print_request_count > 0 || contact_print ||
+         section_print) ? 1 : 0;
+    if (has_print) {
+        if (legacy_header) {
+            if (write_text(file,
+                           "\n                        S T E P%8d\n\n\n"
+                           "                                INCREMENT     1\n",
+                           step_number) == EOF) {
+                ccx_error_set(error, CCX_ERR_IO, 0,
+                              "写入 .dat 步长头失败");
+                return error->code;
+            }
+        } else {
+            if (write_step_header) {
+                if (write_text(file,
+                               "\n                        S T E P%8d\n\n\n",
+                               step_number) == EOF) {
+                    ccx_error_set(error, CCX_ERR_IO, 0,
+                                  "写入 .dat 步长头失败");
+                    return error->code;
+                }
+            }
+            if (write_increment_header) {
+                if (!write_step_header &&
+                    write_text(file, "\n") == EOF) {
+                    ccx_error_set(error, CCX_ERR_IO, 0,
+                                  "写入 .dat 增量分隔失败");
+                    return error->code;
+                }
+                if (write_text(file,
+                               "                                INCREMENT"
+                               "%6" PRId64 "\n\n",
+                               increment_number) == EOF) {
+                    ccx_error_set(error, CCX_ERR_IO, 0,
+                                  "写入 .dat 增量头失败");
+                    return error->code;
+                }
+            }
         }
     }
     if (spec->node_print_request_count > 0) {
@@ -1906,6 +1947,61 @@ int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
     }
     if (contact_print) {
         status = write_dat_contact_print(model, spec, result, file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 写出单分析步 .dat 文件（兼容既有调用）：在结果块前写入传统步长与
+ * INCREMENT 1 合并标题。
+ * model：模型；spec：分析请求；result：静力结果；file：输出文件；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
+                   const CcxStaticResult *result, FILE *file,
+                   CcxError *error)
+{
+    return write_dat_file_core(model, spec, result, file, error, 1, 1, 1,
+                               0, 1);
+}
+
+/*
+ * 写出两步几何非线性静力分析某一步的逐增量 .dat 结果块：首次调用写出
+ * STEP 标题，每个收敛增量写出独立 INCREMENT 头并使用累计步时间。
+ * model：模型；spec：本步分析请求副本；result：本步结果；file：输出文件；
+ * time_offset：本步之前累计的分析总时间；step_number：分析步号；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int write_dat_nlgeom_increments(const CcxModel *model,
+                                const CcxAnalysisSpec *spec,
+                                const CcxStaticResult *result, FILE *file,
+                                double time_offset, int step_number,
+                                CcxError *error)
+{
+    ccx_int k;
+    int status;
+
+    if (result->nl_snapshot_count <= 0 || result->nl_snapshots == NULL ||
+        result->nl_snapshot_times == NULL) {
+        CcxAnalysisSpec local = *spec;
+
+        local.step_time = time_offset + spec->step_time;
+        return write_dat_file_core(model, &local, result, file, error, 0,
+                                   1, 1, step_number, 1);
+    }
+    for (k = 0; k < result->nl_snapshot_count; ++k) {
+        CcxAnalysisSpec local = *spec;
+
+        local.output_step_number = step_number;
+        local.step_time = time_offset + result->nl_snapshot_times[k];
+        status = write_dat_file_core(
+            model, &local, &result->nl_snapshots[k], file, error, 0,
+            (k == 0) ? 1 : 0, 1, step_number, k + 1);
         if (status != CCX_OK) {
             return status;
         }
