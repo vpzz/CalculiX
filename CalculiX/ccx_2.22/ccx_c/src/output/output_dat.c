@@ -1479,11 +1479,147 @@ static int write_dat_contact(const CcxModel *model,
 }
 
 /*
+ * 按旧程序面接触输出约定由主面法向构造局部切向基：优先整体 x 轴在
+ * 切平面上的投影，法向几乎沿 x 轴时改用整体 z 轴投影，t2 = normal × t1。
+ * normal：单位主面法向；t1、t2：输出单位正交切向向量。
+ */
+static void dat_legacy_contact_basis(const double normal[3],
+                                     double t1[3], double t2[3])
+{
+    double length;
+    int a;
+
+    if (1.0 - fabs(normal[0]) < 1.5231e-6) {
+        t1[0] = -normal[2] * normal[0];
+        t1[1] = -normal[2] * normal[1];
+        t1[2] = 1.0 - normal[2] * normal[2];
+    } else {
+        t1[0] = 1.0 - normal[0] * normal[0];
+        t1[1] = -normal[0] * normal[1];
+        t1[2] = -normal[0] * normal[2];
+    }
+    length = sqrt(t1[0] * t1[0] + t1[1] * t1[1] + t1[2] * t1[2]);
+    if (!(length > 1.0e-20)) {
+        t1[0] = 0.0;
+        t1[1] = 1.0;
+        t1[2] = 0.0;
+        length = 1.0;
+    }
+    for (a = 0; a < 3; ++a) {
+        t1[a] /= length;
+    }
+    t2[0] = normal[1] * t1[2] - normal[2] * t1[1];
+    t2[1] = normal[2] * t1[0] - normal[0] * t1[2];
+    t2[2] = normal[0] * t1[1] - normal[1] * t1[0];
+}
+
+/*
+ * 把节点-面接触状态转换到旧程序 DAT 输出约定：相对位移投影到旧切向基，
+ * 切向接触应力投影到旧切向基并取旧程序接触应力符号；未激活状态切向
+ * 分量输出零。
+ * contact：接触状态；rel1、rel2：输出相对位移切向分量；
+ * tra1、tra2：输出切向接触应力分量。
+ */
+static void dat_legacy_contact_values(const CcxContactStatus *contact,
+                                      double *rel1, double *rel2,
+                                      double *tra1, double *tra2)
+{
+    double t1[3];
+    double t2[3];
+    double relative[3] = {0.0, 0.0, 0.0};
+    double traction[3] = {0.0, 0.0, 0.0};
+    int a;
+
+    *rel1 = 0.0;
+    *rel2 = 0.0;
+    *tra1 = 0.0;
+    *tra2 = 0.0;
+    if (!contact->active) {
+        return;
+    }
+    for (a = 0; a < 3; ++a) {
+        relative[a] = contact->local_relative[0] * contact->tangent1[a] +
+                      contact->local_relative[1] * contact->tangent2[a];
+        traction[a] = contact->local_traction[0] * contact->tangent1[a] +
+                      contact->local_traction[1] * contact->tangent2[a];
+    }
+    dat_legacy_contact_basis(contact->normal, t1, t2);
+    *rel1 = relative[0] * t1[0] + relative[1] * t1[1] +
+            relative[2] * t1[2];
+    *rel2 = relative[0] * t2[0] + relative[1] * t2[1] +
+            relative[2] * t2[2];
+    *tra1 = -(traction[0] * t1[0] + traction[1] * t1[1] +
+              traction[2] * t1[2]);
+    *tra2 = -(traction[0] * t2[0] + traction[1] * t2[1] +
+              traction[2] * t2[2]);
+}
+
+/*
+ * 按从节点号升序（同节点号按原状态顺序）查找下一个通过过滤的节点-面
+ * 接触状态，供旧程序兼容 DAT 输出排序。
+ * model：模型；spec：分析请求；result：静力结果；have_last、last_id、
+ * last_index：上一个已输出状态信息；found：输出状态索引或 CCX_INDEX_NONE；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，接触状态无效返回相应错误码。
+ */
+static int dat_legacy_next_node(const CcxModel *model,
+                                const CcxAnalysisSpec *spec,
+                                const CcxStaticResult *result,
+                                int have_last, ccx_int last_id,
+                                ccx_int last_index, ccx_int *found,
+                                CcxError *error)
+{
+    ccx_int i;
+    ccx_int best = CCX_INDEX_NONE;
+    ccx_int best_id = 0;
+
+    for (i = 0; i < result->contact_status_count; ++i) {
+        const CcxContactStatus *contact = &result->contact_statuses[i];
+        ccx_int node_id;
+        int include = 0;
+        int status;
+
+        if (contact->surface_to_surface) {
+            continue;
+        }
+        if (contact->slave_node_index < 0 ||
+            (size_t)contact->slave_node_index >= (size_t)model->node_count) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "接触状态的从节点索引越界");
+            return error->code;
+        }
+        node_id = model->nodes[contact->slave_node_index].id;
+        if (have_last &&
+            (node_id < last_id ||
+             (node_id == last_id && i <= last_index))) {
+            continue;
+        }
+        status = contact_print_selected(model, spec, contact, &include,
+                                        error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        if (!include) {
+            continue;
+        }
+        if (best == CCX_INDEX_NONE || node_id < best_id ||
+            (node_id == best_id && i < best)) {
+            best = i;
+            best_id = node_id;
+        }
+    }
+    *found = best;
+    return CCX_OK;
+}
+
+/*
  * 按 *CONTACT PRINT 请求在 DAT 文件中写出接触位移、接触应力、逐从节点
  * 接触能块及其后的总量统计块。CDIS 块每行给出从节点号、法向相对接触
  * 位移（即间隙 COPEN）以及局部切向基下的两个相对位移分量；CSTR 块每行
  * 给出从节点号、接触压力以及局部切向基下的两个切向接触应力分量。未激活
  * 从节点仍输出，压力和切向应力为零；可通过 SLAVE/MASTER 面过滤记录。
+ * 多步 NLGEOM 结果输出（contact_print_legacy 置位）时按旧程序切向基、
+ * 切向应力符号和从节点号升序写出节点-面接触行。
  * 当 TOTALS=ONLY（contact_print_totals==2）时抑制 CDIS/CSTR 逐从节点块，
  * 仅由后续扩展接口写出总接触能及 CNUM/CF/CFN/CFS 统计块。
  * model：模型；spec：分析请求；result：静力结果；file：输出文件；
@@ -1497,6 +1633,16 @@ static int write_dat_contact_print(const CcxModel *model,
 {
     ccx_int i;
     int status;
+    int legacy = (spec->contact_print_legacy != 0) ? 1 : 0;
+    char time_field[32];
+
+    if (legacy) {
+        format_fortran_e14_7(spec->step_time, time_field,
+                             sizeof(time_field));
+    } else {
+        snprintf(time_field, sizeof(time_field), "%14.7E",
+                 spec->step_time);
+    }
 
     if (spec->contact_print_frequency == 0.0) {
         return CCX_OK;
@@ -1523,13 +1669,27 @@ static int write_dat_contact_print(const CcxModel *model,
                 has_node = 1;
             }
         }
-        if (has_node && write_text(
-                file,
-                "\n relative contact displacement (slave node,"
-                "normal,tang1,tang2) for all contact elements and "
-                "time %14.7E\n\n",
-                spec->step_time) == EOF) {
-            goto failure;
+        if (has_node) {
+            int write_status;
+
+            if (legacy) {
+                write_status = write_text(
+                    file,
+                    "\n relative contact displacement (slave node,"
+                    "normal,tang1,tang2) for all contact elements and "
+                    "time%s\n\n",
+                    time_field);
+            } else {
+                write_status = write_text(
+                    file,
+                    "\n relative contact displacement (slave node,"
+                    "normal,tang1,tang2) for all contact elements and "
+                    "time %14.7E\n\n",
+                    spec->step_time);
+            }
+            if (write_status == EOF) {
+                goto failure;
+            }
         }
         if (has_surface && write_text(
                 file,
@@ -1538,6 +1698,45 @@ static int write_dat_contact_print(const CcxModel *model,
                 "time %14.7E\n\n",
                 spec->step_time) == EOF) {
             goto failure;
+        }
+        if (legacy && has_node) {
+            int have_last = 0;
+            ccx_int last_id = 0;
+            ccx_int last_index = -1;
+            ccx_int found;
+
+            for (;;) {
+                const CcxContactStatus *contact;
+                double rel1;
+                double rel2;
+                double tra1;
+                double tra2;
+
+                status = dat_legacy_next_node(model, spec, result,
+                                              have_last, last_id,
+                                              last_index, &found, error);
+                if (status != CCX_OK) {
+                    return status;
+                }
+                if (found == CCX_INDEX_NONE) {
+                    break;
+                }
+                contact = &result->contact_statuses[found];
+                dat_legacy_contact_values(contact, &rel1, &rel2, &tra1,
+                                          &tra2);
+                (void)tra1;
+                (void)tra2;
+                if (write_text(
+                        file,
+                        "%10" PRId64 " %13.6E %13.6E %13.6E\n",
+                        model->nodes[contact->slave_node_index].id,
+                        contact->gap, rel1, rel2) == EOF) {
+                    goto failure;
+                }
+                last_id = model->nodes[contact->slave_node_index].id;
+                last_index = found;
+                have_last = 1;
+            }
         }
         for (i = 0; i < result->contact_status_count; ++i) {
             const CcxContactStatus *contact = &result->contact_statuses[i];
@@ -1568,7 +1767,7 @@ static int write_dat_contact_print(const CcxModel *model,
                                contact->local_relative[1]) == EOF) {
                     goto failure;
                 }
-            } else if (write_text(
+            } else if (!legacy && write_text(
                            file,
                            "%10" PRId64 " %13.6E %13.6E %13.6E\n",
                            model->nodes[contact->slave_node_index].id,
@@ -1600,12 +1799,25 @@ static int write_dat_contact_print(const CcxModel *model,
                 has_node = 1;
             }
         }
-        if (has_node && write_text(
-                file,
-                "\n contact stress (slave node,press,tang1,tang2) "
-                "for all contact elements and time %14.7E\n\n",
-                spec->step_time) == EOF) {
-            goto failure;
+        if (has_node) {
+            int write_status;
+
+            if (legacy) {
+                write_status = write_text(
+                    file,
+                    "\n contact stress (slave node,press,tang1,tang2) "
+                    "for all contact elements and time%s\n\n",
+                    time_field);
+            } else {
+                write_status = write_text(
+                    file,
+                    "\n contact stress (slave node,press,tang1,tang2) "
+                    "for all contact elements and time %14.7E\n\n",
+                    spec->step_time);
+            }
+            if (write_status == EOF) {
+                goto failure;
+            }
         }
         if (has_surface && write_text(
                 file,
@@ -1613,6 +1825,45 @@ static int write_dat_contact_print(const CcxModel *model,
                 "for all contact elements and time %14.7E\n\n",
                 spec->step_time) == EOF) {
             goto failure;
+        }
+        if (legacy && has_node) {
+            int have_last = 0;
+            ccx_int last_id = 0;
+            ccx_int last_index = -1;
+            ccx_int found;
+
+            for (;;) {
+                const CcxContactStatus *contact;
+                double rel1;
+                double rel2;
+                double tra1;
+                double tra2;
+
+                status = dat_legacy_next_node(model, spec, result,
+                                              have_last, last_id,
+                                              last_index, &found, error);
+                if (status != CCX_OK) {
+                    return status;
+                }
+                if (found == CCX_INDEX_NONE) {
+                    break;
+                }
+                contact = &result->contact_statuses[found];
+                dat_legacy_contact_values(contact, &rel1, &rel2, &tra1,
+                                          &tra2);
+                (void)rel1;
+                (void)rel2;
+                if (write_text(
+                        file,
+                        "%10" PRId64 " %13.6E %13.6E %13.6E\n",
+                        model->nodes[contact->slave_node_index].id,
+                        contact->pressure, tra1, tra2) == EOF) {
+                    goto failure;
+                }
+                last_id = model->nodes[contact->slave_node_index].id;
+                last_index = found;
+                have_last = 1;
+            }
         }
         for (i = 0; i < result->contact_status_count; ++i) {
             const CcxContactStatus *contact = &result->contact_statuses[i];
@@ -1643,7 +1894,7 @@ static int write_dat_contact_print(const CcxModel *model,
                                contact->local_traction[1]) == EOF) {
                     goto failure;
                 }
-            } else if (write_text(
+            } else if (!legacy && write_text(
                            file,
                            "%10" PRId64 " %13.6E %13.6E %13.6E\n",
                            model->nodes[contact->slave_node_index].id,

@@ -127,6 +127,9 @@ int main(int argc, char *argv[])
     test_stage150_solver_rejections();
     test_stage151_contact_pair_remove_add_solve();
     test_stage151_contact_temperature_three_step();
+    test_stage154_multistep_contact_amplitude_solve();
+    test_stage154_amplitude_time_base_and_persistence();
+    test_stage154_amplitude_rejections();
     if (g_nl_failures == 0) {
         printf("几何非线性测试通过：%d 项检查\n", g_nl_checks);
     } else {

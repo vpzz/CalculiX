@@ -238,6 +238,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_stage151.c \
 	tests/core/test_core_stage152.c \
 	tests/core/test_core_stage153.c \
+	tests/core/test_core_stage154.c \
 	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_HEADER = tests/solids/test_solids_common.h
@@ -358,6 +359,7 @@ NLGEOM_TEST_SOURCES = \
 	tests/nlgeom/test_nlgeom_stage148.c \
 	tests/nlgeom/test_nlgeom_stage150.c \
 	tests/nlgeom/test_nlgeom_stage151.c \
+	tests/nlgeom/test_nlgeom_stage154.c \
 	tests/nlgeom/test_nlgeom_main.c
 NLGEOM_TEST_BIN = $(TEST_DIR)/test_nlgeom
 MATERIAL_TEST_HEADER = tests/material/test_material_common.h

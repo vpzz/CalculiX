@@ -510,6 +510,7 @@ typedef struct CcxAnalysisSpec {
     int has_visco;                              /* 是否已读取 *VISCO。 */
     double visco_cetol;                         /* *VISCO 的 CETOL 蠕变收敛容差。 */
     char visco_solver[CCX_NAME_MAX];            /* *VISCO 的 SOLVER 选项（已校验）。 */
+    char static_solver[CCX_NAME_MAX];           /* *STATIC 的 SOLVER 选项（已规范化）。 */
     int controls_time_incrementation;           /* 是否读取 *CONTROLS,TIME INCREMENTATION。 */
     int controls_i0;                            /* 控制参数 i0（最大迭代次数），0 表示未给出。 */
     int controls_integer[8];                    /* 第一行时间增量控制整数参数。 */
@@ -647,6 +648,7 @@ typedef struct CcxAnalysisSpec {
     double static_min_increment;                /* *STATIC 允许的最小增量。 */
     double static_max_increment;                /* *STATIC 允许的最大增量。 */
     int static_direct;                          /* *STATIC,DIRECT 是否关闭自动增量。 */
+    double amplitude_time_offset;               /* 多步 NLGEOM 振幅求值时的累计总时间偏移。 */
     int dynamic_explicit;                       /* 1 表示显式中心差分，0 表示隐式 HHT。 */
     int dynamic_direct;                         /* *DYNAMIC 是否使用 DIRECT 固定步长。 */
     double dynamic_alpha;                       /* 隐式 HHT-α 参数，默认 -0.05。 */
@@ -754,6 +756,7 @@ typedef struct CcxAnalysisSpec {
     int contact_print_cfs;                      /* *CONTACT PRINT 是否请求切向接触力统计。 */
     int contact_print_totals;                   /* *CONTACT PRINT 总计模式：0 无、1 TOTALS=YES、2 TOTALS=ONLY。 */
     double contact_print_frequency;             /* *CONTACT PRINT 输出频率，0 表示关闭。 */
+    int contact_print_legacy;                   /* 多步输出按旧程序切向基/符号/节点序打印。 */
     char contact_print_slave[CCX_NAME_MAX];     /* *CONTACT PRINT 从面过滤名，空串表示全部。 */
     char contact_print_master[CCX_NAME_MAX];    /* *CONTACT PRINT 主面过滤名，空串表示全部。 */
     char contact_print_nset[CCX_NAME_MAX];      /* *CONTACT PRINT 节点集过滤名，空串表示全部。 */

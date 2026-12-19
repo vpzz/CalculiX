@@ -926,12 +926,14 @@ int ccx_output_write_geometric_two_step_results(
     first_spec.preload_from_static = 0;
     first_spec.step_count = 1;
     first_spec.step_time = first_period;
+    first_spec.contact_print_legacy = 1;
     second_spec.output_step_number = 2;
     second_spec.has_preload = 0;
     second_spec.static_two_step = 0;
     second_spec.static_two_step_nlgeom = 0;
     second_spec.preload_from_static = 0;
     second_spec.step_time = second_period;
+    second_spec.contact_print_legacy = 1;
     inherit_two_step_file_requests(&second_spec, &first_spec);
     inherit_dat_print_requests(&second_spec, &first_spec);
 
@@ -1084,6 +1086,7 @@ int ccx_output_write_geometric_three_step_results(
     first_spec.preload_from_static = 0;
     first_spec.step_count = 1;
     first_spec.step_time = first_period;
+    first_spec.contact_print_legacy = 1;
 
     apply_print_snapshot(&second_spec, &spec->second_print);
     second_spec.temperatures =
@@ -1097,6 +1100,7 @@ int ccx_output_write_geometric_three_step_results(
     second_spec.preload_from_static = 0;
     second_spec.step_count = 2;
     second_spec.step_time = second_period;
+    second_spec.contact_print_legacy = 1;
     inherit_two_step_file_requests(&second_spec, &first_spec);
     inherit_dat_print_requests(&second_spec, &first_spec);
 
@@ -1108,6 +1112,7 @@ int ccx_output_write_geometric_three_step_results(
     third_spec.preload_from_static = 0;
     third_spec.step_count = 3;
     third_spec.step_time = third_period;
+    third_spec.contact_print_legacy = 1;
     inherit_two_step_file_requests(&third_spec, &second_spec);
     inherit_dat_print_requests(&third_spec, &second_spec);
 

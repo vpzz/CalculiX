@@ -1247,3 +1247,12 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 测试计数：`test_core` 4833→4874（+41）、`test_solids` 12408→12553（+145），合计 56774→56960（+186），其余 8 个测试程序计数不变；新增测试合计 443 行（core 158、solids 285）。
 - 验证：普通干净构建完整 `make test` 退出码 0、441 PASS 行；ASan/UBSan 干净构建完整 `make test`（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）退出码 0、无 sanitizer 报错、441 PASS 行；恢复普通干净构建再次完整 `make test` 退出码 0、441 PASS 行；清理临时文件并检查仅允许路径改动；检查会话技能/MCP 目录无匹配技能/MCP，未调用技能；未创建提交或推送。
 - 剩余限制：仅三维参考构型节点-面/面-面间隙导热与单温度组压力表；温度相关多组表、USER `gapcon`、`*GAP HEAT GENERATION`、`*COUPLED TEMPERATURE-DISPLACEMENT`、`contact8`/`contact9`、二维/轴对称间隙导热、热-机械耦合/多步及摩擦生热未实现并记录；面-面数值仅解析正例覆盖；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。
+
+
+## 阶段154 状态：多步接触静力载荷振幅、`*CONTACT PRINT` 多步输出、`*NSET,FREQUENCY` 与 `*STATIC,SOLVER`
+
+- 状态：实现完成并通过三轮完整验证。支持 `*NSET,FREQUENCY` 兼容接受并校验（不改成员）、`*STATIC,SOLVER=SPOOLES/ITERATIVE SCALING/ITERATIVE CHOLESKY` 规范化保存与非法/重复/空值报错、两步至五步 NLGEOM 接触静力 `*AMPLITUDE` + `*CLOAD`/`*DLOAD,AMPLITUDE` 多步快照与步时间/TOTAL TIME 总时间偏移求值、持久载荷步内更新、`*BOUNDARY,OP=NEW` 与 `*CHANGE FRICTION` 兼容、`*CONTACT PRINT,NSET/FREQUENCY` 多步输出（FREQUENCY=100 只打印步末增量、节点集过滤、旧程序切向基/切向应力符号/节点升序/累计时间）；三维接触切向基按旧程序法向公式对齐；官方 `friction2`、`friction3` 接入自动比较并通过。
+- 官方比较：friction2 4 步×2 块 8 项 PASS（STEP1 0/0；STEP2 CDISP `1.150e-09`/CSTRESS `3.637e-04`；STEP3 `9.000e-11`/`2.833e-05`；STEP4 `1.000e-11`/`1.078e-07`），friction3 3 步×2 块 6 项 PASS（STEP1 0/0；STEP2 `1.150e-09`/`3.637e-04`；STEP3 `9.000e-11`/`2.833e-05`），显著分量最大相对差均 0，容差位移 rel 1e-5/abs 1e-6、切向应力 rel 1e-4/abs 1e-3；增量号差异按步末时间块比较并输出 NOTE；官方自动比较算例 195→197 个、脚本实际 PASS 比较 437→451 项、`make test` 总 PASS 行 441→455（含阶段9检查 4 行）；既有容差/逻辑未改。
+- 测试计数：`test_core` 4874→4909（+35）、`test_nlgeom` 7159→7189（+30），合计 56960→57025（+65），其余 8 个测试程序计数不变；新增测试合计 684 行（core 228、nlgeom 456）。
+- 验证：普通干净构建完整 `make test` 退出码 0、455 PASS 行；ASan/UBSan 干净构建完整 `make test`（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）退出码 0、无 sanitizer 报错、455 PASS 行；恢复普通干净构建再次完整 `make test` 退出码 0、455 PASS 行；清理临时文件并检查仅允许路径改动；检查会话技能/MCP 目录无匹配技能/MCP，未调用技能；未创建提交或推送。
+- 剩余限制：`*AMPLITUDE` 仅放开于存在接触对且无绑定的两步至五步 NLGEOM 静力，支持既有步前表定义与 STEP TIME/TOTAL TIME，不支持温度/场变量/用户振幅与 TIMEDELAY/SHIFTX/SHIFTY；`*STATIC,SOLVER` 仅接受 SPOOLES/ITERATIVE SCALING/ITERATIVE CHOLESKY 并统一走直接 SPOOLES 路径；`*NSET,FREQUENCY` 按旧程序忽略语义不改变节点集成员；多步节点-面接触打印采用旧切向基/符号/节点序，项目 `contact status` 表保留；增量号与参考不同（直接/迭代收敛路径差异）及小切向分量差异已记录；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。

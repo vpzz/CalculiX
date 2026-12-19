@@ -94,6 +94,7 @@ int ccx_output_write_geometric_multi_step_results(
         specs[step].step_count = step + 1;
         specs[step].output_step_number = step + 1;
         specs[step].nlgeom = 1;
+        specs[step].contact_print_legacy = 1;
         if (step == 0) {
             apply_print_snapshot(&specs[step], &spec->preload_print);
             specs[step].temperatures =

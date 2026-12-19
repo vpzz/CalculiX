@@ -1119,3 +1119,13 @@
 - `*GAP CONDUCTANCE` 仅支持单温度组压力-导热系数表（压力线性插值、区间外保持端点常值）；温度相关多温度组表、`USER`（`gapcon` 用户子程序）、`*GAP HEAT GENERATION`、`*COUPLED TEMPERATURE-DISPLACEMENT` 与 `contact8`/`contact9` 耦合热-机械分析明确拒绝；不支持随时间/温度变化的间隙导热系数与摩擦生热。
 - 纯热间隙导热仅支持三维节点-面与面-面接触对（参考构型几何、无机械位移耦合；压力由参考间隙按既有压力-过盈律计算）；二维/轴对称间隙导热明确拒绝；带间隙导热接触对不得同时使用 `*TIE`、TIED 行为、`*FRICTION` 或 `*CONTACT DAMPING`；无 `*GAP CONDUCTANCE` 的普通接触对在纯热步明确拒绝。面-面间隙导热实现校验与积分片装配，但本阶段仅有解析正例覆盖，官方数值比较仅验证 `contact7` 节点-面算例。
 - 纯热步仅单分析步（既有稳态/瞬态热限制），允许并忽略步前机械 `*BOUNDARY` 约束与 `*ELASTIC`/`*EXPANSION`（机械材料/约束不进入热导/热容），机械载荷 `*CLOAD`/`*DLOAD`、热-机械耦合、多步、`*RADIATE` 瞬态、温度相关热物性等既有拒绝项保持；热步内机械自由度 `*BOUNDARY` 仍按既有规则拒绝；`C3D8I` 热分析按 C3D8 等参角节点路径（内部不协调模式节点不参与热自由度）；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。
+
+
+## 阶段154 剩余限制
+
+- 多步 `*AMPLITUDE` 仅放开于两步至五步 NLGEOM 接触静力（存在 `*CONTACT PAIR` 且无 `*TIE`/绑定）；无接触多步静力、线性两步静力、材料非线性/温度/二维/壳梁/刚体/耦合/预紧/GAP 等既有范围仍拒绝振幅。支持既有步前常量/线性/多段表振幅与 `TIME=STEP TIME`/`TIME=TOTAL TIME`（总时间按累计步周期偏移），不支持随温度/场变量变化振幅、用户子程序振幅、TIMEDELAY/SHIFTX/SHIFTY/USER 等旧程序扩展选项。
+- `*STATIC,SOLVER=` 仅接受并规范化保存 `SPOOLES`、`ITERATIVE SCALING`、`ITERATIVE CHOLESKY`；SGI/TAUCS/PARDISO/PASTIX 等旧名称及未知/空/重复值明确报错，不实现迭代缩放/Cholesky 求解算法本身（统一走直接 SPOOLES 路径），旧程序未知求解器告警后回退默认的语义改为明确报错并记录。
+- `*NSET,FREQUENCY` 按旧程序未识别选项仅告警忽略的语义接受非负整数但不改变节点集成员（不实现旧程序可能用于节点集输出频率的其他语义）；`*NSET,FREQUENCY=0` 允许；其他 `*NSET` 未知选项仍拒绝。
+- 多步接触打印：仅节点-面 `CDISP/CSTRESS` 采用旧切向基/应力符号/节点升序输出；项目既有 `contact status` 状态表仍按原顺序和内部约定完整写出（官方 `.dat.ref` 不含该表，比较脚本只按步/时间/节点比较参考中的 CDISP/CSTRESS 块）；面面接触多步 DAT 保持既有 `slave element+face` 输出路径；`*CONTACT PRINT` 的 `TIMEPOINTS` 仍未实现，`*CONTACT FILE` 的多步切向基/符号兼容未扩展。
+- `friction2`/`friction3` 的增量号与参考不同（friction2 6/7/10/10 对参考 7/7/7/7；friction3 6/7/10 对参考 7/7/7），由旧迭代缩放求解器与直接 SPOOLES 的收敛路径差异导致，按步末时间块比较并在脚本输出 NOTE；小切向分量（压力约 100 时 tang1 约 1e-3 对 8.5e-4，绝对差 3.6e-4）来自滑移迭代路径，按应力绝对容差 1e-3 比较；未修改参考或用例原有容差。
+- 未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。

@@ -578,7 +578,9 @@ static int nl_pressure_and_scale(CcxNlWorkspace *workspace,
         prescribed = workspace->prescribed_global[pnode * 6 + 1];
         amplitude = workspace->prescribed_amplitude[pnode * 6 + 1];
         if (amplitude >= 0) {
-            factor = ccx_model_amplitude_value(model, amplitude, time);
+            factor = ccx_model_amplitude_value_time(
+                model, amplitude, time,
+                workspace->spec->amplitude_time_offset);
         } else {
             factor = time / period;
         }
@@ -587,8 +589,9 @@ static int nl_pressure_and_scale(CcxNlWorkspace *workspace,
     } else {
         *pressure_value = dload->magnitude;
         if (dload->amplitude_index >= 0) {
-            *scale = ccx_model_amplitude_value(
-                model, dload->amplitude_index, time);
+            *scale = ccx_model_amplitude_value_time(
+                model, dload->amplitude_index, time,
+                workspace->spec->amplitude_time_offset);
         } else if (workspace->dload_baseline != NULL) {
             size_t index = (size_t)(dload - model->dloads);
             double baseline =
@@ -644,17 +647,20 @@ int nl_assemble_external_loads(CcxNlWorkspace *workspace,
             double baseline = workspace->load_baseline[i];
             double target = model->loads[i].value;
             if (model->loads[i].amplitude_index >= 0) {
-                scale = ccx_model_amplitude_value(
-                    model, model->loads[i].amplitude_index, time);
+                scale = ccx_model_amplitude_value_time(
+                    model, model->loads[i].amplitude_index, time,
+                    workspace->spec->amplitude_time_offset);
+                workspace->external_global[g] += target * scale;
             } else {
                 scale = time / period;
+                workspace->external_global[g] +=
+                    baseline + (target - baseline) * scale;
             }
-            workspace->external_global[g] +=
-                baseline + (target - baseline) * scale;
         } else {
             if (model->loads[i].amplitude_index >= 0) {
-                scale = ccx_model_amplitude_value(
-                    model, model->loads[i].amplitude_index, time);
+                scale = ccx_model_amplitude_value_time(
+                    model, model->loads[i].amplitude_index, time,
+                    workspace->spec->amplitude_time_offset);
             } else {
                 scale = time / period;
             }
@@ -805,8 +811,9 @@ int nl_assemble_external_loads(CcxNlWorkspace *workspace,
             return status;
         }
         if (!is_pressure_kind && dload->amplitude_index >= 0) {
-            scale = ccx_model_amplitude_value(
-                model, dload->amplitude_index, time);
+            scale = ccx_model_amplitude_value_time(
+                model, dload->amplitude_index, time,
+                workspace->spec->amplitude_time_offset);
         } else if (!is_pressure_kind) {
             scale = time / period;
         }
@@ -1058,11 +1065,16 @@ int nl_assemble_system(CcxNlWorkspace *workspace,
                 continue;
             }
             if (amplitude >= 0) {
-                factor = ccx_model_amplitude_value(model, amplitude, time);
+                factor = ccx_model_amplitude_value_time(
+                    model, amplitude, time,
+                    workspace->spec->amplitude_time_offset);
             } else {
                 factor = ramp;
             }
-            if (workspace->prescribed_start != NULL) {
+            if (amplitude >= 0) {
+                workspace->u_global[i] =
+                    workspace->prescribed_global[i] * factor;
+            } else if (workspace->prescribed_start != NULL) {
                 workspace->u_global[i] =
                     workspace->prescribed_start[i] +
                     (workspace->prescribed_global[i] -

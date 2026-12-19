@@ -327,6 +327,7 @@ int ccx_analyze_geometric_static_three_step(const CcxModel *model,
     first_spec.static_direct = spec->preload_static_direct;
     first_spec.step_max_increments = spec->preload_step_max_increments;
     first_spec.step_time = spec->preload_static_time_period;
+    first_spec.amplitude_time_offset = 0.0;
     first_spec.temperatures = spec->preload_temperatures;
     first_spec.temperature_count = spec->preload_temperature_count;
     first_spec.temperature_capacity = spec->preload_temperature_capacity;
@@ -412,6 +413,7 @@ int ccx_analyze_geometric_static_three_step(const CcxModel *model,
     second_spec.static_direct = spec->second_static_direct;
     second_spec.step_max_increments = spec->second_step_max_increments;
     second_spec.step_time = spec->second_static_time_period;
+    second_spec.amplitude_time_offset = spec->preload_static_time_period;
     second_spec.temperatures = spec->second_temperatures;
     second_spec.temperature_count = spec->second_temperature_count;
     second_spec.temperature_capacity = spec->second_temperature_capacity;
@@ -502,6 +504,8 @@ int ccx_analyze_geometric_static_three_step(const CcxModel *model,
     third_spec.output_step_number = 3;
     third_spec.nlgeom = 1;
     third_spec.step_time = spec->static_time_period;
+    third_spec.amplitude_time_offset =
+        spec->preload_static_time_period + spec->second_static_time_period;
     third_spec.contact_pair_change_count = 0;
     status = nl_apply_contact_pair_changes(
         model, pair_disabled, spec->contact_pair_changes,

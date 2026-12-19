@@ -82,13 +82,14 @@ static int nl_validate_sequence_dloads(const CcxModel *model,
 
             if (load->kind != CCX_DLOAD_PRESSURE ||
                 load->pressure_node_index >= 0 ||
-                load->amplitude_index >= 0 ||
                 (load->load_case != 0 && load->load_case != 1) ||
                 load->element_index < 0 ||
-                load->element_index >= model->element_count) {
+                load->element_index >= model->element_count ||
+                load->amplitude_index < -1 ||
+                load->amplitude_index >= model->amplitude_count) {
                 ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                               "几何非线性静力序列 *DLOAD 仅支持三维实体"
-                              "面压力 P1 到 P6");
+                              "面压力 P1 到 P6 及有效振幅索引");
                 return error->code;
             }
             info = ccx_element_type_info(
@@ -218,8 +219,11 @@ int nl_validate_nlgeom_sequence_model(const CcxModel *model,
                 : 0;
         int contact_temperature_allowed =
             (model->contact_pair_count > 0 && model->tie_count == 0) ? 1 : 0;
+        int contact_amplitude_allowed =
+            (model->contact_pair_count > 0 && model->tie_count == 0) ? 1 : 0;
 
-    if (model->amplitude_count > 0 || model->tie_count > 0 ||
+    if ((model->amplitude_count > 0 && !contact_amplitude_allowed) ||
+        model->tie_count > 0 ||
         model->rigid_body_count > 0 ||
         model->coupling_definition_count > 0 ||
         model->distributing_coupling_count > 0 ||
@@ -236,6 +240,67 @@ int nl_validate_nlgeom_sequence_model(const CcxModel *model,
                       "几何非线性静力不支持的模型特性或载荷/输出组合");
         return error->code;
     }
+    }
+    if (model->amplitude_count > 0) {
+        const CcxLoad *load_arrays[5];
+        ccx_int load_counts[5];
+        int load_array_count = 0;
+        int a;
+
+        for (i = 0; i < (size_t)model->amplitude_count; ++i) {
+            if (model->amplitudes[i].point_count <= 0 ||
+                model->amplitudes[i].points == NULL) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "振幅曲线没有数据点");
+                return error->code;
+            }
+        }
+        load_arrays[load_array_count] = spec->preload_loads;
+        load_counts[load_array_count] = spec->preload_load_count;
+        ++load_array_count;
+        if (step_count >= 3) {
+            load_arrays[load_array_count] = spec->second_loads;
+            load_counts[load_array_count] = spec->second_load_count;
+            ++load_array_count;
+        }
+        if (step_count >= 4) {
+            load_arrays[load_array_count] =
+                spec->nlgeom_extra_steps[0].loads;
+            load_counts[load_array_count] =
+                spec->nlgeom_extra_steps[0].load_count;
+            ++load_array_count;
+        }
+        if (step_count >= 5) {
+            load_arrays[load_array_count] =
+                spec->nlgeom_extra_steps[1].loads;
+            load_counts[load_array_count] =
+                spec->nlgeom_extra_steps[1].load_count;
+            ++load_array_count;
+        }
+        load_arrays[load_array_count] = model->loads;
+        load_counts[load_array_count] = model->load_count;
+        ++load_array_count;
+        for (a = 0; a < load_array_count; ++a) {
+            ccx_int load_index;
+
+            if (load_counts[a] > 0 && load_arrays[a] == NULL) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "几何非线性静力集中载荷快照为空");
+                return error->code;
+            }
+            for (load_index = 0; load_index < load_counts[a];
+                 ++load_index) {
+                ccx_int amplitude =
+                    load_arrays[a][load_index].amplitude_index;
+
+                if (amplitude < -1 ||
+                    amplitude >= model->amplitude_count) {
+                    ccx_error_set(error, CCX_ERR_MODEL, 0,
+                                  "几何非线性静力集中载荷振幅索引无效");
+                    return error->code;
+                }
+            }
+        }
     }
     {
         const CcxContactPairChange *arrays[5];
@@ -982,6 +1047,10 @@ int nl_run_analysis_step(
         if (!(target > time + 1.0e-14 * period)) {
             target = period;
         }
+        target = nl_next_amplitude_breakpoint(&free_workspace, time, target);
+        if (!(target > time + 1.0e-14 * period)) {
+            target = fmin(period, time + delta);
+        }
         if (has_dist) {
             double limit_sq =
                 definition->reference_length * definition->reference_length;
@@ -1348,6 +1417,7 @@ int ccx_analyze_geometric_static_two_step(const CcxModel *model,
     first_spec.static_direct = spec->preload_static_direct;
     first_spec.step_max_increments = spec->preload_step_max_increments;
     first_spec.step_time = spec->preload_static_time_period;
+    first_spec.amplitude_time_offset = 0.0;
     first_spec.temperatures = spec->preload_temperatures;
     first_spec.temperature_count = spec->preload_temperature_count;
     first_spec.temperature_capacity = spec->preload_temperature_capacity;
@@ -1515,6 +1585,7 @@ int ccx_analyze_geometric_static_two_step(const CcxModel *model,
     second_spec = *spec;
     second_spec.output_step_number = 2;
     second_spec.step_time = spec->static_time_period;
+    second_spec.amplitude_time_offset = spec->preload_static_time_period;
     second_spec.nlgeom = 1;
     second_spec.contact_pair_change_count = 0;
     status = nl_apply_contact_pair_changes(

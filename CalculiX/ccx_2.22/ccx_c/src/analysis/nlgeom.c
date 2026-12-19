@@ -1460,13 +1460,14 @@ int nl_solve_increment(CcxNlWorkspace *workspace,
 }
 
 /*
- * 查找当前增量区间内最近的振幅曲线转折时间。
+ * 查找当前增量区间内最近的振幅曲线转折时间；对 TIME=TOTAL TIME 振幅
+ * 按分析步累计总时间偏移换算为步内时间。
  * workspace：已初始化工作区；time：当前分析步时间；target：原定目标时间。
  * 返回值：不越过原定目标且晚于当前时间的最近振幅数据点时间；
  * 没有更近转折点时返回原定目标时间。
  */
-static double nl_next_amplitude_breakpoint(const CcxNlWorkspace *workspace,
-                                           double time, double target)
+double nl_next_amplitude_breakpoint(const CcxNlWorkspace *workspace,
+                                    double time, double target)
 {
     const CcxModel *model = workspace->model;
     double period = workspace->spec->static_time_period;
@@ -1479,6 +1480,10 @@ static double nl_next_amplitude_breakpoint(const CcxNlWorkspace *workspace,
         const CcxAmplitude *amplitude = &model->amplitudes[i];
         for (j = 0; j < amplitude->point_count; ++j) {
             double point_time = amplitude->points[j].time;
+
+            if (amplitude->total_time) {
+                point_time -= workspace->spec->amplitude_time_offset;
+            }
             if (point_time <= time + tolerance) {
                 continue;
             }

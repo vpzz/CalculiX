@@ -476,6 +476,9 @@ int ccx_analyze_geometric_static_multi_step(const CcxModel *model,
         return error->code;
     }
     status = CCX_OK;
+    {
+        double amplitude_offset = 0.0;
+
     for (step = 0; step < step_count; ++step) {
         CcxModel step_model = *model;
         CcxAnalysisSpec step_spec = *spec;
@@ -526,6 +529,7 @@ int ccx_analyze_geometric_static_multi_step(const CcxModel *model,
         step_spec.static_direct = view->static_direct;
         step_spec.step_max_increments = view->step_max_increments;
         step_spec.step_time = view->static_time_period;
+        step_spec.amplitude_time_offset = amplitude_offset;
         step_spec.temperatures = (CcxTemperatureEntry *)view->temperatures;
         step_spec.temperature_count = view->temperature_count;
         step_spec.temperature_capacity =
@@ -621,6 +625,8 @@ int ccx_analyze_geometric_static_multi_step(const CcxModel *model,
         nl_temperature_state_advance(
             temperature_state, view->temperatures,
             view->temperature_count);
+        amplitude_offset += view->static_time_period;
+      }
     }
     free(elements);
     free(load_baseline);

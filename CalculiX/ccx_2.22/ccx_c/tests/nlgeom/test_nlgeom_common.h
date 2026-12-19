@@ -251,5 +251,8 @@ void test_stage150_equation_contact_solve(void);
 void test_stage150_solver_rejections(void);
 void test_stage151_contact_pair_remove_add_solve(void);
 void test_stage151_contact_temperature_three_step(void);
+void test_stage154_multistep_contact_amplitude_solve(void);
+void test_stage154_amplitude_time_base_and_persistence(void);
+void test_stage154_amplitude_rejections(void);
 
 #endif /* TEST_NLGEOM_COMMON_H */

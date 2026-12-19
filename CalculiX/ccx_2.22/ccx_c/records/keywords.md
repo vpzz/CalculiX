@@ -625,3 +625,11 @@
 - 数据行：`导热系数[,压力[,温度]]`，第一字段导热系数必须为正的有限数，压力/温度缺省为 0 且必须有限；同一温度组多行压力必须严格递增（允许单行常值），当前仅支持单一温度组，出现不同温度明确报“温度相关 *GAP CONDUCTANCE 表尚未支持”；区间外按旧程序保持首/末点常数，区间内线性插值。
 - 纯热接触对：`*CONTACT PAIR` 支持引用带 `*GAP CONDUCTANCE` 的 `*SURFACE INTERACTION`（允许接触对定义在相互作用之前与 `contact7` 顺序一致），节点-面与面-面接触对均接受；缺少 `*GAP CONDUCTANCE`、未定义相互作用、`*TIE`、TIED 行为、`*FRICTION`、`*CONTACT DAMPING` 及二维/轴对称间隙导热在纯热校验中明确拒绝。纯热步允许步前机械 `*BOUNDARY` 约束及 `*ELASTIC`/`*EXPANSION` 材料属性并忽略（不参与热导/热容），机械 `*CLOAD`/`*DLOAD`、`*TEMPERATURE` 等仍按既有规则拒绝。
 - 热单元与耦合：`C3D8I` 在 `*HEAT TRANSFER` 稳态/瞬态与热面载荷/辐射目标中接受并按 C3D8 角节点热路径处理（内部节点不参与热自由度）；`*COUPLED TEMPERATURE-DISPLACEMENT`、`*GAP HEAT GENERATION`、`*THERMAL NETWORK` 关键字、`*FILM` 不支持形式及既有热限制保持；`contact8`/`contact9` 未接入。
+
+
+## 阶段154 `*NSET,FREQUENCY`、`*STATIC,SOLVER`、多步振幅与 `*CONTACT PRINT,NSET`
+
+- `*NSET,FREQUENCY=n`：`handle_nset` 允许 `FREQUENCY` 选项，值为非负整数且不超过 `INT_MAX`（非法文本、负值、空值/溢出明确报错），按旧 `noelsets.f` 语义接受但不改变节点集成员；`*NSET` 的 `NSET`/`GENERATE` 既有语义保持，其他未知选项仍报“不支持选项”。
+- `*STATIC,SOLVER=名称`：`handle_static` 允许 `DIRECT` 与 `SOLVER`；`SOLVER` 去空白与大小写后仅接受 `SPOOLES`、`ITERATIVESCALING`/`ITERATIVE SCALING`、`ITERATIVECHOLESKY`/`ITERATIVE CHOLESKY`，保存规范化名称；空值（关键字选项语法）、重复选项、未知/不支持名称明确报错；`DIRECT=非空值` 既有报错保持。
+- `*CONTACT PRINT,NSET=名称`：新增 `NSET` 为允许选项，与既有 `SET` 同为节点集过滤，二者同时给出报“不能同时给出”，空/不存在节点集报错；`FREQUENCY`、`SLAVE`、`MASTER`、`TOTALS` 既有语义保持。
+- 多步 NLGEOM 接触 `*AMPLITUDE`/载荷：`*CLOAD`/`*DLOAD,AMPLITUDE=` 在两步至五步 NLGEOM 接触静力中接受（`*DLOAD` 仍仅实体面压力 `P1..P6`，多步 `LOAD CASE` 仍拒绝）；`*AMPLITUDE` 定义仍仅步前，支持常量/线性/多段表与 `TIME=STEP TIME`（默认）/`TIME=TOTAL TIME`；空振幅曲线解析报“缺少数据行”；无线接触多步静力仍拒绝 `*AMPLITUDE`。

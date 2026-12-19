@@ -1306,7 +1306,8 @@ int parse_contact_print_data(CcxParserState *state, char *fields[], int count)
 /*
  * 处理 *CONTACT PRINT 关键字：建立接触位移/接触应力/接触能量/接触力
  * DAT 打印请求，支持 FREQUENCY、SLAVE、MASTER、SET（兼容旧输入，按节点集
- * 过滤从节点/面片节点）和 TOTALS 选项；TOTALS
+ * 过滤从节点/面片节点）、NSET（与 SET 等价的节点集过滤，不能与 SET
+ * 同时给出）和 TOTALS 选项；TOTALS
  * 仅接受大小写不敏感的 YES（逐从节点块后追加总能量块）或 ONLY（抑制
  * 逐从节点块，仅输出总能量与统计块），其他取值明确报错。仅允许位于
  * 未结束的静力分析步内。
@@ -1316,10 +1317,12 @@ int parse_contact_print_data(CcxParserState *state, char *fields[], int count)
 int handle_contact_print(CcxParserState *state, const CcxKeyword *keyword)
 {
     static const char *const allowed[] = {"FREQUENCY", "SLAVE", "MASTER",
-                                          "SET", "TOTALS"};
+                                          "SET", "NSET", "TOTALS"};
     const char *slave;
     const char *master;
     const char *nset;
+    const char *set_option;
+    const char *nset_option;
     const char *frequency;
     const char *totals;
     int status;
@@ -1379,18 +1382,25 @@ int handle_contact_print(CcxParserState *state, const CcxKeyword *keyword)
     } else {
         state->spec->contact_print_master[0] = '\0';
     }
-    nset = find_option(keyword, "SET");
+    set_option = find_option(keyword, "SET");
+    nset_option = find_option(keyword, "NSET");
+    if (set_option != NULL && nset_option != NULL) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*CONTACT PRINT 的 SET 与 NSET 选项不能同时给出");
+        return state->error->code;
+    }
+    nset = (nset_option != NULL) ? nset_option : set_option;
     if (nset != NULL) {
         if (nset[0] == '\0' ||
             ccx_model_find_node_set(state->model, nset) == CCX_INDEX_NONE) {
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                          "*CONTACT PRINT 的 SET 引用了不存在的节点集：%s",
+                          "*CONTACT PRINT 的 SET/NSET 引用了不存在的节点集：%s",
                           nset != NULL ? nset : "");
             return state->error->code;
         }
         if (strlen(nset) >= sizeof(state->spec->contact_print_nset)) {
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                          "SET 集合名称过长");
+                          "SET/NSET 集合名称过长");
             return state->error->code;
         }
         snprintf(state->spec->contact_print_nset,

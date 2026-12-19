@@ -28,12 +28,17 @@ static void contact_cross3(const double a[3], const double b[3],
 
 /*
  * 由主面自然切向和单位法向构造投影点处的局部正交切向基。
+ * 三维面接触按旧程序约定仅由主面法向构造基向量（优先整体 x 轴在切平面
+ * 的投影，法向接近 x 轴时改用整体 z 轴），使局部切向应力/位移方向与官方
+ * 参考一致；二维线接触仍沿切线取 tangent1。
+ * line：1 表示二维线接触，0 表示三维面接触；
  * tangent_r、tangent_s：主面形函数对自然坐标的导数向量；
  * normal：主面单位法向；tangent1、tangent2：输出单位正交切向向量，
  * 满足 tangent2 = normal × tangent1。优先取 tangent_r 方向，退化时依次
  * 回退到 tangent_s 和与法向最不平行的整体坐标轴。
  */
-static void contact_tangent_basis(const double tangent_r[3],
+static void contact_tangent_basis(int line,
+                                  const double tangent_r[3],
                                   const double tangent_s[3],
                                   const double normal[3],
                                   double tangent1[3],
@@ -45,6 +50,31 @@ static void contact_tangent_basis(const double tangent_r[3],
     double projection;
     int a;
 
+    if (!line) {
+        if (1.0 - fabs(normal[0]) < 1.5231e-6) {
+            tangent1[0] = -normal[2] * normal[0];
+            tangent1[1] = -normal[2] * normal[1];
+            tangent1[2] = 1.0 - normal[2] * normal[2];
+        } else {
+            tangent1[0] = 1.0 - normal[0] * normal[0];
+            tangent1[1] = -normal[0] * normal[1];
+            tangent1[2] = -normal[0] * normal[2];
+        }
+        length = contact_norm3(tangent1);
+        if (length > 1.0e-20) {
+            for (a = 0; a < 3; ++a) {
+                tangent1[a] /= length;
+            }
+            contact_cross3(normal, tangent1, tangent2);
+            length = contact_norm3(tangent2);
+            if (length > 1.0e-20) {
+                for (a = 0; a < 3; ++a) {
+                    tangent2[a] /= length;
+                }
+                return;
+            }
+        }
+    }
     for (a = 0; a < 3; ++a) {
         candidate[a] = tangent_r[a];
     }
@@ -656,7 +686,7 @@ int contact_project_surface(const CcxSurface *surface,
                 projection->normal[scan] =
                     (double)face->orientation * normal[scan] / normal_length;
             }
-            contact_tangent_basis(tangent_r, tangent_s,
+            contact_tangent_basis(line, tangent_r, tangent_s,
                                   projection->normal,
                                   projection->tangent1,
                                   projection->tangent2);

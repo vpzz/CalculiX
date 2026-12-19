@@ -1109,3 +1109,9 @@
 
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；间隙导热接触装配复用既有接触几何/面积/投影与 SPOOLES 对称求解及 C 标准库（`math.h`/`stdlib.h`/`string.h`）；比较脚本仅使用 Python 标准库。
 - 内存与所有权：`CcxSurfaceInteraction` 新增 `gap_conductance_groups` 动态数组（每组含 `points` 数组），由 `model_gap_conductance.c` 按需 `realloc` 扩展并在 `ccx_model_free` 逐温度组释放数据点及组数组；间隙导热热刚度条目通过 `ccx_heat_contact_entries` 临时分配，稳态/瞬态装配后由分析清理路径释放，接触工作区由 `ccx_contact_workspace_build`/`ccx_contact_workspace_free` 管理；瞬态/稳态临时接触条目数组、内部节点固定掩码均按既有清理路径释放；索引/计数 64 位整数、实数 double、字节数 `size_t`，容量扩展检查 `SIZE_MAX` 溢出。
+
+
+## 阶段154 数值库与内存
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；仍仅使用既有 SPOOLES/ARPACK 与 C 标准库（`math.h`/`stdlib.h`/`string.h`/`ctype.h`/`limits.h`）；新增 `tests/compare_stage154_examples.py`（220 行）仅使用 Python 标准库。
+- 内存与所有权：未新增动态容器；`CcxAnalysisSpec` 新增两个标量字段 `static_solver[CCX_NAME_MAX]` 与 `amplitude_time_offset`，随既有分析请求初始化/复制/清零生命周期管理，不引入释放路径；振幅及载荷快照继续沿用既有 `CcxLoad`/`CcxDistributedLoad` 结构中的 `amplitude_index`；多步接触打印输出辅助仅使用栈上临时数组，不分配堆内存；索引/计数保持 64 位整数、实数 double、字节数 `size_t`。

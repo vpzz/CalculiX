@@ -173,6 +173,8 @@ void nl_workspace_free(CcxNlWorkspace *workspace);
 int nl_solve_increment(CcxNlWorkspace *workspace, double target_time,
                        const double *start_u, double *out_u,
                        int *iteration_count, CcxError *error);
+double nl_next_amplitude_breakpoint(const CcxNlWorkspace *workspace,
+                                    double time, double target);
 int nl_commit_trial_history(CcxNlWorkspace *workspace,
                             const double *u_free, double time,
                             double *committed_residual, CcxError *error);

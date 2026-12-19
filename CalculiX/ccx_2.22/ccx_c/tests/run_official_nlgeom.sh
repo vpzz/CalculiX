@@ -47,3 +47,17 @@ for CASE in contact13 contact14 contact2; do
     python3 "$SCRIPT_DIR/compare_nlgeom_contact_examples.py" "$CASE" \
         "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
 done
+
+# 阶段154：多步接触静力载荷振幅、*CONTACT PRINT 多步输出与
+# *STATIC,SOLVER=ITERATIVE SCALING 官方算例。
+for CASE in friction2 friction3; do
+    OUTPUT_DIR="$PROJECT_DIR/tests/output/nlgeom/$CASE"
+    rm -rf "$OUTPUT_DIR"
+    mkdir -p "$OUTPUT_DIR"
+    (
+        cd "$OUTPUT_DIR"
+        "$CCX_C" "$OFFICIAL_TEST_DIR/$CASE.inp" > run.log
+    )
+    python3 "$SCRIPT_DIR/compare_stage154_examples.py" "$CASE" \
+        "$OFFICIAL_TEST_DIR/$CASE.dat.ref" "$OUTPUT_DIR/$CASE.dat"
+done

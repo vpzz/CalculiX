@@ -1343,9 +1343,9 @@ static int validate_second_static_sequence(CcxParserState *state)
 
 /*
  * 校验随后几何非线性静力分析步（第二或第三）共同支持的模型范围：
- * 线性弹性三维实体模型（可有单一定义 *MPC,DIST），不支持接触/绑定、
- * 预紧、变换、刚性体、耦合、材料非线性、温度、振幅、分布载荷或其他
- * 几何 MPC。
+ * 线性弹性三维实体模型（可有单一定义 *MPC,DIST），不支持绑定、预紧、
+ * 变换、刚性体、耦合、材料非线性、温度或其他几何 MPC；*AMPLITUDE
+ * 仅在多步 NLGEOM 接触静力（接触对存在且无绑定）中允许。
  * state：解析器状态。
  * 返回值：支持返回 CCX_OK，否则返回明确错误码。
  */
@@ -1355,6 +1355,8 @@ static int validate_nlgeom_static_common(CcxParserState *state)
     CcxModel *model = state->model;
     size_t i;
     int dist_count = 0;
+    int contact_amplitude_allowed =
+        (model->contact_pair_count > 0 && model->tie_count == 0) ? 1 : 0;
 
     if (spec->perturbation || spec->has_visco || spec->has_dynamic ||
         spec->has_frequency || spec->has_buckle ||
@@ -1396,7 +1398,8 @@ static int validate_nlgeom_static_common(CcxParserState *state)
             return state->error->code;
         }
     }
-    if (model->amplitude_count > 0 || model->tie_count > 0 ||
+    if ((model->amplitude_count > 0 && !contact_amplitude_allowed) ||
+        model->tie_count > 0 ||
         spec->section_print_count > 0 || ccx_model_has_transforms(model) ||
         model->rigid_body_count > 0 ||
         model->coupling_definition_count > 0 ||
@@ -1874,7 +1877,10 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
                               "非线性弹簧静力步后暂不支持继续第二个分析步");
                 return state->error->code;
             }
-            if (state->model->amplitude_count > 0) {
+            if (state->model->amplitude_count > 0 &&
+                !(state->spec->nlgeom &&
+                  state->model->contact_pair_count > 0 &&
+                  state->model->tie_count == 0)) {
                 ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                               "使用 *AMPLITUDE 的静力步后暂不支持继续第二个分析步");
                 return state->error->code;
@@ -2056,6 +2062,7 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
     state->spec->has_visco = 0;
     state->spec->visco_cetol = 0.0;
     state->spec->visco_solver[0] = '\0';
+    state->spec->static_solver[0] = '\0';
     state->spec->has_dynamic = 0;
     state->spec->has_frequency = 0;
     state->spec->has_buckle = 0;
@@ -2140,14 +2147,22 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
 }
 
 /*
- * 处理 *STATIC 关键字：标记当前分析步为静力，并初始化增量控制默认值。
+ * 处理 *STATIC 关键字：标记当前分析步为静力，并初始化增量控制默认值；
+ * 支持 DIRECT 与 SOLVER 选项，SOLVER 仅接受 SPOOLES、ITERATIVE SCALING
+ * 和 ITERATIVE CHOLESKY（忽略空白与大小写），保存规范化名称；其他求解器
+ * 名称、空值或重复选项明确报错。求解统一使用当前直接 SPOOLES 路径，
+ * 迭代缩放求解器只是线性方程求解算法选择，收敛后方程解一致。
  * state：解析器状态；keyword：关键字结构。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
 int handle_static(CcxParserState *state, const CcxKeyword *keyword)
 {
-    static const char *const allowed[] = {"DIRECT"};
+    static const char *const allowed[] = {"DIRECT", "SOLVER"};
     const char *direct_text;
+    const char *solver_text;
+    char compact[64];
+    size_t compact_length = 0;
+    const char *solver_cursor;
     int status;
 
     status = validate_options(keyword, allowed,
@@ -2282,6 +2297,47 @@ int handle_static(CcxParserState *state, const CcxKeyword *keyword)
         return state->error->code;
     }
     state->spec->static_direct = (direct_text != NULL) ? 1 : 0;
+    state->spec->static_solver[0] = '\0';
+    solver_text = find_option(keyword, "SOLVER");
+    if (solver_text != NULL) {
+        if (*solver_text == '\0') {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*STATIC 的 SOLVER 不能为空");
+            return state->error->code;
+        }
+        for (solver_cursor = solver_text; *solver_cursor != '\0';
+             ++solver_cursor) {
+            unsigned char ch = (unsigned char)*solver_cursor;
+
+            if (isspace(ch)) {
+                continue;
+            }
+            if (compact_length + 1 >= sizeof(compact)) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*STATIC 的 SOLVER 名称过长");
+                return state->error->code;
+            }
+            compact[compact_length++] =
+                (char)toupper((unsigned char)ch);
+        }
+        compact[compact_length] = '\0';
+        if (ccx_names_equal(compact, "SPOOLES")) {
+            snprintf(state->spec->static_solver,
+                     sizeof(state->spec->static_solver), "%s", "SPOOLES");
+        } else if (ccx_names_equal(compact, "ITERATIVESCALING")) {
+            snprintf(state->spec->static_solver,
+                     sizeof(state->spec->static_solver), "%s",
+                     "ITERATIVE SCALING");
+        } else if (ccx_names_equal(compact, "ITERATIVECHOLESKY")) {
+            snprintf(state->spec->static_solver,
+                     sizeof(state->spec->static_solver), "%s",
+                     "ITERATIVE CHOLESKY");
+        } else {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*STATIC 的 SOLVER 选项不支持：%s", solver_text);
+            return state->error->code;
+        }
+    }
     state->spec->static_initial_increment = 1.0;
     state->spec->static_time_period = 1.0;
     state->spec->static_min_increment = 1.0e-6;

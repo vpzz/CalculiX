@@ -528,13 +528,17 @@ int handle_element(CcxParserState *state, const CcxKeyword *keyword)
 
 /*
  * 处理 *NSET 关键字：建立或获取节点集合，并开始成员数据块。
+ * 兼容旧程序对 *NSET,FREQUENCY 的忽略语义：FREQUENCY 只接受非负整数
+ * 并校验格式，不改变节点集成员；其他未知选项仍明确报错。
  * state：解析器状态；keyword：关键字结构。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
 int handle_nset(CcxParserState *state, const CcxKeyword *keyword)
 {
-    static const char *const allowed[] = {"NSET", "GENERATE"};
+    static const char *const allowed[] = {"NSET", "GENERATE", "FREQUENCY"};
     const char *nset;
+    const char *frequency;
+    double frequency_value;
     ccx_int set_index;
     int status;
 
@@ -553,6 +557,14 @@ int handle_nset(CcxParserState *state, const CcxKeyword *keyword)
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*NSET 缺少 NSET 选项");
         return state->error->code;
+    }
+    frequency = find_option(keyword, "FREQUENCY");
+    if (frequency != NULL) {
+        status = parse_frequency_option(frequency, &frequency_value, state);
+        if (status != CCX_OK) {
+            return status;
+        }
+        (void)frequency_value;
     }
     status = ccx_model_add_node_set(state->model, nset, &set_index,
                                     state->error);

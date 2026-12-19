@@ -1903,7 +1903,8 @@ static int validate_steady_file_filters(CcxParserState *state)
 
 /*
  * 校验多步 NLGEOM 静力序列各步的分布载荷快照：仅允许三维实体面压力
- * P1..P6（无振幅、无节点驱动压力），其他分布载荷类型明确报错。
+ * P1..P6（可有已定义振幅、无节点驱动压力），其他分布载荷类型或无效
+ * 振幅索引明确报错。
  * model：模型；spec：分析请求；error：错误对象。
  * 返回值：支持返回 CCX_OK，否则返回 CCX_ERR_UNSUPPORTED。
  */
@@ -1941,13 +1942,14 @@ static int validate_nlgeom_sequence_dloads(const CcxModel *model,
 
             if (load->kind != CCX_DLOAD_PRESSURE ||
                 load->pressure_node_index >= 0 ||
-                load->amplitude_index >= 0 ||
                 load->element_index < 0 ||
                 load->element_index >= model->element_count ||
-                (load->load_case != 0 && load->load_case != 1)) {
+                (load->load_case != 0 && load->load_case != 1) ||
+                load->amplitude_index < -1 ||
+                load->amplitude_index >= model->amplitude_count) {
                 ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                               "多步几何非线性静力 *DLOAD 仅支持三维实体"
-                              "面压力 P1 到 P6（无振幅/载荷工况）");
+                              "面压力 P1 到 P6（无载荷工况），振幅索引需有效");
                 return error->code;
             }
             info = ccx_element_type_info(

@@ -1695,12 +1695,10 @@ int handle_dload(CcxParserState *state, const CcxKeyword *keyword)
         return state->error->code;
     }
     if (nlgeom_multistep_active(state) &&
-        (find_option(keyword, "AMPLITUDE") != NULL ||
-         find_option(keyword, "LOAD CASE") != NULL ||
+        (find_option(keyword, "LOAD CASE") != NULL ||
          find_option(keyword, "LOADCASE") != NULL)) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "多步几何非线性静力 *DLOAD 不支持 AMPLITUDE 或 "
-                      "LOAD CASE 选项");
+                      "多步几何非线性静力 *DLOAD 不支持 LOAD CASE 选项");
         return state->error->code;
     }
     status = validate_options(keyword, allowed,

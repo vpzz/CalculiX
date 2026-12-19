@@ -215,5 +215,8 @@ void test_stage152_output_compat_positive(void);
 void test_stage152_output_compat_errors(void);
 void test_stage153_gap_conductance_parser_positive(void);
 void test_stage153_gap_conductance_errors(void);
+void test_stage154_nset_frequency_parser(void);
+void test_stage154_static_solver_parser(void);
+void test_stage154_multistep_amplitude_contact_parser(void);
 
 #endif /* TEST_CORE_COMMON_H */
