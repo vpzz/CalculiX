@@ -639,6 +639,7 @@ static int s2s_evaluate_patch(CcxContactWorkspace *workspace,
                               const CcxContactPairCache *cache,
                               CcxContactPatch *patch,
                               const double *u_global, int tangent_needed,
+                              double stiffness_scale,
                               CcxContactForceSink force_sink,
                               CcxContactEntrySink entry_sink,
                               void *sink_context, CcxError *error)
@@ -657,6 +658,8 @@ static int s2s_evaluate_patch(CcxContactWorkspace *workspace,
     double pressure;
     double tangent_stiffness;
     double energy_density;
+    double normal_stiffness;
+    double friction_stiffness;
     double residual_traction[3] = {0.0, 0.0, 0.0};
     double tangent_relative[3][3] = {{0.0}};
     double projection_tangent[3][3] = {{0.0}};
@@ -766,16 +769,18 @@ static int s2s_evaluate_patch(CcxContactWorkspace *workspace,
         }
         return CCX_OK;
     }
+    normal_stiffness = cache->normal_stiffness * stiffness_scale;
+    friction_stiffness = cache->friction_stiffness * stiffness_scale;
     if (cache->tied_patch) {
         /*
          * 带数据行罚刚度的 TIED 面面接触按旧程序双侧线性弹簧处理：
          * 法向和切向同时提供刚度，切向不产生滑移。
          */
         double overclosure = -gap;
-        pressure = cache->normal_stiffness * overclosure;
-        tangent_stiffness = cache->normal_stiffness;
+        pressure = normal_stiffness * overclosure;
+        tangent_stiffness = normal_stiffness;
         energy_density =
-            0.5 * cache->normal_stiffness * overclosure * overclosure;
+            0.5 * normal_stiffness * overclosure * overclosure;
     } else if (cache->pressure_law == 2) {
         /*
          * 旧程序面面接触（f2f）的 LINEAR 规律始终为纯线性 p=K*(-gap)，
@@ -783,13 +788,13 @@ static int s2s_evaluate_patch(CcxContactWorkspace *workspace,
          * 避免小过盈下 arctan 平滑因子改变接触刚度与参考结果。
          */
         double overclosure = -gap;
-        pressure = cache->normal_stiffness * overclosure;
-        tangent_stiffness = cache->normal_stiffness;
+        pressure = normal_stiffness * overclosure;
+        tangent_stiffness = normal_stiffness;
         energy_density =
-            0.5 * cache->normal_stiffness * overclosure * overclosure;
+            0.5 * normal_stiffness * overclosure * overclosure;
     } else {
         contact_normal_law_values(
-            cache->pressure_law, cache->normal_stiffness,
+            cache->pressure_law, normal_stiffness,
             cache->exponential_beta, cache->exponential_p0,
             cache->linear_epsilon, cache->tabular_points,
             cache->tabular_count, gap, &pressure, &tangent_stiffness,
@@ -815,14 +820,14 @@ static int s2s_evaluate_patch(CcxContactWorkspace *workspace,
                 relative_displacement[a] -
                 dot_normal * projection.normal[a];
             residual_traction[a] =
-                cache->friction_stiffness * tangential_relative[a];
+                friction_stiffness * tangential_relative[a];
         }
         for (a = 0; a < 3; ++a) {
             for (b = 0; b < 3; ++b) {
                 tangent_relative[a][b] =
                     tangent_stiffness * projection.normal[a] *
                         projection.normal[b] +
-                    cache->friction_stiffness *
+                    friction_stiffness *
                         projection_tangent[a][b];
             }
         }
@@ -849,7 +854,7 @@ static int s2s_evaluate_patch(CcxContactWorkspace *workspace,
                 delta_relative[a] - dot_normal * projection.normal[a];
             trial_residual[a] =
                 -committed->traction[a] +
-                cache->friction_stiffness * delta_tangent[a];
+                friction_stiffness * delta_tangent[a];
         }
         trial_norm = contact_norm3(trial_residual);
         if (workspace->use_committed_stick_state && committed->active) {
@@ -861,7 +866,7 @@ static int s2s_evaluate_patch(CcxContactWorkspace *workspace,
         if (slip_branch) {
             double direction[3];
             double slip_increment =
-                (trial_norm - capacity) / cache->friction_stiffness;
+                (trial_norm - capacity) / friction_stiffness;
             double direction_norm =
                 (trial_norm > 1.0e-30) ? trial_norm : 0.0;
 
@@ -877,7 +882,7 @@ static int s2s_evaluate_patch(CcxContactWorkspace *workspace,
                 for (b = 0; b < 3; ++b) {
                     double tangent_part =
                         direction_norm > 0.0
-                            ? capacity * cache->friction_stiffness /
+                            ? capacity * friction_stiffness /
                                   direction_norm *
                                   (projection_tangent[a][b] -
                                    direction[a] * direction[b])
@@ -902,7 +907,7 @@ static int s2s_evaluate_patch(CcxContactWorkspace *workspace,
                     tangent_relative[a][b] =
                         tangent_stiffness * projection.normal[a] *
                             projection.normal[b] +
-                        cache->friction_stiffness *
+                        friction_stiffness *
                             projection_tangent[a][b];
                 }
             }
@@ -939,10 +944,10 @@ static int s2s_evaluate_patch(CcxContactWorkspace *workspace,
     trial->stick = stick;
     trial->pressure = pressure;
     trial->contact_energy = slave_area * energy_density;
-    if (cache->friction_enabled && cache->friction_stiffness > 0.0) {
+    if (cache->friction_enabled && friction_stiffness > 0.0) {
         double shear_energy = 0.5 * slave_area *
             s2s_dot3(residual_traction, residual_traction) /
-            cache->friction_stiffness;
+            friction_stiffness;
 
         if (isfinite(shear_energy) && shear_energy > 0.0) {
             trial->contact_energy += shear_energy;
@@ -1103,9 +1108,13 @@ int contact_s2s_assemble_pair(CcxContactWorkspace *workspace,
     ccx_int patch_index;
 
     for (patch_index = 0; patch_index < cache->patch_count; ++patch_index) {
+        double stiffness_scale = (cache->patch_stiffness_scale != NULL)
+                                     ? cache->patch_stiffness_scale[patch_index]
+                                     : 1.0;
         int status = s2s_evaluate_patch(
             workspace, cache, &cache->patches[patch_index], u_global,
-            tangent_needed, force_sink, entry_sink, sink_context, error);
+            tangent_needed, stiffness_scale, force_sink, entry_sink,
+            sink_context, error);
 
         if (status != CCX_OK) {
             return status;

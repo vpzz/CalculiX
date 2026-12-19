@@ -447,6 +447,17 @@ typedef struct CcxContactBehaviorChange {
 } CcxContactBehaviorChange;
 
 /*
+ * *CHANGE CONTACT TYPE 的接触类型切换记录。
+ * step_number 为生效的 1 基分析步号；target_type 为目标接触类型：
+ * 1 表示 NODE TO SURFACE，3 表示 MASSLESS。切换记录在对应分析步开始时
+ * 对全部接触对生效。
+ */
+typedef struct CcxContactTypeChange {
+    int step_number;                    /* 生效分析步号（1 基）。 */
+    int target_type;                    /* 目标接触对类型（1 或 3）。 */
+} CcxContactTypeChange;
+
+/*
  * 第四/第五分析步之前的几何非线性静力步快照（第 3、第 4 步）。
  * 保存该步的增量控制参数、载荷/分布载荷/温度、方程与位移约束、输出请求
  * 以及元素模型变更记录，供四步或五步连续 NLGEOM 静力序列逐步恢复。
@@ -533,6 +544,9 @@ typedef struct CcxAnalysisSpec {
     CcxContactBehaviorChange *contact_behavior_changes; /* 接触行为/摩擦步变更记录数组。 */
     ccx_int contact_behavior_change_count;      /* 接触行为/摩擦步变更记录数量。 */
     size_t contact_behavior_change_capacity;    /* 接触行为/摩擦变更记录容量。 */
+    CcxContactTypeChange *contact_type_changes; /* *CHANGE CONTACT TYPE 步内切换记录数组。 */
+    ccx_int contact_type_change_count;          /* 接触类型切换记录数量。 */
+    size_t contact_type_change_capacity;        /* 接触类型切换记录容量。 */
     CcxElementChange *element_changes;          /* 当前步元素模型变更记录数组。 */
     ccx_int element_change_count;               /* 当前步元素模型变更记录数量。 */
     size_t element_change_capacity;             /* 当前步元素模型变更记录容量。 */
@@ -652,6 +666,7 @@ typedef struct CcxAnalysisSpec {
     ccx_int time_point_set_count;               /* 时间点集数量。 */
     size_t time_point_set_capacity;             /* 时间点集数组容量。 */
     int nlgeom;                                 /* 当前静力步是否启用几何非线性。 */
+    int step_nlgeom_requested;                  /* 当前分析步是否显式请求 NLGEOM。 */
     int perturbation;                           /* 当前步是否为 *STEP,PERTURBATION 线性扰动分析步。 */
     double static_initial_increment;            /* *STATIC 初始增量比例。 */
     double static_time_period;                  /* *STATIC 分析步总时间。 */
@@ -682,6 +697,7 @@ typedef struct CcxAnalysisSpec {
     int static_two_step;                        /* 当前输入是否为两步线性静力序列。 */
     int static_two_step_nlgeom;                 /* 当前输入是否为两步几何非线性静力序列。 */
     int static_coupled_steady_two_step;         /* 当前输入是否为静力+耦合稳态两步混合序列。 */
+    int static_explicit_two_step;               /* 当前输入是否为 NLGEOM 静力+显式动力两步混合序列。 */
     int static_three_step_nlgeom;               /* 当前输入是否为三步几何非线性静力序列。 */
     int static_four_step_nlgeom;                /* 当前输入是否为四步几何非线性静力序列。 */
     int static_five_step_nlgeom;                /* 当前输入是否为五步几何非线性静力序列。 */
@@ -894,6 +910,10 @@ void ccx_analysis_spec_init(CcxAnalysisSpec *spec);
 int ccx_static_energy_category_supported(CcxElementCategory category);
 void ccx_analysis_spec_free(CcxAnalysisSpec *spec);
 void ccx_analysis_spec_clear_contact_changes(CcxAnalysisSpec *spec);
+void ccx_analysis_spec_clear_contact_type_changes(CcxAnalysisSpec *spec);
+int ccx_analysis_spec_append_contact_type_change(
+    CcxAnalysisSpec *spec, int step_number, int target_type,
+    CcxError *error);
 int ccx_analysis_spec_append_contact_change(CcxAnalysisSpec *spec,
                                             ccx_int pair_index, int disabled,
                                             CcxError *error);

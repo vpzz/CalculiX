@@ -190,6 +190,9 @@ int main(int argc, char **argv)
     test_stage158_massless_parser_positive();
     test_stage158_massless_errors();
     test_stage158_massless_fixed_and_output();
+    test_stage159_explicit_contact_parser();
+    test_stage159_hybrid_change_parser();
+    test_stage159_parser_errors();
     if (g_failures != 0) {
         fprintf(stderr, "模块测试失败：%d/%d 项检查未通过\n", g_failures,
                 g_checks);

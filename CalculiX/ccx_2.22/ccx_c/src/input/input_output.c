@@ -110,14 +110,16 @@ int parse_el_print_data(CcxParserState *state, char *fields[], int count)
             }
             state->spec->el_print_coord = 1;
         } else if (ccx_names_equal(fields[i], "ENER")) {
-            if (!state->spec->has_static ||
-                state->spec->has_dynamic ||
-                state->spec->has_frequency ||
-                state->spec->has_buckle ||
-                state->spec->has_modal_dynamic ||
-                state->spec->has_steady_state) {
+            if (!(state->spec->has_static && !state->spec->has_dynamic &&
+                  !state->spec->has_frequency &&
+                  !state->spec->has_buckle &&
+                  !state->spec->has_modal_dynamic &&
+                  !state->spec->has_steady_state) &&
+                !(state->spec->has_dynamic &&
+                  state->spec->dynamic_explicit)) {
                 ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                              "*EL PRINT 的 ENER 输出仅支持静力分析步");
+                              "*EL PRINT 的 ENER 输出仅支持静力分析步或"
+                              "显式动力分析步");
                 return state->error->code;
             }
             state->spec->el_print_ener = 1;
@@ -144,10 +146,22 @@ int parse_el_print_data(CcxParserState *state, char *fields[], int count)
                 }
                 continue;
             }
+            if (state->spec->has_dynamic &&
+                state->spec->dynamic_explicit) {
+                if (ccx_names_equal(fields[i], "ELSE")) {
+                    state->spec->el_print_else = 1;
+                } else if (ccx_names_equal(fields[i], "ELKE")) {
+                    state->spec->el_print_elke = 1;
+                } else {
+                    state->spec->el_print_evol = 1;
+                }
+                continue;
+            }
             if (!state->spec->has_modal_dynamic) {
                 ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                               "*EL PRINT 的 %s 总量输出目前仅支持 "
-                              "*STATIC 或 *MODAL DYNAMIC 分析", fields[i]);
+                              "*STATIC、*MODAL DYNAMIC 或显式动力分析",
+                              fields[i]);
                 return state->error->code;
             }
             if (state->spec->el_print_totals == 0) {
@@ -1339,10 +1353,12 @@ int handle_contact_print(CcxParserState *state, const CcxKeyword *keyword)
         return state->error->code;
     }
     if (!state->spec->has_step ||
-        !(state->spec->has_static || state->spec->has_coupled) ||
+        !(state->spec->has_static || state->spec->has_coupled ||
+          (state->spec->has_dynamic && state->spec->dynamic_explicit)) ||
         state->spec->step_closed) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "*CONTACT PRINT 必须位于未结束的静力分析步内");
+                      "*CONTACT PRINT 必须位于未结束的静力分析步或显式动力"
+                      "分析步内");
         return state->error->code;
     }
     if (state->contact_print_seen) {

@@ -456,7 +456,8 @@ void test_stage130_contact_damping_errors(void)
 
     stage130_expect_contact_error(
         "stage130_explicit.inp", 1, 1.0, S130_PAIR_N2S, S130_BEHAVIOR_EXT,
-        "", explicit_step, "显式动力学", "显式动力非 MASSLESS 接触组合应明确拒绝");
+        "", explicit_step, "TYPE=ELEMENT",
+        "显式动力节点面罚接触应拒绝 TYPE=NODE 从面");
     stage130_expect_contact_error(
         "stage130_s2s.inp", 1, 1.0, s2s_pair, S130_BEHAVIOR_EXT, "",
         S130_DYN_STEP, "SURFACE TO SURFACE", "动力面面接触应明确拒绝");

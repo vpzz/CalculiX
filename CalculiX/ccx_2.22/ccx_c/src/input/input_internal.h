@@ -533,6 +533,8 @@ int handle_change_surface_behavior(CcxParserState *state,
                                    const CcxKeyword *keyword);
 int handle_change_friction(CcxParserState *state,
                            const CcxKeyword *keyword);
+int handle_change_contact_type(CcxParserState *state,
+                               const CcxKeyword *keyword);
 int finish_contact_behavior_change(CcxParserState *state, size_t line);
 void input_contact_change_reset(CcxParserState *state);
 int handle_contact_damping(CcxParserState *state, const CcxKeyword *keyword);

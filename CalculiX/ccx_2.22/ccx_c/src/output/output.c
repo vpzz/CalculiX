@@ -1446,3 +1446,103 @@ int ccx_output_write_modal_dynamic_results(const CcxModel *model,
     }
     return status;
 }
+
+/*
+ * 生成静力预载+显式动力两步混合分析结果文件：第一静力步使用预载快照的
+ * 文件/打印请求，第二显式步使用继承并合并频率后的请求；先写第一静力步
+ * DAT/FRD 块，再写第二显式步块。
+ * model：模型；spec：两步分析请求；first、second：静力与显式动力结果；
+ * output_base：不含扩展名的输出路径；error：错误对象。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int ccx_output_write_static_explicit_results(
+    const CcxModel *model, const CcxAnalysisSpec *spec,
+    const CcxStaticResult *first, const CcxStaticResult *second,
+    const char *output_base, CcxError *error)
+{
+    CcxAnalysisSpec first_spec = *spec;
+    CcxAnalysisSpec second_spec = *spec;
+    FILE *file = NULL;
+    int status;
+
+    apply_print_snapshot(&first_spec, &spec->preload_print);
+    first_spec.has_preload = 0;
+    first_spec.preload_from_static = 0;
+    first_spec.static_two_step = 0;
+    first_spec.static_two_step_nlgeom = 0;
+    first_spec.static_three_step_nlgeom = 0;
+    first_spec.static_four_step_nlgeom = 0;
+    first_spec.static_five_step_nlgeom = 0;
+    first_spec.static_explicit_two_step = 0;
+    first_spec.has_static = 1;
+    first_spec.has_dynamic = 0;
+    first_spec.dynamic_explicit = 0;
+    first_spec.step_count = 1;
+    first_spec.output_step_number = 1;
+    first_spec.nlgeom = spec->preload_nlgeom;
+    first_spec.step_time = spec->preload_print.step_time;
+    second_spec.has_preload = 0;
+    second_spec.preload_from_static = 0;
+    second_spec.static_explicit_two_step = 0;
+    second_spec.has_static = 0;
+    second_spec.step_count = 2;
+    second_spec.output_step_number = 2;
+    second_spec.step_time = spec->dynamic_time_period;
+
+    status = open_output_file(output_base, ".dat", &file, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = write_dat_static_explicit_file(model, &first_spec, first,
+                                            &second_spec, second, file,
+                                            error);
+    if (status == CCX_OK) {
+        status = close_output_file(file, "dat", error);
+    } else {
+        fclose(file);
+    }
+    if (status != CCX_OK) {
+        return status;
+    }
+
+    status = open_output_file(output_base, ".frd", &file, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = write_frd_static_explicit_file(model, &first_spec, first,
+                                            &second_spec, second, file,
+                                            error);
+    if (status == CCX_OK) {
+        status = close_output_file(file, "frd", error);
+    } else {
+        fclose(file);
+    }
+    if (status != CCX_OK) {
+        return status;
+    }
+
+    status = open_output_file(output_base, ".sta", &file, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = write_sta_dynamic_file(&second_spec, second, file, error);
+    if (status == CCX_OK) {
+        status = close_output_file(file, "sta", error);
+    } else {
+        fclose(file);
+    }
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = open_output_file(output_base, ".cvg", &file, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = write_cvg_file(second, file, error);
+    if (status == CCX_OK) {
+        status = close_output_file(file, "cvg", error);
+    } else {
+        fclose(file);
+    }
+    return status;
+}

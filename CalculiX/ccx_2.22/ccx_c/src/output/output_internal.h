@@ -81,6 +81,12 @@ void inherit_dat_print_requests(CcxAnalysisSpec *target,
                                 const CcxAnalysisSpec *previous);
 int dynamic_output_due(ccx_int increment, ccx_int final_increment, int frequency);
 int write_frd_dynamic_file(const CcxModel *model, const CcxAnalysisSpec *spec, const CcxStaticResult *result, FILE *file, CcxError *error);
+int write_frd_static_explicit_file(const CcxModel *model,
+                                   const CcxAnalysisSpec *first_spec,
+                                   const CcxStaticResult *first_result,
+                                   const CcxAnalysisSpec *second_spec,
+                                   const CcxStaticResult *second_result,
+                                   FILE *file, CcxError *error);
 int ccx_frd_build_selection(const CcxModel *model, const char *nset_name,
                             const char *elset_name,
                             CcxFrdNodeSelection *selection, CcxError *error);
@@ -99,6 +105,10 @@ int write_dat_centrifugal(const CcxModel *model, const CcxAnalysisSpec *spec, do
 double output_node_total_temperature(const CcxModel *model, const CcxAnalysisSpec *spec, ccx_int node_index);
 int write_dat_temperature(const CcxModel *model, const CcxAnalysisSpec *spec, double time, int initial_only, FILE *file, CcxError *error);
 int write_dat_peeq(const CcxModel *model, const CcxAnalysisSpec *spec, const CcxStaticResult *result, double time, FILE *file, CcxError *error);
+int write_dat_energy_density(const CcxModel *model,
+                             const CcxAnalysisSpec *spec,
+                             const CcxStaticResult *result, double time,
+                             FILE *file, CcxError *error);
 int contact_print_selected(const CcxModel *model,
                            const CcxAnalysisSpec *spec,
                            const CcxContactStatus *status,
@@ -131,6 +141,12 @@ int write_dat_coupled_steady_increment(const CcxModel *model,
                                        int write_step_header,
                                        CcxError *error);
 int write_dat_dynamic_file(const CcxModel *model, const CcxAnalysisSpec *spec, const CcxStaticResult *result, FILE *file, CcxError *error);
+int write_dat_static_explicit_file(const CcxModel *model,
+                                   const CcxAnalysisSpec *first_spec,
+                                   const CcxStaticResult *first,
+                                   const CcxAnalysisSpec *second_spec,
+                                   const CcxStaticResult *second, FILE *file,
+                                   CcxError *error);
 int eigen_mode_output_due(ccx_int mode_index, double frequency);
 int write_dat_eigen_mode(const CcxModel *model, const CcxAnalysisSpec *spec, const CcxEigenResult *result, ccx_int mode, FILE *file, CcxError *error);
 int write_dat_eigen_modal_mass(const CcxEigenResult *result, FILE *file, CcxError *error);

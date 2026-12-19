@@ -126,6 +126,7 @@ int dyn_build_lumped_free_mass(const CcxDynamicSystem *system, double **mass_out
 double dyn_explicit_stable_step(const CcxDynamicSystem *system, const double *mass_diagonal, CcxError *error);
 int dyn_store_snapshot(const CcxModel *model, const CcxDynamicSystem *system, CcxStaticResult *result, const double *u_free, const double *v_free, const double *a_free, double time, ccx_int increment, int store_energy, CcxError *error);
 int dyn_store_snapshot_global(const CcxModel *model, const CcxDynamicSystem *system, CcxStaticResult *result, const double *u, const double *v, const double *a, double time, ccx_int increment, int store_energy, CcxError *error);
+int dyn_store_snapshot_custom(const CcxModel *model, const CcxDynamicSystem *system, CcxStaticResult *result, const double *u, const double *v, const double *a, const double *reactions, const double *element_internal, const double *element_kinetic, double time, ccx_int increment, CcxError *error);
 ccx_int dyn_output_stride(const CcxAnalysisSpec *spec);
 int dyn_initial_from_preload(const CcxModel *model, double *free_u, const CcxStaticResult *preload, const ccx_int *free_index, const CcxDofExpansion *expansions, ccx_int global_dof_count, CcxError *error);
 int dyn_prepare_initial_state(const CcxModel *model, const CcxAnalysisSpec *spec, const CcxDynamicSystem *system, int has_preload, double *u_free, double *v_free, CcxError *error);
@@ -149,7 +150,9 @@ int dyn_run_explicit_nlgeom(const CcxModel *model,
                             int store_energy, CcxError *error);
 int dyn_contact_validate(const CcxModel *model, const CcxAnalysisSpec *spec, CcxError *error);
 int dyn_massless_contact_validate(const CcxModel *model, const CcxAnalysisSpec *spec, CcxError *error);
+int dyn_penalty_contact_validate(const CcxModel *model, const CcxAnalysisSpec *spec, CcxError *error);
 int dyn_run_explicit_massless(const CcxModel *model, const CcxAnalysisSpec *spec, CcxDynamicSystem *system, CcxStaticResult *result, double *u_free, double *v_free, double *a_free, double time_period, ccx_int stride, int store_energy, CcxError *error);
+int dyn_run_explicit_penalty(const CcxModel *model, const CcxAnalysisSpec *spec, CcxDynamicSystem *system, CcxStaticResult *result, double *u_free, double *v_free, double *a_free, double time_period, ccx_int stride, int store_energy, const CcxStaticResult *initial_contact_result, CcxError *error);
 int dyn_contact_assemble(const CcxModel *model, CcxDynamicSystem *system, CcxSolverEntry **dash_entries, size_t *dash_count, size_t *dash_capacity, size_t *stiffness_capacity, size_t *initial_stiffness_capacity, CcxError *error);
 
 #endif /* DYNAMICS_INTERNAL_H */

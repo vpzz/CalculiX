@@ -89,8 +89,10 @@ int parse_static_data(CcxParserState *state, char *fields[], int count)
 {
     double initial = 1.0;
     double period = 1.0;
-    double minimum = 1.0e-6;
-    double maximum = 1.0;
+    double minimum = 0.0;
+    double maximum = 0.0;
+    int minimum_given = 0;
+    int maximum_given = 0;
 
     if (state->block_data_count >= 1) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
@@ -113,19 +115,34 @@ int parse_static_data(CcxParserState *state, char *fields[], int count)
                       "*STATIC 分析步总时间必须为正数");
         return state->error->code;
     }
-    if (count >= 3 &&
-        (!ccx_parse_double(fields[2], &minimum) || !(minimum > 0.0))) {
-        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*STATIC 最小增量必须为正数");
-        return state->error->code;
+    if (count >= 3 && fields[2][0] != '\0') {
+        if (!ccx_parse_double(fields[2], &minimum) || !(minimum > 0.0)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*STATIC 最小增量必须为正数");
+            return state->error->code;
+        }
+        minimum_given = 1;
     }
-    if (count >= 4 &&
-        (!ccx_parse_double(fields[3], &maximum) || !(maximum > 0.0))) {
-        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*STATIC 最大增量必须为正数");
-        return state->error->code;
+    if (count >= 4 && fields[3][0] != '\0') {
+        if (!ccx_parse_double(fields[3], &maximum) || !(maximum > 0.0)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*STATIC 最大增量必须为正数");
+            return state->error->code;
+        }
+        maximum_given = 1;
     }
-    if (maximum < minimum || initial < minimum || initial > maximum) {
+    if (!minimum_given) {
+        minimum = fmin(initial, 1.0e-6 * period);
+        if (!(minimum > 0.0)) {
+            minimum = initial;
+        }
+    }
+    if (!maximum_given) {
+        maximum = 1.0;
+    }
+    if (maximum < minimum ||
+        (minimum_given && initial < minimum) ||
+        initial > maximum) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*STATIC 初始增量必须位于最小和最大增量之间");
         return state->error->code;
@@ -235,7 +252,11 @@ int parse_dynamic_data(CcxParserState *state, char *fields[], int count)
                       "*DYNAMIC 数据行需要 2 到 4 个字段");
         return state->error->code;
     }
-    if (!ccx_parse_double(fields[0], &initial) || !(initial > 0.0)) {
+    if (fields[0][0] == '\0' && state->spec->dynamic_explicit &&
+        !state->spec->dynamic_direct) {
+        initial = 0.0;
+    } else if (!ccx_parse_double(fields[0], &initial) ||
+               !(initial > 0.0)) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*DYNAMIC 初始增量必须为正数");
         return state->error->code;
@@ -301,6 +322,10 @@ int parse_dynamic_data(CcxParserState *state, char *fields[], int count)
     } else if (state->spec->dynamic_direct && initial > period) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*DYNAMIC 初始增量不能超过分析步总时间");
+        return state->error->code;
+    } else if (state->spec->dynamic_direct && !(initial > 0.0)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*DYNAMIC,DIRECT 初始增量必须为正数");
         return state->error->code;
     }
     state->spec->dynamic_initial_increment = initial;
@@ -2057,6 +2082,7 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
         }
     }
     ccx_analysis_spec_clear_contact_changes(state->spec);
+    ccx_analysis_spec_clear_contact_type_changes(state->spec);
     ccx_analysis_spec_clear_element_changes(state->spec);
     state->spec->solid_section_change_count = 0;
     state->spec->initial_strain_increase_count = 0;
@@ -2103,17 +2129,19 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
         state->spec->preload_from_static = 0;
         state->spec->static_two_step = 0;
         state->spec->static_two_step_nlgeom = 0;
+        state->spec->static_explicit_two_step = 0;
         state->spec->static_three_step_nlgeom = 0;
         state->spec->static_four_step_nlgeom = 0;
         state->spec->static_five_step_nlgeom = 0;
         state->spec->static_coupled_steady_two_step = 0;
     }
     state->spec->perturbation = perturbation_requested;
-    state->spec->nlgeom =
+    state->spec->step_nlgeom_requested =
         (find_option(keyword, "NLGEOM") != NULL ||
          ccx_model_mpc_requires_nlgeom(state->model))
             ? 1
             : 0;
+    state->spec->nlgeom = state->spec->step_nlgeom_requested;
     if (state->spec->step_count == 2 && state->spec->preload_nlgeom) {
         state->spec->nlgeom = 1;
     }

@@ -912,3 +912,115 @@ int dyn_solve_mass_acceleration(const CcxDynamicSystem *system,
                                     system->mass_count, rhs, acceleration,
                                     &info, error);
 }
+
+/*
+ * 追加一个显式接触动力快照：复制整体位移/速度/加速度/自定义反力，并按
+ * 快照连续保存逐单元内能与动能数组。
+ * model：模型；system：动力系统；result：动态结果；u、v、a：整体状态；
+ * reactions：整体自定义反力；element_internal、element_kinetic：逐单元
+ * 内能与动能数组（允许为 NULL）；time：分析步时间；increment：增量序号；
+ * error：错误对象。返回值：成功返回 CCX_OK，内存不足返回相应错误码。
+ */
+int dyn_store_snapshot_custom(const CcxModel *model,
+                              const CcxDynamicSystem *system,
+                              CcxStaticResult *result, const double *u,
+                              const double *v, const double *a,
+                              const double *reactions,
+                              const double *element_internal,
+                              const double *element_kinetic, double time,
+                              ccx_int increment, CcxError *error)
+{
+    ccx_int old_count;
+    ccx_int new_count;
+    size_t six_dofs;
+    size_t element_count;
+    double *values;
+
+    if (model == NULL || system == NULL || result == NULL || u == NULL ||
+        v == NULL || a == NULL || reactions == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "自定义动态快照参数为空");
+        return error->code;
+    }
+    old_count = result->dynamic_output_count;
+    new_count = old_count + 1;
+    six_dofs = (size_t)system->node_count * 6;
+    element_count = (size_t)model->element_count;
+    values = (double *)realloc(result->dynamic_increments,
+                               (size_t)new_count *
+                                   sizeof(*result->dynamic_increments));
+    if (values == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0, "扩展动态结果增量数组失败");
+        return error->code;
+    }
+    result->dynamic_increments = (ccx_int *)values;
+    result->dynamic_increments[old_count] = increment;
+    values = (double *)realloc(result->dynamic_times,
+                               (size_t)new_count * sizeof(*values));
+    if (values == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0, "扩展动态结果时间数组失败");
+        return error->code;
+    }
+    result->dynamic_times = values;
+    result->dynamic_times[old_count] = time;
+    {
+        const double *sources[4] = {u, v, a, reactions};
+        double **targets[4] = {&result->dynamic_displacements,
+                               &result->dynamic_velocities,
+                               &result->dynamic_accelerations,
+                               &result->dynamic_reactions};
+        int k;
+
+        for (k = 0; k < 4; ++k) {
+            double *target = (double *)realloc(
+                *targets[k],
+                (size_t)new_count * six_dofs * sizeof(*target));
+            if (target == NULL) {
+                ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                              "扩展动态结果状态数组失败");
+                return error->code;
+            }
+            *targets[k] = target;
+            memcpy(&target[(size_t)old_count * six_dofs], sources[k],
+                   six_dofs * sizeof(*sources[k]));
+        }
+    }
+    if (element_count > 0) {
+        double *internal = (double *)realloc(
+            result->dynamic_element_internal_energy,
+            (size_t)new_count * element_count * sizeof(*internal));
+        double *kinetic;
+
+        if (internal == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "扩展动态逐单元内能数组失败");
+            return error->code;
+        }
+        result->dynamic_element_internal_energy = internal;
+        kinetic = (double *)realloc(
+            result->dynamic_element_kinetic_energy,
+            (size_t)new_count * element_count * sizeof(*kinetic));
+        if (kinetic == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "扩展动态逐单元动能数组失败");
+            return error->code;
+        }
+        result->dynamic_element_kinetic_energy = kinetic;
+        if (element_internal != NULL) {
+            memcpy(&internal[(size_t)old_count * element_count],
+                   element_internal, element_count * sizeof(*internal));
+        } else {
+            memset(&internal[(size_t)old_count * element_count], 0,
+                   element_count * sizeof(*internal));
+        }
+        if (element_kinetic != NULL) {
+            memcpy(&kinetic[(size_t)old_count * element_count],
+                   element_kinetic, element_count * sizeof(*kinetic));
+        } else {
+            memset(&kinetic[(size_t)old_count * element_count], 0,
+                   element_count * sizeof(*kinetic));
+        }
+    }
+    result->dynamic_output_count = new_count;
+    return CCX_OK;
+}

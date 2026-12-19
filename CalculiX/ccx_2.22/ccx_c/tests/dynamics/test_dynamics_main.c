@@ -118,6 +118,11 @@ int main(int argc, char *argv[])
     test_stage158_nlgeom_massless_contact();
     test_stage158_friction_massless_contact();
     test_stage158_massless_runtime_errors();
+    test_stage159_hybrid_penalty_n2s();
+    test_stage159_change_to_n2s();
+    test_stage159_change_to_massless();
+    test_stage159_explicit_penalty_single_step();
+    test_stage159_hybrid_errors();
     if (g_dyn_failures == 0) {
         printf("结构动力学测试通过：%d 项检查\n", g_dyn_checks);
     } else {

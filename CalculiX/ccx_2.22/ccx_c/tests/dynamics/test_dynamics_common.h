@@ -180,6 +180,11 @@ void test_stage158_linear_massless_contact(void);
 void test_stage158_nlgeom_massless_contact(void);
 void test_stage158_friction_massless_contact(void);
 void test_stage158_massless_runtime_errors(void);
+void test_stage159_hybrid_penalty_n2s(void);
+void test_stage159_change_to_n2s(void);
+void test_stage159_change_to_massless(void);
+void test_stage159_explicit_penalty_single_step(void);
+void test_stage159_hybrid_errors(void);
 int run_steady_case(const char *name, const char *text, CcxModel *model,
                     CcxAnalysisSpec *spec, CcxSteadyStateResult *result,
                     CcxEigenResult *modes, CcxError *error);

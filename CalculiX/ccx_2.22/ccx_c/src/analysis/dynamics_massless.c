@@ -1362,7 +1362,7 @@ int dyn_run_explicit_massless(const CcxModel *model,
                                    (size_t)q] *
                        v_free[context.i_free[q]];
             }
-            rhs += h * (context.f_free[fi] - internal);
+            rhs += step * (context.f_free[fi] - internal);
             context.i_rhs[p] = rhs;
         }
         massless_dense_solve(context.mii_lu, context.mii_piv,

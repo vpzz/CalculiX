@@ -359,6 +359,22 @@ int main(int argc, char *argv[])
                "，自由方程 %" PRId64 "\n",
                model.node_count, model.element_count, model.material_count,
                result.free_dof_count);
+    } else if (spec.static_explicit_two_step) {
+        status = ccx_analyze_static_explicit_two_step(
+            &model, &spec, &result, &second_result, &error);
+        if (status != CCX_OK) {
+            goto failed;
+        }
+        status = ccx_output_write_static_explicit_results(
+            &model, &spec, &result, &second_result, output_base, &error);
+        if (status != CCX_OK) {
+            goto failed;
+        }
+        printf("ccx_c: 节点 %" PRId64 "，单元 %" PRId64 "，材料 %" PRId64
+               "，静力预载+显式动力增量 %" PRId64 "/%" PRId64 "\n",
+               model.node_count, model.element_count, model.material_count,
+               result.increment_count,
+               second_result.dynamic_increment_count);
     } else if (spec.has_dynamic) {
         status = ccx_analyze_dynamic(&model, &spec, &result, &error);
         if (status != CCX_OK) {

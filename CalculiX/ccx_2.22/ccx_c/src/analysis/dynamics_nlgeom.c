@@ -622,14 +622,16 @@ int dyn_validate_nlgeom_explicit(const CcxModel *model,
 
         for (contact_index = 0; contact_index < model->contact_pair_count;
              ++contact_index) {
-            if (model->contact_pairs[contact_index].type != 3) {
+            int type = model->contact_pairs[contact_index].type;
+
+            if (type != 1 && type != 2 && type != 3) {
                 supported = 0;
                 break;
             }
         }
         if (!supported) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "几何非线性显式动力接触仅支持 TYPE=MASSLESS");
+                          "几何非线性显式动力接触类型不受支持");
             return error->code;
         }
     }

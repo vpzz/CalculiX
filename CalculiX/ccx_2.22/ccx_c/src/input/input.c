@@ -1719,6 +1719,10 @@ static int process_keyword_line(CcxParserState *state, char *line)
     } else if (ccx_names_equal(keyword.keyword, "*CHANGE FRICTION") ||
                ccx_names_equal(keyword.keyword, "*CHANGEFRICTION")) {
         status = handle_change_friction(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*CHANGE CONTACT TYPE") ||
+               ccx_names_equal(keyword.keyword,
+                               "*CHANGECONTACTTYPE")) {
+        status = handle_change_contact_type(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*SOLID SECTION")) {
         status = handle_solid_section(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*STEP")) {
@@ -2192,6 +2196,202 @@ static int validate_contact_pair_changes(CcxParserState *state)
 }
 
 /*
+ * 判断文件输出请求是否至少包含一个分量或显式空块标记。
+ * spec：分析请求。返回值：存在文件请求返回 1，否则返回 0。
+ */
+static int hybrid_has_file_request(const CcxAnalysisSpec *spec)
+{
+    return (spec->node_file_u || spec->node_file_rot ||
+            spec->node_file_nt || spec->node_file_rf ||
+            spec->node_file_pu || spec->node_file_v ||
+            spec->el_file_s || spec->el_file_section_forces ||
+            spec->el_file_e || spec->el_file_the ||
+            spec->el_file_me || spec->el_file_phs ||
+            spec->el_file_peeq || spec->el_file_sdv ||
+            spec->el_file_noe || spec->el_file_ener ||
+            spec->contact_file_cdisp || spec->contact_file_cstress ||
+            spec->contact_file_cels) ? 1 : 0;
+}
+
+/*
+ * 判断 DAT 打印请求是否至少包含一个分量。
+ * spec：分析请求。返回值：存在打印请求返回 1，否则返回 0。
+ */
+static int hybrid_has_print_request(const CcxAnalysisSpec *spec)
+{
+    return (spec->node_print_u || spec->node_print_rot ||
+            spec->node_print_nt || spec->node_print_rf ||
+            spec->node_print_v || spec->node_print_request_count > 0 ||
+            spec->el_print_s || spec->el_print_e ||
+            spec->el_print_me || spec->el_print_peeq ||
+            spec->el_print_cent || spec->el_print_coord ||
+            spec->el_print_ener || spec->el_print_else ||
+            spec->el_print_elke || spec->el_print_evol ||
+            spec->contact_print_cdis || spec->contact_print_cstr ||
+            spec->contact_print_cels || spec->contact_print_cnum ||
+            spec->contact_print_cf || spec->contact_print_cfn ||
+            spec->contact_print_cfs) ? 1 : 0;
+}
+
+/*
+ * 从静力预载快照复制第一分析步文件输出请求到第二分析步副本。
+ * target：当前分析请求；source：预载打印快照。
+ */
+static void hybrid_inherit_file_requests(CcxAnalysisSpec *target,
+                                         const CcxPreloadPrintSpec *source)
+{
+    target->node_file_u = source->node_file_u;
+    target->node_file_rot = source->node_file_rot;
+    target->node_file_nt = source->node_file_nt;
+    target->node_file_rf = source->node_file_rf;
+    target->node_file_pu = source->node_file_pu;
+    target->node_file_v = source->node_file_v;
+    target->node_file_frequency = source->node_file_frequency;
+    target->node_file_explicit = source->node_file_explicit;
+    memcpy(target->node_file_nset, source->node_file_nset,
+           sizeof(target->node_file_nset));
+    target->el_file_s = source->el_file_s;
+    target->el_file_section_forces = source->el_file_section_forces;
+    target->el_file_e = source->el_file_e;
+    target->el_file_the = source->el_file_the;
+    target->el_file_me = source->el_file_me;
+    target->el_file_phs = source->el_file_phs;
+    target->el_file_peeq = source->el_file_peeq;
+    target->el_file_sdv = source->el_file_sdv;
+    target->el_file_noe = source->el_file_noe;
+    target->el_file_ener = source->el_file_ener;
+    target->el_file_frequency = source->el_file_frequency;
+    memcpy(target->el_file_elset, source->el_file_elset,
+           sizeof(target->el_file_elset));
+    memcpy(target->el_file_nset, source->el_file_nset,
+           sizeof(target->el_file_nset));
+    target->contact_file_cdisp = source->contact_file_cdisp;
+    target->contact_file_cstress = source->contact_file_cstress;
+    target->contact_file_cels = source->contact_file_cels;
+    target->contact_file_frequency = source->contact_file_frequency;
+    memcpy(target->contact_file_nset, source->contact_file_nset,
+           sizeof(target->contact_file_nset));
+}
+
+/*
+ * 校验并准备 *STEP,NLGEOM 静力预载后接 *DYNAMIC,EXPLICIT 的两步显式
+ * 混合序列：要求两步、第一静态步 NLGEOM 并含接触对，恢复第二显式步继承
+ * 第一静力步文件输出请求，按旧程序单一输出频率语义合并显式步显式给出的
+ * 打印频率；同时校验 *CHANGE CONTACT TYPE 记录只能位于当前显式动力步。
+ * state：解析器状态。
+ * 返回值：合法返回 CCX_OK，否则返回明确错误码。
+ */
+static int validate_static_explicit_sequence(CcxParserState *state)
+{
+    CcxAnalysisSpec *spec = state->spec;
+    ccx_int i;
+    int has_print;
+    int global_frequency = 0;
+
+    if (spec->contact_type_change_count > 0) {
+        if (!spec->has_step || !spec->has_dynamic || !spec->step_closed ||
+            !spec->dynamic_explicit) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*CHANGE CONTACT TYPE 仅支持显式动力分析步");
+            return state->error->code;
+        }
+        for (i = 0; i < spec->contact_type_change_count; ++i) {
+            const CcxContactTypeChange *change =
+                &spec->contact_type_changes[i];
+
+            if (change->step_number != spec->step_count ||
+                (change->target_type != 1 && change->target_type != 3)) {
+                ccx_error_set(state->error, CCX_ERR_MODEL, state->line,
+                              "*CHANGE CONTACT TYPE 记录的分析步或目标类型"
+                              "无效");
+                return state->error->code;
+            }
+        }
+    }
+    if (!(spec->has_preload && spec->preload_from_static &&
+          spec->has_dynamic && spec->dynamic_explicit)) {
+        return CCX_OK;
+    }
+    if (spec->step_count != 2 || !spec->preload_nlgeom ||
+        spec->static_two_step || spec->static_two_step_nlgeom ||
+        spec->static_three_step_nlgeom || spec->static_four_step_nlgeom ||
+        spec->static_five_step_nlgeom) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "静力到显式动力两步混合序列要求第一分析步为 NLGEOM "
+                      "静力步且总步数为两步");
+        return state->error->code;
+    }
+    if (state->model->contact_pair_count <= 0) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "静力到显式动力两步混合序列需要定义 *CONTACT PAIR");
+        return state->error->code;
+    }
+    if (!spec->nlgeom || !spec->step_nlgeom_requested) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "静力到显式动力两步混合序列的第二显式步必须启用 "
+                      "NLGEOM");
+        return state->error->code;
+    }
+    spec->static_explicit_two_step = 1;
+    if (!hybrid_has_file_request(spec)) {
+        hybrid_inherit_file_requests(spec, &spec->preload_print);
+    }
+    has_print = hybrid_has_print_request(spec);
+    if (has_print) {
+        if (spec->node_print_request_count > 0) {
+            ccx_int k;
+
+            for (k = 0; k < spec->node_print_request_count; ++k) {
+                int f = (int)spec->node_print_requests[k].frequency;
+
+                if (f > global_frequency) {
+                    global_frequency = f;
+                }
+            }
+        }
+        if (spec->node_print_u || spec->node_print_rot ||
+            spec->node_print_nt || spec->node_print_rf ||
+            spec->node_print_v) {
+            int f = (int)spec->node_print_frequency;
+
+            if (f > global_frequency) {
+                global_frequency = f;
+            }
+        }
+        if (spec->el_print_s || spec->el_print_e || spec->el_print_me ||
+            spec->el_print_peeq || spec->el_print_cent ||
+            spec->el_print_coord || spec->el_print_ener ||
+            spec->el_print_else || spec->el_print_elke ||
+            spec->el_print_evol) {
+            int f = (int)spec->el_print_frequency;
+
+            if (f > global_frequency) {
+                global_frequency = f;
+            }
+        }
+        if (spec->contact_print_cdis || spec->contact_print_cstr ||
+            spec->contact_print_cels || spec->contact_print_cnum ||
+            spec->contact_print_cf || spec->contact_print_cfn ||
+            spec->contact_print_cfs) {
+            int f = (int)spec->contact_print_frequency;
+
+            if (f > global_frequency) {
+                global_frequency = f;
+            }
+        }
+        if (global_frequency > 0) {
+            spec->node_file_frequency = global_frequency;
+            spec->el_file_frequency = global_frequency;
+            spec->contact_file_frequency = global_frequency;
+            spec->node_print_frequency = global_frequency;
+            spec->el_print_frequency = global_frequency;
+            spec->contact_print_frequency = global_frequency;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
  * 在输入结束时检查模型语义和当前实现必需的分析步结构。
  * state：解析器状态。
  * 返回值：完整有效返回 CCX_OK，否则返回相应错误码。
@@ -2201,6 +2401,9 @@ static int validate_final_state(CcxParserState *state)
     size_t i;
     int has_mohr = 0;
 
+    if (validate_static_explicit_sequence(state) != CCX_OK) {
+        return state->error->code;
+    }
     if (validate_contact_behavior_changes(state) != CCX_OK) {
         return state->error->code;
     }
@@ -2413,10 +2616,11 @@ static int validate_final_state(CcxParserState *state)
           state->spec->static_two_step_nlgeom ||
           state->spec->static_three_step_nlgeom ||
           state->spec->static_four_step_nlgeom ||
-          state->spec->static_five_step_nlgeom)) {
+          state->spec->static_five_step_nlgeom ||
+          state->spec->static_explicit_two_step)) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "NLGEOM 静力预载步后仅支持 *FREQUENCY 或扰动 "
-                      "*MODAL DYNAMIC 分析步");
+                      "NLGEOM 静力预载步后仅支持 *FREQUENCY、扰动 "
+                      "*MODAL DYNAMIC、多步静力或显式动力分析步");
         return state->error->code;
     }
     if (state->spec->static_two_step_nlgeom ||

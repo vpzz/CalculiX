@@ -116,6 +116,8 @@ typedef struct CcxContactPairCache {
     CcxContactNodeState *committed;     /* 已提交接触状态数组。 */
     CcxContactNodeState *trial;         /* 当前试验接触状态数组。 */
     signed char *frozen_active;         /* 冻结接触活动集：-1 未冻结，0 无单元，1 强制保留单元。 */
+    double *slave_stiffness_scale;      /* 节点面显式接触每从节点刚度缩放因子，NULL 表示 1。 */
+    double *patch_stiffness_scale;      /* 面面显式接触每积分片刚度缩放因子，NULL 表示 1。 */
 } CcxContactPairCache;
 
 /*
@@ -161,6 +163,8 @@ typedef struct CcxContactWorkspace {
     double tie_stiffness;               /* 绑定罚刚度。 */
     double *u_scratch;                  /* NLGEOM 二维接触数值切线用位移暂存数组。 */
     double contact_ramp_fraction;       /* 当前分析步时间比例（0..1），用于 ADD 激活间隙释放。 */
+    int freeze_slave_areas;             /* 显式罚接触增量内冻结从节点面积，1 表示跳过刷新。 */
+    int explicit_penalty;               /* 1 表示显式罚接触开关：正间隙压力与切向力归零。 */
 } CcxContactWorkspace;
 
 /*
@@ -207,6 +211,11 @@ int ccx_contact_workspace_build(CcxContactWorkspace *workspace,
                                 const CcxModel *model, int finite_sliding,
                                 double tie_stiffness, CcxError *error);
 void ccx_contact_workspace_free(CcxContactWorkspace *workspace);
+int ccx_contact_workspace_refresh_areas(CcxContactWorkspace *workspace,
+                                        const double *u_global,
+                                        CcxError *error);
+int ccx_contact_workspace_init_stiffness_scales(
+    CcxContactWorkspace *workspace, CcxError *error);
 int ccx_contact_workspace_set_pair_disabled(CcxContactWorkspace *workspace,
                                             ccx_int pair_index, int disabled,
                                             CcxError *error);

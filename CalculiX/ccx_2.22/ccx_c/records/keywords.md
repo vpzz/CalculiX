@@ -662,3 +662,11 @@
 - `*DYNAMIC,EXPLICIT` 数据行：逗号连续空字段在 BLOCK_DYNAMIC 保留（`1.E-8,5.E-6,,2.5E-8` 解析为初始增量 1e-8、总时间 5e-6、最小/质量缩放目标 0、最大增量 2.5e-8）；空最小/最大字段按 0 默认；`DIRECT` 与正质量缩放目标在质量less接触中明确拒绝。
 - `*NODE FILE,NSET=集合,FREQUENCY=...`：NSET 过滤从稳态频响扩展到动力分析（静力等非动力/非稳态仍拒绝），动力 FRD DISP/VELO/ROT/NDTEMP/FORC 节点块按选中节点写出并保持步长头节点数一致；未定义/空节点集合报错；`*NODE PRINT`/`*EL FILE` 的 NSET/FREQUENCY 语义沿用。
 - 模型范围：显式质量less接触仅支持三维实体 C3D8/C3D8R/C3D20/C3D20R/C3D4/C3D6/C3D10/C3D15、常值各向同性线弹性与正密度、面压力 `*DLOAD`、`*CLOAD`/`*AMPLITUDE`；拒绝 C3D8I/二维/壳梁桁架膜/弹簧质量连接、材料非线性、温度、Rayleigh 阻尼、`*TIE`/`*MPC`/`*EQUATION`/刚体/耦合/分布耦合/预紧、非零固定接触节点自由度、预载/多步。
+
+## 阶段159 显式罚接触/静力→显式两步/CHANGE CONTACT TYPE 关键字更新
+
+- `*CONTACT PAIR,INTERACTION=...,TYPE=NODE TO SURFACE|SURFACE TO SURFACE`：显式动力步允许类型 1/2 罚接触；要求三维实体 `TYPE=ELEMENT` 单元面、`*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR`（`1.e7,3.` 或 `1.e7`）、可选 `*FRICTION`；`TYPE=NODE` 从面、HARD/TIED/指数/表格行为、接触阻尼、质量less与非质量less混合接触对明确报错。
+- `*DYNAMIC,EXPLICIT` 数据行：第一字段可为空（初始增量 0），总时间必填；第三字段仍为质量缩放目标（0 表示不启用）；非 DIRECT 显式步允许初始增量与目标步长独立；`DIRECT` 固定增量仍拒绝（罚接触）或按既有质量less限制。
+- `*CHANGE CONTACT TYPE,TO NODE TO SURFACE|TO MASSLESS`：仅允许在显式动力分析步内、已定义接触对、单步单目标；记录当前分析步号与目标类型（1/3），步外/静态步/隐式动力/无接触对/空目标/未知目标/重复定义报错；静力预载→显式两步中作用于第二显式步，第一静力步保持原接触类型。
+- 静力→显式两步：第一分析步 `*STEP,NLGEOM` + `*STATIC`（预载），第二分析步 `*STEP,NLGEOM` + `*DYNAMIC,EXPLICIT`；两步均需显式 NLGEOM、需定义接触对、总步数恰为 2；第二显式步继承第一静力步的文件/打印请求，输出频率按旧程序单一全局频率合并（`*NODE FILE`/`*EL FILE`/`*CONTACT FILE`/`*NODE PRINT`/`*EL PRINT`/`*CONTACT PRINT` 共用）。
+- 输出请求：显式步允许 `*EL PRINT` 的 `ELSE`/`ELKE`/`ENER`/`EVOL` 与 `*CONTACT PRINT`（`CELS`/`CDIS`/`CSTR`/`CF`/`CFN`/`CFS`/`CNUM`），并允许 `*CONTACT FILE` 接触块；FRD 混合输出每块一个 PSTEP/100CL 记录头，时间按 `1.00000E-20` 科学 5 位格式，静力步块序 DISP/STRESS/FORC/ENER/CONTACT，显式步逐快照给出 DISP/STRESS/FORC/ENER/CONTACT。

@@ -1135,3 +1135,8 @@
 
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；新增 `src/analysis/dynamics_massless.c`（1416 行）与 `src/analysis/dynamics_massless_validate.c`（213 行）仅使用既有 `nlgeom_solid.c`/实体/接触投影接口、`nl_explicit_*` 公共稳定步与波速函数、`dyn_*` 动态系统/载荷/快照设施及 C 标准库（`math.h`/`stdlib.h`/`string.h`/`stdio.h`）；接触凝聚与一致质量约化采用自实现稠密选主元 LU 分解（小规模 `Kbb`/`Mii`，未引入外部数值库）；比较脚本仅使用 Python 标准库。
 - 内存与所有权：`MasslessContext` 的接触对从节点/自由度映射、`Wb`、`Kbb`/`Mii` 及其 LU/主元、工作向量、单元缓存（含 `local_stiffness` 释放）与临时切线条目均在 `massless_context_free`/`cleanup` 释放；`massless_contact_step` 的活动集/影响矩阵临时数组在成功与错误路径释放；输出层 `output_frd.c` 动力 NODE FILE 过滤的 `CcxFrdNodeSelection` 通过 `ccx_frd_selection_free` 在所有返回路径释放；索引/计数 64 位整数、实数 double、字节数 `size_t`，未使用 `#include "*.c"` 拼接源文件。
+
+## 阶段159 数值库与内存
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；新增 `src/analysis/dynamics_penalty.c` 仅使用既有 `ccx_contact_*` 接触工作区/投影/状态、`ccx_solid_*` 几何/质量/内力、`nl_explicit_*` 波速/稳定步、`dyn_*` 系统/载荷/快照设施及 C 标准库；单位置稠密 `mass`/接触刚度缩放与逐元素能量使用已有数组；比较脚本仅用 Python 标准库。
+- 内存与所有权：`PenaltyExplicitContext` 的单元缓存、集中质量/一致质量矩阵、接触工作区、快照/能量数组、载荷合并临时数组均在 `cleanup`/结果释放路径释放；`CcxContactTypeChange` 数组由分析请求清理函数释放；混合输出中临时叠加能量数组在使用后释放；索引/计数 64 位整数，实数 double，字节数 `size_t`，未使用 `#include "*.c"`。

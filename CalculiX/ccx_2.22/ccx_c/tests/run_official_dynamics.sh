@@ -248,3 +248,18 @@ for CASE in contact15lin contact15 contact16 contact17 contact19; do
     python3 "$SCRIPT_DIR/compare_stage158_examples.py" "$CASE" \
         "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
 done
+
+# 阶段159：显式非质量less罚接触（contact12 因面面积分片离散差异跳过）、
+# 静力预载到显式动力两步混合与 *CHANGE CONTACT TYPE（contact18、
+# changecontacttype1、changecontacttype2）。
+for CASE in contact18 changecontacttype1 changecontacttype2 contact12; do
+    OUTPUT_DIR="$PROJECT_DIR/tests/output/dynamics/$CASE"
+    rm -rf "$OUTPUT_DIR"
+    mkdir -p "$OUTPUT_DIR"
+    (
+        cd "$OUTPUT_DIR"
+        "$CCX_C" "$OFFICIAL_TEST_DIR/$CASE.inp" > run.log
+    )
+    python3 "$SCRIPT_DIR/compare_stage159_examples.py" "$CASE" \
+        "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
+done

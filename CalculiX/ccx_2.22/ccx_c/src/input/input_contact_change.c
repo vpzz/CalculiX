@@ -246,3 +246,128 @@ int finish_contact_behavior_change(CcxParserState *state, size_t line)
     input_contact_change_reset(state);
     return CCX_OK;
 }
+
+/*
+ * 把 *CHANGE CONTACT TYPE 的选项文本规范化为去除空白的大写形式。
+ * source：原始选项名称或值；buffer：输出缓冲区；size：缓冲区大小。
+ * 返回值：无；缓冲区始终以空字符结尾。
+ */
+static void contact_type_option_normalize(const char *source,
+                                          char *buffer, size_t size)
+{
+    size_t used = 0;
+
+    if (buffer == NULL || size == 0) {
+        return;
+    }
+    buffer[0] = '\0';
+    if (source == NULL) {
+        return;
+    }
+    while (*source != '\0' && used + 1 < size) {
+        unsigned char ch = (unsigned char)*source;
+
+        if (!isspace(ch)) {
+            buffer[used++] =
+                (ch == '=') ? ' ' : (char)toupper(ch);
+        }
+        ++source;
+    }
+    buffer[used] = '\0';
+}
+
+/*
+ * 处理 *CHANGE CONTACT TYPE 关键字：仅允许位于已打开的显式动力分析步
+ * 内，解析并保存全局接触类型切换目标（TO NODE TO SURFACE 映射类型 1，
+ * TO MASSLESS 映射类型 3）；空目标、未知或重复目标、静态步、分析步外、
+ * 无接触对或同一步重复切换明确报错。
+ * state：解析器状态；keyword：关键字结构。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int handle_change_contact_type(CcxParserState *state,
+                               const CcxKeyword *keyword)
+{
+    char normalized[CCX_NAME_MAX * 2];
+    char value_normalized[CCX_NAME_MAX * 2];
+    const char *name;
+    const char *value;
+    int target_type = 0;
+    ccx_int i;
+    int status;
+
+    if (!state->spec->has_step || state->spec->step_closed) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*CHANGE CONTACT TYPE 必须位于未结束的 *STEP 内");
+        return state->error->code;
+    }
+    if (state->spec->has_static) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*CHANGE CONTACT TYPE 仅支持显式动力分析步，"
+                      "不能用于静力分析步");
+        return state->error->code;
+    }
+    if (!state->spec->has_dynamic || !state->spec->dynamic_explicit) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*CHANGE CONTACT TYPE 仅支持 *DYNAMIC,EXPLICIT "
+                      "显式动力分析步");
+        return state->error->code;
+    }
+    if (state->model->contact_pair_count <= 0) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*CHANGE CONTACT TYPE 需要定义 *CONTACT PAIR");
+        return state->error->code;
+    }
+    if (keyword->option_count <= 0) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*CHANGE CONTACT TYPE 缺少目标类型"
+                      "（TO NODE TO SURFACE 或 TO MASSLESS）");
+        return state->error->code;
+    }
+    if (keyword->option_count > 1) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*CHANGE CONTACT TYPE 只能指定一个目标类型");
+        return state->error->code;
+    }
+    name = keyword->option_name[0];
+    value = keyword->option_value[0];
+    contact_type_option_normalize(name, normalized, sizeof(normalized));
+    contact_type_option_normalize(value, value_normalized,
+                                  sizeof(value_normalized));
+    if (strcmp(normalized, "TO") == 0 && value_normalized[0] != '\0') {
+        if (strcmp(value_normalized, "NODE TO SURFACE") == 0 ||
+            strcmp(value_normalized, "NODETOSURFACE") == 0) {
+            target_type = 1;
+        } else if (strcmp(value_normalized, "MASSLESS") == 0) {
+            target_type = 3;
+        }
+    } else if (strcmp(normalized, "TONODE TO SURFACE") == 0 ||
+               strcmp(normalized, "TONODETOSURFACE") == 0 ||
+               strcmp(normalized, "TO NODE TO SURFACE") == 0) {
+        target_type = 1;
+    } else if (strcmp(normalized, "TOMASSLESS") == 0 ||
+               strcmp(normalized, "TO MASSLESS") == 0) {
+        target_type = 3;
+    }
+    if (target_type == 0) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*CHANGE CONTACT TYPE 目标类型不支持：%s"
+                      "（仅支持 TO NODE TO SURFACE 或 TO MASSLESS）",
+                      name != NULL ? name : "");
+        return state->error->code;
+    }
+    for (i = 0; i < state->spec->contact_type_change_count; ++i) {
+        if (state->spec->contact_type_changes[i].step_number ==
+            state->spec->step_count) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "同一分析步重复定义 *CHANGE CONTACT TYPE");
+            return state->error->code;
+        }
+    }
+    status = ccx_analysis_spec_append_contact_type_change(
+        state->spec, state->spec->step_count, target_type, state->error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    begin_block(state, BLOCK_NONE);
+    return CCX_OK;
+}

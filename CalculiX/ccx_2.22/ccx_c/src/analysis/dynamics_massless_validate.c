@@ -48,9 +48,11 @@ int dyn_massless_contact_validate(const CcxModel *model,
                       "显式动力学分析步");
         return error->code;
     }
-    if (spec->has_preload || spec->step_count > 1) {
+    if ((spec->has_preload || spec->step_count > 1) &&
+        !spec->static_explicit_two_step) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "显式质量less接触仅支持单分析步显式动力学");
+                      "显式质量less接触仅支持单分析步或静力预载+显式两步混合"
+                      "序列");
         return error->code;
     }
     if (spec->dynamic_direct) {
@@ -134,13 +136,17 @@ int dyn_massless_contact_validate(const CcxModel *model,
             return error->code;
         }
         interaction = &model->interactions[interaction_index];
-        if (!interaction->behavior_defined || !interaction->behavior_hard ||
-            interaction->behavior_tied || interaction->behavior_linear ||
+        if (!interaction->behavior_defined ||
+            !(interaction->behavior_hard ||
+              (spec->static_explicit_two_step &&
+               interaction->behavior_linear)) ||
+            interaction->behavior_tied ||
             interaction->behavior_exponential ||
             interaction->behavior_tabular) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                           "显式质量less接触仅支持 "
-                          "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=HARD：%s",
+                          "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=HARD"
+                          "（静力预载两步混合允许 LINEAR）：%s",
                           pair->interaction);
             return error->code;
         }

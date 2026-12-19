@@ -507,15 +507,178 @@ static void dynamic_node_print_list(const CcxAnalysisSpec *spec,
 }
 
 /*
+ * 判断指定单元是否属于 *EL PRINT 的 ELSET 过滤集合。
+ * model：模型；spec：分析请求；element_index：单元数组索引；selected：
+ * 输出是否选中；error：错误对象。返回值：成功返回 CCX_OK，集合缺失返回
+ * 模型错误。
+ */
+static int explicit_element_selected(const CcxModel *model,
+                                     const CcxAnalysisSpec *spec,
+                                     size_t element_index, int *selected,
+                                     CcxError *error)
+{
+    ccx_int set_index;
+    size_t i;
+
+    if (spec->el_print_elset[0] == '\0') {
+        *selected = 1;
+        return CCX_OK;
+    }
+    set_index = ccx_model_find_element_set(model, spec->el_print_elset);
+    if (set_index == CCX_INDEX_NONE) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "单元打印集合不存在");
+        return error->code;
+    }
+    *selected = 0;
+    for (i = 0; i < (size_t)model->element_sets[set_index].count; ++i) {
+        if (model->elements[element_index].id ==
+            model->element_sets[set_index].ids[i]) {
+            *selected = 1;
+            break;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 写出显式动力 *EL PRINT 的逐单元内能或动能 DAT 块。
+ * model：模型；spec：分析请求；values：长度 element_count 的逐单元数组；
+ * time：输出时间；title：块标题前缀；file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，集合/写入失败返回相应错误码。
+ */
+static int write_dat_explicit_element_values(const CcxModel *model,
+                                             const CcxAnalysisSpec *spec,
+                                             const double *values,
+                                             double time,
+                                             const char *title, FILE *file,
+                                             CcxError *error)
+{
+    const char *set_name = (spec->el_print_elset[0] != '\0')
+                               ? spec->el_print_elset
+                               : "ALL";
+    size_t i;
+
+    if (write_text(file, "\n %s for set %s and time %14.7E\n\n",
+                   title, set_name, time) == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        int selected = 0;
+        int status;
+
+        if (model->elements[i].removed) {
+            continue;
+        }
+        status = explicit_element_selected(model, spec, i, &selected, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        if (!selected) {
+            continue;
+        }
+        if (write_text(file, "%10" PRId64 " %13.6E\n",
+                       model->elements[i].id, values[i]) == EOF) {
+            goto failure;
+        }
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入显式动力逐单元能量块失败");
+    return error->code;
+}
+
+/*
+ * 写出显式动力混合序列的积分点内部能量密度块：叠加第一静力预载步的
+ * 积分点能量密度，并按旧程序 C3D8 高斯点顺序重排；其他单元保持当前顺序。
+ * model：模型；spec：分析请求；result：当前快照线性结果（已含叠加预载能量）；
+ * time：输出时间；file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+static int write_dat_hybrid_energy_density(const CcxModel *model,
+                                           const CcxAnalysisSpec *spec,
+                                           const CcxStaticResult *result,
+                                           double time, FILE *file,
+                                           CcxError *error)
+{
+    static const int c3d8_old_order[8] = {0, 1, 3, 2, 4, 5, 7, 6};
+    const char *set_name = (spec->el_print_elset[0] != '\0')
+                               ? spec->el_print_elset
+                               : "ALL";
+    size_t i;
+
+    if (result == NULL || result->element_energy_density == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "缺少单元积分点能量密度结果，无法写出 ENER 块");
+        return error->code;
+    }
+    if (write_text(file,
+                   "\n internal energy density (elem, integ.pnt.,energy) "
+                   "for set %s and time %14.7E\n\n",
+                   set_name, time) == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        int selected = 0;
+        int status;
+        int point;
+        int count;
+        ccx_int offset;
+
+        if (model->elements[i].removed) {
+            continue;
+        }
+        status = explicit_element_selected(model, spec, i, &selected, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        if (!selected) {
+            continue;
+        }
+        if (result->element_ip_count == NULL ||
+            result->element_ip_offset == NULL ||
+            result->element_ip_count[i] <= 0) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "混合能量输出无法获得积分点结果：%" PRId64,
+                          model->elements[i].id);
+            return error->code;
+        }
+        count = result->element_ip_count[i];
+        offset = result->element_ip_offset[i];
+        for (point = 0; point < count; ++point) {
+            int source = point;
+
+            if (model->elements[i].type == CCX_ELEMENT_C3D8 &&
+                count == 8) {
+                source = c3d8_old_order[point];
+            }
+            if (write_text(file, "%10" PRId64 " %3d%14.6E\n",
+                           model->elements[i].id, point + 1,
+                           result->element_energy_density[
+                               (size_t)offset + (size_t)source]) == EOF) {
+                goto failure;
+            }
+        }
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入混合序列能量密度块失败");
+    return error->code;
+}
+
+/*
  * 写出动态分析的 DAT 文件，按节点打印频率输出位移、转角、速度、反力和节点
  * 温度块，按单元打印频率输出各时刻由快照位移计算的积分点应变、应力、离心力
  * 和零等效塑性应变块。多步模态动力按快照所属分析步选择输出请求与频率。
  * model：模型；spec：分析请求；result：动态结果；file：输出文件；
  * error：错误对象。返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
  */
-int write_dat_dynamic_file(const CcxModel *model,
+static int write_dat_dynamic_file_impl(const CcxModel *model,
                                   const CcxAnalysisSpec *spec,
-                                  const CcxStaticResult *result, FILE *file,
+                                  const CcxStaticResult *result,
+                                  const CcxStaticResult *preload,
+                                  FILE *file,
                                   CcxError *error)
 {
     ccx_int snapshot;
@@ -535,6 +698,7 @@ int write_dat_dynamic_file(const CcxModel *model,
         int el_print;
         int node_any_due = 0;
         int el_due;
+        int contact_due;
         int step_has_tps;
         int status;
         CcxNodePrintRequest single_request;
@@ -556,6 +720,17 @@ int write_dat_dynamic_file(const CcxModel *model,
         el_due = el_print &&
                  dynamic_output_due(increment, final_increment,
                                     el_frequency);
+        contact_due = (effective.contact_print_frequency != 0.0 &&
+                       (effective.contact_print_cdis ||
+                        effective.contact_print_cstr ||
+                        effective.contact_print_cels ||
+                        effective.contact_print_cnum ||
+                        effective.contact_print_cf ||
+                        effective.contact_print_cfn ||
+                        effective.contact_print_cfs) &&
+                       dynamic_output_due(
+                           increment, final_increment,
+                           (int)effective.contact_print_frequency)) ? 1 : 0;
         step_has_tps = dynamic_step_has_timepoints(
             &effective, requests, request_count);
         local_time = dynamic_snapshot_local_time(&effective, step_number,
@@ -578,7 +753,7 @@ int write_dat_dynamic_file(const CcxModel *model,
                 node_any_due = 1;
             }
         }
-        if (!node_any_due && !el_due) {
+        if (!node_any_due && !el_due && !contact_due) {
             continue;
         }
         if (write_text(file,
@@ -665,7 +840,8 @@ int write_dat_dynamic_file(const CcxModel *model,
             int has_result = 0;
             int need_result = effective.el_print_e || effective.el_print_s ||
                               effective.el_print_me ||
-                              effective.el_print_peeq;
+                              effective.el_print_peeq ||
+                              effective.el_print_ener;
 
             status = CCX_OK;
             ccx_static_result_init(&snapshot_result);
@@ -702,6 +878,49 @@ int write_dat_dynamic_file(const CcxModel *model,
                 status = write_dat_peeq(model, &effective, &snapshot_result,
                                         time, file, error);
             }
+            if (status == CCX_OK && !effective.has_modal_dynamic &&
+                (result->dynamic_element_internal_energy != NULL ||
+                 result->dynamic_element_kinetic_energy != NULL)) {
+                size_t element_count = (size_t)model->element_count;
+
+                if (effective.el_print_else &&
+                    result->dynamic_element_internal_energy != NULL) {
+                    status = write_dat_explicit_element_values(
+                        model, &effective,
+                        &result->dynamic_element_internal_energy[
+                            (size_t)snapshot * element_count],
+                        time, "internal energy (element, energy)", file,
+                        error);
+                }
+                if (status == CCX_OK && effective.el_print_elke &&
+                    result->dynamic_element_kinetic_energy != NULL) {
+                    status = write_dat_explicit_element_values(
+                        model, &effective,
+                        &result->dynamic_element_kinetic_energy[
+                            (size_t)snapshot * element_count],
+                        time, "kinetic energy (elem, energy)", file, error);
+                }
+            }
+            if (status == CCX_OK && effective.el_print_ener) {
+                if (preload != NULL &&
+                    preload->element_energy_density != NULL &&
+                    snapshot_result.element_energy_density != NULL) {
+                    size_t ip;
+                    size_t total_ip = 0;
+                    size_t ei;
+                    for (ei = 0; ei < (size_t)model->element_count; ++ei) {
+                        if (snapshot_result.element_ip_count != NULL) {
+                            total_ip += (size_t)snapshot_result.element_ip_count[ei];
+                        }
+                    }
+                    for (ip = 0; ip < total_ip; ++ip) {
+                        snapshot_result.element_energy_density[ip] +=
+                            preload->element_energy_density[ip];
+                    }
+                }
+                status = write_dat_hybrid_energy_density(
+                    model, &effective, &snapshot_result, time, file, error);
+            }
             if (status == CCX_OK && effective.el_print_totals == 1 &&
                 (effective.el_print_else || effective.el_print_elke ||
                  effective.el_print_evol)) {
@@ -710,6 +929,8 @@ int write_dat_dynamic_file(const CcxModel *model,
                                                    error);
             }
             if (status == CCX_OK &&
+                (effective.el_print_totals != 0 ||
+                 effective.has_modal_dynamic) &&
                 (effective.el_print_else || effective.el_print_elke ||
                  effective.el_print_evol)) {
                 status = write_dat_energy_totals(model, &effective, result,
@@ -722,6 +943,77 @@ int write_dat_dynamic_file(const CcxModel *model,
                 return status;
             }
         }
+        if (contact_due) {
+            CcxAnalysisSpec contact_spec = effective;
+
+            contact_spec.step_time = time;
+            status = write_dat_contact_extended(
+                model, &contact_spec, result, file, error);
+            if (status != CCX_OK) {
+                return status;
+            }
+        }
     }
     return CCX_OK;
+}
+
+/*
+ * 写出动态分析 DAT 文件（无预载能量叠加）。
+ * model：模型；spec：分析请求；result：动态结果；file：输出文件；
+ * error：错误对象。返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+int write_dat_dynamic_file(const CcxModel *model,
+                           const CcxAnalysisSpec *spec,
+                           const CcxStaticResult *result, FILE *file,
+                           CcxError *error)
+{
+    return write_dat_dynamic_file_impl(model, spec, result, NULL, file,
+                                       error);
+}
+
+/*
+ * 写出静力预载+显式动力两步混合分析的 DAT 文件：先写第一静力步打印块，
+ * 再写第二显式步打印块，并叠加预载能量密度。
+ * model：模型；spec：两步分析请求；first_spec、second_spec：两步输出
+ * 请求副本；first、second：两步结果；file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+int write_dat_static_explicit_file(const CcxModel *model,
+                                   const CcxAnalysisSpec *first_spec,
+                                   const CcxStaticResult *first,
+                                   const CcxAnalysisSpec *second_spec,
+                                   const CcxStaticResult *second, FILE *file,
+                                   CcxError *error)
+{
+    int has_print = (first_spec->node_print_u || first_spec->node_print_rot ||
+                     first_spec->node_print_nt ||
+                     first_spec->node_print_rf ||
+                     first_spec->node_print_v ||
+                     first_spec->node_print_request_count > 0 ||
+                     first_spec->el_print_s || first_spec->el_print_e ||
+                     first_spec->el_print_me ||
+                     first_spec->el_print_peeq ||
+                     first_spec->el_print_cent ||
+                     first_spec->el_print_coord ||
+                     first_spec->el_print_ener ||
+                     first_spec->el_print_else ||
+                     first_spec->el_print_elke ||
+                     first_spec->el_print_evol ||
+                     first_spec->contact_print_cdis ||
+                     first_spec->contact_print_cstr ||
+                     first_spec->contact_print_cels ||
+                     first_spec->contact_print_cnum ||
+                     first_spec->contact_print_cf ||
+                     first_spec->contact_print_cfn ||
+                     first_spec->contact_print_cfs) ? 1 : 0;
+
+    if (has_print) {
+        int status = write_dat_file(model, first_spec, first, file, error);
+
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    return write_dat_dynamic_file_impl(model, second_spec, second, first,
+                                       file, error);
 }

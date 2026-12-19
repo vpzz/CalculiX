@@ -155,8 +155,8 @@ void test_stage158_massless_errors(void)
                         "仅支持 *DYNAMIC,EXPLICIT",
                         "隐式动力中的 MASSLESS 接触应明确拒绝");
     s158_expect_failure("stage158_n2s.inp", node_to_surface,
-                        "仅支持 TYPE=MASSLESS",
-                        "显式动力其他接触类型应明确拒绝");
+                        "LINEAR",
+                        "显式动力节点面罚接触应要求 LINEAR 压力-过闭关系");
     s158_expect_failure("stage158_linear.inp", linear_law,
                         "PRESSURE-OVERCLOSURE=HARD",
                         "质量less 接触非 HARD 行为应明确拒绝");

@@ -71,6 +71,7 @@ void ccx_analysis_spec_free(CcxAnalysisSpec *spec)
     }
     free(spec->preload_print.node_print_requests);
     free(spec->second_print.node_print_requests);
+    free(spec->contact_type_changes);
     free(spec->temperatures);
     free(spec->preload_loads);
     free(spec->preload_dloads);
@@ -154,6 +155,64 @@ void ccx_analysis_spec_clear_contact_changes(CcxAnalysisSpec *spec)
         return;
     }
     spec->contact_pair_change_count = 0;
+}
+
+/*
+ * 清空当前分析步的 *CHANGE CONTACT TYPE 记录并保留已分配数组容量。
+ * spec：分析请求，允许为 NULL；函数仅把记录数量置零。
+ */
+void ccx_analysis_spec_clear_contact_type_changes(CcxAnalysisSpec *spec)
+{
+    if (spec == NULL) {
+        return;
+    }
+    spec->contact_type_change_count = 0;
+}
+
+/*
+ * 追加一条 *CHANGE CONTACT TYPE 切换记录。
+ * spec：分析请求；step_number：生效分析步号；target_type：目标接触类型
+ * （1=NODE TO SURFACE，3=MASSLESS）；error：错误对象。
+ * 返回值：成功返回 CCX_OK，参数无效或内存不足返回相应错误码。
+ */
+int ccx_analysis_spec_append_contact_type_change(
+    CcxAnalysisSpec *spec, int step_number, int target_type,
+    CcxError *error)
+{
+    CcxContactTypeChange *records;
+    size_t new_capacity;
+
+    if (spec == NULL || error == NULL || step_number < 1 ||
+        (target_type != 1 && target_type != 3)) {
+        if (error != NULL) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "接触类型切换记录参数无效");
+            return error->code;
+        }
+        return CCX_ERR_INPUT;
+    }
+    if ((size_t)spec->contact_type_change_count ==
+        spec->contact_type_change_capacity) {
+        new_capacity = (spec->contact_type_change_capacity == 0)
+                           ? 4
+                           : spec->contact_type_change_capacity * 2;
+        records = (CcxContactTypeChange *)realloc(
+            spec->contact_type_changes,
+            new_capacity * sizeof(*records));
+        if (records == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配接触类型切换记录失败");
+            return error->code;
+        }
+        spec->contact_type_changes = records;
+        spec->contact_type_change_capacity = new_capacity;
+    }
+    spec->contact_type_changes[spec->contact_type_change_count].step_number =
+        step_number;
+    spec->contact_type_changes[spec->contact_type_change_count].target_type =
+        target_type;
+    ++spec->contact_type_change_count;
+    return CCX_OK;
 }
 
 /*

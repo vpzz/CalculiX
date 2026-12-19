@@ -481,8 +481,11 @@ cleanup:
  * 该入口支持线性弹性单元、*EQUATION 多点约束、零位移固定边界、
  * 初始位移/速度、Rayleigh 阻尼、阻尼器单元和 *AMPLITUDE 载荷。
  */
-int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
-                        CcxStaticResult *result, CcxError *error)
+static int dyn_analyze_dynamic_impl(const CcxModel *model,
+                                    const CcxAnalysisSpec *spec,
+                                    const CcxModel *preload_base_model,
+                                    CcxStaticResult *preload_out,
+                                    CcxStaticResult *result, CcxError *error)
 {
     CcxDynamicSystem system;
     CcxStaticResult preload_result;
@@ -843,7 +846,8 @@ int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
         system.loads.total_time_offset = spec->preload_print.step_time;
     }
     if (has_preload) {
-        CcxModel preload_model = *model;
+        CcxModel preload_model =
+            (preload_base_model != NULL) ? *preload_base_model : *model;
         CcxAnalysisSpec preload_spec = *spec;
 
         preload_model.loads = spec->preload_loads;
@@ -855,6 +859,39 @@ int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
         preload_spec.temperatures = spec->preload_temperatures;
         preload_spec.temperature_count = spec->preload_temperature_count;
         preload_spec.has_preload = 0;
+        preload_spec.has_static = 1;
+        preload_spec.has_dynamic = 0;
+        preload_spec.dynamic_explicit = 0;
+        preload_spec.has_modal_dynamic = 0;
+        preload_spec.has_frequency = 0;
+        preload_spec.has_steady_state = 0;
+        preload_spec.has_buckle = 0;
+        preload_spec.has_visco = 0;
+        preload_spec.has_heat = 0;
+        preload_spec.has_coupled = 0;
+        preload_spec.perturbation = 0;
+        preload_spec.step_count = 1;
+        preload_spec.output_step_number = 1;
+        preload_spec.nlgeom = spec->preload_nlgeom;
+        preload_spec.static_two_step = 0;
+        preload_spec.static_two_step_nlgeom = 0;
+        preload_spec.static_three_step_nlgeom = 0;
+        preload_spec.static_four_step_nlgeom = 0;
+        preload_spec.static_five_step_nlgeom = 0;
+        preload_spec.static_explicit_two_step = 0;
+        preload_spec.preload_from_static = 0;
+        preload_spec.static_initial_increment =
+            spec->preload_static_initial_increment;
+        preload_spec.static_time_period =
+            spec->preload_static_time_period;
+        preload_spec.static_min_increment =
+            spec->preload_static_min_increment;
+        preload_spec.static_max_increment =
+            spec->preload_static_max_increment;
+        preload_spec.static_direct = spec->preload_static_direct;
+        preload_spec.step_max_increments =
+            spec->preload_step_max_increments;
+        preload_spec.step_time = spec->preload_print.step_time;
         status = ccx_analyze_static(&preload_model, &preload_spec,
                                     &preload_result, error);
         if (status != CCX_OK) {
@@ -1004,10 +1041,26 @@ int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
     store_energy = spec->el_file_ener;
     time_period = spec->dynamic_time_period;
     if (spec->dynamic_explicit) {
-        if (model->contact_pair_count > 0) {
+        int all_massless =
+            (model->contact_pair_count > 0) ? 1 : 0;
+        ccx_int contact_index;
+
+        for (contact_index = 0;
+             contact_index < model->contact_pair_count; ++contact_index) {
+            if (model->contact_pairs[contact_index].type != 3) {
+                all_massless = 0;
+                break;
+            }
+        }
+        if (model->contact_pair_count > 0 && all_massless) {
             status = dyn_run_explicit_massless(
                 model, spec, &system, result, u_free, v_free, a_free,
                 time_period, stride, store_energy, error);
+        } else if (model->contact_pair_count > 0) {
+            status = dyn_run_explicit_penalty(
+                model, spec, &system, result, u_free, v_free, a_free,
+                time_period, stride, store_energy,
+                has_preload ? &preload_result : NULL, error);
         } else if (spec->nlgeom) {
             status = dyn_run_explicit_nlgeom(
                 model, spec, &system, result, u_free, v_free, a_free,
@@ -1074,7 +1127,14 @@ int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
     result->increment_count = result->dynamic_increment_count;
     result->iteration_count = result->dynamic_increment_count;
     result->final_load_factor = 1.0;
+    if (spec->static_explicit_two_step) {
+        result->dynamic_step_number = 2;
+    }
     status = CCX_OK;
+    if (preload_out != NULL && has_preload) {
+        *preload_out = preload_result;
+        ccx_static_result_init(&preload_result);
+    }
 
 cleanup:
     if (status != CCX_OK) {
@@ -1100,5 +1160,221 @@ cleanup:
     free(local_initial_stiffness);
     free(local_stiffness);
     dyn_system_free(&system);
+    return status;
+}
+
+/*
+ * 为显式动力分析准备有效模型副本：按 *CHANGE CONTACT TYPE 记录切换全部
+ * 接触对类型，并在静力预载+显式两步混合序列中合并第一静力步持久载荷与
+ * 第二显式步覆盖载荷/分布载荷。
+ * model：原模型；spec：分析请求；effective：输出有效模型（浅复制）；
+ * pairs_out、loads_out、dloads_out：输出需释放的拥有数组地址；
+ * error：错误对象。返回值：成功返回 CCX_OK，内存不足返回错误码。
+ */
+static int dyn_prepare_effective_model(const CcxModel *model,
+                                       const CcxAnalysisSpec *spec,
+                                       CcxModel *effective,
+                                       CcxContactPair **pairs_out,
+                                       CcxLoad **loads_out,
+                                       CcxDistributedLoad **dloads_out,
+                                       CcxError *error)
+{
+    int target_type = 0;
+    ccx_int i;
+    ccx_int j;
+
+    *effective = *model;
+    *pairs_out = NULL;
+    *loads_out = NULL;
+    *dloads_out = NULL;
+    if (spec->contact_type_change_count > 0) {
+        for (i = 0; i < spec->contact_type_change_count; ++i) {
+            if (spec->contact_type_changes[i].step_number ==
+                spec->step_count) {
+                target_type = spec->contact_type_changes[i].target_type;
+            }
+        }
+    }
+    if (target_type != 0 && model->contact_pair_count > 0) {
+        CcxContactPair *pairs = (CcxContactPair *)malloc(
+            (size_t)model->contact_pair_count * sizeof(*pairs));
+
+        if (pairs == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配接触类型切换接触对副本失败");
+            return error->code;
+        }
+        memcpy(pairs, model->contact_pairs,
+               (size_t)model->contact_pair_count * sizeof(*pairs));
+        for (i = 0; i < model->contact_pair_count; ++i) {
+            pairs[i].type = target_type;
+        }
+        effective->contact_pairs = pairs;
+        effective->contact_pair_capacity = (size_t)model->contact_pair_count;
+        *pairs_out = pairs;
+    }
+    if (spec->static_explicit_two_step && spec->has_preload) {
+        ccx_int max_loads = spec->preload_load_count + model->load_count;
+        ccx_int max_dloads = spec->preload_dload_count + model->dload_count;
+
+        if (max_loads > 0) {
+            CcxLoad *loads = (CcxLoad *)calloc(
+                (size_t)max_loads, sizeof(*loads));
+            ccx_int count = 0;
+
+            if (loads == NULL) {
+                free(*pairs_out);
+                *pairs_out = NULL;
+                ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                              "分配两步混合集中力数组合并失败");
+                return error->code;
+            }
+            for (i = 0; i < spec->preload_load_count; ++i) {
+                loads[count++] = spec->preload_loads[i];
+            }
+            for (i = 0; i < model->load_count; ++i) {
+                int replaced = 0;
+
+                for (j = 0; j < count; ++j) {
+                    if (loads[j].node_index == model->loads[i].node_index &&
+                        loads[j].dof == model->loads[i].dof) {
+                        loads[j] = model->loads[i];
+                        replaced = 1;
+                        break;
+                    }
+                }
+                if (!replaced) {
+                    loads[count++] = model->loads[i];
+                }
+            }
+            effective->loads = loads;
+            effective->load_count = count;
+            effective->load_capacity = (size_t)max_loads;
+            *loads_out = loads;
+        }
+        if (max_dloads > 0) {
+            CcxDistributedLoad *dloads = (CcxDistributedLoad *)calloc(
+                (size_t)max_dloads, sizeof(*dloads));
+            ccx_int count = 0;
+
+            if (dloads == NULL) {
+                free(*loads_out);
+                *loads_out = NULL;
+                free(*pairs_out);
+                *pairs_out = NULL;
+                ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                              "分配两步混合分布载荷数组合并失败");
+                return error->code;
+            }
+            for (i = 0; i < spec->preload_dload_count; ++i) {
+                dloads[count++] = spec->preload_dloads[i];
+            }
+            for (i = 0; i < model->dload_count; ++i) {
+                int replaced = 0;
+
+                for (j = 0; j < count; ++j) {
+                    if (dloads[j].kind == model->dloads[i].kind &&
+                        dloads[j].element_index ==
+                            model->dloads[i].element_index &&
+                        dloads[j].face == model->dloads[i].face) {
+                        dloads[j] = model->dloads[i];
+                        replaced = 1;
+                        break;
+                    }
+                }
+                if (!replaced) {
+                    dloads[count++] = model->dloads[i];
+                }
+            }
+            effective->dloads = dloads;
+            effective->dload_count = count;
+            effective->dload_capacity = (size_t)max_dloads;
+            *dloads_out = dloads;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 执行单分析步（或线性/隐式/模态预载）动力分析入口。
+ * model：已解析模型；spec：分析请求；result：结果；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ * 静力到显式动力两步混合序列委托给专用入口并丢弃内部静力结果副本。
+ */
+int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
+                        CcxStaticResult *result, CcxError *error)
+{
+    CcxModel effective;
+    CcxContactPair *pairs = NULL;
+    CcxLoad *loads = NULL;
+    CcxDistributedLoad *dloads = NULL;
+    int status;
+
+    if (model == NULL || spec == NULL || result == NULL || error == NULL) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "动力学分析参数为空");
+        return error->code;
+    }
+    if (spec->static_explicit_two_step) {
+        CcxStaticResult static_result;
+
+        ccx_static_result_init(&static_result);
+        status = ccx_analyze_static_explicit_two_step(
+            model, spec, &static_result, result, error);
+        ccx_static_result_free(&static_result);
+        return status;
+    }
+    status = dyn_prepare_effective_model(model, spec, &effective, &pairs,
+                                         &loads, &dloads, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = dyn_analyze_dynamic_impl(&effective, spec, NULL, NULL, result,
+                                      error);
+    free(pairs);
+    free(loads);
+    free(dloads);
+    return status;
+}
+
+/*
+ * 执行静力预载+显式动力两步混合分析入口：第一 NLGEOM 静力步结果与第二
+ * 显式动力步结果分别返回，用于写出合并的多步 DAT/FRD。
+ * model：已解析模型；spec：两步分析请求；static_result：输出第一静力步
+ * 结果；dynamic_result：输出第二显式步结果；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_analyze_static_explicit_two_step(
+    const CcxModel *model, const CcxAnalysisSpec *spec,
+    CcxStaticResult *static_result, CcxStaticResult *dynamic_result,
+    CcxError *error)
+{
+    CcxModel effective;
+    CcxContactPair *pairs = NULL;
+    CcxLoad *loads = NULL;
+    CcxDistributedLoad *dloads = NULL;
+    int status;
+
+    if (model == NULL || spec == NULL || static_result == NULL ||
+        dynamic_result == NULL || error == NULL) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "静力到显式动力两步混合求解参数为空");
+        return error->code;
+    }
+    if (!spec->static_explicit_two_step) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "当前输入不是静力到显式动力两步混合序列");
+        return error->code;
+    }
+    status = dyn_prepare_effective_model(model, spec, &effective, &pairs,
+                                         &loads, &dloads, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = dyn_analyze_dynamic_impl(&effective, spec, model,
+                                      static_result, dynamic_result,
+                                      error);
+    free(pairs);
+    free(loads);
+    free(dloads);
     return status;
 }

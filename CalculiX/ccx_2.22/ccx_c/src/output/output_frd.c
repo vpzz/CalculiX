@@ -2606,3 +2606,423 @@ int write_frd_eigen_mode(const CcxModel *model,
     }
     return CCX_OK;
 }
+
+/*
+ * 写出静力预载+显式动力两步混合分析的 FRD 步长/记录头。
+ * file：输出文件；block_seq：全局结果块序号；increment：增量号；
+ * time：分析步时间；step_number：分析步号；event_seq：时间事件序号；
+ * node_count：输出节点数；explicit_flag：0 静力步，1 显式步；error：错误对象。
+ * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+static int frd_hybrid_step_header(FILE *file, int block_seq,
+                                  ccx_int increment, double time,
+                                  int step_number, int event_seq,
+                                  size_t node_count, int explicit_flag,
+                                  CcxError *error)
+{
+    int code = 100 + event_seq;
+
+    if (write_text(file, "    1PSTEP%26d%12" PRId64 "%12d          \n",
+                   block_seq, increment, step_number) == EOF ||
+        write_text(file,
+                   "  100CL  %3d %11.5E%12zu%22d%5d%12d\n",
+                   code, time, node_count, explicit_flag, event_seq, 1) ==
+            EOF) {
+        ccx_error_set(error, CCX_ERR_IO, 0, "写入混合序列 FRD 记录头失败");
+        return error->code;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 写出静力步内部节点力 FORC 块（旧程序 NODE FILE RF 口径）。
+ * model：模型；result：静力结果；file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+static int frd_hybrid_internal_force(const CcxModel *model,
+                                     const CcxStaticResult *result,
+                                     FILE *file, CcxError *error)
+{
+    size_t i;
+    const double *forces = (result->internal_forces != NULL)
+                               ? result->internal_forces
+                               : result->reactions;
+
+    if (write_text(file, " -4  FORC        4    1\n"
+                         " -5  F1          1    2    1    0\n"
+                         " -5  F2          1    2    2    0\n"
+                         " -5  F3          1    2    3    0\n"
+                         " -5  ALL         1    2    0    0    1ALL\n") == EOF) {
+        goto failure;
+    }
+    for (i = 0; i < (size_t)model->node_count; ++i) {
+        if (model->nodes[i].internal) {
+            continue;
+        }
+        if (write_text(file, " -1%10" PRId64 "%12.5E%12.5E%12.5E\n",
+                       model->nodes[i].id, forces[i * 3],
+                       forces[i * 3 + 1], forces[i * 3 + 2]) == EOF) {
+            goto failure;
+        }
+    }
+    if (write_text(file, " -3\n") == EOF) {
+        goto failure;
+    }
+    return CCX_OK;
+
+failure:
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入静力步内部节点力块失败");
+    return error->code;
+}
+
+/*
+ * 写出混合序列接触 FRD CONTACT 块；节点面接触按旧程序从节点降序输出，
+ * 切向应力分量取旧程序符号约定（与当前局部接触应力相反）。
+ * model：模型；result：结果；file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+static int frd_hybrid_contact(const CcxModel *model,
+                              const CcxStaticResult *result, FILE *file,
+                              CcxError *error)
+{
+    size_t count;
+    size_t i;
+    size_t j;
+    size_t *order = NULL;
+
+    if (result->contact_status_count <= 0) {
+        return CCX_OK;
+    }
+    if (result->contact_statuses[0].surface_to_surface) {
+        return write_frd_contact(model, NULL, result, file, error);
+    }
+    if (write_text(file, " -4  CONTACT     6    1\n"
+                         " -5  COPEN       1    1    0    0\n"
+                         " -5  CSLIP1      1    1    0    0\n"
+                         " -5  CSLIP2      1    1    0    0\n"
+                         " -5  CPRESS      1    1    0    0\n"
+                         " -5  CSHEAR1     1    1    0    0\n"
+                         " -5  CSHEAR2     1    1    0    0\n") == EOF) {
+        goto failure;
+    }
+    count = (size_t)result->contact_status_count;
+    order = (size_t *)malloc(count * sizeof(*order));
+    if (order == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "分配混合接触输出排序数组失败");
+        return error->code;
+    }
+    for (i = 0; i < count; ++i) {
+        order[i] = i;
+    }
+    /* 旧程序节点面接触输出按节点号降序。 */
+    for (i = 1; i < count; ++i) {
+        size_t key = order[i];
+        ccx_int key_node =
+            model->nodes[result->contact_statuses[key].slave_node_index].id;
+        j = i;
+        while (j > 0) {
+            ccx_int prev_node = model->nodes[
+                result->contact_statuses[order[j - 1]].slave_node_index].id;
+
+            if (prev_node >= key_node) {
+                break;
+            }
+            order[j] = order[j - 1];
+            --j;
+        }
+        order[j] = key;
+    }
+    for (i = 0; i < count; ++i) {
+        const CcxContactStatus *status =
+            &result->contact_statuses[order[i]];
+        ccx_int node_id;
+
+        if (status->slave_node_index < 0 ||
+            status->slave_node_index >= model->node_count) {
+            free(order);
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "混合接触输出从节点索引越界");
+            return error->code;
+        }
+        node_id = model->nodes[status->slave_node_index].id;
+        if (write_text(file,
+                       " -1%10" PRId64 "%12.5E%12.5E%12.5E%12.5E"
+                       "%12.5E%12.5E\n",
+                       node_id, status->gap, status->local_relative[0],
+                       status->local_relative[1], status->pressure,
+                       -status->local_traction[0],
+                       -status->local_traction[1]) == EOF) {
+            free(order);
+            goto failure;
+        }
+    }
+    free(order);
+    if (write_text(file, " -3\n") == EOF) {
+        goto failure;
+    }
+    return CCX_OK;
+
+failure:
+    free(order);
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入混合接触 FRD 块失败");
+    return error->code;
+}
+
+/*
+ * 写出静力预载+显式动力两步混合结果的完整 FRD 文件：网格只写一次，
+ * 第一静力步按预载文件输出请求逐块写出，第二显式步按继承后的文件输出
+ * 请求逐快照写出；节点能量包含预载静力步能量，显式步接触块使用旧程序
+ * 节点顺序与切向应力符号。
+ * model：模型；first_spec、second_spec：两步输出请求副本；first_result、
+ * second_result：两步结果；file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int write_frd_static_explicit_file(const CcxModel *model,
+                                   const CcxAnalysisSpec *first_spec,
+                                   const CcxStaticResult *first_result,
+                                   const CcxAnalysisSpec *second_spec,
+                                   const CcxStaticResult *second_result,
+                                   FILE *file, CcxError *error)
+{
+    int block_seq = 0;
+    int event_seq = 1;
+    size_t node_count = (size_t)ccx_model_output_node_count(model);
+    int status;
+    ccx_int snapshot;
+
+    status = write_frd_mesh(model, file, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    /* 第一静力步结果块。 */
+    if (first_spec->node_file_u) {
+        status = frd_hybrid_step_header(file, ++block_seq, 1,
+                                        first_spec->step_time, 1, event_seq,
+                                        node_count, 0, error);
+        if (status == CCX_OK) {
+            status = write_frd_displacement(model, first_result, file, error);
+        }
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (first_spec->el_file_s) {
+        status = frd_hybrid_step_header(file, ++block_seq, 1,
+                                        first_spec->step_time, 1, event_seq,
+                                        node_count, 0, error);
+        if (status == CCX_OK) {
+            status = write_frd_stress(model, first_result, NULL, file, error);
+        }
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (first_spec->node_file_rf) {
+        status = frd_hybrid_step_header(file, ++block_seq, 1,
+                                        first_spec->step_time, 1, event_seq,
+                                        node_count, 0, error);
+        if (status == CCX_OK) {
+            status = frd_hybrid_internal_force(model, first_result, file,
+                                               error);
+        }
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (first_spec->el_file_ener) {
+        status = frd_hybrid_step_header(file, ++block_seq, 1,
+                                        first_spec->step_time, 1, event_seq,
+                                        node_count, 0, error);
+        if (status == CCX_OK) {
+            status = write_frd_static_energy(model, first_result, file,
+                                             error);
+        }
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (first_spec->contact_file_frequency != 0.0 &&
+        (first_spec->contact_file_cdisp ||
+         first_spec->contact_file_cstress)) {
+        status = frd_hybrid_step_header(file, ++block_seq, 1,
+                                        first_spec->step_time, 1, event_seq,
+                                        node_count, 0, error);
+        if (status == CCX_OK) {
+            status = frd_hybrid_contact(model, first_result, file, error);
+        }
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    /* 第二显式步逐快照结果块。 */
+    for (snapshot = 0; snapshot < second_result->dynamic_output_count;
+         ++snapshot) {
+        ccx_int increment = second_result->dynamic_increments[snapshot];
+        double time = second_result->dynamic_times[snapshot];
+        size_t base = (size_t)snapshot * (size_t)model->node_count * 6;
+        const double *u = &second_result->dynamic_displacements[base];
+        const double *v = &second_result->dynamic_velocities[base];
+        const double *r = &second_result->dynamic_reactions[base];
+        ccx_int final_increment = second_result->dynamic_increment_count;
+        CcxStaticResult snapshot_result;
+        CcxFrdNodeSelection selection;
+        int has_result = 0;
+        int any = 0;
+        int node_due = dynamic_output_due(
+            increment, final_increment,
+            (int)second_spec->node_file_frequency);
+        int el_due = dynamic_output_due(
+            increment, final_increment,
+            (int)second_spec->el_file_frequency);
+        int contact_due = (second_spec->contact_file_frequency != 0.0 &&
+                           (second_spec->contact_file_cdisp ||
+                            second_spec->contact_file_cstress) &&
+                           dynamic_output_due(
+                               increment, final_increment,
+                               (int)second_spec->contact_file_frequency)) ? 1 : 0;
+
+        memset(&selection, 0, sizeof(selection));
+        ccx_static_result_init(&snapshot_result);
+        if (node_due &&
+            (second_spec->node_file_u || second_spec->node_file_rot ||
+             second_spec->node_file_nt || second_spec->node_file_v ||
+             second_spec->node_file_rf)) {
+            any = 1;
+        }
+        if (el_due &&
+            (second_spec->el_file_s || second_spec->el_file_e ||
+             second_spec->el_file_ener)) {
+            any = 1;
+            status = ccx_frd_build_selection(
+                model, second_spec->el_file_nset,
+                second_spec->el_file_elset, &selection, error);
+            if (status != CCX_OK) {
+                goto snapshot_cleanup;
+            }
+            status = ccx_analysis_evaluate_linear_results(
+                model, second_spec, u, &snapshot_result, error);
+            if (status != CCX_OK) {
+                goto snapshot_cleanup;
+            }
+            has_result = 1;
+        }
+        if (contact_due) {
+            any = 1;
+        }
+        if (!any) {
+            goto snapshot_cleanup;
+        }
+        ++event_seq;
+        if (node_due && second_spec->node_file_u) {
+            status = frd_hybrid_step_header(
+                file, ++block_seq, increment, time, 2, event_seq, node_count,
+                1, error);
+            if (status == CCX_OK) {
+                status = write_frd_dynamic_translation(model, u, 0, NULL,
+                                                       file, error);
+            }
+            if (status != CCX_OK) {
+                goto snapshot_cleanup;
+            }
+        }
+        if (node_due && second_spec->node_file_v) {
+            status = frd_hybrid_step_header(
+                file, ++block_seq, increment, time, 2, event_seq, node_count,
+                1, error);
+            if (status == CCX_OK) {
+                status = write_frd_dynamic_translation(model, v, 1, NULL,
+                                                       file, error);
+            }
+            if (status != CCX_OK) {
+                goto snapshot_cleanup;
+            }
+        }
+        if (el_due && second_spec->el_file_s) {
+            status = frd_hybrid_step_header(
+                file, ++block_seq, increment, time, 2, event_seq, node_count,
+                1, error);
+            if (status == CCX_OK) {
+                status = write_frd_stress(model, &snapshot_result, NULL, file,
+                                          error);
+            }
+            if (status != CCX_OK) {
+                goto snapshot_cleanup;
+            }
+        }
+        if (node_due && second_spec->node_file_rf) {
+            status = frd_hybrid_step_header(
+                file, ++block_seq, increment, time, 2, event_seq, node_count,
+                1, error);
+            if (status == CCX_OK) {
+                status = write_frd_dynamic_reaction(model, r, NULL, file,
+                                                    error);
+            }
+            if (status != CCX_OK) {
+                goto snapshot_cleanup;
+            }
+        }
+        if (el_due && second_spec->el_file_ener) {
+            const double *energies = NULL;
+            double *combined = NULL;
+
+            if (has_result && snapshot_result.nodal_energy_density != NULL) {
+                energies = snapshot_result.nodal_energy_density;
+                if (first_result->nodal_energy_density != NULL) {
+                    size_t ni;
+                    combined = (double *)malloc(
+                        (size_t)model->node_count * sizeof(*combined));
+                    if (combined == NULL) {
+                        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                                      "分配混合能量输出数组失败");
+                        goto snapshot_cleanup;
+                    }
+                    for (ni = 0; ni < (size_t)model->node_count; ++ni) {
+                        combined[ni] = energies[ni] +
+                                       first_result->nodal_energy_density[ni];
+                    }
+                    energies = combined;
+                }
+            } else {
+                energies = &second_result->dynamic_energies[
+                    (size_t)snapshot * (size_t)model->node_count];
+            }
+            status = frd_hybrid_step_header(
+                file, ++block_seq, increment, time, 2, event_seq, node_count,
+                1, error);
+            if (status == CCX_OK && energies != NULL) {
+                status = write_frd_dynamic_energy(model, energies, NULL, file,
+                                                  error);
+            }
+            free(combined);
+            if (status != CCX_OK) {
+                goto snapshot_cleanup;
+            }
+        }
+        if (contact_due) {
+            status = frd_hybrid_step_header(
+                file, ++block_seq, increment, time, 2, event_seq, node_count,
+                1, error);
+            if (status == CCX_OK) {
+                status = frd_hybrid_contact(model, second_result, file,
+                                            error);
+            }
+            if (status != CCX_OK) {
+                goto snapshot_cleanup;
+            }
+        }
+snapshot_cleanup:
+        if (has_result) {
+            ccx_static_result_free(&snapshot_result);
+        }
+        ccx_frd_selection_free(&selection);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (write_text(file, " 9999\n") == EOF) {
+        ccx_error_set(error, CCX_ERR_IO, 0, "写入混合序列 FRD 结束标记失败");
+        return error->code;
+    }
+    return CCX_OK;
+}

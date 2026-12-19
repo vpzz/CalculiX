@@ -64,6 +64,8 @@ void ccx_contact_workspace_free(CcxContactWorkspace *workspace)
             free(workspace->pairs[i].committed);
             free(workspace->pairs[i].trial);
             free(workspace->pairs[i].patches);
+            free(workspace->pairs[i].slave_stiffness_scale);
+            free(workspace->pairs[i].patch_stiffness_scale);
         }
         free(workspace->pairs);
     }
@@ -75,6 +77,61 @@ void ccx_contact_workspace_free(CcxContactWorkspace *workspace)
     }
     free(workspace->u_scratch);
     memset(workspace, 0, sizeof(*workspace));
+}
+
+/*
+ * 为显式罚接触刚度缩放分配每从节点/每积分片缩放因子数组并初始化为 1。
+ * workspace：已建立的接触工作区；error：错误对象。
+ * 返回值：成功返回 CCX_OK，内存不足返回 CCX_ERR_MEMORY。
+ */
+int ccx_contact_workspace_init_stiffness_scales(
+    CcxContactWorkspace *workspace, CcxError *error)
+{
+    int pair_index;
+    ccx_int i;
+
+    if (workspace == NULL) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "接触工作区为空");
+        return error->code;
+    }
+    for (pair_index = 0; pair_index < workspace->pair_count; ++pair_index) {
+        CcxContactPairCache *cache = &workspace->pairs[pair_index];
+
+        if (cache->surface_to_surface) {
+            if (cache->patch_count <= 0) {
+                continue;
+            }
+            free(cache->patch_stiffness_scale);
+            cache->patch_stiffness_scale = (double *)malloc(
+                (size_t)cache->patch_count *
+                sizeof(*cache->patch_stiffness_scale));
+            if (cache->patch_stiffness_scale == NULL) {
+                ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                              "分配面面接触刚度缩放因子失败");
+                return error->code;
+            }
+            for (i = 0; i < cache->patch_count; ++i) {
+                cache->patch_stiffness_scale[i] = 1.0;
+            }
+        } else {
+            if (cache->slave_count <= 0) {
+                continue;
+            }
+            free(cache->slave_stiffness_scale);
+            cache->slave_stiffness_scale = (double *)malloc(
+                (size_t)cache->slave_count *
+                sizeof(*cache->slave_stiffness_scale));
+            if (cache->slave_stiffness_scale == NULL) {
+                ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                              "分配节点面接触刚度缩放因子失败");
+                return error->code;
+            }
+            for (i = 0; i < cache->slave_count; ++i) {
+                cache->slave_stiffness_scale[i] = 1.0;
+            }
+        }
+    }
+    return CCX_OK;
 }
 
 /*
@@ -725,6 +782,7 @@ static int contact_evaluate_node_law(
     int use_committed_stick_state,
     int dimension2,
     int force_active,
+    int explicit_penalty,
     CcxContactNodeState *trial,
     ccx_int *local_node_count,
     ccx_int local_nodes[CCX_CONTACT_MAX_LOCAL_NODES],
@@ -889,6 +947,11 @@ static int contact_evaluate_node_law(
             pressure_law, normal_stiffness, exponential_beta,
             exponential_p0, linear_epsilon, tabular_points, tabular_count,
             gap, &pressure, &tangent_stiffness, &energy_density);
+        if (explicit_penalty && gap >= 0.0) {
+            pressure = 0.0;
+            tangent_stiffness = 0.0;
+            energy_density = 0.0;
+        }
 
         for (a = 0; a < 3; ++a) {
             for (b = 0; b < 3; ++b) {
@@ -901,7 +964,17 @@ static int contact_evaluate_node_law(
                 }
             }
         }
-        if (friction_enabled) {
+        if (friction_enabled && explicit_penalty && pressure <= 0.0) {
+            for (a = 0; a < 3; ++a) {
+                residual_traction[a] = 0.0;
+                for (b = 0; b < 3; ++b) {
+                    tangent_relative[a][b] =
+                        tangent_stiffness * projection.normal[a] *
+                            projection.normal[b];
+                }
+            }
+            stick = 0;
+        } else if (friction_enabled) {
             double delta_relative[3];
             double delta_tangent[3];
             double trial_residual[3] = {0.0, 0.0, 0.0};
@@ -1097,7 +1170,7 @@ int ccx_contact_evaluate_node(const CcxModel *model,
         model, master_surface, slave_node, u_global, committed,
         finite_sliding, slave_area, normal_stiffness, 0, 0.0, 0.0, 0.0,
         0.0, 0.0, NULL, 0, 0.0, friction_enabled, friction_coefficient,
-        friction_stiffness, symmetric_tangent, 0, 0, 0, trial,
+        friction_stiffness, symmetric_tangent, 0, 0, 0, 0, trial,
         local_node_count,
         local_nodes, force, tangent, error);
 }
@@ -1168,6 +1241,7 @@ static int contact_dimension2_shifted_force(
             : 0.0,
         cache->friction_enabled, cache->friction_coefficient,
         cache->friction_stiffness, 0, 0, cache->dimension2, 0,
+        workspace->explicit_penalty,
         &perturbed_trial, perturbed_count, perturbed_nodes,
         perturbed_force, perturbed_tangent, error);
     workspace->u_scratch[node * 6 + component] = base_value;
@@ -1521,7 +1595,7 @@ static int contact_refresh_slave_areas(CcxContactWorkspace *workspace,
 {
     int pair_index;
 
-    if (!workspace->finite_sliding) {
+    if (!workspace->finite_sliding || workspace->freeze_slave_areas) {
         return CCX_OK;
     }
     for (pair_index = 0; pair_index < workspace->pair_count; ++pair_index) {
@@ -1555,6 +1629,23 @@ static int contact_refresh_slave_areas(CcxContactWorkspace *workspace,
  * 再更新全部接触从节点的试验状态。
  * 返回值：成功返回 CCX_OK，接触投影失败返回相应错误码。
  */
+/*
+ * 刷新接触工作区从节点代表面积（显式罚接触增量起始调用）。
+ * workspace：接触工作区；u_global：当前整体位移；error：错误对象。
+ * 返回值：成功返回 CCX_OK，几何或内存错误返回相应错误码。
+ */
+int ccx_contact_workspace_refresh_areas(CcxContactWorkspace *workspace,
+                                        const double *u_global,
+                                        CcxError *error)
+{
+    if (workspace == NULL) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "接触工作区为空");
+        return error->code;
+    }
+    workspace->freeze_slave_areas = 0;
+    return contact_refresh_slave_areas(workspace, u_global, error);
+}
+
 int ccx_contact_assemble(CcxContactWorkspace *workspace,
                          const double *u_global, int tangent_needed,
                          CcxContactForceSink force_sink,
@@ -1618,25 +1709,35 @@ int ccx_contact_assemble(CcxContactWorkspace *workspace,
                                  ? (int)cache->frozen_active[slave_index]
                                  : -1;
 
-                status = contact_evaluate_node_law(
-                    workspace->model, cache->master_surface,
-                    cache->slave_nodes[slave_index], u_global,
-                    &cache->committed[slave_index],
-                    workspace->finite_sliding,
-                    cache->slave_areas[slave_index],
-                    cache->normal_stiffness,
-                    cache->pressure_law, cache->exponential_beta,
-                    cache->exponential_p0, cache->exponential_c0,
-                    cache->linear_epsilon, cache->linear_c0,
-                    cache->tabular_points, cache->tabular_count,
-                    gap_shift,
-                    cache->friction_enabled, cache->friction_coefficient,
-                    cache->friction_stiffness,
-                    workspace->symmetric_tangent,
-                    workspace->use_committed_stick_state,
-                    cache->dimension2, frozen == 1,
-                    &cache->trial[slave_index], &local_node_count,
-                    local_nodes, force, tangent, error);
+                {
+                    double stiffness_scale =
+                        (cache->slave_stiffness_scale != NULL)
+                            ? cache->slave_stiffness_scale[slave_index]
+                            : 1.0;
+                    double friction_stiffness =
+                        cache->friction_stiffness * stiffness_scale;
+
+                    status = contact_evaluate_node_law(
+                        workspace->model, cache->master_surface,
+                        cache->slave_nodes[slave_index], u_global,
+                        &cache->committed[slave_index],
+                        workspace->finite_sliding,
+                        cache->slave_areas[slave_index],
+                        cache->normal_stiffness * stiffness_scale,
+                        cache->pressure_law, cache->exponential_beta,
+                        cache->exponential_p0, cache->exponential_c0,
+                        cache->linear_epsilon, cache->linear_c0,
+                        cache->tabular_points, cache->tabular_count,
+                        gap_shift,
+                        cache->friction_enabled,
+                        cache->friction_coefficient, friction_stiffness,
+                        workspace->symmetric_tangent,
+                        workspace->use_committed_stick_state,
+                        cache->dimension2, frozen == 1,
+                        workspace->explicit_penalty,
+                        &cache->trial[slave_index], &local_node_count,
+                        local_nodes, force, tangent, error);
+                }
                 if (status != CCX_OK) {
                     return status;
                 }

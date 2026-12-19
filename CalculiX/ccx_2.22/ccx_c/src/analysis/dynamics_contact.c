@@ -75,7 +75,26 @@ int dyn_contact_validate(const CcxModel *model,
         return CCX_OK;
     }
     if (spec->dynamic_explicit) {
-        return dyn_massless_contact_validate(model, spec, error);
+        int has_massless = 0;
+        int has_penalty = 0;
+
+        for (pair_index = 0; pair_index < model->contact_pair_count;
+             ++pair_index) {
+            if (model->contact_pairs[pair_index].type == 3) {
+                has_massless = 1;
+            } else {
+                has_penalty = 1;
+            }
+        }
+        if (has_massless && has_penalty) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "显式动力接触对不能混合 MASSLESS 与非质量less类型");
+            return error->code;
+        }
+        if (has_massless) {
+            return dyn_massless_contact_validate(model, spec, error);
+        }
+        return dyn_penalty_contact_validate(model, spec, error);
     }
     if (model->tie_count > 0) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
