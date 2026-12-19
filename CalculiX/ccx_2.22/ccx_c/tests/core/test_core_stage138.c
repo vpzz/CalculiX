@@ -360,9 +360,9 @@ void test_stage138_heat_parser_errors(void)
          "5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n"
          "*ELEMENT,TYPE=C3D8I,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n"
          "*NSET,NSET=NLEFT\n1,4,5,8\n"
-         "*MATERIAL,NAME=EL\n*CONDUCTIVITY\n50.,0.\n"
+         "*MATERIAL,NAME=EL\n*CONDUCTIVITY,TYPE=ORTHO\n50.,0.\n"
          "*SOLID SECTION,ELSET=EALL,MATERIAL=EL\n"
-         S138_STEP "*BOUNDARY\nNLEFT,11,11,0.\n" S138_END, "C3D8I"},
+         S138_STEP "*BOUNDARY\nNLEFT,11,11,0.\n" S138_END, "TYPE=ORTHO"},
         {"s138_temperature.inp",
          S138_BASE S138_STEP S138_FIX "*TEMPERATURE\n1,10.\n" S138_END,
          "*TEMPERATURE"},

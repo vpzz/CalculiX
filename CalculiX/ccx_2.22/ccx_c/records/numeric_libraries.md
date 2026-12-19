@@ -1104,3 +1104,8 @@
 
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；仍仅使用既有 SPOOLES/ARPACK 与 C 标准库（`math.h`/`stdlib.h`/`string.h`）；新增 `tests/compare_stage152_examples.py`（378 行）与扩展 `tests/compare_modal_dynamic_examples.py` 均仅使用 Python 标准库。
 - 内存与所有权：本阶段仅修改解析状态判断与标量默认值处理（空 `*EL FILE` 跳过分量检查、`*DYNAMIC` 零最小/最大增量默认值、`*NODE FILE,GLOBAL` 选项校验），未新增动态分配或修改既有所有权/释放路径；索引/计数仍为 64 位整数、实数 double、字节数 `size_t`。
+
+## 阶段153 数值库与内存
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；间隙导热接触装配复用既有接触几何/面积/投影与 SPOOLES 对称求解及 C 标准库（`math.h`/`stdlib.h`/`string.h`）；比较脚本仅使用 Python 标准库。
+- 内存与所有权：`CcxSurfaceInteraction` 新增 `gap_conductance_groups` 动态数组（每组含 `points` 数组），由 `model_gap_conductance.c` 按需 `realloc` 扩展并在 `ccx_model_free` 逐温度组释放数据点及组数组；间隙导热热刚度条目通过 `ccx_heat_contact_entries` 临时分配，稳态/瞬态装配后由分析清理路径释放，接触工作区由 `ccx_contact_workspace_build`/`ccx_contact_workspace_free` 管理；瞬态/稳态临时接触条目数组、内部节点固定掩码均按既有清理路径释放；索引/计数 64 位整数、实数 double、字节数 `size_t`，容量扩展检查 `SIZE_MAX` 溢出。

@@ -176,6 +176,8 @@ int main(int argc, char **argv)
     test_stage151_parser_errors();
     test_stage152_output_compat_positive();
     test_stage152_output_compat_errors();
+    test_stage153_gap_conductance_parser_positive();
+    test_stage153_gap_conductance_errors();
     if (g_failures != 0) {
         fprintf(stderr, "模块测试失败：%d/%d 项检查未通过\n", g_failures,
                 g_checks);

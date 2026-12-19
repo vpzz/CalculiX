@@ -48,26 +48,29 @@ int ccx_heat_validate_transient(const CcxModel *model,
                       "瞬态热传导模型缺少节点或单元");
         return error->code;
     }
-    if (model->contact_pair_count > 0 || model->tie_count > 0 ||
+    if (model->tie_count > 0 ||
         model->pretension.defined || model->rigid_body_count > 0 ||
         model->coupling_definition_count > 0 ||
         model->distributing_coupling_count > 0 ||
         ccx_model_has_transforms(model) || model->equation_count > 0) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "瞬态热传导不支持接触、绑定、预紧、刚性体、耦合、"
+                      "瞬态热传导不支持绑定、预紧、刚性体、耦合、"
                       "*TRANSFORM 或 *EQUATION 组合");
+        return error->code;
+    }
+    if (ccx_heat_validate_contact(model, error) != CCX_OK) {
         return error->code;
     }
     if (model->amplitude_count > 0 || spec->temperature_count > 0 ||
         model->load_count > 0 || model->dload_count > 0 ||
-        model->constraint_count > 0 ||
         model->initial_plastic_strain_count > 0 ||
         model->initial_stress_defined ||
         model->initial_stress_count > 0) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "瞬态热传导仅支持 *STEP,AMPLITUDE=RAMP/STEP，不支持 "
-                      "*AMPLITUDE、*TEMPERATURE、机械 *CLOAD/*DLOAD、机械"
-                      "位移约束、初始塑性应变或初始应力");
+                      "*AMPLITUDE、*TEMPERATURE、机械 *CLOAD/*DLOAD、"
+                      "初始塑性应变或初始应力（机械位移约束按纯热分析"
+                      "忽略）");
         return error->code;
     }
     if (spec->node_file_u || spec->node_file_rot || spec->node_file_nt ||
@@ -197,18 +200,13 @@ int ccx_heat_validate_transient(const CcxModel *model,
         const CcxElementTypeInfo *info =
             ccx_element_type_info(element->type);
 
-        if (element->type == CCX_ELEMENT_C3D8I) {
-            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "瞬态热传导尚未支持 C3D8I 不协调模式单元：%" PRId64,
-                          element->id);
-            return error->code;
-        }
         if (element->removed || info == NULL ||
             info->category != CCX_CATEGORY_SOLID ||
             (info->dimension != 3 && info->dimension != 2) ||
             !ccx_heat_type_supported(element->type)) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                           "瞬态热传导仅支持三维实体 C3D4/C3D6/C3D8/C3D8R/"
+                          "C3D8I/"
                           "C3D10/C3D15/C3D20/C3D20R 与二维/轴对称实体 "
                           "CPE3/CPE4/CPE4R/CPE6/CPE8/CPE8R/CPS3/CPS4/CPS4R/"
                           "CPS6/CPS8/CPS8R/CAX3/CAX4/CAX4R/CAX6/CAX8/CAX8R："
@@ -391,10 +389,13 @@ static int transient_assemble_matrices(const CcxModel *model,
             if (status != CCX_OK) {
                 return status;
             }
-            for (node_a = 0; node_a < element->node_count; ++node_a) {
+            for (node_a = 0;
+                 node_a < ccx_heat_element_node_count(element); ++node_a) {
                 ccx_int global_a = element->node_index[node_a];
 
-                for (node_b = 0; node_b < element->node_count; ++node_b) {
+                for (node_b = 0;
+                     node_b < ccx_heat_element_node_count(element);
+                     ++node_b) {
                     ccx_int global_b = element->node_index[node_b];
                     double dot = 0.0;
                     double value;
@@ -469,6 +470,11 @@ static int transient_assemble_matrices(const CcxModel *model,
                 }
             }
         }
+    }
+    status = ccx_heat_contact_entries(model, k_entries, k_count, k_capacity,
+                                      error);
+    if (status != CCX_OK) {
+        return status;
     }
     return CCX_OK;
 }
@@ -763,7 +769,8 @@ static int transient_compute_fields(const CcxModel *model,
             if (status != CCX_OK) {
                 return status;
             }
-            for (node = 0; node < element->node_count; ++node) {
+            for (node = 0;
+                 node < ccx_heat_element_node_count(element); ++node) {
                 double value = temperature[element->node_index[node]];
 
                 for (d = 0; d < 3; ++d) {
@@ -781,7 +788,8 @@ static int transient_compute_fields(const CcxModel *model,
             if (status != CCX_OK) {
                 return status;
             }
-            for (node = 0; node < element->node_count; ++node) {
+            for (node = 0;
+                 node < ccx_heat_element_node_count(element); ++node) {
                 double dot = 0.0;
 
                 for (d = 0; d < 3; ++d) {
@@ -861,6 +869,11 @@ int ccx_heat_solve_transient(const CcxModel *model,
         const CcxThermalBoundary *boundary = &spec->thermal_boundaries[i];
 
         fixed[boundary->node_index] = 1;
+    }
+    for (size_t i = 0; i < node_count; ++i) {
+        if (model->nodes[i].internal) {
+            fixed[i] = 1;
+        }
     }
     for (size_t i = 0; i < node_count; ++i) {
         if (!fixed[i]) {
@@ -1019,16 +1032,19 @@ int ccx_heat_solve_transient(const CcxModel *model,
             if (fixed[row]) {
                 continue;
             }
-            rhs[free_index[row]] += cdt * temp_old[col];
+            /*
+             * 与旧程序自由/固定温度自由度质量耦合处理一致：固定温度
+             * 自由度不参与热容矩阵历史项，也不将其耦合质量项移入右端。
+             */
             if (fixed[col]) {
-                rhs[free_index[row]] -= cdt * temp_new[col];
-            } else {
-                status = transient_matrix_add(
-                    &work_entries, &work_count, &work_capacity,
-                    free_index[row], free_index[col], cdt, error);
-                if (status != CCX_OK) {
-                    goto cleanup;
-                }
+                continue;
+            }
+            rhs[free_index[row]] += cdt * temp_old[col];
+            status = transient_matrix_add(
+                &work_entries, &work_count, &work_capacity,
+                free_index[row], free_index[col], cdt, error);
+            if (status != CCX_OK) {
+                goto cleanup;
             }
         }
         if (free_count > 0) {

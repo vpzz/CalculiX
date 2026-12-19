@@ -96,7 +96,14 @@ void ccx_model_free(CcxModel *model)
         free(model->amplitudes[i].points);
     }
     for (i = 0; i < (size_t)model->interaction_count; ++i) {
+        size_t g;
+
         free(model->interactions[i].tabular_points);
+        for (g = 0;
+             g < model->interactions[i].gap_conductance_group_count; ++g) {
+            free(model->interactions[i].gap_conductance_groups[g].points);
+        }
+        free(model->interactions[i].gap_conductance_groups);
     }
     for (i = 0; i < (size_t)model->distribution_count; ++i) {
         free(model->distributions[i].entries);

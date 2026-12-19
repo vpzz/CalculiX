@@ -27,6 +27,7 @@ static int heat_solid_type_supported(CcxElementType type)
     case CCX_ELEMENT_C3D6:
     case CCX_ELEMENT_C3D8:
     case CCX_ELEMENT_C3D8R:
+    case CCX_ELEMENT_C3D8I:
     case CCX_ELEMENT_C3D10:
     case CCX_ELEMENT_C3D15:
     case CCX_ELEMENT_C3D20:
@@ -60,11 +61,6 @@ static int heat_check_element_face(CcxParserState *state,
     if (element->removed) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "%s 引用了已移除单元：%" PRId64, context, element->id);
-        return state->error->code;
-    }
-    if (element->type == CCX_ELEMENT_C3D8I) {
-        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "%s 不支持 C3D8I 单元：%" PRId64, context, element->id);
         return state->error->code;
     }
     info = ccx_element_type_info(element->type);

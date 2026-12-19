@@ -628,6 +628,28 @@ typedef struct CcxContactTabularPoint {
 } CcxContactTabularPoint;
 
 /*
+ * 间隙导热压力-导热系数表数据点。
+ * conductance 为间隙导热系数；pressure 为对应接触压力。输入数据行按
+ * “导热系数,压力,温度”顺序读取，压力在温度组内严格递增。
+ */
+typedef struct CcxGapConductancePoint {
+    double pressure;                  /* 接触压力。 */
+    double conductance;               /* 间隙导热系数，正有限。 */
+} CcxGapConductancePoint;
+
+/*
+ * 间隙导热温度组。
+ * temperature 为该组温度；points 为按压力严格递增的数据点数组；
+ * count 为点数，capacity 为数组容量，points 由相互作用拥有。
+ */
+typedef struct CcxGapConductanceGroup {
+    double temperature;               /* 该组温度。 */
+    CcxGapConductancePoint *points;   /* 压力-导热系数数据点数组。 */
+    size_t count;                     /* 数据点数量。 */
+    size_t capacity;                  /* 数据点数组容量。 */
+} CcxGapConductanceGroup;
+
+/*
  * 接触面相互作用定义。
  * 支持线性（含第二张拉值和第三 c0 字段）、HARD、指数、表格压力-过盈关系
  * 和 TIED；摩擦为可选库仑摩擦。表格数据由模型拥有。
@@ -655,6 +677,10 @@ typedef struct CcxSurfaceInteraction {
     int contact_damping_defined;      /* 是否已定义 *CONTACT DAMPING。 */
     double contact_damping;           /* 法向接触阻尼系数（旧程序 elcon(5,1)）。 */
     double contact_damping_tangent_fraction; /* 切向阻尼相对法向比例 TANGENTFRACTION。 */
+    int gap_conductance_defined;      /* 是否已定义 *GAP CONDUCTANCE。 */
+    CcxGapConductanceGroup *gap_conductance_groups; /* 间隙导热温度组数组，模型拥有。 */
+    size_t gap_conductance_group_count; /* 温度组数量。 */
+    size_t gap_conductance_group_capacity; /* 温度组数组容量。 */
 } CcxSurfaceInteraction;
 
 /*
@@ -1466,5 +1492,12 @@ int ccx_model_add_tie(CcxModel *model, const char *name,
                       ccx_int slave_surface, ccx_int master_surface,
                       double position_tolerance, int adjust, CcxError *error);
 ccx_int ccx_model_find_tie(const CcxModel *model, const char *name);
+int ccx_model_add_gap_conductance_point(CcxModel *model,
+                                        ccx_int interaction_index,
+                                        double conductance, double pressure,
+                                        double temperature, CcxError *error);
+double ccx_model_eval_gap_conductance(
+    const CcxSurfaceInteraction *interaction, double pressure,
+    double temperature, CcxError *error);
 
 #endif

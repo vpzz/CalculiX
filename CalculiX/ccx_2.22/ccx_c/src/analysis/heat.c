@@ -247,6 +247,7 @@ int ccx_heat_type_supported(CcxElementType type)
     case CCX_ELEMENT_C3D6:
     case CCX_ELEMENT_C3D8:
     case CCX_ELEMENT_C3D8R:
+    case CCX_ELEMENT_C3D8I:
     case CCX_ELEMENT_C3D10:
     case CCX_ELEMENT_C3D15:
     case CCX_ELEMENT_C3D20:
@@ -273,6 +274,20 @@ int ccx_heat_type_supported(CcxElementType type)
     default:
         return 0;
     }
+}
+
+/*
+ * 返回热分析单元实际参与热导/热容装配的节点数量。
+ * element：单元记录。
+ * 返回值：C3D8I 内部不协调模式节点不参与热分析，按 C3D8 角节点返回 8；
+ * 其他单元返回输入节点数量。
+ */
+int ccx_heat_element_node_count(const CcxElement *element)
+{
+    if (element->type == CCX_ELEMENT_C3D8I) {
+        return 8;
+    }
+    return element->node_count;
 }
 
 /* 圆周率常数，用于轴对称体积权重 2*pi*r。 */
@@ -357,25 +372,28 @@ int ccx_analysis_validate_heat(const CcxModel *model,
                       "稳态热传导模型缺少节点或单元");
         return error->code;
     }
-    if (model->contact_pair_count > 0 || model->tie_count > 0 ||
+    if (model->tie_count > 0 ||
         model->pretension.defined || model->rigid_body_count > 0 ||
         model->coupling_definition_count > 0 ||
         model->distributing_coupling_count > 0 ||
         ccx_model_has_transforms(model) || model->equation_count > 0) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "稳态热传导不支持接触、绑定、预紧、刚性体、耦合、"
+                      "稳态热传导不支持绑定、预紧、刚性体、耦合、"
                       "*TRANSFORM 或 *EQUATION 组合");
+        return error->code;
+    }
+    if (ccx_heat_validate_contact(model, error) != CCX_OK) {
         return error->code;
     }
     if (model->amplitude_count > 0 || spec->temperature_count > 0 ||
         model->load_count > 0 || model->dload_count > 0 ||
-        model->constraint_count > 0 ||
         model->initial_plastic_strain_count > 0 ||
         model->initial_stress_defined ||
         model->initial_stress_count > 0) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "稳态热传导不支持振幅、*TEMPERATURE、机械 *CLOAD/"
-                      "*DLOAD、机械位移约束、初始塑性应变或初始应力");
+                      "*DLOAD、初始塑性应变或初始应力（机械位移约束按纯热"
+                      "分析忽略）");
         return error->code;
     }
     if (spec->node_file_u || spec->node_file_rot || spec->node_file_nt ||
@@ -483,18 +501,13 @@ int ccx_analysis_validate_heat(const CcxModel *model,
         const CcxElementTypeInfo *info =
             ccx_element_type_info(element->type);
 
-        if (element->type == CCX_ELEMENT_C3D8I) {
-            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "稳态热传导尚未支持 C3D8I 不协调模式单元：%" PRId64,
-                          element->id);
-            return error->code;
-        }
         if (element->removed || info == NULL ||
             info->category != CCX_CATEGORY_SOLID ||
             (info->dimension != 3 && info->dimension != 2) ||
             !ccx_heat_type_supported(element->type)) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                           "稳态热传导仅支持三维实体 C3D4/C3D6/C3D8/C3D8R/"
+                          "C3D8I/"
                           "C3D10/C3D15/C3D20/C3D20R 与二维/轴对称实体 "
                           "CPE3/CPE4/CPE4R/CPE6/CPE8/CPE8R/CPS3/CPS4/CPS4R/"
                           "CPS6/CPS8/CPS8R/CAX3/CAX4/CAX4R/CAX6/CAX8/CAX8R："
@@ -945,6 +958,9 @@ int ccx_analyze_heat(const CcxModel *model, const CcxAnalysisSpec *spec,
     double *free_solution = NULL;
     double *diagonal = NULL;
     CcxSolverEntry *entries = NULL;
+    CcxSolverEntry *contact_entries = NULL;
+    size_t contact_count = 0;
+    size_t contact_capacity = 0;
     CcxSolidGeometry geometry;
     CcxSolverInfo solver_info;
     double max_free_residual = 0.0;
@@ -988,6 +1004,12 @@ int ccx_analyze_heat(const CcxModel *model, const CcxAnalysisSpec *spec,
 
         fixed[boundary->node_index] = 1;
         temperature[boundary->node_index] = boundary->value;
+    }
+    for (i = 0; i < node_count; ++i) {
+        if (model->nodes[i].internal) {
+            fixed[i] = 1;
+            temperature[i] = model->nodes[i].initial_temperature;
+        }
     }
     for (i = 0; i < node_count; ++i) {
         if (!fixed[i]) {
@@ -1041,13 +1063,16 @@ int ccx_analyze_heat(const CcxModel *model, const CcxAnalysisSpec *spec,
             if (status != CCX_OK) {
                 goto cleanup;
             }
-            for (node_a = 0; node_a < element->node_count; ++node_a) {
+            for (node_a = 0;
+                 node_a < ccx_heat_element_node_count(element); ++node_a) {
                 ccx_int global_a = element->node_index[node_a];
 
                 if (fixed[global_a]) {
                     continue;
                 }
-                for (node_b = 0; node_b < element->node_count; ++node_b) {
+                for (node_b = 0;
+                     node_b < ccx_heat_element_node_count(element);
+                     ++node_b) {
                     ccx_int global_b = element->node_index[node_b];
                     double dot = 0.0;
                     double value;
@@ -1077,6 +1102,33 @@ int ccx_analyze_heat(const CcxModel *model, const CcxAnalysisSpec *spec,
                             value * temperature[global_b];
                     }
                 }
+            }
+        }
+    }
+    status = ccx_heat_contact_entries(model, &contact_entries, &contact_count,
+                                      &contact_capacity, error);
+    if (status != CCX_OK) {
+        goto cleanup;
+    }
+    for (i = 0; i < contact_count; ++i) {
+        ccx_int row = contact_entries[i].row;
+        ccx_int col = contact_entries[i].col;
+        double value = contact_entries[i].value;
+
+        if (fixed[row]) {
+            continue;
+        }
+        if (fixed[col]) {
+            rhs[free_index[row]] -= value * temperature[col];
+        } else {
+            status = ccx_heat_append_entry(
+                &entries, &entry_count, &entry_capacity, free_index[row],
+                free_index[col], value, error);
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
+            if (row == col) {
+                diagonal[free_index[row]] += value;
             }
         }
     }
@@ -1253,7 +1305,8 @@ int ccx_analyze_heat(const CcxModel *model, const CcxAnalysisSpec *spec,
             if (status != CCX_OK) {
                 goto cleanup;
             }
-            for (node = 0; node < element->node_count; ++node) {
+            for (node = 0;
+                 node < ccx_heat_element_node_count(element); ++node) {
                 double value =
                     temperature[element->node_index[node]];
 
@@ -1273,7 +1326,8 @@ int ccx_analyze_heat(const CcxModel *model, const CcxAnalysisSpec *spec,
             if (status != CCX_OK) {
                 goto cleanup;
             }
-            for (node = 0; node < element->node_count; ++node) {
+            for (node = 0;
+                 node < ccx_heat_element_node_count(element); ++node) {
                 double dot = 0.0;
 
                 for (d = 0; d < 3; ++d) {
@@ -1324,6 +1378,7 @@ cleanup:
     free(rhs);
     free(free_solution);
     free(entries);
+    free(contact_entries);
     if (status != CCX_OK) {
         ccx_heat_result_free(result);
     }

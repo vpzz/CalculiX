@@ -32,6 +32,7 @@ COMMON_SOURCES = \
 	src/model/model_initial_stress.c \
 	src/model/model_heat.c \
 	src/model/model_contact.c \
+	src/model/model_gap_conductance.c \
 	src/model/model_pretension.c \
 	src/model/model_rigid.c \
 	src/model/model_mpc.c \
@@ -83,6 +84,7 @@ COMMON_SOURCES = \
 	src/analysis/heat.c \
 	src/analysis/heat_data.c \
 	src/analysis/heat_transient.c \
+	src/analysis/heat_contact.c \
 	src/analysis/analysis_timepoints.c \
 	src/analysis/analysis_coupling.c \
 	src/analysis/analysis_energy.c \
@@ -119,6 +121,7 @@ COMMON_SOURCES = \
 	src/input/input_mesh.c \
 	src/input/input_material.c \
 	src/input/input_heat.c \
+	src/input/input_gap_conductance.c \
 	src/input/input_section.c \
 	src/input/input_change_section.c \
 	src/input/input_controls.c \
@@ -234,6 +237,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_stage150.c \
 	tests/core/test_core_stage151.c \
 	tests/core/test_core_stage152.c \
+	tests/core/test_core_stage153.c \
 	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_HEADER = tests/solids/test_solids_common.h
@@ -267,6 +271,7 @@ SOLID_TEST_SOURCES = \
 	tests/solids/test_solids_stage143.c \
 	tests/solids/test_solids_stage144.c \
 	tests/solids/test_solids_stage149.c \
+	tests/solids/test_solids_stage153.c \
 	tests/solids/test_solids_main.c
 SOLID_TEST_BIN = $(TEST_DIR)/test_solids
 STRUCT_TEST_HEADER = tests/structures/test_structures_common.h

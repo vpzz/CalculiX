@@ -618,3 +618,10 @@
 - `*EL FILE`：允许空数据块（关键字后无分量行，直接跟随下一关键字或 `*END STEP`），按旧程序 `noelfiles.f` 语义视为无单元文件分量请求并接受，不产生 STRESS/STRAIN/ENER 等单元结果块，分量标志保持 0；空块后第二分析步开始仍复位全部请求；仅 `NOE` 等非空但无结果分量块仍报“`*EL FILE` 的输出项必须包含 S、E、ME、THE、PHS、PEEQ、SDV 或 ENER”；未知分量/选项、重复 `*EL FILE`、`*EL FILE,GLOBAL=YES`（不支持选项）保持报错。
 - `*DYNAMIC`：数据行第三字段（最小增量）和第四字段（最大增量）允许为 `0` 表示默认值，行为与省略该字段一致：自动步长最小增量取 `min(初始增量,1e-10*总时间)`、最大增量取总时间；`*DYNAMIC,DIRECT` 最小/最大增量取初始增量；`*DYNAMIC,EXPLICIT` 最小增量零值取 `1e-10`；负值仍明确报错“必须为非负数（0 表示使用默认值）”，初始增量/总时间仍要求为正；最小增量大于最大增量、初始增量越界等既有校验保持。
 - `*NODE FILE`：新增 `GLOBAL=YES/NO` 选项解析（大小写不敏感）：`GLOBAL=YES` 为整体坐标（默认语义）接受；`GLOBAL=NO` 局部坐标输出暂未实现并明确报错“`*NODE FILE 的 GLOBAL=NO 局部坐标输出暂未实现`”；空值与 `YES/NO` 以外取值明确报错；`GLOBAL` 在非稳态与稳态 `*NODE FILE` 均接受；`OUTPUT=2D` 非稳态既有接受语义、`OUTPUT=2D` 稳态拒绝、`FREQUENCY`、重复 `*NODE FILE` 与空块报错保持。
+
+## 阶段153 `*GAP CONDUCTANCE` 与纯热接触对关键字更新
+
+- `*GAP CONDUCTANCE`：必须位于所有 `*STEP` 之前、当前 `*SURFACE INTERACTION` 块内且位于 `*SURFACE BEHAVIOR` 之后；选项仅允许无选项，`USER` 明确报需 `gapcon` 用户子程序尚未支持，其他选项报不支持选项；重复定义、缺少 `*SURFACE INTERACTION`/`*SURFACE BEHAVIOR`、步内出现、缺少数据行明确报错。
+- 数据行：`导热系数[,压力[,温度]]`，第一字段导热系数必须为正的有限数，压力/温度缺省为 0 且必须有限；同一温度组多行压力必须严格递增（允许单行常值），当前仅支持单一温度组，出现不同温度明确报“温度相关 *GAP CONDUCTANCE 表尚未支持”；区间外按旧程序保持首/末点常数，区间内线性插值。
+- 纯热接触对：`*CONTACT PAIR` 支持引用带 `*GAP CONDUCTANCE` 的 `*SURFACE INTERACTION`（允许接触对定义在相互作用之前与 `contact7` 顺序一致），节点-面与面-面接触对均接受；缺少 `*GAP CONDUCTANCE`、未定义相互作用、`*TIE`、TIED 行为、`*FRICTION`、`*CONTACT DAMPING` 及二维/轴对称间隙导热在纯热校验中明确拒绝。纯热步允许步前机械 `*BOUNDARY` 约束及 `*ELASTIC`/`*EXPANSION` 材料属性并忽略（不参与热导/热容），机械 `*CLOAD`/`*DLOAD`、`*TEMPERATURE` 等仍按既有规则拒绝。
+- 热单元与耦合：`C3D8I` 在 `*HEAT TRANSFER` 稳态/瞬态与热面载荷/辐射目标中接受并按 C3D8 角节点热路径处理（内部节点不参与热自由度）；`*COUPLED TEMPERATURE-DISPLACEMENT`、`*GAP HEAT GENERATION`、`*THERMAL NETWORK` 关键字、`*FILM` 不支持形式及既有热限制保持；`contact8`/`contact9` 未接入。

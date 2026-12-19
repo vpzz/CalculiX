@@ -213,5 +213,7 @@ void test_stage151_contact_temperature_parser_positive(void);
 void test_stage151_parser_errors(void);
 void test_stage152_output_compat_positive(void);
 void test_stage152_output_compat_errors(void);
+void test_stage153_gap_conductance_parser_positive(void);
+void test_stage153_gap_conductance_errors(void);
 
 #endif /* TEST_CORE_COMMON_H */

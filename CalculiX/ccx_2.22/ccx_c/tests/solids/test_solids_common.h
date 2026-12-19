@@ -182,5 +182,9 @@ void test_stage149_free_analytic(void);
 void test_stage149_fixed_stress_and_output(void);
 void test_stage149_nonuniform_and_zero_regression(void);
 void test_stage149_unsupported_combinations(void);
+void test_stage153_steady_gap_analytic(void);
+void test_stage153_transient_contact(void);
+void test_stage153_c3d8i_equivalence(void);
+void test_stage153_contact_errors(void);
 
 #endif /* TEST_SOLIDS_COMMON_H */

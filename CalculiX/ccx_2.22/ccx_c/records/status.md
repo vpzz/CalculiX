@@ -1239,3 +1239,11 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 测试计数：`test_core` 4803→4833（+30），其余 9 个测试程序计数不变（solids 12408、structures 12545、eigen 2010、nlgeom 7159、material 6768、contact 1377、dynamics 7085、beam_section 78、hyperelastic 2511），合计 56744→56774（+30）；新增测试 124 行（30 项检查），修改测试仅替换冲突空 EL FILE 断言且每处检查数不变。
 - 验证：普通干净构建完整 `make test` 退出码 0、440 PASS 行；ASan/UBSan 干净构建完整 `make test`（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）退出码 0、无 sanitizer 报错、440 PASS 行；恢复普通干净构建再次完整 `make test` 退出码 0、440 PASS 行；清理临时文件并确认仅允许路径改动；检查会话技能/MCP 目录无匹配技能/MCP，未调用技能；未创建提交或推送。
 - 剩余限制：空 `*EL FILE` 不扩展到重复块清除语义，空 `*NODE FILE` 规则不变；`*NODE FILE,GLOBAL=NO` 局部坐标输出与 `*EL FILE,GLOBAL` 不支持；`*DYNAMIC` 不支持负增量，零值默认语义按旧程序；跳过候选差异见 `limitations.md` 阶段152节；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。
+
+## 阶段153 状态：纯热传导 `*GAP CONDUCTANCE` 热接触间隙传导（`contact7`）
+
+- 状态：实现完成并通过三轮完整验证。支持 `*GAP CONDUCTANCE` 单温度组压力-导热系数表（`导热系数,压力,温度`，单行常值/多行压力线性插值/端点截断，拒绝 USER/未知选项/重复/步内/缺行为/非法数值/压力非递增/温度相关表）与纯热接触对校验（节点-面/面-面、忽略步前机械约束与 ELASTIC/EXPANSION，拒绝缺 gap/未定义相互作用/TIE/TIED/FRICTION/CONTACT DAMPING/二维）；接触界面热刚度 `h*A*(T_slave-T_master)` 按接触投影/从面面积/主面权重对称装配至稳态与瞬态导热矩阵，接触压力按参考间隙既有压力-过盈律求值；`C3D8I` 热分析按 C3D8 角节点 8 点等参一致热路径并排除内部节点；瞬态自由/固定温度质量耦合按旧程序自由系统处理。
+- 官方比较：`contact7` 接入 `tests/run_official_heat.sh`/`tests/compare_heat_examples.py`，10 个增量时间与节点集合一致，温度最大绝对差 `0.000e+00`/显著最大相对差 `0.000e+00`，时间打印差 `1e-9`（沿用既有时间容差 rel `1e-6`/abs `1e-9`、温度容差 rel `1e-5`/abs `5e-5`）；PASS 1 项；官方自动比较算例 194→195 个、脚本实际 PASS 比较 436→437 项、`make test` 总 PASS 行 440→441（含阶段9检查 4 行）；既有容差/逻辑未改。
+- 测试计数：`test_core` 4833→4874（+41）、`test_solids` 12408→12553（+145），合计 56774→56960（+186），其余 8 个测试程序计数不变；新增测试合计 443 行（core 158、solids 285）。
+- 验证：普通干净构建完整 `make test` 退出码 0、441 PASS 行；ASan/UBSan 干净构建完整 `make test`（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）退出码 0、无 sanitizer 报错、441 PASS 行；恢复普通干净构建再次完整 `make test` 退出码 0、441 PASS 行；清理临时文件并检查仅允许路径改动；检查会话技能/MCP 目录无匹配技能/MCP，未调用技能；未创建提交或推送。
+- 剩余限制：仅三维参考构型节点-面/面-面间隙导热与单温度组压力表；温度相关多组表、USER `gapcon`、`*GAP HEAT GENERATION`、`*COUPLED TEMPERATURE-DISPLACEMENT`、`contact8`/`contact9`、二维/轴对称间隙导热、热-机械耦合/多步及摩擦生热未实现并记录；面-面数值仅解析正例覆盖；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。

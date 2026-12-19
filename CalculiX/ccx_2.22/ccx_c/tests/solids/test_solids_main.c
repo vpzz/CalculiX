@@ -120,6 +120,10 @@ int main(int argc, char **argv)
     test_stage149_fixed_stress_and_output();
     test_stage149_nonuniform_and_zero_regression();
     test_stage149_unsupported_combinations();
+    test_stage153_steady_gap_analytic();
+    test_stage153_transient_contact();
+    test_stage153_c3d8i_equivalence();
+    test_stage153_contact_errors();
     if (g_solid_failures != 0) {
         fprintf(stderr, "实体测试失败：%d/%d 项检查未通过\n",
                 g_solid_failures, g_solid_checks);

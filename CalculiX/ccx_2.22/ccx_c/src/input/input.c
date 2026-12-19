@@ -539,6 +539,13 @@ static int finish_block(CcxParserState *state)
             status = state->error->code;
         }
         break;
+    case BLOCK_GAP_CONDUCTANCE:
+        if (state->block_data_count == 0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "关键字 %s 缺少数据行", state->last_keyword);
+            status = state->error->code;
+        }
+        break;
     case BLOCK_FRICTION:
         if (state->block_data_count != 1) {
             ccx_error_set(state->error, CCX_ERR_INPUT, line,
@@ -1536,6 +1543,9 @@ static int process_data_line(CcxParserState *state, char *line)
     case BLOCK_GAP:
         status = parse_gap_data(state, fields, count);
         break;
+    case BLOCK_GAP_CONDUCTANCE:
+        status = parse_gap_conductance_data(state, fields, count);
+        break;
     default:
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "内部数据块状态无效");
@@ -1621,7 +1631,9 @@ static int process_keyword_line(CcxParserState *state, char *line)
         !ccx_names_equal(keyword.keyword, "*SURFACE BEHAVIOR") &&
         !ccx_names_equal(keyword.keyword, "*FRICTION") &&
         !ccx_names_equal(keyword.keyword, "*CONTACT DAMPING") &&
-        !ccx_names_equal(keyword.keyword, "*CONTACTDAMPING")) {
+        !ccx_names_equal(keyword.keyword, "*CONTACTDAMPING") &&
+        !ccx_names_equal(keyword.keyword, "*GAP CONDUCTANCE") &&
+        !ccx_names_equal(keyword.keyword, "*GAPCONDUCTANCE")) {
         state->active_interaction = CCX_INDEX_NONE;
     }
     if (ccx_names_equal(keyword.keyword, "*NODE")) {
@@ -1791,6 +1803,9 @@ static int process_keyword_line(CcxParserState *state, char *line)
         status = handle_surface_interaction(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*SURFACE BEHAVIOR")) {
         status = handle_surface_behavior(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*GAP CONDUCTANCE") ||
+               ccx_names_equal(keyword.keyword, "*GAPCONDUCTANCE")) {
+        status = handle_gap_conductance(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*FRICTION")) {
         status = handle_friction(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*CONTACT DAMPING") ||

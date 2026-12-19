@@ -115,7 +115,8 @@ typedef enum CcxBlock {
     BLOCK_PRE_TENSION_SECTION,
     BLOCK_TRANSFORM,
     BLOCK_MPC,
-    BLOCK_GAP
+    BLOCK_GAP,
+    BLOCK_GAP_CONDUCTANCE
 } CcxBlock;
 
 /*
@@ -519,6 +520,9 @@ void mpc_parser_reset(CcxParserState *state);
 int handle_surface(CcxParserState *state, const CcxKeyword *keyword);
 int handle_surface_interaction(CcxParserState *state, const CcxKeyword *keyword);
 int handle_surface_behavior(CcxParserState *state, const CcxKeyword *keyword);
+int handle_gap_conductance(CcxParserState *state, const CcxKeyword *keyword);
+int parse_gap_conductance_data(CcxParserState *state, char *fields[],
+                               int count);
 int handle_friction(CcxParserState *state, const CcxKeyword *keyword);
 int handle_change_surface_behavior(CcxParserState *state,
                                    const CcxKeyword *keyword);

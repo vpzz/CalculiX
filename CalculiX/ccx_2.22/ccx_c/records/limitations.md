@@ -1113,3 +1113,9 @@
 - `*DYNAMIC` 零最小/最大增量默认值语义按旧程序数值规则实现，但不支持负增量、显式自适应步长细节与 `*CONTROLS` 时间增量参数映射的新扩展；`zerovel` 输出仅覆盖既有 DISP/VELO 路径，不实现参考按结果块分写 `1PSTEP` 的编号形式（本实现单步头下连续写 DISP/VELO，块类型/顺序/时间/节点/数值与参考一致）。
 - `*NODE FILE` 仅支持 `GLOBAL=YES`（整体坐标），`GLOBAL=NO` 局部坐标输出明确报未实现；`*EL FILE` 的 `GLOBAL` 选项仍明确报不支持选项；不扩展稳态/模态/模态动力节点文件局部坐标变换。
 - 跳过候选的真实剩余差异：`cubes` 面面接触 CPRESS 最大相对差 `1.502e-01`（`100.327` 对 `115.399`）且参考含未实现 ERROR 块；`boxprofile` 参考 FRD 为 68 节点三维展开梁与本实现 11 节点 B32，特征值相对差最大 24.26%；`disconnect`/`zerocoeff` 参考展开梁/桁架节点集合不同；`section4`/`beamtor`/`swing`/`simplebeampipe4` 存在 B32 展开梁应力积分点数量（540/54/540/160 行对 20/2/20/10 行）与旋转集中载荷/大转动结果差异（位移最大绝对差 `4.614e-01`/`3.109e-07`/`4.355e-04`，simplebeampipe4 应力最大差 `1.444e+03`）；`planestress3` 平面应力离散差最大 `1.240e-03`/相对 `5.173e-02`；`membrane1/2/3`、`shell3` 网格展开差异，`shell2`/`shell6` 壳展开/弯曲刚度差异；`rot1`/`rot2`/`rot4` 展开离散差异（位移最大绝对差 `9.200e-03`/`9.200e-03`/`1.464e-02`）；`simplebeam`/`load1` 重复 `*EL PRINT` 合并语义未实现且 simplebeam 参考 DAT 含 50 行三维展开应力；`friction3` 的 `*NSET,FREQUENCY` 选项未实现。未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。
+
+## 阶段153 剩余限制
+
+- `*GAP CONDUCTANCE` 仅支持单温度组压力-导热系数表（压力线性插值、区间外保持端点常值）；温度相关多温度组表、`USER`（`gapcon` 用户子程序）、`*GAP HEAT GENERATION`、`*COUPLED TEMPERATURE-DISPLACEMENT` 与 `contact8`/`contact9` 耦合热-机械分析明确拒绝；不支持随时间/温度变化的间隙导热系数与摩擦生热。
+- 纯热间隙导热仅支持三维节点-面与面-面接触对（参考构型几何、无机械位移耦合；压力由参考间隙按既有压力-过盈律计算）；二维/轴对称间隙导热明确拒绝；带间隙导热接触对不得同时使用 `*TIE`、TIED 行为、`*FRICTION` 或 `*CONTACT DAMPING`；无 `*GAP CONDUCTANCE` 的普通接触对在纯热步明确拒绝。面-面间隙导热实现校验与积分片装配，但本阶段仅有解析正例覆盖，官方数值比较仅验证 `contact7` 节点-面算例。
+- 纯热步仅单分析步（既有稳态/瞬态热限制），允许并忽略步前机械 `*BOUNDARY` 约束与 `*ELASTIC`/`*EXPANSION`（机械材料/约束不进入热导/热容），机械载荷 `*CLOAD`/`*DLOAD`、热-机械耦合、多步、`*RADIATE` 瞬态、温度相关热物性等既有拒绝项保持；热步内机械自由度 `*BOUNDARY` 仍按既有规则拒绝；`C3D8I` 热分析按 C3D8 等参角节点路径（内部不协调模式节点不参与热自由度）；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。
