@@ -648,3 +648,9 @@
 - 两步混合序列：`*STEP` `*STATIC`（可带 `*TEMPERATURE`、`*NODE PRINT`、`*EL PRINT`）后接 `*STEP[,NLGEOM]` `*COUPLED TEMPERATURE-DISPLACEMENT,STEADY STATE`；要求第一分析步为线性静力（`preload_nlgeom=0`），第二分析步必须带 `STEADY STATE`（静态+耦合瞬态明确报“仅支持 STEADY STATE”），混合后第三分析步明确报“静态+耦合稳态两步混合分析后不支持第三个分析步”；第一静态步的温度/约束/方程/载荷与打印快照保存，第二耦合步继承温度与位移状态；`*STEP,NLGEOM` 第二耦合步允许，第一静力步 NLGEOM 明确拒绝。
 - 耦合步输出：`*NODE PRINT` 的 U/NT 与 `*EL PRINT` 的 S 在稳态耦合步允许并解析保存（`NODE PRINT,NSET`/`EL PRINT,ELSET` 选项沿用）；瞬态耦合仍仅允许 `*CONTACT PRINT` CDIS/CSTRESS；稳态求解入口拒绝带接触的模型、`*NODE PRINT` RF/ROT/TOTALS/GLOBAL、`*EL PRINT` 除 S 外分量及任何节点/单元/接触文件输出。
 - 错误信息：`*COUPLED TEMPERATURE-DISPLACEMENT` 位于静态+耦合瞬态序列、位于第三分析步、第一分析步带 NLGEOM、数据字段非法、同一步与 `*STATIC` 冲突、缺初始温度/温度边界、C3D8I/二维、稳态接触/不支持打印均给出明确中文错误；阶段155 原有单步瞬态与 `contact8`/`contact9` 解析及求解语义保持。
+
+## 阶段157 显式动力学几何非线性关键字更新
+
+- `*ELSET`：重复定义集合成员（含 `*ELEMENT,ELSET` 已包含成员后再用 `*ELSET,GENERATE`、直接重复列出或引用其他集合复制）按幂等语义忽略重复成员；未知单元号、非法 `GENERATE` 起止/增量（要求 `1<=起始<=终止`、增量 `>=1`）、不存在集合引用、自引用及重复单元定义仍明确报错。
+- `*STEP,NLGEOM` + `*DYNAMIC,EXPLICIT`：允许三维实体 C3D8/C3D8R/C3D20/C3D20R/C3D4/C3D6/C3D10/C3D15，支持常值各向同性线弹性及 `*ELASTIC,TYPE=ORTHOTROPIC/ANISOTROPIC/ENGINEERING CONSTANTS`（三维方向/温度表沿用既有材料解析）、`*DAMPING,ALPHA=` 质量比例 Rayleigh 阻尼（`BETA` 必须为 0）、`*CLOAD`/`*DLOAD` 实体面压力及 `*AMPLITUDE`、`*NODE PRINT`/`*EL FILE`（ENER）输出；拒绝隐式 `NLGEOM`、C3D8I、二维/壳梁桁架/膜/弹簧/质量/连接单元、接触/`*TIE`/绑定、刚体、`*COUPLING`/`*DISTRIBUTING`、`*PRE-TENSION SECTION`、`*DLOAD` 非实体面压力（重力/离心/NEWTON/二维或壳梁压力）、`BETA!=0` 及既有材料非线性/温度/变换/非零边界/非线性弹簧等拒绝项。
+- `*DYNAMIC,EXPLICIT` 数据行：第一字段为初始增量（旧程序非 `DIRECT` 显式步自动由稳定时间步确定，不再用它约束第三字段），第二字段为总时间；第三字段按旧程序 `dynamics.f` 语义为质量缩放目标时间步（缺省或 0 不启用选择性质量缩放，`*DYNAMIC,EXPLICIT` 下允许初始增量小于该目标，不再报“初始增量小于最小增量”）；第四字段为最大增量上限（缺省取分析步总时间）；`DIRECT` 时初始增量固定步长并要求不超过总时间；显式仍拒绝 `ALPHA` 选项。

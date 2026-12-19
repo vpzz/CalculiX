@@ -295,6 +295,26 @@ int ccx_solid_mass_implicit(const CcxSolidGeometry *geometry,
 }
 
 /*
+ * 按旧程序显式动力口径计算实体单元一致质量积分矩阵。
+ * geometry：实体几何；material：含密度的材料；mass：输出 dof*dof 扁平矩阵；
+ * error：错误对象。返回值：成功返回 CCX_OK，失败返回相应错误码。
+ * 使用单元标准积分规则（C3D8R 单点、C3D8 与 C3D20R 八点、C3D20 二十七点、
+ * C3D4 单点、C3D10 四点、C3D6 两点、C3D15 九点），供显式路径按旧程序
+ * 集中质量缩放因子处理节点质量。
+ */
+int ccx_solid_mass_explicit(const CcxSolidGeometry *geometry,
+                            const CcxMaterial *material, double *mass,
+                            CcxError *error)
+{
+    if (geometry == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "实体质量矩阵输入为空");
+        return error->code;
+    }
+    return solid_mass_with_rule(geometry, material, mass,
+                                ccx_solid_quadrature(geometry->type), error);
+}
+
+/*
  * 计算实体单元由当前应力产生的初始应力刚度矩阵。
  * geometry：实体几何；point_stresses：按积分点顺序排列的六分量整体应力；
  * point_count：应力积分点数量；stiffness：输出 dof*dof 扁平矩阵；

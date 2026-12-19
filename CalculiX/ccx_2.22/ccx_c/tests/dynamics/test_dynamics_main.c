@@ -110,6 +110,10 @@ int main(int argc, char *argv[])
     test_stage135_newton_pair_and_api();
     test_stage135_newton_three_body_and_subset();
     test_stage135_newton_errors();
+    test_stage157_rigid_motion();
+    test_stage157_elastic_and_time_controls();
+    test_stage157_c3d20r_ortho_and_output();
+    test_stage157_linear_explicit_regression();
     if (g_dyn_failures == 0) {
         printf("结构动力学测试通过：%d 项检查\n", g_dyn_checks);
     } else {

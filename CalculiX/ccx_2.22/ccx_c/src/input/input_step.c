@@ -263,9 +263,11 @@ int parse_dynamic_data(CcxParserState *state, char *fields[], int count)
         return state->error->code;
     }
     if (state->spec->dynamic_explicit) {
-        if (minimum == 0.0) {
-            minimum = 1.0e-10;
-        }
+        /*
+         * 显式动力第三字段按旧程序语义为质量缩放目标时间步；
+         * 未给出或为 0 时保持 0 表示不启用选择性质量缩放。
+         * 初始增量在非 DIRECT 显式步中不约束该目标值。
+         */
     } else if (state->spec->dynamic_direct) {
         minimum = initial;
         maximum = initial;
@@ -285,14 +287,20 @@ int parse_dynamic_data(CcxParserState *state, char *fields[], int count)
             initial = minimum;
         }
     }
-    if (minimum > 0.0 && initial < minimum) {
+    if (!state->spec->dynamic_explicit) {
+        if (minimum > 0.0 && initial < minimum) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*DYNAMIC 初始增量小于最小增量");
+            return state->error->code;
+        }
+        if (maximum > 0.0 && initial > maximum) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*DYNAMIC 初始增量大于最大增量");
+            return state->error->code;
+        }
+    } else if (state->spec->dynamic_direct && initial > period) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*DYNAMIC 初始增量小于最小增量");
-        return state->error->code;
-    }
-    if (maximum > 0.0 && initial > maximum) {
-        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*DYNAMIC 初始增量大于最大增量");
+                      "*DYNAMIC 初始增量不能超过分析步总时间");
         return state->error->code;
     }
     state->spec->dynamic_initial_increment = initial;

@@ -137,6 +137,9 @@ int ccx_solid_mass(const CcxSolidGeometry *geometry,
 int ccx_solid_mass_implicit(const CcxSolidGeometry *geometry,
                             const CcxMaterial *material, double *mass,
                             CcxError *error);
+int ccx_solid_mass_explicit(const CcxSolidGeometry *geometry,
+                            const CcxMaterial *material, double *mass,
+                            CcxError *error);
 int ccx_solid_geometric_stiffness(const CcxSolidGeometry *geometry,
                                   const double *point_stresses,
                                   int point_count, double *stiffness,

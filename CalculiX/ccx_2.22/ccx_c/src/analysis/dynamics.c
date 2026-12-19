@@ -558,9 +558,10 @@ int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
         return error->code;
     }
     if (spec->nlgeom) {
-        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "当前阶段动力学只支持线性弹性，不接受 NLGEOM");
-        return error->code;
+        status = dyn_validate_nlgeom_explicit(model, spec, error);
+        if (status != CCX_OK) {
+            return status;
+        }
     }
     if (ccx_model_has_material_nonlinearity(model)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
@@ -753,11 +754,48 @@ int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
             goto cleanup;
         }
     }
-    status = dyn_combine_entries(
-        system.mass, system.mass_count, spec->rayleigh_alpha,
-        system.stiffness, system.stiffness_count, spec->rayleigh_beta,
-        dash_entries, dash_count, 1.0, &system.damping, &system.damping_count,
-        error);
+    if (spec->dynamic_explicit &&
+        !ccx_dynamics_model_has_beam_offset(model) &&
+        !ccx_dynamics_model_has_shell_offset(model) &&
+        !ccx_model_has_composite_shell_section(model)) {
+        double *lumped_free = NULL;
+        CcxSolverEntry *mass_diag_entries = NULL;
+        size_t diag_count = 0;
+
+        status = dyn_build_lumped_free_mass(&system, &lumped_free, error);
+        if (status == CCX_OK) {
+            mass_diag_entries = (CcxSolverEntry *)calloc(
+                (size_t)(free_count > 0 ? free_count : 1),
+                sizeof(*mass_diag_entries));
+            if (mass_diag_entries == NULL) {
+                ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                              "分配显式集中质量阻尼条目失败");
+                status = error->code;
+            } else {
+                for (q = 0; q < free_count; ++q) {
+                    mass_diag_entries[q].row = q;
+                    mass_diag_entries[q].col = q;
+                    mass_diag_entries[q].value = lumped_free[q];
+                }
+                diag_count = (size_t)free_count;
+            }
+        }
+        free(lumped_free);
+        if (status == CCX_OK) {
+            status = dyn_combine_entries(
+                mass_diag_entries, diag_count, spec->rayleigh_alpha,
+                system.stiffness, system.stiffness_count,
+                spec->rayleigh_beta, dash_entries, dash_count, 1.0,
+                &system.damping, &system.damping_count, error);
+        }
+        free(mass_diag_entries);
+    } else {
+        status = dyn_combine_entries(
+            system.mass, system.mass_count, spec->rayleigh_alpha,
+            system.stiffness, system.stiffness_count, spec->rayleigh_beta,
+            dash_entries, dash_count, 1.0, &system.damping,
+            &system.damping_count, error);
+    }
     free(dash_entries);
     dash_entries = NULL;
     dash_count = 0;
@@ -865,7 +903,27 @@ int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
             f0[q] += newton_cur[q] - newton_ref[q];
         }
     }
-    if (spec->dynamic_explicit) {
+    if (spec->dynamic_explicit && !spec->nlgeom) {
+        int offset_mass =
+            ccx_dynamics_model_has_beam_offset(model) ||
+            ccx_dynamics_model_has_shell_offset(model) ||
+            ccx_model_has_composite_shell_section(model);
+        int has_3d_solid = 0;
+        size_t check_index;
+
+        for (check_index = 0;
+             check_index < (size_t)model->element_count; ++check_index) {
+            const CcxElement *element = &model->elements[check_index];
+            const CcxElementTypeInfo *info =
+                ccx_element_type_info(element->type);
+
+            if (!element->removed && info != NULL &&
+                info->category == CCX_CATEGORY_SOLID &&
+                info->dimension == 3) {
+                has_3d_solid = 1;
+                break;
+            }
+        }
         dyn_matvec(system.stiffness, system.stiffness_count, free_count,
                    u_free, kv);
         dyn_matvec(system.damping, system.damping_count, free_count, v_free,
@@ -873,7 +931,25 @@ int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
         for (q = 0; q < free_count; ++q) {
             rhs[q] = f0[q] - cv[q] - kv[q];
         }
-        status = dyn_solve_mass_acceleration(&system, rhs, a_free, error);
+        if (offset_mass) {
+            status = dyn_solve_mass_acceleration(&system, rhs, a_free,
+                                                 error);
+        } else if (has_3d_solid) {
+            double *explicit_mass_diagonal = NULL;
+
+            status = dyn_build_lumped_free_mass(&system,
+                                                &explicit_mass_diagonal,
+                                                error);
+            if (status == CCX_OK) {
+                for (q = 0; q < free_count; ++q) {
+                    a_free[q] = rhs[q] / explicit_mass_diagonal[q];
+                }
+            }
+            free(explicit_mass_diagonal);
+        } else {
+            status = dyn_solve_mass_acceleration(&system, rhs, a_free,
+                                                 error);
+        }
         if (status != CCX_OK) {
             goto cleanup;
         }
@@ -928,9 +1004,15 @@ int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
     store_energy = spec->el_file_ener;
     time_period = spec->dynamic_time_period;
     if (spec->dynamic_explicit) {
-        status = dyn_run_explicit(model, spec, &system, result, u_free, v_free,
-                                  a_free, time_period, stride, store_energy,
-                                  error);
+        if (spec->nlgeom) {
+            status = dyn_run_explicit_nlgeom(
+                model, spec, &system, result, u_free, v_free, a_free,
+                time_period, stride, store_energy, error);
+        } else {
+            status = dyn_run_explicit(model, spec, &system, result, u_free,
+                                      v_free, a_free, time_period, stride,
+                                      store_energy, error);
+        }
     } else {
         status = dyn_run_implicit(model, spec, &system, result, u_free, v_free,
                                   a_free, time_period, stride, store_energy,
@@ -982,7 +1064,7 @@ int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
     result->max_free_residual = 0.0;
     result->is_dynamic = 1;
     result->is_explicit = spec->dynamic_explicit;
-    result->is_nonlinear = 0;
+    result->is_nonlinear = spec->nlgeom ? 1 : 0;
     result->is_material_nonlinear = 0;
     result->is_contact_nonlinear = 0;
     result->increment_count = result->dynamic_increment_count;

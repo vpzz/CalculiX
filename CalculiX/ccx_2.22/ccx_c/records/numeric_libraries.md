@@ -1125,3 +1125,8 @@
 
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；稳态导热与机械求解复用既有 SPOOLES、接触/几何/热集成模块及 C 标准库（`math.h`/`stdlib.h`/`string.h`/`stdio.h`）；比较脚本仅使用 Python 标准库；新增 `src/analysis/coupled_steady.c`（770 行）低于 1500 行，未新增源文件拼接。
 - 内存与所有权：`CcxCoupledSteadyResult` 的增量时间、增量温度（增量优先长度 `increment_count*node_count`）与增量 `CcxStaticResult` 数组由 `ccx_coupled_steady_result_init/free` 统一释放；混合第一静力步结果嵌入 `first_step` 随同一释放函数清理；每个增量 `CcxStaticResult` 在成功移动入数组前由失败分支释放；稳态求解临时热矩阵条目、右端/解向量、温度记录数组、6 自由度位移向量与热自由度映射均在 `cleanup` 释放；几何非线性工作区由 `nl_workspace_free` 释放；输出温度记录数组按增量分配释放；索引/计数 64 位整数、实数 double、字节数 `size_t`。
+
+## 阶段157 数值库与内存
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；新增 `src/analysis/dynamics_nlgeom.c`（1474 行）仅使用既有 SPOOLES 对称求解器（选择性质量缩放质量方程）、`nlgeom_solid.c` 公共三维实体几何非线性内力与实体几何/面形函数/质量矩阵接口、既有 `CcxDynamicSystem` 自由度映射/载荷组，以及 C 标准库（`math.h`/`stdlib.h`/`string.h`/`stdio.h`）；比较脚本仅使用 Python 标准库。
+- 内存与所有权：`NlExplicitContext` 的单元缓存（含 `local_stiffness` 释放路径）、自由方程质量对角/质量矩阵条目、全局/局部位移与内力数组、预测/残差/阻尼/新旧载荷内力数组均在 `dyn_run_explicit_nlgeom` 的 `cleanup` 或阶段结束释放；`ccx_solid_mass_explicit` 复用既有质量矩阵积分临时分配约定；`ccx_model_add_element_to_set` 幂等跳过重复成员不改变集合数组所有权；索引/计数保持 64 位整数、实数 double、字节数 `size_t`，未使用源文件拼接或 `#include "*.c"`。

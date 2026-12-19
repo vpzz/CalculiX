@@ -172,6 +172,10 @@ void test_stage130_contact_damping_errors(void);
 void test_stage135_newton_pair_and_api(void);
 void test_stage135_newton_three_body_and_subset(void);
 void test_stage135_newton_errors(void);
+void test_stage157_rigid_motion(void);
+void test_stage157_elastic_and_time_controls(void);
+void test_stage157_c3d20r_ortho_and_output(void);
+void test_stage157_linear_explicit_regression(void);
 int run_steady_case(const char *name, const char *text, CcxModel *model,
                     CcxAnalysisSpec *spec, CcxSteadyStateResult *result,
                     CcxEigenResult *modes, CcxError *error);

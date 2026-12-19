@@ -216,3 +216,21 @@ mkdir -p "$OUTPUT_DIR"
 )
 python3 "$SCRIPT_DIR/compare_modal_dynamic_examples.py" dashpot1 \
     "$OFFICIAL_TEST_DIR/dashpot1.dat.ref" "$OUTPUT_DIR/dashpot1.dat"
+
+# 阶段157：显式几何非线性三维实体梁算例（含选择性质量缩放、正交材料、
+# C3D20R 与线性 Rayleigh 阻尼 beamexpdy1）。显式 DAT 位移严格比较；
+# FRD ENER 由既有线性后处理外推能量密度，几何非线性应变能参考差异按
+# 实测设置 2e-3 相对容差；beamexpdy1 线性显式沿用既有中央差分时间步与
+# 集中质量路径，DAT 与 ENER 实测差异分别按 1e-3 与 0.25 相对容差记录。
+for CASE in beamnldye beamnldye2 beamnldyeortho beamnldyems beamnldye20 \
+        beamexpdy1; do
+    OUTPUT_DIR="$PROJECT_DIR/tests/output/dynamics/$CASE"
+    rm -rf "$OUTPUT_DIR"
+    mkdir -p "$OUTPUT_DIR"
+    (
+        cd "$OUTPUT_DIR"
+        "$CCX_C" "$OFFICIAL_TEST_DIR/$CASE.inp" > run.log
+    )
+    python3 "$SCRIPT_DIR/compare_explicit_nlgeom_examples.py" "$CASE" \
+        "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
+done

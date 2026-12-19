@@ -712,13 +712,18 @@ int ccx_model_add_node_to_set(CcxModel *model, ccx_int set_index, ccx_int node_i
 }
 
 /*
- * 向单元集合加入已存在的单元号。
+ * 向单元集合加入已存在的单元号；重复成员按幂等语义忽略。
  * model：模型；set_index：集合索引；element_id：用户单元号；error：错误对象。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ * 重复定义同一单元集合或经 *ELSET,GENERATE 再次列出已由 *ELEMENT,ELSET
+ * 建立的成员时保持集合成员不变（与节点集合的幂等合并语义一致）；不存在的
+ * 单元号仍明确报错。
  */
 int ccx_model_add_element_to_set(CcxModel *model, ccx_int set_index, ccx_int element_id,
                                  CcxError *error)
 {
+    size_t i;
+
     if (set_index < 0 || set_index >= model->element_set_count) {
         ccx_error_set(error, CCX_ERR_MODEL, 0, "单元集合索引无效");
         return error->code;
@@ -727,6 +732,11 @@ int ccx_model_add_element_to_set(CcxModel *model, ccx_int set_index, ccx_int ele
         ccx_error_set(error, CCX_ERR_INPUT, 0, "单元集合引用了不存在的单元：%" PRId64,
                       element_id);
         return error->code;
+    }
+    for (i = 0; i < (size_t)model->element_sets[set_index].count; ++i) {
+        if (model->element_sets[set_index].ids[i] == element_id) {
+            return CCX_OK;
+        }
     }
     return add_id_to_set(model, &model->element_sets[set_index], element_id,
                          "单元", error);

@@ -137,6 +137,16 @@ int ccx_dynamics_model_has_shell_offset(const CcxModel *model);
 int dyn_beam_offset_transform(const CcxBeamGeometry *geometry, const CcxSection *section, double *G, CcxError *error);
 int dyn_build_explicit_mass(const CcxModel *model, const CcxDynamicSystem *system, CcxSolverEntry **entries_out, size_t *entry_count_out, double **diagonal_out, CcxError *error);
 int dyn_solve_mass_acceleration(const CcxDynamicSystem *system, const double *rhs, double *acceleration, CcxError *error);
+int dyn_validate_nlgeom_explicit(const CcxModel *model,
+                                 const CcxAnalysisSpec *spec,
+                                 CcxError *error);
+int dyn_run_explicit_nlgeom(const CcxModel *model,
+                            const CcxAnalysisSpec *spec,
+                            CcxDynamicSystem *system,
+                            CcxStaticResult *result, double *u_free,
+                            double *v_free, double *a_free,
+                            double time_period, ccx_int stride,
+                            int store_energy, CcxError *error);
 int dyn_contact_validate(const CcxModel *model, const CcxAnalysisSpec *spec, CcxError *error);
 int dyn_contact_assemble(const CcxModel *model, CcxDynamicSystem *system, CcxSolverEntry **dash_entries, size_t *dash_count, size_t *dash_capacity, size_t *stiffness_capacity, size_t *initial_stiffness_capacity, CcxError *error);
 
