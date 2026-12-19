@@ -57,5 +57,9 @@ int ccx_output_write_coupled_results(const CcxModel *model,
                                      const CcxCoupledResult *result,
                                      const char *output_base,
                                      CcxError *error);
+int ccx_output_write_coupled_steady_results(
+    const CcxModel *model, const CcxAnalysisSpec *spec,
+    const CcxCoupledSteadyResult *result, const char *output_base,
+    CcxError *error);
 
 #endif

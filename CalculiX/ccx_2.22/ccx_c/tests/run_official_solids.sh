@@ -172,3 +172,14 @@ mkdir -p "$OUTPUT_DIR"
 )
 python3 "$SCRIPT_DIR/compare_solid_examples.py" resstress1 \
     "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
+
+# 阶段156：静态+耦合稳态两步混合序列官方算例 beamt6。
+OUTPUT_DIR="$PROJECT_DIR/tests/output/solids/beamt6"
+rm -rf "$OUTPUT_DIR"
+mkdir -p "$OUTPUT_DIR"
+(
+    cd "$OUTPUT_DIR"
+    "$CCX_C" "$OFFICIAL_TEST_DIR/beamt6.inp" > run.log
+)
+python3 "$SCRIPT_DIR/compare_stage156_examples.py" beamt6 \
+    "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"

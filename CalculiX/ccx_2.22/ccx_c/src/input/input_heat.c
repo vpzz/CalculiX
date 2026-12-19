@@ -637,6 +637,35 @@ int handle_coupled_temperature_displacement(CcxParserState *state,
                  sizeof(state->spec->coupled_solver), "%s", "SPOOLES");
     }
     state->spec->step_time = 1.0;
+    if (state->spec->step_count == 1) {
+        state->spec->static_coupled_steady_two_step = 0;
+    } else if (state->spec->step_count == 2) {
+        if (!state->spec->preload_from_static ||
+            state->spec->static_two_step ||
+            state->spec->static_two_step_nlgeom) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "耦合温度-位移仅支持单分析步或线性静力+耦合稳态"
+                          "两步混合序列");
+            return state->error->code;
+        }
+        if (state->spec->preload_nlgeom) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "静态+耦合稳态两步混合序列的第一分析步必须为"
+                          "线性静力（不带 NLGEOM）");
+            return state->error->code;
+        }
+        if (!steady) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "静态+耦合两步混合序列仅支持 STEADY STATE 稳态"
+                          "耦合温度-位移分析步");
+            return state->error->code;
+        }
+        state->spec->static_coupled_steady_two_step = 1;
+    } else {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "耦合温度-位移最多支持两步混合（线性静力+耦合稳态）");
+        return state->error->code;
+    }
     begin_block(state, BLOCK_COUPLED_TEMPERATURE_DISPLACEMENT);
     return CCX_OK;
 }

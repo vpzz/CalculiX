@@ -123,6 +123,13 @@ int write_dat_nlgeom_increments(const CcxModel *model,
                                 const CcxStaticResult *result, FILE *file,
                                 double time_offset, int step_number,
                                 CcxError *error);
+int write_dat_coupled_steady_increment(const CcxModel *model,
+                                       const CcxAnalysisSpec *spec,
+                                       const CcxStaticResult *result,
+                                       FILE *file, int step_number,
+                                       ccx_int increment_number,
+                                       int write_step_header,
+                                       CcxError *error);
 int write_dat_dynamic_file(const CcxModel *model, const CcxAnalysisSpec *spec, const CcxStaticResult *result, FILE *file, CcxError *error);
 int eigen_mode_output_due(ccx_int mode_index, double frequency);
 int write_dat_eigen_mode(const CcxModel *model, const CcxAnalysisSpec *spec, const CcxEigenResult *result, ccx_int mode, FILE *file, CcxError *error);

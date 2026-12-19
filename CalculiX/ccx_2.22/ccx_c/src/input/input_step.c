@@ -1262,7 +1262,7 @@ static int validate_second_static_sequence(CcxParserState *state)
     }
     if (spec->preload_nlgeom || spec->nlgeom) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "第二分析步不支持几何非线性");
+                      "第二分析步暂不支持几何非线性");
         return state->error->code;
     }
     if (spec->perturbation || spec->has_visco || spec->has_dynamic ||
@@ -1773,6 +1773,11 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
                           "第三个分析步的前一分析步必须已结束");
             return state->error->code;
         }
+        if (state->spec->static_coupled_steady_two_step) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "静态+耦合稳态两步混合分析后不支持第三个分析步");
+            return state->error->code;
+        }
         if (state->spec->static_two_step) {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                           "两步线性静力分析后不支持第三个分析步");
@@ -1843,14 +1848,6 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
         reset_second_step_requests(state);
     } else if (state->spec->step_count == 1) {
         if (state->spec->has_static) {
-            if (find_option(keyword, "NLGEOM") != NULL) {
-                if (!state->spec->nlgeom) {
-                    ccx_error_set(state->error, CCX_ERR_UNSUPPORTED,
-                                  state->line,
-                                  "第二分析步暂不支持几何非线性");
-                    return state->error->code;
-                }
-            }
             if (state->spec->nlgeom) {
                 size_t mpc_index;
 
@@ -2101,6 +2098,7 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
         state->spec->static_three_step_nlgeom = 0;
         state->spec->static_four_step_nlgeom = 0;
         state->spec->static_five_step_nlgeom = 0;
+        state->spec->static_coupled_steady_two_step = 0;
     }
     state->spec->perturbation = perturbation_requested;
     state->spec->nlgeom =

@@ -125,6 +125,7 @@ typedef struct CcxNlWorkspace {
     int has_c3d8i;                          /* 模型是否包含 C3D8I 单元。 */
     int has_rigid_body;                     /* NLGEOM 下是否启用有限转动刚性体。 */
     double committed_time;                  /* 上一个收敛增量结束时的分析步时间。 */
+    double absolute_residual_tolerance;     /* 额外自由方程残差绝对容差，0 表示未启用。 */
     double *external_global;                /* 参考构型全量外载荷。 */
     double *external_free;                  /* 参考构型自由方程外载荷。 */
     const double *load_baseline;            /* 第二分析步集中载荷起始值，长度 load_count，可为 NULL。 */

@@ -495,7 +495,8 @@ int handle_el_print(CcxParserState *state, const CcxKeyword *keyword)
         !(state->spec->has_static || state->spec->has_frequency ||
           state->spec->has_buckle || state->spec->has_dynamic ||
           state->spec->has_modal_dynamic ||
-          state->spec->has_steady_state || state->spec->has_heat) ||
+          state->spec->has_steady_state || state->spec->has_heat ||
+          state->spec->has_coupled) ||
         state->spec->step_closed) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*EL PRINT 必须位于未结束的分析步内");
@@ -628,7 +629,8 @@ int handle_node_print(CcxParserState *state, const CcxKeyword *keyword)
         !(state->spec->has_static || state->spec->has_frequency ||
           state->spec->has_buckle || state->spec->has_dynamic ||
           state->spec->has_modal_dynamic ||
-          state->spec->has_steady_state || state->spec->has_heat) ||
+          state->spec->has_steady_state || state->spec->has_heat ||
+          state->spec->has_coupled) ||
         state->spec->step_closed) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*NODE PRINT 必须位于未结束的分析步内");

@@ -189,5 +189,9 @@ void test_stage153_contact_errors(void);
 void test_stage155_coupled_no_contact(void);
 void test_stage155_coupled_contact(void);
 void test_stage155_coupled_errors(void);
+void test_stage156_steady_free_expansion(void);
+void test_stage156_steady_constrained_stress(void);
+void test_stage156_mixed_two_step(void);
+void test_stage156_steady_errors(void);
 
 #endif /* TEST_SOLIDS_COMMON_H */

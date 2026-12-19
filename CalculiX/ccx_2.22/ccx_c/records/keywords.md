@@ -641,3 +641,10 @@
 - 耦合步 `*BOUNDARY` 支持自由度为机械 1～6（平动/转动约束按既有自由度掩码）或 11（温度边界），`OP=NEW` 同时清除机械与热边界；带 `AMPLITUDE` 的机械边界拒绝；`*INITIAL CONDITIONS,TYPE=TEMPERATURE` 初温必需（缺失报“尚未支持”，保持阶段138/153兼容）；无温度边界报“缺少温度边界”。
 - 耦合步允许 `*CONTACT PRINT`（CDIS/CSTRESS 打印请求），保留旧错误文案“*CONTACT PRINT 必须位于未结束的静力分析步内”；`*STEP,AMPLITUDE=RAMP`、机械 `*CLOAD/*DLOAD`、机械/热载荷、*TEMPERATURE、初始应力/初始塑性应变、其他打印/文件请求、绑定/预紧/刚性体/耦合/变换/MPC/方程均明确拒绝。
 - `STEADY STATE`/`STEADYSTATE` 选项在解析阶段保存标志并允许完成解析（正例可检查 `coupled_steady_state`），求解入口 `ccx_analyze_coupled` 明确报“耦合温度-位移 STEADY STATE 稳态分析尚未支持”。
+
+## 阶段156 稳态耦合与两步混合序列关键字更新
+
+- `*COUPLED TEMPERATURE-DISPLACEMENT,STEADY STATE`（含 `STEADYSTATE`）单分析步由新稳态求解入口 `ccx_analyze_coupled_steady` 求解，不再仅在求解阶段报尚未支持；数据行仍为 2～4 字段（初始增量,总时间[,最小,最大]），选项解析/默认值/截断语义沿用阶段155；`*STEP,AMPLITUDE=RAMP`、机械/热载荷、初始应力/初始塑性应变、绑定/预紧/刚性体/耦合/变换/MPC/方程、接触/绑定（稳态顺序求解入口拒绝）、C3D8I/二维/非实体、非线性或温度相关材料、无初始温度或无温度边界继续明确拒绝。
+- 两步混合序列：`*STEP` `*STATIC`（可带 `*TEMPERATURE`、`*NODE PRINT`、`*EL PRINT`）后接 `*STEP[,NLGEOM]` `*COUPLED TEMPERATURE-DISPLACEMENT,STEADY STATE`；要求第一分析步为线性静力（`preload_nlgeom=0`），第二分析步必须带 `STEADY STATE`（静态+耦合瞬态明确报“仅支持 STEADY STATE”），混合后第三分析步明确报“静态+耦合稳态两步混合分析后不支持第三个分析步”；第一静态步的温度/约束/方程/载荷与打印快照保存，第二耦合步继承温度与位移状态；`*STEP,NLGEOM` 第二耦合步允许，第一静力步 NLGEOM 明确拒绝。
+- 耦合步输出：`*NODE PRINT` 的 U/NT 与 `*EL PRINT` 的 S 在稳态耦合步允许并解析保存（`NODE PRINT,NSET`/`EL PRINT,ELSET` 选项沿用）；瞬态耦合仍仅允许 `*CONTACT PRINT` CDIS/CSTRESS；稳态求解入口拒绝带接触的模型、`*NODE PRINT` RF/ROT/TOTALS/GLOBAL、`*EL PRINT` 除 S 外分量及任何节点/单元/接触文件输出。
+- 错误信息：`*COUPLED TEMPERATURE-DISPLACEMENT` 位于静态+耦合瞬态序列、位于第三分析步、第一分析步带 NLGEOM、数据字段非法、同一步与 `*STATIC` 冲突、缺初始温度/温度边界、C3D8I/二维、稳态接触/不支持打印均给出明确中文错误；阶段155 原有单步瞬态与 `contact8`/`contact9` 解析及求解语义保持。

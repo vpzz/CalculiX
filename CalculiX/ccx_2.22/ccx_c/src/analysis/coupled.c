@@ -60,18 +60,41 @@ int ccx_analysis_validate_coupled(const CcxModel *model,
 {
     ccx_int i;
     int has_initial = 0;
+    int mixed;
+    int single_ok;
+    int mixed_ok;
+    int unsupported_output;
 
     if (spec == NULL || !spec->has_coupled || model == NULL) {
         return CCX_OK;
     }
-    if (spec->step_count != 1 || spec->has_static || spec->has_dynamic ||
-        spec->has_frequency || spec->has_buckle ||
-        spec->has_modal_dynamic || spec->has_steady_state || spec->has_heat ||
-        spec->has_visco || spec->perturbation || spec->has_preload ||
-        spec->static_two_step) {
+    mixed = spec->static_coupled_steady_two_step;
+    single_ok = (spec->step_count == 1 && !spec->has_static &&
+                 !spec->has_dynamic && !spec->has_frequency &&
+                 !spec->has_buckle && !spec->has_modal_dynamic &&
+                 !spec->has_steady_state && !spec->has_heat &&
+                 !spec->has_visco && !spec->perturbation &&
+                 !spec->has_preload && !spec->static_two_step &&
+                 !spec->static_two_step_nlgeom && !mixed);
+    mixed_ok = (mixed && spec->step_count == 2 && spec->has_coupled &&
+                spec->coupled_steady_state && spec->has_preload &&
+                spec->preload_from_static && !spec->preload_nlgeom &&
+                !spec->static_two_step && !spec->static_two_step_nlgeom &&
+                !spec->has_static && !spec->has_dynamic &&
+                !spec->has_frequency && !spec->has_buckle &&
+                !spec->has_modal_dynamic && !spec->has_steady_state &&
+                !spec->has_heat && !spec->has_visco && !spec->perturbation);
+    if (!single_ok && !mixed_ok) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "耦合温度-位移仅支持单分析步，不能与静力、动力、模态、"
-                      "屈曲、稳态频响、热传导、*VISCO、多步、预载或扰动组合");
+                      "耦合温度-位移仅支持单分析步或线性静力+耦合稳态两步"
+                      "混合序列，不能与动力、模态、屈曲、稳态频响、热传导、"
+                      "*VISCO、多步、预载或扰动组合");
+        return error->code;
+    }
+    if (mixed && !spec->coupled_steady_state) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "静态+耦合两步混合序列仅支持 STEADY STATE 稳态耦合"
+                      "温度-位移分析步");
         return error->code;
     }
     if (spec->step_amplitude == 1) {
@@ -106,15 +129,18 @@ int ccx_analysis_validate_coupled(const CcxModel *model,
                       "对流/辐射载荷、初始塑性应变或初始应力");
         return error->code;
     }
-    if (spec->contact_print_cels || spec->contact_print_cnum ||
-        spec->contact_print_cf || spec->contact_print_cfn ||
-        spec->contact_print_cfs || spec->contact_print_totals != 0 ||
-        spec->contact_file_cdisp || spec->contact_file_cstress ||
-        spec->contact_file_cels || spec->node_print_u ||
-        spec->node_print_rot || spec->node_print_nt ||
-        spec->node_print_rf || spec->node_print_totals != 0 ||
-        spec->node_print_global != 0 || spec->node_print_request_count > 0 ||
-        spec->el_print_s || spec->el_print_e || spec->el_print_me ||
+    unsupported_output =
+        (spec->contact_print_cels || spec->contact_print_cnum ||
+         spec->contact_print_cf || spec->contact_print_cfn ||
+         spec->contact_print_cfs || spec->contact_print_totals != 0 ||
+         spec->contact_file_cdisp || spec->contact_file_cstress ||
+         spec->contact_file_cels ||
+         (!spec->coupled_steady_state &&
+          (spec->node_print_u || spec->node_print_nt || spec->el_print_s)) ||
+         spec->node_print_rot ||
+         spec->node_print_rf || spec->node_print_totals != 0 ||
+         spec->node_print_global != 0 || spec->node_print_request_count > 0 ||
+         spec->el_print_e || spec->el_print_me ||
         spec->el_print_peeq || spec->el_print_cent ||
         spec->el_print_coord || spec->el_print_ener ||
         spec->el_print_else || spec->el_print_elke ||
@@ -126,10 +152,12 @@ int ccx_analysis_validate_coupled(const CcxModel *model,
         spec->el_file_e || spec->el_file_the || spec->el_file_me ||
         spec->el_file_phs || spec->el_file_peeq || spec->el_file_sdv ||
         spec->el_file_ener || spec->el_file_noe ||
-        spec->section_print_count > 0) {
+        spec->section_print_count > 0);
+    if (unsupported_output) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "耦合温度-位移本阶段仅支持 *CONTACT PRINT 的 CDIS/"
-                      "CSTRESS 输出，其他打印或文件输出项尚未支持");
+                      "耦合温度-位移暂不支持该打印或文件输出项（瞬态仅支持 "
+                      "*CONTACT PRINT 的 CDIS/CSTRESS，稳态仅支持 *NODE PRINT "
+                      "的 U/NT 与 *EL PRINT 的 S）");
         return error->code;
     }
     if (!(spec->coupled_initial_increment > 0.0) ||
@@ -795,7 +823,7 @@ int ccx_analyze_coupled(const CcxModel *model, const CcxAnalysisSpec *spec,
     }
     if (spec->coupled_steady_state) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "耦合温度-位移 STEADY STATE 稳态分析尚未支持");
+                      "耦合温度-位移 STEADY STATE 需由稳态耦合求解入口处理");
         return error->code;
     }
     node_count = (size_t)model->node_count;

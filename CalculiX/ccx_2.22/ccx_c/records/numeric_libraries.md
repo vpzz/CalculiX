@@ -1120,3 +1120,8 @@
 
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；耦合求解复用既有 SPOOLES 对称求解器、接触几何/投影/面积/状态模块与 C 标准库（`math.h`/`stdlib.h`/`string.h`/`ctype.h`/`inttypes.h`），比较脚本仅使用 Python 标准库；新增 `src/analysis/coupled.c`（1355 行）、`src/analysis/coupled_thermal.c`（576 行）、`src/analysis/coupled_internal.h`（48 行）、`src/output/output_coupled.c`（375 行），全部低于 1500 行。
 - 内存与所有权：`CcxCoupledResult` 新增增量历史、接触历史/状态与最终数组由 `ccx_coupled_result_init/free` 管理；热自由度映射 `fixed/fixed_value/free_index` 由 `coupled_build_thermal_map/coupled_free_thermal_map` 释放；每增量接触活动冻结数组 `frozen_active` 由 `CcxContactPairCache` 生命周期/`coupled_clear_contact_freeze` 释放；机械 HHT 迭代的组合矩阵 `combined` 每次重新分配前释放旧数组并在 `cleanup` 释放最终数组（ASan 验证无泄漏）；一致质量/热阻条目数组由装配函数清理；索引/计数 64 位整数、实数 double、字节数 `size_t`。
+
+## 阶段156 数值库与内存
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；稳态导热与机械求解复用既有 SPOOLES、接触/几何/热集成模块及 C 标准库（`math.h`/`stdlib.h`/`string.h`/`stdio.h`）；比较脚本仅使用 Python 标准库；新增 `src/analysis/coupled_steady.c`（770 行）低于 1500 行，未新增源文件拼接。
+- 内存与所有权：`CcxCoupledSteadyResult` 的增量时间、增量温度（增量优先长度 `increment_count*node_count`）与增量 `CcxStaticResult` 数组由 `ccx_coupled_steady_result_init/free` 统一释放；混合第一静力步结果嵌入 `first_step` 随同一释放函数清理；每个增量 `CcxStaticResult` 在成功移动入数组前由失败分支释放；稳态求解临时热矩阵条目、右端/解向量、温度记录数组、6 自由度位移向量与热自由度映射均在 `cleanup` 释放；几何非线性工作区由 `nl_workspace_free` 释放；输出温度记录数组按增量分配释放；索引/计数 64 位整数、实数 double、字节数 `size_t`。

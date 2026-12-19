@@ -373,3 +373,287 @@ int ccx_output_write_coupled_results(const CcxModel *model,
     }
     return status;
 }
+
+/*
+ * 为稳态耦合输出构造带本增量温度覆盖的局部分析请求。
+ * model：模型；spec：原分析请求；result：稳态耦合结果；increment：增量索引；
+ * local：输出局部请求；entries：调用者提供的温度记录数组；step_time：本
+ * 增量累计时间；step_number：分析步号。
+ * 返回值：无。函数修改 local 与 entries，不转移指针所有权。
+ */
+static void coupled_steady_output_spec(const CcxModel *model,
+                                       const CcxAnalysisSpec *spec,
+                                       const CcxCoupledSteadyResult *result,
+                                       ccx_int increment,
+                                       CcxAnalysisSpec *local,
+                                       CcxTemperatureEntry *entries,
+                                       double step_time, int step_number)
+{
+    size_t i;
+
+    *local = *spec;
+    local->has_coupled = 0;
+    local->coupled_steady_state = 0;
+    local->static_coupled_steady_two_step = 0;
+    local->has_static = 1;
+    local->has_preload = 0;
+    local->preload_from_static = 0;
+    local->step_count = 1;
+    local->output_step_number = step_number;
+    local->step_time = step_time;
+    for (i = 0; i < (size_t)model->node_count; ++i) {
+        entries[i].node_index = (ccx_int)i;
+        entries[i].value = result->increment_temperatures[
+            (size_t)increment * (size_t)model->node_count + i];
+    }
+    local->temperatures = entries;
+    local->temperature_count = model->node_count;
+    local->temperature_capacity = (size_t)model->node_count;
+}
+
+/*
+ * 写出稳态耦合分析的 DAT 文件：先写第一步（若为两步混合）再写稳态耦合
+ * 各增量的 U/NT/S 等打印块，标题时间采用累计总时间。
+ * model：模型；spec：分析请求；result：稳态耦合结果；file：输出文件；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，写入失败返回相应错误码。
+ */
+static int write_dat_coupled_steady_file(const CcxModel *model,
+                                         const CcxAnalysisSpec *spec,
+                                         const CcxCoupledSteadyResult *result,
+                                         FILE *file, CcxError *error)
+{
+    CcxAnalysisSpec first_spec = *spec;
+    CcxAnalysisSpec local;
+    CcxTemperatureEntry *entries = NULL;
+    double offset = 0.0;
+    int step_number = 1;
+    ccx_int inc;
+    int status;
+
+    entries = (CcxTemperatureEntry *)calloc(
+        (size_t)model->node_count > 0 ? (size_t)model->node_count : 1,
+        sizeof(*entries));
+    if (entries == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "分配稳态耦合输出温度记录失败");
+        return error->code;
+    }
+    if (result->has_first_step) {
+        apply_print_snapshot(&first_spec, &spec->preload_print);
+        first_spec.temperatures = spec->preload_temperatures;
+        first_spec.temperature_count = spec->preload_temperature_count;
+        first_spec.temperature_capacity = spec->preload_temperature_capacity;
+        first_spec.has_coupled = 0;
+        first_spec.coupled_steady_state = 0;
+        first_spec.static_coupled_steady_two_step = 0;
+        first_spec.has_static = 1;
+        first_spec.output_step_number = 1;
+        first_spec.step_time =
+            (spec->preload_static_time_period > 0.0)
+                ? spec->preload_static_time_period
+                : first_spec.step_time;
+        offset = first_spec.step_time;
+        step_number = 2;
+        status = write_dat_file(model, &first_spec, &result->first_step,
+                                file, error);
+        if (status != CCX_OK) {
+            free(entries);
+            return status;
+        }
+    }
+    for (inc = 0; inc < result->increment_count; ++inc) {
+        coupled_steady_output_spec(
+            model, spec, result, inc, &local, entries,
+            offset + result->increment_times[inc], step_number);
+        status = write_dat_coupled_steady_increment(
+            model, &local, &result->increment_results[inc], file,
+            step_number, inc + 1, inc == 0, error);
+        if (status != CCX_OK) {
+            free(entries);
+            return status;
+        }
+    }
+    free(entries);
+    return CCX_OK;
+}
+
+/*
+ * 写出稳态耦合分析的 FRD 文件：网格一次，随后按步与增量写结果块。
+ * model：模型；spec：分析请求；result：稳态耦合结果；file：输出文件；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，写入失败返回相应错误码。
+ */
+static int write_frd_coupled_steady_file(const CcxModel *model,
+                                         const CcxAnalysisSpec *spec,
+                                         const CcxCoupledSteadyResult *result,
+                                         FILE *file, CcxError *error)
+{
+    CcxAnalysisSpec first_spec = *spec;
+    CcxAnalysisSpec local;
+    CcxTemperatureEntry *entries = NULL;
+    double offset = 0.0;
+    int step_number = 1;
+    ccx_int inc;
+    int status;
+
+    entries = (CcxTemperatureEntry *)calloc(
+        (size_t)model->node_count > 0 ? (size_t)model->node_count : 1,
+        sizeof(*entries));
+    if (entries == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "分配稳态耦合 FRD 输出温度记录失败");
+        return error->code;
+    }
+    status = write_frd_mesh(model, file, error);
+    if (status == CCX_OK && result->has_first_step) {
+        apply_print_snapshot(&first_spec, &spec->preload_print);
+        first_spec.has_coupled = 0;
+        first_spec.has_static = 1;
+        first_spec.output_step_number = 1;
+        first_spec.step_time =
+            (spec->preload_static_time_period > 0.0)
+                ? spec->preload_static_time_period
+                : first_spec.step_time;
+        offset = first_spec.step_time;
+        step_number = 2;
+        status = write_frd_static_blocks(model, &first_spec,
+                                         &result->first_step, file, error);
+    }
+    for (inc = 0; status == CCX_OK && inc < result->increment_count; ++inc) {
+        coupled_steady_output_spec(
+            model, spec, result, inc, &local, entries,
+            offset + result->increment_times[inc], step_number);
+        status = write_frd_static_blocks(model, &local,
+                                         &result->increment_results[inc],
+                                         file, error);
+    }
+    if (status == CCX_OK && write_text(file, " 9999\n") == EOF) {
+        ccx_error_set(error, CCX_ERR_IO, 0,
+                      "写入稳态耦合 FRD 结束标记失败");
+        status = error->code;
+    }
+    free(entries);
+    return status;
+}
+
+/*
+ * 写出稳态耦合分析的 STA 摘要文件：按步和增量写累计时间、步内时间与
+ * 增量时间。
+ * spec：分析请求；result：稳态耦合结果；file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+static int write_sta_coupled_steady_file(const CcxAnalysisSpec *spec,
+                                         const CcxCoupledSteadyResult *result,
+                                         FILE *file, CcxError *error)
+{
+    double offset = 0.0;
+    int step_number = 1;
+    double previous = 0.0;
+    ccx_int inc;
+
+    if (write_text(file, "SUMMARY OF JOB INFORMATION\n"
+                         "  STEP      INC     ATT  ITRS     TOT TIME"
+                         "     STEP TIME      INC TIME\n") == EOF) {
+        ccx_error_set(error, CCX_ERR_IO, 0,
+                      "写入稳态耦合 .sta 文件失败");
+        return error->code;
+    }
+    if (result->has_first_step) {
+        offset = (spec->preload_static_time_period > 0.0)
+                     ? spec->preload_static_time_period
+                     : 1.0;
+        if (write_text(file,
+                       "     1          1     1     1%14.6E%14.6E%14.6E\n",
+                       offset, offset, offset) == EOF) {
+            ccx_error_set(error, CCX_ERR_IO, 0,
+                          "写入稳态耦合 .sta 数据失败");
+            return error->code;
+        }
+        step_number = 2;
+    }
+    for (inc = 0; inc < result->increment_count; ++inc) {
+        double local_time = result->increment_times[inc];
+        double total_time = offset + local_time;
+        double increment_time = local_time - previous;
+
+        if (write_text(file,
+                       "     %d%11" PRId64 "     1     1%14.6E%14.6E"
+                       "%14.6E\n",
+                       step_number, (ccx_int)inc + 1, total_time,
+                       local_time, increment_time) == EOF) {
+            ccx_error_set(error, CCX_ERR_IO, 0,
+                          "写入稳态耦合 .sta 数据失败");
+            return error->code;
+        }
+        previous = local_time;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 写出稳态耦合温度-位移分析的全部结果文件：.dat 打印块、.frd 网格与
+ * 结果块、.sta 增量摘要和 .cvg 收敛摘要。
+ * model：模型；spec：分析请求；result：稳态耦合结果；output_base：不含
+ * 扩展名的输出路径；error：错误对象。
+ * 返回值：成功返回 CCX_OK，打开或写入失败返回相应错误码。
+ */
+int ccx_output_write_coupled_steady_results(
+    const CcxModel *model, const CcxAnalysisSpec *spec,
+    const CcxCoupledSteadyResult *result, const char *output_base,
+    CcxError *error)
+{
+    FILE *file = NULL;
+    int status;
+
+    status = open_output_file(output_base, ".dat", &file, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = write_dat_coupled_steady_file(model, spec, result, file, error);
+    if (status == CCX_OK) {
+        status = close_output_file(file, "dat", error);
+    } else {
+        fclose(file);
+    }
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = open_output_file(output_base, ".frd", &file, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = write_frd_coupled_steady_file(model, spec, result, file, error);
+    if (status == CCX_OK) {
+        status = close_output_file(file, "frd", error);
+    } else {
+        fclose(file);
+    }
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = open_output_file(output_base, ".sta", &file, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = write_sta_coupled_steady_file(spec, result, file, error);
+    if (status == CCX_OK) {
+        status = close_output_file(file, "sta", error);
+    } else {
+        fclose(file);
+    }
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = open_output_file(output_base, ".cvg", &file, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = write_cvg_file(NULL, file, error);
+    if (status == CCX_OK) {
+        status = close_output_file(file, "cvg", error);
+    } else {
+        fclose(file);
+    }
+    return status;
+}

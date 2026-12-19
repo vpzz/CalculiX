@@ -127,6 +127,10 @@ int main(int argc, char **argv)
     test_stage155_coupled_no_contact();
     test_stage155_coupled_contact();
     test_stage155_coupled_errors();
+    test_stage156_steady_free_expansion();
+    test_stage156_steady_constrained_stress();
+    test_stage156_mixed_two_step();
+    test_stage156_steady_errors();
     if (g_solid_failures != 0) {
         fprintf(stderr, "实体测试失败：%d/%d 项检查未通过\n",
                 g_solid_failures, g_solid_checks);

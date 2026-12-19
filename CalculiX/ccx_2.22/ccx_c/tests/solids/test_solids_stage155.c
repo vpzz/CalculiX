@@ -227,14 +227,13 @@ void test_stage155_coupled_contact(void)
     ccx_model_free(&model);
 }
 
-/* 错误组合：STEADY STATE 求解拒绝、C3D8I、缺初始温度与二维单元。 */
+/* 错误组合：STEADY STATE 缺温度边界、C3D8I、缺初始温度与二维单元。 */
 void test_stage155_coupled_errors(void)
 {
     static const char *const steady =
         S155_CUBE_BASE
         "*STEP,NLGEOM\n*COUPLED TEMPERATURE-DISPLACEMENT,STEADY STATE\n"
-        ".01,.1\n*BOUNDARY\nNLEFT,1,3\nNLEFT,11,11,0.\n"
-        "NRIGHT,11,11,100.\n*END STEP\n";
+        ".01,.1\n*BOUNDARY\nNLEFT,1,3\n*END STEP\n";
     static const char *const c3d8i =
         S155_CUBE_NODES "*ELEMENT,TYPE=C3D8I,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n"
         S155_CUBE_MAT S155_CUBE_SETS S155_CUBE_INIT S155_CUBE_STEP;
@@ -248,7 +247,7 @@ void test_stage155_coupled_errors(void)
         "*STEP,NLGEOM\n*COUPLED TEMPERATURE-DISPLACEMENT\n.01,.1\n"
         "*BOUNDARY\nNALL,11,11,0.\n*END STEP\n";
 
-    s155_expect_failure("stage155_steady.inp", steady, "尚未支持");
+    s155_expect_failure("stage155_steady.inp", steady, "缺少温度边界");
     s155_expect_failure("stage155_c3d8i.inp", c3d8i, "不支持 C3D8I");
     s155_expect_failure("stage155_noinit.inp", no_init, "尚未支持");
     s155_expect_failure("stage155_plane.inp", plane, "二维");

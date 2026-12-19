@@ -681,6 +681,7 @@ typedef struct CcxAnalysisSpec {
     int preload_from_static;                    /* 第一分析步是否为静力步并已保存快照。 */
     int static_two_step;                        /* 当前输入是否为两步线性静力序列。 */
     int static_two_step_nlgeom;                 /* 当前输入是否为两步几何非线性静力序列。 */
+    int static_coupled_steady_two_step;         /* 当前输入是否为静力+耦合稳态两步混合序列。 */
     int static_three_step_nlgeom;               /* 当前输入是否为三步几何非线性静力序列。 */
     int static_four_step_nlgeom;                /* 当前输入是否为四步几何非线性静力序列。 */
     int static_five_step_nlgeom;                /* 当前输入是否为五步几何非线性静力序列。 */
@@ -1131,6 +1132,25 @@ typedef struct CcxCoupledResult {
     double max_free_residual;           /* 最终增量最大平衡残差。 */
 } CcxCoupledResult;
 
+/*
+ * 稳态耦合温度-位移结果。
+ * increment_results 每个增量保存完整静力结果（位移、应力、热应变等），
+ * increment_temperatures 按增量优先保存各节点稳态温度；若输入为静态+
+ * 耦合稳态两步混合序列，has_first_step 为 1 且 first_step 保存第一静力步
+ * 结果。时间均为本分析步内时间。
+ */
+typedef struct CcxCoupledSteadyResult {
+    ccx_int node_count;                 /* 节点数量。 */
+    ccx_int element_count;              /* 单元数量。 */
+    ccx_int increment_count;            /* 稳态耦合增量数量。 */
+    double *increment_times;            /* 各增量结束的步内时间。 */
+    double *increment_temperatures;     /* 各增量节点温度，增量优先。 */
+    CcxStaticResult *increment_results; /* 各增量定常热弹性结果。 */
+    double max_free_residual;           /* 末增量机械相对残差。 */
+    int has_first_step;                 /* 1 表示包含第一线性静力步结果。 */
+    CcxStaticResult first_step;         /* 第一线性静力步结果。 */
+} CcxCoupledSteadyResult;
+
 void ccx_eigen_result_init(CcxEigenResult *result);
 void ccx_eigen_result_free(CcxEigenResult *result);
 
@@ -1196,11 +1216,17 @@ int ccx_analyze_heat(const CcxModel *model, const CcxAnalysisSpec *spec,
                      CcxHeatResult *result, CcxError *error);
 void ccx_coupled_result_init(CcxCoupledResult *result);
 void ccx_coupled_result_free(CcxCoupledResult *result);
+void ccx_coupled_steady_result_init(CcxCoupledSteadyResult *result);
+void ccx_coupled_steady_result_free(CcxCoupledSteadyResult *result);
 int ccx_analysis_validate_coupled(const CcxModel *model,
                                   const CcxAnalysisSpec *spec,
                                   CcxError *error);
 int ccx_analyze_coupled(const CcxModel *model, const CcxAnalysisSpec *spec,
                         CcxCoupledResult *result, CcxError *error);
+int ccx_analyze_coupled_steady(const CcxModel *model,
+                              const CcxAnalysisSpec *spec,
+                              CcxCoupledSteadyResult *result,
+                              CcxError *error);
 int ccx_analysis_validate_heat(const CcxModel *model,
                                const CcxAnalysisSpec *spec,
                                CcxError *error);

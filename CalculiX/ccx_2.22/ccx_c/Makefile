@@ -87,6 +87,7 @@ COMMON_SOURCES = \
 	src/analysis/heat_contact.c \
 	src/analysis/coupled.c \
 	src/analysis/coupled_thermal.c \
+	src/analysis/coupled_steady.c \
 	src/analysis/analysis_timepoints.c \
 	src/analysis/analysis_coupling.c \
 	src/analysis/analysis_energy.c \
@@ -243,6 +244,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_stage153.c \
 	tests/core/test_core_stage154.c \
 	tests/core/test_core_stage155.c \
+	tests/core/test_core_stage156.c \
 	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_HEADER = tests/solids/test_solids_common.h
@@ -278,6 +280,7 @@ SOLID_TEST_SOURCES = \
 	tests/solids/test_solids_stage149.c \
 	tests/solids/test_solids_stage153.c \
 	tests/solids/test_solids_stage155.c \
+	tests/solids/test_solids_stage156.c \
 	tests/solids/test_solids_main.c
 SOLID_TEST_BIN = $(TEST_DIR)/test_solids
 STRUCT_TEST_HEADER = tests/structures/test_structures_common.h

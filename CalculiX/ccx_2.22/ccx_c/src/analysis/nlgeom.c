@@ -1357,6 +1357,9 @@ int nl_solve_increment(CcxNlWorkspace *workspace,
         }
         force_norm = fmax(force_norm, 1.0e-12);
         tolerance = 1.0e-8 * force_norm + 1.0e-12;
+        if (workspace->absolute_residual_tolerance > tolerance) {
+            tolerance = workspace->absolute_residual_tolerance;
+        }
         if (residual_norm <= tolerance) {
             memcpy(out_u, workspace->work_u,
                    workspace->free_count * sizeof(*out_u));

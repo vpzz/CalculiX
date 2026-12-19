@@ -2221,6 +2221,27 @@ int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
 }
 
 /*
+ * 写出稳态耦合单个增量结果块：可控制是否写 STEP 标题，并给定增量号。
+ * model：模型；spec：带本增量温度覆盖与累计时间的分析请求副本；result：
+ * 本增量结果；file：输出文件；step_number：分析步号；increment_number：
+ * 增量号；write_step_header：1 写 STEP 标题，0 仅写 INCREMENT 头；error：
+ * 错误对象。
+ * 返回值：成功返回 CCX_OK，写入失败返回相应错误码。
+ */
+int write_dat_coupled_steady_increment(const CcxModel *model,
+                                       const CcxAnalysisSpec *spec,
+                                       const CcxStaticResult *result,
+                                       FILE *file, int step_number,
+                                       ccx_int increment_number,
+                                       int write_step_header,
+                                       CcxError *error)
+{
+    return write_dat_file_core(model, spec, result, file, error, 0,
+                               write_step_header, 1, step_number,
+                               increment_number);
+}
+
+/*
  * 写出两步几何非线性静力分析某一步的逐增量 .dat 结果块：首次调用写出
  * STEP 标题，每个收敛增量写出独立 INCREMENT 头并使用累计步时间。
  * model：模型；spec：本步分析请求副本；result：本步结果；file：输出文件；
