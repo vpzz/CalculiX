@@ -1535,3 +1535,10 @@
 - 输出：`CcxPreloadPrintSpec` 补齐 `*CONTACT FILE` 请求/频率/NSET 快照，多步文件输出请求继承改为 NODE FILE、EL FILE、CONTACT FILE 三类独立判断（`changefric` 第 2 步仅重定义 `*NODE FILE` 时仍继承 EL/CONTACT 文件块）；每步逐增量输出 DISP/STRESS/CONTACT 块及累计时间。
 - 官方接入与测试：新增比较脚本 `tests/compare_nlgeom_contact_examples.py` 并在 `tests/run_official_nlgeom.sh` 接入 `changesurfbeh`、`changefric`、`fricloop`（`.dat.ref` 为空按空输出验证）；新增 `tests/core/test_core_stage150.c` 与 `tests/nlgeom/test_nlgeom_stage150.c`。
 - 剩余限制：多步 NLGEOM 接触仅支持常值各向同性线弹性三维实体、最多五步及既有接触/绑定支持范围内的接触对/相互作用；不支持绑定、材料非线性、温度、振幅、预紧、变换、刚性体、耦合、C3D8I、二维/非实体、`*CHANGE` 与元素/截面模型变更组合及超过五步/混合分析；`*CHANGE` 仅支持既有 LINEAR/HARD/EXPONENTIAL/TIED/TABULAR 行为与库仑摩擦参数；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。
+
+## 阶段151 多步几何非线性接触对 `*MODEL CHANGE,TYPE=CONTACT PAIR,REMOVE/ADD` 与温度/热膨胀
+
+- 接触对模型变更：两步至五步 NLGEOM 静力序列支持 `*MODEL CHANGE,TYPE=CONTACT PAIR,REMOVE/ADD`（数据行为从面/主面 surface，必须匹配已有接触对且主从顺序正确）；每分析步在打开下一 `*STEP` 时快照本步接触对变更（`preload/second/extra_steps` 与当前步记录），累计 `disabled` 状态并从首次 `REMOVE`/`ADD` 生效持续到后续步；同一步同一接触对重复或冲突、未知/反向/空 surface、未知选项、步外/步后、非多步 NLGEOM、第六步、与元素/截面/初始应变/接触行为模型变更混用明确报错；频率/扰动频率既有接触对变更（包括同一步 REMOVE 后 ADD 顺序）行为保持。
+- 求解与接触状态：逐步累计禁用标志传入接触工作区；`REMOVE` 接触对不参与装配/切线、接触结果输出（`contact_status_count` 跳过禁用对）与接触状态推进，跨步状态捕获对禁用对写入空状态，重新 `ADD` 按当前构型零状态重新检测，不继承移除前接触力/粘着历史；`ADD` 激活步按旧程序 `tietol(4)` 语义将步起始法向间隙在步内按步时间线性释放（`gap_eff = gap - start_gap*(1-t/period)`，S2S 积分片与节点面从节点均支持），`*CLEARANCE` 间隙调整在 ADD 重新启用时继续生效；保持阶段150 接触行为/摩擦变更与跨步接触状态延续。
+- 温度/热膨胀：多步 NLGEOM 三维实体接触模型支持 `*INITIAL CONDITIONS,TYPE=TEMPERATURE`、步内 `*TEMPERATURE` 与常值各向同性 `*EXPANSION`（含零膨胀）；工作区新增步起始总温度数组，温度目标按步起始/当前步目标在步内线性 ramp，步末目标写入节点温度状态供后续步延续（未重新定义温度时保持上一总温度，重新定义时从当前总温度过渡到新目标）；初始温度、热应变、材料温度解析、接触几何/压力/位移与高温移除接触对路径保持单步热弹性一致；温度相关弹性/膨胀、材料非线性、二维/壳梁等仍明确拒绝。
+- 官方接入：`contact13`、`contact14`、`contact2` 加入 `tests/run_official_nlgeom.sh`；扩展 `tests/compare_nlgeom_contact_examples.py` 支持多步 DAT NODE PRINT 位移块（STEP/INCREMENT/时间/节点集/节点行/空块）与 contact2 FRD DISP 块比较。

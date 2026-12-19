@@ -171,6 +171,9 @@ int main(int argc, char **argv)
     test_stage150_contact_friction_and_table_positive();
     test_stage150_equation_contact_parser_positive();
     test_stage150_contact_change_parser_errors();
+    test_stage151_contact_pair_change_snapshots();
+    test_stage151_contact_temperature_parser_positive();
+    test_stage151_parser_errors();
     if (g_failures != 0) {
         fprintf(stderr, "模块测试失败：%d/%d 项检查未通过\n", g_failures,
                 g_checks);

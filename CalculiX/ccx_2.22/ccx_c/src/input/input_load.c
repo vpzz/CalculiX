@@ -1641,14 +1641,16 @@ int handle_temperature(CcxParserState *state,
                       "两步线性静力不支持温度载荷");
         return state->error->code;
     }
-    if (state->spec->static_two_step_nlgeom) {
+    if (state->spec->static_two_step_nlgeom &&
+        state->model->contact_pair_count <= 0) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                       "两步几何非线性静力不支持温度载荷");
         return state->error->code;
     }
     if (state->spec->nlgeom && state->spec->step_count >= 3 &&
         state->spec->preload_from_static &&
-        state->spec->preload_nlgeom) {
+        state->spec->preload_nlgeom &&
+        state->model->contact_pair_count <= 0) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                       "多步几何非线性静力不支持温度载荷");
         return state->error->code;

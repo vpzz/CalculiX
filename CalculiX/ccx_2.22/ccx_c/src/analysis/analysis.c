@@ -105,6 +105,8 @@ void ccx_analysis_spec_free(CcxAnalysisSpec *spec)
     free(spec->element_changes);
     free(spec->preload_element_changes);
     free(spec->second_element_changes);
+    free(spec->preload_contact_pair_changes);
+    free(spec->second_contact_pair_changes);
     {
         int extra;
 
@@ -120,6 +122,7 @@ void ccx_analysis_spec_free(CcxAnalysisSpec *spec)
                                              snapshot->equation_count);
             ccx_model_free_constraint_snapshot(snapshot->constraints);
             free(snapshot->element_changes);
+            free(snapshot->contact_pair_changes);
             memset(snapshot, 0, sizeof(*snapshot));
         }
     }
@@ -3988,9 +3991,18 @@ int ccx_analysis_validate_model(const CcxModel *model,
     if (spec->contact_pair_change_count > 0) {
         ccx_int change_index;
 
-        if (!spec->has_frequency) {
+        if (!spec->has_frequency &&
+            !((spec->static_two_step_nlgeom ||
+               spec->static_three_step_nlgeom ||
+               spec->static_four_step_nlgeom ||
+               spec->static_five_step_nlgeom) &&
+              spec->has_static && spec->nlgeom &&
+              spec->preload_nlgeom && spec->preload_from_static &&
+              spec->step_count >= 2 && spec->step_count <= 5 &&
+              model->contact_pair_count > 0)) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "MODEL CHANGE 仅支持频率/扰动频率分析步");
+                          "MODEL CHANGE 仅支持频率/扰动频率分析步或"
+                          "两步至五步几何非线性静力分析步");
             return error->code;
         }
         if (spec->contact_pair_changes == NULL) {

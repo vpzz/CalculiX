@@ -73,6 +73,16 @@ int ccx_contact_state_store_capture(CcxContactStateStore *store,
         CcxContactPairState *state = &store->pairs[i];
 
         state->surface_to_surface = cache->surface_to_surface;
+        if (cache->disabled) {
+            /*
+             * 被 REMOVE 禁用的接触对不参与本步接触状态推进；捕获为空状态，
+             * 后续 ADD 重新启用时按当前构型重新检测接触，不继承移除前的
+             * 接触力/粘着历史。
+             */
+            state->slave_count = 0;
+            state->patch_count = 0;
+            continue;
+        }
         if (cache->surface_to_surface) {
             ccx_int patch_index;
 

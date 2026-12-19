@@ -249,5 +249,7 @@ void test_stage150_change_friction_solve(void);
 void test_stage150_change_behavior_tied_linear(void);
 void test_stage150_equation_contact_solve(void);
 void test_stage150_solver_rejections(void);
+void test_stage151_contact_pair_remove_add_solve(void);
+void test_stage151_contact_temperature_three_step(void);
 
 #endif /* TEST_NLGEOM_COMMON_H */

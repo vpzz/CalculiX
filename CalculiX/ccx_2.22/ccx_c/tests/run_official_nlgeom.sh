@@ -33,3 +33,17 @@ for CASE in changesurfbeh changefric fricloop; do
     python3 "$SCRIPT_DIR/compare_nlgeom_contact_examples.py" "$CASE" \
         "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
 done
+
+# 阶段151：多步几何非线性接触 *MODEL CHANGE,TYPE=CONTACT PAIR,REMOVE/ADD
+# 与温度/热膨胀官方算例（contact13/contact14/contact2）。
+for CASE in contact13 contact14 contact2; do
+    OUTPUT_DIR="$PROJECT_DIR/tests/output/nlgeom/$CASE"
+    rm -rf "$OUTPUT_DIR"
+    mkdir -p "$OUTPUT_DIR"
+    (
+        cd "$OUTPUT_DIR"
+        "$CCX_C" "$OFFICIAL_TEST_DIR/$CASE.inp" > run.log
+    )
+    python3 "$SCRIPT_DIR/compare_nlgeom_contact_examples.py" "$CASE" \
+        "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
+done

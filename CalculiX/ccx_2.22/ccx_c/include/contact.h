@@ -70,6 +70,7 @@ typedef struct CcxContactPatch {
     double natural_s;                   /* 从面自然坐标 s。 */
     double weight_factor;               /* 相对参考自然域的积分权重。 */
     double gap_shift;                   /* 附加到原始间隙的初始调整量。 */
+    double ramp_start_gap;              /* 接触对 ADD 激活步起始法向间隙。 */
     CcxContactNodeState committed;      /* 已提交积分片接触状态。 */
     CcxContactNodeState trial;          /* 当前试验积分片接触状态。 */
 } CcxContactPatch;
@@ -95,6 +96,8 @@ typedef struct CcxContactPairCache {
     ccx_int *slave_nodes;               /* 从节点数组索引。 */
     double *slave_areas;                /* 每个从节点的代表面积。 */
     double *slave_gap_shift;            /* 每个从节点的初始间隙调整量，未指定 *CLEARANCE 时为 NULL。 */
+    double *slave_ramp_start_gap;       /* 每个从节点在 ADD 激活步起始的法向间隙，可空。 */
+    int activation_ramp;                /* 1 表示本分析步由 MODEL CHANGE ADD 激活，间隙按步时间线性释放。 */
     int friction_enabled;               /* 是否启用摩擦。 */
     double normal_stiffness;            /* 法向罚刚度。 */
     int pressure_law;                   /* 0 线性既有，1 指数，2 线性扩展，3 表格。 */
@@ -156,6 +159,7 @@ typedef struct CcxContactWorkspace {
     CcxTieCache *ties;                  /* 绑定缓存数组。 */
     double tie_stiffness;               /* 绑定罚刚度。 */
     double *u_scratch;                  /* NLGEOM 二维接触数值切线用位移暂存数组。 */
+    double contact_ramp_fraction;       /* 当前分析步时间比例（0..1），用于 ADD 激活间隙释放。 */
 } CcxContactWorkspace;
 
 /*
@@ -204,6 +208,10 @@ int ccx_contact_workspace_build(CcxContactWorkspace *workspace,
 void ccx_contact_workspace_free(CcxContactWorkspace *workspace);
 int ccx_contact_workspace_set_pair_disabled(CcxContactWorkspace *workspace,
                                             ccx_int pair_index, int disabled,
+                                            CcxError *error);
+int ccx_contact_workspace_prepare_pair_ramp(CcxContactWorkspace *workspace,
+                                            ccx_int pair_index,
+                                            const double *u_global,
                                             CcxError *error);
 
 int ccx_contact_project_point(const CcxSurface *surface,

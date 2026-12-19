@@ -31,6 +31,8 @@ typedef struct NlMultiStepView {
     ccx_int constraint_count;          /* 约束数量。 */
     const CcxElementChange *changes;   /* 本步元素模型变更。 */
     ccx_int change_count;              /* 元素模型变更数量。 */
+    const CcxContactPairChange *contact_changes; /* 本步接触对模型变更。 */
+    ccx_int contact_change_count;      /* 接触对模型变更数量。 */
 } NlMultiStepView;
 
 /*
@@ -65,6 +67,8 @@ static void multi_step_fill_view(const CcxModel *model,
         view->constraint_count = model->constraint_count;
         view->changes = spec->element_changes;
         view->change_count = spec->element_change_count;
+        view->contact_changes = spec->contact_pair_changes;
+        view->contact_change_count = spec->contact_pair_change_count;
         return;
     }
     if (index == 0) {
@@ -87,6 +91,9 @@ static void multi_step_fill_view(const CcxModel *model,
         view->constraint_count = spec->preload_constraint_count;
         view->changes = spec->preload_element_changes;
         view->change_count = spec->preload_element_change_count;
+        view->contact_changes = spec->preload_contact_pair_changes;
+        view->contact_change_count =
+            spec->preload_contact_pair_change_count;
         return;
     }
     if (index == 1) {
@@ -109,6 +116,9 @@ static void multi_step_fill_view(const CcxModel *model,
         view->constraint_count = spec->second_constraint_count;
         view->changes = spec->second_element_changes;
         view->change_count = spec->second_element_change_count;
+        view->contact_changes = spec->second_contact_pair_changes;
+        view->contact_change_count =
+            spec->second_contact_pair_change_count;
         return;
     }
     {
@@ -135,6 +145,8 @@ static void multi_step_fill_view(const CcxModel *model,
         view->constraint_count = snapshot->constraint_count;
         view->changes = snapshot->element_changes;
         view->change_count = snapshot->element_change_count;
+        view->contact_changes = snapshot->contact_pair_changes;
+        view->contact_change_count = snapshot->contact_pair_change_count;
         (void)print;
     }
 }
@@ -342,6 +354,9 @@ int ccx_analyze_geometric_static_multi_step(const CcxModel *model,
     double *dload_baseline = NULL;
     double *prescribed_start = NULL;
     CcxElement *elements = NULL;
+    unsigned char *pair_disabled = NULL;
+    unsigned char *pair_ramp = NULL;
+    double *temperature_state = NULL;
     NlInitialStrainMap strain_map;
     int strain_map_ready = 0;
     int dist_active = 0;
@@ -406,6 +421,33 @@ int ccx_analyze_geometric_static_multi_step(const CcxModel *model,
         return status;
     }
     strain_map_ready = 1;
+    pair_disabled = (unsigned char *)calloc(
+        model->contact_pair_count > 0
+            ? (size_t)model->contact_pair_count
+            : 1,
+        sizeof(*pair_disabled));
+    pair_ramp = (unsigned char *)calloc(
+        model->contact_pair_count > 0
+            ? (size_t)model->contact_pair_count
+            : 1,
+        sizeof(*pair_ramp));
+    if (pair_disabled == NULL || pair_ramp == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "分配多步接触对禁用或激活状态数组失败");
+        free(pair_disabled);
+        free(pair_ramp);
+        nl_initial_strain_map_free(&strain_map);
+        free(element_states);
+        return error->code;
+    }
+    status = nl_temperature_state_init(model, &temperature_state, error);
+    if (status != CCX_OK) {
+        free(pair_disabled);
+        free(pair_ramp);
+        nl_initial_strain_map_free(&strain_map);
+        free(element_states);
+        return status;
+    }
     {
         ccx_int i;
 
@@ -425,6 +467,9 @@ int ccx_analyze_geometric_static_multi_step(const CcxModel *model,
                               sizeof(*prev_u));
     if (prev_u == NULL) {
         nl_initial_strain_map_free(&strain_map);
+        free(pair_disabled);
+        free(pair_ramp);
+        free(temperature_state);
         free(element_states);
         ccx_error_set(error, CCX_ERR_MEMORY, 0,
                       "分配多步几何非线性初始位移数组失败");
@@ -487,6 +532,20 @@ int ccx_analyze_geometric_static_multi_step(const CcxModel *model,
             (view->temperature_count > 0)
                 ? (size_t)view->temperature_count
                 : 0;
+        step_spec.contact_pair_change_count = 0;
+        status = nl_apply_contact_pair_changes(
+            model, pair_disabled, view->contact_changes,
+            view->contact_change_count, error);
+        if (status == CCX_OK) {
+            status = nl_build_contact_pair_ramp(
+                model, pair_ramp, view->contact_changes,
+                view->contact_change_count, error);
+        }
+        if (status != CCX_OK) {
+            free(elements);
+            elements = NULL;
+            break;
+        }
 
         load_baseline = NULL;
         dload_baseline = NULL;
@@ -542,7 +601,8 @@ int ccx_analyze_geometric_static_multi_step(const CcxModel *model,
             &step_model, &step_spec, has_dist, definition, results[step],
             prev_u, &dist_active, &dist_force, load_baseline,
             prescribed_start, dload_baseline, view->changes,
-            view->change_count, &strain_map, &contact_store, error);
+            view->change_count, &strain_map, &contact_store,
+            pair_disabled, pair_ramp, temperature_state, error);
         ccx_analysis_free_step_interactions(step_interactions,
                                             step_interaction_count);
         step_interactions = NULL;
@@ -558,12 +618,18 @@ int ccx_analyze_geometric_static_multi_step(const CcxModel *model,
         if (status != CCX_OK) {
             break;
         }
+        nl_temperature_state_advance(
+            temperature_state, view->temperatures,
+            view->temperature_count);
     }
     free(elements);
     free(load_baseline);
     free(dload_baseline);
     free(prescribed_start);
     free(prev_u);
+    free(pair_disabled);
+    free(pair_ramp);
+    free(temperature_state);
     free(element_states);
     ccx_analysis_free_step_interactions(step_interactions,
                                         step_interaction_count);

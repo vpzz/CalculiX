@@ -1028,18 +1028,23 @@ int nl_assemble_system(CcxNlWorkspace *workspace,
     {
         double period = workspace->spec->static_time_period;
         double ramp = (period > 0.0) ? (time / period) : 0.0;
+
+        workspace->contact.contact_ramp_fraction = ramp;
         for (i = 0; i < (size_t)model->node_count; ++i) {
             if (workspace->has_temperature) {
+                double start = workspace->temperature_start[i];
+
+                workspace->temperature_total[i] =
+                    start + (workspace->temperature_target[i] - start) *
+                                ramp;
                 workspace->temperature_change[i] =
-                    (workspace->temperature_target[i] -
-                     model->nodes[i].initial_temperature) *
-                    ramp;
+                    workspace->temperature_total[i] -
+                    model->nodes[i].initial_temperature;
             } else {
                 workspace->temperature_change[i] = 0.0;
+                workspace->temperature_total[i] =
+                    model->nodes[i].initial_temperature;
             }
-            workspace->temperature_total[i] =
-                model->nodes[i].initial_temperature +
-                workspace->temperature_change[i];
         }
         for (i = 0; i < workspace->global_dof_count; ++i) {
             ccx_int amplitude = workspace->prescribed_amplitude[i];

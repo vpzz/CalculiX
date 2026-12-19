@@ -480,6 +480,7 @@ static int copy_print_snapshot(CcxAnalysisSpec *spec,
     target->node_file_pu = spec->node_file_pu;
     target->node_file_v = spec->node_file_v;
     target->node_file_frequency = spec->node_file_frequency;
+    target->node_file_explicit = spec->node_file_explicit;
     memcpy(target->node_file_nset, spec->node_file_nset,
            sizeof(target->node_file_nset));
     target->el_file_s = spec->el_file_s;
@@ -527,6 +528,35 @@ static int copy_print_snapshot(CcxAnalysisSpec *spec,
     return copy_node_print_requests(
         &target->node_print_requests, &target->node_print_request_count,
         &target->node_print_request_capacity, spec, error);
+}
+
+/*
+ * 深拷贝当前分析步的接触对模型变更记录到指定快照数组。
+ * spec：分析请求；changes：输出快照数组地址；count：输出快照数量；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，内存不足返回 CCX_ERR_MEMORY。
+ */
+static int copy_contact_pair_changes(const CcxAnalysisSpec *spec,
+                                     CcxContactPairChange **changes,
+                                     ccx_int *count, CcxError *error)
+{
+    free(*changes);
+    *changes = NULL;
+    *count = 0;
+    if (spec->contact_pair_change_count <= 0) {
+        return CCX_OK;
+    }
+    *changes = (CcxContactPairChange *)malloc(
+        (size_t)spec->contact_pair_change_count * sizeof(**changes));
+    if (*changes == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "分配接触对模型变更快照失败");
+        return error->code;
+    }
+    memcpy(*changes, spec->contact_pair_changes,
+           (size_t)spec->contact_pair_change_count * sizeof(**changes));
+    *count = spec->contact_pair_change_count;
+    return CCX_OK;
 }
 
 /*
@@ -650,6 +680,12 @@ static int snapshot_second_nlgeom_step(CcxParserState *state)
                (size_t)spec->element_change_count *
                    sizeof(*spec->second_element_changes));
         spec->second_element_change_count = spec->element_change_count;
+    }
+    status = copy_contact_pair_changes(
+        spec, &spec->second_contact_pair_changes,
+        &spec->second_contact_pair_change_count, state->error);
+    if (status != CCX_OK) {
+        return status;
     }
     return CCX_OK;
 }
@@ -777,6 +813,12 @@ static int snapshot_nlgeom_extra_step(CcxParserState *state, int slot)
                (size_t)spec->element_change_count *
                    sizeof(*snapshot->element_changes));
         snapshot->element_change_count = spec->element_change_count;
+    }
+    status = copy_contact_pair_changes(
+        spec, &snapshot->contact_pair_changes,
+        &snapshot->contact_pair_change_count, state->error);
+    if (status != CCX_OK) {
+        return status;
     }
     return CCX_OK;
 }
@@ -931,6 +973,7 @@ static int snapshot_preload(CcxParserState *state)
     spec->preload_print.node_file_pu = spec->node_file_pu;
     spec->preload_print.node_file_v = spec->node_file_v;
     spec->preload_print.node_file_frequency = spec->node_file_frequency;
+    spec->preload_print.node_file_explicit = spec->node_file_explicit;
     memcpy(spec->preload_print.node_file_nset, spec->node_file_nset,
            sizeof(spec->preload_print.node_file_nset));
     spec->preload_print.el_file_s = spec->el_file_s;
@@ -1006,6 +1049,12 @@ static int snapshot_preload(CcxParserState *state)
                (size_t)spec->element_change_count *
                    sizeof(*spec->preload_element_changes));
         spec->preload_element_change_count = spec->element_change_count;
+    }
+    status = copy_contact_pair_changes(
+        spec, &spec->preload_contact_pair_changes,
+        &spec->preload_contact_pair_change_count, state->error);
+    if (status != CCX_OK) {
+        return status;
     }
     spec->preload_print.step_time = spec->step_time;
     spec->has_preload = 1;
@@ -1125,6 +1174,7 @@ static void reset_second_step_requests(CcxParserState *state)
     spec->node_file_pu = 0;
     spec->node_file_v = 0;
     spec->node_file_frequency = 1;
+    spec->node_file_explicit = 0;
     spec->node_file_nset[0] = '\0';
     spec->el_file_s = 0;
     spec->el_file_section_forces = 0;
@@ -1366,9 +1416,10 @@ static int validate_nlgeom_static_common(CcxParserState *state)
                       "几何非线性静力不支持模型变更或初始塑性应变");
         return state->error->code;
     }
-    if (spec->preload_temperature_count > 0 ||
-        spec->second_temperature_count > 0 ||
-        spec->temperature_count > 0) {
+    if ((spec->preload_temperature_count > 0 ||
+         spec->second_temperature_count > 0 ||
+         spec->temperature_count > 0) &&
+        model->contact_pair_count <= 0) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                       "几何非线性静力不支持温度载荷");
         return state->error->code;
@@ -1642,7 +1693,10 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
                       "嵌套的 *STEP 无效");
         return state->error->code;
     }
-    if (state->spec->contact_pair_change_count > 0) {
+    if (state->spec->contact_pair_change_count > 0 &&
+        !(state->spec->has_static && state->spec->nlgeom &&
+          state->spec->step_count < 5 &&
+          state->model->contact_pair_count > 0)) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                       "含 *MODEL CHANGE 的分析步后暂不支持继续下一个分析步");
         return state->error->code;

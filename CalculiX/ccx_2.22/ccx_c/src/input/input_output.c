@@ -939,6 +939,7 @@ int handle_node_file(CcxParserState *state, const CcxKeyword *keyword)
         }
     }
     state->node_file_seen = 1;
+    state->spec->node_file_explicit = 1;
     begin_block(state, BLOCK_NODE_FILE);
     return CCX_OK;
 }

@@ -43,6 +43,9 @@ int contact_s2s_assemble_pair(CcxContactWorkspace *workspace,
                               CcxContactForceSink force_sink,
                               CcxContactEntrySink entry_sink,
                               void *sink_context, CcxError *error);
+int contact_s2s_prepare_ramp(CcxContactWorkspace *workspace,
+                             CcxContactPairCache *cache,
+                             const double *u_global, CcxError *error);
 int contact_project_surface(const CcxSurface *surface, const CcxModel *model, const double *u_global, const double point[3], CcxContactProjection *projection, CcxError *error);
 int contact_validate_surface(const CcxModel *model, const CcxSurface *surface, int is_master, CcxError *error);
 int contact_surface_planar_dimension(const CcxModel *model, const CcxSurface *surface, int *planar, int *axisymmetric, int *determined, CcxError *error);

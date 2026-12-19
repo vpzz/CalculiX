@@ -604,3 +604,10 @@
 - 变更数据：`*CHANGE SURFACE BEHAVIOR` 之后必须紧跟 `*SURFACE BEHAVIOR`，沿用既有 `PRESSURE-OVERCLOSURE=LINEAR/HARD/EXPONENTIAL/TIED/TABULAR` 与对应数据行规则；`*CHANGE FRICTION` 之后必须紧跟 `*FRICTION`，数据行为 `摩擦系数[,切向罚刚度]`（系数正有限、刚度非负）；缺失后续关键字、缺数据行、非法字段/数值、未知行为或没有 `*CHANGE` 而在步内直接写 `*SURFACE BEHAVIOR`/`*FRICTION` 明确报错；解析只保存变更记录（含 TABULAR 表格点深拷贝），不修改模型原始相互作用。
 - 生效语义：变更记录按分析步号保存在分析请求中，在第二步至第五步几何非线性静力求解时逐步按解析顺序累积应用（当前步及后续步持续生效，直到再次变更）；允许与用户 `*EQUATION` 共存（不与 `*MPC,DIST` 混合且方程不引用非零指定位移自由度），`fricloop` 四步接触+方程序列接入并通过官方比较；与 `*MODEL CHANGE,TYPE=ELEMENT`、`*CHANGE SOLID SECTION`、`*INITIAL STRAIN INCREASE` 等元素/截面模型变更组合明确拒绝。
 - 多步接触延续：两步至五步 NLGEOM 接触求解允许接触对/相互作用并与接触状态跨步快照配合；绑定 `*TIE`、材料非线性、温度、振幅、预紧、变换、刚性体、耦合、C3D8I、二维/非实体及混合分析仍明确拒绝；`*CONTACT FILE` 请求纳入预载打印快照并作为文件输出独立类别跨步继承。
+
+## 阶段151 多步接触对模型变更与温度/热膨胀关键字更新
+
+- `*MODEL CHANGE,TYPE=CONTACT PAIR,REMOVE/ADD`：仅在两步至五步 `*STEP,NLGEOM` `*STATIC` 分析步（且模型已定义 `*CONTACT PAIR`）内接受，单步/非 NLGEOM/线性频率以外分析步/超过五步/步外或步后明确报错；数据行严格为 `从面,主面` 两字段（空面/未知面/反向主从/未知接触对报错）；同一分析步同一接触对不得重复或冲突，不得与 `TYPE=ELEMENT`、`*CHANGE SURFACE BEHAVIOR`/`*CHANGE FRICTION` 同一步或同序列混用（跨步元素变更也在最终校验拒绝）；频率/扰动频率步既有解析与同对顺序记录语义不变。
+- `*INITIAL CONDITIONS,TYPE=TEMPERATURE` / `*TEMPERATURE` / `*EXPANSION`：多步 NLGEOM 三维实体常值各向同性线弹性接触模型接受步前初始温度、步内节点/集合温度目标（可部分定义并在后续步保持未重定义节点温度）与常值各向同性热膨胀（零热膨胀与非零常值均接受，`ZERO` 参考温度沿用）；温度相关热膨胀/弹性、塑性/蠕变/超弹性等材料非线性、非三维实体/二维/壳梁、C3D8I 等组合仍明确拒绝；`*TEMPERATURE` 步内位置、数据行 2 字段与节点/集合存在性校验沿用既有规则。
+- `*NODE FILE`：静态多步 NLGEOM 接触步中允许显式空数据块（重置本步节点文件请求并按步显式标记抑制继承，匹配 `contact2` 第二分析步空 `*NODE FILE`），非静态/模态空块仍按原规则报错；`*NODE PRINT,FREQUENCY=n` 在多步 NLGEOM 逐增量 DAT 输出中按频率筛选（末增量必输出），`contact2` 第 2 步仅输出最终时间块。
+- 输出/比较：多步 NLGEOM DAT 逐增量标题/时间/节点集输出与 FRD 步块保持既有格式；新增比较分支按 STEP/time 匹配 DAT 位移块并比较节点集（大小写不敏感）、节点行数值与空块，本次接触对位移容差为 contact13/contact14 `disp_rel 2e-3/abs 1e-3`、contact2 `disp_rel 2e-3/abs 2e-3`，既有算例容差与逻辑未改。

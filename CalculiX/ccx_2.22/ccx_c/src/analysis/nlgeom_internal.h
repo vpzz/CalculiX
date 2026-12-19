@@ -115,6 +115,7 @@ typedef struct CcxNlWorkspace {
     double *prescribed_global;              /* 各整体自由度的指定位移参考值。 */
     ccx_int *prescribed_amplitude;          /* 各整体自由度的振幅索引，-1 表示无振幅。 */
     double *temperature_target;             /* 各节点目标温度。 */
+    double *temperature_start;              /* 各节点分析步起始总温度。 */
     double *temperature_change;             /* 各节点当前温度相对初始温度的变化。 */
     double *temperature_total;              /* 各节点当前总温度。 */
     int has_temperature;                    /* 是否读取了节点温度目标。 */
@@ -166,7 +167,8 @@ typedef struct CcxNlContactSink {
 /* 模块内部跨文件函数声明。 */
 int nl_resolve_dependent_dof(const CcxModel *model, ccx_int dof, const ccx_int *dep_equation, const ccx_int *free_index, const unsigned char *active, const unsigned char *fixed, NlDofExpansion *expansions, unsigned char *state, CcxError *error);
 int nl_workspace_init(CcxNlWorkspace *workspace, const CcxModel *model,
-                      const CcxAnalysisSpec *spec, CcxError *error);
+                      const CcxAnalysisSpec *spec,
+                      const double *temperature_start, CcxError *error);
 void nl_workspace_free(CcxNlWorkspace *workspace);
 int nl_solve_increment(CcxNlWorkspace *workspace, double target_time,
                        const double *start_u, double *out_u,
@@ -200,10 +202,26 @@ int nl_run_analysis_step(
     const double *dload_baseline,
     const CcxElementChange *changes, ccx_int change_count,
     NlInitialStrainMap *strain_map, CcxContactStateStore *contact_store,
+    const unsigned char *pair_disabled,
+    const unsigned char *pair_ramp,
+    const double *temperature_start,
     CcxError *error);
 int nl_validate_nlgeom_sequence_model(const CcxModel *model,
                                       const CcxAnalysisSpec *spec,
                                       int step_count, CcxError *error);
+int nl_apply_contact_pair_changes(const CcxModel *model,
+                                  unsigned char *pair_disabled,
+                                  const CcxContactPairChange *changes,
+                                  ccx_int change_count, CcxError *error);
+int nl_build_contact_pair_ramp(const CcxModel *model,
+                               unsigned char *pair_ramp,
+                               const CcxContactPairChange *changes,
+                               ccx_int change_count, CcxError *error);
+int nl_temperature_state_init(const CcxModel *model, double **state,
+                              CcxError *error);
+void nl_temperature_state_advance(double *state,
+                                  const CcxTemperatureEntry *temperatures,
+                                  ccx_int temperature_count);
 int nl_resolve_pretension_dependencies(const CcxModel *model, const ccx_int *dep_equation, const ccx_int *free_index, const unsigned char *active, const unsigned char *fixed, NlDofExpansion *expansions, CcxError *error);
 void nl_element_global_dofs(const CcxElement *element, ccx_int *global_dof);
 void nl_mat3_vec(double matrix[3][3], const double vector[3], double result[3]);

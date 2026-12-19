@@ -443,7 +443,6 @@ static int finish_block(CcxParserState *state)
     case BLOCK_ELSET:
     case BLOCK_BOUNDARY:
     case BLOCK_CLOAD:
-    case BLOCK_NODE_FILE:
     case BLOCK_EL_FILE:
     case BLOCK_DLOAD:
     case BLOCK_DSLOAD:
@@ -455,6 +454,16 @@ static int finish_block(CcxParserState *state)
     case BLOCK_NODAL_THICKNESS:
     case BLOCK_DENSITY:
         if (state->block_data_count == 0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "关键字 %s 缺少数据行", state->last_keyword);
+            status = state->error->code;
+        }
+        break;
+    case BLOCK_NODE_FILE:
+        if (state->block_data_count == 0 &&
+            !(state->spec->has_static && state->spec->nlgeom &&
+              state->spec->preload_from_static &&
+              state->model->contact_pair_count > 0)) {
             ccx_error_set(state->error, CCX_ERR_INPUT, line,
                           "关键字 %s 缺少数据行", state->last_keyword);
             status = state->error->code;
@@ -945,6 +954,10 @@ static int finish_block(CcxParserState *state)
         status = state->error->code;
     }
     if (status == CCX_OK && state->block == BLOCK_NODE_FILE &&
+        !(state->block_data_count == 0 &&
+          state->spec->has_static && state->spec->nlgeom &&
+          state->spec->preload_from_static &&
+          state->model->contact_pair_count > 0) &&
         !state->spec->node_file_u && !state->spec->node_file_rot &&
         !state->spec->node_file_nt && !state->spec->node_file_rf &&
         !state->spec->node_file_pu && !state->spec->node_file_v) {
@@ -2030,6 +2043,116 @@ static int validate_contact_behavior_changes(CcxParserState *state)
 }
 
 /*
+ * 校验接触对模型变更在两步至五步几何非线性静力序列中的最终结构：
+ * 各步快照中的接触对变更必须属于同一序列、接触对索引有效且同一步同一
+ * 接触对不重复；不得与元素模型变更、接触行为/摩擦变更或截面/初始应变
+ * 变更混用。频率/扰动频率分析步的既有接触对变更语义保持不变。
+ * state：解析器状态。
+ * 返回值：合法返回 CCX_OK，否则返回相应错误码。
+ */
+static int validate_contact_pair_changes(CcxParserState *state)
+{
+    CcxAnalysisSpec *spec = state->spec;
+    CcxModel *model = state->model;
+    const CcxContactPairChange *arrays[5];
+    ccx_int counts[5];
+    ccx_int snapshot_changes = 0;
+    int array_count = 0;
+    int multi_step_nlgeom;
+    int a;
+
+    arrays[array_count] = spec->preload_contact_pair_changes;
+    counts[array_count] = spec->preload_contact_pair_change_count;
+    snapshot_changes += counts[array_count];
+    ++array_count;
+    arrays[array_count] = spec->second_contact_pair_changes;
+    counts[array_count] = spec->second_contact_pair_change_count;
+    snapshot_changes += counts[array_count];
+    ++array_count;
+    arrays[array_count] = spec->nlgeom_extra_steps[0].contact_pair_changes;
+    counts[array_count] =
+        spec->nlgeom_extra_steps[0].contact_pair_change_count;
+    snapshot_changes += counts[array_count];
+    ++array_count;
+    arrays[array_count] = spec->nlgeom_extra_steps[1].contact_pair_changes;
+    counts[array_count] =
+        spec->nlgeom_extra_steps[1].contact_pair_change_count;
+    snapshot_changes += counts[array_count];
+    ++array_count;
+    arrays[array_count] = spec->contact_pair_changes;
+    counts[array_count] = spec->contact_pair_change_count;
+    ++array_count;
+    if (snapshot_changes + spec->contact_pair_change_count <= 0) {
+        return CCX_OK;
+    }
+    if (spec->has_frequency && snapshot_changes == 0) {
+        return CCX_OK;
+    }
+    multi_step_nlgeom =
+        (spec->static_two_step_nlgeom || spec->static_three_step_nlgeom ||
+         spec->static_four_step_nlgeom || spec->static_five_step_nlgeom)
+            ? 1
+            : 0;
+    if (!multi_step_nlgeom || !spec->has_static || !spec->nlgeom ||
+        !spec->preload_nlgeom || !spec->preload_from_static ||
+        spec->step_count < 2 || spec->step_count > 5) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "MODEL CHANGE,TYPE=CONTACT PAIR 仅支持两步至五步"
+                      "几何非线性静力分析序列");
+        return state->error->code;
+    }
+    if (model->contact_pair_count <= 0) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "接触对模型变更需要定义 *CONTACT PAIR");
+        return state->error->code;
+    }
+    if (spec->preload_element_change_count > 0 ||
+        spec->second_element_change_count > 0 ||
+        spec->element_change_count > 0 ||
+        spec->nlgeom_extra_steps[0].element_change_count > 0 ||
+        spec->nlgeom_extra_steps[1].element_change_count > 0 ||
+        spec->solid_section_change_count > 0 ||
+        spec->initial_strain_increase_count > 0 ||
+        spec->contact_behavior_change_count > 0) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "接触对模型变更不能与元素、截面、初始应变或接触行为/"
+                      "摩擦模型变更混用");
+        return state->error->code;
+    }
+    for (a = 0; a < array_count; ++a) {
+        ccx_int i;
+        ccx_int j;
+
+        if (counts[a] <= 0) {
+            continue;
+        }
+        if (arrays[a] == NULL) {
+            ccx_error_set(state->error, CCX_ERR_MODEL, state->line,
+                          "接触对模型变更记录数组为空");
+            return state->error->code;
+        }
+        for (i = 0; i < counts[a]; ++i) {
+            if (arrays[a][i].pair_index < 0 ||
+                arrays[a][i].pair_index >= model->contact_pair_count) {
+                ccx_error_set(state->error, CCX_ERR_MODEL, state->line,
+                              "接触对模型变更引用了不存在的接触对索引");
+                return state->error->code;
+            }
+            for (j = i + 1; j < counts[a]; ++j) {
+                if (arrays[a][j].pair_index ==
+                    arrays[a][i].pair_index) {
+                    ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                                  "同一分析步对同一接触对重复或冲突指定 "
+                                  "*MODEL CHANGE");
+                    return state->error->code;
+                }
+            }
+        }
+    }
+    return CCX_OK;
+}
+
+/*
  * 在输入结束时检查模型语义和当前实现必需的分析步结构。
  * state：解析器状态。
  * 返回值：完整有效返回 CCX_OK，否则返回相应错误码。
@@ -2040,6 +2163,9 @@ static int validate_final_state(CcxParserState *state)
     int has_mohr = 0;
 
     if (validate_contact_behavior_changes(state) != CCX_OK) {
+        return state->error->code;
+    }
+    if (validate_contact_pair_changes(state) != CCX_OK) {
         return state->error->code;
     }
     if (ccx_model_expand_incompatible_nodes(state->model,
@@ -2123,12 +2249,6 @@ static int validate_final_state(CcxParserState *state)
     if (!state->spec->has_step) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "输入缺少 *STEP");
-        return state->error->code;
-    }
-    if (state->spec->contact_pair_change_count > 0 &&
-        !state->spec->has_frequency) {
-        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "MODEL CHANGE 仅支持频率/扰动频率分析步");
         return state->error->code;
     }
     if (state->spec->preload_element_change_count > 0 ||

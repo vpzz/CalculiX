@@ -289,6 +289,7 @@ typedef struct CcxPreloadPrintSpec {
     int node_file_pu;                           /* 预载步 *NODE FILE 幅值相位请求。 */
     int node_file_v;                            /* 预载步 *NODE FILE 速度请求。 */
     int node_file_frequency;                    /* 预载步 *NODE FILE 输出频率。 */
+    int node_file_explicit;                     /* 预载步是否显式出现 *NODE FILE。 */
     char node_file_nset[CCX_NAME_MAX];          /* 预载步 *NODE FILE 节点集合过滤。 */
     int el_file_s;                              /* 预载步 *EL FILE 应力请求。 */
     int el_file_section_forces;                 /* 预载步 *EL FILE 截面力请求。 */
@@ -474,6 +475,8 @@ typedef struct CcxNlgeomStepSnapshot {
     CcxPreloadPrintSpec print;                 /* 本步 DAT/文件打印请求快照。 */
     CcxElementChange *element_changes;         /* 本步元素模型变更记录。 */
     ccx_int element_change_count;              /* 元素模型变更数量。 */
+    CcxContactPairChange *contact_pair_changes; /* 本步接触对模型变更记录。 */
+    ccx_int contact_pair_change_count;         /* 本步接触对模型变更数量。 */
 } CcxNlgeomStepSnapshot;
 
 typedef struct CcxAnalysisSpec {
@@ -524,6 +527,10 @@ typedef struct CcxAnalysisSpec {
     size_t element_change_capacity;             /* 当前步元素模型变更记录容量。 */
     CcxElementChange *preload_element_changes;  /* 第一分析步元素模型变更快照。 */
     ccx_int preload_element_change_count;       /* 第一分析步元素模型变更数量。 */
+    CcxContactPairChange *preload_contact_pair_changes; /* 第一分析步接触对模型变更快照。 */
+    ccx_int preload_contact_pair_change_count;  /* 第一分析步接触对模型变更数量。 */
+    CcxContactPairChange *second_contact_pair_changes; /* 第二分析步接触对模型变更快照。 */
+    ccx_int second_contact_pair_change_count;   /* 第二分析步接触对模型变更数量。 */
 
     int node_file_u;                            /* 是否输出节点位移到 FRD。 */
     int node_file_rot;                          /* 是否输出节点转角到 FRD。 */
@@ -729,6 +736,7 @@ typedef struct CcxAnalysisSpec {
 
     int node_file_v;                            /* 是否输出节点速度到 FRD。 */
     int node_file_frequency;                    /* 节点文件输出间隔；模态每 n 阶、稳态每 n 个频率点，0 关闭。 */
+    int node_file_explicit;                     /* 当前步是否显式出现 *NODE FILE（空块也重置请求）。 */
     int node_print_v;                           /* 是否在 DAT 打印节点速度。 */
     int el_file_ener;                           /* 是否输出单元应变能到 FRD。 */
     int el_file_frequency;                      /* 单元文件输出间隔；模态每 n 阶、稳态每 n 个频率点，0 关闭。 */

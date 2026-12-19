@@ -183,6 +183,9 @@ int ccx_analyze_geometric_static_three_step(const CcxModel *model,
     double *dload_baseline = NULL;
     double *prescribed_start = NULL;
     unsigned char *element_states = NULL;
+    unsigned char *pair_disabled = NULL;
+    unsigned char *pair_ramp = NULL;
+    double *temperature_state = NULL;
     CcxElement *elements = NULL;
     CcxSurfaceInteraction *first_interactions = NULL;
     CcxSurfaceInteraction *second_interactions = NULL;
@@ -224,6 +227,33 @@ int ccx_analyze_geometric_static_three_step(const CcxModel *model,
     status = nl_initial_strain_map_init(model, &strain_map, error);
     if (status != CCX_OK) {
         free(element_states);
+        return status;
+    }
+    pair_disabled = (unsigned char *)calloc(
+        model->contact_pair_count > 0
+            ? (size_t)model->contact_pair_count
+            : 1,
+        sizeof(*pair_disabled));
+    pair_ramp = (unsigned char *)calloc(
+        model->contact_pair_count > 0
+            ? (size_t)model->contact_pair_count
+            : 1,
+        sizeof(*pair_ramp));
+    if (pair_disabled == NULL || pair_ramp == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "分配三步接触对禁用或激活状态数组失败");
+        free(pair_disabled);
+        free(pair_ramp);
+        free(element_states);
+        nl_initial_strain_map_free(&strain_map);
+        return error->code;
+    }
+    status = nl_temperature_state_init(model, &temperature_state, error);
+    if (status != CCX_OK) {
+        free(pair_disabled);
+        free(pair_ramp);
+        free(element_states);
+        nl_initial_strain_map_free(&strain_map);
         return status;
     }
     dist_index = CCX_INDEX_NONE;
@@ -300,6 +330,18 @@ int ccx_analyze_geometric_static_three_step(const CcxModel *model,
     first_spec.temperatures = spec->preload_temperatures;
     first_spec.temperature_count = spec->preload_temperature_count;
     first_spec.temperature_capacity = spec->preload_temperature_capacity;
+    first_spec.contact_pair_change_count = 0;
+    status = nl_apply_contact_pair_changes(
+        model, pair_disabled, spec->preload_contact_pair_changes,
+        spec->preload_contact_pair_change_count, error);
+    if (status == CCX_OK) {
+        status = nl_build_contact_pair_ramp(
+            model, pair_ramp, spec->preload_contact_pair_changes,
+            spec->preload_contact_pair_change_count, error);
+    }
+    if (status != CCX_OK) {
+        goto cleanup;
+    }
     status = ccx_analysis_build_step_interactions(
         model, spec, 1, &first_interactions, &first_interaction_count, error);
     if (status != CCX_OK) {
@@ -313,7 +355,8 @@ int ccx_analyze_geometric_static_three_step(const CcxModel *model,
         &first_model, &first_spec, has_dist, definition, first, prev_u,
         &dist_active, &dist_force, NULL, NULL, NULL,
         spec->preload_element_changes, spec->preload_element_change_count,
-        &strain_map, &contact_store, error);
+        &strain_map, &contact_store, pair_disabled, pair_ramp, temperature_state,
+        error);
     ccx_analysis_free_step_interactions(first_interactions,
                                         first_interaction_count);
     first_interactions = NULL;
@@ -322,6 +365,9 @@ int ccx_analyze_geometric_static_three_step(const CcxModel *model,
     if (status != CCX_OK) {
         goto cleanup;
     }
+    nl_temperature_state_advance(
+        temperature_state, spec->preload_temperatures,
+        spec->preload_temperature_count);
 
     /* 第二分析步：使用第二分析步快照并从第一分析步末位移继续。 */
     second_model = *model;
@@ -369,6 +415,18 @@ int ccx_analyze_geometric_static_three_step(const CcxModel *model,
     second_spec.temperatures = spec->second_temperatures;
     second_spec.temperature_count = spec->second_temperature_count;
     second_spec.temperature_capacity = spec->second_temperature_capacity;
+    second_spec.contact_pair_change_count = 0;
+    status = nl_apply_contact_pair_changes(
+        model, pair_disabled, spec->second_contact_pair_changes,
+        spec->second_contact_pair_change_count, error);
+    if (status == CCX_OK) {
+        status = nl_build_contact_pair_ramp(
+            model, pair_ramp, spec->second_contact_pair_changes,
+            spec->second_contact_pair_change_count, error);
+    }
+    if (status != CCX_OK) {
+        goto cleanup;
+    }
     status = ccx_analysis_build_step_interactions(
         model, spec, 2, &second_interactions, &second_interaction_count,
         error);
@@ -405,7 +463,8 @@ int ccx_analyze_geometric_static_three_step(const CcxModel *model,
         &dist_active, &dist_force, load_baseline, prescribed_start,
         dload_baseline,
         spec->second_element_changes, spec->second_element_change_count,
-        &strain_map, &contact_store, error);
+        &strain_map, &contact_store, pair_disabled, pair_ramp, temperature_state,
+        error);
     ccx_analysis_free_step_interactions(second_interactions,
                                         second_interaction_count);
     second_interactions = NULL;
@@ -420,6 +479,9 @@ int ccx_analyze_geometric_static_three_step(const CcxModel *model,
     if (status != CCX_OK) {
         goto cleanup;
     }
+    nl_temperature_state_advance(
+        temperature_state, spec->second_temperatures,
+        spec->second_temperature_count);
 
     /* 第三分析步：使用当前模型载荷/边界与元素模型变更从第二分析步末继续。 */
     third_model = *model;
@@ -440,6 +502,18 @@ int ccx_analyze_geometric_static_three_step(const CcxModel *model,
     third_spec.output_step_number = 3;
     third_spec.nlgeom = 1;
     third_spec.step_time = spec->static_time_period;
+    third_spec.contact_pair_change_count = 0;
+    status = nl_apply_contact_pair_changes(
+        model, pair_disabled, spec->contact_pair_changes,
+        spec->contact_pair_change_count, error);
+    if (status == CCX_OK) {
+        status = nl_build_contact_pair_ramp(
+            model, pair_ramp, spec->contact_pair_changes,
+            spec->contact_pair_change_count, error);
+    }
+    if (status != CCX_OK) {
+        goto cleanup;
+    }
     status = ccx_analysis_build_step_interactions(
         model, spec, 3, &third_interactions, &third_interaction_count,
         error);
@@ -474,7 +548,7 @@ int ccx_analyze_geometric_static_three_step(const CcxModel *model,
         &dist_active, &dist_force, load_baseline, prescribed_start,
         dload_baseline,
         spec->element_changes, spec->element_change_count, &strain_map,
-        &contact_store, error);
+        &contact_store, pair_disabled, pair_ramp, temperature_state, error);
     ccx_analysis_free_step_interactions(third_interactions,
                                         third_interaction_count);
     third_interactions = NULL;
@@ -487,6 +561,9 @@ cleanup:
     ccx_analysis_free_step_interactions(third_interactions,
                                         third_interaction_count);
     ccx_contact_state_store_free(&contact_store);
+    free(pair_disabled);
+    free(pair_ramp);
+    free(temperature_state);
     free(elements);
     free(load_baseline);
     free(dload_baseline);

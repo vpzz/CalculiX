@@ -1985,6 +1985,61 @@ int write_dat_nlgeom_increments(const CcxModel *model,
 {
     ccx_int k;
     int status;
+    double frequency = 0.0;
+    long long integer_frequency;
+    int printed_any = 0;
+
+    if (spec->node_print_u || spec->node_print_rot ||
+        spec->node_print_nt || spec->node_print_rf || spec->node_print_v) {
+        if (spec->node_print_frequency > 0.0 &&
+            (frequency <= 0.0 ||
+             spec->node_print_frequency < frequency)) {
+            frequency = spec->node_print_frequency;
+        }
+    }
+    if (spec->el_print_s || spec->el_print_e || spec->el_print_me ||
+        spec->el_print_peeq || spec->el_print_cent ||
+        spec->el_print_coord || spec->el_print_ener ||
+        spec->el_print_else || spec->el_print_evol ||
+        spec->el_print_totals) {
+        if (spec->el_print_frequency > 0.0 &&
+            (frequency <= 0.0 ||
+             spec->el_print_frequency < frequency)) {
+            frequency = spec->el_print_frequency;
+        }
+    }
+    if (spec->contact_print_cdis || spec->contact_print_cstr ||
+        spec->contact_print_cels || spec->contact_print_cnum ||
+        spec->contact_print_cf || spec->contact_print_cfn ||
+        spec->contact_print_cfs) {
+        if (spec->contact_print_frequency > 0.0 &&
+            (frequency <= 0.0 ||
+             spec->contact_print_frequency < frequency)) {
+            frequency = spec->contact_print_frequency;
+        }
+    }
+    {
+        ccx_int request_index;
+
+        for (request_index = 0;
+             request_index < spec->node_print_request_count;
+             ++request_index) {
+            double request_frequency =
+                spec->node_print_requests[request_index].frequency;
+
+            if (request_frequency > 0.0 &&
+                (frequency <= 0.0 || request_frequency < frequency)) {
+                frequency = request_frequency;
+            }
+        }
+    }
+    if (frequency <= 0.0) {
+        frequency = 1.0;
+    }
+    integer_frequency = (long long)(frequency + 0.5);
+    if (integer_frequency < 1) {
+        integer_frequency = 1;
+    }
 
     if (result->nl_snapshot_count <= 0 || result->nl_snapshots == NULL ||
         result->nl_snapshot_times == NULL) {
@@ -1997,14 +2052,20 @@ int write_dat_nlgeom_increments(const CcxModel *model,
     for (k = 0; k < result->nl_snapshot_count; ++k) {
         CcxAnalysisSpec local = *spec;
 
+        if (k != result->nl_snapshot_count - 1 &&
+            integer_frequency > 1 &&
+            ((long long)k + 1) % integer_frequency != 0) {
+            continue;
+        }
         local.output_step_number = step_number;
         local.step_time = time_offset + result->nl_snapshot_times[k];
         status = write_dat_file_core(
             model, &local, &result->nl_snapshots[k], file, error, 0,
-            (k == 0) ? 1 : 0, 1, step_number, k + 1);
+            printed_any ? 0 : 1, 1, step_number, k + 1);
         if (status != CCX_OK) {
             return status;
         }
+        printed_any = 1;
     }
     return CCX_OK;
 }

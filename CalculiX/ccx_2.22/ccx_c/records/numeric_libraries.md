@@ -1092,3 +1092,9 @@
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；初始应力等效载荷、应力结果叠加、单步校验与解析均使用既有 SPOOLES 稀疏求解与 C 标准库（`math.h`/`stdlib.h`/`string.h`/`ctype.h`），比较脚本仅使用 Python 标准库；新增生产源 `src/model/model_initial_stress.c`（226 行）与 `src/input/input_initial_stress.c`（91 行）。
 - 内存与所有权：`CcxModel` 新增 `initial_stresses` 动态数组（`CcxInitialStress`）及 `initial_stress_count/capacity/defined`，由 `ccx_model_set_initial_stress` 按需 `realloc` 扩展并在 `ccx_model_free` 释放；定位/稠密提取接口只读模型、不引入额外堆内存；初始应力阵列在静力装配与结果收集中使用栈上 `27*6` double 临时数组；`ccx_solid_initial_stress_load` 与 `ccx_solid_integration_results_initial_stress` 不持有动态所有权；索引/计数 64 位整数、实数 double、字节数 `size_t`，容量扩展检查 `SIZE_MAX` 溢出。
 - 阶段150 未新增外部数值库（仅沿用 SPOOLES/ARPACK）；新增 `src/analysis/contact_change.c`（186 行）按步深拷贝相互作用及表格点并顺序应用变更，`src/contact/contact_state.c`（189 行）分配/复制/释放跨步接触状态存储，`src/input/input_contact_change.c`（248 行）管理解析器接触变更暂存及表格点；`CcxAnalysisSpec.contact_behavior_changes` 及每记录 `tabular_points` 在 `ccx_analysis_spec_free` 释放，`CcxContactStateStore` 由调用步驱动释放，解析器暂存在错误/结束清理；`contact_fill_result`、快照结果与步骤模型浅拷贝所有权遵循既有约定；索引/计数 64 位整数、实数 double、字节数 `size_t`，`realloc` 扩容检查 `SIZE_MAX` 溢出；新增 Python 比较脚本仅使用标准库，单文件 270 行。
+
+## 阶段151 数值库与内存
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；仍仅使用既有 SPOOLES/ARPACK 与 C 标准库（`math.h`/`stdlib.h`/`string.h`）；比较脚本仅使用 Python 标准库。
+- 内存与所有权：`CcxAnalysisSpec` 新增接触对模型变更快照数组 `preload_contact_pair_changes`/`second_contact_pair_changes` 与 `CcxNlgeomStepSnapshot.contact_pair_changes`/count，均由 `ccx_analysis_spec_free` 释放；工作区新增 `temperature_start` 数组由 `nl_workspace_free` 释放，多步求解新增 `pair_disabled`/`pair_ramp`/`temperature_state` 临时数组在成功/错误路径释放；接触缓存新增 `slave_ramp_start_gap` 由 `ccx_contact_workspace_free` 释放，`CcxContactPatch.ramp_start_gap` 随积分片数组管理；`CcxPreloadPrintSpec`/`CcxAnalysisSpec` 新增 `node_file_explicit` 标量；所有索引/计数 64 位整数、实数 double、字节数 `size_t`，`realloc` 扩容检查 `SIZE_MAX` 溢出。
+- 比较脚本扩展保持仅标准库，单文件仍低于既有规模限制。

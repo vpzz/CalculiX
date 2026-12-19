@@ -59,6 +59,7 @@ void ccx_contact_workspace_free(CcxContactWorkspace *workspace)
             free(workspace->pairs[i].slave_nodes);
             free(workspace->pairs[i].slave_areas);
             free(workspace->pairs[i].slave_gap_shift);
+            free(workspace->pairs[i].slave_ramp_start_gap);
             free(workspace->pairs[i].committed);
             free(workspace->pairs[i].trial);
             free(workspace->pairs[i].patches);
@@ -95,6 +96,7 @@ int ccx_contact_workspace_build(CcxContactWorkspace *workspace,
     workspace->model = model;
     workspace->finite_sliding = finite_sliding ? 1 : 0;
     workspace->tie_stiffness = tie_stiffness;
+    workspace->contact_ramp_fraction = 1.0;
     if (model->contact_pair_count > 0) {
         workspace->pairs = (CcxContactPairCache *)calloc(
             (size_t)model->contact_pair_count, sizeof(*workspace->pairs));
@@ -115,6 +117,7 @@ int ccx_contact_workspace_build(CcxContactWorkspace *workspace,
         cache->slave_surface = &model->surfaces[pair->slave_surface];
         cache->master_surface = &model->surfaces[pair->master_surface];
         cache->disabled = 0;
+        cache->activation_ramp = 0;
         cache->tie_index = -1;
         {
             int master_planar = 0;
@@ -1376,6 +1379,131 @@ int ccx_contact_workspace_set_pair_disabled(CcxContactWorkspace *workspace,
 }
 
 /*
+ * 计算节点-面接触对单个从节点在给定位移下的法向间隙（含初始间隙调整）。
+ * workspace：接触工作区；cache：接触对缓存；slave_index：从节点序号；
+ * u_global：整体位移；gap：输出法向间隙；error：错误对象。
+ * 返回值：成功返回 CCX_OK，投影失败返回相应错误码。
+ */
+static int contact_node_start_gap(const CcxContactWorkspace *workspace,
+                                  const CcxContactPairCache *cache,
+                                  ccx_int slave_index,
+                                  const double *u_global, double *gap,
+                                  CcxError *error)
+{
+    const CcxModel *model = workspace->model;
+    ccx_int slave_node = cache->slave_nodes[slave_index];
+    CcxContactProjection projection;
+    double slave_position[3];
+    double master_position[3];
+    double master_displacement[3] = {0.0, 0.0, 0.0};
+    int i;
+    int a;
+
+    for (a = 0; a < 3; ++a) {
+        slave_position[a] = model->nodes[slave_node].xyz[a] +
+                            u_global[(size_t)slave_node * 6 + (size_t)a];
+    }
+    if (workspace->finite_sliding) {
+        if (contact_project_surface(cache->master_surface, model, u_global,
+                                    slave_position, &projection,
+                                    error) != CCX_OK) {
+            return error->code;
+        }
+    } else {
+        const double *projection_point = slave_position;
+
+        if (!cache->dimension2) {
+            projection_point = model->nodes[slave_node].xyz;
+        }
+        if (contact_project_surface(cache->master_surface, model, NULL,
+                                    projection_point, &projection,
+                                    error) != CCX_OK) {
+            return error->code;
+        }
+    }
+    for (a = 0; a < 3; ++a) {
+        master_position[a] = projection.point[a];
+    }
+    for (i = 0; i < projection.master_node_count; ++i) {
+        ccx_int node = projection.master_nodes[i];
+
+        for (a = 0; a < 3; ++a) {
+            double displacement = u_global[(size_t)node * 6 + (size_t)a];
+
+            master_displacement[a] +=
+                projection.weights[i] * displacement;
+            if (!workspace->finite_sliding) {
+                master_position[a] +=
+                    projection.weights[i] * displacement;
+            }
+        }
+    }
+    *gap = 0.0;
+    for (a = 0; a < 3; ++a) {
+        *gap += (slave_position[a] - master_position[a]) *
+                projection.normal[a];
+    }
+    if (cache->slave_gap_shift != NULL) {
+        *gap += cache->slave_gap_shift[slave_index];
+    }
+    return CCX_OK;
+}
+
+/*
+ * 为当前步由 *MODEL CHANGE ADD 重新启用的接触对记录步起始法向间隙，
+ * 使接触间隙在分析步内按步时间线性释放（旧程序 tietol(4) 激活语义）。
+ * workspace：接触工作区；pair_index：接触对缓存索引；u_global：步起始
+ * 整体位移；error：错误对象。
+ * 返回值：成功返回 CCX_OK，索引无效或投影失败返回相应错误码。
+ */
+int ccx_contact_workspace_prepare_pair_ramp(CcxContactWorkspace *workspace,
+                                            ccx_int pair_index,
+                                            const double *u_global,
+                                            CcxError *error)
+{
+    CcxContactPairCache *cache;
+    ccx_int i;
+
+    if (workspace == NULL || pair_index < 0 ||
+        pair_index >= (ccx_int)workspace->pair_count ||
+        u_global == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "接触对激活间隙参数或索引无效");
+        return error->code;
+    }
+    cache = &workspace->pairs[pair_index];
+    cache->activation_ramp = 1;
+    if (cache->tied) {
+        return CCX_OK;
+    }
+    if (cache->surface_to_surface) {
+        return contact_s2s_prepare_ramp(workspace, cache, u_global, error);
+    }
+    if (cache->slave_count <= 0) {
+        return CCX_OK;
+    }
+    free(cache->slave_ramp_start_gap);
+    cache->slave_ramp_start_gap = (double *)calloc(
+        (size_t)cache->slave_count,
+        sizeof(*cache->slave_ramp_start_gap));
+    if (cache->slave_ramp_start_gap == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "分配接触对激活间隙数组失败");
+        return error->code;
+    }
+    for (i = 0; i < cache->slave_count; ++i) {
+        int status = contact_node_start_gap(
+            workspace, cache, i, u_global,
+            &cache->slave_ramp_start_gap[i], error);
+
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
  * 在 NLGEOM 下按当前位移构型刷新接触对的从节点代表面积。
  * workspace：接触工作区；u_global：整体位移向量；error：错误对象。
  * 对非绑定节点-面接触对（二维/轴对称及三维）在 finite_sliding
@@ -1462,6 +1590,22 @@ int ccx_contact_assemble(CcxContactWorkspace *workspace,
                           [CCX_CONTACT_LOCAL_DOFS];
             ccx_int local_node_count = 0;
             ccx_int i;
+            double gap_shift = (cache->slave_gap_shift != NULL)
+                                   ? cache->slave_gap_shift[slave_index]
+                                   : 0.0;
+
+            if (cache->activation_ramp &&
+                cache->slave_ramp_start_gap != NULL) {
+                double fraction = workspace->contact_ramp_fraction;
+
+                if (fraction < 0.0) {
+                    fraction = 0.0;
+                } else if (fraction > 1.0) {
+                    fraction = 1.0;
+                }
+                gap_shift -= cache->slave_ramp_start_gap[slave_index] *
+                             (1.0 - fraction);
+            }
 
             status = contact_evaluate_node_law(
                 workspace->model, cache->master_surface,
@@ -1473,9 +1617,7 @@ int ccx_contact_assemble(CcxContactWorkspace *workspace,
                 cache->exponential_p0, cache->exponential_c0,
                 cache->linear_epsilon, cache->linear_c0,
                 cache->tabular_points, cache->tabular_count,
-                cache->slave_gap_shift != NULL
-                    ? cache->slave_gap_shift[slave_index]
-                    : 0.0,
+                gap_shift,
                 cache->friction_enabled, cache->friction_coefficient,
                 cache->friction_stiffness,
                 workspace->symmetric_tangent,
@@ -1591,6 +1733,9 @@ int ccx_contact_fill_result(const CcxContactWorkspace *workspace,
     int slave_index;
 
     for (pair_index = 0; pair_index < workspace->pair_count; ++pair_index) {
+        if (workspace->pairs[pair_index].disabled) {
+            continue;
+        }
         total += workspace->pairs[pair_index].surface_to_surface
                      ? workspace->pairs[pair_index].patch_count
                      : workspace->pairs[pair_index].slave_count;
@@ -1610,6 +1755,9 @@ int ccx_contact_fill_result(const CcxContactWorkspace *workspace,
         const CcxContactPairCache *cache = &workspace->pairs[pair_index];
         ccx_int patch_index;
 
+        if (cache->disabled) {
+            continue;
+        }
         if (cache->surface_to_surface) {
             for (patch_index = 0; patch_index < cache->patch_count;
                  ++patch_index) {

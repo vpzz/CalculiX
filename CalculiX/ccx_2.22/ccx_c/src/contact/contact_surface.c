@@ -719,6 +719,16 @@ static int s2s_evaluate_patch(CcxContactWorkspace *workspace,
         gap += (slave_point[a] - master_position[a]) * projection.normal[a];
     }
     gap += patch->gap_shift;
+    if (cache->activation_ramp) {
+        double fraction = workspace->contact_ramp_fraction;
+
+        if (fraction < 0.0) {
+            fraction = 0.0;
+        } else if (fraction > 1.0) {
+            fraction = 1.0;
+        }
+        gap -= patch->ramp_start_gap * (1.0 - fraction);
+    }
     *trial = *committed;
     trial->face_index = projection.face_index;
     trial->slave_area = slave_area;
@@ -1003,6 +1013,75 @@ static int s2s_evaluate_patch(CcxContactWorkspace *workspace,
                 }
             }
         }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 记录面面接触对在 ADD 激活步起始构型（给定位移）下各积分片的法向间隙，
+ * 供分析步内按步时间线性释放初始过盈。
+ * workspace：接触工作区；cache：接触对缓存；u_global：步起始整体位移；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，几何或投影失败返回相应错误码。
+ */
+int contact_s2s_prepare_ramp(CcxContactWorkspace *workspace,
+                             CcxContactPairCache *cache,
+                             const double *u_global, CcxError *error)
+{
+    ccx_int patch_index;
+
+    for (patch_index = 0; patch_index < cache->patch_count; ++patch_index) {
+        CcxContactPatch *patch = &cache->patches[patch_index];
+        double slave_point[3] = {0.0, 0.0, 0.0};
+        double slave_displacement[3] = {0.0, 0.0, 0.0};
+        double slave_area = 0.0;
+        double master_position[3];
+        double master_displacement[3] = {0.0, 0.0, 0.0};
+        double gap = 0.0;
+        CcxContactProjection projection;
+        int i;
+        int a;
+        int status;
+
+        status = s2s_patch_geometry(workspace->model, cache, patch,
+                                    u_global, workspace->finite_sliding,
+                                    slave_point, slave_displacement,
+                                    &slave_area, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        if (workspace->finite_sliding) {
+            status = contact_project_surface(
+                cache->master_surface, workspace->model, u_global,
+                slave_point, &projection, error);
+        } else {
+            status = contact_project_surface(
+                cache->master_surface, workspace->model, NULL,
+                slave_point, &projection, error);
+        }
+        if (status != CCX_OK) {
+            return status;
+        }
+        for (a = 0; a < 3; ++a) {
+            master_position[a] = projection.point[a];
+        }
+        for (i = 0; i < projection.master_node_count; ++i) {
+            ccx_int node = projection.master_nodes[i];
+
+            for (a = 0; a < 3; ++a) {
+                double value = u_global[(size_t)node * 6 + (size_t)a];
+
+                master_displacement[a] += projection.weights[i] * value;
+                if (!workspace->finite_sliding) {
+                    master_position[a] += projection.weights[i] * value;
+                }
+            }
+        }
+        for (a = 0; a < 3; ++a) {
+            gap += (slave_point[a] - master_position[a]) *
+                   projection.normal[a];
+        }
+        patch->ramp_start_gap = gap + patch->gap_shift;
     }
     return CCX_OK;
 }

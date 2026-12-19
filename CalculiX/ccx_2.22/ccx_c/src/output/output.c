@@ -348,6 +348,7 @@ void apply_print_snapshot(CcxAnalysisSpec *target,
     target->node_file_pu = snapshot->node_file_pu;
     target->node_file_v = snapshot->node_file_v;
     target->node_file_frequency = snapshot->node_file_frequency;
+    target->node_file_explicit = snapshot->node_file_explicit;
     memcpy(target->node_file_nset, snapshot->node_file_nset,
            sizeof(target->node_file_nset));
     target->el_file_s = snapshot->el_file_s;
@@ -742,7 +743,7 @@ void inherit_two_step_file_requests(CcxAnalysisSpec *second,
          (second->contact_file_cdisp || second->contact_file_cstress ||
           second->contact_file_cels));
 
-    if (!node_file_has) {
+    if (!node_file_has && !second->node_file_explicit) {
         second->node_file_u = first->node_file_u;
         second->node_file_rot = first->node_file_rot;
         second->node_file_nt = first->node_file_nt;

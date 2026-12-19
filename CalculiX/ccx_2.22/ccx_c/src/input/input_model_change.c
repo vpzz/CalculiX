@@ -441,10 +441,57 @@ int validate_model_change_step(CcxParserState *state)
     if (state->spec->contact_pair_change_count <= 0) {
         return CCX_OK;
     }
-    if (!state->spec->has_frequency) {
+    if (!state->spec->has_frequency &&
+        !(state->spec->has_static && state->spec->nlgeom &&
+          !state->spec->perturbation && !state->spec->has_visco &&
+          !state->spec->has_buckle && !state->spec->has_dynamic &&
+          !state->spec->has_modal_dynamic &&
+          !state->spec->has_steady_state && !state->spec->has_heat &&
+          state->spec->step_count >= 1 &&
+          state->spec->step_count <= 5 &&
+          (state->spec->step_count == 1 ||
+           (state->spec->preload_from_static &&
+            state->spec->preload_nlgeom)) &&
+          state->model->contact_pair_count > 0)) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "MODEL CHANGE 仅支持频率/扰动频率分析步");
+                      "MODEL CHANGE 仅支持频率/扰动频率分析步或两步至五步"
+                      "几何非线性静力分析步");
         return state->error->code;
+    }
+    if (!state->spec->has_frequency) {
+        ccx_int j;
+
+        if (state->spec->contact_pair_changes == NULL) {
+            ccx_error_set(state->error, CCX_ERR_MODEL, state->line,
+                          "接触对模型变更记录数组为空");
+            return state->error->code;
+        }
+        if (state->spec->contact_behavior_change_count > 0) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "同一分析步不能混用 TYPE=CONTACT PAIR 模型变更与"
+                          "*CHANGE SURFACE BEHAVIOR/*CHANGE FRICTION");
+            return state->error->code;
+        }
+        for (i = 0; i < state->spec->contact_pair_change_count; ++i) {
+            if (state->spec->contact_pair_changes[i].pair_index < 0 ||
+                state->spec->contact_pair_changes[i].pair_index >=
+                    state->model->contact_pair_count) {
+                ccx_error_set(state->error, CCX_ERR_MODEL, state->line,
+                              "接触对模型变更引用了不存在的接触对索引");
+                return state->error->code;
+            }
+            for (j = i + 1; j < state->spec->contact_pair_change_count;
+                 ++j) {
+                if (state->spec->contact_pair_changes[j].pair_index ==
+                    state->spec->contact_pair_changes[i].pair_index) {
+                    ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                                  "同一分析步对同一接触对重复或冲突指定 "
+                                  "*MODEL CHANGE");
+                    return state->error->code;
+                }
+            }
+        }
+        return CCX_OK;
     }
     if (state->spec->contact_pair_changes == NULL) {
         ccx_error_set(state->error, CCX_ERR_MODEL, state->line,

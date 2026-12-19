@@ -628,6 +628,7 @@ void nl_workspace_free(CcxNlWorkspace *workspace)
     free(workspace->prescribed_global);
     free(workspace->prescribed_amplitude);
     free(workspace->temperature_target);
+    free(workspace->temperature_start);
     free(workspace->temperature_change);
     free(workspace->temperature_total);
     free(workspace->external_global);
@@ -798,7 +799,8 @@ static void nl_set_truss3_stabilization(CcxNlWorkspace *workspace,
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
  */
 int nl_workspace_init(CcxNlWorkspace *workspace, const CcxModel *model,
-                      const CcxAnalysisSpec *spec, CcxError *error)
+                      const CcxAnalysisSpec *spec,
+                      const double *temperature_start, CcxError *error)
 {
     size_t i;
     int a;
@@ -971,6 +973,9 @@ int nl_workspace_init(CcxNlWorkspace *workspace, const CcxModel *model,
     workspace->temperature_target = (double *)calloc(
         (size_t)model->node_count > 0 ? (size_t)model->node_count : 1,
         sizeof(*workspace->temperature_target));
+    workspace->temperature_start = (double *)calloc(
+        (size_t)model->node_count > 0 ? (size_t)model->node_count : 1,
+        sizeof(*workspace->temperature_start));
     workspace->temperature_change = (double *)calloc(
         (size_t)model->node_count > 0 ? (size_t)model->node_count : 1,
         sizeof(*workspace->temperature_change));
@@ -1002,8 +1007,9 @@ int nl_workspace_init(CcxNlWorkspace *workspace, const CcxModel *model,
     if (workspace->u_free == NULL || workspace->work_u == NULL ||
         workspace->u_global == NULL || workspace->prescribed_global == NULL ||
         workspace->prescribed_amplitude == NULL ||
-        workspace->temperature_target == NULL ||
-        workspace->temperature_change == NULL ||
+         workspace->temperature_target == NULL ||
+         workspace->temperature_start == NULL ||
+         workspace->temperature_change == NULL ||
         workspace->temperature_total == NULL ||
         workspace->external_global == NULL ||
         workspace->external_free == NULL || workspace->internal_global == NULL ||
@@ -1036,14 +1042,21 @@ int nl_workspace_init(CcxNlWorkspace *workspace, const CcxModel *model,
         }
     }
     for (i = 0; i < (size_t)model->node_count; ++i) {
-        workspace->temperature_target[i] = model->nodes[i].initial_temperature;
-        workspace->temperature_total[i] = model->nodes[i].initial_temperature;
+        double initial = model->nodes[i].initial_temperature;
+        double start =
+            (temperature_start != NULL) ? temperature_start[i] : initial;
+
+        workspace->temperature_start[i] = start;
+        workspace->temperature_target[i] = start;
+        workspace->temperature_total[i] = start;
+        workspace->temperature_change[i] = start - initial;
     }
     for (i = 0; i < (size_t)spec->temperature_count; ++i) {
         workspace->temperature_target[spec->temperatures[i].node_index] =
             spec->temperatures[i].value;
     }
-    workspace->has_temperature = (spec->temperature_count > 0) ? 1 : 0;
+    workspace->has_temperature =
+        (spec->temperature_count > 0 || temperature_start != NULL) ? 1 : 0;
     workspace->elements = (CcxNlElementCache *)calloc(
         workspace->element_count > 0 ? (size_t)workspace->element_count : 1,
         sizeof(*workspace->elements));
@@ -1898,7 +1911,7 @@ int ccx_analyze_geometric_static(const CcxModel *model,
         !spec->preload_from_static) {
         return nl_analyze_dist_single_step(model, spec, result, error);
     }
-    status = nl_workspace_init(&workspace, model, spec, error);
+    status = nl_workspace_init(&workspace, model, spec, NULL, error);
     if (status != CCX_OK) {
         nl_workspace_free(&workspace);
         return status;

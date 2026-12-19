@@ -209,14 +209,23 @@ int nl_validate_nlgeom_sequence_model(const CcxModel *model,
             return error->code;
         }
     }
+    {
+        int has_temperature =
+            (spec->preload_temperature_count > 0 ||
+             spec->second_temperature_count > 0 ||
+             spec->temperature_count > 0)
+                ? 1
+                : 0;
+        int contact_temperature_allowed =
+            (model->contact_pair_count > 0 && model->tie_count == 0) ? 1 : 0;
+
     if (model->amplitude_count > 0 || model->tie_count > 0 ||
         model->rigid_body_count > 0 ||
         model->coupling_definition_count > 0 ||
         model->distributing_coupling_count > 0 ||
         model->pretension.defined || ccx_model_has_transforms(model) ||
-        spec->preload_temperature_count > 0 ||
-        spec->second_temperature_count > 0 ||
-        spec->temperature_count > 0 || spec->section_print_count > 0 ||
+        (has_temperature && !contact_temperature_allowed) ||
+        spec->section_print_count > 0 ||
         spec->solid_section_change_count > 0 ||
         spec->initial_strain_increase_count > 0 ||
         model->initial_plastic_strain_defined ||
@@ -226,6 +235,73 @@ int nl_validate_nlgeom_sequence_model(const CcxModel *model,
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "几何非线性静力不支持的模型特性或载荷/输出组合");
         return error->code;
+    }
+    }
+    {
+        const CcxContactPairChange *arrays[5];
+        ccx_int counts[5];
+        int array_count = 0;
+        int a;
+
+        arrays[array_count] = spec->preload_contact_pair_changes;
+        counts[array_count] = spec->preload_contact_pair_change_count;
+        ++array_count;
+        arrays[array_count] = spec->second_contact_pair_changes;
+        counts[array_count] = spec->second_contact_pair_change_count;
+        ++array_count;
+        arrays[array_count] =
+            spec->nlgeom_extra_steps[0].contact_pair_changes;
+        counts[array_count] =
+            spec->nlgeom_extra_steps[0].contact_pair_change_count;
+        ++array_count;
+        arrays[array_count] =
+            spec->nlgeom_extra_steps[1].contact_pair_changes;
+        counts[array_count] =
+            spec->nlgeom_extra_steps[1].contact_pair_change_count;
+        ++array_count;
+        arrays[array_count] = spec->contact_pair_changes;
+        counts[array_count] = spec->contact_pair_change_count;
+        ++array_count;
+        for (a = 0; a < array_count; ++a) {
+            ccx_int change_index;
+
+            if (counts[a] <= 0) {
+                continue;
+            }
+            if (arrays[a] == NULL) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "接触对模型变更记录数组为空");
+                return error->code;
+            }
+            if (model->contact_pair_count <= 0) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "接触对模型变更需要定义 *CONTACT PAIR");
+                return error->code;
+            }
+            if (spec->preload_element_change_count > 0 ||
+                spec->second_element_change_count > 0 ||
+                spec->element_change_count > 0 ||
+                spec->nlgeom_extra_steps[0].element_change_count > 0 ||
+                spec->nlgeom_extra_steps[1].element_change_count > 0 ||
+                spec->solid_section_change_count > 0 ||
+                spec->initial_strain_increase_count > 0 ||
+                spec->contact_behavior_change_count > 0) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "接触对模型变更不能与元素、截面、初始应变或"
+                              "接触行为/摩擦模型变更混用");
+                return error->code;
+            }
+            for (change_index = 0; change_index < counts[a];
+                 ++change_index) {
+                if (arrays[a][change_index].pair_index < 0 ||
+                    arrays[a][change_index].pair_index >=
+                        model->contact_pair_count) {
+                    ccx_error_set(error, CCX_ERR_MODEL, 0,
+                                  "接触对模型变更引用了不存在的接触对索引");
+                    return error->code;
+                }
+            }
+        }
     }
     if (spec->contact_behavior_change_count > 0) {
         ccx_int change_index;
@@ -327,6 +403,139 @@ int nl_validate_nlgeom_sequence_model(const CcxModel *model,
         return error->code;
     }
     return CCX_OK;
+}
+
+/*
+ * 把一条或多条接触对模型变更记录应用到累计禁用标志数组：REMOVE 置 1，
+ * ADD 清 0，后续步沿用累计结果。
+ * model：模型；pair_disabled：长度 contact_pair_count 的累计禁用标志；
+ * changes：本步接触对变更记录；change_count：记录数量；error：错误对象。
+ * 返回值：成功返回 CCX_OK，索引无效返回 CCX_ERR_MODEL。
+ */
+int nl_apply_contact_pair_changes(const CcxModel *model,
+                                  unsigned char *pair_disabled,
+                                  const CcxContactPairChange *changes,
+                                  ccx_int change_count, CcxError *error)
+{
+    ccx_int i;
+
+    if (change_count <= 0) {
+        return CCX_OK;
+    }
+    if (model == NULL || pair_disabled == NULL || changes == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "接触对模型变更状态参数为空");
+        return error->code;
+    }
+    if (model->contact_pair_count <= 0) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "接触对模型变更需要接触对模型");
+        return error->code;
+    }
+    for (i = 0; i < change_count; ++i) {
+        ccx_int pair_index = changes[i].pair_index;
+
+        if (pair_index < 0 || pair_index >= model->contact_pair_count) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "接触对模型变更引用了不存在的接触对索引");
+            return error->code;
+        }
+        pair_disabled[pair_index] =
+            changes[i].disabled ? (unsigned char)1 : (unsigned char)0;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 根据本分析步的接触对模型变更构造 ADD 激活标志数组：仅 ADD（启用）
+ * 动作标记为 1，用于新启用接触对的初始间隙按步时间线性释放。
+ * model：模型；pair_ramp：输出长度 contact_pair_count 的标志数组；
+ * changes：本步接触对变更；change_count：变更数量；error：错误对象。
+ * 返回值：成功返回 CCX_OK，索引无效返回 CCX_ERR_MODEL。
+ */
+int nl_build_contact_pair_ramp(const CcxModel *model,
+                               unsigned char *pair_ramp,
+                               const CcxContactPairChange *changes,
+                               ccx_int change_count, CcxError *error)
+{
+    ccx_int i;
+
+    if (pair_ramp == NULL) {
+        return CCX_OK;
+    }
+    if (model != NULL && model->contact_pair_count > 0) {
+        memset(pair_ramp, 0, (size_t)model->contact_pair_count);
+    }
+    if (change_count <= 0) {
+        return CCX_OK;
+    }
+    if (model == NULL || changes == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "接触对激活标志参数为空");
+        return error->code;
+    }
+    for (i = 0; i < change_count; ++i) {
+        ccx_int pair_index = changes[i].pair_index;
+
+        if (pair_index < 0 || pair_index >= model->contact_pair_count) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "接触对模型变更引用了不存在的接触对索引");
+            return error->code;
+        }
+        pair_ramp[pair_index] = changes[i].disabled ? 0 : 1;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 分配并初始化节点总温度状态数组为各节点初始温度。
+ * model：模型；state：输出数组地址，由调用方释放；error：错误对象。
+ * 返回值：成功返回 CCX_OK，内存不足返回 CCX_ERR_MEMORY。
+ */
+int nl_temperature_state_init(const CcxModel *model, double **state,
+                              CcxError *error)
+{
+    size_t i;
+
+    *state = NULL;
+    if (model == NULL) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "温度状态初始化模型为空");
+        return error->code;
+    }
+    *state = (double *)calloc(
+        (size_t)model->node_count > 0 ? (size_t)model->node_count : 1,
+        sizeof(**state));
+    if (*state == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "分配多步节点温度状态数组失败");
+        return error->code;
+    }
+    for (i = 0; i < (size_t)model->node_count; ++i) {
+        (*state)[i] = model->nodes[i].initial_temperature;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 把本分析步 *TEMPERATURE 目标值写入节点温度状态数组，供后续分析步
+ * 作为起始总温度延续。
+ * state：节点温度状态数组；temperatures：本步温度记录；temperature_count：
+ * 记录数量。
+ */
+void nl_temperature_state_advance(double *state,
+                                  const CcxTemperatureEntry *temperatures,
+                                  ccx_int temperature_count)
+{
+    ccx_int i;
+
+    if (state == NULL || temperatures == NULL) {
+        return;
+    }
+    for (i = 0; i < temperature_count; ++i) {
+        if (temperatures[i].node_index >= 0) {
+            state[temperatures[i].node_index] = temperatures[i].value;
+        }
+    }
 }
 
 /*
@@ -503,7 +712,7 @@ static int two_step_append_history(CcxStaticResult *result,
 static int two_step_build_workspaces(
     const CcxModel *base_model, const CcxAnalysisSpec *spec, int has_dist,
     const double *load_baseline, const double *prescribed_start,
-    const double *dload_baseline,
+    const double *dload_baseline, const double *temperature_start,
     CcxModel *free_model, CcxModel *active_model,
     CcxNlWorkspace *free_workspace, CcxNlWorkspace *active_workspace,
     CcxError *error)
@@ -517,7 +726,8 @@ static int two_step_build_workspaces(
         free_model->mpc_definition_count = 0;
         free_model->equation_count = 0;
     }
-    status = nl_workspace_init(free_workspace, free_model, spec, error);
+    status = nl_workspace_init(free_workspace, free_model, spec,
+                               temperature_start, error);
     if (status != CCX_OK) {
         return status;
     }
@@ -528,7 +738,8 @@ static int two_step_build_workspaces(
         return CCX_OK;
     }
     *active_model = *base_model;
-    status = nl_workspace_init(active_workspace, active_model, spec, error);
+    status = nl_workspace_init(active_workspace, active_model, spec,
+                               temperature_start, error);
     if (status != CCX_OK) {
         nl_workspace_free(free_workspace);
         return status;
@@ -563,6 +774,9 @@ int nl_run_analysis_step(
     const CcxElementChange *changes, ccx_int change_count,
     NlInitialStrainMap *strain_map,
     CcxContactStateStore *contact_store,
+    const unsigned char *pair_disabled,
+    const unsigned char *pair_ramp,
+    const double *temperature_start,
     CcxError *error)
 {
     CcxModel free_model;
@@ -677,12 +891,50 @@ int nl_run_analysis_step(
     }
     status = two_step_build_workspaces(
         base_model, spec, has_dist, load_baseline, prescribed_start,
-        dload_baseline,
+        dload_baseline, temperature_start,
         &free_model, &active_model, &free_workspace, &active_workspace,
         error);
     if (status != CCX_OK) {
         free(resolved_constraints);
         return status;
+    }
+    if (pair_disabled != NULL) {
+        ccx_int pair_index;
+
+        for (pair_index = 0; pair_index < base_model->contact_pair_count;
+             ++pair_index) {
+            if (!pair_disabled[pair_index]) {
+                continue;
+            }
+            status = ccx_contact_workspace_set_pair_disabled(
+                &free_workspace.contact, pair_index, 1, error);
+            if (status == CCX_OK && has_dist) {
+                status = ccx_contact_workspace_set_pair_disabled(
+                    &active_workspace.contact, pair_index, 1, error);
+            }
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
+        }
+    }
+    if (pair_ramp != NULL) {
+        ccx_int pair_index;
+
+        for (pair_index = 0; pair_index < base_model->contact_pair_count;
+             ++pair_index) {
+            if (!pair_ramp[pair_index]) {
+                continue;
+            }
+            status = ccx_contact_workspace_prepare_pair_ramp(
+                &free_workspace.contact, pair_index, prev_u, error);
+            if (status == CCX_OK && has_dist) {
+                status = ccx_contact_workspace_prepare_pair_ramp(
+                    &active_workspace.contact, pair_index, prev_u, error);
+            }
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
+        }
     }
     if (contact_store != NULL && contact_store->pair_count > 0) {
         status = ccx_contact_workspace_import_state(
@@ -921,6 +1173,9 @@ int ccx_analyze_geometric_static_two_step(const CcxModel *model,
     double *prescribed_start = NULL;
     double *dload_baseline = NULL;
     unsigned char *element_states = NULL;
+    unsigned char *pair_disabled = NULL;
+    unsigned char *pair_ramp = NULL;
+    double *temperature_state = NULL;
     CcxElement *first_elements = NULL;
     CcxElement *second_elements = NULL;
     CcxSurfaceInteraction *first_interactions = NULL;
@@ -1009,6 +1264,56 @@ int ccx_analyze_geometric_static_two_step(const CcxModel *model,
     for (i = 0; i < model->element_count; ++i) {
         first_elements[i].removed = element_states[i] ? 0 : 1;
     }
+    pair_disabled = (unsigned char *)calloc(
+        model->contact_pair_count > 0
+            ? (size_t)model->contact_pair_count
+            : 1,
+        sizeof(*pair_disabled));
+    pair_ramp = (unsigned char *)calloc(
+        model->contact_pair_count > 0
+            ? (size_t)model->contact_pair_count
+            : 1,
+        sizeof(*pair_ramp));
+    if (pair_disabled == NULL || pair_ramp == NULL ||
+        nl_temperature_state_init(model, &temperature_state, error) !=
+            CCX_OK) {
+        if (pair_disabled == NULL || pair_ramp == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配接触对禁用或激活状态数组失败");
+        }
+        free(pair_disabled);
+        free(pair_ramp);
+        free(temperature_state);
+        free(first_elements);
+        free(element_states);
+        free(prev_u);
+        free(prescribed_start);
+        if (strain_map_ready) {
+            nl_initial_strain_map_free(&strain_map);
+        }
+        return error->code;
+    }
+    status = nl_apply_contact_pair_changes(
+        model, pair_disabled, spec->preload_contact_pair_changes,
+        spec->preload_contact_pair_change_count, error);
+    if (status == CCX_OK) {
+        status = nl_build_contact_pair_ramp(
+            model, pair_ramp, spec->preload_contact_pair_changes,
+            spec->preload_contact_pair_change_count, error);
+    }
+    if (status != CCX_OK) {
+        free(pair_disabled);
+        free(pair_ramp);
+        free(temperature_state);
+        free(first_elements);
+        free(element_states);
+        free(prev_u);
+        free(prescribed_start);
+        if (strain_map_ready) {
+            nl_initial_strain_map_free(&strain_map);
+        }
+        return status;
+    }
     first_model.elements = first_elements;
     first_model.element_capacity = (size_t)model->element_count;
     first_model.loads = spec->preload_loads;
@@ -1046,10 +1351,14 @@ int ccx_analyze_geometric_static_two_step(const CcxModel *model,
     first_spec.temperatures = spec->preload_temperatures;
     first_spec.temperature_count = spec->preload_temperature_count;
     first_spec.temperature_capacity = spec->preload_temperature_capacity;
+    first_spec.contact_pair_change_count = 0;
     status = ccx_analysis_build_step_interactions(
         model, spec, 1, &first_interactions, &first_interaction_count, error);
     if (status != CCX_OK) {
         free(first_elements);
+        free(pair_disabled);
+        free(pair_ramp);
+        free(temperature_state);
         free(element_states);
         free(prev_u);
         free(prescribed_start);
@@ -1067,13 +1376,17 @@ int ccx_analyze_geometric_static_two_step(const CcxModel *model,
         &first_model, &first_spec, has_dist, definition, first, prev_u,
         &dist_active, &dist_force, NULL, NULL, NULL,
         spec->preload_element_changes, spec->preload_element_change_count,
-        &strain_map, &contact_store, error);
+        &strain_map, &contact_store, pair_disabled, pair_ramp, temperature_state,
+        error);
     ccx_analysis_free_step_interactions(first_interactions,
                                         first_interaction_count);
     first_interactions = NULL;
     free(first_elements);
     first_elements = NULL;
     if (status != CCX_OK) {
+        free(pair_disabled);
+        free(pair_ramp);
+        free(temperature_state);
         free(element_states);
         free(prev_u);
         free(prescribed_start);
@@ -1083,6 +1396,9 @@ int ccx_analyze_geometric_static_two_step(const CcxModel *model,
         ccx_contact_state_store_free(&contact_store);
         return status;
     }
+    nl_temperature_state_advance(
+        temperature_state, spec->preload_temperatures,
+        spec->preload_temperature_count);
     second_model = *model;
     second_elements = (CcxElement *)calloc(
         (size_t)model->element_count > 0
@@ -1090,6 +1406,9 @@ int ccx_analyze_geometric_static_two_step(const CcxModel *model,
             : 1,
         sizeof(*second_elements));
     if (second_elements == NULL) {
+        free(pair_disabled);
+        free(pair_ramp);
+        free(temperature_state);
         free(element_states);
         free(prev_u);
         free(prescribed_start);
@@ -1116,6 +1435,9 @@ int ccx_analyze_geometric_static_two_step(const CcxModel *model,
         sizeof(*load_baseline));
     if (load_baseline == NULL) {
         free(second_elements);
+        free(pair_disabled);
+        free(pair_ramp);
+        free(temperature_state);
         free(element_states);
         free(prev_u);
         free(prescribed_start);
@@ -1146,6 +1468,9 @@ int ccx_analyze_geometric_static_two_step(const CcxModel *model,
         sizeof(*dload_baseline));
     if (dload_baseline == NULL) {
         free(second_elements);
+        free(pair_disabled);
+        free(pair_ramp);
+        free(temperature_state);
         free(element_states);
         free(prev_u);
         free(load_baseline);
@@ -1191,11 +1516,39 @@ int ccx_analyze_geometric_static_two_step(const CcxModel *model,
     second_spec.output_step_number = 2;
     second_spec.step_time = spec->static_time_period;
     second_spec.nlgeom = 1;
+    second_spec.contact_pair_change_count = 0;
+    status = nl_apply_contact_pair_changes(
+        model, pair_disabled, spec->contact_pair_changes,
+        spec->contact_pair_change_count, error);
+    if (status == CCX_OK) {
+        status = nl_build_contact_pair_ramp(
+            model, pair_ramp, spec->contact_pair_changes,
+            spec->contact_pair_change_count, error);
+    }
+    if (status != CCX_OK) {
+        free(second_elements);
+        free(pair_disabled);
+        free(pair_ramp);
+        free(temperature_state);
+        free(element_states);
+        free(load_baseline);
+        free(dload_baseline);
+        free(prev_u);
+        free(prescribed_start);
+        if (strain_map_ready) {
+            nl_initial_strain_map_free(&strain_map);
+        }
+        ccx_contact_state_store_free(&contact_store);
+        return status;
+    }
     status = ccx_analysis_build_step_interactions(
         model, spec, 2, &second_interactions, &second_interaction_count,
         error);
     if (status != CCX_OK) {
         free(second_elements);
+        free(pair_disabled);
+        free(pair_ramp);
+        free(temperature_state);
         free(element_states);
         free(load_baseline);
         free(dload_baseline);
@@ -1218,11 +1571,14 @@ int ccx_analyze_geometric_static_two_step(const CcxModel *model,
         &dist_active, &dist_force, load_baseline, prescribed_start,
         dload_baseline,
         spec->element_changes, spec->element_change_count, &strain_map,
-        &contact_store, error);
+        &contact_store, pair_disabled, pair_ramp, temperature_state, error);
     ccx_analysis_free_step_interactions(second_interactions,
                                         second_interaction_count);
     second_interactions = NULL;
     free(second_elements);
+    free(pair_disabled);
+    free(pair_ramp);
+    free(temperature_state);
     free(element_states);
     free(load_baseline);
     free(dload_baseline);
@@ -1279,7 +1635,8 @@ int nl_analyze_dist_single_step(const CcxModel *model,
     }
     status = nl_run_analysis_step(
         model, spec, 1, definition, result, prev_u, &dist_active,
-        &dist_force, NULL, NULL, NULL, NULL, 0, NULL, NULL, error);
+        &dist_force, NULL, NULL, NULL, NULL, 0, NULL, NULL, NULL, NULL,
+        NULL, error);
     free(prev_u);
     return status;
 }
