@@ -196,3 +196,16 @@ for CASE in largerot1 largerot3 punch1 punch2 beamnld; do
     python3 "$SCRIPT_DIR/compare_stage161_examples.py" "$CASE" \
         "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
 done
+
+# 阶段162：*STATIC,SOLVER=ITERATIVE CHOLESKY/SCALING 官方 C3D20R 梁算例。
+for CASE in beampic beampis; do
+    OUTPUT_DIR="$PROJECT_DIR/tests/output/solids/$CASE"
+    rm -rf "$OUTPUT_DIR"
+    mkdir -p "$OUTPUT_DIR"
+    (
+        cd "$OUTPUT_DIR"
+        "$CCX_C" "$OFFICIAL_TEST_DIR/$CASE.inp" > run.log
+    )
+    python3 "$SCRIPT_DIR/compare_stage162_examples.py" "$CASE" \
+        "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
+done

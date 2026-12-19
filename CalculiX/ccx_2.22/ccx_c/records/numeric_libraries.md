@@ -1148,3 +1148,9 @@
 ## 阶段161 数值库与内存
 
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；`src/output/output_frd.c` 仅在写出阶段对双精度剪应变乘以 `0.5` 并保持固定列宽格式，无新增动态内存分配或并行路径；新增 `tests/compare_stage161_examples.py`（461 行）仅使用 Python 标准库（`math`/`re`/`sys`/`pathlib`），DAT/FRD 解析使用 Python 整数索引与双精度浮点比较，不引入第三方依赖；新增 C 测试仅使用既有 `stdio`/`stdlib`/`string`/`math` 与公共模型/求解/输出接口，检查计数使用 `SOLID_CHECK`/`SOLID_REQUIRE` 宏与 `int` 计数，无新增内存所有权路径。
+
+
+## 阶段162 数值库与内存
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；`src/solver/solver_arpack.c` 继续仅使用既有 ARPACK 2.1 对称例程（新增屈曲 MODE=4 反向通信路径）与 SPOOLES 求解入口，无新增库依赖；`ccx_solver_arpack_buckling` 使用 `size_t` 复制/分配邻接条目并检查 `size_t` 溢出，新增反幂迭代数组在全部成功/失败路径释放；修改 `include/solver.h` 与 `src/analysis/analysis_eigen.c` 仅增加接口声明和分支调用。
+- 新增 `tests/compare_stage162_examples.py`（336 行）仅使用 Python 标准库（`math`/`re`/`sys`/`pathlib`），索引为 Python 整数、数值为双精度浮点；新增 C 测试 `tests/eigen/test_eigen_stage162.c`（115 行）仅使用既有测试宏与 `solver.h` 公共接口，无新增内存所有权或线程路径。

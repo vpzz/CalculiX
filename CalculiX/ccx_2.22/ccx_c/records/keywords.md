@@ -680,3 +680,8 @@
 
 - 阶段161未新增关键字或解析规则；核对并接入的既有语义包括 `*EL FILE` 的 `E`/`ME` 应变输出请求（对应 FRD TOSTRAIN/MESTRAIN，现按旧程序张量剪应变约定写出）、`*ELASTIC` 三维实体材料与 `*BOUNDARY` 剪切位移、`*CONTACT PAIR,...,SMALL SLIDING,ADJUST=0.005|CONTACT,TYPE=SURFACE TO SURFACE` 与 `*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR`（punch1/2）、`*STEP,NLGEOM`+`*STATIC,DIRECT` 梁算例 `beamnld`、`*BUCKLE`（`beamb` 保持跳过）及 `*STATIC,SOLVER=ITERATIVE CHOLESKY|SCALING`（解析接受但当前走直接求解，`beampic`/`beampis` 保持跳过）。
 - 20 节点砖单元 FRD 网格连接按旧 `frd.c` 的 `0..11,16..19,12..15` 顺序输出，属于输出格式兼容而非输入关键字变化；`largerot2/4/5` 的 `*USER MATERIAL,CONSTANTS=...` 仍未实现，解析明确报错。
+
+
+## 阶段162 迭代求解器/MPC/屈曲算例关键字核对
+
+- 阶段162未新增关键字或解析规则；核对并接入的既有语义包括 `*STATIC,SOLVER=ITERATIVE CHOLESKY`（`beampic`）、`*STATIC,SOLVER=ITERATIVE SCALING`（`beampis`）的解析接受与直接 SPOOLES 求解路径、`*STEP,NLGEOM` + `*EQUATION`（`beamnlmpc`）的几何非线性 MPC 路径、`*BUCKLE` 数据行 `模态数,容差` 与 `*CLOAD` 参考载荷（`beamb`）；`*BUCKLE` 的求解语义由原 ARPACK 移位反迭代改为旧程序 `arpackbu.c` 的 ARPACK 屈曲模式（MODE=4），不改变关键字解析与数据规则。

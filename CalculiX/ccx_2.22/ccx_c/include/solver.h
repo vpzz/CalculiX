@@ -33,4 +33,20 @@ int ccx_solver_arpack_generalized(
     double tolerance, double *eigenvalues, double *eigenvectors,
     ccx_int *mode_count, CcxError *error);
 
+/*
+ * 使用 ARPACK 屈曲模式求解 K*x=lambda*KG*x。
+ * equation_count：方程数；stiffness_entries/stiffness_entry_count：正定刚度 K；
+ * geometric_entries/geometric_entry_count：几何刚度 KG；
+ * requested_count：请求的最小正屈曲因子数量；tolerance：ARPACK 容差；
+ * eigenvalues：输出屈曲因子；eigenvectors：按列输出屈曲模态；
+ * mode_count：输出模态数；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_solver_arpack_buckling(
+    ccx_int equation_count, const CcxSolverEntry *stiffness_entries,
+    size_t stiffness_entry_count, const CcxSolverEntry *geometric_entries,
+    size_t geometric_entry_count, ccx_int requested_count, double tolerance,
+    double *eigenvalues, double *eigenvectors, ccx_int *mode_count,
+    CcxError *error);
+
 #endif

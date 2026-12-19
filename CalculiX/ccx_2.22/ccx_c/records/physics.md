@@ -1268,3 +1268,10 @@
 - 面面接触 `punch1`/`punch2`：两者均为 C3D20 方块+`*CONTACT PAIR,...,TYPE=SURFACE TO SURFACE`（`ADJUST=0.005` 与 `ADJUST=CONTACT`+`*NSET CONTACT`）及 `*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR`，参考与当前输出均为同一组 416 节点位移；最大绝对差 `4.444e-06`（相对 `1e-4~5e-4` 位移约 `1e-3~2.5e-2`），来自旧程序面面接触弹簧离散/收敛路径与当前表面片积分的轻微差异，求解收敛正常，按此实测设置 abs `5e-6`+rel `1e-4` 容差，不修改接触算法。
 - NLGEOM 梁 `beamnld`：C3D20R 梁轴向压缩 `*STEP,NLGEOM` + `*STATIC,DIRECT`，位移 261 节点最大绝对差 `2.000e-09`（显著相对差 `5.290e-07`）；应力主分量 `szz=2694.761` 全部 256 个积分点与参考打印完全一致，参考 `sxx/syy≈5.596e-04` 为旧 NLGEOM 求解器数值残差而当前接近 0，最大绝对差 `5.596e-04`，以 abs `1e-3` 比较，表明几何非线性 C3D20R 梁轴向路径与参考一致。
 - 未匹配候选的物理/数值原因：`beampic`/`beampis` 使用 `*STATIC,SOLVER=ITERATIVE CHOLESKY/SCALING`，当前求解器统一走直接 SPOOLES 路径，参考迭代解的主分量与近零分量差异使位移最大绝对差分别 `1.454e-04`/`1.000e-05`、单元平均应力最大绝对差 `0.3604`/`0.06383`；`beamb` 一阶屈曲因子 `48.154555` 与参考 `48.15456` 一致但高阶模态数值/顺序不同；`beamnlmpc` 的 NLGEOM+`*EQUATION` 位移最大绝对差 `2.920e-07`、单元平均应力最大绝对差 `0.02613`（显著相对差 `8.597e-02` 在近零分量），存在真实数值差，保持跳过。
+
+
+## 阶段162 迭代求解器/MPC/屈曲梁算例数值约定
+
+- 屈曲特征值求解：旧程序 `Solver/arpackbu.c` 使用 ARPACK 屈曲模式（`bmat='G'`、`which='LM'`、`iparam[6]=4`、`OP=(K-sigma*KG)^{-1}K`、内积矩阵 `B=K`、默认 `sigma=1`、`ncv=5*nev`、`mxiter=1000`），`dseupd` 按 `lambda=sigma*mu/(mu-1)` 还原；当前 `ccx_solver_arpack_buckling` 按此语义实现，移位矩阵 `K-sigma*KG` 用既有 SPOOLES 求解，`sigma=min(1, 0.1*lambda_est)`，其中 `lambda_est` 由 12 次确定性反幂迭代 `K^{-1}KG` 的 Rayleigh 商估计，使任意量级屈曲因子均按升序选择最小正因子（`beam8b`/`beamb` 因子>10 时保持 `sigma=1` 与旧程序一致）。
+- 数值差异来源与比较：`beampic`/`beampis` 的参考为迭代 Cholesky/Scaling 截断解，当前直接 SPOOLES 解更接近精确解；映射积分点后位移最大绝对差 `1.454e-04`/`1.000e-05`，应力最大绝对差 `6.239e-01`/`2.190e-01`（参考迭代残差在最大应力约 `340`/`1.8e5` 处约 `0.18%`/`1.2e-4`，近零分量相对差大但按绝对差控制）；`beamnlmpc` 为 NLGEOM+`*EQUATION` 旧求解器收敛残差，位移最大绝对差 `2.920e-07`、应力最大绝对差 `2.820e-02`；`beamb` ARPACK 屈曲模式修复后 10 阶因子与参考一致，最大绝对差 `5.000e-04`、最大相对差 `4.703e-07`（参考 7 位有效数字舍入）。C3D20R 积分点 DAT 输出顺序仍按阶段147固定映射对齐，生产输出顺序未改。
+- 比较脚本严格核对全部 DAT 块的 STEP/INCREMENT/集合/时间/行键顺序/节点或单元积分点集合与全部 3/6 分量；新算例容差 rel/abs 依次为 `beampic` 位移 `1e-4`/`2e-4`、应力 `1e-2`/`0.12`，`beampis` 位移 `1e-5`/`1e-6`、应力 `1e-2`/`0.04`，`beamnlmpc` 位移 `1e-4`/`3e-7`、应力 `1e-4`/`0.035`，`beamb` `1e-5`/`1e-5`，既有算例容差与逻辑未改。

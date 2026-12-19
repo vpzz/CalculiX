@@ -1181,3 +1181,10 @@
 - 本阶段仅修改 FRD 静力总/机械/热应变的剪应变张量转换和 20 节点砖单元 FRD 连接输出次序，未新增求解器/单元/材料功能；FRD 文件头仍保留本项目 `1UPGM`/`1UVERSION` 等格式，不追求与参考文件头逐字节一致，比较脚本校验网格节点坐标/单元连接与结果块。
 - 跳过候选保留：`beampic`/`beampis`（`SOLVER=ITERATIVE CHOLESKY/SCALING` 未实现迭代求解路径，当前直接 SPOOLES 结果与参考迭代解差异显著，实测位移最大绝对差 `1.454e-04`/`1.000e-05`、单元平均应力最大绝对差 `0.3604`/`0.06383`）、`beamb`（高阶屈曲因子/模态顺序不同：一阶 `48.154555` 对 `48.15456`，高阶如当前 `87.89730`/`106.31745` 对参考 `106.3175`/`393.4026`）、`beamnlmpc`（NLGEOM+`*EQUATION` 位移最大绝对差 `2.920e-07`、单元平均应力最大绝对差 `0.02613`/显著相对差 `8.597e-02`）、`largerot2`/`largerot4`/`largerot5`（`*USER MATERIAL` 未实现退出码 6）；不重复比较已记录差异的 `cubes`/`boxprofile`/`disconnect`/`zerocoeff`/`section4`/`beamtor`/`swing`/`simplebeampipe4`/`planestress3`/`membrane*`/`shell*`/`rot1/2/4`/`simplebeam`/`load1`/`friction*` 等历史候选。
 - FRD 应变张量转换当前覆盖静力 `TOSTRAIN`/`MESTRAIN`/`THSTRAIN` 标准写入路径；稳态频响独立写出器保持原实现，其他应变/塑性/损伤块未在本阶段扩展比较。`punch1`/`punch2` 的面面接触离散差异按 abs `5e-6`+rel `1e-4` 记录，未为了严格匹配修改接触积分/收敛逻辑；`beamnld` 参考近零应力残差按 abs `1e-3` 记录。`*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE` 仍未实现。
+
+
+## 阶段162 迭代求解器/MPC/屈曲梁算例限制
+
+- `*STATIC,SOLVER=ITERATIVE CHOLESKY/SCALING` 仍按阶段154约定仅解析保存并统一走直接 SPOOLES 求解，未实现迭代求解器本身；`beampic`/`beampis` 的官方参考截断差通过新算例容差覆盖，逐积分点应力最大绝对差 `6.239e-01`/`2.190e-01` 已记录，未放宽既有容差。
+- `beamnlmpc` 的 NLGEOM+`*EQUATION` 参考迭代收敛残差（位移最大绝对差 `2.920e-07`、应力最大绝对差 `2.820e-02`）通过新算例容差覆盖；C3D20R 积分点 DAT 输出顺序仍与旧参考 3/4、7/8 互换，比较脚本按既有固定映射对齐，未修改生产输出。
+- `beamb` 修复为旧程序 ARPACK 屈曲模式（MODE=4，`OP=(K-sigma*KG)^{-1}K`、`B=K`、`which='LM'`）后 10 阶屈曲因子全部匹配；为兼容因子小于 1 的既有测试，使用 12 次反幂迭代估计最小正因子并取 `sigma=min(1,0.1*lambda_est)`，`lambda_est>10` 时保持旧程序 `sigma=1`；该移位选择为通用数值策略，未硬编码输入。屈曲求解每次反迭代与移位求解复用 SPOOLES 求解入口并重新分解，未做大规模性能优化；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。

@@ -1311,3 +1311,11 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 测试与计数：新增 `tests/solids/test_solids_stage161.c`（269 行，33 项检查）并登记共享头/入口/`Makefile`；`test_solids` 12612→12645（+33），其余 9 程序不变，合计 57287→57320（+33）；官方自动比较算例 218→223（+5），脚本实际 PASS 比较 498→508（+10），`make test` 总 PASS 行 502→512（含阶段9检查 4 行）。
 - 验证：普通干净构建、ASan/UBSan 干净构建（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）、恢复普通干净构建三轮完整 `make test` 均退出码 0、无 sanitizer 报错、512 PASS 行；清理临时文件与 `tests/__pycache__` 后仅允许路径改动；检查会话技能/MCP 目录无 CalculiX/FEA 匹配技能或适用 MCP，未调用技能；未创建提交或推送。
 - 剩余限制：仅接入上述 5 个官方静态算例；`beampic`/`beampis` 迭代求解器路径、`beamb` 高阶屈曲模态、`beamnlmpc` NLGEOM+MPC 应力/位移差、`largerot2/4/5` `*USER MATERIAL` 保持跳过；FRD 文件头保留项目格式、稳态频响写出器与其他结果块不在本阶段范围；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。
+
+
+## 阶段162 状态：迭代求解器/MPC/屈曲官方梁算例校验接入
+
+- 完成：修复屈曲特征值求解语义为旧程序 `Solver/arpackbu.c` 的 ARPACK 屈曲模式（MODE=4，`bmat='G'`、`which='LM'`、`iparam[6]=4`、`OP=(K-sigma*KG)^{-1}K`、`B=K`、默认 `ncv=5*nev`/`mxiter=1000`），新增 `ccx_solver_arpack_buckling` 与 12 次反幂迭代自适应移位 `sigma=min(1,0.1*lambda_est)`；新增 `tests/compare_stage162_examples.py`（336 行，仅标准库）严格比较全部 DAT 块元数据/行键顺序/节点与积分点集合/分量及 C3D20R 固定积分点映射；接入 `beampic`/`beampis`（solids）、`beamnlmpc`（nlgeom）、`beamb`（eigen），共 7 项 PASS；`beamb` 10 阶屈曲因子最大绝对差 `5.000e-04`、最大相对差 `4.703e-07`；`beampic`/`beampis`/`beamnlmpc` 位移与应力最大差分别为 `1.454e-04`/`6.239e-01`、`1.000e-05`/`2.190e-01`、`2.920e-07`/`2.820e-02`，新容差按迭代参考截断/NLGEOM+MPC 残差与参考打印精度记录，既有容差/逻辑未改；`largerot2/4/5` 等历史跳过项保持。
+- 测试与计数：新增 `tests/eigen/test_eigen_stage162.c`（115 行，2 辅助函数+1 测试函数，21 项检查）并登记共享头/入口/`Makefile`；`test_eigen` 2010→2031（+21），其余 9 程序不变，合计 57320→57341（+21）；官方自动比较算例 223→227（+4），脚本实际 PASS 比较 508→515（+7），`make test` 总 PASS 行 512→519（含阶段9检查 4 行）。
+- 验证：普通干净构建完整 `make test`、ASan/UBSan 干净构建完整 `make test`（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）与恢复普通干净构建再次完整 `make test` 均退出码 0、无 sanitizer 报错、519 PASS 行；清理临时文件与 `tests/__pycache__` 后仅允许路径改动；检查会话技能/MCP 目录无 CalculiX/FEA 匹配技能或适用 MCP，未调用技能；未创建提交或推送。
+- 剩余限制：`*STATIC,SOLVER=ITERATIVE CHOLESKY/SCALING` 仍统一走直接 SPOOLES 求解，未实现迭代求解器；`beampic`/`beampis` 参考截断差、`beamnlmpc` 参考收敛残差通过新算例容差覆盖；C3D20R 积分点输出顺序按既有固定映射对齐；`beamb` 移位策略为通用反幂估计且 `lambda_est>10` 保持旧值 1；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。

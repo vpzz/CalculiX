@@ -19,3 +19,14 @@ for CASE in beam8f beam8b mass2 spring4 beamf2 beamf3 beamft dloadlinIf spring3;
     python3 "$SCRIPT_DIR/compare_stage4_examples.py" "$CASE" \
         "$OFFICIAL_TEST_DIR/$CASE.dat.ref" "$OUTPUT_DIR/$CASE.dat"
 done
+
+# 阶段162：ARPACK 屈曲模式（MODE=4）官方 C3D20R 梁算例。
+OUTPUT_DIR="$PROJECT_DIR/tests/output/eigen/beamb"
+rm -rf "$OUTPUT_DIR"
+mkdir -p "$OUTPUT_DIR"
+(
+    cd "$OUTPUT_DIR"
+    "$CCX_C" "$OFFICIAL_TEST_DIR/beamb.inp" > run.log
+)
+python3 "$SCRIPT_DIR/compare_stage162_examples.py" beamb \
+    "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"

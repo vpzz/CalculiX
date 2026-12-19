@@ -1014,11 +1014,17 @@ int ccx_analyze_eigen(const CcxModel *model, const CcxAnalysisSpec *spec,
             }
         }
     }
-    status = ccx_solver_arpack_generalized(
-        (ccx_int)free_count, entries_a, entry_count_a, entries_b,
-        entry_count_b, requested_eigen_count,
-        is_buckling ? spec->buckle_tolerance : 1.0e-10, requested_values,
-        requested_vectors, &raw_mode_count, error);
+    if (is_buckling) {
+        status = ccx_solver_arpack_buckling(
+            (ccx_int)free_count, entries_a, entry_count_a, entries_b,
+            entry_count_b, requested_eigen_count, spec->buckle_tolerance,
+            requested_values, requested_vectors, &raw_mode_count, error);
+    } else {
+        status = ccx_solver_arpack_generalized(
+            (ccx_int)free_count, entries_a, entry_count_a, entries_b,
+            entry_count_b, requested_eigen_count, 1.0e-10, requested_values,
+            requested_vectors, &raw_mode_count, error);
+    }
     if (status != CCX_OK) {
         goto cleanup;
     }

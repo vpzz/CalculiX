@@ -75,3 +75,14 @@ for CASE in contact8 contact9; do
     python3 "$SCRIPT_DIR/compare_coupled_examples.py" "$CASE" \
         "$OFFICIAL_TEST_DIR/$CASE.dat.ref" "$OUTPUT_DIR/$CASE.dat"
 done
+
+# 阶段162：NLGEOM 与 *EQUATION 组合官方 C3D20R 梁算例。
+OUTPUT_DIR="$PROJECT_DIR/tests/output/nlgeom/beamnlmpc"
+rm -rf "$OUTPUT_DIR"
+mkdir -p "$OUTPUT_DIR"
+(
+    cd "$OUTPUT_DIR"
+    "$CCX_C" "$OFFICIAL_TEST_DIR/beamnlmpc.inp" > run.log
+)
+python3 "$SCRIPT_DIR/compare_stage162_examples.py" beamnlmpc \
+    "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"

@@ -337,6 +337,7 @@ EIGEN_TEST_SOURCES = \
 	tests/eigen/test_eigen_boundary_op.c \
 	tests/eigen/test_eigen_stage115.c \
 	tests/eigen/test_eigen_stage117.c \
+	tests/eigen/test_eigen_stage162.c \
 	tests/eigen/test_eigen_main.c
 EIGEN_TEST_BIN = $(TEST_DIR)/test_eigen
 NLGEOM_TEST_HEADER = tests/nlgeom/test_nlgeom_common.h

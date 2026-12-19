@@ -614,3 +614,386 @@ cleanup:
     free(resid);
     return status;
 }
+
+/*
+ * 用反幂迭代估计屈曲广义特征问题 K*x=lambda*KG*x 的最小正因子。
+ * equation_count：方程数；stiffness_entries/stiffness_entry_count：刚度 K；
+ * geometric_entries/geometric_entry_count：几何刚度 KG；
+ * smallest：输出最小正屈曲因子估计值；error：错误对象。
+ * 返回值：成功返回 CCX_OK，求解失败返回相应错误码。
+ */
+static int estimate_smallest_buckling_factor(
+    ccx_int equation_count, const CcxSolverEntry *stiffness_entries,
+    size_t stiffness_entry_count, const CcxSolverEntry *geometric_entries,
+    size_t geometric_entry_count, double *smallest, CcxError *error)
+{
+    double *vector = NULL;
+    double *next = NULL;
+    double *rhs = NULL;
+    double *solution = NULL;
+    double *stiffness_vector = NULL;
+    double *geometric_vector = NULL;
+    double norm;
+    double numerator;
+    double denominator;
+    double value;
+    unsigned long long state = 0x9e3779b97f4a7c15ULL;
+    int iteration;
+    int i;
+    int status = CCX_OK;
+
+    *smallest = 0.0;
+    vector = (double *)malloc((size_t)equation_count * sizeof(*vector));
+    next = (double *)malloc((size_t)equation_count * sizeof(*next));
+    rhs = (double *)malloc((size_t)equation_count * sizeof(*rhs));
+    solution = (double *)malloc((size_t)equation_count * sizeof(*solution));
+    stiffness_vector =
+        (double *)malloc((size_t)equation_count * sizeof(*stiffness_vector));
+    geometric_vector =
+        (double *)malloc((size_t)equation_count * sizeof(*geometric_vector));
+    if (vector == NULL || next == NULL || rhs == NULL || solution == NULL ||
+        stiffness_vector == NULL || geometric_vector == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "分配屈曲移位估计数组失败");
+        status = error->code;
+        goto cleanup;
+    }
+    /* 固定线性同余序列产生确定性非零初值，避免刚体平移型全 1 向量。 */
+    norm = 0.0;
+    for (i = 0; i < (int)equation_count; ++i) {
+        state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+        value = ((double)((state >> 11) & 0x1fffffULL) / 1048576.0) - 1.0;
+        vector[i] = value;
+        norm += value * value;
+    }
+    if (!(norm > 0.0)) {
+        ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                      "屈曲移位估计初值为零");
+        status = error->code;
+        goto cleanup;
+    }
+    norm = sqrt(norm);
+    for (i = 0; i < (int)equation_count; ++i) {
+        vector[i] /= norm;
+    }
+    for (iteration = 0; iteration < 12; ++iteration) {
+        sparse_matvec(equation_count, geometric_entries, geometric_entry_count,
+                      vector, rhs);
+        status = ccx_solver_spooles_solve(
+            equation_count, stiffness_entries, stiffness_entry_count, rhs,
+            solution, NULL, error);
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
+        norm = 0.0;
+        for (i = 0; i < (int)equation_count; ++i) {
+            norm += solution[i] * solution[i];
+        }
+        if (!(norm > 0.0) || !isfinite(norm)) {
+            ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                          "屈曲移位估计迭代出现零或非有限向量");
+            status = error->code;
+            goto cleanup;
+        }
+        norm = sqrt(norm);
+        for (i = 0; i < (int)equation_count; ++i) {
+            next[i] = solution[i] / norm;
+        }
+        memcpy(vector, next, (size_t)equation_count * sizeof(*vector));
+    }
+    sparse_matvec(equation_count, stiffness_entries, stiffness_entry_count,
+                  vector, stiffness_vector);
+    sparse_matvec(equation_count, geometric_entries, geometric_entry_count,
+                  vector, geometric_vector);
+    numerator = 0.0;
+    denominator = 0.0;
+    for (i = 0; i < (int)equation_count; ++i) {
+        numerator += vector[i] * stiffness_vector[i];
+        denominator += vector[i] * geometric_vector[i];
+    }
+    if (!isfinite(numerator) || !isfinite(denominator) || denominator == 0.0) {
+        *smallest = 0.0;
+    } else {
+        *smallest = numerator / denominator;
+    }
+
+cleanup:
+    free(geometric_vector);
+    free(stiffness_vector);
+    free(solution);
+    free(rhs);
+    free(next);
+    free(vector);
+    return status;
+}
+
+/*
+ * 使用 ARPACK 屈曲模式（MODE=4，OP=(K-sigma*KG)^{-1}*K，内积矩阵 B=K）
+ * 求解对称广义特征问题 K*x=lambda*KG*x。
+ * equation_count：方程数；stiffness_entries/stiffness_entry_count：刚度 K；
+ * geometric_entries/geometric_entry_count：几何刚度 KG；
+ * requested_count：请求的屈曲因子数量；tolerance：ARPACK 相对容差；
+ * eigenvalues：输出屈曲因子；eigenvectors：按列输出屈曲模态；
+ * mode_count：输出实际模态数；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_solver_arpack_buckling(
+    ccx_int equation_count, const CcxSolverEntry *stiffness_entries,
+    size_t stiffness_entry_count, const CcxSolverEntry *geometric_entries,
+    size_t geometric_entry_count, ccx_int requested_count, double tolerance,
+    double *eigenvalues, double *eigenvectors, ccx_int *mode_count,
+    CcxError *error)
+{
+    int n;
+    int nev;
+    int ncv;
+    int ldv;
+    int lworkl;
+    int ido = 0;
+    int info = 0;
+    int rvec = 1;
+    int iparam[11];
+    int ipntr[11];
+    int *select = NULL;
+    double *resid = NULL;
+    double *v = NULL;
+    double *workd = NULL;
+    double *workl = NULL;
+    double *z = NULL;
+    double *d = NULL;
+    double *rhs = NULL;
+    double *solution = NULL;
+    CcxSolverEntry *shifted = NULL;
+    size_t shifted_count;
+    double sigma = 1.0;
+    double tol;
+    char bmat = 'G';
+    char which[2] = {'L', 'M'};
+    char howmny = 'A';
+    int status;
+    int i;
+    int j;
+
+    if (mode_count == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "ARPACK 输出数量指针为空");
+        return error->code;
+    }
+    *mode_count = 0;
+    if (equation_count <= 0 || requested_count <= 0 ||
+        stiffness_entries == NULL || geometric_entries == NULL ||
+        eigenvalues == NULL || eigenvectors == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "ARPACK 屈曲输入参数无效");
+        return error->code;
+    }
+    if (equation_count > INT_MAX) {
+        ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                      "方程数超出 ARPACK 可表示的 32 位范围");
+        return error->code;
+    }
+    tol = (tolerance > 0.0) ? tolerance : 1.0e-10;
+    if (!(tol < 1.0)) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "ARPACK 容差必须小于 1");
+        return error->code;
+    }
+    if (equation_count == 1) {
+        double k = scalar_entry(stiffness_entries, stiffness_entry_count);
+        double kg = scalar_entry(geometric_entries, geometric_entry_count);
+        if (kg == 0.0 || !isfinite(k) || !isfinite(kg)) {
+            ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                          "屈曲特征问题在单方程情况下退化");
+            return error->code;
+        }
+        eigenvalues[0] = k / kg;
+        eigenvectors[0] = 1.0;
+        *mode_count = 1;
+        return CCX_OK;
+    }
+    if (equation_count <= 64 && requested_count >= equation_count) {
+        return dense_generalized_eigen(
+            equation_count, stiffness_entries, stiffness_entry_count,
+            geometric_entries, geometric_entry_count, requested_count,
+            eigenvalues, eigenvectors, mode_count, error);
+    }
+    {
+        double estimate = 0.0;
+
+        status = estimate_smallest_buckling_factor(
+            equation_count, stiffness_entries, stiffness_entry_count,
+            geometric_entries, geometric_entry_count, &estimate, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        if (estimate > 0.0 && isfinite(estimate)) {
+            sigma = 0.1 * estimate;
+            if (sigma > 1.0) {
+                sigma = 1.0;
+            }
+        }
+    }
+    n = (int)equation_count;
+    nev = (int)requested_count;
+    if (nev >= n) {
+        nev = n - 1;
+    }
+    if (nev <= 0) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "请求的屈曲因子数量无效");
+        return error->code;
+    }
+    ncv = 5 * nev;
+    if (ncv > n) {
+        ncv = n;
+    }
+    if (ncv <= nev) {
+        ncv = nev + 1;
+    }
+    if (ncv > n) {
+        ncv = n;
+    }
+    if ((size_t)ncv > SIZE_MAX / (size_t)n) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0, "ARPACK 基向量数组过大");
+        return error->code;
+    }
+    lworkl = ncv * (ncv + 8);
+    if (lworkl <= 0) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0, "ARPACK 工作区大小无效");
+        return error->code;
+    }
+    if (stiffness_entry_count > SIZE_MAX - geometric_entry_count ||
+        stiffness_entry_count + geometric_entry_count >
+            SIZE_MAX / sizeof(*shifted)) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0, "ARPACK 屈曲移位矩阵条目过多");
+        return error->code;
+    }
+    shifted_count = stiffness_entry_count + geometric_entry_count;
+    shifted = (CcxSolverEntry *)malloc(shifted_count * sizeof(*shifted));
+    resid = (double *)malloc((size_t)n * sizeof(*resid));
+    v = (double *)malloc((size_t)n * (size_t)ncv * sizeof(*v));
+    workd = (double *)malloc((size_t)3 * (size_t)n * sizeof(*workd));
+    workl = (double *)malloc((size_t)lworkl * sizeof(*workl));
+    select = (int *)malloc((size_t)ncv * sizeof(*select));
+    z = (double *)malloc((size_t)n * (size_t)nev * sizeof(*z));
+    d = (double *)malloc((size_t)nev * sizeof(*d));
+    rhs = (double *)malloc((size_t)n * sizeof(*rhs));
+    solution = (double *)malloc((size_t)n * sizeof(*solution));
+    if (shifted == NULL || resid == NULL || v == NULL || workd == NULL ||
+        workl == NULL || select == NULL || z == NULL || d == NULL ||
+        rhs == NULL || solution == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0, "分配 ARPACK 屈曲工作数组失败");
+        status = error->code;
+        goto cleanup;
+    }
+    {
+        size_t entry_index;
+
+        for (entry_index = 0; entry_index < stiffness_entry_count;
+             ++entry_index) {
+            shifted[entry_index] = stiffness_entries[entry_index];
+        }
+        for (entry_index = 0; entry_index < geometric_entry_count;
+             ++entry_index) {
+            shifted[entry_index + stiffness_entry_count] =
+                geometric_entries[entry_index];
+            shifted[entry_index + stiffness_entry_count].value *= -sigma;
+        }
+    }
+    memset(resid, 0, (size_t)n * sizeof(*resid));
+    memset(iparam, 0, sizeof(iparam));
+    memset(ipntr, 0, sizeof(ipntr));
+    iparam[0] = 1;
+    iparam[2] = 1000;
+    iparam[3] = 1;
+    iparam[6] = 4;
+    ldv = n;
+    for (;;) {
+        dsaupd_(&ido, &bmat, &n, which, &nev, &tol, resid, &ncv, v, &ldv,
+                iparam, ipntr, workd, workl, &lworkl, &info);
+        if (ido == -1 || ido == 1) {
+            const double *rhs_pointer;
+            if (ido == -1) {
+                sparse_matvec(equation_count, stiffness_entries,
+                              stiffness_entry_count, &workd[ipntr[0] - 1],
+                              rhs);
+                rhs_pointer = rhs;
+            } else {
+                rhs_pointer = &workd[ipntr[2] - 1];
+            }
+            status = ccx_solver_spooles_solve(
+                equation_count, shifted, shifted_count, rhs_pointer, solution,
+                NULL, error);
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
+            memcpy(&workd[ipntr[1] - 1], solution,
+                   (size_t)n * sizeof(*solution));
+        } else if (ido == 2) {
+            sparse_matvec(equation_count, stiffness_entries,
+                          stiffness_entry_count, &workd[ipntr[0] - 1],
+                          &workd[ipntr[1] - 1]);
+        } else if (ido == 3) {
+            ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                          "ARPACK 请求了当前接口未提供的用户位移");
+            status = error->code;
+            goto cleanup;
+        } else if (ido == 99) {
+            break;
+        } else {
+            ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                          "ARPACK 返回未知的反向通信状态：%d", ido);
+            status = error->code;
+            goto cleanup;
+        }
+    }
+    if (info != 0) {
+        ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                      "ARPACK 屈曲迭代未收敛，信息码：%d", info);
+        status = error->code;
+        goto cleanup;
+    }
+    info = 0;
+    dseupd_(&rvec, &howmny, select, d, z, &ldv, &sigma, &bmat, &n, which,
+            &nev, &tol, resid, &ncv, v, &ldv, iparam, ipntr, workd, workl,
+            &lworkl, &info);
+    if (info != 0) {
+        ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                      "ARPACK 屈曲特征向量提取失败，信息码：%d", info);
+        status = error->code;
+        goto cleanup;
+    }
+    for (i = 0; i < nev; ++i) {
+        if (!isfinite(d[i])) {
+            ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                          "ARPACK 返回非有限屈曲因子");
+            status = error->code;
+            goto cleanup;
+        }
+        for (j = 0; j < n; ++j) {
+            if (!isfinite(z[(size_t)i * (size_t)n + (size_t)j])) {
+                ccx_error_set(error, CCX_ERR_SOLVER, 0,
+                              "ARPACK 返回非有限屈曲模态");
+                status = error->code;
+                goto cleanup;
+            }
+        }
+    }
+    for (i = 0; i < nev; ++i) {
+        eigenvalues[i] = d[i];
+        memcpy(&eigenvectors[(size_t)i * (size_t)n],
+               &z[(size_t)i * (size_t)n],
+               (size_t)n * sizeof(*eigenvectors));
+    }
+    *mode_count = nev;
+    status = CCX_OK;
+
+cleanup:
+    free(solution);
+    free(rhs);
+    free(d);
+    free(z);
+    free(select);
+    free(workl);
+    free(workd);
+    free(v);
+    free(resid);
+    free(shifted);
+    return status;
+}
