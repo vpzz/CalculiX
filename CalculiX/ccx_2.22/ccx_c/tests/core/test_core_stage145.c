@@ -184,8 +184,10 @@ void test_stage145_two_step_nlgeom_parser_errors(void)
     expect_parse_failure("stage145_three_step.inp",
                          S145_STEP1 "*STEP\n*STATIC\n*END STEP\n"
                          "*STEP\n*STATIC\n*END STEP\n"
+                         "*STEP\n*STATIC\n*END STEP\n"
+                         "*STEP\n*STATIC\n*END STEP\n"
                          "*STEP\n*STATIC\n*END STEP\n",
-                         "最多支持三个分析步");
+                         "最多支持五个分析步");
     expect_parse_failure("stage145_linear_then_nl.inp",
                          S145_MESH "*BOUNDARY\nLEFT,1,3\n"
                          "*STEP\n*STATIC\n*CLOAD\n2,1,5.\n*END STEP\n"
@@ -197,8 +199,8 @@ void test_stage145_two_step_nlgeom_parser_errors(void)
         "两步几何非线性静力不支持温度载荷");
     expect_parse_failure(
         "stage145_two_step_dload.inp",
-        S145_STEP1 "*STEP\n*STATIC\n*DLOAD\n1,P1,1.\n*END STEP\n",
-        "暂不支持分布载荷");
+        S145_STEP1 "*STEP\n*STATIC\n*DLOAD\n1,GRAV,1.,0,0,-1.\n*END STEP\n",
+        "仅支持三维实体面压力");
     expect_parse_failure(
         "stage145_two_step_amp.inp",
         S145_MESH "*AMPLITUDE,NAME=A1\n0.,0.,1.,1.\n"

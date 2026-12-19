@@ -153,7 +153,8 @@ int nl_initial_strain_apply_changes(CcxNlWorkspace *workspace,
             return error->code;
         }
         if (changes[i].action != CCX_ELEMENT_CHANGE_ADD &&
-            changes[i].action != CCX_ELEMENT_CHANGE_ADD_WITH_STRAIN) {
+            changes[i].action != CCX_ELEMENT_CHANGE_ADD_WITH_STRAIN &&
+            changes[i].action != CCX_ELEMENT_CHANGE_MECH_TO_RESIDUAL) {
             continue;
         }
         cache = &workspace->elements[element_index];

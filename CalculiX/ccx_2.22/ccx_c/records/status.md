@@ -1204,3 +1204,11 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 测试计数：`test_core` 4617→4641（+24）、`test_nlgeom` 7074→7093（+19），合计 56436→56479（+43），其余 8 个测试程序计数不变；新增测试合计 488 行（core 181、nlgeom 307）。
 - 验证：普通干净构建完整 `make test`（退出码 0、381 PASS 行）、ASan/UBSan 干净构建完整 `make test`（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`，退出码 0、无 sanitizer 报错、381 PASS 行）、恢复普通干净构建再次完整 `make test`（退出码 0、381 PASS 行）均通过；清理临时文件并检查仅允许路径改动；检查会话技能/MCP 目录无匹配技能/MCP，未调用技能；未创建提交或推送。
 - 剩余限制：三步 NLGEOM 仅常值各向同性线弹性三维实体（拒 C3D8I/梁壳桁架膜二维/接触/绑定/预紧/变换/刚性体/耦合/材料非线性/温度/振幅/分布载荷/初始塑性应变/混合分析/超过三步）；`MECHSTRAINTORESIDUAL` 未实现、`modelchel3` 跳过；应力-free 初始应变仅线性弹性几何非线性路径、不更新材料历史、激活步内新载荷按常量初始应变扣除；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。
+
+## 阶段148 状态：五步几何非线性静力、MECHSTRAINTORESIDUAL、BOUNDARY FIXED/OP=NEW 与多步 DLOAD
+
+- 状态：实现完成并通过三轮完整验证。支持最多五步连续 NLGEOM 静力延续（逐步快照载荷/分布载荷/约束/方程/打印/元素模型变更、累计时间与四/五步 DAT/FRD/STA/CVG 输出）；新增 `*MODEL CHANGE,TYPE=ELEMENT,MECHSTRAINTORESIDUAL` 残余应变转换（应力近零、位移保持、后续加载产生正确应力）；新增 `*BOUNDARY,FIXED`（按上一步末位移固定平动自由度）与 `*BOUNDARY,OP=NEW` 约束清除（修正释放自由度被旧约束覆盖的装配逻辑）；多步 `*DLOAD` 压力持久/同面覆盖/移除单元跳过与重新激活后生效；`modelchel3` 接入官方自动比较并 PASS 5 项；既有阶段1-147 全部回归通过。
+- 官方比较：`modelchel3` 五步各 1 项共 5 项 PASS（STEP1/4 全零差 0；STEP2 空块结构一致；STEP3 最大绝对差 `3.070e-01`/显著最大相对差 `1.725e-04`，容差 rel 5e-4/abs 5e-2；STEP5 近零差 `2.512e-05`，近零容差 1e-4）；官方算例 182→183 个、脚本实际 PASS 比较 377→382 项、`make test` 总 PASS 行 381→386（含阶段9检查 4 行）；既有容差/逻辑未改。
+- 测试计数：`test_core` 4641→4675（+34）、`test_nlgeom` 7093→7109（+16），合计 56479→56529（+50），其余 8 个测试程序计数不变；新增测试合计 536 行（core 218、nlgeom 318）。
+- 验证：普通干净构建完整 `make test` 退出码 0、386 PASS 行；ASan/UBSan 干净构建完整 `make test`（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）退出码 0、无 sanitizer 报错、386 PASS 行；恢复普通干净构建再次完整 `make test` 退出码 0、386 PASS 行；清理临时文件并检查仅允许路径改动；检查会话技能/MCP 目录无匹配技能/MCP，未调用技能；未创建提交或推送。
+- 剩余限制：五步 NLGEOM 仅常值各向同性线弹性三维实体（拒 C3D8I/梁壳桁架膜二维/接触/绑定/预紧/变换/刚性体/耦合/材料非线性/温度/振幅/初始塑性应变/混合分析/超过五步）；DLOAD 仅实体面压力 `P1..P6` 无振幅/载荷工况/OP，移除单元上的持久 DLOAD 按旧程序跳过；FIXED 仅多步 NLGEOM 静力平动自由度且无振幅/无显式数值；MECH 仅多步 NLGEOM 活动实体且不得与 ADD/REMOVE 同一步混用；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。

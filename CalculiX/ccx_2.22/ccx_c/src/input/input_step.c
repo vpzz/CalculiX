@@ -648,6 +648,183 @@ static int snapshot_second_nlgeom_step(CcxParserState *state)
     return CCX_OK;
 }
 
+/*
+ * 在第四或第五几何非线性静力分析步开始前深拷贝当前（第三或第四）
+ * 分析步的增量参数、载荷、分布载荷、温度、方程、约束、打印请求与
+ * 元素模型变更到对应额外步快照，并清空当前模型集中力/分布载荷与温度
+ * 计数供新分析步重新读取。
+ * state：解析器状态；slot：快照槽位（0 对应第 3 步，1 对应第 4 步）。
+ * 返回值：成功返回 CCX_OK，内存不足返回 CCX_ERR_MEMORY。
+ */
+static int snapshot_nlgeom_extra_step(CcxParserState *state, int slot)
+{
+    CcxAnalysisSpec *spec = state->spec;
+    CcxModel *model = state->model;
+    CcxNlgeomStepSnapshot *snapshot = &spec->nlgeom_extra_steps[slot];
+    int status;
+
+    snapshot->static_initial_increment = spec->static_initial_increment;
+    snapshot->static_time_period = spec->static_time_period;
+    snapshot->static_min_increment = spec->static_min_increment;
+    snapshot->static_max_increment = spec->static_max_increment;
+    snapshot->static_direct = spec->static_direct;
+    snapshot->step_max_increments = spec->step_max_increments;
+    free(snapshot->loads);
+    snapshot->loads = NULL;
+    snapshot->load_count = 0;
+    snapshot->load_capacity = 0;
+    if (model->load_count > 0) {
+        snapshot->loads = (CcxLoad *)malloc(
+            (size_t)model->load_count * sizeof(*snapshot->loads));
+        if (snapshot->loads == NULL) {
+            ccx_error_set(state->error, CCX_ERR_MEMORY, state->line,
+                          "分配多步分析步集中力快照失败");
+            return state->error->code;
+        }
+        memcpy(snapshot->loads, model->loads,
+               (size_t)model->load_count * sizeof(*snapshot->loads));
+        snapshot->load_count = model->load_count;
+        snapshot->load_capacity = (size_t)model->load_count;
+        model->load_count = 0;
+    }
+    free(snapshot->dloads);
+    snapshot->dloads = NULL;
+    snapshot->dload_count = 0;
+    snapshot->dload_capacity = 0;
+    if (model->dload_count > 0) {
+        snapshot->dloads = (CcxDistributedLoad *)malloc(
+            (size_t)model->dload_count * sizeof(*snapshot->dloads));
+        if (snapshot->dloads == NULL) {
+            ccx_error_set(state->error, CCX_ERR_MEMORY, state->line,
+                          "分配多步分析步分布载荷快照失败");
+            return state->error->code;
+        }
+        memcpy(snapshot->dloads, model->dloads,
+               (size_t)model->dload_count * sizeof(*snapshot->dloads));
+        snapshot->dload_count = model->dload_count;
+        snapshot->dload_capacity = (size_t)model->dload_count;
+        model->dload_count = 0;
+    }
+    free(snapshot->temperatures);
+    snapshot->temperatures = NULL;
+    snapshot->temperature_count = 0;
+    snapshot->temperature_capacity = 0;
+    if (spec->temperature_count > 0) {
+        snapshot->temperatures = (CcxTemperatureEntry *)malloc(
+            (size_t)spec->temperature_count *
+            sizeof(*snapshot->temperatures));
+        if (snapshot->temperatures == NULL) {
+            ccx_error_set(state->error, CCX_ERR_MEMORY, state->line,
+                          "分配多步分析步温度快照失败");
+            return state->error->code;
+        }
+        memcpy(snapshot->temperatures, spec->temperatures,
+               (size_t)spec->temperature_count *
+                   sizeof(*snapshot->temperatures));
+        snapshot->temperature_count = spec->temperature_count;
+        snapshot->temperature_capacity =
+            (size_t)spec->temperature_count;
+        spec->temperature_count = 0;
+    }
+    ccx_model_free_equation_snapshot(snapshot->equations,
+                                     snapshot->equation_count);
+    snapshot->equations = NULL;
+    snapshot->equation_count = 0;
+    status = ccx_model_copy_equations(model, &snapshot->equations,
+                                      &snapshot->equation_count,
+                                      state->error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    ccx_model_free_constraint_snapshot(snapshot->constraints);
+    snapshot->constraints = NULL;
+    snapshot->constraint_count = 0;
+    snapshot->constraint_capacity = 0;
+    status = ccx_model_copy_constraints(model, &snapshot->constraints,
+                                        &snapshot->constraint_count,
+                                        state->error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    snapshot->constraint_capacity =
+        (snapshot->constraint_count > 0)
+            ? (size_t)snapshot->constraint_count
+            : 0;
+    status = copy_print_snapshot(spec, &snapshot->print, state->error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    snapshot->print.step_time = spec->step_time;
+    free(snapshot->element_changes);
+    snapshot->element_changes = NULL;
+    snapshot->element_change_count = 0;
+    if (spec->element_change_count > 0) {
+        snapshot->element_changes = (CcxElementChange *)malloc(
+            (size_t)spec->element_change_count *
+            sizeof(*snapshot->element_changes));
+        if (snapshot->element_changes == NULL) {
+            ccx_error_set(state->error, CCX_ERR_MEMORY, state->line,
+                          "分配多步分析步元素模型变更快照失败");
+            return state->error->code;
+        }
+        memcpy(snapshot->element_changes, spec->element_changes,
+               (size_t)spec->element_change_count *
+                   sizeof(*snapshot->element_changes));
+        snapshot->element_change_count = spec->element_change_count;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 把额外步快照（第 3 或第 4 步）的集中力与分布载荷恢复到模型载荷数组，
+ * 供随后分析步在其上追加或覆盖新载荷；快照本身保持不变。
+ * state：解析器状态；slot：快照槽位。
+ * 返回值：成功返回 CCX_OK，内存不足返回 CCX_ERR_MEMORY。
+ */
+static int restore_nlgeom_extra_loads(CcxParserState *state, int slot)
+{
+    CcxAnalysisSpec *spec = state->spec;
+    CcxModel *model = state->model;
+    const CcxNlgeomStepSnapshot *snapshot =
+        &spec->nlgeom_extra_steps[slot];
+
+    if (snapshot->load_count > 0) {
+        CcxLoad *loads = (CcxLoad *)realloc(
+            model->loads,
+            (size_t)snapshot->load_count * sizeof(*loads));
+        if (loads == NULL) {
+            ccx_error_set(state->error, CCX_ERR_MEMORY, state->line,
+                          "恢复多步分析步集中力快照失败");
+            return state->error->code;
+        }
+        model->loads = loads;
+        memcpy(model->loads, snapshot->loads,
+               (size_t)snapshot->load_count * sizeof(*loads));
+        model->load_count = snapshot->load_count;
+        model->load_capacity = (size_t)snapshot->load_count;
+    } else {
+        model->load_count = 0;
+    }
+    if (snapshot->dload_count > 0) {
+        CcxDistributedLoad *dloads = (CcxDistributedLoad *)realloc(
+            model->dloads,
+            (size_t)snapshot->dload_count * sizeof(*dloads));
+        if (dloads == NULL) {
+            ccx_error_set(state->error, CCX_ERR_MEMORY, state->line,
+                          "恢复多步分析步分布载荷快照失败");
+            return state->error->code;
+        }
+        model->dloads = dloads;
+        memcpy(model->dloads, snapshot->dloads,
+               (size_t)snapshot->dload_count * sizeof(*dloads));
+        model->dload_count = snapshot->dload_count;
+        model->dload_capacity = (size_t)snapshot->dload_count;
+    } else {
+        model->dload_count = 0;
+    }
+    return CCX_OK;
+}
+
 static int snapshot_preload(CcxParserState *state)
 {
     CcxAnalysisSpec *spec = state->spec;
@@ -1183,12 +1360,6 @@ static int validate_nlgeom_static_common(CcxParserState *state)
                       "几何非线性静力不支持温度载荷");
         return state->error->code;
     }
-    if (model->dload_count > 0 || spec->preload_dload_count > 0 ||
-        spec->second_dload_count > 0) {
-        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "几何非线性静力暂不支持分布载荷");
-        return state->error->code;
-    }
     if (spec->el_file_section_forces || spec->el_file_sdv ||
         spec->el_file_the || spec->el_file_me) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
@@ -1462,9 +1633,9 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
                       "含 *MODEL CHANGE 的分析步后暂不支持继续下一个分析步");
         return state->error->code;
     }
-    if (state->spec->step_count >= 3) {
+    if (state->spec->step_count >= 5) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "最多支持三个分析步（*FREQUENCY,STORAGE=YES 后"
+                      "最多支持五个分析步（*FREQUENCY,STORAGE=YES 后"
                       "最多两个 *MODAL DYNAMIC 步）");
         return state->error->code;
     }
@@ -1480,7 +1651,52 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
             return state->error->code;
         }
     }
-    if (state->spec->step_count == 2) {
+    if (state->spec->step_count == 4) {
+        if (!state->spec->step_closed) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "第五个分析步的前一分析步必须已结束");
+            return state->error->code;
+        }
+        if (!(state->spec->static_four_step_nlgeom &&
+              state->spec->has_static &&
+              state->spec->preload_nlgeom &&
+              state->spec->preload_from_static)) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "只有四步几何非线性静力序列允许继续第五个分析步");
+            return state->error->code;
+        }
+        status = snapshot_nlgeom_extra_step(state, 1);
+        if (status != CCX_OK) {
+            return status;
+        }
+        reset_second_step_requests(state);
+    } else if (state->spec->step_count == 3) {
+        if (!state->spec->step_closed) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "第四个分析步的前一分析步必须已结束");
+            return state->error->code;
+        }
+        if (state->spec->static_three_step_nlgeom &&
+            state->spec->has_static &&
+            state->spec->preload_nlgeom &&
+            state->spec->preload_from_static) {
+            status = snapshot_nlgeom_extra_step(state, 0);
+            if (status != CCX_OK) {
+                return status;
+            }
+            reset_second_step_requests(state);
+        } else if (state->spec->has_modal_dynamic ||
+                   state->spec->has_previous_modal_dynamic) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "多步模态动力最多支持三个分析步");
+            return state->error->code;
+        } else {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "最多支持三个分析步（只有几何非线性静力序列可"
+                          "继续四步/五步）");
+            return state->error->code;
+        }
+    } else if (state->spec->step_count == 2) {
         if (!state->spec->step_closed) {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                           "第三个分析步的前一分析步必须已结束");
@@ -1795,6 +2011,8 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
         state->spec->static_two_step = 0;
         state->spec->static_two_step_nlgeom = 0;
         state->spec->static_three_step_nlgeom = 0;
+        state->spec->static_four_step_nlgeom = 0;
+        state->spec->static_five_step_nlgeom = 0;
     }
     state->spec->perturbation = perturbation_requested;
     state->spec->nlgeom =
@@ -1807,6 +2025,14 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
     }
     if (state->spec->step_count == 3 &&
         state->spec->static_two_step_nlgeom) {
+        state->spec->nlgeom = 1;
+    }
+    if (state->spec->step_count == 4 &&
+        state->spec->static_three_step_nlgeom) {
+        state->spec->nlgeom = 1;
+    }
+    if (state->spec->step_count == 5 &&
+        state->spec->static_four_step_nlgeom) {
         state->spec->nlgeom = 1;
     }
     state->spec->modal_dynamic_direct = 0;
@@ -1892,7 +2118,49 @@ int handle_static(CcxParserState *state, const CcxKeyword *keyword)
             return state->error->code;
         }
         if (state->spec->preload_nlgeom) {
-            if (state->spec->step_count == 3) {
+            if (state->spec->step_count == 5) {
+                if (!state->spec->static_four_step_nlgeom ||
+                    !state->spec->nlgeom) {
+                    ccx_error_set(state->error, CCX_ERR_UNSUPPORTED,
+                                  state->line,
+                                  "第五几何非线性静力分析步状态无效");
+                    return state->error->code;
+                }
+                status = validate_nlgeom_static_common(state);
+                if (status != CCX_OK) {
+                    return status;
+                }
+                status = restore_nlgeom_extra_loads(state, 1);
+                if (status != CCX_OK) {
+                    return status;
+                }
+                state->spec->static_two_step = 0;
+                state->spec->static_two_step_nlgeom = 0;
+                state->spec->static_three_step_nlgeom = 0;
+                state->spec->static_four_step_nlgeom = 0;
+                state->spec->static_five_step_nlgeom = 1;
+            } else if (state->spec->step_count == 4) {
+                if (!state->spec->static_three_step_nlgeom ||
+                    !state->spec->nlgeom) {
+                    ccx_error_set(state->error, CCX_ERR_UNSUPPORTED,
+                                  state->line,
+                                  "第四几何非线性静力分析步状态无效");
+                    return state->error->code;
+                }
+                status = validate_nlgeom_static_common(state);
+                if (status != CCX_OK) {
+                    return status;
+                }
+                status = restore_nlgeom_extra_loads(state, 0);
+                if (status != CCX_OK) {
+                    return status;
+                }
+                state->spec->static_two_step = 0;
+                state->spec->static_two_step_nlgeom = 0;
+                state->spec->static_three_step_nlgeom = 0;
+                state->spec->static_four_step_nlgeom = 1;
+                state->spec->static_five_step_nlgeom = 0;
+            } else if (state->spec->step_count == 3) {
                 status = validate_third_nlgeom_static_sequence(state);
                 if (status != CCX_OK) {
                     return status;

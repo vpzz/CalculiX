@@ -1690,6 +1690,24 @@ int write_frd_nlgeom_three_step_file(
 }
 
 /*
+ * 写出四步或五步几何非线性静力 FRD 文件：网格只写一次，随后按每一步的
+ * 收敛增量快照写出带累计时间的步长头与结果块。
+ * models：各步输出模型数组；specs：各步分析请求副本数组；results：各步
+ * 结果数组；time_offsets：各步起始累计时间数组；step_count：分析步数；
+ * file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int write_frd_nlgeom_multi_step_file(
+    const CcxModel *const *models, const CcxAnalysisSpec *const *specs,
+    const CcxStaticResult *const *results, const double *time_offsets,
+    int step_count, FILE *file, CcxError *error)
+{
+    return write_frd_nlgeom_steps_file(models, specs, results,
+                                       time_offsets, step_count, file,
+                                       error);
+}
+
+/*
  * 写出动力学时间快照对应的 FRD 步长记录头。
  * model：模型；increment：增量序号；time：分析步时间；file：输出文件；
  * error：错误对象。返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。

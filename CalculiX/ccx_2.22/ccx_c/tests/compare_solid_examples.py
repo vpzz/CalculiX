@@ -152,6 +152,19 @@ MODELCHEL2_CASE_TOLERANCES = {
 MODELCHEL2_POINT_MAP = {1: 1, 2: 2, 3: 4, 4: 3,
                         5: 5, 6: 6, 7: 8, 8: 7}
 
+# 阶段148 modelchel3 五步官方算例容差：参考 DAT 为 6 位有效数字，且旧
+# 程序按约 0.5% 默认力残差收敛（第 3 步收敛残差约 9.3e-5 相对），第 3 步
+# 应力显著分量最大相对差约 1.8e-4、最大绝对差约 0.31（对应 2066 量级应力
+# 分量）；第 1/4 步参考全零，第 5 步为旧程序收敛残差约 2.5e-5 量级，按
+# 近零绝对容差 1e-4 比较；第 2 步移除元素后为空块。
+MODELCHEL3_CASE_TOLERANCES = {
+    "modelchel3": {
+        "stress_rel": 5.0e-4,
+        "stress_abs": 5.0e-2,
+        "near_zero_abs": 1.0e-4,
+    },
+}
+
 
 def parse_frd(path):
     """按固定列宽读取 FRD 节点坐标和结果块。"""
@@ -1591,6 +1604,89 @@ def compare_modelchel2_dat(case, ref_path, out_path):
                   f"{near_zero_abs:.1e}）")
 
 
+def compare_modelchel3_dat(case, ref_path, out_path):
+    """比较 modelchel3 五步 .dat：第 3 步应力、第 2 步空块、第 1/4/5 步近零。"""
+    ref_blocks = parse_modelchel2_dat(ref_path)
+    out_blocks = parse_modelchel2_dat(out_path)
+    if len(ref_blocks) != 5 or len(out_blocks) != 5:
+        raise RuntimeError(
+            f"{case} .dat 应含五个 STEP/INCREMENT 块：官方 "
+            f"{len(ref_blocks)}，输出 {len(out_blocks)}")
+    tol = MODELCHEL3_CASE_TOLERANCES[case]
+    rel_tol = tol["stress_rel"]
+    abs_tol = tol["stress_abs"]
+    near_zero_abs = tol["near_zero_abs"]
+    expected_points = set(MODELCHEL2_POINT_MAP.values())
+
+    for index in range(5):
+        step_number = index + 1
+        ref_block = ref_blocks[index]
+        out_block = out_blocks[index]
+        for key, block in (("官方", ref_block), ("输出", out_block)):
+            if block["step"] != step_number or block["increment"] != 1:
+                raise RuntimeError(
+                    f"{case} {key}第 {index + 1} 块步号/增量号不一致："
+                    f"STEP {block['step']} INCREMENT {block['increment']}")
+            if block["set"] != "E1" or block["time"] is None:
+                raise RuntimeError(
+                    f"{case} {key}第 {step_number} 步缺少 E1 应力块标题")
+            if not math.isclose(block["time"], float(step_number),
+                                rel_tol=1.0e-6, abs_tol=1.0e-9):
+                raise RuntimeError(
+                    f"{case} {key}第 {step_number} 步时间不一致："
+                    f"{block['time']:.9e}")
+        if step_number == 2:
+            if ref_block["rows"] or out_block["rows"]:
+                raise RuntimeError(
+                    f"{case} 第 2 步移除元素后应力块应为空：官方 "
+                    f"{len(ref_block['rows'])} 行，输出 "
+                    f"{len(out_block['rows'])} 行")
+            print(f"PASS {case} 第 2 步 .dat E1 应力空块与官方参考一致")
+            continue
+        ref_rows = ref_block["rows"]
+        out_rows = out_block["rows"]
+        if set(ref_rows) != {(29, point) for point in range(1, 9)}:
+            raise RuntimeError(f"{case} 官方第 {step_number} 步应力积分点集合异常")
+        if set(out_rows) != {(29, point) for point in expected_points}:
+            raise RuntimeError(
+                f"{case} 输出第 {step_number} 步应力积分点集合异常")
+        max_abs = 0.0
+        max_rel = 0.0
+        for ref_point in range(1, 9):
+            out_point = MODELCHEL2_POINT_MAP[ref_point]
+            ref_values = ref_rows[(29, ref_point)]
+            out_values = out_rows[(29, out_point)]
+            for ref_value, out_value in zip(ref_values, out_values):
+                diff = abs(out_value - ref_value)
+                if diff > max_abs:
+                    max_abs = diff
+                if step_number == 3:
+                    if not math.isclose(out_value, ref_value,
+                                        rel_tol=rel_tol, abs_tol=abs_tol):
+                        raise RuntimeError(
+                            f"{case} 第 3 步积分点 {ref_point} 应力不一致："
+                            f"官方 {ref_value:.7e}，输出 {out_value:.7e}")
+                    if abs(ref_value) > abs_tol:
+                        rel = diff / abs(ref_value)
+                        if rel > max_rel:
+                            max_rel = rel
+                else:
+                    if not (abs(out_value) <= near_zero_abs and
+                            abs(out_value - ref_value) <= near_zero_abs):
+                        raise RuntimeError(
+                            f"{case} 第 {step_number} 步应力应近零：积分点 "
+                            f"{ref_point} 官方 {ref_value:.7e}，输出 "
+                            f"{out_value:.7e}")
+        if step_number == 3:
+            print(f"PASS {case} 第 3 步 .dat E1 8 积分点应力与官方参考"
+                  f"一致：最大绝对差 {max_abs:.3e}，显著值最大相对差 "
+                  f"{max_rel:.3e}")
+        else:
+            print(f"PASS {case} 第 {step_number} 步 .dat E1 8 积分点应力"
+                  f"近零：最大绝对差 {max_abs:.3e}（容差 "
+                  f"{near_zero_abs:.1e}）")
+
+
 def main():
     """根据算例名称运行对应比较。"""
     if len(sys.argv) != 4:
@@ -1612,6 +1708,9 @@ def main():
                                   out_dir / f"{case}.frd")
         elif case in MODELCHEL2_CASE_TOLERANCES:
             compare_modelchel2_dat(case, ref_dir / f"{case}.dat.ref",
+                                   out_dir / f"{case}.dat")
+        elif case in MODELCHEL3_CASE_TOLERANCES:
+            compare_modelchel3_dat(case, ref_dir / f"{case}.dat.ref",
                                    out_dir / f"{case}.dat")
         elif case == "beamp":
             compare_beamp(case, ref_dir, out_dir)

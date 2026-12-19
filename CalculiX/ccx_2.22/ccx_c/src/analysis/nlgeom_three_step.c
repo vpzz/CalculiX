@@ -86,6 +86,43 @@ static int three_step_build_prescribed(const CcxModel *model,
 }
 
 /*
+ * 按前一分析步分布载荷建立当前分析步分布载荷起始值数组：同单元、面、
+ * 载荷类型与载荷工况匹配时取前一步幅值，否则起始为零。
+ * dloads：当前步分布载荷；dload_count：数量；previous：前一步分布载荷；
+ * previous_count：前一步数量；baseline：输出起始值数组，由调用方释放；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，内存不足返回 CCX_ERR_MEMORY。
+ */
+static int three_step_build_dload_baseline(
+    const CcxDistributedLoad *dloads, ccx_int dload_count,
+    const CcxDistributedLoad *previous, ccx_int previous_count,
+    double **baseline, CcxError *error)
+{
+    ccx_int i;
+    ccx_int j;
+
+    *baseline = (double *)calloc(
+        dload_count > 0 ? (size_t)dload_count : 1, sizeof(**baseline));
+    if (*baseline == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "分配三步几何非线性分布载荷起点数组失败");
+        return error->code;
+    }
+    for (i = 0; i < dload_count; ++i) {
+        for (j = 0; j < previous_count; ++j) {
+            if (previous[j].element_index == dloads[i].element_index &&
+                previous[j].kind == dloads[i].kind &&
+                previous[j].face == dloads[i].face &&
+                previous[j].load_case == dloads[i].load_case) {
+                (*baseline)[i] = previous[j].magnitude;
+                break;
+            }
+        }
+    }
+    return CCX_OK;
+}
+
+/*
  * 创建某分析步的单元数组副本并按活动状态设置移除标记。
  * model：原始模型；element_states：该步活动状态数组；elements：输出
  * 单元数组地址，由调用方释放；error：错误对象。
@@ -143,6 +180,7 @@ int ccx_analyze_geometric_static_three_step(const CcxModel *model,
     size_t global_dof_count;
     double *prev_u = NULL;
     double *load_baseline = NULL;
+    double *dload_baseline = NULL;
     double *prescribed_start = NULL;
     unsigned char *element_states = NULL;
     CcxElement *elements = NULL;
@@ -255,7 +293,7 @@ int ccx_analyze_geometric_static_three_step(const CcxModel *model,
     first_spec.temperature_capacity = spec->preload_temperature_capacity;
     status = nl_run_analysis_step(
         &first_model, &first_spec, has_dist, definition, first, prev_u,
-        &dist_active, &dist_force, NULL, NULL,
+        &dist_active, &dist_force, NULL, NULL, NULL,
         spec->preload_element_changes, spec->preload_element_change_count,
         &strain_map, error);
     free(elements);
@@ -322,15 +360,25 @@ int ccx_analyze_geometric_static_three_step(const CcxModel *model,
     if (status != CCX_OK) {
         goto cleanup;
     }
+    status = three_step_build_dload_baseline(
+        second_model.dloads, second_model.dload_count,
+        spec->preload_dloads, spec->preload_dload_count,
+        &dload_baseline, error);
+    if (status != CCX_OK) {
+        goto cleanup;
+    }
     status = nl_run_analysis_step(
         &second_model, &second_spec, has_dist, definition, second, prev_u,
         &dist_active, &dist_force, load_baseline, prescribed_start,
+        dload_baseline,
         spec->second_element_changes, spec->second_element_change_count,
         &strain_map, error);
     free(elements);
     elements = NULL;
     free(load_baseline);
     load_baseline = NULL;
+    free(dload_baseline);
+    dload_baseline = NULL;
     free(prescribed_start);
     prescribed_start = NULL;
     if (status != CCX_OK) {
@@ -368,15 +416,24 @@ int ccx_analyze_geometric_static_three_step(const CcxModel *model,
     if (status != CCX_OK) {
         goto cleanup;
     }
+    status = three_step_build_dload_baseline(
+        third_model.dloads, third_model.dload_count,
+        spec->second_dloads, spec->second_dload_count,
+        &dload_baseline, error);
+    if (status != CCX_OK) {
+        goto cleanup;
+    }
     status = nl_run_analysis_step(
         &third_model, &third_spec, has_dist, definition, third, prev_u,
         &dist_active, &dist_force, load_baseline, prescribed_start,
+        dload_baseline,
         spec->element_changes, spec->element_change_count, &strain_map,
         error);
 
 cleanup:
     free(elements);
     free(load_baseline);
+    free(dload_baseline);
     free(prescribed_start);
     free(prev_u);
     free(element_states);

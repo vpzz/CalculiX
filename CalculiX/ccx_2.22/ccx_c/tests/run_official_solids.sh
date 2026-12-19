@@ -149,3 +149,15 @@ mkdir -p "$OUTPUT_DIR"
 )
 python3 "$SCRIPT_DIR/compare_solid_examples.py" modelchel2 \
     "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
+
+# 阶段148：五步几何非线性静力延续、MECHSTRAINTORESIDUAL 与
+# *BOUNDARY,FIXED/OP=NEW 官方算例。
+OUTPUT_DIR="$PROJECT_DIR/tests/output/solids/modelchel3"
+rm -rf "$OUTPUT_DIR"
+mkdir -p "$OUTPUT_DIR"
+(
+    cd "$OUTPUT_DIR"
+    "$CCX_C" "$OFFICIAL_TEST_DIR/modelchel3.inp" > run.log
+)
+python3 "$SCRIPT_DIR/compare_solid_examples.py" modelchel3 \
+    "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"

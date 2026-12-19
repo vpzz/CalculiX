@@ -1081,3 +1081,8 @@
 
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；三步求解、应力-free 初始应变计算与输出均复用既有 SPOOLES/ARPACK 与 C 标准库（`math.h`/`stdlib.h`/`string.h`）；比较脚本仅使用 Python 标准库。
 - 内存与所有权：`CcxAnalysisSpec` 新增第二分析步快照载荷/分布载荷/温度数组、方程深拷贝、约束数组、`CcxPreloadPrintSpec second_print`（含深拷贝节点打印请求）与 `second_element_changes` 数组，均由 `ccx_analysis_spec_free` 释放；`NlInitialStrainMap` 拥有每单元积分点偏移/数量与 `6*total_points` 初始应变数组，由 `nl_initial_strain_map_free` 释放，错误路径统一清理；`CcxNlWorkspace` 新增 `initial_strain` 数组（`6*state_count`）由 `nl_workspace_free` 释放，实体单元缓存以只读指针引用对应切片；三步求解临时单元/节点副本、载荷基线、规定位移起点、位移向量与状态数组在成功/错误路径释放；索引/计数 64 位整数、实数 double、字节数 `size_t`。
+
+## 阶段148 数值库与内存
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；四/五步求解、残余应变、分布载荷起点与多步输出均复用既有 SPOOLES/ARPACK 与 C 标准库（`math.h`/`stdlib.h`/`string.h`），比较脚本仅使用 Python 标准库；新增生产源 `src/analysis/nlgeom_multi_step.c`（550 行）与 `src/output/output_nlgeom_multi_step.c`（218 行）。
+- 内存与所有权：`CcxConstraint` 新增标量 `fixed_mask`；`CcxAnalysisSpec` 新增两个 `CcxNlgeomStepSnapshot`，其载荷/分布载荷/温度/方程深拷贝/约束/打印请求节点数组/元素变更数组由 `ccx_analysis_spec_free` 统一释放并清零；`NlInitialStrainMap` 与工作区初始应变数组继续按既有所有权释放；`NlWorkspace` 新增只读 `dload_baseline` 指针，基线数组由调用方在步间分配并释放；多步求解临时单元数组、载荷/分布载荷/指定位移起点数组、活动状态数组与 `resolved_constraints` 副本在成功/错误路径释放；多步输出临时模型/单元/节点数组、状态数组在 `cleanup` 统一销毁；索引/计数 64 位整数、实数 double、字节数 `size_t`。

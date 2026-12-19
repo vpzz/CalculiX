@@ -584,3 +584,11 @@
 - `*STEP`/`*STATIC`：支持最多三个连续 `*STEP`（第二/第三 `*STEP` 可省略 `NLGEOM`，继承几何非线性状态）后接 `*STATIC`（可 `DIRECT`）；第三步 `*STATIC` 独立解析并保存步参数，第三 `*STEP` 打开时对第二分析步载荷/约束/方程/温度/输出请求/元素模型变更做独立快照，第四 `*STEP` 明确报“最多支持三个分析步”；第三步必须为非混合几何非线性静力步，否则最终校验明确报错；第二步/第三步载荷未重定义时保持上一步数值（持久），重定义时覆盖并保留上一步基线用于步内线性过渡。
 - `*MODEL CHANGE,TYPE=ELEMENT`：新增支持 `ADD`（无取值）与 `ADD=STRAINFREE`，二者与 `ADD=WITH STRAIN` 互斥且均与 `REMOVE` 互斥，重复/组合 ADD 明确报错；`ADD`/`ADD=STRAINFREE` 表示应力-free 重新激活（激活步起始当前构型应变存为初始应变使瞬间应力为零），`ADD=WITH STRAIN` 保持阶段146带应变激活；`MECHSTRAINTORESIDUAL` 继续明确报“尚未支持”；元素号/ELSET 展开、三维实体排除 C3D8I、空集合、未知单元、同一步重复与混用 `TYPE=CONTACT PAIR` 规则沿用；跨步状态冲突（移除已移除、激活已激活）在最终校验明确报错。
 - 输出请求跨步继承：后续几何非线性静力分析步未显式给出任何 DAT 打印请求时，按旧程序请求跨步保持语义继承前一分析步生效的 `*EL PRINT`/`*NODE PRINT`/接触/截面打印请求（`*EL FILE`/`*NODE FILE`/`*CONTACT FILE` 沿用既有继承逻辑），使 `modelchel2` 第二/第三步继续输出 `ELSET=E1 S` 块（第二步元素移除后为空块）。
+
+## 阶段148 五步 NLGEOM、`MECHSTRAINTORESIDUAL`、`*BOUNDARY,FIXED/OP=NEW` 与多步 `*DLOAD` 关键字更新
+
+- `*STEP`/`*STATIC`：支持最多五个连续几何非线性静力分析步（第二至第五 `*STEP` 可省略 `NLGEOM` 并继承几何非线性，`*STATIC` 可带 `DIRECT`），每步独立快照步控制参数、载荷/分布载荷、约束、方程、打印请求与元素模型变更；第六 `*STEP` 明确报“最多支持五个分析步”；四/五步仅支持三维实体常值各向同性线弹性 NLGEOM 静力，其他序列第四/第五步及第四步线性/混合分析明确拒绝；模态动力仍最多三步。
+- `*BOUNDARY,FIXED`：仅在多步 NLGEOM 静力分析步（含前一分析步）有效，将目标节点当前（上一分析步末）位移作为本步及后续继承步的固定指定位移；要求无取值、仅平动自由度 1～3、不给出指定位移数值、不得与 `AMPLITUDE` 同用、不得用于步前/单步 NLGEOM/线性/热/稳态/模态动力等，错误信息明确；普通 `*BOUNDARY` 重定义同自由度时清除固定标记，`*BOUNDARY,OP=NEW` 清除此前全部约束后按新约束求解；`*BOUNDARY` 的 `OP` 只接受 `NEW`/`MOD`（`OPNEW`/`OPMOD`），非法取值报错。
+- `*DLOAD` 多步 NLGEOM：仅接受三维实体面压力 `P1..P6`（单元号或 ELSET 展开），拒绝 `GRAV`/`CENTRIF`/`P?NP`/壳梁 `P`/`NEWTON` 以及 `AMPLITUDE`/`LOAD CASE`、既有 `OP=NEW/OP=MOD` 仍明确拒绝；同单元面在后续步重定义覆盖旧记录，未重定义时持久继承；移除单元上的压力在移除步忽略、重新激活后按持久记录生效；`modelchel3` 第二分析步定义的 `11,P6,100.`/`9,P6,100.` 持续至第五步。
+- `*MODEL CHANGE,TYPE=ELEMENT,MECHSTRAINTORESIDUAL`：可与 `TYPE=ELEMENT` 单独使用，明确不与 `ADD`/`ADD=STRAINFREE`/`ADD=WITH STRAIN`/`REMOVE` 同时（同关键字或同分析步混用报错），选项重复报错；元素号/ELSET 展开、空集合/未知单元/非三维实体/排除 C3D8I/同一步重复元素沿用；仅多步 NLGEOM 静力且需要前一分析步，目标单元必须当前活动（移除状态报错）；作用于当前活动单元的机械/Green-Lagrange 应变转换为残余初始应变，使当前位移下应力为零并在后续加载中由应变增量产生应力。
+- 输出请求继承：后续分析步未显式给出 DAT 打印请求时按旧程序语义继承前一有效 `*EL PRINT`/`*NODE PRINT` 等请求（`modelchel3` 第一步 `EL PRINT ELSET=E1 S` 延续至第二至第五步，第二步移除元素后输出空块标题/空行）；FRD/STA/CVG 逐步逐增量与累计时间同步输出。

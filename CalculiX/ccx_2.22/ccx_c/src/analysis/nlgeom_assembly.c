@@ -589,6 +589,17 @@ static int nl_pressure_and_scale(CcxNlWorkspace *workspace,
         if (dload->amplitude_index >= 0) {
             *scale = ccx_model_amplitude_value(
                 model, dload->amplitude_index, time);
+        } else if (workspace->dload_baseline != NULL) {
+            size_t index = (size_t)(dload - model->dloads);
+            double baseline =
+                (index < (size_t)model->dload_count)
+                    ? workspace->dload_baseline[index]
+                    : 0.0;
+            double factor = time / period;
+
+            *pressure_value =
+                baseline + (dload->magnitude - baseline) * factor;
+            *scale = 1.0;
         } else {
             *scale = time / period;
         }
@@ -652,15 +663,26 @@ int nl_assemble_external_loads(CcxNlWorkspace *workspace,
     }
     for (i = 0; i < model->dload_count; ++i) {
         const CcxDistributedLoad *dload = &model->dloads[i];
-        const CcxNlElementCache *cache = &workspace->elements[dload->element_index];
-        const CcxElement *element = cache->element;
-        int local_dof_count = cache->local_dof_count;
+        const CcxNlElementCache *cache;
+        const CcxElement *element;
+        int local_dof_count;
         double pressure_value = dload->magnitude;
         int is_pressure_kind =
             (dload->kind == CCX_DLOAD_PRESSURE ||
              dload->kind == CCX_DLOAD_SHELL_PRESSURE ||
              dload->kind == CCX_DLOAD_BEAM_PRESSURE);
 
+        if (dload->element_index < 0 ||
+            (size_t)dload->element_index >=
+                (size_t)workspace->element_count) {
+            continue;
+        }
+        cache = &workspace->elements[dload->element_index];
+        if (cache->info == NULL) {
+            continue;
+        }
+        element = cache->element;
+        local_dof_count = cache->local_dof_count;
         if (is_pressure_kind) {
             status = nl_pressure_and_scale(workspace, dload, time,
                                            &pressure_value, &scale, error);
@@ -1022,6 +1044,9 @@ int nl_assemble_system(CcxNlWorkspace *workspace,
         for (i = 0; i < workspace->global_dof_count; ++i) {
             ccx_int amplitude = workspace->prescribed_amplitude[i];
             double factor;
+            if (!workspace->fixed[i]) {
+                continue;
+            }
             if (workspace->prescribed_global[i] == 0.0 &&
                 (workspace->prescribed_start == NULL ||
                  workspace->prescribed_start[i] == 0.0)) {
@@ -1146,13 +1171,22 @@ int nl_assemble_system(CcxNlWorkspace *workspace,
     if (tangent_needed) {
         for (i = 0; i < (size_t)model->dload_count; ++i) {
             const CcxDistributedLoad *dload = &model->dloads[i];
-            CcxNlElementCache *cache =
-                &workspace->elements[dload->element_index];
-            int local_dof_count = cache->local_dof_count;
+            CcxNlElementCache *cache;
+            int local_dof_count;
             double pressure_value;
             double scale;
             double effective_pressure;
 
+            if (dload->element_index < 0 ||
+                (size_t)dload->element_index >=
+                    (size_t)workspace->element_count) {
+                continue;
+            }
+            cache = &workspace->elements[dload->element_index];
+            if (cache->info == NULL) {
+                continue;
+            }
+            local_dof_count = cache->local_dof_count;
             if (dload->kind != CCX_DLOAD_PRESSURE &&
                 dload->kind != CCX_DLOAD_SHELL_PRESSURE) {
                 continue;

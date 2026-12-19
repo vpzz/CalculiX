@@ -94,6 +94,24 @@ void ccx_analysis_spec_free(CcxAnalysisSpec *spec)
     free(spec->element_changes);
     free(spec->preload_element_changes);
     free(spec->second_element_changes);
+    {
+        int extra;
+
+        for (extra = 0; extra < 2; ++extra) {
+            CcxNlgeomStepSnapshot *snapshot =
+                &spec->nlgeom_extra_steps[extra];
+
+            free(snapshot->print.node_print_requests);
+            free(snapshot->loads);
+            free(snapshot->dloads);
+            free(snapshot->temperatures);
+            ccx_model_free_equation_snapshot(snapshot->equations,
+                                             snapshot->equation_count);
+            ccx_model_free_constraint_snapshot(snapshot->constraints);
+            free(snapshot->element_changes);
+            memset(snapshot, 0, sizeof(*snapshot));
+        }
+    }
     ccx_analysis_spec_clear_thermal(spec);
     {
         ccx_int i;
@@ -283,9 +301,16 @@ static int apply_element_changes(ccx_int element_count,
                 return error->code;
             }
             state[index] = 1;
+        } else if (changes[i].action ==
+                   CCX_ELEMENT_CHANGE_MECH_TO_RESIDUAL) {
+            if (!state[index]) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "MECHSTRAINTORESIDUAL 目标单元已处于移除状态");
+                return error->code;
+            }
         } else {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "元素模型变更的 MECHSTRAINTORESIDUAL 尚未支持");
+                          "元素模型变更动作不受支持");
             return error->code;
         }
     }
@@ -415,6 +440,63 @@ int ccx_analysis_element_change_states_three(
     if (status != CCX_OK) {
         free(result);
         return status;
+    }
+    *states = result;
+    return CCX_OK;
+}
+
+/*
+ * 计算最多五步元素模型变更后每一步的活动状态：输出数组第 s 段
+ * （长度 element_count）为第 s+1 分析步末状态。
+ * model：模型；changes：每步元素模型变更记录指针数组；change_counts：
+ * 每步记录数量；step_count：分析步数量（1 到 5）；states：输出活动状态
+ * 数组，由调用方释放；error：错误对象。
+ * 返回值：成功返回 CCX_OK，动作无效、状态冲突或内存不足返回相应错误码。
+ */
+int ccx_analysis_element_change_states_multi(
+    const CcxModel *model, const CcxElementChange *const *changes,
+    const ccx_int *change_counts, int step_count, unsigned char **states,
+    CcxError *error)
+{
+    size_t element_count;
+    size_t total;
+    unsigned char *result;
+    size_t i;
+    int step;
+    int status;
+
+    if (model == NULL || states == NULL || step_count < 1 ||
+        step_count > 5 || changes == NULL || change_counts == NULL) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "多步元素模型变更状态计算参数无效");
+        return error->code;
+    }
+    *states = NULL;
+    element_count = (size_t)model->element_count;
+    total = element_count * (size_t)step_count;
+    result = (unsigned char *)calloc(total > 0 ? total : 1, 1);
+    if (result == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "分配多步元素模型变更状态数组失败");
+        return error->code;
+    }
+    for (i = 0; i < element_count; ++i) {
+        result[i] = model->elements[i].removed ? 0 : 1;
+    }
+    for (step = 0; step < step_count; ++step) {
+        if (step > 0 && element_count > 0) {
+            memcpy(&result[(size_t)step * element_count],
+                   &result[(size_t)(step - 1) * element_count],
+                   element_count);
+        }
+        status = apply_element_changes(
+            model->element_count,
+            &result[(size_t)step * element_count], changes[step],
+            change_counts[step], error);
+        if (status != CCX_OK) {
+            free(result);
+            return status;
+        }
     }
     *states = result;
     return CCX_OK;

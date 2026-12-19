@@ -155,9 +155,11 @@ void test_stage146_element_model_change_parser_errors(void)
              "*MODEL CHANGE,TYPE=ELEMENT,REMOVE\n1\n*END STEP\n" S146_STEP2,
              "*MODEL CHANGE,TYPE=ELEMENT,ADD=WITH STRAIN\n1\n*END STEP\n"
              "*STEP\n*STATIC\n*END STEP\n"
+             "*STEP\n*STATIC\n*END STEP\n"
+             "*STEP\n*STATIC\n*END STEP\n"
              "*STEP\n*STATIC\n*END STEP\n", "");
     expect_parse_failure("stage146_third_step.inp", text,
-                         "最多支持三个分析步");
+                         "最多支持五个分析步");
     snprintf(text, sizeof(text), "%s%s%s%s", S146_MESH, S146_STEP1,
              "*MODEL CHANGE,TYPE=ELEMENT,REMOVE\n1\n*END STEP\n" S146_STEP2,
              "*MODEL CHANGE,TYPE=ELEMENT,REMOVE\n1\n*END STEP\n");

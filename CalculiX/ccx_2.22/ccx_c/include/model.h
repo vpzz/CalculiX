@@ -470,6 +470,7 @@ typedef struct CcxConstraint {
     unsigned int dof_mask;            /* 自由度固定位掩码。 */
     double prescribed[6];             /* 各自由度指定位移值。 */
     ccx_int amplitude_index[6];       /* 各自由度振幅索引，-1 表示无振幅。 */
+    unsigned int fixed_mask;          /* *BOUNDARY,FIXED 标志位：该自由度指定位移取自上一分析步末位移。 */
 } CcxConstraint;
 
 /*
@@ -1192,6 +1193,12 @@ int ccx_model_update_constraint(CcxModel *model, ccx_int node_index,
                                 int first_dof, int last_dof, double value,
                                 ccx_int amplitude_index, int allow_update,
                                 CcxError *error);
+int ccx_model_update_constraint_fixed(CcxModel *model, ccx_int node_index,
+                                      int first_dof, int last_dof,
+                                      double value,
+                                      ccx_int amplitude_index,
+                                      int allow_update, int fixed,
+                                      CcxError *error);
 int ccx_model_has_nonzero_constraint(const CcxModel *model);
 int ccx_model_constraint_value(const CcxModel *model, ccx_int node_index,
                                int dof, double *prescribed_value,

@@ -5,6 +5,20 @@
 #include "input_internal.h"
 
 /*
+ * 判断解析器是否位于两步至五步 NLGEOM 静力序列的分析步内。
+ * state：解析器状态。
+ * 返回值：位于多步 NLGEOM 静力步返回 1，否则返回 0。
+ */
+static int nlgeom_multistep_active(const CcxParserState *state)
+{
+    return (state->spec->has_step && !state->spec->step_closed &&
+            state->spec->has_static && state->spec->nlgeom &&
+            state->spec->step_count >= 2 &&
+            state->spec->preload_from_static &&
+            state->spec->preload_nlgeom) ? 1 : 0;
+}
+
+/*
  * 为指定节点添加自由度约束并保存指定位移值与振幅索引。
  * state：解析器状态；node_index：节点索引；first_dof：起始自由度；
  * last_dof：终止自由度；value：指定位移值。
@@ -15,10 +29,11 @@ static int apply_boundary(CcxParserState *state, ccx_int node_index,
 {
     int status;
 
-    status = ccx_model_update_constraint(
+    status = ccx_model_update_constraint_fixed(
         state->model, node_index, first_dof, last_dof, value,
         state->boundary_amplitude,
-        (state->spec->step_count > 0) ? 1 : 0, state->error);
+        (state->spec->step_count > 0) ? 1 : 0, state->boundary_fixed,
+        state->error);
     stamp_error_line(state);
     return status;
 }
@@ -247,6 +262,18 @@ int parse_boundary_data(CcxParserState *state, char *fields[], int count)
     }
     first_dof = (int)first_value;
     last_dof = (int)last_value;
+    if (state->boundary_fixed) {
+        if (last_dof > 3) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*BOUNDARY,FIXED 仅支持平动自由度 1 到 3");
+            return state->error->code;
+        }
+        if (count == 4 && fields[3] != NULL && fields[3][0] != '\0') {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*BOUNDARY,FIXED 不应同时给出指定位移数值");
+            return state->error->code;
+        }
+    }
     is_steady = (state->spec->has_steady_state && state->spec->has_step &&
                  !state->spec->step_closed) ? 1 : 0;
     is_modal_dynamic = (state->spec->has_modal_dynamic &&
@@ -814,6 +841,33 @@ static int apply_dload_to_element(CcxParserState *state,
     }
     state->model->dloads[state->model->dload_count - 1].amplitude_index =
         state->load_amplitude;
+    if (nlgeom_multistep_active(state) && !centrifugal && !gravity &&
+        !newton) {
+        ccx_int new_index = state->model->dload_count - 1;
+        ccx_int element_index =
+            state->model->dloads[new_index].element_index;
+        int face_value = state->model->dloads[new_index].face;
+        ccx_int i;
+
+        if (state->model->dloads[new_index].kind ==
+            CCX_DLOAD_PRESSURE) {
+            for (i = 0; i < new_index; ++i) {
+                CcxDistributedLoad *existing = &state->model->dloads[i];
+
+                if (existing->element_index == element_index &&
+                    existing->kind == CCX_DLOAD_PRESSURE &&
+                    existing->face == face_value &&
+                    existing->load_case ==
+                        state->model->dloads[new_index].load_case) {
+                    memmove(existing, existing + 1,
+                            (size_t)(new_index - i) *
+                                sizeof(*existing));
+                    --state->model->dload_count;
+                    break;
+                }
+            }
+        }
+    }
     return CCX_OK;
 }
 
@@ -855,6 +909,20 @@ int parse_dload_data(CcxParserState *state, char *fields[], int count)
     is_pressure_node = parse_pressure_node_label(label, &pressure_node_face);
     centrifugal = ccx_names_equal(label, "CENTRIF");
     newton = ccx_names_equal(label, "NEWTON");
+    if (nlgeom_multistep_active(state)) {
+        int valid_face_label =
+            (strlen(label) == 2 && toupper((unsigned char)label[0]) == 'P' &&
+             label[1] >= '1' && label[1] <= '6');
+
+        if (!valid_face_label || is_pressure_node || centrifugal ||
+            newton || ccx_names_equal(label, "GRAV") ||
+            ccx_names_equal(label, "P")) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "多步几何非线性静力 *DLOAD 仅支持三维实体面压力 "
+                          "P1 到 P6");
+            return state->error->code;
+        }
+    }
     if (newton) {
         if (count != 2) {
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
@@ -1303,12 +1371,14 @@ static int reject_load_op_option(CcxParserState *state,
  */
 int handle_boundary(CcxParserState *state, const CcxKeyword *keyword)
 {
-    static const char *const allowed[] = {"AMPLITUDE", "OP", "OPNEW",
-                                          "OPMOD"};
+    static const char *const allowed[] = {"AMPLITUDE", "FIXED", "OP",
+                                          "OPNEW", "OPMOD"};
     const char *amplitude_name;
+    const char *fixed_text;
     ccx_int amplitude_index = CCX_INDEX_NONE;
     int op_new = 0;
     int op_defined = 0;
+    int fixed = 0;
     int in_heat;
     int in_steady;
     int in_modal_dynamic;
@@ -1330,6 +1400,34 @@ int handle_boundary(CcxParserState *state, const CcxKeyword *keyword)
                         !state->spec->step_closed) ? 1 : 0;
     in_heat = (state->spec->has_heat && state->spec->has_step &&
                !state->spec->step_closed) ? 1 : 0;
+    fixed_text = find_option(keyword, "FIXED");
+    if (fixed_text != NULL) {
+        if (*fixed_text != '\0') {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*BOUNDARY 的 FIXED 选项不接受取值");
+            return state->error->code;
+        }
+        if (in_heat || in_steady || in_modal_dynamic ||
+            !state->spec->has_step || state->spec->step_closed ||
+            !state->spec->nlgeom ||
+            state->spec->step_count < 2 ||
+            !state->spec->preload_from_static ||
+            !state->spec->preload_nlgeom ||
+            state->spec->perturbation || state->spec->has_dynamic ||
+            state->spec->has_frequency || state->spec->has_buckle ||
+            state->spec->has_visco) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*BOUNDARY,FIXED 仅支持多步 NLGEOM 静力分析步"
+                          "且需要前一分析步");
+            return state->error->code;
+        }
+        if (find_option(keyword, "AMPLITUDE") != NULL) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*BOUNDARY,FIXED 不支持 AMPLITUDE 选项");
+            return state->error->code;
+        }
+        fixed = 1;
+    }
     if (op_new && in_steady) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                       "*BOUNDARY,OP=NEW 不支持用于稳态频响分析步");
@@ -1372,6 +1470,7 @@ int handle_boundary(CcxParserState *state, const CcxKeyword *keyword)
     state->boundary_amplitude = amplitude_index;
     state->boundary_op_new = op_new;
     state->boundary_op_defined = op_defined;
+    state->boundary_fixed = fixed;
     if (op_new) {
         if (in_heat) {
             ccx_analysis_spec_clear_thermal_boundaries(state->spec);
@@ -1510,6 +1609,13 @@ int handle_temperature(CcxParserState *state,
                       "两步几何非线性静力不支持温度载荷");
         return state->error->code;
     }
+    if (state->spec->nlgeom && state->spec->step_count >= 3 &&
+        state->spec->preload_from_static &&
+        state->spec->preload_nlgeom) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "多步几何非线性静力不支持温度载荷");
+        return state->error->code;
+    }
     status = validate_options(keyword, NULL, 0, state);
     if (status != CCX_OK) {
         return status;
@@ -1549,9 +1655,13 @@ int handle_dload(CcxParserState *state, const CcxKeyword *keyword)
                       "分析步内");
         return state->error->code;
     }
-    if (state->spec->static_two_step_nlgeom) {
+    if (nlgeom_multistep_active(state) &&
+        (find_option(keyword, "AMPLITUDE") != NULL ||
+         find_option(keyword, "LOAD CASE") != NULL ||
+         find_option(keyword, "LOADCASE") != NULL)) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "两步几何非线性静力暂不支持分布载荷");
+                      "多步几何非线性静力 *DLOAD 不支持 AMPLITUDE 或 "
+                      "LOAD CASE 选项");
         return state->error->code;
     }
     status = validate_options(keyword, allowed,

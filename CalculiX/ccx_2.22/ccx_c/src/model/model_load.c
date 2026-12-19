@@ -196,12 +196,24 @@ double ccx_model_amplitude_value_time(const CcxModel *model,
  * 自由度的后续 *BOUNDARY 覆盖原值，0 表示重叠重复约束报错；error：错误对象。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
  */
-int ccx_model_update_constraint(CcxModel *model, ccx_int node_index,
-                                int first_dof, int last_dof, double value,
-                                ccx_int amplitude_index, int allow_update,
-                                CcxError *error)
+/*
+ * 添加或更新节点自由度约束，并按 fixed 参数设置或清除 *BOUNDARY,FIXED
+ * 标记位；固定标记在求解分析步开始时按上一步末位移解析为数值指定位移。
+ * model：模型；node_index：节点索引；first_dof、last_dof：起止自由度；
+ * value：指定位移；amplitude_index：振幅索引；allow_update：1 表示允许
+ * 后续步覆盖；fixed：1 表示该自由度由 FIXED 固定于上一步末位移；error：
+ * 错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_model_update_constraint_fixed(CcxModel *model, ccx_int node_index,
+                                      int first_dof, int last_dof,
+                                      double value,
+                                      ccx_int amplitude_index,
+                                      int allow_update, int fixed,
+                                      CcxError *error)
 {
     unsigned int mask = 0;
+    unsigned int fixed_bits = 0;
     int dof;
     int status;
     size_t i;
@@ -227,10 +239,13 @@ int ccx_model_update_constraint(CcxModel *model, ccx_int node_index,
     for (dof = first_dof; dof <= last_dof; ++dof) {
         mask |= 1U << (unsigned int)(dof - 1);
     }
+    fixed_bits = fixed ? mask : 0U;
     for (i = 0; i < (size_t)model->constraint_count; ++i) {
         if (model->constraints[i].node_index == node_index) {
             if (allow_update) {
                 model->constraints[i].dof_mask |= mask;
+                model->constraints[i].fixed_mask =
+                    (model->constraints[i].fixed_mask & ~mask) | fixed_bits;
                 for (dof = first_dof; dof <= last_dof; ++dof) {
                     slot = dof - 1;
                     model->constraints[i].prescribed[slot] = value;
@@ -246,7 +261,10 @@ int ccx_model_update_constraint(CcxModel *model, ccx_int node_index,
                         slot = dof - 1;
                         if (model->constraints[i].prescribed[slot] != value ||
                             model->constraints[i].amplitude_index[slot] !=
-                                amplitude_index) {
+                                amplitude_index ||
+                            (((model->constraints[i].fixed_mask >>
+                               (unsigned int)slot) & 1U) !=
+                             (fixed ? 1U : 0U))) {
                             identical = 0;
                         }
                     }
@@ -260,6 +278,8 @@ int ccx_model_update_constraint(CcxModel *model, ccx_int node_index,
                 return error->code;
             }
             model->constraints[i].dof_mask |= mask;
+            model->constraints[i].fixed_mask =
+                (model->constraints[i].fixed_mask & ~mask) | fixed_bits;
             for (dof = first_dof; dof <= last_dof; ++dof) {
                 slot = dof - 1;
                 model->constraints[i].prescribed[slot] = value;
@@ -277,6 +297,7 @@ int ccx_model_update_constraint(CcxModel *model, ccx_int node_index,
     constraint = &model->constraints[model->constraint_count++];
     constraint->node_index = node_index;
     constraint->dof_mask = mask;
+    constraint->fixed_mask = fixed_bits;
     for (slot = 0; slot < 6; ++slot) {
         constraint->prescribed[slot] = 0.0;
         constraint->amplitude_index[slot] = -1;
@@ -287,6 +308,23 @@ int ccx_model_update_constraint(CcxModel *model, ccx_int node_index,
         constraint->amplitude_index[slot] = amplitude_index;
     }
     return CCX_OK;
+}
+
+/*
+ * 为节点添加或更新普通位移约束（不带 *BOUNDARY,FIXED 标记）。
+ * model：模型；node_index：节点索引；first_dof、last_dof：起止自由度；
+ * value：指定位移；amplitude_index：振幅索引；allow_update：1 表示后续步
+ * 允许覆盖；error：错误对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_model_update_constraint(CcxModel *model, ccx_int node_index,
+                                int first_dof, int last_dof, double value,
+                                ccx_int amplitude_index, int allow_update,
+                                CcxError *error)
+{
+    return ccx_model_update_constraint_fixed(
+        model, node_index, first_dof, last_dof, value, amplitude_index,
+        allow_update, 0, error);
 }
 
 /*

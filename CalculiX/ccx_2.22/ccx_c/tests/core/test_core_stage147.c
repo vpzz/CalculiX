@@ -142,9 +142,11 @@ void test_stage147_three_step_parser_errors(void)
     snprintf(text, sizeof(text), "%s%s", base,
              S147_STEP("3.", "*MODEL CHANGE,TYPE=ELEMENT,REMOVE\n1\n"
                             "*END STEP\n"
+                            "*STEP\n*STATIC\n*END STEP\n"
+                            "*STEP\n*STATIC\n*END STEP\n"
                             "*STEP\n*STATIC\n*END STEP\n"));
     expect_parse_failure("stage147_fourth_step.inp", text,
-                         "最多支持三个分析步");
+                         "最多支持五个分析步");
     snprintf(text, sizeof(text), "%s%s%s", S147_MESH,
              S147_STEP1("1.", "*END STEP\n"),
              S147_STEP("2.", "*END STEP\n"
@@ -158,7 +160,8 @@ void test_stage147_three_step_parser_errors(void)
     snprintf(text, sizeof(text), "%s%s%s", S147_MESH,
              S147_STEP1("1.", "*END STEP\n"),
              S147_STEP("2.", "*MODEL CHANGE,TYPE=ELEMENT,"
-                              "MECHSTRAINTORESIDUAL\n1\n*END STEP\n"));
+                              "MECHSTRAINTORESIDUAL,REMOVE\n1\n"
+                              "*END STEP\n"));
     expect_parse_failure("stage147_mech.inp", text,
                          "MECHSTRAINTORESIDUAL");
     snprintf(text, sizeof(text), "%s%s%s", S147_MESH,

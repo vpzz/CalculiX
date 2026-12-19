@@ -283,6 +283,7 @@ typedef struct CcxParserState {
     ccx_int boundary_amplitude;                           /* 当前 *BOUNDARY 的振幅索引，无则为 -1。 */
     int boundary_op_new;                                  /* 当前 *BOUNDARY 的 OP 模式：1 表示 NEW 清除，0 表示 MOD/缺省。 */
     int boundary_op_defined;                              /* 当前 *BOUNDARY 是否显式给出 OP 选项。 */
+    int boundary_fixed;                                   /* 当前 *BOUNDARY 是否带 FIXED 选项（取上一步末位移固定）。 */
     int initial_condition_type;                           /* 0 温度，1 位移，2 速度，3 塑性应变。 */
     int hyperelastic_model;                               /* 当前 *HYPERELASTIC 模型编号。 */
     int hyperelastic_order;                               /* 当前 Ogden 或多项式阶数。 */

@@ -1832,6 +1832,70 @@ static int validate_steady_file_filters(CcxParserState *state)
 }
 
 /*
+ * 校验多步 NLGEOM 静力序列各步的分布载荷快照：仅允许三维实体面压力
+ * P1..P6（无振幅、无节点驱动压力），其他分布载荷类型明确报错。
+ * model：模型；spec：分析请求；error：错误对象。
+ * 返回值：支持返回 CCX_OK，否则返回 CCX_ERR_UNSUPPORTED。
+ */
+static int validate_nlgeom_sequence_dloads(const CcxModel *model,
+                                           const CcxAnalysisSpec *spec,
+                                           CcxError *error)
+{
+    const CcxDistributedLoad *arrays[5];
+    ccx_int counts[5];
+    int array_count = 0;
+    int a;
+    ccx_int i;
+
+    arrays[array_count] = model->dloads;
+    counts[array_count] = model->dload_count;
+    ++array_count;
+    arrays[array_count] = spec->preload_dloads;
+    counts[array_count] = spec->preload_dload_count;
+    ++array_count;
+    arrays[array_count] = spec->second_dloads;
+    counts[array_count] = spec->second_dload_count;
+    ++array_count;
+    arrays[array_count] = spec->nlgeom_extra_steps[0].dloads;
+    counts[array_count] =
+        spec->nlgeom_extra_steps[0].dload_count;
+    ++array_count;
+    arrays[array_count] = spec->nlgeom_extra_steps[1].dloads;
+    counts[array_count] =
+        spec->nlgeom_extra_steps[1].dload_count;
+    ++array_count;
+    for (a = 0; a < array_count; ++a) {
+        for (i = 0; i < counts[a]; ++i) {
+            const CcxDistributedLoad *load = &arrays[a][i];
+            const CcxElementTypeInfo *info;
+
+            if (load->kind != CCX_DLOAD_PRESSURE ||
+                load->pressure_node_index >= 0 ||
+                load->amplitude_index >= 0 ||
+                load->element_index < 0 ||
+                load->element_index >= model->element_count ||
+                (load->load_case != 0 && load->load_case != 1)) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "多步几何非线性静力 *DLOAD 仅支持三维实体"
+                              "面压力 P1 到 P6（无振幅/载荷工况）");
+                return error->code;
+            }
+            info = ccx_element_type_info(
+                model->elements[load->element_index].type);
+            if (info == NULL || info->category != CCX_CATEGORY_SOLID ||
+                info->dimension != 3 ||
+                info->type == CCX_ELEMENT_C3D8I) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "多步几何非线性静力 *DLOAD 目标必须为三维"
+                              "线弹性实体单元");
+                return error->code;
+            }
+        }
+    }
+    return CCX_OK;
+}
+
+/*
  * 在输入结束时检查模型语义和当前实现必需的分析步结构。
  * state：解析器状态。
  * 返回值：完整有效返回 CCX_OK，否则返回相应错误码。
@@ -1932,33 +1996,63 @@ static int validate_final_state(CcxParserState *state)
     }
     if (state->spec->preload_element_change_count > 0 ||
         state->spec->second_element_change_count > 0 ||
-        state->spec->element_change_count > 0) {
+        state->spec->element_change_count > 0 ||
+        state->spec->nlgeom_extra_steps[0].element_change_count > 0 ||
+        state->spec->nlgeom_extra_steps[1].element_change_count > 0) {
         unsigned char *element_states = NULL;
         int state_status;
+        const CcxElementChange *change_arrays[5];
+        ccx_int change_counts[5];
+        int sequence_ok = 0;
+        int step_total = state->spec->step_count;
 
-        if (state->spec->static_three_step_nlgeom &&
-            state->spec->step_count == 3 &&
-            state->spec->preload_nlgeom && state->spec->nlgeom) {
-            state_status = ccx_analysis_element_change_states_three(
-                state->model, state->spec->preload_element_changes,
-                state->spec->preload_element_change_count,
-                state->spec->second_element_changes,
-                state->spec->second_element_change_count,
-                state->spec->element_changes,
-                state->spec->element_change_count, &element_states,
-                state->error);
-        } else if (state->spec->static_two_step_nlgeom &&
-                   state->spec->step_count == 2 &&
-                   state->spec->preload_nlgeom && state->spec->nlgeom) {
-            state_status = ccx_analysis_element_change_states(
-                state->model, state->spec->preload_element_changes,
-                state->spec->preload_element_change_count,
-                state->spec->element_changes,
-                state->spec->element_change_count, &element_states,
-                state->error);
+        if (step_total == 2 && state->spec->static_two_step_nlgeom) {
+            sequence_ok = 1;
+        } else if (step_total == 3 && state->spec->static_three_step_nlgeom) {
+            sequence_ok = 1;
+        } else if (step_total == 4 && state->spec->static_four_step_nlgeom) {
+            sequence_ok = 1;
+        } else if (step_total == 5 && state->spec->static_five_step_nlgeom) {
+            sequence_ok = 1;
+        }
+        if (sequence_ok && state->spec->preload_nlgeom &&
+            state->spec->nlgeom) {
+            change_arrays[0] = state->spec->preload_element_changes;
+            change_counts[0] = state->spec->preload_element_change_count;
+            change_arrays[1] =
+                (step_total >= 3) ? state->spec->second_element_changes
+                                  : state->spec->element_changes;
+            change_counts[1] =
+                (step_total >= 3) ? state->spec->second_element_change_count
+                                  : state->spec->element_change_count;
+            if (step_total == 3) {
+                change_arrays[2] = state->spec->element_changes;
+                change_counts[2] = state->spec->element_change_count;
+            } else if (step_total == 4) {
+                change_arrays[2] =
+                    state->spec->nlgeom_extra_steps[0].element_changes;
+                change_counts[2] =
+                    state->spec->nlgeom_extra_steps[0].element_change_count;
+                change_arrays[3] = state->spec->element_changes;
+                change_counts[3] = state->spec->element_change_count;
+            } else if (step_total == 5) {
+                change_arrays[2] =
+                    state->spec->nlgeom_extra_steps[0].element_changes;
+                change_counts[2] =
+                    state->spec->nlgeom_extra_steps[0].element_change_count;
+                change_arrays[3] =
+                    state->spec->nlgeom_extra_steps[1].element_changes;
+                change_counts[3] =
+                    state->spec->nlgeom_extra_steps[1].element_change_count;
+                change_arrays[4] = state->spec->element_changes;
+                change_counts[4] = state->spec->element_change_count;
+            }
+            state_status = ccx_analysis_element_change_states_multi(
+                state->model, change_arrays, change_counts, step_total,
+                &element_states, state->error);
         } else {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "MODEL CHANGE,TYPE=ELEMENT 仅支持两步或三步几何"
+                          "MODEL CHANGE,TYPE=ELEMENT 仅支持两步至五步几何"
                           "非线性静力分析序列");
             return state->error->code;
         }
@@ -2019,11 +2113,23 @@ static int validate_final_state(CcxParserState *state)
     if (state->spec->has_preload && state->spec->preload_nlgeom &&
         !(state->spec->has_frequency || state->spec->has_modal_dynamic ||
           state->spec->static_two_step_nlgeom ||
-          state->spec->static_three_step_nlgeom)) {
+          state->spec->static_three_step_nlgeom ||
+          state->spec->static_four_step_nlgeom ||
+          state->spec->static_five_step_nlgeom)) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                       "NLGEOM 静力预载步后仅支持 *FREQUENCY 或扰动 "
                       "*MODAL DYNAMIC 分析步");
         return state->error->code;
+    }
+    if (state->spec->static_two_step_nlgeom ||
+        state->spec->static_three_step_nlgeom ||
+        state->spec->static_four_step_nlgeom ||
+        state->spec->static_five_step_nlgeom) {
+        if (validate_nlgeom_sequence_dloads(state->model, state->spec,
+                                            state->error) != CCX_OK) {
+            stamp_error_line(state);
+            return state->error->code;
+        }
     }
     if (state->spec->step_count == 3 &&
         state->spec->static_two_step_nlgeom &&

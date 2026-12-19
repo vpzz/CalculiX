@@ -48,6 +48,7 @@ int handle_model_change(CcxParserState *state, const CcxKeyword *keyword)
     int add_with_strain = 0;
     int add_strainfree = 0;
     int mech_to_residual = 0;
+    int mech_seen = 0;
     int i;
 
     if (!state->spec->has_step || state->spec->step_closed) {
@@ -102,6 +103,13 @@ int handle_model_change(CcxParserState *state, const CcxKeyword *keyword)
             }
             remove = 1;
         } else if (strcmp(name, "MECHSTRAINTORESIDUAL") == 0) {
+            if (mech_seen) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "*MODEL CHANGE 的 MECHSTRAINTORESIDUAL 选项"
+                              "重复");
+                return state->error->code;
+            }
+            mech_seen = 1;
             mech_to_residual = 1;
         } else {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
@@ -132,10 +140,11 @@ int handle_model_change(CcxParserState *state, const CcxKeyword *keyword)
             return state->error->code;
         }
     } else {
-        if (mech_to_residual) {
-            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "MODEL CHANGE,TYPE=ELEMENT 的 "
-                          "MECHSTRAINTORESIDUAL 尚未支持");
+        if (mech_to_residual &&
+            (add || add_with_strain || add_strainfree || remove)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*MODEL CHANGE 的 MECHSTRAINTORESIDUAL 不能与 "
+                          "ADD 或 REMOVE 同时使用");
             return state->error->code;
         }
         if ((add && add_with_strain) || (add && add_strainfree) ||
@@ -149,17 +158,20 @@ int handle_model_change(CcxParserState *state, const CcxKeyword *keyword)
                           "*MODEL CHANGE 的 ADD 与 REMOVE 不能同时使用");
             return state->error->code;
         }
-        if (!add && !add_with_strain && !add_strainfree && !remove) {
+        if (!add && !add_with_strain && !add_strainfree && !remove &&
+            !mech_to_residual) {
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                           "*MODEL CHANGE,TYPE=ELEMENT 必须指定 REMOVE 或 "
-                          "ADD/ADD=STRAINFREE/ADD=WITH STRAIN");
+                          "ADD/ADD=STRAINFREE/ADD=WITH STRAIN 或 "
+                          "MECHSTRAINTORESIDUAL");
             return state->error->code;
         }
         state->model_change_element = 1;
         state->model_change_action =
             remove          ? CCX_ELEMENT_CHANGE_REMOVE
             : add_with_strain ? CCX_ELEMENT_CHANGE_ADD_WITH_STRAIN
-                              : CCX_ELEMENT_CHANGE_ADD;
+            : (add || add_strainfree) ? CCX_ELEMENT_CHANGE_ADD
+                                      : CCX_ELEMENT_CHANGE_MECH_TO_RESIDUAL;
         state->model_change_disabled = remove ? 1 : 0;
         begin_block(state, BLOCK_MODEL_CHANGE);
         return CCX_OK;
@@ -380,7 +392,7 @@ int validate_model_change_step(CcxParserState *state)
             state->spec->has_dynamic || state->spec->has_modal_dynamic ||
             state->spec->has_steady_state || state->spec->has_heat) {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "MODEL CHANGE,TYPE=ELEMENT 仅支持位于两步或三步"
+                          "MODEL CHANGE,TYPE=ELEMENT 仅支持位于两步至五步"
                           "几何非线性静力分析步");
             return state->error->code;
         }
@@ -392,11 +404,37 @@ int validate_model_change_step(CcxParserState *state)
         for (i = 0; i < state->spec->element_change_count; ++i) {
             ccx_int index =
                 state->spec->element_changes[i].element_index;
+            int action = state->spec->element_changes[i].action;
 
             if (index < 0 || index >= state->model->element_count) {
                 ccx_error_set(state->error, CCX_ERR_MODEL, state->line,
                               "元素模型变更引用了不存在的单元索引");
                 return state->error->code;
+            }
+            if (action == CCX_ELEMENT_CHANGE_MECH_TO_RESIDUAL) {
+                ccx_int j;
+
+                if (state->spec->step_count < 2 ||
+                    !state->spec->has_preload ||
+                    !state->spec->preload_nlgeom ||
+                    !state->spec->preload_from_static) {
+                    ccx_error_set(state->error, CCX_ERR_UNSUPPORTED,
+                                  state->line,
+                                  "MECHSTRAINTORESIDUAL 仅支持多步几何非线性"
+                                  "静力分析步且需要前一分析步");
+                    return state->error->code;
+                }
+                for (j = 0; j < state->spec->element_change_count; ++j) {
+                    if (state->spec->element_changes[j].action !=
+                        CCX_ELEMENT_CHANGE_MECH_TO_RESIDUAL) {
+                        ccx_error_set(state->error, CCX_ERR_INPUT,
+                                      state->line,
+                                      "*MODEL CHANGE 的 "
+                                      "MECHSTRAINTORESIDUAL 不能与 ADD 或 "
+                                      "REMOVE 在同一分析步混用");
+                        return state->error->code;
+                    }
+                }
             }
         }
     }

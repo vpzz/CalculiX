@@ -127,6 +127,8 @@ int main(int argc, char *argv[])
     CcxStaticResult result;
     CcxStaticResult second_result;
     CcxStaticResult third_result;
+    CcxStaticResult fourth_result;
+    CcxStaticResult fifth_result;
     CcxEigenResult eigen_result;
     CcxSteadyStateResult steady_result;
     CcxHeatResult heat_result;
@@ -140,6 +142,8 @@ int main(int argc, char *argv[])
     ccx_static_result_init(&result);
     ccx_static_result_init(&second_result);
     ccx_static_result_init(&third_result);
+    ccx_static_result_init(&fourth_result);
+    ccx_static_result_init(&fifth_result);
     ccx_eigen_result_init(&eigen_result);
     ccx_steady_state_result_init(&steady_result);
     ccx_heat_result_init(&heat_result);
@@ -197,6 +201,38 @@ int main(int argc, char *argv[])
                "，稳态热传导自由方程 %" PRId64 "\n",
                model.node_count, model.element_count, model.material_count,
                heat_result.free_dof_count);
+    } else if (spec.static_four_step_nlgeom ||
+               spec.static_five_step_nlgeom) {
+        CcxStaticResult *all_results[5] = {
+            &result, &second_result, &third_result, &fourth_result,
+            &fifth_result
+        };
+        const CcxStaticResult *const_results[5] = {
+            &result, &second_result, &third_result, &fourth_result,
+            &fifth_result
+        };
+        int step_count = spec.step_count;
+        int step_index;
+
+        status = ccx_analyze_geometric_static_multi_step(
+            &model, &spec, all_results, step_count, &error);
+        if (status != CCX_OK) {
+            goto failed;
+        }
+        status = ccx_output_write_geometric_multi_step_results(
+            &model, &spec, const_results, output_base, &error);
+        if (status != CCX_OK) {
+            goto failed;
+        }
+        printf("ccx_c: 节点 %" PRId64 "，单元 %" PRId64 "，材料 %" PRId64
+               "，%d 步几何非线性静力增量",
+               model.node_count, model.element_count, model.material_count,
+               step_count);
+        for (step_index = 0; step_index < step_count; ++step_index) {
+            printf("%s%" PRId64, (step_index == 0) ? " " : "/",
+                   all_results[step_index]->increment_count);
+        }
+        printf("\n");
     } else if (spec.static_three_step_nlgeom) {
         status = ccx_analyze_geometric_static_three_step(
             &model, &spec, &result, &second_result, &third_result, &error);
@@ -330,6 +366,8 @@ int main(int argc, char *argv[])
     ccx_heat_result_free(&heat_result);
     ccx_eigen_result_free(&eigen_result);
     ccx_static_result_free(&third_result);
+    ccx_static_result_free(&fourth_result);
+    ccx_static_result_free(&fifth_result);
     ccx_static_result_free(&second_result);
     ccx_static_result_free(&result);
     ccx_analysis_spec_free(&spec);
@@ -357,6 +395,8 @@ failed:
     ccx_heat_result_free(&heat_result);
     ccx_eigen_result_free(&eigen_result);
     ccx_static_result_free(&third_result);
+    ccx_static_result_free(&fourth_result);
+    ccx_static_result_free(&fifth_result);
     ccx_static_result_free(&second_result);
     ccx_static_result_free(&result);
     ccx_analysis_spec_free(&spec);

@@ -315,7 +315,7 @@ int ccx_output_write_results(const CcxModel *model, const CcxAnalysisSpec *spec,
  * 返回值：无。函数修改 target 的打印分量、频率、集合/接触过滤、温度覆盖和
  * 步时间字段，不修改指针所有权或模型数据。
  */
-static void apply_print_snapshot(CcxAnalysisSpec *target,
+void apply_print_snapshot(CcxAnalysisSpec *target,
                                  const CcxPreloadPrintSpec *snapshot)
 {
     target->node_print_u = snapshot->node_print_u;
@@ -541,7 +541,7 @@ int ccx_output_write_two_static_results(const CcxModel *model,
  * step_count：分析步数量；file：输出文件；error：错误对象。
  * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
  */
-static int write_sta_geometric_steps_file(
+int write_sta_geometric_steps_file(
     const double *time_offsets, const CcxStaticResult *const *results,
     int step_count, FILE *file, CcxError *error)
 {
@@ -631,7 +631,7 @@ static int write_sta_geometric_three_step_file(
  * error：错误对象。
  * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
  */
-static int write_cvg_geometric_steps_file(
+int write_cvg_geometric_steps_file(
     const CcxStaticResult *const *results, int step_count,
     FILE *file, CcxError *error)
 {
@@ -717,7 +717,7 @@ static int write_cvg_geometric_three_step_file(
  * 的语义继承第一分析步的 NODE FILE/EL FILE/CONTACT FILE 请求字段。
  * second：第二分析步请求副本（被修改）；first：第一分析步请求副本。
  */
-static void inherit_two_step_file_requests(CcxAnalysisSpec *second,
+void inherit_two_step_file_requests(CcxAnalysisSpec *second,
                                            const CcxAnalysisSpec *first)
 {
     int second_has_file =
@@ -800,7 +800,7 @@ static int spec_has_dat_print(const CcxAnalysisSpec *spec)
  * target：当前分析步请求副本（被修改）；previous：前一分析步有效请求。
  * 返回值：无。
  */
-static void inherit_dat_print_requests(CcxAnalysisSpec *target,
+void inherit_dat_print_requests(CcxAnalysisSpec *target,
                                        const CcxAnalysisSpec *previous)
 {
     if (spec_has_dat_print(target)) {

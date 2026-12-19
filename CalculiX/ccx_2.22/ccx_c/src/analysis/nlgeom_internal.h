@@ -124,6 +124,7 @@ typedef struct CcxNlWorkspace {
     double *external_global;                /* 参考构型全量外载荷。 */
     double *external_free;                  /* 参考构型自由方程外载荷。 */
     const double *load_baseline;            /* 第二分析步集中载荷起始值，长度 load_count，可为 NULL。 */
+    const double *dload_baseline;           /* 当前步分布载荷起始值，长度 dload_count，可为 NULL。 */
     const double *prescribed_start;         /* 第二分析步固定自由度指定位移起始值，长度 global_dof_count，可为 NULL。 */
     double *internal_global;                /* 当前构型整体内力。 */
     double *internal_free;                  /* 当前构型自由方程内力。 */
@@ -196,6 +197,7 @@ int nl_run_analysis_step(
     const CcxMpcDefinition *definition, CcxStaticResult *result,
     double *prev_u, int *dist_active, double *dist_force,
     const double *load_baseline, const double *prescribed_start,
+    const double *dload_baseline,
     const CcxElementChange *changes, ccx_int change_count,
     NlInitialStrainMap *strain_map, CcxError *error);
 int nl_validate_nlgeom_sequence_model(const CcxModel *model,

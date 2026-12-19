@@ -390,7 +390,7 @@ typedef enum CcxElementChangeAction {
     CCX_ELEMENT_CHANGE_REMOVE = 0,       /* 单元移除。 */
     CCX_ELEMENT_CHANGE_ADD = 1,          /* 应力-free 重新激活。 */
     CCX_ELEMENT_CHANGE_ADD_WITH_STRAIN = 2, /* 带当前应变重新激活。 */
-    CCX_ELEMENT_CHANGE_MECH_TO_RESIDUAL = 3 /* 机械应变转残余应变（暂不支持）。 */
+    CCX_ELEMENT_CHANGE_MECH_TO_RESIDUAL = 3 /* 机械应变转残余应变。 */
 } CcxElementChangeAction;
 
 /*
@@ -402,6 +402,37 @@ typedef struct CcxElementChange {
     ccx_int element_index;              /* 模型单元数组索引。 */
     int action;                         /* 变更动作编号。 */
 } CcxElementChange;
+
+/*
+ * 第四/第五分析步之前的几何非线性静力步快照（第 3、第 4 步）。
+ * 保存该步的增量控制参数、载荷/分布载荷/温度、方程与位移约束、输出请求
+ * 以及元素模型变更记录，供四步或五步连续 NLGEOM 静力序列逐步恢复。
+ */
+typedef struct CcxNlgeomStepSnapshot {
+    double static_initial_increment;           /* 本步初始增量比例。 */
+    double static_time_period;                 /* 本步总时间。 */
+    double static_min_increment;               /* 本步最小增量。 */
+    double static_max_increment;               /* 本步最大增量。 */
+    int static_direct;                         /* 本步是否固定增量。 */
+    ccx_int step_max_increments;               /* 本步 *STEP,INC 上限。 */
+    CcxLoad *loads;                            /* 本步集中力快照。 */
+    ccx_int load_count;                        /* 集中力数量。 */
+    size_t load_capacity;                      /* 集中力容量。 */
+    CcxDistributedLoad *dloads;                /* 本步分布载荷快照。 */
+    ccx_int dload_count;                       /* 分布载荷数量。 */
+    size_t dload_capacity;                     /* 分布载荷容量。 */
+    CcxTemperatureEntry *temperatures;         /* 本步温度覆盖快照。 */
+    ccx_int temperature_count;                 /* 温度记录数量。 */
+    size_t temperature_capacity;               /* 温度容量。 */
+    CcxMpcEquation *equations;                 /* 本步方程深拷贝快照。 */
+    ccx_int equation_count;                    /* 方程数量。 */
+    CcxConstraint *constraints;                /* 本步位移约束快照。 */
+    ccx_int constraint_count;                  /* 位移约束数量。 */
+    size_t constraint_capacity;                /* 位移约束容量。 */
+    CcxPreloadPrintSpec print;                 /* 本步 DAT/文件打印请求快照。 */
+    CcxElementChange *element_changes;         /* 本步元素模型变更记录。 */
+    ccx_int element_change_count;              /* 元素模型变更数量。 */
+} CcxNlgeomStepSnapshot;
 
 typedef struct CcxAnalysisSpec {
     int has_step;                               /* 是否已读取 *STEP。 */
@@ -587,6 +618,8 @@ typedef struct CcxAnalysisSpec {
     int static_two_step;                        /* 当前输入是否为两步线性静力序列。 */
     int static_two_step_nlgeom;                 /* 当前输入是否为两步几何非线性静力序列。 */
     int static_three_step_nlgeom;               /* 当前输入是否为三步几何非线性静力序列。 */
+    int static_four_step_nlgeom;                /* 当前输入是否为四步几何非线性静力序列。 */
+    int static_five_step_nlgeom;                /* 当前输入是否为五步几何非线性静力序列。 */
     int output_step_number;                     /* 静力输出步号，0 表示默认第 1 步。 */
     CcxInitialStrainIncrease *initial_strain_increases; /* 第二静力步初始塑性应变增量数组。 */
     ccx_int initial_strain_increase_count;      /* 初始塑性应变增量记录数量。 */
@@ -640,6 +673,7 @@ typedef struct CcxAnalysisSpec {
     CcxPreloadPrintSpec second_print;           /* 第二分析步 DAT 打印请求快照。 */
     CcxElementChange *second_element_changes;   /* 第二分析步元素模型变更快照。 */
     ccx_int second_element_change_count;        /* 第二分析步元素模型变更数量。 */
+    CcxNlgeomStepSnapshot nlgeom_extra_steps[2]; /* 第 3、第 4 分析步快照（四/五步序列）。 */
 
     CcxInitialCondition *initial_displacements; /* 动力学初始位移记录。 */
     ccx_int initial_displacement_count;         /* 初始位移记录数量。 */
@@ -811,6 +845,10 @@ int ccx_analysis_element_change_states_three(
     const CcxElementChange *second_changes, ccx_int second_count,
     const CcxElementChange *third_changes, ccx_int third_count,
     unsigned char **states, CcxError *error);
+int ccx_analysis_element_change_states_multi(
+    const CcxModel *model, const CcxElementChange *const *changes,
+    const ccx_int *change_counts, int step_count, unsigned char **states,
+    CcxError *error);
 int ccx_analysis_create_step_model(const CcxModel *model,
                                    const unsigned char *state,
                                    CcxModel *step_model,
@@ -874,6 +912,11 @@ int ccx_analyze_geometric_static_three_step(const CcxModel *model,
                                             CcxStaticResult *first,
                                             CcxStaticResult *second,
                                             CcxStaticResult *third,
+                                            CcxError *error);
+int ccx_analyze_geometric_static_multi_step(const CcxModel *model,
+                                            const CcxAnalysisSpec *spec,
+                                            CcxStaticResult *const *results,
+                                            int step_count,
                                             CcxError *error);
 
 int ccx_analyze_geometric_static(const CcxModel *model,

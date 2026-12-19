@@ -63,6 +63,22 @@ int write_frd_nlgeom_three_step_file(
     const CcxStaticResult *second_result, const CcxModel *third_model,
     const CcxAnalysisSpec *third_spec, const CcxStaticResult *third_result,
     double first_period, double second_period, FILE *file, CcxError *error);
+int write_frd_nlgeom_multi_step_file(
+    const CcxModel *const *models, const CcxAnalysisSpec *const *specs,
+    const CcxStaticResult *const *results, const double *time_offsets,
+    int step_count, FILE *file, CcxError *error);
+void apply_print_snapshot(CcxAnalysisSpec *target,
+                          const CcxPreloadPrintSpec *snapshot);
+int write_sta_geometric_steps_file(
+    const double *time_offsets, const CcxStaticResult *const *results,
+    int step_count, FILE *file, CcxError *error);
+int write_cvg_geometric_steps_file(
+    const CcxStaticResult *const *results, int step_count, FILE *file,
+    CcxError *error);
+void inherit_two_step_file_requests(CcxAnalysisSpec *second,
+                                    const CcxAnalysisSpec *first);
+void inherit_dat_print_requests(CcxAnalysisSpec *target,
+                                const CcxAnalysisSpec *previous);
 int dynamic_output_due(ccx_int increment, ccx_int final_increment, int frequency);
 int write_frd_dynamic_file(const CcxModel *model, const CcxAnalysisSpec *spec, const CcxStaticResult *result, FILE *file, CcxError *error);
 int ccx_frd_build_selection(const CcxModel *model, const char *nset_name,
