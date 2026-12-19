@@ -1168,3 +1168,8 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 修改生产/头文件：`include/solver.h`（新增 `ccx_solver_arpack_buckling` 声明）、`src/solver/solver_arpack.c`（992 行；新增反幂移位估计与 ARPACK 屈曲 MODE=4 求解函数）、`src/analysis/analysis_eigen.c`（屈曲分支改调 `ccx_solver_arpack_buckling`）；修改 `Makefile` 登记新测试源 `tests/eigen/test_eigen_stage162.c`。
 - 新增测试/比较文件：`tests/eigen/test_eigen_stage162.c`（115 行）、`tests/compare_stage162_examples.py`（336 行）；修改 `tests/eigen/test_eigen_common.h`、`tests/eigen/test_eigen_main.c`、`tests/run_official_solids.sh`（211 行）、`tests/run_official_nlgeom.sh`（88 行）、`tests/run_official_eigen.sh`（32 行，分别追加阶段162算例）；未修改旧 `CalculiX/ccx_2.22/src/` 与旧 `test/`。
 - 目录统计：`src/**/*.c` 147（未增），`include/*.h` 19（未增），`tests/**/*.c` 268→269，`tests/*.py` 38→39，`tests/*.sh` 8（未增）；新增/修改源文件通过 C11 `-Wall -Wextra -Wpedantic -Werror`，新增 C 测试与脚本均低于 1500 行，未使用 `#include "*.c"`。
+
+## 阶段163 文件布局
+
+- 新增 `src/contact/contact_mortar.c`（1360 行，MORTAR 校验/构建/装配）；修改 `include/contact.h`（MORTAR 缓存与状态字段）、`include/analysis.h`（接触状态 mortar 标志）、`include/model.h`（接触对类型 4 注释）、`src/contact/contact.c`（工作区构建/装配分派/释放/刷新跳过）、`src/contact/contact_internal.h`（MORTAR 接口）、`src/input/input_contact.c`（TYPE=MORTAR 解析与三维面校验）、`src/input/input_internal.h`、`src/input/input_output.c`（静力 NODE FILE NSET 允许）、`src/model/model_contact.c`（类型 4）、`src/output/output_dat.c`（MORTAR 自动状态表跳过与非线性 INCREMENT 号）、`src/output/output_frd.c`（静态节点选择过滤）。
+- 新增 `tests/core/test_core_stage163.c`、`tests/contact/test_contact_stage163.c`、`tests/compare_stage163_examples.py`；修改 `tests/core/test_core_common.h`、`tests/core/test_core_main.c`、`tests/contact/test_contact_common.h`、`tests/contact/test_contact_main.c`、`tests/contact/test_contact_s2s.c`、`tests/run_official_nlgeom.sh`、`Makefile`。

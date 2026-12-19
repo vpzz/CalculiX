@@ -233,7 +233,7 @@ typedef struct CcxParserState {
     size_t contact_change_tabular_capacity;               /* 当前接触变更暂存表格容量。 */
     double contact_damping_tangent_fraction;              /* 当前 *CONTACT DAMPING 的 TANGENTFRACTION 值。 */
     char contact_interaction[CCX_NAME_MAX];                /* 当前接触对引用的相互作用名。 */
-    int contact_pair_type;                                 /* 当前接触对类型：1 节点面，2 面面。 */
+    int contact_pair_type;                                 /* 当前接触对类型：1 节点面，2 面面，4 MORTAR。 */
     int model_change_disabled;                             /* 当前 *MODEL CHANGE 动作：1 REMOVE，0 ADD。 */
     int model_change_element;                              /* 当前 *MODEL CHANGE 是否为 TYPE=ELEMENT。 */
     int model_change_action;                               /* 当前元素模型变更动作编号。 */

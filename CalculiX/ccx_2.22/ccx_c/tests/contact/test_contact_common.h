@@ -172,5 +172,11 @@ void test_contact_stage128_workspace(void);
 void test_contact_stage131_reference_state(void);
 void test_contact_stage131_preload(void);
 void test_contact_stage131_errors(void);
+void test_contact_stage163_mortar_linear(void);
+void test_contact_stage163_mortar_hard(void);
+void test_contact_stage163_mortar_friction_output(void);
+void test_contact_stage163_mortar_sliding(void);
+void test_contact_stage163_mortar_nlgeom(void);
+void test_contact_stage163_mortar_errors(void);
 
 #endif /* TEST_CONTACT_COMMON_H */

@@ -128,7 +128,7 @@ static void check_s2s_patches(const CcxStaticResult *result, ccx_int count,
 
 /*
  * 测试 SURFACE TO SURFACE 接触对类型、ADJUST 与 *CLEARANCE 解析正反例，
- * 节点从面、MORTAR 类型和二维面面接触的明确拒绝。
+ * 节点从面和二维面面接触的明确拒绝以及三维 MORTAR 类型接受。
  */
 void test_contact_s2s_parser_validation(void)
 {
@@ -186,8 +186,17 @@ void test_contact_s2s_parser_validation(void)
              "%s*STEP\n*STATIC\n*CLOAD\nNTOP,3,-2.5\n*END STEP\n",
              CT_STACK_PREFIX, CT_ELEMENTS, CT_BOUNDARY_STACK, CT_PROPERTIES,
              S2S_LINEAR);
-    expect_parse_error("ct_s2s_mortar.inp", text, "MORTAR",
-                       "MORTAR 接触类型应明确报错");
+    ccx_model_init(&model);
+    ccx_analysis_spec_init(&spec);
+    ccx_error_init(&error);
+    status = parse_contact_case("ct_s2s_mortar.inp", text, &model, &spec,
+                                &error);
+    CT_REQUIRE(status == CCX_OK, error.message);
+    CT_CHECK(model.contact_pair_count == 1 &&
+                 model.contact_pairs[0].type == 4,
+             "三维实体 TYPE=MORTAR 接触对应被正确解析");
+    ccx_analysis_spec_free(&spec);
+    ccx_model_free(&model);
     CT_REQUIRE(build_s2s_simple(text, sizeof(text), ",ADJUST=MAYBE", ""),
                "构造非法 ADJUST 输入失败");
     expect_parse_error("ct_s2s_adjust_bad.inp", text, "ADJUST",

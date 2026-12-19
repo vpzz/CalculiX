@@ -230,8 +230,9 @@ int write_frd_step_header(const CcxModel *model,
  * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
  */
 static int write_frd_displacement(const CcxModel *model,
-                                  const CcxStaticResult *result, FILE *file,
-                                  CcxError *error)
+                                  const CcxStaticResult *result,
+                                  const CcxFrdNodeSelection *selection,
+                                  FILE *file, CcxError *error)
 {
     size_t i;
 
@@ -243,7 +244,8 @@ static int write_frd_displacement(const CcxModel *model,
         goto failure;
     }
     for (i = 0; i < (size_t)model->node_count; ++i) {
-        if (model->nodes[i].internal) {
+        if (model->nodes[i].internal ||
+            !ccx_frd_selection_contains(selection, i)) {
             continue;
         }
         if (write_text(file, " -1%10" PRId64 "%12.5E%12.5E%12.5E\n",
@@ -315,8 +317,9 @@ failure:
  * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
  */
 static int write_frd_reaction(const CcxModel *model,
-                              const CcxStaticResult *result, FILE *file,
-                              CcxError *error)
+                              const CcxStaticResult *result,
+                              const CcxFrdNodeSelection *selection,
+                              FILE *file, CcxError *error)
 {
     size_t i;
 
@@ -328,7 +331,8 @@ static int write_frd_reaction(const CcxModel *model,
         goto failure;
     }
     for (i = 0; i < (size_t)model->node_count; ++i) {
-        if (model->nodes[i].internal) {
+        if (model->nodes[i].internal ||
+            !ccx_frd_selection_contains(selection, i)) {
             continue;
         }
         if (write_text(file, " -1%10" PRId64 "%12.5E%12.5E%12.5E\n",
@@ -1691,7 +1695,18 @@ int write_frd_static_blocks(const CcxModel *model,
 {
     int status;
     int contact_file;
+    CcxFrdNodeSelection selection;
+    const CcxFrdNodeSelection *node_selection = NULL;
 
+    memset(&selection, 0, sizeof(selection));
+    if (spec->node_file_nset[0] != '\0') {
+        status = ccx_frd_build_selection(model, spec->node_file_nset, NULL,
+                                         &selection, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        node_selection = &selection;
+    }
     contact_file = (spec->contact_file_frequency != 0.0 &&
                     (spec->contact_file_cdisp ||
                      spec->contact_file_cstress ||
@@ -1702,87 +1717,93 @@ int write_frd_static_blocks(const CcxModel *model,
         spec->el_file_sdv || spec->el_file_ener || contact_file) {
         status = write_frd_step_header(model, spec, file, error);
         if (status != CCX_OK) {
-            return status;
+            goto finished;
         }
     }
     if (spec->node_file_u) {
-        status = write_frd_displacement(model, result, file, error);
+        status = write_frd_displacement(model, result, node_selection, file,
+                                        error);
         if (status != CCX_OK) {
-            return status;
+            goto finished;
         }
     }
     if (spec->node_file_rot) {
         status = write_frd_rotation_values(model, result->rotations, 3, 0,
-                                           NULL, file, error);
+                                           node_selection, file, error);
         if (status != CCX_OK) {
-            return status;
+            goto finished;
         }
     }
     if (spec->node_file_nt) {
-        status = write_frd_ndtemperature(model, spec, 0, NULL, file, error);
+        status = write_frd_ndtemperature(model, spec, 0, node_selection,
+                                         file, error);
         if (status != CCX_OK) {
-            return status;
+            goto finished;
         }
     }
     if (spec->el_file_s) {
         status = write_frd_stress(model, result, NULL, file, error);
         if (status != CCX_OK) {
-            return status;
+            goto finished;
         }
     }
     if (spec->el_file_e || spec->el_file_the) {
         status = write_frd_strain(model, result, NULL, file, error);
         if (status != CCX_OK) {
-            return status;
+            goto finished;
         }
     }
     if (spec->el_file_me || spec->el_file_the) {
         status = write_frd_mechanical_strain(model, result, file, error);
         if (status != CCX_OK) {
-            return status;
+            goto finished;
         }
     }
     if (spec->el_file_the) {
         status = write_frd_thermal_strain(model, result, file, error);
         if (status != CCX_OK) {
-            return status;
+            goto finished;
         }
     }
     if (spec->node_file_rf) {
-        status = write_frd_reaction(model, result, file, error);
+        status = write_frd_reaction(model, result, node_selection, file,
+                                    error);
         if (status != CCX_OK) {
-            return status;
+            goto finished;
         }
     }
     if (spec->el_file_peeq) {
         status = write_frd_pe(model, result, NULL, file, error);
         if (status != CCX_OK) {
-            return status;
+            goto finished;
         }
     }
     if (spec->el_file_sdv) {
         status = write_frd_sdv(model, result, NULL, file, error);
         if (status != CCX_OK) {
-            return status;
+            goto finished;
         }
     }
     if (spec->el_file_ener) {
         status = write_frd_static_energy(model, result, file, error);
         if (status != CCX_OK) {
-            return status;
+            goto finished;
         }
     }
     if (contact_file) {
         status = write_frd_contact(model, spec, result, file, error);
         if (status != CCX_OK) {
-            return status;
+            goto finished;
         }
         status = write_frd_contact_cels(model, spec, result, file, error);
         if (status != CCX_OK) {
-            return status;
+            goto finished;
         }
     }
-    return CCX_OK;
+    status = CCX_OK;
+finished:
+    ccx_frd_selection_free(&selection);
+    return status;
 }
 
 /*
@@ -2820,7 +2841,8 @@ int write_frd_static_explicit_file(const CcxModel *model,
                                         first_spec->step_time, 1, event_seq,
                                         node_count, 0, error);
         if (status == CCX_OK) {
-            status = write_frd_displacement(model, first_result, file, error);
+            status = write_frd_displacement(model, first_result, NULL, file,
+                                        error);
         }
         if (status != CCX_OK) {
             return status;

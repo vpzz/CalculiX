@@ -685,3 +685,8 @@
 ## 阶段162 迭代求解器/MPC/屈曲算例关键字核对
 
 - 阶段162未新增关键字或解析规则；核对并接入的既有语义包括 `*STATIC,SOLVER=ITERATIVE CHOLESKY`（`beampic`）、`*STATIC,SOLVER=ITERATIVE SCALING`（`beampis`）的解析接受与直接 SPOOLES 求解路径、`*STEP,NLGEOM` + `*EQUATION`（`beamnlmpc`）的几何非线性 MPC 路径、`*BUCKLE` 数据行 `模态数,容差` 与 `*CLOAD` 参考载荷（`beamb`）；`*BUCKLE` 的求解语义由原 ARPACK 移位反迭代改为旧程序 `arpackbu.c` 的 ARPACK 屈曲模式（MODE=4），不改变关键字解析与数据规则。
+
+## 阶段163 MORTAR 接触与静力节点文件过滤关键字核对
+
+- 新增支持：`*CONTACT PAIR,INTERACTION=...,TYPE=MORTAR`（三维实体 ELEMENT 单元面从/主面；二维平面/轴对称、节点从面、非三维实体面明确报错；`SMALL SLIDING` 仍仅支持 SURFACE TO SURFACE）；`*SURFACE INTERACTION` 可无 `*SURFACE BEHAVIOR`（MORTAR 按旧程序默认 HARD 处理），显式 `PRESSURE-OVERCLOSURE=LINEAR/HARD` 与 `*FRICTION` 支持库仑摩擦；TIED/EXPONENTIAL/TABULAR 对 MORTAR 在分析工作区明确报错；`*NODE FILE,...,NSET=...` 的 NSET 过滤现允许静力分析（静态 U/ROT/NT/FORC 节点块过滤，网格节点数不变）；`*NODE PRINT`/`*CONTACT FILE` 既有分支支持 MORTAR 状态输出，DAT 自动接触状态表不针对 MORTAR 状态写出。
+- 既有语义保持：`*STEP,NLGEOM`+`*STATIC` 初始/总/最小/最大增量、`*DLOAD` 压力、`*CLOAD`、`*BOUNDARY`、`*SURFACE,NAME=...,TYPE=ELEMENT/NODE` 解析不变；MORTAR 不支持组合均在解析或 `ccx_contact_workspace_build` 给出明确错误，无静默忽略。

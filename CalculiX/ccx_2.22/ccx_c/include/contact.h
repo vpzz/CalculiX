@@ -48,7 +48,8 @@ typedef struct CcxContactNodeState {
     double local_traction[2];           /* 切向接触应力在局部切向基下的分量。 */
     double local_relative[2];           /* 相对位移在局部切向基下的分量。 */
     double slip;                        /* 累计滑移量。 */
-    double relative_displacement[3];    /* 已提交相对位移向量。 */
+    double relative_displacement[3];    /* 已提交相对位移向量（MORTAR 为双基切向相对位移）。 */
+    double mortar_traction[3];          /* MORTAR 内部双基切向牵引向量（已提交/试验）。 */
     double slave_area;                  /* 从节点代表面积。 */
     double contact_energy;              /* 当前激活法向接触弹簧能量（面积积分）。 */
 } CcxContactNodeState;
@@ -118,6 +119,18 @@ typedef struct CcxContactPairCache {
     signed char *frozen_active;         /* 冻结接触活动集：-1 未冻结，0 无单元，1 强制保留单元。 */
     double *slave_stiffness_scale;      /* 节点面显式接触每从节点刚度缩放因子，NULL 表示 1。 */
     double *patch_stiffness_scale;      /* 面面显式接触每积分片刚度缩放因子，NULL 表示 1。 */
+    int mortar;                         /* 1 表示 TYPE=MORTAR 接触对。 */
+    int mortar_hard;                    /* 1 表示 MORTAR 采用默认/HARD 高罚刚度法向约束。 */
+    ccx_int mortar_master_count;        /* MORTAR 主面唯一节点数量。 */
+    ccx_int *mortar_master_nodes;       /* MORTAR 主面唯一节点数组索引。 */
+    double *mortar_a;                   /* MORTAR 位移变换 A（物理->双基）从节点×从节点稠密矩阵。 */
+    double *mortar_c;                   /* MORTAR 输出变换 C（双基->标准）从节点×从节点稠密矩阵。 */
+    double *mortar_b;                   /* MORTAR 耦合矩阵 B（从节点×主节点）稠密矩阵。 */
+    double *mortar_d;                   /* MORTAR 对偶对角权重 d_p。 */
+    double *mortar_gap_offset;          /* MORTAR 每从节点初始法向间隙与调整偏移。 */
+    double *mortar_normal;              /* MORTAR 每从节点参考主面法向，长度 3*slave_count。 */
+    double *mortar_tangent1;            /* MORTAR 每从节点局部切向基第一向量。 */
+    double *mortar_tangent2;            /* MORTAR 每从节点局部切向基第二向量。 */
 } CcxContactPairCache;
 
 /*

@@ -573,6 +573,56 @@ static int contact_token_equal(const char *left, const char *right)
 }
 
 /*
+ * 校验 MORTAR 接触面是否为三维实体单元面。
+ * model：模型；surface：待校验表面；role：面角色名称（用于错误信息）；
+ * error：错误对象。
+ * 返回值：全部面来自三维实体单元返回 CCX_OK，否则设置含 MORTAR 的明确
+ * 错误返回相应错误码。二维平面/轴对称或节点面在此被拒绝。
+ */
+static int validate_mortar_surface_3d(const CcxModel *model,
+                                      const CcxSurface *surface,
+                                      const char *role, CcxError *error)
+{
+    int face_index;
+
+    if (surface->type != CCX_SURFACE_ELEMENT) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "MORTAR 接触%s必须为 TYPE=ELEMENT 三维实体单元面：%s",
+                      role, surface->name);
+        return error->code;
+    }
+    if (surface->face_count <= 0 || surface->faces == NULL) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "MORTAR 接触%s没有单元面：%s", role, surface->name);
+        return error->code;
+    }
+    for (face_index = 0; face_index < (int)surface->face_count;
+         ++face_index) {
+        const CcxSurfaceFace *face = &surface->faces[face_index];
+        const CcxElement *element;
+        const CcxElementTypeInfo *info;
+
+        if (face->element_index < 0 ||
+            (size_t)face->element_index >= (size_t)model->element_count) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "MORTAR 接触%s引用了不存在的单元：%s",
+                          role, surface->name);
+            return error->code;
+        }
+        element = &model->elements[face->element_index];
+        info = ccx_element_type_info(element->type);
+        if (info == NULL || info->category != CCX_CATEGORY_SOLID ||
+            info->dimension != 3) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "MORTAR 接触%s仅支持三维实体单元面：%s",
+                          role, surface->name);
+            return error->code;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
  * 解析 *CONTACT PAIR 的从面和主面名称数据行。
  * state：解析器状态；fields：数据字段；count：字段数量。
  * 数据行为“从面,主面”。返回值：成功返回 CCX_OK，否则返回错误码。
@@ -609,6 +659,22 @@ int parse_contact_pair_data(CcxParserState *state, char *fields[],
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                       "SURFACE TO SURFACE 从面必须为 TYPE=ELEMENT 单元面");
         return state->error->code;
+    }
+    if (state->contact_pair_type == 4) {
+        status = validate_mortar_surface_3d(
+            state->model, &state->model->surfaces[slave_surface], "从面",
+            state->error);
+        if (status != CCX_OK) {
+            state->error->line = state->line;
+            return status;
+        }
+        status = validate_mortar_surface_3d(
+            state->model, &state->model->surfaces[master_surface], "主面",
+            state->error);
+        if (status != CCX_OK) {
+            state->error->line = state->line;
+            return status;
+        }
     }
     status = ccx_model_add_contact_pair_typed(
         state->model, slave_surface, master_surface,
@@ -998,15 +1064,14 @@ int handle_contact_pair(CcxParserState *state,
         } else if (contact_token_equal(type, "SURFACE TO SURFACE")) {
             pair_type = 2;
         } else if (contact_token_equal(type, "MORTAR")) {
-            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "*CONTACT PAIR 暂不支持 TYPE=MORTAR");
-            return state->error->code;
+            pair_type = 4;
         } else if (contact_token_equal(type, "MASSLESS")) {
             pair_type = 3;
         } else {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                           "*CONTACT PAIR 只支持 TYPE=NODE TO SURFACE、"
-                          "TYPE=SURFACE TO SURFACE 或 TYPE=MASSLESS");
+                          "TYPE=SURFACE TO SURFACE、TYPE=MORTAR 或 "
+                          "TYPE=MASSLESS");
             return state->error->code;
         }
     }

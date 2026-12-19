@@ -66,6 +66,15 @@ void ccx_contact_workspace_free(CcxContactWorkspace *workspace)
             free(workspace->pairs[i].patches);
             free(workspace->pairs[i].slave_stiffness_scale);
             free(workspace->pairs[i].patch_stiffness_scale);
+            free(workspace->pairs[i].mortar_master_nodes);
+            free(workspace->pairs[i].mortar_a);
+            free(workspace->pairs[i].mortar_c);
+            free(workspace->pairs[i].mortar_b);
+            free(workspace->pairs[i].mortar_d);
+            free(workspace->pairs[i].mortar_gap_offset);
+            free(workspace->pairs[i].mortar_normal);
+            free(workspace->pairs[i].mortar_tangent1);
+            free(workspace->pairs[i].mortar_tangent2);
         }
         free(workspace->pairs);
     }
@@ -238,6 +247,17 @@ int ccx_contact_workspace_build(CcxContactWorkspace *workspace,
             goto failed;
         }
         cache->interaction = &model->interactions[interaction_index];
+        if (pair->type == 4) {
+            status = contact_mortar_prepare_pair(model, cache, error);
+            if (status != CCX_OK) {
+                goto failed;
+            }
+            status = contact_mortar_build_pair(model, cache, error);
+            if (status != CCX_OK) {
+                goto failed;
+            }
+            continue;
+        }
         if (!cache->interaction->behavior_defined ||
             (!cache->interaction->behavior_linear &&
              !cache->interaction->behavior_hard &&
@@ -1605,7 +1625,7 @@ static int contact_refresh_slave_areas(CcxContactWorkspace *workspace,
         if (cache->disabled) {
             continue;
         }
-        if (cache->tied || cache->surface_to_surface ||
+        if (cache->tied || cache->surface_to_surface || cache->mortar ||
             cache->slave_count <= 0) {
             continue;
         }
@@ -1665,6 +1685,15 @@ int ccx_contact_assemble(CcxContactWorkspace *workspace,
         CcxContactPairCache *cache = &workspace->pairs[pair_index];
         ccx_int slave_index;
         if (cache->disabled) {
+            continue;
+        }
+        if (cache->mortar) {
+            status = contact_mortar_assemble_pair(
+                workspace, cache, u_global, tangent_needed, force_sink,
+                entry_sink, sink_context, error);
+            if (status != CCX_OK) {
+                return status;
+            }
             continue;
         }
         if (cache->tied) {
@@ -1896,6 +1925,7 @@ int ccx_contact_fill_result(const CcxContactWorkspace *workspace,
                 status->pair_index = pair_index;
                 status->slave_node_index = -1;
                 status->surface_to_surface = 1;
+                status->mortar = 0;
                 status->slave_element_index = patch->slave_element_index;
                 status->slave_face = patch->slave_face;
                 status->slave_face_node_count = patch->node_count;
@@ -1949,6 +1979,7 @@ int ccx_contact_fill_result(const CcxContactWorkspace *workspace,
             status->pair_index = pair_index;
             status->slave_node_index = cache->slave_nodes[slave_index];
             status->surface_to_surface = 0;
+            status->mortar = cache->mortar;
             status->slave_element_index = -1;
             status->slave_face = 0;
             status->slave_face_node_count = 0;

@@ -72,6 +72,7 @@ COMMON_SOURCES = \
 	src/contact/contact_area.c \
 	src/contact/contact_geometry_dim.c \
 	src/contact/contact_surface.c \
+	src/contact/contact_mortar.c \
 	src/contact/contact_state.c \
 	src/analysis/dynamics.c \
 	src/analysis/dynamics_system.c \
@@ -252,6 +253,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_stage157.c \
 	tests/core/test_core_stage158.c \
 	tests/core/test_core_stage159.c \
+	tests/core/test_core_stage163.c \
 	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_HEADER = tests/solids/test_solids_common.h
@@ -423,6 +425,7 @@ CONTACT_TEST_SOURCES = \
 	tests/contact/test_contact_stage119.c \
 	tests/contact/test_contact_stage128.c \
 	tests/contact/test_contact_stage131.c \
+	tests/contact/test_contact_stage163.c \
 	tests/contact/test_contact_main.c
 CONTACT_TEST_BIN = $(TEST_DIR)/test_contact
 DYNAMICS_TEST_HEADER = tests/dynamics/test_dynamics_common.h

@@ -823,6 +823,7 @@ typedef struct CcxContactStatus {
     double xi;                         /* 主面投影自然坐标 xi。 */
     double eta;                        /* 主面投影自然坐标 eta。 */
     ccx_int master_face_index;         /* 主面内部单元面记录索引。 */
+    int mortar;                         /* 1 表示 MORTAR 接触状态记录。 */
 } CcxContactStatus;
 
 /*

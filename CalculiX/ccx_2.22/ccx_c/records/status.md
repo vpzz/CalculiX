@@ -1319,3 +1319,10 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 测试与计数：新增 `tests/eigen/test_eigen_stage162.c`（115 行，2 辅助函数+1 测试函数，21 项检查）并登记共享头/入口/`Makefile`；`test_eigen` 2010→2031（+21），其余 9 程序不变，合计 57320→57341（+21）；官方自动比较算例 223→227（+4），脚本实际 PASS 比较 508→515（+7），`make test` 总 PASS 行 512→519（含阶段9检查 4 行）。
 - 验证：普通干净构建完整 `make test`、ASan/UBSan 干净构建完整 `make test`（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）与恢复普通干净构建再次完整 `make test` 均退出码 0、无 sanitizer 报错、519 PASS 行；清理临时文件与 `tests/__pycache__` 后仅允许路径改动；检查会话技能/MCP 目录无 CalculiX/FEA 匹配技能或适用 MCP，未调用技能；未创建提交或推送。
 - 剩余限制：`*STATIC,SOLVER=ITERATIVE CHOLESKY/SCALING` 仍统一走直接 SPOOLES 求解，未实现迭代求解器；`beampic`/`beampis` 参考截断差、`beamnlmpc` 参考收敛残差通过新算例容差覆盖；C3D20R 积分点输出顺序按既有固定映射对齐；`beamb` 移位策略为通用反幂估计且 `lambda_est>10` 保持旧值 1；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。
+
+## 阶段163 三维实体 MORTAR 接触实现与验证记录
+
+- 实现：完成 `*CONTACT PAIR,TYPE=MORTAR` 三维实体面面双基接触（默认/HARD/LINEAR、可选库仑摩擦、NLGEOM 静力），新增 `contact_mortar.c` 与解析/缓存/输出接线；接入官方 `testmortar`（C3D8 默认 HARD，空 DAT，FRD DISP/STRESS）、`cubesmortar`（C3D20 LINEAR+摩擦，空 DAT，FRD CONTACT）、`contact4_mortar`（C3D20 LINEAR 两增量 DAT）及 `hueeber1_mortar`~`hueeber4_mortar`（C3D8 大网格两材料 DAT）。
+- 实测与计数：官方算例 227→234；脚本实际 PASS 比较 515→529（新增14项）；`make test` 总 PASS 行 519→533（含阶段9检查4行）；自建断言 `test_core` 5030→5054（+24）、`test_contact` 1377→1441（+64），其余8程序不变，合计 57341→57429（+88）。最大绝对差：testmortar DISP 1.000e-09/STRESS 4.000e-03，cubesmortar CONTACT 1.948e-12，contact4_mortar DAT 1.729e-08，hueeber1..4 DAT 2.010e-11/3.450e-10/6.700e-12/2.092e-10；全部通过新容差（既有容差/逻辑未改）。
+- 验证：普通干净构建完整 `make test`、ASan/UBSan 干净构建完整 `make test`（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）与恢复普通干净构建再次完整 `make test` 三轮均退出码 0、无 sanitizer/LeakSanitizer 报错、533 PASS 行；清理临时文件与 `tests/__pycache__` 后仅允许路径改动；检查会话技能目录（academic-pre-review-committee、dsh-doc、dsh-market-install-card、dsh-upgrade-plugin、hpc-ls-dyna、office、official-plugins、personalized-pages、thesis-writing-companion）无 CalculiX/MORTAR 匹配技能，无适用 MCP，未调用技能；按约定未创建 git 提交或推送。
+- 剩余限制：MORTAR 仅支持三维实体单元面，固定参考构型积分近似部分重叠/大滑移，未实现主面多边形裁剪、接触阻尼/间隙导热/热-机 MORTAR、二维/壳梁/节点从面及 TIED/指数/表格行为；稠密接触矩阵规模受限；滑动切线带 1e-8 kt 正则化；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。

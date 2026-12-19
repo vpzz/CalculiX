@@ -934,9 +934,11 @@ int handle_node_file(CcxParserState *state, const CcxKeyword *keyword)
         if (nset != NULL) {
             ccx_int set_index;
 
-            if (!steady && !state->spec->has_dynamic) {
+            if (!steady && !state->spec->has_dynamic &&
+                !state->spec->has_static) {
                 ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                              "*NODE FILE 的 NSET 过滤仅支持动力或稳态频响分析");
+                              "*NODE FILE 的 NSET 过滤仅支持静力、动力或稳态"
+                              "频响分析");
                 return state->error->code;
             }
             if (*nset == '\0') {

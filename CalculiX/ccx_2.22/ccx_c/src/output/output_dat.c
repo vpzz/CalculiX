@@ -1439,7 +1439,8 @@ static int write_dat_contact(const CcxModel *model,
     int has_node = 0;
 
     for (i = 0; i < result->contact_status_count; ++i) {
-        if (!result->contact_statuses[i].surface_to_surface) {
+        if (!result->contact_statuses[i].surface_to_surface &&
+            !result->contact_statuses[i].mortar) {
             has_node = 1;
             break;
         }
@@ -1963,8 +1964,9 @@ static int write_dat_file_core(const CcxModel *model,
         if (legacy_header) {
             if (write_text(file,
                            "\n                        S T E P%8d\n\n\n"
-                           "                                INCREMENT     1\n",
-                           step_number) == EOF) {
+                           "                                INCREMENT%6" PRId64
+                           "\n",
+                           step_number, increment_number) == EOF) {
                 ccx_error_set(error, CCX_ERR_IO, 0,
                               "写入 .dat 步长头失败");
                 return error->code;
@@ -2216,8 +2218,14 @@ int write_dat_file(const CcxModel *model, const CcxAnalysisSpec *spec,
                    const CcxStaticResult *result, FILE *file,
                    CcxError *error)
 {
+    ccx_int increment = 1;
+
+    if (result != NULL && result->is_nonlinear &&
+        result->increment_count > 0) {
+        increment = result->increment_count;
+    }
     return write_dat_file_core(model, spec, result, file, error, 1, 1, 1,
-                               0, 1);
+                               0, increment);
 }
 
 /*

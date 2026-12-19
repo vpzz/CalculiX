@@ -86,3 +86,19 @@ mkdir -p "$OUTPUT_DIR"
 )
 python3 "$SCRIPT_DIR/compare_stage162_examples.py" beamnlmpc \
     "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
+
+# 阶段163：三维实体 MORTAR 接触官方算例（默认 HARD、LINEAR、摩擦与
+# 粗网格接触，含空 DAT 参考与 FRD 接触块比较）。
+for CASE in testmortar cubesmortar contact4_mortar \
+            hueeber1_mortar hueeber2_mortar hueeber3_mortar \
+            hueeber4_mortar; do
+    OUTPUT_DIR="$PROJECT_DIR/tests/output/nlgeom/$CASE"
+    rm -rf "$OUTPUT_DIR"
+    mkdir -p "$OUTPUT_DIR"
+    (
+        cd "$OUTPUT_DIR"
+        "$CCX_C" "$OFFICIAL_TEST_DIR/$CASE.inp" > run.log
+    )
+    python3 "$SCRIPT_DIR/compare_stage163_examples.py" "$CASE" \
+        "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
+done
