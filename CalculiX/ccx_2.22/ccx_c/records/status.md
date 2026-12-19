@@ -1164,3 +1164,11 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 测试计数：`test_core` 4413→4441（+28）、`test_solids` 12154→12234（+80），合计 55973→56081（+108），其余 8 个测试程序计数不变；更新 `test_core_stage129.c` 冲突断言保持检查数不变；新增测试合计 516 行（core 180、solids 336）。
 - 验证：普通干净构建完整 `make test`（退出码 0、372 PASS 行）、ASan/UBSan 干净构建完整 `make test`（退出码 0、无 sanitizer 报错、372 PASS 行）、恢复普通干净构建再次完整 `make test`（退出码 0、372 PASS 行）均通过；清理临时文件；检查会话技能/MCP 目录无匹配技能/MCP；未创建提交或推送。
 - 剩余限制：T2D2 不支持 z 非零、NLGEOM/动力/模态/屈曲/稳态/热/黏塑性/材料非线性/各向异性/温度/热膨胀/接触/绑定/预紧/刚性体/耦合/方程/MPC/变换/分布载荷/SECTION FORCES；T3D3 仅纯 T3D3 单步线性或 NLGEOM 静力（GRAV 可，其余载荷、温度、材料非线性、混合、多步/动力/模态/屈曲/稳态/热/黏塑性/接触/绑定/预紧/方程/MPC/变换拒绝），`*CONTROLS` 不映射增量控制，直杆线性静力横向零刚度仍报错，FRD SECTION FORCES 仅 SZZ 轴向力；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。
+
+## 阶段143 状态：瞬态热传导（`*HEAT TRANSFER` 非稳态）
+
+- 状态：实现完成并通过三轮完整验证。新增瞬态 `*HEAT TRANSFER` 解析/校验与数据行、`*STEP,AMPLITUDE=RAMP/STEP` 时变载荷/温度边界语义、`*INITIAL CONDITIONS,TYPE=TEMPERATURE` 初始温度场、一致热容矩阵 `C=∫ρc_p N_iN_j dV`、backward Euler 隐式积分、自动 1.5 增长步长与 `*CONTROLS` 映射、奇异预检查、多增量历史结果与按 `FREQUENCY` 的 NT/RFL/HFL DAT 输出；二维/轴对称热容权重沿用稳态范围，稳态 4+2 官方算例与全部既有回归保持。
+- 官方比较：`oneel20fi2` 接入自动比较并 PASS 1 项（28 个增量 NT 块，温度最大绝对差 `2.000e-05`、显著值最大相对差 `2.571e-06`；新容差温度 `rel 1e-5/abs 5e-5`、时间 `rel 1e-6/abs 1e-9`；既有稳态算例容差/逻辑未改）；`oneel20fi3`、`axrad`、`contact7/8/9` 明确跳过并记录原因；官方算例 177→178 个、脚本 PASS 比较 368→369 项、`make test` 总 PASS 行 372→373（含阶段9检查 4 行）。
+- 测试计数：`test_core` 4441→4494（+53）、`test_solids` 12234→12275（+41），合计 56081→56175（+94），其余 8 个测试程序计数不变；新增测试合计 443 行（core 154、solids 289）；更新 `test_core_stage138.c`/`test_core_stage139.c` 两条冲突旧断言保持检查数不变。
+- 验证：普通干净构建完整 `make test`（退出码 0、373 PASS 行）、ASan/UBSan 干净构建完整 `make test`（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`，退出码 0、无 sanitizer 报错、373 PASS 行）、恢复普通干净构建再次完整 `make test`（退出码 0、373 PASS 行）均通过；清理临时文件并确认仅允许路径改动；检查会话技能/MCP 目录无匹配技能/MCP。
+- 剩余限制：仅单分析步瞬态热实体（支持范围同稳态，拒绝 `C3D8I`/壳梁桁架膜质量），常值各向同性材料与正有限常值密度/比热；不支持用户 `*AMPLITUDE`、`*RADIATE` 瞬态、温度相关热物性、机械/热-位移耦合、接触/绑定/预紧/刚性体/耦合/变换/方程、多步/动力/模态/屈曲/稳态/热网络/腔辐射/热接触/间隙生热、`*NODE FILE`/`*EL FILE` 热输出/FRD 热结果、二维 DFLUX/FILM、`TIME RESET`/`FREQUENCY`/`DELTMX`；时间增量不回退/不做时间点插值，历史数组保存全部增量，未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。

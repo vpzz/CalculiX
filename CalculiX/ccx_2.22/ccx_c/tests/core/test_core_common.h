@@ -186,5 +186,7 @@ void test_stage141_controls_field_parser(void);
 void test_stage141_meanrot_parser_errors(void);
 void test_stage142_truss_parser_positive(void);
 void test_stage142_truss_parser_errors(void);
+void test_stage143_transient_parser_positive(void);
+void test_stage143_transient_parser_errors(void);
 
 #endif /* TEST_CORE_COMMON_H */

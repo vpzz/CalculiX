@@ -1049,3 +1049,11 @@
 - T3D3 仅支持纯 T3D3 模型的单分析步线性静力或 `*STEP,NLGEOM` 几何非线性静力：不支持与其它单元混合、多分析步/预载/扰动、动态/模态/屈曲/稳态/热/黏塑性、温度/热膨胀、材料非线性、接触/绑定/预紧/方程/MPC/变换、CENTRIF/压力载荷；允许 GRAV 参考构型体力；`*CONTROLS,PARAMETERS=TIME INCREMENTATION` 仅解析，不映射增量/收敛控制；直杆初始横向零切线需要数值稳定项（仅影响切线启动，不影响残差与结果），线性静力直杆受横向载荷仍因物理零刚度而报错。
 - 输出限制：T2D2 FRD 类型 11、无截面力；T3D3 FRD 类型 12 连接序为端1、端2、中间节点，`*EL FILE,SECTION FORCES` 仅输出 `SZZ` 轴向力（其余分量为零），DAT `*EL PRINT S` 按本实现 3 个高斯点输出（旧参考含三维展开 27 点），因此 `truss2` DAT 不比较，FRD 因旧三维展开离散与纯杆本征差异记录跳过（已核对形状函数/积分/边界/重力/旧程序收紧收敛，非收敛容差原因）；`oneeltruss` 参考 36 节点三维展开按 xy 聚合比较，节点 3/4 混合单元应力平均与旧展开分离节点不可直接对应故应力比较排除该两节点。
 - 未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。
+
+## 阶段143 瞬态热传导限制
+
+- 仅支持单分析步瞬态热传导，不能与静力/动力/模态/屈曲/稳态频响/`*VISCO`/多步/预载/扰动组合；仅支持既有稳态热热实体范围（C3D4/C3D6/C3D8/C3D8R/C3D10/C3D15/C3D20/C3D20R、CPE3/CPE4/CPE4R/CPE6/CPE8/CPE8R、CPS3/CPS4/CPS4R/CPS6/CPS8/CPS8R、CAX3/CAX4/CAX4R/CAX6/CAX8/CAX8R），不支持 `C3D8I`、壳/梁/桁架/膜/质量单元。
+- 材料仅常值各向同性导热、常值比热与常值密度且必须正有限；温度相关密度/比热/导热多行数据拒绝；材料非线性/接触/绑定/预紧/刚性体/耦合/变换/方程/机械载荷与约束/初始塑性应变拒绝。
+- 载荷/边界仅支持 `*STEP,AMPLITUDE=RAMP` 或 `=STEP`（不支持用户 `*AMPLITUDE`、关键字级 `AMPLITUDE`、`*RADIATE` 瞬态、`*TEMPERATURE`、`TIME RESET`、`FREQUENCY`、`MODAL DYNAMIC`、`DELTMX`）；二维 `*DFLUX`/`*FILM` 仍拒绝；`*INITIAL CONDITIONS,TYPE=TEMPERATURE` 至少需一条定义，未显式节点缺省 0。
+- 输出仅 `*NODE PRINT` 的 `NT`/`RFL` 与 `*EL PRINT` 的 `HFL`，`FREQUENCY` 按增量号整除输出；`*NODE FILE`/`*EL FILE` 热输出与 FRD 热结果未实现；历史数组保存全部增量的温度/热生成/积分点热流，内存随增量数线性增长，无 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。
+- 时间增量按旧默认线性增长规则与 `*CONTROLS` 阈值/因子实现，不实现非线性迭代、回退、`DELTMX` 限制或时间点强制落点；瞬态仅以 0 到 1 的步内 `reltime` 处理 RAMP（单步内旧值按初始温度/零载荷），多步延续未实现。

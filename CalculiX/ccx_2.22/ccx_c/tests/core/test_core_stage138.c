@@ -192,7 +192,7 @@ void test_stage138_heat_parser_errors(void)
          "必须位于未结束的 *STEP 内"},
         {"s138_heat_transient.inp",
          S138_BASE "*STEP\n*HEAT TRANSFER\n1.,1.\n" S138_FIX S138_END,
-         "STEADY STATE"},
+         "SPECIFIC HEAT"},
         {"s138_heat_timereset.inp",
          S138_BASE "*STEP\n*HEAT TRANSFER,STEADY STATE,TIME RESET\n1.,1.\n"
          S138_FIX S138_END, "TIME RESET"},

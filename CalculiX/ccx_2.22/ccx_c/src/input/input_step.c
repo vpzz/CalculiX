@@ -935,10 +935,13 @@ static int restore_preload_loads(CcxParserState *state)
  */
 int handle_step(CcxParserState *state, const CcxKeyword *keyword)
 {
-    static const char *const allowed[] = {"NLGEOM", "INC", "PERTURBATION"};
+    static const char *const allowed[] = {"NLGEOM", "INC", "PERTURBATION",
+                                          "AMPLITUDE"};
     const char *increment_limit;
     const char *perturbation_text;
+    const char *amplitude_text;
     int perturbation_requested;
+    int amplitude_mode = 0;
     ccx_int max_increments = 0;
     int status;
 
@@ -946,6 +949,19 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
                               sizeof(allowed) / sizeof(allowed[0]), state);
     if (status != CCX_OK) {
         return status;
+    }
+    amplitude_text = find_option(keyword, "AMPLITUDE");
+    if (amplitude_text != NULL) {
+        if (ccx_names_equal(amplitude_text, "RAMP")) {
+            amplitude_mode = 1;
+        } else if (ccx_names_equal(amplitude_text, "STEP")) {
+            amplitude_mode = 2;
+        } else {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*STEP 的 AMPLITUDE 仅支持 RAMP 或 STEP：%s",
+                          amplitude_text);
+            return state->error->code;
+        }
     }
     perturbation_text = find_option(keyword, "PERTURBATION");
     if (perturbation_text != NULL && *perturbation_text != '\0') {
@@ -1254,6 +1270,7 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
     state->spec->has_steady_state = 0;
     state->spec->has_heat = 0;
     state->spec->heat_steady_state = 0;
+    state->spec->step_amplitude = amplitude_mode;
     ccx_analysis_spec_clear_thermal(state->spec);
     state->spec->steady_state_harmonic = 1;
     state->spec->steady_state_time_points = 20;

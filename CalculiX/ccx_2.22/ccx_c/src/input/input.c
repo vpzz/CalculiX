@@ -872,6 +872,12 @@ static int finish_block(CcxParserState *state)
             ccx_error_set(state->error, CCX_ERR_INPUT, line,
                           "*HEAT TRANSFER 最多允许一行数据");
             status = state->error->code;
+        } else if (state->block_data_count == 0 &&
+                   !state->spec->heat_steady_state) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "*HEAT TRANSFER 瞬态热传导缺少数据行"
+                          "（初始增量,总时间[,最小增量,最大增量]）");
+            status = state->error->code;
         }
         break;
     case BLOCK_DFLUX:
@@ -1920,6 +1926,11 @@ static int validate_final_state(CcxParserState *state)
                       "*HEAT TRANSFER");
         return state->error->code;
     }
+    if (state->spec->step_amplitude != 0 && !state->spec->has_heat) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*STEP,AMPLITUDE 仅支持 *HEAT TRANSFER 分析");
+        return state->error->code;
+    }
     if (state->spec->has_modal_dynamic &&
         !state->spec->previous_frequency_storage) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
@@ -2571,6 +2582,9 @@ int ccx_input_parse_file(const char *path, CcxModel *model, CcxAnalysisSpec *spe
             continue;
         }
         if (line[0] == '*' && line[1] == '*') {
+            continue;
+        }
+        if (line[0] == '*' && line[1] == '\0') {
             continue;
         }
         if (line[0] == '>' && line[1] == '*' && line[2] == '*') {

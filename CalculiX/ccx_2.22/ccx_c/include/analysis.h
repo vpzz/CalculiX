@@ -382,6 +382,7 @@ typedef struct CcxAnalysisSpec {
     double heat_time_period;                    /* 热分析步时间周期。 */
     double heat_min_increment;                  /* 热分析最小时间增量。 */
     double heat_max_increment;                  /* 热分析最大时间增量。 */
+    int step_amplitude;                         /* *STEP,AMPLITUDE：0 缺省，1 RAMP，2 STEP。 */
     CcxThermalBoundary *thermal_boundaries;     /* 热温度边界数组。 */
     ccx_int thermal_boundary_count;             /* 热温度边界数量。 */
     size_t thermal_boundary_capacity;           /* 热温度边界数组容量。 */
@@ -848,12 +849,14 @@ typedef struct CcxSteadyStateResult {
 } CcxSteadyStateResult;
 
 /*
- * 稳态热传导结果。
- * temperatures 为长度 node_count 的节点温度；heat_generation 为长度
- * node_count 的节点热生成（导热内节点热流 K*T），用于 RFL 输出；
+ * 热传导结果。
+ * temperatures 为长度 node_count 的节点温度（瞬态为最后增量）；heat_generation
+ * 为长度 node_count 的节点热生成（导热内节点热流 K*T），用于 RFL 输出；
  * element_fluxes 按积分点连续保存热流三分量 qx、qy、qz；
  * element_ip_offset 长度为 element_count+1，element_ip_count 长度为
- * element_count，用于定位每个单元的积分点结果。
+ * element_count，用于定位每个单元的积分点结果。瞬态结果另以 transient=1
+ * 标志和 increment_* 历史数组保存全部增量的时间、温度、热生成和积分点热流，
+ * 历史数组按增量优先连续排列。
  */
 typedef struct CcxHeatResult {
     double *temperatures;               /* 全部节点温度。 */
@@ -866,6 +869,12 @@ typedef struct CcxHeatResult {
     ccx_int free_dof_count;             /* 自由温度方程数量。 */
     double max_free_residual;           /* 自由温度方程最大平衡残差。 */
     double time;                        /* 结果对应分析步时间。 */
+    int transient;                      /* 1 表示瞬态多增量结果。 */
+    ccx_int increment_count;            /* 历史增量数量。 */
+    double *increment_times;            /* 各增量步时间，长度 increment_count。 */
+    double *increment_temperatures;     /* 各增量节点温度，增量优先。 */
+    double *increment_heat_generation;  /* 各增量节点热生成，增量优先。 */
+    double *increment_element_fluxes;   /* 各增量积分点热流三分量，增量优先。 */
 } CcxHeatResult;
 
 void ccx_eigen_result_init(CcxEigenResult *result);

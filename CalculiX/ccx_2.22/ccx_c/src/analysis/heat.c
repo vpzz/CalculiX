@@ -6,6 +6,7 @@
  */
 
 #include "analysis_internal.h"
+#include "heat_internal.h"
 #include "../elements/solid_face.h"
 
 /*
@@ -14,9 +15,9 @@
  * row、col：方程行列索引；value：条目值；error：错误对象。
  * 返回值：成功返回 CCX_OK，内存不足返回 CCX_ERR_MEMORY。
  */
-static int heat_append_entry(CcxSolverEntry **entries, size_t *count,
-                             size_t *capacity, ccx_int row, ccx_int col,
-                             double value, CcxError *error)
+int ccx_heat_append_entry(CcxSolverEntry **entries, size_t *count,
+                          size_t *capacity, ccx_int row, ccx_int col,
+                          double value, CcxError *error)
 {
     CcxSolverEntry *new_entries;
     size_t new_capacity;
@@ -54,11 +55,11 @@ static int heat_append_entry(CcxSolverEntry **entries, size_t *count,
  * 积分点索引；shape：输出面形函数（至少 8 项）；weight：输出面测度权重。
  * 返回值：成功返回 CCX_OK，面节点数无效或测度非正返回相应错误码。
  */
-static int heat_face_point_data(const CcxModel *model,
-                                const CcxElement *element, int face,
-                                const CcxSolidFacePoint *points, int point,
-                                double shape[8], double *weight,
-                                CcxError *error)
+int ccx_heat_face_point_data(const CcxModel *model,
+                             const CcxElement *element, int face,
+                             const CcxSolidFacePoint *points, int point,
+                             double shape[8], double *weight,
+                             CcxError *error)
 {
     ccx_int face_nodes[CCX_MAX_ELEMENT_NODES];
     int face_count = 0;
@@ -118,9 +119,9 @@ static int heat_face_point_data(const CcxModel *model,
  * model：模型；element：单元；face：面编号；value：面热流值；load：长度
  * node_count 的节点载荷数组。返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
-static int heat_add_face_load(const CcxModel *model, const CcxElement *element,
-                              int face, double value, double *load,
-                              CcxError *error)
+int ccx_heat_add_face_load(const CcxModel *model, const CcxElement *element,
+                           int face, double value, double *load,
+                           CcxError *error)
 {
     const CcxSolidFacePoint *points = NULL;
     int point_count = 0;
@@ -143,7 +144,7 @@ static int heat_add_face_load(const CcxModel *model, const CcxElement *element,
         return status;
     }
     for (point = 0; point < point_count; ++point) {
-        status = heat_face_point_data(model, element, face, points, point,
+        status = ccx_heat_face_point_data(model, element, face, points, point,
                                       shape, &weight, error);
         if (status != CCX_OK) {
             return status;
@@ -193,7 +194,7 @@ static int heat_add_film(const CcxModel *model, const CcxElement *element,
         return status;
     }
     for (point = 0; point < point_count; ++point) {
-        status = heat_face_point_data(model, element, face, points, point,
+        status = ccx_heat_face_point_data(model, element, face, points, point,
                                       shape, &weight, error);
         if (status != CCX_OK) {
             return status;
@@ -217,7 +218,7 @@ static int heat_add_film(const CcxModel *model, const CcxElement *element,
                     continue;
                 }
                 if (!fixed[node_j]) {
-                    status = heat_append_entry(
+                    status = ccx_heat_append_entry(
                         entries, entry_count, entry_capacity, row,
                         free_index[node_j], value, error);
                     if (status != CCX_OK) {
@@ -239,7 +240,7 @@ static int heat_add_film(const CcxModel *model, const CcxElement *element,
  * 判断单元类型是否为稳态热传导支持的实体单元（三维或二维/轴对称）。
  * type：单元类型。返回值：支持返回 1，否则返回 0。
  */
-static int heat_type_supported(CcxElementType type)
+int ccx_heat_type_supported(CcxElementType type)
 {
     switch (type) {
     case CCX_ELEMENT_C3D4:
@@ -284,10 +285,10 @@ static const double heat_pi = 3.14159265358979323846;
  * 返回值：成功返回 CCX_OK，轴对称半径或二维厚度非正非有限返回相应错误码。
  * 与既有二维/轴对称实体几何模块的体积测度约定一致。
  */
-static int heat_integration_weight(const CcxSolidGeometry *geometry,
-                                   const CcxSolidShape *shape,
-                                   double rule_weight, double *weight,
-                                   CcxError *error)
+int ccx_heat_integration_weight(const CcxSolidGeometry *geometry,
+                                const CcxSolidShape *shape,
+                                double rule_weight, double *weight,
+                                CcxError *error)
 {
     double value = rule_weight * shape->jacobian_det;
 
@@ -338,9 +339,7 @@ int ccx_analysis_validate_heat(const CcxModel *model,
         return CCX_OK;
     }
     if (!spec->heat_steady_state) {
-        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "瞬态热传导尚未支持，仅支持 *HEAT TRANSFER,STEADY STATE");
-        return error->code;
+        return ccx_heat_validate_transient(model, spec, error);
     }
     if (spec->step_count != 1 || spec->has_static || spec->has_dynamic ||
         spec->has_frequency || spec->has_buckle ||
@@ -491,7 +490,7 @@ int ccx_analysis_validate_heat(const CcxModel *model,
         if (element->removed || info == NULL ||
             info->category != CCX_CATEGORY_SOLID ||
             (info->dimension != 3 && info->dimension != 2) ||
-            !heat_type_supported(element->type)) {
+            !ccx_heat_type_supported(element->type)) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                           "稳态热传导仅支持三维实体 C3D4/C3D6/C3D8/C3D8R/"
                           "C3D10/C3D15/C3D20/C3D20R 与二维/轴对称实体 "
@@ -644,7 +643,7 @@ static int heat_add_radiate(const CcxModel *model, const CcxElement *element,
         double flux;
         double tangent;
 
-        status = heat_face_point_data(model, element, face, points, point,
+        status = ccx_heat_face_point_data(model, element, face, points, point,
                                       shape, &weight, error);
         if (status != CCX_OK) {
             return status;
@@ -690,7 +689,7 @@ static int heat_add_radiate(const CcxModel *model, const CcxElement *element,
                 if (value == 0.0) {
                     continue;
                 }
-                status = heat_append_entry(
+                status = ccx_heat_append_entry(
                     entries, entry_count, entry_capacity,
                     free_index[node_i], free_index[node_j], value, error);
                 if (status != CCX_OK) {
@@ -944,6 +943,13 @@ int ccx_analyze_heat(const CcxModel *model, const CcxAnalysisSpec *spec,
     if (status != CCX_OK) {
         return status;
     }
+    if (!spec->heat_steady_state) {
+        status = ccx_heat_solve_transient(model, spec, result, error);
+        if (status != CCX_OK) {
+            ccx_heat_result_free(result);
+        }
+        return status;
+    }
     node_count = (size_t)model->node_count;
     element_count = (size_t)model->element_count;
     free_index = (ccx_int *)malloc(node_count * sizeof(*free_index));
@@ -1012,7 +1018,7 @@ int ccx_analyze_heat(const CcxModel *model, const CcxAnalysisSpec *spec,
             if (status != CCX_OK) {
                 goto cleanup;
             }
-            status = heat_integration_weight(
+            status = ccx_heat_integration_weight(
                 &geometry, &shape, rule->points[point].weight, &weight,
                 error);
             if (status != CCX_OK) {
@@ -1039,7 +1045,7 @@ int ccx_analyze_heat(const CcxModel *model, const CcxAnalysisSpec *spec,
                         continue;
                     }
                     if (!fixed[global_b]) {
-                        status = heat_append_entry(
+                        status = ccx_heat_append_entry(
                             &entries, &entry_count, &entry_capacity,
                             free_index[global_a], free_index[global_b],
                             value, error);
@@ -1062,7 +1068,7 @@ int ccx_analyze_heat(const CcxModel *model, const CcxAnalysisSpec *spec,
         const CcxElement *element =
             &model->elements[record->element_index];
 
-        status = heat_add_face_load(model, element, record->face,
+        status = ccx_heat_add_face_load(model, element, record->face,
                                     record->value, load, error);
         if (status != CCX_OK) {
             goto cleanup;
@@ -1242,7 +1248,7 @@ int ccx_analyze_heat(const CcxModel *model, const CcxAnalysisSpec *spec,
                                        (size_t)point * 3 + (size_t)d] =
                     -conductivity * gradient[d];
             }
-            status = heat_integration_weight(
+            status = ccx_heat_integration_weight(
                 &geometry, &shape, rule->points[point].weight, &weight,
                 error);
             if (status != CCX_OK) {

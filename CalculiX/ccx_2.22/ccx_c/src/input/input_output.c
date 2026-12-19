@@ -45,7 +45,7 @@ int parse_el_print_data(CcxParserState *state, char *fields[], int count)
                 continue;
             }
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "稳态热传导 *EL PRINT 仅支持 HFL 输出项，"
+                          "热传导 *EL PRINT 仅支持 HFL 输出项，"
                           "不支持 %s", fields[i]);
             return state->error->code;
         }
@@ -214,7 +214,7 @@ int parse_node_print_data(CcxParserState *state, char *fields[],
                 continue;
             }
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "稳态热传导 *NODE PRINT 仅支持 NT 或 RFL 输出项，"
+                          "热传导 *NODE PRINT 仅支持 NT 或 RFL 输出项，"
                           "不支持 %s", fields[i]);
             return state->error->code;
         }
@@ -837,7 +837,7 @@ int handle_node_file(CcxParserState *state, const CcxKeyword *keyword)
     if (state->spec->has_heat && state->spec->has_step &&
         !state->spec->step_closed) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "稳态热传导尚未支持 *NODE FILE 热结果输出");
+                      "热传导尚未支持 *NODE FILE 热结果输出");
         return state->error->code;
     }
     if (!state->spec->has_step ||
@@ -977,7 +977,7 @@ int handle_el_file(CcxParserState *state, const CcxKeyword *keyword)
     if (state->spec->has_heat && state->spec->has_step &&
         !state->spec->step_closed) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "稳态热传导尚未支持 *EL FILE 热结果输出");
+                      "热传导尚未支持 *EL FILE 热结果输出");
         return state->error->code;
     }
 

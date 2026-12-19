@@ -169,5 +169,10 @@ void test_stage142_t2d2_errors(void);
 void test_stage142_t3d3_linear(void);
 void test_stage142_t3d3_nlgeom(void);
 void test_stage142_t3d3_errors(void);
+void test_stage143_transient_consistent_capacity(void);
+void test_stage143_transient_film_and_ramp(void);
+void test_stage143_transient_cax(void);
+void test_stage143_transient_output(void);
+void test_stage143_transient_errors(void);
 
 #endif /* TEST_SOLIDS_COMMON_H */

@@ -1057,3 +1057,8 @@
 ## 阶段142 数值库
 
 - 本阶段未引入新的外部数值库；T2D2/T3D3 刚度、形函数、积分与结果计算均使用标准 C 数学库 `math.h` 的 `sqrt`/`pow`/`fabs` 与双精度浮点，求解仍复用既有 SPOOLES（大系统）与 ARPACK（特征值）路径；T3D3 小模型非线性仍走既有稠密高斯消元及新增仅作用于线性求解矩阵对角线的数值正则化回退，未增加线程/OpenMP/pthread 依赖。
+
+## 阶段143 数值库与内存
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；仍仅使用既有 SPOOLES 稀疏对称求解器与 C 标准库 `math.h`（`sqrt/fabs/isfinite`）。新增生产源 `src/analysis/heat_transient.c`（1144 行）与内部头 `src/analysis/heat_internal.h`（35 行），比较脚本扩展仅使用 Python 标准库。
+- 内存与所有权：`CcxHeatResult` 新增 `transient/increment_count` 与 `increment_times/increment_temperatures/increment_heat_generation/increment_element_fluxes`，由 `ccx_heat_result_free` 统一释放并清零；`CcxAnalysisSpec` 新增标量 `step_amplitude` 无动态所有权；瞬态求解临时稀疏条目、时间表、节点向量、对角检查数组、方程向量与历史数组在成功/错误路径统一释放，分配失败检查 `SIZE_MAX` 溢出；索引/计数 64 位整数、实数 double、字节数 `size_t`。

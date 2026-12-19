@@ -546,3 +546,15 @@
 - `*DLOAD,GRAV`：新增允许作用于 T3D3 桁架（参考构型一致体力），T2D2/T3D2 仍拒绝；T2D2/T3D3 的 CENTRIF、压力、温度载荷明确拒绝；T3D3 仅接受 GRAV 分布载荷。
 - `*EL FILE,SECTION FORCES`：除既有梁线性静力外新增支持纯 T3D3 线性静力及单分析步 `*STEP,NLGEOM` 几何非线性静力（须同时请求 S 输出，`OUTPUT=3D` 仍互斥），FRD `STRESS` 的 `SZZ` 输出轴向力，其余分量为零；梁与 T3D3 混合、T2D2、非静力/多步/材料非线性/接触/绑定/预紧等明确拒绝。`*CONTROLS,PARAMETERS=TIME INCREMENTATION` 数据行继续可解析接受。
 - 支持范围与拒绝：T2D2 仅支持单分析步线性静力（可与二维平面/轴对称实体混合），拒绝 NLGEOM、动力/模态/屈曲/稳态/热/黏塑性、材料非线性/各向异性/温度相关弹性/热膨胀、接触/绑定/预紧/刚性体/耦合/分布耦合/方程/MPC/变换、温度与分布载荷；T3D3 仅支持纯 T3D3 模型单分析步线性静力或 NLGEOM 静力（允许 GRAV），拒绝与其他单元混合、温度/热膨胀、材料非线性、接触/绑定/预紧、方程/MPC/变换、多步/动力等；历史关键字表原文保留。
+
+## 阶段143 瞬态热传导关键字更新
+
+- `*HEAT TRANSFER`（无 `STEADY STATE`）：位于未结束 `*STEP` 内、与稳态/其他分析类型互斥、同一步重复定义拒绝；瞬态必须提供一行数据 `初始增量,总时间[,最小增量,最大增量]`（2～4 字段、有限正数、初始增量≤总时间、最大≥最小），缺数据行/非数值/非正/字段数非法明确报错；`TIME RESET`、`FREQUENCY`、`MODAL DYNAMIC` 及未知选项继续拒绝；`STEADY STATE` 稳态行为与无数据行默认值保持。
+- `*STEP,INC=...`：瞬态热传导读取最大增量数（缺省 100），超出明确报错；`*STEP,AMPLITUDE=RAMP`/`AMPLITUDE=STEP` 新增解析（值大小写不敏感，其他值报错），仅允许用于热分析步，其他分析步在最终校验拒绝；`NLGEOM`/`PERTURBATION`/`INC` 既有行为保持。
+- `*INITIAL CONDITIONS,TYPE=TEMPERATURE`：瞬态热传导以其作为初始温度场（节点/NSET/全模型，未显式节点缺省 0）；至少需要一条初温定义，完全缺失明确报错；既有机监测温解析/保存保持。
+- `*SPECIFIC HEAT` 与 `*DENSITY`：瞬态必须存在且正有限；`*CONDUCTIVITY` 必须存在且正有限；单行常值/两字段常值规则沿用，多行温度相关数据与温度相关密度继续拒绝。
+- `*BOUNDARY` 自由度 11：瞬态固定温度边界；`AMPLITUDE=RAMP` 时温度边界从节点初温线性过渡到指定值，`STEP`/缺省在首增量取全值。`*BOUNDARY,AMPLITUDE` 继续拒绝。
+- `*FILM`、`*DFLUX`、`*CFLUX`：瞬态可用的三维面薄膜/分布热流与节点集中热流；`RAMP` 时 `*FILM` 环境温度与 `*DFLUX`/`*CFLUX` 幅值从 0 线性增长、膜系数不缩放，`STEP`/缺省首增量施加全值；二维 `*DFLUX`/`*FILM` 仍按“仅支持三维实体单元”拒绝；关键字级 `AMPLITUDE` 选项继续拒绝。
+- `*RADIATE`：瞬态热传导明确拒绝（“瞬态热传导暂不支持 *RADIATE 辐射边界”）；稳态辐射原有解析/求解保持。
+- `*NODE PRINT`/`*EL PRINT`：瞬态支持 `NT`/`RFL`（节点打印）与 `HFL`（单元打印），`FREQUENCY=n` 按增量号整除输出；`*NODE FILE`/`*EL FILE` 热输出与机械分量混用明确拒绝。
+- 兼容性：单独 `*` 行按旧输入分隔行忽略；不实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`；历史关键字条目原文保留。

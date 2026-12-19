@@ -278,7 +278,8 @@ int parse_conductivity_data(CcxParserState *state, char *fields[], int count)
 }
 
 /*
- * 处理 *HEAT TRANSFER 关键字：仅支持 STEADY STATE 选项并开始数据块。
+ * 处理 *HEAT TRANSFER 关键字：支持 STEADY STATE 稳态与缺省瞬态热传导，
+ * 拒绝 TIME RESET/FREQUENCY/MODAL DYNAMIC 等未支持选项并开始数据块。
  * state：解析器状态；keyword：关键字结构。
  * 返回值：成功返回 CCX_OK，位置、选项、重复定义或同一步其他分析类型冲突
  * 返回相应错误码。
@@ -326,7 +327,7 @@ int handle_heat_transfer(CcxParserState *state, const CcxKeyword *keyword)
         } else if (ccx_names_equal(name, "TIME RESET") ||
                    ccx_names_equal(name, "TIMERESET")) {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "稳态热传导不支持 *HEAT TRANSFER 的 TIME RESET 选项");
+                          "热传导不支持 *HEAT TRANSFER 的 TIME RESET 选项");
             return state->error->code;
         } else if (ccx_names_equal(name, "FREQUENCY")) {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
@@ -343,14 +344,8 @@ int handle_heat_transfer(CcxParserState *state, const CcxKeyword *keyword)
             return state->error->code;
         }
     }
-    if (!steady) {
-        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "*HEAT TRANSFER 仅支持 STEADY STATE 稳态热传导，"
-                      "瞬态热传导尚未支持");
-        return state->error->code;
-    }
     state->spec->has_heat = 1;
-    state->spec->heat_steady_state = 1;
+    state->spec->heat_steady_state = steady ? 1 : 0;
     state->spec->heat_initial_increment = 1.0;
     state->spec->heat_time_period = 1.0;
     state->spec->heat_min_increment = 1.0e-6;
@@ -693,7 +688,7 @@ int parse_film_data(CcxParserState *state, char *fields[], int count)
  * 处理 *SPECIFIC HEAT 关键字：要求位于所有分析步之前的材料数据块内。
  * state：解析器状态；keyword：关键字结构。
  * 返回值：成功返回 CCX_OK，位置、选项、重复定义或上下文错误返回相应错误码。
- * 阶段139仅保存单行常值比热容供稳态热分析接受，不实现瞬态热容项。
+ * 保存单行常值比热容；瞬态热传导在分析阶段用其与密度组装热容矩阵。
  */
 int handle_specific_heat(CcxParserState *state, const CcxKeyword *keyword)
 {
@@ -780,6 +775,11 @@ int handle_radiate(CcxParserState *state, const CcxKeyword *keyword)
     if (!in_open_heat_step(state)) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*RADIATE 只能在未结束的 *HEAT TRANSFER 分析步内使用");
+        return state->error->code;
+    }
+    if (!state->spec->heat_steady_state) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "瞬态热传导暂不支持 *RADIATE 辐射边界");
         return state->error->code;
     }
     if (keyword->option_count > 0) {

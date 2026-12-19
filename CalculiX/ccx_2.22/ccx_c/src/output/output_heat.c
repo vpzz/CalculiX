@@ -58,16 +58,42 @@ static int heat_element_selected(const CcxModel *model,
 }
 
 /*
- * 按参考格式写出稳态热传导 DAT 块：NT 节点温度、RFL 节点热生成与
- * HFL 积分点热流；时间取结果结构中的分析步时间。
- * model：模型；spec：分析请求；result：热结果；file：输出文件；
- * error：错误对象。
- * 返回值：成功返回 CCX_OK，写入失败或集合无效返回相应错误码。
+ * 判断瞬态热传导当前增量是否按打印频率输出。
+ * increment：从 1 开始的增量号；frequency：输出频率，0 表示不输出。
+ * 返回值：应输出返回 1，否则返回 0。
  */
-static int write_dat_heat_file(const CcxModel *model,
-                               const CcxAnalysisSpec *spec,
-                               const CcxHeatResult *result, FILE *file,
-                               CcxError *error)
+static int heat_increment_due(ccx_int increment, double frequency)
+{
+    ccx_int step;
+
+    if (!(frequency > 0.0)) {
+        return 0;
+    }
+    step = (ccx_int)frequency;
+    if (step <= 0) {
+        return 0;
+    }
+    return (increment % step) == 0;
+}
+
+/*
+ * 写出一个增量（或稳态结果）的 NT/RFL/HFL 打印块。
+ * model：模型；spec：分析请求；temperature：节点温度；heat_generation：
+ * 节点热生成；element_fluxes：积分点热流三分量；time：步时间；
+ * include_nt、include_rfl、include_hfl：各分量的输出标志；file：输出文件；
+ * error：错误对象。返回值：成功返回 CCX_OK，写入失败或集合无效返回相应
+ * 错误码。
+ */
+static int heat_write_dat_blocks(const CcxModel *model,
+                                 const CcxAnalysisSpec *spec,
+                                 const double *temperature,
+                                 const double *heat_generation,
+                                 const double *element_fluxes,
+                                 const ccx_int *ip_offset,
+                                 const int *ip_count, double time,
+                                 int include_nt, int include_rfl,
+                                 int include_hfl, FILE *file,
+                                 CcxError *error)
 {
     char set_name[CCX_NAME_MAX];
     char time_field[32];
@@ -76,19 +102,8 @@ static int write_dat_heat_file(const CcxModel *model,
     ccx_int node_index;
     int status;
 
-    if (!spec->node_print_nt && !spec->node_print_rfl &&
-        !spec->el_print_hfl) {
-        return CCX_OK;
-    }
-    if (write_text(file,
-                   "\n                        S T E P%8d\n\n\n"
-                   "                                INCREMENT     1\n\n",
-                   1) == EOF) {
-        ccx_error_set(error, CCX_ERR_IO, 0, "写入热分析 .dat 步长头失败");
-        return error->code;
-    }
-    format_fortran_e14_7(result->time, time_field, sizeof(time_field));
-    if (spec->node_print_nt || spec->node_print_rfl) {
+    format_fortran_e14_7(time, time_field, sizeof(time_field));
+    if (include_nt || include_rfl) {
         status = printed_node_count(model, spec, &count, error);
         if (status != CCX_OK) {
             return status;
@@ -97,7 +112,7 @@ static int write_dat_heat_file(const CcxModel *model,
             spec->node_print_nset[0] != '\0' ? spec->node_print_nset : "ALL",
             set_name, sizeof(set_name));
     }
-    if (spec->node_print_nt) {
+    if (include_nt) {
         if (write_text(file,
                        "\n temperatures for set %s and time %s\n\n",
                        set_name, time_field) == EOF) {
@@ -110,12 +125,12 @@ static int write_dat_heat_file(const CcxModel *model,
             }
             if (write_text(file, "%10" PRId64 "%14.6E\n",
                            model->nodes[node_index].id,
-                           result->temperatures[node_index]) == EOF) {
+                           temperature[node_index]) == EOF) {
                 goto failure;
             }
         }
     }
-    if (spec->node_print_rfl) {
+    if (include_rfl) {
         if (write_text(file,
                        "\n heat generation for set %s and time %s\n\n",
                        set_name, time_field) == EOF) {
@@ -128,12 +143,12 @@ static int write_dat_heat_file(const CcxModel *model,
             }
             if (write_text(file, "%10" PRId64 "%14.6E\n",
                            model->nodes[node_index].id,
-                           result->heat_generation[node_index]) == EOF) {
+                           heat_generation[node_index]) == EOF) {
                 goto failure;
             }
         }
     }
-    if (spec->el_print_hfl) {
+    if (include_hfl) {
         char element_set_name[CCX_NAME_MAX];
 
         heat_upper_name(
@@ -146,7 +161,6 @@ static int write_dat_heat_file(const CcxModel *model,
             goto failure;
         }
         for (i = 0; i < (size_t)model->element_count; ++i) {
-            ccx_int offset;
             int include = 0;
             int point;
 
@@ -160,17 +174,16 @@ static int write_dat_heat_file(const CcxModel *model,
             if (!include) {
                 continue;
             }
-            offset = result->element_ip_offset[i];
-            for (point = 0; point < result->element_ip_count[i]; ++point) {
+            for (point = 0; point < ip_count[i]; ++point) {
                 size_t base =
-                    ((size_t)offset + (size_t)point) * 3;
+                    ((size_t)ip_offset[i] + (size_t)point) * 3;
 
                 if (write_text(file,
                                "%10" PRId64 " %3d%14.6E%14.6E%14.6E\n",
                                model->elements[i].id, point + 1,
-                               result->element_fluxes[base],
-                               result->element_fluxes[base + 1],
-                               result->element_fluxes[base + 2]) == EOF) {
+                               element_fluxes[base],
+                               element_fluxes[base + 1],
+                               element_fluxes[base + 2]) == EOF) {
                     goto failure;
                 }
             }
@@ -179,8 +192,101 @@ static int write_dat_heat_file(const CcxModel *model,
     return CCX_OK;
 
 failure:
-    ccx_error_set(error, CCX_ERR_IO, 0, "写入稳态热传导 .dat 块失败");
+    ccx_error_set(error, CCX_ERR_IO, 0, "写入热传导 .dat 块失败");
     return error->code;
+}
+
+/*
+ * 按参考格式写出热传导 DAT 块：稳态单增量或瞬态全部输出增量历史；
+ * 每增量按 FREQUENCY 输出 NT/RFL/HFL，时间取各增量步时间。
+ * model：模型；spec：分析请求；result：热结果；file：输出文件；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，写入失败或集合无效返回相应错误码。
+ */
+static int write_dat_heat_file(const CcxModel *model,
+                               const CcxAnalysisSpec *spec,
+                               const CcxHeatResult *result, FILE *file,
+                               CcxError *error)
+{
+    int status;
+    size_t node_count = (size_t)result->node_count;
+    size_t total_ip = 0;
+    int wrote_step = 0;
+
+    if (!spec->node_print_nt && !spec->node_print_rfl &&
+        !spec->el_print_hfl) {
+        return CCX_OK;
+    }
+    if (result->element_ip_offset != NULL && result->element_count > 0) {
+        total_ip = (size_t)result->element_ip_offset[result->element_count];
+    }
+    if (!result->transient) {
+        if (write_text(file,
+                       "\n                        S T E P%8d\n\n"
+                       "\n                                INCREMENT %5d"
+                       "\n\n",
+                       1, 1) == EOF) {
+            ccx_error_set(error, CCX_ERR_IO, 0,
+                          "写入热分析 .dat 步长头失败");
+            return error->code;
+        }
+        return heat_write_dat_blocks(
+            model, spec, result->temperatures, result->heat_generation,
+            result->element_fluxes, result->element_ip_offset,
+            result->element_ip_count, result->time, spec->node_print_nt,
+            spec->node_print_rfl, spec->el_print_hfl, file, error);
+    }
+    for (ccx_int index = 0; index < result->increment_count; ++index) {
+        ccx_int increment = index + 1;
+        int include_nt;
+        int include_rfl;
+        int include_hfl;
+        const double *temperature;
+        const double *heat_generation;
+        const double *element_fluxes;
+
+        include_nt = spec->node_print_nt &&
+                     heat_increment_due(increment,
+                                        spec->node_print_frequency);
+        include_rfl = spec->node_print_rfl &&
+                      heat_increment_due(increment,
+                                         spec->node_print_frequency);
+        include_hfl = spec->el_print_hfl &&
+                      heat_increment_due(increment, spec->el_print_frequency);
+        if (!include_nt && !include_rfl && !include_hfl) {
+            continue;
+        }
+        if (!wrote_step) {
+            if (write_text(file, "\n                        S T E P%8d\n\n",
+                           1) == EOF) {
+                ccx_error_set(error, CCX_ERR_IO, 0,
+                              "写入热分析 .dat 步长头失败");
+                return error->code;
+            }
+            wrote_step = 1;
+        }
+        if (write_text(file, "\n                                INCREMENT %5d"
+                             "\n\n", (int)increment) == EOF) {
+            ccx_error_set(error, CCX_ERR_IO, 0,
+                          "写入热分析 .dat 增量头失败");
+            return error->code;
+        }
+        temperature = result->increment_temperatures +
+                      (size_t)index * node_count;
+        heat_generation = result->increment_heat_generation +
+                          (size_t)index * node_count;
+        element_fluxes = result->increment_element_fluxes +
+                         (size_t)index * total_ip * 3;
+        status = heat_write_dat_blocks(
+            model, spec, temperature, heat_generation, element_fluxes,
+            result->element_ip_offset, result->element_ip_count,
+            result->increment_times[index], include_nt, include_rfl,
+            include_hfl, file, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    return CCX_OK;
 }
 
 /*

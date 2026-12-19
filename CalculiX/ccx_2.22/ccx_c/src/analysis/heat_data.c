@@ -31,6 +31,10 @@ void ccx_heat_result_free(CcxHeatResult *result)
     free(result->element_fluxes);
     free(result->element_ip_offset);
     free(result->element_ip_count);
+    free(result->increment_times);
+    free(result->increment_temperatures);
+    free(result->increment_heat_generation);
+    free(result->increment_element_fluxes);
     ccx_heat_result_init(result);
 }
 

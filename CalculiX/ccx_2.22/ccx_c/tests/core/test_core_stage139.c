@@ -248,7 +248,7 @@ void test_stage139_heat_parser_errors(void)
          "*BOUNDARY\nFIX,11,11,0.\n" S139_END, "2 到 4"},
         {"s139_heat_trans_2d.inp",
          S139_CAX4_MESH "*STEP\n*HEAT TRANSFER\n1.,1.\n"
-         "*BOUNDARY\nN1,11,11,0.\n" S139_END, "STEADY STATE"}
+         "*BOUNDARY\nN1,11,11,0.\n" S139_END, "初始温度"}
     };
     size_t i;
 

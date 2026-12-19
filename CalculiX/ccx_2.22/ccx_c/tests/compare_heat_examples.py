@@ -89,6 +89,81 @@ def compare_block(case, label, ref_map, out_map, abs_tol, rel_tol):
           f"最大绝对差 {max_abs:.3e}，显著值最大相对差 {max_rel:.3e}")
 
 
+def parse_transient_heat_dat(path):
+    """按 STEP/INCREMENT 解析瞬态热传导多增量 NT 历史，返回增量列表。"""
+    increments = []
+    current = None
+    with path.open("r", encoding="ascii", errors="replace") as handle:
+        for raw in handle:
+            stripped = raw.strip()
+            if not stripped:
+                continue
+            lowered = raw.lower()
+            if "increment" in lowered:
+                fields = stripped.split()
+                number = int(fields[-1])
+                current = {"increment": number, "time": None, "nodes": {}}
+                increments.append(current)
+                continue
+            if "temperatures for set" in lowered and current is not None:
+                current["time"] = float(stripped.split("time")[-1])
+                continue
+            fields = stripped.split()
+            if current is not None and len(fields) == 2:
+                try:
+                    node = int(fields[0])
+                    value = float(fields[1])
+                except ValueError:
+                    continue
+                current["nodes"][node] = value
+    return increments
+
+
+def compare_transient_case(case, ref_path, out_path):
+    """逐增量比较瞬态热传导时间、节点集合与温度值。"""
+    ref = parse_transient_heat_dat(ref_path)
+    out = parse_transient_heat_dat(out_path)
+    if len(ref) != len(out):
+        raise RuntimeError(f"{case} 增量数量不一致：参考 {len(ref)}，"
+                           f"输出 {len(out)}")
+    max_abs = 0.0
+    max_rel = 0.0
+    for ref_inc, out_inc in zip(ref, out):
+        if ref_inc["increment"] != out_inc["increment"]:
+            raise RuntimeError(
+                f"{case} 增量编号不一致：参考 {ref_inc['increment']}，"
+                f"输出 {out_inc['increment']}")
+        if ref_inc["time"] is None or out_inc["time"] is None:
+            raise RuntimeError(f"{case} 增量 {ref_inc['increment']} 缺少时间")
+        if not math.isclose(out_inc["time"], ref_inc["time"],
+                            rel_tol=1.0e-6, abs_tol=1.0e-9):
+            raise RuntimeError(
+                f"{case} 增量 {ref_inc['increment']} 时间不一致："
+                f"官方 {ref_inc['time']:.9e}，输出 {out_inc['time']:.9e}")
+        if set(ref_inc["nodes"]) != set(out_inc["nodes"]):
+            raise RuntimeError(
+                f"{case} 增量 {ref_inc['increment']} 节点集合不一致："
+                f"参考 {len(ref_inc['nodes'])}，输出 {len(out_inc['nodes'])}")
+        for node in sorted(ref_inc["nodes"]):
+            ref_value = ref_inc["nodes"][node]
+            out_value = out_inc["nodes"][node]
+            if not math.isclose(out_value, ref_value, rel_tol=1.0e-5,
+                                abs_tol=5.0e-5):
+                raise RuntimeError(
+                    f"{case} 增量 {ref_inc['increment']} 节点 {node} 不一致："
+                    f"官方 {ref_value:.9e}，输出 {out_value:.9e}")
+            diff = abs(out_value - ref_value)
+            if diff > max_abs:
+                max_abs = diff
+            if abs(ref_value) > 5.0e-5:
+                rel = diff / abs(ref_value)
+                if rel > max_rel:
+                    max_rel = rel
+    print(f"PASS {case} .dat 瞬态 NT 多增量块与官方参考一致："
+          f"{len(ref)} 个增量，最大绝对差 {max_abs:.3e}，"
+          f"显著值最大相对差 {max_rel:.3e}")
+
+
 def main():
     """根据算例名称比较稳态热传导 .dat 三个输出块。"""
     if len(sys.argv) != 4:
@@ -101,6 +176,11 @@ def main():
     ref_path = ref_dir / f"{case}.dat.ref"
     out_path = out_dir / f"{case}.dat"
     try:
+        if case == "oneel20fi2":
+            if not ref_path.exists() or not out_path.exists():
+                raise RuntimeError(f"{case} 缺少参考或输出 .dat 文件")
+            compare_transient_case(case, ref_path, out_path)
+            return 0
         ref_blocks = parse_heat_dat(ref_path)
         out_blocks = parse_heat_dat(out_path)
         if case == "ax6ht":
