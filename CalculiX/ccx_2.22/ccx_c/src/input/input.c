@@ -517,12 +517,26 @@ static int finish_block(CcxParserState *state)
     case BLOCK_STEADY_STATE:
     case BLOCK_FRICTION:
     case BLOCK_CONTACT_DAMPING:
-    case BLOCK_MODEL_CHANGE:
     case BLOCK_CONTACT_PAIR:
     case BLOCK_TIE:
     case BLOCK_TRANSFORM:
     case BLOCK_GAP:
         if (state->block_data_count != 1) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "关键字 %s 需要且只能有一行数据",
+                          state->last_keyword);
+            status = state->error->code;
+        }
+        break;
+    case BLOCK_MODEL_CHANGE:
+        if (state->model_change_element) {
+            if (state->block_data_count == 0) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                              "关键字 %s 缺少元素号或单元集合数据行",
+                              state->last_keyword);
+                status = state->error->code;
+            }
+        } else if (state->block_data_count != 1) {
             ccx_error_set(state->error, CCX_ERR_INPUT, line,
                           "关键字 %s 需要且只能有一行数据",
                           state->last_keyword);
@@ -1915,6 +1929,37 @@ static int validate_final_state(CcxParserState *state)
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                       "MODEL CHANGE 仅支持频率/扰动频率分析步");
         return state->error->code;
+    }
+    if (state->spec->preload_element_change_count > 0 ||
+        state->spec->element_change_count > 0) {
+        unsigned char *element_states = NULL;
+        int state_status;
+
+        if (!state->spec->static_two_step_nlgeom ||
+            state->spec->step_count != 2 ||
+            !state->spec->preload_nlgeom || !state->spec->nlgeom) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "MODEL CHANGE,TYPE=ELEMENT 仅支持两步几何非线性"
+                          "静力分析序列");
+            return state->error->code;
+        }
+        if (state->spec->contact_pair_change_count > 0) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "MODEL CHANGE 的 TYPE=ELEMENT 与 TYPE=CONTACT PAIR "
+                          "不能混用");
+            return state->error->code;
+        }
+        state_status = ccx_analysis_element_change_states(
+            state->model, state->spec->preload_element_changes,
+            state->spec->preload_element_change_count,
+            state->spec->element_changes,
+            state->spec->element_change_count, &element_states,
+            state->error);
+        free(element_states);
+        if (state_status != CCX_OK) {
+            stamp_error_line(state);
+            return state->error->code;
+        }
     }
     if (!state->spec->has_static && !state->spec->has_dynamic &&
         !state->spec->has_frequency && !state->spec->has_buckle &&

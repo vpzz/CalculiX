@@ -195,5 +195,7 @@ void test_stage145_two_step_nlgeom_parser_positive(void);
 void test_stage145_dist_parser_positive(void);
 void test_stage145_dist_parser_errors(void);
 void test_stage145_two_step_nlgeom_parser_errors(void);
+void test_stage146_element_model_change_parser_positive(void);
+void test_stage146_element_model_change_parser_errors(void);
 
 #endif /* TEST_CORE_COMMON_H */

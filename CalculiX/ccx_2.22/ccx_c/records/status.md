@@ -1188,3 +1188,11 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 测试计数：`test_core` 4533→4577（+44）、`test_nlgeom` 7032→7057（+25），合计 56310→56379（+69），其余 8 个测试程序计数不变；新增测试合计 565 行（core 230、nlgeom 335）。
 - 验证：普通干净构建完整 `make test` 退出码 0、376 PASS 行；ASan/UBSan 干净构建完整 `make test` 退出码 0、无 sanitizer 报错、376 PASS 行；恢复普通干净构建再次完整 `make test` 退出码 0、376 PASS 行；清理临时文件并检查仅允许路径改动；检查会话技能/MCP 目录无匹配技能/MCP，未调用技能；未创建提交或推送。
 - 剩余限制：两步 NLGEOM 仅线性弹性三维实体且第二分析步仅 `*STATIC`，拒绝梁壳桁架薄膜二维/C3D8I/接触绑定/预紧/变换/刚性体/耦合/材料非线性/温度/振幅/分布载荷/模型变更/其他 MPC/用户方程/多步超过两步/混合分析；DIST 仅单一定义固定主导依赖方向、每增量最多一次激活/释放切换、`d` 来自虚拟节点第一坐标、虚拟节点不进入结构自由度；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。
+
+## 阶段146 状态：两步几何非线性静力 `*MODEL CHANGE,TYPE=ELEMENT`
+
+- 状态：实现完成并通过三轮完整验证。新增 `TYPE=ELEMENT` 解析（`REMOVE`、`ADD=WITH STRAIN`，元素号/ELSET 多行展开、三维实体校验、重复/冲突/非法/混用/步类型错误）、两步元素活动状态快照与累计推演、逐步移除/带应变重新激活求解、逐步输出模型与 FRD 网格/结果节点集、旧程序文件输出请求跨步继承；明确拒绝应力-free `ADD`/`ADD=STRAINFREE`、`MECHSTRAINTORESIDUAL`、`modelchel2`/`modelchel3` 及所有既有范围外组合；既有两步 NLGEOM/DIST、MPC、刚性体、初始应变、热、动力等回归保持。
+- 官方比较：`modelchel` 接入自动比较并 PASS 2 项（STEP1 258 节点最大绝对差 `2.000e-02`/显著相对差 `3.786e-03`，STEP2 261 节点 `8.000e-03`/`6.637e-03`，新算例容差 `stress_rel 1e-2/abs 5e-2`）；官方算例 180→181 个、脚本实际 PASS 比较 372→374 项、`make test` 总 PASS 行 376→378（含阶段9检查 4 行）；`modelchel2`/`modelchel3` 明确跳过并记录原因。
+- 测试计数：`test_core` 4577→4617（+40）、`test_nlgeom` 7057→7074（+17），合计 56379→56436（+57），其余测试程序计数不变；新增测试合计 482 行（core 173、nlgeom 309）。
+- 验证：普通干净构建完整 `make test`（退出码 0、378 PASS 行）、ASan/UBSan 干净构建完整 `make test`（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`，退出码 0、无 sanitizer 报错、378 PASS 行）、恢复普通干净构建再次完整 `make test`（退出码 0、378 PASS 行）均通过；清理临时文件并检查仅允许路径改动；检查会话技能/MCP 目录无匹配技能/MCP，未调用技能；未创建提交或推送。
+- 剩余限制：元素模型变更仅两步几何非线性静力、三维实体常值各向同性线弹性、`REMOVE`/`ADD=WITH STRAIN`；不支持应力-free `ADD`/`ADD=STRAINFREE`、`MECHSTRAINTORESIDUAL`、`modelchel2`/`modelchel3`、C3D8I、梁壳桁架膜二维、接触/绑定、预紧、变换、刚性体、耦合、材料非线性、温度、振幅、分布载荷、初始塑性应变、混合分析及超过两步；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。

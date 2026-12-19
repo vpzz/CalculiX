@@ -640,6 +640,62 @@ static int write_cvg_geometric_two_step_file(
 }
 
 /*
+ * 当第二分析步未给出任何文件输出请求时，按旧程序输出请求跨分析步保持
+ * 的语义继承第一分析步的 NODE FILE/EL FILE/CONTACT FILE 请求字段。
+ * second：第二分析步请求副本（被修改）；first：第一分析步请求副本。
+ */
+static void inherit_two_step_file_requests(CcxAnalysisSpec *second,
+                                           const CcxAnalysisSpec *first)
+{
+    int second_has_file =
+        second->node_file_u || second->node_file_rot ||
+        second->node_file_nt || second->node_file_rf ||
+        second->node_file_pu || second->node_file_v ||
+        second->el_file_s || second->el_file_section_forces ||
+        second->el_file_e || second->el_file_the || second->el_file_me ||
+        second->el_file_phs || second->el_file_peeq ||
+        second->el_file_sdv || second->el_file_noe ||
+        second->el_file_ener ||
+        (second->contact_file_frequency != 0.0 &&
+         (second->contact_file_cdisp || second->contact_file_cstress ||
+          second->contact_file_cels));
+
+    if (second_has_file) {
+        return;
+    }
+    second->node_file_u = first->node_file_u;
+    second->node_file_rot = first->node_file_rot;
+    second->node_file_nt = first->node_file_nt;
+    second->node_file_rf = first->node_file_rf;
+    second->node_file_pu = first->node_file_pu;
+    second->node_file_v = first->node_file_v;
+    second->node_file_frequency = first->node_file_frequency;
+    memcpy(second->node_file_nset, first->node_file_nset,
+           sizeof(second->node_file_nset));
+    second->el_file_s = first->el_file_s;
+    second->el_file_section_forces = first->el_file_section_forces;
+    second->el_file_e = first->el_file_e;
+    second->el_file_the = first->el_file_the;
+    second->el_file_me = first->el_file_me;
+    second->el_file_phs = first->el_file_phs;
+    second->el_file_peeq = first->el_file_peeq;
+    second->el_file_sdv = first->el_file_sdv;
+    second->el_file_noe = first->el_file_noe;
+    second->el_file_ener = first->el_file_ener;
+    second->el_file_frequency = first->el_file_frequency;
+    memcpy(second->el_file_elset, first->el_file_elset,
+           sizeof(second->el_file_elset));
+    memcpy(second->el_file_nset, first->el_file_nset,
+           sizeof(second->el_file_nset));
+    second->contact_file_cdisp = first->contact_file_cdisp;
+    second->contact_file_cstress = first->contact_file_cstress;
+    second->contact_file_cels = first->contact_file_cels;
+    second->contact_file_frequency = first->contact_file_frequency;
+    memcpy(second->contact_file_nset, first->contact_file_nset,
+           sizeof(second->contact_file_nset));
+}
+
+/*
  * 生成两步几何非线性静力结果文件：.dat 逐步写出各收敛增量结果块及
  * 累计时间标题，.frd 逐步逐增量写出结果块，.sta 与 .cvg 逐增量记录。
  * model：模型；spec：两步分析请求；first、second：两步静力结果；
@@ -654,10 +710,42 @@ int ccx_output_write_geometric_two_step_results(
     FILE *file = NULL;
     CcxAnalysisSpec first_spec = *spec;
     CcxAnalysisSpec second_spec = *spec;
+    unsigned char *element_states = NULL;
+    CcxModel first_model;
+    CcxModel second_model;
+    CcxElement *first_elements = NULL;
+    CcxElement *second_elements = NULL;
+    CcxNode *first_nodes = NULL;
+    CcxNode *second_nodes = NULL;
     double first_period = spec->preload_static_time_period;
     double second_period = spec->static_time_period;
     int status;
 
+    status = ccx_analysis_element_change_states(
+        model, spec->preload_element_changes,
+        spec->preload_element_change_count, spec->element_changes,
+        spec->element_change_count, &element_states, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = ccx_analysis_create_step_model(
+        model, element_states, &first_model, &first_elements, &first_nodes,
+        error);
+    if (status != CCX_OK) {
+        free(element_states);
+        return status;
+    }
+    status = ccx_analysis_create_step_model(
+        model, element_states + (size_t)model->element_count, &second_model,
+        &second_elements, &second_nodes, error);
+    if (status != CCX_OK) {
+        ccx_analysis_destroy_step_model(&first_model, first_elements,
+                                        first_nodes);
+        free(element_states);
+        return status;
+    }
+    free(element_states);
+    element_states = NULL;
     apply_preload_print_snapshot(&first_spec, spec);
     first_spec.output_step_number = 1;
     first_spec.has_preload = 0;
@@ -672,16 +760,18 @@ int ccx_output_write_geometric_two_step_results(
     second_spec.static_two_step_nlgeom = 0;
     second_spec.preload_from_static = 0;
     second_spec.step_time = second_period;
+    inherit_two_step_file_requests(&second_spec, &first_spec);
 
     status = open_output_file(output_base, ".dat", &file, error);
     if (status != CCX_OK) {
-        return status;
+        goto cleanup;
     }
-    status = write_dat_nlgeom_increments(model, &first_spec, first, file,
-                                         0.0, 1, error);
+    status = write_dat_nlgeom_increments(&first_model, &first_spec, first,
+                                         file, 0.0, 1, error);
     if (status == CCX_OK) {
         status = write_dat_nlgeom_increments(
-            model, &second_spec, second, file, first_period, 2, error);
+            &second_model, &second_spec, second, file, first_period, 2,
+            error);
     }
     if (status == CCX_OK) {
         status = close_output_file(file, "dat", error);
@@ -689,28 +779,28 @@ int ccx_output_write_geometric_two_step_results(
         fclose(file);
     }
     if (status != CCX_OK) {
-        return status;
+        goto cleanup;
     }
 
     status = open_output_file(output_base, ".frd", &file, error);
     if (status != CCX_OK) {
-        return status;
+        goto cleanup;
     }
     status = write_frd_nlgeom_two_step_file(
-        model, &first_spec, first, &second_spec, second, first_period, file,
-        error);
+        &first_model, &first_spec, first, &second_model, &second_spec,
+        second, first_period, file, error);
     if (status == CCX_OK) {
         status = close_output_file(file, "frd", error);
     } else {
         fclose(file);
     }
     if (status != CCX_OK) {
-        return status;
+        goto cleanup;
     }
 
     status = open_output_file(output_base, ".sta", &file, error);
     if (status != CCX_OK) {
-        return status;
+        goto cleanup;
     }
     status = write_sta_geometric_two_step_file(first_period, first, second,
                                                file, error);
@@ -720,12 +810,12 @@ int ccx_output_write_geometric_two_step_results(
         fclose(file);
     }
     if (status != CCX_OK) {
-        return status;
+        goto cleanup;
     }
 
     status = open_output_file(output_base, ".cvg", &file, error);
     if (status != CCX_OK) {
-        return status;
+        goto cleanup;
     }
     status = write_cvg_geometric_two_step_file(first, second, file, error);
     if (status == CCX_OK) {
@@ -733,6 +823,11 @@ int ccx_output_write_geometric_two_step_results(
     } else {
         fclose(file);
     }
+
+cleanup:
+    ccx_analysis_destroy_step_model(&second_model, second_elements,
+                                    second_nodes);
+    ccx_analysis_destroy_step_model(&first_model, first_elements, first_nodes);
     return status;
 }
 

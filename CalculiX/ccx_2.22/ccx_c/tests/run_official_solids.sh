@@ -126,3 +126,15 @@ mkdir -p "$OUTPUT_DIR"
 )
 python3 "$SCRIPT_DIR/compare_solid_examples.py" dist \
     "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
+
+# 阶段146：两步几何非线性静力 *MODEL CHANGE,TYPE=ELEMENT 元素移除与
+# ADD=WITH STRAIN 重新激活官方算例。
+OUTPUT_DIR="$PROJECT_DIR/tests/output/solids/modelchel"
+rm -rf "$OUTPUT_DIR"
+mkdir -p "$OUTPUT_DIR"
+(
+    cd "$OUTPUT_DIR"
+    "$CCX_C" "$OFFICIAL_TEST_DIR/modelchel.inp" > run.log
+)
+python3 "$SCRIPT_DIR/compare_solid_examples.py" modelchel \
+    "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"

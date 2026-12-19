@@ -378,6 +378,30 @@ typedef struct CcxContactPairChange {
     int disabled;                       /* 1 表示 REMOVE 禁用，0 表示 ADD 启用。 */
 } CcxContactPairChange;
 
+/*
+ * 元素模型变更动作编号。
+ * REMOVE 把活动单元从当前分析步模型移除；ADD_WITH_STRAIN 重新激活单元并
+ * 保留其当前总应变（即不设置应力-free 初始应变）。ADD 与 STRAINFREE 在旧
+ * 程序中表示应力-free 激活，MECHSTRAINTORESIDUAL 把机械应变转为残余应变，
+ * 本实现暂不支持这两种动作并明确报错。
+ */
+typedef enum CcxElementChangeAction {
+    CCX_ELEMENT_CHANGE_REMOVE = 0,       /* 单元移除。 */
+    CCX_ELEMENT_CHANGE_ADD = 1,          /* 应力-free 重新激活（暂不支持）。 */
+    CCX_ELEMENT_CHANGE_ADD_WITH_STRAIN = 2, /* 带当前应变重新激活。 */
+    CCX_ELEMENT_CHANGE_MECH_TO_RESIDUAL = 3 /* 机械应变转残余应变（暂不支持）。 */
+} CcxElementChangeAction;
+
+/*
+ * 当前分析步的元素模型变更记录。
+ * element_index 为模型中单元数组索引；action 为 CcxElementChangeAction
+ * 编号。同一分析步内同一单元重复出现视为输入错误。
+ */
+typedef struct CcxElementChange {
+    ccx_int element_index;              /* 模型单元数组索引。 */
+    int action;                         /* 变更动作编号。 */
+} CcxElementChange;
+
 typedef struct CcxAnalysisSpec {
     int has_step;                               /* 是否已读取 *STEP。 */
     int has_heat;                               /* 是否已读取 *HEAT TRANSFER。 */
@@ -418,6 +442,11 @@ typedef struct CcxAnalysisSpec {
     CcxContactPairChange *contact_pair_changes; /* 当前步接触对模型变更记录数组。 */
     ccx_int contact_pair_change_count;          /* 当前步接触对模型变更记录数量。 */
     size_t contact_pair_change_capacity;        /* 接触对模型变更记录数组容量。 */
+    CcxElementChange *element_changes;          /* 当前步元素模型变更记录数组。 */
+    ccx_int element_change_count;               /* 当前步元素模型变更记录数量。 */
+    size_t element_change_capacity;             /* 当前步元素模型变更记录容量。 */
+    CcxElementChange *preload_element_changes;  /* 第一分析步元素模型变更快照。 */
+    ccx_int preload_element_change_count;       /* 第一分析步元素模型变更数量。 */
 
     int node_file_u;                            /* 是否输出节点位移到 FRD。 */
     int node_file_rot;                          /* 是否输出节点转角到 FRD。 */
@@ -742,6 +771,22 @@ void ccx_analysis_spec_clear_contact_changes(CcxAnalysisSpec *spec);
 int ccx_analysis_spec_append_contact_change(CcxAnalysisSpec *spec,
                                             ccx_int pair_index, int disabled,
                                             CcxError *error);
+void ccx_analysis_spec_clear_element_changes(CcxAnalysisSpec *spec);
+int ccx_analysis_spec_append_element_change(CcxAnalysisSpec *spec,
+                                            ccx_int element_index,
+                                            int action, CcxError *error);
+int ccx_analysis_element_change_states(
+    const CcxModel *model,
+    const CcxElementChange *first_changes, ccx_int first_count,
+    const CcxElementChange *second_changes, ccx_int second_count,
+    unsigned char **states, CcxError *error);
+int ccx_analysis_create_step_model(const CcxModel *model,
+                                   const unsigned char *state,
+                                   CcxModel *step_model,
+                                   CcxElement **elements,
+                                   CcxNode **nodes, CcxError *error);
+void ccx_analysis_destroy_step_model(CcxModel *step_model,
+                                     CcxElement *elements, CcxNode *nodes);
 int ccx_analysis_spec_add_temperature(CcxAnalysisSpec *spec, ccx_int node_index,
                                       double value, CcxError *error);
 int ccx_analysis_spec_add_initial_displacement(CcxAnalysisSpec *spec,

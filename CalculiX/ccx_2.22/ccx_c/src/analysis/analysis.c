@@ -84,6 +84,8 @@ void ccx_analysis_spec_free(CcxAnalysisSpec *spec)
     free(spec->initial_strain_increases);
     free(spec->solid_section_changes);
     free(spec->contact_pair_changes);
+    free(spec->element_changes);
+    free(spec->preload_element_changes);
     ccx_analysis_spec_clear_thermal(spec);
     {
         ccx_int i;
@@ -153,6 +155,301 @@ int ccx_analysis_spec_append_contact_change(CcxAnalysisSpec *spec,
         disabled ? 1 : 0;
     ++spec->contact_pair_change_count;
     return CCX_OK;
+}
+
+/*
+ * 清空当前分析步的元素模型变更记录并保留已分配数组容量。
+ * spec：分析请求，允许为 NULL；函数仅把记录数量置零。
+ */
+void ccx_analysis_spec_clear_element_changes(CcxAnalysisSpec *spec)
+{
+    if (spec == NULL) {
+        return;
+    }
+    spec->element_change_count = 0;
+}
+
+/*
+ * 向当前分析步的元素模型变更记录追加一条动作，并拒绝同一分析步内同一
+ * 单元的重复记录（包括相反动作）。
+ * spec：分析请求；element_index：模型单元数组索引；action：变更动作编号；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，索引或动作无效、重复记录或内存不足返回相应错误码。
+ */
+int ccx_analysis_spec_append_element_change(CcxAnalysisSpec *spec,
+                                            ccx_int element_index,
+                                            int action, CcxError *error)
+{
+    CcxElementChange *new_changes;
+    size_t new_capacity;
+    ccx_int i;
+
+    if (spec == NULL || element_index < 0) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "元素模型变更记录无效");
+        return error->code;
+    }
+    if (action < CCX_ELEMENT_CHANGE_REMOVE ||
+        action > CCX_ELEMENT_CHANGE_MECH_TO_RESIDUAL) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0, "元素模型变更动作无效");
+        return error->code;
+    }
+    for (i = 0; i < spec->element_change_count; ++i) {
+        if (spec->element_changes[i].element_index == element_index) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "*MODEL CHANGE,TYPE=ELEMENT 在同一分析步内重复"
+                          "定义同一单元");
+            return error->code;
+        }
+    }
+    if ((size_t)spec->element_change_count ==
+        spec->element_change_capacity) {
+        new_capacity = (spec->element_change_capacity == 0)
+                           ? 8
+                           : spec->element_change_capacity * 2;
+        if (new_capacity < spec->element_change_capacity ||
+            new_capacity > SIZE_MAX / sizeof(*new_changes)) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "元素模型变更记录过多");
+            return error->code;
+        }
+        new_changes = (CcxElementChange *)realloc(
+            spec->element_changes,
+            new_capacity * sizeof(*spec->element_changes));
+        if (new_changes == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配元素模型变更记录失败");
+            return error->code;
+        }
+        spec->element_changes = new_changes;
+        spec->element_change_capacity = new_capacity;
+    }
+    spec->element_changes[spec->element_change_count].element_index =
+        element_index;
+    spec->element_changes[spec->element_change_count].action = action;
+    ++spec->element_change_count;
+    return CCX_OK;
+}
+
+/*
+ * 把一条分析步的元素模型变更序列应用到活动状态数组。
+ * element_count：单元数量；state：长度 element_count 的活动状态数组；
+ * changes：变更记录数组；count：记录数量；error：错误对象。
+ * 返回值：成功返回 CCX_OK，索引无效、动作不支持或状态与动作冲突返回
+ * 相应错误码。
+ */
+static int apply_element_changes(ccx_int element_count,
+                                 unsigned char *state,
+                                 const CcxElementChange *changes,
+                                 ccx_int count, CcxError *error)
+{
+    ccx_int i;
+
+    if (count > 0 && changes == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0,
+                      "元素模型变更记录数组为空");
+        return error->code;
+    }
+    for (i = 0; i < count; ++i) {
+        ccx_int index = changes[i].element_index;
+
+        if (index < 0 || index >= element_count) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "元素模型变更引用了不存在的单元索引");
+            return error->code;
+        }
+        if (changes[i].action == CCX_ELEMENT_CHANGE_REMOVE) {
+            if (!state[index]) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "*MODEL CHANGE,TYPE=ELEMENT,REMOVE 目标单元"
+                              "已处于移除状态");
+                return error->code;
+            }
+            state[index] = 0;
+        } else if (changes[i].action ==
+                   CCX_ELEMENT_CHANGE_ADD_WITH_STRAIN) {
+            if (state[index]) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "*MODEL CHANGE,TYPE=ELEMENT,ADD=WITH STRAIN"
+                              " 目标单元已处于活动状态");
+                return error->code;
+            }
+            state[index] = 1;
+        } else {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "元素模型变更的应力-free ADD/STRAINFREE 或 "
+                          "MECHSTRAINTORESIDUAL 尚未支持");
+            return error->code;
+        }
+    }
+    return CCX_OK;
+}
+
+/*
+ * 计算两步元素模型变更后的活动状态：输出数组前 element_count 项为第一
+ * 分析步末状态，后 element_count 项为第二分析步末状态。初始状态取模型中
+ * 未被预移除的单元为活动。
+ * model：模型；first_changes/first_count：第一分析步记录；
+ * second_changes/second_count：第二分析步记录；states：输出活动状态数组，
+ * 由调用方释放；error：错误对象。
+ * 返回值：成功返回 CCX_OK，动作无效、状态冲突或内存不足返回相应错误码。
+ */
+int ccx_analysis_element_change_states(
+    const CcxModel *model,
+    const CcxElementChange *first_changes, ccx_int first_count,
+    const CcxElementChange *second_changes, ccx_int second_count,
+    unsigned char **states, CcxError *error)
+{
+    size_t element_count;
+    size_t total;
+    unsigned char *result;
+    size_t i;
+    int status;
+
+    if (model == NULL || states == NULL) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "元素模型变更状态计算参数为空");
+        return error->code;
+    }
+    *states = NULL;
+    element_count = (size_t)model->element_count;
+    total = element_count * 2;
+    result = (unsigned char *)calloc(total > 0 ? total : 1, 1);
+    if (result == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "分配元素模型变更状态数组失败");
+        return error->code;
+    }
+    for (i = 0; i < element_count; ++i) {
+        result[i] = model->elements[i].removed ? 0 : 1;
+    }
+    status = apply_element_changes(model->element_count, result,
+                                   first_changes, first_count, error);
+    if (status != CCX_OK) {
+        free(result);
+        return status;
+    }
+    if (element_count > 0) {
+        memcpy(&result[element_count], result, element_count);
+    }
+    status = apply_element_changes(model->element_count,
+                                   &result[element_count],
+                                   second_changes, second_count, error);
+    if (status != CCX_OK) {
+        free(result);
+        return status;
+    }
+    *states = result;
+    return CCX_OK;
+}
+
+/*
+ * 按活动单元状态创建单分析步输出/求解模型浅复制：复制单元数组并按状态
+ * 设置 removed 标志；复制节点数组并把仅被移除单元引用、不再被活动单元
+ * 引用的节点标记为 internal，以匹配旧程序 FRD 只输出活动网格节点的行为。
+ * model：原模型；state：长度 element_count 的活动状态；step_model：输出
+ * 浅复制模型（不拥有其它共享数组）；elements/nodes：输出新分配数组；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，内存不足返回 CCX_ERR_MEMORY。
+ */
+int ccx_analysis_create_step_model(const CcxModel *model,
+                                   const unsigned char *state,
+                                   CcxModel *step_model,
+                                   CcxElement **elements,
+                                   CcxNode **nodes, CcxError *error)
+{
+    size_t element_count;
+    size_t node_count;
+    CcxElement *element_copy;
+    CcxNode *node_copy;
+    unsigned char *used_active;
+    unsigned char *used_removed;
+    size_t i;
+    int j;
+
+    if (model == NULL || step_model == NULL || elements == NULL ||
+        nodes == NULL) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "单分析步模型构建参数为空");
+        return error->code;
+    }
+    *elements = NULL;
+    *nodes = NULL;
+    element_count = (size_t)model->element_count;
+    node_count = (size_t)model->node_count;
+    element_copy = (CcxElement *)calloc(
+        element_count > 0 ? element_count : 1, sizeof(*element_copy));
+    node_copy = (CcxNode *)calloc(
+        node_count > 0 ? node_count : 1, sizeof(*node_copy));
+    used_active = (unsigned char *)calloc(
+        node_count > 0 ? node_count : 1, 1);
+    used_removed = (unsigned char *)calloc(
+        node_count > 0 ? node_count : 1, 1);
+    if (element_copy == NULL || node_copy == NULL ||
+        used_active == NULL || used_removed == NULL) {
+        free(element_copy);
+        free(node_copy);
+        free(used_active);
+        free(used_removed);
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "分配单分析步模型副本失败");
+        return error->code;
+    }
+    if (element_count > 0) {
+        memcpy(element_copy, model->elements,
+               element_count * sizeof(*element_copy));
+    }
+    if (node_count > 0) {
+        memcpy(node_copy, model->nodes,
+               node_count * sizeof(*node_copy));
+    }
+    for (i = 0; i < element_count; ++i) {
+        CcxElement *element = &element_copy[i];
+
+        element->removed = (state != NULL && state[i]) ? 0 : 1;
+        for (j = 0; j < element->node_count; ++j) {
+            ccx_int node = element->node_index[j];
+
+            if (node < 0 || (size_t)node >= node_count) {
+                continue;
+            }
+            if (element->removed) {
+                used_removed[node] = 1;
+            } else {
+                used_active[node] = 1;
+            }
+        }
+    }
+    for (i = 0; i < node_count; ++i) {
+        if (used_removed[i] && !used_active[i]) {
+            node_copy[i].internal = 1;
+        }
+    }
+    free(used_active);
+    free(used_removed);
+    *step_model = *model;
+    step_model->nodes = node_copy;
+    step_model->node_capacity = node_count;
+    step_model->elements = element_copy;
+    step_model->element_capacity = element_count;
+    *elements = element_copy;
+    *nodes = node_copy;
+    return CCX_OK;
+}
+
+/*
+ * 释放由 ccx_analysis_create_step_model 创建的模型浅复制数组；不释放
+ * 与原模型共享的其它数组。
+ * step_model：浅复制模型，允许为 NULL；elements/nodes：对应副本数组。
+ */
+void ccx_analysis_destroy_step_model(CcxModel *step_model,
+                                     CcxElement *elements, CcxNode *nodes)
+{
+    free(elements);
+    free(nodes);
+    if (step_model != NULL) {
+        step_model->elements = NULL;
+        step_model->nodes = NULL;
+    }
 }
 
 /*

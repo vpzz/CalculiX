@@ -1575,14 +1575,16 @@ int write_frd_two_static_file(const CcxModel *model,
 /*
  * 写出两步几何非线性静力 FRD 文件：网格只写一次，随后按每一步的各收敛
  * 增量快照写出带累计时间的步长头与结果块。
- * model：模型；first_spec、second_spec：两步分析请求副本；first_result、
- * second_result：两步结果；first_period：第一分析步时间周期；file：输出
- * 文件；error：错误对象。
+ * first_model、second_model：按各步元素活动状态构建的输出模型（网格使用
+ * 第一分析步模型）；first_spec、second_spec：两步分析请求副本；
+ * first_result、second_result：两步结果；first_period：第一分析步时间
+ * 周期；file：输出文件；error：错误对象。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
-int write_frd_nlgeom_two_step_file(const CcxModel *model,
+int write_frd_nlgeom_two_step_file(const CcxModel *first_model,
                                    const CcxAnalysisSpec *first_spec,
                                    const CcxStaticResult *first_result,
+                                   const CcxModel *second_model,
                                    const CcxAnalysisSpec *second_spec,
                                    const CcxStaticResult *second_result,
                                    double first_period, FILE *file,
@@ -1590,10 +1592,11 @@ int write_frd_nlgeom_two_step_file(const CcxModel *model,
 {
     const CcxStaticResult *results[2] = {first_result, second_result};
     const CcxAnalysisSpec *specs[2] = {first_spec, second_spec};
+    const CcxModel *models[2] = {first_model, second_model};
     int step_index;
     int status;
 
-    status = write_frd_mesh(model, file, error);
+    status = write_frd_mesh(first_model, file, error);
     if (status != CCX_OK) {
         return status;
     }
@@ -1608,10 +1611,11 @@ int write_frd_nlgeom_two_step_file(const CcxModel *model,
             CcxAnalysisSpec local = *specs[step_index];
 
             local.step_time = offset + local.step_time;
-            status = write_frd_static_checks(model, &local, result, error);
+            status = write_frd_static_checks(models[step_index], &local,
+                                             result, error);
             if (status == CCX_OK) {
-                status = write_frd_static_blocks(model, &local, result, file,
-                                                 error);
+                status = write_frd_static_blocks(models[step_index], &local,
+                                                 result, file, error);
             }
             if (status != CCX_OK) {
                 return status;
@@ -1623,10 +1627,11 @@ int write_frd_nlgeom_two_step_file(const CcxModel *model,
 
             local.step_time = offset + result->nl_snapshot_times[k];
             status = write_frd_static_checks(
-                model, &local, &result->nl_snapshots[k], error);
+                models[step_index], &local, &result->nl_snapshots[k], error);
             if (status == CCX_OK) {
                 status = write_frd_static_blocks(
-                    model, &local, &result->nl_snapshots[k], file, error);
+                    models[step_index], &local, &result->nl_snapshots[k],
+                    file, error);
             }
             if (status != CCX_OK) {
                 return status;

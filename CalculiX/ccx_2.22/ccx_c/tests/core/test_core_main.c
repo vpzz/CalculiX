@@ -158,6 +158,8 @@ int main(int argc, char **argv)
     test_stage145_dist_parser_positive();
     test_stage145_dist_parser_errors();
     test_stage145_two_step_nlgeom_parser_errors();
+    test_stage146_element_model_change_parser_positive();
+    test_stage146_element_model_change_parser_errors();
     if (g_failures != 0) {
         fprintf(stderr, "模块测试失败：%d/%d 项检查未通过\n", g_failures,
                 g_checks);

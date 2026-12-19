@@ -596,6 +596,23 @@ static int snapshot_preload(CcxParserState *state)
     if (status != CCX_OK) {
         return status;
     }
+    free(spec->preload_element_changes);
+    spec->preload_element_changes = NULL;
+    spec->preload_element_change_count = 0;
+    if (spec->element_change_count > 0) {
+        spec->preload_element_changes = (CcxElementChange *)malloc(
+            (size_t)spec->element_change_count *
+            sizeof(*spec->preload_element_changes));
+        if (spec->preload_element_changes == NULL) {
+            ccx_error_set(state->error, CCX_ERR_MEMORY, state->line,
+                          "分配第一分析步元素模型变更快照失败");
+            return state->error->code;
+        }
+        memcpy(spec->preload_element_changes, spec->element_changes,
+               (size_t)spec->element_change_count *
+                   sizeof(*spec->preload_element_changes));
+        spec->preload_element_change_count = spec->element_change_count;
+    }
     spec->preload_print.step_time = spec->step_time;
     spec->has_preload = 1;
     return CCX_OK;
@@ -1446,6 +1463,7 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
         }
     }
     ccx_analysis_spec_clear_contact_changes(state->spec);
+    ccx_analysis_spec_clear_element_changes(state->spec);
     state->spec->solid_section_change_count = 0;
     state->spec->initial_strain_increase_count = 0;
     ++state->spec->step_count;

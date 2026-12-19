@@ -1069,3 +1069,10 @@
 - 两步 NLGEOM 仅支持两步、常值各向同性线弹性三维实体（C3D4/C3D6/C3D8/C3D8R/C3D10/C3D15/C3D20/C3D20R），第二分析步仅 `*STATIC`（可 DIRECT）；拒绝 C3D8I、梁/壳/桁架/薄膜/二维/轴对称、接触/绑定、预紧、`*TRANSFORM`、`*RIGID BODY`、耦合/分布耦合、材料非线性或非线性弹簧、温度载荷、振幅、分布载荷、模型变更（`*CHANGE SOLID SECTION`）、初始塑性应变/`*INITIAL STRAIN INCREASE`、`*SECTION PRINT`、用户 `*EQUATION`、多个 MPC 或 DIST 与其他 MPC 混合、超过两步、动力/模态/屈曲/稳态/热/黏塑性/扰动、`SECTION FORCES`/`SDV`/`ME`/`THE` 文件输出；第一分析步必须启用几何非线性（显式 NLGEOM 或 DIST 自动 NLGEOM）。
 - `*MPC,DIST` 仅支持单一定义、官方节点重复模式 `A,A,A,B,B,B,C`、节点 C 第一坐标绝对值 d>0，仅三维线弹性实体；依赖方向固定为初始距离主导方向，不实现旧程序运行时在 A 三个方向间切换依赖方向（退化明确报错）；每增量最多一次激活/释放切换，距离/横向超限/退化明确报错；虚拟节点 C 不参与结构活动自由度与默认输出（仅按输出集合显式列出时输出其坐标/零位移），无单元连接不作为活动自由度；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。
 - 输出：两步 NLGEOM 每增量快照保存完整结果（位移、反力、应力/应变等）并支持 NODE PRINT/EL PRINT/NODE FILE/EL FILE 的 U/ROT/UT/RF/S/E/ME/ENER 等，但 `*EL FILE` 的 THE/ME/SECTION FORCES/SDV 明确拒绝；惯性/接触/材料历史不在本阶段两步范围；单步 DIST 的 NLGEOM 输出沿用单步路径。
+
+## 阶段146 剩余限制
+
+- 元素模型变更仅支持两步几何非线性静力序列、三维实体常值各向同性线弹性（C3D4/C3D6/C3D8/C3D8R/C3D10/C3D15/C3D20/C3D20R，明确拒绝 C3D8I）及 `REMOVE`/`ADD=WITH STRAIN`；不支持 `ADD` 无选项、`ADD=STRAINFREE` 的应力-free 激活、`MECHSTRAINTORESIDUAL`、`modelchel2`（第三步及应力-free 激活）与 `modelchel3`（五步、DLOAD、MECHSTRAINTORESIDUAL）；第三分析步、单步或非 NLGEOM 步、线性静力/频率/动力/热等混合步明确报错。
+- 不支持与接触/绑定、预紧、变换、刚性体、耦合/分布耦合、材料非线性/非线性弹簧、温度、振幅、分布载荷、初始塑性应变、`*CHANGE SOLID SECTION`、`*SECTION PRINT`、其他 MPC/用户方程、梁壳桁架膜/二维组合；被移除单元导致的孤立节点不进入自由方程，但若移除全部承载单元导致自由方程为零/结构不可平衡则按求解器明确报错/失败返回，不做额外模型修复。
+- FRD 网格按第一分析步活动状态只写一次，随后按各步活动状态输出结果块；中间增量快照仍按既有两步 NLGEOM 逐增量输出，`modelchel` 比较按步末时间选择最终块；第二分析步文件输出请求继承仅覆盖文件块请求，打印请求保持原有每步独立快照语义。
+- 未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`；应力-free 激活需扩展总拉格朗日初始应变存储/应力扣除/输出扣除与多步状态框架，本阶段评估后明确拒绝并记录。

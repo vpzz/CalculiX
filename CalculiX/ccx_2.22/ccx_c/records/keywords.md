@@ -571,3 +571,10 @@
 - `*MPC`：新增 `DIST` 标签，数据行格式 `DIST, nodeA,nodeA,nodeA, nodeB,nodeB,nodeB, nodeC`（7 字段，A/B 连续重复三次，nodeC 为虚拟节点，其第一坐标绝对值给出距离上限 d）；节点号或 NSET 展开均按旧规则展开；要求 A/B/C 为不同且存在的节点、初始 A-B 距离及主导分量非零、d 为非零有限数、仅允许单一定义且不能与 BEAM/STRAIGHT/PLANE/MEANROT/用户 `*EQUATION` 混合；DIST 自动开启几何非线性（未显式 `*STEP,NLGEOM` 也按 NLGEOM 路径）；官方 `dist` 中虚拟节点 262 无单元连接、不参与结构活动自由度，`*BOUNDARY 262,1,1,0.` 可正常解析且不影响结构结果，`*NODE PRINT` 仅按 NSET 输出指定节点。
 - 两步几何非线性 `*STEP`/`*STATIC`：支持第一 `*STEP,NLGEOM`（含 DIST 自动 NLGEOM）`*STATIC` 后接第二 `*STEP`（可省略或重复 `NLGEOM`，沿用第一步几何非线性状态）`*STATIC`；两步各自解析 `*STATIC,DIRECT` 数据行（初始增量、总时间、最小/最大增量）、`*CLOAD`、`*BOUNDARY` 与 `*NODE PRINT`/`*NODE FILE`/`*EL PRINT`/`*EL FILE` 请求并保存独立快照；第二分析步载荷值从第一步末值按步内时间线性过渡到本步目标值（本步内重复 `*CLOAD` 同节点/自由度后定义覆盖前值并覆盖上一步载荷；未重定义的旧载荷持续）；第二分析步固定自由度指定位移按相同起点到目标值线性过渡；支持边界重复定义与 `OP=NEW` 快照隔离；明确拒绝第三分析步、线性第一步后 NLGEOM、材料非线性、非线性弹簧、振幅、接触/绑定、预紧、变换、刚性体、耦合、温度/温度载荷、`*DLOAD` 分布载荷、`*CHANGE SOLID SECTION`、`*INITIAL STRAIN INCREASE`、`*SECTION PRINT`、非三维实体/C3D8I、混合分析类型（动力/模态/屈曲/稳态/热/黏塑性/扰动）等。
 - 输出标题：两步几何非线性 DAT 每步输出 `S T E P n`，每收敛增量输出 `INCREMENT k` 与累计分析步时间（第二步时间从第一步时间周期叠加）；FRD/`.sta`/`.cvg` 同步按步和增量记录。
+
+## 阶段146 `*MODEL CHANGE,TYPE=ELEMENT` 关键字更新
+
+- `*MODEL CHANGE,TYPE=ELEMENT`：仅允许位于两步几何非线性静力（`*STEP,NLGEOM` `*STATIC`）序列的分析步内；支持 `REMOVE` 与 `ADD=WITH STRAIN`（`TYPE=ELEMENT` 与 `ADD=WITH STRAIN` 均兼容大小写与空格/无空格写法），不接受同时 `ADD` 与 `REMOVE`、无动作或未知选项/取值；数据块可多行，每字段为正整数单元号或已定义且非空的 ELSET 名称（按单元号展开），引用不存在的单元/集合、非三维实体单元、C3D8I、同一分析步内重复元素明确报错。
+- 明确不支持并报错：`*MODEL CHANGE,TYPE=ELEMENT,ADD`（应力-free 激活）、`ADD=STRAINFREE`、`MECHSTRAINTORESIDUAL`；`TYPE=ELEMENT` 与 `TYPE=CONTACT PAIR` 在同一分析步混用、放在频率/动力/线性静力/热等非两步 NLGEOM 步或单步输入、第三分析步均明确拒绝；`TYPE=CONTACT PAIR` 既有频率/扰动步解析与错误行为保持不变。
+- 两步元素模型变更快照：第一分析步元素变更（`preload_element_changes`）与第二分析步当前元素变更（`element_changes`）在打开第二 `*STEP` 时分离保存，当前步记录在新步开始时复位；第一分析步的 `REMOVE` 与第二分析步的 `ADD=WITH STRAIN` 通过活动状态推演校验（移除已移除、激活已激活单元报错）。
+- 输出请求跨步持续：第二分析步未显式定义文件输出请求时继承第一分析步的 `*NODE FILE`/`*EL FILE`/`*CONTACT FILE` 请求（含集合过滤与频率），使官方 `modelchel` 第二分析步继续输出 FRD STRESS 块；关键字选项其他行为保持。

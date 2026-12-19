@@ -643,6 +643,9 @@ int ccx_analyze_geometric_static_two_step(const CcxModel *model,
     double *prev_u = NULL;
     double *load_baseline = NULL;
     double *prescribed_start = NULL;
+    unsigned char *element_states = NULL;
+    CcxElement *first_elements = NULL;
+    CcxElement *second_elements = NULL;
     int dist_active = 0;
     double dist_force = 0.0;
     ccx_int i;
@@ -659,6 +662,13 @@ int ccx_analyze_geometric_static_two_step(const CcxModel *model,
         return CCX_ERR_INPUT;
     }
     status = two_step_validate_model(model, spec, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = ccx_analysis_element_change_states(
+        model, spec->preload_element_changes,
+        spec->preload_element_change_count, spec->element_changes,
+        spec->element_change_count, &element_states, error);
     if (status != CCX_OK) {
         return status;
     }
@@ -681,6 +691,28 @@ int ccx_analyze_geometric_static_two_step(const CcxModel *model,
         return error->code;
     }
     first_model = *model;
+    first_elements = (CcxElement *)calloc(
+        (size_t)model->element_count > 0
+            ? (size_t)model->element_count
+            : 1,
+        sizeof(*first_elements));
+    if (first_elements == NULL) {
+        free(element_states);
+        free(prev_u);
+        free(prescribed_start);
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "分配第一分析步单元状态副本失败");
+        return error->code;
+    }
+    if (model->element_count > 0) {
+        memcpy(first_elements, model->elements,
+               (size_t)model->element_count * sizeof(*first_elements));
+    }
+    for (i = 0; i < model->element_count; ++i) {
+        first_elements[i].removed = element_states[i] ? 0 : 1;
+    }
+    first_model.elements = first_elements;
+    first_model.element_capacity = (size_t)model->element_count;
     first_model.loads = spec->preload_loads;
     first_model.load_count = spec->preload_load_count;
     first_model.load_capacity =
@@ -719,16 +751,44 @@ int ccx_analyze_geometric_static_two_step(const CcxModel *model,
     status = two_step_run_analysis_step(
         &first_model, &first_spec, has_dist, definition, first, prev_u,
         &dist_active, &dist_force, NULL, NULL, error);
+    free(first_elements);
+    first_elements = NULL;
     if (status != CCX_OK) {
+        free(element_states);
         free(prev_u);
         free(prescribed_start);
         return status;
     }
     second_model = *model;
+    second_elements = (CcxElement *)calloc(
+        (size_t)model->element_count > 0
+            ? (size_t)model->element_count
+            : 1,
+        sizeof(*second_elements));
+    if (second_elements == NULL) {
+        free(element_states);
+        free(prev_u);
+        free(prescribed_start);
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "分配第二分析步单元状态副本失败");
+        return error->code;
+    }
+    if (model->element_count > 0) {
+        memcpy(second_elements, model->elements,
+               (size_t)model->element_count * sizeof(*second_elements));
+    }
+    for (i = 0; i < model->element_count; ++i) {
+        second_elements[i].removed =
+            element_states[(size_t)model->element_count + (size_t)i] ? 0 : 1;
+    }
+    second_model.elements = second_elements;
+    second_model.element_capacity = (size_t)model->element_count;
     load_baseline = (double *)calloc(
         second_model.load_count > 0 ? (size_t)second_model.load_count : 1,
         sizeof(*load_baseline));
     if (load_baseline == NULL) {
+        free(second_elements);
+        free(element_states);
         free(prev_u);
         free(prescribed_start);
         ccx_error_set(error, CCX_ERR_MEMORY, 0,
@@ -771,6 +831,8 @@ int ccx_analyze_geometric_static_two_step(const CcxModel *model,
     status = two_step_run_analysis_step(
         &second_model, &second_spec, has_dist, definition, second, prev_u,
         &dist_active, &dist_force, load_baseline, prescribed_start, error);
+    free(second_elements);
+    free(element_states);
     free(load_baseline);
     free(prev_u);
     free(prescribed_start);

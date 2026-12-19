@@ -124,6 +124,16 @@ DIST_CASE_TOLERANCES = {
     },
 }
 
+# 阶段146 modelchel 官方算例容差：官方参考应力为 6 位有效数字（大应力
+# 分量舍入绝对差可达 0.02），本实现 Newton 收敛残差约 1e-13、显著分量
+# 最大相对差约 6.7e-3；按参考舍入与旧程序收敛精度设置新算例容差。
+MODELCHEL_CASE_TOLERANCES = {
+    "modelchel": {
+        "stress_rel": 1.0e-2,
+        "stress_abs": 5.0e-2,
+    },
+}
+
 
 def parse_frd(path):
     """按固定列宽读取 FRD 节点坐标和结果块。"""
@@ -1301,6 +1311,134 @@ def compare_mohr_frd(case, ref_path, out_path):
               f"最大绝对差 {max_abs:.3e}，显著值最大相对差 {max_rel:.3e}")
 
 
+def parse_frd_step_stress(path):
+    """解析 FRD 网格计数和按 1PSTEP/时间分块的 STRESS 节点结果。"""
+    mesh_nodes = set()
+    mesh_elements = 0
+    blocks = []
+    current = None
+    mode = None
+    with path.open("r", encoding="ascii", errors="replace") as handle:
+        for raw in handle:
+            line = raw.rstrip("\n")
+            if line.startswith("    2C"):
+                fields = line.split()
+                if len(fields) >= 2:
+                    int(fields[1])
+                mode = "mesh"
+                continue
+            if line.startswith("    3C"):
+                fields = line.split()
+                if len(fields) >= 2:
+                    mesh_elements = int(fields[1])
+                mode = None
+                continue
+            if line.startswith("    1PSTEP"):
+                fields = line.split()
+                current = {
+                    "step": int(fields[1]) if len(fields) > 1 else 1,
+                    "time": None,
+                    "node_count": None,
+                    "stress": {},
+                }
+                blocks.append(current)
+                mode = None
+                continue
+            if line.startswith("  100CL"):
+                fields = line.split()
+                if current is not None and len(fields) >= 4:
+                    current["time"] = float(fields[2])
+                    current["node_count"] = int(fields[3])
+                continue
+            if line.startswith(" -4"):
+                fields = line.split()
+                if current is not None and len(fields) >= 2 and \
+                        fields[1] == "STRESS":
+                    mode = "stress"
+                else:
+                    mode = None
+                continue
+            if line.startswith(" -3"):
+                mode = None
+                continue
+            if not line.startswith(" -1"):
+                continue
+            try:
+                node_id = int(line[3:13])
+                if mode == "mesh":
+                    mesh_nodes.add(node_id)
+                elif mode == "stress" and current is not None:
+                    current["stress"][node_id] = [
+                        float(line[13 + 12 * index:25 + 12 * index])
+                        for index in range(6)
+                    ]
+            except ValueError:
+                continue
+    return mesh_nodes, mesh_elements, blocks
+
+
+def compare_modelchel_frd(case, ref_path, out_path):
+    """比较 modelchel 的两步 FRD 网格节点/单元与各步末 STRESS 块。
+
+    参考每个分析步只包含一个最终增量块（时间 1、2），输出允许包含更多
+    收敛增量块，这里按步号与步末时间选择对应块比较节点集合与应力分量。
+    """
+    ref_nodes, ref_elements, ref_blocks = parse_frd_step_stress(ref_path)
+    out_nodes, out_elements, out_blocks = parse_frd_step_stress(out_path)
+    if ref_nodes != out_nodes or ref_elements != out_elements:
+        raise RuntimeError(
+            f"{case} FRD 网格不一致：官方 {len(ref_nodes)} 节点/"
+            f"{ref_elements} 单元，输出 {len(out_nodes)} 节点/"
+            f"{out_elements} 单元")
+    if len(ref_blocks) != 2:
+        raise RuntimeError(f"{case} 官方参考应含两个分析步块")
+    tol = MODELCHEL_CASE_TOLERANCES[case]
+    rel_tol = tol["stress_rel"]
+    abs_tol = tol["stress_abs"]
+    for ref_block in ref_blocks:
+        step = ref_block["step"]
+        if ref_block["time"] is None or not ref_block["stress"]:
+            raise RuntimeError(f"{case} 第 {step} 步官方 STRESS 块不完整")
+        candidates = [
+            block for block in out_blocks
+            if block["step"] == step and block["time"] is not None and
+            math.isclose(block["time"], ref_block["time"],
+                         rel_tol=1.0e-6, abs_tol=1.0e-9)
+        ]
+        if not candidates:
+            raise RuntimeError(
+                f"{case} 第 {step} 步缺少时间 {ref_block['time']} 的 STRESS 块")
+        out_block = candidates[-1]
+        if out_block["node_count"] != len(out_block["stress"]):
+            raise RuntimeError(
+                f"{case} 第 {step} 步 FRD 步长头节点数与 STRESS 块不一致")
+        ref_map = ref_block["stress"]
+        out_map = out_block["stress"]
+        if set(ref_map) != set(out_map) or \
+                ref_block["node_count"] != len(ref_map):
+            raise RuntimeError(
+                f"{case} 第 {step} 步 STRESS 节点集合/节点数不一致："
+                f"官方 {ref_block['node_count']}/{len(ref_map)}，"
+                f"输出 {out_block['node_count']}/{len(out_map)}")
+        max_abs = 0.0
+        max_rel = 0.0
+        for node in sorted(ref_map):
+            compare_number_lists(
+                ref_map[node], out_map[node], abs_tol, rel_tol,
+                f"{case} 第 {step} 步节点 {node} 应力")
+            for ref_value, out_value in zip(ref_map[node], out_map[node]):
+                diff = abs(out_value - ref_value)
+                if diff > max_abs:
+                    max_abs = diff
+                if abs(ref_value) > abs_tol:
+                    rel = diff / abs(ref_value)
+                    if rel > max_rel:
+                        max_rel = rel
+        print(f"PASS {case} 第 {step} 步 .frd STRESS 与官方参考一致："
+              f"{len(ref_map)} 节点，最大绝对差 {max_abs:.3e}，"
+              f"显著值最大相对差 {max_rel:.3e}")
+
+
 def main():
     """根据算例名称运行对应比较。"""
     if len(sys.argv) != 4:
@@ -1317,6 +1455,9 @@ def main():
         elif case in DIST_CASE_TOLERANCES:
             compare_dist_dat(case, ref_dir / f"{case}.dat.ref",
                              out_dir / f"{case}.dat")
+        elif case in MODELCHEL_CASE_TOLERANCES:
+            compare_modelchel_frd(case, ref_dir / f"{case}.frd.ref",
+                                  out_dir / f"{case}.frd")
         elif case == "beamp":
             compare_beamp(case, ref_dir, out_dir)
         elif case == "beamf":

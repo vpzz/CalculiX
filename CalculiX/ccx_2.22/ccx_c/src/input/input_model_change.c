@@ -1,6 +1,8 @@
 /*
  * 输入解析：input_model_change 源文件。
- * 处理频率/扰动频率分析步内的 *MODEL CHANGE,TYPE=CONTACT PAIR,REMOVE/ADD。
+ * 处理频率/扰动频率分析步内的 *MODEL CHANGE,TYPE=CONTACT PAIR,REMOVE/ADD，
+ * 以及两步几何非线性静力分析步内的 *MODEL CHANGE,TYPE=ELEMENT 元素移除
+ * 与带应变重新激活（REMOVE、ADD=WITH STRAIN）。
  */
 
 #include "input_internal.h"
@@ -40,9 +42,12 @@ static int model_change_normalize(const char *source, char *destination,
  */
 int handle_model_change(CcxParserState *state, const CcxKeyword *keyword)
 {
-    int type_defined = 0;
+    int type_kind = 0;
     int add = 0;
     int remove = 0;
+    int add_with_strain = 0;
+    int add_strainfree = 0;
+    int mech_to_residual = 0;
     int i;
 
     if (!state->spec->has_step || state->spec->step_closed) {
@@ -63,35 +68,32 @@ int handle_model_change(CcxParserState *state, const CcxKeyword *keyword)
             return state->error->code;
         }
         if (strcmp(name, "TYPE") == 0) {
-            type_defined = 1;
             if (strcmp(value, "CONTACTPAIR") == 0) {
+                type_kind = 1;
                 continue;
             }
             if (strcmp(value, "ELEMENT") == 0) {
-                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                              "MODEL CHANGE 暂不支持 TYPE=ELEMENT");
-                return state->error->code;
+                type_kind = 2;
+                continue;
             }
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "MODEL CHANGE 只支持 TYPE=CONTACT PAIR");
+                          "MODEL CHANGE 只支持 TYPE=CONTACT PAIR 或 "
+                          "TYPE=ELEMENT");
             return state->error->code;
         } else if (strcmp(name, "ADD") == 0) {
             if (keyword->option_value[i][0] != '\0') {
                 if (strcmp(value, "WITHSTRAIN") == 0) {
-                    ccx_error_set(state->error, CCX_ERR_UNSUPPORTED,
-                                  state->line,
-                                  "MODEL CHANGE 暂不支持 ADD=WITH STRAIN");
+                    add_with_strain = 1;
                 } else if (strcmp(value, "STRAINFREE") == 0) {
-                    ccx_error_set(state->error, CCX_ERR_UNSUPPORTED,
-                                  state->line,
-                                  "MODEL CHANGE 暂不支持 ADD=STRAINFREE");
+                    add_strainfree = 1;
                 } else {
                     ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                                   "MODEL CHANGE 的 ADD 选项不接受取值");
+                    return state->error->code;
                 }
-                return state->error->code;
+            } else {
+                add = 1;
             }
-            add = 1;
         } else if (strcmp(name, "REMOVE") == 0) {
             if (keyword->option_value[i][0] != '\0') {
                 ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
@@ -100,9 +102,7 @@ int handle_model_change(CcxParserState *state, const CcxKeyword *keyword)
             }
             remove = 1;
         } else if (strcmp(name, "MECHSTRAINTORESIDUAL") == 0) {
-            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "MODEL CHANGE 暂不支持 MECHSTRAINTORESIDUAL");
-            return state->error->code;
+            mech_to_residual = 1;
         } else {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                           "关键字 *MODEL CHANGE 不支持选项 %s",
@@ -110,10 +110,64 @@ int handle_model_change(CcxParserState *state, const CcxKeyword *keyword)
             return state->error->code;
         }
     }
-    if (!type_defined) {
+    if (type_kind == 0) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
-                      "*MODEL CHANGE 需要 TYPE=CONTACT PAIR");
+                      "*MODEL CHANGE 需要 TYPE=CONTACT PAIR 或 TYPE=ELEMENT");
         return state->error->code;
+    }
+    if (type_kind == 1) {
+        if (add_with_strain) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "MODEL CHANGE 暂不支持 ADD=WITH STRAIN");
+            return state->error->code;
+        }
+        if (add_strainfree) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "MODEL CHANGE 暂不支持 ADD=STRAINFREE");
+            return state->error->code;
+        }
+        if (mech_to_residual) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "MODEL CHANGE 暂不支持 MECHSTRAINTORESIDUAL");
+            return state->error->code;
+        }
+    } else {
+        if (add) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "MODEL CHANGE,TYPE=ELEMENT 的应力-free ADD 尚未"
+                          "支持，请使用 ADD=WITH STRAIN");
+            return state->error->code;
+        }
+        if (add_strainfree) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "MODEL CHANGE,TYPE=ELEMENT 的 ADD=STRAINFREE "
+                          "应力-free 激活尚未支持");
+            return state->error->code;
+        }
+        if (mech_to_residual) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "MODEL CHANGE,TYPE=ELEMENT 的 "
+                          "MECHSTRAINTORESIDUAL 尚未支持");
+            return state->error->code;
+        }
+        if (add_with_strain && remove) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*MODEL CHANGE 的 ADD 与 REMOVE 不能同时使用");
+            return state->error->code;
+        }
+        if (!add_with_strain && !remove) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*MODEL CHANGE,TYPE=ELEMENT 必须指定 REMOVE 或 "
+                          "ADD=WITH STRAIN");
+            return state->error->code;
+        }
+        state->model_change_element = 1;
+        state->model_change_action = remove
+                                         ? CCX_ELEMENT_CHANGE_REMOVE
+                                         : CCX_ELEMENT_CHANGE_ADD_WITH_STRAIN;
+        state->model_change_disabled = remove ? 1 : 0;
+        begin_block(state, BLOCK_MODEL_CHANGE);
+        return CCX_OK;
     }
     if (add && remove) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
@@ -125,9 +179,95 @@ int handle_model_change(CcxParserState *state, const CcxKeyword *keyword)
                       "*MODEL CHANGE 必须指定 ADD 或 REMOVE");
         return state->error->code;
     }
+    state->model_change_element = 0;
     state->model_change_disabled = remove ? 1 : 0;
     begin_block(state, BLOCK_MODEL_CHANGE);
     return CCX_OK;
+}
+
+/*
+ * 解析元素模型变更数据行中的字段文本：正整数按单元号查找，其余文本按
+ * 单元集合名称查找；展开后校验单元为三维实体（C3D8I 除外）并追加到当前
+ * 分析步的元素模型变更记录。
+ * state：解析器状态；fields：数据字段；count：字段数量。
+ * 返回值：成功返回 CCX_OK；字段为空、单元/集合不存在、集合为空、单元
+ * 类型不支持、重复定义或内存不足返回相应错误码。
+ */
+static int parse_model_change_element_field(CcxParserState *state,
+                                            const char *field)
+{
+    ccx_int id = 0;
+    ccx_int element_index;
+
+    if (field[0] == '\0') {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*MODEL CHANGE,TYPE=ELEMENT 的元素号或单元集合不能为空");
+        return state->error->code;
+    }
+    if (ccx_parse_int64(field, &id)) {
+        if (id <= 0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*MODEL CHANGE,TYPE=ELEMENT 的元素号必须为正整数");
+            return state->error->code;
+        }
+        element_index = ccx_model_find_element(state->model, id);
+        if (element_index == CCX_INDEX_NONE) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "MODEL CHANGE,TYPE=ELEMENT 引用了不存在的单元：%"
+                          PRId64, id);
+            return state->error->code;
+        }
+        {
+            const CcxElement *element =
+                &state->model->elements[element_index];
+            const CcxElementTypeInfo *info =
+                ccx_element_type_info(element->type);
+
+            if (info == NULL || info->category != CCX_CATEGORY_SOLID ||
+                info->dimension != 3 ||
+                info->type == CCX_ELEMENT_C3D8I) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED,
+                              state->line,
+                              "MODEL CHANGE,TYPE=ELEMENT 只支持三维实体单元"
+                              "（不含 C3D8I）：%" PRId64, id);
+                return state->error->code;
+            }
+        }
+        return ccx_analysis_spec_append_element_change(
+            state->spec, element_index, state->model_change_action,
+            state->error);
+    }
+    {
+        ccx_int set_index =
+            ccx_model_find_element_set(state->model, field);
+        const CcxIdSet *set;
+        ccx_int k;
+
+        if (set_index == CCX_INDEX_NONE) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "MODEL CHANGE,TYPE=ELEMENT 引用了不存在的单元或"
+                          "单元集合：%s", field);
+            return state->error->code;
+        }
+        set = &state->model->element_sets[set_index];
+        if (set->count <= 0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "MODEL CHANGE,TYPE=ELEMENT 引用的单元集合为空：%s",
+                          field);
+            return state->error->code;
+        }
+        for (k = 0; k < set->count; ++k) {
+            char id_text[64];
+            int status;
+
+            snprintf(id_text, sizeof(id_text), "%" PRId64, set->ids[k]);
+            status = parse_model_change_element_field(state, id_text);
+            if (status != CCX_OK) {
+                return status;
+            }
+        }
+        return CCX_OK;
+    }
 }
 
 /*
@@ -145,6 +285,24 @@ int parse_model_change_data(CcxParserState *state, char *fields[], int count)
     ccx_int i;
     int status;
 
+    if (state->model_change_element) {
+        int field_index;
+
+        if (count <= 0) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*MODEL CHANGE,TYPE=ELEMENT 需要至少一个元素号或"
+                          "单元集合");
+            return state->error->code;
+        }
+        for (field_index = 0; field_index < count; ++field_index) {
+            int status = parse_model_change_element_field(
+                state, fields[field_index]);
+            if (status != CCX_OK) {
+                return status;
+            }
+        }
+        return CCX_OK;
+    }
     if (state->block_data_count >= 1) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*MODEL CHANGE 需要且只能有一行数据");
@@ -213,6 +371,40 @@ int validate_model_change_step(CcxParserState *state)
 {
     ccx_int i;
 
+    if (state->spec->element_change_count > 0 &&
+        state->spec->contact_pair_change_count > 0) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "同一分析步不能混用 TYPE=ELEMENT 与 TYPE=CONTACT PAIR "
+                      "的 *MODEL CHANGE");
+        return state->error->code;
+    }
+    if (state->spec->element_change_count > 0) {
+        if (!state->spec->has_static || !state->spec->nlgeom ||
+            state->spec->perturbation || state->spec->has_visco ||
+            state->spec->has_frequency || state->spec->has_buckle ||
+            state->spec->has_dynamic || state->spec->has_modal_dynamic ||
+            state->spec->has_steady_state || state->spec->has_heat) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "MODEL CHANGE,TYPE=ELEMENT 仅支持位于两步几何非"
+                          "线性静力分析步");
+            return state->error->code;
+        }
+        if (state->spec->element_changes == NULL) {
+            ccx_error_set(state->error, CCX_ERR_MODEL, state->line,
+                          "元素模型变更记录数组为空");
+            return state->error->code;
+        }
+        for (i = 0; i < state->spec->element_change_count; ++i) {
+            ccx_int index =
+                state->spec->element_changes[i].element_index;
+
+            if (index < 0 || index >= state->model->element_count) {
+                ccx_error_set(state->error, CCX_ERR_MODEL, state->line,
+                              "元素模型变更引用了不存在的单元索引");
+                return state->error->code;
+            }
+        }
+    }
     if (state->spec->contact_pair_change_count <= 0) {
         return CCX_OK;
     }
