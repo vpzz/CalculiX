@@ -209,8 +209,7 @@ int nl_validate_nlgeom_sequence_model(const CcxModel *model,
             return error->code;
         }
     }
-    if (model->amplitude_count > 0 || model->contact_pair_count > 0 ||
-        model->tie_count > 0 || model->interaction_count > 0 ||
+    if (model->amplitude_count > 0 || model->tie_count > 0 ||
         model->rigid_body_count > 0 ||
         model->coupling_definition_count > 0 ||
         model->distributing_coupling_count > 0 ||
@@ -227,6 +226,58 @@ int nl_validate_nlgeom_sequence_model(const CcxModel *model,
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "几何非线性静力不支持的模型特性或载荷/输出组合");
         return error->code;
+    }
+    if (spec->contact_behavior_change_count > 0) {
+        ccx_int change_index;
+
+        if (model->contact_pair_count <= 0) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "接触行为/摩擦变更需要定义 *CONTACT PAIR");
+            return error->code;
+        }
+        if (spec->preload_element_change_count > 0 ||
+            spec->second_element_change_count > 0 ||
+            spec->element_change_count > 0 ||
+            spec->nlgeom_extra_steps[0].element_change_count > 0 ||
+            spec->nlgeom_extra_steps[1].element_change_count > 0 ||
+            spec->solid_section_change_count > 0 ||
+            spec->initial_strain_increase_count > 0) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "接触行为/摩擦变更暂不支持与元素或截面模型变更组合");
+            return error->code;
+        }
+        for (change_index = 0;
+             change_index < spec->contact_behavior_change_count;
+             ++change_index) {
+            const CcxContactBehaviorChange *change =
+                &spec->contact_behavior_changes[change_index];
+            ccx_int pair_index;
+            int used = 0;
+
+            if (change->step_number < 1 ||
+                change->step_number > step_count ||
+                change->interaction_index < 0 ||
+                change->interaction_index >= model->interaction_count) {
+                ccx_error_set(error, CCX_ERR_MODEL, 0,
+                              "接触行为/摩擦变更记录无效");
+                return error->code;
+            }
+            for (pair_index = 0;
+                 pair_index < model->contact_pair_count; ++pair_index) {
+                if (ccx_names_equal(
+                        model->contact_pairs[pair_index].interaction,
+                        model->interactions[change->interaction_index]
+                            .name)) {
+                    used = 1;
+                    break;
+                }
+            }
+            if (!used) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "接触变更引用的相互作用未被接触对引用");
+                return error->code;
+            }
+        }
     }
     if (nl_validate_sequence_dloads(model, spec, step_count, error) !=
         CCX_OK) {
@@ -270,7 +321,7 @@ int nl_validate_nlgeom_sequence_model(const CcxModel *model,
                       "其他几何 MPC 或 *EQUATION");
         return error->code;
     }
-    if ((ccx_int)dist_count != model->equation_count) {
+    if (dist_count > 0 && (ccx_int)dist_count != model->equation_count) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "几何非线性静力不支持用户 *EQUATION 与 *MPC 混合");
         return error->code;
@@ -365,8 +416,16 @@ static int two_step_append_snapshot(CcxStaticResult *result,
         ccx_static_result_free(snapshot);
         return status;
     }
+    status = ccx_contact_fill_result(&workspace->contact, snapshot, error);
+    if (status != CCX_OK) {
+        ccx_static_result_free(snapshot);
+        return status;
+    }
     snapshot->max_free_residual = residual;
     snapshot->is_nonlinear = 1;
+    snapshot->is_contact_nonlinear =
+        (workspace->model->contact_pair_count > 0 ||
+         workspace->model->tie_count > 0) ? 1 : 0;
     snapshot->increment_count = 1;
     snapshot->final_load_factor = local_time /
         (workspace->spec->static_time_period > 0.0
@@ -492,7 +551,7 @@ static int two_step_build_workspaces(
  * 反力比（输入上步末值并输出本步末值）；load_baseline、prescribed_start、
  * dload_baseline：本分析步起点数组，可为 NULL；changes、change_count：本分析步元素模型
  * 变更记录与数量，可为空；strain_map：跨分析步初始应变映射，可为 NULL；
- * error：错误对象。
+ * contact_store：跨分析步接触状态存储，可为 NULL；error：错误对象。
  * 返回值：成功返回 CCX_OK，不收敛、约束不可满足或内存不足返回相应错误码。
  */
 int nl_run_analysis_step(
@@ -503,6 +562,7 @@ int nl_run_analysis_step(
     const double *dload_baseline,
     const CcxElementChange *changes, ccx_int change_count,
     NlInitialStrainMap *strain_map,
+    CcxContactStateStore *contact_store,
     CcxError *error)
 {
     CcxModel free_model;
@@ -623,6 +683,17 @@ int nl_run_analysis_step(
     if (status != CCX_OK) {
         free(resolved_constraints);
         return status;
+    }
+    if (contact_store != NULL && contact_store->pair_count > 0) {
+        status = ccx_contact_workspace_import_state(
+            &free_workspace.contact, contact_store, error);
+        if (status == CCX_OK && has_dist) {
+            status = ccx_contact_workspace_import_state(
+                &active_workspace.contact, contact_store, error);
+        }
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
     }
     if (strain_map != NULL) {
         nl_initial_strain_sync_workspace(&free_workspace, strain_map);
@@ -792,13 +863,23 @@ int nl_run_analysis_step(
     if (status == CCX_OK) {
         status = nl_collect_element_results(last_workspace, result, error);
     }
+    if (status == CCX_OK) {
+        status = ccx_contact_fill_result(&last_workspace->contact, result,
+                                         error);
+    }
+    if (status == CCX_OK && contact_store != NULL) {
+        status = ccx_contact_state_store_capture(
+            contact_store, &last_workspace->contact, error);
+    }
     if (status != CCX_OK) {
         goto cleanup;
     }
     result->max_free_residual = final_residual;
     result->is_nonlinear = 1;
     result->is_material_nonlinear = 0;
-    result->is_contact_nonlinear = 0;
+    result->is_contact_nonlinear =
+        (last_workspace->model->contact_pair_count > 0 ||
+         last_workspace->model->tie_count > 0) ? 1 : 0;
     result->increment_count = increment;
     result->iteration_count = total_iterations;
     result->final_load_factor = 1.0;
@@ -842,6 +923,11 @@ int ccx_analyze_geometric_static_two_step(const CcxModel *model,
     unsigned char *element_states = NULL;
     CcxElement *first_elements = NULL;
     CcxElement *second_elements = NULL;
+    CcxSurfaceInteraction *first_interactions = NULL;
+    CcxSurfaceInteraction *second_interactions = NULL;
+    ccx_int first_interaction_count = 0;
+    ccx_int second_interaction_count = 0;
+    CcxContactStateStore contact_store;
     NlInitialStrainMap strain_map;
     int strain_map_ready = 0;
     int dist_active = 0;
@@ -849,6 +935,8 @@ int ccx_analyze_geometric_static_two_step(const CcxModel *model,
     ccx_int i;
     ccx_int j;
     int status;
+
+    ccx_contact_state_store_init(&contact_store);
 
     if (model == NULL || spec == NULL || first == NULL || second == NULL ||
         error == NULL) {
@@ -958,11 +1046,31 @@ int ccx_analyze_geometric_static_two_step(const CcxModel *model,
     first_spec.temperatures = spec->preload_temperatures;
     first_spec.temperature_count = spec->preload_temperature_count;
     first_spec.temperature_capacity = spec->preload_temperature_capacity;
+    status = ccx_analysis_build_step_interactions(
+        model, spec, 1, &first_interactions, &first_interaction_count, error);
+    if (status != CCX_OK) {
+        free(first_elements);
+        free(element_states);
+        free(prev_u);
+        free(prescribed_start);
+        if (strain_map_ready) {
+            nl_initial_strain_map_free(&strain_map);
+        }
+        ccx_contact_state_store_free(&contact_store);
+        return status;
+    }
+    first_model.interactions = first_interactions;
+    first_model.interaction_count = model->interaction_count;
+    first_model.interaction_capacity =
+        (first_interaction_count > 0) ? (size_t)first_interaction_count : 0;
     status = nl_run_analysis_step(
         &first_model, &first_spec, has_dist, definition, first, prev_u,
         &dist_active, &dist_force, NULL, NULL, NULL,
         spec->preload_element_changes, spec->preload_element_change_count,
-        &strain_map, error);
+        &strain_map, &contact_store, error);
+    ccx_analysis_free_step_interactions(first_interactions,
+                                        first_interaction_count);
+    first_interactions = NULL;
     free(first_elements);
     first_elements = NULL;
     if (status != CCX_OK) {
@@ -972,6 +1080,7 @@ int ccx_analyze_geometric_static_two_step(const CcxModel *model,
         if (strain_map_ready) {
             nl_initial_strain_map_free(&strain_map);
         }
+        ccx_contact_state_store_free(&contact_store);
         return status;
     }
     second_model = *model;
@@ -989,6 +1098,7 @@ int ccx_analyze_geometric_static_two_step(const CcxModel *model,
         if (strain_map_ready) {
             nl_initial_strain_map_free(&strain_map);
         }
+        ccx_contact_state_store_free(&contact_store);
         return error->code;
     }
     if (model->element_count > 0) {
@@ -1014,6 +1124,7 @@ int ccx_analyze_geometric_static_two_step(const CcxModel *model,
         if (strain_map_ready) {
             nl_initial_strain_map_free(&strain_map);
         }
+        ccx_contact_state_store_free(&contact_store);
         return error->code;
     }
     for (i = 0; i < second_model.load_count; ++i) {
@@ -1044,6 +1155,7 @@ int ccx_analyze_geometric_static_two_step(const CcxModel *model,
         if (strain_map_ready) {
             nl_initial_strain_map_free(&strain_map);
         }
+        ccx_contact_state_store_free(&contact_store);
         return error->code;
     }
     for (i = 0; i < second_model.dload_count; ++i) {
@@ -1079,12 +1191,37 @@ int ccx_analyze_geometric_static_two_step(const CcxModel *model,
     second_spec.output_step_number = 2;
     second_spec.step_time = spec->static_time_period;
     second_spec.nlgeom = 1;
+    status = ccx_analysis_build_step_interactions(
+        model, spec, 2, &second_interactions, &second_interaction_count,
+        error);
+    if (status != CCX_OK) {
+        free(second_elements);
+        free(element_states);
+        free(load_baseline);
+        free(dload_baseline);
+        free(prev_u);
+        free(prescribed_start);
+        if (strain_map_ready) {
+            nl_initial_strain_map_free(&strain_map);
+        }
+        ccx_contact_state_store_free(&contact_store);
+        return status;
+    }
+    second_model.interactions = second_interactions;
+    second_model.interaction_count = model->interaction_count;
+    second_model.interaction_capacity =
+        (second_interaction_count > 0)
+            ? (size_t)second_interaction_count
+            : 0;
     status = nl_run_analysis_step(
         &second_model, &second_spec, has_dist, definition, second, prev_u,
         &dist_active, &dist_force, load_baseline, prescribed_start,
         dload_baseline,
         spec->element_changes, spec->element_change_count, &strain_map,
-        error);
+        &contact_store, error);
+    ccx_analysis_free_step_interactions(second_interactions,
+                                        second_interaction_count);
+    second_interactions = NULL;
     free(second_elements);
     free(element_states);
     free(load_baseline);
@@ -1094,6 +1231,7 @@ int ccx_analyze_geometric_static_two_step(const CcxModel *model,
     if (strain_map_ready) {
         nl_initial_strain_map_free(&strain_map);
     }
+    ccx_contact_state_store_free(&contact_store);
     return status;
 }
 
@@ -1141,7 +1279,7 @@ int nl_analyze_dist_single_step(const CcxModel *model,
     }
     status = nl_run_analysis_step(
         model, spec, 1, definition, result, prev_u, &dist_active,
-        &dist_force, NULL, NULL, NULL, NULL, 0, NULL, error);
+        &dist_force, NULL, NULL, NULL, NULL, 0, NULL, NULL, error);
     free(prev_u);
     return status;
 }

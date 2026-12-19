@@ -19,3 +19,17 @@ for CASE in spring1 spring6 spring2 spring7; do
     python3 "$SCRIPT_DIR/compare_stage5_examples.py" "$CASE" \
         "$OFFICIAL_TEST_DIR/$CASE.dat.ref" "$OUTPUT_DIR/$CASE.dat"
 done
+
+# 阶段150：多步几何非线性接触延续与 *CHANGE SURFACE BEHAVIOR /
+# *CHANGE FRICTION 官方算例。
+for CASE in changesurfbeh changefric fricloop; do
+    OUTPUT_DIR="$PROJECT_DIR/tests/output/nlgeom/$CASE"
+    rm -rf "$OUTPUT_DIR"
+    mkdir -p "$OUTPUT_DIR"
+    (
+        cd "$OUTPUT_DIR"
+        "$CCX_C" "$OFFICIAL_TEST_DIR/$CASE.inp" > run.log
+    )
+    python3 "$SCRIPT_DIR/compare_nlgeom_contact_examples.py" "$CASE" \
+        "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
+done

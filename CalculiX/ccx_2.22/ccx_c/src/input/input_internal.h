@@ -223,6 +223,12 @@ typedef struct CcxParserState {
     ccx_int active_surface;                               /* 当前 *SURFACE 索引，无则为 -1。 */
     ccx_int active_interaction;                           /* 当前接触相互作用索引，无则为 -1。 */
     int surface_behavior_mode;                            /* 当前 *SURFACE BEHAVIOR：1 线性，2 HARD，3 指数，4 TIED，5 TABULAR。 */
+    int contact_change_kind;                              /* 当前 *CHANGE 接触变更：0 无，1 行为，2 摩擦。 */
+    int contact_change_stage;                             /* 接触变更阶段：0 等待数据关键字，1 读取数据块。 */
+    ccx_int contact_change_interaction;                   /* 接触变更目标相互作用索引。 */
+    int contact_change_step;                              /* 接触变更生效分析步号。 */
+    CcxContactBehaviorChange contact_change_scratch;      /* 当前接触变更暂存记录。 */
+    size_t contact_change_tabular_capacity;               /* 当前接触变更暂存表格容量。 */
     double contact_damping_tangent_fraction;              /* 当前 *CONTACT DAMPING 的 TANGENTFRACTION 值。 */
     char contact_interaction[CCX_NAME_MAX];                /* 当前接触对引用的相互作用名。 */
     int contact_pair_type;                                 /* 当前接触对类型：1 节点面，2 面面。 */
@@ -514,6 +520,12 @@ int handle_surface(CcxParserState *state, const CcxKeyword *keyword);
 int handle_surface_interaction(CcxParserState *state, const CcxKeyword *keyword);
 int handle_surface_behavior(CcxParserState *state, const CcxKeyword *keyword);
 int handle_friction(CcxParserState *state, const CcxKeyword *keyword);
+int handle_change_surface_behavior(CcxParserState *state,
+                                   const CcxKeyword *keyword);
+int handle_change_friction(CcxParserState *state,
+                           const CcxKeyword *keyword);
+int finish_contact_behavior_change(CcxParserState *state, size_t line);
+void input_contact_change_reset(CcxParserState *state);
 int handle_contact_damping(CcxParserState *state, const CcxKeyword *keyword);
 int handle_contact_pair(CcxParserState *state, const CcxKeyword *keyword);
 int handle_clearance(CcxParserState *state, const CcxKeyword *keyword);

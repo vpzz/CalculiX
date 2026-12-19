@@ -139,6 +139,152 @@ int parse_surface_data(CcxParserState *state, char *fields[], int count)
 }
 
 /*
+ * 解析 *CHANGE SURFACE BEHAVIOR 后续 *SURFACE BEHAVIOR 的数据行并写入
+ * 解析器暂存接触变更记录。参数规则与首次定义 *SURFACE BEHAVIOR 完全一致。
+ * state：解析器状态；fields：数据字段；count：字段数量。
+ * 返回值：成功返回 CCX_OK，否则返回错误码。
+ */
+static int parse_surface_behavior_change_data(CcxParserState *state,
+                                              char *fields[], int count)
+{
+    CcxContactBehaviorChange *change = &state->contact_change_scratch;
+    double c0;
+    double p0;
+    double stiffness;
+    double tension;
+    double c0_value;
+    double pressure;
+    double overclosure;
+
+    if (state->surface_behavior_mode == 2) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=HARD "
+                      "不接受数据行");
+        return state->error->code;
+    }
+    if (state->surface_behavior_mode == 4) {
+        if (count < 1 || count > 3 ||
+            !ccx_parse_double(fields[0], &stiffness) ||
+            !isfinite(stiffness) || !(stiffness > 0.0)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=TIED "
+                          "需要正法向刚度及可选大间隙张拉值和 c0 系数");
+            return state->error->code;
+        }
+        if (count >= 2 &&
+            (!ccx_parse_double(fields[1], &tension) ||
+             !isfinite(tension) || !(tension > 0.0))) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=TIED "
+                          "第二字段大间隙张拉值必须为正的有限数");
+            return state->error->code;
+        }
+        if (count == 3 &&
+            (!ccx_parse_double(fields[2], &c0_value) ||
+             !isfinite(c0_value) || !(c0_value > 0.0))) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=TIED "
+                          "第三字段 c0 系数必须为正的有限数");
+            return state->error->code;
+        }
+        change->normal_stiffness = stiffness;
+        return CCX_OK;
+    }
+    if (state->surface_behavior_mode == 5) {
+        CcxContactTabularPoint *points;
+        size_t new_capacity;
+        double previous = 0.0;
+
+        if (count != 2 || !ccx_parse_double(fields[0], &pressure) ||
+            !ccx_parse_double(fields[1], &overclosure) ||
+            !isfinite(pressure) || !isfinite(overclosure)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=TABULAR "
+                          "每行需要且只能给出压力和过盈量两个有限数");
+            return state->error->code;
+        }
+        if (change->tabular_count > 0) {
+            previous = change->tabular_points[
+                change->tabular_count - 1].overclosure;
+            if (!(overclosure > previous + 1.0e-10)) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "表格接触过盈量必须严格递增且相邻间隔大于"
+                              " 1e-10");
+                return state->error->code;
+            }
+        }
+        if ((size_t)change->tabular_count ==
+            state->contact_change_tabular_capacity) {
+            new_capacity = (state->contact_change_tabular_capacity == 0)
+                               ? 8
+                               : state->contact_change_tabular_capacity * 2;
+            points = (CcxContactTabularPoint *)realloc(
+                change->tabular_points,
+                new_capacity * sizeof(*points));
+            if (points == NULL) {
+                ccx_error_set(state->error, CCX_ERR_MEMORY, state->line,
+                              "分配接触变更表格点失败");
+                return state->error->code;
+            }
+            change->tabular_points = points;
+            state->contact_change_tabular_capacity = new_capacity;
+        }
+        change->tabular_points[change->tabular_count].overclosure =
+            overclosure;
+        change->tabular_points[change->tabular_count].pressure = pressure;
+        ++change->tabular_count;
+        return CCX_OK;
+    }
+    if (state->surface_behavior_mode == 3) {
+        if (count != 2 || !ccx_parse_double(fields[0], &c0) ||
+            !ccx_parse_double(fields[1], &p0) ||
+            !(c0 > 0.0) || !(p0 > 0.0)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=EXPONENTIAL "
+                          "需要正的 c0 和 p0");
+            return state->error->code;
+        }
+        change->exponential_c0 = c0;
+        change->exponential_p0 = p0;
+        return CCX_OK;
+    }
+    if (count < 1 || count > 3 ||
+        !ccx_parse_double(fields[0], &stiffness) ||
+        !isfinite(stiffness) || !(stiffness > 0.0)) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR "
+                      "需要正法向刚度及可选的大间隙张拉值和 c0 系数");
+        return state->error->code;
+    }
+    change->normal_stiffness = stiffness;
+    change->linear_tension = 0.0;
+    change->linear_c0 = 0.0;
+    change->linear_extended = 0;
+    if (count >= 2) {
+        if (!ccx_parse_double(fields[1], &tension) ||
+            !isfinite(tension) || !(tension > 0.0)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR "
+                          "第二字段大间隙张拉值必须为正的有限数");
+            return state->error->code;
+        }
+        c0_value = 1.0e-3;
+        if (count == 3 &&
+            (!ccx_parse_double(fields[2], &c0_value) ||
+             !isfinite(c0_value) || !(c0_value > 0.0))) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR "
+                          "第三字段 c0 系数必须为正的有限数");
+            return state->error->code;
+        }
+        change->linear_tension = tension;
+        change->linear_c0 = c0_value;
+        change->linear_extended = 1;
+    }
+    return CCX_OK;
+}
+
+/*
  * 解析 *SURFACE BEHAVIOR 的数据行：LINEAR 读取正法向刚度及可选张拉值和
  * c0 系数，EXPONENTIAL 读取正的 c0 和 p0，TABULAR 每行读取压力和过盈量，
  * TIED 读取可选的正法向刚度，HARD 不接受数据行。
@@ -156,6 +302,11 @@ int parse_surface_behavior_data(CcxParserState *state, char *fields[],
     double pressure;
     double overclosure;
     int status;
+
+    if (state->contact_change_kind == CCX_CONTACT_CHANGE_BEHAVIOR &&
+        state->contact_change_stage == 1) {
+        return parse_surface_behavior_change_data(state, fields, count);
+    }
 
     if (state->surface_behavior_mode == 2) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
@@ -268,6 +419,27 @@ int parse_friction_data(CcxParserState *state, char *fields[], int count)
     double coefficient;
     double stiffness = 0.0;
     int status;
+
+    if (state->contact_change_kind == CCX_CONTACT_CHANGE_FRICTION &&
+        state->contact_change_stage == 1) {
+        if (count < 1 || count > 2 ||
+            !ccx_parse_double(fields[0], &coefficient) ||
+            !(coefficient > 0.0)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*FRICTION 需要摩擦系数和可选切向罚刚度");
+            return state->error->code;
+        }
+        if (count == 2 &&
+            (!ccx_parse_double(fields[1], &stiffness) || stiffness < 0.0)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*FRICTION 切向罚刚度必须为非负数");
+            return state->error->code;
+        }
+        state->contact_change_scratch.friction_defined = 1;
+        state->contact_change_scratch.friction_coefficient = coefficient;
+        state->contact_change_scratch.friction_stiffness = stiffness;
+        return CCX_OK;
+    }
 
     if (count < 1 || count > 2 ||
         !ccx_parse_double(fields[0], &coefficient) ||
@@ -601,6 +773,61 @@ int handle_surface_behavior(CcxParserState *state,
     const char *behavior;
     int status;
 
+    if (state->contact_change_kind == CCX_CONTACT_CHANGE_BEHAVIOR &&
+        state->contact_change_stage == 0) {
+        CcxContactBehaviorChange *change =
+            &state->contact_change_scratch;
+
+        if (!state->spec->has_step || state->spec->step_closed) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*SURFACE BEHAVIOR 必须位于未结束的 *STEP 内");
+            return state->error->code;
+        }
+        status = validate_options(keyword, allowed,
+                                  sizeof(allowed) / sizeof(allowed[0]),
+                                  state);
+        if (status != CCX_OK) {
+            return status;
+        }
+        behavior = find_option(keyword, "PRESSURE-OVERCLOSURE");
+        if (behavior == NULL ||
+            (!ccx_names_equal(behavior, "LINEAR") &&
+             !ccx_names_equal(behavior, "HARD") &&
+             !ccx_names_equal(behavior, "EXPONENTIAL") &&
+             !ccx_names_equal(behavior, "TIED") &&
+             !ccx_names_equal(behavior, "TABULAR"))) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*SURFACE BEHAVIOR 只支持 "
+                          "PRESSURE-OVERCLOSURE=LINEAR、HARD、EXPONENTIAL、"
+                          "TIED 或 TABULAR");
+            return state->error->code;
+        }
+        memset(change, 0, sizeof(*change));
+        change->kind = CCX_CONTACT_CHANGE_BEHAVIOR;
+        change->step_number = state->contact_change_step;
+        change->interaction_index = state->contact_change_interaction;
+        change->behavior_defined = 1;
+        if (ccx_names_equal(behavior, "LINEAR")) {
+            state->surface_behavior_mode = 1;
+            change->behavior_linear = 1;
+        } else if (ccx_names_equal(behavior, "HARD")) {
+            state->surface_behavior_mode = 2;
+            change->behavior_hard = 1;
+        } else if (ccx_names_equal(behavior, "EXPONENTIAL")) {
+            state->surface_behavior_mode = 3;
+            change->behavior_exponential = 1;
+        } else if (ccx_names_equal(behavior, "TABULAR")) {
+            state->surface_behavior_mode = 5;
+            change->behavior_tabular = 1;
+        } else {
+            state->surface_behavior_mode = 4;
+            change->behavior_tied = 1;
+        }
+        state->contact_change_stage = 1;
+        begin_block(state, BLOCK_SURFACE_BEHAVIOR);
+        return CCX_OK;
+    }
+
     if (state->spec->has_step) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*SURFACE BEHAVIOR 必须位于 *STEP 之前");
@@ -683,6 +910,27 @@ int handle_friction(CcxParserState *state,
                            const CcxKeyword *keyword)
 {
     int status;
+
+    if (state->contact_change_kind == CCX_CONTACT_CHANGE_FRICTION &&
+        state->contact_change_stage == 0) {
+        if (!state->spec->has_step || state->spec->step_closed) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*FRICTION 必须位于未结束的 *STEP 内");
+            return state->error->code;
+        }
+        status = validate_options(keyword, NULL, 0, state);
+        if (status != CCX_OK) {
+            return status;
+        }
+        state->contact_change_scratch.kind =
+            CCX_CONTACT_CHANGE_FRICTION;
+        state->contact_change_scratch.friction_defined = 0;
+        state->contact_change_scratch.friction_coefficient = 0.0;
+        state->contact_change_scratch.friction_stiffness = 0.0;
+        state->contact_change_stage = 1;
+        begin_block(state, BLOCK_FRICTION);
+        return CCX_OK;
+    }
 
     if (state->spec->has_step) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,

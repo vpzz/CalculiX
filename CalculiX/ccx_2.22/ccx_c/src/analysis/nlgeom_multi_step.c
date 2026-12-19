@@ -346,6 +346,9 @@ int ccx_analyze_geometric_static_multi_step(const CcxModel *model,
     int strain_map_ready = 0;
     int dist_active = 0;
     double dist_force = 0.0;
+    CcxSurfaceInteraction *step_interactions = NULL;
+    ccx_int step_interaction_count = 0;
+    CcxContactStateStore contact_store;
     int step;
     int status;
 
@@ -362,6 +365,7 @@ int ccx_analyze_geometric_static_multi_step(const CcxModel *model,
                       "多步几何非线性静力序列只支持四步或五步");
         return error->code;
     }
+    ccx_contact_state_store_init(&contact_store);
     status = nl_validate_nlgeom_sequence_model(model, spec, step_count,
                                                error);
     if (status != CCX_OK) {
@@ -520,11 +524,29 @@ int ccx_analyze_geometric_static_multi_step(const CcxModel *model,
                 break;
             }
         }
+        status = ccx_analysis_build_step_interactions(
+            model, spec, step + 1, &step_interactions,
+            &step_interaction_count, error);
+        if (status != CCX_OK) {
+            free(elements);
+            elements = NULL;
+            break;
+        }
+        step_model.interactions = step_interactions;
+        step_model.interaction_count = model->interaction_count;
+        step_model.interaction_capacity =
+            (step_interaction_count > 0)
+                ? (size_t)step_interaction_count
+                : 0;
         status = nl_run_analysis_step(
             &step_model, &step_spec, has_dist, definition, results[step],
             prev_u, &dist_active, &dist_force, load_baseline,
             prescribed_start, dload_baseline, view->changes,
-            view->change_count, &strain_map, error);
+            view->change_count, &strain_map, &contact_store, error);
+        ccx_analysis_free_step_interactions(step_interactions,
+                                            step_interaction_count);
+        step_interactions = NULL;
+        step_interaction_count = 0;
         free(elements);
         elements = NULL;
         free(load_baseline);
@@ -543,6 +565,9 @@ int ccx_analyze_geometric_static_multi_step(const CcxModel *model,
     free(prescribed_start);
     free(prev_u);
     free(element_states);
+    ccx_analysis_free_step_interactions(step_interactions,
+                                        step_interaction_count);
+    ccx_contact_state_store_free(&contact_store);
     if (strain_map_ready) {
         nl_initial_strain_map_free(&strain_map);
     }

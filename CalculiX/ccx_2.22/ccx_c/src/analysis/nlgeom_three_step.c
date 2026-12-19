@@ -184,11 +184,20 @@ int ccx_analyze_geometric_static_three_step(const CcxModel *model,
     double *prescribed_start = NULL;
     unsigned char *element_states = NULL;
     CcxElement *elements = NULL;
+    CcxSurfaceInteraction *first_interactions = NULL;
+    CcxSurfaceInteraction *second_interactions = NULL;
+    CcxSurfaceInteraction *third_interactions = NULL;
+    ccx_int first_interaction_count = 0;
+    ccx_int second_interaction_count = 0;
+    ccx_int third_interaction_count = 0;
+    CcxContactStateStore contact_store;
     NlInitialStrainMap strain_map;
     int dist_active = 0;
     double dist_force = 0.0;
     size_t element_count;
     int status;
+
+    ccx_contact_state_store_init(&contact_store);
 
     if (model == NULL || spec == NULL || first == NULL || second == NULL ||
         third == NULL || error == NULL) {
@@ -291,11 +300,23 @@ int ccx_analyze_geometric_static_three_step(const CcxModel *model,
     first_spec.temperatures = spec->preload_temperatures;
     first_spec.temperature_count = spec->preload_temperature_count;
     first_spec.temperature_capacity = spec->preload_temperature_capacity;
+    status = ccx_analysis_build_step_interactions(
+        model, spec, 1, &first_interactions, &first_interaction_count, error);
+    if (status != CCX_OK) {
+        goto cleanup;
+    }
+    first_model.interactions = first_interactions;
+    first_model.interaction_count = model->interaction_count;
+    first_model.interaction_capacity =
+        (first_interaction_count > 0) ? (size_t)first_interaction_count : 0;
     status = nl_run_analysis_step(
         &first_model, &first_spec, has_dist, definition, first, prev_u,
         &dist_active, &dist_force, NULL, NULL, NULL,
         spec->preload_element_changes, spec->preload_element_change_count,
-        &strain_map, error);
+        &strain_map, &contact_store, error);
+    ccx_analysis_free_step_interactions(first_interactions,
+                                        first_interaction_count);
+    first_interactions = NULL;
     free(elements);
     elements = NULL;
     if (status != CCX_OK) {
@@ -348,6 +369,18 @@ int ccx_analyze_geometric_static_three_step(const CcxModel *model,
     second_spec.temperatures = spec->second_temperatures;
     second_spec.temperature_count = spec->second_temperature_count;
     second_spec.temperature_capacity = spec->second_temperature_capacity;
+    status = ccx_analysis_build_step_interactions(
+        model, spec, 2, &second_interactions, &second_interaction_count,
+        error);
+    if (status != CCX_OK) {
+        goto cleanup;
+    }
+    second_model.interactions = second_interactions;
+    second_model.interaction_count = model->interaction_count;
+    second_model.interaction_capacity =
+        (second_interaction_count > 0)
+            ? (size_t)second_interaction_count
+            : 0;
     status = three_step_build_load_baseline(
         second_model.loads, second_model.load_count, spec->preload_loads,
         spec->preload_load_count, &load_baseline, error);
@@ -372,7 +405,10 @@ int ccx_analyze_geometric_static_three_step(const CcxModel *model,
         &dist_active, &dist_force, load_baseline, prescribed_start,
         dload_baseline,
         spec->second_element_changes, spec->second_element_change_count,
-        &strain_map, error);
+        &strain_map, &contact_store, error);
+    ccx_analysis_free_step_interactions(second_interactions,
+                                        second_interaction_count);
+    second_interactions = NULL;
     free(elements);
     elements = NULL;
     free(load_baseline);
@@ -404,6 +440,16 @@ int ccx_analyze_geometric_static_three_step(const CcxModel *model,
     third_spec.output_step_number = 3;
     third_spec.nlgeom = 1;
     third_spec.step_time = spec->static_time_period;
+    status = ccx_analysis_build_step_interactions(
+        model, spec, 3, &third_interactions, &third_interaction_count,
+        error);
+    if (status != CCX_OK) {
+        goto cleanup;
+    }
+    third_model.interactions = third_interactions;
+    third_model.interaction_count = model->interaction_count;
+    third_model.interaction_capacity =
+        (third_interaction_count > 0) ? (size_t)third_interaction_count : 0;
     status = three_step_build_load_baseline(
         third_model.loads, third_model.load_count, spec->second_loads,
         spec->second_load_count, &load_baseline, error);
@@ -428,9 +474,19 @@ int ccx_analyze_geometric_static_three_step(const CcxModel *model,
         &dist_active, &dist_force, load_baseline, prescribed_start,
         dload_baseline,
         spec->element_changes, spec->element_change_count, &strain_map,
-        error);
+        &contact_store, error);
+    ccx_analysis_free_step_interactions(third_interactions,
+                                        third_interaction_count);
+    third_interactions = NULL;
 
 cleanup:
+    ccx_analysis_free_step_interactions(first_interactions,
+                                        first_interaction_count);
+    ccx_analysis_free_step_interactions(second_interactions,
+                                        second_interaction_count);
+    ccx_analysis_free_step_interactions(third_interactions,
+                                        third_interaction_count);
+    ccx_contact_state_store_free(&contact_store);
     free(elements);
     free(load_baseline);
     free(dload_baseline);

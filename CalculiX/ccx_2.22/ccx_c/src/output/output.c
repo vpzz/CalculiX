@@ -366,6 +366,12 @@ void apply_print_snapshot(CcxAnalysisSpec *target,
            sizeof(target->el_file_elset));
     memcpy(target->el_file_nset, snapshot->el_file_nset,
            sizeof(target->el_file_nset));
+    target->contact_file_cdisp = snapshot->contact_file_cdisp;
+    target->contact_file_cstress = snapshot->contact_file_cstress;
+    target->contact_file_cels = snapshot->contact_file_cels;
+    target->contact_file_frequency = snapshot->contact_file_frequency;
+    memcpy(target->contact_file_nset, snapshot->contact_file_nset,
+           sizeof(target->contact_file_nset));
     target->node_print_frequency = snapshot->node_print_frequency;
     target->el_print_frequency = snapshot->el_print_frequency;
     memcpy(target->node_print_nset, snapshot->node_print_nset,
@@ -720,52 +726,58 @@ static int write_cvg_geometric_three_step_file(
 void inherit_two_step_file_requests(CcxAnalysisSpec *second,
                                            const CcxAnalysisSpec *first)
 {
-    int second_has_file =
+    int node_file_has =
         second->node_file_u || second->node_file_rot ||
         second->node_file_nt || second->node_file_rf ||
-        second->node_file_pu || second->node_file_v ||
+        second->node_file_pu || second->node_file_v;
+    int el_file_has =
         second->el_file_s || second->el_file_section_forces ||
         second->el_file_e || second->el_file_the || second->el_file_me ||
         second->el_file_phs || second->el_file_peeq ||
         second->el_file_sdv || second->el_file_noe ||
-        second->el_file_ener ||
+        second->el_file_ener;
+    int contact_file_has =
+        (second->contact_file_frequency == 0.0) ||
         (second->contact_file_frequency != 0.0 &&
          (second->contact_file_cdisp || second->contact_file_cstress ||
           second->contact_file_cels));
 
-    if (second_has_file) {
-        return;
+    if (!node_file_has) {
+        second->node_file_u = first->node_file_u;
+        second->node_file_rot = first->node_file_rot;
+        second->node_file_nt = first->node_file_nt;
+        second->node_file_rf = first->node_file_rf;
+        second->node_file_pu = first->node_file_pu;
+        second->node_file_v = first->node_file_v;
+        second->node_file_frequency = first->node_file_frequency;
+        memcpy(second->node_file_nset, first->node_file_nset,
+               sizeof(second->node_file_nset));
     }
-    second->node_file_u = first->node_file_u;
-    second->node_file_rot = first->node_file_rot;
-    second->node_file_nt = first->node_file_nt;
-    second->node_file_rf = first->node_file_rf;
-    second->node_file_pu = first->node_file_pu;
-    second->node_file_v = first->node_file_v;
-    second->node_file_frequency = first->node_file_frequency;
-    memcpy(second->node_file_nset, first->node_file_nset,
-           sizeof(second->node_file_nset));
-    second->el_file_s = first->el_file_s;
-    second->el_file_section_forces = first->el_file_section_forces;
-    second->el_file_e = first->el_file_e;
-    second->el_file_the = first->el_file_the;
-    second->el_file_me = first->el_file_me;
-    second->el_file_phs = first->el_file_phs;
-    second->el_file_peeq = first->el_file_peeq;
-    second->el_file_sdv = first->el_file_sdv;
-    second->el_file_noe = first->el_file_noe;
-    second->el_file_ener = first->el_file_ener;
-    second->el_file_frequency = first->el_file_frequency;
-    memcpy(second->el_file_elset, first->el_file_elset,
-           sizeof(second->el_file_elset));
-    memcpy(second->el_file_nset, first->el_file_nset,
-           sizeof(second->el_file_nset));
-    second->contact_file_cdisp = first->contact_file_cdisp;
-    second->contact_file_cstress = first->contact_file_cstress;
-    second->contact_file_cels = first->contact_file_cels;
-    second->contact_file_frequency = first->contact_file_frequency;
-    memcpy(second->contact_file_nset, first->contact_file_nset,
-           sizeof(second->contact_file_nset));
+    if (!el_file_has) {
+        second->el_file_s = first->el_file_s;
+        second->el_file_section_forces = first->el_file_section_forces;
+        second->el_file_e = first->el_file_e;
+        second->el_file_the = first->el_file_the;
+        second->el_file_me = first->el_file_me;
+        second->el_file_phs = first->el_file_phs;
+        second->el_file_peeq = first->el_file_peeq;
+        second->el_file_sdv = first->el_file_sdv;
+        second->el_file_noe = first->el_file_noe;
+        second->el_file_ener = first->el_file_ener;
+        second->el_file_frequency = first->el_file_frequency;
+        memcpy(second->el_file_elset, first->el_file_elset,
+               sizeof(second->el_file_elset));
+        memcpy(second->el_file_nset, first->el_file_nset,
+               sizeof(second->el_file_nset));
+    }
+    if (!contact_file_has) {
+        second->contact_file_cdisp = first->contact_file_cdisp;
+        second->contact_file_cstress = first->contact_file_cstress;
+        second->contact_file_cels = first->contact_file_cels;
+        second->contact_file_frequency = first->contact_file_frequency;
+        memcpy(second->contact_file_nset, first->contact_file_nset,
+               sizeof(second->contact_file_nset));
+    }
 }
 
 /*

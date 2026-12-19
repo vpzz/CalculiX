@@ -303,6 +303,11 @@ typedef struct CcxPreloadPrintSpec {
     int el_file_frequency;                      /* 预载步 *EL FILE 输出频率。 */
     char el_file_elset[CCX_NAME_MAX];           /* 预载步 *EL FILE 单元集合过滤。 */
     char el_file_nset[CCX_NAME_MAX];            /* 预载步 *EL FILE 节点集合过滤。 */
+    int contact_file_cdisp;                     /* 预载步 *CONTACT FILE 接触位移请求。 */
+    int contact_file_cstress;                   /* 预载步 *CONTACT FILE 接触应力请求。 */
+    int contact_file_cels;                      /* 预载步 *CONTACT FILE 接触弹簧能量请求。 */
+    double contact_file_frequency;              /* 预载步 *CONTACT FILE 输出频率。 */
+    char contact_file_nset[CCX_NAME_MAX];       /* 预载步 *CONTACT FILE 节点集合过滤。 */
     double node_print_frequency;                /* 预载步节点打印频率。 */
     double el_print_frequency;                  /* 预载步单元打印频率。 */
     char node_print_nset[CCX_NAME_MAX];         /* 预载步节点打印集合。 */
@@ -404,6 +409,43 @@ typedef struct CcxElementChange {
 } CcxElementChange;
 
 /*
+ * 接触相互作用行为/摩擦跨步变更记录类型编号。
+ * 1 表示 *CHANGE SURFACE BEHAVIOR，2 表示 *CHANGE FRICTION。
+ */
+#define CCX_CONTACT_CHANGE_BEHAVIOR 1
+#define CCX_CONTACT_CHANGE_FRICTION 2
+
+/*
+ * *CHANGE SURFACE BEHAVIOR / *CHANGE FRICTION 的步内参数变更记录。
+ * step_number 为变更生效的 1 基分析步号；interaction_index 指向模型相互
+ * 作用数组；kind 为变更类型。behavior 部分保存整组压力-过盈关系参数与
+ * 表格点深拷贝，friction 部分保存摩擦系数与切向罚刚度。记录在后续分析步
+ * 中持续生效，直到同一类型被再次修改。
+ */
+typedef struct CcxContactBehaviorChange {
+    int kind;                           /* 变更类型：行为 1，摩擦 2。 */
+    int step_number;                    /* 生效分析步号（1 基）。 */
+    ccx_int interaction_index;          /* 模型相互作用数组索引。 */
+    int behavior_defined;               /* 是否定义压力-过盈关系。 */
+    int behavior_linear;                /* 1 表示线性关系。 */
+    int behavior_hard;                  /* 1 表示 HARD 关系。 */
+    int behavior_exponential;           /* 1 表示指数关系。 */
+    int behavior_tied;                  /* 1 表示 TIED 关系。 */
+    int behavior_tabular;               /* 1 表示表格关系。 */
+    double normal_stiffness;            /* 法向罚刚度。 */
+    double linear_tension;              /* 线性扩展大间隙张拉值。 */
+    double linear_c0;                   /* 线性扩展 c0 系数。 */
+    int linear_extended;                /* 1 表示线性扩展字段已给出。 */
+    double exponential_c0;              /* 指数关系 c0。 */
+    double exponential_p0;              /* 指数关系 p0。 */
+    CcxContactTabularPoint *tabular_points; /* 表格点数组深拷贝。 */
+    ccx_int tabular_count;              /* 表格点数量。 */
+    int friction_defined;               /* 是否定义摩擦。 */
+    double friction_coefficient;        /* 摩擦系数。 */
+    double friction_stiffness;          /* 切向罚刚度。 */
+} CcxContactBehaviorChange;
+
+/*
  * 第四/第五分析步之前的几何非线性静力步快照（第 3、第 4 步）。
  * 保存该步的增量控制参数、载荷/分布载荷/温度、方程与位移约束、输出请求
  * 以及元素模型变更记录，供四步或五步连续 NLGEOM 静力序列逐步恢复。
@@ -474,6 +516,9 @@ typedef struct CcxAnalysisSpec {
     CcxContactPairChange *contact_pair_changes; /* 当前步接触对模型变更记录数组。 */
     ccx_int contact_pair_change_count;          /* 当前步接触对模型变更记录数量。 */
     size_t contact_pair_change_capacity;        /* 接触对模型变更记录数组容量。 */
+    CcxContactBehaviorChange *contact_behavior_changes; /* 接触行为/摩擦步变更记录数组。 */
+    ccx_int contact_behavior_change_count;      /* 接触行为/摩擦步变更记录数量。 */
+    size_t contact_behavior_change_capacity;    /* 接触行为/摩擦变更记录容量。 */
     CcxElementChange *element_changes;          /* 当前步元素模型变更记录数组。 */
     ccx_int element_change_count;               /* 当前步元素模型变更记录数量。 */
     size_t element_change_capacity;             /* 当前步元素模型变更记录容量。 */
@@ -830,6 +875,16 @@ void ccx_analysis_spec_clear_contact_changes(CcxAnalysisSpec *spec);
 int ccx_analysis_spec_append_contact_change(CcxAnalysisSpec *spec,
                                             ccx_int pair_index, int disabled,
                                             CcxError *error);
+void ccx_analysis_spec_clear_contact_behavior_changes(CcxAnalysisSpec *spec);
+int ccx_analysis_spec_append_contact_behavior_change(
+    CcxAnalysisSpec *spec, const CcxContactBehaviorChange *change,
+    CcxError *error);
+int ccx_analysis_build_step_interactions(
+    const CcxModel *model, const CcxAnalysisSpec *spec, int step_number,
+    CcxSurfaceInteraction **interactions, ccx_int *interaction_count,
+    CcxError *error);
+void ccx_analysis_free_step_interactions(
+    CcxSurfaceInteraction *interactions, ccx_int interaction_count);
 void ccx_analysis_spec_clear_element_changes(CcxAnalysisSpec *spec);
 int ccx_analysis_spec_append_element_change(CcxAnalysisSpec *spec,
                                             ccx_int element_index,

@@ -71,6 +71,7 @@ COMMON_SOURCES = \
 	src/contact/contact_area.c \
 	src/contact/contact_geometry_dim.c \
 	src/contact/contact_surface.c \
+	src/contact/contact_state.c \
 	src/analysis/dynamics.c \
 	src/analysis/dynamics_system.c \
 	src/analysis/dynamics_contact.c \
@@ -113,6 +114,7 @@ COMMON_SOURCES = \
 	src/analysis/nlgeom_three_step.c \
 	src/analysis/nlgeom_multi_step.c \
 	src/analysis/nlgeom_initial_strain.c \
+	src/analysis/contact_change.c \
 	src/input/input.c \
 	src/input/input_mesh.c \
 	src/input/input_material.c \
@@ -129,6 +131,7 @@ COMMON_SOURCES = \
 	src/input/input_equation.c \
 	src/input/input_mpc.c \
 	src/input/input_contact.c \
+	src/input/input_contact_change.c \
 	src/input/input_model_change.c \
 	src/input/input_coupling.c \
 	src/input/input_rigid.c \
@@ -228,6 +231,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_stage147.c \
 	tests/core/test_core_stage148.c \
 	tests/core/test_core_stage149.c \
+	tests/core/test_core_stage150.c \
 	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_HEADER = tests/solids/test_solids_common.h
@@ -345,6 +349,7 @@ NLGEOM_TEST_SOURCES = \
 	tests/nlgeom/test_nlgeom_stage146.c \
 	tests/nlgeom/test_nlgeom_stage147.c \
 	tests/nlgeom/test_nlgeom_stage148.c \
+	tests/nlgeom/test_nlgeom_stage150.c \
 	tests/nlgeom/test_nlgeom_main.c
 NLGEOM_TEST_BIN = $(TEST_DIR)/test_nlgeom
 MATERIAL_TEST_HEADER = tests/material/test_material_common.h

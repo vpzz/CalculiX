@@ -245,5 +245,9 @@ void test_stage147_three_step_stress_free(void);
 void test_stage147_three_step_rejections(void);
 void test_stage148_five_step_mech_fixed_op(void);
 void test_stage148_four_step_add_dload_rejections(void);
+void test_stage150_change_friction_solve(void);
+void test_stage150_change_behavior_tied_linear(void);
+void test_stage150_equation_contact_solve(void);
+void test_stage150_solver_rejections(void);
 
 #endif /* TEST_NLGEOM_COMMON_H */

@@ -199,7 +199,8 @@ int nl_run_analysis_step(
     const double *load_baseline, const double *prescribed_start,
     const double *dload_baseline,
     const CcxElementChange *changes, ccx_int change_count,
-    NlInitialStrainMap *strain_map, CcxError *error);
+    NlInitialStrainMap *strain_map, CcxContactStateStore *contact_store,
+    CcxError *error);
 int nl_validate_nlgeom_sequence_model(const CcxModel *model,
                                       const CcxAnalysisSpec *spec,
                                       int step_count, CcxError *error);

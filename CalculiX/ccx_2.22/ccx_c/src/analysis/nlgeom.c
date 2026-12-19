@@ -557,6 +557,45 @@ static int nl_validate_geometry(const CcxModel *model,
 }
 
 /*
+ * 判断多点约束方程项是否引用了带非零指定位移的固定自由度。
+ * model：模型。返回值：存在此类引用返回 1，否则返回 0。用于仅在确实
+ * 存在非零指定位移与用户方程组合冲突时拒绝计算。
+ */
+static int nl_equations_use_nonzero_prescribed(const CcxModel *model)
+{
+    ccx_int i;
+
+    if (model == NULL) {
+        return 0;
+    }
+    for (i = 0; i < model->equation_count; ++i) {
+        const CcxMpcEquation *equation = &model->equations[i];
+        int t;
+
+        for (t = 0; t < equation->term_count; ++t) {
+            const CcxMpcTerm *term = &equation->terms[t];
+            size_t c;
+
+            for (c = 0; c < (size_t)model->constraint_count; ++c) {
+                const CcxConstraint *constraint = &model->constraints[c];
+                int dof = term->dof - 1;
+
+                if (dof < 0 || dof > 5) {
+                    continue;
+                }
+                if (constraint->node_index == term->node_index &&
+                    (constraint->dof_mask &
+                     (1U << (unsigned int)dof)) != 0 &&
+                    constraint->prescribed[dof] != 0.0) {
+                    return 1;
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+/*
  * 释放几何非线性求解工作区拥有的全部数组并清零。
  * workspace：待释放工作区。
  */
@@ -813,6 +852,8 @@ int nl_workspace_init(CcxNlWorkspace *workspace, const CcxModel *model,
     }
     if (!model->pretension.defined && model->equation_count > 0 &&
         ccx_model_has_nonzero_constraint(model) &&
+        !(model->contact_pair_count > 0 &&
+          !nl_equations_use_nonzero_prescribed(model)) &&
         !(spec->nlgeom && (model->rigid_body_count > 0 ||
                            model->mpc_definition_count > 0))) {
         free(dep_equation);

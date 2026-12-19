@@ -5,6 +5,7 @@
 #include "output_internal.h"
 #include "contact.h"
 #include "element.h"
+#include <math.h>
 
 /*
  * 写出 FRD 网格节点块、单元块和材料表头。
@@ -879,6 +880,161 @@ static int frd_contact_any_s2s(const CcxStaticResult *result)
 }
 
 /*
+ * 按旧程序面面接触输出约定由主面法向构造局部切向基：
+ * 优先取整体 x 轴在切平面上的投影，法向几乎沿 x 轴时改用整体 z 轴投影；
+ * t2 = normal × t1。
+ * normal：单位主面法向；t1、t2：输出单位正交切向向量。
+ */
+static void frd_reference_contact_basis(const double normal[3],
+                                        double t1[3], double t2[3])
+{
+    double length;
+    int a;
+
+    if (1.0 - fabs(normal[0]) < 1.5231e-6) {
+        t1[0] = -normal[2] * normal[0];
+        t1[1] = -normal[2] * normal[1];
+        t1[2] = 1.0 - normal[2] * normal[2];
+    } else {
+        t1[0] = 1.0 - normal[0] * normal[0];
+        t1[1] = -normal[0] * normal[1];
+        t1[2] = -normal[0] * normal[2];
+    }
+    length = sqrt(t1[0] * t1[0] + t1[1] * t1[1] + t1[2] * t1[2]);
+    if (!(length > 1.0e-20)) {
+        t1[0] = 0.0;
+        t1[1] = 1.0;
+        t1[2] = 0.0;
+        length = 1.0;
+    }
+    for (a = 0; a < 3; ++a) {
+        t1[a] /= length;
+    }
+    t2[0] = normal[1] * t1[2] - normal[2] * t1[1];
+    t2[1] = normal[2] * t1[0] - normal[0] * t1[2];
+    t2[2] = normal[0] * t1[1] - normal[1] * t1[0];
+}
+
+/*
+ * 把面面接触积分片状态转换为旧程序输出六个分量：
+ * COPEN、CSLIP1、CSLIP2、CPRESS、CSHEAR1、CSHEAR2。局部滑移与切向应力
+ * 投影到旧程序切向基，切向应力取旧程序从面受力相反号；未激活积分片
+ * 全部分量输出零。
+ * status：面面积分片接触状态；fields：输出六个分量。
+ */
+static void frd_s2s_reference_fields(const CcxContactStatus *status,
+                                     double fields[6])
+{
+    double t1[3];
+    double t2[3];
+    double relative[3] = {0.0, 0.0, 0.0};
+    double traction[3] = {0.0, 0.0, 0.0};
+    int a;
+
+    if (!status->active) {
+        memset(fields, 0, 6 * sizeof(*fields));
+        return;
+    }
+    fields[0] = status->gap;
+    fields[3] = status->pressure;
+    for (a = 0; a < 3; ++a) {
+        relative[a] = status->local_relative[0] * status->tangent1[a] +
+                      status->local_relative[1] * status->tangent2[a];
+        traction[a] = status->local_traction[0] * status->tangent1[a] +
+                      status->local_traction[1] * status->tangent2[a];
+    }
+    frd_reference_contact_basis(status->normal, t1, t2);
+    fields[1] = relative[0] * t1[0] + relative[1] * t1[1] +
+                relative[2] * t1[2];
+    fields[2] = relative[0] * t2[0] + relative[1] * t2[1] +
+                relative[2] * t2[2];
+    fields[4] = -(traction[0] * t1[0] + traction[1] * t1[1] +
+                  traction[2] * t1[2]);
+    fields[5] = -(traction[0] * t2[0] + traction[1] * t2[1] +
+                  traction[2] * t2[2]);
+}
+
+/*
+ * 用带部分主元的高斯消元求解小规模线性方程组 A*X=B。
+ * n：节点数（1..8）；aa：n*n 行主序系数矩阵；bb：n*6 行主序右端项；
+ * x：输出 n*6 解矩阵。返回值：非奇异返回 1，奇异返回 0。
+ */
+static int frd_small_linear_solve(int n, const double *aa,
+                                  const double *bb, double *x)
+{
+    double a[CCX_CONTACT_MAX_FACE_NODES][CCX_CONTACT_MAX_FACE_NODES];
+    double b[CCX_CONTACT_MAX_FACE_NODES][6];
+    int i;
+    int j;
+    int k;
+    int c;
+
+    if (n <= 0 || n > CCX_CONTACT_MAX_FACE_NODES) {
+        return 0;
+    }
+    for (i = 0; i < n; ++i) {
+        for (j = 0; j < n; ++j) {
+            a[i][j] = aa[i * n + j];
+        }
+        for (c = 0; c < 6; ++c) {
+            b[i][c] = bb[i * 6 + c];
+        }
+    }
+    for (k = 0; k < n; ++k) {
+        int pivot = k;
+        double maximum = fabs(a[k][k]);
+
+        for (i = k + 1; i < n; ++i) {
+            if (fabs(a[i][k]) > maximum) {
+                maximum = fabs(a[i][k]);
+                pivot = i;
+            }
+        }
+        if (!(maximum > 1.0e-14)) {
+            return 0;
+        }
+        if (pivot != k) {
+            for (j = 0; j < n; ++j) {
+                double temporary = a[k][j];
+
+                a[k][j] = a[pivot][j];
+                a[pivot][j] = temporary;
+            }
+            for (c = 0; c < 6; ++c) {
+                double temporary = b[k][c];
+
+                b[k][c] = b[pivot][c];
+                b[pivot][c] = temporary;
+            }
+        }
+        for (i = k + 1; i < n; ++i) {
+            double factor = a[i][k] / a[k][k];
+
+            if (factor == 0.0) {
+                continue;
+            }
+            for (j = k; j < n; ++j) {
+                a[i][j] -= factor * a[k][j];
+            }
+            for (c = 0; c < 6; ++c) {
+                b[i][c] -= factor * b[k][c];
+            }
+        }
+    }
+    for (i = n - 1; i >= 0; --i) {
+        for (c = 0; c < 6; ++c) {
+            double value = b[i][c];
+
+            for (j = i + 1; j < n; ++j) {
+                value -= a[i][j] * x[j * 6 + c];
+            }
+            x[i * 6 + c] = value / a[i][i];
+        }
+    }
+    return 1;
+}
+
+/*
  * 写出包含面面接触积分片记录的 FRD CONTACT 块。
  * model：模型；spec：分析请求；result：静力结果；set_index：NSET 对象索引，
  * CCX_INDEX_NONE 表示不过滤；file：输出文件；error：错误对象。
@@ -894,6 +1050,7 @@ static int frd_write_contact_s2s(const CcxModel *model,
 {
     double *acc = NULL;
     unsigned char *used = NULL;
+    unsigned char *grouped = NULL;
     ccx_int i;
 
     (void)spec;
@@ -910,6 +1067,17 @@ static int frd_write_contact_s2s(const CcxModel *model,
             return error->code;
         }
     }
+    if (result->contact_status_count > 0) {
+        grouped = (unsigned char *)calloc(
+            (size_t)result->contact_status_count, sizeof(*grouped));
+        if (grouped == NULL) {
+            free(acc);
+            free(used);
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配面面接触分组数组失败");
+            return error->code;
+        }
+    }
     for (i = 0; i < result->contact_status_count; ++i) {
         const CcxContactStatus *status = &result->contact_statuses[i];
 
@@ -920,6 +1088,7 @@ static int frd_write_contact_s2s(const CcxModel *model,
             if (ni < 0 || ni >= model->node_count) {
                 free(acc);
                 free(used);
+                free(grouped);
                 ccx_error_set(error, CCX_ERR_MODEL, 0,
                               "接触状态的从节点索引越界");
                 return error->code;
@@ -936,49 +1105,138 @@ static int frd_write_contact_s2s(const CcxModel *model,
             continue;
         }
         {
-            double raw[8];
-            double total = 0.0;
-            int count = status->slave_face_node_count;
+            double aa[CCX_CONTACT_MAX_FACE_NODES *
+                      CCX_CONTACT_MAX_FACE_NODES];
+            double bb[CCX_CONTACT_MAX_FACE_NODES * 6];
+            double solution[CCX_CONTACT_MAX_FACE_NODES * 6];
+            double lower[6];
+            double upper[6];
+            int count;
             int k;
+            int c;
+            ccx_int j;
+            int first = 1;
 
+            if (grouped[i]) {
+                continue;
+            }
+            count = status->slave_face_node_count;
             if (count <= 0 || count > CCX_CONTACT_MAX_FACE_NODES) {
                 free(acc);
                 free(used);
+                free(grouped);
                 ccx_error_set(error, CCX_ERR_MODEL, 0,
                               "面面接触状态的从面节点数量无效");
                 return error->code;
             }
-            for (k = 0; k < count; ++k) {
-                raw[k] = status->slave_face_weights[k] > 0.0
-                             ? status->slave_face_weights[k]
-                             : 0.0;
-                total += raw[k];
+            memset(aa, 0, sizeof(aa));
+            memset(bb, 0, sizeof(bb));
+            memset(lower, 0, sizeof(lower));
+            memset(upper, 0, sizeof(upper));
+            for (j = i; j < result->contact_status_count; ++j) {
+                const CcxContactStatus *member =
+                    &result->contact_statuses[j];
+                double fields[6];
+
+                if (grouped[j] || !member->surface_to_surface ||
+                    member->slave_element_index !=
+                        status->slave_element_index ||
+                    member->slave_face != status->slave_face) {
+                    continue;
+                }
+                if (member->slave_face_node_count != count) {
+                    free(acc);
+                    free(used);
+                    free(grouped);
+                    ccx_error_set(error, CCX_ERR_MODEL, 0,
+                                  "同一从面接触积分片节点数量不一致");
+                    return error->code;
+                }
+                grouped[j] = 1;
+                frd_s2s_reference_fields(member, fields);
+                if (first) {
+                    for (c = 0; c < 6; ++c) {
+                        lower[c] = fields[c];
+                        upper[c] = fields[c];
+                    }
+                    first = 0;
+                } else {
+                    for (c = 0; c < 6; ++c) {
+                        if (fields[c] < lower[c]) {
+                            lower[c] = fields[c];
+                        }
+                        if (fields[c] > upper[c]) {
+                            upper[c] = fields[c];
+                        }
+                    }
+                }
+                for (k = 0; k < count; ++k) {
+                    int l;
+                    double weight = member->slave_face_weights[k];
+
+                    for (l = 0; l < count; ++l) {
+                        aa[k * count + l] +=
+                            weight * member->slave_face_weights[l];
+                    }
+                    for (c = 0; c < 6; ++c) {
+                        bb[k * 6 + c] += weight * fields[c];
+                    }
+                }
+            }
+            if (!frd_small_linear_solve(count, aa, bb, solution)) {
+                double average[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+                int members = 0;
+
+                for (j = i; j < result->contact_status_count; ++j) {
+                    const CcxContactStatus *member =
+                        &result->contact_statuses[j];
+                    double fields[6];
+
+                    if (!member->surface_to_surface ||
+                        member->slave_element_index !=
+                            status->slave_element_index ||
+                        member->slave_face != status->slave_face) {
+                        continue;
+                    }
+                    frd_s2s_reference_fields(member, fields);
+                    for (c = 0; c < 6; ++c) {
+                        average[c] += fields[c];
+                    }
+                    ++members;
+                }
+                for (k = 0; k < count; ++k) {
+                    for (c = 0; c < 6; ++c) {
+                        solution[k * 6 + c] =
+                            members > 0 ? average[c] / members : 0.0;
+                    }
+                }
             }
             for (k = 0; k < count; ++k) {
                 ccx_int ni = status->slave_face_nodes[k];
-                double frac = total > 0.0 ? raw[k] / total
-                                          : 1.0 / (double)count;
                 double *row;
 
                 if (ni < 0 || ni >= model->node_count) {
                     free(acc);
                     free(used);
+                    free(grouped);
                     ccx_error_set(error, CCX_ERR_MODEL, 0,
                                   "面面接触状态的从面节点索引越界");
                     return error->code;
                 }
-                if (frac == 0.0) {
-                    continue;
-                }
                 row = &acc[(size_t)ni * 7];
                 used[ni] = 1;
-                row[0] += frac;
-                row[1] += frac * status->gap;
-                row[2] += frac * status->local_relative[0];
-                row[3] += frac * status->local_relative[1];
-                row[4] += frac * status->pressure;
-                row[5] += frac * status->local_traction[0];
-                row[6] += frac * status->local_traction[1];
+                row[0] += 1.0;
+                for (c = 0; c < 6; ++c) {
+                    double value = solution[k * 6 + c];
+
+                    if (value < lower[c]) {
+                        value = lower[c];
+                    }
+                    if (value > upper[c]) {
+                        value = upper[c];
+                    }
+                    row[1 + c] += value;
+                }
             }
         }
     }
@@ -991,6 +1249,7 @@ static int frd_write_contact_s2s(const CcxModel *model,
                          " -5  CSHEAR2     1    1    0    0\n") == EOF) {
         free(acc);
         free(used);
+        free(grouped);
         ccx_error_set(error, CCX_ERR_IO, 0, "写入 FRD 接触结果失败");
         return error->code;
     }
@@ -1013,12 +1272,14 @@ static int frd_write_contact_s2s(const CcxModel *model,
                        row[6] * scale) == EOF) {
             free(acc);
             free(used);
+            free(grouped);
             ccx_error_set(error, CCX_ERR_IO, 0, "写入 FRD 接触结果失败");
             return error->code;
         }
     }
     free(acc);
     free(used);
+    free(grouped);
     if (write_text(file, " -3\n") == EOF) {
         ccx_error_set(error, CCX_ERR_IO, 0, "写入 FRD 接触结果失败");
         return error->code;

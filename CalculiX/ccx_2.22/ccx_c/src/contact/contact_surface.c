@@ -453,9 +453,6 @@ static int s2s_patch_geometry(const CcxModel *model,
     double dr[CCX_CONTACT_MAX_FACE_NODES];
     double ds[CCX_CONTACT_MAX_FACE_NODES];
     double tangent_r[3] = {0.0, 0.0, 0.0};
-    double tangent_s[3] = {0.0, 0.0, 0.0};
-    double jacobian[3];
-    double jacobian_norm;
     int k;
     int c;
 
@@ -572,34 +569,61 @@ static int s2s_patch_geometry(const CcxModel *model,
                       "SURFACE TO SURFACE 从面积分片形函数不受支持");
         return error->code;
     }
-    for (c = 0; c < 3; ++c) {
-        point[c] = 0.0;
-        displacement[c] = 0.0;
-        for (k = 0; k < patch->node_count; ++k) {
-            ccx_int node = patch->slave_nodes[k];
-            const double *xyz = model->nodes[node].xyz;
-            double current = xyz[c] + u_global[node * 6 + c];
+    {
+        double reference_r[3] = {0.0, 0.0, 0.0};
+        double reference_s[3] = {0.0, 0.0, 0.0};
+        double reference_jacobian[3];
+        double reference_norm;
+        double current_r[3] = {0.0, 0.0, 0.0};
+        double current_s[3] = {0.0, 0.0, 0.0};
+        double current_jacobian[3];
+        double current_norm;
+        double selected_norm;
 
-            point[c] += weights[k] * current;
-            displacement[c] += weights[k] * u_global[node * 6 + c];
-            tangent_r[c] += dr[k] * current;
-            tangent_s[c] += ds[k] * current;
+        /*
+         * TIED 面面罚接触的积分片代表面积按初始构型确定并在后续增量保持
+         * 不变；普通面面接触保持既有当前构型面积积分路径以维持阶段1-149
+         * 算例回归。当前构型始终用于接触点位置、法向与间隙计算。
+         */
+        for (c = 0; c < 3; ++c) {
+            point[c] = 0.0;
+            displacement[c] = 0.0;
+            for (k = 0; k < patch->node_count; ++k) {
+                ccx_int node = patch->slave_nodes[k];
+                const double *xyz = model->nodes[node].xyz;
+                double current = xyz[c] + u_global[node * 6 + c];
+
+                point[c] += weights[k] * current;
+                displacement[c] += weights[k] * u_global[node * 6 + c];
+                reference_r[c] += dr[k] * xyz[c];
+                reference_s[c] += ds[k] * xyz[c];
+                current_r[c] += dr[k] * current;
+                current_s[c] += ds[k] * current;
+            }
         }
+        s2s_cross3(reference_r, reference_s, reference_jacobian);
+        reference_norm = contact_norm3(reference_jacobian);
+        s2s_cross3(current_r, current_s, current_jacobian);
+        current_norm = contact_norm3(current_jacobian);
+        if (!(reference_norm > 1.0e-20) || !isfinite(reference_norm)) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "SURFACE TO SURFACE 从面积分片退化");
+            return error->code;
+        }
+        if (!(current_norm > 1.0e-20) || !isfinite(current_norm)) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "SURFACE TO SURFACE 当前构型从面积分片退化");
+            return error->code;
+        }
+        selected_norm = cache->tied_patch ? reference_norm : current_norm;
+        *area = patch->weight_factor * selected_norm;
+        if (!(*area > 0.0) || !isfinite(*area)) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "SURFACE TO SURFACE 从面积分片面积无效");
+            return error->code;
+        }
+        return CCX_OK;
     }
-    s2s_cross3(tangent_r, tangent_s, jacobian);
-    jacobian_norm = contact_norm3(jacobian);
-    if (!(jacobian_norm > 1.0e-20) || !isfinite(jacobian_norm)) {
-        ccx_error_set(error, CCX_ERR_MODEL, 0,
-                      "SURFACE TO SURFACE 从面积分片退化");
-        return error->code;
-    }
-    *area = patch->weight_factor * jacobian_norm;
-    if (!(*area > 0.0) || !isfinite(*area)) {
-        ccx_error_set(error, CCX_ERR_MODEL, 0,
-                      "SURFACE TO SURFACE 从面积分片面积无效");
-        return error->code;
-    }
-    return CCX_OK;
 }
 
 /*

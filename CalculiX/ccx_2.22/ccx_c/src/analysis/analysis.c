@@ -91,6 +91,17 @@ void ccx_analysis_spec_free(CcxAnalysisSpec *spec)
     free(spec->initial_strain_increases);
     free(spec->solid_section_changes);
     free(spec->contact_pair_changes);
+    {
+        ccx_int change_index;
+
+        for (change_index = 0;
+             change_index < spec->contact_behavior_change_count;
+             ++change_index) {
+            free(spec->contact_behavior_changes[change_index]
+                     .tabular_points);
+        }
+    }
+    free(spec->contact_behavior_changes);
     free(spec->element_changes);
     free(spec->preload_element_changes);
     free(spec->second_element_changes);
@@ -180,6 +191,107 @@ int ccx_analysis_spec_append_contact_change(CcxAnalysisSpec *spec,
     spec->contact_pair_changes[spec->contact_pair_change_count].disabled =
         disabled ? 1 : 0;
     ++spec->contact_pair_change_count;
+    return CCX_OK;
+}
+
+/*
+ * 清空接触行为/摩擦步变更记录并释放各记录表格点数组，保留记录数组容量。
+ * spec：分析请求，允许为 NULL。
+ */
+void ccx_analysis_spec_clear_contact_behavior_changes(CcxAnalysisSpec *spec)
+{
+    ccx_int i;
+
+    if (spec == NULL) {
+        return;
+    }
+    for (i = 0; i < spec->contact_behavior_change_count; ++i) {
+        free(spec->contact_behavior_changes[i].tabular_points);
+        spec->contact_behavior_changes[i].tabular_points = NULL;
+    }
+    spec->contact_behavior_change_count = 0;
+}
+
+/*
+ * 向接触行为/摩擦跨步变更记录数组追加一条记录并深拷贝表格点。
+ * spec：分析请求；change：待追加记录；error：错误对象。同一分析步内
+ * 同一相互作用同一类型的重复变更拒绝；成功时返回 CCX_OK 并复制记录。
+ * 返回值：成功返回 CCX_OK，重复、索引无效或内存不足返回相应错误码。
+ */
+int ccx_analysis_spec_append_contact_behavior_change(
+    CcxAnalysisSpec *spec, const CcxContactBehaviorChange *change,
+    CcxError *error)
+{
+    CcxContactBehaviorChange *target;
+    CcxContactBehaviorChange *new_changes;
+    size_t new_capacity;
+    ccx_int i;
+
+    if (spec == NULL || change == NULL ||
+        (change->kind != CCX_CONTACT_CHANGE_BEHAVIOR &&
+         change->kind != CCX_CONTACT_CHANGE_FRICTION) ||
+        change->interaction_index < 0 || change->step_number < 1) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "接触行为/摩擦变更记录无效");
+        return error->code;
+    }
+    for (i = 0; i < spec->contact_behavior_change_count; ++i) {
+        const CcxContactBehaviorChange *existing =
+            &spec->contact_behavior_changes[i];
+
+        if (existing->step_number == change->step_number &&
+            existing->interaction_index == change->interaction_index &&
+            existing->kind == change->kind) {
+            ccx_error_set(error, CCX_ERR_INPUT, 0,
+                          "同一分析步对同一相互作用重复定义同类 *CHANGE "
+                          "接触变更");
+            return error->code;
+        }
+    }
+    if ((size_t)spec->contact_behavior_change_count ==
+        spec->contact_behavior_change_capacity) {
+        new_capacity = (spec->contact_behavior_change_capacity == 0)
+                           ? 8
+                           : spec->contact_behavior_change_capacity * 2;
+        if (new_capacity < spec->contact_behavior_change_capacity ||
+            new_capacity > SIZE_MAX / sizeof(*new_changes)) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "接触行为/摩擦变更记录过多");
+            return error->code;
+        }
+        new_changes = (CcxContactBehaviorChange *)realloc(
+            spec->contact_behavior_changes,
+            new_capacity * sizeof(*new_changes));
+        if (new_changes == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配接触行为/摩擦变更记录失败");
+            return error->code;
+        }
+        spec->contact_behavior_changes = new_changes;
+        spec->contact_behavior_change_capacity = new_capacity;
+    }
+    target = &spec->contact_behavior_changes[
+        spec->contact_behavior_change_count];
+    *target = *change;
+    target->tabular_points = NULL;
+    if (change->tabular_count > 0) {
+        if (change->tabular_points == NULL) {
+            ccx_error_set(error, CCX_ERR_MODEL, 0,
+                          "接触行为变更表格点数组为空");
+            return error->code;
+        }
+        target->tabular_points = (CcxContactTabularPoint *)malloc(
+            (size_t)change->tabular_count * sizeof(*target->tabular_points));
+        if (target->tabular_points == NULL) {
+            ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                          "分配接触行为变更表格点失败");
+            return error->code;
+        }
+        memcpy(target->tabular_points, change->tabular_points,
+               (size_t)change->tabular_count *
+                   sizeof(*target->tabular_points));
+    }
+    ++spec->contact_behavior_change_count;
     return CCX_OK;
 }
 

@@ -167,6 +167,10 @@ int main(int argc, char **argv)
     test_stage149_initial_stress_parser_positive();
     test_stage149_initial_stress_plastic_conflict();
     test_stage149_initial_stress_parser_errors();
+    test_stage150_contact_behavior_parser_positive();
+    test_stage150_contact_friction_and_table_positive();
+    test_stage150_equation_contact_parser_positive();
+    test_stage150_contact_change_parser_errors();
     if (g_failures != 0) {
         fprintf(stderr, "模块测试失败：%d/%d 项检查未通过\n", g_failures,
                 g_checks);

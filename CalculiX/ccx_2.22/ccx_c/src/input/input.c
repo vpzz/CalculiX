@@ -515,7 +515,6 @@ static int finish_block(CcxParserState *state)
     case BLOCK_DYNAMIC:
     case BLOCK_MODAL_DYNAMIC:
     case BLOCK_STEADY_STATE:
-    case BLOCK_FRICTION:
     case BLOCK_CONTACT_DAMPING:
     case BLOCK_CONTACT_PAIR:
     case BLOCK_TIE:
@@ -526,6 +525,18 @@ static int finish_block(CcxParserState *state)
                           "关键字 %s 需要且只能有一行数据",
                           state->last_keyword);
             status = state->error->code;
+        }
+        break;
+    case BLOCK_FRICTION:
+        if (state->block_data_count != 1) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, line,
+                          "关键字 %s 需要且只能有一行数据",
+                          state->last_keyword);
+            status = state->error->code;
+        } else if (state->contact_change_kind ==
+                       CCX_CONTACT_CHANGE_FRICTION &&
+                   state->contact_change_stage == 1) {
+            status = finish_contact_behavior_change(state, line);
         }
         break;
     case BLOCK_MODEL_CHANGE:
@@ -690,6 +701,12 @@ static int finish_block(CcxParserState *state)
                           "PRESSURE-OVERCLOSURE=LINEAR/EXPONENTIAL "
                           "需要且只能有一行数据");
             status = state->error->code;
+        }
+        if (status == CCX_OK &&
+            state->contact_change_kind ==
+                CCX_CONTACT_CHANGE_BEHAVIOR &&
+            state->contact_change_stage == 1) {
+            status = finish_contact_behavior_change(state, line);
         }
         break;
     case BLOCK_PLASTIC:
@@ -1538,6 +1555,19 @@ static int process_keyword_line(CcxParserState *state, char *line)
     if (status != CCX_OK) {
         return status;
     }
+    if (state->contact_change_kind != 0 &&
+        state->contact_change_stage == 0) {
+        const char *expected =
+            (state->contact_change_kind == CCX_CONTACT_CHANGE_BEHAVIOR)
+                ? "*SURFACE BEHAVIOR"
+                : "*FRICTION";
+
+        if (!ccx_names_equal(keyword.keyword, expected)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*CHANGE 接触变更之后必须紧跟 %s", expected);
+            return state->error->code;
+        }
+    }
     if (state->coupling_pending &&
         !ccx_names_equal(keyword.keyword, "*KINEMATIC") &&
         !ccx_names_equal(keyword.keyword, "*DISTRIBUTING")) {
@@ -1635,6 +1665,14 @@ static int process_keyword_line(CcxParserState *state, char *line)
     } else if (ccx_names_equal(keyword.keyword,
                                "*CHANGE SOLID SECTION")) {
         status = handle_change_solid_section(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword,
+                               "*CHANGE SURFACE BEHAVIOR") ||
+               ccx_names_equal(keyword.keyword,
+                               "*CHANGESURFACEBEHAVIOR")) {
+        status = handle_change_surface_behavior(state, &keyword);
+    } else if (ccx_names_equal(keyword.keyword, "*CHANGE FRICTION") ||
+               ccx_names_equal(keyword.keyword, "*CHANGEFRICTION")) {
+        status = handle_change_friction(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*SOLID SECTION")) {
         status = handle_solid_section(state, &keyword);
     } else if (ccx_names_equal(keyword.keyword, "*STEP")) {
@@ -1896,6 +1934,102 @@ static int validate_nlgeom_sequence_dloads(const CcxModel *model,
 }
 
 /*
+ * 校验接触行为/摩擦跨步变更的最终结构：变更必须全部完成并属于两步至五步
+ * 几何非线性静力序列，目标相互作用存在且被接触对引用，且不得与元素模型
+ * 变更、实体截面变更或初始应变增量组合。
+ * state：解析器状态。
+ * 返回值：合法返回 CCX_OK，否则返回相应错误码。
+ */
+static int validate_contact_behavior_changes(CcxParserState *state)
+{
+    CcxAnalysisSpec *spec = state->spec;
+    CcxModel *model = state->model;
+    ccx_int i;
+    int multi_step_nlgeom =
+        (spec->static_two_step_nlgeom || spec->static_three_step_nlgeom ||
+         spec->static_four_step_nlgeom || spec->static_five_step_nlgeom)
+            ? 1
+            : 0;
+
+    if (state->contact_change_kind != 0) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "*CHANGE 接触变更之后缺少 %s",
+                      (state->contact_change_kind ==
+                       CCX_CONTACT_CHANGE_BEHAVIOR)
+                          ? "*SURFACE BEHAVIOR"
+                          : "*FRICTION");
+        return state->error->code;
+    }
+    if (spec->contact_behavior_change_count <= 0) {
+        return CCX_OK;
+    }
+    if (!multi_step_nlgeom || !spec->has_static || !spec->nlgeom ||
+        !spec->preload_nlgeom || !spec->preload_from_static ||
+        spec->step_count < 2 || spec->step_count > 5) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "*CHANGE SURFACE BEHAVIOR/*CHANGE FRICTION 仅支持"
+                      "两步至五步几何非线性静力分析序列");
+        return state->error->code;
+    }
+    if (model->contact_pair_count <= 0) {
+        ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                      "接触行为/摩擦变更需要定义 *CONTACT PAIR");
+        return state->error->code;
+    }
+    if (spec->preload_element_change_count > 0 ||
+        spec->second_element_change_count > 0 ||
+        spec->element_change_count > 0 ||
+        spec->nlgeom_extra_steps[0].element_change_count > 0 ||
+        spec->nlgeom_extra_steps[1].element_change_count > 0 ||
+        spec->solid_section_change_count > 0 ||
+        spec->initial_strain_increase_count > 0) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "接触行为/摩擦变更暂不支持与元素或截面模型变更组合");
+        return state->error->code;
+    }
+    for (i = 0; i < spec->contact_behavior_change_count; ++i) {
+        const CcxContactBehaviorChange *change =
+            &spec->contact_behavior_changes[i];
+
+        if (change->step_number < 1 ||
+            change->step_number > spec->step_count) {
+            ccx_error_set(state->error, CCX_ERR_MODEL, state->line,
+                          "接触变更记录的分析步号无效");
+            return state->error->code;
+        }
+        if (change->interaction_index < 0 ||
+            change->interaction_index >= model->interaction_count) {
+            ccx_error_set(state->error, CCX_ERR_MODEL, state->line,
+                          "接触变更引用了不存在的相互作用");
+            return state->error->code;
+        }
+        {
+            const char *name =
+                model->interactions[change->interaction_index].name;
+            ccx_int pair_index;
+            int used = 0;
+
+            for (pair_index = 0; pair_index < model->contact_pair_count;
+                 ++pair_index) {
+                if (ccx_names_equal(
+                        model->contact_pairs[pair_index].interaction,
+                        name)) {
+                    used = 1;
+                    break;
+                }
+            }
+            if (!used) {
+                ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                              "接触变更引用的相互作用未被接触对引用：%s",
+                              name);
+                return state->error->code;
+            }
+        }
+    }
+    return CCX_OK;
+}
+
+/*
  * 在输入结束时检查模型语义和当前实现必需的分析步结构。
  * state：解析器状态。
  * 返回值：完整有效返回 CCX_OK，否则返回相应错误码。
@@ -1905,6 +2039,9 @@ static int validate_final_state(CcxParserState *state)
     size_t i;
     int has_mohr = 0;
 
+    if (validate_contact_behavior_changes(state) != CCX_OK) {
+        return state->error->code;
+    }
     if (ccx_model_expand_incompatible_nodes(state->model,
                                             state->error) != CCX_OK) {
         return state->error->code;
@@ -2817,5 +2954,6 @@ cleanup:
     spring_parser_reset(&state);
     free(state.dashpot_points);
     mpc_parser_reset(&state);
+    input_contact_change_reset(&state);
     return status;
 }

@@ -598,3 +598,9 @@
 - `*INITIAL CONDITIONS,TYPE=STRESS`：仅允许位于所有 `*STEP` 之前，支持大小写与 `TYPE=STRESS`（去空白比较）写法，选项仅接受 `TYPE` 与 `USER`；出现 `USER` 时明确报错“`*INITIAL CONDITIONS,TYPE=STRESS,USER（sigini 用户子程序）尚未支持`”，`resstress2`/`resstress3` 跳过。数据块可多行，每行必须 8 字段：`单元号,积分点号,sxx,syy,szz,sxy,sxz,syz`（积分点号从 1 开始）；缺失数据行、字段数错误、非整数单元号/积分点号、未知单元、积分点号越界、非有限分量明确报错。
 - 单元与位置校验：仅支持三维实体 C3D4/C3D6/C3D8/C3D8R/C3D10/C3D15/C3D20/C3D20R（积分点数量按项目实体积分规则），明确拒绝 `C3D8I`、二维/轴对称实体、壳/梁/桁架等非三维实体与已移除单元；同一单元/积分点重复写入以后定义覆盖前定义，未定义积分点视为零；初始应力分量按全局坐标六分量直接保存，不缩放剪应力。
 - 组合边界：仅支持单分析步三维实体常值各向同性线弹性静力；明确拒绝与 `TYPE=PLASTIC STRAIN`/`*INITIAL STRAIN INCREASE` 共存、两步/多步线性静力、NLGEOM、预紧、动力、模态、屈曲、稳态、热/瞬态热、接触/绑定、`*TRANSFORM`、`*RIGID BODY`、耦合/分布耦合、`*AMPLITUDE`、`*TEMPERATURE`、材料非线性/非线性弹簧、非三维实体单元及 GAP 等组合。
+## 阶段150 `*CHANGE SURFACE BEHAVIOR` / `*CHANGE FRICTION` 关键字更新
+
+- `*CHANGE SURFACE BEHAVIOR,INTERACTION=名称` / `*CHANGE FRICTION,INTERACTION=名称`（兼容 `*CHANGESURFACEBEHAVIOR`/`*CHANGEFRICTION` 无空格写法）：只允许位于未结束的 `*STEP` 内，仅接受 `INTERACTION` 选项且必须非空，目标相互作用必须存在且被至少一个 `*CONTACT PAIR` 引用；同一分析步对同一相互作用重复定义同类变更、未知选项、步前/步后、单步或非几何非线性静力序列明确报错。
+- 变更数据：`*CHANGE SURFACE BEHAVIOR` 之后必须紧跟 `*SURFACE BEHAVIOR`，沿用既有 `PRESSURE-OVERCLOSURE=LINEAR/HARD/EXPONENTIAL/TIED/TABULAR` 与对应数据行规则；`*CHANGE FRICTION` 之后必须紧跟 `*FRICTION`，数据行为 `摩擦系数[,切向罚刚度]`（系数正有限、刚度非负）；缺失后续关键字、缺数据行、非法字段/数值、未知行为或没有 `*CHANGE` 而在步内直接写 `*SURFACE BEHAVIOR`/`*FRICTION` 明确报错；解析只保存变更记录（含 TABULAR 表格点深拷贝），不修改模型原始相互作用。
+- 生效语义：变更记录按分析步号保存在分析请求中，在第二步至第五步几何非线性静力求解时逐步按解析顺序累积应用（当前步及后续步持续生效，直到再次变更）；允许与用户 `*EQUATION` 共存（不与 `*MPC,DIST` 混合且方程不引用非零指定位移自由度），`fricloop` 四步接触+方程序列接入并通过官方比较；与 `*MODEL CHANGE,TYPE=ELEMENT`、`*CHANGE SOLID SECTION`、`*INITIAL STRAIN INCREASE` 等元素/截面模型变更组合明确拒绝。
+- 多步接触延续：两步至五步 NLGEOM 接触求解允许接触对/相互作用并与接触状态跨步快照配合；绑定 `*TIE`、材料非线性、温度、振幅、预紧、变换、刚性体、耦合、C3D8I、二维/非实体及混合分析仍明确拒绝；`*CONTACT FILE` 请求纳入预载打印快照并作为文件输出独立类别跨步继承。

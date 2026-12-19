@@ -497,6 +497,12 @@ static int copy_print_snapshot(CcxAnalysisSpec *spec,
            sizeof(target->el_file_elset));
     memcpy(target->el_file_nset, spec->el_file_nset,
            sizeof(target->el_file_nset));
+    target->contact_file_cdisp = spec->contact_file_cdisp;
+    target->contact_file_cstress = spec->contact_file_cstress;
+    target->contact_file_cels = spec->contact_file_cels;
+    target->contact_file_frequency = spec->contact_file_frequency;
+    memcpy(target->contact_file_nset, spec->contact_file_nset,
+           sizeof(target->contact_file_nset));
     target->node_print_frequency = spec->node_print_frequency;
     target->el_print_frequency = spec->el_print_frequency;
     memcpy(target->node_print_nset, spec->node_print_nset,
@@ -943,6 +949,14 @@ static int snapshot_preload(CcxParserState *state)
            sizeof(spec->preload_print.el_file_elset));
     memcpy(spec->preload_print.el_file_nset, spec->el_file_nset,
            sizeof(spec->preload_print.el_file_nset));
+    spec->preload_print.contact_file_cdisp = spec->contact_file_cdisp;
+    spec->preload_print.contact_file_cstress = spec->contact_file_cstress;
+    spec->preload_print.contact_file_cels = spec->contact_file_cels;
+    spec->preload_print.contact_file_frequency =
+        spec->contact_file_frequency;
+    memcpy(spec->preload_print.contact_file_nset,
+           spec->contact_file_nset,
+           sizeof(spec->preload_print.contact_file_nset));
     spec->preload_print.node_print_frequency = spec->node_print_frequency;
     spec->preload_print.el_print_frequency = spec->el_print_frequency;
     memcpy(spec->preload_print.node_print_nset, spec->node_print_nset,
@@ -1332,15 +1346,14 @@ static int validate_nlgeom_static_common(CcxParserState *state)
             return state->error->code;
         }
     }
-    if (model->amplitude_count > 0 || model->contact_pair_count > 0 ||
-        model->tie_count > 0 || model->interaction_count > 0 ||
+    if (model->amplitude_count > 0 || model->tie_count > 0 ||
         spec->section_print_count > 0 || ccx_model_has_transforms(model) ||
         model->rigid_body_count > 0 ||
         model->coupling_definition_count > 0 ||
         model->distributing_coupling_count > 0 ||
         model->pretension.defined) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "几何非线性静力不支持振幅、接触/绑定、"
+                      "几何非线性静力不支持振幅、绑定、"
                       "*SECTION PRINT、*TRANSFORM、*RIGID BODY、*COUPLING、"
                       "分布耦合或预紧");
         return state->error->code;
@@ -1400,8 +1413,9 @@ static int validate_nlgeom_static_common(CcxParserState *state)
                       "几何非线性静力仅支持单一定义 DIST *MPC");
         return state->error->code;
     }
-    if ((ccx_int)dist_count != model->equation_count ||
-        (dist_count > 0 && model->mpc_definition_count != 1)) {
+    if (dist_count > 0 &&
+        ((ccx_int)dist_count != model->equation_count ||
+         model->mpc_definition_count != 1)) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                       "几何非线性静力不支持用户 *EQUATION 或其他耦合"
                       "方程与 *MPC,DIST 混合");
@@ -1813,11 +1827,14 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
             }
             if (state->model->contact_pair_count > 0 ||
                 state->model->tie_count > 0) {
-                if (!perturbation_requested) {
+                if (!perturbation_requested &&
+                    !(state->spec->nlgeom &&
+                      state->model->contact_pair_count > 0 &&
+                      state->model->tie_count == 0)) {
                     ccx_error_set(state->error, CCX_ERR_UNSUPPORTED,
                                   state->line,
                                   "接触或绑定静力步后暂不支持继续第二个"
-                                  "分析步");
+                                  "分析步（仅多步 NLGEOM 接触延续支持）");
                     return state->error->code;
                 }
             }
@@ -2849,6 +2866,25 @@ int handle_end_step(CcxParserState *state, const CcxKeyword *keyword)
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*END STEP 重复定义");
         return state->error->code;
+    }
+    {
+        ccx_int change_index;
+
+        for (change_index = 0;
+             change_index < state->spec->contact_behavior_change_count;
+             ++change_index) {
+            if (state->spec->contact_behavior_changes[change_index]
+                    .step_number == state->spec->step_count) {
+                if (!state->spec->has_static || !state->spec->nlgeom) {
+                    ccx_error_set(
+                        state->error, CCX_ERR_UNSUPPORTED, state->line,
+                        "*CHANGE SURFACE BEHAVIOR/*CHANGE FRICTION 仅支持"
+                        "几何非线性静力分析步");
+                    return state->error->code;
+                }
+                break;
+            }
+        }
     }
     status = validate_model_change_step(state);
     if (status != CCX_OK) {

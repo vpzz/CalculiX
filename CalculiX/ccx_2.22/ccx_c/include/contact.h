@@ -159,6 +159,30 @@ typedef struct CcxContactWorkspace {
 } CcxContactWorkspace;
 
 /*
+ * 单个接触对跨分析步保存的已提交接触状态。
+ * slave_count/patch_count 为该对节点面或面面积分片数量；
+ * slave_states 节点面从节点已提交状态数组；patch_states 面面接触各积分片
+ * 已提交状态数组；两者由状态存储拥有，数量为零时指针为空。
+ */
+typedef struct CcxContactPairState {
+    int surface_to_surface;             /* 1 表示面面接触状态。 */
+    ccx_int slave_count;                /* 从节点状态数量。 */
+    CcxContactNodeState *slave_states;  /* 从节点已提交状态副本。 */
+    ccx_int patch_count;                /* 面面积分片状态数量。 */
+    CcxContactNodeState *patch_states;  /* 面面积分片已提交状态副本。 */
+} CcxContactPairState;
+
+/*
+ * 跨分析步接触状态存储。
+ * 按接触对索引保存已提交接触状态，用于多步静力每步从上一分析步末状态
+ * 继续；pair_count 为零表示尚未捕获状态，导入时保持零初始状态。
+ */
+typedef struct CcxContactStateStore {
+    int pair_count;                     /* 接触对状态数量。 */
+    CcxContactPairState *pairs;         /* 接触对状态数组，由存储拥有。 */
+} CcxContactStateStore;
+
+/*
  * 向整体内力向量累加一个节点平移自由度的接触或绑定贡献。
  * context：装配层上下文；global_dof：整体平移自由度索引 node*6+component；
  * value：残差内力增量。
@@ -217,5 +241,13 @@ int ccx_contact_assemble(CcxContactWorkspace *workspace,
 void ccx_contact_commit(CcxContactWorkspace *workspace);
 int ccx_contact_fill_result(const CcxContactWorkspace *workspace,
                             struct CcxStaticResult *result, CcxError *error);
+void ccx_contact_state_store_init(CcxContactStateStore *store);
+void ccx_contact_state_store_free(CcxContactStateStore *store);
+int ccx_contact_state_store_capture(CcxContactStateStore *store,
+                                    const CcxContactWorkspace *workspace,
+                                    CcxError *error);
+int ccx_contact_workspace_import_state(
+    CcxContactWorkspace *workspace, const CcxContactStateStore *store,
+    CcxError *error);
 
 #endif

@@ -204,5 +204,9 @@ void test_stage148_parser_errors(void);
 void test_stage149_initial_stress_parser_positive(void);
 void test_stage149_initial_stress_plastic_conflict(void);
 void test_stage149_initial_stress_parser_errors(void);
+void test_stage150_contact_behavior_parser_positive(void);
+void test_stage150_contact_friction_and_table_positive(void);
+void test_stage150_equation_contact_parser_positive(void);
+void test_stage150_contact_change_parser_errors(void);
 
 #endif /* TEST_CORE_COMMON_H */
