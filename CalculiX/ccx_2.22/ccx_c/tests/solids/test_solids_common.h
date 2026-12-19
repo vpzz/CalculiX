@@ -193,5 +193,6 @@ void test_stage156_steady_free_expansion(void);
 void test_stage156_steady_constrained_stress(void);
 void test_stage156_mixed_two_step(void);
 void test_stage156_steady_errors(void);
+void test_stage161_frd_strain_and_connectivity(void);
 
 #endif /* TEST_SOLIDS_COMMON_H */

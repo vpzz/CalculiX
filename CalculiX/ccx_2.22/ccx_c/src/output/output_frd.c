@@ -159,11 +159,23 @@ int write_frd_mesh(const CcxModel *model, FILE *file, CcxError *error)
             }
             for (k = j; k < limit; ++k) {
                 size_t node_position = k;
+                /*
+                 * 旧程序 FRD 对 20 节点砖单元按
+                 * 0..11,16..19,12..15 输出连接关系（见旧 frd.c 的
+                 * 20 节点分支），这里保持相同顺序。
+                 */
+                static const size_t c3d20_order[20] = {
+                    0, 1, 2, 3, 4, 5, 6, 7, 8, 9,
+                    10, 11, 16, 17, 18, 19, 12, 13, 14, 15
+                };
 
                 if (element->type == CCX_ELEMENT_T3D3) {
                     static const size_t truss3_order[3] = {0, 2, 1};
 
                     node_position = truss3_order[k];
+                }
+                if (frd_type == 4) {
+                    node_position = c3d20_order[k];
                 }
                 if (write_text(file, "%10" PRId64,
                                model->nodes[element->node_index[
@@ -604,6 +616,8 @@ failure:
 
 /*
  * 写出 FRD 节点总应变结果块，分量顺序转换为 EXX、EYY、EZZ、EXY、EYZ、EZX。
+ * 内部节点应变以工程剪应变存储，旧程序 FRD 输出按张量剪应变（剪切分量
+ * 除以 2，见旧 calctotstrain.f 的 eloc(4..6)=elineng(4..6)/2），此处转换。
  * model：模型；result：静力结果；file：输出文件；error：错误对象。
  * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
  */
@@ -632,7 +646,8 @@ static int write_frd_strain(const CcxModel *model, const CcxStaticResult *result
         if (write_text(file, " -1%10" PRId64 "%12.5E%12.5E%12.5E%12.5E"
                              "%12.5E%12.5E\n",
                        model->nodes[i].id, strain[0], strain[1], strain[2],
-                       strain[3], strain[5], strain[4]) == EOF) {
+                       0.5 * strain[3], 0.5 * strain[5],
+                       0.5 * strain[4]) == EOF) {
             goto failure;
         }
     }
@@ -648,7 +663,8 @@ failure:
 
 /*
  * 写出 FRD 节点机械应变结果块，分量顺序为 MEXX、MEYY、MEZZ、MEXY、MEYZ、
- * MEZX；机械应变为总应变扣除热应变后的结果，取自 results 的节点机械应变。
+ * MEZX；机械应变为总应变扣除热应变后的结果，取自 results 的节点机械应变；
+ * 与总应变相同，内部工程剪应变按旧程序 FRD 约定转换为张量剪应变（除以 2）。
  * model：模型；result：静力结果；file：输出文件；error：错误对象。
  * 返回值：成功返回 CCX_OK，缺少结果数组或写入失败返回相应错误码。
  */
@@ -681,7 +697,8 @@ static int write_frd_mechanical_strain(const CcxModel *model,
         if (write_text(file, " -1%10" PRId64 "%12.5E%12.5E%12.5E%12.5E"
                              "%12.5E%12.5E\n",
                        model->nodes[i].id, strain[0], strain[1], strain[2],
-                       strain[3], strain[5], strain[4]) == EOF) {
+                       0.5 * strain[3], 0.5 * strain[5],
+                       0.5 * strain[4]) == EOF) {
             goto failure;
         }
     }
@@ -697,7 +714,8 @@ failure:
 
 /*
  * 写出 FRD 节点热应变结果块，分量顺序为 THXX、THYY、THZZ、THXY、THYZ、
- * THZX；节点热应变按总应变减机械应变计算。
+ * THZX；节点热应变按总应变减机械应变计算，剪应变分量同样转换为旧程序
+ * FRD 张量剪应变约定（除以 2）。
  * model：模型；result：静力结果；file：输出文件；error：错误对象。
  * 返回值：成功返回 CCX_OK，缺少结果数组或写入失败返回相应错误码。
  */
@@ -738,7 +756,8 @@ static int write_frd_thermal_strain(const CcxModel *model,
         if (write_text(file, " -1%10" PRId64 "%12.5E%12.5E%12.5E%12.5E"
                              "%12.5E%12.5E\n",
                        model->nodes[i].id, thermal[0], thermal[1], thermal[2],
-                       thermal[3], thermal[5], thermal[4]) == EOF) {
+                       0.5 * thermal[3], 0.5 * thermal[5],
+                       0.5 * thermal[4]) == EOF) {
             goto failure;
         }
     }

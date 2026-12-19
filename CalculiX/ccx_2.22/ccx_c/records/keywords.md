@@ -675,3 +675,8 @@
 
 - 阶段160未新增关键字或解析规则；核对并接入的既有语义包括 `*TRANSFORM,TYPE=C` + `*BOUNDARY` 柱坐标约束与级联 MPC、`*EQUATION` 级联约束、`*DLOAD,CENTRIF`、柱坐标 `*CLOAD`、`*NODE PRINT,NSET=...,GLOBAL=YES`（整体坐标输出，无 `L` 标记）与默认局部坐标输出（受变换节点行末 ` L` 标记）、`*EL PRINT,ELSET=...` 的 `S` 块。
 - 官方算例 `segment1`（`*TRANSFORM,TYPE=C,NSET=Nfixy`、`GLOBAL=YES`）、`segment2`（全平动 `*BOUNDARY` + `Nfixc` 变换、默认局部坐标输出）、`segmentf`（`Nfixc` 柱坐标 `*CLOAD`、`GLOBAL=YES` 的 `U,RF` 与 `S`）、`segmentm`（`*TRANSFORM,TYPE=C` + `*EQUATION` 级联 MPC、`*CLOAD`、`GLOBAL=YES` 的 `RF`）均通过既有解析与求解路径运行；未新增关键字限制或放宽。
+
+## 阶段161 剩余官方静态算例关键字核对
+
+- 阶段161未新增关键字或解析规则；核对并接入的既有语义包括 `*EL FILE` 的 `E`/`ME` 应变输出请求（对应 FRD TOSTRAIN/MESTRAIN，现按旧程序张量剪应变约定写出）、`*ELASTIC` 三维实体材料与 `*BOUNDARY` 剪切位移、`*CONTACT PAIR,...,SMALL SLIDING,ADJUST=0.005|CONTACT,TYPE=SURFACE TO SURFACE` 与 `*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR`（punch1/2）、`*STEP,NLGEOM`+`*STATIC,DIRECT` 梁算例 `beamnld`、`*BUCKLE`（`beamb` 保持跳过）及 `*STATIC,SOLVER=ITERATIVE CHOLESKY|SCALING`（解析接受但当前走直接求解，`beampic`/`beampis` 保持跳过）。
+- 20 节点砖单元 FRD 网格连接按旧 `frd.c` 的 `0..11,16..19,12..15` 顺序输出，属于输出格式兼容而非输入关键字变化；`largerot2/4/5` 的 `*USER MATERIAL,CONSTANTS=...` 仍未实现，解析明确报错。

@@ -1155,3 +1155,9 @@ make -C CalculiX/ccx_2.22/ccx_c test
 
 - 新增 `tests/compare_stage160_examples.py`（284 行，仅标准库官方 DAT 比较脚本）；修改 `tests/run_official_structures.sh`（140 行，追加 `segment1`/`segment2`/`segmentf`/`segmentm` 运行与比较循环）；未修改生产源、头文件、`Makefile` 或既有测试。
 - 目录统计：`src/**/*.c` 147（未增），`include/*.h` 19（未增），`tests/**/*.c` 267（未增），`tests/*.py` 36→37，`tests/*.sh` 8（未增）；新增脚本低于 1500 行；旧 `CalculiX/ccx_2.22/src/` 与旧 `test/` 只读未修改。
+
+## 阶段161 文件布局变更
+
+- 修改生产源：`src/output/output_frd.c`（3047 行；FRD 应变剪应变张量转换与 20 节点砖单元连接次序）；修改 `Makefile` 登记新测试源 `tests/solids/test_solids_stage161.c`。
+- 新增测试/比较文件：`tests/solids/test_solids_stage161.c`（269 行）、`tests/compare_stage161_examples.py`（461 行）；修改 `tests/solids/test_solids_common.h`、`tests/solids/test_solids_main.c`、`tests/run_official_solids.sh`（198 行，追加 5 个官方算例运行与比较循环）；未修改旧 `CalculiX/ccx_2.22/src/` 与旧 `test/`。
+- 目录统计：`src/**/*.c` 147（未增），`include/*.h` 19（未增），`tests/**/*.c` 267→268，`tests/*.py` 37→38，`tests/*.sh` 8（未增）；新增/修改源文件通过 C11 `-Wall -Wextra -Wpedantic -Werror`，新增 C 测试与脚本均低于 1500 行，未使用 `#include "*.c"`。

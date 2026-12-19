@@ -1144,3 +1144,7 @@
 ## 阶段160 数值库与内存
 
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；未修改生产代码或内存分配路径；新增 `tests/compare_stage160_examples.py`（284 行）仅使用 Python 标准库（`math`/`re`/`sys`/`pathlib`），逐行读取 DAT 文本并按块解析，不引入第三方依赖；索引/计数保持 Python 整数，数值比较使用双精度浮点。
+
+## 阶段161 数值库与内存
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；`src/output/output_frd.c` 仅在写出阶段对双精度剪应变乘以 `0.5` 并保持固定列宽格式，无新增动态内存分配或并行路径；新增 `tests/compare_stage161_examples.py`（461 行）仅使用 Python 标准库（`math`/`re`/`sys`/`pathlib`），DAT/FRD 解析使用 Python 整数索引与双精度浮点比较，不引入第三方依赖；新增 C 测试仅使用既有 `stdio`/`stdlib`/`string`/`math` 与公共模型/求解/输出接口，检查计数使用 `SOLID_CHECK`/`SOLID_REQUIRE` 宏与 `int` 计数，无新增内存所有权路径。

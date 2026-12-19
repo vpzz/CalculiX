@@ -1304,3 +1304,10 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 测试计数：未新增 C 测试/断言；`test_core` 5030、`test_solids` 12612、`test_structures` 12545、`test_eigen` 2010、`test_nlgeom` 7189、`test_material` 6768、`test_contact` 1377、`test_dynamics` 7167、`test_beam_section` 78、`test_hyperelastic` 2511，合计 57287 不变。
 - 验证：普通干净构建、ASan/UBSan 干净构建（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）、恢复普通干净构建三轮完整 `make test` 均退出码 0、无 sanitizer 报错、502 PASS 行；临时文件清理后仅允许路径（`CalculiX/ccx_2.22/ccx_c/` 与 `CCX_C_REWRITE_PLAN.md`）改动；会话技能目录有通用技能但无 CalculiX/FEA 匹配技能，无适用 MCP，未调用技能；未创建提交或推送。
 - 剩余限制：仅接入四个线性静力 C3D20R 官方算例的 DAT 块比较，不比较 STA/CVG/网格头；比较脚本登记块顺序和 C3D20R 8 积分点固定映射，其他单元/输出组合不在范围；C3D20R DAT 应力点输出顺序差异按既有映射对齐未改生产输出；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。
+
+## 阶段161 状态：剩余可运行官方静态算例批量严格校验接入
+
+- 完成：修复 FRD 静力总/机械/热应变剪应变张量约定（工程剪应变/2，匹配旧程序 `calctotstrain.f`/`calcmechstrain.f`）与 20 节点砖单元 FRD 连接输出次序（`0..11,16..19,12..15`）；新增 `tests/compare_stage161_examples.py`（461 行，仅标准库）比较 DAT 块元数据/节点/积分点/分量与 FRD 网格/结果块，并验证空 `.dat.ref` 对应空输出；`tests/run_official_solids.sh` 接入 `largerot1`、`largerot3`、`punch1`、`punch2`、`beamnld`，5 算例共 10 项 PASS；`largerot1`/`largerot3` FRD 应变最大绝对差 `1.500e-09`/`3.000e-16`，网格节点/连接与参考一致；`punch1`/`punch2` DAT 位移最大绝对差 `4.444e-06`；`beamnld` 位移/应力最大绝对差 `2.000e-09`/`5.596e-04`；跳过 `beampic`/`beampis`/`beamb`/`beamnlmpc`/`largerot2/4/5` 并记录具体差异与原因，不修改既有容差或伪造结果。
+- 测试与计数：新增 `tests/solids/test_solids_stage161.c`（269 行，33 项检查）并登记共享头/入口/`Makefile`；`test_solids` 12612→12645（+33），其余 9 程序不变，合计 57287→57320（+33）；官方自动比较算例 218→223（+5），脚本实际 PASS 比较 498→508（+10），`make test` 总 PASS 行 502→512（含阶段9检查 4 行）。
+- 验证：普通干净构建、ASan/UBSan 干净构建（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）、恢复普通干净构建三轮完整 `make test` 均退出码 0、无 sanitizer 报错、512 PASS 行；清理临时文件与 `tests/__pycache__` 后仅允许路径改动；检查会话技能/MCP 目录无 CalculiX/FEA 匹配技能或适用 MCP，未调用技能；未创建提交或推送。
+- 剩余限制：仅接入上述 5 个官方静态算例；`beampic`/`beampis` 迭代求解器路径、`beamb` 高阶屈曲模态、`beamnlmpc` NLGEOM+MPC 应力/位移差、`largerot2/4/5` `*USER MATERIAL` 保持跳过；FRD 文件头保留项目格式、稳态频响写出器与其他结果块不在本阶段范围；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。

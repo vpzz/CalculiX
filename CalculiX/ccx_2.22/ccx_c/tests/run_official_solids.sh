@@ -183,3 +183,16 @@ mkdir -p "$OUTPUT_DIR"
 )
 python3 "$SCRIPT_DIR/compare_stage156_examples.py" beamt6 \
     "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
+
+# 阶段161：大批剩余可运行官方静态算例（FRD 应变、面面接触、NLGEOM 梁）。
+for CASE in largerot1 largerot3 punch1 punch2 beamnld; do
+    OUTPUT_DIR="$PROJECT_DIR/tests/output/solids/$CASE"
+    rm -rf "$OUTPUT_DIR"
+    mkdir -p "$OUTPUT_DIR"
+    (
+        cd "$OUTPUT_DIR"
+        "$CCX_C" "$OFFICIAL_TEST_DIR/$CASE.inp" > run.log
+    )
+    python3 "$SCRIPT_DIR/compare_stage161_examples.py" "$CASE" \
+        "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
+done

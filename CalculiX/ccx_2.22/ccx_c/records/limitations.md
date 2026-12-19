@@ -1175,3 +1175,9 @@
 - 阶段160仅新增官方比较脚本与 `run_official_structures.sh` 接入，未新增求解功能；可自动比较范围限于 `segment1`/`segment2`/`segmentf`/`segmentm` 四个线性静力 C3D20R 算例的 DAT 块，不比较 `.sta`/`.cvg`（参考无对应文件）、网格/文件头格式或未输出字段。
 - 新比较脚本针对这些算例登记块顺序与 C3D20R 8 积分点固定映射；其他单元/积分点数、局部/整体坐标更多标记、重复打印块或非 DAT 结果不在此脚本范围。当前 DAT 位移/反力块额外输出表头行，脚本通过忽略表头并按数值行解析兼容；参考时间/集合大小写差异通过数值解析与不区分大小写集合名比较处理，未修改生产输出格式。
 - C3D20R 积分点 DAT 输出顺序仍与旧程序不同（数值一致、按既有阶段147映射对齐），未改动输出顺序以免影响既有 `modelchel2` 比较逻辑与既有回归；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。
+
+## 阶段161 官方静态算例批量校验限制
+
+- 本阶段仅修改 FRD 静力总/机械/热应变的剪应变张量转换和 20 节点砖单元 FRD 连接输出次序，未新增求解器/单元/材料功能；FRD 文件头仍保留本项目 `1UPGM`/`1UVERSION` 等格式，不追求与参考文件头逐字节一致，比较脚本校验网格节点坐标/单元连接与结果块。
+- 跳过候选保留：`beampic`/`beampis`（`SOLVER=ITERATIVE CHOLESKY/SCALING` 未实现迭代求解路径，当前直接 SPOOLES 结果与参考迭代解差异显著，实测位移最大绝对差 `1.454e-04`/`1.000e-05`、单元平均应力最大绝对差 `0.3604`/`0.06383`）、`beamb`（高阶屈曲因子/模态顺序不同：一阶 `48.154555` 对 `48.15456`，高阶如当前 `87.89730`/`106.31745` 对参考 `106.3175`/`393.4026`）、`beamnlmpc`（NLGEOM+`*EQUATION` 位移最大绝对差 `2.920e-07`、单元平均应力最大绝对差 `0.02613`/显著相对差 `8.597e-02`）、`largerot2`/`largerot4`/`largerot5`（`*USER MATERIAL` 未实现退出码 6）；不重复比较已记录差异的 `cubes`/`boxprofile`/`disconnect`/`zerocoeff`/`section4`/`beamtor`/`swing`/`simplebeampipe4`/`planestress3`/`membrane*`/`shell*`/`rot1/2/4`/`simplebeam`/`load1`/`friction*` 等历史候选。
+- FRD 应变张量转换当前覆盖静力 `TOSTRAIN`/`MESTRAIN`/`THSTRAIN` 标准写入路径；稳态频响独立写出器保持原实现，其他应变/塑性/损伤块未在本阶段扩展比较。`punch1`/`punch2` 的面面接触离散差异按 abs `5e-6`+rel `1e-4` 记录，未为了严格匹配修改接触积分/收敛逻辑；`beamnld` 参考近零应力残差按 abs `1e-3` 记录。`*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE` 仍未实现。

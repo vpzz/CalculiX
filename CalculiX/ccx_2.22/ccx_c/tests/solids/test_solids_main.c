@@ -131,6 +131,7 @@ int main(int argc, char **argv)
     test_stage156_steady_constrained_stress();
     test_stage156_mixed_two_step();
     test_stage156_steady_errors();
+    test_stage161_frd_strain_and_connectivity();
     if (g_solid_failures != 0) {
         fprintf(stderr, "实体测试失败：%d/%d 项检查未通过\n",
                 g_solid_failures, g_solid_checks);
