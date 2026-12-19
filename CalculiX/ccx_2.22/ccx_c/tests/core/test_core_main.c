@@ -187,6 +187,9 @@ int main(int argc, char **argv)
     test_stage156_coupled_steady_errors();
     test_stage157_elset_duplicate_semantics();
     test_stage157_explicit_nlgeom_parser();
+    test_stage158_massless_parser_positive();
+    test_stage158_massless_errors();
+    test_stage158_massless_fixed_and_output();
     if (g_failures != 0) {
         fprintf(stderr, "模块测试失败：%d/%d 项检查未通过\n", g_failures,
                 g_checks);

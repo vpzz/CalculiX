@@ -259,8 +259,9 @@ failure:
  */
 static int write_frd_rotation_values(const CcxModel *model,
                                      const double *values, size_t stride,
-                                     size_t offset, FILE *file,
-                                     CcxError *error)
+                                     size_t offset,
+                                     const CcxFrdNodeSelection *selection,
+                                     FILE *file, CcxError *error)
 {
     size_t i;
 
@@ -274,6 +275,10 @@ static int write_frd_rotation_values(const CcxModel *model,
     for (i = 0; i < (size_t)model->node_count; ++i) {
         const double *value = &values[i * stride + offset];
         if (model->nodes[i].internal) {
+            continue;
+        }
+        if (selection != NULL && selection->mask != NULL &&
+            !selection->mask[i]) {
             continue;
         }
         if (write_text(file, " -1%10" PRId64 "%12.5E%12.5E%12.5E\n",
@@ -560,8 +565,9 @@ failure:
  */
 static int write_frd_ndtemperature(const CcxModel *model,
                                    const CcxAnalysisSpec *spec,
-                                   int initial_only, FILE *file,
-                                   CcxError *error)
+                                   int initial_only,
+                                   const CcxFrdNodeSelection *selection,
+                                   FILE *file, CcxError *error)
 {
     size_t i;
 
@@ -571,6 +577,10 @@ static int write_frd_ndtemperature(const CcxModel *model,
     }
     for (i = 0; i < (size_t)model->node_count; ++i) {
         if (model->nodes[i].internal) {
+            continue;
+        }
+        if (selection != NULL && selection->mask != NULL &&
+            !selection->mask[i]) {
             continue;
         }
         double value = initial_only
@@ -1684,13 +1694,13 @@ int write_frd_static_blocks(const CcxModel *model,
     }
     if (spec->node_file_rot) {
         status = write_frd_rotation_values(model, result->rotations, 3, 0,
-                                           file, error);
+                                           NULL, file, error);
         if (status != CCX_OK) {
             return status;
         }
     }
     if (spec->node_file_nt) {
-        status = write_frd_ndtemperature(model, spec, 0, file, error);
+        status = write_frd_ndtemperature(model, spec, 0, NULL, file, error);
         if (status != CCX_OK) {
             return status;
         }
@@ -1998,6 +2008,7 @@ static int write_frd_dynamic_step_header(const CcxModel *model,
  */
 static int write_frd_dynamic_translation(const CcxModel *model,
                                          const double *values, int velocity,
+                                         const CcxFrdNodeSelection *selection,
                                          FILE *file, CcxError *error)
 {
     size_t i;
@@ -2015,6 +2026,10 @@ static int write_frd_dynamic_translation(const CcxModel *model,
     }
     for (i = 0; i < (size_t)model->node_count; ++i) {
         if (model->nodes[i].internal) {
+            continue;
+        }
+        if (selection != NULL && selection->mask != NULL &&
+            !selection->mask[i]) {
             continue;
         }
         if (write_text(file, " -1%10" PRId64 "%12.5E%12.5E%12.5E\n",
@@ -2039,8 +2054,9 @@ failure:
  * error：错误对象。返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
  */
 static int write_frd_dynamic_reaction(const CcxModel *model,
-                                      const double *reactions, FILE *file,
-                                      CcxError *error)
+                                      const double *reactions,
+                                      const CcxFrdNodeSelection *selection,
+                                      FILE *file, CcxError *error)
 {
     size_t i;
 
@@ -2053,6 +2069,10 @@ static int write_frd_dynamic_reaction(const CcxModel *model,
     }
     for (i = 0; i < (size_t)model->node_count; ++i) {
         if (model->nodes[i].internal) {
+            continue;
+        }
+        if (selection != NULL && selection->mask != NULL &&
+            !selection->mask[i]) {
             continue;
         }
         if (write_text(file, " -1%10" PRId64 "%12.5E%12.5E%12.5E\n",
@@ -2238,46 +2258,69 @@ int write_frd_dynamic_file(const CcxModel *model,
                   effective.el_file_e || effective.el_file_peeq;
         if (node_file && dynamic_output_due(increment, final_increment,
                                             effective.node_file_frequency)) {
+            CcxFrdNodeSelection node_selection;
+            const CcxFrdNodeSelection *node_filter = NULL;
+
+            memset(&node_selection, 0, sizeof(node_selection));
+            if (effective.node_file_nset[0] != '\0') {
+                status = ccx_frd_build_selection(
+                    model, effective.node_file_nset, NULL,
+                    &node_selection, error);
+                if (status != CCX_OK) {
+                    return status;
+                }
+                node_filter = &node_selection;
+            }
             status = write_frd_dynamic_step_header(
-                model, (size_t)ccx_model_output_node_count(model),
+                model, node_filter != NULL
+                           ? node_selection.count
+                           : (size_t)ccx_model_output_node_count(model),
                 increment, time, file, error);
             if (status != CCX_OK) {
+                ccx_frd_selection_free(&node_selection);
                 return status;
             }
             if (effective.node_file_u) {
-                status = write_frd_dynamic_translation(model, u, 0, file,
-                                                       error);
+                status = write_frd_dynamic_translation(model, u, 0, node_filter,
+                                                       file, error);
                 if (status != CCX_OK) {
+                    ccx_frd_selection_free(&node_selection);
                     return status;
                 }
             }
             if (effective.node_file_rot) {
-                status = write_frd_rotation_values(model, u, 6, 3, file,
-                                                   error);
+                status = write_frd_rotation_values(model, u, 6, 3, node_filter,
+                                                   file, error);
                 if (status != CCX_OK) {
+                    ccx_frd_selection_free(&node_selection);
                     return status;
                 }
             }
             if (effective.node_file_nt) {
-                status = write_frd_ndtemperature(model, &effective, 1, file,
-                                                 error);
+                status = write_frd_ndtemperature(model, &effective, 1,
+                                                 node_filter, file, error);
                 if (status != CCX_OK) {
+                    ccx_frd_selection_free(&node_selection);
                     return status;
                 }
             }
             if (effective.node_file_v) {
-                status = write_frd_dynamic_translation(model, v, 1, file,
-                                                       error);
+                status = write_frd_dynamic_translation(model, v, 1, node_filter,
+                                                       file, error);
                 if (status != CCX_OK) {
+                    ccx_frd_selection_free(&node_selection);
                     return status;
                 }
             }
             if (effective.node_file_rf) {
-                status = write_frd_dynamic_reaction(model, r, file, error);
+                status = write_frd_dynamic_reaction(model, r, node_filter,
+                                                    file, error);
                 if (status != CCX_OK) {
+                    ccx_frd_selection_free(&node_selection);
                     return status;
                 }
             }
+            ccx_frd_selection_free(&node_selection);
         }
         if (el_file &&
             dynamic_output_due(increment, final_increment,
@@ -2541,7 +2584,7 @@ int write_frd_eigen_mode(const CcxModel *model,
         }
     }
     if (has_node && spec->node_file_rot) {
-        status = write_frd_rotation_values(model, mode_shape, 6, 3, file,
+        status = write_frd_rotation_values(model, mode_shape, 6, 3, NULL, file,
                                            error);
         if (status != CCX_OK) {
             return status;

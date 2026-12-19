@@ -79,6 +79,8 @@ COMMON_SOURCES = \
 	src/analysis/dynamics_state.c \
 	src/analysis/dynamics_newton.c \
 	src/analysis/dynamics_nlgeom.c \
+	src/analysis/dynamics_massless.c \
+	src/analysis/dynamics_massless_validate.c \
 	src/solver/solver_spooles.c \
 	src/solver/solver_arpack.c \
 	src/analysis/analysis.c \
@@ -247,6 +249,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_stage155.c \
 	tests/core/test_core_stage156.c \
 	tests/core/test_core_stage157.c \
+	tests/core/test_core_stage158.c \
 	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_HEADER = tests/solids/test_solids_common.h
@@ -450,6 +453,7 @@ DYNAMICS_TEST_SOURCES = \
 	tests/dynamics/test_dynamics_stage130.c \
 	tests/dynamics/test_dynamics_stage135.c \
 	tests/dynamics/test_dynamics_stage157.c \
+	tests/dynamics/test_dynamics_stage158.c \
 	tests/dynamics/test_dynamics_main.c
 DYNAMICS_TEST_BIN = $(TEST_DIR)/test_dynamics
 BEAM_SECTION_TEST_SOURCE = tests/beam_section/test_beam_section.c

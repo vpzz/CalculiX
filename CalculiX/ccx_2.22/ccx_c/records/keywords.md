@@ -654,3 +654,11 @@
 - `*ELSET`：重复定义集合成员（含 `*ELEMENT,ELSET` 已包含成员后再用 `*ELSET,GENERATE`、直接重复列出或引用其他集合复制）按幂等语义忽略重复成员；未知单元号、非法 `GENERATE` 起止/增量（要求 `1<=起始<=终止`、增量 `>=1`）、不存在集合引用、自引用及重复单元定义仍明确报错。
 - `*STEP,NLGEOM` + `*DYNAMIC,EXPLICIT`：允许三维实体 C3D8/C3D8R/C3D20/C3D20R/C3D4/C3D6/C3D10/C3D15，支持常值各向同性线弹性及 `*ELASTIC,TYPE=ORTHOTROPIC/ANISOTROPIC/ENGINEERING CONSTANTS`（三维方向/温度表沿用既有材料解析）、`*DAMPING,ALPHA=` 质量比例 Rayleigh 阻尼（`BETA` 必须为 0）、`*CLOAD`/`*DLOAD` 实体面压力及 `*AMPLITUDE`、`*NODE PRINT`/`*EL FILE`（ENER）输出；拒绝隐式 `NLGEOM`、C3D8I、二维/壳梁桁架/膜/弹簧/质量/连接单元、接触/`*TIE`/绑定、刚体、`*COUPLING`/`*DISTRIBUTING`、`*PRE-TENSION SECTION`、`*DLOAD` 非实体面压力（重力/离心/NEWTON/二维或壳梁压力）、`BETA!=0` 及既有材料非线性/温度/变换/非零边界/非线性弹簧等拒绝项。
 - `*DYNAMIC,EXPLICIT` 数据行：第一字段为初始增量（旧程序非 `DIRECT` 显式步自动由稳定时间步确定，不再用它约束第三字段），第二字段为总时间；第三字段按旧程序 `dynamics.f` 语义为质量缩放目标时间步（缺省或 0 不启用选择性质量缩放，`*DYNAMIC,EXPLICIT` 下允许初始增量小于该目标，不再报“初始增量小于最小增量”）；第四字段为最大增量上限（缺省取分析步总时间）；`DIRECT` 时初始增量固定步长并要求不超过总时间；显式仍拒绝 `ALPHA` 选项。
+
+## 阶段158 显式动力质量less接触关键字更新
+
+- `*CONTACT PAIR,INTERACTION=...,TYPE=MASSLESS`：解析保存为类型 3（与 `NODE TO SURFACE`/`SURFACE TO SURFACE` 并列），仅显式动力步允许，隐式动力/静力步明确报“仅支持 *DYNAMIC,EXPLICIT 显式动力学分析步”；显式动力中其他接触类型明确报“显式动力学接触仅支持 TYPE=MASSLESS 接触对”；`TYPE=MORTAR` 保持拒绝。
+- `*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=HARD`：显式质量less接触必须为 HARD（LINEAR/EXPONENTIAL/TABULAR/TIED/未定义行为明确拒绝）；`*FRICTION` 摩擦系数需有限非负；`*CONTACT DAMPING`、`*GAP CONDUCTANCE`、`*CLEARANCE`、`ADJUST` 明确拒绝；从/主面必须为 `TYPE=ELEMENT` 且含有效单元面。
+- `*DYNAMIC,EXPLICIT` 数据行：逗号连续空字段在 BLOCK_DYNAMIC 保留（`1.E-8,5.E-6,,2.5E-8` 解析为初始增量 1e-8、总时间 5e-6、最小/质量缩放目标 0、最大增量 2.5e-8）；空最小/最大字段按 0 默认；`DIRECT` 与正质量缩放目标在质量less接触中明确拒绝。
+- `*NODE FILE,NSET=集合,FREQUENCY=...`：NSET 过滤从稳态频响扩展到动力分析（静力等非动力/非稳态仍拒绝），动力 FRD DISP/VELO/ROT/NDTEMP/FORC 节点块按选中节点写出并保持步长头节点数一致；未定义/空节点集合报错；`*NODE PRINT`/`*EL FILE` 的 NSET/FREQUENCY 语义沿用。
+- 模型范围：显式质量less接触仅支持三维实体 C3D8/C3D8R/C3D20/C3D20R/C3D4/C3D6/C3D10/C3D15、常值各向同性线弹性与正密度、面压力 `*DLOAD`、`*CLOAD`/`*AMPLITUDE`；拒绝 C3D8I/二维/壳梁桁架膜/弹簧质量连接、材料非线性、温度、Rayleigh 阻尼、`*TIE`/`*MPC`/`*EQUATION`/刚体/耦合/分布耦合/预紧、非零固定接触节点自由度、预载/多步。

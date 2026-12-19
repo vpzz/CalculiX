@@ -746,7 +746,7 @@ int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
             }
         }
     }
-    if (model->contact_pair_count > 0) {
+    if (model->contact_pair_count > 0 && !spec->dynamic_explicit) {
         status = dyn_contact_assemble(
             model, &system, &dash_entries, &dash_count, &dash_capacity,
             &k_capacity, &initial_k_capacity, error);
@@ -1004,7 +1004,11 @@ int ccx_analyze_dynamic(const CcxModel *model, const CcxAnalysisSpec *spec,
     store_energy = spec->el_file_ener;
     time_period = spec->dynamic_time_period;
     if (spec->dynamic_explicit) {
-        if (spec->nlgeom) {
+        if (model->contact_pair_count > 0) {
+            status = dyn_run_explicit_massless(
+                model, spec, &system, result, u_free, v_free, a_free,
+                time_period, stride, store_energy, error);
+        } else if (spec->nlgeom) {
             status = dyn_run_explicit_nlgeom(
                 model, spec, &system, result, u_free, v_free, a_free,
                 time_period, stride, store_energy, error);

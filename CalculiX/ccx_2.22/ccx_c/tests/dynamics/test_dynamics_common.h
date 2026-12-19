@@ -176,6 +176,10 @@ void test_stage157_rigid_motion(void);
 void test_stage157_elastic_and_time_controls(void);
 void test_stage157_c3d20r_ortho_and_output(void);
 void test_stage157_linear_explicit_regression(void);
+void test_stage158_linear_massless_contact(void);
+void test_stage158_nlgeom_massless_contact(void);
+void test_stage158_friction_massless_contact(void);
+void test_stage158_massless_runtime_errors(void);
 int run_steady_case(const char *name, const char *text, CcxModel *model,
                     CcxAnalysisSpec *spec, CcxSteadyStateResult *result,
                     CcxEigenResult *modes, CcxError *error);

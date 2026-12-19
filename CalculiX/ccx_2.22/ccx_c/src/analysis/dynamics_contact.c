@@ -74,14 +74,12 @@ int dyn_contact_validate(const CcxModel *model,
     if (model->contact_pair_count <= 0) {
         return CCX_OK;
     }
+    if (spec->dynamic_explicit) {
+        return dyn_massless_contact_validate(model, spec, error);
+    }
     if (model->tie_count > 0) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "隐式动力接触暂不支持与 *TIE 绑定组合");
-        return error->code;
-    }
-    if (spec->dynamic_explicit) {
-        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "显式动力学 (*DYNAMIC,EXPLICIT) 暂不支持接触");
         return error->code;
     }
     if (spec->has_preload) {
@@ -95,6 +93,12 @@ int dyn_contact_validate(const CcxModel *model,
         ccx_int interaction_index;
         const CcxSurfaceInteraction *interaction;
 
+        if (pair->type == 3) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "*CONTACT PAIR,TYPE=MASSLESS 仅支持 "
+                          "*DYNAMIC,EXPLICIT 显式动力学");
+            return error->code;
+        }
         if (pair->type == 2) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                           "隐式动力接触仅支持 TYPE=NODE TO SURFACE，"

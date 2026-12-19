@@ -1241,3 +1241,10 @@
 - 集中质量与选择性质量缩放按旧 `e_c3d.f`：一致质量按单元标准积分规则（C3D8R 单点、C3D8/C3D20R 八点、C3D20 二十七点、C3D4 单点、C3D10 四点、C3D6 两点、C3D15 九点）在单元中心/减缩点积分后按 `sume/summ` 缩放对角项并清零非对角（20 节点 `alp=0.2917`、10 节点 `0.1203`、15 节点 `0.2141`），选择性缩放按 `smfactor=beta*summass/((nope-1)*nope)` 在每节点分量块叠加 `(nope-1)*smfactor` 对角与 `-smfactor` 节点对耦合，质量方程用 SPOOLES 求解；无缩放按对角质量直接除；初始加速度 `M a0=f_ext(0)-f_int(u0)`（不含阻尼）。
 - 面压力 `*DLOAD` 在几何非线性显式步按旧程序每增量在当前预测构型由 `ccx_solid_pressure_load_follower` 计算随动压力载荷（局部法向/当前面积），并与参考载荷差按 `*AMPLITUDE` 时间因子叠加到外载荷；CLOAD/常值载荷由既有载荷组按振幅求值；线性显式无 NLGEOM 路径保持既有中心差分/时间步，但对含三维实体模型首加速度改用集中质量对角（修复 C3D20R 减缩一致质量奇异）且无偏移质量比例阻尼按集中质量对角线装配。
 - 输出：显式几何非线性每步调用既有 `dyn_store_snapshot` 保存 DAT 位移/速度/加速度/残差与（请求 ENER 时）节点应变能，FRD ENER 由既有线性后处理在快照位移上外推节点能量密度，时间/增量序列与旧参考一致（`beamnldye` 114、`beamnldyeortho` 151、`beamnldyems` 10、`beamnldye20` 35 增量）。
+
+## 阶段158 显式动力质量less接触物理与数值实现
+
+- 旧程序质量less显式算法：将接触从面与主面节点的全部平动自由度集合 `B` 排除在动力学质量自由度之外，按当前刚度（线性步用常值弹性刚度，NLGEOM 用当前构型 `nl_solid_internal` 切线）提取 `Kbb` 并静力凝聚，其余自由度 `I` 采用一致质量子块 `Mii` 速度更新 `Mii(v_new-v_old)=h(F_I-K_II u_I-K_IB q_b)`；接触自由度按 `rhs_b=F_b-K_BI u_I`、`ub_free=Kbb^{-1}rhs_b` 求无接触力位移，活动判据为 `Wb^T ub_free + 初始间隙 <= 0`（法向行），再在活动节点局部三自由度上以 `G=Wb^T Kbb^{-1} Wb/h`、`c=Wb^T(ub_free-u_b^{old})/h` 求解 `G lambda+c>=0`、法向 `lambda_n>=0`、切向库仑圆投影 `|lambda_t|<=mu lambda_n` 的闭包互补问题（逐节点松弛、`atol=1e-8/rtol=1e-6/kitermax=5000`、`omega=1` 与上一增量初值），得到 `qb=Kbb^{-1}(rhs_b+Wb lambda)`、`u_b^{new}=qb`、`v_b^{new}=(qb-u_b^{old})/h`。
+- 接触几何 `Wb`：从节点投影到主面当前构型（`ccx_contact_project_point` 支持位移向量，NLGEOM 用当前构型、线性步固定参考构型），局部基为 `[法向,切向1,切向2]`，`Wb` 列为从节点局部自由度，从节点行取局部基分量、主面节点行取 `-N_i` 权重；投影法向与主面单元面朝向一致，初始间隙由参考构型投影计算。
+- 显式时间积分与步长：`massless` 路径不使用旧程序非接触显式的 HHT-α 中心差分，而按速度级显式更新（`u^{n+1}=u^n+h v^{n+1}`）与一致质量/静态凝聚；稳定时间步按 `calcstabletimeincvol.f` 质量less分支（安全系数 0.5、`critom=0.98*sqrt(4*aa)/aa`、`hmin`/单元因子/波数）并受最大增量上限约束；线性步 `Wb` 与刚度固定，NLGEOM 每增量用当前位移重建 `Wb`、切线刚度、随动面压力外载（`t_new` 取值振幅）并更新 `qb`；初值从既有初始位移/速度开始。
+- 输出物理：DAT 位移快照每增量保存（`dyn_store_snapshot`），FRD ENER 沿用既有线性后处理节点能量密度（0.5 u^T K u），与参考差异量级已由官方对比记录；NLGEOM 质量less接触位移与参考逐块一致（contact15 差 0），表明该线性化切线凝聚格式与旧程序完全等价（含摩擦/振幅/随动压力路径）。

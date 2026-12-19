@@ -1002,13 +1002,11 @@ int handle_contact_pair(CcxParserState *state,
                           "*CONTACT PAIR 暂不支持 TYPE=MORTAR");
             return state->error->code;
         } else if (contact_token_equal(type, "MASSLESS")) {
-            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "*CONTACT PAIR 暂不支持 TYPE=MASSLESS");
-            return state->error->code;
+            pair_type = 3;
         } else {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "*CONTACT PAIR 只支持 TYPE=NODE TO SURFACE 或 "
-                          "TYPE=SURFACE TO SURFACE");
+                          "*CONTACT PAIR 只支持 TYPE=NODE TO SURFACE、"
+                          "TYPE=SURFACE TO SURFACE 或 TYPE=MASSLESS");
             return state->error->code;
         }
     }

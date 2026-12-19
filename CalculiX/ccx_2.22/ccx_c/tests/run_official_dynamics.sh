@@ -234,3 +234,17 @@ for CASE in beamnldye beamnldye2 beamnldyeortho beamnldyems beamnldye20 \
     python3 "$SCRIPT_DIR/compare_explicit_nlgeom_examples.py" "$CASE" \
         "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
 done
+
+# 阶段158：显式动力质量less接触（*CONTACT PAIR,TYPE=MASSLESS，接触15系列
+# 无摩擦/摩擦、线性显式与 NLGEOM 显式、DAT 位移与 FRD ENER/DISP 块）。
+for CASE in contact15lin contact15 contact16 contact17 contact19; do
+    OUTPUT_DIR="$PROJECT_DIR/tests/output/dynamics/$CASE"
+    rm -rf "$OUTPUT_DIR"
+    mkdir -p "$OUTPUT_DIR"
+    (
+        cd "$OUTPUT_DIR"
+        "$CCX_C" "$OFFICIAL_TEST_DIR/$CASE.inp" > run.log
+    )
+    python3 "$SCRIPT_DIR/compare_stage158_examples.py" "$CASE" \
+        "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
+done

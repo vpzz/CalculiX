@@ -75,7 +75,7 @@ typedef struct NlExplicitContext {
  * 判断实体单元类型是否属于三维几何非线性显式支持范围。
  * type：单元类型。返回值：支持返回 1，否则返回 0。
  */
-static int nl_explicit_solid_type_supported(CcxElementType type)
+int nl_explicit_solid_type_supported(CcxElementType type)
 {
     switch (type) {
     case CCX_ELEMENT_C3D8:
@@ -96,7 +96,7 @@ static int nl_explicit_solid_type_supported(CcxElementType type)
  * 返回三维实体单元旧程序显式算法使用的 Courant 单元折减因子。
  * type：单元类型。返回值：折减因子，未知类型返回 0。
  */
-static double nl_explicit_element_factor(CcxElementType type)
+double nl_explicit_element_factor(CcxElementType type)
 {
     switch (type) {
     case CCX_ELEMENT_C3D20:
@@ -121,7 +121,7 @@ static double nl_explicit_element_factor(CcxElementType type)
  * cache：实体单元缓存；volume：输出体积；hmin：输出最小 V*volfac/面积；
  * error：错误对象。返回值：成功返回 CCX_OK，几何求值失败返回错误码。
  */
-static int nl_explicit_element_hmin(const CcxNlElementCache *cache,
+int nl_explicit_element_hmin(const CcxNlElementCache *cache,
                                     double *volume, double *hmin,
                                     CcxError *error)
 {
@@ -533,7 +533,7 @@ static double nl_explicit_anisotropic_wave_speed(const double matrix[36],
  * material：已解析材料；speed：输出波速；error：错误对象。
  * 返回值：成功返回 CCX_OK，材料或弹性/密度无效返回相应错误码。
  */
-static int nl_explicit_material_wave_speed(const CcxMaterial *material,
+int nl_explicit_material_wave_speed(const CcxMaterial *material,
                                            double *speed, CcxError *error)
 {
     double rho;
@@ -611,10 +611,27 @@ int dyn_validate_nlgeom_explicit(const CcxModel *model,
                       "(*DAMPING,ALPHA)，要求 BETA=0");
         return error->code;
     }
-    if (model->contact_pair_count > 0 || model->tie_count > 0) {
+    if (model->tie_count > 0) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "几何非线性显式动力不支持接触或 *TIE 绑定");
+                      "几何非线性显式动力不支持 *TIE 绑定");
         return error->code;
+    }
+    if (model->contact_pair_count > 0) {
+        ccx_int contact_index;
+        int supported = 1;
+
+        for (contact_index = 0; contact_index < model->contact_pair_count;
+             ++contact_index) {
+            if (model->contact_pairs[contact_index].type != 3) {
+                supported = 0;
+                break;
+            }
+        }
+        if (!supported) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "几何非线性显式动力接触仅支持 TYPE=MASSLESS");
+            return error->code;
+        }
     }
     if (model->rigid_body_count > 0 ||
         model->coupling_definition_count > 0 ||

@@ -114,6 +114,10 @@ int main(int argc, char *argv[])
     test_stage157_elastic_and_time_controls();
     test_stage157_c3d20r_ortho_and_output();
     test_stage157_linear_explicit_regression();
+    test_stage158_linear_massless_contact();
+    test_stage158_nlgeom_massless_contact();
+    test_stage158_friction_massless_contact();
+    test_stage158_massless_runtime_errors();
     if (g_dyn_failures == 0) {
         printf("结构动力学测试通过：%d 项检查\n", g_dyn_checks);
     } else {

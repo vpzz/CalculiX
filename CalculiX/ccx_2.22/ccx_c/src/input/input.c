@@ -1314,6 +1314,7 @@ static int process_data_line(CcxParserState *state, char *line)
         return status;
     }
     if (state->block == BLOCK_BOUNDARY || state->block == BLOCK_GAP ||
+        state->block == BLOCK_DYNAMIC ||
         (state->block == BLOCK_CONTROLS &&
          (state->spec->controls_line_search_defined ||
           state->spec->controls_field_defined) &&

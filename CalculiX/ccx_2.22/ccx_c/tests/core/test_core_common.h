@@ -223,6 +223,9 @@ void test_stage155_coupled_errors(void);
 void test_stage156_coupled_steady_parser(void);
 void test_stage157_elset_duplicate_semantics(void);
 void test_stage157_explicit_nlgeom_parser(void);
+void test_stage158_massless_parser_positive(void);
+void test_stage158_massless_errors(void);
+void test_stage158_massless_fixed_and_output(void);
 void test_stage156_coupled_steady_errors(void);
 
 #endif /* TEST_CORE_COMMON_H */

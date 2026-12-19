@@ -148,6 +148,8 @@ int dyn_run_explicit_nlgeom(const CcxModel *model,
                             double time_period, ccx_int stride,
                             int store_energy, CcxError *error);
 int dyn_contact_validate(const CcxModel *model, const CcxAnalysisSpec *spec, CcxError *error);
+int dyn_massless_contact_validate(const CcxModel *model, const CcxAnalysisSpec *spec, CcxError *error);
+int dyn_run_explicit_massless(const CcxModel *model, const CcxAnalysisSpec *spec, CcxDynamicSystem *system, CcxStaticResult *result, double *u_free, double *v_free, double *a_free, double time_period, ccx_int stride, int store_energy, CcxError *error);
 int dyn_contact_assemble(const CcxModel *model, CcxDynamicSystem *system, CcxSolverEntry **dash_entries, size_t *dash_count, size_t *dash_capacity, size_t *stiffness_capacity, size_t *initial_stiffness_capacity, CcxError *error);
 
 #endif /* DYNAMICS_INTERNAL_H */

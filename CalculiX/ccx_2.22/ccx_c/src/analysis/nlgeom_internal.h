@@ -250,6 +250,10 @@ int nl_update_element_temperature_material( CcxNlElementCache *cache, const doub
 int nl_solid_2d_material_supported(CcxElementType type);
 int nl_solid_2d_nlgeom_supported(CcxElementType type);
 int nl_solid_2d_hyperelastic_supported(CcxElementType type);
+int nl_explicit_solid_type_supported(CcxElementType type);
+double nl_explicit_element_factor(CcxElementType type);
+int nl_explicit_element_hmin(const CcxNlElementCache *cache, double *volume, double *hmin, CcxError *error);
+int nl_explicit_material_wave_speed(const CcxMaterial *material, double *speed, CcxError *error);
 int nl_solid_internal(const CcxNlElementCache *cache, const double *u_local, double *f_local, double *k_local, CcxSolidPointResult *points, int *point_count, const CcxMaterialHistory *history, CcxMaterialHistory *trial_history, const double *nodal_temperature, const double *nodal_total_temperature, double time_increment, double step_time, CcxError *error);
 int nl_solid_green_strain(const CcxNlElementCache *cache,
                           const double *u_local, double *strains,

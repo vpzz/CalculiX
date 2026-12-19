@@ -1145,7 +1145,7 @@ int ccx_model_set_contact_damping(CcxModel *model, ccx_int interaction_index,
 /*
  * 按指定接触类型与 ADJUST 参数向模型加入接触对。
  * model：模型；slave_surface、master_surface：从面和主面索引；
- * interaction_name：相互作用名称；type：1 节点面，2 面面；
+ * interaction_name：相互作用名称；type：1 节点面，2 面面，3 显式质量less；
  * adjust_mode：0 无调整，1 数值阈值，2 节点集；adjust_value：数值阈值；
  * adjust_nset：节点集名称（模式 2 使用）；error：错误对象。
  * 返回值：成功返回 CCX_OK，面、类型、ADJUST 或名称无效返回相应错误码。
@@ -1169,7 +1169,7 @@ int ccx_model_add_contact_pair_typed(CcxModel *model, ccx_int slave_surface,
         ccx_error_set(error, CCX_ERR_INPUT, 0, "接触对从面和主面不能相同");
         return error->code;
     }
-    if (type != 1 && type != 2) {
+    if (type != 1 && type != 2 && type != 3) {
         ccx_error_set(error, CCX_ERR_MODEL, 0, "接触对类型无效");
         return error->code;
     }

@@ -826,7 +826,7 @@ int handle_node_print(CcxParserState *state, const CcxKeyword *keyword)
  */
 int handle_node_file(CcxParserState *state, const CcxKeyword *keyword)
 {
-    static const char *const allowed[] = {"OUTPUT", "FREQUENCY", "GLOBAL"};
+    static const char *const allowed[] = {"OUTPUT", "FREQUENCY", "GLOBAL", "NSET"};
     static const char *const allowed_steady[] = {"OUTPUT", "FREQUENCY",
                                                  "NSET", "GLOBAL"};
     const char *output;
@@ -876,9 +876,8 @@ int handle_node_file(CcxParserState *state, const CcxKeyword *keyword)
     if (status != CCX_OK) {
         return status;
     }
-    if (steady &&
-        (option_occurrence_count(keyword, "NSET") > 1 ||
-         option_occurrence_count(keyword, "FREQUENCY") > 1)) {
+    if (option_occurrence_count(keyword, "NSET") > 1 ||
+        option_occurrence_count(keyword, "FREQUENCY") > 1) {
         ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                       "*NODE FILE 的 NSET 或 FREQUENCY 选项重复定义");
         return state->error->code;
@@ -916,11 +915,16 @@ int handle_node_file(CcxParserState *state, const CcxKeyword *keyword)
                       "OUTPUT=2D 仅支持非稳态分析步");
         return state->error->code;
     }
-    if (steady) {
+    {
         nset = find_option(keyword, "NSET");
         if (nset != NULL) {
             ccx_int set_index;
 
+            if (!steady && !state->spec->has_dynamic) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                              "*NODE FILE 的 NSET 过滤仅支持动力或稳态频响分析");
+                return state->error->code;
+            }
             if (*nset == '\0') {
                 ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                               "*NODE FILE 的 NSET 不能为空");
