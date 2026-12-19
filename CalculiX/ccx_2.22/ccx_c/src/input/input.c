@@ -1931,16 +1931,35 @@ static int validate_final_state(CcxParserState *state)
         return state->error->code;
     }
     if (state->spec->preload_element_change_count > 0 ||
+        state->spec->second_element_change_count > 0 ||
         state->spec->element_change_count > 0) {
         unsigned char *element_states = NULL;
         int state_status;
 
-        if (!state->spec->static_two_step_nlgeom ||
-            state->spec->step_count != 2 ||
-            !state->spec->preload_nlgeom || !state->spec->nlgeom) {
+        if (state->spec->static_three_step_nlgeom &&
+            state->spec->step_count == 3 &&
+            state->spec->preload_nlgeom && state->spec->nlgeom) {
+            state_status = ccx_analysis_element_change_states_three(
+                state->model, state->spec->preload_element_changes,
+                state->spec->preload_element_change_count,
+                state->spec->second_element_changes,
+                state->spec->second_element_change_count,
+                state->spec->element_changes,
+                state->spec->element_change_count, &element_states,
+                state->error);
+        } else if (state->spec->static_two_step_nlgeom &&
+                   state->spec->step_count == 2 &&
+                   state->spec->preload_nlgeom && state->spec->nlgeom) {
+            state_status = ccx_analysis_element_change_states(
+                state->model, state->spec->preload_element_changes,
+                state->spec->preload_element_change_count,
+                state->spec->element_changes,
+                state->spec->element_change_count, &element_states,
+                state->error);
+        } else {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "MODEL CHANGE,TYPE=ELEMENT 仅支持两步几何非线性"
-                          "静力分析序列");
+                          "MODEL CHANGE,TYPE=ELEMENT 仅支持两步或三步几何"
+                          "非线性静力分析序列");
             return state->error->code;
         }
         if (state->spec->contact_pair_change_count > 0) {
@@ -1949,12 +1968,6 @@ static int validate_final_state(CcxParserState *state)
                           "不能混用");
             return state->error->code;
         }
-        state_status = ccx_analysis_element_change_states(
-            state->model, state->spec->preload_element_changes,
-            state->spec->preload_element_change_count,
-            state->spec->element_changes,
-            state->spec->element_change_count, &element_states,
-            state->error);
         free(element_states);
         if (state_status != CCX_OK) {
             stamp_error_line(state);
@@ -2005,10 +2018,19 @@ static int validate_final_state(CcxParserState *state)
     }
     if (state->spec->has_preload && state->spec->preload_nlgeom &&
         !(state->spec->has_frequency || state->spec->has_modal_dynamic ||
-          state->spec->static_two_step_nlgeom)) {
+          state->spec->static_two_step_nlgeom ||
+          state->spec->static_three_step_nlgeom)) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                       "NLGEOM 静力预载步后仅支持 *FREQUENCY 或扰动 "
                       "*MODAL DYNAMIC 分析步");
+        return state->error->code;
+    }
+    if (state->spec->step_count == 3 &&
+        state->spec->static_two_step_nlgeom &&
+        !state->spec->static_three_step_nlgeom) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "第三分析步必须为 *STEP,NLGEOM 或继承几何非线性的 "
+                      "*STATIC 分析步");
         return state->error->code;
     }
     if (state->spec->has_initial_frequency) {

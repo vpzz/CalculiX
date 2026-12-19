@@ -126,6 +126,7 @@ int main(int argc, char *argv[])
     CcxAnalysisSpec spec;
     CcxStaticResult result;
     CcxStaticResult second_result;
+    CcxStaticResult third_result;
     CcxEigenResult eigen_result;
     CcxSteadyStateResult steady_result;
     CcxHeatResult heat_result;
@@ -138,6 +139,7 @@ int main(int argc, char *argv[])
     ccx_analysis_spec_init(&spec);
     ccx_static_result_init(&result);
     ccx_static_result_init(&second_result);
+    ccx_static_result_init(&third_result);
     ccx_eigen_result_init(&eigen_result);
     ccx_steady_state_result_init(&steady_result);
     ccx_heat_result_init(&heat_result);
@@ -195,6 +197,24 @@ int main(int argc, char *argv[])
                "，稳态热传导自由方程 %" PRId64 "\n",
                model.node_count, model.element_count, model.material_count,
                heat_result.free_dof_count);
+    } else if (spec.static_three_step_nlgeom) {
+        status = ccx_analyze_geometric_static_three_step(
+            &model, &spec, &result, &second_result, &third_result, &error);
+        if (status != CCX_OK) {
+            goto failed;
+        }
+        status = ccx_output_write_geometric_three_step_results(
+            &model, &spec, &result, &second_result, &third_result,
+            output_base, &error);
+        if (status != CCX_OK) {
+            goto failed;
+        }
+        printf("ccx_c: 节点 %" PRId64 "，单元 %" PRId64 "，材料 %" PRId64
+               "，三步几何非线性静力增量 %" PRId64 "/%" PRId64 "/%" PRId64
+               "\n",
+               model.node_count, model.element_count, model.material_count,
+               result.increment_count, second_result.increment_count,
+               third_result.increment_count);
     } else if (spec.static_two_step_nlgeom) {
         status = ccx_analyze_geometric_static_two_step(
             &model, &spec, &result, &second_result, &error);
@@ -309,6 +329,7 @@ int main(int argc, char *argv[])
     ccx_steady_state_result_free(&steady_result);
     ccx_heat_result_free(&heat_result);
     ccx_eigen_result_free(&eigen_result);
+    ccx_static_result_free(&third_result);
     ccx_static_result_free(&second_result);
     ccx_static_result_free(&result);
     ccx_analysis_spec_free(&spec);
@@ -335,6 +356,7 @@ failed:
     ccx_steady_state_result_free(&steady_result);
     ccx_heat_result_free(&heat_result);
     ccx_eigen_result_free(&eigen_result);
+    ccx_static_result_free(&third_result);
     ccx_static_result_free(&second_result);
     ccx_static_result_free(&result);
     ccx_analysis_spec_free(&spec);

@@ -445,6 +445,209 @@ static int node_print_requests_have_timepoints(const CcxAnalysisSpec *spec)
     return spec->node_print_timepoints[0] != '\0' ? 1 : 0;
 }
 
+/*
+ * 把当前分析步的全部 DAT/FRD 打印与文件输出请求复制到预载/第二分析步
+ * 打印快照结构。
+ * spec：当前分析请求；target：目标打印快照；error：错误对象。
+ * 返回值：成功返回 CCX_OK，分配节点打印请求快照失败返回相应错误码。
+ */
+static int copy_print_snapshot(CcxAnalysisSpec *spec,
+                               CcxPreloadPrintSpec *target,
+                               CcxError *error)
+{
+    target->node_print_u = spec->node_print_u;
+    target->node_print_rot = spec->node_print_rot;
+    target->node_print_nt = spec->node_print_nt;
+    target->node_print_rf = spec->node_print_rf;
+    target->node_print_totals = spec->node_print_totals;
+    target->node_print_global = spec->node_print_global;
+    target->node_print_v = spec->node_print_v;
+    target->el_print_s = spec->el_print_s;
+    target->el_print_e = spec->el_print_e;
+    target->el_print_me = spec->el_print_me;
+    target->el_print_peeq = spec->el_print_peeq;
+    target->el_print_cent = spec->el_print_cent;
+    target->el_print_coord = spec->el_print_coord;
+    target->el_print_ener = spec->el_print_ener;
+    target->el_print_else = spec->el_print_else;
+    target->el_print_evol = spec->el_print_evol;
+    target->el_print_elke = spec->el_print_elke;
+    target->el_print_global = spec->el_print_global;
+    target->node_file_u = spec->node_file_u;
+    target->node_file_rot = spec->node_file_rot;
+    target->node_file_nt = spec->node_file_nt;
+    target->node_file_rf = spec->node_file_rf;
+    target->node_file_pu = spec->node_file_pu;
+    target->node_file_v = spec->node_file_v;
+    target->node_file_frequency = spec->node_file_frequency;
+    memcpy(target->node_file_nset, spec->node_file_nset,
+           sizeof(target->node_file_nset));
+    target->el_file_s = spec->el_file_s;
+    target->el_file_section_forces = spec->el_file_section_forces;
+    target->el_file_e = spec->el_file_e;
+    target->el_file_the = spec->el_file_the;
+    target->el_file_me = spec->el_file_me;
+    target->el_file_phs = spec->el_file_phs;
+    target->el_file_peeq = spec->el_file_peeq;
+    target->el_file_sdv = spec->el_file_sdv;
+    target->el_file_noe = spec->el_file_noe;
+    target->el_file_ener = spec->el_file_ener;
+    target->el_file_frequency = spec->el_file_frequency;
+    memcpy(target->el_file_elset, spec->el_file_elset,
+           sizeof(target->el_file_elset));
+    memcpy(target->el_file_nset, spec->el_file_nset,
+           sizeof(target->el_file_nset));
+    target->node_print_frequency = spec->node_print_frequency;
+    target->el_print_frequency = spec->el_print_frequency;
+    memcpy(target->node_print_nset, spec->node_print_nset,
+           sizeof(target->node_print_nset));
+    memcpy(target->el_print_elset, spec->el_print_elset,
+           sizeof(target->el_print_elset));
+    target->contact_print_cdis = spec->contact_print_cdis;
+    target->contact_print_cstr = spec->contact_print_cstr;
+    target->contact_print_cels = spec->contact_print_cels;
+    target->contact_print_cnum = spec->contact_print_cnum;
+    target->contact_print_cf = spec->contact_print_cf;
+    target->contact_print_cfn = spec->contact_print_cfn;
+    target->contact_print_cfs = spec->contact_print_cfs;
+    target->contact_print_totals = spec->contact_print_totals;
+    target->contact_print_frequency = spec->contact_print_frequency;
+    memcpy(target->contact_print_slave, spec->contact_print_slave,
+           sizeof(target->contact_print_slave));
+    memcpy(target->contact_print_master, spec->contact_print_master,
+           sizeof(target->contact_print_master));
+    memcpy(target->contact_print_nset, spec->contact_print_nset,
+           sizeof(target->contact_print_nset));
+    return copy_node_print_requests(
+        &target->node_print_requests, &target->node_print_request_count,
+        &target->node_print_request_capacity, spec, error);
+}
+
+/*
+ * 在第三几何非线性静力分析步开始前深拷贝第二分析步的载荷、边界约束、
+ * 方程、温度、输出请求、步控制参数与元素模型变更记录到第二分析步快照，
+ * 并清空当前模型载荷与温度容器供第三分析步重新读取。
+ * state：解析器状态。
+ * 返回值：成功返回 CCX_OK，内存不足返回 CCX_ERR_MEMORY。
+ */
+static int snapshot_second_nlgeom_step(CcxParserState *state)
+{
+    CcxAnalysisSpec *spec = state->spec;
+    CcxModel *model = state->model;
+    int status;
+
+    spec->second_static_initial_increment = spec->static_initial_increment;
+    spec->second_static_time_period = spec->static_time_period;
+    spec->second_static_min_increment = spec->static_min_increment;
+    spec->second_static_max_increment = spec->static_max_increment;
+    spec->second_static_direct = spec->static_direct;
+    spec->second_step_max_increments = spec->step_max_increments;
+    free(spec->second_loads);
+    spec->second_loads = NULL;
+    spec->second_load_count = 0;
+    spec->second_load_capacity = 0;
+    if (model->load_count > 0) {
+        spec->second_loads = (CcxLoad *)malloc(
+            (size_t)model->load_count * sizeof(*spec->second_loads));
+        if (spec->second_loads == NULL) {
+            ccx_error_set(state->error, CCX_ERR_MEMORY, state->line,
+                          "分配第二分析步集中力快照失败");
+            return state->error->code;
+        }
+        memcpy(spec->second_loads, model->loads,
+               (size_t)model->load_count * sizeof(*spec->second_loads));
+        spec->second_load_count = model->load_count;
+        spec->second_load_capacity = (size_t)model->load_count;
+        model->load_count = 0;
+    }
+    free(spec->second_dloads);
+    spec->second_dloads = NULL;
+    spec->second_dload_count = 0;
+    spec->second_dload_capacity = 0;
+    if (model->dload_count > 0) {
+        spec->second_dloads = (CcxDistributedLoad *)malloc(
+            (size_t)model->dload_count * sizeof(*spec->second_dloads));
+        if (spec->second_dloads == NULL) {
+            ccx_error_set(state->error, CCX_ERR_MEMORY, state->line,
+                          "分配第二分析步分布载荷快照失败");
+            return state->error->code;
+        }
+        memcpy(spec->second_dloads, model->dloads,
+               (size_t)model->dload_count * sizeof(*spec->second_dloads));
+        spec->second_dload_count = model->dload_count;
+        spec->second_dload_capacity = (size_t)model->dload_count;
+        model->dload_count = 0;
+    }
+    free(spec->second_temperatures);
+    spec->second_temperatures = NULL;
+    spec->second_temperature_count = 0;
+    spec->second_temperature_capacity = 0;
+    if (spec->temperature_count > 0) {
+        spec->second_temperatures = (CcxTemperatureEntry *)malloc(
+            (size_t)spec->temperature_count *
+            sizeof(*spec->second_temperatures));
+        if (spec->second_temperatures == NULL) {
+            ccx_error_set(state->error, CCX_ERR_MEMORY, state->line,
+                          "分配第二分析步温度快照失败");
+            return state->error->code;
+        }
+        memcpy(spec->second_temperatures, spec->temperatures,
+               (size_t)spec->temperature_count *
+                   sizeof(*spec->second_temperatures));
+        spec->second_temperature_count = spec->temperature_count;
+        spec->second_temperature_capacity =
+            (size_t)spec->temperature_count;
+        spec->temperature_count = 0;
+    }
+    ccx_model_free_equation_snapshot(spec->second_equations,
+                                     spec->second_equation_count);
+    spec->second_equations = NULL;
+    spec->second_equation_count = 0;
+    status = ccx_model_copy_equations(model, &spec->second_equations,
+                                      &spec->second_equation_count,
+                                      state->error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    ccx_model_free_constraint_snapshot(spec->second_constraints);
+    spec->second_constraints = NULL;
+    spec->second_constraint_count = 0;
+    spec->second_constraint_capacity = 0;
+    status = ccx_model_copy_constraints(model, &spec->second_constraints,
+                                        &spec->second_constraint_count,
+                                        state->error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    spec->second_constraint_capacity =
+        (spec->second_constraint_count > 0)
+            ? (size_t)spec->second_constraint_count
+            : 0;
+    status = copy_print_snapshot(spec, &spec->second_print, state->error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    spec->second_print.step_time = spec->step_time;
+    free(spec->second_element_changes);
+    spec->second_element_changes = NULL;
+    spec->second_element_change_count = 0;
+    if (spec->element_change_count > 0) {
+        spec->second_element_changes = (CcxElementChange *)malloc(
+            (size_t)spec->element_change_count *
+            sizeof(*spec->second_element_changes));
+        if (spec->second_element_changes == NULL) {
+            ccx_error_set(state->error, CCX_ERR_MEMORY, state->line,
+                          "分配第二分析步元素模型变更快照失败");
+            return state->error->code;
+        }
+        memcpy(spec->second_element_changes, spec->element_changes,
+               (size_t)spec->element_change_count *
+                   sizeof(*spec->second_element_changes));
+        spec->second_element_change_count = spec->element_change_count;
+    }
+    return CCX_OK;
+}
+
 static int snapshot_preload(CcxParserState *state)
 {
     CcxAnalysisSpec *spec = state->spec;
@@ -898,43 +1101,32 @@ static int validate_second_static_sequence(CcxParserState *state)
 }
 
 /*
- * 校验第二分析步的 *STATIC 是否满足两步几何非线性静力限制：第一步必须
- * 是已保存快照的 NLGEOM 静力步，第二分析步仅允许同一线性弹性三维实体
- * 模型（可有单一定义 *MPC,DIST），不支持接触/绑定、预紧、变换、刚性体、
- * 耦合、材料非线性、温度、振幅、分布载荷、模型变更或其他几何 MPC。
+ * 校验随后几何非线性静力分析步（第二或第三）共同支持的模型范围：
+ * 线性弹性三维实体模型（可有单一定义 *MPC,DIST），不支持接触/绑定、
+ * 预紧、变换、刚性体、耦合、材料非线性、温度、振幅、分布载荷或其他
+ * 几何 MPC。
  * state：解析器状态。
  * 返回值：支持返回 CCX_OK，否则返回明确错误码。
  */
-static int validate_second_nlgeom_static_sequence(CcxParserState *state)
+static int validate_nlgeom_static_common(CcxParserState *state)
 {
     CcxAnalysisSpec *spec = state->spec;
     CcxModel *model = state->model;
     size_t i;
     int dist_count = 0;
 
-    if (spec->step_count != 2 || !spec->preload_from_static ||
-        !spec->has_preload || !spec->preload_nlgeom) {
-        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "第二几何非线性静力分析步状态无效");
-        return state->error->code;
-    }
-    if (!spec->nlgeom) {
-        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "第二分析步应沿用第一步的几何非线性状态");
-        return state->error->code;
-    }
     if (spec->perturbation || spec->has_visco || spec->has_dynamic ||
         spec->has_frequency || spec->has_buckle ||
         spec->has_modal_dynamic || spec->has_steady_state || spec->has_heat) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "两步几何非线性静力不支持扰动、黏塑性、动力、模态、"
+                      "几何非线性静力不支持扰动、黏塑性、动力、模态、"
                       "屈曲、稳态或热分析");
         return state->error->code;
     }
     if (ccx_model_has_material_nonlinearity(model) ||
         ccx_model_has_nonlinear_spring(model)) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "两步几何非线性静力不支持材料非线性或非线性弹簧");
+                      "几何非线性静力不支持材料非线性或非线性弹簧");
         return state->error->code;
     }
     for (i = 0; i < (size_t)model->material_count; ++i) {
@@ -958,7 +1150,7 @@ static int validate_second_nlgeom_static_sequence(CcxParserState *state)
             material->creep_point_count > 0 ||
             material->mohr_point_count > 0) {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "两步几何非线性静力只支持常值各向同性线弹性"
+                          "几何非线性静力只支持常值各向同性线弹性"
                           "材料：%s", material->name);
             return state->error->code;
         }
@@ -971,7 +1163,7 @@ static int validate_second_nlgeom_static_sequence(CcxParserState *state)
         model->distributing_coupling_count > 0 ||
         model->pretension.defined) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "两步几何非线性静力不支持振幅、接触/绑定、"
+                      "几何非线性静力不支持振幅、接触/绑定、"
                       "*SECTION PRINT、*TRANSFORM、*RIGID BODY、*COUPLING、"
                       "分布耦合或预紧");
         return state->error->code;
@@ -981,24 +1173,26 @@ static int validate_second_nlgeom_static_sequence(CcxParserState *state)
         model->initial_plastic_strain_defined ||
         model->initial_plastic_strain_count > 0) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "两步几何非线性静力不支持模型变更或初始塑性应变");
+                      "几何非线性静力不支持模型变更或初始塑性应变");
         return state->error->code;
     }
     if (spec->preload_temperature_count > 0 ||
+        spec->second_temperature_count > 0 ||
         spec->temperature_count > 0) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "两步几何非线性静力不支持温度载荷");
+                      "几何非线性静力不支持温度载荷");
         return state->error->code;
     }
-    if (model->dload_count > 0 || spec->preload_dload_count > 0) {
+    if (model->dload_count > 0 || spec->preload_dload_count > 0 ||
+        spec->second_dload_count > 0) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "两步几何非线性静力暂不支持分布载荷");
+                      "几何非线性静力暂不支持分布载荷");
         return state->error->code;
     }
     if (spec->el_file_section_forces || spec->el_file_sdv ||
         spec->el_file_the || spec->el_file_me) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "两步几何非线性静力不支持 SECTION FORCES、SDV、"
+                      "几何非线性静力不支持 SECTION FORCES、SDV、"
                       "ME 或 THE 文件输出");
         return state->error->code;
     }
@@ -1014,7 +1208,7 @@ static int validate_second_nlgeom_static_sequence(CcxParserState *state)
             info->dimension != 3 ||
             info->type == CCX_ELEMENT_C3D8I) {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "第二分析步不支持几何非线性：两步几何非线性静力"
+                          "分析步不支持几何非线性：几何非线性静力"
                           "只支持三维线弹性实体单元：单元 %" PRId64,
                           element->id);
             return state->error->code;
@@ -1025,24 +1219,71 @@ static int validate_second_nlgeom_static_sequence(CcxParserState *state)
             ++dist_count;
         } else {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "第二分析步不支持几何非线性：两步几何非线性静力"
+                          "分析步不支持几何非线性：几何非线性静力"
                           "不支持 BEAM/STRAIGHT/PLANE/MEANROT 等其他 *MPC");
             return state->error->code;
         }
     }
     if (dist_count > 1) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "两步几何非线性静力仅支持单一定义 DIST *MPC");
+                      "几何非线性静力仅支持单一定义 DIST *MPC");
         return state->error->code;
     }
     if ((ccx_int)dist_count != model->equation_count ||
         (dist_count > 0 && model->mpc_definition_count != 1)) {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                      "两步几何非线性静力不支持用户 *EQUATION 或其他耦合"
+                      "几何非线性静力不支持用户 *EQUATION 或其他耦合"
                       "方程与 *MPC,DIST 混合");
         return state->error->code;
     }
     return CCX_OK;
+}
+
+/*
+ * 校验第二分析步的 *STATIC 是否满足两步几何非线性静力限制。
+ * state：解析器状态。
+ * 返回值：支持返回 CCX_OK，否则返回明确错误码。
+ */
+static int validate_second_nlgeom_static_sequence(CcxParserState *state)
+{
+    CcxAnalysisSpec *spec = state->spec;
+
+    if (spec->step_count != 2 || !spec->preload_from_static ||
+        !spec->has_preload || !spec->preload_nlgeom) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "第二几何非线性静力分析步状态无效");
+        return state->error->code;
+    }
+    if (!spec->nlgeom) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "第二分析步应沿用第一步的几何非线性状态");
+        return state->error->code;
+    }
+    return validate_nlgeom_static_common(state);
+}
+
+/*
+ * 校验第三分析步的 *STATIC 是否满足三步几何非线性静力限制：前两步须为
+ * 同一 NLGEOM 静力序列，第三分析步沿用几何非线性状态。
+ * state：解析器状态。
+ * 返回值：支持返回 CCX_OK，否则返回明确错误码。
+ */
+static int validate_third_nlgeom_static_sequence(CcxParserState *state)
+{
+    CcxAnalysisSpec *spec = state->spec;
+
+    if (spec->step_count != 3 || !spec->has_preload ||
+        !spec->preload_nlgeom || !spec->static_two_step_nlgeom) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "第三几何非线性静力分析步状态无效");
+        return state->error->code;
+    }
+    if (!spec->nlgeom) {
+        ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                      "第三分析步应沿用前两步的几何非线性状态");
+        return state->error->code;
+    }
+    return validate_nlgeom_static_common(state);
 }
 
 /*
@@ -1087,6 +1328,54 @@ static int restore_preload_loads(CcxParserState *state)
                (size_t)spec->preload_dload_count * sizeof(*dloads));
         model->dload_count = spec->preload_dload_count;
         model->dload_capacity = (size_t)spec->preload_dload_count;
+    } else {
+        model->dload_count = 0;
+    }
+    return CCX_OK;
+}
+
+/*
+ * 把第二分析步快照中的集中力和分布载荷恢复到模型载荷数组，供第三
+ * 分析步在其上追加新载荷；快照本身保持不变。
+ * state：解析器状态。
+ * 返回值：成功返回 CCX_OK，内存不足返回 CCX_ERR_MEMORY。
+ */
+static int restore_second_loads(CcxParserState *state)
+{
+    CcxAnalysisSpec *spec = state->spec;
+    CcxModel *model = state->model;
+
+    if (spec->second_load_count > 0) {
+        CcxLoad *loads = (CcxLoad *)realloc(
+            model->loads,
+            (size_t)spec->second_load_count * sizeof(*loads));
+        if (loads == NULL) {
+            ccx_error_set(state->error, CCX_ERR_MEMORY, state->line,
+                          "恢复第二分析步集中力快照失败");
+            return state->error->code;
+        }
+        model->loads = loads;
+        memcpy(model->loads, spec->second_loads,
+               (size_t)spec->second_load_count * sizeof(*loads));
+        model->load_count = spec->second_load_count;
+        model->load_capacity = (size_t)spec->second_load_count;
+    } else {
+        model->load_count = 0;
+    }
+    if (spec->second_dload_count > 0) {
+        CcxDistributedLoad *dloads = (CcxDistributedLoad *)realloc(
+            model->dloads,
+            (size_t)spec->second_dload_count * sizeof(*dloads));
+        if (dloads == NULL) {
+            ccx_error_set(state->error, CCX_ERR_MEMORY, state->line,
+                          "恢复第二分析步分布载荷快照失败");
+            return state->error->code;
+        }
+        model->dloads = dloads;
+        memcpy(model->dloads, spec->second_dloads,
+               (size_t)spec->second_dload_count * sizeof(*dloads));
+        model->dload_count = spec->second_dload_count;
+        model->dload_capacity = (size_t)spec->second_dload_count;
     } else {
         model->dload_count = 0;
     }
@@ -1203,11 +1492,18 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
             return state->error->code;
         }
         if (state->spec->static_two_step_nlgeom) {
-            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "两步几何非线性静力分析后不支持第三个分析步");
-            return state->error->code;
-        }
-        if (state->spec->has_modal_dynamic) {
+            if (!state->spec->has_static || !state->spec->step_closed) {
+                ccx_error_set(state->error, CCX_ERR_UNSUPPORTED,
+                              state->line,
+                              "第三几何非线性静力分析步状态无效");
+                return state->error->code;
+            }
+            status = snapshot_second_nlgeom_step(state);
+            if (status != CCX_OK) {
+                return status;
+            }
+            reset_second_step_requests(state);
+        } else if (state->spec->has_modal_dynamic) {
             if (!state->spec->previous_frequency_storage) {
                 ccx_error_set(state->error, CCX_ERR_UNSUPPORTED,
                               state->line,
@@ -1498,6 +1794,7 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
         state->spec->preload_from_static = 0;
         state->spec->static_two_step = 0;
         state->spec->static_two_step_nlgeom = 0;
+        state->spec->static_three_step_nlgeom = 0;
     }
     state->spec->perturbation = perturbation_requested;
     state->spec->nlgeom =
@@ -1506,6 +1803,10 @@ int handle_step(CcxParserState *state, const CcxKeyword *keyword)
             ? 1
             : 0;
     if (state->spec->step_count == 2 && state->spec->preload_nlgeom) {
+        state->spec->nlgeom = 1;
+    }
+    if (state->spec->step_count == 3 &&
+        state->spec->static_two_step_nlgeom) {
         state->spec->nlgeom = 1;
     }
     state->spec->modal_dynamic_direct = 0;
@@ -1591,16 +1892,31 @@ int handle_static(CcxParserState *state, const CcxKeyword *keyword)
             return state->error->code;
         }
         if (state->spec->preload_nlgeom) {
-            status = validate_second_nlgeom_static_sequence(state);
-            if (status != CCX_OK) {
-                return status;
+            if (state->spec->step_count == 3) {
+                status = validate_third_nlgeom_static_sequence(state);
+                if (status != CCX_OK) {
+                    return status;
+                }
+                status = restore_second_loads(state);
+                if (status != CCX_OK) {
+                    return status;
+                }
+                state->spec->static_two_step = 0;
+                state->spec->static_two_step_nlgeom = 0;
+                state->spec->static_three_step_nlgeom = 1;
+            } else {
+                status = validate_second_nlgeom_static_sequence(state);
+                if (status != CCX_OK) {
+                    return status;
+                }
+                status = restore_preload_loads(state);
+                if (status != CCX_OK) {
+                    return status;
+                }
+                state->spec->static_two_step = 0;
+                state->spec->static_two_step_nlgeom = 1;
+                state->spec->static_three_step_nlgeom = 0;
             }
-            status = restore_preload_loads(state);
-            if (status != CCX_OK) {
-                return status;
-            }
-            state->spec->static_two_step = 0;
-            state->spec->static_two_step_nlgeom = 1;
         } else {
             status = validate_second_static_sequence(state);
             if (status != CCX_OK) {

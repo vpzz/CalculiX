@@ -1196,3 +1196,11 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 测试计数：`test_core` 4577→4617（+40）、`test_nlgeom` 7057→7074（+17），合计 56379→56436（+57），其余测试程序计数不变；新增测试合计 482 行（core 173、nlgeom 309）。
 - 验证：普通干净构建完整 `make test`（退出码 0、378 PASS 行）、ASan/UBSan 干净构建完整 `make test`（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`，退出码 0、无 sanitizer 报错、378 PASS 行）、恢复普通干净构建再次完整 `make test`（退出码 0、378 PASS 行）均通过；清理临时文件并检查仅允许路径改动；检查会话技能/MCP 目录无匹配技能/MCP，未调用技能；未创建提交或推送。
 - 剩余限制：元素模型变更仅两步几何非线性静力、三维实体常值各向同性线弹性、`REMOVE`/`ADD=WITH STRAIN`；不支持应力-free `ADD`/`ADD=STRAINFREE`、`MECHSTRAINTORESIDUAL`、`modelchel2`/`modelchel3`、C3D8I、梁壳桁架膜二维、接触/绑定、预紧、变换、刚性体、耦合、材料非线性、温度、振幅、分布载荷、初始塑性应变、混合分析及超过两步；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。
+
+## 阶段147 状态：三步几何非线性静力延续与元素应力-free 重新激活
+
+- 状态：实现完成并通过三轮完整验证。新增最多三步连续 NLGEOM 静力延续（第二/第三 `*STEP` 可继承几何非线性、第二/第三分析步独立载荷/约束/方程/温度/打印文件与元素模型变更快照、第三分析步载荷/指定位移起点取第二分析步快照、逐增量快照/输出与累计时间）；扩展 `*MODEL CHANGE,TYPE=ELEMENT` 支持 `ADD`/`ADD=STRAINFREE` 应力-free 重新激活（激活步起始当前构型 Green-Lagrange 应变存为跨步积分点初始应变，机械应变/应力扣除使瞬间应力为零、切线不变、`ADD=WITH STRAIN` 清除初始应变）；新增三步求解与输出路径、跨步 DAT 打印请求继承、三步 DAT/FRD/STA/CVG 输出；`modelchel2` 接入官方自动比较并 PASS 3 项；`modelchel3` 明确拒绝并记录；既有阶段1-146 全部回归通过。
+- 官方比较：`modelchel2` 三步各 1 项 PASS（STEP1 8 积分点应力最大绝对差 `0.000e+00`/显著最大相对差 `0.000e+00`，容差 rel 1e-4/abs 1e-3；STEP2 E1 空块结构一致；STEP3 应力-free 激活后近零最大绝对差 `4.188e-11`，容差 1e-8；C3D20R 积分点顺序按固定映射对齐）；官方算例 181→182 个、脚本实际 PASS 比较 374→377 项、`make test` 总 PASS 行 378→381（含阶段9检查 4 行）；`modelchel3`（5 步、DLOAD、BOUNDARY OP=NEW/FIXED、MECHSTRAINTORESIDUAL）跳过并记录。
+- 测试计数：`test_core` 4617→4641（+24）、`test_nlgeom` 7074→7093（+19），合计 56436→56479（+43），其余 8 个测试程序计数不变；新增测试合计 488 行（core 181、nlgeom 307）。
+- 验证：普通干净构建完整 `make test`（退出码 0、381 PASS 行）、ASan/UBSan 干净构建完整 `make test`（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`，退出码 0、无 sanitizer 报错、381 PASS 行）、恢复普通干净构建再次完整 `make test`（退出码 0、381 PASS 行）均通过；清理临时文件并检查仅允许路径改动；检查会话技能/MCP 目录无匹配技能/MCP，未调用技能；未创建提交或推送。
+- 剩余限制：三步 NLGEOM 仅常值各向同性线弹性三维实体（拒 C3D8I/梁壳桁架膜二维/接触/绑定/预紧/变换/刚性体/耦合/材料非线性/温度/振幅/分布载荷/初始塑性应变/混合分析/超过三步）；`MECHSTRAINTORESIDUAL` 未实现、`modelchel3` 跳过；应力-free 初始应变仅线性弹性几何非线性路径、不更新材料历史、激活步内新载荷按常量初始应变扣除；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。

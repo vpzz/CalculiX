@@ -64,13 +64,20 @@ void ccx_analysis_spec_free(CcxAnalysisSpec *spec)
         free(spec->previous_modal_dynamic.node_print_requests);
     }
     free(spec->preload_print.node_print_requests);
+    free(spec->second_print.node_print_requests);
     free(spec->temperatures);
     free(spec->preload_loads);
     free(spec->preload_dloads);
     free(spec->preload_temperatures);
+    free(spec->second_loads);
+    free(spec->second_dloads);
+    free(spec->second_temperatures);
     ccx_model_free_equation_snapshot(spec->preload_equations,
                                      spec->preload_equation_count);
     ccx_model_free_constraint_snapshot(spec->preload_constraints);
+    ccx_model_free_equation_snapshot(spec->second_equations,
+                                     spec->second_equation_count);
+    ccx_model_free_constraint_snapshot(spec->second_constraints);
     ccx_model_free_constraint_snapshot(
         spec->initial_frequency_constraints);
     free(spec->initial_displacements);
@@ -86,6 +93,7 @@ void ccx_analysis_spec_free(CcxAnalysisSpec *spec)
     free(spec->contact_pair_changes);
     free(spec->element_changes);
     free(spec->preload_element_changes);
+    free(spec->second_element_changes);
     ccx_analysis_spec_clear_thermal(spec);
     {
         ccx_int i;
@@ -265,19 +273,19 @@ static int apply_element_changes(ccx_int element_count,
                 return error->code;
             }
             state[index] = 0;
-        } else if (changes[i].action ==
-                   CCX_ELEMENT_CHANGE_ADD_WITH_STRAIN) {
+        } else if (changes[i].action == CCX_ELEMENT_CHANGE_ADD ||
+                   changes[i].action ==
+                       CCX_ELEMENT_CHANGE_ADD_WITH_STRAIN) {
             if (state[index]) {
                 ccx_error_set(error, CCX_ERR_INPUT, 0,
-                              "*MODEL CHANGE,TYPE=ELEMENT,ADD=WITH STRAIN"
-                              " 目标单元已处于活动状态");
+                              "*MODEL CHANGE,TYPE=ELEMENT,ADD 目标单元"
+                              "已处于活动状态");
                 return error->code;
             }
             state[index] = 1;
         } else {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "元素模型变更的应力-free ADD/STRAINFREE 或 "
-                          "MECHSTRAINTORESIDUAL 尚未支持");
+                          "元素模型变更的 MECHSTRAINTORESIDUAL 尚未支持");
             return error->code;
         }
     }
@@ -334,6 +342,76 @@ int ccx_analysis_element_change_states(
     status = apply_element_changes(model->element_count,
                                    &result[element_count],
                                    second_changes, second_count, error);
+    if (status != CCX_OK) {
+        free(result);
+        return status;
+    }
+    *states = result;
+    return CCX_OK;
+}
+
+/*
+ * 计算三步元素模型变更后各分析步末的活动状态：输出数组依次为第 1、2、
+ * 3 分析步末状态（每步 element_count 项）。初始状态取模型中未被预移除的
+ * 单元为活动。
+ * model：模型；first/second/third_changes：三步元素模型变更记录数组；
+ * counts：对应记录数量；states：输出活动状态数组，由调用方释放；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，动作无效、状态冲突或内存不足返回相应错误码。
+ */
+int ccx_analysis_element_change_states_three(
+    const CcxModel *model,
+    const CcxElementChange *first_changes, ccx_int first_count,
+    const CcxElementChange *second_changes, ccx_int second_count,
+    const CcxElementChange *third_changes, ccx_int third_count,
+    unsigned char **states, CcxError *error)
+{
+    size_t element_count;
+    size_t total;
+    unsigned char *result;
+    size_t i;
+    int status;
+
+    if (model == NULL || states == NULL) {
+        ccx_error_set(error, CCX_ERR_INPUT, 0,
+                      "元素模型变更状态计算参数为空");
+        return error->code;
+    }
+    *states = NULL;
+    element_count = (size_t)model->element_count;
+    total = element_count * 3;
+    result = (unsigned char *)calloc(total > 0 ? total : 1, 1);
+    if (result == NULL) {
+        ccx_error_set(error, CCX_ERR_MEMORY, 0,
+                      "分配三步元素模型变更状态数组失败");
+        return error->code;
+    }
+    for (i = 0; i < element_count; ++i) {
+        result[i] = model->elements[i].removed ? 0 : 1;
+    }
+    status = apply_element_changes(model->element_count, result,
+                                   first_changes, first_count, error);
+    if (status != CCX_OK) {
+        free(result);
+        return status;
+    }
+    if (element_count > 0) {
+        memcpy(&result[element_count], result, element_count);
+    }
+    status = apply_element_changes(model->element_count,
+                                   &result[element_count],
+                                   second_changes, second_count, error);
+    if (status != CCX_OK) {
+        free(result);
+        return status;
+    }
+    if (element_count > 0) {
+        memcpy(&result[element_count * 2], &result[element_count],
+               element_count);
+    }
+    status = apply_element_changes(model->element_count,
+                                   &result[element_count * 2],
+                                   third_changes, third_count, error);
     if (status != CCX_OK) {
         free(result);
         return status;

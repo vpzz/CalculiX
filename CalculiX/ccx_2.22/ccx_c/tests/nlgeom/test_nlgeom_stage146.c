@@ -271,7 +271,7 @@ void test_stage146_element_change_rejections(void)
         "*CLOAD\nFACE1,1,1.\n"
         "*MODEL CHANGE,TYPE=ELEMENT,REMOVE\n2\n*END STEP\n"
         "*STEP,NLGEOM\n*STATIC,DIRECT\n1.,1.\n"
-        "*MODEL CHANGE,TYPE=ELEMENT,ADD\n2\n*END STEP\n";
+        "*MODEL CHANGE,TYPE=ELEMENT,ADD,REMOVE\n2\n*END STEP\n";
     CcxModel model;
     CcxAnalysisSpec spec;
     CcxError error;
@@ -302,8 +302,8 @@ void test_stage146_element_change_rejections(void)
     ccx_analysis_spec_init(&spec);
     status = parse_nl_case("stage146_strain_free.inp", strain_free, &model,
                            &spec, &error);
-    NL_CHECK(status != CCX_OK && strstr(error.message, "应力-free") != NULL,
-             "应力-free ADD 应明确报告尚未支持");
+    NL_CHECK(status != CCX_OK && strstr(error.message, "同时") != NULL,
+             "ADD 与 REMOVE 同时指定应明确报错");
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
 }

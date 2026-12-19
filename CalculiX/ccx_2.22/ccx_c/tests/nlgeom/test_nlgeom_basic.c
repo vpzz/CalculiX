@@ -74,7 +74,8 @@ void test_nlgeom_parser(void)
     ccx_analysis_spec_init(&spec);
     status = parse_nl_case("nl_parser_two_steps.inp", text, &model, &spec,
                            &error);
-    NL_CHECK(status != CCX_OK && strstr(error.message, "第二") != NULL,
+    NL_CHECK(status != CCX_OK &&
+                 strstr(error.message, "三维线弹性实体单元") != NULL,
              "几何非线性后继续第二分析步应报错");
     ccx_model_free(&model);
     ccx_analysis_spec_free(&spec);
@@ -712,4 +713,3 @@ void test_nlgeom_prescribed(void)
     ccx_analysis_spec_free(&spec);
     ccx_model_free(&model);
 }
-

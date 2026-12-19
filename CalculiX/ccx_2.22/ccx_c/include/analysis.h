@@ -381,13 +381,14 @@ typedef struct CcxContactPairChange {
 /*
  * 元素模型变更动作编号。
  * REMOVE 把活动单元从当前分析步模型移除；ADD_WITH_STRAIN 重新激活单元并
- * 保留其当前总应变（即不设置应力-free 初始应变）。ADD 与 STRAINFREE 在旧
- * 程序中表示应力-free 激活，MECHSTRAINTORESIDUAL 把机械应变转为残余应变，
- * 本实现暂不支持这两种动作并明确报错。
+ * 保留其当前总应变（即不设置应力-free 初始应变）；ADD 表示应力-free
+ * 重新激活（旧程序的 ADD 与 ADD=STRAINFREE 等价），激活时保存当前积分点
+ * 应变作为初始应变使该瞬间应力为零。MECHSTRAINTORESIDUAL 本实现暂不支持
+ * 并明确报错。
  */
 typedef enum CcxElementChangeAction {
     CCX_ELEMENT_CHANGE_REMOVE = 0,       /* 单元移除。 */
-    CCX_ELEMENT_CHANGE_ADD = 1,          /* 应力-free 重新激活（暂不支持）。 */
+    CCX_ELEMENT_CHANGE_ADD = 1,          /* 应力-free 重新激活。 */
     CCX_ELEMENT_CHANGE_ADD_WITH_STRAIN = 2, /* 带当前应变重新激活。 */
     CCX_ELEMENT_CHANGE_MECH_TO_RESIDUAL = 3 /* 机械应变转残余应变（暂不支持）。 */
 } CcxElementChangeAction;
@@ -585,6 +586,7 @@ typedef struct CcxAnalysisSpec {
     int preload_from_static;                    /* 第一分析步是否为静力步并已保存快照。 */
     int static_two_step;                        /* 当前输入是否为两步线性静力序列。 */
     int static_two_step_nlgeom;                 /* 当前输入是否为两步几何非线性静力序列。 */
+    int static_three_step_nlgeom;               /* 当前输入是否为三步几何非线性静力序列。 */
     int output_step_number;                     /* 静力输出步号，0 表示默认第 1 步。 */
     CcxInitialStrainIncrease *initial_strain_increases; /* 第二静力步初始塑性应变增量数组。 */
     ccx_int initial_strain_increase_count;      /* 初始塑性应变增量记录数量。 */
@@ -615,6 +617,29 @@ typedef struct CcxAnalysisSpec {
     ccx_int preload_constraint_count;           /* 预载位移约束快照数量。 */
     size_t preload_constraint_capacity;         /* 预载位移约束快照容量。 */
     CcxPreloadPrintSpec preload_print;          /* 预载静力步 DAT 打印请求快照。 */
+    double second_static_initial_increment;     /* 第二几何非线性静力步初始增量比例。 */
+    double second_static_time_period;           /* 第二几何非线性静力步总时间。 */
+    double second_static_min_increment;         /* 第二几何非线性静力步最小增量。 */
+    double second_static_max_increment;         /* 第二几何非线性静力步最大增量。 */
+    int second_static_direct;                   /* 第二几何非线性静力步是否固定增量。 */
+    ccx_int second_step_max_increments;         /* 第二分析步 *STEP,INC 增量上限。 */
+    CcxLoad *second_loads;                      /* 第二分析步集中力快照。 */
+    ccx_int second_load_count;                  /* 第二分析步集中力数量。 */
+    size_t second_load_capacity;                /* 第二分析步集中力容量。 */
+    CcxDistributedLoad *second_dloads;          /* 第二分析步分布载荷快照。 */
+    ccx_int second_dload_count;                 /* 第二分析步分布载荷数量。 */
+    size_t second_dload_capacity;               /* 第二分析步分布载荷容量。 */
+    CcxTemperatureEntry *second_temperatures;   /* 第二分析步温度覆盖快照。 */
+    ccx_int second_temperature_count;           /* 第二分析步温度记录数量。 */
+    size_t second_temperature_capacity;         /* 第二分析步温度容量。 */
+    CcxMpcEquation *second_equations;           /* 第二分析步方程深拷贝快照。 */
+    ccx_int second_equation_count;              /* 第二分析步方程快照数量。 */
+    CcxConstraint *second_constraints;          /* 第二分析步位移约束快照。 */
+    ccx_int second_constraint_count;            /* 第二分析步位移约束快照数量。 */
+    size_t second_constraint_capacity;          /* 第二分析步位移约束快照容量。 */
+    CcxPreloadPrintSpec second_print;           /* 第二分析步 DAT 打印请求快照。 */
+    CcxElementChange *second_element_changes;   /* 第二分析步元素模型变更快照。 */
+    ccx_int second_element_change_count;        /* 第二分析步元素模型变更数量。 */
 
     CcxInitialCondition *initial_displacements; /* 动力学初始位移记录。 */
     ccx_int initial_displacement_count;         /* 初始位移记录数量。 */
@@ -780,6 +805,12 @@ int ccx_analysis_element_change_states(
     const CcxElementChange *first_changes, ccx_int first_count,
     const CcxElementChange *second_changes, ccx_int second_count,
     unsigned char **states, CcxError *error);
+int ccx_analysis_element_change_states_three(
+    const CcxModel *model,
+    const CcxElementChange *first_changes, ccx_int first_count,
+    const CcxElementChange *second_changes, ccx_int second_count,
+    const CcxElementChange *third_changes, ccx_int third_count,
+    unsigned char **states, CcxError *error);
 int ccx_analysis_create_step_model(const CcxModel *model,
                                    const unsigned char *state,
                                    CcxModel *step_model,
@@ -838,6 +869,12 @@ int ccx_analyze_geometric_static_two_step(const CcxModel *model,
                                           CcxStaticResult *first,
                                           CcxStaticResult *second,
                                           CcxError *error);
+int ccx_analyze_geometric_static_three_step(const CcxModel *model,
+                                            const CcxAnalysisSpec *spec,
+                                            CcxStaticResult *first,
+                                            CcxStaticResult *second,
+                                            CcxStaticResult *third,
+                                            CcxError *error);
 
 int ccx_analyze_geometric_static(const CcxModel *model,
                                  const CcxAnalysisSpec *spec,

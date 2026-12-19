@@ -132,39 +132,34 @@ int handle_model_change(CcxParserState *state, const CcxKeyword *keyword)
             return state->error->code;
         }
     } else {
-        if (add) {
-            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "MODEL CHANGE,TYPE=ELEMENT 的应力-free ADD 尚未"
-                          "支持，请使用 ADD=WITH STRAIN");
-            return state->error->code;
-        }
-        if (add_strainfree) {
-            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "MODEL CHANGE,TYPE=ELEMENT 的 ADD=STRAINFREE "
-                          "应力-free 激活尚未支持");
-            return state->error->code;
-        }
         if (mech_to_residual) {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                           "MODEL CHANGE,TYPE=ELEMENT 的 "
                           "MECHSTRAINTORESIDUAL 尚未支持");
             return state->error->code;
         }
-        if (add_with_strain && remove) {
+        if ((add && add_with_strain) || (add && add_strainfree) ||
+            (add_with_strain && add_strainfree)) {
+            ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
+                          "*MODEL CHANGE 的 ADD 动作不能重复或组合指定");
+            return state->error->code;
+        }
+        if ((add || add_with_strain || add_strainfree) && remove) {
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                           "*MODEL CHANGE 的 ADD 与 REMOVE 不能同时使用");
             return state->error->code;
         }
-        if (!add_with_strain && !remove) {
+        if (!add && !add_with_strain && !add_strainfree && !remove) {
             ccx_error_set(state->error, CCX_ERR_INPUT, state->line,
                           "*MODEL CHANGE,TYPE=ELEMENT 必须指定 REMOVE 或 "
-                          "ADD=WITH STRAIN");
+                          "ADD/ADD=STRAINFREE/ADD=WITH STRAIN");
             return state->error->code;
         }
         state->model_change_element = 1;
-        state->model_change_action = remove
-                                         ? CCX_ELEMENT_CHANGE_REMOVE
-                                         : CCX_ELEMENT_CHANGE_ADD_WITH_STRAIN;
+        state->model_change_action =
+            remove          ? CCX_ELEMENT_CHANGE_REMOVE
+            : add_with_strain ? CCX_ELEMENT_CHANGE_ADD_WITH_STRAIN
+                              : CCX_ELEMENT_CHANGE_ADD;
         state->model_change_disabled = remove ? 1 : 0;
         begin_block(state, BLOCK_MODEL_CHANGE);
         return CCX_OK;
@@ -385,8 +380,8 @@ int validate_model_change_step(CcxParserState *state)
             state->spec->has_dynamic || state->spec->has_modal_dynamic ||
             state->spec->has_steady_state || state->spec->has_heat) {
             ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
-                          "MODEL CHANGE,TYPE=ELEMENT 仅支持位于两步几何非"
-                          "线性静力分析步");
+                          "MODEL CHANGE,TYPE=ELEMENT 仅支持位于两步或三步"
+                          "几何非线性静力分析步");
             return state->error->code;
         }
         if (state->spec->element_changes == NULL) {

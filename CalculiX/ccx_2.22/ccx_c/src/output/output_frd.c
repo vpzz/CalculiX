@@ -1573,36 +1573,28 @@ int write_frd_two_static_file(const CcxModel *model,
 }
 
 /*
- * 写出两步几何非线性静力 FRD 文件：网格只写一次，随后按每一步的各收敛
- * 增量快照写出带累计时间的步长头与结果块。
- * first_model、second_model：按各步元素活动状态构建的输出模型（网格使用
- * 第一分析步模型）；first_spec、second_spec：两步分析请求副本；
- * first_result、second_result：两步结果；first_period：第一分析步时间
- * 周期；file：输出文件；error：错误对象。
+ * 写出几何非线性静力多分析步 FRD 文件：网格只写一次，随后按每一步的各
+ * 收敛增量快照写出带累计时间的步长头与结果块。
+ * models：各步输出模型数组；specs：各步分析请求副本数组；results：各步
+ * 结果数组；time_offsets：各步起始累计时间数组；step_count：分析步数；
+ * file：输出文件；error：错误对象。
  * 返回值：成功返回 CCX_OK，否则返回相应错误码。
  */
-int write_frd_nlgeom_two_step_file(const CcxModel *first_model,
-                                   const CcxAnalysisSpec *first_spec,
-                                   const CcxStaticResult *first_result,
-                                   const CcxModel *second_model,
-                                   const CcxAnalysisSpec *second_spec,
-                                   const CcxStaticResult *second_result,
-                                   double first_period, FILE *file,
-                                   CcxError *error)
+static int write_frd_nlgeom_steps_file(
+    const CcxModel *const *models, const CcxAnalysisSpec *const *specs,
+    const CcxStaticResult *const *results, const double *time_offsets,
+    int step_count, FILE *file, CcxError *error)
 {
-    const CcxStaticResult *results[2] = {first_result, second_result};
-    const CcxAnalysisSpec *specs[2] = {first_spec, second_spec};
-    const CcxModel *models[2] = {first_model, second_model};
     int step_index;
     int status;
 
-    status = write_frd_mesh(first_model, file, error);
+    status = write_frd_mesh(models[0], file, error);
     if (status != CCX_OK) {
         return status;
     }
-    for (step_index = 0; step_index < 2; ++step_index) {
+    for (step_index = 0; step_index < step_count; ++step_index) {
         const CcxStaticResult *result = results[step_index];
-        double offset = (step_index == 0) ? 0.0 : first_period;
+        double offset = time_offsets[step_index];
         ccx_int count = result->nl_snapshot_count;
         ccx_int k;
 
@@ -1643,6 +1635,58 @@ int write_frd_nlgeom_two_step_file(const CcxModel *first_model,
         return error->code;
     }
     return CCX_OK;
+}
+
+/*
+ * 写出两步几何非线性静力 FRD 文件。
+ * first_model、second_model：各步输出模型；first_spec、second_spec：各步
+ * 分析请求副本；first_result、second_result：两步结果；first_period：第一
+ * 分析步时间周期；file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int write_frd_nlgeom_two_step_file(const CcxModel *first_model,
+                                   const CcxAnalysisSpec *first_spec,
+                                   const CcxStaticResult *first_result,
+                                   const CcxModel *second_model,
+                                   const CcxAnalysisSpec *second_spec,
+                                   const CcxStaticResult *second_result,
+                                   double first_period, FILE *file,
+                                   CcxError *error)
+{
+    const CcxModel *models[2] = {first_model, second_model};
+    const CcxAnalysisSpec *specs[2] = {first_spec, second_spec};
+    const CcxStaticResult *results[2] = {first_result, second_result};
+    const double offsets[2] = {0.0, first_period};
+
+    return write_frd_nlgeom_steps_file(models, specs, results, offsets, 2,
+                                       file, error);
+}
+
+/*
+ * 写出三步几何非线性静力 FRD 文件。
+ * first_model、second_model、third_model：各步输出模型；first_spec、
+ * second_spec、third_spec：各步分析请求副本；first_result、second_result、
+ * third_result：三步结果；first_period、second_period：前两分析步时间周期；
+ * file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int write_frd_nlgeom_three_step_file(
+    const CcxModel *first_model, const CcxAnalysisSpec *first_spec,
+    const CcxStaticResult *first_result, const CcxModel *second_model,
+    const CcxAnalysisSpec *second_spec,
+    const CcxStaticResult *second_result, const CcxModel *third_model,
+    const CcxAnalysisSpec *third_spec, const CcxStaticResult *third_result,
+    double first_period, double second_period, FILE *file, CcxError *error)
+{
+    const CcxModel *models[3] = {first_model, second_model, third_model};
+    const CcxAnalysisSpec *specs[3] = {first_spec, second_spec, third_spec};
+    const CcxStaticResult *results[3] = {first_result, second_result,
+                                         third_result};
+    const double offsets[3] = {0.0, first_period,
+                               first_period + second_period};
+
+    return write_frd_nlgeom_steps_file(models, specs, results, offsets, 3,
+                                       file, error);
 }
 
 /*

@@ -616,6 +616,110 @@ static int nl_rotate_solid_material(const CcxNlElementCache *cache,
 }
 
 /*
+ * 按给定局部总位移计算三维实体单元各积分点的当前 Green-Lagrange 应变。
+ * cache：单元缓存；u_local：单元局部总位移；strains：输出 6*积分点数
+ * 应变数组（xx、yy、zz、xy、xz、yz，剪应变为工程剪应变约定，与
+ * nl_solid_internal 一致）；point_count：输出积分点数量；error：错误对象。
+ * 返回值：成功返回 CCX_OK，单元类型不支持或形函数求值失败返回相应错误码。
+ */
+int nl_solid_green_strain(const CcxNlElementCache *cache,
+                          const double *u_local, double *strains,
+                          int *point_count, CcxError *error)
+{
+    const CcxQuadratureRule *rule;
+    CcxSolidShape shape;
+    double displacement_gradient[3][3];
+    int point;
+    int a;
+    int i;
+    int j;
+    int status;
+
+    if (cache == NULL || cache->info == NULL ||
+        cache->info->category != CCX_CATEGORY_SOLID ||
+        cache->solid.dimension != 3 || cache->small_strain) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "应力-free 初始应变仅支持三维几何非线性实体单元");
+        return error->code;
+    }
+    rule = ccx_solid_quadrature(cache->element->type);
+    if (rule == NULL) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "实体单元没有积分规则");
+        return error->code;
+    }
+    for (point = 0; point < rule->point_count; ++point) {
+        double *out = strains + (size_t)point * 6;
+
+        status = ccx_solid_shape_evaluate(&cache->solid,
+                                          &rule->points[point], &shape,
+                                          error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        memset(displacement_gradient, 0, sizeof(displacement_gradient));
+        for (a = 0; a < cache->node_count; ++a) {
+            for (i = 0; i < 3; ++i) {
+                for (j = 0; j < 3; ++j) {
+                    displacement_gradient[i][j] +=
+                        u_local[a * 3 + i] *
+                        shape.derivative_global[a][j];
+                }
+            }
+        }
+        out[0] = displacement_gradient[0][0] +
+                 0.5 * (displacement_gradient[0][0] *
+                            displacement_gradient[0][0] +
+                        displacement_gradient[1][0] *
+                            displacement_gradient[1][0] +
+                        displacement_gradient[2][0] *
+                            displacement_gradient[2][0]);
+        out[1] = displacement_gradient[1][1] +
+                 0.5 * (displacement_gradient[0][1] *
+                            displacement_gradient[0][1] +
+                        displacement_gradient[1][1] *
+                            displacement_gradient[1][1] +
+                        displacement_gradient[2][1] *
+                            displacement_gradient[2][1]);
+        out[2] = displacement_gradient[2][2] +
+                 0.5 * (displacement_gradient[0][2] *
+                            displacement_gradient[0][2] +
+                        displacement_gradient[1][2] *
+                            displacement_gradient[1][2] +
+                        displacement_gradient[2][2] *
+                            displacement_gradient[2][2]);
+        out[3] = displacement_gradient[0][1] +
+                 displacement_gradient[1][0] +
+                 displacement_gradient[0][0] *
+                     displacement_gradient[0][1] +
+                 displacement_gradient[1][0] *
+                     displacement_gradient[1][1] +
+                 displacement_gradient[2][0] *
+                     displacement_gradient[2][1];
+        out[4] = displacement_gradient[0][2] +
+                 displacement_gradient[2][0] +
+                 displacement_gradient[0][0] *
+                     displacement_gradient[0][2] +
+                 displacement_gradient[1][0] *
+                     displacement_gradient[1][2] +
+                 displacement_gradient[2][0] *
+                     displacement_gradient[2][2];
+        out[5] = displacement_gradient[1][2] +
+                 displacement_gradient[2][1] +
+                 displacement_gradient[0][1] *
+                     displacement_gradient[0][2] +
+                 displacement_gradient[1][1] *
+                     displacement_gradient[1][2] +
+                 displacement_gradient[2][1] *
+                     displacement_gradient[2][2];
+    }
+    if (point_count != NULL) {
+        *point_count = rule->point_count;
+    }
+    return CCX_OK;
+}
+
+/*
  * 计算三维或二维实体单元的当前位置内力和切线刚度，并更新积分点试验材料状态。
  * cache：单元缓存；u_local：单元局部自由度总位移；f_local：输出局部内力；
  * k_local：输出局部切线矩阵，传 NULL 时跳过；points：可选积分点结果数组；
@@ -1054,6 +1158,12 @@ int nl_solid_internal(const CcxNlElementCache *cache,
         }
         for (i = 0; i < CCX_SOLID_COMPONENTS; ++i) {
             mechanical_strain[i] = strain[i] - thermal_strain[i];
+        }
+        if (cache->initial_strain != NULL) {
+            for (i = 0; i < CCX_SOLID_COMPONENTS; ++i) {
+                mechanical_strain[i] -=
+                    cache->initial_strain[(size_t)point * 6 + (size_t)i];
+            }
         }
         if (dimension == 2 && !small_strain && !hyperelastic) {
             status = nl_solid_2d_thermal_mechanical(

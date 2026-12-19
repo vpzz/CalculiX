@@ -183,8 +183,9 @@ void test_stage145_two_step_nlgeom_parser_errors(void)
 {
     expect_parse_failure("stage145_three_step.inp",
                          S145_STEP1 "*STEP\n*STATIC\n*END STEP\n"
+                         "*STEP\n*STATIC\n*END STEP\n"
                          "*STEP\n*STATIC\n*END STEP\n",
-                         "两步几何非线性静力分析后不支持第三个分析步");
+                         "最多支持三个分析步");
     expect_parse_failure("stage145_linear_then_nl.inp",
                          S145_MESH "*BOUNDARY\nLEFT,1,3\n"
                          "*STEP\n*STATIC\n*CLOAD\n2,1,5.\n*END STEP\n"

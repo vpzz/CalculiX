@@ -56,6 +56,13 @@ int write_frd_nlgeom_two_step_file(const CcxModel *first_model,
                                    const CcxStaticResult *second_result,
                                    double first_period, FILE *file,
                                    CcxError *error);
+int write_frd_nlgeom_three_step_file(
+    const CcxModel *first_model, const CcxAnalysisSpec *first_spec,
+    const CcxStaticResult *first_result, const CcxModel *second_model,
+    const CcxAnalysisSpec *second_spec,
+    const CcxStaticResult *second_result, const CcxModel *third_model,
+    const CcxAnalysisSpec *third_spec, const CcxStaticResult *third_result,
+    double first_period, double second_period, FILE *file, CcxError *error);
 int dynamic_output_due(ccx_int increment, ccx_int final_increment, int frequency);
 int write_frd_dynamic_file(const CcxModel *model, const CcxAnalysisSpec *spec, const CcxStaticResult *result, FILE *file, CcxError *error);
 int ccx_frd_build_selection(const CcxModel *model, const char *nset_name,

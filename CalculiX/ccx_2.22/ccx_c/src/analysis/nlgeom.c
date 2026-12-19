@@ -606,6 +606,7 @@ void nl_workspace_free(CcxNlWorkspace *workspace)
     free(workspace->diagonal);
     free(workspace->history);
     free(workspace->trial_history);
+    free(workspace->initial_strain);
     free(workspace->history_increments);
     free(workspace->history_times);
     free(workspace->history_iterations);
@@ -1039,10 +1040,22 @@ int nl_workspace_init(CcxNlWorkspace *workspace, const CcxModel *model,
         total_state > 0 ? total_state : 1, sizeof(*workspace->history));
     workspace->trial_history = (CcxMaterialHistory *)calloc(
         total_state > 0 ? total_state : 1, sizeof(*workspace->trial_history));
-    if (workspace->history == NULL || workspace->trial_history == NULL) {
+    workspace->initial_strain = (double *)calloc(
+        (total_state > 0 ? total_state : 1) * 6,
+        sizeof(*workspace->initial_strain));
+    if (workspace->history == NULL || workspace->trial_history == NULL ||
+        workspace->initial_strain == NULL) {
         ccx_error_set(error, CCX_ERR_MEMORY, 0,
-                      "分配积分点材料历史数组失败");
+                      "分配积分点材料历史或初始应变数组失败");
         return error->code;
+    }
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        if (workspace->elements[i].integration_point_count > 0 &&
+            workspace->elements[i].state_offset >= 0) {
+            workspace->elements[i].initial_strain =
+                workspace->initial_strain +
+                (size_t)workspace->elements[i].state_offset * 6;
+        }
     }
     {
         double tie_stiffness = 1.0;

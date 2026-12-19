@@ -117,6 +117,8 @@ int main(int argc, char *argv[])
     test_stage145_dist_unilateral_constraint();
     test_stage146_element_remove_add_with_strain();
     test_stage146_element_change_rejections();
+    test_stage147_three_step_stress_free();
+    test_stage147_three_step_rejections();
     if (g_nl_failures == 0) {
         printf("几何非线性测试通过：%d 项检查\n", g_nl_checks);
     } else {

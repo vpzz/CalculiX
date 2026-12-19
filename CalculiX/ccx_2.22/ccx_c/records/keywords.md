@@ -578,3 +578,9 @@
 - 明确不支持并报错：`*MODEL CHANGE,TYPE=ELEMENT,ADD`（应力-free 激活）、`ADD=STRAINFREE`、`MECHSTRAINTORESIDUAL`；`TYPE=ELEMENT` 与 `TYPE=CONTACT PAIR` 在同一分析步混用、放在频率/动力/线性静力/热等非两步 NLGEOM 步或单步输入、第三分析步均明确拒绝；`TYPE=CONTACT PAIR` 既有频率/扰动步解析与错误行为保持不变。
 - 两步元素模型变更快照：第一分析步元素变更（`preload_element_changes`）与第二分析步当前元素变更（`element_changes`）在打开第二 `*STEP` 时分离保存，当前步记录在新步开始时复位；第一分析步的 `REMOVE` 与第二分析步的 `ADD=WITH STRAIN` 通过活动状态推演校验（移除已移除、激活已激活单元报错）。
 - 输出请求跨步持续：第二分析步未显式定义文件输出请求时继承第一分析步的 `*NODE FILE`/`*EL FILE`/`*CONTACT FILE` 请求（含集合过滤与频率），使官方 `modelchel` 第二分析步继续输出 FRD STRESS 块；关键字选项其他行为保持。
+
+## 阶段147 三步 NLGEOM 与元素应力-free 激活关键字更新
+
+- `*STEP`/`*STATIC`：支持最多三个连续 `*STEP`（第二/第三 `*STEP` 可省略 `NLGEOM`，继承几何非线性状态）后接 `*STATIC`（可 `DIRECT`）；第三步 `*STATIC` 独立解析并保存步参数，第三 `*STEP` 打开时对第二分析步载荷/约束/方程/温度/输出请求/元素模型变更做独立快照，第四 `*STEP` 明确报“最多支持三个分析步”；第三步必须为非混合几何非线性静力步，否则最终校验明确报错；第二步/第三步载荷未重定义时保持上一步数值（持久），重定义时覆盖并保留上一步基线用于步内线性过渡。
+- `*MODEL CHANGE,TYPE=ELEMENT`：新增支持 `ADD`（无取值）与 `ADD=STRAINFREE`，二者与 `ADD=WITH STRAIN` 互斥且均与 `REMOVE` 互斥，重复/组合 ADD 明确报错；`ADD`/`ADD=STRAINFREE` 表示应力-free 重新激活（激活步起始当前构型应变存为初始应变使瞬间应力为零），`ADD=WITH STRAIN` 保持阶段146带应变激活；`MECHSTRAINTORESIDUAL` 继续明确报“尚未支持”；元素号/ELSET 展开、三维实体排除 C3D8I、空集合、未知单元、同一步重复与混用 `TYPE=CONTACT PAIR` 规则沿用；跨步状态冲突（移除已移除、激活已激活）在最终校验明确报错。
+- 输出请求跨步继承：后续几何非线性静力分析步未显式给出任何 DAT 打印请求时，按旧程序请求跨步保持语义继承前一分析步生效的 `*EL PRINT`/`*NODE PRINT`/接触/截面打印请求（`*EL FILE`/`*NODE FILE`/`*CONTACT FILE` 沿用既有继承逻辑），使 `modelchel2` 第二/第三步继续输出 `ELSET=E1 S` 块（第二步元素移除后为空块）。

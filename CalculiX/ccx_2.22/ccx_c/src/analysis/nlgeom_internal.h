@@ -53,8 +53,25 @@ typedef struct CcxNlElementCache {
     int symmetrize_tangent;                 /* 是否把数值切线对称化。 */
     int integration_point_count;            /* 实体单元积分点数量，非实体为 0。 */
     ccx_int state_offset;                   /* 该单元在积分点历史数组中的起始偏移。 */
+    const double *initial_strain;           /* 应力-free 激活保存的初始应变，6*积分点数。 */
     int small_strain;                       /* 是否采用小应变材料非线性运动学。 */
 } CcxNlElementCache;
+
+/*
+ * 跨分析步保存的单元应力-free 初始应变映射。
+ * offsets/counts 按模型单元数组索引给出该单元在积分点展开数组中的起点与
+ * 数量（包含所有模型单元，不论当前是否移除）；values 按积分点连续存放
+ * 六分量初始应变。用于两步/三步模型变更序列在重新激活单元时保存当前
+ * 总应变并使激活瞬间应力为零。
+ */
+typedef struct NlInitialStrainMap {
+    const CcxModel *model;                  /* 模型指针，不拥有内存。 */
+    ccx_int element_count;                  /* 模型单元数量。 */
+    ccx_int *offsets;                       /* 每单元积分点起点。 */
+    int *counts;                            /* 每单元积分点数量。 */
+    ccx_int total_points;                   /* 全部积分点总数。 */
+    double *values;                         /* 6*total_points 初始应变。 */
+} NlInitialStrainMap;
 
 /*
  * 多点约束展开式中的单项。
@@ -124,6 +141,7 @@ typedef struct CcxNlWorkspace {
     int use_dense;                          /* 是否使用稠密非对称线性求解器。 */
     CcxMaterialHistory *history;            /* 已提交的积分点材料历史。 */
     CcxMaterialHistory *trial_history;      /* 当前试验位移下的积分点材料历史。 */
+    double *initial_strain;                 /* 当前工作区积分点初始应变，6*state_count。 */
     size_t state_count;                     /* 实体积分点历史总数。 */
     ccx_int history_count;                  /* 已记录的收敛增量数。 */
     ccx_int history_capacity;               /* 增量历史数组容量。 */
@@ -162,6 +180,27 @@ int nl_model_has_dist_mpc(const CcxModel *model);
 int nl_analyze_dist_single_step(const CcxModel *model,
                                 const CcxAnalysisSpec *spec,
                                 CcxStaticResult *result, CcxError *error);
+int nl_initial_strain_map_init(const CcxModel *model,
+                               NlInitialStrainMap *map, CcxError *error);
+void nl_initial_strain_map_free(NlInitialStrainMap *map);
+void nl_initial_strain_sync_workspace(CcxNlWorkspace *workspace,
+                                      const NlInitialStrainMap *map);
+int nl_initial_strain_apply_changes(CcxNlWorkspace *workspace,
+                                    NlInitialStrainMap *map,
+                                    const double *prev_u,
+                                    const CcxElementChange *changes,
+                                    ccx_int change_count,
+                                    CcxError *error);
+int nl_run_analysis_step(
+    const CcxModel *base_model, const CcxAnalysisSpec *spec, int has_dist,
+    const CcxMpcDefinition *definition, CcxStaticResult *result,
+    double *prev_u, int *dist_active, double *dist_force,
+    const double *load_baseline, const double *prescribed_start,
+    const CcxElementChange *changes, ccx_int change_count,
+    NlInitialStrainMap *strain_map, CcxError *error);
+int nl_validate_nlgeom_sequence_model(const CcxModel *model,
+                                      const CcxAnalysisSpec *spec,
+                                      int step_count, CcxError *error);
 int nl_resolve_pretension_dependencies(const CcxModel *model, const ccx_int *dep_equation, const ccx_int *free_index, const unsigned char *active, const unsigned char *fixed, NlDofExpansion *expansions, CcxError *error);
 void nl_element_global_dofs(const CcxElement *element, ccx_int *global_dof);
 void nl_mat3_vec(double matrix[3][3], const double vector[3], double result[3]);
@@ -185,6 +224,9 @@ int nl_solid_2d_material_supported(CcxElementType type);
 int nl_solid_2d_nlgeom_supported(CcxElementType type);
 int nl_solid_2d_hyperelastic_supported(CcxElementType type);
 int nl_solid_internal(const CcxNlElementCache *cache, const double *u_local, double *f_local, double *k_local, CcxSolidPointResult *points, int *point_count, const CcxMaterialHistory *history, CcxMaterialHistory *trial_history, const double *nodal_temperature, const double *nodal_total_temperature, double time_increment, double step_time, CcxError *error);
+int nl_solid_green_strain(const CcxNlElementCache *cache,
+                          const double *u_local, double *strains,
+                          int *point_count, CcxError *error);
 int nl_truss_internal(const CcxNlElementCache *cache, const double *u_local, double *f_local, double *k_local, const double *nodal_temperature_change, CcxError *error);
 int nl_truss3_internal(const CcxNlElementCache *cache, const double *u_local, double *f_local, double *k_local, const double *nodal_temperature_change, CcxError *error);
 int nl_connection_internal(const CcxNlElementCache *cache, const double *u_local, double *f_local, double *k_local, double temperature, CcxError *error);

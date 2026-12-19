@@ -101,7 +101,7 @@ void test_stage117_preload_perturbation_parser(void)
     snprintf(text, sizeof(text), "%s%s*STEP\n*STATIC\n*END STEP\n", base,
              nlgeom_preload);
     expect_parse_failure("stage117_second_static.inp", text,
-                         "第二分析步不支持几何非线性");
+                         "只支持三维线弹性实体单元");
     snprintf(text, sizeof(text), "%s%s*STEP\n*DYNAMIC\n0.01,0.1\n*END STEP\n",
              base, nlgeom_preload);
     expect_parse_failure("stage117_nlgeom_dynamic.inp", text,

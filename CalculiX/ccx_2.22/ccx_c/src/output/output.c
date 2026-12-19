@@ -315,87 +315,99 @@ int ccx_output_write_results(const CcxModel *model, const CcxAnalysisSpec *spec,
  * 返回值：无。函数修改 target 的打印分量、频率、集合/接触过滤、温度覆盖和
  * 步时间字段，不修改指针所有权或模型数据。
  */
+static void apply_print_snapshot(CcxAnalysisSpec *target,
+                                 const CcxPreloadPrintSpec *snapshot)
+{
+    target->node_print_u = snapshot->node_print_u;
+    target->node_print_rot = snapshot->node_print_rot;
+    target->node_print_nt = snapshot->node_print_nt;
+    target->node_print_rf = snapshot->node_print_rf;
+    target->node_print_totals = snapshot->node_print_totals;
+    target->node_print_global = snapshot->node_print_global;
+    target->node_print_v = snapshot->node_print_v;
+    target->node_print_requests = snapshot->node_print_requests;
+    target->node_print_request_count =
+        snapshot->node_print_request_count;
+    target->node_print_request_capacity =
+        snapshot->node_print_request_capacity;
+    target->el_print_s = snapshot->el_print_s;
+    target->el_print_e = snapshot->el_print_e;
+    target->el_print_me = snapshot->el_print_me;
+    target->el_print_peeq = snapshot->el_print_peeq;
+    target->el_print_cent = snapshot->el_print_cent;
+    target->el_print_coord = snapshot->el_print_coord;
+    target->el_print_ener = snapshot->el_print_ener;
+    target->el_print_else = snapshot->el_print_else;
+    target->el_print_evol = snapshot->el_print_evol;
+    target->el_print_elke = snapshot->el_print_elke;
+    target->el_print_global = snapshot->el_print_global;
+    target->node_file_u = snapshot->node_file_u;
+    target->node_file_rot = snapshot->node_file_rot;
+    target->node_file_nt = snapshot->node_file_nt;
+    target->node_file_rf = snapshot->node_file_rf;
+    target->node_file_pu = snapshot->node_file_pu;
+    target->node_file_v = snapshot->node_file_v;
+    target->node_file_frequency = snapshot->node_file_frequency;
+    memcpy(target->node_file_nset, snapshot->node_file_nset,
+           sizeof(target->node_file_nset));
+    target->el_file_s = snapshot->el_file_s;
+    target->el_file_section_forces =
+        snapshot->el_file_section_forces;
+    target->el_file_e = snapshot->el_file_e;
+    target->el_file_the = snapshot->el_file_the;
+    target->el_file_me = snapshot->el_file_me;
+    target->el_file_phs = snapshot->el_file_phs;
+    target->el_file_peeq = snapshot->el_file_peeq;
+    target->el_file_sdv = snapshot->el_file_sdv;
+    target->el_file_noe = snapshot->el_file_noe;
+    target->el_file_ener = snapshot->el_file_ener;
+    target->el_file_frequency = snapshot->el_file_frequency;
+    memcpy(target->el_file_elset, snapshot->el_file_elset,
+           sizeof(target->el_file_elset));
+    memcpy(target->el_file_nset, snapshot->el_file_nset,
+           sizeof(target->el_file_nset));
+    target->node_print_frequency = snapshot->node_print_frequency;
+    target->el_print_frequency = snapshot->el_print_frequency;
+    memcpy(target->node_print_nset, snapshot->node_print_nset,
+           sizeof(target->node_print_nset));
+    memcpy(target->el_print_elset, snapshot->el_print_elset,
+           sizeof(target->el_print_elset));
+    target->contact_print_cdis = snapshot->contact_print_cdis;
+    target->contact_print_cstr = snapshot->contact_print_cstr;
+    target->contact_print_cels = snapshot->contact_print_cels;
+    target->contact_print_cnum = snapshot->contact_print_cnum;
+    target->contact_print_cf = snapshot->contact_print_cf;
+    target->contact_print_cfn = snapshot->contact_print_cfn;
+    target->contact_print_cfs = snapshot->contact_print_cfs;
+    target->contact_print_totals = snapshot->contact_print_totals;
+    target->contact_print_frequency =
+        snapshot->contact_print_frequency;
+    memcpy(target->contact_print_slave,
+           snapshot->contact_print_slave,
+           sizeof(target->contact_print_slave));
+    memcpy(target->contact_print_master,
+           snapshot->contact_print_master,
+           sizeof(target->contact_print_master));
+    memcpy(target->contact_print_nset,
+           snapshot->contact_print_nset,
+           sizeof(target->contact_print_nset));
+    target->step_time = snapshot->step_time;
+    target->has_static = 1;
+    target->has_dynamic = 0;
+}
+
+/*
+ * 把预载步打印请求快照与温度覆盖写入分析请求副本。
+ * target：分析请求副本；spec：当前分析请求（含预载打印快照）。
+ * 返回值：无。函数修改 target 的打印分量、频率、集合/接触过滤、温度覆盖和
+ * 步时间字段，不修改指针所有权或模型数据。
+ */
 static void apply_preload_print_snapshot(CcxAnalysisSpec *target,
                                          const CcxAnalysisSpec *spec)
 {
-    target->node_print_u = spec->preload_print.node_print_u;
-    target->node_print_rot = spec->preload_print.node_print_rot;
-    target->node_print_nt = spec->preload_print.node_print_nt;
-    target->node_print_rf = spec->preload_print.node_print_rf;
-    target->node_print_totals = spec->preload_print.node_print_totals;
-    target->node_print_global = spec->preload_print.node_print_global;
-    target->node_print_v = spec->preload_print.node_print_v;
-    target->node_print_requests = spec->preload_print.node_print_requests;
-    target->node_print_request_count =
-        spec->preload_print.node_print_request_count;
-    target->node_print_request_capacity =
-        spec->preload_print.node_print_request_capacity;
-    target->el_print_s = spec->preload_print.el_print_s;
-    target->el_print_e = spec->preload_print.el_print_e;
-    target->el_print_me = spec->preload_print.el_print_me;
-    target->el_print_peeq = spec->preload_print.el_print_peeq;
-    target->el_print_cent = spec->preload_print.el_print_cent;
-    target->el_print_coord = spec->preload_print.el_print_coord;
-    target->el_print_ener = spec->preload_print.el_print_ener;
-    target->el_print_else = spec->preload_print.el_print_else;
-    target->el_print_evol = spec->preload_print.el_print_evol;
-    target->el_print_elke = spec->preload_print.el_print_elke;
-    target->el_print_global = spec->preload_print.el_print_global;
-    target->node_file_u = spec->preload_print.node_file_u;
-    target->node_file_rot = spec->preload_print.node_file_rot;
-    target->node_file_nt = spec->preload_print.node_file_nt;
-    target->node_file_rf = spec->preload_print.node_file_rf;
-    target->node_file_pu = spec->preload_print.node_file_pu;
-    target->node_file_v = spec->preload_print.node_file_v;
-    target->node_file_frequency = spec->preload_print.node_file_frequency;
-    memcpy(target->node_file_nset, spec->preload_print.node_file_nset,
-           sizeof(target->node_file_nset));
-    target->el_file_s = spec->preload_print.el_file_s;
-    target->el_file_section_forces =
-        spec->preload_print.el_file_section_forces;
-    target->el_file_e = spec->preload_print.el_file_e;
-    target->el_file_the = spec->preload_print.el_file_the;
-    target->el_file_me = spec->preload_print.el_file_me;
-    target->el_file_phs = spec->preload_print.el_file_phs;
-    target->el_file_peeq = spec->preload_print.el_file_peeq;
-    target->el_file_sdv = spec->preload_print.el_file_sdv;
-    target->el_file_noe = spec->preload_print.el_file_noe;
-    target->el_file_ener = spec->preload_print.el_file_ener;
-    target->el_file_frequency = spec->preload_print.el_file_frequency;
-    memcpy(target->el_file_elset, spec->preload_print.el_file_elset,
-           sizeof(target->el_file_elset));
-    memcpy(target->el_file_nset, spec->preload_print.el_file_nset,
-           sizeof(target->el_file_nset));
-    target->node_print_frequency = spec->preload_print.node_print_frequency;
-    target->el_print_frequency = spec->preload_print.el_print_frequency;
-    memcpy(target->node_print_nset, spec->preload_print.node_print_nset,
-           sizeof(target->node_print_nset));
-    memcpy(target->el_print_elset, spec->preload_print.el_print_elset,
-           sizeof(target->el_print_elset));
-    target->contact_print_cdis = spec->preload_print.contact_print_cdis;
-    target->contact_print_cstr = spec->preload_print.contact_print_cstr;
-    target->contact_print_cels = spec->preload_print.contact_print_cels;
-    target->contact_print_cnum = spec->preload_print.contact_print_cnum;
-    target->contact_print_cf = spec->preload_print.contact_print_cf;
-    target->contact_print_cfn = spec->preload_print.contact_print_cfn;
-    target->contact_print_cfs = spec->preload_print.contact_print_cfs;
-    target->contact_print_totals = spec->preload_print.contact_print_totals;
-    target->contact_print_frequency =
-        spec->preload_print.contact_print_frequency;
-    memcpy(target->contact_print_slave,
-           spec->preload_print.contact_print_slave,
-           sizeof(target->contact_print_slave));
-    memcpy(target->contact_print_master,
-           spec->preload_print.contact_print_master,
-           sizeof(target->contact_print_master));
-    memcpy(target->contact_print_nset,
-           spec->preload_print.contact_print_nset,
-           sizeof(target->contact_print_nset));
+    apply_print_snapshot(target, &spec->preload_print);
     target->temperatures = (CcxTemperatureEntry *)spec->preload_temperatures;
     target->temperature_count = spec->preload_temperature_count;
-    target->step_time = spec->preload_print.step_time;
-    target->has_static = 1;
-    target->has_dynamic = 0;
 }
 
 /*
@@ -523,29 +535,28 @@ int ccx_output_write_two_static_results(const CcxModel *model,
 }
 
 /*
- * 写出两步几何非线性静力分析的 .sta 摘要文件：逐步逐收敛增量输出总时间、
+ * 写出几何非线性静力多分析步的 .sta 摘要文件：逐步逐收敛增量输出总时间、
  * 步内时间和增量时间。
- * first_period：第一分析步时间周期；first、second：两步结果；file：输出
- * 文件；error：错误对象。
+ * time_offsets：每分析步起始累计时间数组；results：各步结果数组；
+ * step_count：分析步数量；file：输出文件；error：错误对象。
  * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
  */
-static int write_sta_geometric_two_step_file(
-    double first_period, const CcxStaticResult *first,
-    const CcxStaticResult *second, FILE *file, CcxError *error)
+static int write_sta_geometric_steps_file(
+    const double *time_offsets, const CcxStaticResult *const *results,
+    int step_count, FILE *file, CcxError *error)
 {
-    const CcxStaticResult *results[2] = {first, second};
     int step_index;
 
     if (write_text(file, "SUMMARY OF JOB INFORMATION\n"
                          "  STEP      INC     ATT  ITRS     TOT TIME"
                          "     STEP TIME      INC TIME\n") == EOF) {
         ccx_error_set(error, CCX_ERR_IO, 0,
-                      "写入两步几何非线性 .sta 表头失败");
+                      "写入几何非线性 .sta 表头失败");
         return error->code;
     }
-    for (step_index = 0; step_index < 2; ++step_index) {
+    for (step_index = 0; step_index < step_count; ++step_index) {
         const CcxStaticResult *result = results[step_index];
-        double offset = (step_index == 0) ? 0.0 : first_period;
+        double offset = time_offsets[step_index];
         double previous_time = 0.0;
         ccx_int k;
 
@@ -571,7 +582,7 @@ static int write_sta_geometric_two_step_file(
                     offset + local_time, local_time,
                     increment_time) == EOF) {
                 ccx_error_set(error, CCX_ERR_IO, 0,
-                              "写入两步几何非线性 .sta 记录失败");
+                              "写入几何非线性 .sta 记录失败");
                 return error->code;
             }
             previous_time = local_time;
@@ -581,15 +592,49 @@ static int write_sta_geometric_two_step_file(
 }
 
 /*
- * 写出两步几何非线性静力分析的 .cvg 收敛摘要文件。
- * first、second：两步结果；file：输出文件；error：错误对象。
+ * 写出两步几何非线性静力分析的 .sta 摘要文件。
+ * first_period：第一分析步时间周期；first、second：两步结果；file：输出
+ * 文件；error：错误对象。
  * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
  */
-static int write_cvg_geometric_two_step_file(
+static int write_sta_geometric_two_step_file(
+    double first_period, const CcxStaticResult *first,
+    const CcxStaticResult *second, FILE *file, CcxError *error)
+{
+    const double offsets[2] = {0.0, first_period};
+    const CcxStaticResult *results[2] = {first, second};
+
+    return write_sta_geometric_steps_file(offsets, results, 2, file, error);
+}
+
+/*
+ * 写出三步几何非线性静力分析的 .sta 摘要文件。
+ * first_period、second_period：前两分析步时间周期；first、second、third：
+ * 三步结果；file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+static int write_sta_geometric_three_step_file(
+    double first_period, double second_period,
     const CcxStaticResult *first, const CcxStaticResult *second,
+    const CcxStaticResult *third, FILE *file, CcxError *error)
+{
+    const double offsets[3] = {0.0, first_period,
+                               first_period + second_period};
+    const CcxStaticResult *results[3] = {first, second, third};
+
+    return write_sta_geometric_steps_file(offsets, results, 3, file, error);
+}
+
+/*
+ * 写出几何非线性静力多分析步的 .cvg 收敛摘要文件。
+ * results：各步结果数组；step_count：分析步数量；file：输出文件；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+static int write_cvg_geometric_steps_file(
+    const CcxStaticResult *const *results, int step_count,
     FILE *file, CcxError *error)
 {
-    const CcxStaticResult *results[2] = {first, second};
     int step_index;
 
     if (write_text(file, "SUMMARY OF C0NVERGENCE INFORMATION\n"
@@ -601,10 +646,10 @@ static int write_cvg_geometric_two_step_file(
                          "           (%%)        (%%)        (%%)"
                          "         (%%) \n") == EOF) {
         ccx_error_set(error, CCX_ERR_IO, 0,
-                      "写入两步几何非线性 .cvg 表头失败");
+                      "写入几何非线性 .cvg 表头失败");
         return error->code;
     }
-    for (step_index = 0; step_index < 2; ++step_index) {
+    for (step_index = 0; step_index < step_count; ++step_index) {
         const CcxStaticResult *result = results[step_index];
         ccx_int k;
 
@@ -631,12 +676,40 @@ static int write_cvg_geometric_two_step_file(
                              : 0.0),
                     0.0, 0.0, 0.0) == EOF) {
                 ccx_error_set(error, CCX_ERR_IO, 0,
-                              "写入两步几何非线性 .cvg 记录失败");
+                              "写入几何非线性 .cvg 记录失败");
                 return error->code;
             }
         }
     }
     return CCX_OK;
+}
+
+/*
+ * 写出两步几何非线性静力分析的 .cvg 收敛摘要文件。
+ * first、second：两步结果；file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+static int write_cvg_geometric_two_step_file(
+    const CcxStaticResult *first, const CcxStaticResult *second,
+    FILE *file, CcxError *error)
+{
+    const CcxStaticResult *results[2] = {first, second};
+
+    return write_cvg_geometric_steps_file(results, 2, file, error);
+}
+
+/*
+ * 写出三步几何非线性静力分析的 .cvg 收敛摘要文件。
+ * first、second、third：三步结果；file：输出文件；error：错误对象。
+ * 返回值：成功返回 CCX_OK，写入失败返回 CCX_ERR_IO。
+ */
+static int write_cvg_geometric_three_step_file(
+    const CcxStaticResult *first, const CcxStaticResult *second,
+    const CcxStaticResult *third, FILE *file, CcxError *error)
+{
+    const CcxStaticResult *results[3] = {first, second, third};
+
+    return write_cvg_geometric_steps_file(results, 3, file, error);
 }
 
 /*
@@ -693,6 +766,92 @@ static void inherit_two_step_file_requests(CcxAnalysisSpec *second,
     second->contact_file_frequency = first->contact_file_frequency;
     memcpy(second->contact_file_nset, first->contact_file_nset,
            sizeof(second->contact_file_nset));
+}
+
+/*
+ * 判断分析请求是否包含任何 DAT 打印请求。
+ * spec：分析请求。
+ * 返回值：存在节点、单元、接触或截面打印请求返回 1，否则返回 0。
+ */
+static int spec_has_dat_print(const CcxAnalysisSpec *spec)
+{
+    return (spec->node_print_u || spec->node_print_rot ||
+            spec->node_print_nt || spec->node_print_rf ||
+            spec->el_print_s || spec->el_print_e ||
+            spec->el_print_me || spec->el_print_peeq ||
+            spec->el_print_cent || spec->el_print_coord ||
+            spec->el_print_ener || spec->el_print_else ||
+            spec->el_print_evol ||
+            spec->node_print_request_count > 0 ||
+            spec->section_print_count > 0 ||
+            (spec->contact_print_frequency != 0.0 &&
+             (spec->contact_print_cdis || spec->contact_print_cstr ||
+              spec->contact_print_cels ||
+              spec->contact_print_cnum || spec->contact_print_cf ||
+              spec->contact_print_cfn ||
+              spec->contact_print_cfs)))
+               ? 1
+               : 0;
+}
+
+/*
+ * 当后续分析步未给出任何 DAT 打印请求时，按旧程序输出请求跨分析步保持
+ * 的语义继承前一分析步的有效打印请求字段。
+ * target：当前分析步请求副本（被修改）；previous：前一分析步有效请求。
+ * 返回值：无。
+ */
+static void inherit_dat_print_requests(CcxAnalysisSpec *target,
+                                       const CcxAnalysisSpec *previous)
+{
+    if (spec_has_dat_print(target)) {
+        return;
+    }
+    target->node_print_u = previous->node_print_u;
+    target->node_print_rot = previous->node_print_rot;
+    target->node_print_nt = previous->node_print_nt;
+    target->node_print_rf = previous->node_print_rf;
+    target->node_print_totals = previous->node_print_totals;
+    target->node_print_global = previous->node_print_global;
+    target->node_print_v = previous->node_print_v;
+    target->node_print_requests = previous->node_print_requests;
+    target->node_print_request_count = previous->node_print_request_count;
+    target->node_print_request_capacity =
+        previous->node_print_request_capacity;
+    target->node_print_frequency = previous->node_print_frequency;
+    memcpy(target->node_print_nset, previous->node_print_nset,
+           sizeof(target->node_print_nset));
+    target->el_print_s = previous->el_print_s;
+    target->el_print_e = previous->el_print_e;
+    target->el_print_me = previous->el_print_me;
+    target->el_print_peeq = previous->el_print_peeq;
+    target->el_print_cent = previous->el_print_cent;
+    target->el_print_coord = previous->el_print_coord;
+    target->el_print_ener = previous->el_print_ener;
+    target->el_print_else = previous->el_print_else;
+    target->el_print_evol = previous->el_print_evol;
+    target->el_print_elke = previous->el_print_elke;
+    target->el_print_global = previous->el_print_global;
+    target->el_print_frequency = previous->el_print_frequency;
+    memcpy(target->el_print_elset, previous->el_print_elset,
+           sizeof(target->el_print_elset));
+    target->section_print_count = previous->section_print_count;
+    target->section_prints = previous->section_prints;
+    target->section_print_capacity = previous->section_print_capacity;
+    target->contact_print_cdis = previous->contact_print_cdis;
+    target->contact_print_cstr = previous->contact_print_cstr;
+    target->contact_print_cels = previous->contact_print_cels;
+    target->contact_print_cnum = previous->contact_print_cnum;
+    target->contact_print_cf = previous->contact_print_cf;
+    target->contact_print_cfn = previous->contact_print_cfn;
+    target->contact_print_cfs = previous->contact_print_cfs;
+    target->contact_print_totals = previous->contact_print_totals;
+    target->contact_print_frequency = previous->contact_print_frequency;
+    memcpy(target->contact_print_slave, previous->contact_print_slave,
+           sizeof(target->contact_print_slave));
+    memcpy(target->contact_print_master, previous->contact_print_master,
+           sizeof(target->contact_print_master));
+    memcpy(target->contact_print_nset, previous->contact_print_nset,
+           sizeof(target->contact_print_nset));
 }
 
 /*
@@ -761,6 +920,7 @@ int ccx_output_write_geometric_two_step_results(
     second_spec.preload_from_static = 0;
     second_spec.step_time = second_period;
     inherit_two_step_file_requests(&second_spec, &first_spec);
+    inherit_dat_print_requests(&second_spec, &first_spec);
 
     status = open_output_file(output_base, ".dat", &file, error);
     if (status != CCX_OK) {
@@ -825,6 +985,191 @@ int ccx_output_write_geometric_two_step_results(
     }
 
 cleanup:
+    ccx_analysis_destroy_step_model(&second_model, second_elements,
+                                    second_nodes);
+    ccx_analysis_destroy_step_model(&first_model, first_elements, first_nodes);
+    return status;
+}
+
+/*
+ * 生成三步几何非线性静力结果文件：.dat 逐步写出各收敛增量结果块及
+ * 累计时间标题，.frd 逐步逐增量写出结果块，.sta 与 .cvg 逐增量记录；
+ * 各步分别使用预载快照、第二分析步快照和当前分析步的打印/文件请求。
+ * model：模型；spec：三步分析请求；first、second、third：三步静力结果；
+ * output_base：不含扩展名的输出路径；error：错误对象。
+ * 返回值：成功返回 CCX_OK，否则返回相应错误码。
+ */
+int ccx_output_write_geometric_three_step_results(
+    const CcxModel *model, const CcxAnalysisSpec *spec,
+    const CcxStaticResult *first, const CcxStaticResult *second,
+    const CcxStaticResult *third, const char *output_base, CcxError *error)
+{
+    FILE *file = NULL;
+    CcxAnalysisSpec first_spec = *spec;
+    CcxAnalysisSpec second_spec = *spec;
+    CcxAnalysisSpec third_spec = *spec;
+    unsigned char *element_states = NULL;
+    CcxModel first_model;
+    CcxModel second_model;
+    CcxModel third_model;
+    CcxElement *first_elements = NULL;
+    CcxElement *second_elements = NULL;
+    CcxElement *third_elements = NULL;
+    CcxNode *first_nodes = NULL;
+    CcxNode *second_nodes = NULL;
+    CcxNode *third_nodes = NULL;
+    double first_period = spec->preload_static_time_period;
+    double second_period = spec->second_static_time_period;
+    double third_period = spec->static_time_period;
+    size_t element_count = (size_t)model->element_count;
+    int status;
+
+    status = ccx_analysis_element_change_states_three(
+        model, spec->preload_element_changes,
+        spec->preload_element_change_count, spec->second_element_changes,
+        spec->second_element_change_count, spec->element_changes,
+        spec->element_change_count, &element_states, error);
+    if (status != CCX_OK) {
+        return status;
+    }
+    status = ccx_analysis_create_step_model(
+        model, element_states, &first_model, &first_elements, &first_nodes,
+        error);
+    if (status != CCX_OK) {
+        free(element_states);
+        return status;
+    }
+    status = ccx_analysis_create_step_model(
+        model, element_states + element_count, &second_model,
+        &second_elements, &second_nodes, error);
+    if (status != CCX_OK) {
+        ccx_analysis_destroy_step_model(&first_model, first_elements,
+                                        first_nodes);
+        free(element_states);
+        return status;
+    }
+    status = ccx_analysis_create_step_model(
+        model, element_states + element_count * 2, &third_model,
+        &third_elements, &third_nodes, error);
+    if (status != CCX_OK) {
+        ccx_analysis_destroy_step_model(&second_model, second_elements,
+                                        second_nodes);
+        ccx_analysis_destroy_step_model(&first_model, first_elements,
+                                        first_nodes);
+        free(element_states);
+        return status;
+    }
+    free(element_states);
+    element_states = NULL;
+
+    apply_preload_print_snapshot(&first_spec, spec);
+    first_spec.output_step_number = 1;
+    first_spec.has_preload = 0;
+    first_spec.static_two_step = 0;
+    first_spec.static_two_step_nlgeom = 0;
+    first_spec.static_three_step_nlgeom = 0;
+    first_spec.preload_from_static = 0;
+    first_spec.step_count = 1;
+    first_spec.step_time = first_period;
+
+    apply_print_snapshot(&second_spec, &spec->second_print);
+    second_spec.temperatures =
+        (CcxTemperatureEntry *)spec->second_temperatures;
+    second_spec.temperature_count = spec->second_temperature_count;
+    second_spec.output_step_number = 2;
+    second_spec.has_preload = 0;
+    second_spec.static_two_step = 0;
+    second_spec.static_two_step_nlgeom = 0;
+    second_spec.static_three_step_nlgeom = 0;
+    second_spec.preload_from_static = 0;
+    second_spec.step_count = 2;
+    second_spec.step_time = second_period;
+    inherit_two_step_file_requests(&second_spec, &first_spec);
+    inherit_dat_print_requests(&second_spec, &first_spec);
+
+    third_spec.output_step_number = 3;
+    third_spec.has_preload = 0;
+    third_spec.static_two_step = 0;
+    third_spec.static_two_step_nlgeom = 0;
+    third_spec.static_three_step_nlgeom = 0;
+    third_spec.preload_from_static = 0;
+    third_spec.step_count = 3;
+    third_spec.step_time = third_period;
+    inherit_two_step_file_requests(&third_spec, &second_spec);
+    inherit_dat_print_requests(&third_spec, &second_spec);
+
+    status = open_output_file(output_base, ".dat", &file, error);
+    if (status != CCX_OK) {
+        goto cleanup;
+    }
+    status = write_dat_nlgeom_increments(&first_model, &first_spec, first,
+                                         file, 0.0, 1, error);
+    if (status == CCX_OK) {
+        status = write_dat_nlgeom_increments(
+            &second_model, &second_spec, second, file, first_period, 2,
+            error);
+    }
+    if (status == CCX_OK) {
+        status = write_dat_nlgeom_increments(
+            &third_model, &third_spec, third, file,
+            first_period + second_period, 3, error);
+    }
+    if (status == CCX_OK) {
+        status = close_output_file(file, "dat", error);
+    } else {
+        fclose(file);
+    }
+    if (status != CCX_OK) {
+        goto cleanup;
+    }
+
+    status = open_output_file(output_base, ".frd", &file, error);
+    if (status != CCX_OK) {
+        goto cleanup;
+    }
+    status = write_frd_nlgeom_three_step_file(
+        &first_model, &first_spec, first, &second_model, &second_spec,
+        second, &third_model, &third_spec, third, first_period,
+        second_period, file, error);
+    if (status == CCX_OK) {
+        status = close_output_file(file, "frd", error);
+    } else {
+        fclose(file);
+    }
+    if (status != CCX_OK) {
+        goto cleanup;
+    }
+
+    status = open_output_file(output_base, ".sta", &file, error);
+    if (status != CCX_OK) {
+        goto cleanup;
+    }
+    status = write_sta_geometric_three_step_file(
+        first_period, second_period, first, second, third, file, error);
+    if (status == CCX_OK) {
+        status = close_output_file(file, "sta", error);
+    } else {
+        fclose(file);
+    }
+    if (status != CCX_OK) {
+        goto cleanup;
+    }
+
+    status = open_output_file(output_base, ".cvg", &file, error);
+    if (status != CCX_OK) {
+        goto cleanup;
+    }
+    status = write_cvg_geometric_three_step_file(first, second, third, file,
+                                                 error);
+    if (status == CCX_OK) {
+        status = close_output_file(file, "cvg", error);
+    } else {
+        fclose(file);
+    }
+
+cleanup:
+    ccx_analysis_destroy_step_model(&third_model, third_elements,
+                                    third_nodes);
     ccx_analysis_destroy_step_model(&second_model, second_elements,
                                     second_nodes);
     ccx_analysis_destroy_step_model(&first_model, first_elements, first_nodes);

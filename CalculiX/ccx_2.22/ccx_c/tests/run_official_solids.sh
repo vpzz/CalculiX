@@ -138,3 +138,14 @@ mkdir -p "$OUTPUT_DIR"
 )
 python3 "$SCRIPT_DIR/compare_solid_examples.py" modelchel \
     "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
+
+# 阶段147：三步几何非线性静力延续与元素应力-free 重新激活官方算例。
+OUTPUT_DIR="$PROJECT_DIR/tests/output/solids/modelchel2"
+rm -rf "$OUTPUT_DIR"
+mkdir -p "$OUTPUT_DIR"
+(
+    cd "$OUTPUT_DIR"
+    "$CCX_C" "$OFFICIAL_TEST_DIR/modelchel2.inp" > run.log
+)
+python3 "$SCRIPT_DIR/compare_solid_examples.py" modelchel2 \
+    "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"

@@ -241,5 +241,7 @@ void test_stage145_two_step_load_change(void);
 void test_stage145_dist_unilateral_constraint(void);
 void test_stage146_element_remove_add_with_strain(void);
 void test_stage146_element_change_rejections(void);
+void test_stage147_three_step_stress_free(void);
+void test_stage147_three_step_rejections(void);
 
 #endif /* TEST_NLGEOM_COMMON_H */

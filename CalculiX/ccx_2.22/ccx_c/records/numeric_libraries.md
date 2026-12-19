@@ -1076,3 +1076,8 @@
 
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；仍仅使用既有 SPOOLES/ARPACK 与 C 标准库（`math.h`/`stdlib.h`/`string.h`）；元素移除后活动自由度约简、单元状态推演与两步输出模型构建均为新 C11 代码，比较脚本仅使用 Python 标准库。
 - 内存与所有权：`CcxAnalysisSpec` 新增当前步与预载快照 `CcxElementChange` 数组（由 `ccx_analysis_spec_free` 释放，快照在打开第二分析步时分配/替换）；解析器状态新增标量 `model_change_element`/`model_change_action`；`ccx_analysis_element_change_states` 返回由调用方 `free` 的 `2*element_count` 字节活动状态数组；`ccx_analysis_create_step_model` 分配单元/节点副本及临时节点使用掩码并在错误路径释放，`ccx_analysis_destroy_step_model` 只释放副本不释放共享模型数组；两步求解与输出调用的临时数组在所有成功/错误路径释放；索引/计数 64 位整数、实数 double、字节数 `size_t`。
+
+## 阶段147 数值库与内存
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；三步求解、应力-free 初始应变计算与输出均复用既有 SPOOLES/ARPACK 与 C 标准库（`math.h`/`stdlib.h`/`string.h`）；比较脚本仅使用 Python 标准库。
+- 内存与所有权：`CcxAnalysisSpec` 新增第二分析步快照载荷/分布载荷/温度数组、方程深拷贝、约束数组、`CcxPreloadPrintSpec second_print`（含深拷贝节点打印请求）与 `second_element_changes` 数组，均由 `ccx_analysis_spec_free` 释放；`NlInitialStrainMap` 拥有每单元积分点偏移/数量与 `6*total_points` 初始应变数组，由 `nl_initial_strain_map_free` 释放，错误路径统一清理；`CcxNlWorkspace` 新增 `initial_strain` 数组（`6*state_count`）由 `nl_workspace_free` 释放，实体单元缓存以只读指针引用对应切片；三步求解临时单元/节点副本、载荷基线、规定位移起点、位移向量与状态数组在成功/错误路径释放；索引/计数 64 位整数、实数 double、字节数 `size_t`。

@@ -38,15 +38,16 @@ int nl_model_has_dist_mpc(const CcxModel *model)
 }
 
 /*
- * 校验两步几何非线性静力模型的限定范围：常值各向同性线弹性三维实体、
+ * 校验两步或三步几何非线性静力序列的限定范围：常值各向同性线弹性三维实体、
  * 无接触/绑定/预紧/变换/刚性体/耦合/温度/振幅/分布载荷/材料非线性，
  * 仅允许单一定义 DIST *MPC 或完全无 MPC。
- * model：模型；spec：分析请求；error：错误对象。
+ * model：模型；spec：分析请求；step_count：期望分析步数（2 或 3）；
+ * error：错误对象。
  * 返回值：合法返回 CCX_OK，否则返回明确错误码。
  */
-static int two_step_validate_model(const CcxModel *model,
-                                   const CcxAnalysisSpec *spec,
-                                   CcxError *error)
+int nl_validate_nlgeom_sequence_model(const CcxModel *model,
+                                      const CcxAnalysisSpec *spec,
+                                      int step_count, CcxError *error)
 {
     size_t i;
     int dist_count = 0;
@@ -55,16 +56,33 @@ static int two_step_validate_model(const CcxModel *model,
     if (model == NULL || spec == NULL || error == NULL) {
         if (error != NULL) {
             ccx_error_set(error, CCX_ERR_INPUT, 0,
-                          "两步几何非线性静力参数为空");
+                          "几何非线性静力序列参数为空");
             return error->code;
         }
         return CCX_ERR_INPUT;
     }
-    if (!spec->static_two_step_nlgeom || spec->step_count != 2 ||
+    if (step_count == 2) {
+        if (!spec->static_two_step_nlgeom || spec->static_three_step_nlgeom) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "两步几何非线性静力序列状态无效");
+            return error->code;
+        }
+    } else if (step_count == 3) {
+        if (!spec->static_three_step_nlgeom || spec->static_two_step_nlgeom) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "三步几何非线性静力序列状态无效");
+            return error->code;
+        }
+    } else {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "几何非线性静力序列只支持两步或三步");
+        return error->code;
+    }
+    if (spec->step_count != step_count ||
         !spec->has_static || !spec->nlgeom || !spec->preload_from_static ||
         !spec->preload_nlgeom) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "两步几何非线性静力序列状态无效");
+                      "几何非线性静力序列状态无效");
         return error->code;
     }
     if (spec->perturbation || spec->has_visco || spec->has_dynamic ||
@@ -72,13 +90,13 @@ static int two_step_validate_model(const CcxModel *model,
         spec->has_modal_dynamic || spec->has_steady_state || spec->has_heat ||
         spec->static_two_step) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "两步几何非线性静力不支持混合分析类型");
+                      "几何非线性静力不支持混合分析类型");
         return error->code;
     }
     if (ccx_model_has_material_nonlinearity(model) ||
         ccx_model_has_nonlinear_spring(model)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "两步几何非线性静力不支持材料非线性或非线性弹簧");
+                      "几何非线性静力不支持材料非线性或非线性弹簧");
         return error->code;
     }
     for (i = 0; i < (size_t)model->material_count; ++i) {
@@ -102,7 +120,7 @@ static int two_step_validate_model(const CcxModel *model,
             material->creep_point_count > 0 ||
             material->mohr_point_count > 0) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "两步几何非线性静力只支持常值各向同性线弹性"
+                          "几何非线性静力只支持常值各向同性线弹性"
                           "材料：%s", material->name);
             return error->code;
         }
@@ -115,19 +133,21 @@ static int two_step_validate_model(const CcxModel *model,
         model->pretension.defined || ccx_model_has_transforms(model) ||
         model->dload_count > 0 || spec->preload_dload_count > 0 ||
         spec->preload_temperature_count > 0 ||
+        spec->second_temperature_count > 0 ||
+        spec->second_dload_count > 0 ||
         spec->temperature_count > 0 || spec->section_print_count > 0 ||
         spec->solid_section_change_count > 0 ||
         spec->initial_strain_increase_count > 0 ||
         model->initial_plastic_strain_defined ||
         model->initial_plastic_strain_count > 0) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "两步几何非线性静力不支持的模型特性或载荷/输出组合");
+                      "几何非线性静力不支持的模型特性或载荷/输出组合");
         return error->code;
     }
     if (spec->el_file_section_forces || spec->el_file_sdv ||
         spec->el_file_the || spec->el_file_me) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "两步几何非线性静力不支持 SECTION FORCES、SDV、"
+                      "几何非线性静力不支持 SECTION FORCES、SDV、"
                       "ME 或 THE 文件输出");
         return error->code;
     }
@@ -143,7 +163,7 @@ static int two_step_validate_model(const CcxModel *model,
             info->dimension != 3 ||
             info->type == CCX_ELEMENT_C3D8I) {
             ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                          "两步几何非线性静力只支持三维线弹性实体单元："
+                          "几何非线性静力只支持三维线弹性实体单元："
                           "单元 %" PRId64, element->id);
             return error->code;
         }
@@ -158,13 +178,13 @@ static int two_step_validate_model(const CcxModel *model,
     if (other_count > 0 || dist_count > 1 ||
         (dist_count > 0 && model->mpc_definition_count != 1)) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "两步几何非线性静力仅支持单一定义 DIST *MPC，且不支持"
+                      "几何非线性静力仅支持单一定义 DIST *MPC，且不支持"
                       "其他几何 MPC 或 *EQUATION");
         return error->code;
     }
     if ((ccx_int)dist_count != model->equation_count) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
-                      "两步几何非线性静力不支持用户 *EQUATION 与 *MPC 混合");
+                      "几何非线性静力不支持用户 *EQUATION 与 *MPC 混合");
         return error->code;
     }
     return CCX_OK;
@@ -371,20 +391,25 @@ static int two_step_build_workspaces(
 /*
  * 运行一个几何非线性静力分析步：按固定或自适应增量求解，处理 DIST
  * 单边约束在增量开始的激活/释放切换，保存每增量完整结果快照与历史，
- * 并接续上一分析步末总位移。
+ * 并接续上一分析步末总位移；同时在本步起始按元素模型变更同步或计算
+ * 应力-free 初始应变。
  * base_model：本步模型；spec：本步分析请求；has_dist：是否含 DIST；
  * definition：DIST 约束定义，可为 NULL；result：输出本步结果；
  * prev_u：输入上一增量/分析步末整体位移并输出本步末整体位移，长度
  * 6*node_count；dist_active、dist_force：DIST 激活状态与旧程序符号约束
  * 反力比（输入上步末值并输出本步末值）；load_baseline、prescribed_start：
- * 第二分析步起点数组，可为 NULL；error：错误对象。
+ * 本分析步起点数组，可为 NULL；changes、change_count：本分析步元素模型
+ * 变更记录与数量，可为空；strain_map：跨分析步初始应变映射，可为 NULL；
+ * error：错误对象。
  * 返回值：成功返回 CCX_OK，不收敛、约束不可满足或内存不足返回相应错误码。
  */
-static int two_step_run_analysis_step(
+int nl_run_analysis_step(
     const CcxModel *base_model, const CcxAnalysisSpec *spec, int has_dist,
     const CcxMpcDefinition *definition, CcxStaticResult *result,
     double *prev_u, int *dist_active, double *dist_force,
     const double *load_baseline, const double *prescribed_start,
+    const CcxElementChange *changes, ccx_int change_count,
+    NlInitialStrainMap *strain_map,
     CcxError *error)
 {
     CcxModel free_model;
@@ -441,6 +466,18 @@ static int two_step_run_analysis_step(
         error);
     if (status != CCX_OK) {
         return status;
+    }
+    if (strain_map != NULL) {
+        nl_initial_strain_sync_workspace(&free_workspace, strain_map);
+        status = nl_initial_strain_apply_changes(
+            &free_workspace, strain_map, prev_u, changes, change_count,
+            error);
+        if (status != CCX_OK) {
+            goto cleanup;
+        }
+        if (has_dist) {
+            nl_initial_strain_sync_workspace(&active_workspace, strain_map);
+        }
     }
     while (time < period - 1.0e-12 * period) {
         CcxNlWorkspace *workspace;
@@ -646,6 +683,8 @@ int ccx_analyze_geometric_static_two_step(const CcxModel *model,
     unsigned char *element_states = NULL;
     CcxElement *first_elements = NULL;
     CcxElement *second_elements = NULL;
+    NlInitialStrainMap strain_map;
+    int strain_map_ready = 0;
     int dist_active = 0;
     double dist_force = 0.0;
     ccx_int i;
@@ -661,7 +700,7 @@ int ccx_analyze_geometric_static_two_step(const CcxModel *model,
         }
         return CCX_ERR_INPUT;
     }
-    status = two_step_validate_model(model, spec, error);
+    status = nl_validate_nlgeom_sequence_model(model, spec, 2, error);
     if (status != CCX_OK) {
         return status;
     }
@@ -672,6 +711,12 @@ int ccx_analyze_geometric_static_two_step(const CcxModel *model,
     if (status != CCX_OK) {
         return status;
     }
+    status = nl_initial_strain_map_init(model, &strain_map, error);
+    if (status != CCX_OK) {
+        free(element_states);
+        return status;
+    }
+    strain_map_ready = 1;
     dist_index = two_step_find_dist(model);
     has_dist = (dist_index != CCX_INDEX_NONE) ? 1 : 0;
     if (has_dist) {
@@ -688,6 +733,9 @@ int ccx_analyze_geometric_static_two_step(const CcxModel *model,
         free(prescribed_start);
         ccx_error_set(error, CCX_ERR_MEMORY, 0,
                       "分配两步几何非线性静力初始状态数组失败");
+        if (strain_map_ready) {
+            nl_initial_strain_map_free(&strain_map);
+        }
         return error->code;
     }
     first_model = *model;
@@ -702,6 +750,9 @@ int ccx_analyze_geometric_static_two_step(const CcxModel *model,
         free(prescribed_start);
         ccx_error_set(error, CCX_ERR_MEMORY, 0,
                       "分配第一分析步单元状态副本失败");
+        if (strain_map_ready) {
+            nl_initial_strain_map_free(&strain_map);
+        }
         return error->code;
     }
     if (model->element_count > 0) {
@@ -748,15 +799,20 @@ int ccx_analyze_geometric_static_two_step(const CcxModel *model,
     first_spec.temperatures = spec->preload_temperatures;
     first_spec.temperature_count = spec->preload_temperature_count;
     first_spec.temperature_capacity = spec->preload_temperature_capacity;
-    status = two_step_run_analysis_step(
+    status = nl_run_analysis_step(
         &first_model, &first_spec, has_dist, definition, first, prev_u,
-        &dist_active, &dist_force, NULL, NULL, error);
+        &dist_active, &dist_force, NULL, NULL,
+        spec->preload_element_changes, spec->preload_element_change_count,
+        &strain_map, error);
     free(first_elements);
     first_elements = NULL;
     if (status != CCX_OK) {
         free(element_states);
         free(prev_u);
         free(prescribed_start);
+        if (strain_map_ready) {
+            nl_initial_strain_map_free(&strain_map);
+        }
         return status;
     }
     second_model = *model;
@@ -771,6 +827,9 @@ int ccx_analyze_geometric_static_two_step(const CcxModel *model,
         free(prescribed_start);
         ccx_error_set(error, CCX_ERR_MEMORY, 0,
                       "分配第二分析步单元状态副本失败");
+        if (strain_map_ready) {
+            nl_initial_strain_map_free(&strain_map);
+        }
         return error->code;
     }
     if (model->element_count > 0) {
@@ -793,6 +852,9 @@ int ccx_analyze_geometric_static_two_step(const CcxModel *model,
         free(prescribed_start);
         ccx_error_set(error, CCX_ERR_MEMORY, 0,
                       "分配第二分析步载荷起点数组失败");
+        if (strain_map_ready) {
+            nl_initial_strain_map_free(&strain_map);
+        }
         return error->code;
     }
     for (i = 0; i < second_model.load_count; ++i) {
@@ -828,14 +890,19 @@ int ccx_analyze_geometric_static_two_step(const CcxModel *model,
     second_spec.output_step_number = 2;
     second_spec.step_time = spec->static_time_period;
     second_spec.nlgeom = 1;
-    status = two_step_run_analysis_step(
+    status = nl_run_analysis_step(
         &second_model, &second_spec, has_dist, definition, second, prev_u,
-        &dist_active, &dist_force, load_baseline, prescribed_start, error);
+        &dist_active, &dist_force, load_baseline, prescribed_start,
+        spec->element_changes, spec->element_change_count, &strain_map,
+        error);
     free(second_elements);
     free(element_states);
     free(load_baseline);
     free(prev_u);
     free(prescribed_start);
+    if (strain_map_ready) {
+        nl_initial_strain_map_free(&strain_map);
+    }
     return status;
 }
 
@@ -881,9 +948,9 @@ int nl_analyze_dist_single_step(const CcxModel *model,
                       "分配 DIST 单步初始位移数组失败");
         return error->code;
     }
-    status = two_step_run_analysis_step(
+    status = nl_run_analysis_step(
         model, spec, 1, definition, result, prev_u, &dist_active,
-        &dist_force, NULL, NULL, error);
+        &dist_force, NULL, NULL, NULL, 0, NULL, error);
     free(prev_u);
     return status;
 }
