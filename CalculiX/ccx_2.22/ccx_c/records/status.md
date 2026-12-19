@@ -1296,3 +1296,11 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 测试计数：`test_core` 5000→5030（+30）、`test_dynamics` 7142→7167（+25），合计 57232→57287（+55），其余 8 程序计数不变；同步阶段158/130旧用例描述与错误片段（断言数不变）。
 - 验证：普通干净构建、ASan/UBSan 干净构建（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）、恢复普通干净构建三轮完整 `make test` 均退出码 0、无 sanitizer 报错、494 PASS 行；临时文件清理后仅允许路径（`CalculiX/ccx_2.22/ccx_c/` 与 `CCX_C_REWRITE_PLAN.md`）改动；会话技能目录有通用技能但无 CalculiX 匹配技能，无适用 MCP，未调用技能；未创建提交或推送。
 - 剩余限制：显式罚接触仅三维实体常值各向同性线弹性 LINEAR/可选摩擦/非 DIRECT/不混合质量less，拒绝 `TYPE=NODE` 从面、HARD/指数/表格/TIED、接触阻尼/间隙导热/CLEARANCE/ADJUST、二维/材料非线性/温度/Rayleigh 阻尼等；S2S 28 积分片与旧积分点不等价（contact12 未匹配）；混合仅支持 NLGEOM 静力预载一步+NLGEOM 显式步且需接触对；旧 FRD ERROR 块未输出、C3D8 以外 DAT 能量点顺序未验证、网格头保留未引用节点；未实现 `*RESTART`/`*SUBMODEL`/`*SUBSTRUCTURE`。
+
+## 阶段160 状态：柱坐标变换/级联 MPC 官方算例批量校验接入
+
+- 完成：核对既有阶段123/140等实现已覆盖 `*TRANSFORM,TYPE=C` 柱坐标约束、级联 MPC、`*EQUATION`、`*DLOAD,CENTRIF`、柱坐标 `*CLOAD`、`*NODE PRINT,GLOBAL=YES`/默认局部 ` L` 标记与 `*EL PRINT` 应力输出，无需修改生产代码；新增 `tests/compare_stage160_examples.py`（284 行，仅标准库）按 STEP/INCREMENT/时间/块类型/集合/节点/积分点/分量逐块比较参考全部 DAT 块，处理额外表头行、集合大小写、Fortran/科学计数时间、尾部 ` L` 局部标记与 C3D20R 固定积分点映射；`tests/run_official_structures.sh` 接入 `segment1`/`segment2`/`segmentf`/`segmentm`。
+- 官方比较：4 个算例共 8 项 PASS，无跳过算例；`segment1` 位移 `5.000e-20`/应力 `0`，`segment2` 位移 `3.000e-21`/应力 `0`（5 行局部 `L` 标记一致），`segmentf` 位移 `1.000e-17`/反力 `1.453e-13`/应力 `0`，`segmentm` 反力 `1.895e-13`；显著值最大相对差均 0、时间差 0，容差位移/反力 rel `1e-4`/abs `1e-10`、应力 rel `1e-4`/abs `1e-8`、时间 rel `1e-5`/abs `1e-9`，依据参考 6 位小数输出与既有静态实体比较约定记录；官方自动比较算例 214→218（+4），脚本实际 PASS 比较 490→498（+8），`make test` 总 PASS 行 494→502（含阶段9集成检查 4 行）。
+- 测试计数：未新增 C 测试/断言；`test_core` 5030、`test_solids` 12612、`test_structures` 12545、`test_eigen` 2010、`test_nlgeom` 7189、`test_material` 6768、`test_contact` 1377、`test_dynamics` 7167、`test_beam_section` 78、`test_hyperelastic` 2511，合计 57287 不变。
+- 验证：普通干净构建、ASan/UBSan 干净构建（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）、恢复普通干净构建三轮完整 `make test` 均退出码 0、无 sanitizer 报错、502 PASS 行；临时文件清理后仅允许路径（`CalculiX/ccx_2.22/ccx_c/` 与 `CCX_C_REWRITE_PLAN.md`）改动；会话技能目录有通用技能但无 CalculiX/FEA 匹配技能，无适用 MCP，未调用技能；未创建提交或推送。
+- 剩余限制：仅接入四个线性静力 C3D20R 官方算例的 DAT 块比较，不比较 STA/CVG/网格头；比较脚本登记块顺序和 C3D20R 8 积分点固定映射，其他单元/输出组合不在范围；C3D20R DAT 应力点输出顺序差异按既有映射对齐未改生产输出；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。

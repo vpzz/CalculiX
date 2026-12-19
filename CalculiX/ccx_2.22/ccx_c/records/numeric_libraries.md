@@ -1140,3 +1140,7 @@
 
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；新增 `src/analysis/dynamics_penalty.c` 仅使用既有 `ccx_contact_*` 接触工作区/投影/状态、`ccx_solid_*` 几何/质量/内力、`nl_explicit_*` 波速/稳定步、`dyn_*` 系统/载荷/快照设施及 C 标准库；单位置稠密 `mass`/接触刚度缩放与逐元素能量使用已有数组；比较脚本仅用 Python 标准库。
 - 内存与所有权：`PenaltyExplicitContext` 的单元缓存、集中质量/一致质量矩阵、接触工作区、快照/能量数组、载荷合并临时数组均在 `cleanup`/结果释放路径释放；`CcxContactTypeChange` 数组由分析请求清理函数释放；混合输出中临时叠加能量数组在使用后释放；索引/计数 64 位整数，实数 double，字节数 `size_t`，未使用 `#include "*.c"`。
+
+## 阶段160 数值库与内存
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；未修改生产代码或内存分配路径；新增 `tests/compare_stage160_examples.py`（284 行）仅使用 Python 标准库（`math`/`re`/`sys`/`pathlib`），逐行读取 DAT 文本并按块解析，不引入第三方依赖；索引/计数保持 Python 整数，数值比较使用双精度浮点。

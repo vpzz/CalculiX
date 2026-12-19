@@ -1150,3 +1150,8 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 新增生产源：`src/analysis/dynamics_penalty.c`（1894 行，显式罚接触校验/求解/能量/两步混合）；修改 `include/analysis.h`（`CcxContactTypeChange`、`contact_type_changes`、`static_explicit_two_step`、`step_nlgeom_requested`）、`src/analysis/analysis.c`、`src/analysis/dynamics.c`、`dynamics_contact.c`、`dynamics_internal.h`、`dynamics_state.c`、`dynamics_nlgeom.c`、`dynamics_massless.c`、`dynamics_massless_validate.c`、`include/contact.h`、`src/contact/contact.c`、`contact_surface.c`、`include/dynamics.h`、`include/output.h`、`src/input/input.c`、`input_step.c`、`input_internal.h`、`input_contact_change.c`、`input_output.c`、`src/output/output.c`、`output_dynamic.c`、`output_frd.c`、`output_internal.h`、`src/core/main.c`、`Makefile`。
 - 新增测试/比较：`tests/core/test_core_stage159.c`（212 行）、`tests/dynamics/test_dynamics_stage159.c`（332 行）、`tests/compare_stage159_examples.py`（285 行）；修改共享测试头/入口、`tests/run_official_dynamics.sh`，并同步阶段158/130旧拒绝用例描述与错误片段（输入和断言数不变）。
 - 目录统计：`src/**/*.c` 146→147，`include/*.h` 19（未增），`tests/**/*.c` 265→267，`tests/*.py` 35→36，`tests/*.sh` 8；所有新增/修改源文件通过 C11 `-Wall -Wextra -Wpedantic -Werror`；旧 `CalculiX/ccx_2.22/src/` 与旧 `test/` 只读未修改。
+
+## 阶段160 文件布局变更
+
+- 新增 `tests/compare_stage160_examples.py`（284 行，仅标准库官方 DAT 比较脚本）；修改 `tests/run_official_structures.sh`（140 行，追加 `segment1`/`segment2`/`segmentf`/`segmentm` 运行与比较循环）；未修改生产源、头文件、`Makefile` 或既有测试。
+- 目录统计：`src/**/*.c` 147（未增），`include/*.h` 19（未增），`tests/**/*.c` 267（未增），`tests/*.py` 36→37，`tests/*.sh` 8（未增）；新增脚本低于 1500 行；旧 `CalculiX/ccx_2.22/src/` 与旧 `test/` 只读未修改。

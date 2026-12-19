@@ -670,3 +670,8 @@
 - `*CHANGE CONTACT TYPE,TO NODE TO SURFACE|TO MASSLESS`：仅允许在显式动力分析步内、已定义接触对、单步单目标；记录当前分析步号与目标类型（1/3），步外/静态步/隐式动力/无接触对/空目标/未知目标/重复定义报错；静力预载→显式两步中作用于第二显式步，第一静力步保持原接触类型。
 - 静力→显式两步：第一分析步 `*STEP,NLGEOM` + `*STATIC`（预载），第二分析步 `*STEP,NLGEOM` + `*DYNAMIC,EXPLICIT`；两步均需显式 NLGEOM、需定义接触对、总步数恰为 2；第二显式步继承第一静力步的文件/打印请求，输出频率按旧程序单一全局频率合并（`*NODE FILE`/`*EL FILE`/`*CONTACT FILE`/`*NODE PRINT`/`*EL PRINT`/`*CONTACT PRINT` 共用）。
 - 输出请求：显式步允许 `*EL PRINT` 的 `ELSE`/`ELKE`/`ENER`/`EVOL` 与 `*CONTACT PRINT`（`CELS`/`CDIS`/`CSTR`/`CF`/`CFN`/`CFS`/`CNUM`），并允许 `*CONTACT FILE` 接触块；FRD 混合输出每块一个 PSTEP/100CL 记录头，时间按 `1.00000E-20` 科学 5 位格式，静力步块序 DISP/STRESS/FORC/ENER/CONTACT，显式步逐快照给出 DISP/STRESS/FORC/ENER/CONTACT。
+
+## 阶段160 柱坐标变换/级联 MPC 官方算例关键字核对
+
+- 阶段160未新增关键字或解析规则；核对并接入的既有语义包括 `*TRANSFORM,TYPE=C` + `*BOUNDARY` 柱坐标约束与级联 MPC、`*EQUATION` 级联约束、`*DLOAD,CENTRIF`、柱坐标 `*CLOAD`、`*NODE PRINT,NSET=...,GLOBAL=YES`（整体坐标输出，无 `L` 标记）与默认局部坐标输出（受变换节点行末 ` L` 标记）、`*EL PRINT,ELSET=...` 的 `S` 块。
+- 官方算例 `segment1`（`*TRANSFORM,TYPE=C,NSET=Nfixy`、`GLOBAL=YES`）、`segment2`（全平动 `*BOUNDARY` + `Nfixc` 变换、默认局部坐标输出）、`segmentf`（`Nfixc` 柱坐标 `*CLOAD`、`GLOBAL=YES` 的 `U,RF` 与 `S`）、`segmentm`（`*TRANSFORM,TYPE=C` + `*EQUATION` 级联 MPC、`*CLOAD`、`GLOBAL=YES` 的 `RF`）均通过既有解析与求解路径运行；未新增关键字限制或放宽。

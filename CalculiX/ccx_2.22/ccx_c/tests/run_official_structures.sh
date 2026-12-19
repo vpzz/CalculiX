@@ -125,3 +125,16 @@ mkdir -p "$OUTPUT_DIR"
 )
 python3 "$SCRIPT_DIR/compare_stage152_examples.py" boxprofile2 \
     "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
+
+# 阶段160：柱坐标变换与级联 MPC 官方算例（位移、反力、积分点应力）。
+for CASE in segment1 segment2 segmentf segmentm; do
+    OUTPUT_DIR="$PROJECT_DIR/tests/output/structures/segment/$CASE"
+    rm -rf "$OUTPUT_DIR"
+    mkdir -p "$OUTPUT_DIR"
+    (
+        cd "$OUTPUT_DIR"
+        "$CCX_C" "$OFFICIAL_TEST_DIR/$CASE.inp" > run.log
+    )
+    python3 "$SCRIPT_DIR/compare_stage160_examples.py" "$CASE" \
+        "$OFFICIAL_TEST_DIR" "$OUTPUT_DIR"
+done
