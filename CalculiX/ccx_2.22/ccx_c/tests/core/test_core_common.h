@@ -201,5 +201,8 @@ void test_stage147_three_step_parser_positive(void);
 void test_stage147_three_step_parser_errors(void);
 void test_stage148_five_step_parser_positive(void);
 void test_stage148_parser_errors(void);
+void test_stage149_initial_stress_parser_positive(void);
+void test_stage149_initial_stress_plastic_conflict(void);
+void test_stage149_initial_stress_parser_errors(void);
 
 #endif /* TEST_CORE_COMMON_H */

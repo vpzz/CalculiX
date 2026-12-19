@@ -2330,6 +2330,129 @@ int ccx_analysis_validate_initial_plastic_strain(
 }
 
 /*
+ * 校验初始残余应力（*INITIAL CONDITIONS,TYPE=STRESS）的分析、模型与组合
+ * 边界。
+ * model：模型；spec：分析请求；error：错误对象。
+ * 返回值：模型未定义初始应力或组合合法返回 CCX_OK，否则返回未支持分析
+ * 类型、非单步线性静力、与初始塑性应变组合、材料非线性、非三维实体、
+ * 接触/绑定、预紧、变换、刚性体、耦合、振幅、温度载荷或非法记录位置的
+ * 明确错误码。
+ */
+int ccx_analysis_validate_initial_stress(const CcxModel *model,
+                                         const CcxAnalysisSpec *spec,
+                                         CcxError *error)
+{
+    size_t i;
+    int has_tied_interaction = 0;
+    int has_initial;
+
+    if (model == NULL || spec == NULL) {
+        return CCX_OK;
+    }
+    has_initial = model->initial_stress_defined ||
+                  model->initial_stress_count > 0;
+    if (!has_initial) {
+        return CCX_OK;
+    }
+    if (model->initial_plastic_strain_defined ||
+        model->initial_plastic_strain_count > 0 ||
+        spec->initial_strain_increase_count > 0) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "初始应力不支持与初始塑性应变或 *INITIAL STRAIN "
+                      "INCREASE 组合");
+        return error->code;
+    }
+    if (!spec->has_static || spec->nlgeom || spec->has_dynamic ||
+        spec->has_frequency || spec->has_buckle ||
+        spec->has_modal_dynamic || spec->has_steady_state ||
+        spec->has_visco || spec->perturbation || spec->dynamic_explicit ||
+        spec->has_heat || spec->step_count != 1 || spec->static_two_step ||
+        spec->has_preload) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "初始应力仅支持单分析步三维实体线弹性静力分析，不支持"
+                      " NLGEOM、两步/多步、预紧、动力、模态、屈曲、稳态、"
+                      "热或扰动分析");
+        return error->code;
+    }
+    if (spec->temperature_count > 0 || spec->preload_temperature_count > 0) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "初始应力不支持温度载荷");
+        return error->code;
+    }
+    if (ccx_model_has_material_nonlinearity(model) ||
+        ccx_model_has_nonlinear_spring(model)) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "初始应力不支持材料非线性或非线性弹簧");
+        return error->code;
+    }
+    for (i = 0; i < (size_t)model->interaction_count; ++i) {
+        if (model->interactions[i].behavior_tied) {
+            has_tied_interaction = 1;
+        }
+    }
+    if (model->amplitude_count > 0 || model->contact_pair_count > 0 ||
+        model->tie_count > 0 || has_tied_interaction ||
+        model->interaction_count > 0 ||
+        ccx_model_has_transforms(model) || model->rigid_body_count > 0 ||
+        model->coupling_definition_count > 0 ||
+        model->distributing_coupling_count > 0 ||
+        model->pretension.defined) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "初始应力不支持接触、绑定、预紧、*TRANSFORM、"
+                      "*RIGID BODY、耦合、分布耦合或 *AMPLITUDE");
+        return error->code;
+    }
+    for (i = 0; i < (size_t)model->material_count; ++i) {
+        const CcxMaterial *material = &model->materials[i];
+
+        if (!material_is_constant_linear_elastic(material) ||
+            material->elastic_type != CCX_ELASTIC_ISOTROPIC) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "初始应力只支持常值各向同性线弹性材料：%s",
+                          material->name);
+            return error->code;
+        }
+    }
+    for (i = 0; i < (size_t)model->element_count; ++i) {
+        const CcxElement *element = &model->elements[i];
+        const CcxElementTypeInfo *info;
+
+        if (element->removed) {
+            continue;
+        }
+        info = ccx_element_type_info(element->type);
+        if (info == NULL || info->category != CCX_CATEGORY_SOLID ||
+            info->dimension != 3 ||
+            !ccx_model_solid_supports_initial_stress(element->type)) {
+            ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                          "初始应力只支持三维实体模型"
+                          "（C3D4/C3D6/C3D8/C3D8R/C3D10/C3D15/C3D20/"
+                          "C3D20R）：单元 %" PRId64,
+                          element->id);
+            return error->code;
+        }
+    }
+    for (i = 0; i < (size_t)model->initial_stress_count; ++i) {
+        const CcxInitialStress *entry = &model->initial_stresses[i];
+        int k;
+        int status = ccx_model_initial_stress_location(
+            model, entry->element_index, entry->integration_point, error);
+
+        if (status != CCX_OK) {
+            return status;
+        }
+        for (k = 0; k < 6; ++k) {
+            if (!isfinite(entry->values[k])) {
+                ccx_error_set(error, CCX_ERR_INPUT, 0,
+                              "初始应力分量必须为有限数");
+                return error->code;
+            }
+        }
+    }
+    return CCX_OK;
+}
+
+/*
  * 校验两步线性静力语义：第一分析步必须是线性静力预载快照，模型不含几何/
  * 材料/接触非线性、温度载荷、特殊约束、间隙、预紧或耦合，并校验全部
  * *CHANGE SOLID SECTION 请求。
@@ -2352,6 +2475,12 @@ static int validate_two_static_sequence(const CcxModel *model,
     if (spec->nlgeom || spec->preload_nlgeom) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "第二分析步不支持几何非线性");
+        return error->code;
+    }
+    if (model->initial_stress_defined ||
+        model->initial_stress_count > 0) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "初始应力仅支持单分析步线性静力，不支持两步线性静力");
         return error->code;
     }
     if (spec->perturbation || spec->has_visco || spec->has_dynamic ||
@@ -3708,6 +3837,10 @@ int ccx_analysis_validate_model(const CcxModel *model,
         return error->code;
     }
     if (ccx_analysis_validate_initial_plastic_strain(model, spec, error) !=
+        CCX_OK) {
+        return error->code;
+    }
+    if (ccx_analysis_validate_initial_stress(model, spec, error) !=
         CCX_OK) {
         return error->code;
     }

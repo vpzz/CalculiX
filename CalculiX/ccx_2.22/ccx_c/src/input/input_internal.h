@@ -438,6 +438,8 @@ int handle_base_motion(CcxParserState *state, const CcxKeyword *keyword);
 int parse_initial_condition_data(CcxParserState *state, char *fields[], int count);
 int parse_initial_plastic_strain_data(CcxParserState *state, char *fields[],
                                       int count);
+int parse_initial_stress_data(CcxParserState *state, char *fields[],
+                              int count);
 int parse_initial_strain_increase_data(CcxParserState *state, char *fields[],
                                        int count);
 int input_option_matches_compact(const char *value, const char *canonical);

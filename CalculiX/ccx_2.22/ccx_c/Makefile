@@ -29,6 +29,7 @@ COMMON_SOURCES = \
 	src/model/model_composite.c \
 	src/model/model_load.c \
 	src/model/model_initial_strain.c \
+	src/model/model_initial_stress.c \
 	src/model/model_heat.c \
 	src/model/model_contact.c \
 	src/model/model_pretension.c \
@@ -123,6 +124,7 @@ COMMON_SOURCES = \
 	src/input/input_gap.c \
 	src/input/input_load.c \
 	src/input/input_initial_strain.c \
+	src/input/input_initial_stress.c \
 	src/input/input_physical.c \
 	src/input/input_equation.c \
 	src/input/input_mpc.c \
@@ -225,6 +227,7 @@ CORE_TEST_SOURCES = \
 	tests/core/test_core_stage146.c \
 	tests/core/test_core_stage147.c \
 	tests/core/test_core_stage148.c \
+	tests/core/test_core_stage149.c \
 	tests/core/test_core_main.c
 TEST_BIN = $(TEST_DIR)/test_core
 SOLID_TEST_HEADER = tests/solids/test_solids_common.h
@@ -257,6 +260,7 @@ SOLID_TEST_SOURCES = \
 	tests/solids/test_solids_stage142.c \
 	tests/solids/test_solids_stage143.c \
 	tests/solids/test_solids_stage144.c \
+	tests/solids/test_solids_stage149.c \
 	tests/solids/test_solids_main.c
 SOLID_TEST_BIN = $(TEST_DIR)/test_solids
 STRUCT_TEST_HEADER = tests/structures/test_structures_common.h

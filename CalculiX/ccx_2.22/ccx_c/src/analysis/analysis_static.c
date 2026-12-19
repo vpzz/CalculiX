@@ -498,6 +498,8 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
     double nodal_temperature[CCX_MAX_ELEMENT_NODES];
     double initial_plastic_strain[27 * CCX_SOLID_COMPONENTS];
     int has_initial_plastic_strain;
+    double initial_stress[27 * CCX_SOLID_COMPONENTS];
+    int has_initial_stress;
     ccx_int global_dof[CCX_MAX_ELEMENT_DOFS];
     const CcxElement *element;
     const CcxSection *section;
@@ -535,6 +537,13 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
         spec->initial_strain_increase_count > 0) {
         status = ccx_analysis_validate_initial_plastic_strain(
             model, spec, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+    }
+    if (model->initial_stress_defined ||
+        model->initial_stress_count > 0) {
+        status = ccx_analysis_validate_initial_stress(model, spec, error);
         if (status != CCX_OK) {
             return status;
         }
@@ -1392,6 +1401,58 @@ int ccx_analyze_static(const CcxModel *model, const CcxAnalysisSpec *spec,
                 status = ccx_solid_initial_strain_load(
                     &solid_geometry, material, initial_plastic_strain,
                     local_load, error);
+            }
+            if (status != CCX_OK) {
+                goto cleanup;
+            }
+            if (ccx_model_has_transforms(model) && local_dof_count > 0) {
+                analysis_rotate_element_vector_to_local(
+                    model, element, info->dof_per_node, local_load,
+                    local_dof_count);
+            }
+            scatter_load_vector(local_load, global_dof, local_dof_count,
+                                NULL, rhs, free_index, expansions, error);
+        }
+    }
+    if (model->initial_stress_count > 0) {
+        for (i = 0; i < (size_t)model->element_count; ++i) {
+            element = &model->elements[i];
+            if (element->removed) {
+                continue;
+            }
+            info = ccx_element_type_info(element->type);
+            if (info->category != CCX_CATEGORY_SOLID) {
+                continue;
+            }
+            if (info->integration_point_count <= 0 ||
+                info->integration_point_count > 27) {
+                ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                              "初始应力实体单元积分点数量无效：%" PRId64,
+                              element->id);
+                status = error->code;
+                goto cleanup;
+            }
+            status = ccx_model_element_initial_stress(
+                model, (ccx_int)i, info->integration_point_count,
+                initial_stress, &has_initial_stress);
+            if (status != CCX_OK) {
+                ccx_error_set(error, status, 0,
+                              "读取单元初始应力失败：%" PRId64,
+                              element->id);
+                status = error->code;
+                goto cleanup;
+            }
+            if (!has_initial_stress) {
+                continue;
+            }
+            section = &model->sections[element->section_index];
+            local_dof_count = element->node_count * info->dof_per_node;
+            element_global_dofs(element, global_dof);
+            status = build_solid_geometry(model, element, section,
+                                          &solid_geometry, error);
+            if (status == CCX_OK) {
+                status = ccx_solid_initial_stress_load(
+                    &solid_geometry, initial_stress, local_load, error);
             }
             if (status != CCX_OK) {
                 goto cleanup;

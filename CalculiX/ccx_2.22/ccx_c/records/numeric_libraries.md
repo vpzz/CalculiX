@@ -1086,3 +1086,8 @@
 
 - 未引入新的外部数值库、线程、OpenMP 或 pthread；四/五步求解、残余应变、分布载荷起点与多步输出均复用既有 SPOOLES/ARPACK 与 C 标准库（`math.h`/`stdlib.h`/`string.h`），比较脚本仅使用 Python 标准库；新增生产源 `src/analysis/nlgeom_multi_step.c`（550 行）与 `src/output/output_nlgeom_multi_step.c`（218 行）。
 - 内存与所有权：`CcxConstraint` 新增标量 `fixed_mask`；`CcxAnalysisSpec` 新增两个 `CcxNlgeomStepSnapshot`，其载荷/分布载荷/温度/方程深拷贝/约束/打印请求节点数组/元素变更数组由 `ccx_analysis_spec_free` 统一释放并清零；`NlInitialStrainMap` 与工作区初始应变数组继续按既有所有权释放；`NlWorkspace` 新增只读 `dload_baseline` 指针，基线数组由调用方在步间分配并释放；多步求解临时单元数组、载荷/分布载荷/指定位移起点数组、活动状态数组与 `resolved_constraints` 副本在成功/错误路径释放；多步输出临时模型/单元/节点数组、状态数组在 `cleanup` 统一销毁；索引/计数 64 位整数、实数 double、字节数 `size_t`。
+
+## 阶段149 数值库与内存
+
+- 未引入新的外部数值库、线程、OpenMP 或 pthread；初始应力等效载荷、应力结果叠加、单步校验与解析均使用既有 SPOOLES 稀疏求解与 C 标准库（`math.h`/`stdlib.h`/`string.h`/`ctype.h`），比较脚本仅使用 Python 标准库；新增生产源 `src/model/model_initial_stress.c`（226 行）与 `src/input/input_initial_stress.c`（91 行）。
+- 内存与所有权：`CcxModel` 新增 `initial_stresses` 动态数组（`CcxInitialStress`）及 `initial_stress_count/capacity/defined`，由 `ccx_model_set_initial_stress` 按需 `realloc` 扩展并在 `ccx_model_free` 释放；定位/稠密提取接口只读模型、不引入额外堆内存；初始应力阵列在静力装配与结果收集中使用栈上 `27*6` double 临时数组；`ccx_solid_initial_stress_load` 与 `ccx_solid_integration_results_initial_stress` 不持有动态所有权；索引/计数 64 位整数、实数 double、字节数 `size_t`，容量扩展检查 `SIZE_MAX` 溢出。

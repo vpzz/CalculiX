@@ -370,10 +370,12 @@ int ccx_analysis_validate_heat(const CcxModel *model,
     if (model->amplitude_count > 0 || spec->temperature_count > 0 ||
         model->load_count > 0 || model->dload_count > 0 ||
         model->constraint_count > 0 ||
-        model->initial_plastic_strain_count > 0) {
+        model->initial_plastic_strain_count > 0 ||
+        model->initial_stress_defined ||
+        model->initial_stress_count > 0) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "稳态热传导不支持振幅、*TEMPERATURE、机械 *CLOAD/"
-                      "*DLOAD、机械位移约束或初始塑性应变");
+                      "*DLOAD、机械位移约束、初始塑性应变或初始应力");
         return error->code;
     }
     if (spec->node_file_u || spec->node_file_rot || spec->node_file_nt ||

@@ -1212,3 +1212,11 @@ make -C CalculiX/ccx_2.22/ccx_c test
 - 测试计数：`test_core` 4641→4675（+34）、`test_nlgeom` 7093→7109（+16），合计 56479→56529（+50），其余 8 个测试程序计数不变；新增测试合计 536 行（core 218、nlgeom 318）。
 - 验证：普通干净构建完整 `make test` 退出码 0、386 PASS 行；ASan/UBSan 干净构建完整 `make test`（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）退出码 0、无 sanitizer 报错、386 PASS 行；恢复普通干净构建再次完整 `make test` 退出码 0、386 PASS 行；清理临时文件并检查仅允许路径改动；检查会话技能/MCP 目录无匹配技能/MCP，未调用技能；未创建提交或推送。
 - 剩余限制：五步 NLGEOM 仅常值各向同性线弹性三维实体（拒 C3D8I/梁壳桁架膜二维/接触/绑定/预紧/变换/刚性体/耦合/材料非线性/温度/振幅/初始塑性应变/混合分析/超过五步）；DLOAD 仅实体面压力 `P1..P6` 无振幅/载荷工况/OP，移除单元上的持久 DLOAD 按旧程序跳过；FIXED 仅多步 NLGEOM 静力平动自由度且无振幅/无显式数值；MECH 仅多步 NLGEOM 活动实体且不得与 ADD/REMOVE 同一步混用；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。
+
+## 阶段149 状态：显式初始残余应力
+
+- 状态：实现完成并通过三轮完整验证。支持 `*INITIAL CONDITIONS,TYPE=STRESS` 显式六分量初始残余应力（多行/多单元/多积分点、重复覆盖、未定义点为零、大小写兼容、步前位置与三维实体/C3D8I/积分点/有限值/字段错误校验），模型自有动态存储与释放；单分析步三维实体常值各向同性线弹性静力中按 `σ=C:ε+σ0` 与等效节点载荷 `-∫B^Tσ0 dV` 装配/求解/输出（应力、节点平均、能量、DAT/FRD 一致），全零初始应力严格回归；`TYPE=STRESS,USER` 明确拒绝，`resstress2`/`resstress3` 跳过；`resstress1` 接入官方自动比较并 PASS 2 项（全节点位移与全积分点应力）。
+- 官方比较：`resstress1` 位移最大绝对差 `1.000e-15`/显著最大相对差 0（容差 rel 1e-4/abs 1e-8），全部 32×8 积分点应力最大绝对差 0/显著最大相对差 0（容差 rel 1e-4/abs 1e-8，参考 6 位有效数字与量级理由已记录）；官方算例 183→184 个、脚本实际 PASS 比较 382→384 项、`make test` 总 PASS 行 386→388（含阶段9检查 4 行）；既有容差/逻辑未改。
+- 测试计数：`test_core` 4675→4707（+32）、`test_solids` 12371→12408（+37），合计 56529→56598（+67），其余 8 个测试程序计数不变；新增测试合计 568 行（core 173、solids 395）。
+- 验证：普通干净构建完整 `make test` 退出码 0、388 PASS 行；ASan/UBSan 干净构建完整 `make test`（`CC="cc -fsanitize=address,undefined -fno-omit-frame-pointer" CFLAGS="-O1 -g"`）退出码 0、无 sanitizer 报错、388 PASS 行；恢复普通干净构建再次完整 `make test` 退出码 0、388 PASS 行；清理临时文件并检查仅允许路径改动；检查会话技能/MCP 目录无匹配技能/MCP，未调用技能；未创建提交或推送。
+- 剩余限制：初始应力仅单分析步三维实体常值各向同性线弹性静力，拒绝两步/多步、C3D8I/二维/非实体、材料非线性/温度/振幅/接触/绑定/预紧/变换/刚性体/耦合/GAP、与初始塑性应变组合、动力/模态/屈曲/稳态/热/NLGEOM 及 `TYPE=STRESS,USER`；`resstress2`/`resstress3` 跳过；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。

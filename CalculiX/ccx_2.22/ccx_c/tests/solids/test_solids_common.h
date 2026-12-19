@@ -178,5 +178,9 @@ void test_stage144_steady_forced_film(void);
 void test_stage144_transient_forced_step(void);
 void test_stage144_transient_forced_ramp(void);
 void test_stage144_errors(void);
+void test_stage149_free_analytic(void);
+void test_stage149_fixed_stress_and_output(void);
+void test_stage149_nonuniform_and_zero_regression(void);
+void test_stage149_unsupported_combinations(void);
 
 #endif /* TEST_SOLIDS_COMMON_H */

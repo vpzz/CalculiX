@@ -1091,3 +1091,9 @@
 - `*BOUNDARY,FIXED` 仅支持多步 NLGEOM 静力且需前一分析步，仅平动自由度 1～3，不接受选项取值、指定位移数值或 `AMPLITUDE`；不用于线性静力、单步、动力、模态、稳态、热分析或其他 `*BOUNDARY` 组合；普通约束与 FIXED 共用覆盖规则。
 - `*MODEL CHANGE,TYPE=ELEMENT,MECHSTRAINTORESIDUAL` 仅支持多步 NLGEOM 静力活动三维实体单元，不能与 ADD/ADD=STRAINFREE/ADD=WITH STRAIN/REMOVE 在同一关键字或同一分析步混用；不支持 C3D8I、非实体、移除单元（明确报错）、材料非线性/温度/超弹性/塑性历史与非对称材料；初始应变映射在单次求解序列内有效，不写出重启文件。
 - 输出：四/五步路径支持 DAT/FRD/STA/CVG 逐步逐增量输出与跨步打印/文件请求继承，但不支持 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`；C3D20R 积分点 DAT 编号顺序沿用既有映射；未显式请求的输出类型保持既有拒绝规则。
+
+## 阶段149 剩余限制
+
+- 显式初始残余应力仅支持单分析步三维实体常值各向同性线弹性静力（C3D4/C3D6/C3D8/C3D8R/C3D10/C3D15/C3D20/C3D20R，明确拒绝 C3D8I/二维/轴对称实体/壳梁桁架膜/连接/质量），不支持两步/多步线性静力（明确报错）、NLGEOM、材料非线性/非线性弹簧、预紧、动力、模态、屈曲、稳态、热/瞬态热、接触/绑定、`*TRANSFORM`、`*RIGID BODY`、耦合/分布耦合、`*AMPLITUDE`、`*TEMPERATURE`、GAP 等组合。
+- 初始应力不能与 `TYPE=PLASTIC STRAIN`/`*INITIAL STRAIN INCREASE` 共存，二者互斥明确报错；仅支持按单元积分点直接输入六分量，不支持用户子程序 `TYPE=STRESS,USER`（`sigini`），`resstress2`/`resstress3` 明确报错并跳过；不支持各向异性/正交各向异性/工程常数材料、材料方向旋转、温度相关材料或几何/材料非线性路径中的初始应力演化。
+- 初始应力按全局六分量直接加入应力输出且不缩放剪应力；不支持与温度载荷或热应变组合、不实现初始应力随几何非线性旋转/更新；全零初始应力虽保存记录但结果路径按无初始应力处理保持回归一致；未实现 `*RESTART`、`*SUBMODEL`、`*SUBSTRUCTURE`。

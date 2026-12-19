@@ -609,6 +609,72 @@ def compare_dat(case, ref_path, out_path):
         print(f"PASS {case} .dat 离心力 ω² 块与官方参考一致")
 
 
+def compare_resstress1_dat(case, ref_path, out_path):
+    """比较 resstress1 的 .dat 全节点位移块与全单元积分点应力块。"""
+    ref_blocks = parse_dat_blocks(ref_path)
+    out_blocks = parse_dat_blocks(out_path)
+    if "disp" not in ref_blocks or "disp" not in out_blocks:
+        raise RuntimeError(".dat 位移块缺失")
+    ref_disp = {node: values for node, values in ref_blocks["disp"]}
+    out_disp = {node: values for node, values in out_blocks["disp"]}
+    if set(ref_disp) != set(out_disp):
+        raise RuntimeError(".dat 位移节点集合不一致")
+    max_abs = 0.0
+    max_rel = 0.0
+    for node in sorted(ref_disp):
+        compare_number_lists(ref_disp[node], out_disp[node], 1.0e-8, 1.0e-4,
+                             f"{case} 节点 {node} 位移")
+        for ref_value, out_value in zip(ref_disp[node], out_disp[node]):
+            diff = abs(out_value - ref_value)
+            max_abs = max(max_abs, diff)
+            if abs(ref_value) > 1.0e-8:
+                max_rel = max(max_rel, diff / abs(ref_value))
+    print(f"PASS {case} .dat 全部节点位移与官方参考一致："
+          f"最大绝对差 {max_abs:.3e}，显著值最大相对差 {max_rel:.3e}")
+    if "stress" not in ref_blocks or "stress" not in out_blocks:
+        raise RuntimeError(".dat 应力块缺失")
+    ref_groups = {}
+    for element, point, values in ref_blocks["stress"]:
+        ref_groups.setdefault(element, []).append((point, values))
+    out_groups = {}
+    for element, point, values in out_blocks["stress"]:
+        out_groups.setdefault(element, []).append((point, values))
+    if set(ref_groups) != set(out_groups):
+        raise RuntimeError(".dat 应力单元集合不一致")
+    max_abs = 0.0
+    max_rel = 0.0
+    for element in sorted(ref_groups):
+        ref_rows = ref_groups[element]
+        out_rows = out_groups[element]
+        if len(ref_rows) != len(out_rows):
+            raise RuntimeError(
+                f"{case} 单元 {element} 积分点数量不一致："
+                f"官方 {len(ref_rows)}，输出 {len(out_rows)}")
+        unused = list(range(len(out_rows)))
+        for ref_point, ref_values in ref_rows:
+            best_index = None
+            best_diff = None
+            for index in unused:
+                _out_point, out_values = out_rows[index]
+                diff = max(abs(a - b) for a, b in
+                           zip(ref_values, out_values))
+                if best_diff is None or diff < best_diff:
+                    best_diff = diff
+                    best_index = index
+            out_point, out_values = out_rows[best_index]
+            unused.remove(best_index)
+            compare_number_lists(
+                ref_values, out_values, 1.0e-8, 1.0e-4,
+                f"{case} 单元 {element} 积分点 {ref_point}->{out_point} 应力")
+            for ref_value, out_value in zip(ref_values, out_values):
+                diff = abs(out_value - ref_value)
+                max_abs = max(max_abs, diff)
+                if abs(ref_value) > 1.0e-8:
+                    max_rel = max(max_rel, diff / abs(ref_value))
+    print(f"PASS {case} .dat 全部单元积分点应力与官方参考一致："
+          f"最大绝对差 {max_abs:.3e}，显著值最大相对差 {max_rel:.3e}")
+
+
 def parse_dist_dat_blocks(path):
     """按顺序解析两步 dist .dat 的 STEP/INCREMENT/时间/NODE PRINT 位移块。"""
     blocks = []
@@ -1711,6 +1777,9 @@ def main():
                                    out_dir / f"{case}.dat")
         elif case in MODELCHEL3_CASE_TOLERANCES:
             compare_modelchel3_dat(case, ref_dir / f"{case}.dat.ref",
+                                   out_dir / f"{case}.dat")
+        elif case == "resstress1":
+            compare_resstress1_dat(case, ref_dir / f"{case}.dat.ref",
                                    out_dir / f"{case}.dat")
         elif case == "beamp":
             compare_beamp(case, ref_dir, out_dir)

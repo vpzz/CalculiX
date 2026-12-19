@@ -932,6 +932,9 @@ int ccx_analysis_validate_model(const CcxModel *model,
 int ccx_analysis_validate_initial_plastic_strain(const CcxModel *model,
                                                  const CcxAnalysisSpec *spec,
                                                  CcxError *error);
+int ccx_analysis_validate_initial_stress(const CcxModel *model,
+                                         const CcxAnalysisSpec *spec,
+                                         CcxError *error);
 int ccx_analysis_validate_rigid_nlgeom(const CcxModel *model,
                                        const CcxAnalysisSpec *spec,
                                        CcxError *error);

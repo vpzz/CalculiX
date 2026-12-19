@@ -221,7 +221,9 @@ int nl_validate_nlgeom_sequence_model(const CcxModel *model,
         spec->solid_section_change_count > 0 ||
         spec->initial_strain_increase_count > 0 ||
         model->initial_plastic_strain_defined ||
-        model->initial_plastic_strain_count > 0) {
+        model->initial_plastic_strain_count > 0 ||
+        model->initial_stress_defined ||
+        model->initial_stress_count > 0) {
         ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
                       "几何非线性静力不支持的模型特性或载荷/输出组合");
         return error->code;

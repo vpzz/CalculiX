@@ -5,23 +5,25 @@
 #include "solid_internal.h"
 
 /*
- * 计算实体单元全部积分点的总应变、机械应变和应力，并可选扣除积分点
- * 初始塑性应变。
+ * 计算实体单元全部积分点的总应变、机械应变和应力，并可扣除初始塑性应变
+ * 或叠加初始残余应力。
  * geometry：实体单元几何；material：线弹性材料；nodal_displacement：节点位移；
  * nodal_temperature_change：节点温差；initial_plastic_strain：按积分点顺序
- * 排列的六分量初始塑性应变数组，允许为 NULL 表示无初始塑性应变；points：
- * 输出积分点结果数组；point_capacity：输出数组容量；point_count：输出实际
- * 积分点数；error：错误对象。
+ * 排列的六分量初始塑性应变数组，允许为 NULL；initial_stress：按积分点顺序
+ * 排列的六分量初始残余应力数组，允许为 NULL；points：输出积分点结果数组；
+ * point_capacity：输出数组容量；point_count：输出实际积分点数；error：错误
+ * 对象。
  * 返回值：成功返回 CCX_OK，失败返回相应错误码。
  * 机械应变定义为总应变减热应变再减初始塑性应变，应力由该机械应变经材料
- * 矩阵计算；总应变与热应变本身保持不变。
+ * 矩阵计算后叠加初始残余应力；总应变与热应变本身保持不变。
  */
-int ccx_solid_integration_results_initial_strain(
+static int solid_integration_results_common(
     const CcxSolidGeometry *geometry, const CcxMaterial *material,
     const double nodal_displacement[],
     const double nodal_temperature_change[],
-    const double *initial_plastic_strain, CcxSolidPointResult *points,
-    int point_capacity, int *point_count, CcxError *error)
+    const double *initial_plastic_strain, const double *initial_stress,
+    CcxSolidPointResult *points, int point_capacity, int *point_count,
+    CcxError *error)
 {
     const CcxQuadratureRule *rule;
     CcxSolidShape shape;
@@ -128,6 +130,10 @@ int ccx_solid_integration_results_initial_strain(
                     d_matrix[i * CCX_SOLID_COMPONENTS + j] *
                     mechanical_strain[j];
             }
+            if (initial_stress != NULL) {
+                result->stress[i] +=
+                    initial_stress[point * CCX_SOLID_COMPONENTS + i];
+            }
         }
         if (geometry->dimension == 2 && !plane_strain &&
             !ccx_element_type_is_axisymmetric(geometry->type)) {
@@ -169,6 +175,61 @@ int ccx_solid_integration_results_initial_strain(
 }
 
 /*
+ * 计算实体单元全部积分点的总应变、机械应变和应力，并扣除积分点初始
+ * 塑性应变。
+ * geometry：实体单元几何；material：线弹性材料；nodal_displacement：节点位移；
+ * nodal_temperature_change：节点温差；initial_plastic_strain：按积分点顺序
+ * 排列的六分量初始塑性应变数组；points：输出积分点结果数组；
+ * point_capacity：输出数组容量；point_count：输出实际积分点数；error：错误
+ * 对象。
+ * 返回值：成功返回 CCX_OK，失败返回相应错误码。
+ */
+int ccx_solid_integration_results_initial_strain(
+    const CcxSolidGeometry *geometry, const CcxMaterial *material,
+    const double nodal_displacement[],
+    const double nodal_temperature_change[],
+    const double *initial_plastic_strain, CcxSolidPointResult *points,
+    int point_capacity, int *point_count, CcxError *error)
+{
+    return solid_integration_results_common(
+        geometry, material, nodal_displacement, nodal_temperature_change,
+        initial_plastic_strain, NULL, points, point_capacity, point_count,
+        error);
+}
+
+/*
+ * 计算三维实体单元全部积分点的总应变、机械应变和应力，并叠加积分点
+ * 初始残余应力。
+ * geometry：三维实体单元几何；material：线弹性材料；nodal_displacement：
+ * 节点位移；nodal_temperature_change：节点温差；initial_stress：按积分点
+ * 顺序排列的六分量初始应力数组；points：输出积分点结果数组；
+ * point_capacity：输出数组容量；point_count：输出实际积分点数；error：错误
+ * 对象。
+ * 返回值：成功返回 CCX_OK；输入无效、非三维几何、容量不足或求值失败返回
+ * 相应错误码。
+ */
+int ccx_solid_integration_results_initial_stress(
+    const CcxSolidGeometry *geometry, const CcxMaterial *material,
+    const double nodal_displacement[],
+    const double nodal_temperature_change[],
+    const double *initial_stress, CcxSolidPointResult *points,
+    int point_capacity, int *point_count, CcxError *error)
+{
+    if (geometry == NULL || initial_stress == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "初始应力结果输入为空");
+        return error->code;
+    }
+    if (geometry->dimension != 3) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "初始应力结果仅支持三维实体单元");
+        return error->code;
+    }
+    return solid_integration_results_common(
+        geometry, material, nodal_displacement, nodal_temperature_change,
+        NULL, initial_stress, points, point_capacity, point_count, error);
+}
+
+/*
  * 计算实体单元全部积分点的总应变和应力（无初始塑性应变）。
  * geometry：实体单元几何；material：线弹性材料；nodal_displacement：节点位移；
  * nodal_temperature_change：节点温差；points：输出积分点结果数组；
@@ -182,9 +243,9 @@ int ccx_solid_integration_results(const CcxSolidGeometry *geometry,
                                   CcxSolidPointResult *points, int point_capacity,
                                   int *point_count, CcxError *error)
 {
-    return ccx_solid_integration_results_initial_strain(
+    return solid_integration_results_common(
         geometry, material, nodal_displacement, nodal_temperature_change,
-        NULL, points, point_capacity, point_count, error);
+        NULL, NULL, points, point_capacity, point_count, error);
 }
 
 /*

@@ -148,6 +148,7 @@ void ccx_model_free(CcxModel *model)
     free(model->loads);
     free(model->dloads);
     free(model->initial_plastic_strains);
+    free(model->initial_stresses);
     ccx_model_init(model);
 }
 

@@ -1107,3 +1107,70 @@ int ccx_solid_initial_strain_load(const CcxSolidGeometry *geometry,
     }
     return CCX_OK;
 }
+
+/*
+ * 计算积分点初始残余应力产生的静力右端等效节点载荷
+ * -∫ B^T σ0 dV；总应力为 σ = C:ε + σ0，故单元内力为 K u + ∫ B^T σ0 dV，
+ * 平衡方程右端需加入负号等效载荷。
+ * geometry：三维实体单元几何；point_stress：按积分点顺序排列的六分量初始
+ * 应力数组（长度 6*积分点数）；load：输出节点力数组，函数内先清零；
+ * error：错误对象。
+ * 返回值：成功返回 CCX_OK；输入无效、单元无积分规则、非三维几何或形状/
+ * 积分测度求值失败返回相应错误码。
+ */
+int ccx_solid_initial_stress_load(const CcxSolidGeometry *geometry,
+                                  const double *point_stress,
+                                  double *load, CcxError *error)
+{
+    const CcxQuadratureRule *rule;
+    CcxSolidShape shape;
+    double b_matrix[CCX_SOLID_COMPONENTS][CCX_MAX_ELEMENT_DOFS];
+    double volume_weight;
+    double radius = 0.0;
+    int dof_count;
+    int point;
+    int j;
+    int k;
+    int status;
+
+    if (geometry == NULL || point_stress == NULL || load == NULL) {
+        ccx_error_set(error, CCX_ERR_MODEL, 0, "初始应力载荷输入为空");
+        return error->code;
+    }
+    if (geometry->dimension != 3) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "初始应力载荷仅支持三维实体单元");
+        return error->code;
+    }
+    rule = ccx_solid_quadrature(geometry->type);
+    if (rule == NULL) {
+        ccx_error_set(error, CCX_ERR_UNSUPPORTED, 0,
+                      "实体单元没有积分规则");
+        return error->code;
+    }
+    dof_count = geometry->node_count * geometry->dof_per_node;
+    memset(load, 0, (size_t)dof_count * sizeof(*load));
+    for (point = 0; point < rule->point_count; ++point) {
+        status = ccx_solid_shape_evaluate(geometry, &rule->points[point],
+                                          &shape, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        status = solid_integration_measure(geometry, &shape,
+                                           rule->points[point].weight,
+                                           &volume_weight, &radius, error);
+        if (status != CCX_OK) {
+            return status;
+        }
+        build_b_matrix(geometry, &shape, radius, b_matrix);
+        for (j = 0; j < dof_count; ++j) {
+            for (k = 0; k < CCX_SOLID_COMPONENTS; ++k) {
+                load[j] -=
+                    b_matrix[k][j] *
+                    point_stress[point * CCX_SOLID_COMPONENTS + k] *
+                    volume_weight;
+            }
+        }
+    }
+    return CCX_OK;
+}

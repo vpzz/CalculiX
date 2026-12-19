@@ -592,3 +592,9 @@
 - `*DLOAD` 多步 NLGEOM：仅接受三维实体面压力 `P1..P6`（单元号或 ELSET 展开），拒绝 `GRAV`/`CENTRIF`/`P?NP`/壳梁 `P`/`NEWTON` 以及 `AMPLITUDE`/`LOAD CASE`、既有 `OP=NEW/OP=MOD` 仍明确拒绝；同单元面在后续步重定义覆盖旧记录，未重定义时持久继承；移除单元上的压力在移除步忽略、重新激活后按持久记录生效；`modelchel3` 第二分析步定义的 `11,P6,100.`/`9,P6,100.` 持续至第五步。
 - `*MODEL CHANGE,TYPE=ELEMENT,MECHSTRAINTORESIDUAL`：可与 `TYPE=ELEMENT` 单独使用，明确不与 `ADD`/`ADD=STRAINFREE`/`ADD=WITH STRAIN`/`REMOVE` 同时（同关键字或同分析步混用报错），选项重复报错；元素号/ELSET 展开、空集合/未知单元/非三维实体/排除 C3D8I/同一步重复元素沿用；仅多步 NLGEOM 静力且需要前一分析步，目标单元必须当前活动（移除状态报错）；作用于当前活动单元的机械/Green-Lagrange 应变转换为残余初始应变，使当前位移下应力为零并在后续加载中由应变增量产生应力。
 - 输出请求继承：后续分析步未显式给出 DAT 打印请求时按旧程序语义继承前一有效 `*EL PRINT`/`*NODE PRINT` 等请求（`modelchel3` 第一步 `EL PRINT ELSET=E1 S` 延续至第二至第五步，第二步移除元素后输出空块标题/空行）；FRD/STA/CVG 逐步逐增量与累计时间同步输出。
+
+## 阶段149 `*INITIAL CONDITIONS,TYPE=STRESS` 关键字更新
+
+- `*INITIAL CONDITIONS,TYPE=STRESS`：仅允许位于所有 `*STEP` 之前，支持大小写与 `TYPE=STRESS`（去空白比较）写法，选项仅接受 `TYPE` 与 `USER`；出现 `USER` 时明确报错“`*INITIAL CONDITIONS,TYPE=STRESS,USER（sigini 用户子程序）尚未支持`”，`resstress2`/`resstress3` 跳过。数据块可多行，每行必须 8 字段：`单元号,积分点号,sxx,syy,szz,sxy,sxz,syz`（积分点号从 1 开始）；缺失数据行、字段数错误、非整数单元号/积分点号、未知单元、积分点号越界、非有限分量明确报错。
+- 单元与位置校验：仅支持三维实体 C3D4/C3D6/C3D8/C3D8R/C3D10/C3D15/C3D20/C3D20R（积分点数量按项目实体积分规则），明确拒绝 `C3D8I`、二维/轴对称实体、壳/梁/桁架等非三维实体与已移除单元；同一单元/积分点重复写入以后定义覆盖前定义，未定义积分点视为零；初始应力分量按全局坐标六分量直接保存，不缩放剪应力。
+- 组合边界：仅支持单分析步三维实体常值各向同性线弹性静力；明确拒绝与 `TYPE=PLASTIC STRAIN`/`*INITIAL STRAIN INCREASE` 共存、两步/多步线性静力、NLGEOM、预紧、动力、模态、屈曲、稳态、热/瞬态热、接触/绑定、`*TRANSFORM`、`*RIGID BODY`、耦合/分布耦合、`*AMPLITUDE`、`*TEMPERATURE`、材料非线性/非线性弹簧、非三维实体单元及 GAP 等组合。

@@ -1270,6 +1270,9 @@ int parse_initial_condition_data(CcxParserState *state, char *fields[],
     if (state->initial_condition_type == 3) {
         return parse_initial_plastic_strain_data(state, fields, count);
     }
+    if (state->initial_condition_type == 4) {
+        return parse_initial_stress_data(state, fields, count);
+    }
     if (state->initial_condition_type == 1 ||
         state->initial_condition_type == 2) {
         return parse_initial_motion_data(state, fields, count);
@@ -1544,8 +1547,9 @@ int handle_amplitude(CcxParserState *state, const CcxKeyword *keyword)
 int handle_initial_conditions(CcxParserState *state,
                                      const CcxKeyword *keyword)
 {
-    static const char *const allowed[] = {"TYPE"};
+    static const char *const allowed[] = {"TYPE", "USER"};
     const char *type;
+    int has_user;
     int status;
 
     if (state->spec->has_step) {
@@ -1564,19 +1568,52 @@ int handle_initial_conditions(CcxParserState *state,
                       "*INITIAL CONDITIONS 缺少 TYPE 选项");
         return state->error->code;
     }
+    has_user = (find_option(keyword, "USER") != NULL) ? 1 : 0;
     if (ccx_names_equal(type, "TEMPERATURE")) {
+        if (has_user) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*INITIAL CONDITIONS USER 选项仅用于 TYPE=STRESS "
+                          "且 sigini 用户子程序尚未支持");
+            return state->error->code;
+        }
         state->initial_condition_type = 0;
     } else if (ccx_names_equal(type, "DISPLACEMENT")) {
+        if (has_user) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*INITIAL CONDITIONS USER 选项仅用于 TYPE=STRESS "
+                          "且 sigini 用户子程序尚未支持");
+            return state->error->code;
+        }
         state->initial_condition_type = 1;
     } else if (ccx_names_equal(type, "VELOCITY")) {
+        if (has_user) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*INITIAL CONDITIONS USER 选项仅用于 TYPE=STRESS "
+                          "且 sigini 用户子程序尚未支持");
+            return state->error->code;
+        }
         state->initial_condition_type = 2;
     } else if (input_option_matches_compact(type, "PLASTICSTRAIN")) {
+        if (has_user) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*INITIAL CONDITIONS USER 选项仅用于 TYPE=STRESS "
+                          "且 sigini 用户子程序尚未支持");
+            return state->error->code;
+        }
         state->initial_condition_type = 3;
+    } else if (input_option_matches_compact(type, "STRESS")) {
+        if (has_user) {
+            ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
+                          "*INITIAL CONDITIONS,TYPE=STRESS,USER（sigini "
+                          "用户子程序）尚未支持");
+            return state->error->code;
+        }
+        state->initial_condition_type = 4;
     } else {
         ccx_error_set(state->error, CCX_ERR_UNSUPPORTED, state->line,
                       "*INITIAL CONDITIONS 只支持 TYPE=TEMPERATURE、"
-                      "TYPE=DISPLACEMENT、TYPE=VELOCITY 和 "
-                      "TYPE=PLASTIC STRAIN");
+                      "TYPE=DISPLACEMENT、TYPE=VELOCITY、"
+                      "TYPE=PLASTIC STRAIN 和 TYPE=STRESS");
         return state->error->code;
     }
     begin_block(state, BLOCK_INITIAL_CONDITIONS);

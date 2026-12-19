@@ -175,6 +175,8 @@ int analysis_collect_linear_results(
     double point_energy_values[27];
     double initial_plastic_strain[27 * CCX_SOLID_COMPONENTS];
     int has_initial_plastic_strain;
+    double initial_stress[27 * CCX_SOLID_COMPONENTS];
+    int has_initial_stress;
     double local_nodal_stress[CCX_MAX_ELEMENT_NODES * CCX_SOLID_COMPONENTS];
     double local_nodal_strain[CCX_MAX_ELEMENT_NODES * CCX_SOLID_COMPONENTS];
     double local_nodal_mechanical[CCX_MAX_ELEMENT_NODES * CCX_SOLID_COMPONENTS];
@@ -1171,11 +1173,38 @@ int analysis_collect_linear_results(
                     goto cleanup;
                 }
             }
+            has_initial_stress = 0;
+            if (model->initial_stress_count > 0) {
+                if (info->integration_point_count <= 0 ||
+                    info->integration_point_count > 27) {
+                    ccx_error_set(error, CCX_ERR_MODEL, 0,
+                                  "实体单元初始应力积分点数量无效");
+                    status = error->code;
+                    goto cleanup;
+                }
+                status = ccx_model_element_initial_stress(
+                    model, (ccx_int)i, info->integration_point_count,
+                    initial_stress, &has_initial_stress);
+                if (status != CCX_OK) {
+                    ccx_error_set(error, status, 0,
+                                  "读取单元初始应力失败");
+                    status = error->code;
+                    goto cleanup;
+                }
+            }
             ip = 0;
-            status = ccx_solid_integration_results_initial_strain(
-                &solid_geometry, material, local_displacement, nodal_temperature,
-                has_initial_plastic_strain ? initial_plastic_strain : NULL,
-                points, 27, &ip, error);
+            if (has_initial_stress) {
+                status = ccx_solid_integration_results_initial_stress(
+                    &solid_geometry, material, local_displacement,
+                    nodal_temperature, initial_stress, points, 27, &ip,
+                    error);
+            } else {
+                status = ccx_solid_integration_results_initial_strain(
+                    &solid_geometry, material, local_displacement,
+                    nodal_temperature,
+                    has_initial_plastic_strain ? initial_plastic_strain : NULL,
+                    points, 27, &ip, error);
+            }
             if (status != CCX_OK) {
                 goto cleanup;
             }
@@ -1307,6 +1336,18 @@ int analysis_collect_linear_results(
                 status = ccx_solid_initial_strain_load(
                     &solid_geometry, material, initial_plastic_strain,
                     local_load, error);
+                if (status != CCX_OK) {
+                    goto cleanup;
+                }
+                for (a = 0; a < local_dof_count; ++a) {
+                    local_internal[a] -= local_load[a];
+                }
+            }
+            if (has_initial_stress) {
+                memset(local_load, 0,
+                       (size_t)local_dof_count * sizeof(*local_load));
+                status = ccx_solid_initial_stress_load(
+                    &solid_geometry, initial_stress, local_load, error);
                 if (status != CCX_OK) {
                     goto cleanup;
                 }

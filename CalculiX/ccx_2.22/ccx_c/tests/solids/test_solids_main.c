@@ -116,6 +116,10 @@ int main(int argc, char **argv)
     test_stage144_transient_forced_step();
     test_stage144_transient_forced_ramp();
     test_stage144_errors();
+    test_stage149_free_analytic();
+    test_stage149_fixed_stress_and_output();
+    test_stage149_nonuniform_and_zero_regression();
+    test_stage149_unsupported_combinations();
     if (g_solid_failures != 0) {
         fprintf(stderr, "实体测试失败：%d/%d 项检查未通过\n",
                 g_solid_failures, g_solid_checks);
